@@ -202,6 +202,7 @@ pub struct BrowserWindowView {
     overlay_was_occluding: bool,
     pub(crate) pointer_exited: bool,
     keeps_key_appearance: Option<bool>,
+    pub(crate) extension_paste: crate::window::extension_new_tab_keys::ExtensionPaste,
     _store: StoreLink,
     _host: HostLink,
     _subscriptions: Vec<Subscription>,
@@ -316,30 +317,6 @@ fn pointer_tracker(cx: &Context<BrowserWindowView>) -> AnyElement {
     .absolute()
     .size_full()
     .into_any_element()
-}
-
-fn function_key_name(key: &str) -> bool {
-    key.strip_prefix('f')
-        .filter(|number| !number.is_empty() && !number.starts_with('0'))
-        .and_then(|number| number.parse::<u8>().ok())
-        .is_some_and(|n| (1..=24).contains(&n))
-}
-
-fn typeable_extension_key(key: &gpui::Keystroke) -> Option<&str> {
-    if key.modifiers.control
-        || key.modifiers.platform
-        || key.modifiers.function
-        || function_key_name(&key.key)
-    {
-        return None;
-    }
-    key.key_char.as_deref().filter(|text| {
-        let mut chars = text.chars();
-        matches!(
-            chars.next(),
-            Some(ch) if !ch.is_whitespace() && !ch.is_control() && chars.next().is_none()
-        )
-    })
 }
 
 fn backdrop_frame(window: &Window, layout: Option<&ChromeLayout>) -> [f32; 4] {
@@ -468,6 +445,14 @@ impl BrowserWindowView {
             }),
         ];
         subscriptions.push(recovery_interceptor(window, cx));
+        let extension_paste = crate::window::extension_new_tab_keys::ExtensionPaste::default();
+        subscriptions.push(
+            crate::window::extension_new_tab_keys::pending_paste_interceptor(
+                &extension_paste,
+                window,
+                cx,
+            ),
+        );
         subscriptions.push(plugin_key_interceptor(window, window_id.clone(), cx));
         for handle in &toast_focus {
             subscriptions.push(cx.on_focus_in(handle, window, |this, window, cx| {
@@ -603,6 +588,7 @@ impl BrowserWindowView {
             overlay_was_occluding: false,
             pointer_exited: false,
             keeps_key_appearance: None,
+            extension_paste,
             synced: None,
             _store: store,
             _host: host_link,
@@ -1415,45 +1401,6 @@ impl BrowserWindowView {
         );
     }
 
-    fn type_opens_extension_bar(
-        &mut self,
-        event: &gpui::KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.panel.is_open()
-            || !self.focus.is_focused(window)
-            || self.state.shown_peek(self.window_id.as_str()).is_some()
-            || crate::sidebar::tab_switcher::is_open(self.window_id.as_str())
-        {
-            return;
-        }
-        let Some(text) = typeable_extension_key(&event.keystroke) else {
-            return;
-        };
-        let Some(tab) = self.state.active_tab(self.window_id.as_str()) else {
-            return;
-        };
-        let home = self.host.extension_new_tab_page(&self.window_id, &tab.id);
-        if !shows_extension_new_tab_page(Some(tab.as_ref()), home.as_deref()) {
-            return;
-        }
-        cx.stop_propagation();
-        let typed = text.to_owned();
-        let placement = self.key_placement();
-        self.open_panel_placed(false, Some(typed.clone()), Some(placement), window, cx);
-        self.panel
-            .input
-            .update(cx, |input, cx| input.set_text(typed, false, cx));
-        self.panel.refresh(
-            &self.state,
-            &self.window_id,
-            false,
-            ardia_state::store::now_ms(),
-            cx,
-        );
-    }
-
     fn tab_into_toast(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -2149,7 +2096,7 @@ impl BrowserWindowView {
         );
     }
 
-    fn key_placement(&self) -> CommandBarPlacementState {
+    pub(crate) fn key_placement(&self) -> CommandBarPlacementState {
         let id = self.window_id.as_str();
         let small = self
             .state
@@ -2208,7 +2155,7 @@ impl BrowserWindowView {
         self.open_panel_placed(new_tab, text, clicked, window, cx);
     }
 
-    fn open_panel_placed(
+    pub(crate) fn open_panel_placed(
         &mut self,
         new_tab: bool,
         text: Option<String>,
@@ -2228,6 +2175,7 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.extension_paste.cancel();
         self.ui.new_tab_bar_unasked = false;
         let by_key = text.is_none();
         let open_bar = self.panel.is_open() && !self.panel.is_hero();
@@ -3993,6 +3941,7 @@ impl BrowserWindowView {
     }
 
     fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        self.extension_paste.cancel();
         if crate::sidebar::tab_switcher::is_open(self.window_id.as_str()) {
             crate::sidebar::tab_switcher::cancel(self.window_id.as_str());
             cx.notify();
@@ -6304,7 +6253,7 @@ impl BrowserWindowView {
                 }
             }))
             .on_key_down(cx.listener(Self::tab_into_toast))
-            .on_key_down(cx.listener(Self::type_opens_extension_bar))
+            .on_key_down(cx.listener(Self::key_opens_extension_bar))
             .on_key_up(cx.listener(|view, event: &gpui::KeyUpEvent, _, _| {
                 let key = event.keystroke.key.as_str();
                 crate::content::split_empty::note_key_up(key);

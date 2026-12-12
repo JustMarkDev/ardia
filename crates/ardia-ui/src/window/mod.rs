@@ -11,6 +11,7 @@ pub mod command_home;
 pub mod commands;
 mod control_pill_hide;
 pub mod dock_rails;
+pub mod extension_new_tab_keys;
 pub mod forget;
 pub mod fresh_tab;
 pub mod frozen_page;

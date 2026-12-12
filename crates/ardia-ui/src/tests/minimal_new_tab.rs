@@ -4,7 +4,7 @@ use ardia_state::model::TabLayout;
 use ardia_state::omnibox::Suggestion;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, NewTab, PageUpdate, TabId};
-use gpui::{AppContext as _, TestAppContext};
+use gpui::{AppContext as _, ClipboardItem, TestAppContext};
 
 use super::support::Browser;
 use crate::host::UiHost as _;
@@ -195,6 +195,17 @@ fn the_sidebar_address_hides_an_extensions_new_tab_page(cx: &mut TestAppContext)
         "",
         "the sidebar field does not pre-fill the extension address"
     );
+    browser.keys(cx, "escape");
+    cx.write_to_clipboard(ClipboardItem::new_string(
+        "https://example.com/from-clipboard".to_owned(),
+    ));
+    browser.keys(cx, "cmd-v");
+    browser.redraw(cx);
+    assert_eq!(
+        browser.view(cx, |view| view.panel.typed().to_owned()),
+        "https://example.com/from-clipboard",
+        "pasting opens the sidebar omnibar"
+    );
 }
 
 #[gpui::test]
@@ -232,6 +243,15 @@ fn a_direct_visit_to_the_override_address_shows_it_and_keeps_typing_on_the_page(
     assert!(
         !browser.view(cx, |view| view.panel.is_open()),
         "typing on a directly visited override address stays on the page"
+    );
+    cx.write_to_clipboard(ClipboardItem::new_string(
+        "https://example.com/from-clipboard".to_owned(),
+    ));
+    browser.keys(cx, "cmd-v");
+    browser.redraw(cx);
+    assert!(
+        !browser.view(cx, |view| view.panel.is_open()),
+        "pasting on a directly visited override address stays on the page"
     );
     browser.click(cx, "url-field");
     assert_eq!(
@@ -709,6 +729,276 @@ fn function_keys_and_an_open_peek_do_not_type_into_the_omnibar(cx: &mut TestAppC
         browser.view(cx, |view| view.panel.typed().to_owned()),
         "h",
         "closing the peek restores typing on the extension page"
+    );
+}
+
+#[gpui::test]
+fn pasting_opens_the_bar_on_an_extensions_new_tab_page(cx: &mut TestAppContext) {
+    for layout in [Layout::Vertical, Layout::Horizontal] {
+        let browser = extension_page(cx, layout);
+        cx.write_to_clipboard(ClipboardItem::new_string(
+            "  https://exa\nmple.com/a\n".to_owned(),
+        ));
+        browser.keys(cx, "cmd-v");
+        browser.redraw(cx);
+        let (open, hero, placement, typed) = browser.view(cx, |v| {
+            (
+                v.panel.is_open(),
+                v.panel.is_hero(),
+                v.panel.placement.clone(),
+                v.panel.typed().to_owned(),
+            )
+        });
+        assert!(open && !hero, "{layout:?}: pasting opens the top bar");
+        assert_eq!(
+            placement,
+            ardia_state::windows::CommandBarPlacementState::Field
+        );
+        assert_eq!(
+            typed, "https://example.com/a",
+            "{layout:?}: the pasted link is folded like a paste inside the bar"
+        );
+        browser.keys(cx, "escape");
+        cx.write_to_clipboard(ClipboardItem::new_string("ardia.dev".to_owned()));
+        browser.keys(cx, "cmd-shift-v");
+        browser.redraw(cx);
+        assert_eq!(
+            browser.view(cx, |view| view.panel.typed().to_owned()),
+            "ardia.dev",
+            "{layout:?}: paste and match style opens the bar too"
+        );
+        browser.keys(cx, "escape");
+    }
+}
+
+#[gpui::test]
+fn an_empty_clipboard_and_the_wrong_platform_chord_do_not_open_the_bar(cx: &mut TestAppContext) {
+    let browser = extension_page(cx, Layout::Vertical);
+    cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+    browser.keys(cx, "cmd-v");
+    browser.redraw(cx);
+    assert!(
+        !browser.view(cx, |view| view.panel.is_open()),
+        "an empty clipboard does not open the omnibar"
+    );
+    cx.write_to_clipboard(ClipboardItem::new_string(" \n\t ".to_owned()));
+    browser.keys(cx, "cmd-v");
+    browser.redraw(cx);
+    assert!(
+        !browser.view(cx, |view| view.panel.is_open()),
+        "a clipboard of only whitespace does not open the omnibar"
+    );
+    cx.write_to_clipboard(ClipboardItem::new_string(
+        "https://example.com/from-clipboard".to_owned(),
+    ));
+    let modifiers = if cfg!(target_os = "macos") {
+        gpui::Modifiers {
+            control: true,
+            ..gpui::Modifiers::default()
+        }
+    } else {
+        gpui::Modifiers {
+            platform: true,
+            ..gpui::Modifiers::default()
+        }
+    };
+    cx.dispatch_keystroke(
+        browser.handle.into(),
+        gpui::Keystroke {
+            key: "v".into(),
+            modifiers,
+            ..gpui::Keystroke::default()
+        },
+    );
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert!(
+        !browser.view(cx, |view| view.panel.is_open()),
+        "the other platform's paste chord does not open the omnibar"
+    );
+}
+
+fn slow_clipboard(cx: &mut TestAppContext) -> impl Fn(&str) + use<> {
+    type Answers =
+        std::rc::Rc<std::cell::RefCell<Vec<futures::channel::oneshot::Sender<Option<String>>>>>;
+    let answers: Answers = Default::default();
+    let pending = answers.clone();
+    cx.update(|cx| {
+        cx.set_global(crate::primitives::text_input::EngineClipboard(
+            std::rc::Rc::new(move || {
+                let (send, receive) = futures::channel::oneshot::channel();
+                pending.borrow_mut().push(send);
+                futures::FutureExt::boxed_local(async move { receive.await.ok().flatten() })
+            }),
+        ))
+    });
+    move |text: &str| {
+        let send = answers.borrow_mut().remove(0);
+        send.send(Some(text.to_owned())).ok();
+    }
+}
+
+#[gpui::test]
+fn enter_pressed_before_a_slow_paste_answers_goes_to_the_pasted_address(cx: &mut TestAppContext) {
+    let answer = slow_clipboard(cx);
+    let browser = extension_page(cx, Layout::Vertical);
+    let tab = browser.active();
+    browser.keys(cx, "cmd-v");
+    browser.keys(cx, "enter");
+    assert!(
+        !browser.view(cx, |view| view.panel.is_open()),
+        "the bar waits for the clipboard"
+    );
+    answer("https://example.com/quick");
+    cx.run_until_parked();
+    browser.redraw(cx);
+    let url = browser
+        .state()
+        .tab(tab.as_str())
+        .map(|tab| tab.url.clone())
+        .unwrap_or_default();
+    assert!(
+        url.contains("example.com/quick"),
+        "Enter pressed while the paste was on its way goes to the pasted address, got {url}"
+    );
+}
+
+#[gpui::test]
+fn a_slow_paste_the_person_moved_on_from_never_opens_the_bar(cx: &mut TestAppContext) {
+    let answer = slow_clipboard(cx);
+    let browser = extension_page(cx, Layout::Vertical);
+    browser.keys(cx, "cmd-v");
+    browser.typed(cx, "h");
+    assert_eq!(
+        browser.view(cx, |view| view.panel.typed().to_owned()),
+        "h",
+        "typing opens the bar while the paste waits"
+    );
+    browser.keys(cx, "escape");
+    browser.redraw(cx);
+    answer("https://example.com/superseded");
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert!(
+        !browser.view(cx, |view| view.panel.is_open()),
+        "a paste superseded by typing and Escape does not reopen the bar"
+    );
+    browser.keys(cx, "cmd-v");
+    browser.keys(cx, "escape");
+    answer("https://example.com/cancelled");
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert!(
+        !browser.view(cx, |view| view.panel.is_open()),
+        "Escape before the clipboard answers cancels the paste"
+    );
+}
+
+#[gpui::test]
+fn a_shortcut_pressed_while_a_slow_paste_waits_cancels_it(cx: &mut TestAppContext) {
+    let answer = slow_clipboard(cx);
+    let browser = extension_page(cx, Layout::Vertical);
+    let tab = browser.active();
+    browser.keys(cx, "cmd-v");
+    browser.keys(cx, "enter");
+    browser.keys(cx, "cmd-s");
+    answer("https://example.com/after-a-shortcut");
+    cx.run_until_parked();
+    browser.redraw(cx);
+    let url = browser
+        .state()
+        .tab(tab.as_str())
+        .map(|tab| tab.url.clone())
+        .unwrap_or_default();
+    assert!(
+        !browser.view(cx, |view| view.panel.is_open()) && !url.contains("after-a-shortcut"),
+        "a bound shortcut between the paste and its answer cancels the paste and its held Enter, got {url}"
+    );
+}
+
+#[gpui::test]
+fn a_late_clipboard_answer_pastes_only_into_the_tab_it_was_pressed_on(cx: &mut TestAppContext) {
+    let answer = slow_clipboard(cx);
+    let browser = extension_page(cx, Layout::Vertical);
+    browser.keys(cx, "cmd-v");
+    extension_new_tab(&browser, cx);
+    browser.redraw(cx);
+    answer("https://example.com/meant-for-the-first-tab");
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert!(
+        !browser.view(cx, |view| view.panel.is_open()),
+        "a paste answered after the tab changed opens nothing on the new tab"
+    );
+    browser.keys(cx, "cmd-v");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    answer("https://example.com/second");
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(
+        browser.view(cx, |view| view.panel.typed().to_owned()),
+        "https://example.com/second",
+        "a slow paste answered on the tab it was pressed on still opens the omnibar"
+    );
+}
+
+#[test]
+fn only_each_platforms_paste_chords_open_the_bar() {
+    use crate::window::extension_new_tab_keys::paste_extension_key_on;
+    use ardia_state::shortcuts::Platform;
+    let opens = |platform: Platform, keys: &'static str| {
+        let keystroke = gpui::Keystroke::parse(keys).expect("keystroke");
+        paste_extension_key_on(platform, &keystroke)
+    };
+    for keys in ["cmd-v", "cmd-shift-v", "cmd-alt-shift-v"] {
+        assert!(opens(Platform::Mac, keys), "{keys} pastes on macOS");
+    }
+    for keys in [
+        "ctrl-v",
+        "ctrl-shift-v",
+        "cmd-alt-v",
+        "ctrl-cmd-v",
+        "alt-v",
+        "v",
+        "fn-cmd-v",
+        "cmd-c",
+    ] {
+        assert!(!opens(Platform::Mac, keys), "{keys} stays put on macOS");
+    }
+    for platform in [Platform::Windows, Platform::Linux] {
+        for keys in ["ctrl-v", "ctrl-shift-v"] {
+            assert!(opens(platform, keys), "{keys} pastes on {platform:?}");
+        }
+        for keys in [
+            "cmd-v",
+            "cmd-shift-v",
+            "ctrl-alt-v",
+            "ctrl-cmd-v",
+            "alt-v",
+            "v",
+            "fn-ctrl-v",
+            "ctrl-c",
+        ] {
+            assert!(!opens(platform, keys), "{keys} stays put on {platform:?}");
+        }
+    }
+}
+
+#[gpui::test]
+fn pasting_on_a_normal_page_does_not_open_the_bar(cx: &mut TestAppContext) {
+    let browser = browser(cx, Layout::Vertical, false);
+    browser.new_tab(cx, "https://example.com/article");
+    browser.redraw(cx);
+    cx.write_to_clipboard(ClipboardItem::new_string(
+        "https://example.com/from-clipboard".to_owned(),
+    ));
+    browser.keys(cx, "cmd-v");
+    browser.redraw(cx);
+    assert!(
+        !browser.view(cx, |view| view.panel.is_open()),
+        "pasting on a normal page stays on the page"
     );
 }
 

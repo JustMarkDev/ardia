@@ -460,6 +460,7 @@
     "usage_counts.tab_switch_pages_held_until_drawn": "Of those held tab switches, the ones whose new page drew its first frame within half a second, so it came into view in that same frame",
     "usage_counts.tab_switcher_dismissed_by_click": "Tab Switchers closed without switching by a click outside the panel, on the page or elsewhere in the window",
     "usage_counts.tab_switcher_dismissed_by_leaving": "Tab Switchers closed without switching because their window stopped being the key window (another app or window took the keyboard)",
+    "usage_counts.extension_new_tab_pastes": "Times pasting on an extension's new-tab page opened the omnibar with the clipboard, one per paste, never what was pasted",
     "usage_counts.tab_switcher_hidden_empty_left_out": "Recent-tab switcher presses that left out a hidden empty card and had only one eligible tab",
     "usage_counts.tab_switches_to_other_windows": "Tabs picked from Switch to Tab, sidebar search, the Open Tabs menu or a media player that brought forward the other window they were in",
     "usage_counts.theme_go_button_tints": "Times a window's look gave the Go button a custom profile theme's colour (its most vivid colour's hue on the stock lightness) instead of the stock pink or navy",
