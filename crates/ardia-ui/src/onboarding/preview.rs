@@ -705,9 +705,15 @@ impl OnboardingWindowView {
             div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h))
         };
         let pill_x = STYLE_PAD + 3.0 * (STYLE_BUTTON + STYLE_BUTTON_GAP);
-        let scene = div()
+        let corner = ardia_theme::layout::DEFAULT_WINDOW_CORNER_RADIUS;
+        let border = 0.5;
+        let inner_corner = px(corner - border);
+        let sky = div()
             .absolute()
             .inset_0()
+            .bottom(px(STYLE_SEA_H))
+            .rounded_t(inner_corner)
+            .overflow_hidden()
             .bg(hsla(sky_top))
             .children((0..STYLE_SKY_BANDS - 1).map(|i| {
                 div()
@@ -749,26 +755,25 @@ impl OnboardingWindowView {
                     .size(px(520.))
                     .rounded_full()
                     .bg(col(ink.3)),
-            )
-            .child(
+            );
+        let sea = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .h(px(STYLE_SEA_H))
+            .rounded_b(inner_corner)
+            .bg(col(ink.4))
+            .children(STYLE_GLINTS.map(|(x, y, w)| {
                 div()
                     .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .h(px(STYLE_SEA_H))
-                    .bg(col(ink.4))
-                    .children(STYLE_GLINTS.map(|(x, y, w)| {
-                        div()
-                            .absolute()
-                            .left(px(x))
-                            .top(px(y))
-                            .w(px(w))
-                            .h(px(3.))
-                            .rounded(px(1.5))
-                            .bg(col(ink.5))
-                    })),
-            );
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(w))
+                    .h(px(3.))
+                    .rounded(px(1.5))
+                    .bg(col(ink.5))
+            }));
         let lights = div()
             .absolute()
             .left(px(STYLE_PAD + 1.0))
@@ -857,29 +862,23 @@ impl OnboardingWindowView {
                 )),
             );
         let edge = RgbaColor::hexa(if dark { 0xFFFFFF2E } else { 0x0000002A });
-        let corner = ardia_theme::layout::DEFAULT_WINDOW_CORNER_RADIUS;
         div()
             .id("onboarding-style-preview")
             .relative()
             .w(px(STYLE_STAGE_W))
             .h(px(STYLE_STAGE_H))
             .rounded(px(corner))
-            .border(px(0.5))
+            .border(px(border))
             .border_color(hsla(edge))
             .shadow(vec![shadow(
                 hsla(RgbaColor::black(if dark { 0.55 } else { 0.22 })),
                 10.,
                 22.,
             )])
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(corner))
-                    .overflow_hidden()
-                    .child(scene)
-                    .child(surfaces),
-            )
+            .overflow_hidden()
+            .child(sky)
+            .child(sea)
+            .child(surfaces)
             .into_any_element()
     }
 

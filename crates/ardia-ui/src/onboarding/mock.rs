@@ -702,8 +702,9 @@ pub struct MockFocus {
 
 impl MockFocus {
     pub fn hover(&mut self, id: PreviewId, on: bool) {
-        if on {
-            self.hovered = Some(id);
+        use PreviewId::{StyleClassic, StyleGlass};
+        if on || (self.hovered == Some(id) && matches!(id, StyleGlass | StyleClassic)) {
+            self.hovered = on.then_some(id);
         }
     }
 
@@ -724,11 +725,10 @@ impl MockFocus {
     }
 
     pub fn current(&self) -> Option<PreviewId> {
-        self.hovered
-            .or_else(|| match (&self.settled, &self.section) {
-                (Some((key, id)), Some(section)) if key == section => *id,
-                _ => None,
-            })
+        self.hovered.or(match (&self.settled, &self.section) {
+            (Some((key, id)), Some(section)) if key == section => *id,
+            _ => None,
+        })
     }
 }
 
@@ -4104,6 +4104,28 @@ mod tests {
             start + Duration::from_millis(700 + 250 + 400),
         );
         assert_eq!(scene, Some(PreviewId::TabsSidebar));
+    }
+
+    #[test]
+    fn leaving_a_style_card_restores_the_selection_for_the_tint_controls() {
+        use PreviewId::{StyleClassic, StyleGlass};
+
+        let mut focus = MockFocus::default();
+        let key = "layout.style";
+        focus.show(Some(key.into()));
+        focus.choose(key, Some(StyleGlass));
+        focus.hover(StyleClassic, true);
+        assert_eq!(focus.current(), Some(StyleClassic));
+        focus.hover(StyleClassic, false);
+        assert_eq!(focus.current(), Some(StyleGlass));
+
+        focus.choose(key, Some(StyleClassic));
+        focus.hover(StyleClassic, true);
+        focus.hover(StyleGlass, true);
+        focus.hover(StyleClassic, false);
+        assert_eq!(focus.current(), Some(StyleGlass));
+        focus.hover(StyleGlass, false);
+        assert_eq!(focus.current(), Some(StyleClassic));
     }
 
     #[test]
