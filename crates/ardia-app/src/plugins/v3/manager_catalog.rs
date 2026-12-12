@@ -418,10 +418,10 @@ impl Manager {
             problems.push(TAMPERED_OFFICIAL.to_owned());
         }
         if !running
-            && problems.is_empty()
+            && (self.refuses_in_safe_mode() || problems.is_empty())
             && let Some(reason) = self.start_problem(name)
         {
-            problems.push(reason.to_owned());
+            problems.insert(0, reason.to_owned());
         }
         Some(PluginDetail {
             name: name.to_owned(),

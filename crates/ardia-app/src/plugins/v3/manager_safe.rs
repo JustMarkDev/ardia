@@ -128,6 +128,9 @@ impl Manager {
             .iter()
             .filter(|id| self.stop_locked(id, false))
             .count();
+        for entry in self.plugins.lock().values_mut() {
+            entry.failure = None;
+        }
         self.pillar_shared.set_safe(true);
         self.refresh_hot();
         ardia_telemetry::counts::count(counted(reason));

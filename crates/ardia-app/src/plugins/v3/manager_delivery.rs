@@ -235,10 +235,8 @@ impl Manager {
         } else {
             migrate::LegacyApproval::NotApproved
         };
-        let outcome = {
-            let mut book = self.book.lock();
-            migrate::carry_over(&mut book, &manifest, verified, approved)?
-        };
+        let outcome =
+            self.write_book(|book| migrate::carry_over(book, &manifest, verified, approved))?;
         let approved_update = name == super::super::CONTROL_PLUGIN
             && outcome == Migration::Already
             && approved != migrate::LegacyApproval::Approved
@@ -274,11 +272,9 @@ impl Manager {
             log::warn!("Command Line: couldn't restore control: {problem}");
             return;
         }
-        let cleared = self.book.lock().clear_pending_control(manifest);
-        match cleared {
-            Err(problem) => self.report(&manifest.id, &problem),
-            Ok(true) => self.saved(&manifest.id),
-            Ok(false) => {}
+        let (cleared, landed) = self.write_book_at(|book| book.clear_pending_control(manifest));
+        if let Err(problem) = cleared {
+            self.report(&manifest.id, &problem, landed);
         }
     }
 
@@ -340,7 +336,7 @@ impl Manager {
             return Err(format!("couldn't remove {}: {problem}", folder.display()));
         }
         official::forget_receipt(&self.config.data_dir, name)?;
-        if let Err(problem) = self.book.lock().forget(name) {
+        if let Err(problem) = self.write_book(|book| book.forget(name)) {
             log::warn!(target: "ardia_app::plugins::v3", "{name}'s access couldn't be forgotten: {problem}");
         }
         self.unlink_programs(name, true);

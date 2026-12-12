@@ -802,3 +802,240 @@ fn an_update_whose_receipt_cant_be_written_puts_the_earlier_copy_back() {
         .collect();
     assert_eq!(leftovers, vec!["cli"]);
 }
+
+fn shown(manager: &super::super::Manager) -> Vec<String> {
+    manager.official_detail("cli").unwrap().problems
+}
+
+fn listed(manager: &super::super::Manager, needle: &str) -> bool {
+    shown(manager).iter().any(|p| p.contains(needle))
+}
+
+fn block_grants(bench: &Bench) -> (PathBuf, Vec<u8>) {
+    let grants = bench
+        .data
+        .join(super::super::grants::GRANTS_FOLDER)
+        .join(super::super::grants::GRANTS_FILE);
+    let kept = std::fs::read(&grants).unwrap();
+    std::fs::remove_file(&grants).unwrap();
+    std::fs::create_dir_all(grants.join("blocked")).unwrap();
+    (grants, kept)
+}
+
+fn unblock_grants((grants, kept): (PathBuf, Vec<u8>)) {
+    std::fs::remove_dir_all(&grants).unwrap();
+    std::fs::write(&grants, kept).unwrap();
+}
+
+const UNSAVED: &str = "couldn't save plugin access";
+
+fn add_alpha(bench: &Bench) {
+    let other = bench.manager.roots()[0].0.join("alpha");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(
+        other.join("plugin.json"),
+        r#"{"manifest":3,"id":"alpha","name":"Alpha","main":"main.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(other.join("main.ts"), "").unwrap();
+    bench.manager.discover();
+}
+
+#[test]
+fn a_save_failure_reported_after_a_newer_save_landed_leaves_no_unsaved_problem() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (bench, app) = migration_bench(true);
+    bench.manager.start();
+    add_alpha(&bench);
+    let enabled = ardia_ui::plugins::disclosure::AccessToggle::Enabled;
+    let blocked = block_grants(&bench);
+    let late = bench.manager.set_grant("cli", enabled, false).unwrap_err();
+    let failed_at = bench.manager.grants_landed();
+    unblock_grants(blocked);
+    assert_eq!(bench.manager.set_grant("alpha", enabled, true), Ok(true));
+    let on_disk = super::super::grants::GrantBook::load(&bench.data);
+    assert!(!on_disk.get("cli").unwrap().enabled);
+    bench.manager.report("cli", &late, failed_at);
+    assert!(
+        !listed(&bench.manager, UNSAVED),
+        "a newer save already put cli's change on disk: {:?}",
+        shown(&bench.manager)
+    );
+    app.retire_plugins_v3();
+}
+
+#[test]
+fn a_late_save_failure_report_stays_clear_after_a_landed_save_and_a_newer_failure() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (bench, app) = migration_bench(true);
+    bench.manager.start();
+    add_alpha(&bench);
+    let enabled = ardia_ui::plugins::disclosure::AccessToggle::Enabled;
+    let blocked = block_grants(&bench);
+    let late = bench.manager.set_grant("cli", enabled, false).unwrap_err();
+    let failed_at = bench.manager.grants_landed();
+    unblock_grants(blocked);
+    assert_eq!(bench.manager.set_grant("alpha", enabled, true), Ok(true));
+    let blocked = block_grants(&bench);
+    assert!(bench.manager.set_grant("alpha", enabled, false).is_err());
+    unblock_grants(blocked);
+    let on_disk = super::super::grants::GrantBook::load(&bench.data);
+    assert!(!on_disk.get("cli").unwrap().enabled);
+    bench.manager.report("cli", &late, failed_at);
+    assert!(
+        !listed(&bench.manager, UNSAVED),
+        "cli's change reached disk with alpha's save, even though a later save failed: {:?}",
+        shown(&bench.manager)
+    );
+    app.retire_plugins_v3();
+}
+
+#[test]
+fn a_clean_start_keeps_an_access_save_that_never_reached_disk() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (bench, app) = migration_bench(true);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    assert!(app.store().save_and_close_by(deadline).succeeded);
+    bench.manager.start();
+    assert!(bench.manager.is_running("cli"));
+    let cli = manifest::parse(&cli_manifest("1.0.0", "")).unwrap();
+    let on_disk = super::super::grants::GrantBook::load(&bench.data);
+    assert!(on_disk.pending_control_grant(&cli).is_some());
+    let blocked = block_grants(&bench);
+    assert!(!bench.manager.turn_on_with_access("cli", None));
+    assert!(listed(&bench.manager, UNSAVED));
+    bench.manager.reload("cli").unwrap();
+    assert!(bench.manager.is_running("cli"));
+    assert!(
+        listed(&bench.manager, UNSAVED),
+        "a clean start keeps a save that never reached disk: {:?}",
+        shown(&bench.manager)
+    );
+    unblock_grants(blocked);
+    app.retire_plugins_v3();
+}
+
+#[test]
+fn a_landed_save_clears_every_plugins_unsaved_access_problem() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (bench, app) = migration_bench(true);
+    bench.manager.start();
+    assert!(bench.manager.is_running("cli"));
+    add_alpha(&bench);
+    let blocked = block_grants(&bench);
+    let reviewed = bench.manager.official_detail("cli").unwrap().access_hash;
+    let enabled = ardia_ui::plugins::disclosure::AccessToggle::Enabled;
+    bench.manager.set_toggle("cli", enabled, false, &reviewed);
+    settle(&bench.manager);
+    assert!(!bench.manager.is_running("cli"));
+    assert!(listed(&bench.manager, UNSAVED));
+    unblock_grants(blocked);
+    assert_eq!(bench.manager.set_grant("alpha", enabled, true), Ok(true));
+    let on_disk = super::super::grants::GrantBook::load(&bench.data);
+    assert!(!on_disk.get("cli").unwrap().enabled);
+    assert!(
+        !listed(&bench.manager, UNSAVED),
+        "another plugin's save wrote the whole book, so cli's change reached disk too: {:?}",
+        shown(&bench.manager)
+    );
+    app.retire_plugins_v3();
+}
+
+#[test]
+fn uninstalling_another_plugin_saves_the_book_and_clears_unsaved_access() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (bench, app) = migration_bench(true);
+    bench.manager.start();
+    add_alpha(&bench);
+    let enabled = ardia_ui::plugins::disclosure::AccessToggle::Enabled;
+    assert_eq!(bench.manager.set_grant("alpha", enabled, true), Ok(true));
+    let blocked = block_grants(&bench);
+    let reviewed = bench.manager.official_detail("cli").unwrap().access_hash;
+    bench.manager.set_toggle("cli", enabled, false, &reviewed);
+    settle(&bench.manager);
+    assert!(listed(&bench.manager, UNSAVED));
+    unblock_grants(blocked);
+    bench.manager.uninstall("alpha").unwrap();
+    let on_disk = super::super::grants::GrantBook::load(&bench.data);
+    assert!(on_disk.get("alpha").is_none());
+    assert!(!on_disk.get("cli").unwrap().enabled);
+    assert!(
+        !listed(&bench.manager, UNSAVED),
+        "forgetting alpha wrote the whole book, so cli's change reached disk too: {:?}",
+        shown(&bench.manager)
+    );
+    app.retire_plugins_v3();
+}
+
+#[test]
+fn safe_mode_takes_precedence_over_a_start_failure_from_before_it() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (bench, app) = migration_bench(true);
+    let storage = super::super::host::storage::storage_dir(&bench.data, "cli");
+    std::fs::create_dir_all(storage.parent().unwrap()).unwrap();
+    std::fs::write(&storage, b"blocked").unwrap();
+    bench.manager.start();
+    assert!(!bench.manager.is_running("cli"));
+    assert!(listed(&bench.manager, "storage"));
+    bench
+        .manager
+        .enter_safe_mode(super::super::safe_mode::SafeModeReason::Inspector);
+    assert_eq!(
+        shown(&bench.manager),
+        vec![super::super::safe_mode::SAFE_MODE_ON.to_owned()],
+        "Safe Mode's notice wins over a start failure from before it"
+    );
+    let inspected = bench.manager.inspected();
+    assert!(
+        inspected.iter().all(|plugin| plugin.problems.is_empty()),
+        "no view keeps a start failure from before Safe Mode"
+    );
+    let resumed = bench.manager.exit_safe_mode().unwrap_err();
+    assert!(resumed.contains("storage"), "{resumed}");
+    assert!(listed(&bench.manager, "storage"));
+    app.retire_plugins_v3();
+}
+
+#[test]
+fn reloading_a_turned_off_plugin_leaves_no_lasting_start_failure() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (bench, app) = migration_bench(true);
+    bench.manager.start();
+    assert!(bench.manager.is_running("cli"));
+    let reviewed = bench.manager.official_detail("cli").unwrap().access_hash;
+    let enabled = ardia_ui::plugins::disclosure::AccessToggle::Enabled;
+    assert!(bench.manager.set_toggle("cli", enabled, false, &reviewed));
+    settle(&bench.manager);
+    assert!(!bench.manager.is_running("cli"));
+    assert!(bench.manager.reload("cli").is_err());
+    assert_eq!(
+        shown(&bench.manager),
+        Vec::<String>::new(),
+        "a plugin that's off never shows a start failure"
+    );
+    app.retire_plugins_v3();
+}
+
+#[test]
+fn a_start_refused_by_safe_mode_leaves_no_lasting_start_failure() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (bench, app) = migration_bench(true);
+    bench.manager.start();
+    assert!(bench.manager.is_running("cli"));
+    bench
+        .manager
+        .enter_safe_mode(super::super::safe_mode::SafeModeReason::Inspector);
+    assert!(bench.manager.enable("cli").is_err());
+    let failures = bench
+        .manager
+        .inspected()
+        .into_iter()
+        .find(|inspected| inspected.id == "cli")
+        .unwrap()
+        .problems;
+    assert!(
+        failures.is_empty(),
+        "Safe Mode refusing a start isn't the plugin's failure: {failures:?}"
+    );
+    app.retire_plugins_v3();
+}

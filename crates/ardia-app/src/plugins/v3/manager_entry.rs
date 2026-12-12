@@ -1,6 +1,6 @@
 use super::super::discovery::Found;
 use super::super::grants;
-use super::Running;
+use super::{Manager, Running};
 
 pub(super) struct Entry {
     pub(super) found: Found,
@@ -32,6 +32,37 @@ impl Entry {
             self.failure = None;
         }
         self.found = found;
+    }
+}
+
+impl Manager {
+    pub(super) fn write_book<T>(&self, change: impl FnOnce(&mut grants::GrantBook) -> T) -> T {
+        self.write_book_at(change).0
+    }
+
+    pub(super) fn write_book_at<T>(
+        &self,
+        change: impl FnOnce(&mut grants::GrantBook) -> T,
+    ) -> (T, u64) {
+        let mut book = self.book.lock();
+        let before = book.landed();
+        let changed = change(&mut book);
+        let landed = book.landed();
+        if landed != before {
+            for entry in self.plugins.lock().values_mut() {
+                entry.unsaved.clear();
+            }
+        }
+        (changed, landed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn grants_landed(&self) -> u64 {
+        self.book.lock().landed()
+    }
+
+    pub(super) fn wants_to_run(&self, id: &str) -> bool {
+        !self.refuses_in_safe_mode() && self.effective(id).is_some_and(|grant| grant.enabled)
     }
 }
 

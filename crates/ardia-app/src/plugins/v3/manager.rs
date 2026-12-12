@@ -493,8 +493,8 @@ impl Manager {
         if let Err(problem) = &started
             && !self.closing()
         {
-            if let Some(entry) = self.plugins.lock().get_mut(id)
-                && entry.found.manifest.is_ok()
+            if self.wants_to_run(id)
+                && let Some(entry) = self.plugins.lock().get_mut(id)
             {
                 entry.failure = Some(problem.clone());
             }
@@ -657,7 +657,6 @@ impl Manager {
         let joined = (Arc::clone(&ctx), runtime.clone());
         if let Some(entry) = plugins.get_mut(id) {
             entry.failure = None;
-            entry.unsaved.clear();
             entry.running = Some(Running {
                 ctx,
                 runtime,
