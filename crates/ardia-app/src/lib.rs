@@ -31,6 +31,7 @@ pub mod config_theme;
 pub mod content_blocker;
 pub mod context_menu_share;
 pub mod control_apply;
+pub mod control_apply_closes;
 pub mod control_approvals;
 pub mod control_decide;
 pub mod control_doorbell;
