@@ -424,11 +424,10 @@ fn address_field(c: &Chrome) -> AnyElement {
         .flex()
         .items_center()
         .cursor_pointer()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(c.emit.click(Msg::OpenCommandPanel {
-            new_tab: false,
-            text: None,
-        }))
+        .map(|field| {
+            let open = c.emit.click(Msg::OPEN_COMMAND_BAR);
+            c.ui.address_press.drags_window(field, open)
+        })
         .map(|this| {
             let show_incognito = crate::content::toolbar::incognito_cue_placement(c)
                 == crate::content::toolbar::IncognitoCuePlacement::SidebarAddressField;

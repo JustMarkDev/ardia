@@ -394,20 +394,17 @@ pub fn developer_bar(c: &Chrome, tab: &Tab, width: f32) -> AnyElement {
                         .font_family(crate::look::mono_font())
                         .text_size(px(url_size()))
                         .text_color(ink.text)
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click({
+                        .map(|field| {
                             let emit = c.emit.clone();
-                            move |_, window, cx| {
-                                emit.send(Msg::Count("developer_bar_address_opens"), window, cx);
-                                emit.send(
-                                    Msg::OpenCommandPanel {
-                                        new_tab: false,
-                                        text: None,
-                                    },
-                                    window,
-                                    cx,
-                                );
-                            }
+                            c.ui.address_press
+                                .drags_window(field, move |_, window, cx| {
+                                    emit.send(
+                                        Msg::Count("developer_bar_address_opens"),
+                                        window,
+                                        cx,
+                                    );
+                                    emit.send(Msg::OPEN_COMMAND_BAR, window, cx);
+                                })
                         })
                         .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                             cx.stop_propagation();

@@ -257,6 +257,11 @@ pub enum FindMsg {
 }
 
 impl Msg {
+    pub const OPEN_COMMAND_BAR: Msg = Msg::OpenCommandPanel {
+        new_tab: false,
+        text: None,
+    };
+
     pub fn command(id: &'static str) -> Msg {
         Msg::Command(SharedString::new_static(id))
     }

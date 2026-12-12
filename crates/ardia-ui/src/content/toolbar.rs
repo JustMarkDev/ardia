@@ -902,7 +902,6 @@ fn address(
             c.window.id.as_str().to_owned(),
             tab.id.clone(),
         ))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .absolute()
         .left(px(left))
         .top(px(toolbar::url_field_top(row)))
@@ -930,13 +929,10 @@ fn address(
             })
         })
         .on_hover(move |hovered, window, cx| emit.send(Msg::UrlHover(*hovered), window, cx))
-        .on_click(send_all(
-            c.emit,
-            focus_first(Msg::OpenCommandPanel {
-                new_tab: false,
-                text: None,
-            }),
-        ))
+        .map(|field| {
+            let open = send_all(c.emit, focus_first(Msg::OPEN_COMMAND_BAR));
+            c.ui.address_press.drags_window(field, open)
+        })
         .on_mouse_down(MouseButton::Right, move |event, window, cx| {
             cx.stop_propagation();
             menu_emit.open_url_bar_menu(menu_tab.clone(), event.position, window, cx);
