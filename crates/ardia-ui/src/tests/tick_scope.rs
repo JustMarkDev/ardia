@@ -587,3 +587,52 @@ fn a_redraw_after_a_skipped_change_still_leaves_the_next_tick_to_rebuild_rows(
         "rows are reused only against the state they were built from, whatever was drawn in between ({rows} rows)"
     );
 }
+
+#[test]
+fn the_page_details_comparison_lets_cleared_history_go() {
+    use std::sync::Arc;
+
+    use crate::window::panes::page_details_only;
+
+    let host = crate::mock::MockUiHost::new(Arc::new(ardia_state::BrowserStore::in_memory(
+        crate::mock::fresh_state(),
+        ardia_state::IdGen::with_launch("page-details-history"),
+    )));
+    let store = host.store();
+    let profile = store.snapshot().profile_order[0].clone();
+    let before = store.snapshot();
+    store
+        .dispatch(Action::RecordVisit {
+            profile: profile.clone(),
+            url: "https://github.com/".into(),
+            title: "GitHub".into(),
+            favicon: None,
+        })
+        .unwrap();
+    let after = store.snapshot();
+    let history = Arc::downgrade(after.history_of(&profile).unwrap());
+    store
+        .dispatch(Action::AddBookmark {
+            profile: profile.clone(),
+            parent: None,
+            title: "GitHub".into(),
+            url: "https://github.com/".into(),
+        })
+        .unwrap();
+    let marked = store.snapshot();
+    assert!(page_details_only(&before, &after));
+    assert!(page_details_only(&before, &after));
+    assert!(!page_details_only(&after, &marked));
+    assert!(!page_details_only(&after, &marked));
+    assert!(page_details_only(&before, &after));
+    drop((after, marked));
+    store
+        .dispatch(Action::ClearHistory {
+            profile: profile.clone(),
+            since: None,
+            until: i64::MAX,
+        })
+        .unwrap();
+    assert!(store.snapshot().history_of(&profile).unwrap().is_empty());
+    assert_eq!(history.strong_count(), 0);
+}

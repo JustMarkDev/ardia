@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use ardia_state::tabs::Tab;
 use ardia_state::windows::BrowserWindow;
@@ -35,7 +35,7 @@ pub struct ChromeProps {
     toast_focus: Option<[FocusHandle; 2]>,
 }
 
-type PageDetailsVerdict = (Arc<BrowserState>, Arc<BrowserState>, bool);
+type PageDetailsVerdict = (Weak<BrowserState>, Weak<BrowserState>, bool);
 
 thread_local! {
     static PAGE_DETAILS_ONLY: RefCell<Option<PageDetailsVerdict>> = const { RefCell::new(None) };
@@ -47,7 +47,8 @@ pub(crate) fn page_details_only(before: &Arc<BrowserState>, after: &Arc<BrowserS
     }
     let known = PAGE_DETAILS_ONLY.with_borrow(|verdict| {
         verdict.as_ref().and_then(|(old, new, same)| {
-            (Arc::ptr_eq(old, before) && Arc::ptr_eq(new, after)).then_some(*same)
+            (old.as_ptr() == Arc::as_ptr(before) && new.as_ptr() == Arc::as_ptr(after))
+                .then_some(*same)
         })
     });
     if let Some(same) = known {
@@ -56,7 +57,7 @@ pub(crate) fn page_details_only(before: &Arc<BrowserState>, after: &Arc<BrowserS
     let same = before.same_apart_from_library_and_tabs(after)
         && before.tabs_differ_only_in_page_details(after);
     PAGE_DETAILS_ONLY.with_borrow_mut(|verdict| {
-        *verdict = Some((Arc::clone(before), Arc::clone(after), same));
+        *verdict = Some((Arc::downgrade(before), Arc::downgrade(after), same));
     });
     same
 }
