@@ -311,7 +311,7 @@ function preflightStep() {
   return body.split("\n").map((line) => line.slice(10)).join("\n");
 }
 
-function runPreflightStep({ dryRun, published, alreadyReleased, version = "1.2.3-nightly.2", latest = "v1.2.2", outage = "", fullGpui = true, releaseRuns = "", scheduledRuns = "", runId = "", checkRuns = "1\tcompleted\tsuccess\tGPUI crates", history = () => ({ head: "0".repeat(40), tested: "" }), mainPages = (tested) => [tested] }) {
+function runPreflightStep({ dryRun, published, alreadyReleased, version = "1.2.3-nightly.2", latest = "v1.2.2", outage = "", fullGpui = true, releaseRuns = "", scheduledRuns = "", shepherdRuns = "", runId = "", checkRuns = "1\tcompleted\tsuccess\tGPUI crates", history = () => ({ head: "0".repeat(40), tested: "" }), mainPages = (tested) => [tested] }) {
   const dir = mkdtempSync(join(tmpdir(), "ac-preflight-step-"));
   const { head: sha, tested: testedMain } = history(dir);
   const bin = join(dir, "bin");
@@ -323,7 +323,7 @@ function runPreflightStep({ dryRun, published, alreadyReleased, version = "1.2.3
   stub(join(dir, "engine/engine-key.sh"), "echo 0123456789abcdef0123");
   const checkRunsFile = join(dir, "check-runs.tsv");
   writeFileSync(checkRunsFile, `${checkRuns}\n`);
-  stub(join(bin, "gh"), `case "$*" in ${mainPages(testedMain).map((page, index) => `*workflows/gpui.yml/runs?branch=main*page=${index + 1}" "*) echo "${page}"; exit 0 ;; `).join("")}*workflows/gpui.yml/runs?branch=main*) exit 0 ;; *workflows/gpui.yml/runs*event=push*) echo ${fullGpui ? 1 : 0}; exit 0 ;; *workflows/gpui.yml/runs*) echo 1; exit 0 ;; *workflows/release.yml/runs*) echo "${releaseRuns}"; exit 0 ;; *actions/runs?head_sha=*event=schedule*) printf '%s\\n' ${scheduledRuns}; exit 0 ;; *check-runs*) cat "${checkRunsFile}"; exit 0 ;; esac\ncase "$*" in ${outage || "never-matches"}) echo "HTTP 503: Service Unavailable (https://api.github.com/repos/ardia-browser/ardia/releases)" >&2; exit 1 ;; esac\ncase "$*" in *--json*) echo "${latest}"; exit 0 ;; esac\n${published ? "exit 0" : 'echo "release not found" >&2; exit 1'}`);
+  stub(join(bin, "gh"), `case "$*" in ${mainPages(testedMain).map((page, index) => `*workflows/gpui.yml/runs?branch=main*page=${index + 1}" "*) echo "${page}"; exit 0 ;; `).join("")}*workflows/gpui.yml/runs?branch=main*) exit 0 ;; *workflows/gpui.yml/runs*event=push*) echo ${fullGpui ? 1 : 0}; exit 0 ;; *workflows/gpui.yml/runs*) echo 1; exit 0 ;; *workflows/release.yml/runs*) echo "${releaseRuns}"; exit 0 ;; *workflows/pr-shepherd.yml/runs*) printf '%s\\n' ${shepherdRuns}; exit 0 ;; *actions/runs?head_sha=*event=schedule*) printf '%s\\n' ${scheduledRuns}; exit 0 ;; *check-runs*) cat "${checkRunsFile}"; exit 0 ;; esac\ncase "$*" in ${outage || "never-matches"}) echo "HTTP 503: Service Unavailable (https://api.github.com/repos/ardia-browser/ardia/releases)" >&2; exit 1 ;; esac\ncase "$*" in *--json*) echo "${latest}"; exit 0 ;; esac\n${published ? "exit 0" : 'echo "release not found" >&2; exit 1'}`);
   stub(join(bin, "node"), `out=""; while [ $# -gt 0 ]; do [ "$1" = --values-out ] && out="$2"; shift; done; printf 'release_build=41\\nalready_released=${alreadyReleased}\\n' > "$out"`);
   const result = spawnSync("bash", ["-c", preflightStep()], {
     cwd: dir,
@@ -469,6 +469,35 @@ test("release preflight evaluates only the latest check run per name and ignores
   });
   assert.notEqual(newerRunning.status, 0);
   assert.match(newerRunning.output, /still has checks running: in_progress null GPUI crates/);
+});
+
+test("release preflight ignores the PR shepherd's check runs on gpui_ref from a dispatched run too, and still fails any other dispatched failure (#9016)", () => {
+  const dispatched = runPreflightStep({
+    dryRun: true,
+    published: false,
+    alreadyReleased: "none",
+    shepherdRuns: "9500 9501",
+    checkRuns: [
+      "100\tcompleted\tsuccess\tGPUI crates\thttps://github.com/ardia-browser/ardia/actions/runs/8000/job/1",
+      "500\tcompleted\tfailure\tshepherd\thttps://github.com/ardia-browser/ardia/actions/runs/9500/job/2",
+      "501\tin_progress\tnull\tshepherd\thttps://github.com/ardia-browser/ardia/actions/runs/9501/job/3",
+    ].join("\n"),
+  });
+  assert.equal(dispatched.status, 0, dispatched.output);
+
+  const other = runPreflightStep({
+    dryRun: true,
+    published: false,
+    alreadyReleased: "none",
+    shepherdRuns: "9500",
+    checkRuns: [
+      "100\tcompleted\tsuccess\tGPUI crates\thttps://github.com/ardia-browser/ardia/actions/runs/8000/job/1",
+      "500\tcompleted\tfailure\tshepherd\thttps://github.com/ardia-browser/ardia/actions/runs/9500/job/2",
+      "600\tcompleted\tfailure\tshepherd\thttps://github.com/ardia-browser/ardia/actions/runs/9600/job/4",
+    ].join("\n"),
+  });
+  assert.notEqual(other.status, 0, "a job named shepherd in another workflow's run still counts");
+  assert.match(other.output, /has failed checks: completed failure shepherd/);
 });
 
 test("release preflight ignores every scheduled workflow's check runs on gpui_ref, running or failed, by its run and not its name (#8753)", () => {

@@ -63,7 +63,8 @@ const STALLED_SEARCH_QUERY = `query($search: String!) {
 function describe(node, contexts, complete) {
   const pull = gate.toPull(node, contexts, complete);
   const threads = node.reviewThreads;
-  const unread = Math.max(0, (threads.totalCount || 0) - threads.nodes.length);
+  const read = threads.nodes.filter(Boolean);
+  const unread = Math.max(0, (threads.totalCount || 0) - read.length);
   return {
     ...pull,
     title: node.title,
@@ -75,7 +76,7 @@ function describe(node, contexts, complete) {
     mergeable: node.mergeable,
     author: (node.author && node.author.login) || "",
     autoMerge: Boolean(node.autoMergeRequest),
-    threads: threads.nodes.filter((thread) => !thread.isResolved).length + unread,
+    threads: read.filter((thread) => !thread.isResolved).length + unread,
   };
 }
 
@@ -199,10 +200,11 @@ function mergedBasesQuery(bases) {
 
 function landedBases(bases, data, defaultBranch, repoName) {
   const landed = new Map();
+  const repository = (data && data.repository) || {};
   bases.forEach((base, index) => {
-    const ref = data.repository[`b${index}`];
-    if (!ref || !ref.target) return;
-    const merged = ref.associatedPullRequests.nodes.some((node) => node.baseRefName === defaultBranch && node.headRefOid === ref.target.oid && node.headRepository && node.headRepository.nameWithOwner === repoName);
+    const ref = repository[`b${index}`];
+    if (!ref || !ref.target || !ref.associatedPullRequests) return;
+    const merged = ref.associatedPullRequests.nodes.some((node) => node && node.baseRefName === defaultBranch && node.headRefOid === ref.target.oid && node.headRepository && node.headRepository.nameWithOwner === repoName);
     if (merged) landed.set(base, ref.target.oid);
   });
   return landed;
@@ -277,7 +279,7 @@ async function writeBoard(github, repo, board, expectedSha) {
 
 async function contextsFor(github, repo, node) {
   const pulled = gate.pullFromSweepNode(node);
-  if (pulled) return { contexts: pulled.contexts, complete: true };
+  if (pulled) return { contexts: pulled.contexts, complete: pulled.complete };
   const full = await gate.readPullContexts(github, repo, node.number);
   return full && full.head === node.headRefOid && full.baseOid === (node.baseRefOid || "") ? { contexts: full.contexts, complete: full.complete } : { contexts: [], complete: false };
 }
@@ -295,12 +297,16 @@ async function readPrs(github, repo, now, visualCache) {
   let autoMergeAllowed = false;
   for (let page = 0; page < 50; page += 1) {
     const data = await github.graphql(BOARD_QUERY, { owner: repo.owner, name: repo.repo, cursor });
-    defaultBranch = data.repository.defaultBranchRef.name;
-    mainSha = data.repository.defaultBranchRef.target.oid;
-    autoMergeAllowed = Boolean(data.repository.autoMergeAllowed);
-    const connection = data.repository.pullRequests;
+    const repository = data && data.repository;
+    const branchRef = repository && repository.defaultBranchRef;
+    if (!branchRef || !branchRef.name || !branchRef.target || !branchRef.target.oid) throw new Error("GitHub returned no repository default branch for the board");
+    defaultBranch = branchRef.name;
+    mainSha = branchRef.target.oid;
+    autoMergeAllowed = Boolean(repository.autoMergeAllowed);
+    const connection = gate.pullRequestsOf(data);
     let older = false;
     for (const node of connection.nodes) {
+      if (!node) continue;
       if (now - Date.parse(node.updatedAt) > RECENT_MS) {
         older = true;
         break;
@@ -315,7 +321,7 @@ async function readPrs(github, repo, now, visualCache) {
   for (const hit of (flagged && flagged.search && flagged.search.nodes) || []) {
     if (!hit || seen.has(hit.number)) continue;
     const data = await github.graphql(ONE_PR_QUERY, { owner: repo.owner, name: repo.repo, number: hit.number });
-    const node = data.repository.pullRequest;
+    const node = data && data.repository && data.repository.pullRequest;
     if (!node || node.state !== "OPEN") continue;
     prs.push(await read(node));
     seen.add(hit.number);
@@ -326,17 +332,23 @@ async function readPrs(github, repo, now, visualCache) {
 async function siblingsOutsideRead(github, repo, prs, byHead, visualCache) {
   const greenHeads = [...byHead.keys()].filter((head) => /^[0-9a-f]{40}$/.test(head) && byHead.get(head).every((pr) => gate.evaluate(pr).state === "success"));
   const found = new Map();
+  const unread = new Set();
   for (let start = 0; start < greenHeads.length; start += SIBLING_BATCH) {
     const batch = greenHeads.slice(start, start + SIBLING_BATCH);
     const fields = batch.map((head, index) => `h${index}: object(oid: "${head}") { ... on Commit { associatedPullRequests(first: 20) { nodes { number state isDraft headRefOid ${gate.FACT_FIELDS} labels(first: 100) { totalCount nodes { name } } } } } }`);
     const data = await github.graphql(`query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields.join(" ")} } }`, { owner: repo.owner, name: repo.repo });
+    const repository = data && data.repository;
     batch.forEach((head, index) => {
       const known = new Set(byHead.get(head).map((pr) => pr.number));
-      const commit = data.repository[`h${index}`];
-      const nodes = (commit && commit.associatedPullRequests && commit.associatedPullRequests.nodes) || [];
+      const commit = repository && repository[`h${index}`];
+      const nodes = commit && commit.associatedPullRequests && commit.associatedPullRequests.nodes;
+      if (!Array.isArray(nodes) || !nodes.every(Boolean)) {
+        unread.add(head);
+        return;
+      }
       const extra = nodes
-        .filter((node) => node && node.state === "OPEN" && node.headRefOid === head && !known.has(node.number))
-        .map((node) => ({ number: node.number, head: node.headRefOid, base: node.baseRefName, baseOid: node.baseRefOid || "", isDraft: node.isDraft, labels: node.labels.nodes.map((item) => item.name), labelsComplete: node.labels.totalCount <= node.labels.nodes.length, issue: gate.issueFacts(node), visual: gate.visualFacts(node) }));
+        .filter((node) => node.state === "OPEN" && node.headRefOid === head && !known.has(node.number))
+        .map((node) => ({ number: node.number, head: node.headRefOid, base: node.baseRefName, baseOid: node.baseRefOid || "", isDraft: node.isDraft, labels: node.labels.nodes.filter(Boolean).map((item) => item.name), labelsComplete: node.labels.nodes.every(Boolean) && node.labels.totalCount <= node.labels.nodes.length, issue: gate.issueFacts(node), visual: gate.visualFacts(node) }));
       if (extra.length) found.set(head, extra);
     });
   }
@@ -346,7 +358,7 @@ async function siblingsOutsideRead(github, repo, prs, byHead, visualCache) {
     for (const sibling of extra) resolved.push(await gate.resolveFacts(github, repo, sibling, issueCache, visualCache));
     found.set(head, resolved);
   }
-  return found;
+  return { found, unread };
 }
 
 async function ownedStalledComment(github, repo, number, commentId) {
@@ -444,6 +456,7 @@ async function stillMergeable(github, repo, candidate, defaultBranch) {
 }
 
 async function run({ github, context, core, now = Date.now(), appToken = process.env.LAND_APP_TOKEN || "", dryRun = false, mergeCandidates = mergeMainModule.mergeCandidates }) {
+  github = gate.tolerateIpAllowList(github, (message) => core.warning(message));
   const repo = context.repo;
   const repoName = `${repo.owner}/${repo.repo}`;
   const failures = [];
@@ -465,13 +478,14 @@ async function run({ github, context, core, now = Date.now(), appToken = process
   const team = loadTeam();
   const byHead = new Map();
   for (const pr of prs) byHead.set(pr.head, [...(byHead.get(pr.head) || []), pr]);
-  const unseenSiblings = await siblingsOutsideRead(github, repo, prs, byHead, visualCache);
+  const { found: unseenSiblings, unread: unreadHeads } = await siblingsOutsideRead(github, repo, prs, byHead, visualCache);
   const verdicts = new Map(
     prs.map((pr) => {
       const known = byHead.get(pr.head).map((sibling) => [sibling.number, gate.evaluate(sibling)]);
       const unseen = (unseenSiblings.get(pr.head) || []).map((sibling) => [sibling.number, gate.evaluate({ ...pr, ...sibling })]);
+      const hidden = unreadHeads.has(pr.head) ? [[pr.number, { state: "pending", reasons: [`${gate.HEAD_UNREAD}: GitHub hid a pull request that shares this head`] }]] : [];
       const headContexts = byHead.get(pr.head).flatMap((sibling) => sibling.contexts);
-      return [pr.number, gate.confirmedVerdict(gate.combineVerdicts([...known, ...unseen]), headContexts)];
+      return [pr.number, gate.confirmedVerdict(gate.combineVerdicts([...known, ...unseen, ...hidden]), headContexts)];
     }),
   );
   const actions = [];

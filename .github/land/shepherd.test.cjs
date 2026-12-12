@@ -639,3 +639,126 @@ test("the last check before a JSON merge push needs the land label still on", as
   await shepherd.run({ github, context, core, now: NOW, appToken: "t", mergeCandidates: async ({ candidates, confirm }) => (confirmed.push(await confirm(candidates[0])), []) });
   assert.deepEqual(confirmed, [false]);
 });
+
+const IP_ALLOW_LIST_MESSAGE = "Although you appear to have the correct authorization credentials, the `cursor` organization has an IP allow list enabled, and your IP address is not permitted to access this resource.";
+
+function graphqlResponseError(data, errors) {
+  return Object.assign(new Error(`Request failed due to following response errors:\n${errors.map((item) => ` - ${item.message}`).join("\n")}`), { name: "GraphqlResponseError", data, errors, response: { data, errors } });
+}
+
+function hideAppsBehindIpAllowList(github, extraErrors = () => []) {
+  const answer = github.graphql;
+  github.graphql = async (query, variables) => {
+    const data = await answer(query, variables);
+    const errors = [];
+    const hide = (value, at) => {
+      if (!value || typeof value !== "object") return;
+      if (value.app && value.app.slug === "cursor") {
+        value.app = null;
+        errors.push({ type: "FORBIDDEN", path: [...at, "app"], extensions: { saml_failure: false }, locations: [{ line: 1, column: 1 }], message: IP_ALLOW_LIST_MESSAGE });
+      }
+      for (const [key, child] of Object.entries(value)) hide(child, [...at, Array.isArray(value) ? Number(key) : key]);
+    };
+    hide(data, []);
+    errors.push(...extraErrors(query));
+    if (errors.length) throw graphqlResponseError(data, errors);
+    return data;
+  };
+  return github;
+}
+
+const cursorSuite = { databaseId: 61, status: "COMPLETED", conclusion: "NEUTRAL", app: { slug: "cursor" }, workflowRun: null };
+const cursorRun = { __typename: "CheckRun", databaseId: 6, name: "Cursor Bugbot", status: "COMPLETED", conclusion: "NEUTRAL", title: "", checkSuite: { databaseId: 61, app: { slug: "cursor" }, workflowRun: null } };
+
+function withCursorReview(pull) {
+  pull.commits.nodes[0].commit.checkSuites = { totalCount: 1, nodes: [{ ...cursorSuite }] };
+  pull.commits.nodes[0].commit.statusCheckRollup.contexts.nodes = [...pull.commits.nodes[0].commit.statusCheckRollup.contexts.nodes, { ...cursorRun, checkSuite: { ...cursorRun.checkSuite } }];
+  return pull;
+}
+
+function recordingCore() {
+  const warnings = [];
+  return { warnings, info() {}, warning: (message) => warnings.push(String(message)) };
+}
+
+test("a check suite another organization's IP allow list hides doesn't stop the board, and the rest of the read still lands", async () => {
+  const stalled = withCursorReview(node({ number: 9, updatedAt: ago(10 * 24 * 60), labels: ["vouch:trusted", "land", "stalled"] }));
+  const github = hideAppsBehindIpAllowList(fakeGithub({ pages: [[withCursorReview(node({ number: 1 })), withCursorReview(node({ number: 2, threads: [false] }))]], stalledSearch: [9], singles: { 9: stalled } }));
+  const recorder = recordingCore();
+  const board = await shepherd.run({ github, context, core: recorder, now: NOW, appToken: "" });
+  assert.deepEqual(board.prs.map((entry) => [entry.number, entry.gate]), [[1, "success"], [2, "success"], [9, "success"]]);
+  assert.deepEqual(board.prs.find((entry) => entry.number === 2).stalled, ["1 unresolved review thread"]);
+  assert.deepEqual(github.calls.filter((call) => call.kind === "tree").length, 1);
+  assert.ok(recorder.warnings.length >= 2, recorder.warnings.join("\n"));
+  for (const warning of recorder.warnings) assert.match(warning, /IP allow list/);
+  assert.match(recorder.warnings[0], /repository\.pullRequests\.nodes\.0\.commits\.nodes\.0\.commit\.checkSuites\.nodes\.0\.app/);
+});
+
+test("any GraphQL error other than another organization's IP allow list still stops the shepherd before it writes", async () => {
+  const cases = {
+    "a different FORBIDDEN": () => [{ type: "FORBIDDEN", path: ["repository"], message: "Resource not accessible by integration" }],
+    "an IP allow list error beside a NOT_FOUND": () => [{ type: "NOT_FOUND", path: ["repository", "pullRequests"], message: "Could not resolve to a node" }],
+    "an IP allow list error without a type": () => [{ path: ["repository"], message: IP_ALLOW_LIST_MESSAGE }],
+  };
+  for (const [name, extra] of Object.entries(cases)) {
+    const github = hideAppsBehindIpAllowList(fakeGithub({ pages: [[withCursorReview(node({ number: 1 }))]] }), (query) => (query.includes("pullRequests(states: OPEN") ? extra() : []));
+    await assert.rejects(shepherd.run({ github, context, core: recordingCore(), now: NOW, appToken: "" }), (error) => error.name === "GraphqlResponseError", name);
+    assert.ok(!github.calls.some((call) => call.kind === "tree"), name);
+  }
+  const github = fakeGithub({ pages: [] });
+  github.graphql = async () => {
+    throw graphqlResponseError(undefined, [{ type: "FORBIDDEN", path: ["repository"], message: IP_ALLOW_LIST_MESSAGE }]);
+  };
+  await assert.rejects(shepherd.run({ github, context, core: recordingCore(), now: NOW, appToken: "" }), /IP allow list/);
+});
+
+test("an IP allow list that hides the whole repository is an error, not an empty board", async () => {
+  const github = fakeGithub({ pages: [] });
+  github.graphql = async () => {
+    throw graphqlResponseError({ repository: null }, [{ type: "FORBIDDEN", path: ["repository"], message: IP_ALLOW_LIST_MESSAGE }]);
+  };
+  await assert.rejects(shepherd.run({ github, context, core: recordingCore(), now: NOW, appToken: "" }), /GitHub returned no repository/);
+  assert.ok(!github.calls.some((call) => call.kind === "tree"));
+});
+
+test("pull request, thread and label nodes GitHub nulled are skipped instead of crashing the board", async () => {
+  const pull = node({ number: 1, threads: [false] });
+  pull.reviewThreads.nodes.push(null);
+  pull.labels.nodes.push(null);
+  const github = fakeGithub({ pages: [[null, pull]], stalledSearch: [null, 1] });
+  const board = await shepherd.run({ github, context, core, now: NOW, appToken: "", dryRun: true });
+  assert.deepEqual(board.prs.map((entry) => [entry.number, entry.threads, entry.labels]), [[1, 1, ["vouch:trusted", "land"]]]);
+});
+
+test("a merged base whose pull request GitHub nulled is left for the next run", () => {
+  const data = { repository: { b0: { target: { oid: "tip" }, associatedPullRequests: { nodes: [null, { number: 1, baseRefName: "main", headRefOid: "tip", headRepository: null }] } }, b1: { target: { oid: "tip2" }, associatedPullRequests: null } } };
+  assert.deepEqual([...shepherd.landedBases(["stack/a", "stack/b"], data, "main", "o/r")], []);
+});
+
+test("a check run GitHub nulled keeps the board's verdict pending, never green", async () => {
+  const hidden = node({ number: 1, contexts: [...passing, null] });
+  const board = await shepherd.run({ github: fakeGithub({ pages: [[hidden]] }), context, core, now: NOW, appToken: "", dryRun: true });
+  assert.equal(board.prs[0].gate, "pending");
+});
+
+test("a green head whose sibling read GitHub nulled stays pending on the board instead of passing", async () => {
+  const cases = {
+    repository: (data) => ({ repository: null, ...Object.fromEntries(Object.entries(data).filter(([key]) => key !== "repository")) }),
+    commit: (data) => ({ repository: { ...data.repository, h0: null } }),
+    connection: (data) => ({ repository: { ...data.repository, h0: { associatedPullRequests: null } } }),
+    "pull request": (data) => ({ repository: { ...data.repository, h0: { associatedPullRequests: { nodes: [...data.repository.h0.associatedPullRequests.nodes, null] } } } }),
+  };
+  for (const [name, hide] of Object.entries(cases)) {
+    const github = fakeGithub({ pages: [[node({ number: 1 })]] });
+    const answer = github.graphql;
+    github.graphql = async (query, variables) => {
+      const data = await answer(query, variables);
+      return /h0: object/.test(query) ? hide(data) : data;
+    };
+    const board = await shepherd.run({ github, context, core, now: NOW, appToken: "", dryRun: true });
+    assert.equal(board.prs[0].gate, "pending", name);
+    assert.match(board.prs[0].gateReasons.join("\n"), /hid a pull request that shares this head/, name);
+  }
+  const clean = await shepherd.run({ github: fakeGithub({ pages: [[node({ number: 1 })]] }), context, core, now: NOW, appToken: "", dryRun: true });
+  assert.equal(clean.prs[0].gate, "success");
+});
