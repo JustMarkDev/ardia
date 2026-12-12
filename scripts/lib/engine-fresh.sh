@@ -11,8 +11,8 @@ for layer in ardiacore chromium; do
   "$root/engine/$layer/apply.sh" --check \
     || die "the Chromium tree differs from engine/$layer: run engine/$layer/apply.sh and rebuild chrome_framework"
 done
-newest="$(find "$chromium_src/ardia" "$chromium_src/chrome/browser/ardia" -type f \
-  -newer "$framework_src/Versions/Current/Chromium Framework" -print -quit)"
+newest="$(python3 -I -B "$root/scripts/lib/engine-newer.py" "$framework_src" "$chromium_src")" \
+  || die "couldn't compare the engine sources with the framework (scripts/lib/engine-newer.py)"
 [ -z "$newest" ] || die "$newest is newer than the framework: rebuild chrome_framework (scripts/agent/engine-build, spec/engine/build.md)"
 game="$chromium_src/components/neterror/resources/game/game.html"
 game_now="$(mktemp -d "${TMPDIR:-/tmp}/ac-engine-fresh.XXXXXX")"
@@ -23,7 +23,3 @@ cmp -s "$game_now/game.html" "$game" \
   || die "$game isn't apps/browser/assets/offline-game as it is now: rebuild chrome_framework (scripts/agent/engine-build)"
 [ ! "$game" -nt "$framework_src/Versions/Current/Chromium Framework" ] \
   || die "$game is newer than the framework: rebuild chrome_framework (scripts/agent/engine-build)"
-framework_newest="$(find "$framework_src/Versions/Current/" -type f -exec stat -f '%m %N' {} + | sort -n | tail -1 | cut -d' ' -f2-)"
-newest="$(cd "$chromium_src" && "$root/engine/chromium/apply.sh" --paths | while read -r path; do
-  [ "$path" -nt "$framework_newest" ] && { echo "$path"; break; }; done || true)"
-[ -z "$newest" ] || die "$newest is newer than the framework: rebuild chrome_framework (scripts/agent/engine-build, spec/engine/build.md)"

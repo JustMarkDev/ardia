@@ -59,6 +59,7 @@ jobs:
           scripts/gpui-invariants.test.mjs
           scripts/gpui-ux-invariants.test.mjs
           scripts/benchmarks/desktop/byte-ledger.test.mjs
+          scripts/lib/engine-fresh.test.mjs
           scripts/lib/entry-guards.test.mjs
           scripts/lib/launchservices.test.mjs
           scripts/release/update-tap.test.mjs
