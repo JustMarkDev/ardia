@@ -81,6 +81,19 @@ function rustAdapterImpls(text) {
   });
   return found;
 }
+const rustFileAnalyses = new Map();
+function analyzeRustFile(path, text) {
+  const cached = rustFileAnalyses.get(path);
+  if (cached?.text === text) return cached.analysis;
+  const analysis = {
+    handlers: count(text, RUST_SCRIPT_HANDLER),
+    schemes: count(text, RUST_SCHEME_HANDLER),
+    drops: count(text, RUST_EXTERNAL_DROP),
+    adapters: text.includes("impl") && text.includes("Adapter") ? rustAdapterImpls(text) : [],
+  };
+  rustFileAnalyses.set(path, { text, analysis });
+  return analysis;
+}
 const RUST_SOCKET_AREA = /^\s*area: "([^"\n]*)",/gm;
 const RUST_TABLE_METHOD = /(?:^|\bSocketMethod\s*\{)\s*name:\s*"([^".\n]*)\.[^"\n]*",/gm;
 const RUST_TABLE_DIR = "crates/ardia-app/src/control_ops/";
@@ -114,15 +127,12 @@ function detectedEntries(read = readFromDisk) {
 
   const rustFiles = rustSources(read);
   for (const f of rustFiles) {
-    const text = read(f);
+    const { handlers, schemes, drops, adapters } = analyzeRustFile(f, read(f));
     const file = f.slice(CRATES.length + 1);
-    const handlers = count(text, RUST_SCRIPT_HANDLER);
     if (handlers) add("rust-webkit-handler", file, { count: handlers });
-    const schemes = count(text, RUST_SCHEME_HANDLER);
     if (schemes) add("rust-scheme-handler", file, { count: schemes });
-    const drops = count(text, RUST_EXTERNAL_DROP);
     if (drops) add("rust-external-drop", file, { count: drops });
-    for (const name of rustAdapterImpls(text)) add("rust-sync-adapter", `${file}#${name}`);
+    for (const name of adapters) add("rust-sync-adapter", `${file}#${name}`);
   }
   const tables = rustFiles.filter((f) => f.startsWith(RUST_TABLE_DIR) && /SocketMethod\s*\{/.test(read(f)));
   const areas = [...matches(read(`${CRATES}/ardia-app/src/control_protocol.rs`), RUST_SOCKET_AREA), ...tables.flatMap((f) => matches(read(f), RUST_TABLE_METHOD))];
