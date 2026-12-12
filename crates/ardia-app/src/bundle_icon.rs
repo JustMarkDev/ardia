@@ -273,10 +273,6 @@ pub fn set_custom_icon_flag(bundle: &Path) {
     assert_eq!(set, 0);
 }
 
-pub fn launched_with_custom_icon(bundle: &Path) -> bool {
-    has_custom_icon(bundle) || has_custom_icon_flag(bundle)
-}
-
 pub fn probe_icon(bundle: &Path, decodes: impl Fn(&[u8]) -> bool) -> IconProbe {
     let file = custom_icon_path(bundle);
     let meta = match std::fs::symlink_metadata(&file) {
@@ -1797,10 +1793,8 @@ mod tests {
         let decodes = |_: &[u8]| true;
         assert_eq!(probe_icon(&bundle, decodes), IconProbe::None);
         assert!(!has_custom_icon_flag(&bundle));
-        assert!(!launched_with_custom_icon(&bundle));
         set_custom_icon_flag(&bundle);
         assert!(has_custom_icon_flag(&bundle));
-        assert!(launched_with_custom_icon(&bundle));
         assert_eq!(probe_icon(&bundle, decodes), IconProbe::BareFlag);
         assert_eq!(disk_of_probe(&IconProbe::BareFlag, &[]), Disk::Damaged);
         std::fs::write(custom_icon_path(&bundle), []).unwrap();

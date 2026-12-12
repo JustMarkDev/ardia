@@ -437,6 +437,7 @@ mod platform {
         BundleIconWriter, BundleIdentity, IconDisk, IconIdentity, IconProbe, Pick, Planned,
         Registration, Turn, WRITTEN_KEY,
     };
+    use crate::dock_default::{DefaultDock, LaunchIcon};
 
     fn defaults() -> Option<Retained<AnyObject>> {
         unsafe { msg_send![class!(NSUserDefaults), standardUserDefaults] }
@@ -873,7 +874,7 @@ mod platform {
         })
     }
 
-    static LAUNCHED_WITH_CUSTOM_ICON: AtomicBool = AtomicBool::new(false);
+    static LAUNCH_ICON: LaunchIcon = LaunchIcon::before_launch();
 
     pub const ICON_THEME_KEY: &str = "AppleIconAppearanceTheme";
 
@@ -1006,22 +1007,18 @@ mod platform {
 
     pub fn note_launch() {
         if let Some(path) = bundle_path() {
-            LAUNCHED_WITH_CUSTOM_ICON.store(
-                crate::bundle_icon::launched_with_custom_icon(&path),
-                Ordering::Relaxed,
-            );
+            let written = stored_pairs(WRITTEN_KEY);
+            LAUNCH_ICON.note(DefaultDock::of_bundle(&path, &written, icns_decodes));
         }
     }
 
     pub fn show(id: &str) {
-        if id == "default" {
-            let restored = LAUNCHED_WITH_CUSTOM_ICON
-                .load(Ordering::Relaxed)
-                .then(resource_icon)
-                .flatten();
-            set_app_icon(restored.as_deref());
-        } else {
-            set_app_icon(image_of(id).as_deref());
+        LAUNCH_ICON.note_shown(id);
+        match (id, LAUNCH_ICON.for_default()) {
+            ("default", DefaultDock::LeaveUsersIcon) => {}
+            ("default", DefaultDock::Reset) => set_app_icon(None),
+            ("default", DefaultDock::BundleArtwork) => set_app_icon(resource_icon().as_deref()),
+            _ => set_app_icon(image_of(id).as_deref()),
         }
     }
 
@@ -2078,6 +2075,57 @@ mod tests {
         assert_eq!(writer.state_now("default"), "default");
         assert!(!has_custom_icon_flag(&bundle));
         assert_eq!(platform::probe(&bundle), IconProbe::None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_launch_on_default_leaves_the_users_finder_icon_and_takes_back_only_ardias() {
+        use crate::bundle_icon::{pick_key, set_custom_icon_flag};
+        use crate::dock_default::DefaultDock;
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = dir.path().join("Customised.app");
+        std::fs::create_dir_all(&bundle).unwrap();
+        let pid = std::process::id();
+        let users_key = format!("ACAppIconWritten.TestCustomisedUsers.{pid}");
+        let ours_key = format!("ACAppIconWritten.TestCustomisedOurs.{pid}");
+        let keys = [users_key.clone(), ours_key.clone(), pick_key(&bundle)];
+        forget_defaults(&keys);
+        let ours = platform::test_disk(bundle.clone(), ours_key.clone());
+        let before = DefaultDock::of_bundle(&bundle, &ours.written(), platform::icns_decodes);
+
+        platform::test_writer(bundle.clone(), users_key)
+            .sync("noir", Some("noir"))
+            .expect("sync starts")
+            .join()
+            .unwrap();
+        let users = DefaultDock::of_bundle(&bundle, &ours.written(), platform::icns_decodes);
+
+        platform::test_writer(bundle.clone(), ours_key)
+            .sync("plum", Some("plum"))
+            .expect("sync starts")
+            .join()
+            .unwrap();
+        let ardias = DefaultDock::of_bundle(&bundle, &ours.written(), platform::icns_decodes);
+
+        let flagged = dir.path().join("Flagged.app");
+        std::fs::create_dir_all(&flagged).unwrap();
+        set_custom_icon_flag(&flagged);
+        let bare_flag = DefaultDock::of_bundle(&flagged, &ours.written(), platform::icns_decodes);
+
+        let broken = dir.path().join("BrokenIcns.app");
+        std::fs::create_dir_all(&broken).unwrap();
+        let icon = crate::bundle_icon::custom_icon_path(&broken);
+        std::fs::write(&icon, []).unwrap();
+        let mut fork = icon.into_os_string();
+        fork.push("/..namedfork/rsrc");
+        std::fs::write(fork, b"....icnsBAD.....icns").unwrap();
+        let broken_icns = DefaultDock::of_bundle(&broken, &[], platform::icns_decodes);
+        forget_defaults(&keys);
+        assert_eq!(before, DefaultDock::Reset);
+        assert_eq!(users, DefaultDock::LeaveUsersIcon);
+        assert_eq!(ardias, DefaultDock::BundleArtwork);
+        assert_eq!(bare_flag, DefaultDock::BundleArtwork);
+        assert_eq!(broken_icns, DefaultDock::BundleArtwork);
     }
 
     #[cfg(target_os = "macos")]
