@@ -272,8 +272,10 @@ those is the lock's own 75-77, so a failed step is never retried or reported as 
 its process group stops every job it started (INT, then TERM, then KILL), then stops the app instances its jobs launched, and the lock stays held until all of them have exited. Jobs run with
 `TMPDIR` set to a scratch folder of the run's own (`/tmp/ac-gate.XXXXXX`, which also holds the ratchet's report in
 `ac-ratchet/`), and the benches keep their data in `<out>/prep` and each round's folder, so every instance they launch
-has `ARDIA_DATA_DIR` or `HOME` inside one of those. `bench-sweep.mjs` stops exactly those: it reads each process's
-environment just before each SIGTERM and SIGKILL and never matches on executable or pid. When some still run, the
+has `ARDIA_DATA_DIR` or `HOME` inside one of those. `bench-sweep.mjs` checks those markers again before each SIGTERM
+and SIGKILL. It reads the environment from `/proc` on Linux and via `python3` and `KERN_PROCARGS2` on macOS.
+Both preserve spaces in folder names. A process can disappear between checks. If the macOS helper fails or the
+entire scan yields no readable environments, `bench-sweep.mjs` reports the error and exits 1. When some still run, the
 gate exits 71, whatever the verdict. Each run's bookkeeping folder, `<out>/.run.XXXXXX` (the worker's pid, each job's
 group marker, the marker folders), is removed at the end unless cleanup failed, and a second gate on the same `--out`
 touches nothing of a running one before it holds the lock. A round also records each side's build identity and the

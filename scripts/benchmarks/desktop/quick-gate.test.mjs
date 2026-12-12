@@ -19,7 +19,7 @@ case "$1" in
   */gate-verdict.mjs) printf '%s' "$QG_VERDICT"; exit "\${QG_VERDICT_STATUS:-0}" ;;
   */bench-sweep.mjs) [ -z "$QG_REAL_SWEEP" ] || exec "$QG_NODE" "$@"; exit "\${QG_SWEEP_STATUS:-0}" ;;
 esac
-[ -e "$QG_ARGS" ] || printf '%s\\n' "$@" > "$QG_ARGS"
+[ -e "$QG_ARGS" ] || printf '%s\\0' "$@" > "$QG_ARGS"
 case "$*" in
   *"--only prepare"*) stage=prepare ;;
   *--prepared*) stage=round ;;
@@ -142,7 +142,7 @@ function withGate({ version = "0.2.51-nightly.2", archive = null, args = () => [
       timeout: 60_000,
       env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, QUICK_GATE_LOCKED: "1", QG_ARGS: benchArgs, QG_NODE: process.execPath, ...env },
     });
-    const prepArgs = existsSync(benchArgs) ? readFileSync(benchArgs, "utf8").split("\n") : null;
+    const prepArgs = existsSync(benchArgs) ? readFileSync(benchArgs, "utf8").split("\0") : null;
     const prep = prepArgs && prepArgs[prepArgs.indexOf("--out") + 1];
     const scratchOuts = existsSync(join(home, "ardia-scratch")) ? readdirSync(join(home, "ardia-scratch")) : [];
     return inspect({ ...ctx, run, prep, scratchOuts, log: `${run.stdout}${run.stderr}` });
@@ -185,13 +185,11 @@ test("a release .zip or .dmg names the default --out from its file name, without
   });
 });
 
-test("an --out holding whitespace is refused before anything is prepared, since a cancel's sweep couldn't find its apps", macOnly, () => {
-  for (const dir of ["qg test", "qg\ttab"]) {
+test("prepare receives the exact --out path with whitespace, quotes and glob characters", macOnly, () => {
+  for (const dir of ["qg test", "qg\ttab", "qg ' \" $*?[a]\\", "qg test\n"]) {
     withGate({ args: ({ scratch }) => ["--out", join(scratch, dir)] }, ({ run, prep, scratch, log }) => {
-      assert.equal(run.status, 64, `${JSON.stringify(dir)}: ${log}`);
-      assert.match(run.stderr, /holds whitespace: bench-sweep\.mjs finds a cancelled gate's app instances/);
-      assert.equal(prep, null);
-      assert.ok(!existsSync(join(scratch, dir)), `${JSON.stringify(dir)} was created before it was refused`);
+      assert.equal(run.status, 12, `${JSON.stringify(dir)}: ${log}`);
+      assert.equal(prep, join(realpathSync(scratch), dir, "prep"), `${JSON.stringify(dir)}: ${log}`);
     });
   }
 });
@@ -412,7 +410,7 @@ test("a sweep that fails after a signal is reported and the gate still exits wit
 
 test("the real bench-sweep stops an app the bench launched outside its group before a cancelled gate exits", macOnly, async () => {
   const env = (scratch) => ({ QG_HANG_IN: "round", QG_APP_DATA: join(scratch, "o/round1/candidate/data/quick-1"), QG_APP_PID: join(scratch, "app.pid") });
-  await withCancellableGate({ prefix: "/tmp/qga-", realSweep: true, env }, async (ctx, gate) => {
+  await withCancellableGate({ prefix: "/tmp/qga test-", realSweep: true, env }, async (ctx, gate) => {
     const app = await ctx.started(join(ctx.scratch, "app.pid"));
     const bench = await ctx.started();
     assert.notEqual(execFileSync("ps", ["-o", "pgid=", "-p", String(app)], { encoding: "utf8" }).trim(), execFileSync("ps", ["-o", "pgid=", "-p", String(bench)], { encoding: "utf8" }).trim(), "the app shares the bench's group, so this proves nothing about the sweep");
@@ -427,7 +425,7 @@ test("the real bench-sweep stops an app the bench launched outside its group bef
 test("a ^C or tool timeout that signals the whole locked command keeps perflab held until the quitting bench is gone", macOnly, async () => {
   for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
     const env = (scratch) => ({ QG_HANG_IN: "round", QG_QUIT_WHEN: join(scratch, "bench-may-quit") });
-    await withCancellableGate({ prefix: "/tmp/qgl-", underLock: true, env }, async (ctx, gate) => {
+    await withCancellableGate({ prefix: "/tmp/qgl test-", underLock: true, env }, async (ctx, gate) => {
       const release = join(ctx.scratch, "bench-may-quit");
       const bench = await ctx.started();
       assert.equal(ctx.lockState(), "busy", `${signal}: the gate runs without holding perflab`);

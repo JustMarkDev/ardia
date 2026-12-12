@@ -11,7 +11,9 @@
 // one, so it is never signalled. A --under that is shallower than two folders, a shared temporary folder, or the
 // home folder or one above it is refused (exit 64): it could hold someone else's instances. The environment is read again just before every signal (SIGTERM, then SIGKILL after
 // --quit-secs, default 15), and this process and its ancestors are never candidates. Exit 0 once none is left, 1 when
-// some are still there after --kill-secs (default 5) more, listed on stdout.
+// some are still there after --kill-secs (default 5) more, listed on stdout, or when the environments can't be read at
+// all. On Linux they come from /proc/<pid>/environ; on macOS from the kernel's KERN_PROCARGS2 through python3, because
+// `ps -E` joins the environment with spaces, so a folder with a space in its name can't be told from the next variable.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -21,6 +23,25 @@ import { parseArgs } from "node:util";
 import { isAlive } from "../../lib/pid.mjs";
 
 const MARKER_VARIABLES = ["ARDIA_DATA_DIR", "HOME"];
+
+const PROCARGS2_HELPER = `import base64, ctypes, sys
+CTL_KERN, KERN_PROCARGS2 = 1, 49
+libc = ctypes.CDLL(None, use_errno=True)
+libc.sysctl.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_uint, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t]
+def procargs2(pid):
+    mib = (ctypes.c_int * 3)(CTL_KERN, KERN_PROCARGS2, pid)
+    size = ctypes.c_size_t(0)
+    if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0 or size.value == 0:
+        return None
+    buf = ctypes.create_string_buffer(size.value)
+    if libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) != 0:
+        return None
+    return ctypes.string_at(buf, size.value)
+for arg in sys.argv[1:]:
+    raw = procargs2(int(arg))
+    if raw:
+        print(arg, base64.b64encode(raw).decode())
+`;
 
 const real = (dir) => {
   try {
@@ -67,10 +88,46 @@ export function markedBy(env, dirs) {
   return MARKER_VARIABLES.some((name) => typeof env[name] === "string" && env[name].startsWith("/") && (insideAny(env[name], dirs) || insideAny(canonical(env[name]), dirs)));
 }
 
-function parsePsEnvironment(line) {
+export function decodeProcArgs2(bytes) {
+  if (bytes.length < 4) return null;
+  let argc = bytes.readInt32LE(0);
+  if (argc < 0) return null;
+  let at = bytes.indexOf(0, 4);
+  if (at === -1) return null;
+  while (at < bytes.length && bytes[at] === 0) at++;
+  for (; argc > 0; argc--) {
+    const end = bytes.indexOf(0, at);
+    if (at >= bytes.length || end === -1) return null;
+    at = end + 1;
+  }
   const env = {};
-  for (const m of line.matchAll(/(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=(\S*)/g)) env[m[1]] = m[2];
+  while (at < bytes.length && bytes[at] !== 0) {
+    const end = bytes.indexOf(0, at);
+    if (end === -1) return null;
+    const entry = bytes.toString("utf8", at, end);
+    const equals = entry.indexOf("=");
+    if (equals > 0) env[entry.slice(0, equals)] = entry.slice(equals + 1);
+    at = end + 1;
+  }
   return env;
+}
+
+export function readProcArgs2(pids, python = "python3") {
+  const read = new Map();
+  if (!pids.length) return read;
+  let output;
+  try {
+    output = execFileSync(python, ["-I", "-c", PROCARGS2_HELPER, ...pids.map(String)], { encoding: "utf8", maxBuffer: 256 << 20, stdio: ["ignore", "pipe", "pipe"] });
+  } catch (error) {
+    const reason = String(error.stderr ?? "").trim().split("\n").at(-1) || error.message;
+    throw new Error(`bench-sweep: couldn't read process environments with ${python}: ${reason}`);
+  }
+  for (const line of output.split("\n")) {
+    const [pid, encoded] = line.split(" ");
+    const env = encoded ? decodeProcArgs2(Buffer.from(encoded, "base64")) : null;
+    if (env) read.set(+pid, env);
+  }
+  return read;
 }
 
 export function environmentOf(pid) {
@@ -81,18 +138,15 @@ export function environmentOf(pid) {
       return null;
     }
   }
-  try {
-    const line = execFileSync("ps", ["-E", "-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-    return line.trim() ? parsePsEnvironment(line) : null;
-  } catch {
-    return null;
-  }
+  return readProcArgs2([pid]).get(pid) ?? null;
 }
 
 function environments() {
   if (process.platform === "linux") return readdirSync("/proc").filter((n) => /^\d+$/.test(n)).map((n) => [+n, environmentOf(+n)]);
-  const out = execFileSync("ps", ["-axE", "-ww", "-o", "pid=,command="], { encoding: "utf8", maxBuffer: 256 << 20, stdio: ["ignore", "pipe", "ignore"] });
-  return out.split("\n").map((l) => l.match(/^\s*(\d+)\s(.*)$/)).filter(Boolean).map(([, pid, rest]) => [+pid, parsePsEnvironment(rest)]);
+  const pids = execFileSync("ps", ["-axo", "pid="], { encoding: "utf8", maxBuffer: 256 << 20, stdio: ["ignore", "pipe", "ignore"] }).split("\n").map((l) => +l.trim()).filter((pid) => pid > 0);
+  const read = readProcArgs2(pids);
+  if (!read.size) throw new Error("bench-sweep: couldn't read any process environments with KERN_PROCARGS2");
+  return pids.map((pid) => [pid, read.get(pid) ?? null]);
 }
 
 export function parentOf(pid) {
@@ -198,4 +252,9 @@ async function main() {
   process.exit(left.length ? 1 : 0);
 }
 
-if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) main();
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  main().catch((error) => {
+    console.log(error.message);
+    process.exit(1);
+  });
+}
