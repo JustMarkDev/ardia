@@ -73,36 +73,93 @@ jobs:
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    env:
+      ANDROID_SDK_PACKAGES: platforms;android-37.0 build-tools;37.0.0 ndk;27.1.12297006 cmake;3.22.1
     steps:
-      - name: Parallel checkout
-        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+      - name: Prepare GitHub Ubuntu for Android
+        id: prepare
+        run: |
+          set -euo pipefail
+          if [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ] || [ "${ImageOS:-}" != ubuntu24 ]; then
+            exit 0
+          fi
+          echo "tune=true" >> "$GITHUB_OUTPUT"
+          sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+          free_gb=$(df -BG --output=avail / | awk 'NR == 2 { gsub(/G/, ""); print }')
+          echo "Free space before checkout: ${free_gb} GB" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$free_gb" -lt 25 ]; then
+            for dir in /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost; do
+              sudo rm -rf "$dir" &
+            done
+            wait
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - uses: ./.github/actions/tune-runner
+        if: steps.prepare.outputs.tune == 'true'
         with:
           eatmydata: "true"
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: The Android SDK parts the build pins (installing in the background)
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          [ -d "$sdk" ] || { echo "::error::no Android SDK at ANDROID_HOME"; exit 1; }
+          status="$RUNNER_TEMP/android-sdk.status"
+          rm -f "$status"
+          installed() {
+            local dir="$sdk/${1//;//}" probe
+            case "$1" in
+              platforms\;*) probe=android.jar ;;
+              build-tools\;*) probe=aapt2 ;;
+              ndk\;*) probe=toolchains/llvm/prebuilt/linux-x86_64/bin/clang ;;
+              cmake\;*) probe=bin/cmake ;;
+              *) return 1 ;;
+            esac
+            grep -qF "path=\"$1\"" "$dir/package.xml" 2>/dev/null || return 1
+            [ -s "$dir/$probe" ] && { [ "$probe" = android.jar ] || [ -x "$dir/$probe" ]; }
+          }
+          missing=()
+          for package in $ANDROID_SDK_PACKAGES; do
+            if installed "$package"; then echo "$package: already installed"; else missing+=("$package"); fi
+          done
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo 0 > "$status"
+            exit 0
+          fi
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$manager" ] || manager=$(command -v sdkmanager)
+          echo "Installing ${missing[*]} in the background"
+          nohup bash -c '
+            manager=$1 status=$2
+            shift 2
+            started=$SECONDS
+            { yes | "$manager" --licenses > /dev/null || true; } && "$manager" --install "$@" > /dev/null
+            code=$?
+            echo "sdkmanager exited $code after $((SECONDS - started)) s"
+            echo "$code" > "$status.tmp" && mv "$status.tmp" "$status"
+          ' sdk-install "$manager" "$status" "${missing[@]}" > "$RUNNER_TEMP/android-sdk.log" 2>&1 < /dev/null &
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
           cache: pnpm
           cache-dependency-path: apps/phone/pnpm-lock.yaml
-      - name: Room for the build
-        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
-        with:
-          distribution: temurin
-          java-version: 17
       - id: gradle-key
-        run: echo "key=gradle-phone-${{ hashFiles('apps/phone/android/gradle/wrapper/gradle-wrapper.properties', 'apps/phone/android/**/*.gradle', 'packages/phone/android/build.gradle', 'apps/phone/pnpm-lock.yaml') }}" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "key=gradle-phone-${{ hashFiles('apps/phone/android/gradle/wrapper/gradle-wrapper.properties', 'apps/phone/android/**/*.gradle', 'packages/phone/android/build.gradle', 'apps/phone/pnpm-lock.yaml') }}" >> "$GITHUB_OUTPUT"
+          echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
       - id: gradle
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ steps.gradle-key.outputs.key }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('main-{0}', github.sha) }}
+          key: ${{ steps.gradle-key.outputs.key }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('main-{0}', steps.gradle-key.outputs.day) }}
           restore-keys: |
             ${{ steps.gradle-key.outputs.key }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'main' }}-
             ${{ steps.gradle-key.outputs.key }}-main-
@@ -114,17 +171,21 @@ jobs:
           path: ~/.m2/repository/org/robolectric
           key: robolectric-android-all-${{ hashFiles('apps/phone/android/**/*.gradle', 'packages/phone/android/build.gradle', 'apps/phone/android/**/robolectric.properties', 'packages/phone/android/**/robolectric.properties') }}
           restore-keys: robolectric-android-all-
-      - name: The Android SDK parts the build pins
-        run: |
-          set -euo pipefail
-          manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          [ -x "$manager" ] || manager=$(command -v sdkmanager)
-          yes | "$manager" --licenses > /dev/null || true
-          "$manager" --install "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1" > /dev/null
-      - name: Talk to Me's engine (Phonon, built from source or restored)
-        uses: ./.github/actions/phonon-android
       - name: The phone app's dependencies
         run: (cd apps/phone && pnpm install --frozen-lockfile)
+      - name: Wait for the Android SDK parts
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          status="$RUNNER_TEMP/android-sdk.status"
+          deadline=$((SECONDS + 840))
+          until [ -s "$status" ] || (( SECONDS >= deadline )); do sleep 1; done
+          [ ! -s "$RUNNER_TEMP/android-sdk.log" ] || cat "$RUNNER_TEMP/android-sdk.log"
+          [ -s "$status" ] || { echo "::error::sdkmanager did not finish installing $ANDROID_SDK_PACKAGES within 14 minutes"; exit 1; }
+          code=$(cat "$status")
+          [ "$code" = 0 ] || { echo "::error::sdkmanager failed installing $ANDROID_SDK_PACKAGES (exit $code)"; exit 1; }
+      - name: Talk to Me's engine (Phonon, built from source or restored)
+        uses: ./.github/actions/phonon-android
       - name: Kotlin unit tests (the native module, the app, the design module)
         working-directory: apps/phone/android
         env:
@@ -132,13 +193,13 @@ jobs:
           EXPO_PUBLIC_ARDIA_LAB: "true"
           JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2 -Drobolectric.dependency.repo.id=google-maven-central-mirror
         run: ./gradlew -PardiaLab=true --no-daemon --build-cache --parallel :ardia-phone-native:testDebugUnitTest :app:testDebugUnitTest :ardia-design:testDebugUnitTest --continue --console=plain
-      - if: ${{ !cancelled() && steps.gradle.outputs.cache-hit != 'true' && (github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(steps.gradle.outputs.cache-matched-key, format('{0}-', steps.gradle-key.outputs.key)))) }}
+      - if: ${{ success() && steps.gradle.outputs.cache-hit != 'true' && (github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(steps.gradle.outputs.cache-matched-key, format('{0}-', steps.gradle-key.outputs.key)))) }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ steps.gradle-key.outputs.key }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('main-{0}', github.sha) }}
+          key: ${{ steps.gradle-key.outputs.key }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('main-{0}', steps.gradle-key.outputs.day) }}
       - if: ${{ !cancelled() && steps.robolectric.outputs.cache-hit != 'true' && github.event_name == 'push' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

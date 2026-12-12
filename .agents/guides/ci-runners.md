@@ -17,8 +17,11 @@ Linux jobs pin `ubuntu-24.04`, the release Blacksmith's `ubuntu-2404` image mirr
 26.04 now, whose system binaries link libraries the Linux packaging tests don't map (`libselinux.so.1`,
 `libsystemd.so.0`). `ubuntu-latest` and `macos-15` stay allowed for a job that has been checked on them.
 
-Android's Gradle runs take the runner's core count (no fixed `--max-workers`), and the Android jobs free disk first as
-the lab APK job always has. Jobs that moved from bigger Blacksmith machines have longer `timeout-minutes` to match.
+Android's Gradle runs use the runner's core count (no fixed `--max-workers`). In `android.yml`, only GitHub-hosted
+Ubuntu 24.04 runners run the shared tuning action and remove unused toolchains when free space falls below 25 GB.
+The job checks each pinned SDK package's metadata and a required file. It installs missing components while the
+dependency caches restore and waits for completion before Phonon and Gradle.
+Jobs that moved from bigger Blacksmith machines have longer `timeout-minutes` to match.
 The GPUI and Linux build jobs run `scripts/ci/free-disk.sh` first, which deletes unused toolchains only when `/` has
 under 40 GB free (the image had 88 GB in December 2026). The GPUI macOS jobs stay on Blacksmith: on `macos-26`'s
 three cores a cold run took 67 minutes, and the org's Team plan runs at most 5 GitHub macOS jobs at once. On
@@ -79,13 +82,13 @@ execution environment.
 
 - Turborepo's remote cache is on for the org (Blacksmith Settings › Caching) and reaches only Blacksmith jobs; on
   GitHub's runners `pnpm typecheck` and the turbo test tasks run in full.
-- The Android job runs Gradle with `--build-cache`. Pushes to `main` save `~/.gradle` under the build files' hash plus
-  the commit, and pull requests restore the newest one, so unchanged modules and their unit tests come from the cache.
+- The Android job runs Gradle with `--build-cache`. Successful pushes to `main` save Gradle caches and the wrapper
+  once per build file hash per UTC day. Pull requests prefer the newest matching main cache after their own.
 - Robolectric downloads its `android-all-instrumented` jars at test time, and `repo1.maven.org` answers GitHub-hosted
   runners' shared IPs with HTTP 429. So the Android job points it at Google's Maven Central mirror
   (`JAVA_TOOL_OPTIONS=-Drobolectric.dependency.repo.url=...`; Gradle doesn't pass `-D` to the forked test JVMs, but
   they inherit the environment) and caches `~/.m2/repository/org/robolectric` under `robolectric-android-all-<build
-  files hash>`. Only pushes to `main` save it.
+  files hash>`, restoring the newest one when the hash changes. Only pushes to `main` save it.
 - `core-rs` keeps its Cargo registry and `target` in the Actions cache, keyed by the toolchain and lockfiles.
 - The GPUI jobs keep their Cargo registry and `target` through `.github/actions/rust-env` and `rust-cache-save`, keyed
   `<prefix>-rust-<toolchain>-{main-<lockfiles hash>-<UTC day or commit> | pr-<N>-<lockfiles hash>}`. A run restores
