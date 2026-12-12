@@ -18,7 +18,7 @@ use crate::msg::{Emit, Msg};
 use crate::pages::links::{OpenMode, open_mode_for, open_url};
 use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::controls::{
-    ButtonKind, MenuRow, PillButton, PushButton, glass_panel, popover, separator, shadow,
+    ButtonKind, MenuRow, PillButton, PushButton, glass_panel, popover, separator, shadow, tooltip,
 };
 use crate::primitives::favicon::{favicon_of, render_favicon};
 use crate::primitives::glass_states::{
@@ -27,6 +27,7 @@ use crate::primitives::glass_states::{
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::tokens::capsule;
 use crate::scale::px;
+use crate::window::agent_mark::agent_mark;
 use crate::window::chrome::Chrome;
 use crate::window::layout::{ChromeLayout, Rect};
 use crate::window::motion::{Curve, Motion};
@@ -1665,13 +1666,12 @@ fn loading_glow(c: &Chrome, page: Rect, frame: LoadFrame) -> AnyElement {
 
 fn control_pill_badge(c: &Chrome, control: &ProgramControl, line: &str) -> AnyElement {
     let p = *c.p;
-    let app_icon = control
-        .caller
-        .as_ref()
+    let caller = control.caller.as_ref();
+    let app_icon = caller
         .and_then(|caller| caller.app.as_deref())
         .and_then(|app| c.host.file_icon(app, CONTROL_DOT));
-    let badge: AnyElement = match app_icon {
-        Some(image) => div()
+    let badge: AnyElement = if let Some(image) = app_icon {
+        div()
             .debug_selector(|| "control-pill-app-icon".into())
             .size(px(CONTROL_DOT))
             .rounded(px(4.0))
@@ -1681,8 +1681,11 @@ fn control_pill_badge(c: &Chrome, control: &ProgramControl, line: &str) -> AnyEl
                     .size(px(CONTROL_DOT))
                     .object_fit(gpui::ObjectFit::Contain),
             )
-            .into_any_element(),
-        None => div()
+            .into_any_element()
+    } else if let Some(mark) = caller.and_then(|caller| agent_mark(&caller.name, p.text)) {
+        mark
+    } else {
+        div()
             .size(px(CONTROL_DOT))
             .rounded_full()
             .bg(p.text)
@@ -1694,7 +1697,7 @@ fn control_pill_badge(c: &Chrome, control: &ProgramControl, line: &str) -> AnyEl
                     .weight(SymbolWeight::Bold)
                     .centres_ink(),
             )
-            .into_any_element(),
+            .into_any_element()
     };
     div()
         .id("control-pill-icon")
@@ -1705,10 +1708,7 @@ fn control_pill_badge(c: &Chrome, control: &ProgramControl, line: &str) -> AnyEl
         .flex()
         .items_center()
         .justify_center()
-        .tooltip(crate::primitives::controls::tooltip(
-            SharedString::from(line.to_owned()),
-            &p,
-        ))
+        .tooltip(tooltip(line.to_owned().into(), &p))
         .child(badge)
         .into_any_element()
 }
