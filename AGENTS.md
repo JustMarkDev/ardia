@@ -67,4 +67,4 @@ Load the relevant guide or skill on demand before starting work in that area:
 - `assets/brand/`: Ardia brand marks and icon build scripts.
 - `apps/phone/`, `packages/phone/`: Expo iOS + Android apps (`apps/phone/AGENTS.md`, `ARCHITECTURE.md`) and native Swift/Kotlin modules.
 - `apps/browser/` (conventions, boundaries, official-plugins pin), `packages/{ardiacore,core,core-rs,import,sync}`: shared cores, sync, and engine helper scripts.
-- `apps/site/` (`ardia.dev`, with release notes in `src/content/release-notes/`), `apps/docs/` (`docs.ardia.dev`), `apps/dashboard/`, `apps/videos/`, `infra/`, `extras/`, `scripts/`, `patches/`, `version.env`.
+- `apps/site/` (`ardia.dev`, with release notes in `src/content/release-notes/`), `apps/docs/` (`ardia.dev/docs`), `apps/dashboard/`, `apps/videos/`, `infra/`, `extras/`, `scripts/`, `patches/`, `version.env`.

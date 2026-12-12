@@ -5,6 +5,7 @@ export const SERVICES = {
   feedback: "ardia-feedback",
   feedbackObjects: "ardia-feedback-objects",
   bot: "ardia-discord-bot",
+  docs: "ardia-docs",
   vault: "ardia-vault",
   vaultDb: "ardia-vault-db",
 } as const;

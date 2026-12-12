@@ -15,6 +15,8 @@ on:
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - "patches/**"
+      - "infra/docs/**"
+      - "apps/docs/**"
       - "infra/dashboard/**"
       - "apps/dashboard/**"
       - "packages/core/src/anonymousIdentity.ts"
@@ -27,7 +29,7 @@ on:
       service:
         description: Deploy this one now, changed or not
         type: choice
-        options: [site, dashboard, telemetry]
+        options: [site, docs, dashboard, telemetry]
 
 permissions:
   contents: read
@@ -40,6 +42,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       site: ${{ steps.filter.outputs.site == 'true' || inputs.service == 'site' }}
+      docs: ${{ steps.filter.outputs.docs == 'true' || inputs.service == 'docs' }}
       dashboard: ${{ steps.filter.outputs.dashboard == 'true' || inputs.service == 'dashboard' }}
       telemetry-group: ${{ steps.filter.outputs.telemetry-group == 'true' || inputs.service == 'telemetry' }}
       clickhouse: ${{ steps.filter.outputs.clickhouse }}
@@ -63,6 +66,9 @@ jobs:
               - "pnpm-lock.yaml"
               - "pnpm-workspace.yaml"
               - "patches/**"
+            docs:
+              - "infra/docs/**"
+              - "apps/docs/**"
             dashboard:
               - "infra/dashboard/**"
               - "apps/dashboard/**"
@@ -102,7 +108,8 @@ jobs:
           retention-days: 1
 
   site:
-    needs: site-build
+    needs: [site-build, docs]
+    if: always() && needs.site-build.result == 'success' && (needs.docs.result == 'success' || needs.docs.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:
@@ -119,6 +126,24 @@ jobs:
           node-version: 24
       - run: npm ci --prefix infra/hexclave-cli --ignore-scripts --no-audit --no-fund
       - run: infra/site/deploy.sh deploy
+        env:
+          HEXCLAVE_SECRET_SERVER_KEY: ${{ secrets.HEXCLAVE_SECRET_SERVER_KEY }}
+
+  docs:
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: deploy-docs
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - run: npm ci --prefix infra/hexclave-cli --ignore-scripts --no-audit --no-fund
+      - run: infra/docs/deploy.sh
         env:
           HEXCLAVE_SECRET_SERVER_KEY: ${{ secrets.HEXCLAVE_SECRET_SERVER_KEY }}
 

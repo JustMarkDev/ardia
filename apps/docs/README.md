@@ -50,21 +50,17 @@ order: 2
 
 `category` and `categoryOrder` place the page in the sidebar, and `order` sorts it within its category. Icons are [Lucide](https://lucide.dev/icons) names. Built-in components such as `Callout`, `Steps`, `Tabs`, `Cards` and `Accordion` work without imports; see the [Doccupine docs](https://docs.doccupine.com) for each one.
 
-## Deploy on Vercel
+## Deploy on Hexclave
 
-Create a Vercel project from this repository with these settings:
+The docs app deploys as a private Hexclave service (`ardia-docs` in `infra/docs/`) and is served at `https://ardia.dev/docs` through `infra/site/nginx.conf`.
 
-| Setting          | Value                                                              |
-| ---------------- | ------------------------------------------------------------------ |
-| Root Directory   | `apps/docs`                                                        |
-| Framework Preset | Next.js                                                            |
-| Install Command  | `npm install && npx doccupine build && cd nextjs-app && npm install` |
-| Build Command    | `cd nextjs-app && npx next build`                                  |
-| Output Directory | `nextjs-app/.next`                                                 |
+`.github/workflows/deploy.yml` builds and deploys it on pushes to `main` touching `apps/docs/**` or `infra/docs/**`. To deploy manually:
 
-Leave the Development Command as it is.
+```bash
+infra/docs/deploy.sh
+```
 
-- The install step installs Doccupine, generates the Next.js app into `nextjs-app/`, then installs that app's dependencies. The build step builds it.
-- `npx doccupine build` uses the version pinned in `package.json`, so a deploy builds the same site you see locally. To update Doccupine, change the version in `package.json`, run `npm install`, check the site locally, and commit both files.
-- Set the production domain in Vercel and keep `url` in `config.json` the same. The sitemap, `robots.txt` and `llms.txt` use it.
-- No environment variables are needed.
+- `infra/docs/Dockerfile` installs Doccupine (`0.1.6`), generates `nextjs-app/`, runs `scripts/prepare-subpath.mjs /docs` to configure Next.js `basePath: "/docs"` and `output: "standalone"`, and builds the Next.js server.
+- `config.json` keeps `"url": "https://ardia.dev/docs"` so the sitemap, `robots.txt`, `llms.txt`, and `.well-known/mcp.json` point at `/docs`.
+- To update Doccupine, change the version in `package.json`, run `npm install`, run `node --test scripts/prepare-subpath.test.mjs`, check the site locally, and commit both files.
+- No secrets are needed.

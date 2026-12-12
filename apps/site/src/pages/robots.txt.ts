@@ -22,6 +22,7 @@ export const GET: APIRoute = ({ site }) => {
     block("*"),
     ...AI_CRAWLERS.map(block),
     `Sitemap: ${new URL("sitemap.xml", homeUrl(site))}`,
+    `Sitemap: ${new URL("docs/sitemap.xml", homeUrl(site))}`,
   ].join("\n\n");
   return new Response(`${body}\n`, {
     headers: { "Content-Type": "text/plain; charset=utf-8" },

@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { normalizeBasePath, prepareSubpath } from "./prepare-subpath.mjs";
+
+async function writeFixture(root) {
+  await mkdir(join(root, "app"), { recursive: true });
+  await mkdir(join(root, "components/layout"), { recursive: true });
+
+  await writeFile(
+    join(root, "next.config.ts"),
+    `import type { NextConfig } from "next";\nconst nextConfig: NextConfig = {\n  experimental: { useTypeScriptCli: false },\n};\nexport default nextConfig;\n`,
+  );
+  await writeFile(
+    join(root, "theme.json"),
+    JSON.stringify({ logo: { light: "/logo-light.svg", dark: "/logo-dark.svg" } }),
+  );
+  await writeFile(
+    join(root, "icons.json"),
+    JSON.stringify({ icon: "/icon.png?v=1", appleIcon: "/apple-icon.png?v=2" }),
+  );
+  await writeFile(
+    join(root, "config.json"),
+    JSON.stringify({ icon: "/favicon.ico", image: "/og.png", url: "https://ardia.dev/docs" }),
+  );
+  await writeFile(
+    join(root, "app/manifest.ts"),
+    `export default function manifest() {\n  return { start_url: "/", display: "standalone" };\n}\n`,
+  );
+  await writeFile(
+    join(root, "components/SearchDocs.tsx"),
+    [
+      `const res = await fetch(\`/api/search?q=\${q}\`);`,
+      `window.open(\n          url,\n          "_blank",\n        );`,
+      `window.open(url, "_blank", "noopener");`,
+    ].join("\n"),
+  );
+  await writeFile(
+    join(root, "components/layout/ActionBar.tsx"),
+    `function toMarkdownHref(pathname: string) {\n  const base = pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;\n  return \`\${base === "" ? "/index" : base}.md\`;\n}\n`,
+  );
+  await writeFile(
+    join(root, "components/layout/DocsComponents.tsx"),
+    `const indexHref = "/" + joinVariantSlug(prefix, "llms.txt");\nconst fullHref = "/" + joinVariantSlug(prefix, "llms-full.txt");\n`,
+  );
+  await writeFile(join(root, "components/Chat.tsx"), `const res = await fetch("/api/rag", {});\n`);
+  await writeFile(join(root, "components/layout/SiteGate.tsx"), `const res = await fetch("/api/gate", {});\n`);
+  await writeFile(join(root, "components/layout/ApiPlayground.tsx"), `const res = await fetch("/api/playground", {});\n`);
+}
+
+test("normalizeBasePath validates and trims trailing slashes", () => {
+  assert.equal(normalizeBasePath("/docs"), "/docs");
+  assert.equal(normalizeBasePath("/docs/"), "/docs");
+  assert.equal(normalizeBasePath("/"), "");
+  assert.throws(() => normalizeBasePath("docs"));
+  assert.throws(() => normalizeBasePath("/docs?x=1"));
+});
+
+test("prepareSubpath rewrites next config, assets, and client fetches for /docs", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ardia-docs-subpath-"));
+  try {
+    await writeFixture(dir);
+    await prepareSubpath(dir, "/docs");
+
+    const nextConfig = await readFile(join(dir, "next.config.ts"), "utf8");
+    assert.match(nextConfig, /output: "standalone",/);
+    assert.match(nextConfig, /outputFileTracingRoot: process\.cwd\(\),/);
+    assert.match(nextConfig, /basePath: "\/docs",/);
+
+    const theme = JSON.parse(await readFile(join(dir, "theme.json"), "utf8"));
+    assert.deepEqual(theme.logo, { light: "/docs/logo-light.svg", dark: "/docs/logo-dark.svg" });
+
+    const icons = JSON.parse(await readFile(join(dir, "icons.json"), "utf8"));
+    assert.deepEqual(icons, { icon: "/docs/icon.png?v=1", appleIcon: "/docs/apple-icon.png?v=2" });
+
+    const cfg = JSON.parse(await readFile(join(dir, "config.json"), "utf8"));
+    assert.equal(cfg.icon, "/docs/favicon.ico");
+    assert.equal(cfg.image, "/og.png");
+
+    const manifest = await readFile(join(dir, "app/manifest.ts"), "utf8");
+    assert.match(manifest, /start_url: "\/docs",/);
+
+    const search = await readFile(join(dir, "components/SearchDocs.tsx"), "utf8");
+    assert.match(search, /`\/docs\/api\/search\?/);
+    assert.match(search, /window\.open\(\n\s*`\/docs\$\{url\}`,/);
+    assert.match(search, /window\.open\(`\/docs\$\{url\}`,/);
+
+    const actionBar = await readFile(join(dir, "components/layout/ActionBar.tsx"), "utf8");
+    assert.match(actionBar, /return `\/docs\$\{base === "" \? "\/index" : base\}\.md`;/);
+
+    const docsComp = await readFile(join(dir, "components/layout/DocsComponents.tsx"), "utf8");
+    assert.match(docsComp, /"\/docs\/" \+ joinVariantSlug\(prefix, "llms\.txt"\)/);
+    assert.match(docsComp, /"\/docs\/" \+ joinVariantSlug\(prefix, "llms-full\.txt"\)/);
+
+    assert.match(await readFile(join(dir, "components/Chat.tsx"), "utf8"), /fetch\("\/docs\/api\/rag",/);
+    assert.match(await readFile(join(dir, "components/layout/SiteGate.tsx"), "utf8"), /fetch\("\/docs\/api\/gate",/);
+    assert.match(await readFile(join(dir, "components/layout/ApiPlayground.tsx"), "utf8"), /fetch\("\/docs\/api\/playground",/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

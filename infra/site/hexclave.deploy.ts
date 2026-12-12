@@ -17,6 +17,7 @@ export const deploy = ({ secret, service }: any) => ({
         TELEMETRY_OBJECTS_HOST: service(SERVICES.objects).hostname(),
         TELEMETRY_REPLAYS_READ_TOKEN: secret(SECRETS.replaysReadToken),
         FEEDBACK_HOST: service(SERVICES.feedback).hostname(),
+        DOCS_HOST: service(SERVICES.docs).hostname(),
       },
     },
   },
