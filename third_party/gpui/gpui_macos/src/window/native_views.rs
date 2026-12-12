@@ -147,6 +147,7 @@ struct AttachedView {
     warming: bool,
     corner_radii: [f64; 4],
     corners: CornerShape,
+    responder: Option<*const AnyObject>,
     /// Keeps gestures over attached views reaching GPUI while any view is attached.
     _gesture_monitor: Option<Rc<GestureMonitor>>,
 }
@@ -441,6 +442,63 @@ impl NativeViews {
             .find(|attached| attached.id == id && attached.is_reachable())
     }
 
+    fn keep_responder(&mut self, id: NativeViewId, responder: *mut AnyObject) {
+        if let Some(attached) = self.views.iter_mut().find(|attached| attached.id == id) {
+            attached.responder = (!responder.is_null()).then_some(responder.cast_const());
+        }
+    }
+
+    fn forget_kept_responder(&mut self, id: NativeViewId, declined: *mut AnyObject) -> bool {
+        let Some(attached) = self.views.iter_mut().find(|attached| attached.id == id) else {
+            return false;
+        };
+        let kept = attached.responder == Some(declined.cast_const());
+        if kept {
+            attached.responder = None;
+        }
+        kept
+    }
+
+    fn input_responder(&self, id: NativeViewId) -> Option<Retained<NSView>> {
+        let attached = self.shown(id)?;
+        let kept = attached
+            .responder
+            .and_then(|responder| live_subview(&attached.view, responder))
+            .filter(|responder| {
+                let field_editor: bool =
+                    unsafe { msg_send![&**responder, isKindOfClass: class!(NSText)] };
+                !field_editor
+            });
+        Some(kept.unwrap_or_else(|| attached.view.clone()))
+    }
+
+    fn input_move_for_focus(&self, current: InputHolder) -> Option<InputMove> {
+        match input_target_for_focus(self.focused(), current)? {
+            InputTarget::NativeView(id) => self.input_responder(id).map(InputMove::ToView),
+            InputTarget::GpuiView => Some(InputMove::ToGpuiView),
+        }
+    }
+
+    fn note_input_request(
+        &mut self,
+        requested: NativeViewId,
+        responder: *mut AnyObject,
+        now: *mut AnyObject,
+    ) -> bool {
+        let took_input = self.containing(now) == Some(requested);
+        if !took_input {
+            if !self.forget_kept_responder(requested, responder) {
+                self.declined = Some(requested);
+            }
+        } else {
+            self.keep_responder(requested, now);
+            if self.declined == Some(requested) {
+                self.declined = None;
+            }
+        }
+        took_input
+    }
+
     fn focused(&self) -> Option<FocusedNativeView> {
         self.focused.map(|id| FocusedNativeView {
             id,
@@ -595,6 +653,7 @@ pub(super) unsafe fn attach(
         warming: false,
         corner_radii: [0.; 4],
         corners: CornerShape::Square,
+        responder: None,
         _gesture_monitor: GestureMonitor::acquire(),
     });
     Some(Box::new(Attachment {
@@ -2051,6 +2110,12 @@ struct FocusedNativeView {
     declined: bool,
 }
 
+#[derive(Debug, PartialEq)]
+enum InputMove {
+    ToView(Retained<NSView>),
+    ToGpuiView,
+}
+
 /// A view keyboard input is moved to so that it matches GPUI's focus.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum InputTarget {
@@ -2113,6 +2178,16 @@ fn may_take_input(
     }
 }
 
+fn live_subview(view: &NSView, wanted: *const AnyObject) -> Option<Retained<NSView>> {
+    view.subviews().iter().find_map(|subview| {
+        if ptr::eq(Retained::as_ptr(&subview).cast::<AnyObject>(), wanted) {
+            Some(subview)
+        } else {
+            live_subview(&subview, wanted)
+        }
+    })
+}
+
 /// Records the view GPUI has focused and gives it keyboard input.
 pub(super) fn set_focused(window_state: &Rc<Mutex<MacWindowState>>, id: Option<NativeViewId>) {
     {
@@ -2131,16 +2206,15 @@ pub(super) fn set_focused(window_state: &Rc<Mutex<MacWindowState>>, id: Option<N
 /// A responder that is neither the window, the GPUI view, nor inside an
 /// attached view is left with keyboard input, such as a control the app or
 /// AppKit put in the titlebar. GPUI's focus says nothing about those.
+const FIRST_RESPONDER_REQUESTS: usize = 3;
+
 pub(super) fn reconcile_first_responder(window_state: &Rc<Mutex<MacWindowState>>) {
     // The window is asked to move first responder, and reconciles again as it
     // does. This call sees to whatever those requests leave.
     if std::mem::replace(&mut window_state.lock().native_views.reconciling, true) {
         return;
     }
-    // One request gives keyboard input to the view GPUI has focused, and a
-    // second returns it to the GPUI view if that view declined. Nothing takes
-    // a third, so a responder that never settles can't keep this going.
-    for _ in 0..2 {
+    for _ in 0..FIRST_RESPONDER_REQUESTS {
         if !request_first_responder_for_focus(window_state) {
             break;
         }
@@ -2162,15 +2236,12 @@ fn request_first_responder_for_focus(window_state: &Rc<Mutex<MacWindowState>>) -
             let current: *mut AnyObject = msg_send![native_window, firstResponder];
             let views = &lock.native_views;
             let current = views.holder(current, native_window, gpui_view);
-            let target = match input_target_for_focus(views.focused(), current) {
-                Some(InputTarget::NativeView(id)) => match views.shown(id) {
-                    Some(attached) => Some(attached.view.clone()),
-                    None => return false,
-                },
-                Some(InputTarget::GpuiView) => None,
+            let target = match views.input_move_for_focus(current) {
+                Some(InputMove::ToView(responder)) => Ok(responder),
+                Some(InputMove::ToGpuiView) => Err(gpui_view),
                 None => return false,
             };
-            (native_window, target.ok_or(gpui_view))
+            (native_window, target)
         };
         let _: Bool = match &target {
             Ok(view) => msg_send![native_window, makeFirstResponder: &**view],
@@ -2669,14 +2740,8 @@ pub(super) unsafe fn route_make_first_responder(
             let took_input = {
                 let mut lock = window_state.lock();
                 let current: *mut AnyObject = msg_send![this, firstResponder];
-                let views = &mut lock.native_views;
-                let took_input = views.containing(current) == Some(requested);
-                if !took_input {
-                    views.declined = Some(requested);
-                } else if views.declined == Some(requested) {
-                    views.declined = None;
-                }
-                took_input
+                lock.native_views
+                    .note_input_request(requested, responder, current)
             };
             if took_input && focused.is_none_or(|focused| focused.id != requested) {
                 let callback = window_state.lock().native_views.focused_callback.take();
@@ -4106,6 +4171,7 @@ mod tests {
                 warming: false,
                 corner_radii: [0.; 4],
                 corners: CornerShape::Square,
+                responder: None,
                 _gesture_monitor: None,
             };
             assert!(attached.needs_placement(Some(windowed)));
@@ -4396,6 +4462,7 @@ mod tests {
                     warming: true,
                     corner_radii: [0.; 4],
                     corners: CornerShape::Square,
+                    responder: None,
                     _gesture_monitor: None,
                 }],
                 ..NativeViews::default()
@@ -4408,6 +4475,188 @@ mod tests {
             views.views[0].warming = false;
             assert!(views.shown(id(1)).is_some());
             assert!(views.is_showing_any());
+        }
+    }
+
+    #[test]
+    fn a_shown_page_gets_keyboard_input_back_on_the_responder_inside_it_that_last_took_it() {
+        let shown = Placement {
+            container: [0., 0., 400., 300.],
+            bounds: [400., 300.],
+            view: [0., 0., 400., 300.],
+            alpha: 1.,
+            layer: None,
+            round_visible_clip: false,
+        };
+        unsafe {
+            let content: Retained<NSView> = msg_send![class!(NSView), new];
+            let container: Retained<NSView> = msg_send![container_class(), new];
+            let page: Retained<NSView> = msg_send![class!(NSView), new];
+            let widget: Retained<NSView> = msg_send![class!(NSView), new];
+            page.addSubview(&widget);
+            container.addSubview(&page);
+            content.addSubview(&container);
+            let mut views = NativeViews {
+                views: vec![AttachedView {
+                    id: id(1),
+                    view: page.clone(),
+                    container: container.clone(),
+                    placement: None,
+                    placed_while_away: false,
+                    warming: false,
+                    corner_radii: [0.; 4],
+                    corners: CornerShape::Square,
+                    responder: None,
+                    _gesture_monitor: None,
+                }],
+                ..NativeViews::default()
+            };
+            let widget_ptr = Retained::as_ptr(&widget) as *mut AnyObject;
+            views.keep_responder(id(1), widget_ptr);
+            assert!(
+                views.input_responder(id(1)).is_none(),
+                "a page still hidden by a tab switch takes no keyboard input yet"
+            );
+
+            views.views[0].placement = Some(shown);
+            assert_eq!(
+                views.input_responder(id(1)).as_deref(),
+                Some(&*widget),
+                "once shown, the page's own widget takes keyboard input back, not the page's container view"
+            );
+
+            views.keep_responder(id(2), Retained::as_ptr(&page) as *mut AnyObject);
+            assert_eq!(views.input_responder(id(1)).as_deref(), Some(&*widget));
+
+            assert!(
+                !views.forget_kept_responder(id(1), Retained::as_ptr(&page) as *mut AnyObject),
+                "the page itself declining is not the kept widget declining"
+            );
+            assert_eq!(views.input_responder(id(1)).as_deref(), Some(&*widget));
+            assert!(views.forget_kept_responder(id(1), widget_ptr));
+            assert_eq!(
+                views.input_responder(id(1)).as_deref(),
+                Some(&*page),
+                "a widget that declined keyboard input is forgotten, and the page itself is asked next"
+            );
+
+            views.keep_responder(id(1), widget_ptr);
+            widget.removeFromSuperview();
+            assert_eq!(
+                views.input_responder(id(1)).as_deref(),
+                Some(&*page),
+                "a widget that left the page is not given keyboard input"
+            );
+
+            page.addSubview(&widget);
+            views.keep_responder(id(1), widget_ptr);
+            widget.removeFromSuperview();
+            drop(widget);
+            assert_eq!(views.input_responder(id(1)).as_deref(), Some(&*page));
+
+            let field_editor: Retained<NSView> = msg_send![class!(NSTextView), new];
+            page.addSubview(&field_editor);
+            views.keep_responder(id(1), Retained::as_ptr(&field_editor) as *mut AnyObject);
+            assert_eq!(
+                views.input_responder(id(1)).as_deref(),
+                Some(&*page),
+                "a field editor is reached through its control, never made first responder itself"
+            );
+        }
+    }
+
+    fn settle_page_focus(
+        views: &mut NativeViews,
+        takes_input: impl Fn(&NSView) -> bool,
+    ) -> (InputHolder, Vec<Retained<NSView>>) {
+        let mut current = InputHolder::Window;
+        let mut asked = Vec::new();
+        for _ in 0..FIRST_RESPONDER_REQUESTS {
+            match views.input_move_for_focus(current) {
+                None => break,
+                Some(InputMove::ToGpuiView) => current = InputHolder::GpuiView,
+                Some(InputMove::ToView(view)) => {
+                    let pointer = Retained::as_ptr(&view) as *mut AnyObject;
+                    let now = if takes_input(&view) {
+                        pointer
+                    } else {
+                        ptr::null_mut()
+                    };
+                    if views.note_input_request(id(1), pointer, now) {
+                        current = InputHolder::NativeView(id(1));
+                    }
+                    asked.push(view);
+                }
+            }
+        }
+        (current, asked)
+    }
+
+    #[test]
+    fn reconcile_ends_on_the_gpui_view_when_a_page_and_its_kept_widget_both_decline() {
+        let shown = Placement {
+            container: [0., 0., 400., 300.],
+            bounds: [400., 300.],
+            view: [0., 0., 400., 300.],
+            alpha: 1.,
+            layer: None,
+            round_visible_clip: false,
+        };
+        unsafe {
+            let content: Retained<NSView> = msg_send![class!(NSView), new];
+            let container: Retained<NSView> = msg_send![container_class(), new];
+            let page: Retained<NSView> = msg_send![class!(NSView), new];
+            let widget: Retained<NSView> = msg_send![class!(NSView), new];
+            page.addSubview(&widget);
+            container.addSubview(&page);
+            content.addSubview(&container);
+            let attached = || NativeViews {
+                views: vec![AttachedView {
+                    id: id(1),
+                    view: page.clone(),
+                    container: container.clone(),
+                    placement: Some(shown),
+                    placed_while_away: false,
+                    warming: false,
+                    corner_radii: [0.; 4],
+                    corners: CornerShape::Square,
+                    responder: None,
+                    _gesture_monitor: None,
+                }],
+                focused: Some(id(1)),
+                ..NativeViews::default()
+            };
+            let widget_pointer = Retained::as_ptr(&widget) as *mut AnyObject;
+
+            let mut views = attached();
+            views.keep_responder(id(1), widget_pointer);
+            let (holder, asked) = settle_page_focus(&mut views, |_| false);
+            assert_eq!(asked, vec![widget.clone(), page.clone()]);
+            assert_eq!(
+                holder,
+                InputHolder::GpuiView,
+                "the GPUI view takes keyboard input once the kept widget and then the page decline it"
+            );
+            assert_eq!(views.declined, Some(id(1)));
+
+            let mut views = attached();
+            views.keep_responder(id(1), widget_pointer);
+            let (holder, asked) = settle_page_focus(&mut views, |_| true);
+            assert_eq!(asked, vec![widget.clone()]);
+            assert_eq!(holder, InputHolder::NativeView(id(1)));
+            assert_eq!(views.input_responder(id(1)), Some(widget.clone()));
+
+            let mut views = attached();
+            views.keep_responder(id(1), widget_pointer);
+            let (holder, asked) = settle_page_focus(&mut views, |view| *view == *page);
+            assert_eq!(asked, vec![widget.clone(), page.clone()]);
+            assert_eq!(holder, InputHolder::NativeView(id(1)));
+            assert_eq!(views.declined, None);
+
+            let mut views = attached();
+            let (holder, asked) = settle_page_focus(&mut views, |_| false);
+            assert_eq!(asked, vec![page.clone()]);
+            assert_eq!(holder, InputHolder::GpuiView);
         }
     }
 
