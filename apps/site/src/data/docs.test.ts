@@ -33,6 +33,12 @@ test("nginx proxies /docs and rate-limits /docs APIs to the Hexclave docs servic
   const docsDeploy = readFileSync(new URL("infra/docs/hexclave.deploy.ts", root), "utf8");
   assert.match(docsDeploy, /export const deploymentGroupId = "docs";/);
   assert.doesNotMatch(docsDeploy, /public:\s*true/);
+  assert.doesNotMatch(docsDeploy, /NEXT_PUBLIC_/);
+
+  const dockerfile = readFileSync(new URL("infra/docs/Dockerfile", root), "utf8");
+  const buildStage = dockerfile.split(/^FROM /m)[1];
+  assert.match(buildStage, /^ENV .*NEXT_PUBLIC_SITE_URL=https:\/\/ardia\.dev\/docs$/m);
+  assert.ok(buildStage.indexOf("NEXT_PUBLIC_SITE_URL") < buildStage.indexOf("npm run build"));
 });
 
 test("site links and docs config point to ardia.dev/docs", () => {

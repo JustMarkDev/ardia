@@ -9,7 +9,7 @@
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test && pnpm run test:root",
-    "test:root": "node --no-warnings --test --test-concurrency=12 extras/raycast-ardia/src/scripts.test.ts \"scripts/**/*.test.mjs\" \"engine/*.test.mjs\" \"packages/ardiacore/tests/*.test.mjs\" \"apps/site/src/**/*.test.ts\" apps/browser/src/boundaries.test.mjs",
+    "test:root": "node --no-warnings --test --test-concurrency=12 extras/raycast-ardia/src/scripts.test.ts \"scripts/**/*.test.mjs\" \"engine/*.test.mjs\" \"packages/ardiacore/tests/*.test.mjs\" \"apps/site/src/**/*.test.ts\" \"apps/docs/scripts/*.test.mjs\" apps/browser/src/boundaries.test.mjs",
     "test:portable": "pnpm run test:portable:packages && pnpm run test:portable:mac && pnpm run test:root",
     "test:portable:mac": "turbo run test:portable",
     "test:portable:packages": "turbo run test --filter=!@ardia/sync"

@@ -10,9 +10,7 @@ export const deploy = () => ({
       dockerfilePath: "Dockerfile",
       minInstances: 1,
       maxInstances: 2,
-      env: {
-        NEXT_PUBLIC_SITE_URL: "https://ardia.dev/docs",
-      },
+      env: {},
     },
   },
 });
