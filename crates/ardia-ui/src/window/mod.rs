@@ -88,8 +88,62 @@ pub fn frame_bounds(frame: Option<&Frame>, fallback: [f32; 2], cx: &App) -> Boun
     }
 }
 
+pub const FLATPAK_ID_ENV: &str = "FLATPAK_ID";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowClass {
+    Main,
+    Little,
+    Settings,
+    Import,
+}
+
+impl WindowClass {
+    pub const ALL: [WindowClass; 4] = [
+        WindowClass::Main,
+        WindowClass::Little,
+        WindowClass::Settings,
+        WindowClass::Import,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            WindowClass::Main => "ardia",
+            WindowClass::Little => "ardia-little",
+            WindowClass::Settings => "ardia-settings",
+            WindowClass::Import => "ardia-import",
+        }
+    }
+
+    pub fn app_id_in(self, flatpak_id: Option<&str>) -> String {
+        match (self, sandbox_app_id(flatpak_id)) {
+            (WindowClass::Main, Some(id)) => id.to_owned(),
+            _ => self.name().to_owned(),
+        }
+    }
+
+    pub fn app_id(self) -> String {
+        self.app_id_in(std::env::var(FLATPAK_ID_ENV).ok().as_deref())
+    }
+}
+
+pub fn sandbox_app_id(flatpak_id: Option<&str>) -> Option<&str> {
+    flatpak_id.filter(|id| {
+        !id.is_empty()
+            && id.len() <= 255
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    })
+}
+
+pub fn main_app_id(flatpak_id: Option<&str>) -> String {
+    WindowClass::Main.app_id_in(flatpak_id)
+}
+
 pub struct WindowSpec {
     pub bounds: Bounds<Pixels>,
+    pub class: WindowClass,
     pub title: &'static str,
     pub lights: Point<Pixels>,
     pub min: Size<Pixels>,
@@ -175,7 +229,7 @@ pub fn window_options(spec: WindowSpec) -> WindowOptions {
         use_display_p3: false,
         deep_color: spec.deep_color,
         keeps_key_appearance: keeps_key_look(),
-        app_id: Some("dev.ardia.browser".into()),
+        app_id: Some(spec.class.app_id()),
         host_window: spec.host_window,
         ..WindowOptions::default()
     }
@@ -184,6 +238,50 @@ pub fn window_options(spec: WindowSpec) -> WindowOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn spec(class: WindowClass) -> WindowSpec {
+        WindowSpec {
+            bounds: Bounds::default(),
+            class,
+            title: "Ardia",
+            lights: point(px(18.), px(23.)),
+            min: size(px(500.), px(400.)),
+            background: false,
+            host_window: None,
+            resizable: true,
+            deep_color: false,
+        }
+    }
+
+    #[test]
+    fn windows_advertise_the_desktop_entry_their_package_installs() {
+        assert_eq!(
+            WindowClass::ALL.map(|class| class.app_id_in(None)),
+            ["ardia", "ardia-little", "ardia-settings", "ardia-import"],
+        );
+        assert_eq!(
+            WindowClass::ALL.map(|class| class.app_id_in(Some("dev.ardia.Ardia"))),
+            [
+                "dev.ardia.Ardia",
+                "ardia-little",
+                "ardia-settings",
+                "ardia-import"
+            ],
+        );
+        for unsafe_id in [Some(""), Some("a b;rm"), Some("../x"), None] {
+            assert_eq!(main_app_id(unsafe_id), "ardia");
+        }
+        assert_eq!(main_app_id(Some(&"a".repeat(256))), "ardia");
+    }
+
+    #[test]
+    fn window_options_carry_their_window_class_as_the_app_id() {
+        for class in WindowClass::ALL {
+            let app_id = window_options(spec(class)).app_id;
+            assert_eq!(app_id, Some(class.app_id()), "{class:?}");
+            assert_ne!(app_id.as_deref(), Some("dev.ardia.browser"), "{class:?}");
+        }
+    }
 
     #[gpui::test]
     #[cfg(target_os = "macos")]

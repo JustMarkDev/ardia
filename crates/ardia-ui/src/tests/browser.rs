@@ -388,6 +388,7 @@ fn the_browser_window_mounts_lays_out_and_closes(cx: &mut TestAppContext) {
     assert!(b.has_call(&HostCall::Register(b.window.clone())));
     let options = crate::window::window_options(crate::window::WindowSpec {
         bounds: Bounds::default(),
+        class: crate::window::WindowClass::Main,
         title: "Ardia",
         lights: point(px(18.), px(23.)),
         min: gpui::size(px(500.), px(400.)),

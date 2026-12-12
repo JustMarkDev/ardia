@@ -42,8 +42,7 @@ fn dbus_text(text: &str, max: usize) -> String {
 }
 
 fn desktop_entry() -> String {
-    let id = crate::system_setup::desktop_id(std::env::var("FLATPAK_ID").ok().as_deref());
-    id.strip_suffix(".desktop").unwrap_or(&id).to_owned()
+    ardia_ui::window::WindowClass::Main.app_id()
 }
 
 pub fn cut(text: &str, max: usize) -> String {

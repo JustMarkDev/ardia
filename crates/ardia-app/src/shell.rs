@@ -85,7 +85,6 @@ pub fn open_placeholder(
     title: &str,
     host: Option<ExternalWindowHandle>,
 ) -> anyhow::Result<AnyWindowHandle> {
-    let background = coordinator.config().background;
     let bounds = host
         .is_none()
         .then(|| WindowBounds::Windowed(Bounds::centered(None, size(px(1100.), px(740.)), cx)));
@@ -95,9 +94,10 @@ pub fn open_placeholder(
             title: Some(SharedString::from(title.to_owned())),
             ..TitlebarOptions::default()
         }),
-        focus: !background,
+        focus: !coordinator.config().background,
         show: true,
         host_window: host,
+        app_id: Some(ardia_ui::window::WindowClass::Main.app_id()),
         ..WindowOptions::default()
     };
     let view = PlaceholderView {

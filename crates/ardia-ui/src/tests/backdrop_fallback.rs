@@ -305,6 +305,7 @@ fn settings_driver(view: &SettingsWindowView) -> &BackdropDriver {
 fn chrome_windows_ask_for_glass_only_where_the_platform_draws_it() {
     let options = crate::window::window_options(crate::window::WindowSpec {
         bounds: Bounds::default(),
+        class: crate::window::WindowClass::Main,
         title: "Ardia",
         lights: point(px(18.), px(23.)),
         min: gpui::size(px(500.), px(400.)),

@@ -436,6 +436,7 @@ pub fn intro_options(cx: &App) -> WindowOptions {
         kind: WindowKind::PopUp,
         is_movable: false,
         is_resizable: false,
+        app_id: Some(crate::window::WindowClass::Main.app_id()),
         ..WindowOptions::default()
     }
 }

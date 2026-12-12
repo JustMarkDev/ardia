@@ -1655,3 +1655,54 @@ test("the Linux page input rule rejects a page host that leaves the input steps 
   assert.deepEqual(unroutedLinuxPageInput(`${host}    fn routes_native_view_input(&self) -> bool { self.0.routes() }\n    fn set_native_view_input(&self, steps: &[NativeViewInputStep]) { self.0.set_input(steps); }\n}\n`), []);
   assert.deepEqual(unroutedLinuxPageInput("impl PlatformWindow for HeadlessWindow {\n    fn bounds(&self) {}\n}\n"), []);
 });
+
+const classAppId = /\bapp_id:\s*Some\(\s*(?:[\w:]*\bWindowClass::\w+|spec\.class)\.app_id\(\)\s*\)/;
+
+function windowOptionBodies(code) {
+  return [...code.matchAll(/(?<!->\s*(?:gpui::)?)\bWindowOptions\s*\{/g)].map((match) => {
+    let at = match.index + match[0].length - 1;
+    for (let depth = 0; at < code.length; at++) {
+      if (code[at] === "{") depth++;
+      else if (code[at] === "}" && --depth === 0) break;
+    }
+    return code.slice(match.index, at + 1);
+  });
+}
+
+function unclassedWindows(source) {
+  const code = production(source);
+  const misses = windowOptionBodies(maskLiterals(code))
+    .filter((body) => /\btitlebar:\s*Some\(/.test(body) && !classAppId.test(body))
+    .map((body) => body.split("\n")[0]);
+  const literals = [...code.matchAll(/\bapp_id:\s*Some\(\s*"[^"]*"/g)].map((match) => match[0]);
+  return [...misses, ...literals];
+}
+
+test("every titled GPUI window advertises the app id its Linux package installs a desktop entry for", () => {
+  const sources = [...rust(ui), ...rust(app)];
+  const unclassed = sources.flatMap((path) => unclassedWindows(read(path)).map((miss) => `${path}: ${miss}`));
+  assert.deepEqual(unclassed, [], "a hardcoded or missing app id leaves Wayland's xdg_toplevel app id and X11's WM_CLASS matching no installed desktop entry, so docks lose Ardia's name, icon and grouping (#9000)");
+  const bundleIds = rust(ui).filter((path) => production(read(path)).includes('"dev.ardia.browser"'));
+  assert.deepEqual(bundleIds, [], "dev.ardia.browser is the macOS dev bundle id, never a window's app id");
+});
+
+test("the window classes match the packaged desktop entries and the Chromium host's classes", () => {
+  const classes = matches(read(`${ui}/window/mod.rs`), /WindowClass::\w+ => "([^"]+)"/g).sort();
+  const formats = read("scripts/linux/linux_formats.py");
+  const packaged = [
+    ...matches(block(formats, /^MAIN_DESKTOP_ENTRY = ([\s\S]*?)\nWINDOW_CLASSES/m, "MAIN_DESKTOP_ENTRY"), /StartupWMClass=([\w-]+)\\n/g),
+    ...matches(block(formats, /^WINDOW_CLASSES = \{(.*)\}$/m, "WINDOW_CLASSES"), /'([\w-]+)':/g),
+  ].sort();
+  const host = matches(read("engine/ardiacore-linux/src/ardia/linux/ac_linux_window_lifecycle.h"), /k\w+WindowClass\[\] = "([^"]+)"/g);
+  assert.deepEqual(classes, packaged, "each GPUI window class needs a desktop entry with that StartupWMClass");
+  assert.deepEqual([...host, "ardia"].sort(), classes, "GPUI and the Chromium host give the same windows the same class");
+});
+
+test("the window app id rule rejects a hardcoded, missing or bundle app id", () => {
+  const titled = (field) => `fn options() -> WindowOptions {\n    WindowOptions {\n        titlebar: Some(TitlebarOptions::default()),\n${field}        ..WindowOptions::default()\n    }\n}\n`;
+  assert.deepEqual(unclassedWindows(titled('        app_id: Some("dev.ardia.browser".into()),\n')), ["WindowOptions {", 'app_id: Some("dev.ardia.browser"']);
+  assert.deepEqual(unclassedWindows(titled("")), ["WindowOptions {"]);
+  assert.deepEqual(unclassedWindows(titled("        app_id: Some(crate::window::WindowClass::Main.app_id()),\n")), []);
+  assert.deepEqual(unclassedWindows(titled("        app_id: Some(spec.class.app_id()),\n")), []);
+  assert.deepEqual(unclassedWindows("fn pill() -> WindowOptions {\n    WindowOptions {\n        titlebar: None,\n        ..WindowOptions::default()\n    }\n}\n"), []);
+});

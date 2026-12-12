@@ -86,6 +86,7 @@ pub fn open_browser_window(
     let bounds = window::frame_bounds(browser.frame.as_ref(), window::DEFAULT_SIZE, cx);
     let mut options = window::window_options(window::WindowSpec {
         bounds,
+        class: window::WindowClass::Main,
         title: "Ardia",
         lights,
         min: size(
@@ -143,6 +144,7 @@ pub fn open_little_ardia_window(
     let bounds = window::frame_bounds(little.frame.as_ref(), size_points, cx);
     let mut options = window::window_options(window::WindowSpec {
         bounds,
+        class: window::WindowClass::Little,
         title: "Little Ardia",
         lights: primitives::theme_bridge::traffic_light_origin(
             ardia_theme::layout::lights::LITTLE_ARDIA_CENTER,
@@ -194,6 +196,7 @@ impl UtilityPlacement {
 }
 
 fn utility_options(
+    class: window::WindowClass,
     title: &'static str,
     placement: UtilityPlacement,
     min: [f32; 2],
@@ -202,6 +205,7 @@ fn utility_options(
 ) -> gpui::WindowOptions {
     window::window_options(window::WindowSpec {
         bounds: placement.bounds(cx),
+        class,
         title,
         lights: primitives::theme_bridge::traffic_light_origin(
             ardia_theme::layout::lights::SETTINGS_CENTER,
@@ -236,7 +240,14 @@ fn open_settings(
     show: bool,
     cx: &mut App,
 ) -> anyhow::Result<AnyWindowHandle> {
-    let mut options = utility_options("Settings", placement, settings::SETTINGS_MIN_SIZE, true, cx);
+    let mut options = utility_options(
+        window::WindowClass::Settings,
+        "Settings",
+        placement,
+        settings::SETTINGS_MIN_SIZE,
+        true,
+        cx,
+    );
     options.show = show;
     options.kind = window::floating_kind();
     options.window_decorations = Some(window::client_frame::wanted_decorations(
@@ -265,6 +276,7 @@ pub fn bring_forward_utility(handle: AnyWindowHandle, activate: bool, cx: &mut A
 
 pub fn open_plugin_inspector_window(cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
     let options = utility_options(
+        window::WindowClass::Main,
         plugins::inspector::TITLE,
         UtilityPlacement::centered(plugins::inspector::SIZE),
         plugins::inspector::MIN_SIZE,
@@ -301,6 +313,7 @@ fn open_import(
     cx: &mut App,
 ) -> anyhow::Result<AnyWindowHandle> {
     let mut options = utility_options(
+        window::WindowClass::Import,
         "Import from Another Browser",
         placement,
         import::IMPORT_SIZE,
@@ -327,6 +340,7 @@ pub fn open_onboarding_window(
     cx: &mut App,
 ) -> anyhow::Result<AnyWindowHandle> {
     let options = utility_options(
+        window::WindowClass::Main,
         "Welcome to Ardia",
         UtilityPlacement::centered(onboarding::ONBOARDING_SIZE),
         [640.0, 480.0],

@@ -1498,6 +1498,12 @@ longer reached from the GPUI app.
   tiling it opened with: the host answers the class hook with the class the window opened with.
   `usage_counts.little_ardia_opened_floating` and `utility_windows_opened_floating` count windows that opened with
   Chromium reading the pin, once per window, in the first shell that loads in it.
+  The GPUI app's windows advertise the same classes as their Wayland app id and X11 `WM_CLASS`
+  (`WindowClass` in `crates/ardia-ui/src/window/mod.rs`): browser windows, onboarding, alerts and the plugin
+  inspector `ardia`, or `FLATPAK_ID` (`dev.ardia.Ardia`) for the main class inside the Flatpak so GNOME Shell and
+  Plasma match `dev.ardia.Ardia.desktop`; Little Ardia, Settings and Import `ardia-little`, `ardia-settings` and
+  `ardia-import`. `gpui-invariants.test.mjs` keeps these equal to `linux_formats.py`'s `StartupWMClass` values and
+  the host's classes, and fails on a titled window without a class app id (#9000).
 - **Header drag and double-click.** Dragging the header moves the window (`DispatchHostWindowDragMovement`).
   Double-clicking it runs the desktop's titlebar action.
 - **Outer frame.** The host overlays Chromium's client view, and what happens to Chromium's frame around it depends on

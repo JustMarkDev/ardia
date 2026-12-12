@@ -361,6 +361,7 @@ pub fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
         kind: crate::window::floating_kind(),
         is_resizable: false,
         is_minimizable: false,
+        app_id: Some(crate::window::WindowClass::Main.app_id()),
         ..WindowOptions::default()
     }
 }
