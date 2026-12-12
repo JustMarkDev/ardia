@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from "react-native";
 import { IncognitoEyes } from "../ui/IncognitoEyes";
-import { BarPlusGlyph, deckChromeLayout, font, startLayout, SystemGlyph, useSurfaceInk } from "../ui";
+import { BarPlusGlyph, deckChromeLayout, startLayout, SystemGlyph, useSurfaceInk } from "../ui";
 import { CIRCLE_SYSTEM_GLYPH } from "./ChromeButtons";
 
 export function IncognitoGlyph({ incognito }: { incognito: boolean }) {
@@ -19,8 +19,10 @@ export function SearchTabsGlyphs() {
   const { roles } = useSurfaceInk();
   return (
     <View style={styles.search}>
-      <SystemGlyph systemName="magnifyingglass" pointSize={14} weight="medium" fitted name="magnifyingglass" size={deckChromeLayout.searchGlyph} color={roles.secondaryLabel} />
-      <Text numberOfLines={1} style={[font.callout, styles.words, { color: roles.tertiaryLabel }]}>
+      <View style={styles.glyph}>
+        <SystemGlyph systemName="magnifyingglass" pointSize={14} weight="medium" fitted name="magnifyingglass" size={deckChromeLayout.searchGlyph} color={roles.secondaryLabel} />
+      </View>
+      <Text numberOfLines={1} maxFontSizeMultiplier={deckChromeLayout.searchMaxTextScale} style={[styles.words, { color: roles.tertiaryLabel }]}>
         Search Tabs
       </Text>
     </View>
@@ -37,5 +39,6 @@ export function PlusGlyph() {
 
 const styles = StyleSheet.create({
   search: { flex: 1, alignSelf: "stretch", flexDirection: "row", alignItems: "center", gap: deckChromeLayout.searchSpacing, paddingLeft: deckChromeLayout.searchLead, paddingRight: deckChromeLayout.searchTrail },
-  words: { flex: 1 },
+  glyph: { width: deckChromeLayout.searchGlyph, height: deckChromeLayout.searchGlyph, alignItems: "center", justifyContent: "center" },
+  words: { flex: 1, fontSize: deckChromeLayout.searchText },
 });

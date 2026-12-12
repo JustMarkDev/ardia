@@ -412,7 +412,7 @@ const screen = Dimensions.get("screen");
 
 export const phoneBarInsets = Platform.OS === "ios" ? barInsetsFor(screen.width, screen.height, FLOATING_BAR_PLACE.control) : { edge: FLOATING_BAR_PLACE.bottomGap, gap: FLOATING_BAR_PLACE.gap, displayCorner: null };
 
-if (Platform.OS === "ios") settlePhoneBarEdge(phoneBarInsets.edge);
+if (Platform.OS === "ios") settlePhoneBarEdge(phoneBarInsets.edge, !Platform.isPad);
 
 export const floatingBarLayout = {
   control: FLOATING_BAR_PLACE.control,
@@ -478,12 +478,15 @@ export const deckChromeLayout = {
   pillSpacing: 8,
   pillSpecs: 20,
   barCircle: controlSize.bar,
+  barSide: Platform.OS === "ios" ? phoneBarInsets.edge : 16,
   barGap: Platform.OS === "ios" ? phoneBarInsets.gap : 8,
-  searchLead: 13,
+  searchLead: floatingBarLayout.addressLead,
   searchTrail: 16,
   searchTrailFilled: 8,
-  searchSpacing: 8,
-  searchGlyph: 16.8,
+  searchSpacing: floatingBarLayout.addressSpacing,
+  searchGlyph: floatingBarLayout.siteIcon,
+  searchText: floatingBarLayout.hostText,
+  searchMaxTextScale: floatingBarLayout.maxTextScale,
   incognitoEyes: 30,
   clearHit: 32,
   archiveCenter: 78.5,

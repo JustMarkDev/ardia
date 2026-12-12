@@ -6,7 +6,7 @@ import { newIncognitoTab, newRegularTab, newTab, openArchive, openSpaces, reopen
 import { useSyncEnabled } from "../../state/sync/hooks";
 import { useSearchOpen } from "../../state/search/hooks";
 import { useCanReopen, useHasTabs, useIncognito } from "../../state/tabs/hooks";
-import { ArdiaLogo, browseLayout, deckCenterFromBottom, FrostSource, iPhoneOr, LookBackdrop, LookBackdropBase, Menu, moveTo, tabsCurve, tabsLayout, trayMotion, type MenuItem, useDesign, useReduceMotion } from "../ui";
+import { ArdiaLogo, browseLayout, deckCenterFromBottom, FrostSource, iPhoneOr, LookBackdrop, LookBackdropBase, Menu, moveTo, startMotion, tabsCurve, tabsLayout, trayMotion, type MenuItem, useDesign, useReduceMotion } from "../ui";
 import { openSettings } from "../../state/settings/hooks";
 import { DeckBar } from "../tabs/DeckBar";
 import { MaterialStart } from "./MaterialStart";
@@ -38,7 +38,7 @@ function OriginalStart() {
       ? withTiming(trayUp ? 0 : 1, { duration: trayMotion.reduced, easing: tabsCurve.easeInOut })
       : moveTo(trayUp ? 0 : 1, trayMotion.rise);
   }, [trayUp, reduceMotion]);
-  const logoStyle = useAnimatedStyle(() => ({ opacity: shown.value, transform: [{ scale: reduceMotion ? 1 : 0.92 + 0.08 * shown.value }] }), [reduceMotion]);
+  const logoStyle = useAnimatedStyle(() => ({ opacity: shown.value, transform: [{ scale: reduceMotion ? 1 : startMotion.logoScale + (1 - startMotion.logoScale) * shown.value }] }), [reduceMotion]);
   const barStyle = useAnimatedStyle(() => ({ opacity: BAR_STAYS_UNDER_TRAY ? 1 : shown.value }));
   const leading = hasTabs
     ? { icon: "squareOnSquare" as const, label: "Tabs", onPress: showDeck }

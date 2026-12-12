@@ -84,8 +84,6 @@ const DockedContext = createContext(false);
 
 const SEARCH_DOCK_PLACE: SearchPanelPlace = { corners: "all", cardInset: searchPanel.fieldInset, cardGap: searchPanel.dockGap, fieldInset: 0, fieldTop: 0, gapAbove: 0, gapAboveKeyboard: searchPanel.dockGap, underKeyboard: 0 };
 
-const DOCKED_SPRING = { duration: 280, dampingRatio: 1 } as const;
-
 const DOCKED_SEPARATOR_INSET = searchPanel.rowInset + searchPanel.rowLeading + searchPanel.iconSlot + searchPanel.iconGap;
 
 const TRAY_ROWS_INSET = searchPanel.fieldInset;
@@ -1165,7 +1163,7 @@ function StagedTray() {
   const dockedShown = useSharedValue(0);
   const dockedUp = docked && !closing;
   useEffect(() => {
-    dockedShown.value = reduceMotion ? withTiming(dockedUp ? 1 : 0, { duration: barReturnMotion.fadeMs }) : withSpring(dockedUp ? 1 : 0, DOCKED_SPRING);
+    dockedShown.value = reduceMotion ? withTiming(dockedUp ? 1 : 0, { duration: barReturnMotion.fadeMs }) : withSpring(dockedUp ? 1 : 0, trayMotion.dock);
   }, [dockedUp, reduceMotion]);
   const dockedFade = useAnimatedStyle(() => ({ opacity: dockedShown.value * (1 - clampedProgress(drag.value, travel.value)) }));
   const barSystemGlass = useBarSystemGlass();
@@ -1342,7 +1340,7 @@ const resultsIn = FadeIn.duration(trayMotion.resultsIn);
 const resultsOut = FadeOut.duration(trayMotion.resultsIn);
 
 const labelSlide = 25;
-const modeAccessoryMotion = { duration: 200, easing: tabsCurve.easeInOut };
+const modeAccessoryMotion = trayMotion.accessory;
 const micIn = FadeInLeft.duration(modeAccessoryMotion.duration).easing(modeAccessoryMotion.easing);
 const micOut = FadeOutLeft.duration(modeAccessoryMotion.duration).easing(modeAccessoryMotion.easing);
 

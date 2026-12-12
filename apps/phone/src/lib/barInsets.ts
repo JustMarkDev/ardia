@@ -14,7 +14,7 @@ export const DISPLAY_CORNER_RADII: Readonly<Record<string, number>> = {
 
 export const SQUARE_BAR_INSET = 16;
 
-export const BAR_CONTROL_GAP = 12;
+export const BAR_CONTROL_GAP = 8;
 
 export type BarInsets = { edge: number; gap: number; displayCorner: number | null };
 

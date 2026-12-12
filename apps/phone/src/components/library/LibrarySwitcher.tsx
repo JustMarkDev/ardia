@@ -6,11 +6,11 @@ import { LIBRARY_NAMES, LIBRARY_SECTIONS, LIBRARY_SYMBOLS, showLibrarySection, u
 import { font, Symbol, useTheme, type SymbolName } from "../ui";
 import { NativeGlyph } from "../ui/Symbol";
 import { screenReaderActions } from "../ui/screenReaderActions";
-import { libraryLayout as L, librarySegmentAt, librarySwitcherShowsName, type LibrarySwitcherFrame } from "./listSheetTokens";
+import { libraryLayout as L, librarySegmentAt, librarySwitcherFaceHeight, librarySwitcherInset, librarySwitcherShowsName, type LibrarySwitcherChrome, type LibrarySwitcherFrame } from "./listSheetTokens";
 
 export const LIBRARY_SECTION_SYMBOLS: Record<LibrarySection, SymbolName> = { history: "clockArrow", bookmarks: "star", downloads: "arrowDownCircle" };
 
-export type LibrarySwitcherChrome = "toolbar" | "drawn";
+export type { LibrarySwitcherChrome };
 
 const DRAG_SLOP = 6;
 
@@ -21,8 +21,8 @@ function pick(next: LibrarySection | undefined) {
 }
 
 function SectionGlyph({ section, color }: { section: LibrarySection; color: string }) {
-  if (Platform.OS === "ios" && nativeSymbolsAvailable()) return <NativeGlyph systemName={LIBRARY_SYMBOLS[section]} pointSize={L.drawnSectionGlyph} weight="regular" color={color} style={styles.glyph} />;
-  return <Symbol name={LIBRARY_SECTION_SYMBOLS[section]} size={L.drawnSectionGlyph} color={color} />;
+  if (Platform.OS === "ios" && nativeSymbolsAvailable()) return <NativeGlyph systemName={LIBRARY_SYMBOLS[section]} pointSize={L.sectionGlyph} weight="regular" color={color} style={styles.glyph} />;
+  return <Symbol name={LIBRARY_SECTION_SYMBOLS[section]} size={L.sectionGlyph} color={color} />;
 }
 
 export function LibrarySwitcher({ section, budget, chrome }: { section: LibrarySection; budget: number; chrome: LibrarySwitcherChrome }) {
@@ -31,7 +31,8 @@ export function LibrarySwitcher({ section, budget, chrome }: { section: LibraryS
   const frames = useRef<(LibrarySwitcherFrame | undefined)[]>([]);
   const start = useRef(0);
   const dragged = useRef(false);
-  const showsName = librarySwitcherShowsName(LIBRARY_NAMES[section], fontScale, LIBRARY_SECTIONS.length, budget);
+  const showsName = librarySwitcherShowsName(LIBRARY_NAMES[section], fontScale, LIBRARY_SECTIONS.length, budget, chrome);
+  const shape = chrome === "drawn" ? drawnShape : toolbarShape;
   const at = (event: GestureResponderEvent) => LIBRARY_SECTIONS[librarySegmentAt(event.nativeEvent.locationX, frames.current)];
   const measured = (index: number) => (event: LayoutChangeEvent) => {
     const { x, width } = event.nativeEvent.layout;
@@ -42,7 +43,7 @@ export function LibrarySwitcher({ section, budget, chrome }: { section: LibraryS
     <View
       testID="librarySwitcher"
       accessibilityRole="tablist"
-      style={[styles.switcher, chrome === "drawn" ? [styles.drawn, { backgroundColor: theme.fieldFill }] : null]}
+      style={[styles.switcher, shape.track, chrome === "drawn" ? [styles.drawn, { backgroundColor: theme.fieldFill }] : null]}
       onStartShouldSetResponder={() => true}
       onResponderTerminationRequest={() => !dragged.current}
       onResponderGrant={(event) => {
@@ -72,12 +73,12 @@ export function LibrarySwitcher({ section, budget, chrome }: { section: LibraryS
             {...screenReaderActions([{ name: "activate", run: () => pick(item) }])}
             pointerEvents="none"
             onLayout={measured(index)}
-            style={styles.slot}
+            style={[styles.slot, shape.slot]}
           >
-            <View testID={`librarySectionFace:${item}`} style={[styles.face, selected ? { backgroundColor: selectedFill } : null, selected && showsName ? styles.named : null]}>
+            <View testID={`librarySectionFace:${item}`} style={[styles.face, shape.face, selected ? { backgroundColor: selectedFill } : null, selected && showsName ? styles.named : null]}>
               <SectionGlyph section={item} color={ink} />
               {selected && showsName ? (
-                <Text testID="librarySectionName" numberOfLines={1} maxFontSizeMultiplier={L.switcherNameScaleCap} style={[font.subheadline, styles.name, { color: ink }]}>
+                <Text testID="librarySectionName" numberOfLines={1} maxFontSizeMultiplier={L.switcherNameScaleCap} style={[font.body, styles.name, { color: ink }]}>
                   {LIBRARY_NAMES[item]}
                 </Text>
               ) : null}
@@ -89,14 +90,25 @@ export function LibrarySwitcher({ section, budget, chrome }: { section: LibraryS
   );
 }
 
-const FACE_RADIUS = L.drawnSwitcherHeight / 2;
+function switcherShape(chrome: LibrarySwitcherChrome) {
+  const inset = librarySwitcherInset(chrome);
+  const face = librarySwitcherFaceHeight(chrome);
+  return StyleSheet.create({
+    track: { padding: inset, borderRadius: L.switcherHeight / 2 },
+    slot: { minWidth: L.switcherTarget, height: face },
+    face: { minWidth: face, height: face, borderRadius: face / 2 },
+  });
+}
+
+const toolbarShape = switcherShape("toolbar");
+const drawnShape = switcherShape("drawn");
 
 const styles = StyleSheet.create({
-  switcher: { flexDirection: "row", alignItems: "center", alignSelf: "center", padding: L.switcherInset, borderRadius: L.switcherTarget / 2 + L.switcherInset },
+  switcher: { flexDirection: "row", alignItems: "center", alignSelf: "center" },
   drawn: { marginTop: L.switcherInset * 2 },
-  slot: { minWidth: L.switcherTarget, minHeight: L.switcherTarget, alignItems: "center", justifyContent: "center" },
-  face: { minWidth: L.drawnSwitcherHeight, height: L.drawnSwitcherHeight, borderRadius: FACE_RADIUS, flexDirection: "row", alignItems: "center", justifyContent: "center" },
+  slot: { alignItems: "center", justifyContent: "center" },
+  face: { flexDirection: "row", alignItems: "center", justifyContent: "center" },
   named: { paddingHorizontal: L.switcherNamePadding, gap: L.switcherNameGap },
   name: { fontWeight: "600" },
-  glyph: { width: L.drawnSectionGlyph, height: L.drawnSectionGlyph },
+  glyph: { width: L.sectionGlyph, height: L.sectionGlyph },
 });

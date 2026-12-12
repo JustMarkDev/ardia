@@ -42,10 +42,14 @@ const rise = WorkletEasing.bezier(0.2, 0, 0, 1);
 
 const pressEase = WorkletEasing.bezier(0.23, 1, 0.32, 1);
 
+const swapEase = WorkletEasing.bezier(0.42, 0, 0.58, 1);
+
+const snappy = clampedSpring(0.22);
+
 export const pressMotion = {
   down: { duration: 90, easing: pressEase },
   up: { duration: 140, easing: pressEase },
-  upSpring: clampedSpring(0.25),
+  upSpring: snappy,
   shortestHoldMs: 90,
   cancelDistance: 10,
 } as const;
@@ -53,7 +57,6 @@ export const pressMotion = {
 export const motionTokens = {
   snap: spring(SETTLE_RESPONSE, 1),
   move: spring(0.32, 1),
-  flick: spring(0.4, 0.85),
   fadeMs: 150,
   quickFadeMs: 100,
 } as const;
@@ -78,18 +81,18 @@ const cardMove = progressSpring(CARD_MOVE_RESPONSE, 1);
 
 const cardOpening: Motion = { spring: cardMove };
 
-const trayRise: Motion = { timing: { duration: 360, easing: rise } };
+const trayRise: Motion = { timing: { duration: 280, easing: rise } };
 
 export const tabsMotion = {
   openScale: cardOpening,
   openPosition: cardOpening,
-  deckEnter: spring(0.32, 0.88),
+  deckEnter: clampedSpring(0.28),
   expand: cardMove,
   release: settleSpring,
   settle: settleSpring,
   gapClose: settleSpring,
   pagerSettle: settleSpring,
-  pagerPeek: 260,
+  pagerPeek: 220,
   pagerArrive: 90,
   fade: 150,
   sideLeave: 90,
@@ -98,12 +101,12 @@ export const tabsMotion = {
   barTone: 200,
   menu: 160,
   longPress: 400,
-  sheetIn: clampedSpring(0.39),
-  sheetOut: clampedSpring(0.32),
+  sheetIn: clampedSpring(0.34),
+  sheetOut: clampedSpring(0.28),
   surfaceFade: 150,
   barCollapse: settleSpring,
-  sheetRise: clampedSpring(0.42),
-  sheetDismiss: clampedSpring(0.32),
+  sheetRise: clampedSpring(0.36),
+  sheetDismiss: clampedSpring(0.28),
   sheetReduced: 200,
   toneFade: 300,
   barCollapseReduced: 200,
@@ -112,26 +115,28 @@ export const tabsMotion = {
 } as const;
 
 export const menuMotion = {
-  open: spring(0.3, 1),
+  open: clampedSpring(0.28),
   fromScale: 0.18,
   contentFade: 67,
   glassFade: 33,
-  close: 200,
-  heldOpen: 280,
-  heldClose: 270,
-  sheetOut: 270,
+  close: 180,
+  heldOpen: 240,
+  heldClose: 240,
+  sheetOut: 240,
 } as const;
 
 export const trayMotion = {
   settle: settleSpring,
   dismiss: spring(0.14, 1),
-  press: spring(0.16, 1),
+  press: clampedSpring(0.16),
   dim: 200,
   dimEasing: WorkletEasing.bezier(0, 0, 0.58, 1),
   reduced: 200,
   resultsIn: 100,
   rise: trayRise,
-  arrive: spring(TRAY_ARRIVAL.response, TRAY_ARRIVAL.dampingFraction),
+  arrive: { ...spring(TRAY_ARRIVAL.response, TRAY_ARRIVAL.dampingFraction), overshootClamping: true },
+  dock: clampedSpring(0.28),
+  accessory: { duration: 160, easing: swapEase },
 } as const;
 
 export const barReturnMotion = { leaveMs: 100, fadeMs: glassFadeMs, shift: 12 } as const;
@@ -140,11 +145,21 @@ export const stageMotion = { dimMs: 200, heldLiftGraceMs: 650, settle: settleSpr
 
 export const trayLandingDelayMs = TRAY_LIFT.landingDelayMs;
 
-export const startMotion = { rise: 360, reduced: 200, trayScale: 0.96, pageDot: 200 } as const;
+export const startMotion = { rise: 280, reduced: 200, trayScale: 0.96, logoScale: 0.92, pageDot: 200 } as const;
+
+export const spaceMotion = { settle: { duration: 160, easing: WorkletEasing.out(WorkletEasing.cubic) }, dotsIn: { duration: 120 }, dotsOut: { duration: 200 } } as const;
 
 export const deckChromeMotion = { pillScale: 0.9, keyboard: 300, archiveScale: 0.96 } as const;
 
-export const pageMenuMotion = { titleFade: 150 } as const;
+export const pageMenuMotion = {
+  titleFade: 150,
+  rowsIn: { duration: 220, easing: pressEase, reduceMotion: ReduceMotion.Never },
+  rowsOut: { duration: 180, easing: pressEase, reduceMotion: ReduceMotion.Never },
+  siteSeconds: 0.28,
+  siteFadeOut: 0.1,
+  siteShift: 16,
+  chevron: { duration: 200, easing: rise, reduceMotion: ReduceMotion.Never },
+} as const;
 
 export const scanMotion = { cameraStopMs: 120 } as const;
 

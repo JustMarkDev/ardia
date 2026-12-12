@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type ComponentType, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { Gesture } from "react-native-gesture-handler";
-import Animated, { cancelAnimation, Easing, runOnUI, useAnimatedStyle, useSharedValue, withDelay, withTiming, type SharedValue } from "react-native-reanimated";
+import Animated, { cancelAnimation, runOnUI, useAnimatedStyle, useSharedValue, withDelay, withTiming, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { haptic } from "../../state/app/haptics";
 import { useLookOf } from "../../state/sync/hooks";
@@ -12,12 +12,12 @@ import type { BrowserTab } from "../../state/tabs/tabModels";
 import { spacePreviewOrder } from "../../state/tabs/tabsState";
 import { initialDeckScroll, type DeckGeometry } from "../../lib/deckGeometry";
 import { SPACE_PAGING, releaseSpaceDrag, spaceNeighbourShown, spacePageOffset, spaceShiftAfterEntering, type SpaceRelease } from "../../lib/spacePaging";
-import { DEFAULT_PROFILE_COLOR, PROFILE_PRESETS, ProfileLookContext, spaceColor } from "../ui";
+import { DEFAULT_PROFILE_COLOR, PROFILE_PRESETS, ProfileLookContext, spaceColor, spaceMotion } from "../ui";
 import type { DeckMotion } from "./DeckCard";
 
-const SETTLE = { duration: 160, easing: Easing.out(Easing.cubic) } as const;
-const DOTS_IN = { duration: 120 } as const;
-const DOTS_OUT = { duration: 220 } as const;
+const SETTLE = spaceMotion.settle;
+const DOTS_IN = spaceMotion.dotsIn;
+const DOTS_OUT = spaceMotion.dotsOut;
 const PEEK_CARDS = 4;
 
 export type SpaceSwipeGesture = ReturnType<typeof Gesture.Pan>;

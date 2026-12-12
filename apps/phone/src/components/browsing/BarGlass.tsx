@@ -6,7 +6,7 @@ import { barGlassDarkOverride, barGlassTint, barUsesSystemGlass, inkOnGlass, typ
 import { useBarTint } from "./barTint";
 import { ChromeSurface, floatingBarLayout, SurfaceInkProvider, useDesign, useTheme } from "../ui";
 
-export const BAR_GLASS_MERGE = 12;
+export const BAR_GLASS_MERGE = Math.min(12, floatingBarLayout.gap);
 
 export const barMergeTravel = (progress: number, reduceMotion = false) => {
   "worklet";

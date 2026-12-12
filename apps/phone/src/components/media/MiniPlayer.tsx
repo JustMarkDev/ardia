@@ -3,7 +3,7 @@ import { liveTab } from "../../state/tabs/tabIndex";
 import { Image, Platform, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { floatingBarCenter } from "../../lib/deckGeometry";
+import { collapsedPillCenter, floatingBarCenter } from "../../lib/deckGeometry";
 import { display } from "../../state/search/omnibox";
 import { MINI_PLAYER_WORDS } from "../../state/media/copy";
 import { controlsThatFit, MINI_PLAYER_TARGET, miniPlayerLines, skipControls, type PlayingMedia, type SkipControl } from "../../state/media/nowPlaying";
@@ -26,7 +26,7 @@ export const MINI_PLAYER = { height: 56, radius: 28, inset: 8, art: 40, artRadiu
 
 export const miniPlayerBottom = (safeBottom: number) => floatingBarCenter(safeBottom, Platform.OS) + floatingBarLayout.control / 2 + MINI_PLAYER.gap;
 
-export const miniPlayerBesideBottom = (safeBottom: number) => floatingBarCenter(safeBottom, Platform.OS) - floatingBarLayout.control / 2;
+export const miniPlayerBesideBottom = (safeBottom: number) => collapsedPillCenter(safeBottom, Platform.OS, MINI_PLAYER_BESIDE.height) - MINI_PLAYER_BESIDE.height / 2;
 
 export const miniPlayerBesideLeft = (windowWidth: number, pillWidth: number) => windowWidth / 2 + (pillWidth + MINI_PLAYER_BESIDE.gap) / 2 - MINI_PLAYER_BESIDE.width / 2;
 

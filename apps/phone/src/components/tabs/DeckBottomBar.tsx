@@ -14,7 +14,7 @@ import { useSyncEnabled } from "../../state/sync/hooks";
 import { menuOpenedHaptic } from "../../state/browse/tabMenus";
 import { countUsage } from "../../state/telemetry/telemetry";
 import { noteDeckBarTop, watchDeckBar } from "../../state/toasts/store";
-import { capsule, controlSize, deckChromeLayout, deckChromeMotion, FieldAccessory, font, iconRoles, iPhoneOr, PlateInk, ToggleIconButton, tabsCurve, tabsLayout, tabsMotion, useBackdropDark, useReduceMotion, type MenuItem, SystemGlyph } from "../ui";
+import { capsule, controlSize, deckChromeLayout, deckChromeMotion, FieldAccessory, iconRoles, iPhoneOr, PlateInk, ToggleIconButton, tabsCurve, tabsLayout, tabsMotion, useBackdropDark, useReduceMotion, type MenuItem, SystemGlyph } from "../ui";
 import { MenuTrigger } from "../ui/MenuTrigger";
 import { PressedGlyph } from "../ui/PressInPlace";
 import { FabricCatchUp } from "../ui/FabricCatchUp";
@@ -186,7 +186,7 @@ export function SearchTabsField({ search, testID = "deckSearchTabs", style, inco
         <PlateInk>
         {(plate) => (
         <FadingGlyphs testID={`${testID}Content`} fade={glyphFade} style={styles.searchRow}>
-            <View pointerEvents="none">
+            <View pointerEvents="none" style={styles.searchGlyph}>
               <SystemGlyph testID="deckSearchGlyph" systemName="magnifyingglass" pointSize={14} weight="medium" fitted name="magnifyingglass" size={deckChromeLayout.searchGlyph} color={plate.roles.secondaryLabel} />
             </View>
             <TurnTextInput
@@ -206,7 +206,8 @@ export function SearchTabsField({ search, testID = "deckSearchTabs", style, inco
               autoCorrect={false}
               returnKeyType="search"
               keyboardAppearance={plate.dark ? "dark" : "light"}
-              style={[font.callout, styles.field, { color: plate.roles.label }]}
+              maxFontSizeMultiplier={deckChromeLayout.searchMaxTextScale}
+              style={[styles.field, { color: plate.roles.label }]}
             />
             {text ? (
               <FieldAccessory testID="deckSearchClear" icon={iconRoles.clearText} label={actionWords.clearText} color={plate.roles.secondaryLabel} onPress={() => change("")} />
@@ -267,7 +268,7 @@ export function DeckBottomBar({ spaceSwipe, spaceSwipeActive, searchOpener, more
   const { strip } = layout;
   const stripped = strip !== null;
   useLayoutEffect(() => (shown && !stripped ? reportBarPill("deckPlus") : undefined), [shown, stripped]);
-  const span = deckBarSpan(width, layout, safeArea, deckChromeLayout.edge);
+  const span = deckBarSpan(width, layout, safeArea, deckChromeLayout.barSide);
   const rowHits = hits && !strip;
   const rowTop = centerY - controlSize.bar / 2;
   const groupNative = useBarGlassGroup();
@@ -399,7 +400,8 @@ const styles = StyleSheet.create({
   circleHit: { width: controlSize.bar, height: controlSize.bar },
   above: { zIndex: 1 },
   switcherSlot: { flexShrink: 1, height: controlSize.bar, alignItems: "flex-start" },
-  search: { flex: 1, paddingLeft: deckChromeLayout.searchLead + 3 },
+  search: { flex: 1, paddingLeft: deckChromeLayout.searchLead },
   searchRow: { flex: 1, flexDirection: "row", alignItems: "center", gap: deckChromeLayout.searchSpacing },
-  field: { flex: 1, paddingVertical: 0 },
+  searchGlyph: { width: deckChromeLayout.searchGlyph, height: deckChromeLayout.searchGlyph, alignItems: "center", justifyContent: "center" },
+  field: { flex: 1, paddingVertical: 0, fontSize: deckChromeLayout.searchText },
 });

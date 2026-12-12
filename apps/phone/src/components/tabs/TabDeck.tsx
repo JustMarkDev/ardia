@@ -173,7 +173,7 @@ export const TabDeck = memo(function TabDeck() {
   const root = useHeldRootSize();
   const { width, height } = measuredOr(root, window);
   const design = useDesign();
-  const deckBarLayout = useBottomBarLayout(width, design === "redesigned" ? deckChromeLayout.edge : tabsLayout.barSideInset - 4);
+  const deckBarLayout = useBottomBarLayout(width, design === "redesigned" ? deckChromeLayout.barSide : tabsLayout.barSideInset - 4);
   const deckBarSpan = deckBarLayout.span;
   const redesigned = design === "redesigned";
   const darkLook = useTheme().dark;

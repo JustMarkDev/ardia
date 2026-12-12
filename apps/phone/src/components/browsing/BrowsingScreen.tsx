@@ -5,7 +5,7 @@ import { Platform, StyleSheet, useWindowDimensions, View, type StyleProp, type V
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { runOnJS, useAnimatedProps, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { BAR_SHOWN, barShown, bottomBarCollapses, collapsedPillBottom, fittedBottom, followScroll, obscuredBottom, pageInsets, type BarCollapse } from "../../lib/barCollapse";
+import { BAR_SHOWN, barShown, bottomBarCollapses, collapsedControlsDrop, collapsedPillBottom, fittedBottom, followScroll, obscuredBottom, pageInsets, type BarCollapse } from "../../lib/barCollapse";
 import { pageIsInsecure } from "../../lib/addressSecurity";
 import type { Design } from "../../lib/design";
 import { neighbours, PAGER } from "../../lib/pagerPhysics";
@@ -427,7 +427,8 @@ const BrowsingPage = memo(function BrowsingPage({ tab, primed }: { tab: BrowserT
   }, [pulls, tab.id]);
   const barCenter = barCenterFromBottom(insets.bottom, design);
   const barTop = barCenter + floatingBarLayout.control / 2;
-  const barShift = usePullBarShift(barTop, barCenter - redesignedBarCenterFromBottom(insets.bottom, Platform.OS));
+  const foldDrop = useMemo(() => (folds ? { progress: collapse.fold.progress, drop: collapsedControlsDrop(insets.bottom, design, Platform.OS), steps: reduceMotion } : null), [folds, collapse.fold.progress, insets.bottom, design, reduceMotion]);
+  const barShift = usePullBarShift(barTop, barCenter - redesignedBarCenterFromBottom(insets.bottom, Platform.OS), foldDrop);
   const swipesUp = !searching && !collapse.hidden && !(pulls && collapse.collapsed);
   const openDeckFromBar = () => {
     if (!incognito) countUsage("deck_bar_swipes");
@@ -707,7 +708,7 @@ function useBarCollapse(tabId: string, isPrivate: boolean, finding: boolean, ful
   const pillShift = useSharedValue(0);
   useEffect(() => {
     const target = besideMiniPlayer ? -(MINI_PLAYER_BESIDE.width + MINI_PLAYER_BESIDE.gap) / 2 : 0;
-    pillShift.value = reduceMotion ? withTiming(target, { duration: tabsMotion.barCollapseReduced }) : withSpring(target, tabsMotion.barCollapse);
+    pillShift.value = reduceMotion ? target : withSpring(target, tabsMotion.barCollapse);
   }, [besideMiniPlayer, reduceMotion]);
   const fold = useBarFold(collapsed, reduceMotion, pillShift);
   useEffect(() => notePageBar(collapsed ? "pill" : hidden && !finding ? "gone" : "full"), [collapsed, hidden, finding]);
@@ -721,7 +722,7 @@ function useBarCollapse(tabId: string, isPrivate: boolean, finding: boolean, ful
     hide.value = reduceMotion ? withTiming(slidesAway ? 1 : 0, { duration: tabsMotion.barCollapseReduced }) : withSpring(slidesAway ? 1 : 0, tabsMotion.barCollapse);
   }, [slidesAway, reduceMotion]);
   const travel = design === "material" ? height : browseLayout.barCollapseTravel;
-  const style = useAnimatedStyle(() => ({ opacity: 1 - hide.value, transform: [{ translateY: hide.value * travel }] }), [travel]);
+  const style = useAnimatedStyle(() => ({ opacity: 1 - hide.value, transform: [{ translateY: reduceMotion ? (hide.value >= 1 ? travel : 0) : hide.value * travel }] }), [travel, reduceMotion]);
   const expand = () => {
     if (tracked.current) tracked.current = barShown(tracked.current);
     setShownHidden(false);

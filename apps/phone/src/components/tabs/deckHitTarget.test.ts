@@ -465,7 +465,7 @@ test("DeckBottomBar registers screen hit bounds accurately in native BarGlassGro
       "../ui": {
         capsule: (n: number) => n / 2,
         controlSize: { bar: 48 },
-        deckChromeLayout: { edge: 16, incognitoEyes: 18, barGap: 12, menuGap: 8, searchTrail: 12, searchLead: 12, searchSpacing: 8, searchGlyph: 14 },
+        deckChromeLayout: { edge: 16, barSide: 38, incognitoEyes: 18, barGap: 8, menuGap: 8, searchTrail: 12, searchLead: 13, searchSpacing: 6, searchGlyph: 16, searchText: 15, searchMaxTextScale: 1.35 },
         deckChromeMotion: { keyboard: 150 },
         FieldAccessory: Stub("FieldAccessory"),
         font: { callout: {} },
@@ -735,7 +735,7 @@ test("the deck Space pan holds a commit through a delayed JS handoff and settles
     "../../state/tabs/tabsState": {},
     "../../lib/deckGeometry": {},
     "../../lib/spacePaging": spacePaging,
-    "../ui": {},
+    "../ui": { spaceMotion: { settle: {}, dotsIn: {}, dotsOut: {} } },
   };
   const mod = { exports: {} as Record<string, unknown> };
   const require = createRequire(file);

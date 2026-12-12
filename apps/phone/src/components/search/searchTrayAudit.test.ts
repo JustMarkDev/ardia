@@ -615,7 +615,7 @@ test("StagedTray exposes Close Search, docked pins/rows, and solid panel face wi
           tabsLayout: { menuWidth: 220 },
           Tappable: Stub("Tappable"),
           ToggleIconButton: Stub("ToggleIconButton"),
-          trayMotion: { resultsIn: 120, resultsOut: 120, settle: {} },
+          trayMotion: { resultsIn: 120, resultsOut: 120, settle: {}, accessory: { duration: 160, easing: {} } },
           trayShadow: { elevation: 4, opacity: 0.2, radius: 12, offsetY: 4 },
           useTheme: () => ({ dark: options.incognito, trayDim: "rgba(0,0,0,0.2)", separator: "#ccc", foregroundPrimary: "#000", foregroundTertiary: "#666", label: "#000", fieldFill: "#eee", fieldStroke: "#ddd", canvas: "#fff", trayShadow: "#000" }),
           FadeView: Stub("FadeView"),

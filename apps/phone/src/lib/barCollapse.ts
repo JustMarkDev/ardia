@@ -1,5 +1,5 @@
 import { HOST_PILL_HEIGHT, materialBarPill, materialBottomBar } from "./barPillLayout.ts";
-import { FLOATING_BAR_PLACE, floatingBarCenter } from "./deckGeometry.ts";
+import { collapsedBarDrop, collapsedPillCenter } from "./deckGeometry.ts";
 import type { Design } from "./design.ts";
 
 export type ScrollDirection = "up" | "down";
@@ -29,11 +29,16 @@ export function pageInsets(collapses: boolean, barHeight: number, overlap: numbe
 
 export function collapsedPillBottom(navigationInset: number, design: Design, os: string): number {
   if (design === "material") return navigationInset + materialBottomBar.inset + materialBarPill.height;
-  if (design === "redesigned") {
-    const center = floatingBarCenter(navigationInset, os);
-    return os === "ios" ? center + HOST_PILL_HEIGHT / 2 : center - FLOATING_BAR_PLACE.control / 2 + HOST_PILL_HEIGHT;
-  }
+  if (design === "redesigned") return collapsedPillCenter(navigationInset, os, HOST_PILL_HEIGHT) + HOST_PILL_HEIGHT / 2;
   return HOST_PILL_HEIGHT;
+}
+
+export const collapsedControlsDrop = (navigationInset: number, design: Design, os: string) => (design === "redesigned" ? collapsedBarDrop(navigationInset, os) : 0);
+
+export function foldDropShift(progress: number, drop: number, steps: boolean): number {
+  "worklet";
+  const folded = Math.min(Math.max(progress, 0), 1);
+  return drop * (steps ? (folded >= 0.5 ? 1 : 0) : folded);
 }
 
 export type BarCover = { insetsScroll: boolean; bar: number; pill: number; collapses: boolean; cleared: boolean };

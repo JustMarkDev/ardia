@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useMiniPlayerRoom } from "../../state/media/store";
+import { useMiniPlayerBeside, useMiniPlayerRoom } from "../../state/media/store";
 import { AccessibilityInfo, Keyboard, Platform, StyleSheet, Text, useWindowDimensions, View, type AccessibilityActionEvent, type ViewInstance } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { cancelAnimation, ReduceMotion, runOnJS, useAnimatedKeyboard, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
@@ -12,7 +12,7 @@ import { useSurface } from "../../state/browse/hooks";
 import { useDeckBarTop, usePageBarDark, usePageBarShown, useToast } from "../../state/toasts/hooks";
 import { floatingBarClearance, floatingPillClearance, materialPillClearance, pageBarClearance, shownBarClearance, TOAST_MOTION, toastCorner, toastInnerCorner, toastMotionStyle, toastPlace, toastSideInset, type ToastPlacement } from "../../state/toasts/placement";
 import { IDLE_TOAST_TOUCH, toastTouchDown, toastTouchDrag, toastTouchMove, toastTouchUp, type ToastTouch } from "../../state/toasts/touch";
-import { FLOATING_BAR_PLACE, floatingBarCenter } from "../../lib/deckGeometry";
+import { collapsedPillCenter, FLOATING_BAR_PLACE, floatingBarCenter } from "../../lib/deckGeometry";
 import { activatesToast, dismissesToast, toastAnnouncement, toastDragReturn, toastSemantics } from "../../state/toasts/semantics";
 import { dismissToast, holdToast, noteToastHostVisible, noteToastRoom, tapToast, watchToastOutcomes, type Toast, type ToastAction, type ToastIcon, type ToastTile } from "../../state/toasts/store";
 import { browseLayout, chromeLayout, concentricRadius, font, PlateSymbol, PlateText, press, space, stroke, SurfaceInkProvider, Symbol, tabsLayout, tabsMotion, toastLayout, toastMotion, useDesign, useReduceMotion, useSurfaceInk, useTheme, type SymbolName } from "../ui";
@@ -52,7 +52,7 @@ export function ToastHost({ covered = false }: { covered?: boolean }) {
   );
 }
 
-type ToastSpot = ToastPlacement & { safeTop: number; side: number; corner: number };
+type ToastSpot = ToastPlacement & { fold: SharedValue<number> | null; foldClearance: number; safeTop: number; side: number; corner: number };
 
 function ToastLayer({ covered }: { covered: boolean }) {
   const insets = useSafeAreaInsets();
@@ -65,16 +65,20 @@ function ToastLayer({ covered }: { covered: boolean }) {
   const gap = space.s;
   const floatingCenter = floatingBarCenter(insets.bottom, Platform.OS);
   const full = design === "redesigned" ? floatingBarClearance(floatingCenter, FLOATING_BAR_PLACE.control, gap, insets.bottom) : design === "material" ? pageBarClearance(materialBottomBar, 0, gap) : toastLayout.barClearance;
-  const pill = design === "redesigned" ? floatingPillClearance(floatingCenter, FLOATING_BAR_PLACE.control, hostPillLayout.height, gap, insets.bottom, Platform.OS === "ios") : design === "material" ? materialPillClearance(materialBottomBar, materialBarPill.height, gap) : null;
+  const pill = design === "redesigned" ? floatingPillClearance(collapsedPillCenter(insets.bottom, Platform.OS, hostPillLayout.height), FLOATING_BAR_PLACE.control, hostPillLayout.height, gap, insets.bottom, true) : design === "material" ? materialPillClearance(materialBottomBar, materialBarPill.height, gap) : null;
   const browsing = surface === "browsing";
   const barSide = design === "redesigned" ? chromeLayout.barSideInset : design === "material" ? materialBottomBar.edge : browseLayout.barSideInset - 4;
   const side = toastSideInset(barSide, Math.max(insets.left, insets.right));
   const miniPlayer = useMiniPlayerRoom((s) => s.room);
+  const progress = useMiniPlayerBeside((s) => s.fold);
+  const fold = Platform.OS === "ios" && design === "redesigned" && browsing && !covered && pageBar !== "gone" && miniPlayer === 0 ? progress : null;
   const spot: ToastSpot = {
+    fold,
+    foldClearance: fold && pill !== null ? full - pill : 0,
     safeTop: insets.top,
     keyboardLift: null,
     safeBottom: insets.bottom,
-    barClearance: miniPlayer > 0 ? full + miniPlayer : browsing ? shownBarClearance({ full, pill }, pageBar) : full,
+    barClearance: miniPlayer > 0 ? full + miniPlayer : browsing ? shownBarClearance({ full, pill }, fold ? "pill" : pageBar) : full,
     hostBottomY: hostBottom,
     barTopY: browsing || barTop === null ? null : barTop - miniPlayer,
     covered,
@@ -98,12 +102,17 @@ function ToastLayer({ covered }: { covered: boolean }) {
 
 function useKeyboardRide(spot: ToastSpot, resting: number, arrivedOverKeyboard: boolean, keyboardHeight: SharedValue<number>) {
   const screenHeight = useWindowDimensions().height;
+  const fold = spot.fold;
+  const reduceMotion = useReduceMotion();
+  const clearance = spot.foldClearance;
   const belowHost = spot.hostBottomY > 0 ? Math.max(0, screenHeight - spot.hostBottomY) : 0;
   return useAnimatedStyle(() => {
     if (arrivedOverKeyboard) return { transform: [{ translateY: 0 }] };
     const above = keyboardHeight.value - belowHost + spot.gap;
-    return { transform: [{ translateY: -Math.max(0, above - resting) }] };
-  }, [arrivedOverKeyboard, belowHost, resting, spot.gap]);
+    const progress = fold ? Math.max(0, Math.min(1, fold.value)) : 1;
+    const lift = clearance * (reduceMotion ? Number(progress < 0.5) : 1 - progress);
+    return { transform: [{ translateY: -Math.max(lift, above - resting) }] };
+  }, [arrivedOverKeyboard, belowHost, resting, spot.gap, fold, reduceMotion, clearance]);
 }
 
 type PlaceProps = { spot: ToastSpot; toastId: number; children: ReactNode };
