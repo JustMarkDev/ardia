@@ -369,6 +369,35 @@ pageTest(
   HUGE_PAGE,
 );
 
+pageTest("an untranslated fallback after an apply that landed keeps the text and doesn't queue it again", async (page) => {
+  await page.call("start", TOKEN);
+  const sent = await page.call("next", TOKEN, 1, 600, false);
+  const ids = sent.passages.flatMap(([, pieces]) => pieces.map(([id]) => id));
+  const texts = sent.passages.map(([, pieces]) => pieces.map(([, text]) => text).join(""));
+  assert.equal(texts.length, 1);
+  await page.call("apply", TOKEN, sent.passages.flatMap(([, pieces]) => pieces.map(([id, text]) => [id, `EN:${text}`])));
+  const landed = await page.eval("document.body.innerHTML");
+  assert.equal(await page.call("apply", TOKEN, ids.map((id) => [id, null])), true);
+  assert.equal(await page.eval("document.body.innerHTML"), landed, "the fallback leaves the translated text in place");
+  await page.frames();
+  const rest = await page.drain();
+  const again = rest.filter((pieces) => pieces.map((text) => text.replace(/^EN:/, "")).join("") === texts[0]);
+  assert.deepEqual(again, [], `the landed passage is not queued again: ${texts[0]}`);
+  assert.deepEqual(await page.untranslated(), []);
+});
+
+pageTest("an untranslated fallback for a pack that never landed puts its text back in line", async (page) => {
+  await page.call("start", TOKEN);
+  const sent = await page.call("next", TOKEN, 1, 600, false);
+  const texts = sent.passages.map(([, pieces]) => pieces.map(([, text]) => text).join(""));
+  assert.equal(texts.length, 1);
+  await page.call("apply", TOKEN, sent.passages.flatMap(([, pieces]) => pieces.map(([id]) => [id, null])));
+  await page.frames();
+  const rest = await page.drain();
+  assert.ok(rest.some((pieces) => pieces.join("") === texts[0]), `queued again: ${texts[0]}`);
+  assert.deepEqual(await page.untranslated(), []);
+});
+
 const CROWDED_PAGE = `<!doctype html><html lang="es"><body style="margin:0;font:16px/1.4 sans-serif">
 ${Array.from({ length: 2000 }, (_, i) => `<p id="c${i}">${i} ${LONG_PARAGRAPH}</p>`).join("")}
 ${Array.from({ length: 20000 }, (_, i) => `<div hidden>Escondido ${i}</div>`).join("")}</body></html>`;

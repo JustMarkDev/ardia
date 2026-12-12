@@ -219,12 +219,17 @@ async fn run_pack<P: DrainPort>(port: Rc<P>, shared: Rc<RefCell<Shared>>, pack: 
                     }
                 }
                 Err(error) => {
-                    let mut shared = shared.borrow_mut();
-                    if port.holds() && shared.failure.is_none() {
-                        shared.failure = Some(error);
-                        drop(shared);
+                    if !port.holds() {
+                        return;
+                    }
+                    let first = shared.borrow().failure.is_none();
+                    if first {
+                        shared.borrow_mut().failure = Some(error);
                         port.on_outage();
                     }
+                    let _ = port
+                        .apply(pack.iter().flat_map(untranslated).collect())
+                        .await;
                 }
             }
         }
@@ -267,6 +272,7 @@ pub async fn drain_passages<P: DrainPort + 'static>(port: Rc<P>) -> Result<bool,
     let mut backlog: VecDeque<Vec<Passage>> = VecDeque::new();
     let mut exhausted = false;
     let mut asked = false;
+    let mut page_lost = false;
     let stage = |name: DrainStage| {
         if shared.borrow().failure.is_none() {
             port.on_stage(name);
@@ -299,7 +305,8 @@ pub async fn drain_passages<P: DrainPort + 'static>(port: Rc<P>) -> Result<bool,
                 return Ok(false);
             }
             let Some(batch) = batch.filter(|batch| !batch.gone) else {
-                return Ok(false);
+                page_lost = true;
+                break;
             };
             shared.borrow_mut().total = batch.total;
             exhausted = !batch.more;
@@ -322,6 +329,9 @@ pub async fn drain_passages<P: DrainPort + 'static>(port: Rc<P>) -> Result<bool,
     if !backlog.is_empty() {
         let unsent = backlog.iter().flatten().flat_map(untranslated).collect();
         let _ = port.apply(unsent).await;
+    }
+    if page_lost {
+        return Ok(false);
     }
     let shared = shared.borrow();
     if let Some(failure) = shared.failure.clone() {
@@ -382,11 +392,16 @@ mod tests {
         assert_eq!(batch.total, 3);
     }
 
+    #[derive(Default)]
     struct FakePage {
-        batches: RefCell<VecDeque<PageBatch>>,
+        batches: RefCell<VecDeque<Option<PageBatch>>>,
         applied: RefCell<Vec<Translated>>,
         fail: bool,
         holding: Cell<bool>,
+        translated: Cell<usize>,
+        release_after: Option<usize>,
+        failing_applies: Cell<usize>,
+        landing_timeouts: Cell<usize>,
     }
 
     impl DrainPort for FakePage {
@@ -395,11 +410,15 @@ mod tests {
         }
 
         fn next(&self, _max: usize) -> LocalBoxFuture<'static, Option<PageBatch>> {
-            let batch = self.batches.borrow_mut().pop_front().unwrap_or(PageBatch {
-                more: false,
-                ..PageBatch::default()
-            });
-            Box::pin(async move { Some(batch) })
+            let batch = self
+                .batches
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or(Some(PageBatch {
+                    more: false,
+                    ..PageBatch::default()
+                }));
+            Box::pin(async move { batch })
         }
 
         fn translate(
@@ -407,6 +426,10 @@ mod tests {
             pack: Vec<Passage>,
         ) -> LocalBoxFuture<'static, Result<Vec<Translated>, String>> {
             let fail = self.fail;
+            self.translated.set(self.translated.get() + 1);
+            if self.release_after == Some(self.translated.get()) {
+                self.holding.set(false);
+            }
             Box::pin(async move {
                 if fail {
                     return Err("model down".to_owned());
@@ -419,7 +442,17 @@ mod tests {
         }
 
         fn apply(&self, results: Vec<Translated>) -> LocalBoxFuture<'static, Result<(), String>> {
+            let failing = self.failing_applies.get();
+            if failing > 0 {
+                self.failing_applies.set(failing - 1);
+                return Box::pin(async { Err("page call timed out".to_owned()) });
+            }
             self.applied.borrow_mut().extend(results);
+            let landing = self.landing_timeouts.get();
+            if landing > 0 {
+                self.landing_timeouts.set(landing - 1);
+                return Box::pin(async { Err("page call timed out".to_owned()) });
+            }
             Box::pin(async { Ok(()) })
         }
     }
@@ -427,23 +460,54 @@ mod tests {
     fn page(fail: bool) -> Rc<FakePage> {
         Rc::new(FakePage {
             batches: RefCell::new(VecDeque::from(vec![
-                PageBatch {
+                Some(PageBatch {
                     passages: vec![passage(1, "one"), passage(2, "two")],
                     more: true,
                     total: 4,
                     ..PageBatch::default()
-                },
-                PageBatch {
+                }),
+                Some(PageBatch {
                     passages: vec![passage(3, "three"), passage(4, "four")],
                     more: false,
                     total: 4,
                     ..PageBatch::default()
-                },
+                }),
             ])),
-            applied: RefCell::new(Vec::new()),
             fail,
             holding: Cell::new(true),
+            ..FakePage::default()
         })
+    }
+
+    fn long_batch(ids: std::ops::RangeInclusive<i64>, more: bool) -> PageBatch {
+        let long = "x".repeat(LONG_PASSAGE);
+        PageBatch {
+            passages: ids.map(|id| passage(id, &long)).collect(),
+            more,
+            total: 8,
+            ..PageBatch::default()
+        }
+    }
+
+    fn page_then(batches: Vec<Option<PageBatch>>, fail: bool) -> Rc<FakePage> {
+        Rc::new(FakePage {
+            batches: RefCell::new(VecDeque::from(batches)),
+            fail,
+            holding: Cell::new(true),
+            ..FakePage::default()
+        })
+    }
+
+    fn applied_ids(page: &FakePage, translated: bool) -> Vec<i64> {
+        let mut ids: Vec<i64> = page
+            .applied
+            .borrow()
+            .iter()
+            .filter(|(_, text)| text.is_some() == translated)
+            .map(|(id, _)| *id)
+            .collect();
+        ids.sort_unstable();
+        ids
     }
 
     #[test]
@@ -466,18 +530,7 @@ mod tests {
 
     #[test]
     fn a_dead_model_hands_back_every_passage_it_never_sent() {
-        let long = "x".repeat(LONG_PASSAGE);
-        let page = Rc::new(FakePage {
-            batches: RefCell::new(VecDeque::from(vec![PageBatch {
-                passages: (1..=8).map(|id| passage(id, &long)).collect(),
-                more: false,
-                total: 8,
-                ..PageBatch::default()
-            }])),
-            applied: RefCell::new(Vec::new()),
-            fail: true,
-            holding: Cell::new(true),
-        });
+        let page = page_then(vec![Some(long_batch(1..=8, false))], true);
         let done = futures::executor::block_on(drain_passages(Rc::clone(&page)));
         assert_eq!(done, Err("model down".to_owned()));
         let mut handed_back: Vec<i64> = page.applied.borrow().iter().map(|(id, _)| *id).collect();
@@ -493,6 +546,107 @@ mod tests {
         assert_eq!(
             futures::executor::block_on(drain_passages(Rc::clone(&page))),
             Ok(false)
+        );
+    }
+
+    #[test]
+    fn a_failed_next_mid_drain_still_applies_every_pack_already_sent() {
+        let page = page_then(vec![Some(long_batch(1..=3, true)), None], false);
+        let done = futures::executor::block_on(drain_passages(Rc::clone(&page)));
+        assert_eq!(done, Ok(false));
+        assert_eq!(page.translated.get(), 3);
+        assert_eq!(applied_ids(&page, true), vec![10, 20, 30]);
+        assert!(applied_ids(&page, false).is_empty());
+    }
+
+    #[test]
+    fn a_gone_page_mid_drain_still_settles_the_packs_already_sent() {
+        let gone = PageBatch {
+            gone: true,
+            ..PageBatch::default()
+        };
+        let page = page_then(vec![Some(long_batch(1..=3, true)), Some(gone)], false);
+        let done = futures::executor::block_on(drain_passages(Rc::clone(&page)));
+        assert_eq!(done, Ok(false));
+        assert_eq!(applied_ids(&page, true), vec![10, 20, 30]);
+    }
+
+    #[test]
+    fn a_failed_first_next_stops_without_touching_the_page() {
+        let page = page_then(vec![None], false);
+        let done = futures::executor::block_on(drain_passages(Rc::clone(&page)));
+        assert_eq!(done, Ok(false));
+        assert_eq!(page.translated.get(), 0);
+        assert!(page.applied.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_failed_next_during_an_outage_hands_back_every_pack_already_sent() {
+        let page = page_then(vec![Some(long_batch(1..=3, true)), None], true);
+        let done = futures::executor::block_on(drain_passages(Rc::clone(&page)));
+        assert_eq!(done, Ok(false));
+        assert_eq!(page.translated.get(), 3);
+        assert_eq!(applied_ids(&page, false), vec![10, 20, 30]);
+        assert!(applied_ids(&page, true).is_empty());
+    }
+
+    #[test]
+    fn a_failed_next_after_later_batches_keeps_every_earlier_translation() {
+        let page = page_then(
+            vec![
+                Some(long_batch(1..=2, true)),
+                Some(long_batch(3..=5, true)),
+                None,
+            ],
+            false,
+        );
+        let done = futures::executor::block_on(drain_passages(Rc::clone(&page)));
+        assert_eq!(done, Ok(false));
+        assert_eq!(page.translated.get(), 5);
+        assert_eq!(applied_ids(&page, true), vec![10, 20, 30, 40, 50]);
+    }
+
+    #[test]
+    fn a_release_mid_drain_stops_without_applying_to_the_new_owner() {
+        let page = Rc::new(FakePage {
+            batches: RefCell::new(VecDeque::from(vec![Some(long_batch(1..=3, true)), None])),
+            holding: Cell::new(true),
+            release_after: Some(2),
+            ..FakePage::default()
+        });
+        let done = futures::executor::block_on(drain_passages(Rc::clone(&page)));
+        assert_eq!(done, Ok(false));
+        assert_eq!(page.translated.get(), 2);
+        assert_eq!(applied_ids(&page, true).len(), 1);
+        assert!(applied_ids(&page, false).is_empty());
+    }
+
+    #[test]
+    fn a_failed_apply_hands_its_pack_back_untranslated() {
+        let page = page_then(vec![Some(long_batch(1..=3, false))], false);
+        page.failing_applies.set(1);
+        let done = futures::executor::block_on(drain_passages(Rc::clone(&page)));
+        assert_eq!(done, Err("page call timed out".to_owned()));
+        let translated = applied_ids(&page, true);
+        let handed_back = applied_ids(&page, false);
+        assert_eq!(translated.len(), 1);
+        assert_eq!(handed_back.len(), 2);
+        assert!(handed_back.contains(&30));
+        let mut every: Vec<i64> = translated.into_iter().chain(handed_back).collect();
+        every.sort_unstable();
+        assert_eq!(every, vec![10, 20, 30]);
+    }
+
+    #[test]
+    fn an_apply_that_lands_but_times_out_sends_the_fallback_after_the_text() {
+        let page = page_then(vec![Some(long_batch(1..=1, false))], false);
+        page.landing_timeouts.set(1);
+        let done = futures::executor::block_on(drain_passages(Rc::clone(&page)));
+        assert_eq!(done, Err("page call timed out".to_owned()));
+        let translated = "X".repeat(LONG_PASSAGE);
+        assert_eq!(
+            *page.applied.borrow(),
+            vec![(10, Some(translated)), (10, None)]
         );
     }
 }
