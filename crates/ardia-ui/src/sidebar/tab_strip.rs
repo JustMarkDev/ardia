@@ -2453,7 +2453,7 @@ fn dock_face_glyph(c: &Chrome, tab: &Tab, active: bool) -> AnyElement {
         .text_size(px(dock_letter_size()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(c.p.text_tab.opacity(alpha))
-        .child(crate::sidebar::tile_letters::tile_letters_of(tab))
+        .child(crate::sidebar::tile_letters::tab_letters_face(tab))
         .into_any_element()
 }
 

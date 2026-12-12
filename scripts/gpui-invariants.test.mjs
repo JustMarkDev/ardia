@@ -547,6 +547,35 @@ test("the page tint rule rejects the raw reads it targets", () => {
   assert.deepEqual(rawPageTintReads("fn f() {\n    let note = \"tab.live.theme_color\";\n}\n#[cfg(test)]\nmod tests {\n    fn t() { tab.live.theme_color; }\n}"), []);
 });
 
+const siteLetterCallers = (source) => {
+  const code = maskLiterals(production(source));
+  const fns = fnBodies(code);
+  return [...code.matchAll(/(?<!\bfn\s+)\btile_letter_of\s*\(/g)]
+    .map((match) => enclosingFn(fns, match.index))
+    .filter((name, at, all) => all.indexOf(name) === at);
+};
+const siteLetterOwners = {
+  [`${ui}/sidebar/tile_letters.rs`]: ["site_letter_of"],
+  [`${ui}/shell_widgets/tab_faces.rs`]: ["tile_element"],
+};
+
+test("a Top App's letter names its pinned site through site_letter_of, never the tab's current address", () => {
+  const offenders = rust(ui).flatMap((path) =>
+    siteLetterCallers(read(path))
+      .filter((name) => !(siteLetterOwners[path] ?? []).includes(name))
+      .map((name) => `${path}::${name}`));
+  assert.deepEqual(offenders, [], "draw a tab's tile letter with tile_letters::tile_letters_of or site_letter_of so a tile sent to a sign-in site keeps its pinned site's letter (#8648)");
+  assert.deepEqual(Object.entries(siteLetterOwners).flatMap(([path, names]) =>
+    names.filter((name) => !siteLetterCallers(read(path)).includes(name)).map((name) => `${path}::${name}`)), [], "remove unused site letter owners");
+});
+
+test("the site letter rule rejects the raw address reads it targets", () => {
+  assert.deepEqual(siteLetterCallers("fn dock(tab: &Tab) -> String {\n    tile_letters::tile_letter_of(&tab.url, &tab.title)\n}"), ["dock"]);
+  assert.deepEqual(siteLetterCallers("pub fn tile_letter_of(url: &str, title: &str) -> String {\n    String::new()\n}"), []);
+  assert.deepEqual(siteLetterCallers("fn dock(tab: &Tab) -> String {\n    tile_letters_of(tab)\n}"), []);
+  assert.deepEqual(siteLetterCallers("fn f() {\n    let note = \"tile_letter_of(&tab.url)\";\n}\n#[cfg(test)]\nmod tests {\n    fn t() { tile_letter_of(\"\", \"\"); }\n}"), []);
+});
+
 const rawPageTop = /\b(?:page|pane|viewport)\.y\s*\+\s*(?:(?:\w+::)*[A-Z][A-Z\d_]*\b|\d)/g;
 const rawPageTopLines = (source) => {
   const code = production(source);

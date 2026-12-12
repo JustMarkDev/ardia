@@ -448,12 +448,11 @@ pub(crate) fn letter_face(
     } else {
         tokens.quiet_text
     };
-    div()
+    crate::sidebar::tile_letters::letters_face(letters)
         .when(asleep && !active, |d| d.opacity(ASLEEP_LETTER))
         .text_size(px(size))
         .font_weight(FontWeight::MEDIUM)
         .text_color(look.p.text_tab.alpha(alpha))
-        .child(letters)
         .into_any_element()
 }
 

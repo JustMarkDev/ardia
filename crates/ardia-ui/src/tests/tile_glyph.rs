@@ -530,3 +530,58 @@ fn a_tile_re_pinned_away_and_back_forgets_its_old_sites_icon(cx: &mut TestAppCon
         "a tile re-pinned to another site and back draws the page it is on, not the first site's old icon"
     );
 }
+
+#[gpui::test]
+fn a_letter_top_app_names_its_pinned_site_while_its_tab_signs_in_elsewhere(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let tile = browser.new_tab(cx, "https://www.notion.so/");
+    pin_tile(&browser, cx, &tile);
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new()
+                .set("minimalismMode", true)
+                .set("minimalismPinnedIcons", "letters"),
+            from_sync: false,
+        },
+    );
+    browser.act(
+        cx,
+        Action::UpdatePage {
+            tab: tile.clone(),
+            update: PageUpdate {
+                url: Some(SIGN_IN.to_owned()),
+                title: Some("Sign in - Google Accounts".to_owned()),
+                ..Default::default()
+            },
+        },
+    );
+    browser.redraw(cx);
+    assert!(
+        browser.bounds(cx, "tile-letter-face:N").is_some()
+            && browser.bounds(cx, "tile-letter-face:G").is_none(),
+        "the sidebar's Top App keeps the pinned site's letter while its tab is on the sign-in site"
+    );
+    browser.keys(cx, "shift-cmd-s");
+    browser.redraw(cx);
+    assert!(
+        browser.bounds(cx, "tab-strip").is_some() && browser.bounds(cx, "sidebar").is_none(),
+        "the tabs moved to the top strip"
+    );
+    assert!(
+        browser
+            .bounds(cx, super::support::tab_selector("strip-pin-letters", &tile))
+            .is_some()
+            && browser.bounds(cx, "tile-letter-face:N").is_some()
+            && browser.bounds(cx, "tile-letter-face:G").is_none(),
+        "the top strip's dock keeps the pinned site's letter too"
+    );
+    super::support::send_msg(&browser, cx, crate::msg::Msg::TileLetters(Some(tile)));
+    browser.redraw(cx);
+    assert!(
+        browser.bounds(cx, "tile-letters-site:N").is_some(),
+        "the letter editor offers the pinned site's letter"
+    );
+}

@@ -164,3 +164,91 @@ pub(super) fn film_a_top_app_sent_to_sign_in() {
     page(&mut shot, None, None, Some(CALENDAR_ICON));
     hold(&mut shot, 45);
 }
+
+pub(super) fn film_a_letter_top_app_sent_to_sign_in() {
+    const NOTION: &str = "https://www.notion.so/";
+    for (layout, name, width, height) in [
+        (
+            TabLayout::Sidebar,
+            "top-app-letter-sign-in-sidebar",
+            320,
+            200,
+        ),
+        (TabLayout::Top, "top-app-letter-sign-in-strip", 560, 80),
+    ] {
+        let mut notion = None;
+        let mut shot = Shot::open(|host, window| {
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new()
+                    .set("appearance", "light")
+                    .set("minimalismMode", true)
+                    .set("minimalismPinnedIcons", "letters"),
+                from_sync: false,
+            });
+            host.dispatch(Action::SetTabLayout {
+                window: Some(window.clone()),
+                layout,
+            });
+            for (url, title) in [
+                (NOTION, "Notion"),
+                ("https://mail.example/", "Mail"),
+                ("https://chat.example/", "Chat"),
+            ] {
+                let tab = host
+                    .store()
+                    .dispatch(Action::NewTab {
+                        window: window.clone(),
+                        tab: NewTab {
+                            url: Some(url.into()),
+                            ..NewTab::default()
+                        },
+                    })
+                    .expect("a new tab")
+                    .tab
+                    .expect("a tab id");
+                host.dispatch(Action::UpdatePage {
+                    tab: tab.clone(),
+                    update: ardia_state::actions::PageUpdate {
+                        title: Some(title.into()),
+                        ..Default::default()
+                    },
+                });
+                host.dispatch(Action::SetPin {
+                    tab: tab.clone(),
+                    pin: Some(ardia_state::model::TabPin::TILE),
+                });
+                notion.get_or_insert(tab);
+            }
+        });
+        let tab = notion.expect("the Notion tile");
+        shot.act(Action::ActivateTab { tab: tab.clone() });
+        let mut n = 0;
+        let mut hold = |shot: &mut Shot, frames: usize| {
+            for _ in 0..frames {
+                ardia_ui::sidebar::motion_clock::advance(FRAME);
+                shot.film_frame(name, n, width, height);
+                n += 1;
+            }
+        };
+        let page = |shot: &mut Shot, url: &str, title: &str| {
+            shot.host.dispatch(Action::UpdatePage {
+                tab: tab.clone(),
+                update: ardia_state::actions::PageUpdate {
+                    url: Some(url.to_owned()),
+                    title: Some(title.to_owned()),
+                    ..Default::default()
+                },
+            });
+            shot.cx.run_until_parked();
+        };
+        hold(&mut shot, 40);
+        page(
+            &mut shot,
+            "https://accounts.google.com/v3/signin/identifier",
+            "Sign in - Google Accounts",
+        );
+        hold(&mut shot, 80);
+        page(&mut shot, NOTION, "Notion");
+        hold(&mut shot, 40);
+    }
+}

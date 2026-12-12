@@ -72,13 +72,31 @@ pub fn tile_letter_of(url: &str, title: &str) -> String {
         .unwrap_or_else(|| "•".to_owned())
 }
 
+fn site_letter_of(tab: &Tab) -> String {
+    let home = tab.pin_home();
+    let site = if ardia_state::omnibox::url::host_of(home).is_empty() {
+        &tab.url
+    } else {
+        home
+    };
+    tile_letter_of(site, tab.custom_title.as_deref().unwrap_or(&tab.title))
+}
+
 pub fn tile_letters_of(tab: &Tab) -> String {
     tab.tile_letters
         .as_deref()
         .and_then(clean_tile_letters)
-        .unwrap_or_else(|| {
-            tile_letter_of(&tab.url, tab.custom_title.as_deref().unwrap_or(&tab.title))
-        })
+        .unwrap_or_else(|| site_letter_of(tab))
+}
+
+pub fn letters_face(letters: String) -> gpui::Div {
+    div()
+        .debug_selector(|| format!("tile-letter-face:{letters}"))
+        .child(letters)
+}
+
+pub fn tab_letters_face(tab: &Tab) -> gpui::Div {
+    letters_face(tile_letters_of(tab))
 }
 
 pub fn shows_tile_letters(state: &BrowserState, tab: &Tab) -> bool {
@@ -275,6 +293,7 @@ impl Render for LettersView {
             .child(text_field_box(&p, false).child(self.input.clone()))
             .child(
                 div()
+                    .debug_selector(|| format!("tile-letters-site:{}", self.site_letter))
                     .text_size(px(crate::primitives::tokens::type_size::caption()))
                     .text_color(p.text_tertiary)
                     .child(letters_hint(&draft, &self.site_letter)),
@@ -304,10 +323,7 @@ pub fn tile_letters_panel(c: &Chrome) -> Option<AnyElement> {
     Some(
         LettersSlot {
             key,
-            site_letter: tile_letter_of(
-                &tab.url,
-                tab.custom_title.as_deref().unwrap_or(&tab.title),
-            ),
+            site_letter: site_letter_of(&tab),
             own: tab.tile_letters.clone().unwrap_or_default(),
             tab: tab.id.clone(),
             anchor,
@@ -446,6 +462,59 @@ mod tests {
         assert_eq!(tile_letter_of("https://www.bbc.co.uk/news", "News"), "B");
         assert_eq!(tile_letter_of("", "hello"), "H");
         assert_eq!(tile_letter_of("", "123"), "•");
+    }
+
+    #[test]
+    fn a_tile_keeps_its_pinned_sites_letter_while_its_tab_is_on_another_site() {
+        use ardia_state::model::TabPin;
+        use ardia_state::{ProfileId, WindowId};
+        let tile = |url: &str, pinned: Option<&str>| {
+            let mut tab = Tab::new(
+                TabId::new("t"),
+                WindowId::new("w"),
+                ProfileId::default_profile(),
+                url,
+                0,
+            );
+            tab.title = "Sign in - Google Accounts".into();
+            tab.pin = Some(TabPin::Tile { folder: None });
+            tab.pinned_url = pinned.map(str::to_owned);
+            tab
+        };
+        let away = tile(
+            "https://accounts.google.com/signin",
+            Some("https://www.notion.so/"),
+        );
+        assert_eq!(tile_letters_of(&away), "N");
+        assert_eq!(
+            tile_letters_of(&tile(
+                "https://www.notion.so/home",
+                Some("https://www.notion.so/")
+            )),
+            "N"
+        );
+        assert_eq!(
+            tile_letters_of(&tile("https://accounts.google.com/signin", Some(""))),
+            "G",
+            "a tile with no pinned address names the site its tab is on"
+        );
+        assert_eq!(
+            tile_letters_of(&tile("https://accounts.google.com/signin", None)),
+            "G"
+        );
+        assert_eq!(
+            tile_letters_of(&tile("https://www.notion.so/home", Some("about:blank"))),
+            "N",
+            "a pinned address with no host leaves the letter to the site the tab is on"
+        );
+        let mut lettered = away;
+        lettered.tile_letters = Some("wk".into());
+        assert_eq!(tile_letters_of(&lettered), "WK");
+        assert_eq!(
+            site_letter_of(&lettered),
+            "N",
+            "the letter editor offers the pinned site's letter"
+        );
     }
 
     #[test]

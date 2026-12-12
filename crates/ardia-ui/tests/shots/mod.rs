@@ -412,6 +412,10 @@ pub fn main() {
         ),
         ("top-app-sign-in", top_apps::film_a_top_app_sent_to_sign_in),
         (
+            "top-app-letter-sign-in",
+            top_apps::film_a_letter_top_app_sent_to_sign_in,
+        ),
+        (
             "top-app-split",
             splits::film_a_top_app_dragged_into_split_view,
         ),
