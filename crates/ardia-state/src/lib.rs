@@ -48,6 +48,7 @@ pub mod saved_layout;
 pub mod settings;
 pub mod settled;
 pub mod shared_folders;
+mod shortcut_search;
 pub mod shortcuts;
 pub mod shown_tabs;
 pub mod splits;

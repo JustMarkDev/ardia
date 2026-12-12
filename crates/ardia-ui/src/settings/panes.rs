@@ -2276,7 +2276,7 @@ fn shortcut_sections(
     let platform = Platform::current();
     let filter_query = query.trim().to_lowercase();
     let words: Vec<&str> = filter_query.split_whitespace().collect();
-    let combo = ardia_state::shortcuts::Shortcut::parse_glyphs(query.trim());
+    let combo = ardia_state::shortcuts::Shortcut::parse_search(query, platform);
     let combo_keys = combo.map(|combo| (combo, combo.format(platform)));
     let mut found_by_keyword = false;
     let indices: Vec<usize> = resolved
@@ -2379,23 +2379,10 @@ fn other_keys(
     also
 }
 
-fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
-    let platform = Platform::current();
-    let sources = ardia_state::shortcuts::default_sources(platform, &view.state.profile_order);
-    let overrides = &view.state.settings.shortcuts;
-    let map = crate::keybindings::resolve_bindings_on(&sources, overrides, &view.shift_layer);
-    let paths = menu_paths();
-    let profiles_at = menu_position(Command::NextProfile.id());
-    let mut listed: Vec<ListedShortcut> = COMMANDS
+fn command_rows() -> impl Iterator<Item = ((usize, usize), SharedString, SharedString)> {
+    COMMANDS
         .iter()
         .filter(|spec| spec.command != Command::TabSwitcher)
-        .filter(|spec| {
-            if paths.is_empty() {
-                !spec.command.id().starts_with("std:")
-            } else {
-                paths.contains_key(spec.command.id())
-            }
-        })
         .map(|spec| {
             (
                 (menu_position(spec.command.id()), 1),
@@ -2403,23 +2390,43 @@ fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
                 SharedString::new_static(spec.title),
             )
         })
-        .chain([
-            (
-                (menu_position(SWITCHER_FORWARD), 1),
-                SharedString::new_static(SWITCHER_FORWARD),
-                SharedString::new_static("Tab Switcher (forward)"),
-            ),
-            (
-                (menu_position(SWITCHER_BACKWARD), 1),
-                SharedString::new_static(SWITCHER_BACKWARD),
-                SharedString::new_static("Tab Switcher (backward)"),
-            ),
-        ])
-        .chain(
-            profile_shortcut_rows(&view.state)
-                .into_iter()
-                .map(|(id, title)| ((profiles_at, 0), id, title)),
-        )
+}
+
+fn expanded_rows(
+    state: &ardia_state::BrowserState,
+) -> impl Iterator<Item = ((usize, usize), SharedString, SharedString)> {
+    let profiles_at = menu_position(Command::NextProfile.id());
+    [
+        (
+            (menu_position(SWITCHER_FORWARD), 1),
+            SharedString::new_static(SWITCHER_FORWARD),
+            SharedString::new_static("Tab Switcher (forward)"),
+        ),
+        (
+            (menu_position(SWITCHER_BACKWARD), 1),
+            SharedString::new_static(SWITCHER_BACKWARD),
+            SharedString::new_static("Tab Switcher (backward)"),
+        ),
+    ]
+    .into_iter()
+    .chain(
+        profile_shortcut_rows(state)
+            .into_iter()
+            .map(move |(id, title)| ((profiles_at, 0), id, title)),
+    )
+}
+
+fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
+    let platform = Platform::current();
+    let sources = ardia_state::shortcuts::default_sources(platform, &view.state.profile_order);
+    let overrides = &view.state.settings.shortcuts;
+    let map = crate::keybindings::resolve_bindings_on(&sources, overrides, &view.shift_layer);
+    let paths = menu_paths();
+    let mut listed: Vec<ListedShortcut> = command_rows()
+        .filter(|(_, id, _)| {
+            paths.contains_key(id.as_ref()) || (paths.is_empty() && !id.starts_with("std:"))
+        })
+        .chain(expanded_rows(&view.state))
         .map(|(position, id, title)| {
             let primary = map.primary(&id).copied();
             let shown = primary.map(|s| s.format(platform));
@@ -4041,11 +4048,10 @@ pub(crate) fn key_hit_list(view: &SettingsWindowView) -> Rc<Listed<KeyHit>> {
 const RESULT_ROW_ESTIMATE: f32 = 38.0;
 
 fn resolve_key_hits(view: &SettingsWindowView) -> Vec<KeyHit> {
-    let query = view.query.trim();
-    let Some(combo) = ardia_state::shortcuts::Shortcut::parse_glyphs(query) else {
+    let platform = Platform::current();
+    let Some(combo) = ardia_state::shortcuts::Shortcut::parse_search(&view.query, platform) else {
         return Vec::new();
     };
-    let platform = Platform::current();
     let sources = ardia_state::shortcuts::default_sources(platform, &view.state.profile_order);
     let map = crate::keybindings::resolve_bindings_on(
         &sources,
@@ -4054,15 +4060,9 @@ fn resolve_key_hits(view: &SettingsWindowView) -> Vec<KeyHit> {
     );
     let keys = combo.format(platform);
     let paths = menu_paths();
-    COMMANDS
-        .iter()
-        .map(|spec| {
-            (
-                SharedString::new_static(spec.command.id()),
-                SharedString::new_static(spec.title),
-            )
-        })
-        .chain(profile_shortcut_rows(&view.state))
+    command_rows()
+        .chain(expanded_rows(&view.state))
+        .map(|(_, id, title)| (id, title))
         .filter(|(id, _)| {
             map.bindings(id)
                 .iter()

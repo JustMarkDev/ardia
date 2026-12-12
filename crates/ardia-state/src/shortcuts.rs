@@ -1123,4 +1123,137 @@ mod tests {
             }
         }
     }
+
+    fn bound_to(query: &str, platform: Platform) -> Vec<String> {
+        let wanted = Shortcut::parse_search(query, platform)
+            .unwrap_or_else(|| panic!("{query} reads as keys on {platform:?}"));
+        default_sources(platform, &[])
+            .into_iter()
+            .filter(|source| source.keys.contains(&wanted))
+            .map(|source| source.id)
+            .collect()
+    }
+
+    #[test]
+    fn typed_combos_search_for_the_keys_they_name_on_a_mac() {
+        for query in [
+            "cmd+option+n",
+            "cmd+opt+n",
+            "Cmd+Option+N",
+            "cmd + alt + n",
+            "cmd option n",
+            "command option n",
+            "⌥⌘N",
+        ] {
+            assert_eq!(
+                bound_to(query, Platform::Mac),
+                ["newLittleArdia"],
+                "{query}"
+            );
+        }
+        for query in ["ctrl+tab", "ctrl tab", "control tab", "⌃⇥"] {
+            assert_eq!(
+                bound_to(query, Platform::Mac),
+                ["tabSwitcher:forward"],
+                "{query}"
+            );
+        }
+        assert_eq!(
+            bound_to("ctrl+shift+tab", Platform::Mac),
+            ["tabSwitcher:backward"]
+        );
+        assert!(bound_to("cmd+shift+]", Platform::Mac).contains(&"nextTab".to_owned()));
+        assert_eq!(
+            Shortcut::parse_search("cmd shift+n", Platform::Mac),
+            Shortcut::parse_combo("cmd+shift+n", Platform::Mac)
+        );
+        assert_eq!(
+            Shortcut::parse_search("cmd +", Platform::Mac),
+            Some(glyph("⌘+"))
+        );
+        assert_eq!(
+            Shortcut::parse_search("f5", Platform::Mac),
+            Some(Shortcut::new(Key::Function(5), Modifiers::NONE))
+        );
+        assert_eq!(
+            Shortcut::parse_search("F5", Platform::Mac),
+            Some(Shortcut::new(Key::Function(5), Modifiers::NONE))
+        );
+    }
+
+    #[test]
+    fn typed_combos_search_for_the_keys_they_name_on_windows_and_linux() {
+        for platform in [Platform::Windows, Platform::Linux] {
+            for query in ["ctrl+alt+n", "ctrl alt n", "cmd+option+n"] {
+                assert_eq!(bound_to(query, platform), ["newLittleArdia"], "{query}");
+            }
+            for query in ["alt+left", "alt left"] {
+                assert_eq!(bound_to(query, platform), ["back"], "{query}");
+            }
+            assert_eq!(bound_to("ctrl+tab", platform), ["tabSwitcher:forward"]);
+            assert_eq!(
+                bound_to("ctrl shift tab", platform),
+                ["tabSwitcher:backward"]
+            );
+            assert!(bound_to("f5", platform).contains(&"reload".to_owned()));
+        }
+    }
+
+    #[test]
+    fn every_default_shortcut_label_searches_for_its_own_keys() {
+        for platform in [Platform::Mac, Platform::Windows, Platform::Linux] {
+            for key in default_sources(platform, &[ProfileId::new("work")])
+                .iter()
+                .flat_map(|source| source.keys.iter())
+                .filter(|key| {
+                    key.modifiers != Modifiers::NONE || matches!(key.key, Key::Function(_))
+                })
+            {
+                let label = key.format(platform);
+                assert_eq!(
+                    Shortcut::parse_search(&label, platform),
+                    Some(*key),
+                    "{label} on {platform:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn plain_words_and_bare_keys_stay_text_searches() {
+        for platform in [Platform::Mac, Platform::Windows, Platform::Linux] {
+            for query in [
+                "",
+                "   ",
+                "n",
+                "t",
+                "c",
+                "N",
+                ",",
+                "⇥",
+                "Space",
+                "tab",
+                "left",
+                "home",
+                "delete",
+                "shift",
+                "cmd",
+                "new tab",
+                "copy url",
+                "tab switcher",
+                "shift tab switcher",
+                "option n x",
+                "cmd+",
+                "c++",
+                "hyper+x",
+                "new+tab",
+            ] {
+                assert_eq!(
+                    Shortcut::parse_search(query, platform),
+                    None,
+                    "{query} on {platform:?}"
+                );
+            }
+        }
+    }
 }

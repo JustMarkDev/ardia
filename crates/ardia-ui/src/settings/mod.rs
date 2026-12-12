@@ -28,7 +28,7 @@ use std::sync::Arc;
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD};
-use ardia_state::shortcuts::{Key, Modifiers, Shortcut};
+use ardia_state::shortcuts::{Key, Modifiers, Platform, Shortcut};
 use ardia_state::{Action, BrowserState, Interest, Topics};
 use ardia_theme::layout::lights;
 use gpui::{
@@ -1595,8 +1595,7 @@ impl SettingsWindowView {
             InputEvent::Changed { .. } => {
                 self.shortcut_query = input.read(cx).text().to_owned();
                 let typed_keys =
-                    ardia_state::shortcuts::Shortcut::parse_glyphs(self.shortcut_query.trim())
-                        .is_some();
+                    Shortcut::parse_search(&self.shortcut_query, Platform::current()).is_some();
                 if typed_keys {
                     let empty = panes::shortcut_entries(self).is_empty();
                     count_when_settled(self, cx, "shortcuts_key_searches_typed", empty);
@@ -2358,10 +2357,10 @@ impl SettingsWindowView {
                         .text_size(px(crate::primitives::tokens::type_size::caption()))
                         .text_color(p.text_secondary)
                         .child(
-                            match ardia_state::shortcuts::Shortcut::parse_glyphs(self.query.trim()) {
+                            match Shortcut::parse_search(&self.query, Platform::current()) {
                                 Some(combo) => crate::i18n::tf(
                                     "No command or setting uses {keys}.",
-                                    &[("keys", &combo.format(ardia_state::shortcuts::Platform::current()))],
+                                    &[("keys", &combo.format(Platform::current()))],
                                 ),
                                 None => crate::i18n::tf(
                                     "Nothing matches \u{201c}{query}\u{201d}. Try a setting's name or a shorter word, like \u{201c}dark\u{201d} or \u{201c}downloads\u{201d}.",
