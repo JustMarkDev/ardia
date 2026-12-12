@@ -1,3 +1,6 @@
+#[cfg(target_os = "macos")]
+pub mod pty;
+
 use std::io::{ErrorKind, Result};
 use std::process::{Child, Command};
 use std::time::Duration;

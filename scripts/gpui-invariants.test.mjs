@@ -1013,6 +1013,35 @@ function enclosingBlock(blank, at) {
   return [start, blank.length];
 }
 
+function macForkLines(source) {
+  const code = withoutComments(source);
+  const blank = maskLiterals(code);
+  const excluded = [];
+  const gated = /#\s*\[\s*cfg\s*\(\s*(?:test|target_os\s*=\s*"linux"|not\s*\(\s*target_os\s*=\s*"macos"\s*\))\s*\)\s*\]\s*(?:#\[[^\]]*\]\s*)*(?:(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?(?:fn|mod)\s+[^;{}]*|unsafe\s*)?\{/g;
+  for (const match of code.matchAll(gated)) {
+    if (blank[match.index] !== "#") continue;
+    excluded.push(enclosingBlock(blank, match.index + match[0].length));
+  }
+  return [...blank.matchAll(/(?:(?:\.|::)\s*pre_exec|\blibc\s*::\s*fork)\s*\(/g)]
+    .filter(({ index }) => !excluded.some(([from, to]) => from < index && index < to))
+    .map(({ index }) => code.slice(0, index).split("\n").length);
+}
+
+test("the macOS fork guard only exempts the gated block", () => {
+  const hook = "unsafe { command.pre_exec(setup); }";
+  assert.deepEqual(macForkLines(`#[cfg(target_os = "linux")]\n${hook}\n${hook}`), [3]);
+  assert.deepEqual(macForkLines(`#[cfg(not(target_os = "macos"))]\nfn pty() { ${hook} }`), []);
+  assert.deepEqual(macForkLines(`#[cfg(test)] mod tests { ${hook} }\nfn live() { libc::fork(); }`), [2]);
+  assert.deepEqual(macForkLines(`#[cfg(any(target_os = "linux", target_os = "macos"))]\n${hook}`), [2]);
+  assert.deepEqual(macForkLines('let s = "cmd.pre_exec(f)";\ncmd\n .pre_exec (f);'), [3]);
+});
+
+test("macOS app spawns stay off fork and pre_exec in the Chromium process", () => {
+  const offenders = files(app, (path) => path.endsWith(".rs") && !path.endsWith("/tests.rs"))
+    .flatMap((path) => macForkLines(read(path)).map((line) => `${path}:${line}`));
+  assert.deepEqual(offenders, [], "pre_exec forces fork in a multithreaded macOS process. Use posix_spawn-compatible commands");
+});
+
 function dynamicTextFields(code, blank) {
   const bound = new Set(matches(code, /\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=;]+)?=\s*(?:[\w:]+::)?(?:class|get)\(\s*c"NSTextField"\s*\)/g));
   return [...bound].flatMap((name) =>
