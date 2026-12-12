@@ -224,7 +224,7 @@ jobs:
       - id: apt-meta
         if: env.PACKAGE_BUILD == 'true'
         run: |
-          echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+          echo "key=apt-v1-ubuntu-24.04-x86_64-linux-gpui-$(date -u +%G-%V)-$FULL-$RELEASE_MODE-rpmsign1" >> "$GITHUB_OUTPUT"
           echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
           echo "ARDIA_FLATPAK_STATE_DIR=$HOME/.cache/ardia-flatpak-state" >> "$GITHUB_ENV"
       - id: apt-cache
@@ -232,7 +232,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
-          key: apt-v1-ubuntu-24.04-x86_64-linux-gpui-${{ steps.apt-meta.outputs.week }}-${{ env.FULL }}-${{ env.RELEASE_MODE }}
+          key: ${{ steps.apt-meta.outputs.key }}
           restore-keys: apt-v1-ubuntu-24.04-x86_64-linux-gpui-
       - id: tools-cache
         if: env.PACKAGE_BUILD == 'true'
@@ -260,7 +260,7 @@ jobs:
             libgtk-3-0t64 libsecret-1-0 binutils dpkg fakeroot xz-utils zstd curl openssl dbus-x11 \
             desktop-file-utils rpm cpio gdb xcompmgr ffmpeg sway grim wtype wf-recorder
           if [ "$RELEASE_MODE" = true ] || [ "$FULL" = true ]; then
-            scripts/linux/apt-install.sh flatpak flatpak-builder elfutils shared-mime-info hicolor-icon-theme gtk-update-icon-cache || true
+            scripts/linux/apt-install.sh flatpak flatpak-builder elfutils shared-mime-info hicolor-icon-theme gtk-update-icon-cache createrepo-c gnupg || true
           fi
           if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != 0 ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
@@ -341,9 +341,9 @@ jobs:
           engine_pid=$!
           pull_pids=()
           if [ "$RELEASE_MODE" = true ] || [ "$FULL" = true ]; then
-            for img in debian:13 ubuntu:24.04 fedora:43 almalinux:9 opensuse/tumbleweed; do
+            for img in debian:13 ubuntu:24.04 fedora:43 almalinux:9 opensuse/tumbleweed python:3.13-alpine; do
               docker pull -q "$img" >/dev/null 2>&1 &
-              pull_pids+=($!)
+              pull_pids+=("$!:$img")
             done
           fi
           failed=0
@@ -357,9 +357,11 @@ jobs:
             echo "::endgroup::"
             [ "$rc" = 0 ] || failed=1
           done
-          for pid in ${pull_pids[@]+"${pull_pids[@]}"}; do
-            wait "$pid" || true
+          prefetched=()
+          for entry in ${pull_pids[@]+"${pull_pids[@]}"}; do
+            if wait "${entry%%:*}"; then prefetched+=("${entry#*:}"); fi
           done
+          echo "ARDIA_PREFETCHED_IMAGES=${prefetched[*]}" >> "$GITHUB_ENV"
           [ "$failed" = 0 ] || exit 1
           app_lib=$(cat "$work/app-lib.path")
           update_verify=$(cat "$work/update-verify.path")
@@ -567,11 +569,18 @@ jobs:
           out="$RUNNER_TEMP/linux"
           logs="$RUNNER_TEMP/install-logs"
           mkdir -p "$logs"
+          timed() {
+            local kind=$1 started=$SECONDS rc=0
+            shift
+            "$@" >"$logs/$kind.log" 2>&1 || rc=$?
+            echo "$((SECONDS - started)) $rc" >"$logs/$kind.time"
+            return "$rc"
+          }
           deb_pid="" rpm_pid="" flatpak_pid=""
-          timeout -k 1m 15m scripts/linux/deb-install-test.sh "$out/Ardia-$VERSION-linux-x64.deb" >"$logs/deb.log" 2>&1 &
+          timed deb timeout -k 1m 15m scripts/linux/deb-install-test.sh "$out/Ardia-$VERSION-linux-x64.deb" &
           deb_pid=$!
           if [ -f "$out/Ardia-$VERSION-linux-x64.rpm" ]; then
-            timeout -k 1m 25m scripts/linux/rpm-install-test.sh "$out/Ardia-$VERSION-linux-x64.rpm" >"$logs/rpm.log" 2>&1 &
+            timed rpm timeout -k 1m 25m scripts/linux/rpm-install-test.sh "$out/Ardia-$VERSION-linux-x64.rpm" &
             rpm_pid=$!
           fi
           flatpak_package="" flatpak_missing=0
@@ -592,7 +601,7 @@ jobs:
               flatpak_args=(--drm "${flatpak_args[@]}")
               flatpak_limit=30m
             fi
-            timeout -k 1m "$flatpak_limit" scripts/linux/flatpak-install-test.sh "${flatpak_args[@]}" >"$logs/flatpak.log" 2>&1 &
+            timed flatpak timeout -k 1m "$flatpak_limit" scripts/linux/flatpak-install-test.sh "${flatpak_args[@]}" &
             flatpak_pid=$!
           elif [ "$RELEASE_MODE" = true ]; then
             echo "::error::release.sh couldn't build the Flatpak ($(grep -m1 '^flatpak dropped' "$out/provenance.txt" || echo 'see its log')), so the release ships without it"
@@ -602,11 +611,19 @@ jobs:
           wait "$deb_pid" || deb_rc=$?
           [ -z "$rpm_pid" ] || wait "$rpm_pid" || rpm_rc=$?
           [ -z "$flatpak_pid" ] || wait "$flatpak_pid" || flatpak_rc=$?
+          printf '\n| Install test | Seconds | Exit |\n| --- | --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
           for kind in deb rpm flatpak; do
             if [ -f "$logs/$kind.log" ]; then
               echo "::group::$kind install test"
               cat "$logs/$kind.log"
               echo "::endgroup::"
+            fi
+            if [ -f "$logs/$kind.time" ]; then
+              read -r elapsed rc <"$logs/$kind.time"
+              echo "$kind install test: $elapsed s (exit $rc)"
+              echo "| $kind | $elapsed | $rc |" >> "$GITHUB_STEP_SUMMARY"
+            elif [ "$kind" = flatpak ] && [ "$flatpak_missing" = 1 ]; then
+              echo "| $kind | not run: no Flatpak repository | 1 |" >> "$GITHUB_STEP_SUMMARY"
             fi
           done
           failed=$flatpak_missing
@@ -652,7 +669,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
-          key: apt-v1-ubuntu-24.04-x86_64-linux-gpui-${{ steps.apt-meta.outputs.week }}-${{ env.FULL }}-${{ env.RELEASE_MODE }}
+          key: ${{ steps.apt-meta.outputs.key }}
       - if: ${{ success() && steps.tools-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' || (runner.environment != 'github-hosted' && github.event.pull_request.head.repo.full_name == github.repository && steps.tools-cache.outputs.cache-matched-key != format('linux-tools-v1-main-{0}-{1}', (env.FULL == 'true' || env.RELEASE_MODE == 'true') && 'full' || 'fast', hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/build-gpui.sh')))) }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

@@ -14,7 +14,9 @@ is written only where AppArmor reads the 4.0 ABI, and apt purge leaves the file
 system as it was before the install. The images default to debian:13 and
 ubuntu:24.04; ubuntu:24.04 also gets the apparmor package first, so its run
 covers the profile. apt retries each download 5 times and each image pull is
-tried 3 times, so one network flake does not fail the test.'
+tried 3 times, so one network flake does not fail the test. Images named in
+ARDIA_PREFETCHED_IMAGES (space-separated, set by CI after it pulls them) are
+not pulled again.'
 
 case "${1:-}" in
   -h|--help) echo "$usage"; exit 0 ;;
@@ -170,7 +172,7 @@ for i in "${!images[@]}"; do
     echo "== $image (AppArmor package: $([ $with_apparmor = 1 ] && echo yes || echo no))"
     pulled=0
     for attempt in 1 2 3; do
-      if "$engine" pull -q "$image" >/dev/null; then pulled=1; break; fi
+      if [[ " ${ARDIA_PREFETCHED_IMAGES:-} " == *" $image "* ]] || "$engine" pull -q "$image" >/dev/null; then pulled=1; break; fi
       echo "pull $image failed (attempt $attempt of 3)"
       [ "$attempt" = 3 ] || sleep $((attempt * 10))
     done

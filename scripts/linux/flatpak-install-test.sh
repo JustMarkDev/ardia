@@ -16,7 +16,9 @@ Ardia starts on an X server (Xvfb), loads a page and quits over its control
 socket (as smoke-gpui.mjs drives it) with Chromium'"'"'s sandbox through zypak
 (renderers without --no-sandbox), and flatpak uninstall --delete-data
 leaves no app, export or data folder. The images default to ubuntu:24.04 and
-fedora:43. Each image pull is tried 3 times.
+fedora:43. Each image pull is tried 3 times. Images named in
+ARDIA_PREFETCHED_IMAGES (space-separated, set by CI after it pulls them) are
+not pulled again.
 
 --drm also proves Widevine video plays in the Flatpak, in the first image
 only, the way drm-check.mjs does natively: before uninstalling, Ardia runs on
@@ -394,6 +396,7 @@ echo "ok   flatpak uninstall --delete-data leaves nothing behind"
 
 pull() {
   local attempt
+  [[ " ${ARDIA_PREFETCHED_IMAGES:-} " != *" $1 "* ]] || return 0
   for attempt in 1 2 3; do
     if "$engine" pull -q "$1" >/dev/null; then return 0; fi
     echo "pull $1 failed (attempt $attempt of 3)"

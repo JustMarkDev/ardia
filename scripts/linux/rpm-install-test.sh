@@ -3,7 +3,9 @@ set -euo pipefail
 usage='usage: scripts/linux/rpm-install-test.sh <Ardia-<version>-linux-x64.rpm> [--older <older .rpm>] [<image>...]
 
 Signs the .rpm and an older build with a throwaway key the way the release
-does (scripts/linux/rpm/sign-release.sh, in ubuntu:24.04), then installs them
+does (scripts/linux/rpm/sign-release.sh, on the host when it has gpg, rpmsign
+and createrepo_c, as the Release workflow'"'"'s linux-rpm-sign job does, else in
+ubuntu:24.04), then installs them
 in fresh containers (docker or podman) with the distribution'"'"'s own package
 manager, dnf on Fedora and AlmaLinux and zypper on openSUSE, and checks that:
 rpm -K verifies both with that key and not with another; on a fresh system
@@ -55,7 +57,9 @@ covers the profile. dnf retries each download 5
 times, zypper each repository refresh 5 times 30 s apart, from the third try on
 from downloadcontent.opensuse.org rather than a mirror (a Tumbleweed mirror can lag
 a new snapshot), and each install 3 times, and each image pull is tried 3 times,
-so one network flake does not fail the test. It needs openssl on the host.'
+so one network flake does not fail the test. Images named in
+ARDIA_PREFETCHED_IMAGES (space-separated, set by CI after it pulls them) are
+not pulled again. It needs openssl on the host.'
 
 rpm_file=""
 older=""
@@ -82,6 +86,7 @@ tag="ardia-rpm-test-$$"
 
 pull() {
   local attempt
+  [[ " ${ARDIA_PREFETCHED_IMAGES:-} " != *" $1 "* ]] || return 0
   for attempt in 1 2 3; do
     if "$engine" pull -q "$1" >/dev/null; then return 0; fi
     echo "pull $1 failed (attempt $attempt of 3)"
@@ -92,6 +97,7 @@ pull() {
 
 work=$(mktemp -d)
 pids=()
+signed_in_container=0
 cleanup() {
   local index pid
   for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
@@ -100,7 +106,7 @@ cleanup() {
     "$engine" rm -f "$tag-server-$index" "$tag-check-$index" >/dev/null 2>&1 || true
     "$engine" network rm "$tag-$index" >/dev/null 2>&1 || true
   done
-  "$engine" run --rm -v "$work:/work" "$signer" rm -rf /work/served >/dev/null 2>&1 || true
+  [ "$signed_in_container" = 0 ] || "$engine" run --rm -v "$work:/work" "$signer" rm -rf /work/served >/dev/null 2>&1 || true
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -161,18 +167,25 @@ if [ -z "$older" ]; then
   older="$work/older.rpm"
 fi
 
-pull "$signer" || { echo "FAIL could not pull $signer to sign the builds"; exit 1; }
-echo "== signing both builds and building the test repositories in $signer"
-"$engine" run --rm -v "$rpm_file:/pkg/new.rpm:ro" -v "$older:/pkg/older.rpm:ro" -v "$here:/scripts:ro" -v "$work:/work" "$signer" bash -c '
-  set -euo pipefail
-  for try in 1 2 3; do
-    { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends rpm createrepo-c gnupg python3; } >/tmp/apt.log 2>&1 && break
-    [ "$try" = 3 ] && { tail -30 /tmp/apt.log; exit 1; }
-    sleep 10
-  done
-  /scripts/rpm/test-repo-build.sh /pkg/new.rpm /pkg/older.rpm /work/served
-  chmod -R a+rX /work/served
-' || { echo "FAIL could not sign the builds or build the test repositories"; exit 1; }
+if command -v gpg >/dev/null && command -v gpgconf >/dev/null && command -v rpm >/dev/null && command -v rpmsign >/dev/null && command -v createrepo_c >/dev/null && command -v python3 >/dev/null && command -v sha256sum >/dev/null; then
+  echo "== signing both builds and building the test repositories on host"
+  { "$here/rpm/test-repo-build.sh" "$rpm_file" "$older" "$work/served" && chmod -R a+rX "$work/served"; } \
+    || { echo "FAIL could not sign the builds or build the test repositories"; exit 1; }
+else
+  pull "$signer" || { echo "FAIL could not pull $signer to sign the builds"; exit 1; }
+  echo "== signing both builds and building the test repositories in $signer"
+  signed_in_container=1
+  "$engine" run --rm -v "$rpm_file:/pkg/new.rpm:ro" -v "$older:/pkg/older.rpm:ro" -v "$here:/scripts:ro" -v "$work:/work" "$signer" bash -c '
+    set -euo pipefail
+    for try in 1 2 3; do
+      { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends rpm createrepo-c gnupg python3; } >/tmp/apt.log 2>&1 && break
+      [ "$try" = 3 ] && { tail -30 /tmp/apt.log; exit 1; }
+      sleep 10
+    done
+    /scripts/rpm/test-repo-build.sh /pkg/new.rpm /pkg/older.rpm /work/served
+    chmod -R a+rX /work/served
+  ' || { echo "FAIL could not sign the builds or build the test repositories"; exit 1; }
+fi
 served=$work/served
 new_version=$(cat "$served/good/latest")
 signed_new="$served/good/v$new_version/Ardia-$new_version-linux-x64.rpm"
