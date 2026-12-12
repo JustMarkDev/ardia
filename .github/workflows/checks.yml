@@ -24,6 +24,7 @@ on:
       - "apps/site/src/content/release-notes/**"
       - "infra/site/**"
       - "infra/docs/**"
+      - "infra/hexclave-cli/**"
       - ".agents/**"
       - ".claude/**"
       - ".github/**"
@@ -88,6 +89,7 @@ jobs:
       code: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.code == 'true' }}
       repo: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.repo == 'true' }}
       phone: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.phone == 'true' }}
+      docs: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.docs == 'true' }}
       pin: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.pin == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -151,6 +153,7 @@ jobs:
               - "apps/site/src/content/release-notes/**"
               - "infra/site/**"
               - "infra/docs/**"
+              - "infra/hexclave-cli/**"
               - ".agents/**"
               - ".claude/**"
               - ".github/**"
@@ -162,6 +165,11 @@ jobs:
               - "**/*Tests.swift"
               - "**/test_*.py"
               - "**/*Test.kt"
+            docs:
+              - "apps/docs/**"
+              - "infra/docs/**"
+              - "infra/hexclave-cli/**"
+              - ".github/workflows/checks.yml"
             phone:
               - "apps/phone/**"
               - "packages/phone/**"
@@ -231,6 +239,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Repository tests
         run: node --run test:root
+      - name: Verify the Hexclave docs upload
+        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs == 'true') }}
+        run: |
+          npm ci --prefix infra/hexclave-cli --ignore-scripts --no-audit --no-fund
+          infra/docs/deploy.sh build
+          node infra/hexclave-cli/check-docs.mjs
       - name: Verify pinned official plugin artifacts
         if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.pin == 'true') }}
         run: |

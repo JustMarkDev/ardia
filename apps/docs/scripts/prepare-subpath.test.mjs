@@ -6,7 +6,8 @@ import test from "node:test";
 import { normalizeBasePath, prefixMarkdownLinks, prepareSubpath } from "./prepare-subpath.mjs";
 
 async function writeFixture(root) {
-  await mkdir(join(root, "app"), { recursive: true });
+  await mkdir(join(root, "app/(site)"), { recursive: true });
+  await writeFile(join(root, "app/(site)/page.tsx"), `export const metadata = { alternates: { canonical: "/" } };`);
   await mkdir(join(root, "components/layout"), { recursive: true });
 
   await writeFile(
@@ -88,6 +89,9 @@ test("prepareSubpath rewrites next config, assets, and client fetches for /docs"
     const cfg = JSON.parse(await readFile(join(dir, "config.json"), "utf8"));
     assert.equal(cfg.icon, "/docs/favicon.ico");
     assert.equal(cfg.image, "/og.png");
+
+    const home = await readFile(join(dir, "app/(site)/page.tsx"), "utf8");
+    assert.match(home, /canonical: config\.url/);
 
     const manifest = await readFile(join(dir, "app/manifest.ts"), "utf8");
     assert.match(manifest, /start_url: "\/docs",/);

@@ -127,6 +127,10 @@ export async function prepareSubpath(appDir, rawBasePath = "/docs") {
     }
   });
 
+  await patchTextFile(join(root, "app/(site)/page.tsx"), (source) =>
+    replaceRequired(source, /canonical: "\/"/, "canonical: config.url", "app/(site)/page.tsx"),
+  );
+
   await patchTextFile(join(root, "app/manifest.ts"), (source) =>
     replaceRequired(
       source,

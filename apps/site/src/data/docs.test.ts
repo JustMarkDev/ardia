@@ -7,7 +7,7 @@ const root = new URL("../../../../", import.meta.url);
 
 test("nginx proxies /docs and rate-limits /docs APIs to the Hexclave docs service", () => {
   const nginx = readFileSync(new URL("infra/site/nginx.conf", root), "utf8");
-  assert.match(nginx, /limit_req_zone \$http_fly_client_ip zone=docs_api:10m rate=10r\/s;/);
+  assert.match(nginx, /limit_req_zone \$client_ip zone=docs_api:10m rate=10r\/s;/);
 
   for (const block of ["location = /docs", "location ^~ /docs/"]) {
     const escaped = block.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -15,6 +15,8 @@ test("nginx proxies /docs and rate-limits /docs APIs to the Hexclave docs servic
     assert.ok(match, `${block} in infra/site/nginx.conf`);
     assert.match(match[1], /set \$docs \$\{DOCS_HOST\};/);
     assert.match(match[1], /proxy_pass http:\/\/\$docs:3000;/);
+    assert.match(match[1], /add_header Vary Accept always;/);
+    assert.match(match[1], /proxy_hide_header X-Middleware-Rewrite;/);
     assert.match(match[1], /mirror \/_bot_crawl;/);
   }
 
