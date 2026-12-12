@@ -4671,6 +4671,10 @@ Not audited at all: Compose's `SyncSetupContent` internals inside onboarding.
 
 ## Build and run
 
+Build the checked-in Android project with Gradle. Expo 58's `expo prebuild` recreates `android/` by default,
+dropping `BrowserActivity` and the network security configuration. Even `--no-clean` expects a `MainActivity`.
+The phone's Node tests check the application manifest and its trust anchors directly.
+
 ```
 scripts/agent/locked pod -- pnpm install             once, from the repo root
 apps/phone/scripts/gradle-locked :app:assembleRelease   JS bundled in, app/build/outputs/apk/release/app-release.apk
