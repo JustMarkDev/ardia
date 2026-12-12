@@ -9,10 +9,10 @@ use super::support::Browser;
 use crate::content::find_bar::{FIND_RIGHT, FIND_TOP};
 use crate::window::caption_buttons::{draw_as, lay_out_as};
 
-struct Drawn;
+pub(super) struct Drawn;
 
 impl Drawn {
-    fn on(platform: Platform, buttons: Option<WindowButtonLayout>) -> Drawn {
+    pub(super) fn on(platform: Platform, buttons: Option<WindowButtonLayout>) -> Drawn {
         draw_as(Some(platform));
         lay_out_as(Some(buttons));
         Drawn
@@ -29,7 +29,7 @@ impl Drop for Drawn {
 
 const NO_BUTTONS: [Option<WindowButton>; 3] = [None, None, None];
 
-fn desktops() -> [(&'static str, Platform, Option<WindowButtonLayout>); 5] {
+pub(super) fn desktops() -> [(&'static str, Platform, Option<WindowButtonLayout>); 5] {
     use WindowButton::{Close, Maximize, Minimize};
     [
         ("Windows", Platform::Windows, None),

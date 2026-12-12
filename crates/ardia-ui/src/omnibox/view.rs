@@ -1,3 +1,7 @@
+mod layout;
+
+use layout::{Footer, fit_toolbar, snap};
+pub use layout::{field_height, list_room};
 use std::time::Duration;
 
 use crate::primitives::a11y::{Accessible, Role};
@@ -70,6 +74,7 @@ pub const CHIP_GAP: f32 = 5.0;
 pub const CHIP_GLYPH: f32 = 10.0;
 pub const CHIP_GLYPH_BOX: f32 = 14.0;
 pub const GO_BEFORE: f32 = 8.0;
+const COMPACT_PAD: f32 = 3.0;
 pub const GO_MIN_WIDTH: f32 = 99.0;
 pub const GO_HEIGHT: f32 = 32.0;
 pub const GO_PAD_X: f32 = 16.0;
@@ -85,6 +90,7 @@ pub const LIST_BELOW: f32 = 2.0;
 pub const DROPDOWN_LIST_BELOW: f32 = 6.0;
 pub const ROW_HEIGHT: f32 = 36.0;
 pub const ROW_GAP_Y: f32 = 2.0;
+const ROW_PITCH: f32 = ROW_HEIGHT + 2.0 * ROW_GAP_Y;
 pub const ROW_RADIUS: f32 = 8.0;
 pub const ROW_PAD_X: f32 = 13.0;
 pub const ROW_GAP: f32 = 11.0;
@@ -128,8 +134,8 @@ pub const GO_GLASS: GlassStates = GlassStates {
     pressed: Some(GlassState::Active),
 };
 
-fn native_glass(c: &Chrome, group: SharedString, radius: f32, states: GlassStates) -> AnyElement {
-    stateful_glass_in(group, c.look, radius, states, GlassBacking::Native).into_any_element()
+fn native_glass(c: &Footer, group: SharedString, radius: f32, states: GlassStates) -> AnyElement {
+    stateful_glass_in(group, &c.look, radius, states, GlassBacking::Native).into_any_element()
 }
 
 pub fn field_font(variant: Variant) -> f32 {
@@ -230,20 +236,11 @@ pub fn dropdown_field_row(c: &Chrome) -> f32 {
     }
 }
 
-pub fn hero_rect(c: &Chrome) -> Rect {
-    crate::ntp::geometry_with_heading(
-        c.layout.page(),
-        incognito(c),
-        crate::ntp::missing_toolbar(c.layout),
-    )
-    .bar
-}
-
-pub fn panel_frame(c: &Chrome, variant: Variant) -> Frame {
+pub fn panel_frame(c: &Chrome, variant: Variant, has_results: bool) -> Frame {
     let width = c.layout.width;
     match variant {
         Variant::Hero => {
-            let bar = hero_rect(c);
+            let bar = crate::ntp::hero_geometry(c, c.layout.page(), has_results).bar;
             Frame {
                 left: bar.x,
                 top: bar.y,
@@ -272,12 +269,13 @@ pub fn panel_frame(c: &Chrome, variant: Variant) -> Frame {
             } else {
                 width
             };
-            field_frame_for(
+            let frame = field_frame_for(
                 url_anchor(c),
                 insecure,
                 crate::content::toolbar::shows_incognito_badge_for_active(c),
                 reach,
-            )
+            );
+            fit_toolbar(c, frame, reach)
         }
     }
 }
@@ -657,21 +655,23 @@ pub fn list_below(variant: Variant) -> f32 {
     }
 }
 
-pub fn list_height(variant: Variant, rows: usize) -> f32 {
+pub fn list_height(c: &Chrome, variant: Variant, rows: usize) -> f32 {
     if rows == 0 {
         0.0
     } else {
-        rows as f32 * (ROW_HEIGHT + 2.0 * ROW_GAP_Y) + list_below(variant)
+        rows as f32 * snap(c, ROW_PITCH) + snap(c, list_below(variant))
     }
 }
 
 pub fn panel_height(c: &Chrome, variant: Variant, list: f32) -> f32 {
     let bottom = match variant {
         Variant::Dropdown => 0.0,
-        Variant::Hero => BOTTOM_HERO_HEIGHT + BOTTOM_HERO_BELOW,
-        _ => BOTTOM_HEIGHT,
+        Variant::Hero => {
+            snap(c, BOTTOM_HERO_HEIGHT) + snap(c, BOTTOM_HERO_BELOW) + 2.0 * snap(c, HERO_INSET)
+        }
+        _ => snap(c, BOTTOM_HEIGHT),
     };
-    2.0 * HAIRLINE + field_row_height(variant, c.state.settings.compact_toolbar) + list + bottom
+    field_height(c, variant) + list + bottom
 }
 
 fn suggestion_list(c: &Chrome, panel: &CommandPanel, variant: Variant) -> Option<AnyElement> {
@@ -685,12 +685,25 @@ fn suggestion_list(c: &Chrome, panel: &CommandPanel, variant: Variant) -> Option
     let live = super::motion::live();
     let shown = panel.result.items.len();
     let rows_in = look.as_ref().and_then(|l| l.rows_in);
+    let height = look.as_ref().map_or_else(
+        || list_height(c, variant, shown).min(list_room(c, variant)),
+        |look| look.height,
+    );
+    if live && (panel.scroll.bounds().size.height - px(height)).abs() > gpui::px(0.01) {
+        panel.scroll.scroll_to_item(selected);
+    }
+    let slot = |row: AnyElement| div().flex_none().h(px(ROW_PITCH)).child(row);
     let list = div()
         .id("command-suggestions")
+        .debug_selector(|| "command-suggestions-viewport".into())
         .role(Role::ListBox)
         .flex()
         .flex_col()
         .flex_none()
+        .h(px(height))
+        .overflow_hidden()
+        .when(live, |this| this.overflow_y_scroll())
+        .track_scroll(&panel.scroll)
         .px(px(if dropdown { DROPDOWN_LIST_X } else { LIST_X }))
         .pb(px(list_below(variant)))
         .children(panel.result.items.iter().enumerate().map(|(index, s)| {
@@ -703,35 +716,20 @@ fn suggestion_list(c: &Chrome, panel: &CommandPanel, variant: Variant) -> Option
                 live,
             );
             match rows_in {
-                Some((from, alpha)) if index >= from => {
-                    div().opacity(alpha).child(row).into_any_element()
-                }
-                _ => row,
+                Some((from, alpha)) if index >= from => slot(row).opacity(alpha),
+                _ => slot(row),
             }
         }))
         .when_some(look.as_ref(), |this, look| {
             this.children(look.rows_out.iter().enumerate().map(|(at, s)| {
-                div()
-                    .opacity(look.out_alpha)
-                    .child(suggestion_row(c, shown + at, s, false, None, false))
-                    .into_any_element()
+                slot(suggestion_row(c, shown + at, s, false, None, false)).opacity(look.out_alpha)
             }))
         });
-    Some(match look {
-        Some(look) => div()
-            .id("command-suggestions-viewport")
-            .debug_selector(|| "command-suggestions-viewport".into())
-            .flex_none()
-            .h(px(look.height))
-            .overflow_hidden()
-            .child(list)
-            .into_any_element(),
-        None => list.into_any_element(),
-    })
+    Some(list.into_any_element())
 }
 
-fn add_chip(c: &Chrome) -> AnyElement {
-    let p = *c.p;
+fn add_chip(c: &Footer, compact: bool) -> AnyElement {
+    let p = c.look.p;
     let glass = c.look.glass;
     let emit = c.emit.clone();
     let group = SharedString::new_static("command-add-chip");
@@ -744,9 +742,14 @@ fn add_chip(c: &Chrome) -> AnyElement {
         .flex_none()
         .h(px(CHIP_HEIGHT))
         .rounded(px(CHIP_HEIGHT / 2.0))
-        .pl(px(CHIP_LEFT))
-        .pr(px(CHIP_RIGHT))
-        .gap(px(CHIP_GAP))
+        .when(!compact, |this| {
+            this.pl(px(CHIP_LEFT)).pr(px(CHIP_RIGHT)).gap(px(CHIP_GAP))
+        })
+        .when(compact, |this| {
+            this.w(px(CHIP_HEIGHT))
+                .justify_center()
+                .tooltip(tooltip(crate::i18n::t("Open a tab or file").into(), &p))
+        })
         .flex()
         .items_center()
         .cursor_pointer()
@@ -786,32 +789,36 @@ fn add_chip(c: &Chrome) -> AnyElement {
                         .weight(crate::icon_picker::symbols::SymbolWeight::Medium),
                 ),
         )
-        .child(
+        .children((!compact).then(|| {
             div()
+                .debug_selector(|| "command-add-label".into())
                 .relative()
+                .whitespace_nowrap()
                 .text_size(px(font_panel()))
                 .text_color(p.chip_text)
-                .child(crate::i18n::t("Open a tab or file")),
-        )
+                .child(crate::i18n::t("Open a tab or file"))
+        }))
         .into_any_element()
 }
 
-fn dictate_button(c: &Chrome, id: &'static str) -> AnyElement {
+fn dictate_button(c: &Footer, id: &'static str) -> AnyElement {
     let glyph = hsla(c.look.theme.quiet_bar_glyph());
     let emit = c.emit.clone();
     if !c.look.glass {
-        return IconButton::new(id, Icon::Mic, c.p)
+        return IconButton::new(id, Icon::Mic, &c.look.p)
+            .selector(id)
             .square(MIC_BOX, MIC_RADIUS)
             .glyph(MIC_GLYPH)
             .color(glyph)
-            .tooltip("Dictate", c.p)
+            .tooltip("Dictate", &c.look.p)
             .on_click(move |_, window, cx| emit.send(Msg::Panel(PanelMsg::Dictate), window, cx))
             .into_any_element();
     }
-    let pressed = c.p.toolbar_pressed;
+    let pressed = c.look.p.toolbar_pressed;
     let group = SharedString::new_static(id);
     div()
         .id(id)
+        .debug_selector(move || id.into())
         .a11y_button("Dictate")
         .group(group.clone())
         .relative()
@@ -828,20 +835,21 @@ fn dictate_button(c: &Chrome, id: &'static str) -> AnyElement {
             GlassStates::HOVER_ONLY,
         ))
         .active(move |style| style.bg(pressed))
-        .tooltip(tooltip("Dictate".into(), c.p))
+        .tooltip(tooltip("Dictate".into(), &c.look.p))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, window, cx| emit.send(Msg::Panel(PanelMsg::Dictate), window, cx))
         .child(div().relative().child(icon(Icon::Mic, MIC_GLYPH, glyph)))
         .into_any_element()
 }
 
-fn go_button(c: &Chrome, label: String, enabled: bool) -> AnyElement {
+fn go_button(c: &Footer, compact: bool, icon_only: bool) -> AnyElement {
+    let enabled = c.enabled;
     let glass = c.look.glass;
     let quiet = hsla(c.look.theme.quiet_go_label());
     let text = match (enabled, glass) {
         (false, _) => quiet,
-        (true, true) => c.p.text,
-        (true, false) => c.p.on_go,
+        (true, true) => c.look.p.text,
+        (true, false) => c.look.p.on_go,
     };
     let glyph = if enabled {
         text.opacity(GO_GLYPH_ALPHA)
@@ -849,20 +857,23 @@ fn go_button(c: &Chrome, label: String, enabled: bool) -> AnyElement {
         text
     };
     let emit = c.emit.clone();
-    let pressed = c.p.toolbar_pressed;
+    let pressed = c.look.p.toolbar_pressed;
     let group = SharedString::new_static("command-go");
     div()
         .id("command-go")
-        .a11y_button(label.clone())
+        .a11y_button(c.label.clone())
         .aria_disabled(!enabled)
         .debug_selector(|| "command-go".into())
         .group(group.clone())
         .relative()
         .flex_none()
-        .ml(px(GO_BEFORE))
-        .min_w(px(GO_MIN_WIDTH))
+        .ml(px(if compact { COMPACT_PAD } else { GO_BEFORE }))
+        .min_w(px(if compact { GO_HEIGHT } else { GO_MIN_WIDTH }))
+        .px(px(if compact { COMPACT_PAD } else { GO_PAD_X }))
+        .when(icon_only, |this| {
+            this.tooltip(tooltip(c.label.clone(), &c.look.p))
+        })
         .h(px(GO_HEIGHT))
-        .px(px(GO_PAD_X))
         .rounded(px(GO_HEIGHT / 2.0))
         .flex()
         .items_center()
@@ -870,7 +881,7 @@ fn go_button(c: &Chrome, label: String, enabled: bool) -> AnyElement {
         .gap(px(GO_GAP))
         .when(!glass, |this| {
             this.bg(if enabled {
-                c.p.go
+                c.look.p.go
             } else {
                 hsla(c.look.theme.idle_go_fill())
             })
@@ -893,16 +904,19 @@ fn go_button(c: &Chrome, label: String, enabled: bool) -> AnyElement {
                 .on_click(move |_, window, cx| emit.send(Msg::Panel(PanelMsg::Go), window, cx))
         })
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(
+        .children((!icon_only).then(|| {
             div()
+                .debug_selector(|| "command-go-label".into())
                 .relative()
+                .whitespace_nowrap()
                 .text_size(px(font_title()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(text)
-                .child(SharedString::from(label)),
-        )
-        .child(
+                .child(c.label.clone())
+        }))
+        .children((!compact || icon_only).then(|| {
             div()
+                .debug_selector(|| "command-go-return".into())
                 .relative()
                 .flex_none()
                 .size(px(GO_GLYPH_BOX))
@@ -912,42 +926,33 @@ fn go_button(c: &Chrome, label: String, enabled: bool) -> AnyElement {
                 .child(
                     icon(Icon::Return, GO_GLYPH, glyph)
                         .weight(crate::icon_picker::symbols::SymbolWeight::Medium),
-                ),
-        )
+                )
+        }))
         .into_any_element()
 }
 
-fn bottom_row(
-    c: &Chrome,
-    variant: Variant,
-    label: String,
-    enabled: bool,
-    live: bool,
-) -> AnyElement {
-    let hero = variant.hero();
+fn bottom_row(c: &Footer, [left, right]: [f32; 2], add: AnyElement, go: AnyElement) -> AnyElement {
+    let hero = c.hero;
+    let live = c.live;
     div()
         .flex_none()
         .flex()
         .items_center()
-        .pl(px(if hero { BOTTOM_HERO_LEFT } else { BOTTOM_LEFT }))
-        .pr(px(if hero {
-            BOTTOM_HERO_RIGHT
-        } else {
-            BOTTOM_RIGHT
-        }))
+        .pl(px(left))
+        .pr(px(right))
         .h(px(if hero {
             BOTTOM_HERO_HEIGHT
         } else {
             BOTTOM_HEIGHT
         }))
         .when(hero, |this| this.mb(px(BOTTOM_HERO_BELOW)))
-        .child(add_chip(c))
-        .child(div().flex_1())
+        .child(add)
+        .child(div().flex_1().min_w(px(COMPACT_PAD)))
         .child(dictate_button(
             c,
             if live { "command-mic" } else { "ntp-mic" },
         ))
-        .child(go_button(c, label, enabled))
+        .child(go)
         .into_any_element()
 }
 
@@ -962,7 +967,7 @@ fn site_controls_button(c: &Chrome) -> AnyElement {
         .into_any_element()
 }
 
-fn body(c: &Chrome, variant: Variant, panel: Option<&CommandPanel>) -> gpui::Div {
+fn body(c: &Chrome, variant: Variant, panel: Option<&CommandPanel>, width: f32) -> gpui::Div {
     let compact = c.state.settings.compact_toolbar;
     let hero = variant.hero();
     let dropdown = variant == Variant::Dropdown;
@@ -999,8 +1004,6 @@ fn body(c: &Chrome, variant: Variant, panel: Option<&CommandPanel>) -> gpui::Div
                 && c.active.is_some_and(|t| !t.url.is_empty()),
             |this| this.child(site_controls_button(c)),
         );
-    let label = destination_label(panel.and_then(|p| p.chosen()));
-    let enabled = panel.is_some_and(|p| p.go_enabled()) || (!hero && panel.is_none());
     let hovered = c.emit.clone();
     let rows = div()
         .id("command-rows")
@@ -1016,7 +1019,7 @@ fn body(c: &Chrome, variant: Variant, panel: Option<&CommandPanel>) -> gpui::Div
             |this, list| this.child(list),
         )
         .when(!dropdown, |this| {
-            this.child(bottom_row(c, variant, label, enabled, panel.is_some()))
+            this.child(layout::footer(c, hero, width, panel))
         });
     div().flex().flex_col().child(field_row).child(rows)
 }
@@ -1070,13 +1073,15 @@ pub fn hero_bar(c: &Chrome, bar: Rect, covered: bool) -> AnyElement {
             c.window.id.clone(),
             crate::onboarding::tour::Anchor::CommandBar,
         ))
-        .when(!covered, |this| this.child(body(c, Variant::Hero, None)))
+        .when(!covered, |this| {
+            this.child(body(c, Variant::Hero, None, bar.w))
+        })
         .into_any_element()
 }
 
 pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
     let variant = panel.variant;
-    let frame = panel_frame(c, variant);
+    let frame = panel_frame(c, variant, panel.list_shown());
     let radius = if variant == Variant::Dropdown {
         DROPDOWN_RADIUS
     } else {
@@ -1151,6 +1156,7 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
         })
         .child(
             div()
+                .debug_selector(|| "command-body".into())
                 .relative()
                 .rounded(px(radius))
                 .overflow_hidden()
@@ -1163,7 +1169,7 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
                 .when_some(panel.scope.as_ref(), |this, scope| {
                     this.child(scope_pulse(c, scope, radius))
                 })
-                .child(body(c, variant, Some(panel))),
+                .child(body(c, variant, Some(panel), frame.width)),
         )
         .children(menu)
         .into_any_element()

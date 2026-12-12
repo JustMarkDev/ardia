@@ -194,6 +194,7 @@ pub enum HostCall {
     ForgetImportKeys,
     RefreshImportBrowsers,
     OpenFile(WindowId),
+    Dictate,
     Confirm {
         window: WindowId,
         question: Confirmation,
@@ -2542,6 +2543,10 @@ impl UiHost for MockUiHost {
 
     fn page_favicon(&self, _profile: &ProfileId, url: &str) -> Option<Arc<Image>> {
         self.recorded.lock().page_favicons.get(url).cloned()
+    }
+
+    fn start_dictation(&self) {
+        self.record(HostCall::Dictate);
     }
 
     fn settings_value(

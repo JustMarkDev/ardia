@@ -375,6 +375,31 @@ fn cmd_w_on_the_last_tab_of_a_private_window_leaves_it_empty_behind_the_command_
 }
 
 #[gpui::test]
+fn little_ardia_short_command_bar_result_opens_on_click(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
+    let little = Little::open(cx);
+    let tab = little.tab();
+    let target = "https://little-target.test/";
+    little.keys(cx, "cmd-l");
+    little.typed(cx, target);
+    little.keys(cx, "pagedown pageup");
+    crate::sidebar::motion_clock::advance(CLICK_REACH);
+    cx.executor().advance_clock(CLICK_REACH);
+    little.handle.update(cx, |_, w, _| w.refresh()).unwrap();
+    cx.run_until_parked();
+    let mut visual = VisualTestContext::from_window(little.handle.into(), cx);
+    let list = visual.debug_bounds("command-suggestions-viewport").unwrap();
+    let row = visual.debug_bounds("suggestion-0").unwrap();
+    assert!(row.top() >= list.top() && row.bottom() <= list.bottom());
+    visual.simulate_click(row.center(), Modifiers::none());
+    visual.run_until_parked();
+    assert!(!little.panel_open(cx));
+    assert!(little.host.calls().into_iter().any(|call| matches!(
+        call, HostCall::Navigate { tab: dest, input, .. } if dest == tab && input == target
+    )));
+}
+
+#[gpui::test]
 fn little_ardia_command_bar_and_escape_behaviors(cx: &mut TestAppContext) {
     let l = Little::open(cx);
     l.keys(cx, "cmd-l");

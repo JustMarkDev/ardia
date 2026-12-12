@@ -7,6 +7,7 @@ pub mod motion;
 pub mod organize;
 pub mod provider_queries;
 pub mod pulse;
+mod selection;
 pub mod view;
 
 use std::collections::HashMap;
@@ -233,6 +234,7 @@ pub struct CommandPanel {
     pub input: Entity<TextInput>,
     pub result: SuggestionResult,
     pub selected: Option<usize>,
+    scroll: gpui::ScrollHandle,
     pub new_tab: Option<NewTabTarget>,
     pub placement: CommandBarPlacementState,
     pub variant: Variant,
@@ -474,6 +476,7 @@ impl CommandPanel {
             }),
             result: SuggestionResult::default(),
             selected: None,
+            scroll: gpui::ScrollHandle::new(),
             new_tab: None,
             placement: CommandBarPlacementState::Field,
             variant: Variant::Panel,
@@ -592,6 +595,7 @@ impl CommandPanel {
         self.offered = None;
         self.scope_from.clear();
         self.selected = None;
+        self.scroll = gpui::ScrollHandle::new();
         self.add_menu = None;
         self.result = SuggestionResult::default();
         self.remote.clear();
@@ -842,6 +846,7 @@ impl CommandPanel {
         let _span = ardia_profile::span(ardia_profile::Span::OmniboxQuery);
         let before = self.typed.clone();
         let next = self.input.read(cx).typed().to_owned();
+        self.shown_rows_key = None;
         let indexed = self.index(state, window);
         if self.scope.is_none()
             && self.keyword_scopes
@@ -957,10 +962,14 @@ impl CommandPanel {
         {
             ardia_telemetry::counts::count("command_bar_site_suggestions");
         }
+        if self.shown_rows_key.as_ref() != Some(&rows.key)
+            || !same_rows(&self.result.items, &rows.result.items)
+        {
+            self.set_selection((!rows.result.items.is_empty()).then_some(0));
+        }
         self.shown_rows_key = Some(rows.key);
         self.completion = rows.completion;
         self.offered = rows.offered;
-        self.selected = (!rows.result.items.is_empty()).then_some(0);
         self.result = rows.result;
         self.apply_field(cx);
     }
@@ -1111,19 +1120,6 @@ impl CommandPanel {
                 }
             }
         });
-    }
-
-    pub fn step(&mut self, delta: i32) {
-        self.selected =
-            crate::primitives::list::wrapped_step(self.selected, self.result.items.len(), delta);
-    }
-
-    pub fn select(&mut self, index: usize, cx: &mut gpui::App) {
-        if self.result.items.is_empty() {
-            return;
-        }
-        self.selected = Some(index.min(self.result.items.len() - 1));
-        self.apply_field(cx);
     }
 
     pub fn move_by(&mut self, delta: i32, cx: &mut gpui::App) {
@@ -1366,7 +1362,7 @@ impl CommandPanel {
                 }
                 self.typed = value.clone();
                 self.completion.clear();
-                self.selected = Some(0);
+                self.set_selection(Some(0));
                 let shown = value.clone();
                 self.input
                     .update(cx, |input, cx| input.set_text(shown, true, cx));

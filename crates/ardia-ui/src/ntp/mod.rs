@@ -5,6 +5,7 @@ pub mod power_up;
 
 use std::sync::{Arc, OnceLock};
 
+use crate::omnibox::CommandPanel;
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use crate::sidebar::motion_clock;
@@ -158,6 +159,28 @@ pub fn heading_top(bar_top: f32, heading_height: f32) -> f32 {
 
 pub fn geometry(page: Rect) -> NtpGeometry {
     geometry_with_heading(page, false, 0.0)
+}
+
+pub fn hero_geometry(c: &Chrome, page: Rect, has_results: bool) -> NtpGeometry {
+    use crate::omnibox::Variant::Hero;
+    use crate::omnibox::view::{list_height, panel_height};
+
+    let incognito = c.window.kind == WindowKind::Incognito;
+    let mut geometry = geometry_with_heading(page, incognito, missing_toolbar(c.layout));
+    let room = if incognito {
+        c.layout.height - c.layout.page().y
+    } else {
+        page.h
+    };
+    let available = room - panel_height(c, Hero, 0.0);
+    let mut top = available - list_height(c, Hero, 1);
+    if incognito && top < HEADING_ICON_HEIGHT {
+        let fits_title = !has_results && available >= HEADING_ICON_HEIGHT;
+        top = if fits_title { HEADING_ICON_HEIGHT } else { 0.0 };
+    }
+    geometry.bar.y = geometry.bar.y.min(page.y + top.max(0.0));
+    geometry.mark.y = geometry.bar.y - MARK_ABOVE_BAR;
+    geometry
 }
 
 pub fn geometry_with_heading(page: Rect, heading: bool, under: f32) -> NtpGeometry {
@@ -347,23 +370,25 @@ fn mark(c: &Chrome, tab: &Tab, at: Rect, page: Rect) -> AnyElement {
     .into_any_element()
 }
 
-fn incognito_heading(c: &Chrome, bar: Rect, page: Rect) -> AnyElement {
-    let top = heading_top(bar.y - page.y, HEADING_HEIGHT);
+fn incognito_heading(c: &Chrome, bar: Rect) -> AnyElement {
+    let height = bar.y.min(HEADING_HEIGHT);
+    let compact = height < ardia_theme::tokens::DISPLAY_LINE_HEIGHT;
     div()
         .id("ntp-incognito-heading")
         .debug_selector(|| "ntp-incognito-heading".into())
         .absolute()
-        .left(px(bar.x - page.x))
-        .top(px(top))
+        .left(px(bar.x))
+        .top(px(heading_top(bar.y, height).max(0.0)))
         .w(px(bar.w))
-        .h(px(HEADING_HEIGHT))
+        .h(px(height))
+        .overflow_y_scroll()
         .flex()
         .flex_col()
         .items_center()
-        .justify_end()
         .gap(px(HEADING_GAP))
         .child(
             div()
+                .flex_none()
                 .flex()
                 .items_center()
                 .gap(px(HEADING_ROW_GAP))
@@ -379,9 +404,14 @@ fn incognito_heading(c: &Chrome, bar: Rect, page: Rect) -> AnyElement {
                 .child(
                     div()
                         .id("ntp-incognito-title")
+                        .debug_selector(|| "ntp-incognito-title".into())
                         .a11y(crate::primitives::a11y::Role::Heading, "Incognito")
                         .text_size(px(HEADING_TITLE))
                         .line_height(px(ardia_theme::tokens::DISPLAY_LINE_HEIGHT))
+                        .when(compact, |this| {
+                            this.text_size(px(crate::primitives::tokens::type_size::large()))
+                                .line_height(px(HEADING_ICON_HEIGHT))
+                        })
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(c.p.text)
                         .child(crate::i18n::t("Incognito")),
@@ -389,6 +419,9 @@ fn incognito_heading(c: &Chrome, bar: Rect, page: Rect) -> AnyElement {
         )
         .child(
             div()
+                .debug_selector(|| "ntp-incognito-blurb".into())
+                .flex_none()
+                .w_full()
                 .max_w(px(HEADING_BLURB_WIDTH))
                 .text_center()
                 .text_size(px(crate::primitives::tokens::type_size::body()))
@@ -399,11 +432,18 @@ fn incognito_heading(c: &Chrome, bar: Rect, page: Rect) -> AnyElement {
         .into_any_element()
 }
 
-pub fn new_tab_page(c: &Chrome, page: Rect, tab: &Tab, hero_covered: bool) -> AnyElement {
+pub fn new_tab_page(c: &Chrome, page: Rect, tab: &Tab, panel: Option<&CommandPanel>) -> AnyElement {
     let incognito = c.window.kind == WindowKind::Incognito;
-    let geometry = geometry_with_heading(page, incognito, missing_toolbar(c.layout));
+    let hero = panel.filter(|p| p.is_hero() && p.hero_tab.as_ref() == Some(&tab.id));
+    let geometry = hero_geometry(c, page, hero.is_some_and(CommandPanel::list_shown));
     let bar = geometry.bar;
     let local = Rect::new(bar.x - page.x, bar.y - page.y, bar.w, bar.h);
+    let show_heading = incognito && local.y >= HEADING_ICON_HEIGHT;
+    let mark_room = if incognito {
+        local.y - HEADING_HEIGHT - HEADING_GAP_ABOVE_MARK
+    } else {
+        local.y
+    };
     div()
         .id("new-tab-page")
         .debug_selector(|| "new-tab-page".into())
@@ -419,11 +459,20 @@ pub fn new_tab_page(c: &Chrome, page: Rect, tab: &Tab, hero_covered: bool) -> An
         .when_some(power_up(c, tab, page, local), |this, layer| {
             this.child(layer)
         })
-        .when(incognito, |this| {
-            this.child(incognito_heading(c, bar, page))
+        .when(show_heading, |this| this.child(incognito_heading(c, local)))
+        .when(mark_room > 0.0, |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .w_full()
+                    .h(px(2.0 * local.y))
+                    .when(mark_room < MARK_ABOVE_BAR, |this| {
+                        this.scale(mark_room / MARK_ABOVE_BAR)
+                    })
+                    .child(mark(c, tab, geometry.mark, page)),
+            )
         })
-        .child(mark(c, tab, geometry.mark, page))
-        .child(crate::omnibox::view::hero_bar(c, local, hero_covered))
+        .child(crate::omnibox::view::hero_bar(c, local, hero.is_some()))
         .child(extras::NtpExtrasLayer::new(
             c,
             page,

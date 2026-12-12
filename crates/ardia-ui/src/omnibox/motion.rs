@@ -250,6 +250,7 @@ struct Snapshot {
     input: gpui::Entity<crate::primitives::text_input::TextInput>,
     result: ardia_state::omnibox::suggest::SuggestionResult,
     selected: Option<usize>,
+    scroll: gpui::ScrollHandle,
     new_tab: Option<ardia_state::windows::NewTabTarget>,
     placement: ardia_state::windows::CommandBarPlacementState,
     variant: Variant,
@@ -281,6 +282,7 @@ fn snapshot_of(panel: &CommandPanel) -> Snapshot {
         input: panel.input.clone(),
         result: panel.result.clone(),
         selected: panel.selected,
+        scroll: panel.scroll.clone(),
         new_tab: panel.new_tab.clone(),
         placement: panel.placement.clone(),
         variant: panel.variant,
@@ -296,6 +298,7 @@ fn ghost_of(snapshot: Snapshot, cx: &mut App) -> CommandPanel {
     ghost.input = snapshot.input;
     ghost.result = snapshot.result;
     ghost.selected = snapshot.selected;
+    ghost.scroll = snapshot.scroll;
     ghost.new_tab = snapshot.new_tab;
     ghost.placement = snapshot.placement;
     ghost.variant = snapshot.variant;
@@ -319,8 +322,7 @@ fn field_source(c: &Chrome, variant: Variant, frame: Frame) -> Rect {
             frame.left,
             frame.top,
             frame.width,
-            view::field_row_height(variant, c.state.settings.compact_toolbar)
-                + 2.0 * view::HAIRLINE,
+            view::field_height(c, variant),
         ),
     }
 }
@@ -336,7 +338,7 @@ pub fn pose(
     (shown, opening): (f32, bool),
     list_height: f32,
 ) -> Pose {
-    let frame = view::panel_frame(c, variant);
+    let frame = view::panel_frame(c, variant, list_height > 0.0);
     let height = view::panel_height(c, variant, list_height);
     let full = Rect::new(frame.left, frame.top, frame.width, height);
     let scale = spec.shrunk + (1.0 - spec.shrunk) * shown;
@@ -411,7 +413,8 @@ pub fn panel_layer(
         return open.then(|| view::command_panel(c, panel));
     }
     let now = motion_clock::now();
-    let target_list = view::list_height(variant, panel.result.items.len());
+    let room = view::list_room(c, variant);
+    let target_list = view::list_height(c, variant, panel.result.items.len()).min(room);
     let (shown, list_height, look_list, moving, ghost) = PANELS.with(|panels| {
         let mut panels = panels.borrow_mut();
         let m = panels.entry(key.clone()).or_insert_with(|| PanelMotion {
@@ -476,7 +479,7 @@ pub fn panel_layer(
             });
         }
         let shown = m.presence.value(now);
-        let list_height = m.list.value(now);
+        let list_height = m.list.value(now).min(room);
         let rows_in = m
             .rows_in
             .map(|(from, since)| (from, fade_in(since, spec.rows_in_ms, now)))

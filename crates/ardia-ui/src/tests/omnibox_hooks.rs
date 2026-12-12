@@ -477,7 +477,7 @@ fn reply(cx: &mut TestAppContext, ask: SuggestionAsk, body: Option<&str>) {
     cx.run_until_parked();
 }
 
-fn answer_engine(browser: &Browser, cx: &mut TestAppContext, body: &str) {
+pub(super) fn answer_engine(browser: &Browser, cx: &mut TestAppContext, body: &str) {
     reply(cx, last_engine_ask(browser), Some(body));
 }
 
