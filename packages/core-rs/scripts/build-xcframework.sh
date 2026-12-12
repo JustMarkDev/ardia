@@ -4,20 +4,24 @@
 # ardia_core.h, ardia_import.h and a module map so Swift can `import ArdiaCoreRS`.
 #
 #   packages/core-rs/scripts/build-xcframework.sh [--force]
+#   packages/core-rs/scripts/build-xcframework.sh --check   exits 0 when the framework is current, 1 when a build is due
 #
 # Writes packages/sync/ios/Frameworks/ArdiaCoreRS.xcframework (ARDIA_CORE_RS_XCFRAMEWORK overrides it), where the
 # ArdiaSync pod (and the ArdiaImport pod through it) and packages/sync/Package.swift pick it up. It hashes its inputs
 # (the workspace manifests, the toolchain file, the headers and the sources of every crate the library links) into a
 # .inputs file beside it, and does nothing while that hash is unchanged, so pod install and CI can call it every time.
 # --force rebuilds anyway. Uses the toolchain in rust-toolchain.toml through rustup and adds the three Apple targets
-# when they're missing.
+# when they're missing. The framework counts as current only while every slice's library is there and non-empty, so
+# a cache that restored half a framework is rebuilt; --check needs no Rust toolchain, which lets CI skip installing it.
 set -euo pipefail
 if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
-  sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
   exit 0
 fi
 force=0
+check=0
 [ "${1:-}" = "--force" ] && force=1
+[ "${1:-}" = "--check" ] && check=1
 
 core="$(cd "$(dirname "$0")/.." && pwd)"
 repo="$(cd "$core/../.." && pwd)"
@@ -46,10 +50,21 @@ inputs_hash() {
   )
 }
 
+slices_present() {
+  local slice
+  for slice in macos-arm64 ios-arm64 ios-arm64-simulator; do
+    [ -s "$out/$slice/$library" ] || return 1
+  done
+}
+
 hash="$(inputs_hash)"
-if [ "$force" = 0 ] && [ -d "$out" ] && [ "$(cat "$out.inputs" 2>/dev/null)" = "$hash" ]; then
+if [ "$force" = 0 ] && [ -d "$out" ] && [ "$(cat "$out.inputs" 2>/dev/null)" = "$hash" ] && slices_present; then
   echo "ArdiaCoreRS.xcframework is current: $out"
   exit 0
+fi
+if [ "$check" = 1 ]; then
+  echo "ArdiaCoreRS.xcframework needs a build: $out"
+  exit 1
 fi
 
 [ -d "$HOME/.cargo/bin" ] && PATH="$HOME/.cargo/bin:$PATH"

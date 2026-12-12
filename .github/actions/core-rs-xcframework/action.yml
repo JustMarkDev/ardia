@@ -1,5 +1,5 @@
 name: Rust core framework
-description: Installs the toolchain in packages/core-rs/rust-toolchain.toml with rustup, then builds ArdiaCoreRS.xcframework (the sync core and the import parsers) for the Mac, iPhone and simulator into packages/sync/ios/Frameworks
+description: Restores ArdiaCoreRS.xcframework (the sync core and the import parsers for the Mac, iPhone and simulator) into packages/sync/ios/Frameworks when its inputs are unchanged, and otherwise installs the toolchain in packages/core-rs/rust-toolchain.toml with rustup and builds it
 runs:
   using: composite
   steps:
@@ -10,61 +10,31 @@ runs:
         build=$(xcodebuild -version | awk '/Build version/ { print $3 }')
         [[ "$build" =~ ^[0-9A-Za-z]+$ ]] || { echo "::error::couldn't read Xcode's build version (got '$build'), which keys the xcframework cache"; exit 1; }
         echo "build=$build" >> "$GITHUB_OUTPUT"
-    - id: out-cache
+    - id: cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: |
           packages/sync/ios/Frameworks/ArdiaCoreRS.xcframework
           packages/sync/ios/Frameworks/ArdiaCoreRS.xcframework.inputs
         key: core-rs-xcframework-v1-${{ runner.os }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/Cargo.toml', 'packages/core-rs/.cargo/config.toml', 'packages/core-rs/include/**', 'packages/core-rs/scripts/build-xcframework.sh', 'packages/core-rs/crates/ardia-crypto/**', 'packages/core-rs/crates/ardia-sync-core/**', 'packages/core-rs/crates/ardia-ffi/**', 'packages/core-rs/crates/ardia-import-core/**', 'packages/core-rs/crates/ardia-import-ffi/**', 'packages/core-rs/crates/ardia-apple-ffi/**') }}
-    - id: cache
-      if: steps.out-cache.outputs.cache-hit != 'true'
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      with:
-        path: |
-          ~/.cargo/registry/index
-          ~/.cargo/registry/cache
-          packages/core-rs/target
-          packages/sync/ios/Frameworks/ArdiaCoreRS.xcframework
-          packages/sync/ios/Frameworks/ArdiaCoreRS.xcframework.inputs
-        key: core-rs-apple-v3-${{ runner.os }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/Cargo.toml', 'packages/core-rs/.cargo/config.toml', 'packages/core-rs/include/**', 'packages/core-rs/scripts/build-xcframework.sh', 'packages/core-rs/crates/ardia-crypto/**', 'packages/core-rs/crates/ardia-sync-core/**', 'packages/core-rs/crates/ardia-ffi/**', 'packages/core-rs/crates/ardia-import-core/**', 'packages/core-rs/crates/ardia-import-ffi/**', 'packages/core-rs/crates/ardia-apple-ffi/**') }}
-        restore-keys: core-rs-apple-v3-${{ runner.os }}-${{ steps.xcode.outputs.build }}-
     - name: Build ArdiaCoreRS.xcframework
       shell: bash
-      env:
-        OUT_HIT: ${{ steps.out-cache.outputs.cache-hit }}
       run: |
         set -euo pipefail
-        framework=packages/sync/ios/Frameworks/ArdiaCoreRS.xcframework
-        slices_ok() {
-          for slice in macos-arm64 ios-arm64 ios-arm64-simulator; do
-            [ -s "$framework/$slice/libardia_apple.a" ] || return 1
-          done
-        }
-        if [ "$OUT_HIT" = true ] && slices_ok; then
-          echo "Restored ArdiaCoreRS.xcframework from cache; skipping rustup and cargo build"
+        if packages/core-rs/scripts/build-xcframework.sh --check; then
           exit 0
         fi
         scripts/ci/rustup.sh
         echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
         PATH="$HOME/.cargo/bin:$PATH" packages/core-rs/scripts/build-xcframework.sh
+        framework=packages/sync/ios/Frameworks/ArdiaCoreRS.xcframework
         for slice in macos-arm64 ios-arm64 ios-arm64-simulator; do
           [ -s "$framework/$slice/libardia_apple.a" ] || { echo "::error::ArdiaCoreRS.xcframework has no $slice library"; exit 1; }
         done
-    - if: ${{ github.event_name == 'push' && steps.out-cache.outputs.cache-hit != 'true' }}
+    - if: ${{ github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: |
           packages/sync/ios/Frameworks/ArdiaCoreRS.xcframework
           packages/sync/ios/Frameworks/ArdiaCoreRS.xcframework.inputs
         key: core-rs-xcframework-v1-${{ runner.os }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/Cargo.toml', 'packages/core-rs/.cargo/config.toml', 'packages/core-rs/include/**', 'packages/core-rs/scripts/build-xcframework.sh', 'packages/core-rs/crates/ardia-crypto/**', 'packages/core-rs/crates/ardia-sync-core/**', 'packages/core-rs/crates/ardia-ffi/**', 'packages/core-rs/crates/ardia-import-core/**', 'packages/core-rs/crates/ardia-import-ffi/**', 'packages/core-rs/crates/ardia-apple-ffi/**') }}
-    - if: ${{ github.event_name == 'push' && steps.out-cache.outputs.cache-hit != 'true' && steps.cache.outputs.cache-hit != 'true' }}
-      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      with:
-        path: |
-          ~/.cargo/registry/index
-          ~/.cargo/registry/cache
-          packages/core-rs/target
-          packages/sync/ios/Frameworks/ArdiaCoreRS.xcframework
-          packages/sync/ios/Frameworks/ArdiaCoreRS.xcframework.inputs
-        key: core-rs-apple-v3-${{ runner.os }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/Cargo.toml', 'packages/core-rs/.cargo/config.toml', 'packages/core-rs/include/**', 'packages/core-rs/scripts/build-xcframework.sh', 'packages/core-rs/crates/ardia-crypto/**', 'packages/core-rs/crates/ardia-sync-core/**', 'packages/core-rs/crates/ardia-ffi/**', 'packages/core-rs/crates/ardia-import-core/**', 'packages/core-rs/crates/ardia-import-ffi/**', 'packages/core-rs/crates/ardia-apple-ffi/**') }}
