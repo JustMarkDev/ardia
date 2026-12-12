@@ -1,8 +1,8 @@
 import pathlib
 import shutil
-import subprocess
-import tempfile
 import unittest
+
+from sanitized_scenarios import build_and_run
 
 
 TESTS = pathlib.Path(__file__).resolve().parent
@@ -12,43 +12,10 @@ TRACK_B_STUBS = TESTS / "cli_agentic_track_b" / "stubs"
 TRACK_C_STUBS = TESTS / "cli_track_c"
 ARDIACORE = ROOT.parents[4] / "ardiacore" / "src"
 
-SANITIZED = [
-    "clang++",
-    "-std=c++20",
-    "-Wall",
-    "-Wextra",
-    "-Werror",
-    "-Wno-unused-parameter",
-    "-Wno-unused-private-field",
-    "-g",
-    "-O2",
-    "-fsanitize=address,undefined",
-    "-fno-sanitize-recover=all",
-    "-fno-omit-frame-pointer",
-]
-
-
 @unittest.skipUnless(shutil.which("clang++"), "clang++ is required")
 class CliTrackCTests(unittest.TestCase):
     def run_binary(self, sources, includes, expected_line):
-        with tempfile.TemporaryDirectory(prefix="ardia-cli-track-c-") as directory:
-            executable = pathlib.Path(directory) / "scenarios"
-            flags = [flag for inc in includes for flag in ("-I", str(inc))]
-            compiled = subprocess.run(
-                [*SANITIZED, *flags, *map(str, sources), "-o", str(executable)],
-                capture_output=True,
-                text=True,
-                timeout=180,
-            )
-            self.assertEqual(compiled.returncode, 0, compiled.stderr)
-            result = subprocess.run(
-                [str(executable)],
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn(expected_line, result.stdout)
+        build_and_run(self, sources, includes, expected_line)
 
     def test_mojo_snapshot_and_hit_probe_parity_and_fallback(self):
         self.run_binary(

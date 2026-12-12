@@ -1,9 +1,10 @@
 import pathlib
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
+
+import sanitized_scenarios
 
 
 TESTS = pathlib.Path(__file__).resolve().parent
@@ -21,39 +22,13 @@ BUILD_CONFIG = (
     f"#define BUILDFLAG_INTERNAL_IS_LINUX() ({1 if sys.platform.startswith('linux') else 0})\n"
 )
 
-SANITIZED = [
-    "clang++",
-    "-std=c++20",
-    "-Wall",
-    "-Wextra",
-    "-Werror",
-    "-Wno-unused-parameter",
-    "-Wno-unused-private-field",
-    "-g",
-    "-O2",
-    "-fsanitize=address,undefined",
-    "-fno-sanitize-recover=all",
-    "-fno-omit-frame-pointer",
-]
-
 
 def build_and_run(test, sources, includes, passed):
     with tempfile.TemporaryDirectory(prefix="ardia-cli-track-b-") as directory:
         root_dir = pathlib.Path(directory)
         (root_dir / "build").mkdir()
         (root_dir / "build" / "build_config.h").write_text(BUILD_CONFIG)
-        executable = root_dir / "scenarios"
-        flags = [flag for include in [*includes, root_dir] for flag in ("-I", str(include))]
-        compiled = subprocess.run(
-            [*SANITIZED, *flags, *map(str, sources), "-o", str(executable)],
-            capture_output=True,
-            text=True,
-            timeout=180,
-        )
-        test.assertEqual(compiled.returncode, 0, compiled.stderr)
-        result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=60)
-        test.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        test.assertIn(passed, result.stdout)
+        sanitized_scenarios.build_and_run(test, sources, [*includes, root_dir], passed, directory)
 
 
 @unittest.skipUnless(shutil.which("clang++"), "clang++ is required")

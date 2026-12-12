@@ -1,8 +1,9 @@
 import pathlib
 import shutil
-import subprocess
 import tempfile
 import unittest
+
+import sanitized_scenarios
 
 
 TESTS = pathlib.Path(__file__).resolve().parent
@@ -11,20 +12,6 @@ STUBS = TESTS / "cli_media_lean"
 ARDIACORE = ROOT.parents[4] / "ardiacore" / "src"
 PRESENTATION_PATCH = ROOT.parents[4] / "patches" / "chromium-widget-presentation-callback.patch"
 POPUP_PATCH = ROOT.parents[4] / "patches" / "chromium-copy-popup-output-scale.patch"
-SANITIZED = [
-    "clang++",
-    "-std=c++20",
-    "-Wall",
-    "-Wextra",
-    "-Werror",
-    "-Wno-unused-parameter",
-    "-Wno-unused-private-field",
-    "-g",
-    "-O2",
-    "-fsanitize=address,undefined",
-    "-fno-sanitize-recover=all",
-    "-fno-omit-frame-pointer",
-]
 
 
 def function_from_patch(patch, signature):
@@ -56,22 +43,11 @@ def popup_offset_from_patch():
 
 def build_and_run(test, sources, includes, passed):
     with tempfile.TemporaryDirectory(prefix="ardia-cli-media-lean-") as directory:
-        executable = pathlib.Path(directory) / "scenarios"
         generated = pathlib.Path(directory) / "generated"
         generated.mkdir()
         (generated / "widget_base_presentation_reply_from_patch.inc").write_text(presentation_reply_from_patch())
         (generated / "rwhv_secondary_copy_offset_from_patch.inc").write_text(popup_offset_from_patch())
-        flags = [flag for include in [*includes, generated] for flag in ("-I", str(include))]
-        compiled = subprocess.run(
-            [*SANITIZED, *flags, *map(str, sources), "-o", str(executable)],
-            capture_output=True,
-            text=True,
-            timeout=180,
-        )
-        test.assertEqual(compiled.returncode, 0, compiled.stderr)
-        result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=60)
-        test.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        test.assertIn(passed, result.stdout)
+        sanitized_scenarios.build_and_run(test, sources, [*includes, generated], passed, directory, "-O1")
 
 
 @unittest.skipUnless(shutil.which("clang++"), "clang++ is required")

@@ -1,8 +1,8 @@
 import pathlib
 import shutil
-import subprocess
-import tempfile
 import unittest
+
+from sanitized_scenarios import build_and_run
 
 
 TESTS = pathlib.Path(__file__).resolve().parent
@@ -13,38 +13,7 @@ STUBS = TESTS / "cli_fastpaths"
 @unittest.skipUnless(shutil.which("clang++"), "clang++ is required")
 class CliFastpathsTests(unittest.TestCase):
     def run_scenarios(self, sources, passed):
-        with tempfile.TemporaryDirectory(prefix="ardia-cli-fastpaths-") as directory:
-            executable = pathlib.Path(directory) / "scenarios"
-            compiled = subprocess.run(
-                [
-                    "clang++",
-                    "-std=c++20",
-                    "-Wall",
-                    "-Wextra",
-                    "-Werror",
-                    "-Wno-unused-parameter",
-                    "-Wno-unused-private-field",
-                    "-g",
-                    "-O2",
-                    "-fsanitize=address,undefined",
-                    "-fno-sanitize-recover=all",
-                    "-fno-omit-frame-pointer",
-                    "-I",
-                    str(STUBS),
-                    "-I",
-                    str(ROOT.parents[2]),
-                    *[str(source) for source in sources],
-                    "-o",
-                    str(executable),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=180,
-            )
-            self.assertEqual(compiled.returncode, 0, compiled.stderr)
-            result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=60)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn(passed, result.stdout)
+        build_and_run(self, sources, [STUBS, ROOT.parents[2]], passed)
 
     def test_token_commands_dispatch_the_canonical_bytes_they_were_validated_as(self):
         self.run_scenarios(
