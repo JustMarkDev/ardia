@@ -159,8 +159,12 @@ jobs:
         env:
           FULL_CI: ${{ steps.draft.outputs.full_ci }}
         run: |
-          scripts/ci/rustup.sh toolchain install --profile minimal
-          python3 -IB scripts/ci/gpui-tests.test.py
+          python3 -IB scripts/ci/gpui-tests.test.py &
+          tests=$!
+          install_status=0
+          scripts/ci/rustup.sh toolchain install --profile minimal || install_status=$?
+          wait "$tests"
+          if [ "$install_status" != 0 ]; then exit "$install_status"; fi
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$FULL_CI" != true ]; then
             git rev-parse --verify HEAD^2 >/dev/null
             python3 -I scripts/ci/gpui-plan.py --base HEAD^1

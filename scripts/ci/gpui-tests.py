@@ -34,6 +34,7 @@ TEST_FN = re.compile(
     r'((?:#\[[^\]]*\]\s*)+)(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z0-9_]+)\s*\('
 )
 TEST_ATTR = re.compile(r'#\[(?:[\w:]+::)?test\b')
+BRACE_TOKEN = re.compile(r'''[{}"']|/[*/]|b?r#*"|b"''')
 MACOS_HARNESSES = {
     "ardia-app": (
         "applescript_main_thread",
@@ -375,7 +376,8 @@ def brace_end(text, open_pos):
     depth = 0
     idx = open_pos
     length = len(text)
-    while idx < length:
+    while match := BRACE_TOKEN.search(text, idx):
+        idx = match.start()
         skipped = skip_rust_non_code(text, idx)
         if skipped is not None:
             idx = skipped

@@ -354,6 +354,22 @@ test("gpui.yml builds the Windows tests once, runs them in shards by the plan's 
   }
 });
 
+test("GPUI scope requires both the harness tests and the pinned toolchain before planning", () => {
+  const scope = workflow("gpui.yml").split("\n      - id: scope\n")[1].match(/        run: \|\n((?: {10}[^\n]*\n)+)/)[1];
+  const commands = [
+    'function scripts/ci/rustup.sh { return "$INSTALL_STATUS"; }',
+    'python3() { if [ "$2" = scripts/ci/gpui-tests.test.py ]; then return "$TEST_STATUS"; fi; echo "$*"; }',
+    scope,
+  ].join("\n");
+  for (const [install, tests] of [[0, 0], [0, 2], [3, 0], [3, 2]]) {
+    const result = spawnSync("bash", ["-eo", "pipefail", "-c", commands], {
+      encoding: "utf8", env: { GITHUB_EVENT_NAME: "push", INSTALL_STATUS: String(install), TEST_STATUS: String(tests) },
+    });
+    assert.equal(result.status === 0, !install && !tests, result.stderr);
+    assert.equal(result.stdout.trim(), install || tests ? "" : "-I scripts/ci/gpui-plan.py --full");
+  }
+});
+
 test("GPUI aggregators allow planned skips and reject missing jobs and failed reports", () => {
   const text = workflow("gpui.yml");
   const check = (job, env, success) => {

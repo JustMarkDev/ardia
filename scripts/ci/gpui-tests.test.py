@@ -110,19 +110,18 @@ def crate_roots(crate, files):
     named = {crate / path for path in re.findall(r'^path\s*=\s*"([^"]+\.rs)"', manifest, re.MULTILINE)}
     defaults = {crate / "build.rs", crate / "src" / "lib.rs", crate / "src" / "main.rs"}
     for folder in ("tests", "benches", "examples", "src/bin"):
-        defaults |= {path for path in files if path.parent == crate / folder}
-        defaults |= {path for path in files if path.name == "main.rs" and path.parent.parent == crate / folder}
+        defaults.update((crate / folder).glob("*.rs"))
+        defaults.update((crate / folder).glob("*/main.rs"))
     return sorted(path for path in named | defaults if path in files)
 
 
 def rust_files_built_off_macos(planner, root):
-    listed = [
-        path for path in subprocess.run(
+    files = {
+        root / path for path in subprocess.run(
             ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root, capture_output=True, check=True,
         ).stdout.decode().split("\0")
-        if path and (root / path).is_file()
-    ]
-    files = {root / path for path in listed if path.endswith(".rs")}
+        if path.endswith(".rs") and (root / path).is_file()
+    }
     workspace = re.search(r"^members\s*=\s*\[(.*?)\]", (root / "Cargo.toml").read_text(), re.MULTILINE | re.DOTALL)
     members = re.findall(r'"([^"]+)"', workspace.group(1)) if workspace else []
     crates = sorted(root / member for member in members if (root / member / "Cargo.toml").is_file())
@@ -532,6 +531,15 @@ class DiscoveryTest(unittest.TestCase):
         )
         with patch.dict(gpui.os.environ, {"CARGO_PROFILE_TEST_OPT_LEVEL": "1"}, clear=False):
             self.assertEqual(gpui.cargo_profile_flags(), [])
+
+    def test_brace_scan_skips_rust_literals_and_comments_without_swallowing_lifetimes(self):
+        for fragment in (
+            'r##""# }"##', 'br#" " } "#', r'b"\"}"', "'}'", "'static", "// }\n", "/* /* } */ } */",
+        ):
+            with self.subTest(fragment=fragment):
+                body = "{ inner { " + fragment + " } }"
+                self.assertEqual(gpui.brace_body("fn f() " + body + " fn next() {}", 7), body)
+        self.assertEqual(gpui.brace_end("{ incomplete", 0), len("{ incomplete"))
 
     def test_discovers_nested_inline_mod_and_braces_in_strings(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1736,6 +1744,19 @@ class ScopeTest(unittest.TestCase):
 
     def test_no_rust_file_gpui_plan_calls_macos_only_builds_on_linux_or_windows(self):
         self.assertEqual(rust_files_built_off_macos(self.planner, gpui.REPO), [])
+
+    def test_crate_roots_keep_only_listed_direct_and_directory_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            crate = Path(directory)
+            (crate / "Cargo.toml").write_text('[[test]]\npath = "custom.rs"\n')
+            targets = {crate / "custom.rs"}
+            for folder in ("tests", "benches", "examples", "src/bin"):
+                targets.update({crate / folder / "one.rs", crate / folder / "two/main.rs"})
+            helper = crate / "tests/two/helper.rs"
+            for path in targets | {helper, crate / "tests/ignored.rs"}:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            self.assertEqual(crate_roots(crate, targets | {helper}), sorted(targets))
 
     def test_the_macos_only_check_follows_cfg_gates_paths_includes_and_platform_crates(self):
         with tempfile.TemporaryDirectory() as directory:
