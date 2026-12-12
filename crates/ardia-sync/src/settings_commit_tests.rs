@@ -216,7 +216,7 @@ fn a_background_save_while_a_setting_waits_never_carries_it_past_its_refusal() {
     let (data, _folder, fs, on) = set_up(SMALL_CAP);
     let saver = Arc::downgrade(&on);
     let lowered = fs.clone();
-    on.hooks.lock().setting_staged = Some(Box::new(move || {
+    on.hooks.lock().setting_staged = Some(Arc::new(move || {
         if let Some(engine) = saver.upgrade() {
             assert!(engine.save_doc_now().is_ok());
         }

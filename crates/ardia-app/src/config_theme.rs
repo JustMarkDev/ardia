@@ -113,13 +113,13 @@ pub struct ConfigTheme {
     folder_hook: Mutex<Option<FolderHook>>,
 }
 
-type FolderHook = Box<dyn Fn() + Send + Sync>;
+type FolderHook = Arc<dyn Fn() + Send + Sync>;
 
-type SettingsHook = Box<dyn Fn(&serde_json::Map<String, Value>) -> Vec<String> + Send + Sync>;
+type SettingsHook = Arc<dyn Fn(&serde_json::Map<String, Value>) -> Vec<String> + Send + Sync>;
 
-type WidthHook = Box<dyn Fn(f32) + Send + Sync>;
+type WidthHook = Arc<dyn Fn(f32) + Send + Sync>;
 
-type ProblemsHook = Box<dyn Fn(Vec<String>) + Send + Sync>;
+type ProblemsHook = Arc<dyn Fn(Vec<String>) + Send + Sync>;
 
 impl ConfigTheme {
     pub fn new(config_dir: PathBuf, on_change: impl Fn() + Send + Sync + 'static) -> Self {
@@ -139,46 +139,46 @@ impl ConfigTheme {
     }
 
     pub fn on_folder_changed(&self, hook: impl Fn() + Send + Sync + 'static) {
-        *self.folder_hook.lock() = Some(Box::new(hook));
+        *self.folder_hook.lock() = Some(Arc::new(hook));
     }
 
     fn tell_folder_changed(&self) {
-        if let Some(hook) = self.folder_hook.lock().as_ref() {
+        let hook = self.folder_hook.lock().clone();
+        if let Some(hook) = hook {
             hook();
         }
     }
 
     pub fn on_problems(&self, hook: impl Fn(Vec<String>) + Send + Sync + 'static) {
-        *self.problems_hook.lock() = Some(Box::new(hook));
+        *self.problems_hook.lock() = Some(Arc::new(hook));
     }
 
     pub fn on_settings(
         &self,
         hook: impl Fn(&serde_json::Map<String, Value>) -> Vec<String> + Send + Sync + 'static,
     ) {
-        *self.settings_hook.lock() = Some(Box::new(hook));
+        *self.settings_hook.lock() = Some(Arc::new(hook));
     }
 
     fn read_settings(&self, doc: &serde_json::Map<String, Value>) -> Vec<String> {
-        self.settings_hook
-            .lock()
-            .as_ref()
-            .map(|hook| hook(doc))
-            .unwrap_or_default()
+        let hook = self.settings_hook.lock().clone();
+        hook.map(|hook| hook(doc)).unwrap_or_default()
     }
 
     pub fn on_sidebar_width(&self, hook: impl Fn(f32) + Send + Sync + 'static) {
-        *self.width_hook.lock() = Some(Box::new(hook));
+        *self.width_hook.lock() = Some(Arc::new(hook));
     }
 
     fn tell_sidebar_width(&self, width: f32) {
-        if let Some(hook) = self.width_hook.lock().as_ref() {
+        let hook = self.width_hook.lock().clone();
+        if let Some(hook) = hook {
             hook(width);
         }
     }
 
     fn tell_problems(&self, problems: &[String]) {
-        if let Some(hook) = self.problems_hook.lock().as_ref() {
+        let hook = self.problems_hook.lock().clone();
+        if let Some(hook) = hook {
             hook(problems.to_vec());
         }
     }

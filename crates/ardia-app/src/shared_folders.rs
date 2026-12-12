@@ -1607,9 +1607,9 @@ impl SharedFolders {
         let saving = self.saving.lock();
         let folders = self.folders.lock().clone();
         #[cfg(test)]
-        if let Some(between) = self.after_save_snapshot.lock().take() {
-            between();
-        }
+        let between = self.after_save_snapshot.lock().take();
+        #[cfg(test)]
+        between.into_iter().for_each(|between| between());
         let saved = save_folders(&self.data_dir, &folders, Some(&self.store));
         self.save_failed
             .store(saved.is_err(), std::sync::atomic::Ordering::Release);

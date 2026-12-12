@@ -4124,8 +4124,10 @@ mod tests {
         panic!("manual bookmark test did not settle in time");
     }
 
-    type ApplyHook = Box<
-        dyn FnMut(usize, &mut Flat, Vec<Value>) -> Result<Value, ardia_engine::EngineError> + Send,
+    type ApplyHook = Arc<
+        dyn Fn(usize, &mut Flat, Vec<Value>) -> Result<Value, ardia_engine::EngineError>
+            + Send
+            + Sync,
     >;
 
     type ReadFailure = Box<dyn FnMut(usize) -> bool + Send>;
@@ -4184,8 +4186,9 @@ mod tests {
                     if write.failing_applies.load(Ordering::SeqCst) {
                         return Ok(json!({ "applied": 0, "skipped": 1, "invalid": [] }));
                     }
+                    let hook = write.apply_hook.lock().clone();
                     let mut flat = write.flat.lock();
-                    match write.apply_hook.lock().as_mut() {
+                    match hook {
                         Some(hook) => hook(n, &mut flat, ops),
                         None => Ok(strict_chrome_apply(&mut flat, &ops, "")),
                     }
@@ -4216,11 +4219,12 @@ mod tests {
 
         fn on_apply(
             &self,
-            hook: impl FnMut(usize, &mut Flat, Vec<Value>) -> Result<Value, ardia_engine::EngineError>
+            hook: impl Fn(usize, &mut Flat, Vec<Value>) -> Result<Value, ardia_engine::EngineError>
             + Send
+            + Sync
             + 'static,
         ) {
-            *self.apply_hook.lock() = Some(Box::new(hook));
+            *self.apply_hook.lock() = Some(Arc::new(hook));
         }
 
         fn edit(&self, ops: &[Value]) {

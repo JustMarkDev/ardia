@@ -651,7 +651,7 @@ fn deleting_a_profile_mid_cycle_publishes_no_pin_deletions() {
             cycles(b, 2);
         }
         let (store, doomed, once) = (a_st.clone(), work.clone(), AtomicBool::new(false));
-        let delete = Box::new(move || {
+        let delete: Box<dyn Fn() + Send + Sync> = Box::new(move || {
             if !once.swap(true, Ordering::SeqCst) {
                 del_profile(&store, &doomed);
             }
@@ -659,7 +659,7 @@ fn deleting_a_profile_mid_cycle_publishes_no_pin_deletions() {
         if during_apply {
             a.inner.lock().writer.wrote_ahead = Some(delete);
         } else {
-            a.hooks.lock().snapshot_taken = Some(delete);
+            a.hooks.lock().snapshot_taken = Some(Arc::from(delete));
         }
         cycles(a, 1);
         a.inner.lock().writer.wrote_ahead = None;
@@ -700,7 +700,7 @@ fn setup_isolation_marks_and_outlived_cycle_leave_no_old_records() {
         Arc::downgrade(&rig.m.engine),
         pstr(second.path()),
     );
-    e.hooks.lock().vault_taken = Some(Box::new(move || {
+    e.hooks.lock().vault_taken = Some(Arc::new(move || {
         let Some(eng) = weak.upgrade() else { return };
         let path = p2.clone();
         let h = thread::spawn(move || eng.turn_on(&path).unwrap());
@@ -736,7 +736,7 @@ fn join_errors_for_vanished_folder_and_failed_save() {
 fn stop_races_unconfirmed_flushes_and_stubborn_keys() {
     let rig = Rig::started("race-stop");
     let (e, key, weak) = (&rig.m.engine, rig.key(), Arc::downgrade(&rig.m.engine));
-    e.hooks.lock().retired = Some(Box::new(move || {
+    e.hooks.lock().retired = Some(Arc::new(move || {
         let Some(racer) = weak.upgrade() else { return };
         thread::spawn(move || {
             for _ in 0..20 {
@@ -808,7 +808,7 @@ fn stop_races_unconfirmed_flushes_and_stubborn_keys() {
     let rig = Rig::started("overlap-stop");
     let (e, second) = (&rig.m.engine, Arc::new(parking_lot::Mutex::new(None)));
     let (weak, slot, disk) = (Arc::downgrade(e), second.clone(), rig.disk.clone());
-    e.hooks.lock().retired = Some(Box::new(move || {
+    e.hooks.lock().retired = Some(Arc::new(move || {
         let Some(eng) = weak.upgrade() else { return };
         disk.fail(true);
         *slot.lock() = Some(thread::spawn(move || eng.stop_checked(false)));

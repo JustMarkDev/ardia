@@ -12,6 +12,63 @@ utils:
     any:
       - pattern: $R.$F.$L.lock()
       - pattern: $R.$L.lock()
+      - all:
+          - not:
+              kind: block
+          - has:
+              stopBy:
+                kind: block
+              any:
+                - pattern: $R.$F.$L.lock()
+                - pattern: $R.$L.lock()
+      - matches: block-hands-out-its-guard
+      - has:
+          stopBy: end
+          matches: block-hands-out-its-guard
+  guard-chain:
+    any:
+      - pattern: $_.$_.lock()
+      - pattern: $_.$_.$_.lock()
+      - pattern: $_.$_.lock().unwrap()
+      - pattern: $_.$_.$_.lock().unwrap()
+      - pattern: $_.$_.lock().expect($$$)
+      - pattern: $_.$_.$_.lock().expect($$$)
+  binds-a-guard:
+    any:
+      - matches: guard-chain
+      - kind: parenthesized_expression
+        has:
+          matches: guard-chain
+      - kind: parenthesized_expression
+        has:
+          kind: parenthesized_expression
+          has:
+            matches: guard-chain
+  block-hands-out-its-guard:
+    all:
+      - kind: block
+      - any:
+          - has:
+              nthChild:
+                position: 1
+                reverse: true
+              matches: binds-a-guard
+          - all:
+              - has:
+                  nthChild:
+                    position: 1
+                    reverse: true
+                  kind: identifier
+                  pattern: $HELD
+              - has:
+                  kind: let_declaration
+                  all:
+                    - has:
+                        field: pattern
+                        pattern: $HELD
+                    - has:
+                        field: value
+                        matches: binds-a-guard
       - has:
           stopBy: end
           any:
@@ -24,6 +81,126 @@ utils:
         - pattern: $R.$M($$$)
         - pattern: $R.$L.lock()
         - pattern: $R.$F.$L.lock()
+  binds-item:
+    any:
+      - kind: identifier
+        pattern: $ITEM
+      - has:
+          stopBy: end
+          kind: identifier
+          pattern: $ITEM
+  lock-binds-item:
+    all:
+      - has:
+          field: value
+          matches: scrutinee-locks
+      - has:
+          field: pattern
+          matches: binds-item
+  locked-condition-binds-item:
+    any:
+      - kind: let_condition
+        matches: lock-binds-item
+      - kind: let_chain
+        has:
+          kind: let_condition
+          matches: lock-binds-item
+  locked-body-binds-item:
+    any:
+      - kind: block
+        inside:
+          kind: if_expression
+          field: consequence
+          has:
+            field: condition
+            matches: locked-condition-binds-item
+      - kind: block
+        inside:
+          kind: while_expression
+          field: body
+          has:
+            field: condition
+            matches: locked-condition-binds-item
+      - all:
+          - kind: match_arm
+          - has:
+              field: pattern
+              matches: binds-item
+          - inside:
+              kind: match_block
+              inside:
+                kind: match_expression
+                has:
+                  field: value
+                  matches: scrutinee-locks
+  rebinds-item-from-elsewhere:
+    all:
+      - has:
+          field: pattern
+          matches: binds-item
+      - not:
+          has:
+            field: value
+            matches: binds-item
+      - not:
+          has:
+            field: value
+            matches: scrutinee-locks
+  condition-rebinds-item-elsewhere:
+    any:
+      - kind: let_condition
+        matches: rebinds-item-from-elsewhere
+      - kind: let_chain
+        has:
+          kind: let_condition
+          all:
+            - matches: rebinds-item-from-elsewhere
+            - not:
+                precedes:
+                  stopBy: end
+                  kind: let_condition
+                  has:
+                    field: pattern
+                    matches: binds-item
+  scope-rebinds-item-elsewhere:
+    any:
+      - kind: block
+        inside:
+          kind: if_expression
+          field: consequence
+          has:
+            field: condition
+            matches: condition-rebinds-item-elsewhere
+      - kind: block
+        inside:
+          kind: while_expression
+          field: body
+          has:
+            field: condition
+            matches: condition-rebinds-item-elsewhere
+      - kind: block
+        inside:
+          kind: for_expression
+          field: body
+          matches: rebinds-item-from-elsewhere
+      - all:
+          - kind: match_arm
+          - has:
+              field: pattern
+              matches: binds-item
+          - inside:
+              kind: match_block
+              inside:
+                kind: match_expression
+                all:
+                  - not:
+                      has:
+                        field: value
+                        matches: binds-item
+                  - not:
+                      has:
+                        field: value
+                        matches: scrutinee-locks
 rule:
   any:
     - all:
@@ -77,3 +254,38 @@ rule:
         - has:
             field: body
             matches: body-calls-owner
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: identifier
+            regex: ^[a-z_][a-z0-9_]*$
+            pattern: $ITEM
+        - not:
+            inside:
+              stopBy:
+                matches: locked-body-binds-item
+              any:
+                - follows:
+                    stopBy: end
+                    kind: let_declaration
+                    all:
+                      - has:
+                          field: pattern
+                          matches: binds-item
+                      - not:
+                          has:
+                            field: value
+                            matches: binds-item
+                - matches: scope-rebinds-item-elsewhere
+        - inside:
+            stopBy:
+              kind: closure_expression
+              regex: ^move
+              not:
+                inside:
+                  kind: parenthesized_expression
+                  inside:
+                    kind: call_expression
+                    field: function
+            matches: locked-body-binds-item

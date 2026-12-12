@@ -355,7 +355,7 @@ fn install(
         return;
     }
     let me = coordinator.weak();
-    engine.set_sink(Box::new(move |_| {
+    engine.set_sink(Arc::new(move |_| {
         if let Some(coordinator) = me.upgrade() {
             coordinator.signal.emit(HostTopics::SYNC);
         }

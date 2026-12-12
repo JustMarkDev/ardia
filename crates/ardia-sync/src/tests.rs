@@ -386,7 +386,7 @@ fn pin_choices_off_and_edit_clock_locking() {
     let (before, after) = pin_tile(&locked);
     let (clock_held, holds_doc) = (Arc::new(Barrier::new(2)), Arc::new(Barrier::new(2)));
     let (b1, b2) = (clock_held.clone(), holds_doc.clone());
-    locked.engine.hooks.lock().edit_clock_held = Some(Box::new(move || {
+    locked.engine.hooks.lock().edit_clock_held = Some(Arc::new(move || {
         b1.wait();
         b2.wait();
     }));
@@ -433,7 +433,7 @@ fn sync_settings_never_wait_for_cycle_or_lose_to_stale_publication() {
 
     let b = mac("Publishing Mac");
     let (entered, release, enter) = gate();
-    b.engine.hooks.lock().publication_built = Some(Box::new(enter));
+    b.engine.hooks.lock().publication_built = Some(Arc::new(enter));
     let e = b.engine.clone();
     let stale = thread::spawn(move || e.publish(None));
     entered.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -779,7 +779,7 @@ fn cycle_consent_and_queued_setting_ordering() {
     };
     let run_held = |a: &Mac, force: bool, wait_ms: u64, mid: &dyn Fn()| {
         let (entered, release, enter) = gate();
-        a.engine.hooks.lock().setting_edit_held = Some(Box::new(enter));
+        a.engine.hooks.lock().setting_edit_held = Some(Arc::new(enter));
         a.engine.queue_type_synced("history", false);
         entered.recv_timeout(Duration::from_secs(10)).unwrap();
         let e = a.engine.clone();
@@ -804,7 +804,7 @@ fn cycle_consent_and_queued_setting_ordering() {
     let (_f, a) = make_on("Opt-out Mac");
     let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
     let s = seen.clone();
-    a.engine.hooks.lock().cycle_began = Some(Box::new(move |doc| {
+    a.engine.hooks.lock().cycle_began = Some(Arc::new(move |doc| {
         s.lock().push(doc.types.get("history").copied())
     }));
     run_held(&a, true, 300, &|| {});
@@ -825,7 +825,7 @@ fn retirement_survives_quit_and_scheduled_cycle() {
     assert_eq!(a.devs(), 2);
     let (entered, release, enter) = gate();
     let once = AtomicBool::new(false);
-    b.engine.hooks.lock().cycle_began = Some(Box::new(move |_| {
+    b.engine.hooks.lock().cycle_began = Some(Arc::new(move |_| {
         if !once.swap(true, Ordering::SeqCst) {
             enter();
         }
@@ -854,7 +854,7 @@ fn retirement_survives_quit_and_scheduled_cycle() {
     b.engine.schedule(Duration::from_secs(3600));
     let due_while_retiring = Arc::new(parking_lot::Mutex::new(None));
     let (weak, due) = (Arc::downgrade(&b.engine), due_while_retiring.clone());
-    b.engine.hooks.lock().retired = Some(Box::new(move || {
+    b.engine.hooks.lock().retired = Some(Arc::new(move || {
         let Some(e) = weak.upgrade() else { return };
         *due.lock() = Some(e.schedule.lock().due.is_some());
         e.run_cycle_now(false, false);
