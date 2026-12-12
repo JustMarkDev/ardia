@@ -4,7 +4,7 @@ import { PSL_TLDS } from "./tlds.ts";
 import { domainToASCII } from "node:url";
 import { cleanLinkTitle, cleanUrl, cleanUrlReport, linkLines, markdownLink } from "./cleanUrl.ts";
 import { displayHost, hostSpoofReason, punycodeEncode } from "./idn.ts";
-import { breadcrumb, classifyPaste, fixupUrl, resolveInput, sameAddress, spacedAddressGuess, urlForDisplay } from "./omnibox.ts";
+import { asciiHostOf, breadcrumb, classifyPaste, fixupUrl, resolveInput, sameAddress, spacedAddressGuess, urlForDisplay } from "./omnibox.ts";
 import { displayUrl } from "./suggest.ts";
 
 const GOOGLE = "https://www.google.com/search?q=";
@@ -338,6 +338,34 @@ test("sameAddress folds only ASCII case in the host, and default ports and the r
   assert.ok(sameAddress("https://BÜCHER.de:443/a", "https://XN--BCHER-KVA.de/a"));
   assert.ok(sameAddress("https://ﾌﾞｯｸ.jp/a", "https://xn--pckwb0c.jp/a"));
   assert.ok(!sameAddress("https://example.com/A", "https://example.com/a"));
+});
+
+test("a pasted giant Unicode host compares and converts without throwing and is never encoded", () => {
+  const label = "ü".repeat(130_000);
+  const guessed = fixupUrl(`${label}.de`)!;
+  assert.ok(sameAddress(guessed, guessed));
+  assert.ok(!sameAddress(guessed, `https://xn--${punycodeEncode(label)}.de/`));
+  assert.equal(asciiHostOf(guessed), `${label}.de`);
+  assert.equal(asciiHostOf(`https://${"\u1f82".normalize("NFD").repeat(63)}.gr/`), `${"\u1f82".normalize("NFD").repeat(63)}.gr`);
+});
+
+test("asciiHostOf encodes a Unicode label only while its xn-- form fits in 63 bytes, like ascii_host in host_idn.rs", () => {
+  const fits = `xn--${punycodeEncode("ü".repeat(57))}`;
+  assert.equal(fits.length, 63);
+  assert.equal(asciiHostOf(`https://${"ü".repeat(57)}.de/`), `${fits}.de`);
+  assert.equal(asciiHostOf(`https://${"ü".repeat(58)}.de/`), `${"ü".repeat(58)}.de`);
+  assert.equal(asciiHostOf(`https://${"ü".repeat(63)}.de/`), `${"ü".repeat(63)}.de`);
+  assert.equal(asciiHostOf(`https://${"a".repeat(55)}ü.de/`), `xn--${"a".repeat(55)}-8yf.de`);
+  assert.equal(asciiHostOf(`https://${"a".repeat(56)}ü.de/`), `${"a".repeat(56)}ü.de`);
+  assert.ok(sameAddress(`https://${"Ü".repeat(57)}.de/a`, `https://${fits}.de/a`));
+  assert.ok(!sameAddress(`https://${"ü".repeat(58)}.de/a`, `https://xn--${punycodeEncode("ü".repeat(58))}.de/a`));
+});
+
+test("punycode encodes and decodes labels far longer than a call's argument limit", () => {
+  assert.equal(punycodeEncode("ü".repeat(5)), "tdaaaaa");
+  assert.equal(punycodeEncode("ü".repeat(130_000)), `tda${"a".repeat(129_999)}`);
+  const host = `xn--${"a".repeat(140_000)}.com`;
+  assert.equal(displayHost(host), host);
 });
 
 test("a Markdown link never shows trackers in its label, and its destination parses back to the clean address", () => {

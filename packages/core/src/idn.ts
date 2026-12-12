@@ -48,7 +48,9 @@ function punycodeDecode(input: string): string | null {
     if (n > MAX_CODE_POINT || (n >= 0xd800 && n <= 0xdfff)) return null;
     output.splice(i++, 0, n);
   }
-  return String.fromCodePoint(...output);
+  let decoded = "";
+  for (const c of output) decoded += String.fromCodePoint(c);
+  return decoded;
 }
 
 export function punycodeEncode(input: string): string {
@@ -61,7 +63,8 @@ export function punycodeEncode(input: string): string {
   let delta = 0;
   let bias = INITIAL_BIAS;
   while (handled < points.length) {
-    const m = Math.min(...points.filter((c) => c >= n));
+    let m = MAX_CODE_POINT + 1;
+    for (const c of points) if (c >= n && c < m) m = c;
     delta += (m - n) * (handled + 1);
     n = m;
     for (const c of points) {

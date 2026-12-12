@@ -1543,8 +1543,17 @@ function spacedAddress(input        )                       {
   return { escaped: input.replace(/ /g, "%20"), certain };
 }
 
-const asciiLabel = (label        ) =>
-  /^[\x00-\x7f]*$/.test(label) ? label.replace(/[A-Z]+/g, (upper) => upper.toLowerCase()) : `xn--${punycodeEncode(Array.from(label.normalize("NFKC"), (c) => c.toLowerCase()).join(""))}`;
+const MAX_LABEL_BYTES = 63;
+const MAX_UTF16_UNITS_PER_FOLDED_POINT = 8;
+
+function asciiLabel(label        )         {
+  if (/^[\x00-\x7f]*$/.test(label)) return label.replace(/[A-Z]+/g, (upper) => upper.toLowerCase());
+  if (label.length > MAX_LABEL_BYTES * MAX_UTF16_UNITS_PER_FOLDED_POINT) return label;
+  const folded = Array.from(label.normalize("NFKC"), (c) => c.toLowerCase());
+  if (folded.length > MAX_LABEL_BYTES) return label;
+  const encoded = `xn--${punycodeEncode(folded.join(""))}`;
+  return encoded.length > MAX_LABEL_BYTES ? label : encoded;
+}
 
 function addressKey(url        )         {
   const m = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)(.*)$/i.exec(url.trim());
@@ -1717,7 +1726,9 @@ function punycodeDecode(input        )                {
     if (n > MAX_CODE_POINT || (n >= 0xd800 && n <= 0xdfff)) return null;
     output.splice(i++, 0, n);
   }
-  return String.fromCodePoint(...output);
+  let decoded = "";
+  for (const c of output) decoded += String.fromCodePoint(c);
+  return decoded;
 }
 
 function punycodeEncode(input        )         {
@@ -1730,7 +1741,8 @@ function punycodeEncode(input        )         {
   let delta = 0;
   let bias = INITIAL_BIAS;
   while (handled < points.length) {
-    const m = Math.min(...points.filter((c) => c >= n));
+    let m = MAX_CODE_POINT + 1;
+    for (const c of points) if (c >= n && c < m) m = c;
     delta += (m - n) * (handled + 1);
     n = m;
     for (const c of points) {
