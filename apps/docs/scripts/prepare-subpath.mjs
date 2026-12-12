@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,6 +16,34 @@ function prefixRootPath(value, basePath) {
   if (!value.startsWith("/") || value.startsWith("//")) return value;
   if (value === basePath || value.startsWith(`${basePath}/`)) return value;
   return `${basePath}${value}`;
+}
+
+export function prefixMarkdownLinks(markdown, rawBasePath) {
+  const basePath = normalizeBasePath(rawBasePath);
+  if (!basePath) return markdown;
+  let fence = null;
+  return markdown
+    .split("\n")
+    .map((line) => {
+      const marker = line.match(/^\s*(`{3,}|~{3,})/);
+      if (marker) {
+        if (!fence) fence = marker[1][0];
+        else if (marker[1][0] === fence) fence = null;
+        return line;
+      }
+      if (fence) return line;
+      return line
+        .replace(/\]\((\/[^)\s]*)/g, (_, path) => `](${prefixRootPath(path, basePath)}`)
+        .replace(/\bhref=(["'])(\/[^"']*)\1/g, (_, quote, path) => `href=${quote}${prefixRootPath(path, basePath)}${quote}`);
+    })
+    .join("\n");
+}
+
+async function markdownFiles(dir) {
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+  return entries
+    .filter((entry) => entry.isFile() && /\.(md|txt)$/.test(entry.name))
+    .map((entry) => join(entry.parentPath, entry.name));
 }
 
 function replaceRequired(source, pattern, replacement, label) {
@@ -84,6 +112,18 @@ export async function prepareSubpath(appDir, rawBasePath = "/docs") {
   await patchJsonFile(join(root, "config.json"), (cfg) => {
     if (typeof cfg.icon === "string") {
       cfg.icon = prefixRootPath(cfg.icon, basePath);
+    }
+  });
+
+  for (const file of await markdownFiles(join(root, "public"))) {
+    await patchTextFile(file, (source) => prefixMarkdownLinks(source, basePath));
+  }
+
+  await patchJsonFile(join(root, "services/mcp/docs-content.json"), (docs) => {
+    for (const doc of docs) {
+      if (typeof doc.content === "string") {
+        doc.content = prefixMarkdownLinks(doc.content, basePath);
+      }
     }
   });
 

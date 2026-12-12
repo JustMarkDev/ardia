@@ -60,7 +60,7 @@ The docs app deploys as a private Hexclave service (`ardia-docs` in `infra/docs/
 infra/docs/deploy.sh
 ```
 
-- `infra/docs/Dockerfile` installs Doccupine (`0.1.6`), generates `nextjs-app/`, runs `scripts/prepare-subpath.mjs /docs` to configure Next.js `basePath: "/docs"` and `output: "standalone"`, and builds the Next.js server.
+- `infra/docs/Dockerfile` installs Doccupine (`0.1.6`), generates `nextjs-app/`, runs `scripts/prepare-subpath.mjs /docs` to configure Next.js `basePath: "/docs"` and `output: "standalone"` and to prefix root links in the `.md` mirrors, `llms-full.txt` and the MCP corpus with `/docs`, and builds the Next.js server.
 - `config.json` keeps `"url": "https://ardia.dev/docs"` so the sitemap, `robots.txt`, `llms.txt`, and `.well-known/mcp.json` point at `/docs`.
 - To update Doccupine, change the version in `package.json`, run `npm install`, run `node --test scripts/prepare-subpath.test.mjs`, check the site locally, and commit both files.
 - No secrets are needed.

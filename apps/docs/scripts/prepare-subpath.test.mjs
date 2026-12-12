@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { normalizeBasePath, prepareSubpath } from "./prepare-subpath.mjs";
+import { normalizeBasePath, prefixMarkdownLinks, prepareSubpath } from "./prepare-subpath.mjs";
 
 async function writeFixture(root) {
   await mkdir(join(root, "app"), { recursive: true });
@@ -46,6 +46,16 @@ async function writeFixture(root) {
     `const indexHref = "/" + joinVariantSlug(prefix, "llms.txt");\nconst fullHref = "/" + joinVariantSlug(prefix, "llms-full.txt");\n`,
   );
   await writeFile(join(root, "components/Chat.tsx"), `const res = await fetch("/api/rag", {});\n`);
+  await mkdir(join(root, "public/cli"), { recursive: true });
+  await mkdir(join(root, "services/mcp"), { recursive: true });
+  await writeFile(join(root, "public/config.md"), "See [Sync](/sync) and [CLI](/cli#events).\n");
+  await writeFile(join(root, "public/cli/call.md"), "Back to [CLI](/cli).\n");
+  await writeFile(join(root, "public/llms-full.txt"), "Read [Install](/install) or [the index](https://ardia.dev/docs/index.md).\n");
+  await writeFile(join(root, "public/og.png"), "](/not-markdown)");
+  await writeFile(
+    join(root, "services/mcp/docs-content.json"),
+    JSON.stringify([{ uri: "docs://config", path: "app/(site)/config/page.tsx", content: "See [Hooks](/config#hooks)." }]),
+  );
   await writeFile(join(root, "components/layout/SiteGate.tsx"), `const res = await fetch("/api/gate", {});\n`);
   await writeFile(join(root, "components/layout/ApiPlayground.tsx"), `const res = await fetch("/api/playground", {});\n`);
 }
@@ -97,7 +107,43 @@ test("prepareSubpath rewrites next config, assets, and client fetches for /docs"
     assert.match(await readFile(join(dir, "components/Chat.tsx"), "utf8"), /fetch\("\/docs\/api\/rag",/);
     assert.match(await readFile(join(dir, "components/layout/SiteGate.tsx"), "utf8"), /fetch\("\/docs\/api\/gate",/);
     assert.match(await readFile(join(dir, "components/layout/ApiPlayground.tsx"), "utf8"), /fetch\("\/docs\/api\/playground",/);
+
+    assert.equal(await readFile(join(dir, "public/config.md"), "utf8"), "See [Sync](/docs/sync) and [CLI](/docs/cli#events).\n");
+    assert.equal(await readFile(join(dir, "public/cli/call.md"), "utf8"), "Back to [CLI](/docs/cli).\n");
+    assert.equal(
+      await readFile(join(dir, "public/llms-full.txt"), "utf8"),
+      "Read [Install](/docs/install) or [the index](https://ardia.dev/docs/index.md).\n",
+    );
+    assert.equal(await readFile(join(dir, "public/og.png"), "utf8"), "](/not-markdown)");
+    const corpus = JSON.parse(await readFile(join(dir, "services/mcp/docs-content.json"), "utf8"));
+    assert.equal(corpus[0].content, "See [Hooks](/docs/config#hooks).");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("prefixMarkdownLinks prefixes root links once and leaves code, external and protocol-relative links alone", () => {
+  const source = [
+    "[Sync](/sync) [Home](/) [Docs](/docs) [Deep](/docs/cli) [Ext](https://example.com/x) [Proto](//cdn.example/x)",
+    '<Card href="/install" /> <a href=\'/import\'>x</a>',
+    "```md",
+    "[Literal](/stay)",
+    "```",
+    "~~~",
+    "[Tilde](/stay)",
+    "~~~",
+  ].join("\n");
+  const expected = [
+    "[Sync](/docs/sync) [Home](/docs/) [Docs](/docs) [Deep](/docs/cli) [Ext](https://example.com/x) [Proto](//cdn.example/x)",
+    '<Card href="/docs/install" /> <a href=\'/docs/import\'>x</a>',
+    "```md",
+    "[Literal](/stay)",
+    "```",
+    "~~~",
+    "[Tilde](/stay)",
+    "~~~",
+  ].join("\n");
+  assert.equal(prefixMarkdownLinks(source, "/docs"), expected);
+  assert.equal(prefixMarkdownLinks(expected, "/docs"), expected);
+  assert.equal(prefixMarkdownLinks(source, "/"), source);
 });
