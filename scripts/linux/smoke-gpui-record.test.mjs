@@ -23,6 +23,8 @@ function atom(type, body) {
   return Buffer.concat([header, body]);
 }
 
+const reaped = (pid) => spawnSync("ps", ["-p", String(pid)]).status !== 0;
+
 const FTYP = atom("ftyp", Buffer.from("isom\0\0\x02\0isomiso2avc1mp41", "latin1"));
 const MDAT = atom("mdat", Buffer.alloc(64, 7));
 const MOOV = atom("moov", atom("mvhd", Buffer.alloc(100)));
@@ -31,6 +33,7 @@ function fakeRecorder(dir, { mode = "finish", trace = join(dir, "recorder.trace"
   return script(join(dir, name), `import { appendFileSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 const file = args.at(-1);
+const mode = ${JSON.stringify(mode)};
 const atom = (type, body) => {
   const header = Buffer.alloc(8);
   header.writeUInt32BE(8 + body.length, 0);
@@ -38,20 +41,20 @@ const atom = (type, body) => {
   return Buffer.concat([header, body]);
 };
 writeFileSync(${JSON.stringify(join(dir, `${name}.json`))}, JSON.stringify({ pid: process.pid, args, env: { DISPLAY: process.env.DISPLAY ?? null, XAUTHORITY: process.env.XAUTHORITY ?? null, WAYLAND_DISPLAY: process.env.WAYLAND_DISPLAY ?? null, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? null } }));
-if (${JSON.stringify(mode)} === "early") {
+if (mode === "early") {
   console.error("cannot open the display");
   process.exit(1);
 }
-writeFileSync(file, Buffer.concat([atom("ftyp", Buffer.from("isom\\0\\0\\x02\\0isomiso2avc1mp41", "latin1")), atom("mdat", Buffer.alloc(64, 7))]));
 process.on("SIGINT", () => {
   appendFileSync(${JSON.stringify(trace)}, "recorder SIGINT\\n");
-  if (${JSON.stringify(mode)} === "ignore") return;
-  if (${JSON.stringify(mode)} !== "unfinished") appendFileSync(file, atom("moov", atom("mvhd", Buffer.alloc(100))));
+  if (mode === "ignore") return;
+  if (mode !== "unfinished" && mode !== "silent") appendFileSync(file, atom("moov", atom("mvhd", Buffer.alloc(100))));
   console.error("Exiting normally, received signal 2.");
   process.exit(255);
 });
+if (mode === "dies") process.on("SIGUSR2", () => process.exit(3));
+if (mode !== "silent") writeFileSync(file, Buffer.concat([atom("ftyp", Buffer.from("isom\\0\\0\\x02\\0isomiso2avc1mp41", "latin1")), atom("mdat", Buffer.alloc(64, 7))]));
 appendFileSync(${JSON.stringify(trace)}, "recorder start\\n");
-if (${JSON.stringify(mode)} === "dies") setTimeout(() => process.exit(3), 1_500);
 setInterval(() => {}, 60000);
 `);
 }
@@ -107,7 +110,7 @@ test("a recorder is found on PATH or by its path, and only when it can run", (t)
 });
 
 function recordedX11Options(dir, out, ffmpeg) {
-  return { app: smokeApp(dir), pkg: null, out, expectedVersion: null, timeoutSeconds: 15, requireUbo: false, layoutOnly: false, xvfb: false, noSandbox: false, debugger: join(dir, "no-gdb"), sampleScreen: paintedScreen, record: true, ffmpeg, recorderSettleMs: 300 };
+  return { app: smokeApp(dir), pkg: null, out, expectedVersion: null, timeoutSeconds: 15, requireUbo: false, layoutOnly: false, xvfb: false, noSandbox: false, debugger: join(dir, "no-gdb"), sampleScreen: paintedScreen, record: true, ffmpeg };
 }
 
 test("--record films the X11 smoke with ffmpeg on Ardia's display and finalizes the MP4 before quit", async (t) => {
@@ -152,7 +155,7 @@ test("--record on Wayland films sway's output with wf-recorder over sway's own d
   const runtime = waylandApp(dir, procRoot);
   writeFileSync(join(runtime, "libwayland-client.so.0"), "so");
   const wfRecorder = fakeRecorder(dir, { name: "wf-recorder", trace: join(runtime, "chrome.trace") });
-  const res = await runSmoke({ ...waylandOptions(dir, out, procRoot), record: true, wfRecorder, recorderSettleMs: 300 });
+  const res = await runSmoke({ ...waylandOptions(dir, out, procRoot), record: true, wfRecorder });
   assert.equal(res.ok, true, res.results.join("\n"));
   const seen = JSON.parse(readFileSync(join(dir, "wf-recorder.json"), "utf8"));
   assert.deepEqual(seen.args.slice(-4), ["-o", "HEADLESS-1", "-f", join(out, "wayland-smoke.mp4")]);
@@ -187,7 +190,13 @@ test("a recorder that won't stop on SIGINT is killed and fails the smoke, and on
     withEnv(t, { DISPLAY: ":42" });
     const ffmpeg = fakeRecorder(dir, { name: "ffmpeg", mode });
     const options = { ...recordedX11Options(dir, out, ffmpeg), recorderStopMs: 300 };
-    if (mode === "dies") options.sampleScreen = async () => new Promise((done) => setTimeout(() => done(paintedScreen()), 2_000));
+    if (mode === "dies") options.sampleScreen = async () => {
+      const { pid } = JSON.parse(readFileSync(join(dir, "ffmpeg.json"), "utf8"));
+      process.kill(pid, "SIGUSR2");
+      const until = Date.now() + 10_000;
+      while (!reaped(pid) && Date.now() < until) await new Promise((settle) => setTimeout(settle, 20));
+      return paintedScreen();
+    };
     await assert.rejects(runSmoke(options), pattern);
     const seen = JSON.parse(readFileSync(join(dir, "ffmpeg.json"), "utf8"));
     assert.equal(alive(seen.pid), false, mode);
@@ -202,7 +211,28 @@ test("a recorder that can't start fails the smoke with what it said", async (t) 
   const out = join(dir, "out");
   withEnv(t, { DISPLAY: ":42" });
   const ffmpeg = fakeRecorder(dir, { name: "ffmpeg", mode: "early" });
-  await assert.rejects(runSmoke({ ...recordedX11Options(dir, out, ffmpeg), recorderSettleMs: 2_000 }), /recording: ffmpeg stopped before it started recording \(code=1, signal=null\): cannot open the display/);
+  await assert.rejects(runSmoke(recordedX11Options(dir, out, ffmpeg)), /recording: ffmpeg stopped before it started recording \(code=1, signal=null\): cannot open the display/);
+});
+
+test("a recorder that never opens its MP4 is stopped and fails the smoke before Ardia is driven", async (t) => {
+  const dir = makeTempDir(t);
+  const out = join(dir, "out");
+  withEnv(t, { DISPLAY: ":42" });
+  const ffmpeg = fakeRecorder(dir, { name: "ffmpeg", mode: "silent" });
+  await assert.rejects(runSmoke({ ...recordedX11Options(dir, out, ffmpeg), recorderStartMs: 300 }), /recording: ffmpeg did not open x11-smoke\.mp4 within 0\.3 s of starting \(recorder\.log[^)]*\)$/);
+  assert.equal(spawnSync("pgrep", ["-f", ffmpeg]).status, 1, `${ffmpeg} outlived the failed start`);
+  assert.equal(existsSync(join(out, "x11-smoke.mp4")), false);
+});
+
+test("the recorder is ready only once it has opened its MP4, so a stop right after start always reaches its SIGINT handler", async (t) => {
+  const dir = makeTempDir(t);
+  const trace = join(dir, "recorder.trace");
+  const tool = fakeRecorder(dir);
+  const file = join(dir, "clip.mp4");
+  const recording = await startRecorder({ tool, args: ["-f", file], env: process.env, file, log: join(dir, RECORDER_LOG), startMs: 60_000 });
+  assert.equal(existsSync(file), true);
+  assert.equal(await finishRecording(recording, { strict: true }), "PASS  recording: recorder saved clip.mp4 (1 KB: ftyp, mdat, moov)");
+  assert.deepEqual(readFileSync(trace, "utf8").trim().split("\n"), ["recorder start", "recorder SIGINT"]);
 });
 
 test("a smoke that fails mid-run still stops the recorder and keeps the finalized MP4 of the failure", async (t) => {
@@ -253,8 +283,9 @@ test("SIGTERM to the smoke mid-run still stops the recorder with SIGINT and keep
   assert.equal(alive(pid), false, `the recorder ${pid} outlived the interrupted smoke`);
   assert.deepEqual(readFileSync(trace, "utf8").trim().split("\n"), ["recorder start", "recorder SIGINT"]);
   assert.equal(mp4Verdict(join(out, "x11-smoke.mp4")).ok, true);
-  const report = readFileSync(join(out, "smoke-gpui.md"), "utf8");
-  assert.match(report, /FAIL  interrupted by SIGTERM\nINFO  recording: ffmpeg saved x11-smoke\.mp4 \(1 KB: ftyp, mdat, moov\)/);
+  const report = readFileSync(join(out, "smoke-gpui.md"), "utf8").split("\n");
+  const interrupted = report.indexOf("FAIL  interrupted by SIGTERM");
+  assert.ok(interrupted >= 0 && report.indexOf("INFO  recording: ffmpeg saved x11-smoke.mp4 (1 KB: ftyp, mdat, moov)", interrupted) > interrupted, report.join("\n"));
 });
 
 const installed = (...tools) => tools.every((tool) => spawnSync("sh", ["-c", `command -v ${tool}`]).status === 0);
@@ -376,7 +407,7 @@ test("Ardia exiting while the smoke looks for its X display to record reports th
   writeFileSync(join(runtime, "chrome"), `#!/usr/bin/env node
 const net = require("node:net");
 const path = require("node:path");
-net.createServer(() => {}).listen(path.join(process.env.ARDIA_DATA_DIR, "ArdiaControl.sock"), () => setTimeout(() => process.exit(3), 300));
+net.createServer(() => process.exit(3)).listen(path.join(process.env.ARDIA_DATA_DIR, "ArdiaControl.sock"));
 `, "utf8");
   const error = await runSmoke(options).then(() => null, (failure) => failure);
   assert.match(error?.message ?? "", /^Ardia exited early \(code=3, signal=null\) while waiting for the X display Ardia runs on, to record it$/);
@@ -389,7 +420,7 @@ test("a recorder that stops at once leaves no stop or startup timer keeping the 
   const file = join(dir, "clip.mp4");
   const timers = () => process.getActiveResourcesInfo().filter((kind) => kind === "Timeout").length;
   const before = timers();
-  const recording = await startRecorder({ tool, args: ["-f", file], env: process.env, file, log: join(dir, RECORDER_LOG), settleMs: 1_000 });
+  const recording = await startRecorder({ tool, args: ["-f", file], env: process.env, file, log: join(dir, RECORDER_LOG), startMs: 60_000 });
   assert.equal(await finishRecording(recording, { strict: true, graceMs: 60_000 }), "PASS  recording: recorder saved clip.mp4 (1 KB: ftyp, mdat, moov)");
   assert.equal(timers(), before);
   assert.equal(await within(Promise.resolve("done"), 60_000), "done");

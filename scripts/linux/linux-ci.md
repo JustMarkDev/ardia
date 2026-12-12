@@ -144,9 +144,10 @@ package job red after almost every merge.
      rather than this commit's own (`runtime_files.py serves`), when it passes `--allow-unpainted` and only warns
      (releases smoke through `scripts/linux/release.sh`, which never passes it). Once the engine loads
      `libardia_app.so`, both runs pass `--record`: ffmpeg x11grab films the Xvfb screen to `x11-smoke.mp4` and
-     wf-recorder films sway's headless output to `wayland-smoke.mp4`. Each recorder gets SIGINT before `quit`, and
-     the smoke fails unless the MP4 holds its `ftyp`, `mdat` and `moov` atoms; a failing smoke still stops the
-     recorder and keeps what it filmed. A Wayland stage that aims the cursor after a layout change (leaving full
+     wf-recorder films sway's headless output to `wayland-smoke.mp4`. The smoke drives Ardia only once the recorder
+     has opened its MP4 (so its SIGINT handler is in place), never after a fixed settle. Each recorder gets SIGINT
+     before `quit`, and the smoke fails unless the MP4 holds its `ftyp`, `mdat` and `moov` atoms; a failing smoke
+     still stops the recorder and keeps what it filmed. A Wayland stage that aims the cursor after a layout change (leaving full
      screen) waits until grim shows the page back where it was, never only for the page's own viewport report: the
      hosted page reports its new size before the app's next commit moves its subsurface, and sway routes the warp,
      and the button that follows it, by the layout it shows at that moment;

@@ -67,7 +67,8 @@ Options:
   --record               film the run to an MP4 beside smoke-gpui.md, 30 fps 4:2:0 H.264: wayland-smoke.mp4 from
                          wf-recorder on sway's output with --wayland (-D, since a damage-driven wf-recorder hangs on
                          SIGINT while the screen is still), x11-smoke.mp4 from ffmpeg x11grab on the X display
-                         otherwise; it stops the recorder with SIGINT before quit so the MP4 is finalized, and fails
+                         otherwise; it drives Ardia only once the recorder has opened the MP4 (failing if it hasn't
+                         within 10 s), stops the recorder with SIGINT before quit so the MP4 is finalized, and fails
                          unless the file holds its ftyp, mdat and moov atoms; recorder.log keeps what it printed
   --compositor           run on a compositing display (composited-start): reuse the compositing manager that owns
                          _NET_WM_CM_S<default screen> or start xcompmgr and wait for it, so Chromium sees a
@@ -1292,7 +1293,8 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
 
 export const RECORDINGS = { wayland: "wayland-smoke.mp4", x11: "x11-smoke.mp4" };
 export const RECORDER_LOG = "recorder.log";
-export const RECORDER_SETTLE_MS = 1_000;
+export const RECORDER_START_MS = 10_000;
+const RECORDER_POLL_MS = 20;
 export const RECORDER_STOP_MS = 15_000;
 
 export function onPath(command, path = process.env.PATH ?? "") {
@@ -1383,7 +1385,7 @@ function logTail(path) {
   }
 }
 
-export async function startRecorder({ tool, args, env, file, log, settleMs = RECORDER_SETTLE_MS, onSpawn = () => {} }) {
+export async function startRecorder({ tool, args, env, file, log, startMs = RECORDER_START_MS, stopMs = RECORDER_STOP_MS, onSpawn = () => {} }) {
   rmSync(file, { force: true });
   const name = basename(tool);
   const fd = openSync(log, "w");
@@ -1418,9 +1420,13 @@ export async function startRecorder({ tool, args, env, file, log, settleMs = REC
     })());
   const recording = { name, file, log, stop };
   onSpawn(recording);
-  await within(ended, settleMs);
-  if (exitInfo && !stopping) throw new Error(`recording: ${name} stopped before it started recording (${describe()})${logTail(log)}`);
-  return recording;
+  const deadline = Date.now() + startMs;
+  while (!exitInfo && !stopping && !existsSync(file) && Date.now() < deadline) await within(ended, RECORDER_POLL_MS);
+  if (stopping) return recording;
+  if (exitInfo) throw new Error(`recording: ${name} stopped before it started recording (${describe()})${logTail(log)}`);
+  if (existsSync(file)) return recording;
+  await stop(stopMs);
+  throw new Error(`recording: ${name} did not open ${basename(file)} within ${startMs / 1000} s of starting (${RECORDER_LOG}${logTail(log)})`);
 }
 
 export async function finishRecording(recording, { strict, graceMs = RECORDER_STOP_MS } = {}) {
@@ -1951,7 +1957,7 @@ export async function runSmoke(options) {
     const { tool, args } = recorderCommand({ ...spec, file, wfRecorder: options.wfRecorder, ffmpeg: options.ffmpeg });
     let spawned = null;
     try {
-      await startRecorder({ tool, args, env, file, log: join(outRoot, RECORDER_LOG), settleMs: options.recorderSettleMs, onSpawn: (handle) => {
+      await startRecorder({ tool, args, env, file, log: join(outRoot, RECORDER_LOG), startMs: options.recorderStartMs, stopMs: options.recorderStopMs, onSpawn: (handle) => {
         spawned = handle;
         recording.hold(handle);
       } });
