@@ -56,7 +56,7 @@ impl Manager {
         (changed, landed)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn grants_landed(&self) -> u64 {
         self.book.lock().landed()
     }
