@@ -2,7 +2,8 @@
 # The engine's edit → build loop in one command: copy our code into the Chromium tree and build it, holding the
 # chromium lock throughout.
 #
-#   scripts/agent/engine-build [--as WHO] [--wait SECS] [--no-series-check] [--dry-run] [target…]
+#   scripts/agent/engine-build [--as WHO] [--wait SECS] [--no-series-check] [--dry-run]
+#                              [--out-dir NAME [--pgo-phase 1|2] [--pgo-data FILE]] [--print-args] [target…]
 #   scripts/agent/engine-build -h | --help
 #
 # Steps, stopping at the first that fails (it names the step and exits with its status):
@@ -36,6 +37,22 @@
 # Bash tool's 10 minutes: run this with run_in_background and act on the notification.
 # Incremental only: never gn clean, gclient sync or touch out/ by hand (AGENTS.md).
 # CHROMIUM_SRC moves the tree (default ~/chromium-build/chromium_git/chromium/src), as for apply.sh and series.py.
+#
+# A second out dir beside the release one (the PGO pipeline, scripts/benchmarks/perf/speedometer.md):
+#   --out-dir NAME     build out/NAME instead: one directory name (letters, digits, _ and -), never a path, never
+#                      "..". Before step 5 it writes out/NAME/args.gn from engine/patches/build/gn_defines.sh (only
+#                      when the args changed, so an unchanged rerun stays incremental), creating out/NAME when it is
+#                      missing and at least AC_ENGINE_BUILD_MIN_FREE_GB (default 60) GB are free. It marks the dirs
+#                      it creates (out/NAME/.ardia-engine-build) and never writes into an existing out dir without
+#                      that mark, nor into any Release_GN_* dir: naming this target's release out dir is the same as
+#                      leaving --out-dir out, and another target's (Release_GN_x64 on arm64, say) is refused.
+#   --pgo-phase 1      an instrumented build (chrome_pgo_phase=1, symbol_level=0,
+#                      enable_resource_allowlist_generation=false) for scripts/benchmarks/desktop/pgo-train.mjs
+#   --pgo-phase 2      an optimized build with --pgo-data FILE: an indexed .profdata (llvm-profdata merge output),
+#                      checked to exist, be non-empty and carry the indexed-profile magic before gn or autoninja run
+#   Both phases need --out-dir and refuse every Release_GN_* name, so an instrumented or experimental build can
+#   never land in the release out dir.
+#   --print-args       print the args.gn this call would use and exit: no lock, no tree access, no build
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -46,11 +63,16 @@ help() {
   exit 0
 }
 usage() {
-  echo "usage: scripts/agent/engine-build [--as WHO] [--wait SECS] [--no-series-check] [--dry-run] [target…]  (--help for more)" >&2
+  echo "usage: scripts/agent/engine-build [--as WHO] [--wait SECS] [--no-series-check] [--dry-run] [--out-dir NAME [--pgo-phase 1|2] [--pgo-data FILE]] [--print-args] [target…]  (--help for more)" >&2
   exit 64
 }
 
-as="" wait="" series_check=1 dry_run="" targets=()
+fail() {
+  echo "engine-build: $*" >&2
+  exit 64
+}
+
+as="" wait="" series_check=1 dry_run="" out_dir="" pgo_phase="" pgo_data="" print_args="" targets=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h | --help) help ;;
@@ -59,8 +81,18 @@ while [[ $# -gt 0 ]]; do
       [[ $1 == --as ]] && as="$2" || wait="$2"
       shift 2
       ;;
+    --out-dir | --pgo-phase | --pgo-data)
+      [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || { echo "engine-build: $1 needs a value (spell a path that starts with - as ./-…)" >&2; usage; }
+      case "$1" in
+        --out-dir) out_dir="$2" ;;
+        --pgo-phase) pgo_phase="$2" ;;
+        --pgo-data) pgo_data="$2" ;;
+      esac
+      shift 2
+      ;;
     --no-series-check) series_check=""; shift ;;
     --dry-run) dry_run=1; shift ;;
+    --print-args) print_args=1; shift ;;
     --) shift; targets+=("$@"); break ;;
     -*) echo "engine-build: unknown option $1" >&2; usage ;;
     *) targets+=("$1"); shift ;;
@@ -69,6 +101,96 @@ done
 [[ -z "$wait" || "$wait" =~ ^[0-9]+$ ]] || { echo "engine-build: --wait takes whole seconds" >&2; usage; }
 [[ ${#targets[@]} -gt 0 ]] || targets=(chrome_framework)
 
+. "$repo/scripts/lib/paths.sh"
+src=$chromium_src
+release_name=${chromium_out#out/}
+if [[ -n "$out_dir" ]]; then
+  name=${out_dir#out/}
+  case "$name" in
+    /* | *..* | */* | .*) fail "--out-dir names one directory under out/ (letters, digits, _ and -), never a path or '..': $out_dir" ;;
+  esac
+  [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || fail "--out-dir names one directory under out/ (letters, digits, _ and -): $out_dir"
+else
+  name=$release_name
+fi
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+[[ "$(lower "$name")" == "$(lower "$release_name")" ]] && name=$release_name
+case "$(lower "$name")" in
+  "$(lower "$release_name")") ;;
+  release_gn_*) fail "--out-dir $name is another target's release out dir: its args.gn is 02-gn-args.sh's to write" ;;
+esac
+case "$pgo_phase" in
+  "" | 1 | 2) ;;
+  *) fail "--pgo-phase is 1 (instrumented) or 2 (optimized with --pgo-data), got $pgo_phase" ;;
+esac
+if [[ -n "$pgo_phase" ]]; then
+  [[ -n "$out_dir" ]] || fail "--pgo-phase $pgo_phase needs --out-dir: a PGO build never goes in out/$release_name"
+  case "$(lower "$name")" in
+    release_gn_*) fail "--pgo-phase $pgo_phase never builds in out/$name: Release_GN_* out dirs hold the shipping engine" ;;
+  esac
+fi
+[[ -z "$pgo_data" || "$pgo_phase" == 2 ]] || fail "--pgo-data goes with --pgo-phase 2"
+[[ "$pgo_phase" != 2 || -n "$pgo_data" ]] || fail "--pgo-phase 2 needs --pgo-data <file.profdata> (merge it with scripts/benchmarks/desktop/pgo-train.mjs)"
+if [[ -n "$pgo_data" ]]; then
+  [[ "$pgo_data" == /* ]] || pgo_data="$PWD/$pgo_data"
+  pgo_folder=$(cd "$(dirname "$pgo_data")" 2>/dev/null && pwd -P) || fail "--pgo-data: no such file, or its folder can't be entered: $pgo_data"
+  pgo_data="$pgo_folder/$(basename "$pgo_data")"
+fi
+separate=""
+[[ "$name" == "$release_name" ]] || separate=1
+
+gn_args() {
+  (
+    if [[ -n "$separate" ]]; then export GN_OUT_CONFIGS="$name"; else unset GN_OUT_CONFIGS; fi
+    export AC_PGO_PHASE="$pgo_phase" AC_PGO_DATA="$pgo_data"
+    source "$repo/engine/patches/build/env.sh" || exit $?
+    source "$repo/engine/patches/build/gn_defines.sh" || exit $?
+    printf '%s\n' "${_gn_args[@]}" | LC_ALL=C sort
+  )
+}
+
+target="$src/out/$name"
+release="$src/out/$release_name"
+marker=.ardia-engine-build
+check_target() {
+  [[ ! -L "$src/out" && ! -L "$target" ]] || fail "$src/out or $target is a symlink: refusing to write through it"
+  [[ ! -e "$target" || -d "$target" ]] || fail "$target isn't a directory"
+  [[ ! -d "$target" || -f "$target/$marker" ]] || fail "$target already exists and engine-build --out-dir didn't make it (no $marker): pick another name"
+  if [[ -e "$target/args.gn" || -L "$target/args.gn" ]] && { [[ -L "$target/args.gn" ]] || [[ ! -f "$target/args.gn" ]]; }; then
+    fail "$target/args.gn isn't a regular file: refusing to write it"
+  fi
+  if [[ -d "$target" && -d "$release" && "$(cd "$target" && pwd -P)" == "$(cd "$release" && pwd -P)" ]]; then
+    fail "$target is the release out dir under another name"
+  fi
+  if [[ ! -d "$target" ]]; then
+    local free_kb min_free_gb=${AC_ENGINE_BUILD_MIN_FREE_GB-60}
+    [[ "$min_free_gb" =~ ^(0|[1-9][0-9]{0,5})$ ]] || fail "AC_ENGINE_BUILD_MIN_FREE_GB takes whole gigabytes from 0 to 999999, got '$min_free_gb'"
+    free_kb=$(df -Pk "$src/out" | awk 'NR == 2 { print $4 }')
+    (( free_kb / 1048576 >= min_free_gb )) || fail "$(( free_kb / 1048576 )) GB free under $src/out, a new out dir needs $min_free_gb (AC_ENGINE_BUILD_MIN_FREE_GB)"
+  fi
+}
+[[ -n "$separate" && -e "$src/out" ]] && check_target
+
+if [[ -n "$separate" || -n "$print_args" ]]; then
+  planned_args=$(gn_args) || fail "the args for out/$name don't hold (above)"
+fi
+if [[ -n "$print_args" ]]; then
+  if [[ -n "$separate" ]]; then
+    echo "engine-build: args.gn for out/$name (written there before gn gen)" >&2
+  else
+    echo "engine-build: args.gn for out/$name as gn_defines.sh writes it (engine/patches/build/02-gn-args.sh); the build reads the file already there" >&2
+    if [[ -f "$release/args.gn" ]]; then
+      if [[ "$(cat "$release/args.gn")" == "$planned_args" ]]; then
+        echo "engine-build: matches out/$name/args.gn" >&2
+      else
+        echo "engine-build: out/$name/args.gn differs from these, and the build uses it as it is: rerun 02-gn-args.sh, or compare before trusting a benchmark" >&2
+      fi
+    fi
+  fi
+  printf '%s\n' "$planned_args"
+  exit 0
+fi
+
 if [[ -z "${AC_ENGINE_BUILD_LOCKED:-}" ]]; then
   lock=(chromium)
   [[ -n "$as" ]] && lock+=(--as "$as")
@@ -76,6 +198,9 @@ if [[ -z "${AC_ENGINE_BUILD_LOCKED:-}" ]]; then
   args=()
   [[ -z "$series_check" ]] && args+=(--no-series-check)
   [[ -n "$dry_run" ]] && args+=(--dry-run)
+  [[ -n "$separate" ]] && args+=(--out-dir "$name")
+  [[ -n "$pgo_phase" ]] && args+=(--pgo-phase "$pgo_phase")
+  [[ -n "$pgo_data" ]] && args+=(--pgo-data "$pgo_data")
   echo "engine-build: taking the chromium lock" >&2
   AC_ENGINE_BUILD_LOCKED=1 "$repo/scripts/agent/locked" "${lock[@]}" -- "$0" ${args[@]+"${args[@]}"} -- "${targets[@]}"
   status=$?
@@ -84,9 +209,7 @@ if [[ -z "${AC_ENGINE_BUILD_LOCKED:-}" ]]; then
 fi
 unset AC_ENGINE_BUILD_LOCKED
 
-. "$repo/scripts/lib/paths.sh"
-src=$chromium_src
-out=$chromium_out
+out="out/$name"
 
 step() {
   local what="$1"
@@ -100,7 +223,7 @@ step() {
   fi
 }
 
-[[ -d "$src/$out" ]] || { echo "engine-build: FAILED: no $src/$out (this script only builds incrementally)" >&2; exit 1; }
+[[ -d "$release" ]] || { echo "engine-build: FAILED: no $release (this script only builds incrementally)" >&2; exit 1; }
 if [[ -n "$series_check" ]]; then
   cpu=${AC_TARGET_CPU:-arm64}
   build_root=$(dirname "$(dirname "$(dirname "$src")")")
@@ -124,6 +247,26 @@ local_jobs=$(( memory_gb * 10 / 25 ))
 (( local_jobs < 2 )) && local_jobs=2
 export SISO_LIMITS="step=$(( local_jobs * 2 )),local=$local_jobs,remote=$local_jobs,startlocal=$local_jobs,fastlocal=$local_jobs"
 export PYTHONPATH="$repo/scripts/agent/python-worker-cap${PYTHONPATH:+:$PYTHONPATH}"
+write_args() {
+  if [[ ! -d "$target" ]]; then
+    mkdir "$target" && : >"$target/$marker" || return 1
+  fi
+  if [[ -L "$target/args.gn" ]] || { [[ -e "$target/args.gn" ]] && [[ ! -f "$target/args.gn" ]]; } || { [[ -f "$target/args.gn" ]] && [[ "$(stat -f %l "$target/args.gn")" -gt 1 ]]; }; then
+    echo "engine-build: $target/args.gn is a link: refusing to write through it" >&2
+    return 1
+  fi
+  local tmp
+  tmp=$(mktemp "$target/.args.gn.XXXXXX") || return $?
+  printf '%s\n' "$planned_args" >"$tmp" || { rm -f "$tmp"; return 1; }
+  if cmp -s "$tmp" "$target/args.gn"; then
+    rm -f "$tmp"
+    echo "engine-build: $out/args.gn unchanged" >&2
+  else
+    chmod 644 "$tmp" && mv -f "$tmp" "$target/args.gn" || { rm -f "$tmp"; return 1; }
+    echo "engine-build: wrote $out/args.gn${pgo_phase:+ (chrome_pgo_phase=$pgo_phase)}" >&2
+  fi
+}
+[[ -n "$separate" ]] && step "write $out/args.gn" write_args
 step "gn gen $out" "$src/buildtools/mac/gn" gen -q "$out"
 if [[ -n "$dry_run" ]]; then
   planned=$(autoninja -C "$out" -n --quiet=false "${targets[@]}" 2>&1 | tr '\r' '\n' | grep -E 'Build Succeeded|FAILED|error' | tail -1)
@@ -133,3 +276,5 @@ fi
 echo "engine-build: $local_jobs local jobs, $(( local_jobs * 2 )) steps in flight (SISO_LIMITS=$SISO_LIMITS)" >&2
 step "autoninja -C $out ${targets[*]}" autoninja -C "$out" -local_jobs="$local_jobs" "${targets[@]}"
 echo "engine-build: built ${targets[*]} in $src/$out" >&2
+[[ -n "$separate" ]] && echo "engine-build: framework: $src/$out/Chromium Framework.framework" >&2
+exit 0

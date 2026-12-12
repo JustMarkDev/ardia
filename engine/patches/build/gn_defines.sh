@@ -42,4 +42,55 @@ if [[ "$AC_TARGET_OS" == linux ]]; then
 else
   _gn_args+=(enable_cdm_host_verification=true enable_cdm_storage_id=true enable_rlz=true)
 fi
+case "${AC_PGO_PHASE:-}" in
+  "")
+    [[ -z "${AC_PGO_DATA:-}" ]] || { echo "gn_defines.sh: AC_PGO_DATA goes with AC_PGO_PHASE=2" >&2; return 64; }
+    ;;
+  1 | 2)
+    case "$(printf '%s' "${GN_OUT_CONFIGS:-}" | tr '[:upper:]' '[:lower:]')" in
+      "" | release_gn_*)
+        echo "gn_defines.sh: a PGO phase $AC_PGO_PHASE build needs an out dir of its own, never out/${GN_OUT_CONFIGS:-Release_GN_$AC_TARGET_CPU}" >&2
+        return 64
+        ;;
+    esac
+    if [[ "$AC_PGO_PHASE" == 1 && -n "${AC_PGO_DATA:-}" ]]; then
+      echo "gn_defines.sh: AC_PGO_DATA goes with AC_PGO_PHASE=2, not an instrumented build" >&2
+      return 64
+    fi
+    if [[ "$AC_PGO_PHASE" == 2 ]]; then
+      _gn_pgo_problem=""
+      if [[ "${AC_PGO_DATA:-}" != /* ]]; then
+        _gn_pgo_problem="needs an absolute path, got '${AC_PGO_DATA:-}'"
+      elif [[ "$AC_PGO_DATA" == *[\"\\\$\`]* || "$AC_PGO_DATA" == *$'\n'* ]]; then
+        _gn_pgo_problem="can't hold a quote, backslash, dollar, backtick or newline: $AC_PGO_DATA"
+      elif [[ ! -f "$AC_PGO_DATA" ]]; then
+        _gn_pgo_problem="no such file: $AC_PGO_DATA"
+      elif [[ ! -s "$AC_PGO_DATA" ]]; then
+        _gn_pgo_problem="is empty: $AC_PGO_DATA"
+      elif [[ "$(od -An -tx1 -N8 "$AC_PGO_DATA" | tr -d ' \n')" != ff6c70726f666981 ]]; then
+        _gn_pgo_problem="isn't an indexed profile (llvm-profdata merge output; merge .profraw files first): $AC_PGO_DATA"
+      fi
+      if [[ -n "$_gn_pgo_problem" ]]; then
+        echo "gn_defines.sh: AC_PGO_DATA $_gn_pgo_problem" >&2
+        unset _gn_pgo_problem
+        return 64
+      fi
+      unset _gn_pgo_problem
+    fi
+    _gn_pgo_args=()
+    for _gn_pgo_arg in "${_gn_args[@]}"; do
+      case "$_gn_pgo_arg" in
+        chrome_pgo_phase=* | pgo_data_path=* | symbol_level=* | enable_resource_allowlist_generation=*) ;;
+        *) _gn_pgo_args+=("$_gn_pgo_arg") ;;
+      esac
+    done
+    _gn_args=(${_gn_pgo_args[@]+"${_gn_pgo_args[@]}"} "chrome_pgo_phase=$AC_PGO_PHASE" symbol_level=0 enable_resource_allowlist_generation=false)
+    [[ "$AC_PGO_PHASE" == 2 ]] && _gn_args+=("pgo_data_path=\"$AC_PGO_DATA\"")
+    unset _gn_pgo_args _gn_pgo_arg
+    ;;
+  *)
+    echo "gn_defines.sh: AC_PGO_PHASE must be 1 (instrumented) or 2 (optimized), got '$AC_PGO_PHASE'" >&2
+    return 64
+    ;;
+esac
 export GN_DEFINES="${_gn_args[*]}"

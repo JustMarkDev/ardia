@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { appFingerprint, bundlePids, bundleVersion, plistStrings, readPlist, cpuDelta, RunAborted, suiteFingerprint, waitUnlessFailed, positiveInteger, RUN_TO_END, runIdentity, serve, staleRuns, suiteFile, cpuSeconds, launchArgs, launchEnv, markdown, pairs, processKind, report, rotation, scoreFromMetrics, summarize } from "./speedometer.mjs";
+import { quitOnSignal, QUIT_SIGNALS, appFingerprint, bundlePids, bundleVersion, plistStrings, readPlist, cpuDelta, RunAborted, suiteFingerprint, waitUnlessFailed, positiveInteger, RUN_TO_END, runIdentity, serve, staleRuns, suiteFile, cpuSeconds, launchArgs, launchEnv, markdown, pairs, processKind, report, rotation, scoreFromMetrics, summarize } from "./speedometer.mjs";
 
 test("every app leads one round in turn", () => {
   assert.deepEqual(rotation(["a", "b", "c"], 0), ["a", "b", "c"]);
@@ -271,4 +271,17 @@ test("results written under the suite's own folder don't change its fingerprint"
   writeFileSync(join(root, "results-notes.txt"), "outside the out dir");
   assert.notEqual(suiteFingerprint(root, out), first);
   assert.equal(suiteFingerprint(root, join(tmpdir(), "elsewhere")), suiteFingerprint(root));
+});
+
+test("the harness cleans up and exits 130 on every quit signal, hangup included", { skip: process.platform === "win32" && "no POSIX signals" }, async () => {
+  const harness = new URL("./speedometer.mjs", import.meta.url).href;
+  for (const signal of QUIT_SIGNALS) {
+    const child = spawn(process.execPath, ["--input-type=module", "-e",
+      `const { quitOnSignal } = await import(${JSON.stringify(harness)}); quitOnSignal(${JSON.stringify(signal)}); console.log("armed"); setInterval(() => {}, 1000);`],
+    { stdio: ["ignore", "pipe", "pipe"] });
+    await new Promise((armed) => child.stdout.once("data", armed));
+    const exited = new Promise((done) => child.once("exit", (code, killedBy) => done({ code, killedBy })));
+    child.kill(signal);
+    assert.deepEqual(await exited, { code: 130, killedBy: null }, signal);
+  }
 });

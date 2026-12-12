@@ -107,17 +107,123 @@ built with that profile, shows no detectable difference from Chrome or Ardia, bo
 above: every interval contains zero), though the builds differ in more than their profile. Swapping in Helium's
 profile alone is therefore not expected to show a win at this harness's resolution; a profile trained on Ardia's own binary with a heavier Speedometer share is the lever left. Every
 profile change rebuilds every object file (about 5 hours on a Mac mini, beyond a pull request's 90-minute Engine CI
-budget), and training needs a second, instrumented build. The steps:
+budget), and training needs a second, instrumented build.
 
-1. Instrumented tree: `chrome_pgo_phase=1`, `symbol_level=0`, `enable_resource_allowlist_generation=false`, in its own
-   out dir beside `out/Release_GN_arm64` (never in it). `scripts/agent/engine-build` only builds the out dir that
-   `scripts/lib/paths.sh` names, so it first needs a way to pick and generate a second one under the chromium lock;
-   that change comes with the PGO work, not this harness.
-2. Training: the instrumented framework bundled into a scratch Ardia (`build-gpui-macos.sh --framework`), with
-   `LLVM_PROFILE_FILE=<dir>/%2m.profraw` passed through `--env` and `--no-sandbox` through `--args` (sandboxed
-   renderers can't write their profiles). This harness drives the Speedometer 3.1 share; JetStream 3, MotionMark and
-   a page-load set need drivers of their own (Helium runs all of them through crossbench).
-3. `llvm-profdata merge` from the tree's own toolchain into `ardia.profdata`, then `pgo_data_path` in
-   `gn_defines.sh` for a `chrome_pgo_phase=2` build.
-4. Measure that engine against `main`'s with this harness, interleaved, and land it only if it beats `main` by more
-   than the run-to-run spread with no suite slower.
+### The pipeline
+
+Three pieces, all run on a Mac mini (`mini`, or `mini2`), never on the owner's working Mac:
+
+- `scripts/agent/engine-build --out-dir NAME --pgo-phase 1|2 [--pgo-data FILE]` builds a second out dir beside
+  `out/Release_GN_arm64` under the chromium lock. It writes `out/NAME/args.gn` from `engine/patches/build/gn_defines.sh`
+  (only when the args changed), so the release out dir is never touched: every `--pgo-phase` refuses a missing
+  `--out-dir` and every `Release_GN_*` name, `--out-dir` refuses anything but one directory name (no `/`, no `..`) and
+  another target's release out dir (`Release_GN_x64` on arm64), it only writes into out dirs it made itself (marked
+  with `.ardia-engine-build`), a symlinked or aliased out dir is refused before the lock and again under it, and a new
+  out dir needs 60 GB free (`AC_ENGINE_BUILD_MIN_FREE_GB`). `gn_defines.sh` refuses `AC_PGO_PHASE` for a `Release_GN_*` out dir too (in any letter case, since APFS
+  folds it), so
+  `engine/patches/build/02-gn-args.sh` can't write an instrumented `args.gn` there either. Phase 2 checks that
+  `--pgo-data` exists, isn't empty and starts with the indexed-profile magic (a raw `.profraw` is refused) before gn or
+  autoninja run. `--print-args` prints the `args.gn` a call would use without taking the lock or touching the tree.
+- `scripts/benchmarks/desktop/pgo-train.mjs run` drives the instrumented Ardia through the training mix, each run a
+  fresh hidden instance with `LLVM_PROFILE_FILE=<profraw-dir>/<workload>/default-%2m.profraw`, `--no-sandbox` and
+  spare renderers and the hang watcher off (as Chromium's `tools/pgo/generate_profile.py` runs its benchmarks). It
+  waits up to `--drain` (120 s) after the browser closes for every process to write its profile and exit before
+  killing anything (a hidden Ardia 0.2.51-nightly.6 exits 144 ms after `Browser.close`, its helpers 170 ms after it,
+  so nothing waits that long). In a hidden Ardia window, `requestAnimationFrame` can stop after a scripted scroll and
+  CDP input events can go unanswered, so the browsing exercise waits at most 250 ms for a frame, input is best effort,
+  and one `--timeout` deadline bounds the whole browsing run (3 tabs x 3 pages took 94 s there). After each workload it refuses a capture with no `.profraw`, an empty one or one without the raw
+  profile magic, merges it (`llvm-profdata merge -failure-mode=any`) and checks that the workload's profile counts
+  `HTMLDocumentParser`, which only renderers run: a sandboxed or killed renderer stops the run there, not hours later.
+  The workload profiles are then merged with `-weighted-input` into one `.profdata`, and its function count, maximum
+  counts and size are printed (and kept in `<profraw-dir>/summary.json` with each run's length).
+- The mix (`--repeats` runs, `--weights` merge weight): Speedometer 3.1 x3, weight 6, through `speedometer.mjs` (Chromium
+  weights its own mac-arm Speedometer profile 5); JetStream 3 x1, weight 1; MotionMark 1.3 x1, weight 1; and browsing
+  x2, weight 2: built-in deterministic pages (article, grid, table, form, canvas, a small app) across 4 tabs, 12 pages
+  each, with navigation, back and forward, wheel scrolling, typing, DOM building and sorting, style and layout churn,
+  JSON, canvas and `history.pushState`, so the profile keeps real browsing hot too. A run's counts grow with its
+  length, so check `summary.json`'s timings and retune `--weights` if JetStream's long run swamps the rest.
+
+`pgo-train.mjs run --dry-run` checks everything (the app's frameworks carry `__llvm_prf_cnts`, the profraw dir is
+new or empty, `--out` doesn't exist, the suites and llvm-profdata are there) and prints every command, launching
+nothing; it exits 1 when the real run would stop. `pgo-train.mjs merge` merges an existing profraw dir by itself.
+
+llvm-profdata has to read the raw profiles of Chromium's own clang, which Xcode's can't be relied on to do. The tree's
+`third_party/llvm-build` doesn't ship it, and **never run `tools/clang/scripts/update.py --package=coverage_tools`
+against the tree**: that dir carries `*_is_first_class_gcs` markers, and update.py then deletes the whole toolchain,
+which only `gclient sync` brings back. `pgo-train.mjs fetch-llvm` runs it with `--output-dir ~/chromium-build/pgo/llvm`
+(it refuses any dir inside the tree), and `run` and `merge` find it there. Here, the tree's clang 24 writes raw profile
+format 11 and Xcode 27.2's llvm-profdata reads format 10, so `run` refuses to train with xcrun's unless it is passed
+with `--llvm-profdata`; `merge` only warns.
+
+### Runbook (mini)
+
+```
+cd ~/ardia && git pull --ff-only
+mkdir -p ~/chromium-build/pgo/suites && cd ~/chromium-build/pgo/suites
+git clone --depth 1 -b release/3.1 https://github.com/WebKit/Speedometer.git speedometer
+git clone --depth 1 https://github.com/WebKit/JetStream.git jetstream
+git clone --depth 1 https://github.com/WebKit/MotionMark.git motionmark
+cd ~/ardia
+SRC=~/chromium-build/chromium_git/chromium/src PGO=~/chromium-build/pgo
+
+# 1. Instrumented engine (a full build, about 5 h; run it in the background)
+scripts/agent/engine-build --out-dir PGO_Instrument_arm64 --pgo-phase 1 --print-args
+scripts/agent/engine-build --out-dir PGO_Instrument_arm64 --pgo-phase 1
+
+# 2. Instrumented Ardia, and the llvm-profdata that matches the tree's clang
+scripts/build-gpui-macos.sh --release --out $PGO/apps/instrumented \
+  --framework "$SRC/out/PGO_Instrument_arm64/Chromium Framework.framework"
+node scripts/benchmarks/desktop/pgo-train.mjs fetch-llvm
+
+# 3. Train and merge (the instrumented build runs slower than a release one; summary.json records each run's length)
+node scripts/benchmarks/desktop/pgo-train.mjs run --dry-run --app $PGO/apps/instrumented/Ardia.app \
+  --profraw-dir $PGO/raw-1 --out $PGO/ardia.profdata \
+  --speedometer $PGO/suites/speedometer --jetstream $PGO/suites/jetstream --motionmark $PGO/suites/motionmark
+node scripts/benchmarks/desktop/pgo-train.mjs run --app $PGO/apps/instrumented/Ardia.app \
+  --profraw-dir $PGO/raw-1 --out $PGO/ardia.profdata \
+  --speedometer $PGO/suites/speedometer --jetstream $PGO/suites/jetstream --motionmark $PGO/suites/motionmark
+
+# 4. The release engine from this same checkout, then the optimized one with the profile (another full build,
+#    about 5 h), and an Ardia for each
+scripts/agent/engine-build --print-args
+scripts/agent/engine-build
+scripts/build-gpui-macos.sh --release --out $PGO/apps/main --local-engine
+scripts/agent/engine-build --out-dir PGO_Optimized_arm64 --pgo-phase 2 --pgo-data $PGO/ardia.profdata
+scripts/build-gpui-macos.sh --release --out $PGO/apps/optimized \
+  --framework "$SRC/out/PGO_Optimized_arm64/Chromium Framework.framework"
+
+# 5. Interleaved Speedometer 3.1: main's engine, the trained one, Chrome and Helium
+node scripts/benchmarks/desktop/speedometer.mjs run --suite $PGO/suites/speedometer --out $PGO/sp-1 --rounds 10 \
+  --app ardia-main=$PGO/apps/main/Ardia.app --app ardia-pgo=$PGO/apps/optimized/Ardia.app \
+  --app chrome="<scratch copy of Google Chrome.app>" --app helium=<scratch copy of Helium.app>
+node scripts/benchmarks/desktop/speedometer.mjs report --out $PGO/sp-1 --md $PGO/sp-1.md
+```
+
+Step 4 rebuilds `Release_GN_arm64` from the same checkout first, so the two Ardias differ only by profile. That
+holds only while `out/Release_GN_arm64/args.gn` is still `gn_defines.sh`'s: `engine-build` never rewrites the release
+args, so step 4 starts with `--print-args`, which must report that it matches `out/Release_GN_arm64/args.gn`. If it
+says the file differs, refresh it with `engine/patches/build/02-gn-args.sh --apply` under the chromium lock before building, or
+the comparison measures more than the profile. Ardia passes
+`--no-sandbox` and `--disable-features` from its command line to the engine unchanged
+(`crates/ardia-engine/src/launch.rs` refuses only `user-data-dir`, test-only and field-trial seed switches), and its
+helpers inherit `LLVM_PROFILE_FILE`. Keep `ardia.profdata` where it is: `args.gn` names it by absolute path, so the optimized out dir rebuilds from it. The
+trained engine ships only if `ardia-pgo` beats `ardia-main` beyond the paired run-to-run interval with no Speedometer
+suite slower, no JetStream or MotionMark regression past their own spread, and no regression in the browsing perf
+gates; then the profile is published beside the engine and `gn_defines.sh`'s `pgo_data_path` points release builds at
+it. Until then `Release_GN_arm64` keeps Google's profile.
+
+### Other build flags (audit, Chromium 158/159, macOS arm64)
+
+- `chrome_pgo_phase=1` already adds `-mllvm -vp-counters-per-site=6` on mac arm64 (more indirect-call targets per
+  site), and `chrome_pgo_phase=2` already turns on lld's call-graph profile sort (`enable_call_graph_profile_sort`)
+  and ext-TSP block placement under ThinLTO: both follow the profile, so a better profile improves them for free.
+- ThinLTO (`use_thin_lto`, `thin_lto_enable_optimizations`) is on by default in an official mac build, as in Chrome
+  and Helium. Nothing to add.
+- Orderfiles are Android only (`chrome_orderfile_path` is declared under `is_android`); on mac,
+  `chrome/app/framework.order` only orders exported symbols. Nothing to add.
+- `temporal_pgo_profile` is marked experimental in `pgo.gni`; not adopted.
+- `enable_separate_pgo` follows `enable_separate_renderer_binary`, false on mac. If it is ever turned on, phase 2 also
+  needs `<name>_renderer.profdata` beside `pgo_data_path`, trained from the renderer's own raw profiles.
+- Helium's `flags.gn` sets `chrome_pgo_phase=0`, and its macOS build script (`devutils/shared.sh`) appends
+  `chrome_pgo_phase=2` to every non-dev build; the rest of its flags that reach the renderer match `gn_defines.sh` (above). Helium additionally sets
+  `enable_mdns=false`, `enable_service_discovery=false` (no page-performance effect) and `symbol_level=1`.
