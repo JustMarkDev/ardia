@@ -632,6 +632,30 @@ mod tests {
     }
 
     #[test]
+    fn a_base_theme_set_and_ended_on_another_thread_leaves_this_threads_look_current() {
+        let state = state();
+        let dark = Look::new(&state, "missing", WindowAppearance::Dark);
+        std::thread::spawn(|| {
+            let _theme = ardia_theme::theme_file::base_theme_here(None);
+        })
+        .join()
+        .expect("the other thread ends its base theme");
+        assert!(dark.is_current(&state, "missing", WindowAppearance::VibrantDark));
+    }
+
+    #[test]
+    fn a_base_theme_set_and_ended_on_this_thread_makes_its_look_stale() {
+        let state = state();
+        let before = Look::new(&state, "missing", WindowAppearance::Dark);
+        let theme = ardia_theme::theme_file::base_theme_here(None);
+        assert!(!before.is_current(&state, "missing", WindowAppearance::Dark));
+        let during = Look::new(&state, "missing", WindowAppearance::Dark);
+        assert!(during.is_current(&state, "missing", WindowAppearance::Dark));
+        drop(theme);
+        assert!(!during.is_current(&state, "missing", WindowAppearance::Dark));
+    }
+
+    #[test]
     fn a_bright_tint_flips_only_the_sidebar_ink_and_keeps_popovers_on_the_window_surfaces() {
         use crate::UiHost as _;
         use ardia_state::Action;

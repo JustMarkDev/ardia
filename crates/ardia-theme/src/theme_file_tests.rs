@@ -29,6 +29,30 @@ fn a_base_theme_set_here_is_seen_only_on_this_thread_until_its_guard_drops() {
 }
 
 #[test]
+fn a_base_theme_set_here_moves_this_threads_revision_when_it_starts_and_when_it_ends() {
+    let start = revision();
+    let guard = base_theme_here(None);
+    let during = revision();
+    assert_ne!(during, start);
+    drop(guard);
+    assert_ne!(revision(), during);
+}
+
+#[test]
+fn a_base_theme_set_on_another_thread_leaves_this_threads_revision_alone() {
+    let before = revision_here();
+    std::thread::spawn(|| {
+        let theme = base_theme_here(None);
+        assert_eq!(revision_here(), 1);
+        drop(theme);
+        assert_eq!(revision_here(), 2);
+    })
+    .join()
+    .expect("the other thread sets and ends its base theme");
+    assert_eq!(revision_here(), before);
+}
+
+#[test]
 fn colours_follow_the_old_theme_file_rules() {
     let c = |v: Value| theme_color(&v);
     assert_eq!(
