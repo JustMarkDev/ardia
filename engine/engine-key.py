@@ -347,6 +347,33 @@ def gn_strings(text, flat=False):
         index += 1
 
 
+def gn_build_files(files):
+    return [path for path in sorted(files) if (under(path, 'engine') or under(path, WIN_ROOT))
+            and (posixpath.basename(path) == 'BUILD.gn' or path.endswith('.gni'))]
+
+
+def refuse_built_test_paths(tree, patterns):
+    if not patterns:
+        return
+    files = set(tree.files())
+    roots = source_roots(files)
+    for path in gn_build_files(files):
+        if test_only(patterns, path):
+            continue
+        text = tree.read(path).decode('utf-8', 'surrogateescape')
+        try:
+            strings = list(gn_strings(text))
+        except GnLost:
+            strings = list(gn_strings(text, flat=True))
+        for _, value in strings:
+            named = [source for source in gn_sources(value, posixpath.dirname(path), roots, files)[0]
+                     if source in files and test_only(patterns, source)]
+            if named:
+                raise Problem(f'{path} names {named[0]}, which {TEST_PATHS} leaves out of every engine key: '
+                              'an engine builds nothing a test path names, so move the file out of the test tree '
+                              'or drop the pattern')
+
+
 def source_roots(files):
     return sorted({'/'.join(path.split('/')[:3]) for path in files if re.match(r'engine/[^/]+/src/', path)})
 
@@ -421,6 +448,7 @@ class Plan:
         self.foreign_units = foreign_units(tree, platform)
         self.lent = set(self.borrowed)
         self.test_paths = test_paths(tree)
+        refuse_built_test_paths(tree, self.test_paths)
 
     def counts(self, path):
         if test_only(self.test_paths, path):
@@ -574,6 +602,7 @@ class WinPlan:
         for listing in data['resource_lists']:
             resources += resource_sources(text_of(tree, listing), f'{rev}:{listing}')
         tree.load(sorted(set(resources)))
+        refuse_built_test_paths(tree, self.test_paths)
         applied = set(self.patches)
         self.listed = frozenset({*data['files'], *data['resource_lists'], *self.patches, *resources})
         files = set(tree.files()) | tracked_under(tree, data['trees'])

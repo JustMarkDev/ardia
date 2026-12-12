@@ -2,7 +2,8 @@
 """Which engine trees an Engine CI run builds.
 
   plan.py --event pull_request --base <sha>    tree= and build= (Linux-runner platforms whose key differs from the
-                                               base's), mac=, generation-<platform>= for each platform, and reseed=
+                                               base's and isn't published yet), mac=, generation-<platform>= for
+                                               each platform, and reseed=
                                                (platforms left out because the pull request changes what their tree is
                                                seeded from); only the PR_PLATFORMS build for a pull request
   plan.py --event push|schedule|workflow_dispatch [--only <platform>]
@@ -123,7 +124,7 @@ def wanted_platforms(pr, base, head, gens, only=""):
             base_key = key(platform, base)
             if head_key is None and base_key is not None:
                 sys.exit(f"plan: the {platform} engine key of {head} can't be computed (engine/engine-key.sh)")
-            wanted[name] = head_key is not None and base_key != head_key
+            wanted[name] = head_key is not None and base_key != head_key and not published(name, head_key)
             if wanted[name] and gens[name] != generation(name, base):
                 wanted[name] = False
                 reseed.append(name)

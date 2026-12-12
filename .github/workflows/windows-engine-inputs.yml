@@ -10,7 +10,9 @@ on:
       - "engine/ardiacore-desktop/**"
       - "engine/engine-key.*"
       - "packages/ardiacore/prebuilt-engines.tsv"
+      - "packages/ardiacore/prebuilt-engines-mac-x64.tsv"
       - "packages/ardiacore/prebuilt-engines-linux.tsv"
+      - "packages/ardiacore/prebuilt-engines-linux-arm64.tsv"
       - "scripts/windows/engine/**"
       - "crates/ardia-engine/src/page_script.js"
       - "apps/browser/assets/offline-game/**"
@@ -70,7 +72,7 @@ jobs:
         run: python3 scripts/windows/engine/series_win_test.py
       - name: Background launches suppress startup dialogs
         run: python3 -m unittest discover -s scripts/windows/engine -p startup_background_test.py
-      - name: prebuilt.json pins the Windows engine key of its source commit
+      - name: prebuilt.json and each carried prebuilt row key their engine's source commit
         run: python3 scripts/windows/engine/prebuilt_test.py
       - name: A bundled component extension loads only from inside the launcher's Extensions folder
         run: |

@@ -16,6 +16,9 @@ series_win.py takes them, and lists every problem with the file and line it come
   through $AC_MAC_BUILD_DIR, $AC_WIN_BUILD_DIR, $AC_REPO, the script's own folder, or a variable the script sets to
   a repository folder with `cd … && pwd`; other variables point into the Chromium build tree, outside the repository.
   Each path is judged by engine-key.py's own plan, so the declaration is normalized and excluded as the key does it.
+  A test tree engine/engine-key.test-paths names may ride along with a layer the build copies whole, as the shared
+  layer's tests do: the key leaves it out, so the build may list its folders and copy its files, but read none of
+  them otherwise (engine-key.py refuses a build file that names one).
 - the engine/ardiacore-linux files //ardia/win compiles as they are (the WebUI shell) all exist and are
   accepted-linux-sources.txt, and linux-probe.gn still makes the compile probe's BUILD.gn.
 
@@ -174,7 +177,16 @@ def observe_into(tree):
             target = os.path.join(tree, 'src', rel)
             os.makedirs(os.path.dirname(target), exist_ok=True)
             open(target, 'w').close()
-    files, folders, listings = set(), set(), set()
+    files, folders, listings, carried = set(), set(), set(), set()
+    copying = [0]
+    whole_copy = shutil.copytree
+
+    def copy_whole(*args, **kwargs):
+        copying[0] += 1
+        try:
+            return whole_copy(*args, **kwargs)
+        finally:
+            copying[0] -= 1
 
     def note(path, into):
         if isinstance(path, (str, bytes, os.PathLike)) and os.path.isabs(os.fsdecode(path)):
@@ -188,7 +200,7 @@ def observe_into(tree):
             writes = (mode is not None and any(c in mode for c in 'wax+')) or \
                 (mode is None and isinstance(flags, int) and flags & (os.O_WRONLY | os.O_RDWR))
             if not writes:
-                note(path, files)
+                note(path, carried if copying[0] else files)
         elif event in ('os.listdir', 'os.scandir') and args:
             note(args[0], folders)
         elif event == 'shutil.copytree':
@@ -202,6 +214,7 @@ def observe_into(tree):
                 note(cwd, folders)
 
     build.apply_one = lambda path, tree: ('clean', '')
+    shutil.copytree = copy_whole
     os.environ['CHROMIUM_SRC'] = os.path.join(tree, 'src')
     os.chdir(tree)
     sys.addaudithook(hook)
@@ -231,7 +244,8 @@ def observe_into(tree):
                                                                   tree=work / 'src', platform='win'))
         finally:
             sys.stdout = stdout
-    print(json.dumps({'files': sorted(files), 'folders': sorted(folders), 'resource_lists': sorted(listings)}))
+    print(json.dumps({'files': sorted(files), 'carried': sorted(carried), 'folders': sorted(folders),
+                      'resource_lists': sorted(listings)}))
     return 0
 
 
@@ -271,6 +285,7 @@ def declared_inputs(problems):
         if declared[field] != wanted:
             problems.append(f'{where}: {field} is {declared[field]!r}, but series_win.py reads {wanted!r}')
     hashed = lambda path: path in plan.series or plan.counts(path)
+    test_only = lambda path: key.test_only(plan.test_paths, path)
     for script in sorted(script_inputs()):
         if not hashed(script):
             problems.append(f'{where}: a Windows build step runs or sources {script}, which the Windows key does not hash')
@@ -283,8 +298,11 @@ def declared_inputs(problems):
     for path in observed['files']:
         if not hashed(path):
             problems.append(f'{where}: the Windows build reads {path}, which the Windows key does not hash')
+    for path in observed['carried']:
+        if not hashed(path) and not test_only(path):
+            problems.append(f'{where}: the Windows build copies {path}, which the Windows key does not hash')
     for folder in observed['folders']:
-        if not hashed(folder):
+        if not hashed(folder) and not test_only(folder):
             problems.append(f'{where}: the Windows build lists {folder}, which no Windows key tree covers')
 
 

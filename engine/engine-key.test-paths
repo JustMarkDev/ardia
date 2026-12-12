@@ -1,3 +1,5 @@
 engine/*/tests/**
+engine/chromium/src/chrome/browser/ardia/tests/**
 packages/core-rs/tests/**
 packages/core-rs/crates/*/tests/**
+scripts/windows/engine/tests/**

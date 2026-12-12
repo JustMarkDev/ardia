@@ -467,7 +467,9 @@ The bullets below that name the React Native app describe what it did, for an up
   with it, launches it with the self-check (which then loads a page through the engine) and runs the tour's pages
   part. The release is a draft, so only the repository's own runs can fetch it; a fork's pull request skips those
   steps. A new engine build is a new release and a new `prebuilt.json`, whose `source` is the commit it was built from
-  and `key` that commit's Windows engine key (`engine/engine-key.sh --platform win <source>`).
+  and `key` that commit's Windows engine key (`engine/engine-key.sh --platform win <source>`), as keyed with this
+  checkout's `engine/engine-key.test-paths`: a new test path moves `key` and keeps the release, as a prebuilt table's
+  built-key field does.
 - A tab opened with no address shows a committed `about:blank` until its first load, which replaces that entry, so
   the first real page reports `canGoBack: false` and Back never leads to a blank page (the Mac's "ahead blank" rule).
   `downloadNavigation`'s `committedUrl` is the tab's last committed page, empty while it has only that opening page.

@@ -45,6 +45,7 @@ const real = [
   'scripts/windows/engine/series_win.py',
   'scripts/windows/engine/key-inputs.json',
   'engine/engine-key.win-v1.json',
+  'engine/engine-key.test-paths',
 ]
 
 const BATCH_RUNNER = `
@@ -220,11 +221,13 @@ const files = {
   'scripts/windows/engine/inputs/Ardia.ico': 'ico\n',
   'scripts/windows/legacy-ui/App.cpp': 'not in the engine\n',
   'README.md': 'fixture\n',
-  'engine/engine-key.test-paths': 'engine/*/tests/**\npackages/core-rs/tests/**\n',
   'engine/ardiacore-linux/tests/test_layer.py': 'linux layer test\n',
   'engine/ardiacore-desktop/tests/test_desktop.py': 'desktop layer test\n',
   'packages/core-rs/tests/chromium/core_unittest.cc': 'core-rs test\n',
   [`${ardia}/tests/harness.h`]: 'a test harness inside the shared layer source\n',
+  [`${ardia}/tests/scenarios/scenarios.cc`]: 'a standalone scenario the layer tests compile\n',
+  [`${ardia}/test_helpers.h`]: 'a layer file whose name only starts like tests\n',
+  [`${win}/tests/webui_policy_test.cc`]: 'a Windows policy test\n',
 }
 
 const templateRoot = mkdtempSync(join(tmpdir(), 'engine-key-tpl-'))
@@ -418,7 +421,10 @@ const cases = [
   ['a Linux layer test, which engine-key.test-paths names', 'engine/ardiacore-linux/tests/test_layer.py', { macos: false, linux: false, win: false }],
   ['a desktop layer test, which engine-key.test-paths names', 'engine/ardiacore-desktop/tests/test_desktop.py', { macos: false, linux: false, win: false }],
   ['a core-rs test, which engine-key.test-paths names', 'packages/core-rs/tests/chromium/core_unittest.cc', { macos: false, linux: false, win: false }],
-  ['a tests folder deeper in a layer source, which no pattern names', `${ardia}/tests/harness.h`, { macos: true, linux: true, win: true }],
+  ['a test harness in the shared layer tests, which engine-key.test-paths names', `${ardia}/tests/harness.h`, { macos: false, linux: false, win: false }],
+  ['a nested shared layer test scenario, which engine-key.test-paths names', `${ardia}/tests/scenarios/scenarios.cc`, { macos: false, linux: false, win: false }],
+  ['a shared layer file beside its tests folder', `${ardia}/test_helpers.h`, { macos: true, linux: true, win: true }],
+  ['a Windows policy test, which engine-key.test-paths names', `${win}/tests/webui_policy_test.cc`, { macos: false, linux: false, win: false }],
 ]
 
 const appendable = new Set([
@@ -450,6 +456,9 @@ const dirtyCases = [
   ['an uncommitted edit to the Windows input check', (fx) => appendFileSync(join(fx.root, win, 'check_inputs.py'), 'more\n'), { macos: false, linux: false, win: false }],
   ['an uncommitted edit to a Windows patch series-win does not name', (fx) => appendFileSync(join(fx.root, win, 'patches/chromium-win-unlisted.patch'), 'more\n'), { macos: false, linux: false, win: false }],
   ['an uncommitted edit to a Linux layer test', (fx) => appendFileSync(join(fx.root, 'engine/ardiacore-linux/tests/test_layer.py'), 'more\n'), { macos: false, linux: false, win: false }],
+  ['an uncommitted edit to a shared layer test', (fx) => appendFileSync(join(fx.root, ardia, 'tests/harness.h'), 'more\n'), { macos: false, linux: false, win: false }],
+  ['a new untracked shared layer test', (fx) => fx.write(`${ardia}/tests/test_new.py`, 'new\n'), { macos: false, linux: false, win: false }],
+  ['an uncommitted edit to a Windows policy test', (fx) => appendFileSync(join(fx.root, win, 'tests/webui_policy_test.cc'), 'more\n'), { macos: false, linux: false, win: false }],
 ]
 
 const shasum = spawnSync('shasum', ['--version']).status === 0
@@ -491,7 +500,7 @@ function treeWithout(path, rev = 'HEAD') {
   const index = join(mkdtempSync(join(tmpdir(), 'engine-key-index-')), 'index')
   const env = { ...gitEnv, GIT_INDEX_FILE: index }
   execFileSync('git', ['read-tree', rev], { cwd: repo, env })
-  execFileSync('git', ['rm', '-q', '--cached', '--ignore-unmatch', '--', path], { cwd: repo, env })
+  execFileSync('git', ['update-index', '--force-remove', '--', path], { cwd: repo, env })
   const tree = execFileSync('git', ['write-tree'], { cwd: repo, env, encoding: 'utf8' }).trim()
   rmSync(dirname(index), { recursive: true, force: true })
   return tree
@@ -590,6 +599,36 @@ describe('engine-key', { concurrency: true }, () => {
       const refused = await run(['--platform', 'linux'])
       assert.equal(refused.status, 1)
       assert.match(refused.stderr, /^engine-key: .*engine\/\*\*\/tests is not a relative path pattern with \*\* only at its end/)
+    }),
+  )
+
+  test(
+    'a build file that names a file a test path leaves out has no key on any platform',
+    withFixture(async ({ root, write, git, run }) => {
+      const base = await git('rev-parse', 'HEAD')
+      const builds = [
+        [`${ardia}/BUILD.gn`, 'source_set("harness") {\n  sources = [ "tests/harness.h" ]\n}\n', `${ardia}/tests/harness.h`],
+        [`${win}/src/ardia/win/BUILD.gn`, 'source_set("policy") {\n  sources = [ "../../../tests/webui_policy_test.cc" ]\n}\n', `${win}/tests/webui_policy_test.cc`],
+      ]
+      for (const [build, target, named] of builds) {
+        const existing = existsSync(join(root, build)) ? readFileSync(join(root, build), 'utf8') : ''
+        write(build, `${existing}\n${target}`)
+        await git('add', '-A')
+        await git('commit', '-q', '-m', `build ${named}`)
+        const platforms = build.startsWith(win) ? ['win'] : ['macos', 'linux', 'win']
+        for (const platform of platforms) {
+          for (const args of [['--platform', platform], ['--platform', platform, '--paths']]) {
+            const refused = await run(args)
+            assert.equal(refused.status, 1, `${build} ${args.join(' ')}`)
+            assert.ok(
+              refused.stderr.startsWith(`engine-key: ${build} names ${named}, which engine/engine-key.test-paths leaves out of every engine key`),
+              refused.stderr,
+            )
+          }
+        }
+        await git('reset', '--hard', '-q', base)
+        await git('clean', '-fdq')
+      }
     }),
   )
 
