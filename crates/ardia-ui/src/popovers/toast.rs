@@ -1403,6 +1403,12 @@ pub fn toasts(c: &Chrome, page: Rect, stack: &ToastStack) -> Option<gpui::Statef
 mod tests {
     use super::*;
 
+    impl ToastTimers {
+        pub(crate) fn pending(&self) -> usize {
+            self.timers.len()
+        }
+    }
+
     fn timed(id: u64, created_at: i64, expires_at: i64, action: Option<&str>) -> Toast {
         Toast {
             id,

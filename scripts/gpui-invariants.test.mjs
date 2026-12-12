@@ -361,6 +361,30 @@ test("the gesture clock rule rejects the wall-clock wrappers it targets", () => 
   assert.doesNotMatch(production(wrapper.replace("Instant::now()", "now")), wallClock);
 });
 
+const toastTimersHome = `${ui}/popovers/toast.rs`;
+const holdsToastStack = /\btoast_stack\s*:\s*(?:crate::popovers::toast::)?ToastStack\b/;
+const usesToastTimers = /\btoast_timers\s*:\s*(?:crate::popovers::toast::)?ToastTimers\b/;
+const armedDeadline = /\bdeadline\s*<=\s*\*?armed\b/;
+
+function strayToastTimers(path, code) {
+  if (path === toastTimersHome) return armedDeadline.test(code);
+  return armedDeadline.test(code) || (holdsToastStack.test(code) && !usesToastTimers.test(code));
+}
+
+test("every toast stack expires and leaves through ToastTimers on the motion clock", () => {
+  const offenders = rust(ui).filter((path) => strayToastTimers(path, production(read(path))));
+  assert.deepEqual(offenders, [], "hold a crate::popovers::toast::ToastTimers beside each ToastStack so expiry and the leave wait for motion_clock::now_ms(), never an executor timer's armed deadline");
+});
+
+test("the toast timer rule rejects a window's own timers and the armed-deadline fallback", () => {
+  const own = "struct V {\n    toast_timers: HashMap<u64, Task<()>>,\n    toast_stack: crate::popovers::toast::ToastStack,\n}\n";
+  assert.ok(strayToastTimers(`${ui}/window/v.rs`, own));
+  assert.ok(!strayToastTimers(`${ui}/window/v.rs`, own.replace("HashMap<u64, Task<()>>", "crate::popovers::toast::ToastTimers")));
+  const fallback = "Some(deadline) if deadline <= now || armed.is_some_and(|armed| deadline <= armed) => deadline,";
+  assert.ok(strayToastTimers(toastTimersHome, fallback));
+  assert.ok(!strayToastTimers(toastTimersHome, fallback.replace(/ \|\| armed.*\) =>/, " =>")));
+});
+
 const stripClick = /\.click(?:_with)?\(\s*cx\s*,[^;]*?"strip-[^"]*"/g;
 
 function unsettledStripClicks(code) {

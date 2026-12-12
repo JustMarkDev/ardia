@@ -19,7 +19,7 @@ use gpui::{
     Pixels, TestAppContext, VisualTestContext, Window, point, px,
 };
 
-use super::support::{Browser, handle_of};
+use super::support::{Browser, SteppedClock, handle_of};
 use crate::UiHost;
 use crate::host_data::HostTopics;
 use crate::mock::HostCall;
@@ -37,8 +37,25 @@ const START_URL: &str = "https://example.com/docs/start";
 const ARDIA_GH: &str = "https://github.com/ardia-browser/ardia";
 
 fn advance(cx: &mut TestAppContext, ms: u64) {
+    motion_clock::advance(Duration::from_millis(ms));
+    executor_only(cx, ms);
+}
+
+fn executor_only(cx: &mut TestAppContext, ms: u64) {
     cx.executor().advance_clock(Duration::from_millis(ms));
     cx.run_until_parked();
+}
+
+fn arrive(b: &Browser, cx: &mut TestAppContext) {
+    for _ in 0..1_000 / 16 {
+        advance(cx, 16);
+        b.redraw(cx);
+    }
+}
+
+fn expire(cx: &mut TestAppContext, ms: u64) {
+    advance(cx, ms);
+    advance(cx, LEAVE_MS as u64);
 }
 
 fn ptr<T>() -> usize {
@@ -520,6 +537,7 @@ fn copying_the_page_address_from_the_bar_teaches_the_copy_url_shortcut(cx: &mut 
 
 #[gpui::test]
 fn a_hint_shown_as_a_tab_switch_closes_the_bar_still_expires(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let b = H::open(cx);
     let first = b.active();
     let other = b.new_tab(cx, "https://other.example/");
@@ -533,7 +551,8 @@ fn a_hint_shown_as_a_tab_switch_closes_the_bar_still_expires(cx: &mut TestAppCon
         1,
         "the hint shows once the bar closes"
     );
-    advance(cx, crate::popovers::toast::TOAST_ACTION_MS as u64 + 1_000);
+    arrive(&b, cx);
+    expire(cx, crate::popovers::toast::TOAST_ACTION_MS as u64);
     assert!(shortcut_hints(&b).is_empty(), "the hint keeps its expiry");
 }
 
@@ -1120,11 +1139,13 @@ fn divider_actions_clear_and_tidy_tabs_with_undo_toasts(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn toasts_expire_stack_and_dismiss_with_their_tabs(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let b = H::open(cx);
     b.keys(cx, "shift-cmd-c");
     let clip = cx.read_from_clipboard().and_then(|i| i.text());
     assert!(b.toasts().len() == 1 && clip.as_deref() == Some(START_URL));
-    advance(cx, TOAST_MS as u64 + 500);
+    arrive(&b, cx);
+    expire(cx, TOAST_MS as u64);
     assert!(b.toasts().is_empty());
 
     b.keys_all(cx, "shift-cmd-c shift-cmd-c");
@@ -1168,8 +1189,9 @@ fn toasts_expire_stack_and_dismiss_with_their_tabs(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn toast_focus_pointer_holds_and_stacking_timers(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let b = H::open(cx);
-    let now = ardia_state::store::now_ms();
+    let now = motion_clock::now_ms();
     let mut toast = mk_toast(4242, "“Spinner” is using a lot of power", now, Some(20_000));
     toast.action = Some("busyTab:4242".into());
     toast.icon = Some("bolt.fill".into());
@@ -1179,6 +1201,7 @@ fn toast_focus_pointer_holds_and_stacking_timers(cx: &mut TestAppContext) {
         v.handle(Msg::Store(Action::PushToast { window, toast }), w, cx)
     });
     assert!(b.toast_ids().contains(&4242));
+    arrive(&b, cx);
     let focused = |cx: &mut TestAppContext| b.view(cx, |v| v.ui().toast_hold.focused);
     b.keys(cx, "tab");
     assert_eq!(focused(cx), Some(4242));
@@ -1191,11 +1214,11 @@ fn toast_focus_pointer_holds_and_stacking_timers(cx: &mut TestAppContext) {
     assert!(
         hold.focused.is_none() && hold.restarted(4242).is_some() && b.toast_ids().contains(&4242)
     );
-    advance(cx, 30_000);
+    expire(cx, 30_000);
     assert!(!b.toast_ids().contains(&4242));
 
     let b = H::open(cx);
-    let now = ardia_state::store::now_ms();
+    let now = motion_clock::now_ms();
     let make = |id: u64, life| {
         let mut t = mk_toast(id, format!("toast {id}"), now, Some(life));
         t.action = Some(format!("busyTab:{id}"));
@@ -1210,10 +1233,11 @@ fn toast_focus_pointer_holds_and_stacking_timers(cx: &mut TestAppContext) {
     b.push_toast(cx, make(5002, 4_000));
     assert_eq!(b.toast_ids(), vec![5001, 5002]);
     assert_eq!(b.view(cx, |v| v.ui().toast_hold.hovered), Some(5001));
-    advance(cx, 10_000);
+    arrive(&b, cx);
+    expire(cx, 10_000);
     assert_eq!(b.toast_ids(), vec![5001]);
     hold_ptr(cx, false);
-    advance(cx, 61_000);
+    expire(cx, 61_000);
     assert!(b.toast_ids().is_empty());
 }
 
@@ -1702,9 +1726,9 @@ fn closing_with_a_download_in_flight_asks_first(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn toast_rise_out_updates_and_unpainted_deadline(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     for later in [Some(60_000), None] {
         let b = H::open(cx);
-        motion_clock::step_by_hand();
         let now = motion_clock::now_ms();
         let progress = |life| mk_toast(6001, "Translating to English…\n40%", now, life);
         b.push_toast(cx, progress(Some(1_000)));
@@ -1718,12 +1742,10 @@ fn toast_rise_out_updates_and_unpainted_deadline(cx: &mut TestAppContext) {
         let ok = leaving.is_some()
             && b.toast_ids().contains(&6001)
             && b.view(cx, |v| v.toast_leaving_since(6001)).is_none();
-        motion_clock::run_freely();
         assert!(ok);
     }
 
     let b = H::open(cx);
-    motion_clock::step_by_hand();
     let now = motion_clock::now_ms();
     b.push_toast(cx, mk_toast(6101, "Saved", now, Some(1_000)));
     b.update(cx, |v, _, _| v.forget_toast_paint());
@@ -1732,8 +1754,40 @@ fn toast_rise_out_updates_and_unpainted_deadline(cx: &mut TestAppContext) {
     advance(cx, 5_000);
     let ok =
         !b.toast_ids().contains(&6101) && (armed, b.view(cx, |v| v.toast_timers_armed())) == (0, 0);
-    motion_clock::run_freely();
     assert!(ok);
+}
+
+#[gpui::test]
+fn a_toast_leaves_only_once_the_motion_clock_reaches_its_deadline(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let b = H::open(cx);
+    b.push_toast(
+        cx,
+        mk_toast(6201, "Saved", motion_clock::now_ms(), Some(TOAST_MS)),
+    );
+    arrive(&b, cx);
+    let leaving = |b: &H, cx: &mut TestAppContext| b.view(cx, |v| v.toast_leaving_since(6201));
+    executor_only(cx, 10_000);
+    b.redraw(cx);
+    assert!(
+        b.toast_ids().contains(&6201) && leaving(&b, cx).is_none(),
+        "executor-only time leaves a toast in place while the motion clock holds"
+    );
+    advance(cx, TOAST_MS as u64);
+    b.redraw(cx);
+    assert!(
+        leaving(&b, cx).is_some(),
+        "the toast leaves once the motion clock reaches its deadline"
+    );
+    executor_only(cx, LEAVE_MS as u64 + 50);
+    b.redraw(cx);
+    assert!(
+        b.toast_ids().contains(&6201),
+        "the leave waits for the motion clock to finish it"
+    );
+    advance(cx, LEAVE_MS as u64);
+    b.redraw(cx);
+    assert!(!b.toast_ids().contains(&6201));
 }
 
 #[gpui::test]
