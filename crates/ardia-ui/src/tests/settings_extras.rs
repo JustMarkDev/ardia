@@ -6,7 +6,8 @@ use gpui::{Modifiers, SharedString, TestAppContext, VisualTestContext, WindowHan
 
 use super::support::{click_selector as click, send_settings_command as send, shown};
 use crate::host::{
-    OfficialPlugin, OfficialPluginState, PluginCommand, PluginDetail, UpdateChannel, UpdaterState,
+    OfficialPlugin, OfficialPluginState, PendingUpdate, PluginCommand, PluginDetail, SwitchPhase,
+    UpdateChannel, UpdaterReport, UpdaterState,
 };
 use crate::mock::{HostCall, MockUiHost};
 use crate::msg::Msg;
@@ -316,6 +317,51 @@ fn check_now_turns_into_the_update_button_while_an_update_waits(cx: &mut TestApp
     );
     host.set_pending_update(None);
     assert!(shown(cx, handle.into(), "updates-check-now:check"));
+}
+
+#[gpui::test]
+fn the_status_line_names_the_update_the_button_installs(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    let checked = UpdaterState {
+        last_check_ms: Some(1_700_000_000_000.0),
+        ..updater(true)
+    };
+    host.set_updater(Some(UpdaterState {
+        switch_check: Some(UpdaterReport {
+            phase: SwitchPhase::Failed,
+            channel: UpdateChannel::Nightly,
+            version: None,
+        }),
+        ..checked.clone()
+    }));
+    let mut update = PendingUpdate {
+        version: "0.3.0 Nightly 3".into(),
+        downloaded: true,
+    };
+    host.set_pending_update(Some(update.clone()));
+    let window = settings(cx, host.clone()).into();
+    assert!(shown(cx, window, "updates-check-now:install"));
+    assert!(shown(
+        cx,
+        window,
+        "updates-status:Ardia 0.3.0 Nightly 3 is ready. Restart to finish updating."
+    ));
+    host.set_pending_update(None);
+    assert!(shown(cx, window, "updates-check-now:check"));
+    assert!(shown(
+        cx,
+        window,
+        "updates-status:Couldn't check Nightly. Try Check Now."
+    ));
+    host.set_updater(Some(checked));
+    update.downloaded = false;
+    host.set_pending_update(Some(update));
+    assert!(shown(cx, window, "updates-check-now:install"));
+    assert!(shown(
+        cx,
+        window,
+        "updates-status:Ardia 0.3.0 Nightly 3 is available."
+    ));
 }
 
 fn click_segment(
