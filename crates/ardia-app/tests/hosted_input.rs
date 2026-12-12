@@ -1445,9 +1445,77 @@ mod macos {
         Ok(())
     }
 
+    fn focused_page_leaves_window_cycling_to_the_host() -> Result<(), String> {
+        use ardia_engine::Modifiers;
+        use objc2_app_kit::NSWindowCollectionBehavior;
+
+        ardia_engine::macos::platform::install_background_guard().map_err(|e| e.to_string())?;
+        let (hooks, _) = install()?;
+        let platform = MacPlatform::new_attached();
+        let host = host_window(class!(NSWindow));
+        let next = host_window(class!(NSWindow));
+        let last = host_window(class!(NSWindow));
+        for w in [&host, &next, &last] {
+            hooks.attach(&native(w)).map_err(|e| e.to_string())?;
+            unsafe {
+                let _: () = msg_send![&**w, orderBack: ptr::null_mut::<AnyObject>()];
+            }
+        }
+        let (window, _) = open_hosted(&platform, 92, &host, None)?;
+        let page: Retained<AnyObject> = unsafe { msg_send![page_class(), new] };
+        let id = NativeViewId::for_test(10);
+        let _attachment = unsafe { window.attach_native_view(id, NonNull::from(&*page).cast()) }
+            .ok_or("attach the page")?;
+        let offers = Rc::new(Cell::new(0));
+        window.on_key_down_before_native_view(Box::new({
+            let offers = offers.clone();
+            move |_| {
+                bump(&offers);
+                true
+            }
+        }));
+        let mut scene = Scene::default();
+        scene.insert_primitive(page_view(10, scaled(0., 0., 1200., 1000.)));
+        scene.finish();
+        window.draw(&scene);
+        window.set_focused_native_view(Some(id));
+        let responder: *mut AnyObject = unsafe { msg_send![&*host, firstResponder] };
+        ensure(ptr::eq(responder, &*page), "the page owns the keyboard")?;
+        let cycle = |from: &AnyObject, key: &CStr, modifiers: Modifiers| {
+            let event = key_event_with_modifiers(from, key, 50, modifiers.0 as usize);
+            let handled: Bool = unsafe { msg_send![from, performKeyEquivalent: &*event] };
+            handled.as_bool()
+        };
+        let index = |w: &AnyObject| -> isize { unsafe { msg_send![w, orderedIndex] } };
+        let cmd = Modifiers::COMMAND;
+        let forward =
+            cycle(&host, c"`", cmd) && index(&next) < index(&last) && index(&last) < index(&host);
+        let reverse = cycle(&next, c"~", cmd | Modifiers::SHIFT)
+            && index(&host) < index(&next)
+            && index(&next) < index(&last);
+        let alternate = cycle(&host, c"º", cmd) && index(&next) < index(&host) && offers.get() == 0;
+        unsafe {
+            let _: () = msg_send![&*next, orderOut: ptr::null_mut::<AnyObject>()];
+            let _: () =
+                msg_send![&*last, setCollectionBehavior: NSWindowCollectionBehavior::IgnoresCycle];
+        }
+        let fallback = cycle(&host, c"`", cmd) && offers.get() == 1;
+        for w in [&host, &next, &last] {
+            unsafe {
+                let _: () = msg_send![&**w, orderOut: ptr::null_mut::<AnyObject>()];
+            }
+        }
+        ensure(
+            forward && reverse && alternate && fallback,
+            format!(
+                "forward={forward}, reverse={reverse}, alternate={alternate}, fallback={fallback}"
+            ),
+        )
+    }
+
     pub fn run() -> i32 {
         let _app: *mut AnyObject = unsafe { msg_send![class!(NSApplication), sharedApplication] };
-        let checks: [(&str, Check); 12] = [
+        let checks: [(&str, Check); 13] = [
             (
                 "hooks install once and track windows",
                 hooks_install_once_and_track_windows,
@@ -1487,6 +1555,10 @@ mod macos {
             (
                 "in the background an activated hosted window stays lowered",
                 in_the_background_an_activated_hosted_window_stays_lowered,
+            ),
+            (
+                "a focused page leaves window cycling to the host",
+                focused_page_leaves_window_cycling_to_the_host,
             ),
             (
                 "AppKit dispatches hidden shortcuts and replaces them on rebind",
