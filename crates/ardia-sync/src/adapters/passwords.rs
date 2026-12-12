@@ -7,11 +7,14 @@ use ardia_state::sync_engine::scope::{
 };
 use ardia_state::sync_engine::sync_core::SyncKeys;
 use ardia_state::sync_engine::{IndexMap, IndexSet};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use zeroize::Zeroize;
 
 use super::{CycleContext, data_engine};
+
+mod receipts;
+
+use receipts::{PartialRevisions, PasswordReceipts};
 
 pub const PASSWORD: &str = "pws:";
 pub const READ_INTERVAL_MS: i64 = 30_000;
@@ -33,28 +36,6 @@ pub struct SealedLogin {
     receipt_only: bool,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-struct PasswordReceipts {
-    rows: IndexMap<String, String>,
-    stamp: String,
-    continuing: bool,
-}
-
-impl PasswordReceipts {
-    fn allows_replacement(&self, stamp: &str) -> bool {
-        self.stamp.as_str() < stamp || (self.continuing && self.stamp == stamp)
-    }
-
-    fn note_attempt(&mut self, stamp: &str, continuing: bool) {
-        if self.stamp.as_str() <= stamp {
-            self.stamp = stamp.to_owned();
-            self.continuing = continuing;
-        }
-    }
-}
-
-type PartialRevisions = IndexMap<String, PasswordReceipts>;
-
 enum SaveResult {
     Saved,
     Partial(Vec<String>),
@@ -63,7 +44,7 @@ enum SaveResult {
 
 struct LoginCandidate<'a> {
     modified: f64,
-    password: &'a str,
+    password: Option<&'a str>,
     revision: Option<&'a str>,
     created: f64,
 }
@@ -107,7 +88,11 @@ fn read_logins(
         for login in logins {
             let realm = login.get("realm")?.as_str()?;
             let username = login.get("username")?.as_str()?;
-            let password = login.get("password")?.as_str()?;
+            let password = match login.get("password") {
+                Some(password) => Some(password.as_str()?),
+                None if login.get("passwordless").and_then(Value::as_bool) == Some(true) => None,
+                None => return None,
+            };
             let created = login.get("created")?.as_f64()?;
             let Some(origin) = login_origin(realm) else {
                 continue;
@@ -132,7 +117,9 @@ fn read_logins(
                 let mut all_verified = true;
                 let mut visible: Vec<_> = Vec::with_capacity(candidates.len());
                 for candidate in candidates {
-                    let secret = seal(candidate.password, &origin, username);
+                    let secret = candidate
+                        .password
+                        .and_then(|password| seal(password, &origin, username));
                     if let Some(revision) = candidate.revision
                         && let Some(receipts) = receipts
                         && let Some(written) = receipts.rows.get(revision)
@@ -651,7 +638,15 @@ mod tests {
     fn serve(engine: &fake::FakeEngine, logins: Logins) {
         engine.answer(move |name, args| match name {
             "ac_passwords_logins" => {
-                let list: Vec<Value> = logins.lock().iter().map(|(o, u, p)| json!({ "realm": format!("{o}/"), "username": u, "password": p, "created": 1000.0 })).collect();
+                let list: Vec<_> = logins.lock().iter().map(|(origin, username, password)| {
+                    let mut login = json!({ "realm": format!("{origin}/"), "username": username, "created": 1000.0 });
+                    if password.is_empty() {
+                        login["passwordless"] = json!(true);
+                    } else {
+                        login["password"] = json!(password);
+                    }
+                    login
+                }).collect();
                 Some(json!({ "logins": list }))
             }
             "ac_passwords_replace" => {
@@ -700,6 +695,27 @@ mod tests {
         let list = sealed_logins(r#"{"logins":[{"realm":"https://a.com/","username":"u","password":"p","created":5},{"realm":"https://a.com/","username":"u","password":"q","created":6}]}"#, &seal).unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].sealed.as_deref(), Some("sealed-p"));
+    }
+
+    #[test]
+    fn a_passwordless_login_is_listed_unsealed_and_one_with_neither_field_fails_the_read() {
+        let seal = |p: &str, _: &str, _: &str| Some(format!("sealed-{p}"));
+        let list = sealed_logins(
+            r#"{"logins":[{"realm":"https://a.com/","username":"u","passwordless":true,"created":5},{"realm":"https://b.com/","username":"v","password":"p","created":6}]}"#,
+            &seal,
+        )
+        .unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].sealed, None);
+        assert_eq!(list[0].created, 5);
+        assert_eq!(list[1].sealed.as_deref(), Some("sealed-p"));
+        for malformed in [
+            r#"{"logins":[{"realm":"https://a.com/","username":"u","passwordless":false,"created":5}]}"#,
+            r#"{"logins":[{"realm":"https://a.com/","username":"u","passwordless":"yes","created":5}]}"#,
+            r#"{"logins":[{"realm":"https://a.com/","username":"u","created":5}]}"#,
+        ] {
+            assert!(sealed_logins(malformed, &seal).is_none(), "{malformed}");
+        }
     }
 
     #[test]
@@ -1337,6 +1353,85 @@ mod tests {
             "a synced login is added only while it is absent, through ac_passwords_replace"
         );
         drop(started);
+    }
+
+    #[test]
+    fn a_passwordless_login_is_never_deleted_or_overwritten_and_the_rest_still_syncs() {
+        let transport = MemoryTransport::default();
+        let (a, ea) = fake::context(BrowserState::default(), "AAAA");
+        let (b, eb) = fake::context(BrowserState::default(), "BBBB");
+        let ann = (
+            "https://a.com".to_owned(),
+            "ann".to_owned(),
+            "secret-a".to_owned(),
+        );
+        let la: Logins = Arc::new(Mutex::new(vec![
+            ann.clone(),
+            ("https://b.com".into(), "bob".into(), "secret-b".into()),
+        ]));
+        let lb: Logins = Arc::new(Mutex::new(Vec::new()));
+        serve(&ea, la.clone());
+        serve(&eb, lb.clone());
+        let profile = ProfileId::default_profile();
+        let mut sa = ScopeState {
+            joined: true,
+            ..ScopeState::default()
+        };
+        let mut sb = ScopeState {
+            joined: true,
+            ..ScopeState::default()
+        };
+        let cycle = |cx: &CycleContext, scope: &mut ScopeState, device: &str| {
+            run_cycle(
+                &transport,
+                "p:x",
+                scope,
+                device,
+                vec![adapter(cx, &profile, true)],
+            )
+        };
+        cycle(&a, &mut sa, "AAAA");
+        cycle(&b, &mut sb, "BBBB");
+        assert!(
+            lb.lock().contains(&ann),
+            "the login reached the other device"
+        );
+
+        la.lock()[0].2.clear();
+        la.lock()
+            .push(("https://c.com".into(), "cat".into(), "secret-c".into()));
+        cycle(&a, &mut sa, "AAAA");
+        cycle(&b, &mut sb, "BBBB");
+        let key = key_of("https://a.com", "ann");
+        assert!(
+            !transport
+                .all_ops()
+                .iter()
+                .any(|(k, v)| *k == key && v.is_null()),
+            "a login listed as passwordless is not published as a deletion"
+        );
+        assert!(!sa.records[&key].v.is_null());
+        assert!(lb.lock().contains(&ann), "the other device keeps the login");
+        assert!(
+            lb.lock().iter().any(|(_, u, _)| u == "cat"),
+            "one passwordless login does not stop the other logins from syncing"
+        );
+
+        let previous = sa.records[&key].v.clone();
+        lb.lock().iter_mut().find(|(_, u, _)| u == "ann").unwrap().2 = "changed-on-b".into();
+        cycle(&b, &mut sb, "BBBB");
+        cycle(&a, &mut sa, "AAAA");
+        assert_ne!(sa.records[&key].v, previous);
+        assert!(sa.unapplied.contains(&key));
+        assert!(!ea.names().iter().any(|name| name == "ac_passwords_replace"));
+        assert_eq!(
+            la.lock()
+                .iter()
+                .find(|(_, u, _)| u == "ann")
+                .map(|login| login.2.as_str()),
+            Some(""),
+            "a synced password is not written over the login that has none"
+        );
     }
 
     #[test]

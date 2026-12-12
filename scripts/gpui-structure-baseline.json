@@ -167,7 +167,6 @@
     "crates/ardia-state/src/sync_engine/scope.rs": 2216,
     "crates/ardia-state/src/tabs.rs": 620,
     "crates/ardia-sync/src/adapters/extensions.rs": 1029,
-    "crates/ardia-sync/src/adapters/passwords.rs": 605,
     "crates/ardia-sync/src/adapters/pinned/apply.rs": 1104,
     "crates/ardia-sync/src/adapters/pinned/open_tabs.rs": 1228,
     "crates/ardia-sync/src/adapters/pinned/small.rs": 1053,

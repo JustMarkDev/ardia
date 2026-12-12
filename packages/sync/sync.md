@@ -627,6 +627,11 @@ Saved passwords are Chrome's (its password manager).
   Chrome never clears undecryptable passwords when `--user-data-dir` is set, which ArdiaHost always sets), and the
   engine refuses to read at all with that feature on. A store error, the profile going away mid-read, no reply within
   30 s or a malformed entry all give `null`, so the cycle skips passwords and nothing is tombstoned.
+- **Passwordless logins.** Chrome can successfully read an empty stored password blob. Omitting that login from
+  a successful read would tell Sync to delete it on other devices. The engine returns `"passwordless": true`
+  without a password for these rows, excluding blocked sites and federated sign-ins. When the selected copy is
+  passwordless, Sync skips publishing or deleting that key and defers incoming changes to it. Other logins
+  continue syncing (#1933).
 - **Sealed for JS.** Plain passwords never reach JS (#241). The native read gives JS each login's
   origin, username, creation time and the password sealed with the sync key (AES-256-GCM, its
   own HKDF key, bound to origin and username). The nonce is an HMAC of the login and password,

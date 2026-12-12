@@ -25,6 +25,10 @@ inline void Cleanse(std::u16string& text) {
   text.assign(text.capacity(), u'\0');
   text.clear();
 }
+inline void Cleanse(std::string& text) {
+  text.assign(text.capacity(), '\0');
+  text.clear();
+}
 class Secret {
  public:
   Secret() = default;
@@ -151,7 +155,6 @@ T& StateFor(Profile* profile) {
   return static_cast<T&>(*slot);
 }
 }
-#define AC_PROFILE_CALL(name, ...)                         \
-  extern const ardia::Sensitive name##_sensitive;          \
-  const ardia::Sensitive name##_sensitive = __VA_ARGS__;   \
+#define AC_PROFILE_CALL(name, ...)                                                                   \
+  __VA_OPT__(extern const ardia::Sensitive name##_sensitive; const ardia::Sensitive name##_sensitive = __VA_ARGS__;) \
   void name(ardia::Call& call)

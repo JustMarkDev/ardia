@@ -69,13 +69,9 @@ bool TestReleaseAfter(Store store) {
 }
 
 bool Synced(const StoredCredential& credential) {
-#if BUILDFLAG(IS_WIN)
   return !credential.blocked_by_user &&
          (!credential.password_value.empty() ||
           !credential.federation_origin.IsValid());
-#else
-  return !credential.blocked_by_user && !credential.password_value.empty();
-#endif
 }
 
 size_t JSONBound(const Credentials& profile, const Credentials& account) {
