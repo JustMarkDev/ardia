@@ -77,6 +77,7 @@ pub fn page_surface_left(anchor: PageAnchor, surface: PageSurface, pane: f32, wi
 #[derive(Default)]
 pub struct SiteUi {
     expanded: RefCell<Option<(TabId, Expanded)>>,
+    controls_scroll: gpui::ScrollHandle,
     pub chosen_username: Option<(String, String)>,
     pub external_always: Option<(String, bool)>,
     pub device_selected: Option<(i32, usize)>,

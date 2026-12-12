@@ -729,7 +729,7 @@ pub fn site_controls_panel(
                 "Opens in",
                 choice.opens_in(),
                 choice.rule.is_some(),
-                Some(engine_menu(c, &tab.id)),
+                Some(site_menu_click(c, SiteMenu::Engine(tab.id.clone()))),
             ));
         }
         let auto_pip =
@@ -948,14 +948,22 @@ pub fn site_controls_panel(
             ))
             .into_any_element(),
     );
+    let content = div().flex().flex_col().pt(px(panel::INSET)).children(body);
     let panel = glass_panel("site-controls", c.look.glass, panel::RADIUS, p)
         .debug_selector(|| "site-controls".into())
         .w(px(SITE_PANEL_WIDTH))
+        .max_h(px(c.layout.height - place.top - panel::POPOVER_MARGIN))
         .flex()
         .flex_col()
-        .pt(px(panel::INSET))
         .text_color(p.text)
-        .children(body);
+        .child(
+            div()
+                .id("site-controls-scroll")
+                .min_h(px(0.))
+                .overflow_y_scroll()
+                .track_scroll(&ui.controls_scroll)
+                .child(content),
+        );
     div()
         .absolute()
         .left(px(place.left))
@@ -988,21 +996,6 @@ fn language_menu(c: &Chrome, tab: &TabId) -> Click {
         emit.send(
             Msg::Menu(Some((
                 MenuTarget::Site(SiteMenu::Languages(tab.clone())),
-                event.position(),
-            ))),
-            window,
-            cx,
-        )
-    })
-}
-
-fn engine_menu(c: &Chrome, tab: &TabId) -> Click {
-    let emit = c.emit.clone();
-    let tab = tab.clone();
-    Rc::new(move |event, window, cx| {
-        emit.send(
-            Msg::Menu(Some((
-                MenuTarget::Site(SiteMenu::Engine(tab.clone())),
                 event.position(),
             ))),
             window,
