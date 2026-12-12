@@ -9,6 +9,7 @@ pub mod chrome_look;
 pub mod client_frame;
 pub mod command_home;
 pub mod commands;
+mod control_pill_hide;
 pub mod dock_rails;
 pub mod forget;
 pub mod fresh_tab;
