@@ -16,9 +16,9 @@ export function DoneButton({ onDone, modifiers = [] }: { onDone: () => void; mod
   return <Button label={dismissWords.done} onPress={onDone} modifiers={[...doneModifiers, ...modifiers]} />;
 }
 
-export function DoneToolbarItem({ onDone }: { onDone: () => void }) {
+export function DoneToolbarItem({ onDone, sharedBackground = "automatic" }: { onDone: () => void; sharedBackground?: "automatic" | "hidden" }) {
   return (
-    <ToolbarItem placement={DONE_PLACEMENT}>
+    <ToolbarItem placement={DONE_PLACEMENT} sharedBackground={sharedBackground}>
       <DoneButton onDone={onDone} />
     </ToolbarItem>
   );
@@ -29,7 +29,7 @@ export function ExpoSettingsDone({ children }: { children: ReactNode }) {
     <Toolbar>
       {children}
       <Toolbar.Content>
-        <DoneToolbarItem onDone={closeSettings} />
+        <DoneToolbarItem onDone={closeSettings} sharedBackground="hidden" />
       </Toolbar.Content>
     </Toolbar>
   );

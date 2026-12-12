@@ -74,7 +74,7 @@ const TITLES: Record<SettingsRoute["page"], string> = {
   searchEngine: "Search Engine",
   browseForMe: "Browse for Me",
   pageSummary: "Pinch to Summarize",
-  siteSettings: "Site settings",
+  siteSettings: "Site Settings",
   filterLists: "Filter Lists",
   filterList: "Filter List",
   myFilters: "My Filters",

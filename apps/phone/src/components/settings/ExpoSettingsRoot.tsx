@@ -7,7 +7,7 @@ import { settingsRouteKey } from "../../state/settings/nav";
 import { neverBounces, contentMargins, modifierList, settingsChrome, settingsLayout, SettingsIconTile, settingsTint, settingsUIAvailable, useWarningInk } from "../ui";
 import { ExpoPaneLabel } from "./ExpoRowLabel";
 import { ExpoSettingsDone } from "./ExpoSettingsDone";
-import { visibleSettingsPanes, type SettingsPanePage } from "./settingsRootPanes";
+import { visibleSettingsPaneGroups, type SettingsPanePage } from "./settingsRootPanes";
 import { syncOffered } from "../../state/sync/offer";
 import { browseForMeOffered } from "../../state/browseForMe/store";
 import { pageSummariesSwitchable } from "../../state/pageSummary/enabled";
@@ -25,7 +25,8 @@ const PANE_SYSTEM_IMAGES: Record<SettingsPanePage, string> = {
 };
 
 const SYNC_TILE = 56;
-const TOP_SECTION_SPACING = 12;
+const SECTION_SPACING = 12;
+const PANE_ROW_EXTRA_HEIGHT = 4;
 
 const experimentalOffered = () => browseForMeOffered() || pageSummariesSwitchable();
 
@@ -34,19 +35,21 @@ export function ExpoSettingsRoot() {
     <ExpoSettingsDone>
       <Form modifiers={modifierList(navigationTitle(destinationWords.settings), navigationBarTitleDisplayMode("inline"), tint(PlatformColor("systemBlue")), settingsChrome(), neverBounces(), contentMargins({ edges: "top", length: settingsLayout.expoListTop }))}>
         {syncOffered() ? (
-          <Section modifiers={[listSectionSpacing(TOP_SECTION_SPACING)]}>
+          <Section modifiers={[listSectionSpacing(SECTION_SPACING)]}>
             <NavigationLink value={settingsRouteKey({ page: "sync" })}>
               <SyncRow />
             </NavigationLink>
           </Section>
         ) : null}
-        <Section>
-          {visibleSettingsPanes(experimentalOffered).map((pane) => (
-            <NavigationLink key={pane.page} value={settingsRouteKey({ page: pane.page })}>
-              <ExpoPaneLabel title={pane.title} systemImage={PANE_SYSTEM_IMAGES[pane.page]} tint={pane.tint} />
-            </NavigationLink>
-          ))}
-        </Section>
+        {visibleSettingsPaneGroups(experimentalOffered).map((group) => (
+          <Section key={group[0]!.page} modifiers={[listSectionSpacing(SECTION_SPACING)]}>
+            {group.map((pane) => (
+              <NavigationLink key={pane.page} value={settingsRouteKey({ page: pane.page })} modifiers={[padding({ vertical: PANE_ROW_EXTRA_HEIGHT / 2 })]}>
+                <ExpoPaneLabel title={pane.title} systemImage={PANE_SYSTEM_IMAGES[pane.page]} tint={pane.tint} />
+              </NavigationLink>
+            ))}
+          </Section>
+        ))}
       </Form>
     </ExpoSettingsDone>
   );

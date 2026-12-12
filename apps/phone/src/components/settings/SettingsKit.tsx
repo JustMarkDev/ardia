@@ -212,14 +212,13 @@ function BarGlass({ circle = false, children }: { circle?: boolean; children: Re
   );
 }
 
-function ClassicBarButton({ title, onPress, emphasized, enabled = true }: { title: string; onPress: () => void; emphasized?: boolean; enabled?: boolean }) {
+function ClassicBarButton({ title, onPress, emphasized, plain, enabled = true }: { plain?: boolean; title: string; onPress: () => void; emphasized?: boolean; enabled?: boolean }) {
   const theme = useTheme();
   const paint = barInk(theme.dark);
+  const label = <Text style={[font.body, emphasized ? styles.bold : styles.barLabel, { color: enabled ? paint.tint : theme.tertiaryLabel }]}>{title}</Text>;
   return (
     <Press kind="text" label={title} disabled={!enabled} onPress={onPress} style={styles.barButton}>
-      <BarGlass>
-        <Text style={[font.body, emphasized ? styles.bold : styles.barLabel, { color: enabled ? paint.tint : theme.tertiaryLabel }]}>{title}</Text>
-      </BarGlass>
+      {plain ? <View style={styles.barCapsule}>{label}</View> : <BarGlass>{label}</BarGlass>}
     </Press>
   );
 }
@@ -417,7 +416,7 @@ const styles = StyleSheet.create({
   title: { maxWidth: settingsLayout.titleWidth, textAlign: "center" },
   back: slotAround(settingsLayout.barControl),
   barButton: { minHeight: settingsLayout.barControl, justifyContent: "center" },
-  barCapsule: { height: settingsLayout.barControl, minWidth: settingsLayout.barControl, borderRadius: settingsLayout.barControl / 2, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: settingsLayout.barCapsuleSide, alignItems: "center", justifyContent: "center" },
+  barCapsule: { borderColor: "transparent", height: settingsLayout.barControl, minWidth: settingsLayout.barControl, borderRadius: settingsLayout.barControl / 2, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: settingsLayout.barCapsuleSide, alignItems: "center", justifyContent: "center" },
   barCircle: { width: settingsLayout.barControl, height: settingsLayout.barControl, borderRadius: settingsLayout.barControl / 2, borderWidth: StyleSheet.hairlineWidth, alignItems: "center", justifyContent: "center" },
   barLabel: { fontWeight: "600" },
   bold: { fontWeight: "600" },

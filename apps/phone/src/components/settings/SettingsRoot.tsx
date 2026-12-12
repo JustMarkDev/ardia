@@ -18,7 +18,7 @@ export function SettingsRoot({ sidebar = false, selected = null }: { sidebar?: b
       title={destinationWords.settings}
       mediumAppBar={material && !sidebar}
       onClose={material ? requestCloseSettings : undefined}
-      trailing={material ? undefined : <BarButton title={dismissWords.done} emphasized onPress={requestCloseSettings} />}
+      trailing={material ? undefined : <BarButton title={dismissWords.done} plain emphasized onPress={requestCloseSettings} />}
     >
       {syncOffered() ? (
         <Group>

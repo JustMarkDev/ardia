@@ -6541,6 +6541,10 @@ Whole stack (`SettingsView.swift`):
 - Presentation: main uses a plain `.sheet(item:)` from `RootView`, with no presentation modifiers. On iPhone ours is
   Expo UI's `BottomSheet` with none either (`ExpoSettingsSheet`): system detent, corners, drag to dismiss and
   scaled-back page; Done and a drag both close Settings through `onIsPresentedChange`.
+- Done appears at the root of the Settings sheet. Pushed pages keep their Back button. On iPhone,
+  `ExpoSettingsDone.tsx` passes `sharedBackground="hidden"` to the toolbar item. Our `@expo/ui` patch maps
+  it to SwiftUI's `.sharedBackgroundVisibility(.hidden)`, leaving the blue label and its tap area intact.
+  Archive and Library keep the capsule. Android's Glass and Classic layouts also show Done as plain text.
 - Every page a screen links to is drawn whole before the tap, so a push slides in with its title and rows from the
   first frame (#4066; a title-only placeholder slid in empty for about 380 ms). A page drawn early touches no
   network and no site data: its mount work (refreshes, `settings_panes_opened`) runs through `useWhenOpened` each
@@ -6561,11 +6565,18 @@ in Material with it on.
 1. Sync card: `NavigationLink` to Sync; `SettingsIconTile("macbook.and.iphone", sync blue, baseSide 56)` beside a
    headline title and a subheadline secondary status (`.contentTransition(.opacity)`), 6 pt vertical padding, 14 pt
    gap, one accessibility element. First, as the account comes first in iOS Settings.
-2. The panes, one section, each a `NavigationLink` with a Mac-style tile (`SettingsRowLabel`, 29 pt) and its title
-   only: General (`gearshape.fill`, neutral, the Mac's gray), Tabs (`square.on.square.fill`, orange), Appearance
-   (`circle.lefthalf.filled`, #5856D6, the Mac's indigo), Search (`magnifyingglass`, blue), Site settings (`globe`,
-   #30B0C7, the Mac's teal) and Experimental (`sparkles`, purple, only when Browse for Me or Pinch to Summarize is
-   offered). Tiles appear only here, as on the Mac they appear only in the sidebar.
+2. The panes, in three sections with no headers (`SETTINGS_ROOT_GROUPS` in `settingsRootPanes.ts`, 2026-12-13),
+   each a `NavigationLink` with a Mac-style tile (`SettingsRowLabel`, 29 pt), its title only, and 2 pt of extra
+   padding above and below, so each row is 4 pt taller than the system's:
+   - General (`gearshape.fill`, neutral, the Mac's gray), Passwords (`key.fill`, green), Tabs
+     (`square.on.square.fill`, orange);
+   - Appearance (`circle.lefthalf.filled`, #5856D6, the Mac's indigo), Search (`magnifyingglass`, blue), Picture in
+     Picture (`pip.fill`, green, only when offered);
+   - Site Settings (`globe`, #30B0C7, the Mac's teal), Experimental (`sparkles`, purple, only when Browse for Me or
+     Pinch to Summarize is offered).
+
+   A pane that isn't offered leaves its section, and a section left empty isn't drawn. Android's Settings root uses
+   the same three groups in both designs. Tiles appear only here, as on the Mac they appear only in the sidebar.
 Each pane (`ExpoSettingsPanes.tsx`) is a `Form` of plain rows: the title, with a footnote description in secondary
 under it where the Mac has one, no icon tile. Titles and section headers use the Mac's sentence case.
 - General: "Default browser" (when offered), "Links" (Open app links in), "Privacy" (Clear browsing data, Share

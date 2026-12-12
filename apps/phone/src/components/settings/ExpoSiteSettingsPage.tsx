@@ -21,7 +21,7 @@ const FILL = Number.MAX_SAFE_INTEGER;
 export function ExpoSiteSettingsPage() {
   const opened = useContext(SettingsPageOpenedContext);
   return (
-    <Form modifiers={modifierList(navigationTitle("Site settings"), navigationBarTitleDisplayMode("inline"), tint(PlatformColor("systemBlue")), settingsChrome(), neverBounces(), contentMargins({ edges: "top", length: settingsLayout.expoListTop }))}>
+    <Form modifiers={modifierList(navigationTitle("Site Settings"), navigationBarTitleDisplayMode("inline"), tint(PlatformColor("systemBlue")), settingsChrome(), neverBounces(), contentMargins({ edges: "top", length: settingsLayout.expoListTop }))}>
       <ExpoSiteSettingsSections />
       {opened ? <AllowedSites /> : null}
     </Form>

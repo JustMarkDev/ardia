@@ -28,7 +28,7 @@ import { refreshPageSummariesEnabled, usePageSummariesEnabled } from "../../stat
 import { settingsTint, type SymbolName } from "../ui";
 import { CheckRow } from "./AppearancePage";
 import { Group, NavRow, PickerRow, SettingsPage, ToggleRow } from "./SettingsKit";
-import { visibleSettingsPanes, type SettingsPanePage } from "./settingsRootPanes";
+import { visibleSettingsPaneGroups, type SettingsPanePage } from "./settingsRootPanes";
 import { useUpdateDot } from "../../state/appUpdate/store";
 
 const PANE_ICONS: Record<SettingsPanePage, SymbolName> = {
@@ -54,14 +54,18 @@ const APP_LINKS = [
 const INTERVALS = (Object.keys(AUTO_ARCHIVE_INTERVALS) as AutoArchiveInterval[]).map((id) => ({ id, title: autoArchiveTitle(id) }));
 
 export function SettingsPaneList({ sidebar, selected, onSelect }: { sidebar: boolean; selected: SettingsCategory | null; onSelect: (page: SettingsCategory) => void }) {
-  const panes = visibleSettingsPanes(experimentalPaneOffered);
+  const groups = visibleSettingsPaneGroups(experimentalPaneOffered);
   const updateDot = useUpdateDot();
   return (
-    <Group>
-      {panes.map((pane, index) => (
-        <NavRow key={pane.page} title={pane.title} icon={PANE_ICONS[pane.page]} tint={settingsTint[pane.tint]} dot={pane.page === "general" && updateDot} chevron={!sidebar} selected={sidebar ? pane.page === selected : undefined} divider={index < panes.length - 1} onPress={() => onSelect(pane.page)} />
+    <>
+      {groups.map((panes) => (
+        <Group key={panes[0]!.page}>
+          {panes.map((pane, index) => (
+            <NavRow key={pane.page} title={pane.title} icon={PANE_ICONS[pane.page]} tint={settingsTint[pane.tint]} dot={pane.page === "general" && updateDot} chevron={!sidebar} selected={sidebar ? pane.page === selected : undefined} divider={index < panes.length - 1} onPress={() => onSelect(pane.page)} />
+          ))}
+        </Group>
       ))}
-    </Group>
+    </>
   );
 }
 

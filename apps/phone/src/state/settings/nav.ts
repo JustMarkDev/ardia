@@ -185,7 +185,7 @@ export function settingsRouteFromKey(key: string): SettingsRoute | null {
 export const settingsPath = (stack: readonly SettingsRoute[]): string[] => stack.slice(1).map(settingsRouteKey);
 
 const LINKED_PAGES: Partial<Record<SettingsRoute["page"], readonly SettingsRoute["page"][]>> = {
-  root: ["sync", "general", "passwords", "tabs", "pictureInPicture", "appearance", "search", "siteSettings", "experimental"],
+  root: ["sync", "general", "passwords", "tabs", "appearance", "search", "pictureInPicture", "siteSettings", "experimental"],
   general: ["defaultBrowser", "clearData", "whatsSent", "about"],
   passwords: ["sync"],
   appearance: ["theme", "appIcon"],
