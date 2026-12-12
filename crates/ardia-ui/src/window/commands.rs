@@ -663,7 +663,7 @@ impl BrowserWindowView {
                 crate::omnibox::organize::Run::Menu(entries) => {
                     if !entries.is_empty() {
                         crate::popovers::context_menu::show_native(
-                            &self.host, &self.emit, &entries, window, cx,
+                            &self.host, &self.emit, None, &entries, window, cx,
                         );
                     }
                 }

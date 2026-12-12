@@ -161,6 +161,130 @@ pub fn url_bar_menu(
     sections(vec![first, second])
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaneMenu {
+    pub tab: TabId,
+    pub window: ardia_state::WindowId,
+    pub active: bool,
+    pub history: Option<super::nav_buttons::History>,
+    pub loading: Option<bool>,
+    pub site_controls: bool,
+    pub popups: bool,
+}
+
+impl PaneMenu {
+    pub fn current(&self, host: &dyn crate::UiHost) -> bool {
+        self.resolve(&host.store().snapshot(), host).is_some()
+    }
+
+    fn resolve<'a>(
+        &self,
+        state: &'a BrowserState,
+        host: &dyn crate::UiHost,
+    ) -> Option<(&'a ardia_state::tabs::Tab, bool)> {
+        let tab = state.tab(self.tab.as_str())?;
+        let active = state.active_tab(self.window.as_str())?;
+        state.split_of(self.tab.as_str())?;
+        if tab.window_id != self.window
+            || self.active != (active.id == self.tab)
+            || self.site_controls == tab.shows_new_tab()
+        {
+            return None;
+        }
+        if self.popups
+            && host
+                .site_page(&self.tab)
+                .is_none_or(|page| page.popups.is_empty())
+        {
+            return None;
+        }
+        let to_new_tab = self.history.is_some() && host.back_to_new_tab(&self.tab);
+        if let Some(history) = self.history {
+            let shown = host.new_tab_shown(&self.tab);
+            if history != super::nav_buttons::history_with(state, tab, to_new_tab, shown)
+                || self.loading != super::toolbar::reload_enabled(tab).then_some(tab.live.loading)
+            {
+                return None;
+            }
+        }
+        Some((tab, to_new_tab))
+    }
+}
+
+pub fn pane_toolbar_menu(c: &crate::window::chrome::Chrome, menu: &PaneMenu) -> Vec<MenuEntry> {
+    use super::nav_buttons;
+    use super::toolbar::{BLOCKED_POPUPS, tabs_toggle_icon};
+    use ardia_state::Action::ActivateTab;
+    use ardia_state::windows::Popover::{BlockedPopups, SiteControls};
+    let id = &menu.tab;
+    let Some((tab, to_new_tab)) = menu.resolve(c.state, c.host.as_ref()) else {
+        return Vec::new();
+    };
+    let split = split_menu(c.state, &c.window.id, id);
+    let item = |key, title, icon| {
+        let mut item = MenuItem::new(key, title).icon(icon);
+        if !menu.active {
+            item = item.msg(Msg::Store(ActivateTab { tab: id.clone() }));
+        }
+        item
+    };
+    let page_item = |key, title, icon| item(key, title, icon).msg(Msg::FocusPanePage);
+    let mut page = Vec::new();
+    if menu.history.is_some() {
+        let edit = item("editAddress", "Edit Address", Icon::Pencil);
+        page.push(edit.msg(Msg::EditPaneAddress).entry());
+    }
+    if menu.site_controls {
+        let site = page_item("siteControls", "Site Controls", Icon::Sliders);
+        page.push(site.msg(Msg::TogglePopover(SiteControls)).entry());
+    }
+    if menu.popups {
+        let blocked = page_item("popups", BLOCKED_POPUPS, Icon::PopupBlocked);
+        page.push(blocked.msg(Msg::TogglePopover(BlockedPopups)).entry());
+    }
+    let Some(history) = menu.history else {
+        return sections(vec![page, split]);
+    };
+    let title = if history.back_closes {
+        "Close Tab and Go Back"
+    } else {
+        "Go Back"
+    };
+    let mut back = page_item("back", title, Icon::ChevronLeft)
+        .enabled(history.back)
+        .shortcut(hint(c.state, "back"));
+    back.msgs
+        .extend(nav_buttons::back_msgs(c.state, tab, to_new_tab));
+    let forward = page_item("forward", "Go Forward", Icon::ChevronRight)
+        .enabled(history.forward)
+        .shortcut(hint(c.state, "forward"))
+        .msg(Msg::Forward(id.clone()));
+    let loading = tab.live.loading;
+    let reload = if loading {
+        page_item("stop", "Stop", Icon::XMark)
+    } else {
+        page_item("reload", "Reload", Icon::Reload).shortcut(hint(c.state, "reload"))
+    }
+    .enabled(menu.loading.is_some())
+    .msg(nav_buttons::reload_click(tab, loading, false, false));
+    if c.state.settings.show_sidebar_button {
+        let shown = c.layout.sidebar.is_some() || c.layout.strip.is_some();
+        let title = if shown { "Hide Tabs" } else { "Show Tabs" };
+        page.push(
+            MenuItem::new("toggleSidebar", title)
+                .icon(tabs_toggle_icon(c.state, c.window.id.as_str()))
+                .shortcut(hint(c.state, "toggleSidebar"))
+                .msg(Msg::command("toggleSidebar"))
+                .entry(),
+        );
+    }
+    sections(vec![
+        vec![back.entry(), forward.entry(), reload.entry()],
+        page,
+        split,
+    ])
+}
+
 pub fn split_menu(
     state: &BrowserState,
     window: &ardia_state::WindowId,
@@ -298,11 +422,13 @@ pub fn split_menu(
         .entry();
     let close = MenuItem::new("close", "Close Pane")
         .icon(Icon::XMark)
+        .msg(Msg::RestoreMenuFocus)
         .msg(Msg::CloseTab(tab.clone()))
         .entry();
     let close_split = MenuItem::new("closeSplit", "Close Split View")
         .icon(Icon::XMark)
         .msg(Msg::Count("split_view_closes"))
+        .msg(Msg::RestoreMenuFocus)
         .msg(store(Action::CloseTabs {
             tabs: split.tab_ids(),
             last_closes_window: false,

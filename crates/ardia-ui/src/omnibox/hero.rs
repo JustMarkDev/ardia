@@ -273,7 +273,7 @@ impl BrowserWindowView {
                 if native {
                     let entries = crate::omnibox::view::add_menu_entries(&state, &self.window_id);
                     crate::popovers::context_menu::show_native(
-                        &self.host, &self.emit, &entries, window, cx,
+                        &self.host, &self.emit, None, &entries, window, cx,
                     );
                 }
                 self.panel.add_menu = if native { None } else { at };

@@ -111,7 +111,7 @@ fn active_pane(c: &Chrome) -> Option<PaneBar> {
         .find(|(tab, _)| *tab == active.id)?;
     Some(PaneBar {
         rect,
-        bar: lower_pane_bar(c.state, c.layout.toolbar, rect.y),
+        bar: lower_pane_bar(c, active, rect),
     })
 }
 

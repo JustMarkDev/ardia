@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::content::toolbar_menus;
 use crate::host::{NativeMenuItem, UiHost};
 use crate::look::Palette;
 use crate::msg::{Emit, MenuTarget, Msg};
@@ -486,17 +487,12 @@ pub fn menu_entries(c: &Chrome, target: &MenuTarget) -> Option<Vec<MenuEntry>> {
                 entries
             }
         }
-        MenuTarget::Reload(tab) => crate::content::toolbar_menus::reload_menu(
-            state,
-            tab,
-            crate::site::menus::reload_blocker(c, tab),
-        ),
-        MenuTarget::SplitPane(tab) => {
-            crate::content::toolbar_menus::split_menu(state, &window.id, tab)
+        MenuTarget::Reload(tab) => {
+            toolbar_menus::reload_menu(state, tab, crate::site::menus::reload_blocker(c, tab))
         }
-        MenuTarget::UrlBar(tab, paste) => {
-            crate::content::toolbar_menus::url_bar_menu(state, tab, paste.as_ref())
-        }
+        MenuTarget::SplitPane(tab) => toolbar_menus::split_menu(state, &window.id, tab),
+        MenuTarget::PaneToolbar(menu) => toolbar_menus::pane_toolbar_menu(c, menu),
+        MenuTarget::UrlBar(tab, paste) => toolbar_menus::url_bar_menu(state, tab, paste.as_ref()),
         MenuTarget::DownloadsButton => {
             crate::popovers::downloads::downloads_button_menu(state, &window.id)
         }
@@ -690,6 +686,7 @@ pub fn native_menu(entries: &[MenuEntry]) -> NativeMenu {
 pub fn show_native(
     host: &Arc<dyn UiHost>,
     emit: &Emit,
+    target: Option<&MenuTarget>,
     entries: &[MenuEntry],
     window: &mut Window,
     cx: &mut App,
@@ -697,6 +694,10 @@ pub fn show_native(
     let NativeMenu { items, picks } = native_menu(entries);
     let Some(reply) = host.show_menu(items) else {
         return false;
+    };
+    let pane = match target {
+        Some(MenuTarget::PaneToolbar(menu)) => Some((menu.clone(), host.clone())),
+        _ => None,
     };
     let hold = crate::window::hover_hold::native_menu_hold(window.window_handle().window_id());
     let emit = emit.clone();
@@ -706,7 +707,7 @@ pub fn show_native(
             let answer = reply.await;
             drop(hold);
             let msgs = match answer {
-                Ok(Some(chosen)) => {
+                Ok(Some(chosen)) if pane.is_none_or(|(menu, host)| menu.current(host.as_ref())) => {
                     let msgs = picks.get(&chosen).cloned();
                     if msgs.is_some() {
                         crate::press_telemetry::note_menu_pick(&chosen);
@@ -746,7 +747,7 @@ pub fn target_entries(c: &Chrome, target: &MenuTarget) -> Option<Vec<MenuEntry>>
 
 pub fn present_native(c: &Chrome, target: &MenuTarget, window: &mut Window, cx: &mut App) -> bool {
     match target_entries(c, target) {
-        Some(entries) => show_native(c.host, c.emit, &entries, window, cx),
+        Some(entries) => show_native(c.host, c.emit, Some(target), &entries, window, cx),
         None => false,
     }
 }
@@ -785,7 +786,7 @@ pub fn entries_menu_with(
 }
 
 pub fn takes_keyboard_focus(target: &MenuTarget) -> bool {
-    *target == MenuTarget::App
+    matches!(target, MenuTarget::App | MenuTarget::PaneToolbar(_))
 }
 
 struct CachedMenu {
@@ -866,6 +867,7 @@ fn reads_outside_state(target: &MenuTarget) -> bool {
     matches!(
         target,
         MenuTarget::Site(_)
+            | MenuTarget::PaneToolbar(_)
             | MenuTarget::CastSource(_)
             | MenuTarget::CastRoutes
             | MenuTarget::Extensions
@@ -1349,9 +1351,7 @@ pub fn take_focus_back(window: gpui::WindowId) -> Option<FocusBack> {
 }
 
 pub fn forget_focus_back(window: gpui::WindowId) {
-    FOCUS_BACK.with_borrow_mut(|back| {
-        back.remove(&window);
-    });
+    drop(take_focus_back(window));
 }
 
 #[cfg(test)]

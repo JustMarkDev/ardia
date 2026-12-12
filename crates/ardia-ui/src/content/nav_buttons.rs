@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use crate::content::load_fill::ease_enter;
-use crate::content::toolbar::ToolbarInk;
+use crate::content::toolbar::{ToolbarInk, reload_enabled};
 use crate::host::UiHost;
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
@@ -614,7 +614,7 @@ pub fn reload_click(tab: &Tab, loading: bool, platform: bool, shift: bool) -> Ms
 }
 
 pub fn reload_middle_click(tab: &Tab, platform: bool, shift: bool, alt: bool) -> Vec<Msg> {
-    if tab.url.is_empty() {
+    if !reload_enabled(tab) {
         return Vec::new();
     }
     let background = open_mode_for(platform, shift, alt, true) == OpenMode::Background;
@@ -671,7 +671,7 @@ impl RenderOnce for ReloadButton {
             window.request_animation_frame();
         }
         let (reload, stop) = reload_poses(loading, since);
-        let enabled = self.tab.as_ref().is_some_and(|tab| !tab.url.is_empty());
+        let enabled = self.tab.as_deref().is_some_and(reload_enabled);
         let color = if enabled {
             self.ink.icon
         } else {

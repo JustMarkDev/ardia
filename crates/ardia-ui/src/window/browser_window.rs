@@ -55,6 +55,8 @@ use crate::window::panes::{CardSpec, ChromeSource, PaneSlot, SidebarSpec};
 use crate::window::profile_pager::{PagerOutcome, ProfilePager, neighbour_backdrop};
 use crate::window::retiring_page::{RETIRING_SUFFIX, retiring_slot, retiring_swap, shows_retiring};
 
+mod menu_focus;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Destination {
     Active,
@@ -1657,6 +1659,9 @@ impl BrowserWindowView {
                     None => self.run_command(&command, window, cx),
                 }
             }
+            Msg::RestoreMenuFocus => self.restore_menu_focus(window, cx),
+            Msg::FocusPanePage => self.focus_pane_page(window, cx),
+            Msg::EditPaneAddress => self.edit_pane_address(window, cx),
             Msg::OpenCommandPanel { new_tab, text } => self.open_panel(new_tab, text, window, cx),
             Msg::PickSuggestion(index) => {
                 self.panel_msg(crate::omnibox::PanelMsg::Pick(index), window, cx)
@@ -5394,15 +5399,8 @@ impl BrowserWindowView {
         crate::sidebar::motion_clock::note_still(cx.reduce_motion());
         crate::primitives::retired_images::drain_retired(cx);
         if self.ui.menu.is_none()
-            && let Some((menu_focus, back)) =
-                crate::popovers::context_menu::take_focus_back(window.window_handle().window_id())
-            && crate::popovers::context_menu::gives_focus_back(
-                &menu_focus,
-                window.focused(cx).as_ref(),
-                window,
-            )
+            && let Some(target) = self.take_menu_focus_target(window, cx)
         {
-            let target = back.unwrap_or_else(|| self.focus.clone());
             window.defer(cx, move |window, cx| window.focus(&target, cx));
         }
         self.ui.live_feed = crate::live::feed::for_host(self.host.as_ref(), cx);
