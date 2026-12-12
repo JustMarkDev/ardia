@@ -40,7 +40,7 @@ export function ExpoPasswordsPage() {
     <Form modifiers={modifierList(...page, settingsChrome(), neverBounces(), contentMargins({ edges: "top", length: settingsLayout.expoListTop }))}>
       {view === "ready" && state ? (
         <>
-          <Section footer={<Text>{state.providerEnabled ? COPY.footerOn : COPY.footerOff}</Text>}>
+          <Section footer={<Text>{COPY.fillFooter}</Text>}>
             <Toggle isOn={state.providerEnabled} onIsOnChange={(on) => void setPasswordsFill(on)} modifiers={modifierList(settingsSwitchStyle())}>
               <ExpoRowText title={COPY.autofill} description={passwordsReadyLine(state)} />
             </Toggle>

@@ -39,17 +39,16 @@ export function passwordsLeftCopy(platform: "android" | "ios"): PasswordsLeftCop
     : { title: "Passwords Are Still on This Phone", footer: "Ardia couldn’t remove your desktop’s passwords from this phone. Removing them also turns off filling passwords from your desktop.", action: "Remove Passwords" };
 }
 
-export type PasswordsCopy = { title: string; autofill: string; on: string; off: string; footerOff: string; footerOn: string; offerToSave: string; offerToSaveFooter: string; clearNeverSaved: string; syncOffTitle: string; syncOffDetail: string; syncUnavailableDetail: string; setUpSync: string; unsupportedTitle: string; unsupportedDetail: string; unreadDetail: string };
+export type PasswordsCopy = { title: string; autofill: string; on: string; off: string; fillFooter: string; offerToSave: string; offerToSaveFooter: string; clearNeverSaved: string; syncOffTitle: string; syncOffDetail: string; syncUnavailableDetail: string; setUpSync: string; unsupportedTitle: string; unsupportedDetail: string; unreadDetail: string };
 
 export function passwordsCopy(platform: "android" | "ios"): PasswordsCopy {
   const common = { title: "Passwords", autofill: "AutoFill Passwords", on: "On", off: "Off", offerToSave: "Offer to Save Passwords", clearNeverSaved: "Clear Never-Saved Sites", syncOffTitle: "Sync Is Off", setUpSync: "Set Up Sync", unsupportedTitle: "Passwords Unavailable", unreadDetail: "Password settings aren’t available yet. If this continues, reopen Passwords to try again." };
   return platform === "ios"
     ? {
         ...common,
-        offerToSaveFooter: "After you sign in to a site in Ardia, it offers to save or update the password, and it syncs to your Mac. Never in private tabs.",
+        offerToSaveFooter: "Saved passwords sync to your Mac. No prompts in private tabs.",
         autofill: "Fill Passwords from Your Mac",
-        footerOff: "Fills passwords saved on your Mac into Ardia’s tabs after Face ID or your passcode. Tap the password suggestion above the keyboard or choose Fill Password in the page menu.",
-        footerOn: "Passwords from every profile you sync fill only in Ardia’s tabs, private ones too, after Face ID or your passcode. Tap the password suggestion above the keyboard or choose Fill Password in the page menu.",
+        fillFooter: "Only in Ardia, including private tabs. Requires Face ID or your passcode.",
         syncOffDetail: "Turn on Sync to fill passwords saved on your Mac in Ardia’s tabs.",
         syncUnavailableDetail: "Passwords come from your Mac through Sync, which isn’t available on this iPhone.",
         unsupportedDetail: "Filling passwords from your Mac isn’t supported on this iPhone.",
@@ -57,9 +56,8 @@ export function passwordsCopy(platform: "android" | "ios"): PasswordsCopy {
     : {
         ...common,
         autofill: "Fill Passwords from Your Desktop",
-        offerToSaveFooter: "After you sign in to a site in Ardia, it offers to save or update the password, and it syncs to your desktop. Never in private tabs.",
-        footerOff: "Fills passwords saved on your desktop into Ardia’s tabs, after your fingerprint, face or screen lock. Other apps and browsers keep their own AutoFill.",
-        footerOn: "Passwords from every synced profile on your desktop fill in Ardia’s tabs, private ones too, after your fingerprint, face or screen lock. Ardia never offers them to other apps.",
+        offerToSaveFooter: "Saved passwords sync to your desktop. No prompts in private tabs.",
+        fillFooter: "Only in Ardia, including private tabs. Requires biometrics or your screen lock.",
         syncOffDetail: "Turn on Sync to fill passwords saved on your desktop in Ardia’s tabs.",
         syncUnavailableDetail: "Passwords come from your desktop through Sync, which isn’t available in this build.",
         unsupportedDetail: "Filling passwords from your desktop isn’t supported on this phone.",
@@ -67,24 +65,13 @@ export function passwordsCopy(platform: "android" | "ios"): PasswordsCopy {
 }
 
 export function passwordsReadyLine(state: PasswordsState, platform: "android" | "ios" = "ios"): string {
-  if (platform === "android") {
-    if (state.leftOnPhone) return "Passwords are still on this phone. Remove them below.";
-    if (state.saveFailed) return "Ardia couldn’t save this setting, so filling is still off. Try again.";
-    if (state.offNotSaved) return "Ardia couldn’t save this setting. Passwords stay off, and Ardia keeps trying to save it.";
-    if (state.needsScreenLock) return "Set a screen lock on this phone to fill passwords.";
-    if (state.lockUnavailable) return "Your fingerprint and screen lock can’t be checked right now. Try again later.";
-    if (!state.providerEnabled) return "Fills only in Ardia’s own tabs.";
-    if (state.count === 0) return "No passwords from your desktop yet.";
-    return state.count === 1 ? "1 password from your desktop is ready." : `${state.count.toLocaleString("en-US")} passwords from your desktop are ready.`;
-  }
-  if (state.leftOnPhone) return "Passwords are still on this iPhone. Remove them in Sync settings.";
+  const ios = platform === "ios";
+  if (state.leftOnPhone) return ios ? "Passwords are still on this iPhone. Remove them in Sync settings." : "Passwords are still on this phone. Remove them below.";
   if (state.saveFailed) return "Ardia couldn’t save this setting, so filling is still off. Try again.";
   if (state.offNotSaved) return "Ardia couldn’t save this setting. Passwords stay off, and Ardia keeps trying to save it.";
-  if (state.needsScreenLock) return "Set a passcode on this iPhone to fill passwords.";
-  if (state.lockUnavailable) return "Face ID and your passcode can’t be checked right now. Try again later.";
-  if (!state.providerEnabled) return "Fills only in Ardia’s own tabs.";
-  if (state.count === 0) return "No passwords from your Mac yet.";
-  return state.count === 1 ? "1 password from your Mac is ready." : `${state.count.toLocaleString("en-US")} passwords from your Mac are ready.`;
+  if (state.needsScreenLock) return ios ? "Set a passcode on this iPhone to fill passwords." : "Set a screen lock on this phone to fill passwords.";
+  if (state.lockUnavailable) return ios ? "Face ID and your passcode can’t be checked right now. Try again later." : "Your fingerprint and screen lock can’t be checked right now. Try again later.";
+  return "";
 }
 
 export const passwordsTelemetry = (state: PasswordsState | null, syncEnabled: boolean) =>

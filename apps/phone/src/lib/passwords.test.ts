@@ -25,22 +25,23 @@ test("Password controls require Sync and confirmed support", () => {
   assert.equal(passwordsView(null, true, true), "unread");
 });
 
-test("the ready line counts what the phone can fill, and explains in-app filling while it is off", () => {
-  assert.equal(passwordsReadyLine({ supported: true, providerEnabled: false, count: 0 }), "Fills only in Ardia’s own tabs.");
+test("the switch shows no subtitle on a routine state, and keeps every warning", () => {
+  assert.equal(passwordsReadyLine({ supported: true, providerEnabled: false, count: 0 }), "");
+  assert.equal(passwordsReadyLine({ supported: true, providerEnabled: true, count: 0 }), "");
   assert.equal(passwordsReadyLine({ supported: true, providerEnabled: false, count: 0, needsScreenLock: true }), "Set a passcode on this iPhone to fill passwords.");
   assert.match(passwordsReadyLine({ supported: true, providerEnabled: false, count: 0, saveFailed: true }), /couldn’t save this setting, so filling is still off/);
   assert.match(passwordsReadyLine({ supported: true, providerEnabled: false, count: 0, offNotSaved: true }), /Passwords stay off/);
   assert.match(passwordsReadyLine({ supported: true, providerEnabled: false, count: 0, lockUnavailable: true }), /Face ID and your passcode can’t be checked right now/);
-  assert.equal(passwordsReadyLine({ supported: true, providerEnabled: true, count: 1 }), "1 password from your Mac is ready.");
-  assert.equal(passwordsReadyLine({ supported: true, providerEnabled: true, count: 1200 }), "1,200 passwords from your Mac are ready.");
+  assert.equal(passwordsReadyLine({ supported: true, providerEnabled: true, count: 1 }), "");
+  assert.equal(passwordsReadyLine({ supported: true, providerEnabled: true, count: 1200 }), "");
+  assert.equal(passwordsReadyLine({ supported: true, providerEnabled: false, count: 0, leftOnPhone: true }), "Passwords are still on this iPhone. Remove them in Sync settings.");
 });
 
-test("Android's switch says what it fills and asks for a screen lock when there is none", () => {
-  assert.equal(passwordsReadyLine({ supported: true, providerEnabled: false, count: 0 }, "android"), "Fills only in Ardia’s own tabs.");
+test("Android's switch has no subtitle on a routine state and asks for a screen lock when there is none", () => {
+  assert.equal(passwordsReadyLine({ supported: true, providerEnabled: false, count: 0 }, "android"), "");
+  assert.equal(passwordsReadyLine({ supported: true, providerEnabled: true, count: 0 }, "android"), "");
   assert.equal(passwordsReadyLine({ supported: true, providerEnabled: true, count: 0, needsScreenLock: true }, "android"), "Set a screen lock on this phone to fill passwords.");
-  assert.equal(passwordsReadyLine({ supported: true, providerEnabled: true, count: 2 }, "android"), "2 passwords from your desktop are ready.");
-  assert.match(passwordsCopy("android").footerOn, /every synced profile/);
-  assert.match(passwordsCopy("android").footerOn, /never offers them to other apps/);
+  assert.equal(passwordsReadyLine({ supported: true, providerEnabled: true, count: 2 }, "android"), "");
 });
 
 test("Android says when a switch-off could not remove what this phone holds, and offers the retry instead of turning on", () => {
@@ -161,16 +162,19 @@ test("a refresh that fails keeps the known leftover state, and one that reads a 
   assert.equal(passwordsAfterRefresh({ state: null, leftByStop: true }, null).leftByStop, true);
 });
 
-test("the phones describe in-app filling and their own authentication", () => {
+test("the phones describe in-app filling and their own authentication in brief footers", () => {
   const ios = passwordsCopy("ios");
-  assert.match(ios.footerOff, /password suggestion above the keyboard/);
-  assert.match(ios.footerOff, /choose Fill Password in the page menu/i);
-  assert.match(ios.footerOn, /only in Ardia’s tabs, private ones too, after Face ID or your passcode/);
-  assert.doesNotMatch(ios.footerOff + ios.footerOn, /Safari|other apps|Settings/);
-  assert.equal(ios.autofill, "Fill Passwords from Your Mac");
   const android = passwordsCopy("android");
+  assert.equal(ios.autofill, "Fill Passwords from Your Mac");
   assert.equal(android.autofill, "Fill Passwords from Your Desktop");
-  assert.doesNotMatch(android.footerOff + android.footerOn, /iPhone|Face ID|Safari/);
+  assert.match(ios.fillFooter, /Face ID or your passcode/);
+  assert.match(android.fillFooter, /biometrics or your screen lock/);
+  assert.match(ios.offerToSaveFooter, /sync to your Mac/);
+  assert.match(android.offerToSaveFooter, /sync to your desktop/);
+  for (const copy of [ios, android]) {
+    assert.match(copy.fillFooter, /Only in Ardia, including private tabs/);
+    assert.match(copy.offerToSaveFooter, /No prompts in private tabs/);
+  }
 });
 
 test("a state that leaves leftOnPhone out, as one read from the module after a clean removal is, clears a Stop Syncing's row", () => {

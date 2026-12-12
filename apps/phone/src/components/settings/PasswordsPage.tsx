@@ -32,7 +32,7 @@ export function PasswordsPage() {
     <SettingsPage title={copy.title} onBack={popSettings}>
       {view === "ready" && state ? (
         <>
-          <Group footer={state.providerEnabled ? copy.footerOn : copy.footerOff}>
+          <Group footer={copy.fillFooter}>
             <ToggleRow title={copy.autofill} value={state.providerEnabled} detail={passwordsReadyLine(state, platform)} onChange={(on) => void setPasswordsFill(on)} />
           </Group>
           {state.providerEnabled ? (
