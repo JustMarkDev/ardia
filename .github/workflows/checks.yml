@@ -93,6 +93,7 @@ jobs:
         if: github.event_name == 'push'
         with:
           persist-credentials: false
+          sparse-checkout: .github
       - id: filter
         if: github.event_name != 'pull_request' || github.event.pull_request.changed_files < 3000
         continue-on-error: true

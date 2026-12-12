@@ -81,6 +81,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          sparse-checkout: |
+            .github/actions/tune-runner
+            apps/vault
+            extras/plugins/cloud-vault
+            infra/vault
+            scripts/ci
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
