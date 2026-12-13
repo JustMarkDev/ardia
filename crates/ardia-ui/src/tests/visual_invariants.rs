@@ -758,8 +758,8 @@ fn chrome_surfaces_and_narrow_sidebar_never_overflow_or_clip(cx: &mut TestAppCon
                     let (fitting, _) =
                         crate::sidebar::header::nav_buttons_fitting(sidebar_w, true, false);
                     assert!(
-                        !fitting.is_empty(),
-                        "expected at least one Arc nav button at {sidebar_w}pt"
+                        fitting.contains(&crate::sidebar::header::HeaderButton::Reload),
+                        "expected Reload to remain visible at {sidebar_w}pt, got {fitting:?}"
                     );
                     for button in fitting {
                         let sel = match button {

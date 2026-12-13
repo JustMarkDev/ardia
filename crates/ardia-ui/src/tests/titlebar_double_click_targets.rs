@@ -70,7 +70,7 @@ const LAYOUTS: &[Layout] = &[
         controls: &[
             ("Hide Tabs", Some("toggleSidebar")),
             ("Go Back", Some("back")),
-            ("Go Forward", Some("forward")),
+            ("Refresh", Some("reload")),
             ("Site Controls", None),
             ("Bookmark This Page", Some("bookmarkPage")),
             ("Extensions", None),
