@@ -7,8 +7,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use parking_lot::{Condvar, Mutex};
 
+mod claim_guard;
+
+use claim_guard::ClaimGuard;
+
 pub const TIMEOUT: Duration = Duration::from_secs(90);
 pub const INSTALL_HOLD: Duration = Duration::from_secs(15);
+const STALE_AFTER: Duration = Duration::from_secs(10 * 60);
 pub const UNREGISTER_DEADLINE: Duration = Duration::from_secs(3);
 pub const LAST_RUN_KEY: &str = "ACUpdatePrewarm";
 pub const DISABLE_ENV: &str = "ARDIA_DISABLE_UPDATE_PREWARM";
@@ -795,7 +800,7 @@ fn wait_child(worker: &Attempt, timeout: Duration) -> i64 {
 struct State {
     started: BTreeSet<StagedCopy>,
     running: Option<StagedCopy>,
-    completed: Option<StagedCopy>,
+    completed: Option<(StagedCopy, Instant)>,
     generation: u64,
     epoch: u64,
     attempt: Option<Arc<Attempt>>,
@@ -872,11 +877,21 @@ pub fn configure(env: PrewarmEnv) {
 }
 
 pub fn start(version: &str) {
-    PREWARMER.find_in_background(version, true);
+    PREWARMER.find_in_background(
+        version,
+        ClaimGuard {
+            once_per_copy: true,
+            ..Default::default()
+        },
+    );
 }
 
 pub fn warm(version: &str) {
-    PREWARMER.find_in_background(version, false);
+    PREWARMER.find_in_background(version, ClaimGuard::default());
+}
+
+pub fn warm_for_prompt(version: &str) {
+    PREWARMER.find_in_background(version, ClaimGuard::prompt(Instant::now()));
 }
 
 pub fn before_install(
@@ -892,13 +907,6 @@ pub fn reject() {
 
 pub fn stop() {
     PREWARMER.stop();
-}
-
-#[derive(Clone, Copy, Default)]
-struct ClaimGuard<'a> {
-    epoch: Option<u64>,
-    install: Option<&'a Arc<PendingSlot>>,
-    once_per_copy: bool,
 }
 
 struct Claimed {
@@ -946,17 +954,17 @@ impl Prewarmer {
         self.state.lock().epoch
     }
 
-    fn find_in_background(&'static self, version: &str, once_per_copy: bool) {
+    fn find_in_background(&'static self, version: &str, mut guard: ClaimGuard<'static>) {
         if version.is_empty() || self.usable_env().is_none() {
             return;
         }
         let version = version.to_owned();
-        let epoch = self.epoch();
+        guard.epoch = Some(self.epoch());
         let found = crate::counted::thread_under(
             "update-prewarm-find",
             crate::counted::token(),
             move || {
-                self.warm_now(&version, once_per_copy, epoch, None);
+                self.warm_now(&version, guard);
             },
         );
         if let Err(problem) = found {
@@ -964,13 +972,7 @@ impl Prewarmer {
         }
     }
 
-    fn warm_now(
-        &'static self,
-        version: &str,
-        once_per_copy: bool,
-        epoch: u64,
-        install: Option<&Arc<PendingSlot>>,
-    ) {
+    fn warm_now(&'static self, version: &str, guard: ClaimGuard<'_>) {
         let Some(staged) = self.staged_copy(version) else {
             return;
         };
@@ -981,11 +983,7 @@ impl Prewarmer {
             Verifier::this_app(),
             TIMEOUT,
             Some(PathBuf::from(LAUNCH_SERVICES_TOOL)),
-            ClaimGuard {
-                epoch: Some(epoch),
-                install,
-                once_per_copy,
-            },
+            guard,
         );
     }
 
@@ -1017,7 +1015,14 @@ impl Prewarmer {
             "update-prewarm-find",
             crate::counted::token(),
             move || {
-                self.warm_now(&wanted, false, epoch, Some(&found_slot));
+                self.warm_now(
+                    &wanted,
+                    ClaimGuard {
+                        epoch: Some(epoch),
+                        install: Some(&found_slot),
+                        ..Default::default()
+                    },
+                );
                 self.wait_for_run_or_proceed(&wanted, found_slot);
             },
         );
@@ -1179,13 +1184,7 @@ impl Prewarmer {
         guard: ClaimGuard<'_>,
     ) -> Option<Claimed> {
         let mut state = self.state.lock();
-        if guard.epoch.is_some_and(|epoch| epoch != state.epoch)
-            || guard.install.is_some_and(|install| !install.is_waiting())
-            || (guard.once_per_copy && state.started.contains(copy))
-            || state.install_queued_for(&copy.version)
-            || state.running.as_ref() == Some(copy)
-            || state.completed.as_ref() == Some(copy)
-        {
+        if guard.blocks(&state, copy) {
             return None;
         }
         if guard.once_per_copy {
@@ -1398,7 +1397,7 @@ impl Prewarmer {
             if status == 0 && ended {
                 let mut state = self.state.lock();
                 if state.generation == generation {
-                    state.completed = Some(copy);
+                    state.completed = Some((copy, Instant::now()));
                 }
             }
             if let Some(tool) =
@@ -2008,6 +2007,7 @@ mod tests {
             epoch,
             install,
             once_per_copy: false,
+            rerun_completed_by: None,
         }
     }
 
@@ -2238,7 +2238,7 @@ mod tests {
         assert!(prewarmer.warm_staged(staged.clone(), copy.clone(), trusting(), EVENTUALLY, None));
         assert!(wait_until(|| {
             let s = prewarmer.state.lock();
-            s.running.is_none() && s.completed.as_ref() == Some(&copy)
+            s.running.is_none() && s.completed.as_ref().map(|(done, _)| done) == Some(&copy)
         }));
         assert!(!prewarmer.warm_staged(staged, copy, trusting(), EVENTUALLY, None));
 
@@ -2265,6 +2265,28 @@ mod tests {
         assert!(prewarmer.warm_staged(replaced, replaced_copy, trusting(), EVENTUALLY, None));
         assert!(wait_until(|| prewarmer.state.lock().running.is_none()));
         prewarmer.stop();
+    }
+
+    #[test]
+    fn only_a_prompt_reruns_a_completed_copy_and_only_once_it_is_stale() {
+        let prewarmer = Prewarmer::new();
+        let copy = parked_copy();
+        let finished = Instant::now();
+        prewarmer.state.lock().completed = Some((copy.clone(), finished));
+        let claim = |guard| {
+            prewarmer
+                .claim(&copy, Attempt::unstarted("146".into()), guard)
+                .is_some()
+        };
+        let stale = ClaimGuard::prompt(finished + STALE_AFTER);
+        assert!(!claim(ClaimGuard::prompt(
+            finished + STALE_AFTER - Duration::from_secs(1)
+        )));
+        assert!(!claim(ClaimGuard::default()));
+        let install = Arc::new(PendingSlot::new(Box::new(|_| {})));
+        assert!(!claim(guard(None, Some(&install))));
+        assert!(claim(stale));
+        assert!(!claim(stale));
     }
 
     #[test]
@@ -2460,6 +2482,7 @@ sleep 0.2
             epoch: Some(stale),
             install: None,
             once_per_copy: true,
+            rerun_completed_by: None,
         };
         assert!(
             prewarmer
