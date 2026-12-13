@@ -1060,6 +1060,12 @@ impl WgpuRenderer {
         }
     }
 
+    pub fn set_window_shaped(&mut self, shaped: bool) {
+        if let Some(core) = self.core_mut() {
+            core.fast_frame.window_shaped = shaped;
+        }
+    }
+
     pub fn set_native_view_holes(&mut self, holes: Option<NativeViewHoles>) {
         if let Some(core) = self.core_mut() {
             core.fast_frame.native_view_holes = holes;

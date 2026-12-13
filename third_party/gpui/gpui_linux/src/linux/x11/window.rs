@@ -144,6 +144,12 @@ impl EdgeConstraints {
         }
     }
 
+    fn update(current: &mut Option<Self>, atom: Option<u32>) -> bool {
+        let previous = current.as_ref().map(Self::to_tiling);
+        *current = atom.map(Self::from_atom);
+        previous != current.as_ref().map(Self::to_tiling)
+    }
+
     fn to_tiling(&self) -> Tiling {
         Tiling {
             top: self.top_tiled,
@@ -281,6 +287,7 @@ pub struct X11WindowState {
     input_handler: Option<PlatformInputHandler>,
     appearance: WindowAppearance,
     background_appearance: WindowBackgroundAppearance,
+    client_alpha: bool,
     maximized_vertical: bool,
     maximized_horizontal: bool,
     hidden: bool,
@@ -301,7 +308,7 @@ pub struct X11WindowState {
 
 impl X11WindowState {
     fn is_transparent(&self) -> bool {
-        self.background_appearance != WindowBackgroundAppearance::Opaque
+        self.client_alpha || self.background_appearance != WindowBackgroundAppearance::Opaque
     }
 
     fn update_transparency(&mut self) {
@@ -879,6 +886,7 @@ impl X11WindowState {
                 appearance,
                 handle,
                 background_appearance: WindowBackgroundAppearance::Opaque,
+                client_alpha: false,
                 client_side_decorations_supported,
                 decorations: WindowDecorations::Server,
                 last_insets: [0, 0, 0, 0],
@@ -1143,14 +1151,10 @@ impl X11WindowStatePtr {
             ),
         )?;
 
-        if reply.value_len != 0 {
-            if let Ok(bytes) = reply.value[0..4].try_into() {
-                let atom = u32::from_ne_bytes(bytes);
-                let edge_constraints = EdgeConstraints::from_atom(atom);
-                state.edge_constraints.replace(edge_constraints);
-            } else {
-                log::error!("Failed to parse GTK_EDGE_CONSTRAINTS");
-            }
+        let atom = reply.value32().and_then(|mut values| values.next());
+        if EdgeConstraints::update(&mut state.edge_constraints, atom) {
+            drop(state);
+            self.notify_resize();
         }
 
         Ok(())
@@ -1581,6 +1585,10 @@ impl X11Window {
             return false;
         }
 
+        self.0
+            .native_views
+            .shape_window(renderer.viewport_size(), scene.client_corner_radii);
+        renderer.set_window_shaped(self.0.native_views.shapes_native_window());
         let drew = renderer.draw(scene);
 
         if renderer.needs_redraw() {
@@ -2009,6 +2017,10 @@ impl PlatformWindow for X11Window {
         self.0.native_views.set_focused_callback(callback);
     }
 
+    fn shapes_native_window(&self) -> bool {
+        self.0.native_views.shapes_native_window()
+    }
+
     fn routes_native_view_input(&self) -> bool {
         self.0.native_views.routes_input()
     }
@@ -2220,16 +2232,10 @@ impl PlatformWindow for X11Window {
             return;
         };
 
-        match decorations {
-            WindowDecorations::Server => {
-                state.decorations = WindowDecorations::Server;
-                state.update_transparency();
-            }
-            WindowDecorations::Client => {
-                state.decorations = WindowDecorations::Client;
-                state.update_transparency();
-            }
-        }
+        state.decorations = decorations;
+        state.client_alpha =
+            decorations == WindowDecorations::Client && !self.0.native_views.shapes_native_window();
+        state.update_transparency();
 
         drop(state);
         let mut callbacks = self.0.callbacks.borrow_mut();
@@ -2338,6 +2344,20 @@ impl accesskit::DeactivationHandler for TrivialDeactivationHandler {
 #[cfg(test)]
 mod zoom_tests {
     use super::*;
+
+    #[test]
+    fn tiled_edges_refresh_without_a_resize_and_clear_on_property_removal() {
+        let mut edges = None;
+        assert!(EdgeConstraints::update(&mut edges, Some(1 << 6)));
+        assert!(edges.as_ref().unwrap().to_tiling().left);
+        assert!(!EdgeConstraints::update(&mut edges, Some(1 << 6)));
+        assert!(!EdgeConstraints::update(&mut edges, Some((1 << 6) | 2)));
+        assert!(EdgeConstraints::update(&mut edges, Some(1 << 2)));
+        assert!(edges.as_ref().unwrap().to_tiling().right);
+        assert!(EdgeConstraints::update(&mut edges, None));
+        assert!(edges.is_none());
+        assert!(!EdgeConstraints::update(&mut edges, None));
+    }
 
     #[test]
     fn zoom_toggles_when_both_axes_agree_and_fills_a_half_maximized_window() {

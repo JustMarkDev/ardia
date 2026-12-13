@@ -131,3 +131,94 @@ fn partial_or_split_layers_require_replay_even_when_primitives_match() {
     }
     assert!(whole_scene_layer(&empty, &[layer(vec![0..0]), layer(vec![0..0])]).is_none());
 }
+
+#[test]
+fn the_client_clip_erases_only_the_requested_window_corners() {
+    let mut renderer = WgpuHeadlessRenderer::new().expect("the corner test needs WGPU");
+    let mut scene = Scene::default();
+    let bounds = Bounds::new(
+        Default::default(),
+        size(ScaledPixels(32.), ScaledPixels(32.)),
+    );
+    scene.insert_primitive(Quad {
+        bounds,
+        content_mask: ContentMask { bounds },
+        background: gpui::red().into(),
+        ..Default::default()
+    });
+    scene.finish();
+    scene.client_corner_radii.top_left = ScaledPixels(12.);
+    scene.client_corner_radii.bottom_right = ScaledPixels(12.);
+    let extent = size(gpui::DevicePixels(32), gpui::DevicePixels(32));
+    let image = renderer.render_scene_to_image(&scene, extent).unwrap();
+    for (x, y) in [(0, 0), (31, 31)] {
+        assert_eq!(image.get_pixel(x, y).0, [0, 0, 0, 0]);
+    }
+    for (x, y) in [(31, 0), (0, 31), (16, 16)] {
+        assert_eq!(image.get_pixel(x, y).0, [255, 0, 0, 255]);
+    }
+}
+
+#[gpui::test]
+fn only_the_visible_scaled_native_view_receives_input_inside_the_window_curve(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{NativeView, ParentElement as _, Styled as _, div, px};
+    struct Page(NativeView);
+    impl gpui::Render for Page {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            window.set_client_corner_radii(gpui::Corners::all(px(16.)));
+            div()
+                .size_full()
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size(px(4.))
+                        .child(self.0.clone()),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size(px(100.))
+                        .scale(1.25)
+                        .child(self.0.clone()),
+                )
+        }
+    }
+    let window = cx.add_window(|window, cx| {
+        Page(
+            unsafe { NativeView::new(std::ptr::NonNull::dangling(), window, cx) }
+                .expect("native view"),
+        )
+    });
+    cx.run_until_parked();
+    let id = window
+        .update(cx, |page, window, _| {
+            let scale = window.scale_factor();
+            let view = window
+                .rendered_scene()
+                .attached_native_views()
+                .next()
+                .expect("visible page");
+            let visible = view.bounds.intersect(&view.content_mask.bounds);
+            assert_eq!(visible.left().0, 5. * scale);
+            assert_eq!(visible.top().0, 5. * scale);
+            assert_eq!(view.bounds.size.width.0, 125. * scale);
+            page.0.id()
+        })
+        .unwrap();
+    for (x, expected) in [(3., None), (6., Some(id)), (110., Some(id)), (115., None)] {
+        assert_eq!(
+            cx.hit_test_native_view(window.into(), point(px(x), px(50.))),
+            expected
+        );
+    }
+}

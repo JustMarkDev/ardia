@@ -1384,10 +1384,12 @@ pub(crate) fn draw_composed(window: &X11Window, scene: ComposedScene<'_>) {
         Some((_, whole_scene)) => whole_scene,
         None => {
             window_scene.finish();
+            window_scene.client_corner_radii = scene.scene().client_corner_radii;
             &window_scene
         }
     };
     overlay_scene.finish();
+    overlay_scene.client_corner_radii = scene.scene().client_corner_radii;
 
     if occluders != composition.occluders {
         composition.occluders = occluders;

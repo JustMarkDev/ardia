@@ -79,7 +79,7 @@ impl PageSlots {
         let tab = tab.clone();
         canvas(
             move |bounds, window, _| {
-                let bounds = bounds.intersect(&window.content_mask().bounds);
+                let bounds = window.visible_native_view_bounds(bounds);
                 if let Some(frame) = device_frame(bounds, window.scale_factor()) {
                     measured.borrow_mut().frames.push((tab, frame));
                 }

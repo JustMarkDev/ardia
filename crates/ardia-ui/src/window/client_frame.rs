@@ -39,8 +39,11 @@ fn open_edges(window: &Window) -> Option<Tiling> {
     }
 }
 
-pub fn resize_edges(window: &Window) -> Option<AnyElement> {
-    let tiling = open_edges(window)?;
+pub fn decorate<T: ParentElement>(root: T, window: &mut Window) -> T {
+    let Some(tiling) = open_edges(window) else {
+        window.set_client_corner_radii(Default::default());
+        return root;
+    };
     let side = |edge: ResizeEdge| match edge {
         ResizeEdge::Top => tiling.top,
         ResizeEdge::Bottom => tiling.bottom,
@@ -64,13 +67,54 @@ pub fn resize_edges(window: &Window) -> Option<AnyElement> {
     .into_iter()
     .filter(|edge| !side(*edge))
     .map(|edge| edge_grip(edge, tiling));
-    Some(
-        div()
-            .absolute()
-            .inset_0()
-            .children(edges)
-            .into_any_element(),
-    )
+    let radius = |edge| {
+        px(if side(edge) {
+            0.
+        } else {
+            super::layout::WINDOW_CORNER_RADIUS
+        })
+    };
+    window.set_client_corner_radii(gpui::Corners {
+        top_left: radius(ResizeEdge::TopLeft),
+        top_right: radius(ResizeEdge::TopRight),
+        bottom_left: radius(ResizeEdge::BottomLeft),
+        bottom_right: radius(ResizeEdge::BottomRight),
+    });
+    root.child(div().absolute().inset_0().children(edges))
+}
+
+pub(super) fn slide_page(
+    window: &Window,
+    layout: &super::layout::ChromeLayout,
+    viewport: super::layout::Rect,
+    page: AnyElement,
+) -> AnyElement {
+    let Some(sidebar) = layout.sidebar else {
+        return page;
+    };
+    let Some(area) = window.native_view_area() else {
+        return page;
+    };
+    let (offset, edge, clearance) = if layout.trailing {
+        (
+            sidebar.right() - layout.width,
+            layout.width - viewport.right(),
+            window.viewport_size().width - area.right(),
+        )
+    } else {
+        (-sidebar.x, viewport.x, area.left())
+    };
+    let hidden = (offset / sidebar.w).clamp(0.0, 1.0);
+    let inset = (clearance - crate::scale::px(layout.frame.inset)) * hidden;
+    if inset <= px(0.) || edge > layout.frame.card_left_at(1.0 - hidden, sidebar.w) + 0.01 {
+        return page;
+    }
+    div()
+        .size_full()
+        .when(layout.trailing, |this| this.pr(inset))
+        .when(!layout.trailing, |this| this.pl(inset))
+        .child(page)
+        .into_any_element()
 }
 
 fn edge_grip(edge: ResizeEdge, tiling: Tiling) -> AnyElement {

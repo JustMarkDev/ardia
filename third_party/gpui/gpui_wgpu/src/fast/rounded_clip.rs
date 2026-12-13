@@ -378,7 +378,8 @@ fn fs_native_view(input: NativeViewVarying) -> @location(0) vec4<f32> {
     let quad = load_quad(input.quad_id);
     var erased = quad.background.solid.a * fast_clip_coverage(input.position.xy);
     if (has_rounded_corners(quad.corner_radii)) {
-        erased *= saturate(0.5 - quad_sdf(input.position.xy, quad.bounds, quad.corner_radii));
+        let inside = saturate(0.5 - quad_sdf(input.position.xy, quad.bounds, quad.corner_radii));
+        erased = mix(quad.border_color.a, erased, inside);
     }
     return vec4<f32>(0.0, 0.0, 0.0, erased);
 }

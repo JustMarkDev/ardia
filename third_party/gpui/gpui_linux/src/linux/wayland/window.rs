@@ -2298,16 +2298,7 @@ impl PlatformWindow for WaylandWindow {
             state.inset(),
             state.tiling,
         );
-        let window_area = Bounds::from_corners(
-            gpui::point(
-                f32::from(window_area.origin.x).floor() as i32,
-                f32::from(window_area.origin.y).floor() as i32,
-            ),
-            gpui::point(
-                f32::from(window_area.right()).ceil() as i32,
-                f32::from(window_area.bottom()).ceil() as i32,
-            ),
-        );
+        let window_area = native_window_area(window_area, state.client_corner_radii);
         let Some(renderer) = &mut state.renderer else {
             return false;
         };
@@ -2859,6 +2850,24 @@ mod rounded_rect_tests {
     }
 
     #[test]
+    fn native_views_clear_open_edges_but_stay_flush_when_tiled() {
+        let area = Bounds::new(point(px(0.), px(0.)), size(px(100.), px(80.)));
+        let radii = Corners {
+            top_left: px(16.),
+            bottom_left: px(16.),
+            ..Default::default()
+        };
+        assert_eq!(
+            super::native_window_area(area, radii),
+            Bounds::new(point(5, 5), size(95, 70))
+        );
+        assert_eq!(
+            super::native_window_area(area, Corners::default()),
+            Bounds::new(point(0, 0), size(100, 80))
+        );
+    }
+
+    #[test]
     fn square_corners() {
         let area = Bounds::new(point(10, 20), size(8, 8));
         assert_eq!(rectangles(area, Corners::default()), vec![(10, 20, 8, 8)]);
@@ -3144,6 +3153,20 @@ fn compute_outer_size(
 
         new_size
     })
+}
+
+fn native_window_area(window_area: Bounds<Pixels>, radii: Corners<Pixels>) -> Bounds<i32> {
+    let window_area = gpui::native_view_area(window_area, radii);
+    Bounds::from_corners(
+        gpui::point(
+            f32::from(window_area.origin.x).floor() as i32,
+            f32::from(window_area.origin.y).floor() as i32,
+        ),
+        gpui::point(
+            f32::from(window_area.right()).ceil() as i32,
+            f32::from(window_area.bottom()).ceil() as i32,
+        ),
+    )
 }
 
 fn inset_by_tiling(mut bounds: Bounds<Pixels>, inset: Pixels, tiling: Tiling) -> Bounds<Pixels> {

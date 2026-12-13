@@ -106,8 +106,10 @@ fn a_hovered_strip_tab_clips_its_title_before_the_close_button(cx: &mut TestAppC
 #[gpui::test]
 fn a_double_click_that_selects_a_strip_tab_does_not_close_it(cx: &mut TestAppContext) {
     let browser = top_strip(cx);
+    let _clock = SteppedClock::start();
     let first = browser.new_tab(cx, "https://example.org/first");
     let second = browser.new_tab(cx, "https://example.net/second");
+    browser.settle_strip(cx);
     assert_eq!(browser.active(), second);
     let chip = browser
         .bounds(cx, selector("strip-tab", &first))

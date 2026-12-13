@@ -742,27 +742,30 @@ fn the_arc_sidebar_shows_as_fast_as_it_hides_and_turns_back_mid_slide(cx: &mut T
     let _clock = SteppedClock::start();
     let layouts = [
         (
-            "addressBar",
-            serde_json::json!("sidebar"),
+            SettingsPatch::new().set("addressBar", "sidebar"),
             EffectiveLayout::ArcSidebar,
         ),
         (
-            "minimalismMode",
-            serde_json::json!(true),
+            SettingsPatch::new().set("minimalismMode", true),
             EffectiveLayout::ArcSidebar,
         ),
         (
-            "addressBar",
-            serde_json::json!("toolbar"),
+            SettingsPatch::new()
+                .set("minimalismMode", true)
+                .set("sidebarSide", "right"),
+            EffectiveLayout::ArcSidebar,
+        ),
+        (
+            SettingsPatch::new().set("addressBar", "toolbar"),
             EffectiveLayout::Sidebar,
         ),
     ];
-    for (key, value, layout) in layouts {
+    for (patch, layout) in layouts {
         let browser = Browser::open(cx);
         browser.act(
             cx,
             Action::UpdateSettings {
-                patch: SettingsPatch::new().set(key, value),
+                patch,
                 from_sync: false,
             },
         );

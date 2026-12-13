@@ -52,6 +52,7 @@ pub(crate) struct FrameState {
     tiles: Vec<PathTile>,
     scene_globals: Vec<GlobalParams>,
     pub(crate) native_view_holes: Option<crate::wgpu_renderer::NativeViewHoles>,
+    pub(crate) window_shaped: bool,
 }
 
 /// The GPU objects a frame is recorded with, borrowed from whoever owns them:
@@ -173,7 +174,8 @@ pub(crate) struct PlannedScene<'a> {
     tiles_start: u32,
     /// Whether the scene is a rounded clip scope's content, drawn masked.
     clipped: bool,
-    native_view_erases: Option<Vec<gpui::Quad>>,
+    erases: Vec<gpui::Quad>,
+    corners: Range<usize>,
 }
 
 struct GroupPlan {
@@ -191,6 +193,40 @@ struct PathData<'a> {
     paints: &'a mut Vec<PathPaint>,
     curves: &'a mut Vec<PathCurve>,
     tiles: &'a mut Vec<PathTile>,
+}
+
+fn erase_corners(scene: &Scene, viewport: (u32, u32), erases: &mut Vec<gpui::Quad>) {
+    use gpui::{Bounds, ContentMask, ScaledPixels, point, size};
+
+    let radii = scene.client_corner_radii;
+    if radii == Default::default() {
+        return;
+    }
+    let w = ScaledPixels(viewport.0 as f32);
+    let h = ScaledPixels(viewport.1 as f32);
+    let bounds = Bounds::new(Default::default(), size(w, h));
+    for (radius, right, bottom) in [
+        (radii.top_left, false, false),
+        (radii.top_right, true, false),
+        (radii.bottom_left, false, true),
+        (radii.bottom_right, true, true),
+    ] {
+        if radius.0 <= 0. {
+            continue;
+        }
+        let x = if right { w - radius } else { ScaledPixels(0.) };
+        let y = if bottom { h - radius } else { ScaledPixels(0.) };
+        erases.push(gpui::Quad {
+            bounds,
+            content_mask: ContentMask {
+                bounds: Bounds::new(point(x, y), size(radius, radius)),
+            },
+            corner_radii: radii,
+            border_color: gpui::black(),
+            background: gpui::transparent_black().into(),
+            ..Default::default()
+        });
+    }
 }
 
 fn plan_scene<'a>(
@@ -218,14 +254,18 @@ fn plan_scene<'a>(
         path.append_to(paths.paints, paths.curves, paths.tiles);
     }
     let index = scenes.len();
+    let erases = holes
+        .map(|holes| crate::wgpu_renderer::native_view_erases(&scene.native_views, holes))
+        .unwrap_or_default();
+    let first = erases.len();
     scenes.push(PlannedScene {
         scene,
         groups,
         viewport,
         tiles_start,
         clipped,
-        native_view_erases: holes
-            .map(|holes| crate::wgpu_renderer::native_view_erases(&scene.native_views, holes)),
+        corners: first..first,
+        erases,
     });
     index
 }
@@ -300,7 +340,7 @@ fn record_with(
         ));
     }
     let viewport = (size.width.0 as u32, size.height.0 as u32);
-    plan_scene(
+    let root = plan_scene(
         scene,
         viewport,
         false,
@@ -308,6 +348,12 @@ fn record_with(
         &mut scenes,
         &mut path_data,
     );
+
+    if !state.window_shaped {
+        let plan = &mut scenes[root];
+        erase_corners(scene, viewport, &mut plan.erases);
+        plan.corners.end = plan.erases.len();
+    }
 
     let result = upload(host, &state.bind_groups, &scenes, &paints, &curves, &tiles)
         .with_context(|| {
@@ -407,7 +453,7 @@ fn upload(
                 bytes_of(&scene.monochrome_sprites),
                 bytes_of(&scene.subpixel_sprites),
                 bytes_of(&scene.polychrome_sprites),
-                bytes_of(planned.native_view_erases.as_deref().unwrap_or_default()),
+                bytes_of(&planned.erases),
             ]);
         }
         arrays.extend([bytes_of(paints), bytes_of(curves), bytes_of(tiles)]);
@@ -995,7 +1041,7 @@ pub(crate) fn draw_scene(
             // implemented by the WGPU renderer.
             PrimitiveBatch::Surfaces(_surfaces) => {}
             PrimitiveBatch::NativeViews(range) => {
-                if graph.scenes[step.scene].native_view_erases.is_some() {
+                if graph.scenes[step.scene].corners.start > 0 {
                     draw_batch(
                         &mut pass,
                         &mut bound,
@@ -1008,6 +1054,20 @@ pub(crate) fn draw_scene(
                 }
             }
         }
+    }
+    let corners = graph.scenes[draw.scene].corners.clone();
+    if !corners.is_empty() {
+        pass.set_viewport(0., 0., width as f32, height as f32, 1., 1.);
+        pass.set_bind_group(3, clip_binding, &[0]);
+        draw_batch(
+            &mut pass,
+            &mut bound,
+            state.globals.bind_group(draw.scene),
+            &pipelines.native_views,
+            &graph.uploads[draw.scene].native_views,
+            None,
+            corners,
+        );
     }
     drop(pass);
 }

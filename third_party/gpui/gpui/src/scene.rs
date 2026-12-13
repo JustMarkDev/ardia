@@ -130,6 +130,7 @@ impl SceneSnapshot {
 #[derive(Default)]
 #[expect(missing_docs)]
 pub struct Scene {
+    pub client_corner_radii: Corners<ScaledPixels>,
     pub(crate) paint_operations: Vec<PaintOperation>,
     pub(crate) primitive_bounds: BoundsTree<ScaledPixels>,
     layer_stack: Vec<usize>,
@@ -171,6 +172,7 @@ pub struct Scene {
 #[expect(missing_docs)]
 impl Scene {
     pub fn clear(&mut self) {
+        self.client_corner_radii = Corners::default();
         crate::fast::rounded_clip::clear(self);
         self.paint_operations.clear();
         self.primitive_bounds.clear();
