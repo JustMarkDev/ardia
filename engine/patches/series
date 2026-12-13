@@ -167,6 +167,7 @@ chromium chromium-page-window-drag-listeners.patch mac
 chromium chromium-ardia-container-partitions.patch
 chromium chromium-adaptive-dark-web-content.patch
 chromium chromium-hidden-document-pip-focus.patch
+chromium chromium-extension-tab-opener.patch
 chromium chromium-hidden-window-navigate.patch
 
 layer engine/chromium

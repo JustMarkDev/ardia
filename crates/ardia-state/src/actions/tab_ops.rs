@@ -25,6 +25,7 @@ impl Tx<'_> {
                 .filter(|p| self.s.profiles.contains_key(p))
                 .unwrap_or_else(|| w.profile_id.clone())
         };
+        spec.background |= spec.by_page && profile != w.profile_id;
         if spec.opener.is_some() && !spec.background {
             self.forget_openers(window, &profile);
         }
@@ -33,7 +34,6 @@ impl Tx<'_> {
             .as_ref()
             .filter(|_| !spec.background)
             .and_then(|id| self.shown_top_app(id));
-        let link_opener = spec.opener.clone().filter(|_| !spec.background);
         let id = self.ids.tab();
         let opener = spec
             .opener
@@ -86,7 +86,7 @@ impl Tx<'_> {
             }
         }
         tab.opener_id = spec.opener.clone();
-        tab.link_opener_id = spec.opener;
+        tab.link_opener_id = spec.opener.clone();
         tab.live.opened_by_page = spec.by_page;
         tab.close_return_to = shown_top_app.filter(|_| tab.pin.is_none());
         tab.unseen = spec.background;
@@ -135,7 +135,7 @@ impl Tx<'_> {
         self.reorder_window(window);
         if !spec.background {
             self.activate(&id);
-            self.note_strip_detour(window, &profile, &id, link_opener, shown_before);
+            self.note_strip_detour(window, &profile, &id, spec.opener, shown_before);
         }
         self.out.tab = Some(id.clone());
         Ok(id)

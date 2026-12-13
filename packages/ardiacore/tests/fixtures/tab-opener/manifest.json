@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Check tab opener",
+  "version": "1.0",
+  "action": { "default_title": "Open Notes" },
+  "background": { "service_worker": "worker.js" },
+  "permissions": ["tabs", "storage"]
+}
