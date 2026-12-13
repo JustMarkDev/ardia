@@ -1558,6 +1558,7 @@ impl BrowserWindowView {
             Msg::Command(id) if crate::onboarding::tour::handle(&id, cx) => cx.notify(),
             Msg::Command(id) => self.run_command(&id, window, cx),
             Msg::PickTab { tab, toggle, range } => self.pick_tab(tab, toggle, range, window, cx),
+            Msg::PopOutTopApp(tab) => self.pop_out_top_app(tab, window, cx),
             Msg::PickTabIntoGroup(tab) => self.pick_tab_into_group(tab, window, cx),
             Msg::OfferHoverFieldFocus(field) => self.offer_hover_field_focus(&field, window, cx),
             Msg::ReturnHoverFieldFocus(field) => {
@@ -1818,6 +1819,22 @@ impl BrowserWindowView {
             }
             _ => {}
         }
+    }
+
+    fn pop_out_top_app(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let before = self.host.store().snapshot();
+        let Some(source) = before.tab(tab.as_str()) else {
+            return;
+        };
+        if source.window_id != self.window_id || !ardia_state::pin_share::is_top_app(source) {
+            return;
+        }
+        if !source.page.has_page() || !crate::sidebar::hover_card::away_from_pin(source) {
+            self.pick_tab(tab, true, false, window, cx);
+            return;
+        }
+        self.host.pop_out_top_app(source.clone());
+        self.on_store(Topics::ALL, window, cx);
     }
 
     fn pick_tab(

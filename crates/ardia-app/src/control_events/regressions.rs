@@ -755,3 +755,69 @@ fn a_link_little_ardia_opens_in_place_skips_tab_opening_like_the_old_app() {
     );
     assert!(f.app.state_tab(link).is_none());
 }
+
+#[test]
+fn top_app_popout_asks_once_even_when_the_hook_matches_both_urls() {
+    use ardia_ui::UiHost;
+
+    let _scope = ControlScope::isolated();
+    let f = Fixture::new("top-app-popout");
+    f.hold_clock();
+    let window = f.app.store().snapshot().window_order[0].clone();
+    let home = "https://ask.test/home";
+    let current = "https://ask.test/album";
+    let tile = f
+        .app
+        .dispatch_action(Action::NewTab {
+            window: window.clone(),
+            tab: ardia_state::NewTab {
+                pin: Some(ardia_state::model::TabPin::TILE),
+                pinned_url: Some(home.into()),
+                url: Some(current.into()),
+                ..Default::default()
+            },
+        })
+        .expect("create tile")
+        .tab
+        .expect("tile");
+    f.pump();
+    f.subscribe(json!([]));
+    let start = f.app.store().snapshot();
+    let source = &start.tabs[&tile];
+    assert_eq!(source.url, current);
+    let still_away = || {
+        let state = f.app.store().snapshot();
+        assert_eq!(state.tabs[&tile].url, current);
+        assert_eq!(
+            state.tabs[&tile].page.navigation_seq(),
+            source.page.navigation_seq()
+        );
+    };
+    for (i, cancel) in [true, false].into_iter().enumerate() {
+        f.app.pop_out_top_app(source.clone());
+        f.wait_for(Duration::from_secs(3), |_| f.decides().len() > i);
+        let asked = &f.decides()[i];
+        assert_eq!(asked["event"], "tab.opening");
+        assert_eq!(asked["data"]["url"], current);
+        still_away();
+        assert_eq!(f.app.store().snapshot().tabs.len(), start.tabs.len());
+        crate::control_decide::answer(
+            f.connection,
+            &json!({"decide": asked["decide"], "answer": {"cancel": cancel}}),
+        )
+        .expect("answer");
+        f.pump();
+        if cancel {
+            still_away();
+            assert_eq!(f.app.store().snapshot().tabs.len(), start.tabs.len());
+            assert_eq!(f.active_tab(), tile);
+        }
+    }
+    let state = f.app.store().snapshot();
+    assert_eq!(state.tabs.len(), start.tabs.len() + 1);
+    let opened = state.active_tab(window.as_str()).expect("foreground tab");
+    assert_eq!(opened.url, current);
+    assert!(!opened.is_pinned());
+    assert_eq!(state.tabs[&tile].page.navigation(), Some(home));
+    assert_eq!(f.decides().len(), 2, "one decision per pop-out attempt");
+}

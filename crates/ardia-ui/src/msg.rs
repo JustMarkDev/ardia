@@ -165,6 +165,7 @@ pub enum Msg {
         toggle: bool,
         range: bool,
     },
+    PopOutTopApp(TabId),
     PickTabIntoGroup(TabId),
     OfferHoverFieldFocus(gpui::FocusHandle),
     ReturnHoverFieldFocus(gpui::FocusHandle),

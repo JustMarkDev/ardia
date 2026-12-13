@@ -263,9 +263,22 @@ pub enum HostCommand {
     ToggleReader(TabId),
 }
 
+pub fn top_app_popout(source: &ardia_state::tabs::Tab, url: String) -> Action {
+    Action::NewTab {
+        window: source.window_id.clone(),
+        tab: ardia_state::NewTab {
+            url: Some(url),
+            profile: Some(source.profile_id.clone()),
+            container: source.container_id.clone(),
+            ..Default::default()
+        },
+    }
+}
+
 pub trait UiHost: Send + Sync + 'static {
     fn store(&self) -> &Arc<BrowserStore>;
     fn dispatch(&self, action: Action);
+    fn pop_out_top_app(&self, source: Arc<ardia_state::tabs::Tab>);
     fn send(&self, cmd: HostCommand);
     fn note_typed_navigation(&self, _tab_id: &TabId, _url: &str) {}
     fn note_bar_load(&self, _tab_id: &TabId) {}

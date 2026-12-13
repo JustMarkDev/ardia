@@ -1841,6 +1841,15 @@ impl UiHost for MockUiHost {
         self.act(action);
     }
 
+    fn pop_out_top_app(&self, source: Arc<ardia_state::tabs::Tab>) {
+        let open = crate::host::top_app_popout(&source, source.url.clone());
+        if self.store.dispatch(open).is_ok_and(|out| out.tab.is_some()) {
+            self.act(Action::ReturnToPinnedUrl {
+                tab: source.id.clone(),
+            });
+        }
+    }
+
     fn send(&self, cmd: HostCommand) {
         match cmd {
             HostCommand::SleepTabsFromMenu(tabs) => self.dispatch(Action::SleepTabs { tabs }),

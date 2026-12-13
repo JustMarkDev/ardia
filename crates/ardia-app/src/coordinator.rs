@@ -34,6 +34,8 @@ use crate::main_thread::MainThread;
 use crate::maps::{BiMap, ProfileMap, ProfileOwner};
 use crate::prompts::{PromptBook, RequestKind};
 
+mod top_app;
+
 pub type LocalTask = Pin<Box<dyn Future<Output = ()>>>;
 pub type Spawner = Box<dyn Fn(LocalTask)>;
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
@@ -4854,6 +4856,10 @@ impl UiHost for AppCoordinator {
             Ok(_) => {}
             Err(problem) => log::debug!("{name} changed nothing: {problem}"),
         }
+    }
+
+    fn pop_out_top_app(&self, source: Arc<ardia_state::tabs::Tab>) {
+        top_app::pop_out(self, source);
     }
 
     fn send(&self, cmd: HostCommand) {

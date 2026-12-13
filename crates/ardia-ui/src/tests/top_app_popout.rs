@@ -1,0 +1,203 @@
+use super::support::{Browser, SteppedClock, float_the_sidebar, tab_selector, top_strip};
+use ardia_state::model::{Orientation, TabPin};
+use ardia_state::{Action, PageUpdate, TabId};
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
+
+const HOME: &str = "https://music.example/";
+const CURRENT: &str = "https://music.example/album/42?track=7#lyrics";
+
+fn pin(browser: &Browser, cx: &mut TestAppContext) -> TabId {
+    let tab = browser.new_tab(cx, HOME);
+    browser.act(
+        cx,
+        Action::SetPin {
+            tab: tab.clone(),
+            pin: Some(TabPin::TILE),
+        },
+    );
+    tab
+}
+
+fn away(browser: &Browser, cx: &mut TestAppContext) -> TabId {
+    let tab = pin(browser, cx);
+    browser.act(
+        cx,
+        Action::RenameTab {
+            tab: tab.clone(),
+            title: Some("Music".into()),
+        },
+    );
+    browser.act(
+        cx,
+        Action::SetTabIcon {
+            tab: tab.clone(),
+            icon: Some("music.note".into()),
+        },
+    );
+    browser.act(
+        cx,
+        Action::UpdatePage {
+            tab: tab.clone(),
+            update: PageUpdate {
+                url: Some(CURRENT.into()),
+                ..PageUpdate::default()
+            },
+        },
+    );
+    browser.settle_rows(cx);
+    tab
+}
+
+fn pop(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, prefix: &str) {
+    let before = browser.state();
+    assert_eq!(before.tabs[tab].url, CURRENT);
+    let primary = if cfg!(target_os = "macos") {
+        Modifiers::command()
+    } else {
+        Modifiers::control()
+    };
+    let tile = tab_selector(prefix, tab);
+    browser.click_with(cx, tile, primary);
+    let state = browser.state();
+    assert_eq!(state.tabs.len(), before.tabs.len() + 1);
+    let copy = &state.tabs[&browser.active()];
+    assert!(!before.tabs.contains_key(&copy.id));
+    assert_eq!(copy.url, CURRENT);
+    assert_eq!(copy.profile_id, before.tabs[tab].profile_id);
+    assert_eq!(copy.window_id, browser.window);
+    assert!(!copy.is_pinned());
+    assert!(copy.pinned_url.is_none());
+    assert!(copy.custom_title.is_none());
+    assert!(copy.custom_icon.is_none());
+    assert!(state.split_of(copy.id.as_str()).is_none());
+    let source = &state.tabs[tab];
+    assert_eq!(source.url, HOME);
+    assert_eq!(source.pinned_url.as_deref(), Some(HOME));
+    assert_eq!(source.pin, Some(TabPin::TILE));
+    assert_eq!(source.custom_title.as_deref(), Some("Music"));
+    assert_eq!(source.custom_icon.as_deref(), Some("music.note"));
+}
+
+#[gpui::test]
+fn active_tile_in_sidebar(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tab = away(&browser, cx);
+    pop(&browser, cx, &tab, "tile");
+}
+
+#[gpui::test]
+fn background_tile_in_top_strip(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = top_strip(cx);
+    let tab = away(&browser, cx);
+    browser.new_tab(cx, "https://other.example/");
+    browser.settle_strip(cx);
+    pop(&browser, cx, &tab, "strip-pin");
+}
+
+#[gpui::test]
+fn floating_sidebar_preserves_the_split(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let other = pin(&browser, cx);
+    let tab = away(&browser, cx);
+    browser.act(
+        cx,
+        Action::SplitTabs {
+            tabs: vec![tab.clone(), other.clone()],
+            orientation: Orientation::Horizontal,
+        },
+    );
+    browser.settle_rows(cx);
+    float_the_sidebar(&browser, cx);
+    pop(&browser, cx, &tab, "tile");
+    let state = browser.state();
+    assert_eq!(
+        state.split_of(tab.as_str()).unwrap().tab_ids(),
+        [tab, other]
+    );
+}
+
+#[gpui::test]
+fn at_home_and_unloaded_tiles_never_spawn_duplicates(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let home = pin(&browser, cx);
+    let asleep = away(&browser, cx);
+    browser.act(
+        cx,
+        Action::ToggleReopenAtPinnedUrl {
+            tab: asleep.clone(),
+        },
+    );
+    browser.act(
+        cx,
+        Action::UnloadTopApp {
+            tab: asleep.clone(),
+        },
+    );
+    browser.settle_rows(cx);
+    let before = browser.state();
+    assert_eq!(before.tabs[&asleep].url, CURRENT);
+    assert!(!before.tabs[&asleep].page.has_page());
+    for tab in [&home, &asleep] {
+        browser.click_with(
+            cx,
+            tab_selector("tile", tab),
+            crate::keybindings::primary_modifiers(),
+        );
+        let state = browser.state();
+        assert_eq!(state.tabs.len(), before.tabs.len());
+        assert_eq!(state.tabs[tab].url, before.tabs[tab].url);
+        assert!(state.tabs[tab].is_pinned());
+    }
+}
+
+#[gpui::test]
+fn releasing_outside_a_tile_does_not_pop_it_out(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tab = away(&browser, cx);
+    let tile = browser
+        .bounds(cx, tab_selector("tile", &tab))
+        .expect("tile");
+    let primary = crate::keybindings::primary_modifiers();
+    let before = browser.state();
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_down(tile.center(), MouseButton::Left, primary);
+    visual.simulate_mouse_up(
+        gpui::point(gpui::px(500.), gpui::px(350.)),
+        MouseButton::Left,
+        primary,
+    );
+    visual.run_until_parked();
+    assert_eq!(browser.state().tabs.len(), before.tabs.len());
+    assert_eq!(browser.state().tabs[&tab].url, CURRENT);
+}
+
+#[gpui::test]
+fn a_pinned_row_in_the_dock_still_toggles_selection(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = top_strip(cx);
+    let tab = away(&browser, cx);
+    browser.act(
+        cx,
+        Action::SetPin {
+            tab: tab.clone(),
+            pin: Some(TabPin::Row),
+        },
+    );
+    let other = browser.new_tab(cx, "https://other.example/");
+    browser.settle_strip(cx);
+    browser.click_with(
+        cx,
+        tab_selector("strip-pin", &tab),
+        crate::keybindings::primary_modifiers(),
+    );
+    let state = browser.state();
+    assert_eq!(browser.active(), other);
+    assert!(
+        state.windows[&browser.window]
+            .chrome
+            .selection
+            .contains(&tab)
+    );
+    assert_eq!(state.tabs[&tab].url, CURRENT);
+}

@@ -169,6 +169,7 @@ mod tile_over_folder;
 mod titlebar_double_click_targets;
 mod tool_tour;
 mod toolbar_peek;
+mod top_app_popout;
 mod top_app_split_drop;
 mod top_app_split_tile;
 mod top_app_unload_menu;
