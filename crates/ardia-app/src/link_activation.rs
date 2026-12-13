@@ -819,22 +819,24 @@ mod mac {
     }
 
     fn raise_front_window(placed: &[Retained<AnyObject>], picking_key: bool) {
-        let app = app();
-        if app.is_null() {
-            return;
+        if let Some(app) = unsafe { app().as_ref() } {
+            raise_front_window_in(app, placed, picking_key);
         }
+    }
+
+    fn raise_front_window_in(app: &AnyObject, placed: &[Retained<AnyObject>], picking_key: bool) {
         let main: Option<Retained<AnyObject>> = unsafe { msg_send![app, mainWindow] };
         let key: Option<Retained<AnyObject>> = unsafe { msg_send![app, keyWindow] };
         let has_key = key.is_some();
+        let sender: *const AnyObject = std::ptr::null();
         for window in [main, key].into_iter().flatten() {
             let visible: bool = unsafe { msg_send![&*window, isVisible] };
             let mini: bool = unsafe { msg_send![&*window, isMiniaturized] };
             if visible && !mini {
-                let nothing: *const AnyObject = std::ptr::null();
-                let _: () = unsafe { msg_send![&*window, orderFront: nothing] };
+                let _: () = unsafe { msg_send![&*window, orderFront: sender] };
             }
         }
-        if !picking_key {
+        if !picking_key || has_key {
             return;
         }
         let mut candidates: Vec<Retained<AnyObject>> = placed.to_vec();
@@ -868,9 +870,106 @@ mod mac {
         let Some(picked) = pick_key(has_key, &described) else {
             return;
         };
-        let nothing: *const AnyObject = std::ptr::null();
-        let _: () = unsafe { msg_send![&*candidates[picked], makeKeyAndOrderFront: nothing] };
+        let _: () = unsafe { msg_send![&*candidates[picked], makeKeyAndOrderFront: sender] };
         report(Kept::KeyRestored);
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use objc2::runtime::NSObject;
+        use objc2::{AnyThread, DefinedClass, Message, define_class};
+        use objc2_foundation::NSArray;
+
+        #[derive(Default)]
+        struct Calls {
+            has_key: bool,
+            raises: Cell<usize>,
+            ordered: Cell<usize>,
+            space: Cell<usize>,
+        }
+
+        define_class!(
+            #[unsafe(super(NSObject))]
+            #[name = "ArdiaLinkActivationProbe"]
+            #[ivars = Calls]
+            struct Probe;
+
+            impl Probe {
+                #[unsafe(method_id(mainWindow))]
+                fn main_window(&self) -> Retained<Self> {
+                    self.retain()
+                }
+
+                #[unsafe(method_id(keyWindow))]
+                fn key_window(&self) -> Option<Retained<Self>> {
+                    self.ivars().has_key.then(|| self.retain())
+                }
+
+                #[unsafe(method(orderFront:))]
+                fn order_front(&self, _sender: *const AnyObject) {
+                    let raises = &self.ivars().raises;
+                    raises.set(raises.get() + 1);
+                }
+
+                #[unsafe(method_id(orderedWindows))]
+                fn ordered_windows(&self) -> Retained<NSArray<Self>> {
+                    let ordered = &self.ivars().ordered;
+                    ordered.set(ordered.get() + 1);
+                    NSArray::from_slice(&[self])
+                }
+
+                #[unsafe(method(isOnActiveSpace))]
+                fn on_active_space(&self) -> bool {
+                    let space = &self.ivars().space;
+                    space.set(space.get() + 1);
+                    true
+                }
+
+                #[unsafe(method(isVisible))]
+                fn visible(&self) -> bool {
+                    true
+                }
+
+                #[unsafe(method(isMiniaturized))]
+                fn miniaturized(&self) -> bool {
+                    false
+                }
+
+                #[unsafe(method(level))]
+                fn level(&self) -> isize {
+                    NORMAL_LEVEL
+                }
+
+                #[unsafe(method(canBecomeKeyWindow))]
+                fn can_become_key(&self) -> bool {
+                    true
+                }
+            }
+        );
+
+        #[test]
+        fn only_a_missing_key_window_needs_candidate_queries() {
+            for (has_key, picking_key, expected) in
+                [(false, false, 0), (false, true, 1), (true, true, 0)]
+            {
+                let this = Probe::alloc().set_ivars(Calls {
+                    has_key,
+                    ..Calls::default()
+                });
+                let app: Retained<Probe> = unsafe { msg_send![super(this), init] };
+                raise_front_window_in(&app, &[], picking_key);
+                let calls = app.ivars();
+                let raises = calls.raises.get();
+                let ordered = calls.ordered.get();
+                let space = calls.space.get();
+                eprintln!(
+                    "has_key={has_key} picking_key={picking_key}\norderFront={raises} orderedWindows={ordered} isOnActiveSpace={space}"
+                );
+                assert_eq!(raises, 1 + usize::from(has_key));
+                assert_eq!((ordered, space), (expected, expected));
+            }
+        }
     }
 
     fn number_for(entry: &AnyObject, key: &str) -> Option<i64> {
