@@ -75,6 +75,29 @@ test("preventInline (after a deletion): no completion, and the search is first u
   assert.equal(typed("git", false).completion, "hub.com");
 });
 
+test("an exact action yields only to a shown inline page", () => {
+  const actions = [{ id: "show-status", title: "Command Line: Show Status", keywords: ["link"] }];
+  const url = "https://linkedin.com/";
+  const source = { tabs: [], history: [{ url, title: "LinkedIn", favicon: null, visits: 3, lastVisit: now }] };
+  const result = buildSuggestions("link", source, { now, actions });
+  assert.equal(result.completion, "edin.com");
+  assert.equal(rows(result.items)[0], url);
+  assert.ok(rows(result.items).slice(1).includes("action:show-status"));
+  for (const fallback of [
+    buildSuggestions("link", { tabs: [], history: [] }, { now, actions }),
+    buildSuggestions("link", source, { now, actions, preventInline: true }),
+  ]) {
+    assert.equal(rows(fallback.items)[0], "action:show-status");
+    assert.equal(fallback.completion, "");
+  }
+});
+
+test("no rows means no inline completion", () => {
+  const result = buildSuggestions("git", { tabs: [], history }, { now, limit: 0 });
+  assert.deepEqual(result.items, []);
+  assert.equal(result.completion, "");
+});
+
 test("a word of four letters or more lists up to four matching actions, a shorter one two", () => {
   const actions = [
     { id: "split:right", title: "Split View Side by Side" },

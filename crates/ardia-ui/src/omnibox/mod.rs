@@ -888,7 +888,10 @@ impl CommandPanel {
         let offered = if let Some(indexed) = &indexed
             && self.scope.is_none()
             && self.edited
-        {
+            && matches!(
+                result.items.first(),
+                Some(Suggestion::Page { .. } | Suggestion::Search { .. })
+            ) {
             let engines = state.search_engines();
             let hosts = self.known_hosts(state, window, indexed);
             let keywords = keyword_providers(&self.providers);
@@ -932,9 +935,6 @@ impl CommandPanel {
 
     fn show_rows(&mut self, rows: WaitingRows, cx: &mut gpui::App) {
         self.waiting_rows = None;
-        if !rows.completion.is_empty() {
-            ardia_telemetry::counts::count("command_bar_inline_completions");
-        }
         if self.scope.is_none()
             && rows.result.items.iter().any(|item| {
                 matches!(item, Suggestion::Page { url, tab_id: None, .. }
@@ -952,6 +952,12 @@ impl CommandPanel {
         self.completion = rows.completion;
         self.offered = rows.offered;
         self.result = rows.result;
+        if !self.shown_completion().is_empty() {
+            ardia_telemetry::counts::count("command_bar_inline_completions");
+            if self.result.exact_action_yielded {
+                ardia_telemetry::counts::count("command_bar_exact_action_yielded");
+            }
+        }
         self.apply_field(cx);
     }
 
@@ -1131,7 +1137,7 @@ impl CommandPanel {
                 typed: &self.typed,
                 completion: self.shown_completion(),
                 scope: self.scope.as_ref(),
-                offered: self.offered.as_ref(),
+                offered: self.shown_offer(),
                 scope_from: &self.scope_from,
             },
         );
@@ -1708,12 +1714,12 @@ impl CommandPanel {
         self.follow_held(held, cx);
     }
 
+    fn shown_offer(&self) -> Option<&SearchScope> {
+        self.offered.as_ref().filter(|_| !self.previewing())
+    }
+
     pub fn tab_scope_hint(&self) -> Option<String> {
-        if self.previewing() {
-            return None;
-        }
-        self.offered
-            .as_ref()
+        self.shown_offer()
             .map(|scope| format!("Search {}  ⇥", scope.name))
     }
 }
@@ -1921,8 +1927,7 @@ pub fn open_tab_start(state: &BrowserState, window: &WindowId) -> SuggestionResu
                 visited: false,
             })
             .collect(),
-        completion: String::new(),
-        via: Vec::new(),
+        ..Default::default()
     }
 }
 
@@ -2342,6 +2347,67 @@ mod tests {
         assert!(inserted_many("", "git"));
         assert!(!inserted_many("gi", "git"));
         assert!(!inserted_many("git", "gi"));
+    }
+
+    #[gpui::test]
+    fn an_exact_action_never_takes_the_site_search_hint(cx: &mut gpui::TestAppContext) {
+        let (mut state, ids, win, _) = start_world();
+        let url = "https://linkedin.com/";
+        state
+            .apply(
+                ardia_state::actions::Action::RecordVisit {
+                    profile: state.window(win.as_str()).unwrap().profile_id.clone(),
+                    url: url.into(),
+                    title: "LinkedIn".into(),
+                    favicon: None,
+                },
+                15_000,
+                &ids,
+            )
+            .unwrap();
+        let mut panel = cx.update(CommandPanel::new);
+        panel.open = true;
+        panel.actions = Arc::new(vec![CommandAction {
+            id: "maps".into(),
+            title: "Maps".into(),
+            keywords: vec!["link".into()],
+            hint: None,
+            icon: None,
+        }]);
+        let type_text = |panel: &mut CommandPanel, text: &str, cx: &mut gpui::App| {
+            for end in 1..=text.len() {
+                panel.input.update(cx, |input, cx| {
+                    input.set_text(text[..end].to_owned(), false, cx)
+                });
+                panel.refresh(&state, &win, false, 20_000, cx);
+            }
+        };
+        cx.update(|cx| type_text(&mut panel, "maps", cx));
+        assert!(matches!(panel.chosen(), Some(Suggestion::Action { .. })));
+        assert_eq!(panel.tab_scope_hint(), None);
+        cx.update(|cx| panel.tab_key(&state, &win, false, 20_000, cx));
+        assert!(panel.scope.is_none());
+
+        cx.update(|cx| type_text(&mut panel, "link", cx));
+        assert_eq!(panel.shown_completion(), "edin.com");
+        assert_eq!(panel.chosen().and_then(Suggestion::url), Some(url));
+        assert_eq!(
+            panel.tab_scope_hint().as_deref(),
+            Some("Search LinkedIn  ⇥")
+        );
+        let action = panel
+            .result
+            .items
+            .iter()
+            .position(|row| matches!(row, Suggestion::Action { .. }))
+            .unwrap();
+        cx.update(|cx| panel.select(action, cx));
+        assert_eq!(panel.tab_scope_hint(), None);
+        cx.update(|cx| panel.tab_key(&state, &win, false, 20_000, cx));
+        assert!(panel.scope.is_none());
+        cx.update(|cx| panel.select(0, cx));
+        cx.update(|cx| panel.tab_key(&state, &win, false, 20_000, cx));
+        assert_eq!(panel.scope.unwrap().name, "LinkedIn");
     }
 
     #[gpui::test]
