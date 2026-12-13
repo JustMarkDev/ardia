@@ -10,11 +10,11 @@
 </p>
 
 <h3 align="center">
-  <a href="https://github.com/ardia-browser/ardia/releases/download/v0.2.50/Ardia-0.2.50.dmg">Download Ardia 0.2.50 for Mac</a> · <a href="https://ardia.dev/downloads/">Windows, Linux, iPhone &amp; Android</a>
+  <a href="https://github.com/ardia-browser/ardia/releases/download/v0.2.51/Ardia-0.2.51.dmg">Download Ardia 0.2.51 for Mac</a> · <a href="https://ardia.dev/downloads/">Windows, Linux, iPhone &amp; Android</a>
 </h3>
 
 <p align="center">
-  136 MB DMG · macOS 14 Sonoma or later · Apple Silicon · Notarized by Apple<br>
+  156 MB DMG · macOS 14 Sonoma or later · Apple Silicon · Notarized by Apple<br>
   Like your paint wet? <a href="https://ardia.dev/nightly">The nightly</a> has every fix the day it’s made, smudges and all.<br>
   Homebrew: <code>brew install ardia-browser/tap/ardia</code> · nightly: <code>brew install ardia-browser/tap/ardia@nightly</code><br>
   Also on: <a href="https://ardia.dev/downloads/">Windows (x64 &amp; Arm64)</a> · <a href="https://ardia.dev/downloads/">Linux (x86-64)</a> · <a href="https://testflight.apple.com/join/yXHasDmr">iPhone (TestFlight)</a> · <a href="https://github.com/ardia-browser/ardia/releases/download/android-v1.0.2/Ardia-1.0.2.apk">Android (APK)</a><br>
@@ -75,7 +75,7 @@ Not WebKit. Not Electron. Every window is Chrome’s own, so sites, extensions a
 
 | Part | Details | Status |
 | --- | --- | --- |
-| Engine | Chromium 158, on Chrome’s own framework. | ✓ Yes |
+| Engine | Chromium 159, on Chrome’s own framework. | ✓ Yes |
 | De-Googled | Google’s background services stripped out. | ✓ Yes |
 | H.264 and AAC | The codecs Chromium leaves out. | ✓ Yes |
 | DevTools | Docked, with device mode. Like Chrome. | ✓ Yes |
@@ -83,14 +83,14 @@ Not WebKit. Not Electron. Every window is Chrome’s own, so sites, extensions a
 | Translate | On your Mac. Nothing leaves it. | ✓ macOS 26 |
 | Passkeys | Touch ID and iCloud Keychain. | ~ Partly |
 | Netflix and DRM | Streaming sites open in WebKit, where they play. Widevine in Chromium waits on Google. | ~ Partly |
-| Intel Macs | Most nightlies ship an [Intel (x86_64) build](https://ardia.dev/nightly-intel). Releases are Apple Silicon only so far. | ~ Partly |
+| Intel Macs | Signed [Intel (x86_64) builds](https://ardia.dev/downloads/) on stable releases and [nightlies](https://ardia.dev/nightly-intel). | ✓ Yes |
 
 <h3 align="center">
-  <a href="https://github.com/ardia-browser/ardia/releases/download/v0.2.50/Ardia-0.2.50.dmg">Download Ardia 0.2.50</a>
+  <a href="https://github.com/ardia-browser/ardia/releases/download/v0.2.51/Ardia-0.2.51.dmg">Download Ardia 0.2.51</a>
 </h3>
 
 <p align="center">
-  It’s 136 MB and one drag into Applications.<br>
+  It’s 156 MB and one drag into Applications.<br>
   Not on a Mac? Watch › Custom › Releases up top and GitHub tells you when it is.
 </p>
 
