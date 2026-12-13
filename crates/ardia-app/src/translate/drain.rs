@@ -300,7 +300,6 @@ pub async fn drain_passages<P: DrainPort + 'static>(port: Rc<P>) -> Result<bool,
             let batch = port
                 .next(if asked { PACK_CHARS } else { FIRST_PACK_CHARS })
                 .await;
-            asked = true;
             if !port.holds() {
                 return Ok(false);
             }
@@ -310,9 +309,16 @@ pub async fn drain_passages<P: DrainPort + 'static>(port: Rc<P>) -> Result<bool,
             };
             shared.borrow_mut().total = batch.total;
             exhausted = !batch.more;
+            let lead = !asked
+                && batch.more
+                && batch.passages.iter().map(size_of).sum::<usize>() < LONG_PASSAGE;
+            asked = true;
             backlog.extend(packs_of(batch.passages));
             if !backlog.is_empty() {
                 stage(DrainStage::Model);
+                if lead && let Some(pack) = backlog.pop_front() {
+                    run_pack(Rc::clone(&port), Rc::clone(&shared), pack).await;
+                }
                 continue;
             }
         }
@@ -399,6 +405,7 @@ mod tests {
         fail: bool,
         holding: Cell<bool>,
         translated: Cell<usize>,
+        stall_first: Cell<bool>,
         release_after: Option<usize>,
         failing_applies: Cell<usize>,
         landing_timeouts: Cell<usize>,
@@ -426,11 +433,15 @@ mod tests {
             pack: Vec<Passage>,
         ) -> LocalBoxFuture<'static, Result<Vec<Translated>, String>> {
             let fail = self.fail;
+            let stall = self.stall_first.take();
             self.translated.set(self.translated.get() + 1);
             if self.release_after == Some(self.translated.get()) {
                 self.holding.set(false);
             }
             Box::pin(async move {
+                if stall {
+                    futures::future::pending::<()>().await;
+                }
                 if fail {
                     return Err("model down".to_owned());
                 }
@@ -508,6 +519,17 @@ mod tests {
             .collect();
         ids.sort_unstable();
         ids
+    }
+
+    #[test]
+    fn a_short_lead_pack_cannot_be_overtaken_by_the_rest_of_the_page() {
+        use futures::FutureExt as _;
+
+        let page = page(false);
+        page.stall_first.set(true);
+        assert!(drain_passages(Rc::clone(&page)).now_or_never().is_none());
+        assert_eq!(page.translated.get(), 1);
+        assert!(page.applied.borrow().is_empty());
     }
 
     #[test]

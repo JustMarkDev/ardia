@@ -415,3 +415,37 @@ pageTest(
   },
   CROWDED_PAGE,
 );
+
+pageTest(
+  "hidden inline alternatives wait behind every rendered passage and still translate",
+  async (page) => {
+    const original = await page.eval("document.body.innerHTML");
+    await page.call("start", TOKEN);
+    const first = await page.drain(true);
+    assert.deepEqual(first, [["Noticias", " de hoy"], ["Una frase ", "con enlace", " al final."], ["Ver respuestas"]]);
+    assert.equal(await page.eval("document.querySelector('small').textContent"), "Archivo completo");
+    await page.eval("document.querySelector('small').hidden = false; document.querySelector('details').open = true; true");
+    await page.frames();
+    assert.deepEqual((await page.drain()).flat(), ["Archivo completo", "Respuesta larga"]);
+    assert.deepEqual(await page.untranslated(), []);
+    await page.call("revert");
+    await page.eval("document.querySelector('small').hidden = true; document.querySelector('details').open = false; true");
+    assert.equal(await page.eval("document.body.innerHTML"), original);
+  },
+  '<nav>Noticias<small hidden>Archivo completo</small><span style="display:contents"> de hoy</span></nav><p>Una frase <a href="#">con enlace</a> al final.</p><details><summary>Ver respuestas</summary>Respuesta larga</details>',
+);
+
+pageTest(
+  "navigation links pack as individual labels without fragmenting any link or prose",
+  async (page) => {
+    const original = await page.eval("document.body.innerHTML");
+    await page.call("start", TOKEN);
+    const first = await page.batch(2, 600, true);
+    assert.deepEqual(first.passages.map(([, pieces]) => pieces.map(([, text]) => text)), [["Noticias"], ["Última ", "hora"]]);
+    assert.deepEqual(await page.drain(true), [["Mi cuenta"], ["Vuelve a ", "la página de inicio", " para continuar."]]);
+    assert.deepEqual(await page.untranslated(), []);
+    await page.call("revert");
+    assert.equal(await page.eval("document.body.innerHTML"), original);
+  },
+  '<nav><a href="#">Noticias</a><a href="#">Última <b>hora</b></a> <a href="#">Mi cuenta</a></nav><nav>Vuelve a <a href="#">la página de inicio</a> para continuar.</nav>',
+);

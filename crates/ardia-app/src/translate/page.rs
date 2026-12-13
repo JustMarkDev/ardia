@@ -26,9 +26,13 @@ impl PageOp {
 }
 
 pub fn translator_call(op: PageOp, args: &[Value]) -> String {
-    let args = Value::Array(args.to_vec()).to_string();
+    let args = serde_json::to_string(args).unwrap_or_default();
+    let install = match op {
+        PageOp::Sample | PageOp::Start => INSTALL,
+        _ => r#"if (!window[Symbol.for("ardia.translator")]) return "false";"#,
+    };
     format!(
-        "(() => {{\n{INSTALL}\nreturn JSON.stringify(window[Symbol.for(\"ardia.translator\")].{}(...{args}));\n}})()",
+        "(() => {{\n{install}\nreturn JSON.stringify(window[Symbol.for(\"ardia.translator\")].{}(...{args}));\n}})()",
         op.name()
     )
 }
@@ -82,8 +86,14 @@ mod tests {
     #[test]
     fn calls_carry_the_op_and_its_arguments() {
         let call = translator_call(PageOp::Next, &[json!("t-1"), json!(24), json!(60)]);
-        assert!(call.contains("const KEY = Symbol.for(\"ardia.translator\")"));
-        assert!(call.contains("const MAX_RETRIES = 2;"));
+        let start = translator_call(PageOp::Start, &[]);
+        assert!(start.contains("const KEY = Symbol.for(\"ardia.translator\")"));
+        assert!(start.contains("const MAX_RETRIES = 2;"));
+        for op in [PageOp::Next, PageOp::Apply, PageOp::Holds, PageOp::Revert] {
+            let hot = translator_call(op, &[]);
+            assert!(hot.len() < 256);
+            assert_eq!(op_of(&hot), Some(op));
+        }
         assert_eq!(op_of(&call), Some(PageOp::Next));
         assert_eq!(args_of(&call), vec![json!("t-1"), json!(24), json!(60)]);
         assert_eq!(page_answer(Some(json!("{\"a\":1}"))), Some(json!({"a": 1})));
