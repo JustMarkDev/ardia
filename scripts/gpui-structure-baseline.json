@@ -269,7 +269,7 @@
     "crates/ardia-ui/src/sidebar/strip_layout.rs": 861,
     "crates/ardia-ui/src/sidebar/strip_modes.rs": 689,
     "crates/ardia-ui/src/sidebar/tab_row.rs": 2355,
-    "crates/ardia-ui/src/sidebar/tab_strip.rs": 4578,
+    "crates/ardia-ui/src/sidebar/tab_strip.rs": 4582,
     "crates/ardia-ui/src/sidebar/tab_switcher.rs": 2306,
     "crates/ardia-ui/src/sidebar/tab_switcher/deck.rs": 706,
     "crates/ardia-ui/src/site/controls.rs": 1177,
