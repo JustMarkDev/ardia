@@ -69,9 +69,14 @@ impl Rows {
             return None;
         }
         let mut changed = Vec::new();
+        let mut dirty_blocks = 0;
         for (block, seen) in self.blocks.iter().zip(&old.blocks) {
             if Arc::ptr_eq(block, seen) {
                 continue;
+            }
+            dirty_blocks += 1;
+            if dirty_blocks > 8 {
+                return None;
             }
             for (row, was) in block.iter().zip(seen.iter()) {
                 match (row, was) {

@@ -210,6 +210,14 @@ impl Bangs {
         Bangs(tables)
     }
 
+    pub fn bundled_for(text: &str) -> Option<&'static Bangs> {
+        Self::may_match(text).then(Self::bundled)
+    }
+
+    fn may_match(text: &str) -> bool {
+        text.contains('!') && !text.trim_start().starts_with('?')
+    }
+
     pub fn bundled() -> &'static Bangs {
         static BUNDLED: OnceLock<Bangs> = OnceLock::new();
         BUNDLED.get_or_init(|| {
@@ -270,7 +278,7 @@ impl Bangs {
     }
 
     pub fn find(&self, text: &str) -> Option<BangMatch> {
-        if !text.contains('!') || text.trim_start().starts_with('?') {
+        if !Self::may_match(text) {
             return None;
         }
         let words: Vec<&str> = text.split_whitespace().collect();

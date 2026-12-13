@@ -14,6 +14,7 @@ impl SuggestionIndex {
             c.visits = row.visits;
             c.visit_score = log_visits(row.visits);
             c.last_visit = row.last_visit;
+            self.filters[i] = super::MatchFilter::new(&c);
             self.pages[i] = c;
             if let Some(saved) = self.visits_at.get_mut(&with_root_slash(row.url))
                 && saved.url == row.url

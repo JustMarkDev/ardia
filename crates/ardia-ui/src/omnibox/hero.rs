@@ -1,3 +1,5 @@
+mod index_ready;
+
 use ardia_state::model::EffectiveLayout;
 use ardia_state::omnibox::resolve_input;
 use ardia_state::settings::CommandBarPlacement;
@@ -121,6 +123,7 @@ impl BrowserWindowView {
             .is_some_and(|w| w.kind == WindowKind::Incognito);
         let style = field_style(&self.look, Variant::Hero);
         let state = std::sync::Arc::clone(&self.state);
+        self.panel.warm_index(&state, &self.window_id, cx);
         self.panel.open_hero(&state, &tab, style, window, cx);
         let opened = ardia_telemetry::ids::now_ms();
         ardia_telemetry::journeys::bar_committed(tab.as_str(), opened);
@@ -148,7 +151,6 @@ impl BrowserWindowView {
             && self.fresh_tab_returns_to().is_some()
         {
             self.dismiss_by_key(window, cx);
-            cx.notify();
             return;
         }
         let outcome = match event {
@@ -169,14 +171,7 @@ impl BrowserWindowView {
                 }
                 self.panel
                     .refresh(&state, &self.window_id, *deleting, Self::now(), cx);
-                if let Some(tab) = &hero
-                    && !self.panel.result.items.is_empty()
-                {
-                    ardia_telemetry::journeys::suggestions(
-                        tab.as_str(),
-                        ardia_telemetry::ids::now_ms(),
-                    );
-                }
+                self.track_suggestions();
                 self.request_remote(window, cx);
                 self.request_providers(window, cx);
                 Outcome::Stay
@@ -210,7 +205,6 @@ impl BrowserWindowView {
             }
         };
         self.run_outcome(outcome, window, cx);
-        cx.notify();
     }
 
     pub(crate) fn panel_msg(&mut self, msg: PanelMsg, window: &mut Window, cx: &mut Context<Self>) {
@@ -219,6 +213,11 @@ impl BrowserWindowView {
         }
         let state = std::sync::Arc::clone(&self.state);
         let engine = state.default_search_engine();
+        if let PanelMsg::Key(key) = &msg
+            && self.panel.queue_key(*key)
+        {
+            return;
+        }
         let last = self.panel.result.items.len().saturating_sub(1);
         let outcome = match msg {
             PanelMsg::Key(PanelKey::PageUp) => {
