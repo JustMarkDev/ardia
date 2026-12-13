@@ -3,50 +3,22 @@
 <head>
 <meta charset="utf-8">
 <style>
-@font-face {
-  font-family: "Mona Sans Variable";
-  font-weight: 200 900;
-  font-stretch: 75% 125%;
-  font-display: block;
-  src: url(../../apps/site/src/assets/fonts/mona-sans-core.woff2) format("woff2-variations");
+body { margin: 0; background: #29351a; }
+img { display: block; width: 660px; margin-top: -24.5px; }
+body::after {
+  content: "";
+  position: absolute;
+  inset: 215px 0 0;
+  background: linear-gradient(transparent, #0d1c0da1 82px, #29351a 173px);
 }
-@font-face {
-  font-family: "Martian Mono Variable";
-  font-weight: 100 800;
-  font-stretch: 75% 112.5%;
-  font-display: block;
-  src: url(../../apps/site/src/assets/fonts/martian-mono-core.woff2) format("woff2-variations");
-}
-:root {
-  --paper: #f1ece2;
-  --paper-deep: #e6dfd1;
-  --ink: #16130f;
-  --ink-2: #57524a;
-  --poster: "Mona Sans Variable", "Arial Narrow", sans-serif;
-  --mono: "Martian Mono Variable", ui-monospace, "SF Mono", monospace;
-}
-html, body { margin: 0; }
-body { width: 660px; height: 460px; position: relative; overflow: hidden; background: var(--paper); color: var(--ink); -webkit-font-smoothing: antialiased; }
-body > * { position: absolute; margin: 0; }
-.head { left: 28px; top: 18px; display: flex; align-items: center; gap: 9px; white-space: nowrap; }
-.head img { width: 24px; height: 24px; display: block; }
-.word { font-family: var(--poster); font-weight: 880; font-stretch: 120%; font-size: 18px; letter-spacing: -0.04em; line-height: 1; }
-.tag { margin-left: 6px; font-family: var(--mono); font-stretch: 87.5%; font-weight: 460; font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-2); line-height: 1; }
-.hl { left: 26px; top: 56px; font-family: var(--poster); font-stretch: 75%; font-weight: 900; font-size: 96px; line-height: 0.85; letter-spacing: -0.01em; text-transform: uppercase; white-space: nowrap; }
-.arrow { left: 262px; top: 193px; }
-.plate { top: 270px; width: 112px; height: 24px; margin-left: -56px; border-radius: 12px; background: var(--paper-deep); }
+svg { position: absolute; left: 258px; top: 176px; }
 </style>
 </head>
 <body>
-<div class="head"><img src="../../apps/site/src/assets/app-icon.png" alt=""><span class="word">ardia</span><span class="tag">A free Chromium browser for the Mac</span></div>
-<span class="hl">Lead it home.</span>
-<svg class="arrow" width="136" height="30" viewBox="0 -3 136 30" fill="none"><path d="M0 12h120M110 2l14 10-14 10" stroke="#16130f" stroke-width="5" stroke-linecap="square"/></svg>
-<div class="plate" style="left:176px"></div>
-<div class="plate" style="left:484px"></div>
-<script>
-document.fonts.ready.then(() => {
-  document.body.dataset.fonts = [...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family).join(",");
-});
-</script>
+<img src="meadow.webp" alt="" onload="this.dataset.loaded = 'true'">
+<svg width="142" height="36" viewBox="516 440 284 72" fill="#142d20">
+  <path d="M519 499C547 463 599 443 647 442C702 440 750 456 790 485L786 492C746 465 700 452 651 452C593 453 553 473 521 502Q516 505 519 499Z"/>
+  <path d="M761 446C779 462 789 476 797 492Q799 497 792 498C777 498 755 503 736 509C732 510 730 508 735 504C751 495 774 490 785 490C780 476 764 455 758 448Q756 443 761 446Z"/>
+</svg>
 </body>
 </html>
