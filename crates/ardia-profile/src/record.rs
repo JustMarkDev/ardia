@@ -1125,7 +1125,7 @@ pub(crate) fn main_busy_ended(at_ns: u64) {
     let since = BUSY_SINCE_NS.swap(0, SeqCst);
     std::sync::atomic::fence(Release);
     if since != 0 {
-        freeze::busy_ended(at_ns);
+        freeze::busy_ended();
     }
     if since == 0 || at_ns <= since {
         take_culprit();

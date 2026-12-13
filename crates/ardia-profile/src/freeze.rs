@@ -311,8 +311,6 @@ static PENDING: Mutex<Pending> = Mutex::new(Pending::EMPTY);
 static APP_ACTIVE: AtomicU8 = AtomicU8::new(ACTIVE_UNKNOWN);
 static SAMPLING: AtomicBool = AtomicBool::new(false);
 #[cfg(any(target_os = "macos", test))]
-const BURST_GAP_NS: u64 = 100_000_000;
-#[cfg(any(target_os = "macos", test))]
 const STATE_IDLE: u8 = 0;
 #[cfg(any(target_os = "macos", test))]
 const STATE_ARMED: u8 = 1;
@@ -329,7 +327,6 @@ pub(crate) trait WatchBackend: Sync {
 #[cfg(any(target_os = "macos", test))]
 pub(crate) struct WatchCore {
     state: AtomicU8,
-    last_end_ns: AtomicU64,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -337,14 +334,12 @@ impl WatchCore {
     pub(crate) const fn new() -> Self {
         Self {
             state: AtomicU8::new(STATE_IDLE),
-            last_end_ns: AtomicU64::new(0),
         }
     }
 
     #[cfg(test)]
     fn reset(&self) {
         self.state.store(STATE_IDLE, Ordering::SeqCst);
-        self.last_end_ns.store(0, Ordering::Relaxed);
     }
 
     #[cfg(test)]
@@ -413,13 +408,8 @@ impl WatchCore {
         }
     }
 
-    fn busy_ended(&self, at_ns: u64, backend: Option<&dyn WatchBackend>) {
+    fn busy_ended(&self, backend: Option<&dyn WatchBackend>) {
         fence(Ordering::SeqCst);
-        let prev = self.last_end_ns.swap(at_ns, Ordering::Relaxed);
-        let in_burst = prev != 0 && at_ns >= prev && at_ns - prev < BURST_GAP_NS;
-        if in_burst {
-            return;
-        }
         let Some(backend) = backend else {
             return;
         };
@@ -688,8 +678,8 @@ pub(crate) fn busy_began(start_ns: u64, now_ns: u64) {
 
 #[cfg(any(target_os = "macos", test))]
 #[inline]
-pub(crate) fn busy_ended(at_ns: u64) {
-    CORE.busy_ended(at_ns, active_backend());
+pub(crate) fn busy_ended() {
+    CORE.busy_ended(active_backend());
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -1744,52 +1734,58 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
-    fn isolated_short_turns_cancel_timer_and_bursts_coalesce_without_rearming() {
+    fn paired_turns_leave_no_idle_timer_wakeup() {
+        let core = WatchCore::new();
+        let stopping = AtomicBool::new(false);
+        let kq = WatchKq::new().expect("kqueue");
+        for start in [1_000 * MS, 1_016 * MS] {
+            core.busy_began(start, start, &stopping, Some(&kq), None);
+            assert!(core.is_armed());
+            core.busy_ended(Some(&kq));
+        }
+
+        let timeout = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: (MARK_NS + 100 * MS) as _,
+        };
+        let mut event: libc::kevent = unsafe { std::mem::zeroed() };
+        let events = loop {
+            let count =
+                unsafe { libc::kevent(kq.fd, std::ptr::null(), 0, &mut event, 1, &timeout) };
+            if count >= 0 {
+                break count;
+            }
+            assert_eq!(
+                std::io::Error::last_os_error().raw_os_error(),
+                Some(libc::EINTR)
+            );
+        };
+        assert_eq!(
+            events, 0,
+            "watchdog wakeups during idle after two short turns"
+        );
+        assert!(!core.is_armed());
+    }
+
+    #[test]
+    fn every_short_turn_cancels_its_timer_even_in_a_burst() {
         let core = WatchCore::new();
         let stopping = AtomicBool::new(false);
         let backend = MockBackend::new();
-        let busy = AtomicU64::new(0);
 
-        busy.store(1_000 * MS, Ordering::SeqCst);
-        core.busy_began(1_000 * MS, 1_000 * MS, &stopping, Some(&backend), None);
-        assert!(core.is_armed());
-        assert_eq!(backend.arms.load(Ordering::SeqCst), 1);
-
-        busy.store(0, Ordering::SeqCst);
-        core.busy_ended(1_001 * MS, Some(&backend));
-        assert!(!core.is_armed());
-        assert_eq!(backend.disarms.load(Ordering::SeqCst), 1);
-
-        busy.store(1_016 * MS, Ordering::SeqCst);
-        core.busy_began(1_016 * MS, 1_016 * MS, &stopping, Some(&backend), None);
-        assert_eq!(backend.arms.load(Ordering::SeqCst), 2);
-        busy.store(0, Ordering::SeqCst);
-        core.busy_ended(1_017 * MS, Some(&backend));
-        assert!(core.is_armed());
-        assert_eq!(backend.disarms.load(Ordering::SeqCst), 1);
-
-        for step in 2..20 {
-            let t = 1_000 * MS + step * 16 * MS;
-            busy.store(t, Ordering::SeqCst);
-            core.busy_began(t, t, &stopping, Some(&backend), None);
-            busy.store(0, Ordering::SeqCst);
-            core.busy_ended(t + MS, Some(&backend));
+        for step in 0..20 {
+            let start = (1_000 + step * 16) * MS;
+            core.busy_began(start, start, &stopping, Some(&backend), None);
+            assert!(core.is_armed());
+            assert_eq!(backend.last_arm_ns.load(Ordering::SeqCst), MARK_NS);
+            core.busy_ended(Some(&backend));
+            assert!(!core.is_armed());
         }
-        assert_eq!(backend.arms.load(Ordering::SeqCst), 2);
-        assert_eq!(backend.disarms.load(Ordering::SeqCst), 1);
-
-        core.mark_awake();
-        assert!(!core.disarm(0, &busy));
-        assert!(!core.is_armed());
-
-        busy.store(5_000 * MS, Ordering::SeqCst);
-        core.busy_began(5_000 * MS, 5_000 * MS, &stopping, Some(&backend), None);
-        assert_eq!(backend.arms.load(Ordering::SeqCst), 3);
-        busy.store(0, Ordering::SeqCst);
-        core.busy_ended(5_001 * MS, Some(&backend));
-        assert!(!core.is_armed());
-        assert_eq!(backend.disarms.load(Ordering::SeqCst), 2);
+        assert_eq!(backend.arms.load(Ordering::SeqCst), 20);
+        assert_eq!(backend.disarms.load(Ordering::SeqCst), 20);
+        assert_eq!(backend.wakes.load(Ordering::SeqCst), 0);
     }
 
     #[test]
@@ -1849,7 +1845,7 @@ mod tests {
         );
 
         busy.store(0, Ordering::SeqCst);
-        core.busy_ended(1_800 * MS, Some(&backend));
+        core.busy_ended(Some(&backend));
         assert!(
             !core.is_armed(),
             "the ten second wait goes with its stretch"
@@ -1877,7 +1873,7 @@ mod tests {
         core.mark_awake();
 
         busy.store(0, Ordering::SeqCst);
-        core.busy_ended(1_800 * MS, Some(&backend));
+        core.busy_ended(Some(&backend));
         busy.store(2_000 * MS, Ordering::SeqCst);
         core.busy_began(2_000 * MS, 2_000 * MS, &stopping, Some(&backend), None);
         assert_eq!(
@@ -1920,7 +1916,7 @@ mod tests {
         core.busy_began(2_000 * MS, 2_000 * MS, &stopping, Some(&backend), None);
         backend.disarm_hits.store(false, Ordering::SeqCst);
         busy.store(0, Ordering::SeqCst);
-        core.busy_ended(2_401 * MS, Some(&backend));
+        core.busy_ended(Some(&backend));
         assert!(core.is_armed());
         core.mark_awake();
         assert!(!core.disarm(0, &busy));
