@@ -49,8 +49,8 @@ use ardia_sync_core::phrase;
 use zeroize::Zeroizing;
 
 pub use crate::appearance::{
-    StoredStop, StoredTheme, ThemeEdit, edit_theme, own_theme, preset_theme, read_theme,
-    starting_theme, with_preset_theme,
+    StoredStop, StoredTheme, ThemeDrawing, ThemeEdit, edit_theme, own_theme, preset_theme,
+    read_theme, space_theme, starting_theme, theme_texture_tile, with_preset_theme,
 };
 pub use crate::cancel::CancelToken;
 pub use crate::content_rules::{

@@ -114,6 +114,13 @@ struct ArdiaApp: App {
         }
       }
       .preferredColorScheme(launch.scheme.map { $0 == .dark ? .dark : .light })
+      .onChange(of: model.preferredDark, initial: true) { _, dark in
+        guard launch.scheme == nil else { return }
+        let style: UIUserInterfaceStyle = dark.map { $0 ? .dark : .light } ?? .unspecified
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+          scene.windows.forEach { $0.overrideUserInterfaceStyle = style }
+        }
+      }
       .onAppear {
         let tracing = tracing
         LaunchTrace.mark("first-view", printing: tracing)

@@ -36,6 +36,9 @@ public final class WebSession {
   @ObservationIgnored public var background: any BackgroundWork = ImmediateBackgroundWork()
   @ObservationIgnored private var keptTabIDs: Set<String>?
   @ObservationIgnored private var warmView: WKWebView?
+  @ObservationIgnored public var pageStyle: UIUserInterfaceStyle = .unspecified {
+    didSet { tabs.values.forEach { $0.webView?.overrideUserInterfaceStyle = pageStyle } }
+  }
   @ObservationIgnored private var warming: Task<Void, Never>?
   #if canImport(ActivityKit)
   @ObservationIgnored private let liveActivities = DownloadLiveActivities()

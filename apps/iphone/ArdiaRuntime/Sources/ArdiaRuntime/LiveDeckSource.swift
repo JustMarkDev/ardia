@@ -144,7 +144,7 @@ public final class LiveDeckSource: DeckSource {
     case .selectSpace(let id):
       guard id != currentSpaceId, snapshot.spaces.contains(where: { $0.id == id }) else { return false }
       currentSpaceId = id
-      if let look = snapshot.currentSpace?.look { model.spaceLook = look }
+      if let look = snapshot.currentSpace?.look { model.syncedLook = look }
       return true
     case .setPinned(let id, let pinned):
       guard pinned, syncOn, let tab = model.tabs.tabs.first(where: { $0.id == id }), !tab.isPrivate else { return false }

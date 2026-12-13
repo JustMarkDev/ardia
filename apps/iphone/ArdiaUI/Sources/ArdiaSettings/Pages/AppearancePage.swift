@@ -1,35 +1,45 @@
 #if os(iOS)
 import ArdiaDesign
+import ArdiaShell
 import SwiftUI
 
 struct AppearancePage: View {
   let services: any SettingsServices
+  @Environment(AppModel.self) private var model
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @State private var clarityDraft: GlassClarity?
-
-  private var color: SpacePreset? {
-    services.text(.color).flatMap(SpacePreset.init(rawValue:))
-  }
 
   var body: some View {
     let style = services.choice(.interfaceStyle, as: InterfaceStyle.self)
     let storedClarity = GlassClarity(services.number(.glassClarity))
     let clarity = clarityDraft ?? storedClarity
+    let look = model.spaceLook
+    let editedPreset = services.text(.color).flatMap(SpacePreset.init(rawValue:)).flatMap { services.editedPreset($0) == nil ? nil : $0 }
     Form {
       Section {
-        AppearancePreview(look: SpaceLook(preset: color ?? .plum), style: style, clarity: clarity, matchesPage: services.bool(.barMatchesPage))
+        AppearancePreview(look: look, style: style, clarity: clarity, matchesPage: services.bool(.barMatchesPage))
           .padding(.vertical, 4)
       }
       Section(String(localized: "Color")) {
-        SwatchGrid(selected: color) { services.set(.color, to: .text($0.rawValue)) }
-        if services.offers.sync {
-          Toggle(String(localized: "Match My Mac"), isOn: Binding(get: { services.value(.color) == .unset }, set: { on in
-            services.set(.color, to: on ? .unset : .text((color ?? .plum).rawValue))
-          }))
+        SwatchGrid(services: services, selected: services.selectedSwatch(shown: look)) { choice in
+          if choice == ThemeChoice.custom {
+            services.chooseCustomTheme(shown: look)
+          } else {
+            services.set(.color, to: .text(choice))
+          }
+        }
+        if services.themes != nil {
+          NavigationLink(String(localized: "Edit Theme"), value: SettingsPage.theme)
+          if let editedPreset {
+            Button(String(localized: "Reset to \(editedPreset.name)")) { services.resetPresetTheme(editedPreset) }
+          }
+        }
+        if services.sync.isEnabled {
+          Toggle(String(localized: "Match My Mac"), isOn: Binding(get: { services.value(.color) == .unset }, set: { services.matchMyMac($0, shown: look) }))
         }
       }
       Section {
-        StylePictures(selected: style, look: SpaceLook(preset: color ?? .plum)) { services.setChoice(.interfaceStyle, $0) }
+        StylePictures(selected: style, look: look) { services.setChoice(.interfaceStyle, $0) }
       } header: {
         Text("Interface Style")
       } footer: {
@@ -126,8 +136,11 @@ struct ClaritySlider: View {
 }
 
 struct SwatchGrid: View {
-  let selected: SpacePreset?
-  let pick: (SpacePreset) -> Void
+  let services: any SettingsServices
+  let selected: String?
+  let pick: (String) -> Void
+
+  private static let rainbow = stride(from: 0.0, through: 1.0, by: 1.0 / 6).map { HSL(hue: $0.truncatingRemainder(dividingBy: 1), saturation: 0.7, lightness: 0.6).rgb }
 
   var body: some View {
     let presets = SpacePreset.allCases
@@ -137,6 +150,7 @@ struct SwatchGrid: View {
       }
       GridRow {
         ForEach(presets.dropFirst(5), id: \.self) { swatch($0) }
+        if services.themes != nil { customSwatch }
       }
     }
     .padding(.vertical, 4)
@@ -144,13 +158,31 @@ struct SwatchGrid: View {
   }
 
   private func swatch(_ preset: SpacePreset) -> some View {
-    Button { pick(preset) } label: {
-      Swatch(fill: AnyShapeStyle(RGBA(preset.swatch).color), ring: RGBA(preset.swatch).color, isSelected: (selected ?? .plum) == preset)
+    let edited = services.editedPreset(preset)
+    let ring = edited.flatMap { RGB(hexString: $0.accent) } ?? preset.swatch
+    let fill = edited.map { gradient($0.palette.compactMap(RGB.init(hexString:))) } ?? AnyShapeStyle(RGBA(preset.swatch).color)
+    return choice(preset.rawValue, fill: fill, ring: RGBA(ring).color, label: edited == nil ? preset.name : String(localized: "\(preset.name), edited"))
+  }
+
+  private var customSwatch: some View {
+    let saved = services.text(.customTheme).flatMap { services.themes?.own(color: ThemeChoice.custom, custom: $0, presets: nil, dark: false) }
+    let ring = saved.flatMap { RGB(hexString: $0.accent) }.map { RGBA($0).color } ?? Color.gray
+    return choice(ThemeChoice.custom, fill: gradient(saved?.palette.compactMap(RGB.init(hexString:)) ?? Self.rainbow), ring: ring, label: String(localized: "Custom"))
+  }
+
+  private func gradient(_ colors: [RGB]) -> AnyShapeStyle {
+    let stops = colors.count == 1 ? colors + colors : colors
+    return AnyShapeStyle(LinearGradient(colors: stops.map { RGBA($0).color }, startPoint: .topLeading, endPoint: .bottomTrailing))
+  }
+
+  private func choice(_ id: String, fill: AnyShapeStyle, ring: Color, label: String) -> some View {
+    Button { pick(id) } label: {
+      Swatch(fill: fill, ring: ring, isSelected: selected == id)
         .frame(maxWidth: .infinity)
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(Text(preset.name))
-    .accessibilityAddTraits((selected ?? .plum) == preset ? .isSelected : [])
+    .accessibilityLabel(Text(label))
+    .accessibilityAddTraits(selected == id ? .isSelected : [])
   }
 }
 

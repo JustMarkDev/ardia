@@ -41,6 +41,9 @@ nonisolated public struct SpaceLook: Hashable, Sendable {
   public let swatch: RGB
   public let tint: RGB
   public let isNeutral: Bool
+  public let lightTheme: ThemeDrawing?
+  public let darkTheme: ThemeDrawing?
+  public let themeJSON: String?
 
   static let hueSaturation = 0.36
   static let hueLightness = 0.527
@@ -52,15 +55,29 @@ nonisolated public struct SpaceLook: Hashable, Sendable {
     swatch = preset.swatch
     tint = preset.fixedTint ?? Self.tint(forHueOf: preset.swatch, grey: neutral)
     isNeutral = neutral
+    lightTheme = nil
+    darkTheme = nil
+    themeJSON = nil
   }
 
   public init(custom color: RGB) {
+    self.init(custom: color, light: nil, dark: nil, json: nil)
+  }
+
+  public init(custom color: RGB, light: ThemeDrawing?, dark: ThemeDrawing?, json: String?, preset: SpacePreset? = nil) {
     let accent = color.clamped.snapped
     let neutral = HSL(accent).saturation < Self.neutralSaturation
-    preset = nil
+    self.preset = preset
     swatch = accent
     tint = Self.tint(forHueOf: accent, grey: neutral)
     isNeutral = neutral
+    lightTheme = light
+    darkTheme = dark
+    themeJSON = json
+  }
+
+  public func theme(dark: Bool) -> ThemeDrawing? {
+    dark ? darkTheme : lightTheme
   }
 
   public static let defaultLook = SpaceLook(preset: .plum)

@@ -1,5 +1,6 @@
 import ArdiaCoreKit
 import ArdiaDeck
+import ArdiaDesign
 import ArdiaLibrary
 import ArdiaSettings
 import ArdiaShell
@@ -36,6 +37,7 @@ public final class LiveServices {
   private var reloadsAllWidgets = false
   private var recentTabsWatch: Task<Void, Never>?
   private var privateBrowsingWatch: Task<Void, Never>?
+  private var lookWatch: Task<Void, Never>?
 
   static weak var current: LiveServices?
 
@@ -122,6 +124,7 @@ public final class LiveServices {
     nightShade.watch(web)
     watchPrivateBrowsingEnd()
     watchRecentTabs()
+    watchChosenLook()
     web.downloads.observer = DownloadRecorder(runtime: runtime, forwardingTo: web.downloads.observer)
     web.downloads.acceptCancels(from: .shared)
     notifications.watch(web.downloads)
@@ -170,6 +173,36 @@ public final class LiveServices {
     privateBrowsingWatch = Task {
       for await hasPrivate in Observations({ model.tabs.tabs.contains(where: \.isPrivate) }) where !hasPrivate {
         web.sync(with: model.tabs)
+      }
+    }
+  }
+
+  private func watchChosenLook() {
+    guard let model else { return }
+    let settings = settings
+    let sync = sync
+    let deckSource = deckSource
+    let web = web
+    ThemeTextures.tile = { themeTextureTile(name: $0).map { Array($0) } }
+    lookWatch = Task {
+      for await (look, mac, theme, dark, pageDark) in Observations({
+        let profiles = sync.isEnabled ? sync.view?.profiles ?? [] : []
+        let space = deckSource.snapshot.currentSpaceId
+        let profile = profiles.first { $0.syncId == space } ?? profiles.first(where: \.isDefault) ?? profiles.first
+        let macTheme = { (appDark: Bool) in profile?.theme.flatMap { spaceTheme(theme: $0, appDark: appDark) }.map(LiveThemeMaker.saved) }
+        let appearance = sync.view?.look?.appearance
+        return (
+          settings.chosenLook(syncEnabled: sync.isEnabled), LiveThemeMaker.macLook(profile), profile?.theme,
+          settings.appliedDark(syncEnabled: sync.isEnabled, macAppearance: appearance, macTheme: macTheme),
+          settings.chosenDark(syncEnabled: sync.isEnabled, macAppearance: appearance)
+        )
+      }) {
+        settings.macTheme = { appDark in theme.flatMap { spaceTheme(theme: $0, appDark: appDark) }.map(LiveThemeMaker.saved) }
+        if model.chosenLook != look { model.chosenLook = look }
+        if model.macLook != mac { model.macLook = mac }
+        if model.preferredDark != dark { model.preferredDark = dark }
+        let system = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.traitCollection.userInterfaceStyle ?? .unspecified
+        web.pageStyle = pageDark.map { $0 ? .dark : .light } ?? (dark == nil ? .unspecified : system)
       }
     }
   }

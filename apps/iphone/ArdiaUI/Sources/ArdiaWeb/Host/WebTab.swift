@@ -319,6 +319,7 @@ public final class WebTab: NSObject {
     }
     session.blocker.prepare(controller, forHost: state.url?.host(), isPrivate: isPrivate)
     let view = warm ?? WKWebView(frame: .zero, configuration: configuration)
+    view.overrideUserInterfaceStyle = session.pageStyle
     view.navigationDelegate = self
     view.uiDelegate = self
     view.allowsBackForwardNavigationGestures = true

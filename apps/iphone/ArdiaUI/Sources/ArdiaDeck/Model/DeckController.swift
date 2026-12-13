@@ -18,6 +18,6 @@ public final class DeckController {
     deck = DeckModel(source: source, app: app)
     transition = DeckPullTransition()
     self.thumbnails = thumbnails
-    if let look = source.snapshot.currentSpace?.look { app.spaceLook = look }
+    if let look = source.snapshot.currentSpace?.look { app.syncedLook = look }
   }
 }

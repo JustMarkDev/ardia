@@ -28,6 +28,7 @@ final class LinkPreviewController: UIViewController {
     configuration.applicationNameForUserAgent = WebSession.applicationName
     let preview = WKWebView(frame: .zero, configuration: configuration)
     preview.isUserInteractionEnabled = false
+    preview.overrideUserInterfaceStyle = WebSession.shared.pageStyle
     preview.load(URLRequest(url: url))
     view = preview
     preferredContentSize = CGSize(width: 390, height: 560)

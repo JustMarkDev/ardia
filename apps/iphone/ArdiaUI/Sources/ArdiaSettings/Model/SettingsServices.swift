@@ -17,6 +17,8 @@ public protocol SettingsServices: SettingsStorage {
   var syncedEngine: String? { get }
   var appIcon: AppIcon { get }
   var appVersion: String { get }
+  var themes: (any ThemeMaker)? { get }
+  var macTheme: (Bool) -> SavedTheme? { get }
   var isBusy: Set<SettingsBusy> { get }
   var listRefusal: String? { get }
   func checkPhrase(_ text: String) -> PhraseStatus

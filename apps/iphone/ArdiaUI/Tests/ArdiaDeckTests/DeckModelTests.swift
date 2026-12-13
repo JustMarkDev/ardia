@@ -305,6 +305,9 @@ struct DeckModelTests {
     #expect(deck.restingScroll(inSpaceAt: 0) == 1)
     deck.selectSpace(Self.home)
     #expect(deck.scroll.value == 1)
+    app.chosenLook = SpaceLook(preset: .green)
+    deck.selectSpace(Self.work)
+    #expect(app.spaceLook == SpaceLook(preset: .green) && app.syncedLook == Self.work.look)
   }
 
   @Test func `space paging commits one space per gesture with a single detent`() {

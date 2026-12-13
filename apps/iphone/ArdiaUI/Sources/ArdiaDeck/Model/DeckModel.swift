@@ -360,7 +360,7 @@ public final class DeckModel {
     if side == .normal, !isSearching { spaceScroll[current.id] = CGFloat(scroll.target) }
     savedScroll[.normal] = nil
     guard source.perform(.selectSpace(id: space.id)) else { return }
-    app.spaceLook = space.look
+    app.syncedLook = space.look
     snapshot = source.snapshot
     tabs = filtered()
     let restored = spaceScroll[space.id] ?? DeckGeometry.initialScroll(count: tabs.count)

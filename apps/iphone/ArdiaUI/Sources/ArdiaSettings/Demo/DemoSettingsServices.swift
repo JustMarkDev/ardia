@@ -19,6 +19,8 @@ public final class DemoSettingsServices: SettingsServices {
   public var appVersion = "1.0 (100)"
   public var isBusy: Set<SettingsBusy> = []
   public var listRefusal: String?
+  public var themes: (any ThemeMaker)?
+  public var macTheme: (Bool) -> SavedTheme? = { _ in nil }
   public private(set) var commands: [SettingsCommand] = []
   private let storage: InMemorySettingsStorage
 
