@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import hashlib
 import json
 import os
@@ -31,15 +32,14 @@ PRE_RENAME_BROWSER_NAME = 'chrome'
 PRE_RENAME_BROWSER_SHIM = '#!/bin/sh\nexec "$(dirname -- "$(readlink -f -- "$0")")/' + BROWSER_NAME + '" "$@"\n'
 HAND_OFF_MARKER = b'Ardia hand-off: '
 LEGACY_UI_DIR = 'ardia-ui'
-UPDATE_VERIFY_TARGET = 'x86_64-unknown-linux-musl'
+UPDATE_VERIFY_TARGETS = {'x64': 'x86_64-unknown-linux-musl', 'arm64': 'aarch64-unknown-linux-musl'}
 ELF_IDENT_64_LE_V1 = b'\x7fELF\x02\x01\x01'
 ELF_HEADER_BYTES = 64
 ELF_PROGRAM_HEADER_BYTES = 56
 ELF_EXECUTABLE_TYPES = (2, 3)
-ELF_X86_64 = 0x3e
+HOST_MACHINES = {'x64': ('x86_64', 'amd64'), 'arm64': ('aarch64', 'arm64')}
 PT_LOAD = 1
 PT_INTERP = 3
-CLI_PLATFORM = 'linux-x64'
 VERSION_PATTERN = re.compile(r'^[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?$')
 REQUIRED = runtime_files.REQUIRED
 XZ_LEVEL = 6
@@ -77,8 +77,12 @@ def check_version(version):
     return version
 
 
-def cli_tarball_name(version):
-    return f'ardia-cli-{version}-{CLI_PLATFORM}.tar.gz'
+def cli_platform(cpu=runtime_files.TARGET_CPU):
+    return f'linux-{runtime_files.check_cpu(cpu)}'
+
+
+def cli_tarball_name(version, cpu=runtime_files.TARGET_CPU):
+    return f'ardia-cli-{version}-{cli_platform(cpu)}.tar.gz'
 
 
 def sha256_of(path):
@@ -89,10 +93,10 @@ def sha256_of(path):
     return digest.hexdigest()
 
 
-def check_cli(tarball, version, installer=CLI_INSTALLER):
-    expected = cli_tarball_name(version)
+def check_cli(tarball, version, installer=CLI_INSTALLER, cpu=runtime_files.TARGET_CPU):
+    expected = cli_tarball_name(version, cpu=cpu)
     if tarball.name != expected:
-        raise ValueError(f'the CLI tarball is {tarball.name}, not {expected} (the package version and {CLI_PLATFORM})')
+        raise ValueError(f'the CLI tarball is {tarball.name}, not {expected} (the package version and {cli_platform(cpu)})')
     if not tarball.is_file():
         raise ValueError(f'no CLI tarball at {tarball}')
     if not installer.is_file():
@@ -130,14 +134,17 @@ def add_cli(runtime, tarball, digest, installer=CLI_INSTALLER):
     return digest
 
 
-def static_x86_64_executable_problem(data):
+def static_executable_problem(data, cpu=runtime_files.TARGET_CPU):
+    cpu = runtime_files.check_cpu(cpu)
+    machine = runtime_files.ELF_MACHINES[cpu]
+    target = UPDATE_VERIFY_TARGETS[cpu]
     if len(data) < ELF_HEADER_BYTES or data[:7] != ELF_IDENT_64_LE_V1:
         return 'is not a 64-bit little-endian ELF'
     field = lambda offset, size: int.from_bytes(data[offset:offset + size], 'little')
     if field(16, 2) not in ELF_EXECUTABLE_TYPES:
         return 'is not an executable or position-independent executable ELF'
-    if field(18, 2) != ELF_X86_64 or field(20, 4) != 1:
-        return 'is not an x86-64 ELF'
+    if field(18, 2) != machine or field(20, 4) != 1:
+        return f'is not an ELF for {cpu}'
     if field(24, 8) == 0:
         return 'has no entry point'
     offset, count = field(32, 8), field(56, 2)
@@ -152,24 +159,24 @@ def static_x86_64_executable_problem(data):
         if start + size > len(data):
             return 'has a segment past the end of the file'
         if kind == PT_INTERP:
-            return f'is dynamically linked: build it for {UPDATE_VERIFY_TARGET}, so it runs wherever Ardia does'
+            return f'is dynamically linked: build it for {target}, so it runs wherever Ardia does'
         loads += kind == PT_LOAD
     if loads == 0:
         return 'has no loadable segment'
     return None
 
 
-def runs_here():
-    return sys.platform.startswith('linux') and platform.machine() in ('x86_64', 'amd64')
+def runs_here(cpu=runtime_files.TARGET_CPU):
+    return sys.platform.startswith('linux') and platform.machine() in HOST_MACHINES[runtime_files.check_cpu(cpu)]
 
 
-def check_update_verify(path):
+def check_update_verify(path, cpu=runtime_files.TARGET_CPU):
     if not path.is_file() or not os.access(path, os.X_OK):
         raise ValueError(f'no executable ardia-update-verify at {path}')
-    problem = static_x86_64_executable_problem(path.read_bytes())
+    problem = static_executable_problem(path.read_bytes(), cpu=cpu)
     if problem:
         raise ValueError(f'{path} {problem}')
-    if not runs_here():
+    if not runs_here(cpu):
         return
     env = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}
     for args, status, line in [(['version', '0.2.0'], 0, 'ok\n'), (['version', 'v0.2.0'], 1, 'failed version\n')]:
@@ -199,7 +206,8 @@ def carries_hand_off(engine):
     return False
 
 
-def package(output, app_lib, destination, content_blocker=None, version=None, cli=None, deb=None, appimage=None, update_verify=None, rpm=None, flatpak=None, xz_level=None, fast=False, flatpak_repo=None):
+def package(output, app_lib, destination, content_blocker=None, version=None, cli=None, deb=None, appimage=None, update_verify=None, rpm=None, flatpak=None, xz_level=None, fast=False, flatpak_repo=None, cpu=runtime_files.TARGET_CPU):
+    cpu = runtime_files.check_cpu(cpu)
     if version is not None:
         check_version(version)
     if deb is not None:
@@ -220,7 +228,7 @@ def package(output, app_lib, destination, content_blocker=None, version=None, cl
     if cli is not None:
         if version is None:
             raise ValueError('a package with the CLI needs --version')
-        cli_digest = check_cli(cli, version)
+        cli_digest = check_cli(cli, version, cpu=cpu)
     missing = runtime_files.missing(output)
     if missing:
         raise ValueError('missing Linux build outputs: ' + ', '.join(missing))
@@ -229,6 +237,10 @@ def package(output, app_lib, destination, content_blocker=None, version=None, cl
     if not app_lib.is_file() or app_lib.stat().st_size == 0:
         raise ValueError(f'no GPUI app library at {app_lib}')
     glibc_baseline.check(app_lib)
+    for path in (app_lib, output / ENGINE_BROWSER_NAME):
+        machine = runtime_files.elf_machine(path)
+        if machine is not None and machine != runtime_files.ELF_MACHINES[cpu]:
+            raise ValueError(f'{path} is not an ELF for {cpu}')
     if not os.access(output / ENGINE_BROWSER_NAME, os.X_OK):
         raise ValueError(f'{ENGINE_BROWSER_NAME} is not executable')
     if not carries_hand_off(output / ENGINE_BROWSER_NAME):
@@ -294,21 +306,21 @@ def package(output, app_lib, destination, content_blocker=None, version=None, cl
             target.parent.mkdir(parents=True)
             shutil.copyfile(icon, target)
         if update_verify is not None:
-            check_update_verify(runtime / 'ardia-update-verify')
+            check_update_verify(runtime / 'ardia-update-verify', cpu=cpu)
         normalize_modes(root)
         if xz_level is None:
             xz_level = FAST_XZ_LEVEL if fast else XZ_LEVEL
         tasks = [('tar.xz', write_archive, (root, destination, xz_level))]
         if deb is not None:
-            tasks.append(('deb', linux_formats.build_deb, (root, deb, version, fast)))
+            tasks.append(('deb', linux_formats.build_deb, (root, deb, version, fast, cpu)))
         if appimage is not None:
-            tasks.append(('AppImage', linux_formats.build_appimage, (root, appimage, None, fast)))
+            tasks.append(('AppImage', linux_formats.build_appimage, (root, appimage, None, fast, cpu)))
         if rpm is not None:
-            tasks.append(('rpm', linux_formats.build_rpm, (root, rpm, version, linux_formats.RPM_FAST_PAYLOAD if fast else linux_formats.RPM_PAYLOAD)))
+            tasks.append(('rpm', linux_formats.build_rpm, (root, rpm, version, linux_formats.RPM_FAST_PAYLOAD if fast else linux_formats.RPM_PAYLOAD, cpu)))
         if flatpak is not None:
-            tasks.append(('Flatpak', linux_formats.build_flatpak_from_dir, (root, flatpak, version)))
+            tasks.append(('Flatpak', partial(linux_formats.build_flatpak_from_dir, cpu=cpu), (root, flatpak, version)))
         if flatpak_repo is not None:
-            tasks.append(('Flatpak repo', linux_formats.export_flatpak_repo_from_dir, (root, flatpak_repo, version)))
+            tasks.append(('Flatpak repo', partial(linux_formats.export_flatpak_repo_from_dir, cpu=cpu), (root, flatpak_repo, version)))
         if len(tasks) == 1:
             timed(*tasks[0])
         else:
@@ -353,15 +365,16 @@ def main():
     parser.add_argument('--out', type=pathlib.Path, required=True)
     parser.add_argument('--app-lib', type=pathlib.Path, required=True, help='the libardia_app_host.so library built from crates/ardia-app-host, bundled as lib/ardia/libardia_app.so')
     parser.add_argument('--destination', type=pathlib.Path, required=True)
+    parser.add_argument('--cpu', choices=runtime_files.VALID_CPUS, default=runtime_files.TARGET_CPU)
     parser.add_argument('--xz-level', type=int, choices=range(10), help=f'the tarball\'s xz level (default {XZ_LEVEL}, or {FAST_XZ_LEVEL} with --fast)')
     parser.add_argument('--fast', action='store_true', help='compress every format quickly (xz -0, dpkg-deb zstd -1, AppImage zstd -1, rpm zstd -1), for CI '
                                                             'packages that are tested and thrown away; release.sh never passes it')
     parser.add_argument('--content-blocker', type=pathlib.Path, help='prepared uBlock Origin directory from crates/ardia-app/resources/ubo.sh, bundled in lib/ardia/Resources/Extensions/ublock')
     parser.add_argument('--version', help='the Ardia version, written to lib/ardia/VERSION')
-    parser.add_argument('--cli', type=pathlib.Path, help=f'the ardia-cli-<version>-{CLI_PLATFORM}.tar.gz to bundle in lib/ardia/cli (needs --version)')
+    parser.add_argument('--cli', type=pathlib.Path, help='the ardia-cli-<version>-linux-<cpu>.tar.gz to bundle in lib/ardia/cli (needs --version)')
     parser.add_argument('--deb', type=pathlib.Path, help='also build a .deb at this path (dpkg-deb and readelf; needs --version)')
     parser.add_argument('--appimage', type=pathlib.Path, help='also build an AppImage at this path (a pinned type 2 runtime and mksquashfs)')
-    parser.add_argument('--update-verify', type=pathlib.Path, help=f'the {UPDATE_VERIFY_TARGET} ardia-update-verify to bundle in lib/ardia, as scripts/linux/update-verify.sh builds it (without it the package never updates itself)')
+    parser.add_argument('--update-verify', type=pathlib.Path, help='the static musl ardia-update-verify to bundle in lib/ardia, as scripts/linux/update-verify.sh builds it (without it the package never updates itself)')
     parser.add_argument('--rpm', type=pathlib.Path, help='also build an .rpm at this path (rpmbuild; needs --version)')
     parser.add_argument('--flatpak', type=pathlib.Path, help='also build a Flatpak bundle at this path (flatpak-builder; needs --version)')
     parser.add_argument('--flatpak-repo', type=pathlib.Path, help='also build the Flatpak into an OSTree repository at this path, without the single-file bundle\'s '
@@ -385,7 +398,7 @@ def main():
         flatpak_repo = args.flatpak_repo.resolve() if args.flatpak_repo else None
         print(package(args.out.resolve(), args.app_lib.resolve(), args.destination.resolve(), blocker, args.version, cli, deb, appimage,
                       update_verify=update_verify, rpm=rpm, flatpak=flatpak, xz_level=args.xz_level, fast=args.fast,
-                      flatpak_repo=flatpak_repo))
+                      flatpak_repo=flatpak_repo, cpu=args.cpu))
     except (ValueError, OSError, json.JSONDecodeError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
 

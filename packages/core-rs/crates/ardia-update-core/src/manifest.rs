@@ -1,6 +1,6 @@
 use ardia_crypto::Crypto;
 
-use crate::{Channel, UpdateError, Version};
+use crate::{Channel, UpdateCpu, UpdateError, Version};
 
 pub const LINUX_MANIFEST_HEADER: &str = "ardia-linux-update 1";
 pub const MAX_MANIFEST_BYTES: usize = 4096;
@@ -47,7 +47,11 @@ impl PackageKind {
     }
 
     pub fn package_name(self, version: &str) -> String {
-        format!("Ardia-{version}-linux-x64.{}", self.extension())
+        self.package_name_for(version, UpdateCpu::X64)
+    }
+
+    pub fn package_name_for(self, version: &str, cpu: UpdateCpu) -> String {
+        format!("Ardia-{version}-linux-{}.{}", cpu.name(), self.extension())
     }
 }
 
@@ -102,14 +106,16 @@ fn package_size(text: &str) -> Option<u64> {
     text.parse().ok()
 }
 
-fn is_package_name(name: &str, version: &str, kind: PackageKind) -> bool {
+fn is_package_name(name: &str, version: &str, kind: PackageKind, cpu: UpdateCpu) -> bool {
     name.strip_prefix("Ardia-")
         .and_then(|rest| rest.strip_prefix(version))
-        .and_then(|rest| rest.strip_prefix("-linux-x64."))
+        .and_then(|rest| rest.strip_prefix("-linux-"))
+        .and_then(|rest| rest.strip_prefix(cpu.name()))
+        .and_then(|rest| rest.strip_prefix('.'))
         == Some(kind.extension())
 }
 
-fn package_line(line: &str, version: &str) -> Result<Package, UpdateError> {
+fn package_line(line: &str, version: &str, cpu: UpdateCpu) -> Result<Package, UpdateError> {
     let mut fields = line.split(' ');
     let (Some(kind), Some(name), Some(digest), Some(size), None) = (
         fields.next(),
@@ -121,7 +127,7 @@ fn package_line(line: &str, version: &str) -> Result<Package, UpdateError> {
         return Err(UpdateError::Manifest);
     };
     let kind = PackageKind::from_name(kind).ok_or(UpdateError::Manifest)?;
-    if !is_package_name(name, version, kind) {
+    if !is_package_name(name, version, kind, cpu) {
         return Err(UpdateError::Manifest);
     }
     let sha256 = sha256_hex(digest).ok_or(UpdateError::Manifest)?;
@@ -132,7 +138,7 @@ fn package_line(line: &str, version: &str) -> Result<Package, UpdateError> {
     Ok(Package { kind, sha256, size })
 }
 
-pub fn parse_linux_manifest(manifest: &[u8]) -> Result<LinuxManifest<'_>, UpdateError> {
+pub fn parse_linux_manifest(manifest: &[u8], cpu: UpdateCpu) -> Result<LinuxManifest<'_>, UpdateError> {
     if manifest.len() > MAX_MANIFEST_BYTES {
         return Err(UpdateError::TooLarge);
     }
@@ -150,7 +156,7 @@ pub fn parse_linux_manifest(manifest: &[u8]) -> Result<LinuxManifest<'_>, Update
     let mut packages = [None; 3];
     let mut last: Option<PackageKind> = None;
     for line in lines {
-        let package = package_line(line, version)?;
+        let package = package_line(line, version, cpu)?;
         if last.is_some_and(|last| last >= package.kind) {
             return Err(UpdateError::Manifest);
         }
@@ -165,7 +171,7 @@ pub fn package_in_linux_manifest(manifest: &[u8], version: &str, kind: PackageKi
         return Err(UpdateError::TooLarge);
     }
     Version::parse(version)?;
-    let parsed = parse_linux_manifest(manifest)?;
+    let parsed = parse_linux_manifest(manifest, UpdateCpu::X64)?;
     if parsed.version != version {
         return Err(UpdateError::Manifest);
     }
@@ -176,6 +182,7 @@ pub fn verify_linux_manifest<'a, C: Crypto>(
     public_key: &[u8; PUBLIC_KEY_BYTES],
     manifest: &'a [u8],
     signature: &[u8],
+    cpu: UpdateCpu,
 ) -> Result<LinuxManifest<'a>, UpdateError> {
     if manifest.len() > MAX_MANIFEST_BYTES {
         return Err(UpdateError::TooLarge);
@@ -184,7 +191,7 @@ pub fn verify_linux_manifest<'a, C: Crypto>(
     if !C::ed25519_verify(public_key, manifest, signature) {
         return Err(UpdateError::Signature);
     }
-    parse_linux_manifest(manifest)
+    parse_linux_manifest(manifest, cpu)
 }
 
 pub fn verify_linux_update<C: Crypto>(
@@ -196,9 +203,29 @@ pub fn verify_linux_update<C: Crypto>(
     kind: PackageKind,
     channel: Channel,
 ) -> Result<Package, UpdateError> {
+    verify_linux_update_for::<C>(
+        public_key,
+        manifest,
+        signature,
+        version,
+        installed,
+        (UpdateCpu::X64, kind),
+        channel,
+    )
+}
+
+pub fn verify_linux_update_for<C: Crypto>(
+    public_key: &[u8; PUBLIC_KEY_BYTES],
+    manifest: &[u8],
+    signature: &[u8],
+    version: &str,
+    installed: &str,
+    (cpu, kind): (UpdateCpu, PackageKind),
+    channel: Channel,
+) -> Result<Package, UpdateError> {
     let wanted = Version::parse(version)?;
     let current = Version::parse(installed)?;
-    let parsed = verify_linux_manifest::<C>(public_key, manifest, signature)?;
+    let parsed = verify_linux_manifest::<C>(public_key, manifest, signature, cpu)?;
     if parsed.version != version {
         return Err(UpdateError::Manifest);
     }

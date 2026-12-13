@@ -881,6 +881,76 @@ jobs:
     with:
       version: ${{ inputs.version }}
 
+  linux-arm64:
+    needs: preflight
+    if: ${{ inputs.linux }}
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/linux.yml
+    with:
+      version: ${{ inputs.version }}
+      cpu: arm64
+
+  linux-arm64-sign:
+    needs: linux-arm64
+    if: ${{ !cancelled() && needs.linux-arm64.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: linux-arm64
+          path: ${{ runner.temp }}/linux-arm64
+      - name: Verify Linux arm64 packages
+        working-directory: ${{ runner.temp }}/linux-arm64
+        run: sha256sum -c --quiet ./*.sha256
+      - name: Sign the arm64 self-update manifest
+        env:
+          LINUX_UPDATE_ED_PRIVATE_KEY: ${{ secrets.LINUX_UPDATE_ED_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$LINUX_UPDATE_ED_PRIVATE_KEY" ]; then
+            echo "::error::no LINUX_UPDATE_ED_PRIVATE_KEY secret, so v$VERSION can't carry a signed Linux self-update manifest"
+            exit 1
+          fi
+          key="$RUNNER_TEMP/linux-update-key.pem"
+          trap 'rm -f "$key"' EXIT
+          umask 077
+          printf '%s\n' "$LINUX_UPDATE_ED_PRIVATE_KEY" > "$key"
+          node scripts/linux/sign-update.mjs --cpu arm64 --key "$key" --dir "$RUNNER_TEMP/linux-arm64" --version "$VERSION"
+      - name: Sign the arm64 RPM and build its repository
+        env:
+          LINUX_RPM_GPG_PRIVATE_KEY: ${{ secrets.LINUX_RPM_GPG_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/linux-arm64"
+          rpm="$dir/Ardia-$VERSION-linux-arm64.rpm"
+          [ -f "$rpm" ] || exit 0
+          key="$RUNNER_TEMP/linux-rpm-key.asc"
+          trap 'rm -f "$key"' EXIT
+          install -m 600 /dev/null "$key"
+          printf '%s\n' "$LINUX_RPM_GPG_PRIVATE_KEY" > "$key"
+          if ! (sudo apt-get update -qq && sudo apt-get install -y -qq rpm createrepo-c gnupg && scripts/linux/rpm/sign-release.sh --cpu arm64 --dir "$dir" --key "$key"); then
+            rm -f "$rpm" "$rpm.sha256" "$dir"/ardia-rpm-arm64-repodata-*
+            echo "rpm dropped: signing failed" >> "$dir/provenance.txt"
+            echo "::warning::Linux arm64 ships without its RPM because signing failed"
+          fi
+      - run: scripts/linux/release-assets.sh "$RUNNER_TEMP/linux-arm64" "$VERSION" --cpu arm64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-arm64-signed
+          path: ${{ runner.temp }}/linux-arm64
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
   linux-sign:
     needs: [linux]
     if: ${{ !cancelled() && needs.linux.result == 'success' }}
@@ -1056,7 +1126,7 @@ jobs:
           retention-days: 14
 
   publish:
-    needs: [preflight, checks, checks-macos, sign, gpui-smoke, gpui-update-smoke, linux, linux-sign, linux-rpm-sign, windows, windows-sign]
+    needs: [preflight, checks, checks-macos, sign, gpui-smoke, gpui-update-smoke, linux, linux-sign, linux-rpm-sign, linux-arm64-sign, windows, windows-sign]
     if: ${{ !cancelled() && needs.checks.result == 'success' && needs.checks-macos.result == 'success' && needs.sign.result == 'success' && needs.gpui-smoke.result == 'success' && needs.gpui-update-smoke.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -1079,6 +1149,13 @@ jobs:
         with:
           name: linux
           path: dist/${{ inputs.version }}/linux
+      - if: needs.linux-arm64-sign.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: linux-arm64-signed
+          path: dist/${{ inputs.version }}/linux-arm64
+      - if: inputs.linux && needs.linux-arm64-sign.result != 'success'
+        run: echo "::warning::Linux arm64 build or signing failed. This release has no Linux arm64 packages."
       - name: Linux assets
         if: needs.linux.result != 'success'
         env:
@@ -1129,9 +1206,23 @@ jobs:
             echo "::warning::$reason, so v$VERSION ships without the .rpm rather than unsigned: sign it with scripts/linux/rpm/sign-release.sh and upload it, its .sha256 and, for a stable, its ardia-rpm-repodata-* files by hand"
             echo "- Linux: the .rpm is left out ($reason)" >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Generate one Arch source package for both CPUs
+        if: needs.linux.result == 'success' && needs.linux-arm64-sign.result == 'success'
+        run: |
+          set -euo pipefail
+          dir="dist/$VERSION/linux"
+          scripts/linux/arch/update-pkgbuild.sh "$VERSION" --package "$dir/Ardia-$VERSION-linux-x64.tar.xz" --arm64-package "dist/$VERSION/linux-arm64/Ardia-$VERSION-linux-arm64.tar.xz" --out "$RUNNER_TEMP/ardia-bin"
+          cd "$dir"
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" -C "$RUNNER_TEMP" -cf - ardia-bin | gzip -n -9 > "ardia-bin-$VERSION.src.tar.gz"
+          sha256sum "ardia-bin-$VERSION.src.tar.gz" > "ardia-bin-$VERSION.src.tar.gz.sha256"
+          sed -i '/^arch /d' provenance.txt
+          sed 's/^/arch /' "ardia-bin-$VERSION.src.tar.gz.sha256" >> provenance.txt
       - name: gpg, to check a carried rpm repository's signature
         continue-on-error: true
         run: command -v gpg >/dev/null || { sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gnupg; }
+      - name: Linux arm64 assets complete
+        if: needs.linux-arm64-sign.result == 'success'
+        run: scripts/linux/release-assets.sh "dist/$VERSION/linux-arm64" "$VERSION" --cpu arm64 >/dev/null
       - name: Linux assets complete
         if: needs.linux.result == 'success'
         run: scripts/linux/release-assets.sh "dist/$VERSION/linux" "$VERSION" >/dev/null || { echo "::error::the Linux build can't ship as $VERSION (above), so v$VERSION isn't tagged"; exit 1; }
@@ -1277,7 +1368,7 @@ jobs:
           echo "Arch publication runs separately. [Check the repository workflow](https://github.com/$GH_REPO/actions/workflows/arch.yml) before announcing availability." >> "$GITHUB_STEP_SUMMARY"
 
   aur:
-    needs: [preflight, linux, publish]
+    needs: [preflight, linux, linux-arm64-sign, publish]
     continue-on-error: true
     if: ${{ !cancelled() && needs.linux.result == 'success' && needs.publish.result == 'success' && !contains(inputs.version, '-') }}
     runs-on: ubuntu-24.04
@@ -1290,6 +1381,11 @@ jobs:
         with:
           name: linux
           path: ${{ runner.temp }}/linux
+      - if: needs.linux-arm64-sign.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: linux-arm64-signed
+          path: ${{ runner.temp }}/linux-arm64
       - name: ardia-bin
         env:
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
@@ -1299,6 +1395,8 @@ jobs:
           set -euo pipefail
           sha=$(cut -d' ' -f1 "$RUNNER_TEMP/linux/Ardia-$VERSION-linux-x64.tar.xz.sha256")
           args=("$VERSION" --sha256 "$sha")
+          arm="$RUNNER_TEMP/linux-arm64/Ardia-$VERSION-linux-arm64.tar.xz.sha256"
+          if [ -f "$arm" ]; then args+=(--arm64-sha256 "$(cut -d' ' -f1 "$arm")"); fi
           if [ "$DRY_RUN" = true ]; then
             args+=(--dry-run)
           elif [ -z "$AUR_SSH_PRIVATE_KEY" ]; then

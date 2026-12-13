@@ -28,6 +28,7 @@ MANIFEST_FORMAT = 2
 TARGET_OS = 'linux'
 TARGET_CPU = 'x64'
 ELF_MACHINES = {'x64': 62, 'arm64': 183}
+VALID_CPUS = tuple(ELF_MACHINES)
 HEX40 = re.compile(r'^[0-9a-f]{40}$')
 HEX64 = re.compile(r'^[0-9a-f]{64}$')
 HERE = pathlib.Path(__file__).resolve().parent
@@ -58,6 +59,12 @@ Linking = collections.namedtuple('Linking', 'needed soname runpath rpath exports
 
 class MalformedElf(ValueError):
     pass
+
+
+def check_cpu(cpu):
+    if cpu not in VALID_CPUS:
+        raise ValueError(f'unsupported Linux CPU: {cpu}')
+    return cpu
 
 
 def archive_root(cpu=TARGET_CPU):
@@ -121,7 +128,7 @@ def sha256_of(path):
     return digest.hexdigest()
 
 
-def serves(directory, key, table):
+def serves(directory, key, table, cpu=TARGET_CPU):
     path = directory / 'manifest.json'
     if not HEX40.match(key) or not path.is_file():
         return False
@@ -131,7 +138,7 @@ def serves(directory, key, table):
         return False
     if not isinstance(manifest, dict):
         return False
-    expected = {'format': MANIFEST_FORMAT, 'target_os': TARGET_OS, 'target_cpu': TARGET_CPU}
+    expected = {'format': MANIFEST_FORMAT, 'target_os': TARGET_OS, 'target_cpu': check_cpu(cpu)}
     if any(manifest.get(name) != value for name, value in expected.items()):
         return False
     engine_key, chrome_sha256 = manifest.get('engine_key'), manifest.get('chrome_sha256')
@@ -370,12 +377,12 @@ def elf_files(directory):
     return sorted(path for path in directory.rglob('*') if is_elf(path))
 
 
-def check_manifest(directory, key):
+def check_manifest(directory, key, cpu=TARGET_CPU):
     path = directory / 'manifest.json'
     if not path.is_file():
         raise ValueError('the engine archive holds no manifest.json')
     manifest = json.loads(path.read_text())
-    expected = {'format': MANIFEST_FORMAT, 'engine_key': key, 'target_os': TARGET_OS, 'target_cpu': TARGET_CPU}
+    expected = {'format': MANIFEST_FORMAT, 'engine_key': key, 'target_os': TARGET_OS, 'target_cpu': check_cpu(cpu)}
     wrong = [f'{key} is {manifest.get(key)!r}, not {value!r}' for key, value in expected.items() if manifest.get(key) != value]
     if wrong:
         raise ValueError('the engine manifest does not match: ' + '; '.join(wrong))
@@ -401,21 +408,22 @@ def check_member(member, root):
     raise ValueError(f'archive entry {name!r} is not a file, directory or link')
 
 
-def unpack(archive, into, key):
+def unpack(archive, into, key, cpu=TARGET_CPU):
+    root = archive_root(cpu)
     into.mkdir(parents=True, exist_ok=False)
     extract_filter = getattr(tarfile, 'data_filter', None)
     with tarfile.open(archive, 'r|xz') as packed:
         for member in packed:
-            check_member(member, ARCHIVE_ROOT)
+            check_member(member, root)
             if extract_filter is not None:
                 packed.extract(member, into, filter='data')
             else:
                 member.mode &= ~(stat.S_ISUID | stat.S_ISGID)
                 packed.extract(member, into)
-    engine = into / ARCHIVE_ROOT
+    engine = into / root
     if not engine.is_dir():
-        raise ValueError(f'the engine archive holds no {ARCHIVE_ROOT}/ directory')
-    check_manifest(engine, key)
+        raise ValueError(f'the engine archive holds no {root}/ directory')
+    check_manifest(engine, key, cpu)
     select(engine)
     return engine
 
@@ -435,7 +443,9 @@ def main():
     serving = commands.add_parser('serves', help='exit 0 when an engine dir is the published engine of an engine key: its manifest names the key, or the key\'s table row names the manifest\'s key as the one it was built under')
     serving.add_argument('--engine', type=pathlib.Path, required=True)
     serving.add_argument('--key', required=True)
-    serving.add_argument('--table', type=pathlib.Path, default=pathlib.Path(os.environ.get('ARDIACORE_PREBUILT_LINUX_TABLE') or pathlib.Path(__file__).resolve().parents[2] / 'packages/ardiacore/prebuilt-engines-linux.tsv'))
+    serving.add_argument('--table', type=pathlib.Path)
+    for command in (serving, unpacking):
+        command.add_argument('--cpu', choices=VALID_CPUS, default=TARGET_CPU)
     args = parser.parse_args()
     try:
         if args.command == 'list':
@@ -443,9 +453,12 @@ def main():
         elif args.command == 'copy':
             copy(args.source, args.destination)
         elif args.command == 'serves':
-            sys.exit(0 if serves(args.engine, args.key, args.table) else 1)
+            name = 'prebuilt-engines-linux-arm64.tsv' if args.cpu == 'arm64' else 'prebuilt-engines-linux.tsv'
+            default_table = HERE.parents[1] / 'packages' / 'ardiacore' / name
+            table = args.table or pathlib.Path(os.environ.get('ARDIACORE_PREBUILT_LINUX_TABLE') or default_table)
+            sys.exit(0 if serves(args.engine, args.key, table, args.cpu) else 1)
         else:
-            print(unpack(args.archive, args.into, args.key))
+            print(unpack(args.archive, args.into, args.key, args.cpu))
     except (ValueError, OSError, tarfile.TarError, lzma.LZMAError, EOFError, json.JSONDecodeError) as error:
         print(f'runtime_files.py: {error}', file=sys.stderr)
         sys.exit(1)

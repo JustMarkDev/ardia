@@ -215,15 +215,25 @@ int main() {
 
 class SelfUpdatePolicyTests(unittest.TestCase):
     def test_versions_manifests_feeds_redirects_and_install_reasons(self):
+        self.run_policy(POLICY_TEST)
+
+    def test_arm64_accepts_only_arm64_packages_and_downloads_its_own_manifest(self):
+        arm64 = (POLICY_TEST.replace('-linux-arm64.', '-linux-other.')
+                 .replace('-linux-x64.', '-linux-arm64.')
+                 .replace('-linux-other.', '-linux-x64.')
+                 .replace('-linux-update.txt', '-linux-arm64-update.txt'))
+        self.run_policy(arm64, '-DARCH_CPU_ARM64')
+
+    def run_policy(self, source, *flags):
         compiler = shutil.which('clang++') or shutil.which('c++')
         if compiler is None:
             self.skipTest('C++ compiler is unavailable')
         with tempfile.TemporaryDirectory(prefix='ardia-self-update-policy-test-') as scratch:
             scratch = pathlib.Path(scratch)
             cpp = scratch / 'self_update.cc'
-            cpp.write_text(POLICY_TEST, encoding='utf-8')
+            cpp.write_text(source, encoding='utf-8')
             binary = scratch / 'self_update'
-            compiled = subprocess.run([compiler, '-std=c++20', '-Wall', '-Werror', '-fsanitize=address,undefined', '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), str(cpp), '-o', str(binary)], capture_output=True, text=True)
+            compiled = subprocess.run([compiler, *flags, '-std=c++20', '-Wall', '-Werror', '-fsanitize=address,undefined', '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), str(cpp), '-o', str(binary)], capture_output=True, text=True)
             if compiled.returncode != 0:
                 raise AssertionError(compiled.stderr)
             subprocess.run([str(binary)], check=True)

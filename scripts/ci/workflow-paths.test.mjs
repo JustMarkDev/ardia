@@ -422,7 +422,9 @@ test("linux.yml and windows.yml skip the package build of a regular pull request
     for (const [id, output, builder] of jobs) {
       const job = text.match(new RegExp(`^  ${id}:\\n((?: {4}[^\\n]*\\n|\\n)+)`, "m"))?.[1];
       assert.ok(job, `${name} has a ${id} job`);
-      const runner = job.match(new RegExp(`^    runs-on: \\$\\{\\{ needs\\.identity\\.outputs\\.${output} == 'true' && '([^']+)' \\|\\| 'ubuntu-24\\.04' \\}\\}$`, "m"));
+      const arm = name === "linux.yml" ? "matrix.cpu == 'arm64' && 'ubuntu-24.04-arm' || " : "";
+      assert.ok(job.includes(arm));
+      const runner = job.replace(arm, "").match(new RegExp(`^    runs-on: \\$\\{\\{ needs\\.identity\\.outputs\\.${output} == 'true' && '([^']+)' \\|\\| 'ubuntu-24\\.04' \\}\\}$`, "m"));
       assert.ok(runner, `${name} ${id} picks a free runner when it builds nothing`);
       assert.equal(runner[1], builder);
       assert.match(job, new RegExp(`^      PACKAGE_BUILD: \\$\\{\\{ needs\\.identity\\.outputs\\.${output} \\}\\}$`, "m"));

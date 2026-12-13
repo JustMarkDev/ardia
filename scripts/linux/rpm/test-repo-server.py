@@ -62,12 +62,15 @@ def handler(repository):
         def ardia(self, path):
             if path in ('/rpm/ardia.asc', '/rpm/ardia.repo', '/rpm/ardia-zypper.repo'):
                 return self.file(repository.root / path.rsplit('/', 1)[1])
+            cpu = 'arm64' if path.startswith('/rpm/stable/aarch64/') else 'x64'
+            prefix = 'ardia-rpm-arm64-repodata-' if cpu == 'arm64' else 'ardia-rpm-repodata-'
+            path = re.sub(r'^/rpm/stable/(x86_64|aarch64)/', '/rpm/stable/', path)
             match = re.fullmatch(r'/rpm/stable/repodata/(.+)', path)
             if match and NAME.fullmatch(match[1]):
-                return self.redirect(f'https://github.com/{REPO}/releases/latest/download/ardia-rpm-repodata-{match[1]}')
-            match = re.fullmatch(r'/rpm/stable/Ardia-([^/]+)-linux-x64\.rpm', path)
+                return self.redirect(f'https://github.com/{REPO}/releases/latest/download/{prefix}{match[1]}')
+            match = re.fullmatch(rf'/rpm/stable/Ardia-([^/]+)-linux-{cpu}\.rpm', path)
             if match and VERSION.fullmatch(match[1]):
-                return self.redirect(f'https://github.com/{REPO}/releases/download/v{match[1]}/Ardia-{match[1]}-linux-x64.rpm')
+                return self.redirect(f'https://github.com/{REPO}/releases/download/v{match[1]}/Ardia-{match[1]}-linux-{cpu}.rpm')
             self.send(404, b'not found\n')
 
         def github(self, path):

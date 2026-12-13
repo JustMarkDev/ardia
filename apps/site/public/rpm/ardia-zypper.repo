@@ -1,6 +1,6 @@
 [ardia]
 name=Ardia
-baseurl=https://ardia.dev/rpm/stable/
+baseurl=https://ardia.dev/rpm/stable/$basearch/
 type=rpm-md
 enabled=1
 autorefresh=1

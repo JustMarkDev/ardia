@@ -7,7 +7,7 @@ import YAML from "yaml";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const WORKFLOWS = join(REPO, ".github/workflows");
-const GITHUB_FREE = new Set(["ubuntu-latest", "ubuntu-24.04", "macos-26", "macos-15", "windows-latest", "windows-11-arm"]);
+const GITHUB_FREE = new Set(["ubuntu-latest", "ubuntu-24.04", "ubuntu-24.04-arm", "macos-26", "macos-15", "windows-latest", "windows-11-arm"]);
 const BLACKSMITH_ALLOWED = {
   "android-release.yml": { release: "blacksmith-16vcpu-ubuntu-2404" },
   "engine-ci.yml": {

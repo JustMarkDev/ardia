@@ -81,6 +81,22 @@ test("the CLI writes the exact manifest and a signature openssl pkeyutl -rawin v
   assert.equal(opensslVerifies(keys.publicPath, tampered, signaturePath).ok, false);
 });
 
+test("arm64 signs only its own packages and leaves the x64 manifest untouched", async (t) => {
+  const dir = scratch(t);
+  const keys = keyPair(dir);
+  packages(dir);
+  const x64 = await writeUpdate({ dir, version: VERSION, unsigned: true });
+  const original = readFileSync(x64.manifestPath);
+  const name = `Ardia-${VERSION}-linux-arm64.deb`;
+  writeFileSync(join(dir, name), "arm64");
+  execFileSync("node", [SCRIPT, "--cpu", "arm64", "--key", keys.privatePath, "--public-key", keys.publicPath, "--dir", dir, "--version", VERSION]);
+  const manifest = join(dir, `Ardia-${VERSION}-linux-arm64-update.txt`);
+  assert.deepEqual(readFileSync(x64.manifestPath), original);
+  assert.deepEqual(readFileSync(manifest, "ascii").trim().split("\n").slice(2), [`deb ${name} ${createHash("sha256").update("arm64").digest("hex")} 5`]);
+  assert.ok(opensslVerifies(keys.publicPath, manifest, `${manifest}.sig`).ok);
+  await assert.rejects(buildManifest(dir, VERSION, "unknown"), /bad cpu/);
+});
+
 test("a format missing from the folder has no line, and an empty folder is refused", async (t) => {
   const dir = scratch(t);
   const files = packages(dir, "1.2.3", ["tar.xz", "AppImage"]);

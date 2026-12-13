@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-usage='usage: scripts/linux/rpm/previous-repodata.sh --repo OWNER/NAME --tag TAG --scratch DIR [<new ardia-rpm-repodata-* file>...]
+usage='usage: scripts/linux/rpm/previous-repodata.sh [--cpu x64|arm64] --repo OWNER/NAME --tag TAG --scratch DIR [<new ardia-rpm-repodata-* file>...]
 
 Picks what a stable release carries of the latest stable'"'"'s (TAG'"'"'s) dnf and
 zypper repository, the ardia-rpm-repodata-* files https://ardia.dev/rpm/stable/
@@ -26,8 +26,10 @@ repo=""
 tag=""
 scratch=""
 new=()
+cpu=x64
 while [ $# -gt 0 ]; do
   case "$1" in
+    --cpu) [ $# -ge 2 ] || { echo "$usage" >&2; exit 64; }; cpu=$2; shift 2 ;;
     -h|--help) echo "$usage"; exit 0 ;;
     --repo) [ $# -ge 2 ] || { echo "$usage" >&2; exit 64; }; repo=$2; shift 2 ;;
     --tag) [ $# -ge 2 ] || { echo "$usage" >&2; exit 64; }; tag=$2; shift 2 ;;
@@ -36,6 +38,11 @@ while [ $# -gt 0 ]; do
     *) new+=("${1##*/}"); shift ;;
   esac
 done
+case "$cpu" in
+  x64) prefix=ardia-rpm-repodata- ;;
+  arm64) prefix=ardia-rpm-arm64-repodata- ;;
+  *) echo "$usage" >&2; exit 64 ;;
+esac
 [ -n "$repo" ] && [ -n "$tag" ] && [ -n "$scratch" ] || { echo "$usage" >&2; exit 64; }
 here=$(cd "$(dirname "$0")" && pwd -P)
 
@@ -68,25 +75,25 @@ digest_listed() {
   awk -v name="$1" '$1 == name { print $2 }' "$2"
 }
 
-work="$scratch/previous-rpm-repodata"
+work="$scratch/previous-rpm-repodata-$cpu"
 rm -rf "$work"
 mkdir -p "$work/files"
 listed_assets "$tag" "$work/assets" || give_up "warning: couldn't list $tag's assets and their digests, so none of its dnf and zypper repository is kept"
-grep -q '^ardia-rpm-repodata-' "$work/assets" || give_up "note: $tag has no dnf and zypper repository"
+grep -q "^$prefix" "$work/assets" || give_up "note: $tag has no dnf and zypper repository"
 for attempt in 1 2 3; do
-  run_with_deadline 120 gh release download "$tag" -R "$repo" -p 'ardia-rpm-repodata-*' -D "$work/files" --clobber >/dev/null 2>&1 && break
-  [ "$attempt" != 3 ] || give_up "warning: $tag's ardia-rpm-repodata-* files wouldn't download, so none of them is kept"
+  run_with_deadline 120 gh release download "$tag" -R "$repo" -p "$prefix*" -D "$work/files" --clobber >/dev/null 2>&1 && break
+  [ "$attempt" != 3 ] || give_up "warning: $tag's ${prefix}* files wouldn't download, so none of them is kept"
   sleep 5
 done
-for file in "$work/files"/ardia-rpm-repodata-*; do
-  [ -f "$file" ] || give_up "warning: $tag's ardia-rpm-repodata-* files wouldn't download, so none of them is kept"
+for file in "$work/files/$prefix"*; do
+  [ -f "$file" ] || give_up "warning: $tag's ${prefix}* files wouldn't download, so none of them is kept"
   name=${file##*/}
   listed=$(digest_listed "$name" "$work/assets")
   [ "$listed" = "sha256:$(digest_of "$file")" ] \
     || give_up "warning: $name doesn't match the digest $tag lists for it (${listed:-none}), so none of $tag's repository is kept"
 done
-listing=$(python3 -I "$here/repodata.py" check --dir "$work/files" --key "$here/ardia.asc") \
-  || give_up "warning: $tag's ardia-rpm-repodata-* files aren't a whole repository signed with scripts/linux/rpm/ardia.asc (above), so none of them is kept"
+listing=$(python3 -I "$here/repodata.py" check --cpu "$cpu" --dir "$work/files" --key "$here/ardia.asc") \
+  || give_up "warning: $tag's ${prefix}* files aren't a whole repository signed with scripts/linux/rpm/ardia.asc (above), so none of them is kept"
 files=()
 package_url=""
 package_digest=""
@@ -117,7 +124,7 @@ if [ ${#new[@]} -eq 0 ]; then
 fi
 kept=0
 for name in "${files[@]}"; do
-  case "$name" in ardia-rpm-repodata-repomd.xml|ardia-rpm-repodata-repomd.xml.asc) continue ;; esac
+  case "$name" in ${prefix}repomd.xml|${prefix}repomd.xml.asc) continue ;; esac
   [[ " ${new[*]} " == *" $name "* ]] && continue
   printf '%s\n' "$work/files/$name"
   kept=$((kept + 1))

@@ -1,4 +1,5 @@
 use ardia_ui::host::UpdateChannel;
+use ardia_update_core::UpdateCpu;
 
 pub const MARKER_NAME: &str = "package-manager";
 pub const DNF_REPOSITORY_FILE: &str = "/etc/yum.repos.d/ardia.repo";
@@ -9,6 +10,19 @@ pub const MAX_KIND_LINE: usize = 64;
 pub const RELEASES_PAGE: &str = "https://github.com/ardia-browser/ardia/releases";
 pub const OPEN_RELEASE_PAGE: &str = "Open Release Page";
 pub const LATER: &str = "Later";
+
+pub(crate) const CPU: UpdateCpu = if cfg!(target_arch = "aarch64") {
+    UpdateCpu::Arm64
+} else {
+    UpdateCpu::X64
+};
+
+pub fn manifest_name(version: &str) -> String {
+    match CPU {
+        UpdateCpu::X64 => format!("Ardia-{version}-linux-update.txt"),
+        UpdateCpu::Arm64 => format!("Ardia-{version}-linux-arm64-update.txt"),
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RpmRepositories {

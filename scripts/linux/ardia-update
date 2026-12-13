@@ -13,7 +13,7 @@ Installs a signed Ardia update for Linux.
   kind           prints how this Ardia is installed: deb, tarball, appimage,
                  managed (rpm, pacman, another dpkg package or a Flatpak
                  updates it), or unsupported <reason>
-  install <dir>  verifies Ardia-<V>-linux-update.txt and its .sig in <dir>
+  install <dir>  verifies the Linux manifest for this CPU and its .sig in <dir>
                  against lib/ardia/linux-update.pem with lib/ardia/ardia-update-verify,
                  then installs the package for this kind of install when <V> is
                  newer than lib/ardia/VERSION and the package matches the manifest.
@@ -34,8 +34,13 @@ install_budget=540
 watchdog_seconds=$((install_budget + 30))
 start_time_slack=0.25
 small_copy_seconds=60
-manifest_name_pattern='^Ardia-(.+)-linux-update\.txt$'
-verdict_pattern='^ok (Ardia-[A-Za-z0-9.-]+-linux-x64\.(deb|tar\.xz|AppImage)) [0-9a-f]{64} ([1-9][0-9]{0,9})$'
+case "$(uname -m)" in
+  aarch64|arm64) cpu=arm64 deb_arch=arm64 manifest_cpu=-arm64 ;;
+  x86_64) cpu=x64 deb_arch=amd64 manifest_cpu="" ;;
+  *) echo "unsupported architecture"; exit 1 ;;
+esac
+manifest_name_pattern='^Ardia-(.+)-linux'"${manifest_cpu}"'-update\.txt$'
+verdict_pattern='^ok (Ardia-[A-Za-z0-9.-]+-linux-'"$cpu"'\.(deb|tar\.xz|AppImage)) [0-9a-f]{64} ([1-9][0-9]{0,9})$'
 
 reported=0
 version=""
@@ -166,7 +171,7 @@ detect_kind() {
     printf 'managed'
     return
   elif owner=$(dpkg_owner); then
-    if [[ "$owner" == ardia || "$owner" == ardia:amd64 ]]; then
+    if [[ "$owner" == ardia || "$owner" == "ardia:$deb_arch" ]]; then
       kind=deb
     else
       printf 'managed'
@@ -233,7 +238,7 @@ verify() {
   local seconds=$1 status=0 output line
   shift
   output=$(limited "$seconds" "$verifier" "$@" --key "$key" --manifest "$work/manifest" --signature "$work/signature" \
-    --version "$version" --installed "$current" --kind "$kind" </dev/null) || status=$?
+    --version "$version" --installed "$current" --cpu "$cpu" --kind "$kind" </dev/null) || status=$?
   ((status != 124 && status != 137)) || fail timeout "ardia-update-verify $1: past the deadline"
   line=${output##*$'\n'}
   if ((status == 0)) && [[ "$line" =~ $verdict_pattern ]]; then
@@ -327,7 +332,7 @@ run_install() {
   fi
 
   local names=() entry
-  for entry in "$dir"/Ardia-*-linux-update.txt; do
+  for entry in "$dir"/Ardia-*-linux"${manifest_cpu}"-update.txt; do
     [[ -e "$entry" || -L "$entry" ]] && names+=("${entry##*/}")
   done
   ((${#names[@]} == 1)) || fail missing "the update folder holds ${#names[@]} manifests, not one"

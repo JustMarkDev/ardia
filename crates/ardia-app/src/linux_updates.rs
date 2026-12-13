@@ -14,8 +14,9 @@ use ardia_update_core::{
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 
+pub use crate::linux_update_kind::manifest_name;
 use crate::linux_update_kind::{
-    self as kind, HELPER_NAME, InstallKind, MARKER_NAME, MAX_MARKER_BYTES, PackageManager,
+    self as kind, CPU, HELPER_NAME, InstallKind, MARKER_NAME, MAX_MARKER_BYTES, PackageManager,
     RpmRepositories,
 };
 use crate::net::Transport;
@@ -96,10 +97,6 @@ impl Feed {
     pub fn asset_url(&self, version: &str, name: &str) -> String {
         format!("{}v{version}/{name}", self.downloads)
     }
-}
-
-pub fn manifest_name(version: &str) -> String {
-    format!("Ardia-{version}-linux-update.txt")
 }
 
 pub fn signature_name(version: &str) -> String {
@@ -230,7 +227,7 @@ pub fn check(
         else {
             continue;
         };
-        let verified = verify_linux_manifest::<RustCrypto>(&feed.key, &manifest, &signature)
+        let verified = verify_linux_manifest::<RustCrypto>(&feed.key, &manifest, &signature, CPU)
             .map_err(Failure::Refused)?;
         if verified.version != version.as_str() {
             return Err(Failure::Refused(UpdateError::Manifest));
@@ -347,7 +344,7 @@ pub fn download(
     let folder = version_folder(root, &offer.version).map_err(io)?;
     write_whole(&folder, &manifest_name(&offer.version), &offer.manifest).map_err(io)?;
     write_whole(&folder, &signature_name(&offer.version), &offer.signature).map_err(io)?;
-    let name = package.kind.package_name(&offer.version);
+    let name = package.kind.package_name_for(&offer.version, CPU);
     let path = folder.join(&name);
     if !holds(&path, &package) {
         use std::os::unix::fs::OpenOptionsExt;

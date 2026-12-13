@@ -24,7 +24,7 @@ fn manifest(version: &str, packages: &[(PackageKind, &[u8])]) -> Vec<u8> {
         text.push_str(&format!(
             "{} {} {} {}\n",
             kind.name(),
-            kind.package_name(version),
+            kind.package_name_for(version, CPU),
             hex(&Sha256::digest(bytes)),
             bytes.len()
         ));
@@ -79,7 +79,7 @@ fn release(version: &str, packages: &[(PackageKind, &[u8])]) -> Vec<(String, Rep
     for (kind, bytes) in packages {
         let asset = format!("{ASSET_HOST}{version}/{}", kind.name());
         files.push((
-            feed.asset_url(version, &kind.package_name(version)),
+            feed.asset_url(version, &kind.package_name_for(version, CPU)),
             moved(&asset),
         ));
         files.push((asset, reply(200, bytes)));
@@ -355,6 +355,7 @@ fn found_offer(version: &str, deb: &[u8]) -> Offer {
             &signer().verifying_key().to_bytes(),
             &manifest,
             &signer().sign(&manifest).to_bytes(),
+            CPU,
         )
         .unwrap()
         .package(PackageKind::Deb),
@@ -378,18 +379,26 @@ fn the_download_folder_holds_exactly_what_the_helper_installs() {
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
     names.sort();
+    let (manifest, package) = if cfg!(target_arch = "aarch64") {
+        (
+            "Ardia-0.2.50-linux-arm64-update.txt",
+            "Ardia-0.2.50-linux-arm64.deb",
+        )
+    } else {
+        (
+            "Ardia-0.2.50-linux-update.txt",
+            "Ardia-0.2.50-linux-x64.deb",
+        )
+    };
     assert_eq!(
         names,
         [
-            "Ardia-0.2.50-linux-update.txt",
-            "Ardia-0.2.50-linux-update.txt.sig",
-            "Ardia-0.2.50-linux-x64.deb"
+            manifest.to_owned(),
+            format!("{manifest}.sig"),
+            package.to_owned()
         ]
     );
-    assert_eq!(
-        std::fs::read(ready.folder.join("Ardia-0.2.50-linux-x64.deb")).unwrap(),
-        deb
-    );
+    assert_eq!(std::fs::read(ready.folder.join(package)).unwrap(), deb);
     assert!(
         !root.path().join("0.2.40").exists(),
         "an older update is pruned"
@@ -684,7 +693,10 @@ fn a_failed_newer_download_keeps_the_update_already_downloaded() {
         Err(Failure::Checksum)
     );
     assert!(
-        ready.folder.join("Ardia-0.2.50-linux-x64.deb").is_file(),
+        ready
+            .folder
+            .join(PackageKind::Deb.package_name_for("0.2.50", CPU))
+            .is_file(),
         "a failed newer download leaves the ready one installable"
     );
     let newer = serving(release("0.2.51", &[(PackageKind::Deb, b"the 0.2.51 deb")]));

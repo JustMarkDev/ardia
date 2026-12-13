@@ -68,29 +68,40 @@ echo "PASS  $deltas Sparkle delta(s) join the release"
 if [ "${PUBLISH_PACKAGES_CHECKED:-0}" != 1 ]; then
   "$root/scripts/release/check-packages.sh" "$dist" "$version" || die "the update zip or the DMG isn't laid out as installs expect (scripts/release/check-packages.sh)"
 fi
-linux="$dist/linux"
 new_repodata=()
+arm_repodata=()
 if [ "$arch" != arm64 ]; then
   echo "note: the $arch publish adds the Mac app's assets alone; the Apple Silicon publish carries Linux and Windows"
-elif [ -d "$linux" ]; then
-  linux_assets="$("$root/scripts/linux/release-assets.sh" "$linux" "$version")" \
-    || die "the Linux build in $linux can't ship as $version (above)"
-  while IFS= read -r asset; do
-    [ -n "$asset" ] || continue
-    assets+=("$asset")
-    case "${asset##*/}" in ardia-rpm-repodata-*) new_repodata+=("$asset") ;; esac
-  done <<<"$linux_assets"
-  echo "PASS  the Linux assets join the release"
-  [ ${#new_repodata[@]} -eq 0 ] || echo "PASS  the dnf and zypper repository of the signed .rpm joins the release"
-  linux_update="$linux/Ardia-$version-linux-update.txt"
-  if [ -f "$linux_update" ] && [ -f "$linux_update.sig" ]; then
-    assets+=("$linux_update" "$linux_update.sig")
-    echo "PASS  the signed Linux self-update manifest joins the release"
-  else
-    echo "note: no signed $(basename "$linux_update") in $linux: installed Linux apps won't update themselves to $version"
-  fi
 else
-  echo "note: no $linux: the release ships without the Linux tarball"
+  combined_arch=0
+  for cpu in x64 arm64; do
+    suffix=""
+    [ "$cpu" = x64 ] || suffix=-arm64
+    linux="$dist/linux$suffix"
+    [ -d "$linux" ] || continue
+    linux_assets="$("$root/scripts/linux/release-assets.sh" "$linux" "$version" --cpu "$cpu")" \
+      || die "the Linux build in $linux can't ship as $version (above)"
+    if [ "$cpu" = x64 ] && [ -d "$dist/linux-arm64" ] && tar -xOzf "$linux/ardia-bin-$version.src.tar.gz" ardia-bin/.SRCINFO | grep -Fx $'\tarch = aarch64' >/dev/null; then
+      combined_arch=1
+    fi
+    while IFS= read -r asset; do
+      [ -n "$asset" ] || continue
+      case "${asset##*/}" in
+        ardia-rpm-repodata-*) new_repodata+=("$asset") ;;
+        ardia-rpm-arm64-repodata-*) arm_repodata+=("$asset") ;;
+        ardia-bin-*-arm64.src.tar.gz*) [ "$combined_arch" = 0 ] || continue ;;
+      esac
+      assets+=("$asset")
+    done <<<"$linux_assets"
+    echo "PASS  the Linux $cpu assets join the release"
+    linux_update="$linux/Ardia-$version-linux$suffix-update.txt"
+    if [ -f "$linux_update" ] && [ -f "$linux_update.sig" ]; then
+      assets+=("$linux_update" "$linux_update.sig")
+      echo "PASS  the signed Linux $cpu self-update manifest joins the release"
+    else
+      echo "note: no signed $(basename "$linux_update") in $linux: installed Linux apps won't update themselves to $version"
+    fi
+  done
 fi
 windows="$dist/windows"
 if [ "$arch" != arm64 ]; then
@@ -153,6 +164,11 @@ if [ "$channel" = stable ] && [ "$arch" = arm64 ]; then
   while IFS= read -r asset; do
     [ -n "$asset" ] && assets+=("$asset")
   done <<<"$previous_repodata"
+  previous_arm_repodata="$("$root/scripts/linux/rpm/previous-repodata.sh" --cpu arm64 --repo "$REPO" --tag "$stable_tag" --scratch "$work/arm64" ${arm_repodata[@]+"${arm_repodata[@]}"})" \
+    || die "couldn't check the previous Linux arm64 repository"
+  while IFS= read -r asset; do
+    [ -n "$asset" ] && assets+=("$asset")
+  done <<<"$previous_arm_repodata"
   intel_feed_name="$(mac_feed_name x86_64)"
   intel_status=0
   download_live_feed "$stable_tag" "$work/intel-feed" "$intel_feed_name" soft || intel_status=$?

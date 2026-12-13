@@ -1,8 +1,8 @@
 # Ardia on Linux
 
 The Linux port runs the same browser UI as the Mac app on the same Chromium (158.0.8127.88) and Helium (0.22.4, with
-helium-linux 0.22.4.1) pins. It targets x86-64 Linux on Wayland, with Hyprland and Omarchy as the main desktop; X11
-works, and arm64 builds are configured but untested. It answers upstream issue #1, "Linux Support".
+helium-linux 0.22.4.1) pins. It targets x86-64 and arm64 Linux on Wayland, with Hyprland and Omarchy as the main desktop; X11
+also works. It answers upstream issue #1, "Linux Support".
 
 On the Mac, ArdiaCore is a framework that the React Native app hosts. On Linux there is no React Native: Chromium's own
 `chrome` executable is the app. It serves Ardia's UI from `chrome://ardia/` inside each browser window and hands the
@@ -563,8 +563,10 @@ fake device, "Ardia Test Sink", and records routes without sending anything anyw
 
 ## Building on Linux
 
-x64 Linux engine builds and development run in **`msi`'s WSL 2 Ubuntu**. ARM64 Linux builds (`AC_TARGET_CPU=arm64`)
-are configured in the scripts but untested and not shipped yet.
+x64 Linux engine builds and development run in **`msi`'s WSL 2 Ubuntu**. For ARM64 Linux builds use
+`AC_TARGET_CPU=arm64`. To use a prebuilt engine on an aarch64 machine, run
+`packages/ardiacore/scripts/fetch-engine.sh --arch linux-arm64`. The package and release commands
+default to x64, so pass `--cpu arm64` explicitly. See [Linux CI](linux-ci.md) for the release gates.
 
 Use a dedicated build root, apart from any Mac Chromium tree. `01-sync.sh` is for a fresh tree and refuses to run
 when an output directory exists; after that, builds are incremental.
@@ -842,7 +844,7 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   - `lib/ardia/VERSION` (with `--version`), one line with the Ardia version (`0.2.44`, `0.2.44-nightly.3`);
   - `lib/ardia/ardia-update` (mode 0755), the self-update helper, `lib/ardia/ardia-update-verify` (0755, with
     `--update-verify`), the static `ardia-update-core` verifier it checks every manifest and package with
-    (`scripts/linux/update-verify.sh` builds it for `x86_64-unknown-linux-musl`; a package without it reports
+    (`scripts/linux/update-verify.sh` builds it for `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`; a package without it reports
     `unsupported noVerifier` and never updates itself), and `lib/ardia/linux-update.pem` (0644), the Ed25519 public
     key the manifests are signed for;
   - `lib/ardia/cli/` (with `--cli`): `ardia-cli-install.sh` (`apps/cli/install.sh`, the pinned installer from
@@ -1117,7 +1119,7 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   verified. The helper parses nothing itself: `lib/ardia/ardia-update-verify manifest` (`packages/core-rs`'s
   `ardia-update-verify`, a thin command line over `ardia-update-core`) verifies the Ed25519 signature against
   `lib/ardia/linux-update.pem`, parses the manifest strictly (canonical format 1, each package name exactly
-  `Ardia-<V>-linux-x64.<deb|tar.xz|AppImage>` for the `<V>` the file name gives), requires `<V>` to be newer than
+  `Ardia-<V>-linux-<cpu>.<deb|tar.xz|AppImage>` for the installed CPU and the `<V>` the file name gives), requires `<V>` to be newer than
   `lib/ardia/VERSION` (a nightly sorts before its stable) and a line for this kind, and answers one line,
   `ok <name> <sha256> <size>` or `failed <reason>`. The helper then copies the package (at most that size, the same
   way) and `ardia-update-verify package` checks the signature again and the copy's size and sha256. The verifier
@@ -1138,9 +1140,9 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   hand with pkexec's text agent; an admin who wants less can override the action with a polkit rule or
   local-authority file. `org.freedesktop.policykit.exec.path` limits it to the helper, which only installs a release
   signed with Ardia's key that is newer than the installed one.
-- **Signed manifest.** Each release carries `Ardia-<V>-linux-update.txt` (`ardia-linux-update 1`, `version <V>`, then
+- **Signed manifest.** Each CPU has a manifest, `Ardia-<V>-linux-update.txt` on x64 or `Ardia-<V>-linux-arm64-update.txt` on arm64 (`ardia-linux-update 1`, `version <V>`, then
   `deb`, `tarball` and `appimage` lines with file name, sha256 and size, for the formats on the release) and
-  `Ardia-<V>-linux-update.txt.sig`, the raw Ed25519 signature.
+  a matching `.sig` file with the raw Ed25519 signature. Pass `--cpu arm64` to sign the arm64 manifest.
   `node scripts/linux/sign-update.mjs --key <pem> --dir <assets> --version <V>` writes both, and refuses a key whose
   public half isn't `scripts/linux/linux-update.pem`; `--unsigned` writes only the manifest. `release.sh` writes the
   unsigned manifest unless `--update-key` (or `LINUX_UPDATE_KEY_FILE`) gives it the key. The Release workflow's
@@ -1252,7 +1254,7 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
     channels: `releases/latest/download/appcast.xml`, at most 8 MiB, redirects only over HTTPS to github.com and its
     release asset hosts) for its version strings, keeps those newer than this build on the channel (Stable takes only
     stable versions, Nightly both), and for the newest, then older ones up to ten versions in all, fetches
-    `Ardia-<V>-linux-update.txt` and its `.sig` from the `v<V>` release. The first one there is the offer, once
+    the installed CPU’s manifest and its `.sig` from the `v<V>` release. The first one there is the offer, once
     `ardia-update-core` verifies it against the pinned `LINUX_UPDATE_PUBLIC_KEY` and it names the same version; a
     version without them (no Linux build) is skipped, a bad signature fails the check, and so does an appcast that doesn't end in `</rss>` outside a comment or more than ten newer versions without Linux files. It reads no GitHub API, so the
     release list's engine builds can't push a stable release off its first page and no API rate limit applies.
@@ -1334,7 +1336,7 @@ longer reached from the GPUI app.
   - `status()` answers `{phase, version, reason, kind, run}`, phase `idle`, `downloading`, `installing`, `ready` or
     `failed`. `ready` lasts until the restart: no newer run starts after it.
   - `update(version)` starts a run unless one is busy or an update is ready, and answers the status at once. The run
-    downloads `Ardia-<V>-linux-update.txt`, its `.sig` and the package the manifest names for this kind from the `v<V>`
+    downloads the installed CPU’s manifest, its `.sig` and the package the manifest names for this kind from the `v<V>`
     release into `<user data dir>/Updates/<V>/` (cookieless, no cache, traffic annotation `ardia_linux_update_download`;
     `Updates` must be a real directory, and only version folders in it are pruned). Redirects go only to https on
     github.com, objects.githubusercontent.com and release-assets.githubusercontent.com. Caps: 4096 bytes for the

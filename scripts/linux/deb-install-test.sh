@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-usage='usage: scripts/linux/deb-install-test.sh <Ardia-<version>-linux-x64.deb> [<image>...]
+usage='usage: scripts/linux/deb-install-test.sh <Ardia-<version>-linux-<cpu>.deb> [<image>...]
 
 Installs the .deb with apt in fresh containers (docker or podman), without its
 Recommends, and checks that its dependencies resolve, the EGL, GL and Vulkan
@@ -117,7 +117,7 @@ for runtime in libEGL.so.1 libGL.so.1 libvulkan.so.1; do
   ldconfig -p | grep "^[[:space:]]*$runtime " >/dev/null || fail "$runtime, which the browser or the GPUI shell loads at runtime, is not installed"
 done
 compgen -G "/usr/share/vulkan/icd.d/*.json" >/dev/null || fail "no Vulkan driver is installed"
-compgen -G "/usr/lib/x86_64-linux-gnu/dri/*" >/dev/null || compgen -G "/usr/lib/x86_64-linux-gnu/gbm/*" >/dev/null \
+compgen -G "/usr/lib/$(uname -m)-linux-gnu/dri/*" >/dev/null || compgen -G "/usr/lib/$(uname -m)-linux-gnu/gbm/*" >/dev/null \
   || fail "no Mesa EGL or GL driver is installed"
 echo "ok   EGL, GL and Vulkan libraries and drivers are installed"
 [ "$(stat -c "%a %U" /usr/lib/ardia/chrome-sandbox)" = "4755 root" ] || fail "chrome-sandbox is not setuid root"

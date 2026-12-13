@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-usage='usage: scripts/linux/flatpak-install-test.sh [--drm] <Ardia-<version>-linux-x64.flatpak | flatpak repository> [<image>...]
+usage='usage: scripts/linux/flatpak-install-test.sh [--cpu x64|arm64] [--drm] <Ardia-<version>-linux-<cpu>.flatpak | flatpak repository> [<image>...]
 
 Installs the single-file Flatpak bundle with flatpak install --user --bundle, or
 dev.ardia.Ardia//stable from an OSTree repository that package.py --flatpak-repo
@@ -29,10 +29,22 @@ ZYPAK_EXPOSE_WIDEVINE_PATH) and must play widevine-check.html, served on
 loopback inside the sandbox. It needs the network.'
 
 drm=0
-case "${1:-}" in
-  -h|--help) echo "$usage"; exit 0 ;;
-  --drm) drm=1; shift ;;
+cpu=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) echo "$usage"; exit 0 ;;
+    --drm) drm=1; shift ;;
+    --cpu) [ $# -ge 2 ] || { echo "$usage" >&2; exit 64; }; cpu=$2; shift 2 ;;
+    *) break ;;
+  esac
+done
+case "$cpu" in
+  "") case "${1:-}" in *-linux-arm64.flatpak) cpu=arm64 ;; *) cpu=x64 ;; esac ;;
+  x64|arm64) ;;
+  *) echo "$usage" >&2; exit 64 ;;
 esac
+arch=x86_64
+[ "$cpu" != arm64 ] || arch=aarch64
 case "${1:-}" in
   ""|-*) echo "$usage" >&2; exit 64 ;;
 esac
@@ -41,7 +53,7 @@ page=$(realpath "$(dirname "${BASH_SOURCE[0]}")/widevine-check.html")
 package=$(realpath "$1")
 shift
 if [ -d "$package" ]; then
-  [ -f "$package/config" ] && [ -d "$package/objects" ] && [ -f "$package/refs/heads/app/dev.ardia.Ardia/x86_64/stable" ] || { echo "flatpak-install-test.sh: $package is not an OSTree repository with app/dev.ardia.Ardia/x86_64/stable" >&2; exit 1; }
+  [ -f "$package/config" ] && [ -d "$package/objects" ] && [ -f "$package/refs/heads/app/dev.ardia.Ardia/$arch/stable" ] || { echo "flatpak-install-test.sh: $package is not an OSTree repository with app/dev.ardia.Ardia/$arch/stable" >&2; exit 1; }
   package_mount="$package:/pkg/ardia-repo:ro"
 elif [ -f "$package" ]; then
   package_mount="$package:/pkg/ardia.flatpak:ro"
@@ -91,9 +103,9 @@ for try in 1 2 3; do
   sleep 10
 done
 info=$(flatpak info --user "$app")
-grep -q "Ref: app/$app/x86_64/stable" <<<"$info" || fail "the package is not app/$app/x86_64/stable: $info"
-grep -q "Runtime: org.freedesktop.Platform/x86_64/" <<<"$info" || fail "no freedesktop runtime: $info"
-flatpak list --user --runtime --columns=ref,origin | grep "^org.freedesktop.Platform/x86_64/.*flathub" >/dev/null || fail "the runtime did not come from Flathub"
+grep -q "Ref: app/$app/$arch/stable" <<<"$info" || fail "the package is not app/$app/$arch/stable: $info"
+grep -q "Runtime: org.freedesktop.Platform/$arch/" <<<"$info" || fail "no freedesktop runtime: $info"
+flatpak list --user --runtime --columns=ref,origin | grep "^org.freedesktop.Platform/$arch/.*flathub" >/dev/null || fail "the runtime did not come from Flathub"
 echo "ok   $(grep -m1 "Version:" <<<"$info" | xargs), runtime from Flathub, branch stable"
 version=$(flatpak run "$app" --version 2>/tmp/version.log) || { status=$?; tail -20 /tmp/version.log; fail "ardia --version exited $status"; }
 echo "ok   $version"
@@ -310,7 +322,7 @@ def installed_cdm():
             folder = json.load(text)["Path"]
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    if not isinstance(folder, str) or not os.path.isfile(os.path.join(folder, "_platform_specific", "linux_x64", "libwidevinecdm.so")):
+    if not isinstance(folder, str) or not os.path.isfile(os.path.join(folder, "_platform_specific", "linux_" + os.environ["cpu"], "libwidevinecdm.so")):
         return None
     return os.path.basename(folder)
 def verdict(title):
@@ -414,7 +426,7 @@ run_image() {
   fi
   local extra=()
   [ -z "$with_drm" ] || extra=(-e DRM=1 -v "$page:/pkg/widevine-check.html:ro")
-  if ! "$engine" run --rm --privileged -e CHECK="$check" ${extra[@]+"${extra[@]}"} -v "$package_mount" "$image" bash -c "$setup"; then
+  if ! "$engine" run --rm --privileged -e arch="$arch" -e cpu="$cpu" -e CHECK="$check" ${extra[@]+"${extra[@]}"} -v "$package_mount" "$image" bash -c "$setup"; then
     echo "FAIL $image"
     return 1
   fi

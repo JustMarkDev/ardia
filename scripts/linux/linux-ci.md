@@ -1,7 +1,31 @@
 # Linux CI
 
 The Linux engine builds in the engine workflows. The Linux engine fixture workflow exercises its native host and build fixtures.
-GPUI packaging is tracked in #5416. Legacy release procedures below apply to the legacy desktop release line.
+## Native GPUI packages
+
+The Release workflow calls Linux separately for x64 and arm64. Full CI runs both CPUs. To check one CPU
+manually, dispatch Linux with `cpu=arm64` or `cpu=x64` (default). Leave the version empty for a smoke build.
+Engine CI cross-compiles Linux arm64 on main and records its own SHA-256 in
+`packages/ardiacore/prebuilt-engines-linux-arm64.tsv`. Wait for the row for the release commit's Linux
+engine key. Releases require that exact key for each CPU. After a self-update policy change, wait for
+Engine CI to publish both rows before tagging. An older engine may select the wrong update manifest.
+
+On an aarch64 Linux host with the packaging dependencies installed, run
+`scripts/linux/release.sh "$(sed -n 's/^ARDIA_VERSION=//p' version.env)" --cpu arm64`.
+For local testing, `--engine nearest --allow-dirty` permits a previous engine or uncommitted changes.
+Either makes the resulting build ineligible for signing. Check the tarball on both X11 and Wayland.
+The Widevine test remains x64-only. The official CLI is bundled on arm64 when the plugins release
+provides a native installer and the browser pin includes the verified `linux-arm64-standalone` archive.
+Run `scripts/release/official-plugins.py pin cli <version>` and copy the matching installer to
+`apps/cli/install.sh`. Pinning discovers both arm64 archives. Settings uses the separate `linux-arm64` plugin folder. Never use an x64 command in an arm64 package.
+
+The arm64 output lives in `dist/<version>/linux-arm64`. Its packages use `-linux-arm64`, its signed
+manifest uses `-linux-arm64-update.txt`, and the RPM repository uses `ardia-rpm-arm64-repodata-*`.
+Use `scripts/linux/release-assets.sh <dir> <version> --cpu arm64` after signing. The publish job
+combines both tarball digests into a single Arch source package when both builds succeed.
+The existing x64 manifest, repository and filenames stay unchanged.
+
+## Legacy desktop release procedures
 
 Linux CI follows the Mac's prebuilt-engine model. Chromium is compiled only on a Linux builder. Hosted CI never runs
 `gclient sync`, GN or a Chromium build.

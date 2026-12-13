@@ -459,3 +459,22 @@ test("a new stable ships its own repository alone when the last one's won't down
 test("the gpg homedir keeps its agent socket under macOS's 104-byte limit", () => {
   assert.ok(Buffer.byteLength(join(gnupg, "S.gpg-agent.extra")) < 104, gnupg);
 });
+
+test("arm64 uploads only native packages and requires the CLI unless its pin is unavailable", (t) => {
+  const dir = scratchDir(t);
+  const run = () => spawnSync("bash", [join(root, "scripts/linux/release-assets.sh"), dir, version, "--cpu", "arm64"], { encoding: "utf8" });
+  const provenance = join(dir, "provenance.txt");
+  writeFileSync(provenance, `engine key ${key} (exact, this commit's ${key})\nrpm dropped: no tools\nflatpak dropped: no tools\n`);
+  const assets = [`ardia-bin-${version}-arm64.src.tar.gz`, ...["tar.xz", "AppImage", "deb"].map((ext) => `Ardia-${version}-linux-arm64.${ext}`)];
+  for (const name of assets) {
+    writeFileSync(join(dir, name), name);
+    writeFileSync(join(dir, `${name}.sha256`), `${sha256(name)}  ${name}\n`);
+  }
+  assert.match(run().stderr, /has no ardia-cli-.*-linux-arm64/);
+  writeFileSync(provenance, "cli dropped: no pin\n", { flag: "a" });
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(listed(result).sort(), assets.flatMap((name) => [join(dir, name), join(dir, `${name}.sha256`)]).sort());
+  unlinkSync(join(dir, assets[1]));
+  assert.match(run().stderr, /has no Ardia-.*-linux-arm64.tar.xz/);
+});
