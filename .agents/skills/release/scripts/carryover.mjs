@@ -89,6 +89,10 @@ async function inPage(urlPart, expression) {
   return `(no page ${urlPart})`;
 }
 const window = `Object.keys(ac.store.getState().windows)[0]`;
+function completeUboRead(value) {
+  return typeof value?.filters === "string" && typeof value.filtersOn === "boolean"
+    && typeof value.advancedUser === "boolean" && Array.isArray(value.trusted);
+}
 async function inUbo(body) {
   const expression = `(async () => { const send = (m) => vAPI.messaging.send("dashboard", m); ${body} })()`;
   const url = `chrome-extension://${UBO_ID}/1p-filters.html`;
@@ -99,7 +103,7 @@ async function inUbo(body) {
       const page = await instance.page(`${UBO_ID}/1p-filters.html`, { timeout: 0 }).catch(() => null);
       const v = page ? await page.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, { timeout: 20_000 }).then((r) => r?.result?.value, () => undefined) : undefined;
       page?.close();
-      if (v !== undefined) return v;
+      if (body === READ_UBO ? completeUboRead(v) : v === 1) return v;
     }
   } finally {
     await inApp(`ac.store.getState().closeTab(${JSON.stringify(tab)}); return 1;`).catch(() => {});
@@ -107,8 +111,13 @@ async function inUbo(body) {
   }
   return "(uBO's dashboard didn't answer)";
 }
-const READ_UBO = `const f = await send({ what: "readUserFilters" }); const u = await send({ what: "userSettings" }); const w = await send({ what: "getWhitelist" });
-  return { filters: f && f.content, filtersOn: f && f.enabled, advancedUser: u && u.advancedUserEnabled, trusted: w && w.whitelist.filter((h) => /carryover/.test(h)) };`;
+const READ_UBO = `const f = await send({ what: "readUserFilters" });
+  if (typeof f?.content !== "string" || typeof f.enabled !== "boolean") return;
+  const u = await send({ what: "userSettings" });
+  if (typeof u?.advancedUserEnabled !== "boolean") return;
+  const w = await send({ what: "getWhitelist" });
+  if (!Array.isArray(w?.whitelist)) return;
+  return { filters: f.content, filtersOn: f.enabled, advancedUser: u.advancedUserEnabled, trusted: w.whitelist.filter((h) => /carryover/.test(h)) };`;
 const READ_SETTINGS = `const t = ac.store.getState().settings; return { appearance: t.appearance, sidebarWidth: t.sidebarWidth, newTabPosition: t.newTabPosition };`;
 const show = (pattern) => inApp(`const s = ac.store.getState(); const t = Object.values(s.tabs).find((t) => ${pattern}.test(t.url));
   if (t) { ac.actions.switchProfile(${window}, t.profileId); ac.actions.switchToTab(t.id); } return !!t;`);
@@ -170,9 +179,11 @@ try {
         .then(() => E.call("sites.setSetting", { profile: "", origin: O, type: "notifications", value: "allow", engine: "chromium" }))
         .then(() => E.call("sites.setZoom", { profile: "", host: "127.0.0.1", zoom: 1.5 }))
         .then(() => orError(E.call("extensions.install", { profile: "", path: ${JSON.stringify(extra)} })));`, 60_000);
-    report.madeUbo = await inUbo(`await send({ what: "writeUserFilters", content: "||carryover-ads.example^\\n##.carryover-banner", enabled: true, trusted: false });
+    report.madeUbo = await inUbo(`const w = await send({ what: "getWhitelist" });
+      if (!Array.isArray(w?.whitelist)) return;
+      await send({ what: "writeUserFilters", content: "||carryover-ads.example^\\n##.carryover-banner", enabled: true, trusted: false });
       await send({ what: "userSettings", name: "advancedUserEnabled", value: true });
-      const w = await send({ what: "getWhitelist" }); await send({ what: "setWhitelist", whitelist: w.whitelist.concat("carryover.example").join("\\n") }); return 1;`);
+      await send({ what: "setWhitelist", whitelist: w.whitelist.concat("carryover.example").join("\\n") }); return 1;`);
     await inApp(`ac.store.getState().updateSettings({ appearance: "dark", sidebarWidth: 244, newTabPosition: "bottom" }); return 1;`);
     await sleep(4000);
   }

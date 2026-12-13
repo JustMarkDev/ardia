@@ -159,7 +159,13 @@ import { appendFileSync } from "node:fs";
 export async function launch(app, opts) { appendFileSync(${JSON.stringify(events)}, "launch\\n"); return { pid: 1, port: 2, data: opts.data, log: "" }; }
 export function attach() { return { async quit() { appendFileSync(${JSON.stringify(events)}, "quit\\n"); } }; }
 `);
-  writeFileSync(join(fixture, "scripts/verify-packaged-features.mjs"), "export function seedSession() {}\n");
+  writeFileSync(join(fixture, "scripts/verify-packaged-features.mjs"), `
+import { appendFileSync } from "node:fs";
+export function seedSession() {}
+if (process.argv.includes("--timeout-seconds")) {
+  appendFileSync(${JSON.stringify(events)}, "timeout:" + process.argv[process.argv.indexOf("--timeout-seconds") + 1] + "\\n");
+}
+`);
   writeFileSync(join(fixture, "scripts/release/gpui-premain-dylibs.mjs"), "");
   const stub = (name, body) => {
     writeFileSync(join(fixture, "bin", name), `#!/usr/bin/env bash\n${body}\n`);
@@ -181,10 +187,14 @@ export function attach() { return { async quit() { appendFileSync(${JSON.stringi
     return { ...result, events: readFileSync(events, "utf8").trim().split("\n").filter(Boolean) };
   };
 
+  const native = runCheck({ LAUNCH_CHECK_HOST_ARCH: "x86_64" });
+  assert.equal(native.status, 0, native.stderr);
+  assert.deepEqual(native.events.slice(0, 3), ["launch", "timeout:90", "quit"]);
+
   const rosetta = runCheck({ FAKE_SLICES: "x86_64", FAKE_ROSETTA: "1" });
   assert.equal(rosetta.status, 0, rosetta.stderr);
   assert.match(rosetta.stdout, /the x86_64 app runs under Rosetta 2 on this arm64 Mac/);
-  assert.deepEqual(rosetta.events.slice(0, 2), ["launch", "quit"]);
+  assert.deepEqual(rosetta.events.slice(0, 3), ["launch", "timeout:180", "quit"]);
 
   const none = runCheck({ FAKE_SLICES: "x86_64", FAKE_ROSETTA: "0" });
   assert.equal(none.status, 0, none.stderr);
