@@ -162,15 +162,7 @@ pub struct Shell {
     interface_scale: f32,
 }
 
-fn utility_title(kind: UtilityWindowKind) -> &'static str {
-    ardia_ui::i18n::t(match kind {
-        UtilityWindowKind::Settings => "Settings",
-        UtilityWindowKind::Import => "Import",
-        UtilityWindowKind::Onboarding => "Welcome to Ardia",
-        UtilityWindowKind::Intro => "Ardia",
-        UtilityWindowKind::PluginInspector => ardia_ui::plugins::inspector::TITLE,
-    })
-}
+mod utility;
 
 impl Shell {
     pub fn new(coordinator: Arc<AppCoordinator>, mode: ShellMode) -> Self {
@@ -326,6 +318,9 @@ impl Shell {
                 self.onboarding_waits = Some(kind);
             }
             ShellEffect::OpenUtility(kind) => self.open_utility(kind, cx),
+            ShellEffect::OpenOnboardingPicker => {
+                self.show_utility(UtilityWindowKind::Onboarding, cx)
+            }
             ShellEffect::UtilityCommand { kind, command } => {
                 if let Some(handle) = self.utility.get(&kind).copied() {
                     let ran = handle.update(cx, |_, window, cx| {
@@ -952,7 +947,7 @@ impl Shell {
         }
     }
 
-    fn open_utility(&mut self, kind: UtilityWindowKind, cx: &mut App) {
+    fn show_utility(&mut self, kind: UtilityWindowKind, cx: &mut App) {
         if let Some(handle) = self.utility.get(&kind).copied() {
             let background = self.coordinator.config().background;
             if ardia_ui::bring_forward_utility(handle, !background, cx) {
@@ -978,7 +973,7 @@ impl Shell {
             }
             UtilityWindowKind::Settings => ardia_ui::open_settings_window(ui, cx),
             UtilityWindowKind::Import => ardia_ui::open_import_window(ui, cx),
-            UtilityWindowKind::Onboarding => ardia_ui::open_onboarding_window(ui, cx),
+            UtilityWindowKind::Onboarding => ardia_ui::open_onboarding_picker(ui, cx),
             UtilityWindowKind::Intro => ardia_ui::open_intro_window(ui, cx),
             UtilityWindowKind::PluginInspector => ardia_ui::open_plugin_inspector_window(cx),
         };
@@ -1005,7 +1000,7 @@ impl Shell {
             }
             Err(problem) => {
                 log::info!("ardia-ui didn't open {kind:?} ({problem}), so a placeholder stands in");
-                match open_placeholder(cx, &self.coordinator, None, utility_title(kind), None) {
+                match open_placeholder(cx, &self.coordinator, None, utility::title(kind), None) {
                     Ok(handle) => {
                         let _ = handle.update(cx, |_, window, _| float_utility(window, kind));
                         handle

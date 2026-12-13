@@ -13,7 +13,6 @@ use super::flow::{QuestionId, Step};
 use super::parts::{self, BUTTON_HEIGHT};
 use super::setup_code::{self, SetupChoices};
 use super::source::app_icon;
-use crate::primitives::icons::Icon;
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput, focus_input};
 use crate::scale::px;
 
@@ -144,38 +143,25 @@ impl OnboardingWindowView {
             self.flow.color_baseline = None;
             self.look_baseline = None;
         }
-        if let Some(preset) = choices
-            .preset
-            .as_deref()
-            .and_then(super::flow::Source::from_key)
-        {
-            self.flow.preset = preset;
-        }
-        self.flow.source = None;
-        self.flow.prefill_preset = false;
+        self.flow.adopt_setup_code(
+            choices
+                .preset
+                .as_deref()
+                .and_then(super::flow::Source::from_key),
+        );
         if let Some(pins) = &choices.pins {
             self.flow.extras.pins = Some(pins.clone());
         }
         self.flow.picked.retain(|(q, _)| *q != QuestionId::Source);
         self.flow.picked.push((QuestionId::Source, lines));
-        if !self.flow.redo {
-            self.host.save_onboarding(crate::host::OnboardingRecord {
-                completed: false,
-                step: Some(self.flow.step.key().to_owned()),
-                source: None,
-                preset: Some(self.flow.preset.key().to_owned()),
-            });
-        }
+        self.save_progress();
     }
 
     pub(crate) fn setup_code_section(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ink = self.ink();
         match self.setup_code.as_ref()? {
             SetupCode::Applied(_) => Some(super::screens::section_layout(
-                "You're set up",
-                Some(
-                    "Ardia now looks the way you made it on ardia.dev. Search and privacy are still yours to choose, so those come next.",
-                ),
+                "Setup code applied",
                 None,
                 Vec::new(),
                 &ink,
@@ -190,14 +176,13 @@ impl OnboardingWindowView {
                     Some(SetupCode::Entering { input, .. }) => input.clone(),
                     _ => return None,
                 };
-                let field = div()
+                let field = parts::panel(&ink)
                     .id("onboarding-setup-code-field")
                     .h(px(CODE_FIELD_HEIGHT))
                     .px(px(space::XL))
-                    .rounded(px(radius::panel()))
                     .bg(ink.row)
                     .when(error.is_some(), |this| {
-                        this.border(px(1.)).border_color(ink.tile_border_selected)
+                        this.border_color(ink.tile_border_selected)
                     })
                     .flex()
                     .items_center()
@@ -205,24 +190,20 @@ impl OnboardingWindowView {
                     .cursor_text()
                     .on_click(focus_click)
                     .child(div().flex_1().child(field_input));
-                let note = div()
-                    .text_size(px(crate::primitives::tokens::type_size::small()))
-                    .line_height(px(17.))
-                    .text_color(if error.is_some() {
-                        ink.title
-                    } else {
-                        ink.row_subtitle
-                    })
-                    .child(SharedString::from(error.unwrap_or(
-                        "Search, privacy and default browser stay yours to pick here.",
-                    )));
+                let mut body = vec![field.into_any_element()];
+                if let Some(error) = error {
+                    body.push(
+                        div()
+                            .text_size(px(crate::primitives::tokens::type_size::small()))
+                            .text_color(ink.title)
+                            .child(SharedString::from(error))
+                            .into_any_element(),
+                    );
+                }
                 Some(super::screens::section_layout(
-                    "Have a setup code from ardia.dev?",
-                    Some(
-                        "Paste the code from the demo. It brings the layout, look and pinned apps you picked there.",
-                    ),
+                    "Paste your setup code from ardia.dev",
                     None,
-                    vec![field.into_any_element(), note.into_any_element()],
+                    body,
                     &ink,
                 ))
             }
@@ -237,15 +218,18 @@ impl OnboardingWindowView {
                     this.setup_code = None;
                     let before = this.flow.section_index(&this.context());
                     this.flow.go_to(Step::SearchPrivacy, 0);
+                    this.flow.settle(&this.context());
                     this.after_step(before, window, cx);
                 });
                 let review = self.listen(cx, |this, window, cx| {
                     this.setup_code = None;
                     let before = this.flow.section_index(&this.context());
+                    this.flow.mode = super::flow::SetupMode::Custom;
                     this.flow.go_to(Step::Layout, 0);
                     this.after_step(before, window, cx);
                 });
                 Some(vec![
+                    parts::back_button("onboarding-setup-back", &ink, None),
                     parts::primary_button(
                         "onboarding-setup-continue",
                         "Continue",
@@ -268,13 +252,7 @@ impl OnboardingWindowView {
                 let back = self.listen(cx, |this, window, cx| this.close_setup_code(window, cx));
                 let apply = self.listen(cx, |this, window, cx| this.apply_setup_code(window, cx));
                 Some(vec![
-                    parts::circle_button(
-                        "onboarding-setup-back",
-                        Icon::ChevronLeft,
-                        12.,
-                        &ink,
-                        back,
-                    ),
+                    parts::back_button("onboarding-setup-back", &ink, Some(back)),
                     parts::primary_button(
                         "onboarding-setup-apply",
                         "Apply Code",

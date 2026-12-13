@@ -43,7 +43,7 @@ export const FAQ: Question[] = [
   {
     question: "What does it collect?",
     answer:
-      "Once a day, Ardia sends one anonymous version ping with no lasting ID so we know how many copies are active. Update checks log only the version, day and first-install flag. Crash reports and feature counts stay off unless you opt in, and never include your sites or searches.",
+      "Once a day, Ardia sends one anonymous version ping with no lasting ID so we know how many copies are active. Update checks log only the version, day and first-install flag. Crash reports and feature counts are on by default after first setup on desktop. They never include your sites or searches. You can turn them off in Settings › General.",
   },
   {
     question: "And this website?",

@@ -139,6 +139,7 @@ pub enum ShellEffect {
         token: Option<String>,
     },
     OpenUtility(UtilityWindowKind),
+    OpenOnboardingPicker,
     UtilityCommand {
         kind: UtilityWindowKind,
         command: String,
@@ -5376,6 +5377,10 @@ impl UiHost for AppCoordinator {
 
     fn open_little_ardia_in_main(&self, window_id: WindowId) {
         self.dispatch(Action::PromoteLittleArdia { window: window_id });
+    }
+
+    fn open_onboarding_picker(&self) {
+        self.effect(ShellEffect::OpenOnboardingPicker);
     }
 
     fn open_utility_window(&self, kind: UtilityWindowKind) {

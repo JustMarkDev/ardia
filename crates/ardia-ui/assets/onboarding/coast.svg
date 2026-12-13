@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 260" width="1800" height="520">
+  <defs>
+    <clipPath id="frame"><rect width="900" height="260" rx="16"/></clipPath>
+    <linearGradient id="sunset" x2="0" y2="1">
+      <stop stop-color="#535781" stop-opacity=".12"/>
+      <stop offset=".4" stop-color="#fb867b" stop-opacity=".58"/>
+      <stop offset="1" stop-color="#ffcf89" stop-opacity=".96"/>
+    </linearGradient>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#f59b85" stop-opacity=".74"/>
+      <stop offset="1" stop-color="#343151" stop-opacity=".52"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#frame)">
+    <path fill="url(#sunset)" d="M0 0H900V168H0Z"/>
+    <circle cx="594" cy="121" r="32" fill="#ffefbb"/>
+    <path fill="url(#sea)" d="M0 167H900V260H0Z"/>
+    <path d="M0 112L75 132 220 98 310 119 359 124 480 157 513 167H0M900 80L774 134 723 138 685 159 620 167H900" fill="#60375b" opacity=".55"/>
+    <path d="M0 40L74 49 109 90 150 98 188 130 244 149 281 161 355 181 404 200H0" fill="#392846" opacity=".8"/>
+    <path d="M900 62L841 115 828 147 780 153 768 171 707 189 654 217 540 260H900" fill="#181d2e" opacity=".9"/>
+    <path fill="#151a2a" d="M0 113L94 136 174 181 202 194 289 226 320 260H0"/>
+    <path stroke="#ffda9b" stroke-width="2" opacity=".75" d="M561 171h60m-45 4h31m-56 7h67m-48 7h50m-78 9h90m-49 8h21m-59 10h73m-50 12h32m-85 12h84"/>
+  </g>
+</svg>

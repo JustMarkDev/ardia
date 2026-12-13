@@ -1292,17 +1292,18 @@ pub fn badge(text: impl Into<SharedString>, p: &Palette) -> Badge {
 const SPINNER_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.5\"><circle cx=\"6\" cy=\"6\" r=\"4.75\" stroke-opacity=\"0.18\"/><circle cx=\"6\" cy=\"6\" r=\"4.75\" stroke-linecap=\"round\" stroke-dasharray=\"21.49 29.85\" transform=\"rotate(-90 6 6)\"/></svg>";
 
 pub fn spinner(side: f32, color: Hsla) -> impl IntoElement {
+    let period = Duration::from_millis(ardia_theme::motion::SPINNER_PERIOD_MS);
+    spinner_with_period(side, color, period)
+}
+
+pub(crate) fn spinner_with_period(side: f32, color: Hsla, period: Duration) -> impl IntoElement {
     svg()
         .data(SPINNER_SVG.as_bytes())
         .flex_none()
         .size(px(side))
         .text_color(color)
         .with_timed_transformation(
-            TimedTransformation::rotation(
-                Duration::from_millis(ardia_theme::motion::SPINNER_PERIOD_MS),
-                Transformation::default(),
-            )
-            .with_max_fps(30.0),
+            TimedTransformation::rotation(period, Transformation::default()).with_max_fps(30.0),
         )
 }
 

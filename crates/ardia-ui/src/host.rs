@@ -9,6 +9,7 @@ use ardia_theme::IconTheme;
 use futures::channel::oneshot;
 use gpui::{AnyWindowHandle, App, ExternalWindowHandle, Image, Window};
 
+pub use crate::onboarding::OnboardingRecord;
 use crate::pages::reader::ReaderStatus;
 
 pub const SETTINGS_WINDOW_ID: &str = "settings";
@@ -322,6 +323,9 @@ pub trait UiHost: Send + Sync + 'static {
     fn extension_command(&self, _command: ExtensionCommand) {}
     fn open_little_ardia_in_main(&self, window_id: WindowId);
     fn open_utility_window(&self, kind: UtilityWindowKind);
+    fn open_onboarding_picker(&self) {
+        self.open_utility_window(UtilityWindowKind::Onboarding);
+    }
     fn request_window_close(&self, window_id: WindowId);
     fn register_gpui_window(&self, window_id: WindowId, handle: AnyWindowHandle);
     fn unregister_gpui_window(&self, window_id: WindowId);
@@ -1454,14 +1458,6 @@ pub struct DownloadSettings {
 pub struct LoginItemState {
     pub on: bool,
     pub needs_approval: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct OnboardingRecord {
-    pub completed: bool,
-    pub step: Option<String>,
-    pub source: Option<String>,
-    pub preset: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

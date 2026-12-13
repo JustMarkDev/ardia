@@ -330,7 +330,7 @@ fn open_import(
 
 pub fn open_intro_window(host: Arc<dyn UiHost>, cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
     if cx.reduce_motion() {
-        return open_onboarding_window(host, cx);
+        return open_onboarding_picker(host, cx);
     }
     onboarding::intro_window::open(host, cx)
 }
@@ -339,7 +339,22 @@ pub fn open_onboarding_window(
     host: Arc<dyn UiHost>,
     cx: &mut App,
 ) -> anyhow::Result<AnyWindowHandle> {
-    let options = utility_options(
+    open_setup(host, false, cx)
+}
+
+pub fn open_onboarding_picker(
+    host: Arc<dyn UiHost>,
+    cx: &mut App,
+) -> anyhow::Result<AnyWindowHandle> {
+    open_setup(host, true, cx)
+}
+
+fn open_setup(
+    host: Arc<dyn UiHost>,
+    picker: bool,
+    cx: &mut App,
+) -> anyhow::Result<AnyWindowHandle> {
+    let mut options = utility_options(
         window::WindowClass::Main,
         "Welcome to Ardia",
         UtilityPlacement::centered(onboarding::ONBOARDING_SIZE),
@@ -347,9 +362,13 @@ pub fn open_onboarding_window(
         true,
         cx,
     );
+    if let Some(browser) = onboarding::intro_window::browser_frame(host.as_ref(), cx) {
+        options.window_bounds = Some(gpui::WindowBounds::Windowed(browser.bounds));
+        options.display_id = Some(browser.display);
+    }
     let handle = cx.open_window(options, move |window, cx| {
         profiled::watch_window(ardia_profile::FrameSlot::Onboarding, window, cx);
-        cx.new(|cx| onboarding::OnboardingWindowView::new(host, window, cx))
+        cx.new(|cx| onboarding::OnboardingWindowView::open(host, picker, window, cx))
     })?;
     Ok(handle.into())
 }

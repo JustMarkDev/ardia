@@ -1,0 +1,119 @@
+id: square-fill-in-rounded-clip
+language: rust
+severity: error
+message: "A square background can paint past the rounded corner of a clipped parent during GPUI effects."
+note: "Round the flush edges of the child using the parent radius minus its border, or paint the background on the parent."
+ignores:
+  - third_party/**
+  - crates/**/tests/**
+utils:
+  rounded:
+    kind: call_expression
+    any:
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: field
+            regex: ^(rounded(_[a-z0-9_]+)?)$
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: value
+            matches: rounded
+  clipped:
+    kind: call_expression
+    any:
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: field
+            regex: ^(overflow_hidden)$
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: value
+            matches: clipped
+  painted:
+    kind: call_expression
+    any:
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: field
+            regex: ^(bg)$
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: value
+            matches: painted
+  inset:
+    kind: call_expression
+    any:
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: field
+            regex: ^(p|pt|px|pl|pr|p_[a-z0-9_]+|px_[a-z0-9_]+|child|children|items_center|justify_center)$
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: value
+            matches: inset
+  offset:
+    kind: call_expression
+    any:
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: field
+            regex: ^(m|mx|ml|mr|mt|top|left|right|size|w|w_auto|map)$
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: value
+            matches: offset
+  square:
+    all:
+      - matches: painted
+      - not:
+          matches: rounded
+      - not:
+          matches: offset
+rule:
+  all:
+    - pattern: $PARENT.child($CHILD)
+    - has:
+        field: function
+        has:
+          field: value
+          all:
+            - matches: clipped
+            - matches: rounded
+            - not:
+                matches: inset
+    - any:
+        - has:
+            field: arguments
+            has:
+              matches: square
+        - inside:
+            stopBy: end
+            kind: block
+            has:
+              all:
+                - pattern: let $CHILD = $FILL;
+                - has:
+                    field: value
+                    matches: square
+    - not:
+        matches: in-test-code

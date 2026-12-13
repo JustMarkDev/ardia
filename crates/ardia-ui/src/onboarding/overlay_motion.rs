@@ -21,7 +21,7 @@ pub struct OverlayFrame {
 
 #[derive(Clone, Copy, Debug)]
 pub struct OverlayMotion {
-    shown_at: Instant,
+    shown_at: Option<Instant>,
     card_from: Option<Instant>,
     leaving_from: Option<(Instant, f32, f32)>,
 }
@@ -49,10 +49,23 @@ fn interpolate(value: f32, outputs: [f32; 3]) -> f32 {
 impl OverlayMotion {
     pub fn new(now: Instant) -> Self {
         OverlayMotion {
-            shown_at: now,
+            shown_at: Some(now),
             card_from: None,
             leaving_from: None,
         }
+    }
+
+    pub fn settled() -> Self {
+        Self {
+            shown_at: None,
+            card_from: None,
+            leaving_from: None,
+        }
+    }
+
+    fn shown(&self, now: Instant) -> Duration {
+        self.shown_at
+            .map_or(OVERLAY_IN, |at| now.saturating_duration_since(at))
     }
 
     pub fn show_card(&mut self, past_intro: bool, now: Instant) {
@@ -77,6 +90,9 @@ impl OverlayMotion {
     }
 
     fn card_value(&self, now: Instant) -> (f32, bool) {
+        if self.shown_at.is_none() {
+            return (1.0, false);
+        }
         let Some(from) = self.card_from else {
             return (0.0, false);
         };
@@ -90,10 +106,7 @@ impl OverlayMotion {
     }
 
     fn raw(&self, now: Instant) -> (f32, f32) {
-        let presence = ease_out_cubic(progress(
-            now.saturating_duration_since(self.shown_at),
-            OVERLAY_IN,
-        ));
+        let presence = ease_out_cubic(progress(self.shown(now), OVERLAY_IN));
         (presence, self.card_value(now).0)
     }
 
@@ -108,7 +121,7 @@ impl OverlayMotion {
                 )
             }
             None => {
-                let shown = now.saturating_duration_since(self.shown_at);
+                let shown = self.shown(now);
                 let presence = ease_out_cubic(progress(shown, OVERLAY_IN));
                 let (card, springing) = self.card_value(now);
                 (presence, card, shown < OVERLAY_IN || springing)
