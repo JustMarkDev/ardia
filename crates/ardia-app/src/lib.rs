@@ -122,6 +122,7 @@ pub mod mouse_shortcuts;
 pub mod mouse_watch;
 #[cfg(unix)]
 pub mod native_messaging;
+pub mod native_popover;
 pub mod native_ui;
 pub mod net;
 pub mod new_tab_links;

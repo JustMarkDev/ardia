@@ -137,6 +137,7 @@ pub struct BrowserWindowView {
     pub(crate) report_sheet: Entity<crate::report::sheet::ReportSheetView>,
     pub(crate) site: crate::site::SiteUi,
     pub(crate) downloads_motion: crate::popovers::downloads::Motion,
+    pub(crate) native_popovers: crate::native_popover::NativePopovers,
     pub(crate) split_empty: crate::content::split_empty::SplitEmptyPanes,
     pub(crate) natives: NativeViews,
     pub(crate) popup_natives: NativeViews,
@@ -525,6 +526,7 @@ impl BrowserWindowView {
             report_sheet,
             site: crate::site::SiteUi::new(),
             downloads_motion: crate::popovers::downloads::Motion::default(),
+            native_popovers: crate::native_popover::NativePopovers::default(),
             split_empty: Default::default(),
             natives: NativeViews::default(),
             popup_natives: NativeViews::default(),
@@ -1706,6 +1708,21 @@ impl BrowserWindowView {
                 }
             }
             Msg::NativeMenuClosed => self.retry_commit_refocus_after_menu(window, cx),
+            Msg::NativePopoverClosed(generation) => {
+                if self
+                    .native_popovers
+                    .closed_by_user(generation, crate::sidebar::motion_clock::now())
+                {
+                    self.dispatch(
+                        Action::SetPopover {
+                            window: self.window_id.clone(),
+                            popover: None,
+                        },
+                        window,
+                        cx,
+                    );
+                }
+            }
             Msg::EditPinnedUrl(tab) => {
                 let state = Arc::clone(&self.state);
                 crate::popovers::pin_prompts::edit_pinned_url(
@@ -2747,6 +2764,12 @@ impl BrowserWindowView {
     }
 
     fn toggle_popover(&mut self, popover: Popover, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .native_popovers
+            .just_dismissed(&popover, crate::sidebar::motion_clock::now())
+        {
+            return;
+        }
         let current = self
             .state
             .window(self.window_id.as_str())
@@ -5896,14 +5919,21 @@ impl BrowserWindowView {
             .filter(|_| !page_full)
             .and_then(|peek| state.tab(peek.tab_id.as_str()).cloned());
         let peek_shown = peek_tab.as_ref().and_then(|_| self.peek_shown(cx));
+        let native_host = self.host.native_popovers();
+        let native_popover = native_host
+            .then(|| popover.clone())
+            .flatten()
+            .filter(|popover| matches!(popover, Popover::SiteControls | Popover::Downloads));
         let site_panels = crate::popovers::closing::site_panels(
             self.window_id.as_str(),
-            popover.as_ref(),
+            popover
+                .as_ref()
+                .filter(|popover| native_popover.as_ref() != Some(*popover)),
             crate::sidebar::motion_clock::now_in(cx),
             window,
         );
         let downloads_now = crate::sidebar::motion_clock::now();
-        let downloads_open = matches!(popover, Some(Popover::Downloads));
+        let downloads_open = matches!(popover, Some(Popover::Downloads)) && !native_host;
         self.downloads_motion.update(
             downloads_open,
             &state,
@@ -5914,6 +5944,24 @@ impl BrowserWindowView {
         let downloads_appear = self.downloads_motion.appear(downloads_now);
         if self.downloads_motion.running(downloads_now) {
             window.request_animation_frame();
+        }
+        if native_host {
+            let wanted = match native_popover {
+                Some(Popover::SiteControls) => active.as_ref().map(|tab| {
+                    crate::site::render::native_site_wanted(
+                        &chrome,
+                        &self.site,
+                        tab,
+                        page,
+                        sidebar_toggle,
+                    )
+                }),
+                Some(Popover::Downloads) => {
+                    Some(crate::popovers::downloads::native_wanted(&chrome))
+                }
+                _ => None,
+            };
+            crate::native_popover::sync(&mut self.native_popovers, &chrome, wanted, window, cx);
         }
         let find_target = self.find_target().map(|tab| tab.id.clone());
         let find_plate = crate::window::caption_buttons::page_corner_plate(&layout);

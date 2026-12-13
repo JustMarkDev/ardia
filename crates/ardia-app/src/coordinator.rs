@@ -5844,6 +5844,28 @@ impl UiHost for AppCoordinator {
         cfg!(target_os = "macos")
     }
 
+    fn native_popovers(&self) -> bool {
+        crate::native_popover::available() && !self.config.background
+    }
+
+    fn show_popover(
+        &self,
+        json: String,
+    ) -> Option<futures::channel::mpsc::UnboundedReceiver<ardia_ui::native_popover::PopoverEvent>>
+    {
+        self.native_popovers()
+            .then(|| crate::native_popover::show(&json))
+            .flatten()
+    }
+
+    fn update_popover(&self, json: String) {
+        crate::native_popover::update(&json);
+    }
+
+    fn close_popover(&self) {
+        crate::native_popover::close();
+    }
+
     fn prompt_in_window(
         &self,
         window: WindowId,

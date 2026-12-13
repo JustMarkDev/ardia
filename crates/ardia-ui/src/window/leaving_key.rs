@@ -14,7 +14,7 @@ pub fn closes_on_leaving_key(popover: &Popover) -> bool {
 
 impl BrowserWindowView {
     pub(crate) fn window_left_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.removed || window.is_window_active() {
+        if self.removed || window.is_window_active() || self.native_popovers.is_open() {
             return;
         }
         let shown = self

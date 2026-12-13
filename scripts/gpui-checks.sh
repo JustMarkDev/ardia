@@ -294,7 +294,9 @@ if not scripts:
     sys.exit("gpui-checks: cargo reported no build script for ardia-app, so the translation shim can't be checked")
 if not all("translate_shim" in message.get("cfgs", []) for message in scripts):
     sys.exit("gpui-checks: ardia-app built without the translation shim (swiftc failed in crates/ardia-app/build.rs), so page translation would be off")
-print("==> the translation shim is built and linked")
+if not all("popover_shim" in message.get("cfgs", []) for message in scripts):
+    sys.exit("gpui-checks: ardia-app built without the native popovers (swiftc failed in crates/ardia-app/build.rs), so they would fall back to the built-in panels")
+print("==> the translation shim and the native popovers are built and linked")
 PY
         else
           cargo test --locked --no-run "${flags[@]}"

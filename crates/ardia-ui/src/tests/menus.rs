@@ -453,7 +453,7 @@ fn prompt_buttons_send_the_answers_the_host_understands(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn site_controls_open_more_from_the_footer(cx: &mut TestAppContext) {
+fn site_controls_show_more_in_a_native_menu(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser
         .handle
@@ -468,11 +468,12 @@ fn site_controls_open_more_from_the_footer(cx: &mut TestAppContext) {
     browser.redraw(cx);
     assert!(browser.bounds(cx, "site-share").is_some());
     assert!(browser.bounds(cx, "site-blocker").is_some());
-    assert!(browser.bounds(cx, "site-settings").is_none());
-    browser.click(cx, "site-more");
-    assert!(browser.bounds(cx, "site-settings").is_some());
-    browser.click(cx, "site-more");
-    assert!(browser.bounds(cx, "site-settings").is_none());
+    let more = browser.pick_from_menu(cx, "site-more", None);
+    assert!(more.iter().any(|item| item.title == "Site Settings…"));
+    assert!(
+        browser.bounds(cx, "site-controls").is_some(),
+        "the panel stays open under the menu"
+    );
 }
 
 #[gpui::test]

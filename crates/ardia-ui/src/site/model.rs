@@ -466,6 +466,12 @@ pub struct TranslateView {
     pub target_name: String,
 }
 
+impl TranslateView {
+    pub fn offered(&self) -> bool {
+        self.available && (self.source.is_some() || self.translated || self.never)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SitePanel {
     pub settings: Option<SiteSettings>,

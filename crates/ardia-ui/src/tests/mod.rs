@@ -61,6 +61,7 @@ mod minimal_new_tab;
 mod motion_check;
 mod motion_check_search;
 mod native_menus;
+mod native_popovers;
 mod native_retire;
 mod nav_history_menu;
 mod nested_fold;

@@ -208,6 +208,9 @@ pub enum HostCall {
         container: ardia_state::ContainerId,
     },
     ShowMenu(Vec<NativeMenuItem>),
+    ShowPopover(String),
+    UpdatePopover(String),
+    ClosePopover,
     SetDownloads {
         profiles: Vec<ProfileId>,
         folder: Option<String>,
@@ -408,6 +411,9 @@ struct Recorded {
     menu_pick: Option<Option<String>>,
     held_menus: Option<Vec<futures::channel::oneshot::Sender<Option<String>>>>,
     native_menu_open: bool,
+    native_popovers: bool,
+    popover_events:
+        Option<futures::channel::mpsc::UnboundedSender<crate::native_popover::PopoverEvent>>,
     prompt_answer: Option<Option<String>>,
     arc_themes: Vec<crate::host::ArcThemeChoice>,
     open_when_done: Vec<String>,
@@ -1160,6 +1166,16 @@ impl MockUiHost {
 
     pub fn set_menu_pick(&self, pick: Option<Option<String>>) {
         self.recorded.lock().menu_pick = pick;
+    }
+
+    pub fn set_native_popovers(&self, on: bool) {
+        self.recorded.lock().native_popovers = on;
+    }
+
+    pub fn popover_event(&self, event: crate::native_popover::PopoverEvent) {
+        if let Some(events) = &self.recorded.lock().popover_events {
+            let _ = events.unbounded_send(event);
+        }
     }
 
     pub fn hold_menus(&self) {
@@ -2698,6 +2714,35 @@ impl UiHost for MockUiHost {
 
     fn native_menu_open(&self) -> bool {
         self.recorded.lock().native_menu_open
+    }
+
+    fn native_popovers(&self) -> bool {
+        self.recorded.lock().native_popovers
+    }
+
+    fn show_popover(
+        &self,
+        json: String,
+    ) -> Option<futures::channel::mpsc::UnboundedReceiver<crate::native_popover::PopoverEvent>>
+    {
+        let mut recorded = self.recorded.lock();
+        if !recorded.native_popovers {
+            return None;
+        }
+        let (events, reply) = futures::channel::mpsc::unbounded();
+        recorded.popover_events = Some(events);
+        recorded.calls.push(HostCall::ShowPopover(json));
+        Some(reply)
+    }
+
+    fn update_popover(&self, json: String) {
+        self.record(HostCall::UpdatePopover(json));
+    }
+
+    fn close_popover(&self) {
+        let mut recorded = self.recorded.lock();
+        recorded.popover_events = None;
+        recorded.calls.push(HostCall::ClosePopover);
     }
 
     fn prompt_in_window(

@@ -17,6 +17,7 @@ pub mod look;
 pub mod media;
 pub mod mock;
 pub mod msg;
+pub mod native_popover;
 pub mod ntp;
 pub mod omnibox;
 pub mod onboarding;

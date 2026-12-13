@@ -215,6 +215,8 @@ def build_all_tests(flags, expected_harnesses=(), *, require_translate_shim=Fals
     if require_translate_shim:
         if not translate_builds or any("translate_shim" not in build.get("cfgs", ()) for build in translate_builds):
             raise ValueError("ardia-app must build and link the translation shim on macOS")
+        if any("popover_shim" not in build.get("cfgs", ()) for build in translate_builds):
+            raise ValueError("ardia-app must build and link the native popovers on macOS")
     missing = [pair for pair in expected_harnesses if pair not in harnesses]
     if missing:
         raise ValueError(f"compiled test build omitted harness binary: {missing}")
