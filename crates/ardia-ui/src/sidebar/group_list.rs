@@ -1,3 +1,4 @@
+mod chevron;
 pub(crate) mod folder_art;
 pub(crate) mod glyphs;
 pub(crate) mod motion;
@@ -19,6 +20,11 @@ use gpui::{
 };
 
 pub use folder_art::{FolderPalette, folder_art, folder_palette, group_tint};
+
+#[cfg(test)]
+pub(crate) use chevron::CHEVRON_DRAWN;
+use chevron::Chevron;
+pub(crate) use chevron::disclosure;
 
 use crate::msg::{MenuTarget, Msg, RenameTarget};
 use crate::primitives::controls::IconButton;
@@ -1482,41 +1488,6 @@ pub(crate) fn glide_shares(
             }
         })
         .collect()
-}
-
-#[derive(IntoElement)]
-struct Chevron {
-    group: GroupId,
-    open: bool,
-    color: Hsla,
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static CHEVRON_DRAWN: std::cell::RefCell<std::collections::HashMap<GroupId, f32>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
-pub(crate) fn disclosure(color: Hsla, open: f32) -> AnyElement {
-    glyphs::turned(
-        glyphs::CHEVRON_DOWN,
-        CHEVRON_BOX,
-        color,
-        -std::f32::consts::FRAC_PI_2 * (1.0 - open),
-    )
-    .into_any_element()
-}
-
-impl RenderOnce for Chevron {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (open, moving) = group_ui(window, cx).open(&self.group, self.open);
-        if moving {
-            window.request_animation_frame();
-        }
-        #[cfg(test)]
-        CHEVRON_DRAWN.with(|drawn| drawn.borrow_mut().insert(self.group.clone(), open));
-        disclosure(self.color, open)
-    }
 }
 
 impl RenderOnce for GroupBlock {
