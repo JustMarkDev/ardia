@@ -34,7 +34,7 @@ public struct PlaceholderStart: View {
 
   public var body: some View {
     GeometryReader { proxy in
-      let insets = BarInsets(screen: screenSize(proxy))
+      let insets = BarInsets(screen: screenSize(proxy), safeBottom: proxy.safeAreaInsets.bottom)
       ZStack(alignment: .bottom) {
         SpaceGradient(look: model.spaceLook, incognito: false, dark: scheme == .dark)
         Image(systemName: "globe")
@@ -49,6 +49,7 @@ public struct PlaceholderStart: View {
       .ignoresSafeArea()
       .onAppear { model.toastAnchor = .barTop(fromBottom: insets.barTopFromBottom) }
     }
+    .ignoresSafeArea(.keyboard)
   }
 
   private func screenSize(_ proxy: GeometryProxy) -> CGSize {

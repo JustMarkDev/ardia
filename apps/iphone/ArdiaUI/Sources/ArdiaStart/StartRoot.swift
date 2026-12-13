@@ -25,7 +25,7 @@ public struct StartRoot: View {
         width: proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing,
         height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
       )
-      let insets = BarInsets(screen: screen)
+      let insets = BarInsets(screen: screen, safeBottom: proxy.safeAreaInsets.bottom)
       let side = insets.sideInset(safeSide: max(proxy.safeAreaInsets.leading, proxy.safeAreaInsets.trailing))
       ZStack(alignment: .bottom) {
         SpaceGradient(look: model.spaceLook, incognito: incognito, dark: scheme == .dark)
@@ -63,6 +63,7 @@ public struct StartRoot: View {
       .accessibilityDropPoint(.center, description: "Open Link", isEnabled: !searching)
       .onAppear { model.toastAnchor = .barTop(fromBottom: insets.barTopFromBottom) }
     }
+    .ignoresSafeArea(.keyboard)
     .background {
       Button("New Tab") { openSearch(anchor: .startPlus) }
         .keyboardShortcut("l", modifiers: .command)

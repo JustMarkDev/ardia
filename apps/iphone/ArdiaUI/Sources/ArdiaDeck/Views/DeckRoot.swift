@@ -11,6 +11,7 @@ public struct DeckRoot: View {
   @State private var driver = DeckStackDriver()
   @State private var openingTab: DeckTab?
   @State private var actions = DeckCardActions()
+  @State private var containerBottom: CGFloat?
 
   public init() {}
 
@@ -21,7 +22,11 @@ public struct DeckRoot: View {
         height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
       )
       let safeSide = max(proxy.safeAreaInsets.leading, proxy.safeAreaInsets.trailing)
-      let geometry = DeckGeometry(screen: screen, safeTop: proxy.safeAreaInsets.top, safeSide: safeSide)
+      let bottom = containerBottom ?? proxy.safeAreaInsets.bottom
+      let geometry = DeckGeometry(
+        screen: screen, safeTop: proxy.safeAreaInsets.top, safeSide: safeSide, safeBottom: bottom,
+        keyboardBottom: proxy.safeAreaInsets.bottom > bottom ? proxy.safeAreaInsets.bottom : 0
+      )
       DeckSurface(
         deck: controller.deck,
         transition: controller.transition,
@@ -36,6 +41,13 @@ public struct DeckRoot: View {
       .ignoresSafeArea(.container)
       .onAppear { configure(geometry) }
       .onChange(of: geometry) { _, next in configure(next) }
+    }
+    .background {
+      Color.clear
+        .onGeometryChange(for: CGFloat.self) { proxy in proxy.safeAreaInsets.bottom } action: { bottom in
+          containerBottom = bottom
+        }
+        .ignoresSafeArea(.keyboard)
     }
     .onAppear { enter() }
     .onChange(of: controller.transition.phase) { _, phase in

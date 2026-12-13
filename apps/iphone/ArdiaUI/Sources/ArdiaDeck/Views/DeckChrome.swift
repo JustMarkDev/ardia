@@ -14,25 +14,22 @@ struct DeckChrome: View {
 
   var body: some View {
     let side = geometry.insets.sideInset(safeSide: geometry.safeSide)
-    GeometryReader { proxy in
-      let keyboard = max(proxy.safeAreaInsets.bottom, 0)
-      VStack(spacing: 0) {
-        DeckHeaderRow(deck: deck, onIncognito: onIncognito)
-          .frame(height: HitTarget.minimum)
-          .padding(.top, geometry.safeTop + 26 - HitTarget.minimum / 2)
-        Spacer(minLength: 0)
-        if deck.snapshot.spaces.count > 1, deck.side == .normal {
-          DeckSpaceDots(spaces: deck.snapshot.spaces, current: deck.aimedSpaceIndex ?? deck.snapshot.currentSpaceIndex, dark: scheme == .dark)
-            .opacity(dotsShown ? 1 : 0)
-            .padding(.bottom, 40 - 24 - 6)
-        }
-        DeckBottomBar(deck: deck, gap: geometry.insets.gap, onIncognito: onIncognito, onNewTab: onNewTab)
-          .padding(.bottom, keyboard > 0 ? keyboard + geometry.insets.gap : geometry.insets.bottom)
+    let keyboard = geometry.keyboardBottom
+    VStack(spacing: 0) {
+      DeckHeaderRow(deck: deck, onIncognito: onIncognito)
+        .frame(height: HitTarget.minimum)
+        .padding(.top, geometry.safeTop + 26 - HitTarget.minimum / 2)
+      Spacer(minLength: 0)
+      if deck.snapshot.spaces.count > 1, deck.side == .normal {
+        DeckSpaceDots(spaces: deck.snapshot.spaces, current: deck.aimedSpaceIndex ?? deck.snapshot.currentSpaceIndex, dark: scheme == .dark)
+          .opacity(dotsShown ? 1 : 0)
+          .padding(.bottom, 40 - 24 - 6)
       }
-      .padding(.horizontal, side)
-      .frame(width: proxy.size.width, height: proxy.size.height + proxy.safeAreaInsets.bottom, alignment: .top)
+      DeckBottomBar(deck: deck, gap: geometry.insets.gap, onIncognito: onIncognito, onNewTab: onNewTab)
+        .padding(.bottom, keyboard > 0 ? keyboard + geometry.insets.gap : geometry.insets.bottom)
     }
-    .ignoresSafeArea(.container)
+    .padding(.horizontal, side)
+    .frame(width: geometry.width, height: geometry.height, alignment: .top)
     .onChange(of: deck.isSpacePaging) { _, paging in
       if paging {
         withAnimation(Motion.fade) { dotsShown = true }

@@ -34,6 +34,7 @@ public struct BrowsingRoot: View {
         screen: screen,
         safeLeading: proxy.safeAreaInsets.leading,
         safeTrailing: proxy.safeAreaInsets.trailing,
+        safeBottom: proxy.safeAreaInsets.bottom,
         fontScale: Typography.fontScale(for: dynamicTypeSize)
       )
       if let core = model.selectedTab {
@@ -44,6 +45,7 @@ public struct BrowsingRoot: View {
         Color(uiColor: .systemBackground).ignoresSafeArea()
       }
     }
+    .ignoresSafeArea(.keyboard)
     .onAppear {
       session.attach(model)
     }
@@ -79,7 +81,7 @@ public struct BrowsingRoot: View {
       fullscreen: page.isFullscreen,
       failed: page.failure != nil
     ).presentation
-    let bottomInset = presentation == .hidden ? 0 : BarGeometry.pageBottomSlot
+    let bottomInset = presentation == .hidden ? 0 : geometry.pageBottomSlot
     let tabs = drag.tabs(for: model.tabs)
     let line = tabs.line(isPrivate: core.isPrivate)
     let index = line.firstIndex { $0.id == core.id } ?? 0
