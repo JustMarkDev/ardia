@@ -423,6 +423,7 @@
     "usage_counts.scroll_phase_retouch_cancellations": "Times a new macOS trackpad touch arrived while a page's previous scroll gesture could still be waiting for its end inside Chromium, and Ardia ended that gesture first so the page could not stay stretched",
     "usage_counts.selected_tile_flat_ring_fallbacks": "Times a selected Top App tile whose coloured ring had already been drawn fell back to a flat ring because its icon's blur was missing",
     "usage_counts.selection_search_scroll_dismissed": "Times scrolling over the selection search bar dismissed it without scrolling the page",
+    "usage_counts.settings_search_slash_focuses": "Times pressing / moved focus to the Settings search field",
     "usage_counts.settings_tab_moves": "Times Tab or Shift-Tab moved the keyboard to the next or previous control in Settings",
     "usage_counts.sheet_button_key_presses": "Times Space or Return pressed the button that had the keyboard focus",
     "usage_counts.sheet_tab_moves": "Times Tab or Shift-Tab moved the keyboard between a sheet's fields and buttons",
