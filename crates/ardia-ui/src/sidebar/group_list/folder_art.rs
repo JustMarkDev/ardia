@@ -1,5 +1,3 @@
-use std::time::{Duration, Instant};
-
 use ardia_state::groups::GroupColor;
 use ardia_state::settings::FolderStyle;
 use ardia_theme::RgbaColor;
@@ -10,9 +8,9 @@ use gpui::{
     linear_gradient, point, size,
 };
 
+use super::folder_motion::FolderState;
 use crate::primitives::theme_bridge::hsla;
 use crate::scale::px;
-use crate::sidebar::motion_clock;
 
 type Rgb = [f64; 3];
 
@@ -447,70 +445,6 @@ fn rounded_path(
         builder.curve_to(map(after), map(*v));
     }
     builder.close();
-}
-
-#[derive(Clone, Copy)]
-struct FolderMotion {
-    from: f32,
-    to: f32,
-    start: Instant,
-    duration: Duration,
-}
-
-#[derive(Clone, Copy, Default)]
-struct FolderState {
-    progress: f32,
-    wants: Option<f32>,
-    motion: Option<FolderMotion>,
-}
-
-impl FolderState {
-    fn now(&self) -> f32 {
-        match self.motion {
-            Some(m) => {
-                let t = (motion_clock::since(m.start).as_secs_f32() / m.duration.as_secs_f32())
-                    .clamp(0., 1.);
-                m.from + (m.to - m.from) * t
-            }
-            None => self.progress,
-        }
-    }
-
-    fn step(mut self, to: f32, still: bool) -> Self {
-        if still {
-            self.progress = to;
-            self.wants = Some(to);
-            self.motion = None;
-            return self;
-        }
-        match self.wants {
-            None => {
-                self.progress = to;
-                self.motion = None;
-            }
-            Some(was) if was != to => {
-                let from = self.now();
-                let ms = FOLDER_OPEN_MS as f32 * (to - from).abs();
-                self.progress = to;
-                self.motion = (ms > 0.0).then(|| FolderMotion {
-                    from,
-                    to,
-                    start: motion_clock::now(),
-                    duration: Duration::from_secs_f32(ms / 1000.0),
-                });
-            }
-            Some(_) => {
-                if self
-                    .motion
-                    .is_some_and(|m| motion_clock::since(m.start) >= m.duration)
-                {
-                    self.motion = None;
-                }
-            }
-        }
-        self.wants = Some(to);
-        self
-    }
 }
 
 #[cfg(test)]
