@@ -406,14 +406,7 @@ impl Shell {
                 let prompt = shown.and_then(|handle| {
                     handle
                         .update(cx, |_, window, cx| {
-                            let shown = request.prompt();
-                            window.prompt(
-                                shown.level,
-                                &request.title,
-                                shown.detail,
-                                &shown.buttons,
-                                cx,
-                            )
+                            request.prompt().show(window, cx, &request.title)
                         })
                         .ok()
                 });

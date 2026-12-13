@@ -9859,6 +9859,17 @@ impl Window {
         receiver
     }
 
+    #[allow(missing_docs)]
+    pub fn prompt_with_view<V: Prompt + Render>(
+        &mut self,
+        view: Entity<V>,
+        cx: &mut App,
+    ) -> oneshot::Receiver<usize> {
+        let (sender, receiver) = oneshot::channel();
+        self.prompt = Some(PromptHandle::new(sender).with_view(view, self, cx));
+        receiver
+    }
+
     fn build_custom_prompt(
         &mut self,
         prompt_builder: &PromptBuilder,
