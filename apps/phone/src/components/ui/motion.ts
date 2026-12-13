@@ -81,7 +81,7 @@ const cardMove = progressSpring(CARD_MOVE_RESPONSE, 1);
 
 const cardOpening: Motion = { spring: cardMove };
 
-const trayRise: Motion = { timing: { duration: 280, easing: rise } };
+const trayRise: Motion = { timing: { duration: 200, easing: rise } };
 
 export const tabsMotion = {
   openScale: cardOpening,
@@ -135,7 +135,7 @@ export const trayMotion = {
   resultsIn: 100,
   rise: trayRise,
   arrive: { ...spring(TRAY_ARRIVAL.response, TRAY_ARRIVAL.dampingFraction), overshootClamping: true },
-  dock: clampedSpring(0.28),
+  dock: clampedSpring(0.2),
   accessory: { duration: 160, easing: swapEase },
 } as const;
 

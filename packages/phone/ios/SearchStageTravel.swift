@@ -129,7 +129,7 @@ extension SearchStageView {
       return
     }
     attachBackdrop()
-    backdrop.show(shown, on: StageLead.travel, reduced: reduceMotion)
+    backdrop.show(shown, on: StageLead.travel, reduced: reduceMotion, clarity: look.clarity)
   }
 
   func placeLead(offset: CGFloat) {

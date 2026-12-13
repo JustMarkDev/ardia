@@ -6,9 +6,9 @@ import UIKit
 nonisolated extension Motion {
   static let stageDepartCurve = ArdiaDesign.MotionCurve(0.2, 0, 0, 1, duration: 0.2)
   static let stageWiden = Spring(response: 0.18, dampingRatio: 1)
-  static let stageDeepen = Spring(response: 0.28, dampingRatio: 1)
-  static let stageOpenWiden = Spring(response: 0.24, dampingRatio: 1)
-  static let stageOpenSpring = Spring(response: 0.30, dampingRatio: 0.90)
+  static let stageDeepen = Spring(response: 0.2, dampingRatio: 1)
+  static let stageOpenWiden = Spring(response: 0.2, dampingRatio: 1)
+  static let stageOpenSpring = Spring(response: 0.2, dampingRatio: 1)
   static let stageFold = Spring(response: 0.1, dampingRatio: 1)
   static let stageFoldBeforeNarrowing: CGFloat = 0.8
   static let stageFaceFade = ArdiaDesign.MotionCurve.easeOut(duration: 0.06)

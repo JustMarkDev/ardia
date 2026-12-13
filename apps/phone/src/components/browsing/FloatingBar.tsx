@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type RefObject } from "react";
 import { searchState } from "../../state/search/store";
 import { markShownFrame } from "../../platform/lab";
-import { Platform, Pressable, StyleSheet, View, type GestureResponderEvent, type ViewInstance } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View, type GestureResponderEvent, type ViewInstance } from "react-native";
 import Animated, { ReduceMotion, runOnJS, useAnimatedProps, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { tabSwitchCuts } from "../../state/browse/tabSwitch";
@@ -29,7 +29,6 @@ import { PressedGlyph } from "../ui/PressInPlace";
 import { glassFadeMs } from "../ui/motion";
 import { useFoldGlyphs, type BarFoldLook } from "./HostPill";
 import { useGlassTrace } from "../../state/search/searchTiming";
-import { TabStack } from "./BottomBar";
 import { barReturnedToPage, deckPull } from "../../state/browse/deckPull";
 import { FabricCatchUp } from "../ui/FabricCatchUp";
 import { useDeckOwnsBar, usePageInsecure } from "../../state/browse/hooks";
@@ -126,7 +125,7 @@ function LandedLeaf({ tab, side, ownerId, cursor }: LandedLeafProps) {
   const named = side < 0 ? "Left" : side > 0 ? "Right" : "Self";
   return (
     <Animated.View testID={`floatingBarLanded${named}`} collapsable={false} pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[StyleSheet.absoluteFill, styles.addressStack, shown]}>
-      <AddressLeaf address={barAddress(tab, insecure)} testIDPrefix={`floatingBar${named}`} style={styles.addressHit} />
+      <AddressLeaf address={barAddress(tab, insecure)} testIDPrefix={`floatingBar${named}`} style={styles.addressHit} centered />
       {side !== 0 ? <UiFrameMark testID="landedBarMark" markWhenShown={`dest-bar:${tab.id}`} style={[uiFrameMarkStyle, marked]} /> : null}
     </Animated.View>
   );
@@ -335,16 +334,16 @@ export function FloatingBar({ tab, preview = null, standsIn = false, privateLook
         <Animated.View testID="floatingBarAddressStack" collapsable={false} style={[styles.addressStack, landedHere, previewHides]} pointerEvents="box-none">
           <AddressMenuTrigger tab={tab} onMore={() => openPageMenuFrom(() => menuButton.current, onMore)} style={styles.addressStack}>
             {({ onLongPress, screenReaderActions }) => (
-              <AddressFace address={address} testIDPrefix="floatingBar" style={styles.addressHit} onPress={onAddress} onLongPress={onLongPress} onPressIn={haptics.barPress} actions={screenReaderActions} hasMenu pressRef={addressButton} spoken={SPEAKS_LANDED_ADDRESS && tabSwitchCuts() ? spoken : undefined} />
+              <AddressFace address={address} testIDPrefix="floatingBar" style={styles.addressHit} onPress={onAddress} onLongPress={onLongPress} onPressIn={haptics.barPress} actions={screenReaderActions} hasMenu pressRef={addressButton} spoken={SPEAKS_LANDED_ADDRESS && tabSwitchCuts() ? spoken : undefined} centered />
             )}
           </AddressMenuTrigger>
         </Animated.View>
         {preview ? (
           <Animated.View testID="floatingBarPreview" collapsable={false} pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[StyleSheet.absoluteFill, styles.addressStack, previewShows]}>
-            <AddressLeaf address={barAddress(preview, previewInsecure)} testIDPrefix="floatingBarPreview" style={styles.addressHit} />
+            <AddressLeaf address={barAddress(preview, previewInsecure)} testIDPrefix="floatingBarPreview" style={styles.addressHit} centered />
           </Animated.View>
         ) : null}
-        {standsIn ? <DestinationFallbackLeaf shownId={tab.id} leafId={previewId} style={styles.addressHit} /> : null}
+        {standsIn ? <DestinationFallbackLeaf shownId={tab.id} leafId={previewId} style={styles.addressHit} centered /> : null}
         {swipe ? landedLeaves(swipe, tab).map((leaf) => <LandedLeaf key={leaf.tab.id} tab={leaf.tab} side={leaf.side} ownerId={tab.id} cursor={swipe.cursor} />) : null}
         </Animated.View>
         {squeezed ? null : <DownloadIndicator testID="floatingBarDownloads" />}
@@ -504,7 +503,7 @@ export function FloatingTabsButton({ tab, order, roles, dark, testID, glass, gly
               <Animated.View collapsable={false} style={foldGlyphs}>
                 <PressedGlyph>
                   <Animated.View testID={`${testID}Glyphs`} pointerEvents="none" style={glyphs}>
-                    <PlateInk>{(plate) => <TabStack tabs={order.slice(-2)} roles={plate.roles} />}</PlateInk>
+                    <PlateInk>{(plate) => <TabCount count={count} color={plate.chrome.foreground} />}</PlateInk>
                   </Animated.View>
                 </PressedGlyph>
               </Animated.View>
@@ -520,6 +519,20 @@ export function FloatingTabsButton({ tab, order, roles, dark, testID, glass, gly
         );
       }}
     </TabsMenuTrigger>
+  );
+}
+
+const MOST_TABS_COUNTED = 99;
+
+export const tabCountShown = (count: number) => (count > MOST_TABS_COUNTED ? `${MOST_TABS_COUNTED}+` : String(count));
+
+function TabCount({ count, color }: { count: number; color: string }) {
+  return (
+    <View testID="floatingBarTabCount" style={[styles.tabCount, { borderColor: color }]}>
+      <Text testID="floatingBarTabCountText" maxFontSizeMultiplier={1} numberOfLines={1} style={[styles.tabCountText, { color }]}>
+        {tabCountShown(count)}
+      </Text>
+    </View>
   );
 }
 
@@ -610,7 +623,9 @@ const styles = StyleSheet.create({
   addressSlot: { flex: 1, height: floatingBarLayout.control },
   address: { flex: 1, height: floatingBarLayout.control, flexDirection: "row", alignItems: "center" },
   addressRow: { flex: 1, alignSelf: "stretch", flexDirection: "row", alignItems: "center" },
-  addressHit: { flex: 1, height: floatingBarLayout.control, flexDirection: "row", alignItems: "center", gap: floatingBarLayout.addressSpacing, paddingLeft: floatingBarLayout.addressLead },
+  addressHit: { flex: 1, height: floatingBarLayout.control, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: floatingBarLayout.addressSpacing, paddingLeft: floatingBarLayout.control },
+  tabCount: { minWidth: floatingBarLayout.tabCount, height: floatingBarLayout.tabCount, paddingHorizontal: 3, borderWidth: floatingBarLayout.tabCountStroke, borderRadius: floatingBarLayout.tabCountCorner, alignItems: "center", justifyContent: "center" },
+  tabCountText: { fontSize: floatingBarLayout.tabCountText, fontWeight: "600", fontVariant: ["tabular-nums"], textAlign: "center" },
   menu: { width: floatingBarLayout.control, height: floatingBarLayout.control, alignItems: "center", justifyContent: "center" },
   ghost: { alignItems: "center", justifyContent: "center" },
   ghostRow: { flexDirection: "row", alignItems: "center" },

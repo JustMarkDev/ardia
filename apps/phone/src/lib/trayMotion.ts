@@ -95,7 +95,7 @@ export function liveLift(keyboard: number, safeBottom: number, hasLanded: boolea
   return restsWithoutKeyboard ? Math.max(keyboard, safeBottom) : keyboard;
 }
 
-export const TRAY_ARRIVAL = { response: 0.28, dampingFraction: 1, rise: 36, scale: 0.94 } as const;
+export const TRAY_ARRIVAL = { response: 0.2, dampingFraction: 1, rise: 36, scale: 0.94 } as const;
 
 export type TrayArrivalPose = { opacity: number; rise: number; scale: number };
 

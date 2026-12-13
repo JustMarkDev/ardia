@@ -16,7 +16,9 @@ export const SQUARE_BAR_INSET = 16;
 
 export const BAR_CONTROL_GAP = 8;
 
-export type BarInsets = { edge: number; gap: number; displayCorner: number | null };
+export const ROUNDED_PHONE_BAR = { side: 20, bottom: 15 } as const;
+
+export type BarInsets = { edge: number; bottom: number; gap: number; displayCorner: number | null };
 
 export function displayCornerRadius(width: number, height: number): number | null {
   const key = `${Math.round(Math.min(width, height))}x${Math.round(Math.max(width, height))}`;
@@ -27,8 +29,8 @@ export const isConcentricCorner = (displayCorner: number | null, control: number
 
 export function barInsetsFor(width: number, height: number, control: number): BarInsets {
   const displayCorner = displayCornerRadius(width, height);
-  if (!isConcentricCorner(displayCorner, control)) return { edge: SQUARE_BAR_INSET, gap: SQUARE_BAR_INSET, displayCorner };
-  return { edge: displayCorner - control / 2, gap: BAR_CONTROL_GAP, displayCorner };
+  if (!isConcentricCorner(displayCorner, control)) return { edge: SQUARE_BAR_INSET, bottom: SQUARE_BAR_INSET, gap: SQUARE_BAR_INSET, displayCorner };
+  return { edge: ROUNDED_PHONE_BAR.side, bottom: ROUNDED_PHONE_BAR.bottom, gap: BAR_CONTROL_GAP, displayCorner };
 }
 
 export const concentricControlRadius = (displayCorner: number, edgeInset: number) => Math.max(0, displayCorner - edgeInset);

@@ -7,6 +7,7 @@ final class StageBackdrop {
   private let view = UIVisualEffectView(effect: nil)
   private var animator: UIViewPropertyAnimator?
   private(set) var isShown = false
+  private var material: UIBlurEffect.Style = .systemThinMaterial
 
   init() {
     view.isUserInteractionEnabled = false
@@ -28,7 +29,19 @@ final class StageBackdrop {
 
   private var pending: (spring: Spring, reduced: Bool)?
 
-  func show(_ shown: Bool, on spring: Spring, reduced: Bool) {
+  func show(_ shown: Bool, on spring: Spring, reduced: Bool, clarity: Double) {
+    let next = Self.material(clarity: clarity)
+    if shown, next != material {
+      material = next
+      if let animator, animator.state == .active {
+        let progress = animator.fractionComplete
+        animator.stopAnimation(true)
+        view.effect = nil
+        isShown = true
+        run((spring, reduced), progress: progress)
+        return
+      }
+    }
     guard shown != isShown else { return }
     isShown = shown
     if let animator, animator.state == .active {
@@ -47,13 +60,17 @@ final class StageBackdrop {
     run((spring, reduced))
   }
 
-  private func run(_ timing: (spring: Spring, reduced: Bool)) {
+  private func run(_ timing: (spring: Spring, reduced: Bool), progress: CGFloat = 0) {
     pending = nil
     let shape = timing.reduced ? Motion.stageReduced : Self.ramp(over: timing.spring)
     let animator = UIViewPropertyAnimator(duration: shape.duration, timingParameters: UICubicTimingParameters(controlPoint1: shape.start, controlPoint2: shape.end))
-    animator.addAnimations { [view] in view.effect = UIBlurEffect(style: .systemThickMaterial) }
+    animator.addAnimations { [view, material] in view.effect = UIBlurEffect(style: material) }
     animator.pausesOnCompletion = true
-    animator.startAnimation()
+    if progress > 0 {
+      animator.pauseAnimation()
+      animator.fractionComplete = progress
+    }
+    if progress < 1 { animator.startAnimation() }
     self.animator = animator
   }
 
@@ -62,6 +79,16 @@ final class StageBackdrop {
   }
 
   private static let rampReach: CGFloat = 0.95
+
+  static func material(clarity: Double) -> UIBlurEffect.Style {
+    let clarity = GlassClarity.clamp(clarity)
+    if clarity < Self.frostedBelow { return .systemMaterial }
+    if clarity > Self.clearAbove { return .systemUltraThinMaterial }
+    return .systemThinMaterial
+  }
+
+  private static let frostedBelow = 0.25
+  private static let clearAbove = 0.75
 
   func clear() {
     isShown = false

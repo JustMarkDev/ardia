@@ -19,6 +19,7 @@ type Props = {
   actions?: { name: string; label: string; run: () => void }[];
   hasMenu?: boolean;
   pressRef?: Ref<ViewInstance>;
+  centered?: boolean;
 };
 
 export type SpokenValue = Partial<{ accessibilityValue: { text: string } }>;
@@ -31,13 +32,13 @@ function PressableWithPressStyle({ pressStyle, style: _animatedStyle, ...rest }:
 
 const AnimatedPressable = Animated.createAnimatedComponent(PressableWithPressStyle);
 
-export function AddressFace({ address, testIDPrefix, style, onPress, onLongPress, onPressIn, actions, hasMenu = false, pressRef, spoken }: Props & { spoken?: SpokenValue }) {
+export function AddressFace({ address, testIDPrefix, style, onPress, onLongPress, onPressIn, actions, hasMenu = false, pressRef, spoken, centered = false }: Props & { spoken?: SpokenValue }) {
   const ink = useSurfaceInk().chrome;
   const pressStyle = usePressStyle("text", { style, scales: false });
   const busy = usePageBusy(address?.tabId ?? null);
   const exposed = actions && actions.length > 0 ? screenReaderActions([{ name: "activate", run: onPress }, ...actions]) : {};
   const hint = hasMenu ? "Opens search with this page’s address. Touch and hold for link options." : "Opens search with this page’s address.";
-  const glyphs = <AddressGlyphs address={address} ink={ink} testIDPrefix={testIDPrefix} />;
+  const glyphs = <AddressGlyphs address={address} ink={ink} testIDPrefix={testIDPrefix} centered={centered} />;
   if (spoken)
     return (
       <AnimatedPressable ref={pressRef as never} accessibilityRole="button" accessibilityLabel="Address" accessibilityValue={{ text: spokenAddress(address) }} accessibilityState={{ busy }} accessibilityHint={hint} {...exposed} onPress={onPress} onLongPress={onLongPress} onPressIn={onPressIn} animatedProps={spoken} style={pressStyle as never} pressStyle={pressStyle}>
@@ -51,13 +52,24 @@ export function AddressFace({ address, testIDPrefix, style, onPress, onLongPress
   );
 }
 
-function AddressGlyphs({ address, ink, testIDPrefix }: { address: BarAddress | null; ink: { secondary: string; notSecure: string; foreground: string }; testIDPrefix: string }) {
+type AddressInk = { secondary: string; notSecure: string; foreground: string };
+
+function SearchGlyph({ ink, testIDPrefix }: { ink: AddressInk; testIDPrefix: string }) {
+  return (
+    <View testID={`${testIDPrefix}SearchGlyph`} pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={styles.searchGlyph}>
+      <Symbol name="magnifyingglass" size={floatingBarLayout.searchSymbol} weight="medium" color={ink.foreground} />
+    </View>
+  );
+}
+
+function AddressGlyphs({ address, ink, testIDPrefix, centered = false }: { address: BarAddress | null; ink: AddressInk; testIDPrefix: string; centered?: boolean }) {
   return (
     <>
+      {centered ? <SearchGlyph ink={ink} testIDPrefix={testIDPrefix} /> : null}
       {address?.isPrivate ? <Symbol name={privateMark} size={floatingBarLayout.privateSymbol} color={ink.secondary} /> : null}
       {address?.insecure ? (
         <NotSecureLock testID={`${testIDPrefix}NotSecure`} size={floatingBarLayout.siteIcon} color={ink.notSecure} />
-      ) : address?.isPrivate ? null : address?.pageUrl ? (
+      ) : address?.isPrivate || centered ? null : address?.pageUrl ? (
         <Favicon iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={floatingBarLayout.siteIcon} />
       ) : null}
       <Text testID={`${testIDPrefix}Host`} maxFontSizeMultiplier={floatingBarLayout.maxTextScale} numberOfLines={1} ellipsizeMode="middle" style={[styles.host, { color: ink.foreground }]}>
@@ -67,19 +79,11 @@ function AddressGlyphs({ address, ink, testIDPrefix }: { address: BarAddress | n
   );
 }
 
-export function AddressLeaf({ address, testIDPrefix, style }: { address: Props["address"]; testIDPrefix: string; style?: Props["style"] }) {
+export function AddressLeaf({ address, testIDPrefix, style, centered = false }: { address: Props["address"]; testIDPrefix: string; style?: Props["style"]; centered?: boolean }) {
   const ink = useSurfaceInk().chrome;
   return (
     <View style={[styles.leaf, style]} pointerEvents="none">
-      {address?.isPrivate ? <Symbol name={privateMark} size={floatingBarLayout.privateSymbol} color={ink.secondary} /> : null}
-      {address?.insecure ? (
-        <NotSecureLock testID={`${testIDPrefix}NotSecure`} size={floatingBarLayout.siteIcon} color={ink.notSecure} />
-      ) : address?.isPrivate ? null : address?.pageUrl ? (
-        <Favicon iconUrl={address.iconUrl} pageUrl={address.pageUrl} size={floatingBarLayout.siteIcon} />
-      ) : null}
-      <Text testID={`${testIDPrefix}Host`} maxFontSizeMultiplier={floatingBarLayout.maxTextScale} numberOfLines={1} ellipsizeMode="middle" style={[styles.host, { color: ink.foreground }]}>
-        {address?.host ?? ""}
-      </Text>
+      <AddressGlyphs address={address} ink={ink} testIDPrefix={testIDPrefix} centered={centered} />
     </View>
   );
 }
@@ -91,11 +95,12 @@ const styles = StyleSheet.create({
   glyphSlot: { overflow: "hidden" },
   hostField: { padding: 0, margin: 0 },
   host: { flexShrink: 1, fontSize: floatingBarLayout.hostText },
+  searchGlyph: { position: "absolute", left: 0, top: 0, bottom: 0, width: floatingBarLayout.control, alignItems: "center", justifyContent: "center" },
 });
 
 const AnimatedHost = Animated.createAnimatedComponent(TextInput);
 
-export function DestinationFallbackLeaf({ shownId, leafId, style }: { shownId: string; leafId: string | null; style?: Props["style"] }) {
+export function DestinationFallbackLeaf({ shownId, leafId, style, centered = false }: { shownId: string; leafId: string | null; style?: Props["style"]; centered?: boolean }) {
   const ink = useSurfaceInk().chrome;
   const shows = useAnimatedStyle(() => {
     const lifted = destination.id.value;
@@ -126,6 +131,7 @@ export function DestinationFallbackLeaf({ shownId, leafId, style }: { shownId: s
   return (
     <Animated.View testID="floatingBarDestinationLeaf" collapsable={false} pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[StyleSheet.absoluteFill, styles.leafStack, shows]}>
       <View style={[styles.leaf, style, styles.fallbackLeaf]} pointerEvents="none">
+        {centered ? <SearchGlyph ink={ink} testIDPrefix="floatingBarDestination" /> : null}
         <Animated.View testID="floatingBarDestinationPrivateSlot" style={[styles.glyphSlot, privateGlyphBox, privateGlyph]}>
           <Symbol name={privateMark} size={floatingBarLayout.privateSymbol} color={ink.secondary} />
         </Animated.View>

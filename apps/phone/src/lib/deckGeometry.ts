@@ -55,15 +55,18 @@ export const FLOATING_BAR_PLACE = { control: 48, gap: 8, gestureGap: 4, bottomGa
 
 let phoneBarEdge: number = FLOATING_BAR_PLACE.bottomGap;
 
+let phoneBarBottom: number = FLOATING_BAR_PLACE.bottomGap;
+
 let phonePillCompact = true;
 
-export const settlePhoneBarEdge = (edge: number, compactPill = true) => {
+export const settlePhoneBarEdge = (edge: number, compactPill = true, bottom = edge) => {
   phoneBarEdge = edge;
+  phoneBarBottom = bottom;
   phonePillCompact = compactPill;
 };
 
 export function floatingBarCenter(navigationInset: number, os: string): number {
-  const resting = (os === "android" ? FLOATING_BAR_PLACE.bottomGap : phoneBarEdge) + FLOATING_BAR_PLACE.control / 2;
+  const resting = (os === "android" ? FLOATING_BAR_PLACE.bottomGap : phoneBarBottom) + FLOATING_BAR_PLACE.control / 2;
   if (os !== "android" || navigationInset <= 0) return resting;
   const gap = navigationInset > BUTTON_NAVIGATION_INSET ? FLOATING_BAR_PLACE.gap : FLOATING_BAR_PLACE.gestureGap;
   return Math.max(resting, navigationInset + gap + FLOATING_BAR_PLACE.control / 2);
