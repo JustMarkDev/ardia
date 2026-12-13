@@ -7,7 +7,7 @@ use ardia_state::sync_engine::sync_core::SyncKeys;
 use parking_lot::Mutex;
 
 use super::host::SyncHost;
-use super::keys::{ENTROPY_BYTES, KeyState, KeyStore};
+use super::keys::{KeyState, KeyStore, decode_sync_keys};
 use super::store::{Effect, EffectOutcome, Outside};
 use super::vault::{Ubiquity, Vault, is_dir};
 
@@ -56,9 +56,10 @@ impl EngineOutside {
         };
     }
 
-    pub fn key_for(&self, device: &str) -> Option<Arc<SyncKeys>> {
-        let entropy = self.key_store.load(device)?;
-        (entropy.len() == ENTROPY_BYTES).then(|| Arc::new(SyncKeys::new(&entropy[..])))
+    pub fn key_for(&self, device: &str, folder: Option<&str>) -> Option<Arc<SyncKeys>> {
+        let relay = folder.and_then(ardia_state::sync_api::relay_url).is_some();
+        let secret = self.key_store.load(device)?;
+        decode_sync_keys(&secret, relay)
     }
 
     fn forget_key(&self, device: &str) -> EffectOutcome {
@@ -87,14 +88,14 @@ impl EngineOutside {
     }
 
     fn delete_chain(&self, folder: &str, device: &str) -> EffectOutcome {
-        let Some(keys) = self.key_for(device) else {
-            log::warn!("[sync] the sync data can't be deleted without its key, so it stays");
-            return EffectOutcome::Done;
-        };
         if ardia_state::sync_api::relay_url(folder).is_some() {
             log::warn!("[sync] the sync relay keeps its data, so nothing is deleted there");
             return EffectOutcome::Done;
         }
+        let Some(keys) = self.key_for(device, Some(folder)) else {
+            log::warn!("[sync] the sync data can't be deleted without its key, so it stays");
+            return EffectOutcome::Done;
+        };
         if let Some(account) = ardia_state::sync_api::google_drive_account(folder) {
             let is_current = self.active.lock().folder.as_deref() == Some(Path::new(folder));
             if is_current {

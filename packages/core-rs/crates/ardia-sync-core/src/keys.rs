@@ -16,6 +16,8 @@ pub const PASSWORD_VERSION: u8 = 1;
 pub const NONCE_BYTES: usize = ardia_crypto::NONCE_BYTES;
 pub const TAG_BYTES: usize = ardia_crypto::TAG_BYTES;
 pub const LOCAL_SCOPE_TAG: &str = "local";
+pub const RELAY_SYNC_ROOT_INFO: &str = "relay-sync-root/v2";
+pub const RELAY_RECOVERY_INFO: &str = "relay-recovery-ed25519";
 
 const LENGTH_BYTES: usize = 4;
 
@@ -93,12 +95,20 @@ impl<C: Crypto> SyncKeysWith<C> {
         }
     }
 
-    pub fn from_cdk(cdk: &[u8; KEY_BYTES]) -> Self {
-        Self::new(cdk)
+    pub fn derive_relay_sync_root(entropy: &[u8]) -> Zeroizing<[u8; KEY_BYTES]> {
+        Zeroizing::new(derive::<C>(entropy, RELAY_SYNC_ROOT_INFO))
+    }
+
+    pub fn for_relay(entropy: &[u8]) -> Self {
+        Self::from_relay_sync_root(&Self::derive_relay_sync_root(entropy))
+    }
+
+    pub fn from_relay_sync_root(root: &[u8; KEY_BYTES]) -> Self {
+        Self::new(root)
     }
 
     pub fn derive_recovery_seed(entropy: &[u8]) -> Zeroizing<[u8; KEY_BYTES]> {
-        Zeroizing::new(derive::<C>(entropy, "relay-recovery-ed25519"))
+        Zeroizing::new(derive::<C>(entropy, RELAY_RECOVERY_INFO))
     }
 
     pub fn derive_cdk_wrap_key(entropy: &[u8]) -> Zeroizing<[u8; KEY_BYTES]> {
@@ -224,5 +234,56 @@ impl<C: Crypto> SyncKeysWith<C> {
         Ok(Zeroizing::new(
             password.strip_prefix(BYTE_ORDER_MARK).unwrap_or(password).to_owned(),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn counting() -> [u8; KEY_BYTES] {
+        std::array::from_fn(|i| i as u8)
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    #[test]
+    fn the_relay_sync_root_matches_its_known_vector() {
+        assert_eq!(
+            hex(&*SyncKeys::derive_relay_sync_root(&counting())),
+            "3d0b8908f9347fc11e5d1cef150b3758ecfcfb9237fecee40f1f1369489bc4d9"
+        );
+        assert_eq!(
+            hex(&*SyncKeys::derive_relay_sync_root(&[0u8; KEY_BYTES])),
+            "249cdb80e34d4f71dd8438ab56272fca929bafafca1a79247ad5176dfa23d68d"
+        );
+        assert_eq!(
+            hex(&*SyncKeys::derive_recovery_seed(&counting())),
+            "36647e53d5e747967da5c42a2f8a78224ed22b49317d9a98709c2fd6a2536596"
+        );
+    }
+
+    #[test]
+    fn relay_keys_come_from_the_root_and_recovery_only_from_the_phrase() {
+        let entropy = counting();
+        let root = SyncKeys::derive_relay_sync_root(&entropy);
+        let relay = SyncKeys::for_relay(&entropy);
+        assert_eq!(relay.chain_tag(), SyncKeys::from_relay_sync_root(&root).chain_tag());
+        assert_ne!(relay.chain_tag(), SyncKeys::new(&entropy).chain_tag());
+        assert_ne!(*root, entropy);
+        let recovery = SyncKeys::derive_recovery_seed(&entropy);
+        assert_ne!(*recovery, *SyncKeys::derive_recovery_seed(&*root));
+        assert_ne!(*recovery, *root);
+        let sealed = relay.seal(b"tab", "scope", "file").unwrap();
+        assert_eq!(
+            SyncKeys::from_relay_sync_root(&root)
+                .open(&sealed, "scope", "file")
+                .unwrap()
+                .as_slice(),
+            b"tab"
+        );
+        assert!(SyncKeys::new(&entropy).open(&sealed, "scope", "file").is_err());
     }
 }

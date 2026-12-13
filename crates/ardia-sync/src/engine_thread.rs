@@ -8,7 +8,9 @@ use parking_lot::{Condvar, Mutex};
 
 use super::commits::{Live, Step};
 use super::scope_sync::note_session_writes;
-use super::{COMPUTER, CYCLE_MS, Inner, QUIT_WAIT, Schedule, SyncEngine};
+use super::{
+    COMPUTER, CYCLE_MS, Inner, QUIT_WAIT, RELAY_KEY_SUPERSEDED, Schedule, SyncEngine, Unlock,
+};
 
 impl SyncEngine {
     pub fn start_loop(self: &Arc<Self>) {
@@ -50,18 +52,27 @@ impl SyncEngine {
         if enabled && let Some(device) = device {
             let unlocked = self.unlock(&device);
             self.inner.lock().writer.run_launch_effects();
-            if unlocked {
-                self.load_saved_state();
-                self.publish(None);
-                self.schedule(Duration::from_millis(500));
-            } else {
-                self.set_status(
+            match unlocked {
+                Unlock::Opened => {
+                    self.load_saved_state();
+                    self.publish(None);
+                    self.schedule(Duration::from_millis(500));
+                }
+                Unlock::Locked => self.set_status(
                     SyncState::Locked,
                     Some(format!(
                         "Enter your recovery phrase to keep syncing on this {COMPUTER}."
                     )),
                     None,
-                );
+                ),
+                Unlock::Superseded => {
+                    ardia_telemetry::counts::count("sync_relay_keys_superseded");
+                    self.set_status(
+                        SyncState::Locked,
+                        Some(RELAY_KEY_SUPERSEDED.to_owned()),
+                        None,
+                    )
+                }
             }
         } else {
             self.inner.lock().writer.run_launch_effects();

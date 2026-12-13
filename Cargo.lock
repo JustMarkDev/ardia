@@ -650,6 +650,7 @@ dependencies = [
 name = "ardia-sync"
 version = "0.3.0"
 dependencies = [
+ "aes-gcm",
  "ardia-crypto",
  "ardia-engine",
  "ardia-fs",
@@ -661,6 +662,7 @@ dependencies = [
  "base64 0.22.1",
  "block2 0.6.2",
  "ed25519-dalek",
+ "hkdf",
  "jiff",
  "libc",
  "log",

@@ -1561,6 +1561,109 @@ fn stopping_relay_sync_drops_its_stream_and_keys_and_queues_no_chain_delete() {
 }
 
 #[cfg(unix)]
+fn stored_key(m: &Mac, device: &str) -> Vec<u8> {
+    fs::read(m.data.path().join(format!("sync-key-{device}"))).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn ardia_sync_shares_only_the_sync_root_and_signs_recovery_with_the_phrase() {
+    use super::relay::stub::StubRelay;
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use ed25519_dalek::SigningKey;
+    let stub = StubRelay::start();
+    let location = ardia_state::sync_api::relay_location(&stub.url);
+    let (a, _) = relay_mac("MacBook Pro");
+    a.engine.turn_on(&location).unwrap();
+    let entropy = ardia_state::sync_engine::sync_core::phrase::entropy(&a.words()).unwrap();
+    let root = SyncKeys::derive_relay_sync_root(&*entropy);
+    let relay_keys = SyncKeys::from_relay_sync_root(&root);
+    assert_eq!(
+        stored_key(&a, &a.dev_id()),
+        [&b"RCV2"[..], &entropy[..]].concat()
+    );
+    assert_eq!(
+        a.engine.keys().keys().unwrap().chain_tag(),
+        relay_keys.chain_tag()
+    );
+    assert_ne!(relay_keys.chain_tag(), SyncKeys::new(&*entropy).chain_tag());
+    assert_eq!(*a.engine.keys().relay_sync_root().unwrap(), *root);
+
+    let recovery_pub = |seed: &[u8; 32]| {
+        URL_SAFE_NO_PAD.encode(SigningKey::from_bytes(seed).verifying_key().to_bytes())
+    };
+    let bootstrap = stub.seen("POST", "/bootstrap");
+    assert_eq!(bootstrap.len(), 1);
+    assert!(bootstrap[0].path.contains(relay_keys.chain_tag()));
+    let body: Value = serde_json::from_slice(&bootstrap[0].body).unwrap();
+    assert_eq!(
+        body["recovery_pub"],
+        recovery_pub(&SyncKeys::derive_recovery_seed(&*entropy))
+    );
+    assert_ne!(
+        body["recovery_pub"],
+        recovery_pub(&SyncKeys::derive_recovery_seed(&*root))
+    );
+
+    let (b, _) = relay_mac("Linux Workstation");
+    b.engine.enter_phrase(&location, &a.words()).unwrap();
+    let recovered = stub.seen("POST", "/recover");
+    assert_eq!(recovered.len(), 1);
+    assert!(recovered[0].path.contains(relay_keys.chain_tag()));
+    assert_eq!(
+        stored_key(&b, &b.dev_id()),
+        [&b"RCV2"[..], &entropy[..]].concat()
+    );
+    assert_eq!(
+        b.engine.keys().keys().unwrap().chain_tag(),
+        relay_keys.chain_tag()
+    );
+    b.engine.stop(false);
+    a.engine.stop(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn ardia_sync_refuses_an_earlier_key_at_launch_and_asks_to_set_up_again() {
+    use super::relay::stub::StubRelay;
+    let stub = StubRelay::start();
+    let location = ardia_state::sync_api::relay_location(&stub.url);
+    let (a, _) = relay_mac("MacBook Pro");
+    a.engine.turn_on(&location).unwrap();
+    a.cycles(1);
+    let device = a.dev_id();
+    let current = stored_key(&a, &device);
+    let entropy = current[4..].to_vec();
+    let words = a.words();
+    a.engine.shutdown();
+    let key_file = a.data.path().join(format!("sync-key-{device}"));
+    for earlier in [entropy.clone(), [&b"CDK1"[..], &entropy[..]].concat()] {
+        fs::write(&key_file, &earlier).unwrap();
+        let reopened = open_engine(a.data.path(), a.store.clone(), "MacBook Pro");
+        let status = reopened.published().status;
+        assert_eq!(status.state, SyncState::Locked);
+        assert_eq!(status.error.as_deref(), Some(super::RELAY_KEY_SUPERSEDED));
+        assert!(super::RELAY_KEY_SUPERSEDED.contains("new Recovery Kit"));
+        assert!(reopened.keys().keys().is_none());
+        assert!(reopened.keys().relay_sync_root().is_none());
+        assert!(reopened.recovery_words().is_none());
+        assert_eq!(
+            reopened.enter_phrase(&location, &words),
+            Err(PhraseProblem::NoData)
+        );
+        assert!(stub.seen("POST", "/recover").is_empty());
+        assert_eq!(fs::read(&key_file).unwrap(), earlier);
+        reopened.shutdown();
+    }
+    fs::write(&key_file, &current).unwrap();
+    let reopened = open_engine(a.data.path(), a.store.clone(), "MacBook Pro");
+    assert_ne!(reopened.published().status.state, SyncState::Locked);
+    assert!(reopened.keys().keys().is_some());
+    reopened.shutdown();
+}
+
+#[cfg(unix)]
 #[test]
 fn choosing_ardia_sync_reports_what_was_saved() {
     let folder = tmp();
@@ -1834,6 +1937,91 @@ fn relay_two_devices_sync_instantly_over_live_relay() {
         matches!(b_relay.hello(), Err(super::relay::RelayError::Unauthorized)),
         "relay must reject revoked Device B with 401 Unauthorized"
     );
+    b.engine.stop(false);
+    a.engine.stop(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn relay_six_char_pairing_enrolls_cdk_only_device_without_phrase() {
+    let Ok(url) = std::env::var("ARDIA_TEST_RELAY_URL") else {
+        return;
+    };
+    let loc = ardia_state::sync_api::relay_location(&url);
+    let a = mac("Owner MacBook");
+    let b = mac("Paired Linux");
+
+    a.engine.turn_on(&loc).expect("turn_on");
+    a.store
+        .dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("appearance", "dark"),
+            from_sync: false,
+        })
+        .unwrap();
+    a.cycles(2);
+
+    let session = Arc::new(());
+    let live = Arc::downgrade(&session);
+    let slot = a.engine.open_pairing(&live).expect("open 6-char pairing");
+    assert_eq!(slot.code.len(), 6);
+
+    let joined = b
+        .engine
+        .join_with_pairing_code(&url, &slot.code, &live)
+        .expect("join with 6-char code");
+    assert_eq!(joined.slot_id, slot.slot_id);
+
+    let polled = a.engine.poll_pairing(&slot.slot_id).expect("poll pairing");
+    assert_eq!(polled.status, "joined");
+    assert_eq!(polled.joiner_device_name.as_deref(), Some("Paired Linux"));
+
+    a.engine
+        .confirm_pairing(&slot.slot_id)
+        .expect("confirm pairing");
+    let finished = b
+        .engine
+        .complete_pairing_join(&slot.slot_id, &live)
+        .expect("complete pairing join");
+    assert_eq!(finished.status, "confirmed");
+    assert!(
+        b.engine.recovery_words().is_none(),
+        "paired device must hold CDK only and never store the 24-word recovery phrase"
+    );
+    let owner_entropy = ardia_state::sync_engine::sync_core::phrase::entropy(&a.words()).unwrap();
+    let paired_record = fs::read(b.data.path().join(format!("sync-key-{}", b.dev_id()))).unwrap();
+    assert_eq!(
+        paired_record,
+        [
+            &b"CDK2"[..],
+            &SyncKeys::derive_relay_sync_root(&*owner_entropy)[..]
+        ]
+        .concat()
+    );
+    assert!(!paired_record.windows(32).any(|w| w == &owner_entropy[..]));
+
+    b.cycles(2);
+    assert_eq!(
+        b.store.snapshot().settings.appearance,
+        ardia_state::settings::Appearance::Dark
+    );
+
+    let b_id = b.dev_id();
+    let paired_keys = b.engine.keys().keys().unwrap();
+    let paired_client = b.engine.relay_for(&url, &paired_keys, &b_id).unwrap();
+    a.cycles(2);
+    assert!(a.engine.remove_device(&b_id));
+    assert!(matches!(
+        paired_client.hello(),
+        Err(super::relay::RelayError::Unauthorized)
+    ));
+    assert!(matches!(
+        paired_client.recover_with_entropy(&paired_record[4..]),
+        Err(super::relay::RelayError::Unauthorized)
+    ));
+    paired_client
+        .recover_with_entropy(&owner_entropy[..])
+        .unwrap();
+    paired_client.hello().unwrap();
     b.engine.stop(false);
     a.engine.stop(false);
 }

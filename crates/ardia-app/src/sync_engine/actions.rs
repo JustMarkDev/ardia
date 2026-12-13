@@ -68,19 +68,37 @@ impl ActionContext {
 
 pub fn run(engine: &ActionContext, action: SyncAction) -> SyncAnswer {
     match action {
-        SyncAction::TurnOn { folder } => match engine.turn_on(&folder) {
-            Ok(()) => SyncAnswer::Done,
-            Err(problem) => SyncAnswer::Failed(problem.text()),
-        },
+        SyncAction::TurnOn { folder } => engine.turn_on(&folder).map_or_else(
+            |problem| SyncAnswer::Failed(problem.text()),
+            |()| SyncAnswer::Done,
+        ),
         SyncAction::EnterPhrase { folder, phrase } => {
             SyncAnswer::Phrase(engine.enter_phrase(&folder, &zeroize::Zeroizing::new(phrase.0)))
         }
-        SyncAction::Stop { delete_data } => match engine.stop_checked(delete_data) {
-            Ok(()) => SyncAnswer::Done,
-            Err(problem) => SyncAnswer::Failed(problem),
-        },
+        SyncAction::Stop { delete_data } => engine
+            .stop_checked(delete_data)
+            .map_or_else(SyncAnswer::Failed, |()| SyncAnswer::Done),
         SyncAction::SyncNow => SyncAnswer::Flag(engine.sync_now()),
         SyncAction::RecreateFolder => SyncAnswer::Recreated(engine.recreate_folder()),
+        SyncAction::OpenPairing(session) => engine
+            .open_pairing(&session)
+            .map_or_else(SyncAnswer::Failed, SyncAnswer::PairingOpened),
+        SyncAction::PollPairing(slot_id) => engine
+            .poll_pairing(&slot_id)
+            .map_or_else(SyncAnswer::Failed, SyncAnswer::PairingState),
+        SyncAction::ConfirmPairing(slot_id) => engine
+            .confirm_pairing(&slot_id)
+            .map_or_else(SyncAnswer::Failed, |()| SyncAnswer::Done),
+        SyncAction::JoinWithPairingCode {
+            relay_url,
+            code,
+            session,
+        } => engine
+            .join_with_pairing_code(&relay_url, &code.0, &session)
+            .map_or_else(SyncAnswer::Failed, SyncAnswer::PairingOpened),
+        SyncAction::CompletePairingJoin { slot_id, session } => engine
+            .complete_pairing_join(&slot_id, &session)
+            .map_or_else(SyncAnswer::Failed, SyncAnswer::PairingState),
         SyncAction::ChooseFolder => {
             let current = engine.published().folder;
             let picked = platform::choose_folder(engine, current);
@@ -89,20 +107,17 @@ pub fn run(engine: &ActionContext, action: SyncAction) -> SyncAnswer {
                 _ => SyncAnswer::Path(picked),
             }
         }
-        SyncAction::ChooseGoogleDrive { cleanup } => {
-            match engine.choose_google_drive(cleanup, platform::open_url) {
-                Ok(location) => SyncAnswer::Path(Some(location)),
-                Err(error) => SyncAnswer::Failed(error),
-            }
-        }
-        SyncAction::ChooseRelay { url } => match engine.choose_relay(url) {
-            Ok(location) => SyncAnswer::Path(Some(location)),
-            Err(error) => SyncAnswer::Failed(error),
-        },
-        SyncAction::SetFolder(path) => match engine.set_folder(&path) {
-            Ok(()) => SyncAnswer::Done,
-            Err(problem) => SyncAnswer::Failed(problem),
-        },
+        SyncAction::ChooseGoogleDrive { cleanup } => engine
+            .choose_google_drive(cleanup, platform::open_url)
+            .map(Some)
+            .map_or_else(SyncAnswer::Failed, SyncAnswer::Path),
+        SyncAction::ChooseRelay { url } => engine
+            .choose_relay(url)
+            .map(Some)
+            .map_or_else(SyncAnswer::Failed, SyncAnswer::Path),
+        SyncAction::SetFolder(path) => engine
+            .set_folder(&path)
+            .map_or_else(SyncAnswer::Failed, |()| SyncAnswer::Done),
         SyncAction::FolderInfo(path) => SyncAnswer::Folder(engine.folder_answer(path)),
         SyncAction::AddRemoteProfile(sync_id) => {
             SyncAnswer::Flag(engine.add_remote_profile(&sync_id).is_some())

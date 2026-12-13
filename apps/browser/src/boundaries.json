@@ -3872,6 +3872,8 @@
         "apps/sync-relay/src/auth.rs#pub fn verify_request_signature(",
         "apps/sync-relay/src/http.rs#async fn authenticate_device(",
         "apps/sync-relay/src/http.rs#fn client_ip(",
+        "crates/ardia-sync/src/pairing.rs#pub fn open_sync_root_from_opener(",
+        "crates/ardia-ui/src/settings/sync_sheets/pairing.rs#fn code(",
         "apps/sync-relay/src/store.rs#fn within_page_budget("
       ],
       "detected": false

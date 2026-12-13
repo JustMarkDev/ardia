@@ -13,6 +13,7 @@ pub mod links;
 pub mod oauth;
 pub mod outside;
 pub mod owner_check;
+pub mod pairing;
 pub mod pin_choices;
 pub mod profile_sync;
 pub mod relay;
@@ -44,8 +45,9 @@ use std::time::{Duration, Instant};
 
 use ardia_state::sync::SyncDoc;
 use ardia_state::sync_api::{
-    DEFAULT_RELAY_URL, FolderInfo, FolderRecreateResult, PhraseProblem, SyncState,
-    google_drive_account, google_drive_location, relay_location, relay_url,
+    DEFAULT_RELAY_URL, FolderInfo, FolderRecreateResult, PairingPollView, PairingSlotView,
+    PhraseProblem, SyncState, google_drive_account, google_drive_location, relay_location,
+    relay_url,
 };
 use ardia_state::sync_engine::Clock;
 use ardia_state::sync_engine::scope::TransportError;
@@ -160,8 +162,26 @@ pub struct SyncEngine {
     edit_clock: Mutex<Clock>,
     relay_clients: Mutex<std::collections::HashMap<(String, String, String), Arc<relay::Relay>>>,
     relay_stream: Mutex<Option<(String, relay::StreamGuard)>>,
+    active_pairing: Mutex<Option<ActivePairing>>,
+    pending_join: Mutex<Option<PendingPairingJoin>>,
     #[cfg(test)]
     hooks: Mutex<TestHooks>,
+}
+
+struct ActivePairing {
+    slot_id: String,
+    code: String,
+    relay_url: String,
+    keypair: pairing::PairingKeypair,
+}
+
+struct PendingPairingJoin {
+    slot_id: String,
+    code: String,
+    relay_url: String,
+    opener_pub: [u8; 32],
+    joiner_keypair: pairing::PairingKeypair,
+    device_key_seed: zeroize::Zeroizing<[u8; 32]>,
 }
 
 #[cfg(test)]
@@ -186,6 +206,14 @@ struct TestHooks {
 }
 
 const SYNC_FOLDERS_UNSUPPORTED: &str = "Sync folders need Ardia on macOS or Linux for now.";
+const RELAY_KEY_SUPERSEDED: &str = "This Ardia Sync setup is from an earlier version. Turn sync off, create a new Recovery Kit on one trusted computer, and pair your other devices again. Don't reuse your old recovery phrase.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unlock {
+    Opened,
+    Locked,
+    Superseded,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnOnError {
@@ -299,8 +327,13 @@ impl SyncEngine {
             .ok()
             .filter(|waiting| *waiting)
             .and_then(|_| store::migrate::legacy_doc(fs.as_ref(), data_dir))
-            .and_then(|doc| doc.device_id.filter(|_| doc.enabled))
-            .and_then(|device| outside.key_for(&device).map(|key| (device, key)));
+            .filter(|doc| doc.enabled)
+            .and_then(|doc| {
+                let device = doc.device_id.clone()?;
+                outside
+                    .key_for(&device, doc.folder.as_deref())
+                    .map(|key| (device, key))
+            });
         let key_for = |device: &str| {
             prepared_key
                 .as_ref()
@@ -398,6 +431,8 @@ impl SyncEngine {
             edit_clock: Mutex::new(Clock::new("", None)),
             relay_clients: Mutex::new(std::collections::HashMap::new()),
             relay_stream: Mutex::new(None),
+            active_pairing: Mutex::new(None),
+            pending_join: Mutex::new(None),
             #[cfg(test)]
             hooks: Mutex::new(TestHooks::default()),
         })
@@ -622,6 +657,249 @@ impl SyncEngine {
         Ok(location)
     }
 
+    pub fn open_pairing(&self, session: &std::sync::Weak<()>) -> Result<PairingSlotView, String> {
+        let (folder, device) = {
+            let doc = self.doc.lock();
+            if !doc.enabled {
+                return Err("Turn on Ardia Sync before pairing another device.".to_owned());
+            }
+            (doc.folder.clone(), doc.device_id.clone())
+        };
+        let url = folder
+            .as_deref()
+            .and_then(relay_url)
+            .ok_or_else(|| "Pairing codes require Ardia Sync.".to_owned())?
+            .to_owned();
+        let device_id = device.ok_or_else(|| "No active sync device.".to_owned())?;
+        let keys = self
+            .keys
+            .keys()
+            .ok_or_else(|| "Ardia Sync is locked.".to_owned())?;
+        let client = self
+            .relay_for(&url, &keys, &device_id)
+            .map_err(|_| "Ardia Sync relay is unavailable.".to_owned())?;
+        let keypair = pairing::generate_keypair()
+            .map_err(|_| "Could not generate pairing key.".to_owned())?;
+        let opener_payload = pairing::encode_pub(&keypair.public);
+        let opened = client
+            .open_pairing(&opener_payload)
+            .map_err(|e| e.to_string())?;
+        let mut active = self.active_pairing.lock();
+        if session.upgrade().is_none() {
+            return Err("Pairing was cancelled.".to_owned());
+        }
+        *active = Some(ActivePairing {
+            slot_id: opened.slot_id.clone(),
+            code: opened.code.clone(),
+            relay_url: url,
+            keypair,
+        });
+        Ok(PairingSlotView {
+            slot_id: opened.slot_id,
+            code: opened.code,
+            expires_at_ms: opened.expires_at_ms,
+        })
+    }
+
+    pub fn poll_pairing(&self, slot_id: &str) -> Result<PairingPollView, String> {
+        let url = {
+            let active = self.active_pairing.lock();
+            active
+                .as_ref()
+                .filter(|a| a.slot_id == slot_id)
+                .map(|a| a.relay_url.clone())
+                .ok_or_else(|| "Pairing session expired.".to_owned())?
+        };
+        let reply = relay::Relay::poll_pairing_anonymous(&url, slot_id, false)
+            .map_err(|e| e.to_string())?;
+        Ok(PairingPollView {
+            status: reply.status,
+            joiner_device_name: reply.joiner_device_name,
+        })
+    }
+
+    pub fn confirm_pairing(&self, slot_id: &str) -> Result<(), String> {
+        let (folder, device) = {
+            let doc = self.doc.lock();
+            (doc.folder.clone(), doc.device_id.clone())
+        };
+        let url = folder
+            .as_deref()
+            .and_then(relay_url)
+            .ok_or_else(|| "Pairing codes require Ardia Sync.".to_owned())?
+            .to_owned();
+        let device_id = device.ok_or_else(|| "No active sync device.".to_owned())?;
+        let keys = self
+            .keys
+            .keys()
+            .ok_or_else(|| "Ardia Sync is locked.".to_owned())?;
+        let sync_root = self
+            .keys
+            .relay_sync_root()
+            .ok_or_else(|| "Ardia Sync key is unavailable.".to_owned())?;
+        let client = self
+            .relay_for(&url, &keys, &device_id)
+            .map_err(|_| "Ardia Sync relay is unavailable.".to_owned())?;
+        let reply = relay::Relay::poll_pairing_anonymous(&url, slot_id, false)
+            .map_err(|e| e.to_string())?;
+        let joiner_payload = reply
+            .joiner_payload
+            .as_deref()
+            .ok_or_else(|| "Waiting for the other device to enter the code.".to_owned())?;
+        let joiner_pub = pairing::decode_pub(joiner_payload)
+            .ok_or_else(|| "Invalid pairing key from joining device.".to_owned())?;
+        let new_device_id = ardia_state::sync_engine::sync_core::new_file_id()
+            .map_err(|_| "Could not generate device ID.".to_owned())?;
+        let confirm_bundle = {
+            let active = self.active_pairing.lock();
+            let slot = active
+                .as_ref()
+                .filter(|a| a.slot_id == slot_id)
+                .ok_or_else(|| "Pairing session expired.".to_owned())?;
+            pairing::seal_sync_root_for_joiner(
+                &sync_root,
+                &slot.keypair,
+                &joiner_pub,
+                &slot.code,
+                slot_id,
+                keys.chain_tag(),
+                &new_device_id,
+            )
+            .ok_or_else(|| "Could not seal sync key for joining device.".to_owned())?
+        };
+        client
+            .confirm_pairing(slot_id, &new_device_id, &confirm_bundle, None)
+            .map_err(|e| e.to_string())?;
+        self.active_pairing
+            .lock()
+            .take_if(|slot| slot.slot_id == slot_id);
+        Ok(())
+    }
+
+    pub fn join_with_pairing_code(
+        &self,
+        relay_url_str: &str,
+        code: &str,
+        session: &std::sync::Weak<()>,
+    ) -> Result<PairingSlotView, String> {
+        if self.enabled() {
+            return Err("This device is already syncing.".to_owned());
+        }
+        let base_url = relay_url_str.trim().trim_end_matches('/');
+        let location = relay_location(base_url);
+        let validated = relay_url(&location)
+            .ok_or_else(|| "Invalid sync relay URL.".to_owned())?
+            .to_owned();
+        let joiner_keypair = pairing::generate_keypair()
+            .map_err(|_| "Could not generate pairing key.".to_owned())?;
+        let device_key_seed =
+            relay::Relay::generate_device_key_seed().map_err(|e| e.to_string())?;
+        let ed25519_pub = relay::Relay::device_key_pub_b64(&device_key_seed);
+        let joiner_payload = pairing::encode_pub(&joiner_keypair.public);
+        let joined = relay::Relay::join_pairing_anonymous(
+            &validated,
+            code,
+            &self.device_name,
+            &ed25519_pub,
+            &joiner_payload,
+        )
+        .map_err(|e| e.to_string())?;
+        let opener_pub = pairing::decode_pub(&joined.opener_payload)
+            .ok_or_else(|| "Invalid pairing response from existing device.".to_owned())?;
+        let mut pending = self.pending_join.lock();
+        if session.upgrade().is_none() {
+            return Err("Pairing was cancelled.".to_owned());
+        }
+        *pending = Some(PendingPairingJoin {
+            slot_id: joined.slot_id.clone(),
+            code: code.to_owned(),
+            relay_url: validated,
+            opener_pub,
+            joiner_keypair,
+            device_key_seed,
+        });
+        Ok(PairingSlotView {
+            slot_id: joined.slot_id,
+            code: code.to_owned(),
+            expires_at_ms: joined.expires_at_ms,
+        })
+    }
+
+    pub fn complete_pairing_join(
+        &self,
+        slot_id: &str,
+        session: &std::sync::Weak<()>,
+    ) -> Result<PairingPollView, String> {
+        let (url, code, opener_pub) = {
+            let pending = self.pending_join.lock();
+            let slot = pending
+                .as_ref()
+                .filter(|p| p.slot_id == slot_id)
+                .ok_or_else(|| "No active pairing request.".to_owned())?;
+            (slot.relay_url.clone(), slot.code.clone(), slot.opener_pub)
+        };
+        let reply =
+            relay::Relay::poll_pairing_anonymous(&url, slot_id, true).map_err(|e| e.to_string())?;
+        if reply.status != "confirmed" {
+            return Ok(PairingPollView {
+                status: reply.status,
+                joiner_device_name: reply.joiner_device_name,
+            });
+        }
+        let chain_tag = reply
+            .chain_tag
+            .as_deref()
+            .ok_or_else(|| "Missing chain identifier from pairing confirmation.".to_owned())?;
+        let bundle = reply
+            .confirm_bundle
+            .as_deref()
+            .ok_or_else(|| "Missing key bundle from pairing confirmation.".to_owned())?;
+        let (sync_root, new_device_id, device_key_seed) = {
+            let mut pending = self.pending_join.lock();
+            if session.upgrade().is_none() || self.enabled() {
+                return Err("Pairing was cancelled.".to_owned());
+            }
+            let slot = pending
+                .take_if(|p| p.slot_id == slot_id)
+                .ok_or_else(|| "No active pairing request.".to_owned())?;
+            let (sync_root, new_device_id) = pairing::open_sync_root_from_opener(
+                bundle,
+                &slot.joiner_keypair,
+                &opener_pub,
+                &code,
+                slot_id,
+                chain_tag,
+            )
+            .ok_or_else(|| "Could not verify the pairing key bundle.".to_owned())?;
+            (sync_root, new_device_id, slot.device_key_seed)
+        };
+        if session.upgrade().is_none() {
+            return Err("Pairing was cancelled.".to_owned());
+        }
+        let encoded_root = keys::KeySecret::RelayPaired(sync_root).encode();
+        if !self.key_store.save(&encoded_root, &new_device_id)
+            || !relay::Relay::save_device_key_seed(
+                self.key_store.as_ref(),
+                &new_device_id,
+                &device_key_seed,
+            )
+        {
+            self.forget(&new_device_id);
+            return Err(SECRET_STORE.to_owned());
+        }
+        self.keys.set(Some(&encoded_root));
+        let location = relay_location(&url);
+        if let Err(problem) = self.begin(&location, &new_device_id, true) {
+            self.forget(&new_device_id);
+            return Err(problem);
+        }
+        ardia_telemetry::counts::count("sync_pairing_code_joins");
+        Ok(PairingPollView {
+            status: "confirmed".to_owned(),
+            joiner_device_name: None,
+        })
+    }
+
     fn ensure_relay_stream(self: &Arc<Self>) {
         let (enabled, folder, device) = {
             let doc = self.doc.lock();
@@ -770,13 +1048,21 @@ impl SyncEngine {
         result
     }
 
-    fn unlock(&self, device: &str) -> bool {
+    fn unlock(&self, device: &str) -> Unlock {
+        let relay = self.uses_relay();
         match self.key_store.load(device) {
-            Some(entropy) if entropy.len() == keys::ENTROPY_BYTES => {
-                self.keys.set(Some(&entropy));
-                self.open_with_key(device)
+            Some(secret) if keys::is_valid_key_secret(&secret, relay) => {
+                self.keys.set(Some(&secret));
+                if self.open_with_key(device) {
+                    Unlock::Opened
+                } else {
+                    Unlock::Locked
+                }
             }
-            _ => false,
+            Some(secret) if relay && keys::is_superseded_relay_secret(&secret) => {
+                Unlock::Superseded
+            }
+            _ => Unlock::Locked,
         }
     }
 
@@ -1025,6 +1311,7 @@ impl SyncEngine {
                 now_ms(),
             )
         };
+        snapshot.view.phrase = self.keys.phrase_availability();
         #[cfg(test)]
         if let Some(built) = built {
             built();
@@ -2060,10 +2347,11 @@ impl SyncEngine {
             .map_err(|_| TurnOnError::Unavailable)?;
         let entropy = ardia_state::sync_engine::sync_core::phrase::generate_entropy()
             .map_err(|_| TurnOnError::Unavailable)?;
-        if !self.key_store.save(&entropy[..], &device) {
+        let secret = keys::phrase_secret(&entropy, is_relay).encode();
+        if !self.key_store.save(&secret, &device) {
             return Err(TurnOnError::Keychain(SECRET_STORE.to_owned()));
         }
-        self.keys.set(Some(&entropy[..]));
+        self.keys.set(Some(&secret));
         let created = if let Some(url) = relay_url(folder) {
             self.keys
                 .keys()
@@ -2129,10 +2417,19 @@ impl SyncEngine {
                 false,
             ),
         };
+        let superseded = rejoin
+            && relay_url(&folder).is_some()
+            && self
+                .key_store
+                .load(&device)
+                .is_some_and(|stored| keys::is_superseded_relay_secret(&stored));
+        if superseded {
+            return Err(PhraseProblem::NoData);
+        }
         let entropy = phrase_entropy(text)?;
-        let keys = Arc::new(ardia_state::sync_engine::sync_core::SyncKeys::new(
-            &entropy[..],
-        ));
+        let secret = keys::phrase_secret(&entropy, relay_url(&folder).is_some());
+        let keys = Arc::new(secret.sync_keys());
+        let secret = secret.encode();
         let mut enrolled = None;
         if let Some(url) = relay_url(&folder) {
             let client = self
@@ -2186,11 +2483,11 @@ impl SyncEngine {
                 self.discard_relay_device(&device);
             }
         };
-        if !self.key_store.save(&entropy[..], &device) {
+        if !self.key_store.save(&secret, &device) {
             leave_relay();
             return Err(PhraseProblem::Keychain);
         }
-        self.keys.set(Some(&entropy[..]));
+        self.keys.set(Some(&secret));
         if rejoin {
             if !self.open_with_key(&device) {
                 self.keys.set(None);

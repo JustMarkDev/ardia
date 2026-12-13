@@ -7,7 +7,106 @@ use zeroize::Zeroizing;
 
 pub const KEYCHAIN_SERVICE: &str = "Ardia Sync Key";
 pub const ENTROPY_BYTES: usize = 32;
+pub const RELAY_OWNER_RECORD_MAGIC: &[u8; 4] = b"RCV2";
+pub const RELAY_PAIRED_RECORD_MAGIC: &[u8; 4] = b"CDK2";
+pub const SUPERSEDED_PAIRED_RECORD_MAGIC: &[u8; 4] = b"CDK1";
 pub const MAX_KEY_FILE: u64 = 64 * 1024;
+
+pub enum KeySecret {
+    Folder(Zeroizing<[u8; ENTROPY_BYTES]>),
+    RelayOwner(Zeroizing<[u8; ENTROPY_BYTES]>),
+    RelayPaired(Zeroizing<[u8; ENTROPY_BYTES]>),
+}
+
+fn fixed(bytes: &[u8]) -> Option<Zeroizing<[u8; ENTROPY_BYTES]>> {
+    <[u8; ENTROPY_BYTES]>::try_from(bytes)
+        .ok()
+        .map(Zeroizing::new)
+}
+
+fn record(magic: [u8; 4], key: &[u8; ENTROPY_BYTES]) -> Zeroizing<Vec<u8>> {
+    let mut out = Zeroizing::new(Vec::with_capacity(magic.len() + ENTROPY_BYTES));
+    out.extend_from_slice(&magic);
+    out.extend_from_slice(key);
+    out
+}
+
+impl KeySecret {
+    pub fn parse(bytes: &[u8]) -> Option<KeySecret> {
+        if let Some(entropy) = fixed(bytes) {
+            return Some(KeySecret::Folder(entropy));
+        }
+        let (magic, key) = bytes.split_at_checked(RELAY_OWNER_RECORD_MAGIC.len())?;
+        let key = fixed(key)?;
+        match magic {
+            m if m == RELAY_OWNER_RECORD_MAGIC => Some(KeySecret::RelayOwner(key)),
+            m if m == RELAY_PAIRED_RECORD_MAGIC => Some(KeySecret::RelayPaired(key)),
+            _ => None,
+        }
+    }
+
+    pub fn parse_for(bytes: &[u8], relay: bool) -> Option<KeySecret> {
+        KeySecret::parse(bytes).filter(|secret| secret.is_relay() == relay)
+    }
+
+    pub fn is_relay(&self) -> bool {
+        !matches!(self, KeySecret::Folder(_))
+    }
+
+    pub fn encode(&self) -> Zeroizing<Vec<u8>> {
+        match self {
+            KeySecret::Folder(entropy) => Zeroizing::new(entropy.to_vec()),
+            KeySecret::RelayOwner(entropy) => record(*RELAY_OWNER_RECORD_MAGIC, entropy),
+            KeySecret::RelayPaired(root) => record(*RELAY_PAIRED_RECORD_MAGIC, root),
+        }
+    }
+
+    pub fn recovery_entropy(&self) -> Option<&[u8; ENTROPY_BYTES]> {
+        match self {
+            KeySecret::Folder(entropy) | KeySecret::RelayOwner(entropy) => Some(&**entropy),
+            KeySecret::RelayPaired(_) => None,
+        }
+    }
+
+    pub fn relay_sync_root(&self) -> Option<Zeroizing<[u8; ENTROPY_BYTES]>> {
+        match self {
+            KeySecret::Folder(_) => None,
+            KeySecret::RelayOwner(entropy) => Some(SyncKeys::derive_relay_sync_root(&entropy[..])),
+            KeySecret::RelayPaired(root) => Some(Zeroizing::new(**root)),
+        }
+    }
+
+    pub fn sync_keys(&self) -> SyncKeys {
+        match self {
+            KeySecret::Folder(entropy) => SyncKeys::new(&entropy[..]),
+            KeySecret::RelayOwner(entropy) => SyncKeys::for_relay(&entropy[..]),
+            KeySecret::RelayPaired(root) => SyncKeys::from_relay_sync_root(root),
+        }
+    }
+}
+
+pub fn phrase_secret(entropy: &[u8; ENTROPY_BYTES], relay: bool) -> KeySecret {
+    let held = Zeroizing::new(*entropy);
+    if relay {
+        KeySecret::RelayOwner(held)
+    } else {
+        KeySecret::Folder(held)
+    }
+}
+
+pub fn decode_sync_keys(bytes: &[u8], relay: bool) -> Option<std::sync::Arc<SyncKeys>> {
+    KeySecret::parse_for(bytes, relay).map(|secret| std::sync::Arc::new(secret.sync_keys()))
+}
+
+pub fn is_valid_key_secret(bytes: &[u8], relay: bool) -> bool {
+    KeySecret::parse_for(bytes, relay).is_some()
+}
+
+pub fn is_superseded_relay_secret(bytes: &[u8]) -> bool {
+    bytes.len() == ENTROPY_BYTES
+        || (bytes.len() == SUPERSEDED_PAIRED_RECORD_MAGIC.len() + ENTROPY_BYTES
+            && bytes.starts_with(SUPERSEDED_PAIRED_RECORD_MAGIC))
+}
 
 pub fn plain_account(account: &str) -> bool {
     !account.is_empty()
@@ -127,6 +226,7 @@ impl KeyStore for FileKeyStore {
 #[derive(Default)]
 struct Held {
     entropy: Option<Zeroizing<[u8; ENTROPY_BYTES]>>,
+    relay_sync_root: Option<Zeroizing<[u8; ENTROPY_BYTES]>>,
     keys: Option<std::sync::Arc<SyncKeys>>,
     local_unreadable: bool,
 }
@@ -137,22 +237,41 @@ pub struct KeyState {
 }
 
 impl KeyState {
-    pub fn set(&self, entropy: Option<&[u8]>) {
+    pub fn set(&self, secret: Option<&[u8]>) {
         let mut held = self.held.lock();
         held.local_unreadable = false;
-        let Some(bytes) = entropy.filter(|b| b.len() == ENTROPY_BYTES) else {
+        let Some(parsed) = secret.and_then(KeySecret::parse) else {
             held.entropy = None;
+            held.relay_sync_root = None;
             held.keys = None;
             return;
         };
-        let mut fixed = Zeroizing::new([0u8; ENTROPY_BYTES]);
-        fixed.copy_from_slice(bytes);
-        held.keys = Some(std::sync::Arc::new(SyncKeys::new(&fixed[..])));
-        held.entropy = Some(fixed);
+        held.keys = Some(std::sync::Arc::new(parsed.sync_keys()));
+        held.relay_sync_root = parsed.relay_sync_root();
+        held.entropy = parsed
+            .recovery_entropy()
+            .map(|entropy| Zeroizing::new(*entropy));
+    }
+
+    pub fn relay_sync_root(&self) -> Option<Zeroizing<[u8; ENTROPY_BYTES]>> {
+        self.held
+            .lock()
+            .relay_sync_root
+            .as_ref()
+            .map(|root| Zeroizing::new(**root))
     }
 
     pub fn keys(&self) -> Option<std::sync::Arc<SyncKeys>> {
         self.held.lock().keys.clone()
+    }
+
+    pub fn phrase_availability(&self) -> ardia_state::sync_api::PhraseAvailability {
+        let held = self.held.lock();
+        if held.relay_sync_root.is_some() && held.entropy.is_none() {
+            ardia_state::sync_api::PhraseAvailability::PairedWithoutPhrase
+        } else {
+            ardia_state::sync_api::PhraseAvailability::Available
+        }
     }
 
     pub fn words(&self) -> Option<Vec<String>> {
