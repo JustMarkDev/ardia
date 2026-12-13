@@ -88,6 +88,8 @@ private object PictureInPictureWords {
     const val miniPlayerFooter = "Shows what’s playing on other tabs. Tap it to go back."
     const val everySpace = "Show in every space"
     const val everySpaceFooter = "Not only in the space that’s playing."
+    const val automatic = "Automatic Picture in Picture"
+    const val automaticFooter = "A video playing full screen floats when you leave Ardia."
     const val skipLength = "Skip length"
     const val skipLengthFooter = "How far the skip buttons move."
 }
@@ -193,6 +195,7 @@ internal fun PictureInPicturePane(browser: Browser) {
     val keepsPlaying = settingFlag(browser, SettingKey.KEEPS_PLAYING, true)
     val miniPlayer = settingFlag(browser, SettingKey.MINI_PLAYER, true)
     val everySpace = settingFlag(browser, SettingKey.MINI_PLAYER_EVERY_SPACE, false)
+    val automatic = settingFlag(browser, SettingKey.AUTO_PICTURE_IN_PICTURE, true)
     val skip = settingText(browser, SettingKey.MEDIA_SKIP_SECONDS, "15")
     val split = browser.snapshot.collectAsState().value.spaces.isSplit()
     SettingsGroup(footer = PictureInPictureWords.keepsPlayingFooter) {
@@ -205,6 +208,9 @@ internal fun PictureInPicturePane(browser: Browser) {
         SettingsGroup(footer = PictureInPictureWords.everySpaceFooter) {
             SettingsToggleRow(PictureInPictureWords.everySpace, everySpace) { browser.store.setFlag(SettingKey.MINI_PLAYER_EVERY_SPACE, it) }
         }
+    }
+    SettingsGroup(footer = PictureInPictureWords.automaticFooter) {
+        SettingsToggleRow(PictureInPictureWords.automatic, automatic) { browser.store.setFlag(SettingKey.AUTO_PICTURE_IN_PICTURE, it) }
     }
     SettingsGroup(footer = PictureInPictureWords.skipLengthFooter) {
         SettingsPickerRow(PictureInPictureWords.skipLength, skipChoices, skip) { browser.store.setText(SettingKey.MEDIA_SKIP_SECONDS, it) }

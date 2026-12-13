@@ -3,6 +3,7 @@ package com.ardia.android
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.IntentSender
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.speech.RecognizerIntent
@@ -22,10 +23,13 @@ import com.ardia.android.system.LinkState
 import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.appmodel.SystemLink
 import com.ardia.android.ui.AppRoot
-import com.ardia.phone.HostTrips
+import com.ardia.browser.PageMediaFloat
 import com.ardia.browser.PageRequest
 import com.ardia.mobile.TabOrigin
 import com.ardia.mobile.validateExternalUrl
+import com.ardia.phone.HostTrips
+import com.ardia.phone.InsetHold
+import com.ardia.phone.NativePictureInPicture
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -53,6 +57,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) pendingIntent = intent
+        NativePictureInPicture.created(this)
         setContent { AppRoot(app, ::chooseFor) }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -68,7 +73,7 @@ class MainActivity : ComponentActivity() {
 
     private fun attach(ready: Browser) {
         browser = ready
-        ready.engine.attach(this)
+        ready.attachActivity(this)
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) ready.engine.hostStarted()
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) ready.engine.enterFront()
         pendingIntent?.let(::handle)
@@ -223,6 +228,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        InsetHold.window.configurationChanged(newConfig)
+        super.onConfigurationChanged(newConfig)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        NativePictureInPicture.userLeaving()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        val stage = when {
+            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) -> PageMediaFloat.Stage.Resumed
+            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) -> PageMediaFloat.Stage.Started
+            else -> PageMediaFloat.Stage.Stopped
+        }
+        NativePictureInPicture.modeChanged(this, isInPictureInPictureMode, stage)
+    }
+
     override fun onStart() {
         super.onStart()
         browser?.engine?.hostStarted()
@@ -231,6 +256,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         HostTrips.returned()
+        NativePictureInPicture.resumed(this)
         browser?.let {
             it.engine.enterFront()
             it.runAutoArchive()
@@ -239,22 +265,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         browser?.let {
-            it.engine.leaveFront()
+            if (!isInPictureInPictureMode) it.engine.leaveFront()
             it.persistShown()
         }
         super.onPause()
     }
 
     override fun onStop() {
+        if (!isChangingConfigurations) NativePictureInPicture.stopped(isInPictureInPictureMode)
         browser?.let { ready ->
-            ready.engine.hostStopped()
-            if (!isChangingConfigurations && !HostTrips.awaitingResult) app.scope.launch { ready.clearOnLeaving() }
+            if (!isInPictureInPictureMode) ready.engine.hostStopped()
+            if (!isChangingConfigurations && !isInPictureInPictureMode && !HostTrips.awaitingResult) app.scope.launch { ready.clearOnLeaving() }
         }
         super.onStop()
     }
 
     override fun onDestroy() {
-        browser?.engine?.detach(this)
+        browser?.detachActivity(this)
         super.onDestroy()
     }
 }

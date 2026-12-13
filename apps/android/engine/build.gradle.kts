@@ -36,6 +36,11 @@ abstract class SharePageEngine : DefaultTask() {
                     "com/ardia/phone/MotionPlan.kt",
                     "com/ardia/phone/SitePermissionGate.kt",
                     "com/ardia/phone/SitePermissionStore.kt",
+                    "com/ardia/phone/PictureInPicture.kt",
+                    "com/ardia/phone/FullscreenHost.kt",
+                    "com/ardia/phone/FullscreenGestures.kt",
+                    "com/ardia/phone/FullscreenPlayerControls.kt",
+                    "com/ardia/phone/InsetHold.kt",
                     "com/google/re2j/**",
                 )
             }
@@ -85,6 +90,7 @@ androidComponents {
 }
 
 dependencies {
+    implementation(project(":design"))
     implementation("androidx.annotation:annotation:1.9.1")
     implementation("androidx.activity:activity:1.13.0")
     implementation("androidx.core:core:1.16.0")

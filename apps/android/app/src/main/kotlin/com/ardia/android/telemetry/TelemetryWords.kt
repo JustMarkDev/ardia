@@ -87,6 +87,14 @@ object TelemetryWords {
                     "In the same daily counts: how often you took back a site’s camera, microphone or location access in Settings. Counts only, never which site or which access",
                     listOf("site_permissions_revoked"),
                 ),
+                SentItem(
+                    "In the same daily counts: how often a web video went into Picture in Picture, how often it floated by itself as you left Ardia or Android didn’t float it, and how often expanding its window brought you back to its tab. Counts only, never which video or page, and never while browsing privately",
+                    listOf("web_videos_floated", "auto_pip_started", "auto_pip_refused", "pip_returned_to_tab"),
+                ),
+                SentItem(
+                    "In the same daily counts: how often full-screen video gestures became available, how many brightness, volume, seek or double-tap skip gestures you completed, and how often you used Ardia’s full-screen video controls. Counts only, never which video or page, playback positions, brightness or volume levels, and never while browsing privately",
+                    listOf("video_assistant_opened", "video_assistant_gestures", "video_assistant_controls"),
+                ),
             ),
         ),
         SentSection(

@@ -1,5 +1,6 @@
 package com.ardia.android.browse
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.Color
 import android.util.Log
@@ -13,8 +14,11 @@ import com.ardia.android.telemetry.Counted
 import com.ardia.android.telemetry.CountedOutcomes
 import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.browser.DevelopmentWebViewEngine
+import com.ardia.browser.FullscreenVideo
 import com.ardia.browser.Page
 import com.ardia.browser.PageEvent
+import com.ardia.browser.PageMediaPublisher
+import com.ardia.browser.PageMediaSettings
 import com.ardia.browser.PageMediaSettingsStore
 import com.ardia.browser.PageSetup
 import com.ardia.browser.PopupRequest
@@ -33,6 +37,8 @@ import com.ardia.mobile.TabOrigin
 import com.ardia.mobile.TabPatch
 import com.ardia.mobile.TabsSnapshot
 import com.ardia.mobile.Transition
+import com.ardia.phone.NativePictureInPicture
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -42,6 +48,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -180,15 +187,56 @@ class Browser(
         }
     }
 
+    private var hostActivity: WeakReference<Activity>? = null
+
+    fun attachActivity(activity: Activity) {
+        hostActivity = WeakReference(activity)
+        engine.attach(activity)
+    }
+
+    fun detachActivity(activity: Activity) {
+        if (hostActivity?.get() === activity) hostActivity = null
+        engine.detach(activity)
+        NativePictureInPicture.detached(activity)
+    }
+
+    fun setMediaSettings(next: PageMediaSettings) {
+        engine.setMediaSettings(next)
+        NativePictureInPicture.settingsChanged()
+    }
+
+    fun pictureInPictureSupported(context: Context): Boolean = NativePictureInPicture.supported(context)
+
+    fun requestPictureInPicture(pageId: String): Boolean = NativePictureInPicture.command(pageId, "pictureInPicture") == true
+
+    fun leavePictureInPicture(pageId: String): Boolean = NativePictureInPicture.command(pageId, "leavePictureInPicture") == true
+
+    private fun handlePictureInPictureEvent(payload: Map<String, Any?>) {
+        if (payload["name"] == PageMediaPublisher.EVENT) {
+            nowPlaying.take(payload)
+            return
+        }
+        if (payload["name"] != PageMediaPublisher.WEB_VIDEO_EVENT) return
+        val outcome = payload["outcome"] as? String ?: return
+        val isPrivate = payload["isPrivate"] != false
+        CountedOutcomes.pictureInPictureOutcome(outcome)?.let { NativeTelemetry.countPublic(it, isPrivate) }
+    }
+
+    private fun handleVideoAssistantUsage(pageId: String, action: String) {
+        val isPrivate = tab(pageId)?.isPrivate != false
+        CountedOutcomes.videoAssistant(action)?.let { NativeTelemetry.countPublic(it, isPrivate) }
+    }
+
     fun start() {
+        NativePictureInPicture.bind({ engine }, { hostActivity?.get() }, ::handlePictureInPictureEvent, ::handleVideoAssistantUsage)
         engine.onPrivateBrowsingEnded = {
             blocking.endPrivateBrowsing()
             reading.privateBrowsingEnded()
             scope.launch { store.apply(TabAction.CloseAllPrivate) }
         }
-        engine.onPageMedia = nowPlaying::take
+        engine.onPageMedia = { payload -> nowPlaying.take(NativePictureInPicture.media(payload)) }
         carryEngineMediaSettings(store, PageMediaSettingsStore(context).current)
-        scope.launch { store.settingValues.map(::mediaSettingsOf).distinctUntilChanged().collect(engine::setMediaSettings) }
+        scope.launch { store.settingValues.map(::mediaSettingsOf).distinctUntilChanged().collect(::setMediaSettings) }
         runAutoArchive()
         val selected = store.snapshot.value.selected()
         if (selected != null) {
@@ -498,6 +546,11 @@ class Browser(
     }
 
     fun back(): Boolean {
+        if (NativePictureInPicture.isFullscreenShowing) {
+            val active = shownPageState.value?.fullscreen?.value
+            if (active != null) active.exit() else NativePictureInPicture.hideFullscreen("back")
+            return true
+        }
         if (reading.back()) return true
         if (findState.value) {
             endFind()
@@ -670,6 +723,8 @@ class Browser(
     private fun forgetPage(id: String) {
         reading.pageClosed(id)
         nowPlaying.forget(id)
+        engine.existing(id)?.let { NativePictureInPicture.endFullscreen(it.fullscreen.value, "its page closed") }
+        NativePictureInPicture.forget(id)
         watches.remove(id)?.cancel()
         navigations.remove(id)
         committed.remove(id)
@@ -684,6 +739,17 @@ class Browser(
         watches[id] = scope.launch {
             launch {
                 page.events.collect { event -> handle(id, page, event) }
+            }
+            launch {
+                var shown: FullscreenVideo? = null
+                page.fullscreen.drop(1).collect { video ->
+                    if (video != null) {
+                        NativePictureInPicture.showFullscreen(hostActivity?.get(), video, id)
+                        shown = video
+                    } else {
+                        NativePictureInPicture.endFullscreen(shown, "the page left fullscreen")
+                    }
+                }
             }
             launch {
                 var previousIcon: String? = null

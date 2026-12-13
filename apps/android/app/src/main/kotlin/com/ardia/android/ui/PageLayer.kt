@@ -57,7 +57,6 @@ import com.ardia.mobile.displayUrl
 fun PageLayer(browser: Browser, page: Page?) {
     val scheme = MaterialTheme.colorScheme
     val state = page?.state?.collectAsState()?.value ?: PageState()
-    val fullscreen = page?.fullscreen?.collectAsState()?.value
     val tone = state.themeColor ?: state.backgroundColor
     Box(Modifier.fillMaxSize().background(scheme.surface)) {
         Column(Modifier.fillMaxSize()) {
@@ -67,13 +66,6 @@ fun PageLayer(browser: Browser, page: Page?) {
                 val swipe = swipeModeOf((settings[SettingKey.SWIPE_NAVIGATION] as? SettingValue.Text)?.v1)
                 if (page != null) key(page.id) { PinchPageHost(page, browser.reading, swipe, browser::showDeck) }
             }
-        }
-        if (fullscreen != null) {
-            AndroidView(
-                factory = { context -> FrameLayout(context).apply { setBackgroundColor(android.graphics.Color.BLACK) } },
-                update = { host -> host.adopt(fullscreen.view) },
-                modifier = Modifier.fillMaxSize(),
-            )
         }
     }
 }

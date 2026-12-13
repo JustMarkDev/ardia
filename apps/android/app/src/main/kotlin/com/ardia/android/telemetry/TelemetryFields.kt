@@ -94,6 +94,13 @@ enum class Counted(val wire: String) {
     MiniPlayerClosed("mini_player_closed"),
     MiniPlayerControlsUsed("mini_player_controls_used"),
     SitePermissionsRevoked("site_permissions_revoked"),
+    WebVideosFloated("web_videos_floated"),
+    AutoPipStarted("auto_pip_started"),
+    AutoPipRefused("auto_pip_refused"),
+    PipReturnedToTab("pip_returned_to_tab"),
+    VideoAssistantOpened("video_assistant_opened"),
+    VideoAssistantGestures("video_assistant_gestures"),
+    VideoAssistantControls("video_assistant_controls"),
     ;
 
     companion object {
@@ -150,6 +157,21 @@ object CountedOutcomes {
         "errors" -> Counted.GeminiNanoErrors
         "download_failed" -> Counted.GeminiNanoDownloadFailed
         "write_failed" -> Counted.GeminiNanoWriteFailed
+        else -> null
+    }
+
+    fun pictureInPictureOutcome(outcome: String): Counted? = when (outcome) {
+        "floated" -> Counted.WebVideosFloated
+        "pictureInPictureStarted" -> Counted.AutoPipStarted
+        "pictureInPictureRefused" -> Counted.AutoPipRefused
+        "returnedToTab" -> Counted.PipReturnedToTab
+        else -> null
+    }
+
+    fun videoAssistant(action: String): Counted? = when (action) {
+        "opened" -> Counted.VideoAssistantOpened
+        "gesture" -> Counted.VideoAssistantGestures
+        "control" -> Counted.VideoAssistantControls
         else -> null
     }
 }
