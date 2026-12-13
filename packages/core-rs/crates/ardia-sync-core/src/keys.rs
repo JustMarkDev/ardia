@@ -93,6 +93,18 @@ impl<C: Crypto> SyncKeysWith<C> {
         }
     }
 
+    pub fn from_cdk(cdk: &[u8; KEY_BYTES]) -> Self {
+        Self::new(cdk)
+    }
+
+    pub fn derive_recovery_seed(entropy: &[u8]) -> Zeroizing<[u8; KEY_BYTES]> {
+        Zeroizing::new(derive::<C>(entropy, "relay-recovery-ed25519"))
+    }
+
+    pub fn derive_cdk_wrap_key(entropy: &[u8]) -> Zeroizing<[u8; KEY_BYTES]> {
+        Zeroizing::new(derive::<C>(entropy, "relay-cdk-wrap"))
+    }
+
     fn tag_with(name_key: &[u8; KEY_BYTES], label: &str) -> String {
         base32_encode(&C::hmac_sha256(name_key, &[label.as_bytes()])[..16])
     }

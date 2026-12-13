@@ -1,4 +1,5 @@
 use super::drive::{Credentials, Drive, MEDIA_LIMIT};
+use super::relay::{HelloReply, RELAY_MAX_BLOB_BYTES, Relay, RelayError};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -7,10 +8,17 @@ use std::time::SystemTime;
 use ardia_fs::{beneath::Folder, file_coordination};
 use ardia_state::sync_engine::sync_core::{SyncKeys, is_tag, vault};
 use ardia_state::sync_engine::{Listing, Transport, TransportError};
-use serde_json::{Map, Value};
 
 #[cfg(unix)]
 use ardia_fs::posix::clear_errno;
+
+mod cloud_folders;
+mod legacy_passwords;
+
+#[cfg(target_os = "macos")]
+pub use cloud_folders::ICloudFolders;
+pub use cloud_folders::{PlainFolders, Ubiquity, ubiquity};
+pub use legacy_passwords::{hide_legacy_passwords, restore_legacy_passwords};
 
 pub const ICLOUD_SUFFIX: &str = ".icloud";
 pub const LEGACY_FOLDER_NAME: &str = "Netnyahoo Sync";
@@ -53,6 +61,10 @@ fn now_ms() -> i64 {
 fn missing(problem: &std::io::Error) -> bool {
     problem.kind() == std::io::ErrorKind::NotFound
 }
+
+pub(super) const RELAY_PAYLOAD_BYTES: usize = RELAY_MAX_BLOB_BYTES - 4096;
+const RELAY_KEEPS_CHAINS: &str = "The sync relay has no way to delete a sync chain.";
+const RELAY_NAMES_ITS_FILES: &str = "Sync relay uploads choose their own file ids.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChainStatus {
@@ -240,21 +252,6 @@ fn in_place_step(step: &str) -> Result<(), NewFolderError> {
     IN_PLACE_STEP.with(|hook| hook.borrow().as_ref().map_or(Ok(()), |hook| hook(step)))
 }
 
-pub trait Ubiquity: Send + Sync {
-    fn downloading(&self, path: &Path) -> bool;
-    fn start_download(&self, path: &Path);
-}
-
-pub struct PlainFolders;
-
-impl Ubiquity for PlainFolders {
-    fn downloading(&self, _path: &Path) -> bool {
-        false
-    }
-
-    fn start_download(&self, _path: &Path) {}
-}
-
 enum DriveRead {
     Opened(String),
     Deferred,
@@ -267,6 +264,12 @@ pub struct Vault {
     ubiquity: Arc<dyn Ubiquity>,
     sealed_limit: usize,
     drive: Option<Drive>,
+    relay: Option<RelayLink>,
+}
+
+enum RelayLink {
+    Ready(Arc<Relay>),
+    KeyUnreadable,
 }
 
 impl Vault {
@@ -277,6 +280,7 @@ impl Vault {
             ubiquity,
             sealed_limit: MAX_SEALED_FILE_BYTES,
             drive: None,
+            relay: None,
         }
     }
 
@@ -287,7 +291,43 @@ impl Vault {
             ubiquity: Arc::new(PlainFolders),
             sealed_limit: MEDIA_LIMIT,
             drive: Some(Drive::new(credentials)),
+            relay: None,
         }
+    }
+
+    pub(super) fn relay(keys: Arc<SyncKeys>, relay: Option<Arc<Relay>>) -> Self {
+        Self {
+            folder: PathBuf::new(),
+            keys,
+            ubiquity: Arc::new(PlainFolders),
+            sealed_limit: RELAY_MAX_BLOB_BYTES,
+            drive: None,
+            relay: Some(relay.map_or(RelayLink::KeyUnreadable, RelayLink::Ready)),
+        }
+    }
+
+    fn relay_link(&self) -> Result<Option<&Arc<Relay>>, RelayError> {
+        match &self.relay {
+            None => Ok(None),
+            Some(RelayLink::Ready(relay)) => Ok(Some(relay)),
+            Some(RelayLink::KeyUnreadable) => Err(RelayError::Credentials),
+        }
+    }
+
+    pub(super) fn relay_hello(&self) -> Option<Result<HelloReply, RelayError>> {
+        match self.relay_link() {
+            Ok(None) => None,
+            Ok(Some(relay)) => Some(relay.hello()),
+            Err(problem) => Some(Err(problem)),
+        }
+    }
+
+    fn relay_chain_exists(&self) -> Option<Result<bool, RelayError>> {
+        self.relay_hello().map(|hello| match hello {
+            Ok(_) => Ok(true),
+            Err(RelayError::ChainMissing) => Ok(false),
+            Err(other) => Err(other),
+        })
     }
 
     pub(super) fn drive_chain_exists(&self) -> Option<Result<bool, super::drive::Problem>> {
@@ -311,6 +351,9 @@ impl Vault {
     }
 
     pub fn chain_exists(&self) -> bool {
+        if let Some(exists) = self.relay_chain_exists() {
+            return exists.unwrap_or(false);
+        }
         if let Some(exists) = self.drive_chain_exists() {
             return exists.unwrap_or(false);
         }
@@ -345,6 +388,11 @@ impl Vault {
     }
 
     pub fn create_chain(&self) -> std::io::Result<()> {
+        if let Some(hello) = self.relay_hello() {
+            return hello
+                .map(|_| ())
+                .map_err(|e| std::io::Error::other(e.to_string()));
+        }
         if let Some(drive) = &self.drive {
             return drive
                 .create_chain(self.keys.chain_tag())
@@ -357,6 +405,13 @@ impl Vault {
     }
 
     pub fn status(&self) -> ChainStatus {
+        if let Some(exists) = self.relay_chain_exists() {
+            return match exists {
+                Ok(true) => ChainStatus::Ok,
+                Ok(false) => ChainStatus::Missing,
+                Err(_) => ChainStatus::Unavailable,
+            };
+        }
         if let Some(exists) = self.drive_chain_exists() {
             return match exists {
                 Ok(true) => ChainStatus::Ok,
@@ -503,6 +558,12 @@ impl Vault {
 
     #[cfg(unix)]
     pub fn delete_chain(&self) -> std::io::Result<()> {
+        if self.relay.is_some() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                RELAY_KEEPS_CHAINS,
+            ));
+        }
         if let Some(drive) = &self.drive {
             return drive
                 .delete_chain(self.keys.chain_tag())
@@ -521,6 +582,12 @@ impl Vault {
     #[cfg(windows)]
     pub fn delete_chain(&self) -> std::io::Result<()> {
         use ardia_fs::beneath::{file_identity, is_staged_write};
+        if self.relay.is_some() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                RELAY_KEEPS_CHAINS,
+            ));
+        }
         if let Some(drive) = &self.drive {
             return drive
                 .delete_chain(self.keys.chain_tag())
@@ -576,6 +643,9 @@ impl Vault {
             .keys
             .seal(payload, &scope_tag, id)
             .map_err(|e| failed(e.code().to_owned()))?;
+        if self.relay.is_some() {
+            return Err(failed(RELAY_NAMES_ITS_FILES.to_owned()));
+        }
         if let Some(drive) = &self.drive {
             return self.write_to_drive(drive, &scope_tag, id, &sealed);
         }
@@ -643,6 +713,9 @@ impl Vault {
             .keys
             .seal(payload, &tag, id)
             .map_err(|e| TransportError::Failed(e.code().into()))?;
+        if self.relay.is_some() {
+            return Err(TransportError::Failed(RELAY_NAMES_ITS_FILES.to_owned()));
+        }
         if let Some(drive) = &self.drive {
             return self.write_to_drive(drive, &tag, id, &sealed);
         }
@@ -665,6 +738,9 @@ impl Vault {
         scope: &str,
         known: &HashSet<String>,
     ) -> Result<Listing, TransportError> {
+        if let Some(relay) = self.relay_link()? {
+            return self.read_relay(relay, scope, known);
+        }
         if let Some(drive) = &self.drive {
             return self.read_drive(drive, scope, known);
         }
@@ -752,6 +828,32 @@ impl Vault {
             }
         }
         self.chain_checked(listing)
+    }
+
+    fn read_relay(
+        &self,
+        relay: &Relay,
+        scope: &str,
+        known: &HashSet<String>,
+    ) -> Result<Listing, TransportError> {
+        let scope_tag = self.keys.scope_tag(scope);
+        let crate::relay::PullResult { fetched, present } = relay
+            .pull_scope(&scope_tag, known)
+            .map_err(TransportError::from)?;
+        let mut listing = Listing {
+            present,
+            ..Listing::default()
+        };
+        for (id, sealed) in fetched {
+            if let Ok(payload) = self.keys.open(&sealed, &scope_tag, &id)
+                && let Some(payload) = hide_legacy_passwords(&payload, &self.keys)
+            {
+                listing.files.push((id, payload));
+            } else {
+                listing.damaged.push((id, 0));
+            }
+        }
+        Ok(listing)
     }
 
     fn read_drive(
@@ -877,6 +979,10 @@ impl Vault {
 
     #[cfg(unix)]
     pub fn remove_files(&self, scope: &str, ids: &[String]) -> Result<(), TransportError> {
+        if let Some(relay) = self.relay_link()? {
+            let scope_tag = self.keys.scope_tag(scope);
+            return relay.remove_files(&scope_tag, ids).map_err(Into::into);
+        }
         if let Some(drive) = &self.drive {
             return self.remove_from_drive(drive, scope, ids);
         }
@@ -908,6 +1014,10 @@ impl Vault {
     }
     #[cfg(windows)]
     pub fn remove_files(&self, scope: &str, ids: &[String]) -> Result<(), TransportError> {
+        if let Some(relay) = self.relay_link()? {
+            let scope_tag = self.keys.scope_tag(scope);
+            return relay.remove_files(&scope_tag, ids).map_err(Into::into);
+        }
         if let Some(drive) = &self.drive {
             return self.remove_from_drive(drive, scope, ids);
         }
@@ -927,7 +1037,11 @@ impl Vault {
 
 impl Transport for Vault {
     fn max_payload_bytes(&self) -> Option<usize> {
-        self.drive.as_ref().map(|_| MEDIA_LIMIT - 4096)
+        if self.relay.is_some() {
+            Some(RELAY_PAYLOAD_BYTES)
+        } else {
+            self.drive.as_ref().map(|_| MEDIA_LIMIT - 4096)
+        }
     }
 
     fn count_oversized(&self, count: u64) {
@@ -935,10 +1049,20 @@ impl Transport for Vault {
     }
 
     fn write(&self, scope: &str, payload: &str) -> Result<String, TransportError> {
-        let id = ardia_state::sync_engine::sync_core::new_file_id()
-            .map_err(|e| TransportError::Failed(e.code().to_owned()))?;
         let restored = restore_legacy_passwords(payload.as_bytes(), &self.keys)
             .map_err(TransportError::Failed)?;
+        if let Some(relay) = self.relay_link()? {
+            let scope_tag = self.keys.scope_tag(scope);
+            return relay
+                .upload(&scope_tag, &restored, |id| {
+                    self.keys
+                        .seal(&restored, &scope_tag, id)
+                        .map_err(|_| RelayError::Invalid)
+                })
+                .map_err(Into::into);
+        }
+        let id = ardia_state::sync_engine::sync_core::new_file_id()
+            .map_err(|e| TransportError::Failed(e.code().to_owned()))?;
         self.write_with_id(scope, &restored, &id)?;
         Ok(id)
     }
@@ -949,210 +1073,6 @@ impl Transport for Vault {
 
     fn remove(&self, scope: &str, ids: &[String]) -> Result<(), TransportError> {
         self.remove_files(scope, ids)
-    }
-}
-
-const LEGACY_PREFIX: &str = "pw:";
-const LEGACY_MARKER: &[u8] = b"\"pw:";
-
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack.windows(needle.len()).any(|w| w == needle)
-}
-
-pub fn hide_legacy_passwords(json: &[u8], keys: &SyncKeys) -> Option<String> {
-    if !contains(json, LEGACY_MARKER) {
-        return Some(String::from_utf8_lossy(json).into_owned());
-    }
-    rewrite(json, keys, true).ok()
-}
-
-pub fn restore_legacy_passwords(json: &[u8], keys: &SyncKeys) -> Result<Vec<u8>, String> {
-    if !contains(json, LEGACY_MARKER) {
-        return Ok(json.to_vec());
-    }
-    rewrite(json, keys, false).map(String::into_bytes)
-}
-
-fn without_lone_surrogates(json: &[u8]) -> Vec<u8> {
-    let unit = |i: usize| -> Option<u32> {
-        if i + 5 < json.len() && json[i] == b'\\' && json[i + 1] == b'u' {
-            u32::from_str_radix(std::str::from_utf8(&json[i + 2..i + 6]).ok()?, 16).ok()
-        } else {
-            None
-        }
-    };
-    let mut out = Vec::with_capacity(json.len());
-    let mut i = 0;
-    while i < json.len() {
-        if json[i] != b'\\' || i + 1 >= json.len() {
-            out.push(json[i]);
-            i += 1;
-            continue;
-        }
-        match unit(i) {
-            Some(value) if (0xD800..=0xDFFF).contains(&value) => {
-                if value <= 0xDBFF
-                    && unit(i + 6).is_some_and(|next| (0xDC00..=0xDFFF).contains(&next))
-                {
-                    out.extend_from_slice(&json[i..i + 12]);
-                    i += 12;
-                } else {
-                    out.extend_from_slice(b"\\ufffd");
-                    i += 6;
-                }
-            }
-            _ => {
-                out.extend_from_slice(&json[i..i + 2]);
-                i += 2;
-            }
-        }
-    }
-    out
-}
-
-fn rewrite(json: &[u8], keys: &SyncKeys, hiding: bool) -> Result<String, String> {
-    let tree: Value = serde_json::from_slice(json)
-        .or_else(|_| serde_json::from_slice(&without_lone_surrogates(json)))
-        .map_err(|e| e.to_string())?;
-    let walked = walk(tree, keys, hiding)?;
-    serde_json::to_string(&walked).map_err(|e| e.to_string())
-}
-
-fn walk(node: Value, keys: &SyncKeys, hiding: bool) -> Result<Value, String> {
-    match node {
-        Value::Array(list) => list
-            .into_iter()
-            .map(|v| walk(v, keys, hiding))
-            .collect::<Result<Vec<_>, _>>()
-            .map(Value::Array),
-        Value::Object(mut object) => {
-            let legacy_op = object
-                .get("k")
-                .and_then(Value::as_str)
-                .is_some_and(|k| k.starts_with(LEGACY_PREFIX))
-                && object.contains_key("v");
-            if legacy_op {
-                let value = object.remove("v").unwrap_or(Value::Null);
-                object.insert("v".into(), password(value, keys, hiding)?);
-                return Ok(Value::Object(object));
-            }
-            let mut out = Map::new();
-            for (key, value) in object {
-                if !key.starts_with(LEGACY_PREFIX) {
-                    out.insert(key, walk(value, keys, hiding)?);
-                } else if value.is_string() {
-                    continue;
-                } else if let Value::Object(mut record) = value {
-                    if let Some(inner) = record.remove("v") {
-                        record.insert("v".into(), password(inner, keys, hiding)?);
-                    }
-                    out.insert(key, Value::Object(record));
-                } else {
-                    out.insert(key, value);
-                }
-            }
-            Ok(Value::Object(out))
-        }
-        other => Ok(other),
-    }
-}
-
-fn password(value: Value, keys: &SyncKeys, hiding: bool) -> Result<Value, String> {
-    let Value::Object(mut login) = value else {
-        return Ok(value);
-    };
-    let (Some(origin), Some(username)) = (
-        login.get("o").and_then(Value::as_str).map(str::to_owned),
-        login.get("u").and_then(Value::as_str).map(str::to_owned),
-    ) else {
-        return Ok(Value::Object(login));
-    };
-    if hiding {
-        if let Some(plain) = login
-            .get("p")
-            .and_then(Value::as_str)
-            .map(|p| zeroize::Zeroizing::new(p.to_owned()))
-        {
-            login.remove("p");
-            let sealed = keys
-                .seal_password(&plain, &origin, &username)
-                .map_err(|e| e.code().to_owned())?;
-            login.insert("s".into(), Value::String(sealed));
-        }
-    } else if let Some(sealed) = login.get("s").and_then(Value::as_str).map(str::to_owned) {
-        login.remove("s");
-        let plain = keys
-            .open_password(&sealed, &origin, &username)
-            .map_err(|e| e.code().to_owned())?;
-        login.insert("p".into(), Value::String(plain.to_string()));
-    }
-    Ok(Value::Object(login))
-}
-
-#[cfg(target_os = "macos")]
-pub struct ICloudFolders;
-
-#[cfg(target_os = "macos")]
-impl Ubiquity for ICloudFolders {
-    fn downloading(&self, path: &Path) -> bool {
-        use objc2_foundation::{NSString, NSURL};
-        let Some(text) = path.to_str() else {
-            return false;
-        };
-        let url = NSURL::fileURLWithPath(&NSString::from_str(text));
-        let ubiquitous = resource(&url, "NSURLIsUbiquitousItemKey")
-            .and_then(|v| v.downcast::<objc2_foundation::NSNumber>().ok())
-            .is_some_and(|n| n.boolValue());
-        if !ubiquitous {
-            return false;
-        }
-        let status = resource(&url, "NSURLUbiquitousItemDownloadingStatusKey")
-            .and_then(|v| v.downcast::<NSString>().ok())
-            .map(|s| s.to_string());
-        status.is_some_and(|s| s != "NSURLUbiquitousItemDownloadingStatusCurrent")
-    }
-
-    fn start_download(&self, path: &Path) {
-        use objc2::msg_send;
-        use objc2_foundation::{NSFileManager, NSString, NSURL};
-        let Some(text) = path.to_str() else { return };
-        let url = NSURL::fileURLWithPath(&NSString::from_str(text));
-        let manager = NSFileManager::defaultManager();
-        let mut problem: *mut objc2_foundation::NSError = std::ptr::null_mut();
-        let _: bool = unsafe {
-            msg_send![&*manager, startDownloadingUbiquitousItemAtURL: &*url, error: &mut problem]
-        };
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn resource(
-    url: &objc2_foundation::NSURL,
-    key: &str,
-) -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
-    use objc2::msg_send;
-    use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
-    use objc2_foundation::NSString;
-    let key = NSString::from_str(key);
-    let mut value: *mut AnyObject = std::ptr::null_mut();
-    let mut problem: *mut objc2_foundation::NSError = std::ptr::null_mut();
-    let ok: bool =
-        unsafe { msg_send![url, getResourceValue: &mut value, forKey: &*key, error: &mut problem] };
-    if !ok || value.is_null() {
-        return None;
-    }
-    unsafe { Retained::retain(value) }
-}
-
-pub fn ubiquity() -> Arc<dyn Ubiquity> {
-    #[cfg(target_os = "macos")]
-    {
-        Arc::new(ICloudFolders)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        Arc::new(PlainFolders)
     }
 }
 

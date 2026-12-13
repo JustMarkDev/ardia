@@ -42,6 +42,57 @@ pub(super) fn shoot_a_launch_with_tabs_kept_unloaded() {
     }
 }
 
+pub(super) fn shoot_settings_sync_location() {
+    for dark in [false, true] {
+        let platform = gpui_platform::current_platform(true);
+        let mut cx = HeadlessAppContext::with_platform(
+            platform.text_system(),
+            Arc::new(()),
+            gpui_platform::current_headless_renderer,
+        );
+        cx.update(bind_global_keybindings);
+        let host = MockUiHost::fresh();
+        host.queue_sync_answer(ardia_ui::sync_api::SyncAnswer::Folder(Some(
+            ardia_ui::sync_api::FolderInfo {
+                path: ardia_ui::sync_api::relay_location(ardia_ui::sync_api::DEFAULT_RELAY_URL),
+                exists: true,
+                writable: true,
+                ..ardia_ui::sync_api::FolderInfo::default()
+            },
+        )));
+        host.open_window(WindowKind::Main, Some("https://example.com/docs/start"))
+            .expect("a window");
+        host.dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("appearance", if dark { "dark" } else { "light" }),
+            from_sync: false,
+        });
+        let shared: Arc<dyn UiHost> = host.clone();
+        let handle = cx
+            .update(|cx| {
+                ardia_ui::settings::request_pane(ardia_ui::settings::rows::Pane::General, cx);
+                ardia_ui::open_settings_window(shared, cx)
+            })
+            .expect("settings open");
+        let mut shot = Shot {
+            cx,
+            host,
+            window: WindowId::new("settings"),
+            handle,
+        };
+        shot.settle();
+        let (top, height) = reveal(&mut shot, "sync-more");
+        shot.save(
+            if dark {
+                "settings-sync-dark"
+            } else {
+                "settings-sync-light"
+            },
+            top,
+            height,
+        );
+    }
+}
+
 pub(super) fn shoot_the_auto_hide_tabs_row_in_settings() {
     for dark in [false, true] {
         let mut shot = Shot::settings(

@@ -589,6 +589,7 @@ class SyncService(
         is SyncFolderLocation.Path -> "path:${File(location.path).canonicalPath}"
         is SyncFolderLocation.Tree -> syncJson.encodeToString(listOf(location.treeUri, location.subfolder))
         is SyncFolderLocation.Drive -> "drive:${location.account}"
+        is SyncFolderLocation.Relay -> "relay:${location.url}"
         null -> null
     }
 

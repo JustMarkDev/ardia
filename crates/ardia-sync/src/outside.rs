@@ -68,7 +68,8 @@ impl EngineOutside {
             super::owner_check::revoke();
             self.active.lock().device = None;
         }
-        if self.key_store.load(device).is_some() {
+        let relay_key_gone = super::relay::Relay::device_key_gone(self.key_store.as_ref(), device);
+        if self.key_store.load(device).is_some() || !relay_key_gone {
             log::warn!("[sync] the old sync key couldn't be removed yet");
             return EffectOutcome::Later;
         }
@@ -90,6 +91,10 @@ impl EngineOutside {
             log::warn!("[sync] the sync data can't be deleted without its key, so it stays");
             return EffectOutcome::Done;
         };
+        if ardia_state::sync_api::relay_url(folder).is_some() {
+            log::warn!("[sync] the sync relay keeps its data, so nothing is deleted there");
+            return EffectOutcome::Done;
+        }
         if let Some(account) = ardia_state::sync_api::google_drive_account(folder) {
             let is_current = self.active.lock().folder.as_deref() == Some(Path::new(folder));
             if is_current {

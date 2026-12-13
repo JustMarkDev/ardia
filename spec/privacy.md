@@ -55,8 +55,10 @@ build scripts and docs aren't shipped and aren't scanned.
 | Your omnibox provider's host (user-chosen) | A suggestion provider you added in config | App `XMLHttpRequest`, `withCredentials = false` | Yes | Off | Per profile cache | None | You approve the provider | Remove it from config | `apps/browser/src/state/omnibox/remoteProvider.ts` |
 | `chromeuxreport.googleapis.com` | Real-user field metrics for the origin a `devtools.perfTrace` call traced, read from the tab after the trace ends: only the origin, never a path or query, with the caller's own API key; skipped when the page changed origin during the trace | App `fetch` with `credentials: "omit"` | Yes | Never for a private window's page | Not tied to a profile | None (credentials omitted); the API key the caller passed | Only when a control-socket caller sets `includeFieldData` and gives `fieldDataKey`; off otherwise | Don't pass `includeFieldData` | `apps/browser/src/state/automation/devToolsFieldData.ts` |
 
-Sync makes no network request: it writes sealed files to a folder you pick and the folder's own service carries them
-(`packages/sync/sync.md`). The phone app (`apps/phone`) is out of scope here; `apps/phone/ARCHITECTURE.md` covers it.
+| `sync.ardia.dev` (or a self-hosted relay URL) | Optional Ardia Sync Relay: carries end-to-end encrypted `NNS1` sync ops, snapshots and device-key authentication over HTTPS and WebSocket; sees only random chain/scope/device tags, timing, blob sizes and IPs | `reqwest` (HTTPS) + `tungstenite` with `rustls` (WSS) | Honors `HTTP_PROXY`/`HTTPS_PROXY` env vars for HTTPS | Sync skips private windows | App-wide | Per-device Ed25519 signature (no cookies, no Ardia account) | Only when you turn on Sync and choose Ardia Sync Relay | Turn off Sync or switch to a local folder in Settings › General › Sync | `crates/ardia-sync/src/relay.rs`, `apps/sync-relay/src/http.rs` |
+
+Folder-based sync makes no network request: it writes sealed files to a folder you pick and the folder's own service carries them
+(`packages/sync/sync.md`). When you choose the optional Ardia Sync Relay, only the host in the table above is contacted. The phone app (`apps/phone`) is out of scope here; `apps/phone/ARCHITECTURE.md` covers it.
 
 ### Private windows and other profiles
 

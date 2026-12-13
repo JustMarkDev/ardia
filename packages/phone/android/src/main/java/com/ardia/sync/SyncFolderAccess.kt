@@ -20,6 +20,10 @@ sealed interface SyncFolderLocation {
     data class Drive(val account: String, override val name: String = "Google Drive") : SyncFolderLocation
 
     @Serializable
+    @SerialName("relay")
+    data class Relay(val url: String = RelaySyncClient.DEFAULT_URL, override val name: String = "Ardia Sync Relay") : SyncFolderLocation
+
+    @Serializable
     @SerialName("tree")
     data class Tree(val treeUri: String, val subfolder: String?, override val name: String) : SyncFolderLocation
 }
@@ -30,6 +34,8 @@ sealed interface SyncFolderPick {
     data class Tree(val treeUri: String) : SyncFolderPick
 
     data class Drive(val account: String) : SyncFolderPick
+
+    data class Relay(val url: String = RelaySyncClient.DEFAULT_URL) : SyncFolderPick
 }
 
 class SyncFolderGrant(val storage: SyncStorage, val location: SyncFolderLocation)

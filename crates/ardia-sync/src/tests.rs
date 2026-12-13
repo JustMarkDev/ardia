@@ -1355,3 +1355,360 @@ fn a_legacy_icloud_folder_counts_as_chosen_only_when_it_holds_sync_data() {
         assert!(populated.has_sync_data, "{name}");
     }
 }
+
+#[cfg(unix)]
+#[derive(Default)]
+struct KeyFaults {
+    relay_key_unsaved: std::sync::atomic::AtomicBool,
+    entropy_unsaved: std::sync::atomic::AtomicBool,
+    relay_key_unreadable: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(unix)]
+struct FaultyKeys {
+    files: FileKeyStore,
+    faults: Arc<KeyFaults>,
+}
+
+#[cfg(unix)]
+impl FaultyKeys {
+    fn set(fault: &std::sync::atomic::AtomicBool) -> bool {
+        fault.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+#[cfg(unix)]
+impl KeyStore for FaultyKeys {
+    fn load(&self, account: &str) -> Option<zeroize::Zeroizing<Vec<u8>>> {
+        self.load_checked(account).ok().flatten()
+    }
+
+    fn load_checked(&self, account: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
+        if account.starts_with("relay-") && Self::set(&self.faults.relay_key_unreadable) {
+            return Err("the key store is locked".to_owned());
+        }
+        self.files.load_checked(account)
+    }
+
+    fn save(&self, secret: &[u8], account: &str) -> bool {
+        let refused = if account.starts_with("relay-") {
+            &self.faults.relay_key_unsaved
+        } else {
+            &self.faults.entropy_unsaved
+        };
+        !Self::set(refused) && self.files.save(secret, account)
+    }
+
+    fn delete(&self, account: &str) {
+        self.files.delete(account);
+    }
+}
+
+#[cfg(unix)]
+fn relay_mac(name: &str) -> (Mac, Arc<KeyFaults>) {
+    let _quiet = ardia_telemetry::test_client::quiet_unless_counting();
+    let (data, store) = (tmp(), fresh_store(name));
+    let faults = Arc::new(KeyFaults::default());
+    let keys = Box::new(FaultyKeys {
+        files: FileKeyStore::new(data.path()),
+        faults: faults.clone(),
+    });
+    let engine = engine_on(data.path(), store.clone(), Arc::new(RealFs), keys, name);
+    let mac = Mac {
+        engine,
+        store,
+        data,
+        name: name.to_owned(),
+        _quiet,
+    };
+    (mac, faults)
+}
+
+#[cfg(unix)]
+fn stored_keys(m: &Mac) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(m.data.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("sync-key-"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[cfg(unix)]
+#[test]
+fn a_relay_setup_that_fails_leaves_no_key_and_no_relay_membership() {
+    use super::relay::stub::StubRelay;
+    use std::sync::atomic::Ordering;
+    let stub = StubRelay::start();
+    let location = ardia_state::sync_api::relay_location(&stub.url);
+
+    let (starting, faults) = relay_mac("MacBook Pro");
+    faults.relay_key_unsaved.store(true, Ordering::Release);
+    assert!(matches!(
+        starting.engine.turn_on(&location),
+        Err(TurnOnError::Folder(_))
+    ));
+    assert!(!starting.engine.enabled());
+    assert!(starting.engine.recovery_words().is_none());
+    assert_eq!(stored_keys(&starting), Vec::<String>::new());
+    assert!(stub.seen("POST", "/bootstrap").is_empty());
+
+    let (first, _) = relay_mac("Mac mini");
+    first.engine.turn_on(&location).unwrap();
+    let (joining, faults) = relay_mac("Linux Workstation");
+    faults.entropy_unsaved.store(true, Ordering::Release);
+    assert_eq!(
+        joining.engine.enter_phrase(&location, &first.words()),
+        Err(PhraseProblem::Keychain)
+    );
+    let left: Vec<String> = stub
+        .seen("DELETE", "")
+        .into_iter()
+        .filter(|seen| seen.path.contains("/devices/"))
+        .map(|seen| seen.headers["x-ardia-device"].clone())
+        .collect();
+    let enrolled: Vec<String> = stub
+        .seen("POST", "/recover")
+        .iter()
+        .map(|seen| {
+            let body: Value = serde_json::from_slice(&seen.body).unwrap();
+            body["device_id"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(enrolled.len(), 1);
+    assert_eq!(left, enrolled);
+    assert_eq!(stored_keys(&joining), Vec::<String>::new());
+    assert!(joining.engine.relay_clients.lock().is_empty());
+    first.engine.stop(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_relay_outage_keeps_profile_edits_and_never_reads_the_address_as_a_folder() {
+    use super::relay::{RelayError, stub::StubRelay};
+    use std::sync::atomic::Ordering;
+    let stub = StubRelay::start();
+    let location = ardia_state::sync_api::relay_location(&stub.url);
+    let (a, faults) = relay_mac("MacBook Pro");
+    a.engine.turn_on(&location).unwrap();
+    a.cycles(2);
+    assert_eq!(a.state(), SyncState::Updated);
+    let scope = super::profile_scope(&a.engine.doc.lock().profiles["default"].sync_id);
+    let journalled = |m: &Mac| {
+        let inner = m.engine.inner.lock();
+        inner.scopes[&scope].journal.as_ref().map_or(0, Vec::len)
+    };
+    assert_eq!(journalled(&a), 0);
+
+    a.engine.relay_clients.lock().clear();
+    faults.relay_key_unreadable.store(true, Ordering::Release);
+    let hellos = stub.seen("GET", "/hello").len();
+    a.cycles(1);
+    let shown = a.engine.published().status;
+    assert_eq!(shown.state, SyncState::Offline);
+    assert_eq!(shown.error, Some(RelayError::Credentials.to_string()));
+    assert_eq!(stub.seen("GET", "/hello").len(), hellos);
+    faults.relay_key_unreadable.store(false, Ordering::Release);
+    a.cycles(1);
+    assert_eq!(a.state(), SyncState::Updated);
+    assert_eq!(stub.seen("GET", "/hello").len(), hellos + 1);
+
+    stub.go_offline();
+    let tab = add_tab(&a, "https://ardia.dev/pinned-while-offline");
+    a.store
+        .dispatch(Action::SetPin {
+            tab,
+            pin: Some(TabPin::TILE),
+        })
+        .unwrap();
+    a.cycles(1);
+    let shown = a.engine.published().status;
+    assert_eq!(shown.state, SyncState::Offline);
+    assert_eq!(shown.error, Some(RelayError::Unavailable.to_string()));
+    assert!(journalled(&a) > 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn stopping_relay_sync_drops_its_stream_and_keys_and_queues_no_chain_delete() {
+    use super::relay::stub::StubRelay;
+    let stub = StubRelay::start();
+    let location = ardia_state::sync_api::relay_location(&stub.url);
+    let (a, _) = relay_mac("MacBook Pro");
+    a.engine.turn_on(&location).unwrap();
+    a.cycles(1);
+    let device = a.dev_id();
+    a.engine.ensure_relay_stream();
+    assert!(a.engine.relay_stream.lock().is_some());
+    let mut kept = [
+        format!("sync-key-{device}"),
+        format!("sync-key-relay-ed25519-{device}"),
+    ];
+    kept.sort();
+    assert_eq!(stored_keys(&a), kept);
+    assert_eq!(a.engine.stop_checked(true), Ok(()));
+    assert!(a.engine.relay_stream.lock().is_none());
+    assert!(a.engine.relay_clients.lock().is_empty());
+    assert_eq!(stored_keys(&a), Vec::<String>::new());
+    let head = a.engine.inner.lock().writer.head().unwrap();
+    let deletes_a_chain = |listed: &super::store::Listed| {
+        matches!(listed.effect, super::store::Effect::DeleteChain { .. })
+    };
+    assert!(!head.effects.iter().any(deletes_a_chain));
+    let revoked = stub.seen("DELETE", "");
+    assert!(!revoked.iter().any(|seen| seen.path.contains("/devices/")));
+}
+
+#[cfg(unix)]
+#[test]
+fn choosing_ardia_sync_reports_what_was_saved() {
+    let folder = tmp();
+    let a = mac("MacBook Pro");
+    let relay = ardia_state::sync_api::relay_location(ardia_state::sync_api::DEFAULT_RELAY_URL);
+    assert_eq!(a.engine.choose_relay(None), Ok(relay.clone()));
+    assert_eq!(a.engine.doc.lock().folder, Some(relay));
+    assert!(
+        a.engine
+            .choose_relay(Some("http://localhost:80@relay.example".into()))
+            .is_err()
+    );
+    let syncing = a.turn_on_dir(folder.path());
+    assert!(a.engine.choose_relay(None).is_err());
+    assert!(a.engine.set_folder("/elsewhere").is_err());
+    assert_eq!(a.engine.doc.lock().folder, Some(syncing));
+    a.engine.stop(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_device_is_marked_removed_only_once_the_relay_revoked_it() {
+    use super::relay::stub::{Reply, StubRelay};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let unanswered = Arc::new(AtomicBool::new(true));
+    let dropping = unanswered.clone();
+    let stub = StubRelay::scripted(move |seen| {
+        (seen.method == "DELETE"
+            && seen.path.contains("/devices/")
+            && dropping.load(Ordering::Acquire))
+        .then_some(Reply::Hang)
+    });
+    let location = ardia_state::sync_api::relay_location(&stub.url);
+    let (a, _) = relay_mac("MacBook Pro");
+    let (b, _) = relay_mac("Linux Workstation");
+    a.engine.turn_on(&location).unwrap();
+    a.cycles(1);
+    b.engine.enter_phrase(&location, &a.words()).unwrap();
+    cycle(&[&b, &a, &b, &a]);
+    let other = b.dev_id();
+    assert_eq!(a.devs(), 2);
+
+    assert!(!a.engine.remove_device(&other));
+    assert_eq!(a.devs(), 2);
+    unanswered.store(false, Ordering::Release);
+    assert!(a.engine.remove_device(&other));
+    assert_eq!(a.devs(), 1);
+    b.engine.stop(false);
+    a.engine.stop(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_edit_made_while_a_cycle_runs_gets_its_own_follow_up() {
+    let folder = tmp();
+    let a = mac("MacBook Pro");
+    a.turn_on_dir(folder.path());
+    let due_after = |note: &dyn Fn()| {
+        {
+            let mut schedule = a.engine.schedule.lock();
+            schedule.due = None;
+            schedule.running = true;
+        }
+        note();
+        let mut schedule = a.engine.schedule.lock();
+        schedule.running = false;
+        schedule.due.take().is_some()
+    };
+    assert!(due_after(&|| a.engine.note_store_edit()));
+    assert!(!due_after(&|| {
+        ardia_state::sync_writes::from_sync(|| a.engine.note_store_edit())
+    }));
+    a.engine.stop(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn relay_two_devices_sync_instantly_over_live_relay() {
+    let Ok(url) = std::env::var("ARDIA_TEST_RELAY_URL") else {
+        return;
+    };
+    let loc = ardia_state::sync_api::relay_location(&url);
+    let a = mac("MacBook Pro");
+    let b = mac("Linux Workstation");
+
+    a.engine.turn_on(&loc).expect("turn_on on live relay");
+    a.store
+        .dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("appearance", "dark"),
+            from_sync: false,
+        })
+        .unwrap();
+    let _tab = add_tab(&a, "https://ardia.dev/relay-live-e2e");
+    a.cycles(2);
+
+    b.engine
+        .enter_phrase(&loc, &a.words())
+        .expect("enter_phrase on live relay");
+    b.cycles(2);
+    a.cycles(1);
+    b.cycles(1);
+
+    assert_eq!(
+        b.store.snapshot().settings.appearance,
+        ardia_state::settings::Appearance::Dark,
+        "Device B must receive initial synced settings from Device A over live relay"
+    );
+
+    b.engine.start_loop();
+    let b_keys = b.engine.keys.keys().expect("B keys");
+    let b_id = b.dev_id();
+    let b_relay = b
+        .engine
+        .relay_for(&url, &b_keys, &b_id)
+        .expect("B relay client");
+    wait_until(
+        || b_relay.ws_connected(),
+        "Device B must establish a live WebSocket subscription before publishing",
+    );
+    thread::sleep(Duration::from_millis(150));
+
+    let started = Instant::now();
+    a.store
+        .dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("appearance", "light"),
+            from_sync: false,
+        })
+        .unwrap();
+    a.cycles(1);
+
+    wait_until(
+        || b.store.snapshot().settings.appearance == ardia_state::settings::Appearance::Light,
+        "Device B must wake from live WebSocket and apply appearance=light without manual cycle",
+    );
+    let elapsed_ms = started.elapsed().as_millis();
+    eprintln!(
+        "LIVE_RELAY_SYNC_ENGINE_E2E_OK: Device A -> Relay WS -> Device B applied in {elapsed_ms} ms"
+    );
+    assert!(
+        elapsed_ms < 5_000,
+        "live relay sync should apply in under 5s, took {elapsed_ms}ms"
+    );
+
+    assert!(a.engine.remove_device(&b_id), "revoke Device B on relay");
+    assert!(
+        matches!(b_relay.hello(), Err(super::relay::RelayError::Unauthorized)),
+        "relay must reject revoked Device B with 401 Unauthorized"
+    );
+    b.engine.stop(false);
+    a.engine.stop(false);
+}

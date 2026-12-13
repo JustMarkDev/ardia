@@ -498,6 +498,7 @@ pub fn main() {
             "launch-tabs-unloaded",
             settings::shoot_a_launch_with_tabs_kept_unloaded,
         ),
+        ("settings-sync", settings::shoot_settings_sync_location),
         (
             "classic-tabs-toggle",
             edge_reveal::film_classic_tabs_hiding_and_showing,

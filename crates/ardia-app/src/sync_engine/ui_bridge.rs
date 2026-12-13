@@ -536,9 +536,7 @@ fn watch_store(coordinator: &AppCoordinator, engine: &Arc<SyncEngine>) {
                     engine.host().quitting(),
                 );
                 engine.record_open_tab_closes(&closes);
-                let edited = update.changes.topics.intersects(
-                    Topics::BOOKMARKS | Topics::SETTINGS | Topics::PROFILES | Topics::GROUPS,
-                );
+                let edited = update.changes.topics.intersects(engine.store_edit_topics());
                 if edited {
                     engine.note_store_edit();
                 }
@@ -561,12 +559,10 @@ pub fn status(coordinator: &AppCoordinator) -> SyncStatus {
     } else {
         (SyncFolderState::Reachable, published.folder.is_some())
     };
-    let (probed_state, folder_exists) = if published
-        .folder
-        .as_deref()
-        .and_then(ardia_ui::sync_api::google_drive_account)
-        .is_some()
-    {
+    let (probed_state, folder_exists) = if published.folder.as_deref().is_some_and(|folder| {
+        ardia_ui::sync_api::google_drive_account(folder).is_some()
+            || ardia_ui::sync_api::relay_url(folder).is_some()
+    }) {
         if published.status.data_missing {
             (SyncFolderState::Missing, false)
         } else if published.status.state == ardia_ui::sync_api::SyncState::Offline {

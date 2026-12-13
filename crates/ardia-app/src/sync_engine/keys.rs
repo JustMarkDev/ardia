@@ -25,6 +25,17 @@ impl KeyStore for KeychainKeyStore {
         generic_password(options).ok().map(Zeroizing::new)
     }
 
+    fn load_checked(&self, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        use security_framework::passwords::{PasswordOptions, generic_password};
+        const ITEM_NOT_FOUND: i32 = -25300;
+        let options = PasswordOptions::new_generic_password(&self.service, account);
+        match generic_password(options) {
+            Ok(found) => Ok(Some(Zeroizing::new(found))),
+            Err(problem) if problem.code() == ITEM_NOT_FOUND => Ok(None),
+            Err(problem) => Err(problem.to_string()),
+        }
+    }
+
     fn save(&self, secret: &[u8], account: &str) -> bool {
         use security_framework::access_control::{ProtectionMode, SecAccessControl};
         use security_framework::passwords::{PasswordOptions, set_generic_password_options};
@@ -63,6 +74,10 @@ impl KeyStore for SecretServiceKeyStore {
             .inspect_err(|problem| log::warn!("[sync] the sync key couldn't be read: {problem}"))
             .ok()
             .flatten()
+    }
+
+    fn load_checked(&self, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        self.lookup(account)
     }
 
     fn save(&self, secret: &[u8], account: &str) -> bool {
@@ -118,6 +133,10 @@ impl KeyStore for SealedKeyStore {
             .inspect_err(|problem| log::warn!("[sync] the sync key couldn't be read: {problem}"))
             .ok()
             .flatten()
+    }
+
+    fn load_checked(&self, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        self.lookup(account)
     }
 
     fn save(&self, secret: &[u8], account: &str) -> bool {
@@ -214,12 +233,14 @@ impl AdoptingKeyStore {
 #[cfg(any(target_os = "linux", windows, test))]
 impl KeyStore for AdoptingKeyStore {
     fn load(&self, account: &str) -> Option<Zeroizing<Vec<u8>>> {
-        let secure = self
-            .secure
-            .lookup(account)
+        self.load_checked(account)
             .inspect_err(|problem| log::warn!("[sync] the sync key couldn't be read: {problem}"))
-            .ok()?;
-        if let Some(found) = secure {
+            .ok()
+            .flatten()
+    }
+
+    fn load_checked(&self, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        if let Some(found) = self.secure.lookup(account)? {
             if self
                 .legacy
                 .load(account)
@@ -227,9 +248,11 @@ impl KeyStore for AdoptingKeyStore {
             {
                 self.legacy.delete(account);
             }
-            return Some(found);
+            return Ok(Some(found));
         }
-        let legacy = self.legacy.load(account)?;
+        let Some(legacy) = self.legacy.load_checked(account)? else {
+            return Ok(None);
+        };
         let adopted = self.secure.save(&legacy, account)
             && self
                 .secure
@@ -240,7 +263,7 @@ impl KeyStore for AdoptingKeyStore {
         } else {
             log::warn!("[sync] the sync key couldn't move into the system's secret store yet");
         }
-        Some(legacy)
+        Ok(Some(legacy))
     }
 
     fn save(&self, secret: &[u8], account: &str) -> bool {
@@ -443,6 +466,32 @@ mod tests {
         let adopting = AdoptingKeyStore::new(Box::new(Refusing { read_fails: true }), dir.path());
         assert!(adopting.load("DEVICE3").is_none());
         assert_eq!(legacy.load("DEVICE3").unwrap().as_slice(), &[4u8; 32]);
+    }
+
+    #[test]
+    fn a_relay_device_key_is_made_only_when_none_is_stored() {
+        use crate::sync_engine::relay::{Relay, RelayError};
+        let dir = tempfile::tempdir().unwrap();
+        let unreadable = AdoptingKeyStore::new(Box::new(Refusing { read_fails: true }), dir.path());
+        assert!(matches!(
+            Relay::load_or_create_device_key(&unreadable, "DEVICE1"),
+            Err(RelayError::Credentials)
+        ));
+        let files = FileKeyStore::new(dir.path());
+        assert!(files.save(&[7u8; 5], "relay-ed25519-DEVICE2"));
+        assert!(matches!(
+            Relay::load_or_create_device_key(&files, "DEVICE2"),
+            Err(RelayError::Credentials)
+        ));
+        assert_eq!(
+            files.load("relay-ed25519-DEVICE2").unwrap().as_slice(),
+            &[7u8; 5]
+        );
+        let made = Relay::load_or_create_device_key(&files, "DEVICE3").unwrap();
+        let kept = Relay::load_or_create_device_key(&files, "DEVICE3").unwrap();
+        assert_eq!(made.to_bytes(), kept.to_bytes());
+        assert!(Relay::device_key_gone(&files, "DEVICE3"));
+        assert!(files.load("relay-ed25519-DEVICE3").is_none());
     }
 
     fn earlier_app_key(dir: &Path, account: &str, secret: &[u8], test_instance: bool) -> PathBuf {

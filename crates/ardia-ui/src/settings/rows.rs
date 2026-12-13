@@ -764,9 +764,9 @@ pub const ROWS: &[Row] = &[
     row("general.filterLists", General, "Content blocking", "Filter lists", Link(Act::Command(crate::settings::general_subpages::OPEN_FILTER_LISTS)))
         .explains("Extra filter lists for the blocker.")
         .keys("filter lists annoyances malware regional ad block settings custom filter list allowlist exceptions hidden elements"),
-    row("general.sync", General, "Sync", "Sync", Control::Custom(C::SyncSection))
-        .explains("Keep your profiles, tabs and settings the same on every Mac.")
-        .keys("icloud drive recovery phrase devices turn on sync end to end encrypted sync folder dropbox what syncs unpinned tabs open tabs data types computers macs remove device"),
+    row("general.sync", General, "Sync", "Ardia Sync", Control::Custom(C::SyncSection))
+        .explains("Keep your profiles, tabs and settings the same on every device.")
+        .keys("icloud drive ardia relay sync relay recovery phrase devices turn on sync end to end encrypted sync folder dropbox what syncs unpinned tabs open tabs data types computers macs remove device"),
     row("general.syncFolder", General, "Sync", "Sync folder", Control::Custom(C::SyncSectionPart))
         .keys("icloud drive dropbox folder")
         .when(When::SyncOn, "Turn on Sync to use this"),

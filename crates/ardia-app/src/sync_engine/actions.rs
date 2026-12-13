@@ -84,10 +84,10 @@ pub fn run(engine: &ActionContext, action: SyncAction) -> SyncAnswer {
         SyncAction::ChooseFolder => {
             let current = engine.published().folder;
             let picked = platform::choose_folder(engine, current);
-            if let Some(path) = picked.as_ref() {
-                engine.set_folder(path);
+            match picked.as_deref().map(|path| engine.set_folder(path)) {
+                Some(Err(problem)) => SyncAnswer::Failed(problem),
+                _ => SyncAnswer::Path(picked),
             }
-            SyncAnswer::Path(picked)
         }
         SyncAction::ChooseGoogleDrive { cleanup } => {
             match engine.choose_google_drive(cleanup, platform::open_url) {
@@ -95,10 +95,14 @@ pub fn run(engine: &ActionContext, action: SyncAction) -> SyncAnswer {
                 Err(error) => SyncAnswer::Failed(error),
             }
         }
-        SyncAction::SetFolder(path) => {
-            engine.set_folder(&path);
-            SyncAnswer::Done
-        }
+        SyncAction::ChooseRelay { url } => match engine.choose_relay(url) {
+            Ok(location) => SyncAnswer::Path(Some(location)),
+            Err(error) => SyncAnswer::Failed(error),
+        },
+        SyncAction::SetFolder(path) => match engine.set_folder(&path) {
+            Ok(()) => SyncAnswer::Done,
+            Err(problem) => SyncAnswer::Failed(problem),
+        },
         SyncAction::FolderInfo(path) => SyncAnswer::Folder(engine.folder_answer(path)),
         SyncAction::AddRemoteProfile(sync_id) => {
             SyncAnswer::Flag(engine.add_remote_profile(&sync_id).is_some())
@@ -188,7 +192,8 @@ pub fn run(engine: &ActionContext, action: SyncAction) -> SyncAnswer {
             .is_some(),
         ),
         SyncAction::RevealFolder(path)
-            if ardia_ui::sync_api::google_drive_account(&path).is_some() =>
+            if ardia_ui::sync_api::google_drive_account(&path).is_some()
+                || ardia_ui::sync_api::relay_url(&path).is_some() =>
         {
             SyncAnswer::Done
         }

@@ -35,9 +35,12 @@ import { pagePath } from "../data/site";
   </p>
   <h3>Sync</h3>
   <p>
-    If you turn on sync, your data is locked with a key only your devices hold and stored in a place you pick, such as your
-    own cloud drive. We never receive it and couldn't read it if we did. The storage provider you pick handles it under its
-    own privacy policy.
+    Sync is off until you turn it on. Your data is end-to-end encrypted with keys only your devices hold. By default, Sync uses
+    the <strong>Ardia Sync Relay</strong> (servers we run ourselves, which receive only opaque ciphertext, a random sync ID,
+    device count, request timing, sizes and IP addresses — never your keys, sites, tabs, bookmarks or passwords). You can also
+    choose a folder of your own such as iCloud Drive or another cloud drive from the More menu, in which case we never receive
+    it at all and your storage provider handles it under its own privacy policy. Removing a device revokes its relay access
+    immediately and stops it from receiving anything new, though it cannot erase data already stored locally on that device.
   </p>
   <h3>Crash reports and usage stats (optional)</h3>
   <p>
@@ -135,7 +138,8 @@ import { pagePath } from "../data/site";
   <h2>How long we keep it</h2>
   <p>
     Website recordings: 30 days. Error logs: about 90 days. Anonymous usage and speed stats: as long as they're useful for
-    spotting trends. Emails you send us: as long as we need them to help you.
+    spotting trends. Emails you send us: as long as we need them to help you. Encrypted sync relay chains with no active
+    devices: up to 365 days, or deleted immediately when you choose Delete Sync Data.
   </p>
 
   <h2>Your choices and rights</h2>

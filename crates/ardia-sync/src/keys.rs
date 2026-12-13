@@ -40,6 +40,9 @@ pub fn hex_decode(text: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
 
 pub trait KeyStore: Send + Sync {
     fn load(&self, account: &str) -> Option<Zeroizing<Vec<u8>>>;
+    fn load_checked(&self, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        Ok(self.load(account))
+    }
     fn save(&self, secret: &[u8], account: &str) -> bool;
     fn delete(&self, account: &str);
 }
@@ -66,6 +69,15 @@ impl KeyStore for FileKeyStore {
             .ok()
             .flatten()
             .map(Zeroizing::new)
+    }
+
+    fn load_checked(&self, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        let path = self
+            .path(account)
+            .ok_or_else(|| "invalid sync key account".to_owned())?;
+        crate::store::durable::read_capped(&path, MAX_KEY_FILE)
+            .map(|found| found.map(Zeroizing::new))
+            .map_err(|problem| problem.to_string())
     }
 
     fn save(&self, secret: &[u8], account: &str) -> bool {
