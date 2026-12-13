@@ -117,7 +117,7 @@ std::variant<base::Value, Failure> CompleteBlockerCall(const BlockerRequest& req
 bool RetriableBridgeError(std::string_view error);
 bool ValidBundledVersion(std::string_view version);
 
-inline constexpr std::string_view kExtensionId = "fajbdaomknpkicfjcpipdmcpoamdmilh";
+inline constexpr std::string_view kExtensionId = "blockjmkbacgjkknlgpkjjiijinjdanf";
 inline constexpr std::string_view kBridgePage = "ardia-linux-bridge.html";
 inline constexpr std::string_view kUnavailableCode = "ERR_CONTENT_BLOCKER_UNAVAILABLE";
 

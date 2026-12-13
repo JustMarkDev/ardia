@@ -1,9 +1,7 @@
-use std::ffi::OsString;
-use std::sync::Arc;
+use std::{ffi::OsString, sync::Arc};
 
 use ardia_engine::{BrowserEngine, MockBrowserEngine};
-use ardia_state::persistence::documents;
-use ardia_state::persistence::session::SessionSource;
+use ardia_state::persistence::{documents, session::SessionSource};
 use ardia_state::{BrowserStore, DataDir};
 use futures::channel::mpsc::unbounded;
 
@@ -702,6 +700,7 @@ fn run_standalone(
         ardia_engine::macos::platform::install_background_guard()?;
     }
     if !engine.is_started() {
+        crate::content_blocker::migrate_legacy_storage(&config.chromium_data_dir());
         engine.run_with_args(&config.launch_options().to_args())?;
     }
     if let Some(adoption) = adoption
@@ -987,6 +986,7 @@ mod chromium {
                 match own_profile(&config, &engine_for_profile) {
                     Ok((coordinator, booted)) => {
                         crate::native_messaging::sync_at_launch(user_data_dir);
+                        crate::content_blocker::migrate_legacy_storage(user_data_dir);
                         let drained = coordinator.clone();
                         engine_for_profile.on_shutdown_will_begin(|session_ending| {
                             super::arm_shutdown_watchdog(super::drain_budget(session_ending));

@@ -142,7 +142,7 @@
 +namespace {
 +
 +bool IsArdiaLinuxContentBlocker(const extensions::ExtensionId& extension_id) {
-+  return extension_id == "fajbdaomknpkicfjcpipdmcpoamdmilh";
++  return extension_id == "blockjmkbacgjkknlgpkjjiijinjdanf";
 +}
 +
 +}

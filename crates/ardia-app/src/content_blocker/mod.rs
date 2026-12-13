@@ -1,4 +1,5 @@
 pub mod menu_pick;
+pub mod migration;
 pub mod pick;
 pub mod scripts;
 
@@ -12,16 +13,20 @@ use ardia_engine::{
     EngineEvent, EngineProfileId, EngineResult, EngineTabId, EngineWindowId, OpenTab,
     ProfileCommand, Rect, Reply, TabCommand, WindowCommand,
 };
-use ardia_state::windows::{Toast, ToastKind};
-use ardia_state::{Action, ProfileId, TabId};
-use ardia_ui::host_data::HostTopics;
+use ardia_state::{
+    Action, ProfileId, TabId,
+    windows::{Toast, ToastKind},
+};
 use ardia_ui::site::model::{
     BlockerList, BlockerStats, ContentBlockerCommand, ContentBlockerView, HiddenElement,
     HiddenList, covers_host, hiding_host, parse_hiding_filter,
 };
-use ardia_ui::{HostCommand, UiHost as _};
+use ardia_ui::{HostCommand, UiHost as _, host_data::HostTopics};
 use futures::channel::oneshot;
 use serde_json::{Value, json};
+
+pub use migration::migrate_legacy_storage;
+pub use scripts::{is_blocked_page, opens_behind};
 
 use crate::coordinator::AppCoordinator;
 use scripts::{PickerKeys, PickerOp};
@@ -110,15 +115,6 @@ impl BlockerBook {
             self.default_profile = None;
         }
     }
-}
-
-pub fn is_blocked_page(url: &str) -> bool {
-    url.strip_prefix(scripts::origin_of(scripts::EXTENSION_ID).as_str())
-        .is_some_and(|rest| rest.starts_with("document-blocked.html"))
-}
-
-pub fn opens_behind(disposition: &str, url: &str) -> bool {
-    matches!(disposition, "foreground_tab" | "popup") && is_blocked_page(url)
 }
 
 pub fn bundled_extension_in(resources: &Path) -> Option<PathBuf> {

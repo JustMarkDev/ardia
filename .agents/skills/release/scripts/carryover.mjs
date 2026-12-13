@@ -2,7 +2,7 @@ import { execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { UBO_ID, launch, listenerPids, sleep } from "../../../../scripts/lib/instance.mjs";
+import { launch, listenerPids, sleep, uboIdOf } from "../../../../scripts/lib/instance.mjs";
 
 const [phase, app, home, port, origin, extra, out] = process.argv.slice(2);
 const here = path.dirname(new URL(import.meta.url).pathname);
@@ -88,6 +88,7 @@ async function inPage(urlPart, expression) {
   }
   return `(no page ${urlPart})`;
 }
+const UBO_ID = uboIdOf(app);
 const window = `Object.keys(ac.store.getState().windows)[0]`;
 function completeUboRead(value) {
   return typeof value?.filters === "string" && typeof value.filtersOn === "boolean"

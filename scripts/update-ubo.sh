@@ -3,9 +3,13 @@ set -euo pipefail
 
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 pin="$root/packages/ardiacore/scripts/ubo.sh"
-repo="gorhill/uBlock"
+gpui_pin="$root/crates/ardia-app/resources/ubo.sh"
+repo="$(sed -n 's/^UBO_REPO="\(.*\)"$/\1/p' "$pin")"
+repo="${repo:-imputnet/uBlock}"
 current="$(sed -n 's/^UBO_VERSION="\(.*\)"$/\1/p' "$pin")"
+gpui_current="$(sed -n 's/^UBO_VERSION="\(.*\)"$/\1/p' "$gpui_pin")"
 [ -n "$current" ] || { echo "error: no UBO_VERSION in $pin" >&2; exit 1; }
+[ -n "$gpui_current" ] || { echo "error: no UBO_VERSION in $gpui_pin" >&2; exit 1; }
 
 release="$(curl -fsSL --retry 3 -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$repo/releases/latest")"
 read -r latest url digest < <(python3 -I -c '
@@ -19,12 +23,16 @@ digest = (a.get("digest") or "").removeprefix("sha256:")
 print(r["tag_name"], a["browser_download_url"], digest or "-")
 ' <<< "$release")
 
-if [ "$latest" = "$current" ]; then
+if [ "$latest" = "$current" ] && [ "$latest" = "$gpui_current" ]; then
   echo "uBO $current is the latest release"
   "$root/packages/ardiacore/scripts/ubo.sh"
   exit 0
 fi
-if [ "$(printf '%s\n%s\n' "$current" "$latest" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)" != "$latest" ]; then
+if ! python3 -I -c '
+import re, sys
+key = lambda v: tuple(int(p) for p in re.split(r"[.-]", v))
+sys.exit(0 if key(sys.argv[3]) >= key(sys.argv[1]) and key(sys.argv[3]) >= key(sys.argv[2]) else 1)
+' "$current" "$gpui_current" "$latest"; then
   echo "error: the latest release ($latest) is older than the pinned $current" >&2
   exit 1
 fi
@@ -44,7 +52,7 @@ sha="$(shasum -a 256 "$zip.part" | cut -d' ' -f1)"
 unzip -p "$zip.part" uBlock0.chromium/manifest.json | python3 -I -c '
 import json, sys
 m = json.load(sys.stdin)
-want = sys.argv[1]
+want = sys.argv[1].split("-", 1)[0]
 problems = []
 if m.get("version") != want: problems.append("version %r, not %r" % (m.get("version"), want))
 if m.get("manifest_version") != 2: problems.append("not MV2")
@@ -54,9 +62,15 @@ if problems: sys.exit("error: manifest.json: " + "; ".join(problems))
 mv "$zip.part" "$zip"
 
 old_pin="$(cat "$pin")"
-restore_pin() { printf '%s\n' "$old_pin" > "$pin"; echo "error: uBO $latest didn't install; the pin stays at $current" >&2; exit 1; }
-sed -i '' "s/^UBO_VERSION=\".*\"$/UBO_VERSION=\"$latest\"/; s/^UBO_SHA256=\".*\"$/UBO_SHA256=\"$sha\"/" "$pin"
+old_gpui_pin="$(cat "$gpui_pin")"
+restore_pin() {
+  printf '%s\n' "$old_pin" > "$pin"
+  printf '%s\n' "$old_gpui_pin" > "$gpui_pin"
+  echo "error: uBO $latest didn't install; the pin stays at $current" >&2
+  exit 1
+}
+sed -i '' "s/^UBO_VERSION=\".*\"$/UBO_VERSION=\"$latest\"/; s/^UBO_SHA256=\".*\"$/UBO_SHA256=\"$sha\"/" "$pin" "$gpui_pin" || restore_pin
 "$root/packages/ardiacore/scripts/ubo.sh" || restore_pin
-[ "$(cut -d- -f1 "$ubo/.version")" = "$latest" ] || restore_pin
+[ "$(sed 's/-[^-]*$//' "$ubo/.version")" = "$latest" ] || restore_pin
 echo "uBO $current -> $latest (sha256 $sha)"
-echo "Commit it: git add packages/ardiacore/scripts/ubo.sh && git commit -m \"Content blocker: uBlock Origin $latest\""
+echo "Commit it: git add packages/ardiacore/scripts/ubo.sh crates/ardia-app/resources/ubo.sh && git commit -m \"Content blocker: uBlock Origin $latest\""

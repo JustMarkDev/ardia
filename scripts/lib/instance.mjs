@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { createServer as createNetServer } from "node:net";
@@ -349,14 +350,31 @@ class Instance {
   output() { return existsSync(this.log) ? readFileSync(this.log, "utf8") : ""; }
 }
 
-export const UBO_ID = "fajbdaomknpkicfjcpipdmcpoamdmilh";
+export const UBO_ID = "blockjmkbacgjkknlgpkjjiijinjdanf";
+export const LEGACY_UBO_ID = "fajbdaomknpkicfjcpipdmcpoamdmilh";
+export const UBO_IDS = [UBO_ID, LEGACY_UBO_ID];
+
+export function uboIdOf(app) {
+  try {
+    const manifest = JSON.parse(readFileSync(join(app, "Contents/Resources/Extensions/ublock/manifest.json"), "utf8"));
+    if (typeof manifest.key === "string" && manifest.key) {
+      const digest = createHash("sha256").update(Buffer.from(manifest.key, "base64")).digest();
+      let id = "";
+      for (let i = 0; i < 16; i += 1) {
+        id += String.fromCharCode(97 + (digest[i] >> 4)) + String.fromCharCode(97 + (digest[i] & 0xf));
+      }
+      return id;
+    }
+  } catch {}
+  return UBO_ID;
+}
 
 export async function uboReady(port, { seconds = 90, until = Date.now() + seconds * 1000 } = {}) {
   const left = () => Math.max(1, until - Date.now());
   while (Date.now() < until) {
     const list = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(Math.min(5000, left())) })
       .then((r) => r.json(), () => []);
-    const background = list.find((t) => t.type === "background_page" && t.url.includes(UBO_ID));
+    const background = list.find((t) => t.type === "background_page" && UBO_IDS.some((id) => t.url.includes(id)));
     if (background) {
       const session = await devtools(background, { connectTimeout: left() }).catch(() => null);
       try {

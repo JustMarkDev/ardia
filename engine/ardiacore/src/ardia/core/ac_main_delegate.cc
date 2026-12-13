@@ -72,7 +72,7 @@ namespace {
 
 bool g_browser_started = false;
 
-constexpr char kBundledContentBlockerId[] = "fajbdaomknpkicfjcpipdmcpoamdmilh";
+constexpr char kBundledContentBlockerId[] = "blockjmkbacgjkknlgpkjjiijinjdanf";
 
 bool IsBundledComponentExtension(const extensions::ExtensionId& extension_id) {
   return extension_id == kBundledContentBlockerId;

@@ -1,12 +1,21 @@
 use serde_json::Value;
 
-pub const EXTENSION_ID: &str = "fajbdaomknpkicfjcpipdmcpoamdmilh";
+pub const EXTENSION_ID: &str = "blockjmkbacgjkknlgpkjjiijinjdanf";
 pub const OFF_DIRECTIVE: &str = "/^(?:ardia-blocking-off|)/";
 pub const PAGE_FILE: &str = "blank.html";
 pub const RELOAD_WAIT_MS: u64 = 4000;
 
 pub fn origin_of(extension_id: &str) -> String {
     format!("chrome-extension://{extension_id}/")
+}
+
+pub fn is_blocked_page(url: &str) -> bool {
+    url.strip_prefix(origin_of(EXTENSION_ID).as_str())
+        .is_some_and(|rest| rest.starts_with("document-blocked.html"))
+}
+
+pub fn opens_behind(disposition: &str, url: &str) -> bool {
+    matches!(disposition, "foreground_tab" | "popup") && is_blocked_page(url)
 }
 
 pub fn script_with(format: &str, args: &[Value]) -> String {
@@ -460,7 +469,7 @@ mod tests {
         );
         let wrapped = prelude(false, EXTENSION_ID, 1500, "null");
         assert!(wrapped.contains("const deadline = Date.now() + 1500;"));
-        assert!(wrapped.contains("\"chrome-extension://fajbdaomknpkicfjcpipdmcpoamdmilh\""));
+        assert!(wrapped.contains("\"chrome-extension://blockjmkbacgjkknlgpkjjiijinjdanf\""));
         assert!(wrapped.contains("const offDirective = \"/^(?:ardia-blocking-off|)/\";"));
         assert!(wrapped.contains("(null)), 'the call'"));
         assert!(!wrapped.contains('%'));

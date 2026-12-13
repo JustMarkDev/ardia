@@ -5116,7 +5116,7 @@ mod tests {
             .open_tab(
                 hidden,
                 OpenTab {
-                    url: "chrome-extension://fajbdaomknpkicfjcpipdmcpoamdmilh/blank.html".into(),
+                    url: "chrome-extension://blockjmkbacgjkknlgpkjjiijinjdanf/blank.html".into(),
                     profile,
                     foreground: true,
                     container: None,
@@ -5128,7 +5128,7 @@ mod tests {
         assert_eq!(native, 0x9000, "the page's host window is the hidden one");
         assert_eq!(
             args["url"],
-            json!("chrome-extension://fajbdaomknpkicfjcpipdmcpoamdmilh/blank.html")
+            json!("chrome-extension://blockjmkbacgjkknlgpkjjiijinjdanf/blank.html")
         );
         assert!(
             !host
@@ -6890,7 +6890,7 @@ mod tests {
             .open_tab(
                 hidden,
                 OpenTab {
-                    url: "chrome-extension://fajbdaomknpkicfjcpipdmcpoamdmilh/blank.html".into(),
+                    url: "chrome-extension://blockjmkbacgjkknlgpkjjiijinjdanf/blank.html".into(),
                     profile,
                     container: None,
                     foreground: true,

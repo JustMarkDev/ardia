@@ -1146,7 +1146,7 @@ mod tests {
         answer(
             &s.host,
             "profile.op loadComponentExtension",
-            json!({ "id": "fajbdaomknpkicfjcpipdmcpoamdmilh" }),
+            json!({ "id": "blockjmkbacgjkknlgpkjjiijinjdanf" }),
         );
         let path = r"C:\Program Files\Ardia\Resources\Extensions\ublock";
         assert_eq!(
@@ -1155,7 +1155,7 @@ mod tests {
                 .block()
                 .unwrap()
                 .as_deref(),
-            Some("fajbdaomknpkicfjcpipdmcpoamdmilh")
+            Some("blockjmkbacgjkknlgpkjjiijinjdanf")
         );
         assert_eq!(
             last(&s.host),
@@ -1219,7 +1219,7 @@ mod tests {
         answer(
             &s.host,
             "profile.op loadComponentExtension",
-            json!({ "id": "fajbdaomknpkicfjcpipdmcpoamdmilh" }),
+            json!({ "id": "blockjmkbacgjkknlgpkjjiijinjdanf" }),
         );
         s.host
             .answers_later
@@ -1234,7 +1234,7 @@ mod tests {
         s.host.answer_held();
         assert_eq!(
             reply.block().unwrap().as_deref(),
-            Some("fajbdaomknpkicfjcpipdmcpoamdmilh"),
+            Some("blockjmkbacgjkknlgpkjjiijinjdanf"),
             "the answer that comes after the call returned still reaches the app"
         );
     }
