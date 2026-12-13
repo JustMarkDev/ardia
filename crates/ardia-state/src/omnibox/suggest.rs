@@ -1,5 +1,6 @@
 mod groups;
 pub use groups::matching_groups;
+mod history;
 mod indexed_url;
 use indexed_url::{IndexedUrl, clip, words_of};
 

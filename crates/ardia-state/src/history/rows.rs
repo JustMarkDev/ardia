@@ -64,6 +64,30 @@ impl Rows {
         self.blocks.iter().flat_map(|b| b.iter().flatten())
     }
 
+    pub fn changed_since<'a>(&'a self, old: &Rows) -> Option<Vec<&'a HistoryEntry>> {
+        if self.slots != old.slots || self.len != old.len {
+            return None;
+        }
+        let mut changed = Vec::new();
+        for (block, seen) in self.blocks.iter().zip(&old.blocks) {
+            if Arc::ptr_eq(block, seen) {
+                continue;
+            }
+            for (row, was) in block.iter().zip(seen.iter()) {
+                match (row, was) {
+                    (None, None) => {}
+                    (Some(row), Some(was)) if row.url == was.url => {
+                        if row != was {
+                            changed.push(row);
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        Some(changed)
+    }
+
     fn position(&self, url: &str) -> Option<usize> {
         let k = key(url);
         let hash = self.hash.hash_one(k);

@@ -210,6 +210,10 @@ impl History {
         self.entries.get(url)
     }
 
+    pub fn changed_since<'a>(&'a self, old: &History) -> Option<Vec<&'a HistoryEntry>> {
+        self.entries.changed_since(&old.entries)
+    }
+
     pub fn record_visit(&mut self, url: &str, title: &str, favicon: Option<&str>, at: Millis) {
         if url.is_empty() || crate::omnibox::url::is_javascript_url(url) {
             return;
