@@ -16,7 +16,21 @@ function demoWasmProxy() {
   const attach = (middlewares) => {
     if (!wasmName || !expectedIntegrity) return;
     middlewares.use(async (req, res, next) => {
-      const path = (req.url ?? "").split("?")[0];
+      const rawUrl = req.url ?? "";
+      const qAt = rawUrl.indexOf("?");
+      const path = qAt >= 0 ? rawUrl.slice(0, qAt) : rawUrl;
+      const query = qAt >= 0 ? rawUrl.slice(qAt) : "";
+      if (path === "/demo") {
+        res.statusCode = 302;
+        res.setHeader("Location", `/demo/${query}`);
+        res.end();
+        return;
+      }
+      if (path === "/demo/") {
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.end(readFileSync(join(demoDir, "index.html")));
+        return;
+      }
       if (path !== `/demo/${wasmName}`) return next();
       if (existsSync(join(demoDir, wasmName))) return next();
       try {
