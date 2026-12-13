@@ -1,5 +1,7 @@
 mod chevron;
 pub(crate) mod folder_art;
+mod folder_icon;
+mod folder_motion;
 pub(crate) mod glyphs;
 pub(crate) mod motion;
 pub(crate) mod panel;
@@ -25,11 +27,13 @@ pub use folder_art::{FolderPalette, folder_art, folder_palette, group_tint};
 pub(crate) use chevron::CHEVRON_DRAWN;
 use chevron::Chevron;
 pub(crate) use chevron::disclosure;
+use folder_icon::ghost_folder_art;
+pub(crate) use folder_icon::{folder_or_icon, folder_or_icon_ajar, sidebar_folder};
 
 use crate::msg::{MenuTarget, Msg, RenameTarget};
 use crate::primitives::controls::IconButton;
 use crate::primitives::fade_label::fade_label;
-use crate::primitives::favicon::{favicon_of, render_favicon};
+use crate::primitives::favicon::favicon_of;
 use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::hsla;
 use crate::sidebar::list_motion;
@@ -200,65 +204,6 @@ pub fn label_of(c: &Chrome, group: &TabGroup) -> String {
         })
         .collect();
     group_label(&group.name, &members)
-}
-
-pub(crate) fn folder_or_icon(
-    c: &Chrome,
-    id: &str,
-    icon: Option<&str>,
-    color: Option<GroupColor>,
-    open: bool,
-) -> AnyElement {
-    let side = c.look.icon_points(sidebar::ROW_FAVICON);
-    if let Some(icon) = icon.filter(|i| has_own_icon(Some(i))) {
-        let favicon = c.resolve_favicon(favicon_of("", None, Some(icon), ""), &c.window.profile_id);
-        return render_favicon(&favicon, side, c.p);
-    }
-    sidebar_folder(
-        row_id("group-folder", id),
-        c.look,
-        c.state.settings.folder_style,
-        color,
-        open,
-    )
-}
-
-pub(crate) fn sidebar_folder(
-    id: gpui::ElementId,
-    look: &crate::look::Look,
-    style: ardia_state::settings::FolderStyle,
-    color: Option<GroupColor>,
-    open: bool,
-) -> AnyElement {
-    let theme = &look.theme;
-    let profile_tint = theme.power_up_color.unwrap_or(theme.roles.accent);
-    let palette = folder_art::cached_palette(
-        group_tint(color),
-        look.dark,
-        profile_tint,
-        style,
-        &theme.window_tint,
-    );
-    folder_art(id, open, look.icon_points(sidebar::ROW_FAVICON), palette).into_any_element()
-}
-
-fn ghost_folder_art(c: &Chrome, group: &TabGroup) -> Option<crate::sidebar::drag::GhostArt> {
-    if group.icon.as_deref().is_some_and(|i| has_own_icon(Some(i))) {
-        return None;
-    }
-    let theme = &c.look.theme;
-    let profile_tint = theme.power_up_color.unwrap_or(theme.roles.accent);
-    Some(crate::sidebar::drag::GhostArt::Folder {
-        id: SharedString::from(format!("ghost-folder:{}", group.id)),
-        side: c.look.icon_points(sidebar::ROW_FAVICON),
-        palette: folder_art::cached_palette(
-            group_tint(group.color),
-            c.look.dark,
-            profile_tint,
-            c.state.settings.folder_style,
-            &theme.window_tint,
-        ),
-    })
 }
 
 fn title_measurer(label: SharedString, size: f32, height: f32) -> gpui::Div {
@@ -540,6 +485,8 @@ fn header(c: &Chrome, group: &TabGroup, children: &[Entry], label: SharedString)
     let collapsed = group.collapsed;
     let renaming = matches!(&c.ui.rename, Some(RenameTarget::Group(id)) if *id == group.id);
     let shows_extra = collapsed && shows_extra_tabs(c.state, c.window.id.as_str(), group, children);
+    let holds_a_shown_tab =
+        kept_children(c.state, c.window.id.as_str(), group, children).contains(&true);
     let toggle = Msg::Store(Action::UpdateGroup {
         group: group.id.clone(),
         patch: if !collapsed || !shows_extra {
@@ -722,12 +669,13 @@ fn header(c: &Chrome, group: &TabGroup, children: &[Entry], label: SharedString)
             }
         })
         .when(into_now, |this| this.bg(p.tab_pressed))
-        .child(folder_or_icon(
+        .child(folder_or_icon_ajar(
             c,
             group.id.as_str(),
             group.icon.as_deref(),
             group.color,
             !collapsed || into_now,
+            collapsed && holds_a_shown_tab,
         ))
         .child(if renaming {
             div()
@@ -1755,6 +1703,50 @@ mod ui_tests {
         assert!(browser.state().groups[&group].collapsed);
         browser.click(cx, "group-header");
         assert!(!browser.state().groups[&group].collapsed);
+    }
+
+    fn group_folder_target(group: &ardia_state::GroupId) -> f32 {
+        super::folder_art::FOLDER_TARGETS.with(|drawn| {
+            let drawn = drawn.borrow();
+            let (_, target) = drawn
+                .iter()
+                .find(|(key, _)| key.contains("group-folder") && key.contains(group.as_str()))
+                .expect("the group's folder was drawn");
+            *target
+        })
+    }
+
+    #[gpui::test]
+    fn a_folded_group_still_showing_a_tab_keeps_its_folder_ajar(cx: &mut TestAppContext) {
+        let (browser, group) = grouped(cx);
+        let tab = browser.state().groups[&group].tab_ids[0].clone();
+        let other = browser.new_tab(cx, "https://c.test/");
+        browser.act(cx, Action::ActivateTab { tab: other });
+        collapse(&browser, cx, &group);
+        browser.redraw(cx);
+        assert_eq!(group_folder_target(&group), 0.0, "nothing is shown");
+        browser.act(cx, Action::ActivateTab { tab });
+        browser.redraw(cx);
+        assert_eq!(
+            group_folder_target(&group),
+            super::folder_art::FOLDER_AJAR,
+            "the focused tab is still listed"
+        );
+        let other = browser.new_tab(cx, "https://d.test/");
+        browser.act(cx, Action::ActivateTab { tab: other });
+        browser.redraw(cx);
+        assert_eq!(
+            group_folder_target(&group),
+            super::folder_art::FOLDER_AJAR,
+            "the tab stays listed after the page moves on"
+        );
+        browser.click(cx, "group-header");
+        browser.redraw(cx);
+        assert_eq!(
+            group_folder_target(&group),
+            0.0,
+            "hiding it closes the folder"
+        );
     }
 
     #[gpui::test]
