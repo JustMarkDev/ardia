@@ -12,9 +12,7 @@ pub fn folder_state(folder: Option<&str>) -> SyncFolderState {
     let Some(folder) = folder.filter(|folder| !folder.trim().is_empty()) else {
         return SyncFolderState::Unset;
     };
-    if ardia_ui::sync_api::google_drive_account(folder).is_some()
-        || ardia_ui::sync_api::relay_url(folder).is_some()
-    {
+    if ardia_ui::sync_api::google_drive_account(folder).is_some() {
         return SyncFolderState::Reachable;
     }
     match std::fs::metadata(folder) {
@@ -405,34 +403,6 @@ mod tests {
         assert_eq!(status.folder_state, SyncFolderState::Missing);
         assert_eq!(status.errors.len(), 1);
         assert_eq!(folder_state(Some("  ")), SyncFolderState::Unset);
-    }
-
-    #[test]
-    fn a_paired_relay_reads_as_reachable_without_a_missing_folder_error() {
-        let data = tempfile::tempdir().unwrap();
-        let relay = ardia_ui::sync_api::relay_location(ardia_ui::sync_api::DEFAULT_RELAY_URL);
-        assert_eq!(folder_state(Some(&relay)), SyncFolderState::Reachable);
-        std::fs::write(
-            data.path().join("sync.json"),
-            json!({"v": 1, "enabled": true, "folder": relay, "deviceId": "dev-1"}).to_string(),
-        )
-        .unwrap();
-        let status = read_status(data.path());
-        assert_eq!(status.folder_state, SyncFolderState::Reachable);
-        assert!(status.errors.is_empty(), "{:?}", status.errors);
-        std::fs::write(
-            data.path().join("shared-folders.json"),
-            json!({"version": 1, "folders": {"default": {"g": {
-                   "path": data.path().join("gone"), "addedAt": 1}}}})
-            .to_string(),
-        )
-        .unwrap();
-        let status = read_status(data.path());
-        assert_eq!(status.folder_state, SyncFolderState::Reachable);
-        assert_eq!(
-            status.errors,
-            vec!["A shared folder is missing.".to_owned()]
-        );
     }
 
     #[test]

@@ -25,17 +25,6 @@ impl KeyStore for KeychainKeyStore {
         generic_password(options).ok().map(Zeroizing::new)
     }
 
-    fn load_checked(&self, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
-        use security_framework::passwords::{PasswordOptions, generic_password};
-        const ITEM_NOT_FOUND: i32 = -25300;
-        let options = PasswordOptions::new_generic_password(&self.service, account);
-        match generic_password(options) {
-            Ok(found) => Ok(Some(Zeroizing::new(found))),
-            Err(problem) if problem.code() == ITEM_NOT_FOUND => Ok(None),
-            Err(problem) => Err(problem.to_string()),
-        }
-    }
-
     fn save(&self, secret: &[u8], account: &str) -> bool {
         use security_framework::access_control::{ProtectionMode, SecAccessControl};
         use security_framework::passwords::{PasswordOptions, set_generic_password_options};
@@ -74,10 +63,6 @@ impl KeyStore for SecretServiceKeyStore {
             .inspect_err(|problem| log::warn!("[sync] the sync key couldn't be read: {problem}"))
             .ok()
             .flatten()
-    }
-
-    fn load_checked(&self, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
-        self.lookup(account)
     }
 
     fn save(&self, secret: &[u8], account: &str) -> bool {
@@ -133,10 +118,6 @@ impl KeyStore for SealedKeyStore {
             .inspect_err(|problem| log::warn!("[sync] the sync key couldn't be read: {problem}"))
             .ok()
             .flatten()
-    }
-
-    fn load_checked(&self, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
-        self.lookup(account)
     }
 
     fn save(&self, secret: &[u8], account: &str) -> bool {
@@ -233,14 +214,12 @@ impl AdoptingKeyStore {
 #[cfg(any(target_os = "linux", windows, test))]
 impl KeyStore for AdoptingKeyStore {
     fn load(&self, account: &str) -> Option<Zeroizing<Vec<u8>>> {
-        self.load_checked(account)
+        let secure = self
+            .secure
+            .lookup(account)
             .inspect_err(|problem| log::warn!("[sync] the sync key couldn't be read: {problem}"))
-            .ok()
-            .flatten()
-    }
-
-    fn load_checked(&self, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
-        if let Some(found) = self.secure.lookup(account)? {
+            .ok()?;
+        if let Some(found) = secure {
             if self
                 .legacy
                 .load(account)
@@ -248,11 +227,9 @@ impl KeyStore for AdoptingKeyStore {
             {
                 self.legacy.delete(account);
             }
-            return Ok(Some(found));
+            return Some(found);
         }
-        let Some(legacy) = self.legacy.load_checked(account)? else {
-            return Ok(None);
-        };
+        let legacy = self.legacy.load(account)?;
         let adopted = self.secure.save(&legacy, account)
             && self
                 .secure
@@ -263,7 +240,7 @@ impl KeyStore for AdoptingKeyStore {
         } else {
             log::warn!("[sync] the sync key couldn't move into the system's secret store yet");
         }
-        Ok(Some(legacy))
+        Some(legacy)
     }
 
     fn save(&self, secret: &[u8], account: &str) -> bool {
@@ -318,7 +295,6 @@ pub fn store_for(data_dir: &Path, scratch: bool) -> Box<dyn KeyStore> {
 mod tests {
     use super::*;
     use crate::os_secrets::sealed_folder::{MixingSealer, Sealer};
-    use ardia_state::sync_engine::sync_core::SyncKeys;
 
     #[test]
     fn test_instances_keep_the_key_in_a_private_file() {
@@ -467,32 +443,6 @@ mod tests {
         let adopting = AdoptingKeyStore::new(Box::new(Refusing { read_fails: true }), dir.path());
         assert!(adopting.load("DEVICE3").is_none());
         assert_eq!(legacy.load("DEVICE3").unwrap().as_slice(), &[4u8; 32]);
-    }
-
-    #[test]
-    fn a_relay_device_key_is_made_only_when_none_is_stored() {
-        use crate::sync_engine::relay::{Relay, RelayError};
-        let dir = tempfile::tempdir().unwrap();
-        let unreadable = AdoptingKeyStore::new(Box::new(Refusing { read_fails: true }), dir.path());
-        assert!(matches!(
-            Relay::load_or_create_device_key(&unreadable, "DEVICE1"),
-            Err(RelayError::Credentials)
-        ));
-        let files = FileKeyStore::new(dir.path());
-        assert!(files.save(&[7u8; 5], "relay-ed25519-DEVICE2"));
-        assert!(matches!(
-            Relay::load_or_create_device_key(&files, "DEVICE2"),
-            Err(RelayError::Credentials)
-        ));
-        assert_eq!(
-            files.load("relay-ed25519-DEVICE2").unwrap().as_slice(),
-            &[7u8; 5]
-        );
-        let made = Relay::load_or_create_device_key(&files, "DEVICE3").unwrap();
-        let kept = Relay::load_or_create_device_key(&files, "DEVICE3").unwrap();
-        assert_eq!(made.to_bytes(), kept.to_bytes());
-        assert!(Relay::device_key_gone(&files, "DEVICE3"));
-        assert!(files.load("relay-ed25519-DEVICE3").is_none());
     }
 
     fn earlier_app_key(dir: &Path, account: &str, secret: &[u8], test_instance: bool) -> PathBuf {
@@ -722,90 +672,6 @@ mod tests {
         assert_eq!(words[23], "art");
         state.set(Some(&[1u8; 3]));
         assert!(state.keys().is_none());
-    }
-
-    fn record_of(magic: [u8; 4], key: [u8; 32]) -> Vec<u8> {
-        [&magic[..], &key[..]].concat()
-    }
-
-    #[test]
-    fn a_relay_owner_keeps_its_phrase_and_derives_the_root_for_data() {
-        let entropy = [3u8; 32];
-        let owner = phrase_secret(&entropy, true).encode();
-        assert_eq!(owner.as_slice(), record_of(*b"RCV2", entropy).as_slice());
-        let state = KeyState::default();
-        state.set(Some(&owner));
-        let root = SyncKeys::derive_relay_sync_root(&entropy);
-        assert_eq!(*state.relay_sync_root().unwrap(), *root);
-        assert_ne!(*state.relay_sync_root().unwrap(), entropy);
-        assert_eq!(
-            state.keys().unwrap().chain_tag(),
-            SyncKeys::from_relay_sync_root(&root).chain_tag()
-        );
-        assert_ne!(
-            state.keys().unwrap().chain_tag(),
-            SyncKeys::new(&entropy).chain_tag()
-        );
-        assert_eq!(state.words().unwrap().len(), 24);
-        assert!(state.phrase_availability().is_available());
-    }
-
-    #[test]
-    fn a_paired_device_holds_only_the_root_and_never_the_recovery_secret() {
-        let entropy = [3u8; 32];
-        let root = SyncKeys::derive_relay_sync_root(&entropy);
-        let paired = KeySecret::RelayPaired(Zeroizing::new(*root)).encode();
-        assert_eq!(paired.as_slice(), record_of(*b"CDK2", *root).as_slice());
-        assert!(!paired.windows(32).any(|window| window == entropy));
-        let state = KeyState::default();
-        state.set(Some(&paired));
-        assert!(state.words().is_none());
-        assert!(!state.phrase_availability().is_available());
-        assert_eq!(*state.relay_sync_root().unwrap(), *root);
-        assert_eq!(
-            state.keys().unwrap().chain_tag(),
-            SyncKeys::for_relay(&entropy).chain_tag()
-        );
-        assert_ne!(
-            *SyncKeys::derive_recovery_seed(&*root),
-            *SyncKeys::derive_recovery_seed(&entropy)
-        );
-    }
-
-    #[test]
-    fn relay_sync_refuses_earlier_secrets_and_folders_keep_the_raw_phrase() {
-        let entropy = [5u8; 32];
-        let owner = record_of(*b"RCV2", entropy);
-        let paired = record_of(*b"CDK2", entropy);
-        let earlier_paired = record_of(*b"CDK1", entropy);
-        assert!(is_valid_key_secret(&owner, true));
-        assert!(is_valid_key_secret(&paired, true));
-        assert!(!is_valid_key_secret(&entropy, true));
-        assert!(!is_valid_key_secret(&earlier_paired, true));
-        assert!(is_valid_key_secret(&entropy, false));
-        assert!(!is_valid_key_secret(&owner, false));
-        assert!(!is_valid_key_secret(&paired, false));
-        assert!(!is_valid_key_secret(&earlier_paired, false));
-        assert!(is_superseded_relay_secret(&entropy));
-        assert!(is_superseded_relay_secret(&earlier_paired));
-        assert!(!is_superseded_relay_secret(&owner));
-        assert!(!is_superseded_relay_secret(&paired));
-        assert!(!is_superseded_relay_secret(&[5u8; 31]));
-        assert!(decode_sync_keys(&earlier_paired, true).is_none());
-        assert!(decode_sync_keys(&entropy, true).is_none());
-        assert_eq!(
-            decode_sync_keys(&entropy, false).unwrap().chain_tag(),
-            SyncKeys::new(&entropy).chain_tag()
-        );
-        assert_eq!(phrase_secret(&entropy, false).encode().as_slice(), &entropy);
-        let state = KeyState::default();
-        state.set(Some(&earlier_paired));
-        assert!(state.keys().is_none());
-        assert!(state.relay_sync_root().is_none());
-        state.set(Some(&entropy));
-        assert!(state.relay_sync_root().is_none());
-        assert!(state.words().is_some());
-        assert!(state.phrase_availability().is_available());
     }
 
     #[test]

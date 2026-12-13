@@ -8,9 +8,6 @@ export const SERVICES = {
   docs: "ardia-docs",
   vault: "ardia-vault",
   vaultDb: "ardia-vault-db",
-  syncRelay: "ardia-sync-relay",
-  syncRelayDb: "ardia-sync-relay-db",
-  syncRelayObjects: "ardia-sync-relay-objects",
 } as const;
 
 export const POSTGRES_17_7 = "docker.io/library/postgres@sha256:bb377b7239d2774ac8cc76f481596ce96c5a6b5e9d141f6d0a0ee371a6e7c0f2";
@@ -32,7 +29,6 @@ export const SECRETS = {
   vaultPostgresPassword: "VAULT_POSTGRES_PASSWORD",
   vaultVerificationWebhook: "VAULT_VERIFICATION_WEBHOOK",
   vaultVerificationWebhookToken: "VAULT_VERIFICATION_WEBHOOK_TOKEN",
-  syncRelayPostgresPassword: "SYNC_RELAY_POSTGRES_PASSWORD",
 } as const;
 
 export const CLICKHOUSE_USERS = { reader: "reader", sandbox: "sandbox" } as const;

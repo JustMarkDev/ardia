@@ -1,11 +1,11 @@
-mod pairing;
-
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
+use ardia_state::ProfileId;
 use ardia_state::profiles::Profile;
+use ardia_theme::ProfileColor;
 use gpui::{
     AnyElement, Context, Entity, FontWeight, HighlightStyle, Image, IntoElement, ParentElement,
     SharedString, Styled, StyledText, UnderlineStyle, Window, div, prelude::*,
@@ -19,21 +19,14 @@ use crate::platform_copy::{PLATFORM, Platform};
 use crate::primitives::controls::{ButtonKind, Checkbox, PushButton};
 use crate::primitives::icons::{Icon, icon, symbol_icon};
 use crate::primitives::sheets::{Dialog, dialog_actions};
-use crate::primitives::text_input::{InputEvent, TextInput};
+use crate::primitives::text_input::{InputEvent, TextInput, multiline_text_field};
 use crate::primitives::tokens::{SheetSize, line_height, radius, space, type_size};
 use crate::settings::SettingsWindowView;
 use crate::sync_api::{
-    FolderInfo, PhraseText, SyncAction, SyncAnswer, SyncState, device_detail, looking_for_profiles,
+    FolderInfo, PhraseText, RemoteProfile, SyncAction, SyncAnswer, SyncState, WORDS, device_detail,
+    joined_message, looking_for_profiles, phrase_problem_text, phrase_word_count,
+    remote_profile_description,
 };
-
-mod phrase;
-
-pub use phrase::{
-    NO_FOLDER_LABEL, NO_SAVED_FOLDER_LABEL, PHRASE_ACTIONS_LIFT, PHRASE_COUNT_LIFT,
-    PHRASE_FIELD_DROP, PHRASE_FOLDER_LIFT, locked_phrase_folder, phrase_folder_placeholder,
-    phrase_folder_ready, phrase_folder_ready_on, remote_profile_row, word_counter,
-};
-use phrase::{enter_phrase, joined_sheet, phrase_sheet, submit_phrase};
 
 pub use crate::platform_copy::{COMPUTER, COMPUTER_TITLE, FILE_MANAGER, SECRET_STORE};
 pub const CLOUD_DRIVE: &str = "iCloud Drive";
@@ -45,8 +38,6 @@ pub const SYNC_CODE_QUIET: f32 = 16.;
 pub const SYNC_ICON: f32 = 28.;
 pub const TICK: Duration = Duration::from_secs(30);
 pub const PREFIX: &str = "settings:sync:";
-const RELAY_UNREACHABLE: &str =
-    "Ardia Sync can’t be reached right now. Check your connection, or choose a sync folder.";
 
 pub fn platform_copy() -> Vec<String> {
     platform_copy_on(PLATFORM)
@@ -91,7 +82,6 @@ pub enum SyncSheet {
         busy: bool,
         error: Option<String>,
     },
-    JoinWithCode,
     Joined,
     Connect {
         qr: Option<Arc<Image>>,
@@ -109,7 +99,6 @@ impl SyncSheet {
         match self {
             SyncSheet::RecoveryKit { .. } => "recoveryKit",
             SyncSheet::Phrase { .. } => "phrase",
-            SyncSheet::JoinWithCode => "joinWithCode",
             SyncSheet::Joined => "joined",
             SyncSheet::Connect { .. } => "connect",
             SyncSheet::Stop => "stop",
@@ -131,7 +120,6 @@ pub struct SyncUi {
     seen: Option<(bool, SyncState, Option<String>)>,
     tick: Option<gpui::Task<()>>,
     phrase_watch: Option<gpui::Subscription>,
-    pairing: pairing::PairingUi,
 }
 
 impl SyncUi {
@@ -144,7 +132,7 @@ impl SyncUi {
         style: crate::primitives::text_input::InputStyle,
         cx: &mut Context<SettingsWindowView>,
     ) {
-        for input in self.pairing.input.iter().chain(self.phrase_input.iter()) {
+        if let Some(input) = &self.phrase_input {
             input.update(cx, |input, cx| input.set_style(style, cx));
         }
     }
@@ -221,11 +209,7 @@ fn open(
 ) {
     let phrase = matches!(sheet, SyncSheet::Phrase { .. });
     let kit = matches!(sheet, SyncSheet::RecoveryKit { .. });
-    view.sync.pairing = pairing::PairingUi::default();
     view.sync.sheet = Some(sheet);
-    if matches!(view.sync.sheet, Some(SyncSheet::JoinWithCode)) {
-        pairing::focus_code(view, window, cx);
-    }
     if phrase {
         let input = phrase_input(view, window, cx);
         input.update(cx, |input, cx| input.set_text("", false, cx));
@@ -293,7 +277,6 @@ pub fn close(
         finish_stop(view, false, cx);
         return;
     }
-    view.sync.pairing = pairing::PairingUi::default();
     view.sync.sheet = None;
     window.focus(&view.focus, cx);
     cx.notify();
@@ -342,28 +325,10 @@ fn show_menu(
 }
 
 pub fn more_menu_items(has_data: bool, no_icloud: bool) -> Vec<NativeMenuItem> {
-    more_menu_items_for(has_data, no_icloud, true)
-}
-
-pub fn more_menu_items_for(
-    has_data: bool,
-    no_icloud: bool,
-    using_relay: bool,
-) -> Vec<NativeMenuItem> {
-    let mut items = Vec::new();
-    if !using_relay {
-        items.push(NativeMenuItem::new(
-            "relay",
-            "Use Ardia Sync",
-            "arrow.triangle.2.circlepath",
-        ));
-    }
-    items.push(NativeMenuItem::new(
-        "folder",
-        "Choose Sync Folder…",
-        "folder",
-    ));
-    items.push(NativeMenuItem::separator());
+    let mut items = vec![
+        NativeMenuItem::new("folder", "Choose Sync Folder…", "folder"),
+        NativeMenuItem::separator(),
+    ];
     if has_data {
         items.push(
             NativeMenuItem::new("new", "Set Up Without Another Device", "plus.app")
@@ -432,8 +397,47 @@ pub fn needs_folder_on(platform: Platform, info: Option<&FolderInfo>) -> bool {
     })
 }
 
+pub fn phrase_folder_ready(change: PhraseChange, info: Option<&FolderInfo>) -> bool {
+    phrase_folder_ready_on(PLATFORM, change, info)
+}
+
+pub fn phrase_folder_ready_on(
+    platform: Platform,
+    change: PhraseChange,
+    info: Option<&FolderInfo>,
+) -> bool {
+    info.is_some_and(|info| match change {
+        PhraseChange::None => !info.path.trim().is_empty(),
+        PhraseChange::PickThenEnter | PhraseChange::ChooseThenReenter => {
+            !needs_folder_on(platform, Some(info))
+        }
+    })
+}
+
 pub fn offers_folder_prompt(platform: Platform, info: Option<&FolderInfo>) -> bool {
     !platform.is_mac() && needs_folder_on(platform, info)
+}
+
+pub const NO_FOLDER_LABEL: &str = "No sync folder chosen";
+
+pub const NO_SAVED_FOLDER_LABEL: &str = "No saved sync folder. Stop syncing, then set it up again.";
+
+pub fn phrase_folder_placeholder(change: PhraseChange) -> &'static str {
+    match change {
+        PhraseChange::None => NO_SAVED_FOLDER_LABEL,
+        PhraseChange::PickThenEnter | PhraseChange::ChooseThenReenter => NO_FOLDER_LABEL,
+    }
+}
+
+pub fn locked_phrase_folder(info: Option<FolderInfo>, saved: Option<String>) -> Option<FolderInfo> {
+    let saved = saved.filter(|path| !path.trim().is_empty())?;
+    Some(
+        info.filter(|info| info.path == saved)
+            .unwrap_or_else(|| FolderInfo {
+                path: saved,
+                ..FolderInfo::default()
+            }),
+    )
 }
 
 pub const CHOOSE_FOLDER_TITLE: &str = "Choose a sync folder";
@@ -517,14 +521,31 @@ fn choose_then(
         view,
         SyncAction::ChooseFolder,
         cx,
-        move |view, answer, cx| match answer {
-            SyncAnswer::Path(Some(picked)) => {
+        move |view, answer, cx| {
+            if let SyncAnswer::Path(Some(picked)) = answer {
                 view.sync.seen = None;
                 then(view, picked, cx);
             }
-            SyncAnswer::Failed(problem) => view.sync.failure = Some(problem),
-            _ => (),
         },
+    );
+}
+
+fn enter_phrase(
+    view: &mut SettingsWindowView,
+    window: &mut Window,
+    cx: &mut Context<SettingsWindowView>,
+) {
+    let info = info_of(&view.sync_status, &view.sync);
+    open(
+        view,
+        SyncSheet::Phrase {
+            folder: info,
+            change: PhraseChange::ChooseThenReenter,
+            busy: false,
+            error: None,
+        },
+        window,
+        cx,
     );
 }
 
@@ -543,32 +564,24 @@ pub fn run(
     match command {
         "turnOn" => turn_on(view, None, cx),
         "more" => {
-            let using_relay = info
-                .as_ref()
-                .is_some_and(|i| crate::sync_api::relay_url(&i.path).is_some());
-            let items = more_menu_items_for(
+            let items = more_menu_items(
                 info.as_ref().is_some_and(|i| i.has_sync_data),
                 no_icloud(info.as_ref()),
-                using_relay,
             );
             show_menu(view, items, window, cx);
         }
         "advanced" => show_menu(
             view,
             advanced_menu_items(
-                locked || !status.engine.phrase.is_available(),
+                locked,
                 info.as_ref().is_some_and(|i| {
-                    i.exists
-                        && crate::sync_api::google_drive_account(&i.path).is_none()
-                        && crate::sync_api::relay_url(&i.path).is_none()
+                    i.exists && crate::sync_api::google_drive_account(&i.path).is_none()
                 }),
             ),
             window,
             cx,
         ),
         "phrase" | "menu:phrase" => enter_phrase(view, window, cx),
-        "enterPairingCode" if !status.enabled => open(view, SyncSheet::JoinWithCode, window, cx),
-        "joinPairing" => pairing::submit(view, cx),
         "lockedPhrase" => open(
             view,
             SyncSheet::Phrase {
@@ -582,22 +595,6 @@ pub fn run(
         ),
         "menu:folder" | "chooseFolder" => {
             choose_then(view, cx, |view, _, cx| reload_folder(view, cx))
-        }
-        "menu:relay" | "chooseRelay" => {
-            view.sync.failure = None;
-            ask(
-                view,
-                SyncAction::ChooseRelay { url: None },
-                cx,
-                |view, answer, cx| match answer {
-                    SyncAnswer::Path(Some(_)) => {
-                        view.sync.seen = None;
-                        reload_folder(view, cx);
-                    }
-                    SyncAnswer::Failed(problem) => view.sync.failure = Some(problem),
-                    _ => (),
-                },
-            );
         }
         "chooseGoogleDrive" | "finishDriveCleanup" => {
             if !view.sync.choosing_google_drive {
@@ -750,8 +747,6 @@ pub fn run(
             }
         }
         "copyWords" => ask(view, SyncAction::CopyRecoveryPhrase, cx, |_, _, _| {}),
-        "openPairing" => pairing::start(view, cx),
-        "confirmPairing" => pairing::confirm(view, cx),
         "stopConfirm" => open(
             view,
             SyncSheet::DeleteData {
@@ -924,6 +919,71 @@ fn confirm_then(
     .detach();
 }
 
+fn submit_phrase(view: &mut SettingsWindowView, cx: &mut Context<SettingsWindowView>) {
+    let Some(SyncSheet::Phrase {
+        folder: Some(folder),
+        change,
+        busy: false,
+        ..
+    }) = view.sync.sheet.clone()
+    else {
+        return;
+    };
+    if !phrase_folder_ready(change, Some(&folder)) {
+        return;
+    }
+    let Some(input) = view.sync.phrase_input.clone() else {
+        return;
+    };
+    let text = input.read(cx).text().to_owned();
+    if phrase_word_count(&text) != WORDS {
+        return;
+    }
+    if let Some(SyncSheet::Phrase { busy, error, .. }) = view.sync.sheet.as_mut() {
+        *busy = true;
+        *error = None;
+    }
+    let joining = !view.sync_status.enabled;
+    ask(
+        view,
+        SyncAction::EnterPhrase {
+            folder: folder.path,
+            phrase: PhraseText(text),
+        },
+        cx,
+        move |view, answer, cx| {
+            let problem = match answer {
+                SyncAnswer::Phrase(Ok(())) | SyncAnswer::Done => None,
+                SyncAnswer::Phrase(Err(problem)) => {
+                    Some(phrase_problem_text(&problem, SECRET_STORE))
+                }
+                SyncAnswer::Failed(problem) => Some(problem),
+                _ => None,
+            };
+            match problem {
+                Some(message) => {
+                    if let Some(SyncSheet::Phrase { busy, error, .. }) = view.sync.sheet.as_mut() {
+                        *busy = false;
+                        *error = Some(message);
+                    }
+                }
+                None => {
+                    if let Some(input) = view.sync.phrase_input.clone() {
+                        input.update(cx, |input, cx| input.set_text("", false, cx));
+                    }
+                    view.sync.sheet = if joining {
+                        Some(SyncSheet::Joined)
+                    } else {
+                        None
+                    };
+                    view.sync.seen = None;
+                    refresh(view, cx);
+                }
+            }
+        },
+    );
+}
+
 fn command(id: &str) -> Msg {
     Msg::Command(SharedString::from(format!("{PREFIX}{id}")))
 }
@@ -972,9 +1032,7 @@ pub fn label_of(info: &FolderInfo) -> String {
 }
 
 pub fn label_of_on(platform: Platform, info: &FolderInfo) -> String {
-    if crate::sync_api::relay_url(&info.path).is_some() {
-        "Ardia Sync".into()
-    } else if crate::sync_api::google_drive_account(&info.path).is_some() {
+    if crate::sync_api::google_drive_account(&info.path).is_some() {
         "Google Drive".into()
     } else {
         folder_label_on(platform, &info.path, home().as_deref())
@@ -1094,8 +1152,20 @@ fn recovery_kit_sheet(
         .into_any_element()
 }
 
+pub fn word_counter(count: usize) -> String {
+    if count > WORDS {
+        "too many words".to_owned()
+    } else {
+        format!("{count}/{WORDS} words")
+    }
+}
+
 pub const TITLE_LIFT: f32 = 1.5;
 pub const SUBTITLE_LIFT: f32 = 1.5;
+pub const PHRASE_FIELD_DROP: f32 = 1.0;
+pub const PHRASE_COUNT_LIFT: f32 = 2.5;
+pub const PHRASE_FOLDER_LIFT: f32 = 5.0;
+pub const PHRASE_ACTIONS_LIFT: f32 = 1.5;
 
 fn sheet_title(
     title: impl Into<SharedString>,
@@ -1128,6 +1198,250 @@ fn sheet_title(
         })
 }
 
+fn phrase_sheet(
+    view: &SettingsWindowView,
+    folder: Option<FolderInfo>,
+    change: PhraseChange,
+    busy: bool,
+    error: Option<String>,
+    cx: &gpui::App,
+) -> AnyElement {
+    let p = view.look.p;
+    let text = view
+        .sync
+        .phrase_input
+        .as_ref()
+        .map(|i| i.read(cx).text().to_owned())
+        .unwrap_or_default();
+    let count = phrase_word_count(&text);
+    let field = view.sync.phrase_input.clone().map(|input| {
+        div()
+            .debug_selector(|| "sync-phrase-field".into())
+            .mt(px(space::L + PHRASE_FIELD_DROP))
+            .font_family(crate::look::mono_font())
+            .child(multiline_text_field(&input, &p, error.is_some()))
+    });
+    let foot = div()
+        .mt(px(space::S - PHRASE_COUNT_LIFT))
+        .flex()
+        .child(
+            div()
+                .debug_selector(|| "sync-phrase-error".into())
+                .flex_1()
+                .min_w_0()
+                .text_size(px(type_size::caption()))
+                .line_height(px(line_height::caption()))
+                .text_color(if error.is_some() {
+                    p.destructive
+                } else {
+                    p.text_secondary
+                })
+                .child(SharedString::from(error.unwrap_or_default())),
+        )
+        .child(
+            div()
+                .debug_selector(|| "sync-phrase-count".into())
+                .text_size(px(type_size::caption()))
+                .text_color(if count > WORDS {
+                    p.destructive
+                } else {
+                    p.text_tertiary
+                })
+                .child(SharedString::from(word_counter(count))),
+        );
+    let chosen = folder
+        .as_ref()
+        .filter(|info| phrase_folder_ready(change, Some(info)));
+    let folder_label = chosen.map(label_of);
+    let folder_row = div()
+        .debug_selector(|| "sync-phrase-folder".into())
+        .mt(px(space::ML - PHRASE_FOLDER_LIFT))
+        .mb(px(-PHRASE_ACTIONS_LIFT))
+        .flex()
+        .items_center()
+        .gap(px(space::S))
+        .child(
+            div()
+                .flex_none()
+                .size(px(14.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(symbol_icon("folder", Icon::Folder, 11., p.text_secondary)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(type_size::caption()))
+                .text_color(p.text_secondary)
+                .when(
+                    folder_label.is_none() && change == PhraseChange::None,
+                    |this| this.debug_selector(|| "sync-phrase-no-saved-folder".into()),
+                )
+                .child(SharedString::from(folder_label.clone().unwrap_or_else(
+                    || phrase_folder_placeholder(change).to_owned(),
+                ))),
+        )
+        .when(change != PhraseChange::None, |this| {
+            this.child(button(
+                view,
+                "sync-phrase-change",
+                if folder_label.is_some() {
+                    "Change…"
+                } else {
+                    "Choose…"
+                },
+                ButtonKind::Link,
+                false,
+                cmd("phraseChange"),
+            ))
+        });
+    Dialog::sheet("sync-phrase-sheet", SheetSize::M, &p)
+        .on_dismiss(view.emit.dismiss(command("close")))
+        .child(sheet_title(
+            "Connect with Recovery Phrase",
+            Some("Enter your 24-word recovery phrase to sync with another device.".into()),
+            None,
+            &p,
+        ))
+        .children(field)
+        .child(foot)
+        .child(folder_row)
+        .child(dialog_actions(
+            None,
+            None,
+            [
+                button(
+                    view,
+                    "sync-phrase-cancel",
+                    "Cancel",
+                    ButtonKind::Plain,
+                    false,
+                    cmd("close"),
+                ),
+                button(
+                    view,
+                    "sync-phrase-connect",
+                    if busy { "Connecting…" } else { "Connect" },
+                    ButtonKind::Primary,
+                    busy || count != WORDS || chosen.is_none(),
+                    cmd("phraseConnect"),
+                ),
+            ],
+            &p,
+        ))
+        .into_any_element()
+}
+
+pub fn remote_profile_row(view: &SettingsWindowView, profile: &RemoteProfile) -> AnyElement {
+    let p = view.look.p;
+    let mut shown = Profile::new(
+        ProfileId::new(profile.sync_id.as_str()),
+        &profile.name,
+        ProfileColor::from_key(&profile.color).unwrap_or(ProfileColor::Plum),
+        Default::default(),
+    );
+    shown.icon = profile.icon.clone();
+    let id = profile.sync_id.clone();
+    row(
+        &p,
+        Some(crate::profiles::profile_badge(
+            view.host.as_ref(),
+            &shown,
+            24.,
+        )),
+        Some(profile.name.clone()),
+        Some(remote_profile_description(profile)),
+        vec![
+            div()
+                .flex()
+                .gap(px(space::S))
+                .child(button(
+                    view,
+                    format!("sync-remote-remove:{id}"),
+                    "Remove…",
+                    ButtonKind::Plain,
+                    profile.shared_by_others,
+                    cmd(&format!("remove:{id}")),
+                ))
+                .child(button(
+                    view,
+                    format!("sync-remote-add:{id}"),
+                    format!("Add to This {COMPUTER_TITLE}"),
+                    ButtonKind::Plain,
+                    profile.waiting,
+                    cmd(&format!("add:{id}")),
+                ))
+                .into_any_element(),
+        ],
+    )
+}
+
+fn joined_sheet(view: &SettingsWindowView) -> AnyElement {
+    let p = view.look.p;
+    let engine = &view.sync_status.engine;
+    let remote = &engine.remote_profiles;
+    let error = (engine.state == SyncState::Stalled)
+        .then(|| engine.error.clone())
+        .flatten();
+    let addable = remote.iter().filter(|r| !r.waiting).count();
+    let subtitle = joined_message(
+        remote.len(),
+        view.sync_status.joining,
+        engine.pending,
+        error.as_deref(),
+        COMPUTER,
+        true,
+    );
+    let mut buttons = vec![button(
+        view,
+        "sync-joined-done",
+        "Done",
+        if addable > 1 {
+            ButtonKind::Plain
+        } else {
+            ButtonKind::Primary
+        },
+        false,
+        cmd("close"),
+    )];
+    if addable > 1 {
+        buttons.push(button(
+            view,
+            "sync-joined-add-all",
+            "Add All",
+            ButtonKind::Primary,
+            false,
+            cmd("addAll"),
+        ));
+    }
+    Dialog::sheet("sync-joined-sheet", SheetSize::L, &p)
+        .on_dismiss(view.emit.dismiss(command("close")))
+        .child(sheet_title(
+            format!("This {COMPUTER_TITLE} Is Syncing"),
+            Some(subtitle.into()),
+            None,
+            &p,
+        ))
+        .when(!remote.is_empty(), |this| {
+            this.child(
+                div()
+                    .mt(px(space::XL))
+                    .child(crate::primitives::list::group(
+                        &p,
+                        remote
+                            .iter()
+                            .map(|r| remote_profile_row(view, r))
+                            .collect::<Vec<_>>(),
+                    )),
+            )
+        })
+        .child(dialog_actions(None, None, buttons, &p))
+        .into_any_element()
+}
+
 pub const QR_NOTE: &str = qr_note(PLATFORM);
 
 pub const fn qr_note(platform: Platform) -> &'static str {
@@ -1156,136 +1470,12 @@ pub fn numbered(index: usize) -> String {
     format!("{:>2} ", index + 1)
 }
 
-fn format_pairing_code(code: &str) -> String {
-    if code.is_ascii() && code.len() == 6 {
-        format!("{} {}", &code[..3], &code[3..])
-    } else {
-        code.to_owned()
-    }
-}
-
-fn pairing_card(view: &SettingsWindowView) -> AnyElement {
-    let pairing = &view.sync.pairing;
-    let p = view.look.p;
-    let (title, detail, action) = match (&pairing.slot, &pairing.peer) {
-        (_, Some(peer)) if pairing.confirmed => (
-            "Device Approved".to_owned(),
-            format!("{peer} can now sync with this device."),
-            None,
-        ),
-        (Some(slot), Some(peer)) => (
-            format_pairing_code(&slot.code),
-            format!("{peer} wants to join Ardia Sync. Approve only if you recognize this device."),
-            Some(button(
-                view,
-                "sync-pairing-approve",
-                if pairing.busy {
-                    "Approving…"
-                } else {
-                    "Approve"
-                },
-                ButtonKind::Primary,
-                pairing.busy,
-                cmd("confirmPairing"),
-            )),
-        ),
-        (Some(slot), None) => (
-            format_pairing_code(&slot.code),
-            "Waiting for your other device to enter this code…".to_owned(),
-            None,
-        ),
-        (None, _) => (
-            "Pair With a 6-Character Code".to_owned(),
-            "Add another computer or phone without typing your 24-word recovery phrase.".to_owned(),
-            Some(button(
-                view,
-                "sync-pairing-open",
-                if pairing.busy {
-                    "Getting Code…"
-                } else {
-                    "Get Pairing Code"
-                },
-                ButtonKind::Plain,
-                pairing.busy,
-                cmd("openPairing"),
-            )),
-        ),
-    };
-    let mut card = div()
-        .debug_selector(|| "sync-pairing-card".into())
-        .mt(px(space::XL))
-        .p(px(space::ML))
-        .rounded(px(radius::tile()))
-        .border_1()
-        .border_color(p.group_border)
-        .bg(p.group_fill)
-        .flex()
-        .flex_col()
-        .gap(px(space::S))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(space::L))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(space::XXS))
-                        .child(
-                            div()
-                                .when(pairing.slot.is_some() && !pairing.confirmed, |this| {
-                                    this.font_family(crate::look::mono_font())
-                                        .text_size(px(type_size::title()))
-                                        .line_height(px(line_height::title()))
-                                })
-                                .when(pairing.slot.is_none() || pairing.confirmed, |this| {
-                                    this.text_size(px(type_size::body()))
-                                        .line_height(px(line_height::body()))
-                                })
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.text)
-                                .child(SharedString::from(title)),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(type_size::small()))
-                                .line_height(px(line_height::body()))
-                                .text_color(p.text_secondary)
-                                .child(SharedString::from(detail)),
-                        ),
-                )
-                .children(action),
-        );
-    if let Some(err) = &pairing.error {
-        card = card.child(
-            div()
-                .text_size(px(type_size::caption()))
-                .line_height(px(line_height::caption()))
-                .text_color(p.destructive)
-                .child(SharedString::from(err.clone())),
-        );
-    }
-    card.into_any_element()
-}
-
 fn connect_sheet(
     view: &SettingsWindowView,
     qr: Option<Arc<Image>>,
     words: Option<Vec<String>>,
 ) -> AnyElement {
     let p = view.look.p;
-    let uses_relay = info_of(&view.sync_status, &view.sync)
-        .as_ref()
-        .is_some_and(|i| crate::sync_api::relay_url(&i.path).is_some())
-        || view
-            .sync_status
-            .folder
-            .as_deref()
-            .and_then(crate::sync_api::relay_url)
-            .is_some();
     let frame = SYNC_CODE_SIZE + SYNC_CODE_QUIET * 2.;
     let shown = qr.is_some();
     let code = div()
@@ -1304,11 +1494,7 @@ fn connect_sheet(
             None => button(
                 view,
                 "sync-show-code",
-                if uses_relay {
-                    "Show Recovery QR"
-                } else {
-                    "Show Code"
-                },
+                "Show Code",
                 ButtonKind::Plain,
                 false,
                 cmd("showCode"),
@@ -1320,11 +1506,7 @@ fn connect_sheet(
         .text_size(px(type_size::small()))
         .line_height(px(line_height::body()))
         .text_color(p.text_secondary)
-        .child(if uses_relay {
-            "This QR code contains your recovery phrase. Only scan it with your own device."
-        } else {
-            QR_NOTE
-        });
+        .child(QR_NOTE);
     let grid = words.as_ref().map(|words| {
         div()
             .debug_selector(|| "sync-words".into())
@@ -1358,16 +1540,11 @@ fn connect_sheet(
         .on_dismiss(view.emit.dismiss(command("close")))
         .child(sheet_title(
             "Connect Another Device",
-            Some(if uses_relay {
-                "On your other device, open Ardia Sync and choose Connect With Code. Enter the code below, then approve the device here.".into()
-            } else {
-                connect_subtitle().into()
-            }),
+            Some(connect_subtitle().into()),
             None,
             &p,
         ))
-        .when(uses_relay, |this| this.child(pairing_card(view)))
-        .when(view.sync_status.engine.phrase.is_available(), |this| this.child(
+        .child(
             div()
                 .mt(px(space::XL))
                 .flex()
@@ -1375,10 +1552,10 @@ fn connect_sheet(
                 .gap(px(space::XL))
                 .child(code)
                 .child(note),
-        ))
+        )
         .children(grid)
         .child(dialog_actions(
-            (view.sync_status.engine.phrase.is_available()).then(||
+            Some(
                 div()
                     .flex()
                     .gap(px(space::M))
@@ -1402,7 +1579,7 @@ fn connect_sheet(
                         false,
                         cmd("copyWords"),
                     ))
-                    .into_any_element()
+                    .into_any_element(),
             ),
             None,
             [button(
@@ -1434,14 +1611,6 @@ pub fn stop_subtitle_on(platform: Platform) -> String {
     )
 }
 
-fn offers_data_deletion(location: Option<&str>) -> bool {
-    location.and_then(crate::sync_api::relay_url).is_none()
-}
-
-fn relay_unreachable(info: Option<&FolderInfo>) -> bool {
-    info.is_some_and(|info| crate::sync_api::relay_url(&info.path).is_some() && !info.exists)
-}
-
 pub fn delete_subtitle() -> String {
     delete_subtitle_on(PLATFORM)
 }
@@ -1459,25 +1628,19 @@ fn stop_sheet(view: &SettingsWindowView) -> AnyElement {
         .on_dismiss(view.emit.dismiss(command("close")))
         .child(sheet_title(
             "Stop Syncing This Device?",
-            Some(if view.sync_status.folder.as_deref().and_then(crate::sync_api::relay_url).is_some() {
-                "Your data will stay on this device. To connect again, use a pairing code from another synced device or your recovery phrase.".into()
-            } else {
-                stop_subtitle().into()
-            }),
+            Some(stop_subtitle().into()),
             None,
             &p,
         ))
         .child(dialog_actions(
-            (view.sync_status.engine.phrase.is_available()).then(|| {
-                button(
-                    view,
-                    "sync-stop-kit",
-                    "Save Recovery Kit",
-                    ButtonKind::Plain,
-                    false,
-                    cmd("stopKit"),
-                )
-            }),
+            Some(button(
+                view,
+                "sync-stop-kit",
+                "Save Recovery Kit",
+                ButtonKind::Plain,
+                false,
+                cmd("stopKit"),
+            )),
             None,
             [
                 button(
@@ -1494,13 +1657,7 @@ fn stop_sheet(view: &SettingsWindowView) -> AnyElement {
                     "Stop Syncing",
                     ButtonKind::Destructive,
                     false,
-                    cmd(
-                        if offers_data_deletion(view.sync_status.folder.as_deref()) {
-                            "stopConfirm"
-                        } else {
-                            "keepData"
-                        },
-                    ),
+                    cmd("stopConfirm"),
                 ),
             ],
             &p,
@@ -1573,7 +1730,6 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
             error,
         } => phrase_sheet(view, folder, change, busy, error, cx),
         SyncSheet::Joined => joined_sheet(view),
-        SyncSheet::JoinWithCode => pairing::sheet(view, cx),
         SyncSheet::Connect { qr, words } => connect_sheet(view, qr, words),
         SyncSheet::Stop => stop_sheet(view),
         SyncSheet::DeleteData { understood, busy } => delete_sheet(view, understood, busy),
@@ -1658,11 +1814,7 @@ pub fn off_detail_on(platform: Platform, info: Option<&FolderInfo>) -> String {
     if info.is_some_and(|i| i.has_sync_data) {
         return "Synced data found. Enter your recovery phrase to join.".to_owned();
     }
-    if relay_unreachable(info) {
-        return RELAY_UNREACHABLE.to_owned();
-    }
-    let is_relay = info.is_some_and(|i| crate::sync_api::relay_url(&i.path).is_some());
-    if !starts_folder_sync(platform) && !is_relay {
+    if !starts_folder_sync(platform) {
         return format!(
             "End-to-end encrypted through a synced folder. Turn on sync on a Mac or Linux computer first, then choose the same folder on this {}.",
             crate::platform_copy::computer(platform)
@@ -1771,7 +1923,7 @@ pub fn section(view: &SettingsWindowView) -> AnyElement {
     let mut out = div()
         .debug_selector(|| "sync-section".into())
         .relative()
-        .child(header(&p, "Ardia Sync", None, None));
+        .child(header(&p, "Sync", None, None));
     if engine.state == SyncState::Unavailable {
         return out
             .child(crate::primitives::list::group(
@@ -1779,7 +1931,7 @@ pub fn section(view: &SettingsWindowView) -> AnyElement {
                 vec![row(
                     &p,
                     None,
-                    Some("Ardia Sync".into()),
+                    Some("Sync".into()),
                     Some("Sync isn’t available in this build.".into()),
                     Vec::new(),
                 )],
@@ -1789,9 +1941,6 @@ pub fn section(view: &SettingsWindowView) -> AnyElement {
     if !status.enabled {
         let has_data = info.as_ref().is_some_and(|i| i.has_sync_data);
         let no_icloud = no_icloud(info.as_ref());
-        let using_relay = info
-            .as_ref()
-            .is_some_and(|i| crate::sync_api::relay_url(&i.path).is_some());
         let busy = view.sync.turning_on;
         let primary = if has_data {
             button(
@@ -1808,17 +1957,14 @@ pub fn section(view: &SettingsWindowView) -> AnyElement {
                 "sync-turn-on",
                 if busy { "Turning On…" } else { "Turn On" },
                 ButtonKind::Primary,
-                busy || no_icloud
-                    || needs_folder(info.as_ref())
-                    || relay_unreachable(info.as_ref())
-                    || (!starts_folder_sync(PLATFORM) && !using_relay),
+                busy || no_icloud || needs_folder(info.as_ref()) || !starts_folder_sync(PLATFORM),
                 cmd("turnOn"),
             )
         };
         let mut rows = vec![row(
             &p,
             Some(sync_icon(false, &p)),
-            Some("Ardia Sync".into()),
+            Some("Sync".into()),
             Some(off_detail(info.as_ref())),
             vec![
                 button(
@@ -1832,61 +1978,35 @@ pub fn section(view: &SettingsWindowView) -> AnyElement {
                 primary,
             ],
         )];
-        if using_relay {
-            rows.push(row(
-                &p,
-                None,
-                Some("Already syncing on another device?".into()),
-                None,
-                vec![button(
-                    view,
-                    "sync-enter-pairing-code",
-                    "Connect With Code…",
-                    ButtonKind::Plain,
-                    busy || relay_unreachable(info.as_ref()),
-                    cmd("enterPairingCode"),
-                )],
-            ));
-        }
         if crate::sync_api::google_drive_offered() {
             let choosing = view.sync.choosing_google_drive;
-            let mut buttons = Vec::new();
-            if !using_relay {
-                buttons.push(button(
-                    view,
-                    "sync-choose-relay",
-                    "Use Ardia Sync",
-                    ButtonKind::Plain,
-                    choosing || busy,
-                    cmd("chooseRelay"),
-                ));
-            }
-            buttons.push(button(
-                view,
-                "sync-choose-folder",
-                "Choose Folder…",
-                ButtonKind::Plain,
-                choosing,
-                cmd("chooseFolder"),
-            ));
-            buttons.push(button(
-                view,
-                "sync-choose-drive",
-                if choosing {
-                    "Signing In…"
-                } else {
-                    "Use Google Drive…"
-                },
-                ButtonKind::Plain,
-                choosing || busy,
-                cmd("chooseGoogleDrive"),
-            ));
             rows.push(row(
                 &p,
                 None,
                 Some("Sync location".into()),
                 info.as_ref().map(label_of),
-                buttons,
+                vec![
+                    button(
+                        view,
+                        "sync-choose-folder",
+                        "Choose Folder…",
+                        ButtonKind::Plain,
+                        choosing,
+                        cmd("chooseFolder"),
+                    ),
+                    button(
+                        view,
+                        "sync-choose-drive",
+                        if choosing {
+                            "Signing In…"
+                        } else {
+                            "Use Google Drive…"
+                        },
+                        ButtonKind::Plain,
+                        choosing || busy,
+                        cmd("chooseGoogleDrive"),
+                    ),
+                ],
             ));
         }
         if crate::sync_api::google_drive_offered()
@@ -1988,16 +2108,8 @@ pub fn section(view: &SettingsWindowView) -> AnyElement {
     let uses_drive = info
         .as_ref()
         .is_some_and(|i| crate::sync_api::google_drive_account(&i.path).is_some());
-    let uses_relay = status
-        .folder
-        .as_deref()
-        .and_then(crate::sync_api::relay_url)
-        .is_some();
-    let folder_missing = !uses_drive
-        && !uses_relay
-        && offline
-        && info.as_ref().is_some_and(|i| !i.exists)
-        && !cloud_drive_off;
+    let folder_missing =
+        !uses_drive && offline && info.as_ref().is_some_and(|i| !i.exists) && !cloud_drive_off;
     let first = if locked {
         button(
             view,
@@ -2044,7 +2156,7 @@ pub fn section(view: &SettingsWindowView) -> AnyElement {
         row(
             &p,
             Some(sync_icon(!locked, &p)),
-            Some("Ardia Sync".into()),
+            Some("Sync".into()),
             Some(engine.status_line(status.last_synced_at, engine.pending, since)),
             vec![
                 first,
@@ -2061,7 +2173,7 @@ pub fn section(view: &SettingsWindowView) -> AnyElement {
         row(
             &p,
             None,
-            Some(if uses_drive || uses_relay {
+            Some(if uses_drive {
                 "Sync location".into()
             } else {
                 "Sync folder".into()
@@ -2195,25 +2307,6 @@ mod tests {
             stop_subtitle_on(Platform::Mac).ends_with("Everything on this Mac stays as it is.")
         );
         assert!(delete_subtitle_on(Platform::Mac).ends_with("Your data on each Mac stays."));
-        let relay = |exists| FolderInfo {
-            path: crate::sync_api::relay_location(crate::sync_api::DEFAULT_RELAY_URL),
-            exists,
-            writable: exists,
-            ..FolderInfo::default()
-        };
-        assert!(!offers_data_deletion(Some(&relay(true).path)));
-        assert!(offers_data_deletion(Some("/Users/me/Ardia Sync")));
-        assert!(offers_data_deletion(None));
-        assert!(relay_unreachable(Some(&relay(false))));
-        assert!(!relay_unreachable(Some(&relay(true))));
-        assert_eq!(
-            off_detail_on(Platform::Mac, Some(&relay(false))),
-            RELAY_UNREACHABLE
-        );
-        assert_eq!(
-            off_detail_on(Platform::Mac, Some(&relay(true))),
-            "End-to-end encrypted through Ardia Sync."
-        );
         assert!(
             connect_subtitle_on(Platform::Mac)
                 .starts_with("On your other Mac, open Ardia › Settings")
@@ -2241,11 +2334,6 @@ mod tests {
             })
             .collect();
         assert_eq!(ids, ["folder", "-", "new!", "phrase"]);
-        let non_relay_ids: Vec<String> = more_menu_items_for(false, false, false)
-            .into_iter()
-            .map(|i| if i.separator { "-".into() } else { i.id })
-            .collect();
-        assert_eq!(non_relay_ids, ["relay", "folder", "-", "phrase"]);
         let ids: Vec<String> = advanced_menu_items(true, false)
             .into_iter()
             .map(|i| {

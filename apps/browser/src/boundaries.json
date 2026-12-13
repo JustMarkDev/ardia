@@ -3882,25 +3882,6 @@
         "packages/phone/ios/PageWatcher.swift#let now = state == .enteringFullscreen || state == .inFullscreen"
       ],
       "detected": false
-    },
-    {
-      "id": "sync-relay:client-and-server",
-      "source": "sync",
-      "guard": "The desktop, Android and iOS sync relay clients parse a relay URL, whether typed or advertised by the relay, and accept it only when it has a host, no userinfo, no query and no fragment, and uses https, or http to a parsed loopback host (Android also accepts 10.0.2.2, the emulator's alias for the host loopback). They sign every authenticated HTTP and WebSocket request with a per-device Ed25519 key over method, path, timestamp and body SHA-256, and open every returned blob with AES-256-GCM bound to chain, scope and file id so tampered or swapped payloads fail authentication and are marked damaged. Only the desktop client caps a streamed response body as it arrives; the Android and iOS clients read the whole body. The Hexclave sync relay validates all chain, scope and file tags, checks Ed25519 signatures within a 5-minute clock window, keys rate limiters from the configured proxy header (fly-client-ip on Hexclave) or peer IP, enforces per-chain byte and device quotas (413) and token buckets (429), caps the inline bytes in one pull page, rejects reused sequences with mismatched hashes (409 SeqReused), stale cursors (409 CatchUpRequired) and live device clones (409 DeviceCloned), burns pairing slots after 3 failures or expiry, and immediately disconnects WebSockets on device revocation",
-      "checks": [
-        "crates/ardia-state/src/sync_api.rs#pub fn relay_url(",
-        "packages/phone/android/src/main/java/com/ardia/sync/RelaySyncClient.kt#fun isAllowedRelayUrl(",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaSync/RelaySyncClient.swift#public static func isAllowedURL(",
-        "crates/ardia-sync/src/relay.rs#fn signed_request(",
-        "crates/ardia-sync/src/relay.rs#fn classify_error(",
-        "apps/sync-relay/src/auth.rs#pub fn verify_request_signature(",
-        "apps/sync-relay/src/http.rs#async fn authenticate_device(",
-        "apps/sync-relay/src/http.rs#fn client_ip(",
-        "crates/ardia-sync/src/pairing.rs#pub fn open_sync_root_from_opener(",
-        "crates/ardia-ui/src/settings/sync_sheets/pairing.rs#fn code(",
-        "apps/sync-relay/src/store.rs#fn within_page_budget("
-      ],
-      "detected": false
     }
   ]
 }

@@ -650,8 +650,6 @@ dependencies = [
 name = "ardia-sync"
 version = "0.3.0"
 dependencies = [
- "aes-gcm",
- "ardia-crypto",
  "ardia-engine",
  "ardia-fs",
  "ardia-mobile-sync",
@@ -661,8 +659,6 @@ dependencies = [
  "ardia-theme",
  "base64 0.22.1",
  "block2 0.6.2",
- "ed25519-dalek",
- "hkdf",
  "jiff",
  "libc",
  "log",
@@ -670,8 +666,6 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "parking_lot",
- "rustls",
- "rustls-native-certs",
  "security-framework",
  "serde",
  "serde_json",
@@ -679,7 +673,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tungstenite",
  "url",
  "uuid",
  "zed-reqwest",

@@ -15,7 +15,7 @@ pub use scope::{
     Adapter, ApplyRecords, CycleResult, ExtractContext, Extraction, FileKind, FileMeta, Listing,
     LogFile, Op, RecoveryRead, ScopeOptions, ScopeState, SnapshotFile, SyncFile, SyncRecord,
     SyncScopeArgs, Transport, TransportError, compact, flush, parse_sync_file, pull, pull_settled,
-    recover_removed_outgoing, resequence_journal_before_pull, restore_journal, sync_scope,
+    recover_removed_outgoing, restore_journal, sync_scope,
 };
 
 pub type Millis = i64;

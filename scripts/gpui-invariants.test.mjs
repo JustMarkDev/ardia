@@ -328,8 +328,7 @@ test("app and UI files that spawn threads keep their thread::sleep budget", () =
     "shutdown_watchdog.rs": 1,
     "symbols.rs": 1,
     "crates/ardia-sync/src/drive/oauth.rs": 1,
-    "crates/ardia-sync/src/engine_thread.rs": 1,
-    "crates/ardia-sync/src/lib.rs": 1,
+    "crates/ardia-sync/src/lib.rs": 2,
     "crates/ardia-webkit/src/page_safety.rs": 1,
   }, "use counted::schedule_under or counted::sleep_under instead of a sleeping thread");
 });

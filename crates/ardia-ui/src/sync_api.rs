@@ -29,9 +29,6 @@ pub enum SyncAction {
     ChooseGoogleDrive {
         cleanup: bool,
     },
-    ChooseRelay {
-        url: Option<String>,
-    },
     SetFolder(String),
     FolderInfo(Option<String>),
     AddRemoteProfile(String),
@@ -74,18 +71,6 @@ pub enum SyncAction {
         group: ardia_state::GroupId,
     },
     RecreateFolder,
-    OpenPairing(std::sync::Weak<()>),
-    PollPairing(String),
-    ConfirmPairing(String),
-    JoinWithPairingCode {
-        relay_url: String,
-        code: PhraseText,
-        session: std::sync::Weak<()>,
-    },
-    CompletePairingJoin {
-        slot_id: String,
-        session: std::sync::Weak<()>,
-    },
 }
 
 #[derive(Clone, Debug)]
@@ -99,8 +84,6 @@ pub enum SyncAnswer {
     Folder(Option<FolderInfo>),
     Flag(bool),
     Recreated(FolderRecreateResult),
-    PairingOpened(PairingSlotView),
-    PairingState(PairingPollView),
 }
 
 pub type SyncReply = futures::channel::oneshot::Receiver<SyncAnswer>;

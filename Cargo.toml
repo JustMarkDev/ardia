@@ -28,7 +28,7 @@ members = [
   "third_party/gpui/gpui_linux",
   "third_party/gpui/gpui_apple",
 ]
-exclude = ["packages/core-rs", "apps/sync-relay"]
+exclude = ["packages/core-rs"]
 
 [workspace.package]
 version = "0.3.0"
