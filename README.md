@@ -91,8 +91,14 @@ Not WebKit. Not Electron. Every window is Chrome’s own, so sites, extensions a
 
 <p align="center">
   It’s 156 MB and one drag into Applications.<br>
-  Not on a Mac? Watch › Custom › Releases up top and GitHub tells you when it is.
+  Find builds for other platforms on the <a href="https://ardia.dev/downloads/">downloads page</a>.
 </p>
+
+## Install on Linux
+
+On [Arch Linux and Omarchy](https://ardia.dev/docs/linux#arch-linux) (x86-64), add Ardia's signed Stable or Nightly
+repository to get `ardia-bin` with your system updates. See the [Linux install guide](https://ardia.dev/docs/linux)
+for Debian, Ubuntu, Fedora, openSUSE, Flatpak, AppImage and the tarball.
 
 ---
 
@@ -120,9 +126,6 @@ packages/
 
 
 ## Run it
-
-Linux and Windows builds are paused until they run on the GPUI app (#5416); releases before that shipped a Linux
-`.deb`, `.rpm`, Flatpak, AppImage, tarball and Arch package, and a Windows installer, from the release page.
 
 The macOS app requires Xcode 26+ (for the Metal toolchain) and the Rust toolchain pinned in `rust-toolchain.toml`
 (rustup installs it on the first build). The scripts and the Linux and Windows UI need Node 24 (pinned in `.nvmrc`)
@@ -198,8 +201,7 @@ Only math and colour values are reused. No Dia images, fonts or binaries are cop
 - **Chromium runs the process.** The app runs inside Chrome's run loop (`NSApp` is Chrome's
   `BrowserCrApplication`), and each tab is a real Chrome tab whose `WebContents` view is hosted in a GPUI window.
   `crates/ardia-engine` compiles the bridge against ArdiaCore's public header, so the app and the engine ship together.
-- **Mac only until the GPUI port reaches Linux and Windows.** The legacy web UI was retired
-  in favor of GPUI. The Linux and Windows engines still build on CI. Legacy desktop releases are maintained on
+- **Desktop UI.** GPUI replaced the legacy web UI. Legacy desktop releases are maintained on
   [release/legacy-desktop](https://github.com/ardia-browser/ardia/tree/release/legacy-desktop).
 
 ## Status

@@ -288,6 +288,13 @@ const linuxInstallCommand = "sudo ardia/install.sh";
                   <span class="btn-meta">.tar.xz</span>
                 </a>
               </div>
+              <p class="platform-alt">
+                <span class="package-label">Or install with your package manager</span>
+                <a class="link" href={`${base}/docs/linux#debian-and-ubuntu`}>Debian / Ubuntu</a>
+                <a class="link" href={`${base}/docs/linux#fedora-and-opensuse`}>Fedora / openSUSE</a>
+                <a class="link" href={`${base}/docs/linux#arch-linux`}>Arch Linux / Omarchy</a>
+                <a class="link" href={`${base}/docs/linux#flatpak`}>Flatpak</a>
+              </p>
             </div>
             <div class="cmd-box">
               <div class="cmd-row">
@@ -531,6 +538,9 @@ const linuxInstallCommand = "sudo ardia/install.sh";
     gap: 4px 12px;
     font-size: var(--t-small);
     color: var(--ink-2);
+  }
+  .package-label {
+    flex-basis: 100%;
   }
   .platform-alt .link {
     min-height: 36px;
