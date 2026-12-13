@@ -144,12 +144,7 @@ object PagePayloads {
         SitePermission.Location -> "location"
     }
 
-    fun androidPermissions(permission: SitePermission): Array<String> = when (permission) {
-        SitePermission.Camera -> arrayOf(android.Manifest.permission.CAMERA)
-        SitePermission.Microphone -> arrayOf(android.Manifest.permission.RECORD_AUDIO)
-        SitePermission.CameraAndMicrophone -> arrayOf(android.Manifest.permission.CAMERA, android.Manifest.permission.RECORD_AUDIO)
-        SitePermission.Location -> arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)
-    }
+    fun androidPermissions(permission: SitePermission): Array<String> = SitePermissionGate.needed(permission)
 
     sealed interface Answer {
         data class Page(val answer: PageRequest.Answer) : Answer
@@ -193,14 +188,4 @@ object PagePayloads {
     )
 
     fun badArgs(message: String) = CodedException("ERR_BAD_ARGS", message, null)
-}
-
-internal object SitePermissionGate {
-    fun held(context: android.content.Context, permission: com.ardia.browser.SitePermission): Map<String, Boolean> =
-        PagePayloads.androidPermissions(permission).associateWith { androidx.core.content.ContextCompat.checkSelfPermission(context, it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
-
-    fun granted(permission: com.ardia.browser.SitePermission, held: Map<String, Boolean>): Boolean = when (permission) {
-        com.ardia.browser.SitePermission.Location -> held[android.Manifest.permission.ACCESS_FINE_LOCATION] == true || held[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        else -> PagePayloads.androidPermissions(permission).all { held[it] == true }
-    }
 }

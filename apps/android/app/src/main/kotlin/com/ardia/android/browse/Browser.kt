@@ -113,6 +113,12 @@ class Browser(
         barCollapsedState.value = collapsed
     }
 
+    val sitePermissions: SitePermissions = SitePermissions.live(
+        context,
+        forget = { origin, revoked -> engine.forgetGrants(origin, revoked) },
+        counted = { NativeTelemetry.count(Counted.SitePermissionsRevoked) },
+    ).also { engine.rememberedPermissions = it }
+
     val snapshot: StateFlow<TabsSnapshot> get() = store.snapshot
 
     val selectedTab: StateFlow<Tab?> = store.snapshot

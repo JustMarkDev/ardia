@@ -79,6 +79,13 @@ class AndroidBlocking(context: Context, private val store: CoreStore, private va
         runCatching { blocker.refreshIfDue(force = true) }
     }
 
+    fun applyMyFilters(text: String, finished: (Boolean) -> Unit) {
+        scope.launch {
+            val applied = runCatching { lists.applyMyFilters(text) }.isSuccess
+            finished(applied)
+        }
+    }
+
     fun turnOn() = store.setFlag(SettingKey.BLOCKING_ENABLED, true)
 
     fun setCategory(category: BlockingCategory, on: Boolean) {

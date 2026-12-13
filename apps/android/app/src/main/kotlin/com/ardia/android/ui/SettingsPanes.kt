@@ -266,7 +266,7 @@ private fun listsFooter(overview: BlockingOverview, now: Long): String {
 }
 
 @Composable
-private fun ContentBlockingGroups(blocking: AndroidBlocking) {
+private fun ContentBlockingGroups(blocking: AndroidBlocking, openFilterLists: () -> Unit) {
     val overview by blocking.overview.collectAsState()
     val scope = rememberCoroutineScope()
     val now = remember(overview.lastUpdated, overview.isUpdating) { System.currentTimeMillis() }
@@ -277,6 +277,7 @@ private fun ContentBlockingGroups(blocking: AndroidBlocking) {
             SettingsToggleRow(BlockingWords.ads, overview.blocksAds, divider = true) { blocking.setCategory(BlockingCategory.ADS, it) }
             SettingsToggleRow(BlockingWords.trackers, overview.blocksTrackers, divider = true) { blocking.setCategory(BlockingCategory.TRACKERS, it) }
             SettingsToggleRow(BlockingWords.cookieBanners, overview.hidesCookieBanners, divider = true) { blocking.setCategory(BlockingCategory.COOKIE_BANNERS, it) }
+            FilterListsRow(blocking, divider = true, open = openFilterLists)
             SettingsButtonRow(BlockingWords.update, busy = overview.isUpdating) { scope.launch { blocking.updateNow() } }
         }
     }
@@ -292,10 +293,10 @@ private fun ContentBlockingGroups(blocking: AndroidBlocking) {
 }
 
 @Composable
-internal fun SiteSettingsPane(browser: Browser) {
+internal fun SiteSettingsPane(browser: Browser, open: (SettingsPane) -> Unit) {
     val swipe = settingText(browser, SettingKey.SWIPE_NAVIGATION, "screenEdges")
     val collapses = settingFlag(browser, SettingKey.COLLAPSE_BOTTOM_BAR, true)
-    ContentBlockingGroups(browser.blocking)
+    ContentBlockingGroups(browser.blocking) { open(SettingsPane.FilterLists) }
     SettingsGroup(header = "Browsing") {
         SettingsPickerRow(
             "Swipe to Navigate",
@@ -310,6 +311,7 @@ internal fun SiteSettingsPane(browser: Browser) {
             leading = { SymbolTile(ArdiaSymbols.platterFilledBottomAndArrowDownIphone, SettingsTint.bottomBar) },
         ) { browser.store.setFlag(SettingKey.COLLAPSE_BOTTOM_BAR, it) }
     }
+    SitePermissionsGroup(browser.sitePermissions)
 }
 
 @Composable

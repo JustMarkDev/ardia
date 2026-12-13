@@ -60,6 +60,9 @@ internal enum class SettingsPane(val title: String) {
     SearchEngine("Search Engine"),
     PictureInPicture("Picture in Picture"),
     SiteSettings("Site Settings"),
+    FilterLists(FilterListWords.title),
+    FilterList("Filter List"),
+    MyFilters(FilterListWords.myFilters),
     Experimental("Experimental"),
     BrowseForMe("Browse for Me"),
     PinchToSummarize("Pinch to Summarize"),
@@ -111,7 +114,17 @@ fun SettingsScreen(browser: Browser) {
                     SettingsPane.Search -> SearchPane(browser, push)
                     SettingsPane.SearchEngine -> SearchEnginePane(browser)
                     SettingsPane.PictureInPicture -> PictureInPicturePane(browser)
-                    SettingsPane.SiteSettings -> SiteSettingsPane(browser)
+                    SettingsPane.SiteSettings -> SiteSettingsPane(browser, push)
+                    SettingsPane.FilterLists -> FilterListsPane(
+                        browser.blocking,
+                        openList = {
+                            FilterListsNav.shownId = it
+                            push(SettingsPane.FilterList)
+                        },
+                        openMyFilters = { push(SettingsPane.MyFilters) },
+                    )
+                    SettingsPane.FilterList -> FilterListPane(browser, FilterListsNav.shownId, done = pop)
+                    SettingsPane.MyFilters -> MyFiltersPane(browser)
                     SettingsPane.Experimental -> ExperimentalPane(browser, push)
                     SettingsPane.BrowseForMe -> com.ardia.android.reading.BrowseForMeSettingsPane(browser.reading)
                     SettingsPane.PinchToSummarize -> PinchToSummarizePane(browser)

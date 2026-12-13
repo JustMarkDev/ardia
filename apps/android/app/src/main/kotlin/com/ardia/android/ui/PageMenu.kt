@@ -29,6 +29,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -330,12 +331,7 @@ fun PageRequestDialog(request: PageRequest, onChooseFiles: (PageRequest) -> Unit
                 dismissButton = { TextButton(onClick = request::dismiss) { Text("Cancel") } },
             )
         }
-        is PageRequest.Kind.Permission -> AlertDialog(
-            onDismissRequest = request::dismiss,
-            title = { Text(title) },
-            confirmButton = { TextButton(onClick = { request.answer(PageRequest.Answer.Accepted) }) { Text("Allow") } },
-            dismissButton = { TextButton(onClick = request::dismiss) { Text("Don’t Allow") } },
-        )
+        is PageRequest.Kind.Permission -> key(request.id) { SitePermissionPrompt(request, kind.permission, title) }
         is PageRequest.Kind.OpenExternal -> AlertDialog(
             onDismissRequest = request::dismiss,
             title = { Text(title) },

@@ -83,6 +83,10 @@ object TelemetryWords {
                     "In the same daily counts: how often the mini player appeared for a tab playing off screen (once each time something starts playing), and how often you tapped it to go back to the tab, closed it or used its buttons. Counts only, never which video, song or page, and never while browsing privately",
                     listOf("mini_player_shown", "mini_player_returned", "mini_player_closed", "mini_player_controls_used"),
                 ),
+                SentItem(
+                    "In the same daily counts: how often you took back a site’s camera, microphone or location access in Settings. Counts only, never which site or which access",
+                    listOf("site_permissions_revoked"),
+                ),
             ),
         ),
         SentSection(

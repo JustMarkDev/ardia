@@ -93,6 +93,7 @@ enum class Counted(val wire: String) {
     MiniPlayerReturned("mini_player_returned"),
     MiniPlayerClosed("mini_player_closed"),
     MiniPlayerControlsUsed("mini_player_controls_used"),
+    SitePermissionsRevoked("site_permissions_revoked"),
     ;
 
     companion object {

@@ -34,6 +34,8 @@ abstract class SharePageEngine : DefaultTask() {
                     "com/ardia/sync/core/Base32.kt",
                     "com/ardia/phone/PageGestures.kt",
                     "com/ardia/phone/MotionPlan.kt",
+                    "com/ardia/phone/SitePermissionGate.kt",
+                    "com/ardia/phone/SitePermissionStore.kt",
                     "com/google/re2j/**",
                 )
             }
