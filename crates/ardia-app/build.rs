@@ -32,8 +32,8 @@ struct SwiftModule {
     failure: &'static str,
 }
 
-fn modules() -> [SwiftModule; 2] {
-    [
+fn modules() -> Vec<SwiftModule> {
+    vec![
         SwiftModule {
             directory: "swift/translate",
             module: "ArdiaTranslate",
