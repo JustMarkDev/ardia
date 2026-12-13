@@ -2853,6 +2853,17 @@ impl UiHost for MockUiHost {
         self.record(HostCall::ContentBlocker(command));
     }
 
+    #[cfg(feature = "preview")]
+    fn onboarding_record(&self) -> Option<crate::host::OnboardingRecord> {
+        self.recorded.lock().calls.iter().rev().find_map(|call| {
+            if let HostCall::SaveOnboarding(record) = call {
+                Some(record.clone())
+            } else {
+                None
+            }
+        })
+    }
+
     fn save_onboarding(&self, record: crate::host::OnboardingRecord) {
         self.record(HostCall::SaveOnboarding(record));
     }

@@ -4,6 +4,7 @@ Hard-won rules and pitfalls for the Rust/GPUI desktop app in `crates/` and `thir
 
 ## Fast Checks and Push Requirements
 
+- **Rust view iteration**: `scripts/ui-preview.mjs --watch layout fresh` rebuilds and restarts a real onboarding view on a mock host. See [CONTRIBUTING.md](../../CONTRIBUTING.md#preview-a-rust-desktop-view) for more scenes. Use `ARDIA_BACKGROUND=1` on a Mac or a private Xvfb display on Linux for unattended runs. Keep the regular app build for integration and visual proof.
 - **One-minute check**: `scripts/check-fast.sh`
 - **Pre-push check**: `scripts/gpui-checks.sh --touched fmt lint clippy test` (runs through `scripts/agent/run` to take a cargo slot or offload to CI when local slots are busy).
 - **Non-macOS `cfg` paths**: the macOS push guard never compiles `cfg(not(target_os = "macos"))`, `linux`, or `windows` code. Whenever a push touches non-macOS `cfg` paths, also run `scripts/agent/run --ci --runner ubuntu --timeout 3400 -- scripts/gpui-checks.sh --crates <crate> clippy test` (or `scripts/gpui-cross-check.sh linux|windows [check|clippy]`). Unsupported platform code belongs behind an explicit `cfg` seam, never a silent no-op.
