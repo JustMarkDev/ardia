@@ -404,6 +404,7 @@ const STROKE_WIDTH: f32 = 8.;
 const CLOSED_CENTER: (f32, f32) = (61., 53.);
 const UNITS_PER_SIDE: f32 = 81.;
 pub const FOLDER_OPEN_MS: u64 = 200;
+pub const FOLDER_AJAR: f32 = 0.3;
 
 pub fn smoothstep(p: f32) -> f32 {
     let p = p.clamp(0.0, 1.0);
@@ -459,7 +460,7 @@ struct FolderMotion {
 #[derive(Clone, Copy, Default)]
 struct FolderState {
     progress: f32,
-    wants_open: Option<bool>,
+    wants: Option<f32>,
     motion: Option<FolderMotion>,
 }
 
@@ -475,20 +476,19 @@ impl FolderState {
         }
     }
 
-    fn step(mut self, open: bool, still: bool) -> Self {
-        let to = if open { 1.0 } else { 0.0 };
+    fn step(mut self, to: f32, still: bool) -> Self {
         if still {
             self.progress = to;
-            self.wants_open = Some(open);
+            self.wants = Some(to);
             self.motion = None;
             return self;
         }
-        match self.wants_open {
+        match self.wants {
             None => {
                 self.progress = to;
                 self.motion = None;
             }
-            Some(was) if was != open => {
+            Some(was) if was != to => {
                 let from = self.now();
                 let ms = FOLDER_OPEN_MS as f32 * (to - from).abs();
                 self.progress = to;
@@ -508,14 +508,21 @@ impl FolderState {
                 }
             }
         }
-        self.wants_open = Some(open);
+        self.wants = Some(to);
         self
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FOLDER_TARGETS: std::cell::RefCell<std::collections::HashMap<String, f32>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
 pub struct FolderArt {
     id: ElementId,
     open: bool,
+    ajar: bool,
     side: f32,
     palette: FolderPalette,
 }
@@ -529,8 +536,26 @@ pub fn folder_art(
     FolderArt {
         id: id.into(),
         open,
+        ajar: false,
         side,
         palette,
+    }
+}
+
+impl FolderArt {
+    pub fn ajar(mut self, ajar: bool) -> Self {
+        self.ajar = ajar;
+        self
+    }
+
+    fn target(&self) -> f32 {
+        if self.open {
+            1.0
+        } else if self.ajar {
+            FOLDER_AJAR
+        } else {
+            0.0
+        }
     }
 }
 
@@ -566,13 +591,15 @@ impl Element for FolderArt {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let open = self.open;
+        let target = self.target();
+        #[cfg(test)]
+        FOLDER_TARGETS.with(|drawn| drawn.borrow_mut().insert(format!("{:?}", self.id), target));
         let Some(id) = id else {
-            return if open { 1.0 } else { 0.0 };
+            return target;
         };
         let still = cx.reduce_motion();
         let state = window.with_element_state(id, |state: Option<FolderState>, _| {
-            let next = state.unwrap_or_default().step(open, still);
+            let next = state.unwrap_or_default().step(target, still);
             (next, next)
         });
         if state.motion.is_some() {
@@ -698,11 +725,36 @@ mod tests {
 
     #[test]
     fn a_folder_state_snaps_first_then_moves() {
-        let first = FolderState::default().step(true, false);
+        let first = FolderState::default().step(1.0, false);
         assert!(first.motion.is_none());
         assert_eq!(first.now(), 1.0);
-        let closing = first.step(false, false);
+        let closing = first.step(0.0, false);
         assert!(closing.motion.is_some());
         assert_eq!(closing.progress, 0.0);
+    }
+
+    #[test]
+    fn an_ajar_folder_rests_between_closed_and_open() {
+        let closed = folder_art("closed", false, 16.0, palette_for_tests());
+        let ajar = folder_art("ajar", false, 16.0, palette_for_tests()).ajar(true);
+        let open = folder_art("open", true, 16.0, palette_for_tests()).ajar(true);
+        assert_eq!(closed.target(), 0.0);
+        assert_eq!(ajar.target(), FOLDER_AJAR);
+        assert_eq!(open.target(), 1.0);
+        let settling = FolderState::default()
+            .step(1.0, false)
+            .step(FOLDER_AJAR, false);
+        assert!(settling.motion.is_some());
+        assert_eq!(settling.progress, FOLDER_AJAR);
+    }
+
+    fn palette_for_tests() -> FolderPalette {
+        folder_palette(
+            None,
+            false,
+            RgbaColor::hex(0xB5556B),
+            FolderStyle::Neutral,
+            &[],
+        )
     }
 }
