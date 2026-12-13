@@ -2174,6 +2174,7 @@ mod tests {
             let slots = PageSlots::collect(&self.host, &WindowId::new("probe"), window, cx)
                 .expect("the mock host tracks page slots");
             let chrome = crate::window::chrome::Chrome {
+                drag_source: Default::default(),
                 state: &self.state,
                 window: &self.browser,
                 look: &self.look,
@@ -2187,13 +2188,7 @@ mod tests {
                 sections: &self.sections,
                 toast_focus: None,
             };
-            let source = crate::window::panes::ChromeSource {
-                state: &self.state,
-                window: &self.browser,
-                sections: &self.sections,
-                chrome: &chrome,
-            };
-            let pane = self.pane.place(&source, &CardSpec, cx);
+            let pane = self.pane.place(&chrome, &CardSpec, cx);
             div()
                 .size_full()
                 .relative()

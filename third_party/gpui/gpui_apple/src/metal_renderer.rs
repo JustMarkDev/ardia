@@ -160,10 +160,11 @@ pub fn new_overlay_renderer(context: self::Context, base: &Renderer) -> Result<R
 pub struct InstanceBufferPool {
     buffer_size: usize,
     buffers: Vec<InstanceBuffer>,
+    idle: bool,
     users: Vec<std::sync::Weak<AtomicBool>>,
 }
 
-const MAX_POOLED_INSTANCE_BUFFERS: usize = 2;
+const MAX_POOLED_INSTANCE_BUFFERS: usize = 4;
 const DEFAULT_INSTANCE_BUFFER_SIZE: usize = 256 * 1024;
 
 impl Default for InstanceBufferPool {
@@ -171,6 +172,7 @@ impl Default for InstanceBufferPool {
         Self {
             buffer_size: DEFAULT_INSTANCE_BUFFER_SIZE,
             buffers: Vec::new(),
+            idle: false,
             users: Vec::new(),
         }
     }
@@ -240,6 +242,7 @@ impl InstanceBufferPool {
             return false;
         }
         self.reset(DEFAULT_INSTANCE_BUFFER_SIZE);
+        self.idle = true;
         true
     }
 
@@ -253,6 +256,7 @@ impl InstanceBufferPool {
         device: &ProtocolObject<dyn MTLDevice>,
         unified_memory: bool,
     ) -> Result<InstanceBuffer> {
+        self.idle = false;
         if let Some(buffer) = self.buffers.pop() {
             return Ok(buffer);
         }
@@ -274,7 +278,10 @@ impl InstanceBufferPool {
     }
 
     pub(crate) fn release(&mut self, buffer: InstanceBuffer) {
-        if buffer.size == self.buffer_size && self.buffers.len() < MAX_POOLED_INSTANCE_BUFFERS {
+        if !self.idle
+            && buffer.size == self.buffer_size
+            && self.buffers.len() < MAX_POOLED_INSTANCE_BUFFERS
+        {
             self.buffers.push(buffer)
         }
     }
@@ -927,7 +934,13 @@ impl MetalRenderer {
     }
 
     pub fn update_drawable_size(&mut self, size: Size<DevicePixels>) {
-        crate::fast::layers::TileCache::clear(&mut self.fast_layers);
+        self.set_drawable_size(size, true);
+    }
+
+    pub fn set_drawable_size(&mut self, size: Size<DevicePixels>, clear_layers: bool) {
+        if clear_layers {
+            crate::fast::layers::TileCache::clear(&mut self.fast_layers);
+        }
         if let Some(layer) = &self.layer {
             layer.setDrawableSize(CGSize::new(size.width.0 as f64, size.height.0 as f64));
         }
@@ -3037,6 +3050,32 @@ mod tests {
             .context("the 8-bit replacement drawable draws")
             .and_then(|frame| wait_until_rendered(&frame))?;
         assert!(!renderer.presented_stale_format());
+        Ok(())
+    }
+
+    #[test]
+    fn scrolling_reuses_four_buffers_until_idle() -> Result<()> {
+        let device = MetalRenderer::create_device()?;
+        let pool = Arc::new(Mutex::new(InstanceBufferPool::default()));
+        let user = InstanceBufferPool::register_user(&pool);
+        let mut locked = pool.lock();
+        let pending = locked.acquire(&device, true)?;
+        let buffers = (0..5)
+            .map(|_| locked.acquire(&device, true))
+            .collect::<Result<Vec<_>>>()?;
+        for buffer in buffers {
+            locked.release(buffer);
+        }
+        assert!(!locked.shrink_if_every_user_idle());
+        assert_eq!(locked.buffers.len(), 4);
+        user.set_idle(true);
+        assert!(locked.shrink_if_every_user_idle());
+        locked.release(pending);
+        assert!(locked.buffers.is_empty());
+        user.set_idle(false);
+        let buffer = locked.acquire(&device, true)?;
+        locked.release(buffer);
+        assert_eq!(locked.buffers.len(), 1);
         Ok(())
     }
 

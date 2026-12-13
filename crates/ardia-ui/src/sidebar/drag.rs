@@ -4382,9 +4382,9 @@ impl Ghost {
         }
     }
 
-    pub fn view(&self) -> GhostView {
+    pub fn view(self) -> GhostView {
         GhostView {
-            ghost: self.clone(),
+            ghost: self,
             look: None,
             card: crate::content::drag_card::CardMotion::default(),
         }

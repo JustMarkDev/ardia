@@ -55,7 +55,7 @@ use crate::window::motion::{Curve, DOCK_SLIDE_MS, DockMove, Motion, dock_move};
 use crate::window::native_views::NativeViews;
 use crate::window::page_full_screen::entry_kind;
 use crate::window::page_overlays::{OverlayInput, PaneOverlayMsg, PaneOverlays, shows_empty_card};
-use crate::window::panes::{CardSpec, ChromeSource, PaneSlot, SidebarSpec};
+use crate::window::panes::{CardSpec, PaneSlot, SidebarSpec};
 use crate::window::profile_pager::{PagerOutcome, ProfilePager, neighbour_backdrop};
 use crate::window::retiring_page::{RETIRING_SUFFIX, retiring_slot, retiring_swap, shows_retiring};
 
@@ -5875,6 +5875,7 @@ impl BrowserWindowView {
             None => crate::sidebar::model::shared_sections(&state, self.window_id.as_str()),
         };
         let chrome = Chrome {
+            drag_source: Default::default(),
             state: &state,
             window: &browser,
             look: &self.look,
@@ -6043,12 +6044,6 @@ impl BrowserWindowView {
         if menu.is_none() {
             forget_cached_menu(&self.window_id);
         }
-        let pane_source = ChromeSource {
-            state: &state,
-            window: &browser,
-            sections: &sections,
-            chrome: &chrome,
-        };
         let (drawn, drawn_sections) =
             kept.unwrap_or_else(|| (Arc::clone(&state), Rc::clone(&sections)));
         self.sidebar_state = Some((Arc::clone(&drawn), Rc::clone(&drawn_sections)));
@@ -6058,27 +6053,22 @@ impl BrowserWindowView {
             .unwrap_or_else(|| Arc::clone(&browser));
         let drawn_active = drawn.active_tab(self.window_id.as_str()).cloned();
         let sidebar_chrome = Chrome {
+            drag_source: Default::default(),
             state: &drawn,
             window: &drawn_window,
             active: drawn_active.as_ref(),
             sections: &drawn_sections,
             ..chrome
         };
-        let sidebar_source = ChromeSource {
-            state: &drawn,
-            window: &drawn_window,
-            sections: &drawn_sections,
-            chrome: &sidebar_chrome,
-        };
         let pointer = crate::scale::logical_point(window.mouse_position());
         let sidebar_view = layout.sidebar.map(|rect| {
             self.sidebar_pane
                 .set_live(rect.contains(pointer.0, pointer.1));
             self.sidebar_pane
-                .place(&sidebar_source, &SidebarSpec { rect }, cx)
+                .place(&sidebar_chrome, &SidebarSpec { rect }, cx)
         });
         let card_view = self.card_pane.place(
-            &pane_source,
+            &chrome,
             &CardSpec {
                 card,
                 toolbar_row,

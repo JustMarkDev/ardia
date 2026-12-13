@@ -52,8 +52,26 @@ pub enum TileCell {
     Tab(Arc<Tab>),
     Folder {
         folder: TileFolder,
-        members: Vec<Arc<Tab>>,
+        members: FolderMembers,
     },
+}
+
+pub type FolderMembers = std::rc::Rc<Vec<Arc<Tab>>>;
+
+pub(super) fn folder_ghost(
+    c: &Chrome,
+    ghost: &mut crate::sidebar::drag::Ghost,
+    folder: &TileFolder,
+    members: &[Arc<Tab>],
+) -> Vec<TabId> {
+    ghost.title = SharedString::from(folder_label(folder));
+    ghost.art = Some(crate::sidebar::drag::GhostArt::Mosaic(
+        mosaic_rows(members)
+            .into_iter()
+            .map(|row| row.iter().map(|t| c.tile_favicon(t)).collect())
+            .collect(),
+    ));
+    members.iter().map(|tab| tab.id.clone()).collect()
 }
 
 impl TileCell {
@@ -95,14 +113,14 @@ pub fn tile_cells(tiles: &[Arc<Tab>]) -> Vec<TileCell> {
             Some(folder) => match at.get(&folder.id) {
                 Some(index) => {
                     if let TileCell::Folder { members, .. } = &mut out[*index] {
-                        members.push(Arc::clone(tab));
+                        std::rc::Rc::make_mut(members).push(Arc::clone(tab));
                     }
                 }
                 None => {
                     at.insert(folder.id.clone(), out.len());
                     out.push(TileCell::Folder {
                         folder: folder.clone(),
-                        members: vec![Arc::clone(tab)],
+                        members: std::rc::Rc::new(vec![Arc::clone(tab)]),
                     });
                 }
             },

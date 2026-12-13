@@ -1473,8 +1473,9 @@ impl LittleArdiaWindowView {
             None
         };
         let host = Arc::clone(&self.host);
-        let sections = crate::sidebar::model::Sections::default();
+        let sections = std::rc::Rc::new(crate::sidebar::model::Sections::default());
         let chrome = Chrome {
+            drag_source: Default::default(),
             state: &state,
             window: &browser,
             look: &self.look,

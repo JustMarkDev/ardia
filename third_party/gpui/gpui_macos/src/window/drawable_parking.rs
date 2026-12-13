@@ -17,6 +17,7 @@ const PARK_DRAWABLES_ENV: &str = "ARDIA_GPUI_PARK_DRAWABLES";
 enum ParkReason {
     Occlusion,
     Idle,
+    ResizedIdle,
 }
 
 #[derive(Debug)]
@@ -72,7 +73,10 @@ impl DrawableParking {
     }
 
     pub(super) fn is_idle_parked(&self) -> bool {
-        matches!(self.parked, Some((_, ParkReason::Idle)))
+        matches!(
+            self.parked,
+            Some((_, ParkReason::Idle | ParkReason::ResizedIdle))
+        )
     }
 
     pub(super) fn park(&mut self, current: Size<DevicePixels>) -> Option<Size<DevicePixels>> {
@@ -80,8 +84,9 @@ impl DrawableParking {
             return None;
         }
         if let Some((_, reason)) = &mut self.parked {
+            let upgraded = *reason != ParkReason::Occlusion;
             *reason = ParkReason::Occlusion;
-            return None;
+            return upgraded.then_some(PARKED_DRAWABLE_SIZE);
         }
         if area(current) <= area(PARKED_DRAWABLE_SIZE) {
             return None;
@@ -98,13 +103,18 @@ impl DrawableParking {
         Some(PARKED_DRAWABLE_SIZE)
     }
 
-    pub(super) fn unpark(&mut self) -> Option<Size<DevicePixels>> {
-        self.parked.take().map(|(full_size, _)| full_size)
+    pub(super) fn unpark(&mut self) -> Option<(Size<DevicePixels>, bool)> {
+        self.parked
+            .take()
+            .map(|(full_size, reason)| (full_size, reason != ParkReason::Idle))
     }
 
     pub(super) fn resize(&mut self, new_size: Size<DevicePixels>) -> Option<Size<DevicePixels>> {
         match &mut self.parked {
-            Some((full_size, _)) => {
+            Some((full_size, reason)) => {
+                if *full_size != new_size && *reason == ParkReason::Idle {
+                    *reason = ParkReason::ResizedIdle;
+                }
                 *full_size = new_size;
                 None
             }
@@ -136,7 +146,7 @@ pub(super) fn park_layer_idle(
         return false;
     };
     if let Some(parked_size) = parking.park_idle(current) {
-        renderer.update_drawable_size(parked_size);
+        renderer.set_drawable_size(parked_size, false);
         parking.release_pool(instance_buffer_pool);
         return true;
     }
@@ -145,11 +155,11 @@ pub(super) fn park_layer_idle(
 
 pub(super) fn unpark_layer(parking: &mut DrawableParking, renderer: &mut Renderer) -> bool {
     match parking.unpark() {
-        Some(full_size) => {
+        Some((full_size, clear_layers)) => {
             if let Some(user) = &parking.pool_user {
                 user.set_idle(false);
             }
-            renderer.update_drawable_size(full_size);
+            renderer.set_drawable_size(full_size, clear_layers);
             true
         }
         None => false,
@@ -201,7 +211,7 @@ mod tests {
         );
         assert!(parking.is_parked());
         assert_eq!(parking.park(PARKED_DRAWABLE_SIZE), None, "already parked");
-        assert_eq!(parking.unpark(), Some(device_size(2400, 1520)));
+        assert_eq!(parking.unpark(), Some((device_size(2400, 1520), true)));
         assert!(!parking.is_parked());
         assert_eq!(parking.unpark(), None, "nothing left to restore");
     }
@@ -215,6 +225,19 @@ mod tests {
     }
 
     #[test]
+    fn idle_wake_preserves_tiles_unless_the_window_resized() {
+        let mut parking = DrawableParking::default();
+        let full = device_size(640, 400);
+        parking.park_idle(full);
+        assert_eq!(parking.resize(full), None);
+        assert_eq!(parking.unpark(), Some((full, false)));
+        parking.park_idle(full);
+        assert_eq!(parking.resize(device_size(800, 500)), None);
+        assert!(parking.is_idle_parked());
+        assert_eq!(parking.unpark(), Some((device_size(800, 500), true)));
+    }
+
+    #[test]
     fn idle_parking_upgrades_to_occlusion_and_unparks_to_full_size() {
         let mut parking = DrawableParking::default();
         assert_eq!(
@@ -223,10 +246,13 @@ mod tests {
         );
         assert!(parking.is_idle_parked());
         assert!(!parking.is_occlusion_parked());
-        assert_eq!(parking.park(PARKED_DRAWABLE_SIZE), None);
+        assert_eq!(
+            parking.park(PARKED_DRAWABLE_SIZE),
+            Some(PARKED_DRAWABLE_SIZE)
+        );
         assert!(parking.is_occlusion_parked());
         assert!(!parking.is_idle_parked());
-        assert_eq!(parking.unpark(), Some(device_size(2880, 1730)));
+        assert_eq!(parking.unpark(), Some((device_size(2880, 1730), true)));
         assert!(!parking.is_parked());
     }
 
@@ -336,7 +362,7 @@ mod tests {
         let mut parking = DrawableParking::default();
         parking.park(device_size(2400, 1520));
         assert_eq!(parking.resize(device_size(1800, 1200)), None);
-        assert_eq!(parking.unpark(), Some(device_size(1800, 1200)));
+        assert_eq!(parking.unpark(), Some((device_size(1800, 1200), true)));
         assert_eq!(
             parking.resize(device_size(1000, 800)),
             Some(device_size(1000, 800)),

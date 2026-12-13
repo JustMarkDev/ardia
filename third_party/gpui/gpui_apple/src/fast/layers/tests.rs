@@ -396,6 +396,11 @@ fn resize_releases_every_tile() {
     composite_and_compare(&mut harness, &window, (0., 0.), (37., -91.), &tiles, false);
     assert!(harness.cache().holds(LayerKey(5), coord(0, 0)));
 
+    harness.renderer.set_drawable_size(device_size(1, 1), false);
+    assert!(harness.cache().holds(LayerKey(5), coord(0, 0)));
+    harness.renderer.set_drawable_size(window.size, false);
+    assert!(harness.cache().holds(LayerKey(5), coord(0, 0)));
+
     harness.renderer.update_drawable_size(window.size);
     assert!(harness.cache().is_empty());
 

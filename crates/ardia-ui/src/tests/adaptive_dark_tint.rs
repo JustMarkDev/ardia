@@ -45,8 +45,9 @@ fn active_ink(browser: &Browser, cx: &mut TestAppContext) -> ToolbarInk {
             let window = state.window(browser.window.as_str()).expect("window");
             let tab: Arc<_> = state.tab(browser.active().as_str()).cloned().expect("tab");
             let layout = view.layout.as_ref().expect("layout");
-            let sections = crate::sidebar::model::Sections::default();
+            let sections = std::rc::Rc::new(crate::sidebar::model::Sections::default());
             let c = Chrome {
+                drag_source: Default::default(),
                 state: &state,
                 window,
                 active: Some(&tab),

@@ -36,6 +36,7 @@ use crate::engine_api::{
     ARDIA_ENGINE_SURFACE_X11, ArdiaEngineWindowSurface, resolve_wayland_shell,
 };
 
+mod host_info;
 #[path = "desktop_ops.rs"]
 mod ops;
 
@@ -1740,6 +1741,7 @@ enum Teardown {
 pub struct DesktopEngine<T: DesktopTransport> {
     shared: Arc<DesktopShared>,
     transport: Arc<T>,
+    tab_containers: host_info::CapabilityCache,
     owner: ThreadId,
     _stays_on_its_thread: PhantomData<MutexGuard<'static, ()>>,
 }
@@ -1843,6 +1845,7 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         Ok(Self {
             shared,
             transport: Arc::new(transport),
+            tab_containers: host_info::CapabilityCache::new(),
             owner: std::thread::current().id(),
             _stays_on_its_thread: PhantomData,
         })
@@ -1865,7 +1868,7 @@ impl<T: DesktopTransport> DesktopEngine<T> {
     }
 
     pub fn host_launch_args(&self) -> Option<Vec<String>> {
-        let info = self.sync("host.info", json!({}), 0).ok()?;
+        let info = self.host_info().ok()?;
         let args: Vec<String> = info
             .get("launchArgs")?
             .as_array()?
@@ -1876,7 +1879,7 @@ impl<T: DesktopTransport> DesktopEngine<T> {
     }
 
     pub fn host_user_data_dir(&self) -> Option<String> {
-        let info = self.sync("host.info", json!({}), 0).ok()?;
+        let info = self.host_info().ok()?;
         info.get("userDataDir")
             .and_then(Value::as_str)
             .filter(|dir| !dir.is_empty())
@@ -1900,6 +1903,7 @@ impl<T: DesktopTransport> DesktopEngine<T> {
             }
         }
         self.transport.abandon_host_calls();
+        self.tab_containers.set(None);
         self.transport.stop();
         self.shared.bus.close();
     }
@@ -2133,23 +2137,6 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         self.transport
             .host_call(verb, &args, window, Box::new(log_failure(verb)));
         Ok(())
-    }
-
-    fn require_tab_containers(&self, container: Option<&str>) -> EngineResult<()> {
-        let Some(container) = container else {
-            return Ok(());
-        };
-        if !crate::types::valid_container_id(container) {
-            return Err(EngineError::bad_argument("that is not a container id"));
-        }
-        let info = self.sync("host.info", json!({}), 0)?;
-        if info.get("tabContainers").and_then(Value::as_bool) == Some(true) {
-            Ok(())
-        } else {
-            Err(EngineError::Unsupported(
-                "tab containers with this engine host",
-            ))
-        }
     }
 
     fn sync(&self, verb: &str, args: Value, window: u64) -> EngineResult<Value> {
@@ -2730,7 +2717,7 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         match query {
             EngineQuery::ChromiumVersion | EngineQuery::KeepAliveState => {
                 self.require_host("describe the engine")?;
-                let info = self.sync("host.info", json!({}), 0)?;
+                let info = self.host_info()?;
                 let fields: &[&str] = if query == EngineQuery::ChromiumVersion {
                     &["chromiumVersion", "chromium"]
                 } else {
@@ -3882,6 +3869,43 @@ mod tests {
         assert_eq!(verb, "tab.create");
         assert_eq!(args["container"], "ctr-test");
         assert_eq!(args["profile"], "");
+    }
+
+    #[test]
+    fn container_support_is_retried_after_failure_and_reused_until_stop() {
+        let (engine, host, window, profile) = desktop();
+        host.bad_replies.lock().push("host.info".into());
+        assert!(matches!(
+            container_tab(&engine, window, profile),
+            Err(EngineError::BadReply(_))
+        ));
+        host.replies
+            .lock()
+            .insert("host.info:".into(), json!({ "tabContainers": true }));
+        container_tab(&engine, window, profile).unwrap();
+        container_tab(&engine, window, profile).unwrap();
+        assert_eq!(
+            host.calls
+                .lock()
+                .iter()
+                .filter(|(verb, _, _)| verb == "host.info")
+                .count(),
+            2
+        );
+        engine.stop();
+        host.replies.lock().remove("host.info:");
+        assert!(matches!(
+            engine.require_tab_containers(Some("ctr-test")),
+            Err(EngineError::Unsupported(_))
+        ));
+        assert_eq!(
+            host.calls
+                .lock()
+                .iter()
+                .filter(|(verb, _, _)| verb == "host.info")
+                .count(),
+            3
+        );
     }
 
     #[test]
