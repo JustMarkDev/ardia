@@ -247,6 +247,7 @@ pub struct SettingsWindowView {
     keyword_settle: Option<gpui::Task<()>>,
     search_empty_noted: bool,
     blocker_outage_noted: bool,
+    last_blocker: Option<crate::site::model::ContentBlockerView>,
     pub(crate) rename_input: Entity<TextInput>,
     pub(crate) rename_sheet: Option<ardia_state::ProfileId>,
     pub(crate) container_name: Entity<TextInput>,
@@ -401,13 +402,18 @@ impl SettingsWindowView {
         );
         let host_link = HostLink::new(
             host.host_signal(),
-            HostTopics::SYNC | HostTopics::PLUGINS | HostTopics::PEOPLE | HostTopics::UPDATES,
+            HostTopics::SYNC
+                | HostTopics::PLUGINS
+                | HostTopics::PEOPLE
+                | HostTopics::UPDATES
+                | HostTopics::SITE,
             window,
             cx,
             Self::on_host_data,
         );
         host.sync_command(crate::host::SyncCommand::Refresh);
         let sync_status = host.sync_status();
+        let last_blocker = host.content_blocker();
         let mut view = SettingsWindowView {
             emit: Emit::new(cx.weak_entity(), Self::handle),
             asked_decorations: crate::window::client_frame::wanted_decorations(
@@ -449,6 +455,7 @@ impl SettingsWindowView {
             keyword_settle: None,
             search_empty_noted: false,
             blocker_outage_noted: false,
+            last_blocker,
             rename_input,
             rename_sheet: None,
             container_name,
@@ -924,7 +931,16 @@ impl SettingsWindowView {
         }
     }
 
-    fn on_host_data(&mut self, _: HostTopics, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_host_data(&mut self, topics: HostTopics, window: &mut Window, cx: &mut Context<Self>) {
+        let blocker = self.host.content_blocker();
+        let blocker_changed = blocker != self.last_blocker;
+        self.last_blocker = blocker;
+        if topics == HostTopics::SITE {
+            if blocker_changed {
+                cx.notify();
+            }
+            return;
+        }
         if self.look.refresh(&self.state, "", window.appearance()) {
             self.sync_input_styles(cx);
             self.backdrop.aim(

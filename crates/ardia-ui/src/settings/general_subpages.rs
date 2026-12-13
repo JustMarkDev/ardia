@@ -384,16 +384,12 @@ fn frame_blocker(view: &SettingsWindowView) -> Option<&ContentBlockerView> {
 }
 
 pub fn retry_row(view: &SettingsWindowView) -> AnyElement {
-    let p = view.look.p;
-    row("blocker-retry", &p)
+    let msg = cmd(format!("{COMMAND}blocker:retry"));
+    let retry = button(view, "blocker-retry-button".into(), "Try Again", msg);
+    row("blocker-retry", &view.look.p)
         .title_line("uBlock Origin isn't answering")
         .description("Its settings show here once it responds. Pages keep the blocking they had.")
-        .child(button(
-            view,
-            "blocker-retry-button".into(),
-            "Try Again",
-            cmd(format!("{COMMAND}blocker:retry")),
-        ))
+        .child(tagged("blocker-retry-button".into(), retry))
         .into_any_element()
 }
 
@@ -1491,9 +1487,13 @@ pub fn run(
         return true;
     }
     match rest {
-        "blocker:retry" => view
-            .host
-            .content_blocker_command(ContentBlockerCommand::Refresh),
+        "blocker:retry" => {
+            view.host
+                .content_blocker_command(ContentBlockerCommand::Refresh);
+            if view.sub.filters_loaded.is_none() && !view.sub.filters_busy {
+                load_user_filters(view, cx);
+            }
+        }
         "blocker:saveFilters" => save_user_filters(view, cx),
         "blocker:revertFilters" => load_user_filters(view, cx),
         "blocker:addList" => {

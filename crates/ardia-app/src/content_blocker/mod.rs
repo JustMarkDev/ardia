@@ -1,3 +1,4 @@
+mod grammar;
 pub mod menu_pick;
 pub mod migration;
 pub mod pick;
@@ -25,6 +26,7 @@ use ardia_ui::{HostCommand, UiHost as _, host_data::HostTopics};
 use futures::channel::oneshot;
 use serde_json::{Value, json};
 
+pub use grammar::{MAX_HIDING_FILTER, hidden_list, hiding_filter, savable_picked_selector};
 pub use migration::migrate_legacy_storage;
 pub use scripts::{is_blocked_page, opens_behind};
 
@@ -40,7 +42,6 @@ pub const INHERIT_FOR: Duration = Duration::from_secs(180);
 pub const LAUNCH_READ_FOR: Duration = Duration::from_secs(180);
 pub const LAUNCH_READ_LONGEST_WAIT: Duration = Duration::from_secs(8);
 pub const PAGE_LOAD_LIMIT: Duration = Duration::from_secs(10);
-pub const MAX_HIDING_FILTER: usize = 1024;
 
 type ProfileLock = Arc<futures::lock::Mutex<()>>;
 
@@ -228,150 +229,6 @@ pub fn unavailable(version: String, error: String) -> ContentBlockerView {
     }
 }
 
-pub fn hidden_list(host: String, kept: &[String], session: &[String]) -> HiddenList {
-    let elements = kept
-        .iter()
-        .filter_map(|filter| parse_hiding_filter(filter, false))
-        .chain(
-            session
-                .iter()
-                .filter_map(|filter| parse_hiding_filter(filter, true)),
-        )
-        .filter(|element| covers_host(&element.host, &host))
-        .collect();
-    HiddenList { host, elements }
-}
-
-pub fn hiding_filter(host: &str, selector: &str) -> Option<String> {
-    let filter = format!("{host}##{}", selector.trim());
-    (filter.len() <= MAX_HIDING_FILTER
-        && parse_hiding_filter(&filter, false).is_some()
-        && in_picker_grammar(selector.trim()))
-    .then_some(filter)
-}
-
-fn in_picker_grammar(selector: &str) -> bool {
-    let mut chars = selector.chars().peekable();
-    let mut plain = String::new();
-    while let Some(c) = chars.next() {
-        if c == '\\' {
-            let mut hex = 0;
-            while hex < 6 && chars.peek().is_some_and(char::is_ascii_hexdigit) {
-                chars.next();
-                hex += 1;
-            }
-            if hex > 0 {
-                if chars.peek() == Some(&' ') {
-                    chars.next();
-                }
-            } else if chars
-                .next()
-                .is_none_or(|c| matches!(c, '\n' | '\r' | '\x0c'))
-            {
-                return false;
-            }
-            plain.push('a');
-        } else {
-            plain.push(c);
-        }
-    }
-    let mut rest = plain.as_str();
-    while !rest.is_empty() {
-        if let Some(after) = rest.strip_prefix('[') {
-            let Some(end) = after.find(']') else {
-                return false;
-            };
-            let inside = &after[..end];
-            let Some((name, value)) = inside.split_once("=\"") else {
-                return false;
-            };
-            let ok_name = !name.is_empty()
-                && name
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || c == '-' || c == '_');
-            let ok_value = value
-                .strip_suffix('"')
-                .is_some_and(|value| !value.contains(['"', '\\']));
-            if !ok_name || !ok_value {
-                return false;
-            }
-            rest = &after[end + 1..];
-        } else if let Some(after) = rest.strip_prefix(":nth-of-type(") {
-            let Some(end) = after.find(')') else {
-                return false;
-            };
-            if end == 0 || !after[..end].chars().all(|c| c.is_ascii_digit()) {
-                return false;
-            }
-            rest = &after[end + 1..];
-        } else {
-            let Some(c) = rest.chars().next() else { break };
-            if !(c.is_alphanumeric()
-                || matches!(c, '-' | '_' | '.' | '#' | '>' | ' ')
-                || u32::from(c) >= 0x80)
-            {
-                return false;
-            }
-            rest = &rest[c.len_utf8()..];
-        }
-    }
-    true
-}
-
-pub fn savable_picked_selector(selector: &str) -> Option<String> {
-    if selector.contains(['\r', '\n', '\x0c']) {
-        return None;
-    }
-    const NAMES: [&str; 6] = [
-        "data-testid",
-        "data-test-id",
-        "data-test",
-        "data-qa",
-        "data-component",
-        "data-module",
-    ];
-    let mut out = String::with_capacity(selector.len());
-    let mut rest = selector;
-    while let Some(start) = rest.find('[') {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 1..];
-        let matched = NAMES.iter().find_map(|name| {
-            let tail = after.strip_prefix(name)?.strip_prefix("=\"")?;
-            let end = tail.find(['"', '\\'])?;
-            (tail.as_bytes().get(end) == Some(&b'"') && tail[end + 1..].starts_with(']'))
-                .then(|| (*name, &tail[..end], &tail[end + 2..]))
-        });
-        match matched {
-            Some((name, value, tail)) => {
-                out.push('[');
-                out.push_str(name);
-                out.push_str("=\"");
-                let mut previous = '\0';
-                for c in value.chars() {
-                    let escaped = matches!(
-                        c,
-                        '\x01'..='\x1f' | '\x7f' | '\u{85}' | '\u{2028}' | '\u{2029}' | '{' | '}'
-                    ) || (c == '*' && previous == '/');
-                    if escaped {
-                        out.push_str(&format!("\\{:x} ", u32::from(c)));
-                    } else {
-                        out.push(c);
-                    }
-                    previous = c;
-                }
-                out.push_str("\"]");
-                rest = tail;
-            }
-            None => {
-                out.push('[');
-                rest = after;
-            }
-        }
-    }
-    out.push_str(rest);
-    Some(out)
-}
-
 pub fn delay(duration: Duration) -> oneshot::Receiver<()> {
     crate::counted::sleep_under("ardia-blocker-timer", duration)
 }
@@ -454,6 +311,10 @@ async fn page_loaded(
     }
 }
 
+fn blocker_profile_alive(engine: &dyn ardia_engine::BrowserEngine, id: EngineProfileId) -> bool {
+    engine.profile_info(id).is_ok_and(|info| !info.destroyed)
+}
+
 impl AppCoordinator {
     fn blocker_extension(&self) -> Option<PathBuf> {
         let mut bridge = self.bridge.lock();
@@ -466,11 +327,33 @@ impl AppCoordinator {
         }
     }
 
+    fn loaded_blocker_profiles(&self) -> Vec<EngineProfileId> {
+        self.bridge.lock().blocker.loaded.keys().copied().collect()
+    }
+
     fn blocker_default_profile(&self) -> Option<EngineProfileId> {
-        if let Some(known) = self.bridge.lock().blocker.default_profile {
-            return Some(known);
+        let engine = self.engine()?;
+        let known = self.bridge.lock().blocker.default_profile;
+        if let Some(known) = known {
+            if blocker_profile_alive(engine.as_ref(), known) {
+                return Some(known);
+            }
+            self.close_blocker_for_profile(known);
         }
-        let id = self.engine()?.default_profile().ok()?;
+        let id = engine
+            .default_profile()
+            .ok()
+            .filter(|id| blocker_profile_alive(engine.as_ref(), *id))
+            .or_else(|| {
+                let default_id = ProfileId::new(&self.store.snapshot().settings.default_profile_id);
+                self.engine_profile(&default_id)
+                    .filter(|id| blocker_profile_alive(engine.as_ref(), *id))
+            })
+            .or_else(|| {
+                self.loaded_blocker_profiles()
+                    .into_iter()
+                    .find(|id| blocker_profile_alive(engine.as_ref(), *id))
+            })?;
         self.bridge.lock().blocker.default_profile = Some(id);
         Some(id)
     }
@@ -516,11 +399,11 @@ impl AppCoordinator {
         }
     }
 
-    fn blocker_window(
+    fn reserve_blocker_window(
         &self,
         profile: EngineProfileId,
+        engine: &dyn ardia_engine::BrowserEngine,
     ) -> Result<crate::hidden_windows::HiddenReservation, String> {
-        let engine = self.engine().ok_or("unavailable")?;
         let mut made_error = None;
         self.reserve_hidden(
             profile,
@@ -544,6 +427,23 @@ impl AppCoordinator {
             },
         )
         .ok_or_else(|| made_error.unwrap_or_else(|| "no hidden window".to_owned()))
+    }
+
+    fn blocker_window(
+        &self,
+        profile: EngineProfileId,
+    ) -> Result<crate::hidden_windows::HiddenReservation, String> {
+        let engine = self.engine().ok_or("unavailable")?;
+        for _ in 0..4 {
+            let reservation = self.reserve_blocker_window(profile, engine.as_ref())?;
+            if self.hidden_window_open(reservation.window) {
+                return Ok(reservation);
+            }
+            let stale = reservation.window;
+            drop(reservation);
+            self.close_hidden(stale);
+        }
+        Err("no hidden window".to_owned())
     }
 
     fn blocker_page(
@@ -740,7 +640,30 @@ impl AppCoordinator {
                     .and_then(|window| coordinator.blocker_page(profile, &extension, window))
                 {
                     Ok(tab) => tab,
-                    Err(error) => break Err(error),
+                    Err(error) => {
+                        if let Some(reservation) = held.take() {
+                            let stale = reservation.window;
+                            drop(reservation);
+                            coordinator.close_hidden(stale);
+                        }
+                        coordinator.close_blocker_page(profile);
+                        let loaded = loads_profile
+                            || coordinator
+                                .bridge
+                                .lock()
+                                .blocker
+                                .loaded
+                                .contains_key(&profile);
+                        let now = coordinator.clock_now();
+                        drop(coordinator);
+                        if attempts > 0 && now < deadline && loaded {
+                            attempts -= 1;
+                            if delay(RETRY_AFTER).await.is_ok() {
+                                continue;
+                            }
+                        }
+                        break Err(error);
+                    }
                 };
                 drop(coordinator);
                 let attempt = match page_loaded(&me, tab, &origin).await {
@@ -777,7 +700,16 @@ impl AppCoordinator {
                             None => Err("unavailable".to_owned()),
                             Some(reply) => match reply.await {
                                 Some(answer) => scripts::answer(Some(answer)),
-                                None => Err("the call timed out".to_owned()),
+                                None => {
+                                    let timed_out = upgrade(&me)
+                                        .map(|coordinator| coordinator.clock_now() >= deadline)
+                                        .unwrap_or(true);
+                                    Err(if timed_out {
+                                        "the call timed out".to_owned()
+                                    } else {
+                                        "no answer".to_owned()
+                                    })
+                                }
                             },
                         }
                     }
@@ -789,12 +721,19 @@ impl AppCoordinator {
                         let coordinator = upgrade(&me)?;
                         let on_own_page = tab_on(&coordinator, tab, &origin).unwrap_or(false)
                             || error.contains("uBlock Origin");
-                        let loaded = coordinator
-                            .bridge
-                            .lock()
-                            .blocker
-                            .loaded
-                            .contains_key(&profile);
+                        if loads_profile
+                            && (error.contains("not the extension page")
+                                || error.contains("uBlock Origin never started"))
+                        {
+                            coordinator.bridge.lock().blocker.loaded.remove(&profile);
+                        }
+                        let loaded = loads_profile
+                            || coordinator
+                                .bridge
+                                .lock()
+                                .blocker
+                                .loaded
+                                .contains_key(&profile);
                         coordinator.close_blocker_page(profile);
                         let now = coordinator.clock_now();
                         drop(coordinator);
@@ -1041,6 +980,21 @@ impl AppCoordinator {
     }
 
     pub fn refresh_content_blocker(&self) {
+        if let Some(default) = self.blocker_default_profile() {
+            let needs_reset = {
+                let bridge = self.bridge.lock();
+                !bridge.blocker.is_busy(default)
+                    && bridge
+                        .blocker
+                        .view
+                        .as_ref()
+                        .is_some_and(|view| !view.stats.ready || view.stats.error.is_some())
+            };
+            if needs_reset {
+                self.close_blocker_page(default);
+                self.close_blocker_window(default);
+            }
+        }
         if let Some(read) = self.read_content_blocker() {
             self.spawn(async move {
                 read.await;
@@ -1106,20 +1060,12 @@ impl AppCoordinator {
         let default = self.blocker_default_profile()?;
         let version = bundled_version(self.blocker_extension().as_deref());
         let read = self.blocker_call(default, scripts::STATE.into(), true);
-        let user_filters = self.blocker_call(
-            default,
-            scripts::with_hiding_rules(crate::webkit::content_rules::user_filters::READ_SCRIPT),
-            true,
-        );
         let me = self.weak();
         Some(async move {
             let view = match read.await {
                 Ok(read) => match parse_state(&read, version.clone()) {
                     Some(view) => {
                         crate::webkit::content_rules::settings_changed(webkit_settings(&view));
-                        if let Ok(Value::String(text)) = user_filters.await {
-                            crate::webkit::content_rules::user_filters_text(text);
-                        }
                         view
                     }
                     None => unavailable(version, "unavailable".into()),
@@ -1127,11 +1073,27 @@ impl AppCoordinator {
                 Err(error) => unavailable(version, error),
             };
             let answered = view.stats.error.is_none();
-            if let Some(me) = me.upgrade() {
+            let user_filters = if let Some(me) = me.upgrade() {
                 let changed = me.bridge.lock().blocker.view.replace(view.clone()) != Some(view);
                 if changed {
                     me.signal.emit(HostTopics::SITE);
                 }
+                answered.then(|| {
+                    me.blocker_call(
+                        default,
+                        scripts::with_hiding_rules(
+                            crate::webkit::content_rules::user_filters::READ_SCRIPT,
+                        ),
+                        true,
+                    )
+                })
+            } else {
+                None
+            };
+            if let Some(user_filters) = user_filters
+                && let Ok(Value::String(text)) = user_filters.await
+            {
+                crate::webkit::content_rules::user_filters_text(text);
             }
             answered
         })
@@ -2268,5 +2230,55 @@ mod tests {
         assert_eq!(bundled_extension_in(&root), Some(ext.clone()));
         assert_eq!(bundled_version(Some(&ext)), "1.77.0");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_destroyed_cached_default_profile_recovers_on_refresh() {
+        use ardia_engine::{BrowserEngine, MockBrowserEngine};
+        use ardia_state::{BrowserState, BrowserStore, ids::IdGen};
+
+        let engine = Arc::new(MockBrowserEngine::started());
+        engine.set_evaluator(|_, code| {
+            if !code.contains("chrome-extension://") {
+                return Ok(None);
+            }
+            if code.contains("fetch('/assets/assets.json')") {
+                return Ok(Some(json!({"value": {
+                    "lists": [{"id": "easylist", "title": "EasyList", "group": "ads", "enabled": true, "filters": 10}],
+                    "networkFilters": 10, "cosmeticFilters": 2, "enabled": true,
+                    "allowedHosts": []
+                }})));
+            }
+            Ok(Some(json!({"value": Value::Null})))
+        });
+        let stale = futures::executor::block_on(engine.load_profile("Profile 1")).expect("temp");
+        let store = Arc::new(BrowserStore::in_memory(
+            BrowserState::default(),
+            IdGen::new(1),
+        ));
+        let app = AppCoordinator::new(store, engine.clone(), crate::CoordinatorConfig::default());
+        app.set_content_blocker_extension(Some("blocker-fixture".into()));
+        app.start();
+        app.pump();
+        app.bridge.lock().blocker.default_profile = Some(stale);
+        engine
+            .release_profile(stale)
+            .expect("release cached profile");
+
+        app.refresh_content_blocker();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            app.pump();
+            app.poll_parked();
+            if let Some(view) = app.content_blocker_view() {
+                assert!(
+                    view.stats.ready && view.stats.error.is_none(),
+                    "refresh should recover from a destroyed cached default profile: {view:?}"
+                );
+                break;
+            }
+            assert!(Instant::now() < deadline, "blocker refresh never finished");
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 }

@@ -570,6 +570,130 @@ fn content_blocking_toggles_and_filter_lists_drive_the_blocker(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn filter_lists_and_try_again_update_when_blocker_answers_on_site_topic(cx: &mut TestAppContext) {
+    use crate::host_data::HostTopics;
+    use crate::site::model::{
+        BlockerList, BlockerStats, ContentBlockerCommand, ContentBlockerView,
+    };
+
+    let (host, handle) = settings(cx);
+    host.refuse_settings("ReadUserFilters", "uBlock Origin isn't answering");
+    host.set_content_blocker(Some(ContentBlockerView {
+        stats: BlockerStats {
+            error: Some("the call timed out".into()),
+            ..BlockerStats::default()
+        },
+        ..ContentBlockerView::default()
+    }));
+    send(
+        cx,
+        handle,
+        crate::settings::general_subpages::OPEN_FILTER_LISTS,
+    );
+    assert_eq!(detail(cx, handle), Some(Detail::FilterLists));
+    assert!(shown(cx, handle.into(), "blocker-retry-button"));
+    assert!(!shown(cx, handle.into(), "check:list:easylist"));
+
+    let refreshes_before = blocker_calls(&host)
+        .iter()
+        .filter(|call| matches!(call, ContentBlockerCommand::Refresh))
+        .count();
+    host.reply_to_settings("ReadUserFilters", json!("example.com##.ad"));
+    click(cx, handle.into(), "blocker-retry-button");
+    let refreshes_after = blocker_calls(&host)
+        .iter()
+        .filter(|call| matches!(call, ContentBlockerCommand::Refresh))
+        .count();
+    assert!(refreshes_after > refreshes_before);
+
+    host.set_content_blocker(Some(ContentBlockerView {
+        enabled: true,
+        version: "1.77.4".into(),
+        lists: vec![BlockerList {
+            id: "easylist".into(),
+            title: "EasyList".into(),
+            category: "ads".into(),
+            enabled: true,
+            default_on: true,
+            filters: 70,
+            failed: false,
+        }],
+        allowed_hosts: Vec::new(),
+        stats: BlockerStats {
+            ready: true,
+            enabled: true,
+            network_filters: 70,
+            cosmetic_filters: 5,
+            error: None,
+        },
+    }));
+    host.signal().emit(HostTopics::SITE);
+
+    assert!(!shown(cx, handle.into(), "blocker-retry-button"));
+    assert!(shown(cx, handle.into(), "check:list:easylist"));
+    let loaded = handle
+        .read_with(cx, |view, _| {
+            view.sub
+                .filters_loaded
+                .as_ref()
+                .map(|(_, text)| text.clone())
+        })
+        .expect("open");
+    assert_eq!(loaded.as_deref(), Some("example.com##.ad"));
+}
+
+#[gpui::test]
+fn general_content_blocking_updates_when_initial_blocker_load_answers(cx: &mut TestAppContext) {
+    use crate::host_data::HostTopics;
+    use crate::site::model::{
+        BlockerList, BlockerStats, ContentBlockerCommand, ContentBlockerView,
+    };
+
+    let (host, handle) = settings(cx);
+    assert!(shown(cx, handle.into(), "toggle:general.blockAds"));
+    assert!(
+        blocker_calls(&host).contains(&ContentBlockerCommand::Refresh),
+        "opening General asks for blocker state"
+    );
+    let calls_before = blocker_calls(&host).len();
+    click(cx, handle.into(), "toggle:general.blockAds");
+    assert_eq!(
+        blocker_calls(&host).len(),
+        calls_before,
+        "disabled toggle does not dispatch before uBlock Origin answers"
+    );
+
+    host.set_content_blocker(Some(ContentBlockerView {
+        enabled: true,
+        version: "1.77.4".into(),
+        lists: vec![BlockerList {
+            id: "easylist".into(),
+            title: "EasyList".into(),
+            category: "ads".into(),
+            enabled: false,
+            default_on: true,
+            filters: 70,
+            failed: false,
+        }],
+        allowed_hosts: Vec::new(),
+        stats: BlockerStats {
+            ready: true,
+            enabled: true,
+            ..BlockerStats::default()
+        },
+    }));
+    host.signal().emit(HostTopics::SITE);
+    assert!(shown(cx, handle.into(), "toggle:general.blockAds"));
+    click(cx, handle.into(), "toggle:general.blockAds");
+    assert!(
+        blocker_calls(&host).contains(&ContentBlockerCommand::SetListEnabled {
+            id: "easylist".into(),
+            enabled: true,
+        })
+    );
+}
+
+#[gpui::test]
 fn crash_details_show_the_identity_and_reset_it(cx: &mut TestAppContext) {
     let (host, handle) = settings(cx);
     host.set_settings_value(

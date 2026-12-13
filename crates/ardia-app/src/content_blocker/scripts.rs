@@ -47,7 +47,8 @@ const withDeadline = (promise, what) => new Promise((resolve, reject) => {
 const ready = () => new Promise((resolve, reject) => {
   const look = () => {
     const ublock = chrome.extension.getBackgroundPage()?.µBlock;
-    if (ublock?.isReadyPromise) return ublock.isReadyPromise.then(resolve, reject);
+    if (ublock?.isReadyPromise) return ublock.isReadyPromise.then(resolve, (e) => ublock.readyToFilter ? resolve() : reject(e));
+    if (ublock?.readyToFilter) return resolve();
     if (left() === 0) return reject(new Error('uBlock Origin never started'));
     setTimeout(look, 10);
   };
@@ -60,8 +61,19 @@ const loadScript = (src) => new Promise((resolve, reject) => {
   element.onerror = () => reject(new Error(`${src} didn't load`));
   document.head.append(element);
 });
-const client = () => self.vAPI?.messaging ? Promise.resolve()
-  : ['js/vapi.js', 'js/vapi-common.js', 'js/vapi-client.js'].reduce((p, src) => p.then(() => loadScript(src)), Promise.resolve());
+let loadingClient = null;
+const client = () => {
+  if (self.vAPI?.messaging) {
+    if (self.vAPI.messaging.shuttingDown) return Promise.reject(new Error('no reply'));
+    return Promise.resolve();
+  }
+  if (!loadingClient) {
+    loadingClient = ['js/vapi.js', 'js/vapi-common.js', 'js/vapi-client.js']
+      .reduce((p, src) => p.then(() => loadScript(src)), Promise.resolve())
+      .catch((e) => { loadingClient = null; throw e; });
+  }
+  return loadingClient;
+};
 const send = (message) => {
   if (expired) return Promise.reject(new Error(`${message.what}: timed out`));
   if (failing) { failing = false; return Promise.reject(new Error(`${message.what}: failed (dev)`)); }
@@ -472,6 +484,9 @@ mod tests {
         assert!(wrapped.contains("\"chrome-extension://blockjmkbacgjkknlgpkjjiijinjdanf\""));
         assert!(wrapped.contains("const offDirective = \"/^(?:ardia-blocking-off|)/\";"));
         assert!(wrapped.contains("(null)), 'the call'"));
+        assert!(wrapped.contains("let loadingClient = null;"));
+        assert!(wrapped.contains("self.vAPI.messaging.shuttingDown"));
+        assert!(wrapped.contains("ublock.readyToFilter ? resolve() : reject(e)"));
         assert!(!wrapped.contains('%'));
         assert!(with_hiding_rules(READ_HIDDEN).starts_with("(() => { const hidingRule"));
     }
