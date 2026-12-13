@@ -4,7 +4,8 @@ use ardia_state::{Action, TabId};
 use gpui::{Focusable as _, TestAppContext};
 
 use super::support::{
-    Browser, outlast_page_focus_wait, page_holds_focus, retry_frames, sleep_frames as frames,
+    Browser, advance_frames, outlast_page_focus_wait, page_holds_focus, retry_frames,
+    send_and_park, sleep_frames as frames,
 };
 use crate::host::UiHost as _;
 
@@ -311,4 +312,97 @@ fn a_closed_page_that_held_focus_under_a_peek_leaves_the_keyboard_on_the_browser
             .is_none(),
         "escape still reaches the browser window and dismisses the peek"
     );
+}
+
+#[gpui::test]
+fn search_tabs_releases_the_keyboard_when_the_field_disappears(cx: &mut TestAppContext) {
+    let (browser, tabs) = pages_with_views(cx, 2);
+    focused_on(&browser, cx, &tabs[0]);
+    let window = browser.window.as_str();
+    for (query, key, expected) in [
+        ("", "escape", &tabs[0]),
+        ("nothingmatches", "enter", &tabs[0]),
+        ("closed0", "enter", &tabs[0]),
+        ("closed1", "enter", &tabs[1]),
+    ] {
+        browser.keys(cx, "cmd-shift-a");
+        assert!(crate::sidebar::search_tabs::is_open(window));
+        assert!(!any_page_holds_focus(&browser, cx));
+        if !query.is_empty() {
+            browser.typed(cx, query);
+        }
+        let asks = browser.host.page_focus_asks().len();
+        browser.keys(cx, key);
+        assert!(!crate::sidebar::search_tabs::is_open(window));
+        assert_eq!(&browser.active(), expected);
+        assert!(page_holds_focus(&browser, cx, expected), "{query} {key}");
+        advance_frames(&browser, cx, 4);
+        assert_eq!(
+            browser.host.page_focus_asks()[asks..].last(),
+            Some(expected)
+        );
+    }
+}
+
+#[gpui::test]
+fn search_tabs_leaves_a_newly_focused_command_bar_alone(cx: &mut TestAppContext) {
+    let (browser, tabs) = pages_with_views(cx, 2);
+    focused_on(&browser, cx, &tabs[0]);
+    browser.keys(cx, "cmd-shift-a");
+    browser.keys(cx, "cmd-l");
+    assert!(!crate::sidebar::search_tabs::is_open(
+        browser.window.as_str()
+    ));
+    browser.keys(cx, "cmd-shift-a");
+    assert!(crate::sidebar::search_tabs::is_open(
+        browser.window.as_str()
+    ));
+    browser.keys(cx, "escape");
+    browser.typed(cx, "stilltyping");
+    assert!(
+        browser
+            .handle
+            .update(cx, |view, window, cx| {
+                view.panel.input.focus_handle(cx).is_focused(window)
+                    && view.panel.input.read(cx).text() == "stilltyping"
+            })
+            .unwrap()
+    );
+}
+
+#[gpui::test]
+fn search_tabs_returns_typing_to_the_new_tab_field(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "");
+    assert!(browser.view(cx, |view| view.panel.is_hero()));
+    browser.keys(cx, "cmd-shift-a");
+    assert!(crate::sidebar::search_tabs::is_open(
+        browser.window.as_str()
+    ));
+    browser.keys(cx, "escape");
+    browser.typed(cx, "typing");
+    browser
+        .handle
+        .update(cx, |view, _, cx| {
+            assert_eq!(view.panel.input.read(cx).text(), "typing");
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn closing_sidebar_editors_returns_the_keyboard_to_the_page(cx: &mut TestAppContext) {
+    let (browser, tabs) = pages_with_views(cx, 2);
+    focused_on(&browser, cx, &tabs[0]);
+    let key = browser.window.as_str();
+    send_and_park(&browser, cx, crate::msg::Msg::command("changeTabIcon"));
+    assert!(crate::sidebar::icon_picker::is_open(key));
+    browser.keys(cx, "escape");
+    assert!(!crate::sidebar::icon_picker::is_open(key));
+    assert!(page_holds_focus(&browser, cx, &tabs[0]));
+    crate::sidebar::tile_letters::open(key, Some(tabs[0].clone()));
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "tile-letters").is_some());
+    browser.keys(cx, "escape");
+    assert!(crate::sidebar::tile_letters::open_tab(key).is_none());
+    assert!(page_holds_focus(&browser, cx, &tabs[0]));
 }

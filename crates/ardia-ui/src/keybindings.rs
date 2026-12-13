@@ -1096,6 +1096,7 @@ mod tests {
             reserved_command_on(Platform::Linux, &sources, &map, &keys, false)
         };
         for (keys, id) in [
+            ("ctrl-shift-a", "searchTabs"),
             ("ctrl-t", "newTab"),
             ("ctrl-w", "closeTab"),
             ("ctrl-shift-t", "reopenClosedTab"),
@@ -1508,6 +1509,7 @@ mod tests {
                 .map(|id| id.to_string())
         };
         for (keys, id) in [
+            ("ctrl-shift-a", "searchTabs"),
             ("ctrl-t", "newTab"),
             ("ctrl-w", "closeTab"),
             ("ctrl-shift-t", "reopenClosedTab"),
