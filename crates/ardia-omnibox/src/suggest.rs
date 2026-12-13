@@ -4,7 +4,9 @@ mod history;
 mod incremental;
 pub use incremental::IncrementalIndex;
 mod matches;
-use matches::{MatchFilter, QueryFilter};
+use matches::{Planes, QueryFilter};
+use std::ops::Range;
+use std::sync::Arc;
 mod indexed_url;
 use indexed_url::{IndexedUrl, clip, words_of};
 use memchr::memmem::Finder;
@@ -254,14 +256,14 @@ fn log_visits(visits: u32) -> f64 {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Candidate {
-    url: String,
-    title: String,
-    favicon: Option<String>,
+    url: Arc<str>,
+    title: Arc<str>,
+    favicon: Option<Arc<str>>,
     visits: u32,
     visit_score: f64,
     last_visit: Millis,
     bookmarked: bool,
-    key: String,
+    key: Arc<str>,
     shown: IndexedUrl,
     title_lower: String,
     title_words: String,
@@ -274,6 +276,21 @@ struct Candidate {
 
 impl Candidate {
     fn new(url: &str, title: &str, favicon: Option<&str>) -> Self {
+        Self::from_saved(
+            &SavedRow {
+                url: Arc::from(url),
+                title: Arc::from(title),
+                favicon: favicon.map(Arc::from),
+                visits: 0,
+            },
+            0,
+            page_key(url).into(),
+        )
+    }
+
+    fn from_saved(row: &SavedRow, last_visit: Millis, key: Arc<str>) -> Self {
+        let url = row.url.as_ref();
+        let title = row.title.as_ref();
         let shown = IndexedUrl::new(url);
         let title_lower = clip(title, MAX_INDEXED_TITLE).to_lowercase();
         let host_lower = shown
@@ -292,14 +309,14 @@ impl Candidate {
                 url[..end].to_owned()
             });
         Candidate {
-            url: url.to_owned(),
-            title: title.to_owned(),
-            favicon: favicon.map(str::to_owned),
-            visits: 0,
-            visit_score: 0.0,
-            last_visit: 0,
+            url: row.url.clone(),
+            title: row.title.clone(),
+            favicon: row.favicon.clone(),
+            visits: row.visits,
+            visit_score: log_visits(row.visits),
+            last_visit,
             bookmarked: false,
-            key: page_key(url),
+            key,
             title_words: words_of(&title_lower),
             shown,
             title_lower,
@@ -311,11 +328,23 @@ impl Candidate {
         }
     }
 
+    fn merge_mark(&mut self, mark: &Candidate, slash: &str) {
+        self.bookmarked = true;
+        if !mark.title.is_empty()
+            && mark.title_lower != self.title_lower
+            && with_root_slash(&mark.url) == slash
+        {
+            self.title = mark.title.clone();
+            self.title_lower = format!("{}\n{}", mark.title_lower, self.title_lower);
+            self.title_words = words_of(&self.title_lower);
+        }
+    }
+
     fn row(&self, tab_id: Option<&TabId>) -> Suggestion {
         Suggestion::Page {
-            url: self.url.clone(),
-            title: self.title.clone(),
-            favicon: self.favicon.clone(),
+            url: self.url.to_string(),
+            title: self.title.to_string(),
+            favicon: self.favicon.as_deref().map(str::to_owned),
             tab_id: tab_id.cloned(),
             bookmarked: self.bookmarked,
             visited: self.visits > 0,
@@ -323,104 +352,27 @@ impl Candidate {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct SuggestionIndex {
     pages: Vec<Candidate>,
-    filters: Vec<MatchFilter>,
-    by_key: HashMap<String, usize>,
-    visits_at: HashMap<String, SavedRow>,
-    marks_at: HashMap<String, SavedRow>,
+    filters: Planes,
+    by_key: HashMap<Arc<str>, usize>,
+    visits_at: HashMap<Arc<str>, SavedRow>,
+    marks_at: HashMap<Arc<str>, SavedRow>,
+    hosts: HashMap<Arc<str>, usize>,
+    suffix: Range<usize>,
+    order: Option<Vec<incremental::Rank>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 struct SavedRow {
-    url: String,
-    title: String,
-    favicon: Option<String>,
+    url: Arc<str>,
+    title: Arc<str>,
+    favicon: Option<Arc<str>>,
     visits: u32,
 }
 
-impl SavedRow {
-    fn of(row: &PageRow<'_>) -> Self {
-        SavedRow {
-            url: row.url.to_owned(),
-            title: row.title.to_owned(),
-            favicon: row.favicon.map(str::to_owned),
-            visits: row.visits,
-        }
-    }
-}
-
-impl SuggestionIndex {
-    pub fn build<'a>(
-        history: impl IntoIterator<Item = PageRow<'a>>,
-        bookmarks: impl IntoIterator<Item = PageRow<'a>>,
-    ) -> Self {
-        let mut index = SuggestionIndex::default();
-        let marks: Vec<Candidate> = bookmarks
-            .into_iter()
-            .map(|b| {
-                index
-                    .marks_at
-                    .entry(with_root_slash(b.url))
-                    .or_insert_with(|| SavedRow::of(&b));
-                let mut c = Candidate::new(b.url, b.title, b.favicon);
-                c.bookmarked = true;
-                c
-            })
-            .collect();
-        let marked: HashMap<&str, &Candidate> = marks.iter().map(|c| (c.key.as_str(), c)).collect();
-        for h in history {
-            index
-                .visits_at
-                .entry(with_root_slash(h.url))
-                .or_insert_with(|| SavedRow::of(&h));
-            let mut c = Candidate::new(h.url, h.title, h.favicon);
-            if index.by_key.contains_key(&c.key) {
-                continue;
-            }
-            c.visits = h.visits;
-            c.visit_score = log_visits(h.visits);
-            c.last_visit = h.last_visit;
-            if let Some(mark) = marked.get(c.key.as_str()) {
-                c.bookmarked = true;
-                if !mark.title.is_empty()
-                    && mark.title_lower != c.title_lower
-                    && with_root_slash(&mark.url) == with_root_slash(&c.url)
-                {
-                    c.title = mark.title.clone();
-                    c.title_lower = format!("{}\n{}", mark.title_lower, c.title_lower);
-                    c.title_words = words_of(&c.title_lower);
-                }
-            }
-            index.by_key.insert(c.key.clone(), index.pages.len());
-            index.pages.push(c);
-        }
-        for c in marks {
-            if !index.by_key.contains_key(&c.key) {
-                index.by_key.insert(c.key.clone(), index.pages.len());
-                index.pages.push(c);
-            }
-        }
-        index.filters = index.pages.iter().map(MatchFilter::new).collect();
-        index
-    }
-
-    pub fn hosts(&self) -> impl Iterator<Item = &str> {
-        self.pages
-            .iter()
-            .map(|c| c.host_lower.as_str())
-            .filter(|h| !h.is_empty())
-    }
-
-    pub fn len(&self) -> usize {
-        self.pages.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.pages.is_empty()
-    }
-}
+mod index;
 
 #[derive(Clone, Copy)]
 pub struct SuggestOptions<'a> {
@@ -644,9 +596,9 @@ fn inline_target(q: &str, c: &Candidate) -> (String, String) {
             if c.url.ends_with('/')
                 && typed_end(&c.shown.display, q).is_some_and(|at| at < c.shown.display.len()) =>
         {
-            (format!("{}/", c.shown.display), c.url.clone())
+            (format!("{}/", c.shown.display), c.url.to_string())
         }
-        _ => (c.shown.display.clone(), c.url.clone()),
+        _ => (c.shown.display.clone(), c.url.to_string()),
     }
 }
 
@@ -892,19 +844,23 @@ pub fn build_suggestions(
     let completes = one_word && !no_inline;
     let current_key = options.current_url.map(page_key);
 
-    let mut tab_of: HashMap<String, &TabId> = HashMap::with_capacity(tabs.len());
+    let mut tab_of: HashMap<std::borrow::Cow<'_, str>, &TabId> = HashMap::with_capacity(tabs.len());
     let mut page_tabs: Vec<(usize, &TabId)> = Vec::new();
     let mut extra: Vec<Candidate> = Vec::new();
     for tab in tabs
         .iter()
         .filter(|t| !t.url.is_empty() && Some(t.id) != options.current_tab)
     {
-        let key = page_key(tab.url);
+        let key = if route_of(tab.url).is_empty() {
+            std::borrow::Cow::Borrowed(document_key(tab.url))
+        } else {
+            std::borrow::Cow::Owned(page_key(tab.url))
+        };
         let renamed = tab.custom_title.filter(|t| !t.is_empty());
         if tab_of.contains_key(&key) && renamed.is_none() {
             continue;
         }
-        let listed_at = index.by_key.get(&key).copied();
+        let listed_at = index.by_key.get(key.as_ref()).copied();
         tab_of.insert(key, tab.id);
         if let Some(at) = listed_at
             && renamed.is_none()
@@ -933,7 +889,7 @@ pub fn build_suggestions(
     let renamed_keys: HashSet<&str> = extra
         .iter()
         .filter(|c| c.renamed)
-        .map(|c| c.key.as_str())
+        .map(|c| c.key.as_ref())
         .collect();
 
     let keep = options.limit.saturating_add(1);
@@ -951,30 +907,27 @@ pub fn build_suggestions(
     let mut segment_counted_pages: HashSet<&str> = HashSet::new();
     let mut order = 0usize;
     let has_renamed = !renamed_keys.is_empty();
-    let mut page_tab_cursor = 0usize;
-    let page_tabs_len = page_tabs.len();
     let filter = QueryFilter::new(&parsed);
+    let hits = index
+        .ranges()
+        .into_iter()
+        .flat_map(|range| index.filters.scores(&filter, &parsed, &index.pages, range));
     for (page_idx, listed, c, m) in index
-        .filters
-        .iter()
-        .enumerate()
-        .filter_map(|(i, bits)| {
-            let score = filter.score(bits, &parsed, &index.pages[i]);
-            (score > 0.0).then(|| (i, true, &index.pages[i], score))
-        })
+        .ordered(hits)
+        .map(|(i, score)| (i, true, &index.pages[i], score))
         .chain(
             extra
                 .iter()
                 .map(|c| (usize::MAX, false, c, parsed.score(c))),
         )
     {
-        if listed && has_renamed && renamed_keys.contains(c.key.as_str()) {
+        if listed && has_renamed && renamed_keys.contains(c.key.as_ref()) {
             continue;
         }
         if m <= 0.0 {
             continue;
         }
-        let current = current_key.as_deref() == Some(c.key.as_str());
+        let current = current_key.as_deref() == Some(c.key.as_ref());
         let derank = if current { CURRENT_PAGE_DERANK } else { 0.0 };
         let last = if c.fresh { options.now } else { c.last_visit };
         let age = if last > 0 {
@@ -983,14 +936,10 @@ pub fn build_suggestions(
             10.0
         };
         let tab_ref = if listed {
-            while page_tab_cursor < page_tabs_len && page_tabs[page_tab_cursor].0 < page_idx {
-                page_tab_cursor += 1;
-            }
-            if page_tab_cursor < page_tabs_len && page_tabs[page_tab_cursor].0 == page_idx {
-                Some(page_tabs[page_tab_cursor].1)
-            } else {
-                None
-            }
+            page_tabs
+                .binary_search_by_key(&page_idx, |(at, _)| *at)
+                .ok()
+                .map(|at| page_tabs[at].1)
         } else {
             c.tab_id.as_ref()
         };
@@ -1022,7 +971,7 @@ pub fn build_suggestions(
                         segment.folder = Some((s, c));
                     }
                     if c.visits > 0 {
-                        if !current && (!c.renamed || segment_counted_pages.insert(c.key.as_str()))
+                        if !current && (!c.renamed || segment_counted_pages.insert(c.key.as_ref()))
                         {
                             segment.visits += u64::from(c.visits);
                         }
@@ -1150,11 +1099,11 @@ pub fn build_suggestions(
         let (text, url) = inline_target(&q, i.c);
         let saved = segment_cut
             .then(|| {
-                segment_folder.map(|c| c.url.clone()).or_else(|| {
+                segment_folder.map(|c| c.url.to_string()).or_else(|| {
                     let folder = url.strip_suffix('/')?;
                     let row = index.visits_at.get(folder);
                     row.or_else(|| index.marks_at.get(folder))
-                        .map(|saved| saved.url.clone())
+                        .map(|saved| saved.url.to_string())
                 })
             })
             .flatten();
@@ -1166,14 +1115,14 @@ pub fn build_suggestions(
     });
 
     let open_tab_at = |url: &str| -> Option<Suggestion> {
-        if !options.switch_to_open_tab {
+        if tabs.is_empty() || !options.switch_to_open_tab {
             return None;
         }
         let opened = with_root_slash(url);
         let key = page_key(&opened);
         let fragment = plain_fragment(&opened);
         let shown = if fragment.is_empty() {
-            let &tab = tab_of.get(&key)?;
+            let &tab = tab_of.get(key.as_str())?;
             tabs.iter().find(|t| *t.id == *tab)?
         } else {
             tabs.iter().find(|t| {
@@ -1196,19 +1145,22 @@ pub fn build_suggestions(
         })
     };
     let known = |url: &str| -> Option<(Suggestion, bool)> {
-        let c = &index.pages[*index.by_key.get(&page_key(url))?];
+        let c = &index.pages[*index.by_key.get(page_key(url).as_str())?];
         let opened = with_root_slash(url);
         if with_root_slash(&c.url) == opened {
             return Some((c.row(None), false));
         }
-        let visit = index.visits_at.get(&opened);
-        let mark = index.marks_at.get(&opened);
+        let visit = index.visits_at.get(opened.as_str());
+        let mark = index.marks_at.get(opened.as_str());
         let (title, favicon) = match visit.or(mark) {
-            Some(saved) => (saved.title.clone(), saved.favicon.clone()),
-            None => (c.title.clone(), c.favicon.clone()),
+            Some(saved) => (
+                saved.title.to_string(),
+                saved.favicon.as_deref().map(str::to_owned),
+            ),
+            None => (c.title.to_string(), c.favicon.as_deref().map(str::to_owned)),
         };
         let row = Suggestion::Page {
-            url: visit.map_or(opened, |v| v.url.clone()),
+            url: visit.map_or(opened, |v| v.url.to_string()),
             title,
             favicon,
             tab_id: None,
@@ -1256,8 +1208,11 @@ pub fn build_suggestions(
             } = &mut row
         {
             let at = with_root_slash(open.url);
-            *bookmarked = index.marks_at.contains_key(&at);
-            *visited = index.visits_at.get(&at).is_some_and(|v| v.visits > 0);
+            *bookmarked = index.marks_at.contains_key(at.as_str());
+            *visited = index
+                .visits_at
+                .get(at.as_str())
+                .is_some_and(|v| v.visits > 0);
             *url = open.url.to_owned();
             *title = open
                 .custom_title
@@ -1277,7 +1232,9 @@ pub fn build_suggestions(
             let row = Suggestion::Page {
                 url: url.clone(),
                 title: String::new(),
-                favicon: inline.as_ref().and_then(|i| i.c.favicon.clone()),
+                favicon: inline
+                    .as_ref()
+                    .and_then(|i| i.c.favicon.as_deref().map(str::to_owned)),
                 tab_id: None,
                 bookmarked: false,
                 visited: false,

@@ -1,38 +1,37 @@
-use super::{
-    Candidate, MatchFilter, Millis, PageRow, SavedRow, SuggestionIndex, log_visits, page_key,
-    with_root_slash, words_of,
-};
-use std::collections::{HashMap, HashSet};
+use super::{Candidate, Millis, PageRow, SavedRow, SuggestionIndex};
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum Rank {
+    Start,
+    Visit(Reverse<Millis>, Arc<str>),
+    Bookmark(usize),
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct IncrementalIndex {
     pub ranking: SuggestionIndex,
-    history: Vec<HistoryEntry>,
-    history_pages: usize,
+    history: HashMap<Arc<str>, HistoryEntry>,
+    recent: BTreeSet<Rank>,
+    by_key: BTreeSet<(Arc<str>, Rank)>,
+    by_slash: BTreeSet<(Arc<str>, Rank)>,
     marks: Vec<Candidate>,
-    mark_of: HashMap<String, usize>,
+    mark_of: HashMap<Arc<str>, (usize, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 struct HistoryEntry {
     row: SavedRow,
     last_visit: Millis,
-    key: String,
-    slash: String,
+    key: Arc<str>,
+    slash: Arc<str>,
 }
 
 impl HistoryEntry {
-    fn of(row: &PageRow<'_>) -> Self {
-        HistoryEntry {
-            row: SavedRow::of(row),
-            last_visit: row.last_visit,
-            key: page_key(row.url),
-            slash: with_root_slash(row.url),
-        }
-    }
-
-    fn precedes(&self, last_visit: Millis, url: &str) -> bool {
-        self.last_visit > last_visit
-            || (self.last_visit == last_visit && self.row.url.as_str() < url)
+    fn rank(&self) -> Rank {
+        Rank::Visit(Reverse(self.last_visit), self.row.url.clone())
     }
 }
 
@@ -42,203 +41,174 @@ impl IncrementalIndex {
         bookmarks: impl IntoIterator<Item = PageRow<'a>>,
     ) -> Self {
         let mut index = Self::default();
+        index.ranking.order = Some(Vec::new());
         for b in bookmarks {
-            index
-                .ranking
-                .marks_at
-                .entry(with_root_slash(b.url))
-                .or_insert_with(|| SavedRow::of(&b));
-            let mut c = Candidate::new(b.url, b.title, b.favicon);
+            let saved = SavedRow::of(&b);
+            let mut c = Candidate::from_saved(&saved, 0, saved.key());
             c.bookmarked = true;
-            index.mark_of.insert(c.key.clone(), index.marks.len());
+            c.visits = 0;
+            c.visit_score = 0.0;
+            index.ranking.marks_at.entry(saved.slash()).or_insert(saved);
+            let at = index.marks.len();
+            index.mark_of.entry(c.key.clone()).or_insert((at, at)).1 = at;
             index.marks.push(c);
         }
-        for h in history {
-            let entry = HistoryEntry::of(&h);
+        for row in history {
+            if !index.history.contains_key(row.url) {
+                index.insert(row);
+            }
+        }
+        for rank in &index.recent {
+            let Rank::Visit(_, url) = rank else { continue };
+            let entry = &index.history[url];
             index
                 .ranking
                 .visits_at
                 .entry(entry.slash.clone())
                 .or_insert_with(|| entry.row.clone());
             if !index.ranking.by_key.contains_key(&entry.key) {
-                let c = index.history_candidate(&entry);
-                index
-                    .ranking
-                    .by_key
-                    .insert(entry.key.clone(), index.ranking.pages.len());
-                index.ranking.filters.push(MatchFilter::new(&c));
-                index.ranking.pages.push(c);
+                let c = index.history_candidate(entry);
+                index.ranking.push_ranked(c, rank.clone());
             }
-            index.history.push(entry);
         }
-        index.history_pages = index.ranking.pages.len();
-        for c in &index.marks {
-            if !index.ranking.by_key.contains_key(&c.key) {
-                index
-                    .ranking
-                    .by_key
-                    .insert(c.key.clone(), index.ranking.pages.len());
-                index.ranking.filters.push(MatchFilter::new(c));
-                index.ranking.pages.push(c.clone());
+        for (at, mark) in index.marks.iter().enumerate() {
+            if !index.ranking.by_key.contains_key(&mark.key) {
+                index.ranking.push_ranked(mark.clone(), Rank::Bookmark(at));
             }
         }
         index
     }
 
+    fn insert(&mut self, row: PageRow<'_>) {
+        let saved = SavedRow::of(&row);
+        let entry = HistoryEntry {
+            key: saved.key(),
+            slash: saved.slash(),
+            row: saved,
+            last_visit: row.last_visit,
+        };
+        let rank = entry.rank();
+        self.recent.insert(rank.clone());
+        self.by_key.insert((entry.key.clone(), rank.clone()));
+        self.by_slash.insert((entry.slash.clone(), rank));
+        self.history.insert(entry.row.url.clone(), entry);
+    }
+
+    fn remove(&mut self, url: &str) -> Option<HistoryEntry> {
+        let entry = self.history.remove(url)?;
+        let rank = entry.rank();
+        self.recent.remove(&rank);
+        self.by_key.remove(&(entry.key.clone(), rank.clone()));
+        self.by_slash.remove(&(entry.slash.clone(), rank));
+        Some(entry)
+    }
+
+    fn first(&self, rows: &BTreeSet<(Arc<str>, Rank)>, key: &Arc<str>) -> Option<&HistoryEntry> {
+        let (found, Rank::Visit(_, url)) = rows.range((key.clone(), Rank::Start)..).next()? else {
+            return None;
+        };
+        (found == key).then(|| &self.history[url])
+    }
+
     pub fn update_history(&mut self, url: &str, row: Option<PageRow<'_>>, limit: usize) -> bool {
         let boundary = (self.history.len() >= limit)
-            .then(|| self.history.last())
-            .flatten()
-            .map(|last| (last.last_visit, last.row.url.clone()));
-        let mut keys: Vec<String> = Vec::new();
-        let mut slashes: Vec<String> = Vec::new();
-        if let Some(at) = self.history.iter().position(|e| e.row.url == url) {
-            let gone = self.history.remove(at);
-            keys.push(gone.key);
-            slashes.push(gone.slash);
+            .then(|| self.recent.last().cloned())
+            .flatten();
+        let mut changed = Vec::with_capacity(2);
+        if let Some(gone) = self.remove(url) {
+            changed.push((gone.key, gone.slash));
         }
         if let Some(row) = row.filter(|row| row.url == url) {
-            let entry = HistoryEntry::of(&row);
-            let at = self
-                .history
-                .partition_point(|e| e.precedes(entry.last_visit, url));
-            keys.push(entry.key.clone());
-            slashes.push(entry.slash.clone());
-            self.history.insert(at, entry);
+            self.insert(row);
+            let added = &self.history[url];
+            changed.push((added.key.clone(), added.slash.clone()));
         }
-        let complete = boundary.is_none_or(|(last_visit, url)| {
-            self.history.partition_point(|e| {
-                e.precedes(last_visit, &url) || (e.last_visit == last_visit && e.row.url == url)
-            }) >= limit
-        });
         while self.history.len() > limit {
-            if let Some(gone) = self.history.pop() {
-                keys.push(gone.key);
-                slashes.push(gone.slash);
+            let Some(Rank::Visit(_, last)) = self.recent.last().cloned() else {
+                break;
+            };
+            if let Some(gone) = self.remove(&last) {
+                changed.push((gone.key, gone.slash));
             }
         }
-        keys.sort_unstable();
-        keys.dedup();
-        slashes.sort_unstable();
-        slashes.dedup();
-        for slash in slashes {
-            match self.history.iter().find(|e| e.slash == slash) {
-                Some(first) => {
-                    self.ranking.visits_at.insert(slash, first.row.clone());
-                }
-                None => {
-                    self.ranking.visits_at.remove(&slash);
-                }
+        changed.sort_unstable();
+        changed.dedup();
+        for (key, slash) in changed {
+            let visit = self.first(&self.by_slash, &slash).map(|e| e.row.clone());
+            if let Some(row) = visit {
+                self.ranking.visits_at.insert(slash, row);
+            } else {
+                self.ranking.visits_at.remove(&slash);
+            }
+            self.ranking.remove_ranked(&key);
+            if let Some(first) = self.first(&self.by_key, &key) {
+                let c = self.history_candidate(first);
+                let rank = first.rank();
+                self.ranking.push_ranked(c, rank);
+            } else if let Some(&(at, _)) = self.mark_of.get(&key) {
+                self.ranking
+                    .push_ranked(self.marks[at].clone(), Rank::Bookmark(at));
             }
         }
-        self.refresh_pages(keys);
-        complete
+        if let Some(Rank::Visit(_, url)) = self.recent.first() {
+            let at = self.ranking.by_key[&self.history[url].key];
+            self.ranking.swap_ranked(0, at);
+        }
+        boundary.is_none_or(|end| {
+            limit == 0
+                || (self.history.len() == limit
+                    && self.recent.last().is_some_and(|last| *last <= end))
+        })
     }
 
     fn history_candidate(&self, entry: &HistoryEntry) -> Candidate {
-        let mut c = Candidate::new(
-            &entry.row.url,
-            &entry.row.title,
-            entry.row.favicon.as_deref(),
-        );
-        c.visits = entry.row.visits;
-        c.visit_score = log_visits(entry.row.visits);
-        c.last_visit = entry.last_visit;
-        if let Some(mark) = self.mark_of.get(&c.key).and_then(|&at| self.marks.get(at)) {
-            c.bookmarked = true;
-            if !mark.title.is_empty()
-                && mark.title_lower != c.title_lower
-                && with_root_slash(&mark.url) == entry.slash
-            {
-                c.title.clone_from(&mark.title);
-                c.title_lower = format!("{}\n{}", mark.title_lower, c.title_lower);
-                c.title_words = words_of(&c.title_lower);
-            }
+        let mut c = Candidate::from_saved(&entry.row, entry.last_visit, entry.key.clone());
+        if let Some(&(_, at)) = self.mark_of.get(&entry.key) {
+            c.merge_mark(&self.marks[at], &entry.slash);
         }
         c
     }
+}
 
-    fn refresh_pages(&mut self, keys: Vec<String>) {
-        let mut gone: Vec<usize> = keys
-            .iter()
-            .filter_map(|key| self.ranking.by_key.remove(key))
-            .collect();
-        gone.sort_unstable_by(|a, b| b.cmp(a));
-        for &at in &gone {
-            self.ranking.pages.remove(at);
-            self.ranking.filters.remove(at);
-            if at < self.history_pages {
-                self.history_pages -= 1;
-            }
+impl SuggestionIndex {
+    fn push_ranked(&mut self, c: Candidate, rank: Rank) {
+        self.order.get_or_insert_default().push(rank);
+        self.push(c);
+    }
+
+    fn swap_ranked(&mut self, a: usize, b: usize) {
+        if a == b {
+            return;
         }
-        if let Some(&from) = gone.last() {
-            self.reindex(from);
-        }
-        let mut visited: Vec<(usize, String)> = Vec::new();
-        let mut marked: Vec<(usize, String)> = Vec::new();
-        for key in keys {
-            if let Some(first) = self.history.iter().position(|e| e.key == key) {
-                visited.push((first, key));
-            } else if let Some(first) = self.marks.iter().position(|c| c.key == key) {
-                marked.push((first, key));
-            }
-        }
-        visited.sort_unstable();
-        marked.sort_unstable();
-        for (first, key) in visited {
-            let at = self.placed_before(
-                self.history[..first].iter().map(|e| e.key.as_str()),
-                0..self.history_pages,
-            );
-            let c = self.history_candidate(&self.history[first]);
-            self.history_pages += 1;
-            self.place(at, key, c);
-        }
-        for (first, key) in marked {
-            let at = self.history_pages
-                + self.placed_before(
-                    self.marks[..first].iter().map(|c| c.key.as_str()),
-                    self.history_pages..usize::MAX,
-                );
-            let c = self.marks[first].clone();
-            self.place(at, key, c);
+        self.pages.swap(a, b);
+        self.order.get_or_insert_default().swap(a, b);
+        for at in [a, b] {
+            let c = &self.pages[at];
+            self.by_key.insert(c.key.clone(), at);
+            self.filters.set(at, c, false);
         }
     }
 
-    fn placed_before<'k>(
-        &self,
-        keys: impl Iterator<Item = &'k str>,
-        section: std::ops::Range<usize>,
-    ) -> usize {
-        let mut seen: HashSet<&str> = HashSet::new();
-        for key in keys {
-            if self
-                .ranking
-                .by_key
-                .get(key)
-                .is_some_and(|at| section.contains(at))
-            {
-                seen.insert(key);
-            }
-        }
-        seen.len()
-    }
-
-    fn place(&mut self, at: usize, key: String, c: Candidate) {
-        self.ranking.filters.insert(at, MatchFilter::new(&c));
-        self.ranking.pages.insert(at, c);
-        self.ranking.by_key.insert(key, at);
-        self.reindex(at);
-    }
-
-    fn reindex(&mut self, from: usize) {
-        for (at, c) in self.ranking.pages.iter().enumerate().skip(from) {
-            if let Some(slot) = self.ranking.by_key.get_mut(&c.key) {
-                *slot = at;
+    fn remove_ranked(&mut self, key: &str) {
+        let Some(&at) = self.by_key.get(key) else {
+            return;
+        };
+        let last = self.len() - 1;
+        self.swap_ranked(at, last);
+        self.by_key.remove(key);
+        self.filters.pop(last);
+        self.order.get_or_insert_default().pop();
+        if let Some(c) = self.pages.pop()
+            && let Some(count) = self.hosts.get_mut(c.host_lower.as_str())
+        {
+            *count -= 1;
+            if *count == 0 {
+                self.hosts.remove(c.host_lower.as_str());
             }
         }
     }
 }
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -372,7 +342,7 @@ mod tests {
             last_visit: 4,
         };
         assert!(index.update_history(fresh.url, Some(fresh), 3));
-        assert_eq!(index.ranking.pages[0].url, "https://c.example/");
+        assert_eq!(index.ranking.pages[0].url.as_ref(), "https://c.example/");
         assert_eq!(index.ranking.by_key.get("https://c.example"), Some(&0));
         assert!(!index.update_history("https://a.example/", None, 3));
     }

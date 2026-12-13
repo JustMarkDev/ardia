@@ -65,11 +65,12 @@ impl Rows {
     }
 
     pub fn changed_since<'a>(&'a self, old: &Rows) -> Option<Vec<&'a HistoryEntry>> {
-        if self.slots != old.slots || self.len != old.len {
+        let appended = self.slots.checked_sub(old.slots)?;
+        if appended > 64 || self.len.checked_sub(old.len)? != appended {
             return None;
         }
         let mut changed = Vec::new();
-        let mut dirty_blocks = 0;
+        let mut dirty_blocks = self.blocks.len().checked_sub(old.blocks.len())?;
         for (block, seen) in self.blocks.iter().zip(&old.blocks) {
             if Arc::ptr_eq(block, seen) {
                 continue;
@@ -89,6 +90,9 @@ impl Rows {
                     _ => return None,
                 }
             }
+        }
+        for at in old.slots..self.slots {
+            changed.push(self.blocks[at / BLOCK][at % BLOCK].as_ref()?);
         }
         Some(changed)
     }
@@ -215,5 +219,27 @@ impl Rows {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::History;
+
+    #[test]
+    fn append_delta_includes_modified_prefix_and_stops_after_one_block() {
+        let mut history = History::default();
+        history.record_visit("https://example.org/", "First", None, 1);
+        let before = history.clone();
+        history.record_visit("https://example.org/", "Updated", None, 2);
+        for i in 0..64 {
+            history.record_visit(&format!("https://example.org/{i}"), "", None, 3);
+        }
+        let changed = history.changed_since(&before).unwrap();
+        assert_eq!(changed.len(), 65);
+        assert_eq!(changed[0].title, "Updated");
+        assert_eq!(changed[64].url, "https://example.org/63");
+        history.record_visit("https://example.org/64", "", None, 4);
+        assert!(history.changed_since(&before).is_none());
     }
 }

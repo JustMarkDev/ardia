@@ -254,18 +254,40 @@ impl TabEvent {
     }
 }
 
+struct TabSnapshot {
+    tabs: Arc<ardia_state::state::TabMap>,
+    windows: Arc<ardia_state::state::WindowMap>,
+    groups: Arc<ardia_state::groups::Groups>,
+    splits: Arc<ardia_state::state::SplitMap>,
+    focus_order: Arc<Vec<WindowId>>,
+    profiles: Arc<ardia_state::state::ProfileMap>,
+}
+
+impl TabSnapshot {
+    fn capture(state: &BrowserState) -> Self {
+        Self {
+            tabs: Arc::clone(&state.tabs),
+            windows: Arc::clone(&state.windows),
+            groups: Arc::clone(&state.groups),
+            splits: Arc::clone(&state.splits),
+            focus_order: Arc::clone(&state.focus_order),
+            profiles: Arc::clone(&state.profiles),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct TabWatch {
     seen: HashMap<String, TabInfo>,
     active: Option<TabInfo>,
-    last: Option<Arc<BrowserState>>,
+    last: Option<TabSnapshot>,
 }
 
 impl TabWatch {
     pub fn prime(&mut self, state: &Arc<BrowserState>, private_windows: bool) {
         self.seen = visible_tabs(state, private_windows);
         self.active = active_tab(state, private_windows);
-        self.last = Some(Arc::clone(state));
+        self.last = Some(TabSnapshot::capture(state));
     }
 
     pub fn changes(&mut self, state: &Arc<BrowserState>, private_windows: bool) -> Vec<TabEvent> {
@@ -279,7 +301,7 @@ impl TabWatch {
         {
             return Vec::new();
         }
-        let previous = self.last.replace(Arc::clone(state));
+        let previous = self.last.replace(TabSnapshot::capture(state));
         let mut events = Vec::new();
         let mut next: HashMap<String, TabInfo> = HashMap::with_capacity(self.seen.len());
         for tab in state.tabs.values() {

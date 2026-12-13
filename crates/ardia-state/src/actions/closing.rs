@@ -75,40 +75,37 @@ impl Tx<'_> {
         second: &[&TabId],
     ) -> Option<TabId> {
         let groups = &self.s.groups;
-        let index = crate::groups::group_index(groups);
-        let parent_of = |id: &crate::GroupId| groups.get(id).and_then(|g| g.parent_id.clone());
-        let mut group = index.innermost.get(closed).cloned();
-        let mut hops = 0;
-        while let Some(current) = group {
-            let inside = |tab: &&&TabId| {
-                let mut at = index.innermost.get(**tab).cloned();
-                let mut steps = 0;
-                while let Some(id) = at {
-                    if id == current {
-                        return !self.hidden_in_collapsed_group(tab);
-                    }
-                    steps += 1;
-                    if steps > groups.len() {
-                        return false;
-                    }
-                    at = parent_of(&id);
-                }
-                false
-            };
-            if let Some(tab) = first
-                .iter()
-                .find(inside)
-                .or_else(|| second.iter().find(inside))
-            {
-                return Some((**tab).clone());
+        let index = crate::groups::group_index_arc(groups);
+        let mut ancestors = HashMap::new();
+        let mut at = Some(index.innermost.get(closed)?);
+        while let Some(id) = at {
+            let rank = ancestors.len();
+            if ancestors.contains_key(id) {
+                break;
             }
-            hops += 1;
-            if hops > groups.len() {
-                return None;
-            }
-            group = parent_of(&current);
+            ancestors.insert(id, rank);
+            at = groups.get(id).and_then(|g| g.parent_id.as_ref());
         }
-        None
+        let mut best = None;
+        let mut distance = ancestors.len();
+        for &tab in first.iter().chain(second) {
+            let mut at = index.innermost.get(tab);
+            for _ in 0..=groups.len() {
+                let Some(id) = at else { break };
+                if let Some(&rank) = ancestors.get(id) {
+                    if rank < distance && !self.hidden_in_collapsed_group(tab) {
+                        if rank == 0 {
+                            return Some(tab.clone());
+                        }
+                        distance = rank;
+                        best = Some(tab.clone());
+                    }
+                    break;
+                }
+                at = groups.get(id).and_then(|g| g.parent_id.as_ref());
+            }
+        }
+        best
     }
 
     pub(super) fn successor(
@@ -619,24 +616,19 @@ impl Tx<'_> {
         }
         self.settle_peeks(&gone);
         let tabs = Arc::make_mut(&mut self.s.tabs);
-        if !bulk {
-            for id in &gone {
-                tabs.shift_remove(id);
+        let mut cleared = Vec::new();
+        tabs.retain(|id, tab| {
+            if gone.contains(id) {
+                return false;
             }
-        } else {
-            tabs.retain(|id, _| !gone.contains(id));
-        }
-        let openers: Vec<(TabId, Option<TabId>)> = self
-            .s
-            .tabs
-            .values()
-            .filter(|t| t.opener_id.as_ref().is_some_and(|o| gone.contains(o)))
-            .map(|t| (t.id.clone(), None))
-            .collect();
-        for (id, opener) in openers {
-            if let Some(t) = self.tab_mut(&id) {
-                t.opener_id = opener;
+            if tab.opener_id.as_ref().is_some_and(|o| gone.contains(o)) {
+                Arc::make_mut(tab).opener_id = None;
+                cleared.push(id.clone());
             }
+            true
+        });
+        for id in cleared {
+            self.note_tab(&id, Topics::TABS, false);
         }
         if !bulk {
             for id in &gone {

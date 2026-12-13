@@ -1,0 +1,147 @@
+use super::*;
+
+impl PartialEq for SuggestionIndex {
+    fn eq(&self, other: &Self) -> bool {
+        self.visits_at == other.visits_at
+            && self.marks_at == other.marks_at
+            && self.ordered_pages().eq(other.ordered_pages())
+    }
+}
+
+impl SavedRow {
+    pub(super) fn of(row: &PageRow<'_>) -> Self {
+        SavedRow {
+            url: row.url.into(),
+            title: row.title.into(),
+            favicon: row.favicon.map(Arc::from),
+            visits: row.visits,
+        }
+    }
+
+    pub(super) fn slash(&self) -> Arc<str> {
+        let slash = with_root_slash(&self.url);
+        if slash == self.url.as_ref() {
+            self.url.clone()
+        } else {
+            slash.into()
+        }
+    }
+
+    pub(super) fn key(&self) -> Arc<str> {
+        let key = page_key(&self.url);
+        if key == self.url.as_ref() {
+            self.url.clone()
+        } else {
+            key.into()
+        }
+    }
+}
+
+impl SuggestionIndex {
+    pub(super) fn push(&mut self, c: Candidate) {
+        let at = self.pages.len();
+        self.by_key.insert(c.key.clone(), at);
+        if let Some(count) = self.hosts.get_mut(c.host_lower.as_str()) {
+            *count += 1;
+        } else {
+            self.hosts.insert(Arc::from(c.host_lower.as_str()), 1);
+        }
+        self.filters.set(at, &c, true);
+        self.pages.push(c);
+    }
+
+    pub fn build<'a>(
+        history: impl IntoIterator<Item = PageRow<'a>>,
+        bookmarks: impl IntoIterator<Item = PageRow<'a>>,
+    ) -> Self {
+        Self::build_with_redirects(history, std::iter::empty(), bookmarks)
+    }
+
+    pub fn build_with_redirects<'a>(
+        history: impl IntoIterator<Item = PageRow<'a>>,
+        redirects: impl IntoIterator<Item = PageRow<'a>>,
+        bookmarks: impl IntoIterator<Item = PageRow<'a>>,
+    ) -> Self {
+        let mut index = Self::default();
+        let marks: Vec<_> = bookmarks
+            .into_iter()
+            .map(|b| {
+                let row = SavedRow::of(&b);
+                let mut c = Candidate::from_saved(&row, 0, row.key());
+                c.visits = 0;
+                c.visit_score = 0.0;
+                c.bookmarked = true;
+                index.marks_at.entry(row.slash()).or_insert(row);
+                c
+            })
+            .collect();
+        let marked: HashMap<_, _> = marks.iter().map(|c| (&c.key, c)).collect();
+        let add = |index: &mut Self, h: PageRow<'_>| {
+            let row = SavedRow::of(&h);
+            let key = row.key();
+            let slash = row.slash();
+            if !index.by_key.contains_key(&key) {
+                let mut c = Candidate::from_saved(&row, h.last_visit, key);
+                if let Some(mark) = marked.get(&c.key) {
+                    c.merge_mark(mark, &slash);
+                }
+                index.push(c);
+            }
+            index.visits_at.entry(slash).or_insert(row);
+        };
+        for h in history {
+            add(&mut index, h);
+        }
+        index.suffix.start = index.len();
+        for h in redirects {
+            add(&mut index, h);
+        }
+        for c in marks {
+            if !index.by_key.contains_key(&c.key) {
+                index.push(c);
+            }
+        }
+        index.suffix.end = index.pages.len();
+        index
+    }
+
+    pub(super) fn ranges(&self) -> [Range<usize>; 3] {
+        [
+            0..self.suffix.start,
+            self.suffix.end..self.len(),
+            self.suffix.clone(),
+        ]
+    }
+
+    pub(super) fn ordered<'a, T: 'a>(
+        &'a self,
+        indices: impl Iterator<Item = (usize, T)> + 'a,
+    ) -> impl Iterator<Item = (usize, T)> + 'a {
+        let mut sorted = Vec::new();
+        let mut direct = Some(indices);
+        if let Some(order) = &self.order {
+            sorted.extend(direct.take().into_iter().flatten());
+            sorted.sort_unstable_by(|a, b| order[a.0].cmp(&order[b.0]));
+        }
+        direct.into_iter().flatten().chain(sorted)
+    }
+
+    pub(super) fn ordered_pages(&self) -> impl Iterator<Item = &Candidate> {
+        self.ordered(self.ranges().into_iter().flatten().map(|i| (i, ())))
+            .map(|(i, ())| &self.pages[i])
+    }
+
+    pub fn hosts(&self) -> impl Iterator<Item = &str> {
+        self.ordered_pages()
+            .map(|c| c.host_lower.as_str())
+            .filter(|h| !h.is_empty())
+    }
+
+    pub fn len(&self) -> usize {
+        self.pages.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pages.is_empty()
+    }
+}
