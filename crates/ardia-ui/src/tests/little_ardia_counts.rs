@@ -179,6 +179,29 @@ fn play_frames(visual: &mut gpui::VisualTestContext, ms: u64) {
 }
 
 #[gpui::test]
+fn copy_url_in_little_ardia_uses_the_highlighted_address(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    let (handle, tab) = little_ardia(cx, &host, false);
+    cx.simulate_keystrokes(handle.into(), &super::support::chord("cmd-l"));
+    cx.run_until_parked();
+    cx.simulate_input(handle.into(), "google.com");
+    cx.run_until_parked();
+    cx.simulate_keystrokes(handle.into(), &super::support::chord("cmd-shift-c"));
+    cx.run_until_parked();
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("https://google.com")
+    );
+    let state = host.store().snapshot();
+    assert_eq!(
+        state.tab(tab.as_str()).expect("tab").url,
+        "https://news.example/story"
+    );
+}
+
+#[gpui::test]
 fn copy_url_in_little_ardia_shows_a_toast_that_expires(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let sharing = sharing_on("little-copy-url-toast");

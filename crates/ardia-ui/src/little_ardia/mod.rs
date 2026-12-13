@@ -867,7 +867,17 @@ impl LittleArdiaWindowView {
             "littleArdia:copyLink" => self.copy_link(cx),
             "littleArdia:profileMenu" => {}
             "std:undo:" | "std:redo:" => self.host.run_app_command(self.window_id.clone(), id),
-            "copyUrl" => self.copy_url(cx),
+            "copyUrl" => {
+                if let Some(toast) = self.panel.copy_highlighted_url(cx) {
+                    ardia_telemetry::counts::count("little_ardia_url_copies");
+                    self.host.dispatch(Action::PushToast {
+                        window: self.window_id.clone(),
+                        toast,
+                    });
+                } else {
+                    self.copy_url(cx);
+                }
+            }
             "reload" | "forceReload" => {
                 if let Some(tab) = tab {
                     self.host

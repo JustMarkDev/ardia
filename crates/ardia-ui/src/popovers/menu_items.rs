@@ -39,9 +39,9 @@ pub(crate) fn plural(n: usize, word: &str) -> String {
 
 pub fn copied_link_message(url: &str) -> &'static str {
     if clean_url(url) != url {
-        "Copied a clean link without trackers"
+        crate::i18n::t("Copied a clean link without trackers")
     } else {
-        "Copied Current URL"
+        crate::i18n::t("Copied Current URL")
     }
 }
 

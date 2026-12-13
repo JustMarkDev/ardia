@@ -496,6 +496,102 @@ fn close_bar(b: &H, cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn copy_url_uses_the_highlighted_address_without_opening_it(cx: &mut TestAppContext) {
+    use crate::omnibox::Variant;
+    for (placement, address, variant) in [
+        ("centred", "toolbar", Variant::Floating),
+        ("field", "toolbar", Variant::Panel),
+        ("field", "sidebar", Variant::Dropdown),
+    ] {
+        let b = H::open(cx);
+        b.set(cx, "commandBarPlacement", placement);
+        b.set(cx, "addressBar", address);
+        b.keys(cx, "cmd-l");
+        assert_eq!(b.view(cx, |v| v.panel().variant), variant);
+        b.typed(cx, "google.com");
+        b.keys(cx, "cmd-shift-c");
+        assert_eq!(copied_text(cx).as_deref(), Some("https://google.com"));
+        assert!(b.panel_open(cx));
+        assert_eq!(b.active_tab().url, START_URL);
+        assert_eq!(b.tab_count(), 1);
+        let toasts = b.toasts();
+        assert_eq!(toasts[0].message, "Copied URL");
+        assert_eq!(toasts[0].icon.as_deref(), Some(COPIED_ICON));
+
+        close_bar(&b, cx);
+        b.keys(cx, "cmd-shift-c");
+        assert_eq!(copied_text(cx).as_deref(), Some(START_URL));
+    }
+}
+
+#[gpui::test]
+fn copy_url_translates_the_highlighted_address_notice(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    b.set(cx, "language", "zh-Hans");
+    b.keys(cx, "cmd-l");
+    b.typed(cx, "google.com");
+    b.keys(cx, "cmd-shift-c");
+    assert_eq!(copied_text(cx).as_deref(), Some("https://google.com"));
+    assert_eq!(b.toasts()[0].message, "已拷贝网址");
+}
+
+#[gpui::test]
+fn copy_url_translates_page_clean_link_and_multiple_link_notices(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    b.set(cx, "language", "zh-Hans");
+    let first = b.active();
+    b.keys(cx, "cmd-shift-c");
+    assert_eq!(b.toasts()[0].message, "已拷贝当前网址");
+    let other = b.new_tab(cx, "https://example.org/story?utm_source=test");
+    b.keys(cx, "cmd-shift-c");
+    assert!(
+        b.toasts()
+            .iter()
+            .any(|t| t.message == "已拷贝不含跟踪参数的净化链接")
+    );
+    b.act(
+        cx,
+        Action::SelectTabs {
+            window: b.window.clone(),
+            tabs: vec![first, other],
+        },
+    );
+    b.keys(cx, "cmd-shift-c");
+    assert!(b.toasts().iter().any(|t| t.message == "已拷贝 2 个链接"));
+}
+
+#[gpui::test]
+fn rebound_copy_url_follows_the_highlight_to_an_open_tab(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    let first = b.active();
+    b.visit(cx, ARDIA_GH, "Ardia on GitHub");
+    b.new_tab(cx, ARDIA_GH);
+    b.activate(cx, &first);
+    b.rebind(cx, "copyUrl", "⇧⌘E");
+    b.keys(cx, "cmd-l");
+    b.typed(cx, "github");
+    b.keys(cx, "cmd-shift-e");
+    assert_eq!(copied_text(cx).as_deref(), Some("https://github.com/"));
+    b.keys_all(cx, "down cmd-shift-e");
+    assert_eq!(copied_text(cx).as_deref(), Some(ARDIA_GH));
+    assert_eq!(b.panel_sel(cx), 1);
+    assert_eq!(b.active(), first);
+}
+
+#[gpui::test]
+fn copy_url_keeps_the_page_for_an_empty_bar_or_search(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    b.keys_all(cx, "cmd-l backspace cmd-shift-c");
+    assert!(b.panel_text(cx).is_empty());
+    assert_eq!(copied_text(cx).as_deref(), Some(START_URL));
+    b.typed(cx, "weather this weekend");
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+    b.keys(cx, "cmd-shift-c");
+    assert_eq!(copied_text(cx).as_deref(), Some(START_URL));
+    assert!(b.panel_open(cx));
+}
+
+#[gpui::test]
 fn copying_the_page_address_from_the_bar_teaches_the_copy_url_shortcut(cx: &mut TestAppContext) {
     let b = H::open(cx);
     b.keys(cx, "cmd-l");

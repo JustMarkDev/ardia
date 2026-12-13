@@ -225,27 +225,26 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let selected: Vec<Arc<Tab>> = self
+        if !markdown && let Some(toast) = self.panel.copy_highlighted_url(cx) {
+            self.push_toast(toast, window, cx);
+            return;
+        }
+        let selected: Vec<&Tab> = self
             .selected_tabs()
             .iter()
-            .filter_map(|id| self.state.tab(id.as_str()).cloned())
+            .filter_map(|id| self.state.tab(id.as_str()).map(Arc::as_ref))
             .filter(|t| !t.url.is_empty())
             .collect();
         let peek_shown = self.state.shown_peek(self.window_id.as_str()).is_some();
         if selected.len() > 1 && !peek_shown {
-            let refs: Vec<&Tab> = selected.iter().map(|t| t.as_ref()).collect();
-            if let Some(text) = link_text(&refs, markdown) {
+            if let Some(text) = link_text(&selected, markdown) {
                 ardia_telemetry::counts::count("url_copies");
                 ardia_telemetry::counts::count("url_copies_of_selected_tabs");
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-                self.push_toast(
-                    crate::popovers::toast::copied(
-                        format!("Copied {} Links", refs.len()),
-                        crate::sidebar::motion_clock::now_ms(),
-                    ),
-                    window,
-                    cx,
-                );
+                let count = selected.len().to_string();
+                let message = crate::i18n::tf("Copied {count} Links", &[("count", &count)]);
+                let toast = crate::popovers::toast::copied(message, motion_clock::now_ms());
+                self.push_toast(toast, window, cx);
             }
             return;
         }
