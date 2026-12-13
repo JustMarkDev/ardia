@@ -53,6 +53,8 @@ class CoreStore private constructor(
     private val snapshotState = MutableStateFlow(tabs.snapshot())
     val snapshot: StateFlow<TabsSnapshot> = snapshotState.asStateFlow()
 
+    private val explicitState = MutableStateFlow<Set<SettingKey>>(emptySet())
+    val explicitSettings: StateFlow<Set<SettingKey>> = explicitState.asStateFlow()
     private val settingState = MutableStateFlow(readSettings())
     val settingValues: StateFlow<Map<SettingKey, SettingValue>> = settingState.asStateFlow()
 
@@ -119,7 +121,13 @@ class CoreStore private constructor(
         null
     }
 
-    private fun readSettings(): Map<SettingKey, SettingValue> = settings.all().associate { it.key to it.value }
+    private fun readSettings(): Map<SettingKey, SettingValue> {
+        val all = settings.all()
+        explicitState.value = all.filter { it.isExplicit }.map { it.key }.toSet()
+        return all.associate { it.key to it.value }
+    }
+
+    fun isExplicit(key: SettingKey): Boolean = key in explicitState.value
 
     fun setting(key: SettingKey): SettingValue = settingState.value[key] ?: settings.get(key)
 

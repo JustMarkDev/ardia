@@ -273,8 +273,9 @@ impl Store {
         let stored = {
             let mut settings = self.settings.write();
             let before = settings.get(key);
+            let was_explicit = settings.is_explicit(key);
             let stored = settings.set(key, value)?;
-            if settings.get(key) == before && settings.is_explicit(key) == stored.is_some() {
+            if settings.get(key) == before && was_explicit == stored.is_some() {
                 None
             } else {
                 Some(stored)

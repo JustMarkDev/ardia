@@ -148,6 +148,7 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
                 MenuSwitchRow(ArdiaSymbols.laptopcomputer, "Desktop Site", state.isDesktopSite) { page?.setDesktopSite(it) }
                 ZoomRow(state.pageZoom, onOut = { page?.zoomOut() }, onIn = { page?.zoomIn() }, onReset = { page?.setPageZoom(1.0) })
                 MenuRow(ArdiaSymbols.arrowUpForwardAppFill, "Open in App") { dismiss { browser.openExternally(url) } }
+                SendToDeviceRows(browser, tab, url, state.title.ifBlank { tab.title }, dismiss)
                 ReadingMenuRows(browser.reading, page, dismiss)
             }
             MenuGroup {

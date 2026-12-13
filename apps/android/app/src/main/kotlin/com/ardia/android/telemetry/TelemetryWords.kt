@@ -75,6 +75,10 @@ object TelemetryWords {
                     "In the same daily counts: how often Ardia offered to save or update a password after you signed in, how often you saved a new one, updated one or chose Never for that site, and how often a save couldn’t be written to sync. Counts only, never which site, username or password",
                     listOf("passwords_save_offered", "passwords_saved", "passwords_updated", "passwords_save_never", "passwords_save_failed"),
                 ),
+                SentItem(
+                    "In the same daily counts: how many pages you sent to another device, and how often you opened Ardia from its Search, Voice Search and Incognito Tab tiles in Quick Settings. Counts only, never which page or device",
+                    listOf("tabs_sent", "search_tile_taps", "voice_tile_taps", "incognito_tile_taps"),
+                ),
             ),
         ),
         SentSection(

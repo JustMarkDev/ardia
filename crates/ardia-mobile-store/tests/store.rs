@@ -77,6 +77,26 @@ fn archive_inactive_tabs_defaults_to_one_day() {
 }
 
 #[test]
+fn explicit_default_setting_choice_survives_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let store = open_store(dir.path());
+        store
+            .set_setting(SettingKey::AppLinks, &SettingValue::Text("app".into()))
+            .unwrap();
+        store.close().unwrap();
+    }
+    let store = open_store(dir.path());
+    let entry = store
+        .all_settings()
+        .into_iter()
+        .find(|(key, _, _)| *key == SettingKey::AppLinks)
+        .unwrap();
+    assert_eq!(entry.1, SettingValue::Text("app".into()));
+    assert!(entry.2);
+}
+
+#[test]
 fn private_tabs_and_visits_never_reach_disk() {
     let dir = tempfile::tempdir().unwrap();
     {

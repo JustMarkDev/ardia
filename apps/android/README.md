@@ -57,6 +57,14 @@ These count migration outcomes and retries, so they do not measure unique phones
 - Usage sharing is optional. Only a release build with the store package can send reports. General
   settings lists the fields under What's Sent.
 
+## System entry points
+
+The share sheet, Quick Settings tiles, the Search and Mac Tabs widgets and `ardia://` links match the Expo app.
+Links signed with the key in `no_backup/link-key` act right away. Unsigned `ardia://` links only open the search
+field. The Mac Tabs widget and `ardia://mac-tabs` follow `ardia_sync_offered`. The share sheet and widgets read
+`files/System/snapshot.json`. Sends the sheet couldn't finish stay in the `ardia-share-sends` preferences and retry
+when sync next connects, for up to a day. Expo's snapshot, queue and pinned page shortcuts carry over.
+
 ## Release
 
 `-PardiaUpgradeTarget=store` selects `com.ardia.browser.android` and disables debug builds and debug signing.

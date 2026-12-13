@@ -364,12 +364,13 @@ class Browser(
     }
 
     fun openTab(url: String, origin: TabOrigin, isPrivate: Boolean, select: Boolean = true, after: String? = store.snapshot.value.selectedId): String? {
+        val insertAfter = if (!isPrivate && tab(after)?.isPrivate == true) null else after
         val request = OpenRequest(
             url = url,
             title = null,
             origin = origin,
             isPrivate = isPrivate,
-            after = after,
+            after = insertAfter,
             selecting = select,
             spaceId = null,
             received = null,
@@ -377,9 +378,9 @@ class Browser(
         )
         val change = store.apply(TabAction.Open(request)) ?: return null
         val opened = change.opened ?: return null
-        NativeTelemetry.countPublic(Counted.TabsOpened, isPrivate)
+        NativeTelemetry.countPublic(Counted.TabsOpened, opened.isPrivate)
         val kind = if (origin == TabOrigin.LINK) VisitKind.Link else VisitKind.Typed
-        val page = engine.open(opened.id, PageSetup.fresh(url, kind, isPrivate = isPrivate))
+        val page = engine.open(opened.id, PageSetup.fresh(url, kind, isPrivate = opened.isPrivate))
         watch(page)
         if (select) showTab(opened.id)
         return opened.id

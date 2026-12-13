@@ -6,7 +6,6 @@ import android.content.IntentSender
 import android.net.Uri
 import android.os.Bundle
 import android.speech.RecognizerIntent
-import android.util.Patterns
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -16,10 +15,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.ardia.android.browse.Browser
+import com.ardia.android.browse.SearchOrigin
+import com.ardia.android.system.IncomingLinks
+import com.ardia.android.system.LinkAction
+import com.ardia.android.system.LinkState
+import com.ardia.android.telemetry.NativeTelemetry
+import com.ardia.appmodel.SystemLink
 import com.ardia.android.ui.AppRoot
 import com.ardia.phone.HostTrips
 import com.ardia.browser.PageRequest
-import com.ardia.mobile.UrlSource
+import com.ardia.mobile.TabOrigin
 import com.ardia.mobile.validateExternalUrl
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
@@ -117,52 +122,104 @@ class MainActivity : ComponentActivity() {
 
     private fun handle(intent: Intent) {
         val ready = browser ?: return
-        if (intent.component?.className == "com.ardia.browser.android.system.ShortcutActivity") {
-            ready.showStart()
-            when (intent.dataString) {
-                "ardia://search" -> ready.newRegularTab()
-                "ardia://incognito" -> ready.newIncognitoTab()
-                "ardia://mac-tabs" -> ready.showSyncedSpaces()
-                "ardia://voice" -> {
-                    ready.newRegularTab()
-                    try {
-                        voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                        })
-                    } catch (_: ActivityNotFoundException) {
-                        ready.notice("Voice search is unavailable")
-                    }
-                }
-            }
-            return
-        }
+        val signed = IncomingLinks.signed(this, intent)
+        IncomingLinks.counted(intent, signed)?.let(NativeTelemetry::count)
         when (intent.action) {
             Intent.ACTION_PROCESS_TEXT -> {
                 val query = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim().orEmpty()
                 if (query.isNotEmpty()) {
+                    dismissCovers(ready)
                     ready.newRegularTab()
                     ready.submit(query)
                 }
             }
-            Intent.ACTION_VIEW -> {
-                val text = intent.dataString ?: return
-                val checked = runCatching { validateExternalUrl(text, UrlSource.DEFAULT_BROWSER) }.getOrNull() ?: return
-                ready.openFromApp(checked.url)
-            }
+            Intent.ACTION_VIEW -> view(ready, intent, signed)
             Intent.ACTION_WEB_SEARCH -> {
                 val query = intent.getStringExtra("query")?.takeIf { it.isNotBlank() } ?: return
+                dismissCovers(ready)
                 ready.setIncognito(false)
                 ready.submit(query)
             }
-            Intent.ACTION_SEND -> {
-                val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() } ?: return
-                val link = Patterns.WEB_URL.matcher(text).takeIf { it.find() }?.group()
-                val checked = link?.let { runCatching { validateExternalUrl(it, UrlSource.SHARE_EXTENSION) }.getOrNull() }
-                if (checked != null) ready.openFromApp(checked.url) else {
+        }
+    }
+
+    private fun view(ready: Browser, intent: Intent, signed: Boolean) {
+        val text = intent.dataString ?: return
+        if (!IncomingLinks.fits(text)) return
+        val scheme = intent.data?.scheme?.lowercase() ?: return
+        val fromShortcut = intent.component?.className == IncomingLinks.SHORTCUT_ACTIVITY
+        val source = IncomingLinks.sourceOf(scheme, signed, intent.getStringExtra(IncomingLinks.SOURCE_EXTRA), fromShortcut)
+        val link = when (scheme) {
+            "http", "https" -> SystemLink.Open(text)
+            SystemLink.SCHEME -> SystemLink.parse(text) ?: return
+            else -> return
+        }
+        val state = LinkState(
+            syncOffered = IncomingLinks.syncOffered(this),
+            syncEnabled = app.sync.value?.state?.value?.isEnabled == true,
+            incognitoShown = ready.incognito.value,
+            isOpenTab = { id -> ready.tab(id)?.isPrivate == false },
+        )
+        perform(ready, IncomingLinks.actionFor(link, source, state))
+    }
+
+    private fun dismissCovers(ready: Browser) {
+        ready.closeSettings()
+        ready.closeLibrary()
+        ready.closeArchive()
+    }
+
+    private fun perform(ready: Browser, action: LinkAction) {
+        when (action) {
+            is LinkAction.OpenUrl -> {
+                val checked = runCatching { validateExternalUrl(action.url, action.source.urlSource) }.getOrNull() ?: return
+                dismissCovers(ready)
+                ready.cancelSearch()
+                if (action.source.fromAnotherApp) {
+                    ready.openFromApp(checked.url)
+                } else {
                     ready.setIncognito(false)
-                    ready.submit(text)
+                    ready.openTab(checked.url, TabOrigin.LINK, isPrivate = false)
                 }
             }
+            is LinkAction.SearchNow -> {
+                dismissCovers(ready)
+                ready.cancelSearch()
+                ready.setIncognito(false)
+                ready.submit(action.query)
+            }
+            is LinkAction.Tray -> {
+                dismissCovers(ready)
+                ready.showStart()
+                ready.setIncognito(action.incognito)
+                ready.openSearch(SearchOrigin.Start, action.query)
+            }
+            LinkAction.Voice -> {
+                dismissCovers(ready)
+                ready.showStart()
+                ready.newRegularTab()
+                try {
+                    voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    })
+                } catch (_: ActivityNotFoundException) {
+                    ready.notice("Voice search is unavailable")
+                }
+            }
+            is LinkAction.ShowTab -> {
+                dismissCovers(ready)
+                ready.switchToTab(action.id)
+            }
+            LinkAction.Spaces -> {
+                dismissCovers(ready)
+                ready.showSyncedSpaces()
+            }
+            LinkAction.SyncSettings -> {
+                ready.closeLibrary()
+                ready.closeArchive()
+                ready.openSettings()
+            }
+            LinkAction.None -> Unit
         }
     }
 

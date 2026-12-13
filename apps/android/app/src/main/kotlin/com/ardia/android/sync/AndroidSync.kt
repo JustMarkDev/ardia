@@ -147,12 +147,24 @@ class AndroidSync(
 
     val offersGoogleDrive: Boolean get() = DriveAuthorization.configured
 
+    private val loadedFlow = MutableStateFlow(false)
+    val loaded: StateFlow<Boolean> = loadedFlow.asStateFlow()
+
     suspend fun start() {
         starting?.let { return it.join() }
-        val job = scope.launch { performStart() }
+        var launched: Job? = null
+        val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                performStart()
+            } finally {
+                loadedFlow.value = true
+                if (session == null && starting === launched) starting = null
+            }
+        }
+        launched = job
         starting = job
+        job.start()
         job.join()
-        if (session == null && starting === job) starting = null
     }
 
     suspend fun backgroundRefresh(deadlineMs: UInt): Boolean {
@@ -339,9 +351,12 @@ class AndroidSync(
         }
     }
 
-    suspend fun send(url: String, title: String, toDeviceId: String, profileSyncId: String): Boolean {
+    val canSend: Boolean get() = session != null
+
+    val pairedOnDisk: Boolean get() = pairingStore.file.exists()
+
+    suspend fun send(url: String, title: String, toDeviceId: String, profileSyncId: String, key: String = UUID.randomUUID().toString().lowercase()): Boolean {
         val current = session ?: return false
-        val key = UUID.randomUUID().toString().lowercase()
         return try {
             current.send(url, title, toDeviceId, profileSyncId, key)
             scope.launch { cycleNow() }

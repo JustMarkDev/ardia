@@ -39,6 +39,7 @@ import com.ardia.android.filtering.BlockingOverview
 import com.ardia.blocking.BlockingCategory
 import com.ardia.android.reading.ModelReadiness
 import com.ardia.android.reading.SummaryWriterChoice
+import com.ardia.android.system.AppLinks
 import com.ardia.android.theme.SeededSchemes
 import com.ardia.android.theme.ThemeChoice
 import com.ardia.android.theme.usesWallpaper
@@ -62,6 +63,11 @@ private val archiveChoices = listOf(
     "threeDays" to "After 3 days",
     "week" to "After 7 days",
     "never" to "Never",
+)
+
+private val appLinkChoices = listOf(
+    AppLinks.IN_ARDIA to "Ardia",
+    AppLinks.IN_APP to "App",
 )
 
 private val swipeChoices = listOf(
@@ -118,12 +124,18 @@ internal fun GeneralPane(browser: Browser, open: (SettingsPane) -> Unit) {
         isDefault = roles?.isRoleHeld(RoleManager.ROLE_BROWSER) == true
     }
     val clearsOnExit = settingFlag(browser, SettingKey.CLEAR_DATA_ON_EXIT, false)
+    val settings by browser.store.settingValues.collectAsState()
+    val explicitSettings by browser.store.explicitSettings.collectAsState()
+    val appLinks = AppLinks.choice(settings, explicitSettings)
     if (roles != null && !isDefault) {
         SettingsGroup(header = "Default browser") {
             SettingsNavRow("Default browser", detail = "Make Ardia your default browser.") {
                 askDefault.launch(roles.createRequestRoleIntent(RoleManager.ROLE_BROWSER))
             }
         }
+    }
+    SettingsGroup(header = "Links", footer = "Links to apps you have, like YouTube or Maps.") {
+        SettingsPickerRow("Open app links in", appLinkChoices, appLinks) { browser.store.setText(SettingKey.APP_LINKS, it) }
     }
     SettingsGroup(header = "Privacy") {
         SettingsNavRow("Clear browsing data", detail = "History, cookies and cached files.", divider = true) { open(SettingsPane.ClearData) }

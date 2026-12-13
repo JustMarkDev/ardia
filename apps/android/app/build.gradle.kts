@@ -86,7 +86,16 @@ abstract class ShareLauncherIcon : DefaultTask() {
                 )
             }
             from(systemResources) {
-                include("drawable/shortcut_*.xml", "drawable/ic_shortcut_*.xml", "values/strings.xml", "values/colors.xml")
+                include(
+                    "drawable/shortcut_*.xml",
+                    "drawable/ic_shortcut_*.xml",
+                    "drawable/widget_*.xml",
+                    "drawable/ardia_logo*.xml",
+                    "layout/widget_*.xml",
+                    "xml/*_widget_info.xml",
+                    "values/strings.xml",
+                    "values/colors.xml",
+                )
                 rename("colors.xml", "system_colors.xml")
             }
             from(shortcuts) {
@@ -166,6 +175,9 @@ val sharePhoneSources = tasks.register<SharePhoneSources>("sharePhoneSources") {
             "phone/HostTrips.kt",
             "phone/OnDeviceWriter.kt",
             "phone/PagePinchWatcher.kt",
+            "phone/LinkKey.kt",
+            "appmodel/SystemLink.kt",
+            "design/FaviconPixels.kt",
         ),
     )
     destination.set(layout.buildDirectory.dir("generated/phone"))
@@ -274,6 +286,7 @@ androidComponents {
 
 dependencies {
     implementation("com.google.android.gms:play-services-auth:21.5.1")
+    implementation("androidx.glance:glance-appwidget:1.2.0")
     implementation("androidx.camera:camera-core:1.6.0")
     implementation("androidx.camera:camera-camera2:1.6.0")
     implementation("androidx.camera:camera-lifecycle:1.6.0")

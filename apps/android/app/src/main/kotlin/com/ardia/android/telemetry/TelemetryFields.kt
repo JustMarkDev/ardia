@@ -85,6 +85,10 @@ enum class Counted(val wire: String) {
     PasswordsUpdated("passwords_updated"),
     PasswordsSaveNever("passwords_save_never"),
     PasswordsSaveFailed("passwords_save_failed"),
+    TabsSent("tabs_sent"),
+    SearchTileTaps("search_tile_taps"),
+    VoiceTileTaps("voice_tile_taps"),
+    IncognitoTileTaps("incognito_tile_taps"),
     ;
 
     companion object {
