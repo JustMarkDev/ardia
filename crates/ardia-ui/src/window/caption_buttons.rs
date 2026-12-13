@@ -25,7 +25,7 @@ pub const CLOSE_PRESSED: u32 = 0xA8251A;
 pub const LIGHT: f32 = 14.0;
 pub const LIGHT_PITCH: f32 = 23.0;
 pub const LIGHT_RIM: f32 = 0.5;
-pub const LIGHT_MARK: f32 = 12.0;
+pub const LIGHT_MARK: f32 = 10.0;
 pub const CAPTION_ROW_HEIGHT: f32 = 34.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -670,13 +670,9 @@ pub fn light_art(control: Control, dark: bool) -> LightArt {
     }
 }
 
-fn light_mark(control: Control) -> &'static str {
-    match control {
-        Control::CloseLight => "×",
-        Control::MinimizeLight => "−",
-        _ => "+",
-    }
-}
+const CLOSE_MARK: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.35\" stroke-linecap=\"round\"><path d=\"M2.5 2.5l5 5M7.5 2.5l-5 5\"/></svg>";
+const MINIMIZE_MARK: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.35\" stroke-linecap=\"round\"><path d=\"M2 5h6\"/></svg>";
+const ZOOM_MARK: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.35\" stroke-linecap=\"round\"><path d=\"M2 5h6M5 2v6\"/></svg>";
 
 pub fn traffic_light(
     control: Control,
@@ -687,6 +683,11 @@ pub fn traffic_light(
     let selector = control.selector();
     let art = light_art(control, dark);
     let pressed_with = std::rc::Rc::clone(&close_with);
+    let mark = match control {
+        Control::CloseLight => CLOSE_MARK,
+        Control::MinimizeLight => MINIMIZE_MARK,
+        _ => ZOOM_MARK,
+    };
     let light = placed_sized(selector, center, LIGHT, LIGHT)
         .id(selector)
         .group(selector)
@@ -709,15 +710,14 @@ pub fn traffic_light(
         .occlude();
     takes_clicks(light, control, close_with)
         .child(
-            div()
-                .id("traffic-light-mark")
-                .text_size(px(LIGHT_MARK))
-                .line_height(px(LIGHT))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+            gpui::svg()
+                .debug_selector(move || format!("{selector}-mark"))
+                .data(mark.as_bytes())
+                .flex_none()
+                .size(px(LIGHT_MARK))
                 .text_color(gpui::hsla(0.0, 0.0, 0.0, 0.65))
                 .opacity(0.0)
-                .group_hover(selector, |style| style.opacity(1.0))
-                .child(light_mark(control)),
+                .group_hover(selector, |style| style.opacity(1.0)),
         )
         .into_any_element()
 }
