@@ -58,6 +58,7 @@ impl SettingsValues {
 pub struct SettingsServices {
     values: SettingsValues,
     asked: HashSet<SettingsQuery>,
+    extension_generation: u64,
     unlocked: HashMap<ProfileId, Instant>,
 }
 
@@ -205,6 +206,8 @@ impl AppCoordinator {
             let expected_folder =
                 crate::reconcile::canonical_profile_folder(&me.store().snapshot(), &profile);
             let expected_gen = me.bridge.lock().profile_generation(&profile);
+            let extension_generation = matches!(query, SettingsQuery::Extensions(_))
+                .then(|| me.bridge.lock().settings_services.extension_generation);
             let services = ardia_engine::Services::new(engine.as_ref(), &dir);
             let asked_at = Instant::now();
             let reply = match &query {
@@ -254,6 +257,11 @@ impl AppCoordinator {
                     return;
                 }
                 let services = &mut bridge.settings_services;
+                if extension_generation
+                    .is_some_and(|generation| generation != services.extension_generation)
+                {
+                    return;
+                }
                 match reply {
                     Ok(value) => {
                         if matches!(query, SettingsQuery::Passwords(_)) {
@@ -292,6 +300,11 @@ impl AppCoordinator {
 
     pub(crate) fn refresh_settings_values(&self, queries: Vec<SettingsQuery>) {
         self.bridge.lock().settings_services.forget(&queries);
+        self.refetch_settings_queries(queries);
+        self.signal.emit(HostTopics::SYNC);
+    }
+
+    fn refetch_settings_queries(&self, queries: impl IntoIterator<Item = SettingsQuery>) {
         for query in queries {
             if !matches!(query, SettingsQuery::PasswordsUnlocked(_)) {
                 self.bridge
@@ -302,31 +315,22 @@ impl AppCoordinator {
                 self.fetch_settings_value(query);
             }
         }
-        self.signal.emit(HostTopics::SYNC);
     }
 
     pub(crate) fn refresh_extension_settings(&self) {
-        let known: Vec<SettingsQuery> = {
-            let bridge = self.bridge.lock();
-            let services = &bridge.settings_services;
+        let known: HashSet<_> = {
+            let mut bridge = self.bridge.lock();
+            let services = &mut bridge.settings_services;
+            services.extension_generation = services.extension_generation.wrapping_add(1);
             services
                 .values
                 .keys()
                 .chain(services.asked.iter())
                 .filter(|query| matches!(query, SettingsQuery::Extensions(_)))
                 .cloned()
-                .collect::<HashSet<_>>()
-                .into_iter()
                 .collect()
         };
-        for query in known {
-            self.bridge
-                .lock()
-                .settings_services
-                .asked
-                .insert(query.clone());
-            self.fetch_settings_value(query);
-        }
+        self.refetch_settings_queries(known);
     }
 
     pub(crate) fn extension_grants_changed(&self, grants: &Value) {
@@ -344,14 +348,7 @@ impl AppCoordinator {
                 .cloned()
                 .collect()
         };
-        for query in stale {
-            self.bridge
-                .lock()
-                .settings_services
-                .asked
-                .insert(query.clone());
-            self.fetch_settings_value(query);
-        }
+        self.refetch_settings_queries(stale);
     }
 
     fn fetch_saved_install_id(&self) {

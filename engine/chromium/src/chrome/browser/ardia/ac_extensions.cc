@@ -335,6 +335,7 @@ using ardia::Call;
 using ardia::Reply;
 
 AC_PROFILE_CALL(ac_extensions_list) {
+  ardia::WatchExtensionActions(call.profile());
   ardia::StateFor<ardia::ExtensionsState>(call.profile())
       .List(call.TakeReply());
 }

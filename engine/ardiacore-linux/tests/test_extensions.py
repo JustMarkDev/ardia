@@ -3,7 +3,7 @@ import re
 import tempfile
 import unittest
 
-from support import VALUES, compile_and_run
+from support import VALUES, compile_and_run, method
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[1]
@@ -25,6 +25,22 @@ class ExtensionHelperTests(unittest.TestCase):
 
 
 class ExtensionRouteTests(unittest.TestCase):
+    def test_shared_registry_watch_covers_lists_and_external_changes(self):
+        layer = REPO / 'engine/chromium/src/chrome/browser/ardia'
+        listing = method((layer / 'ac_extensions.cc').read_text(), 'AC_PROFILE_CALL(ac_extensions_list)')
+        self.assertIn('WatchExtensionActions(call.profile())', listing)
+        self.assertLess(listing.index('WatchExtensionActions'), listing.index('.List('))
+        source = (layer / 'ac_extension_actions.cc').read_text()
+        callbacks = ['OnExtensionInstalled', 'OnExtensionLoaded', 'OnExtensionUnloaded',
+                     'OnExtensionUninstalled', 'RegistryChanged', 'EmitRegistryChange']
+        with tempfile.TemporaryDirectory(prefix='ardia-registry-') as directory:
+            root = pathlib.Path(directory)
+            (root / 'base').mkdir()
+            (root / 'base/values.h').write_text(VALUES)
+            methods = [method(source, 'void ' + name + '(') for name in callbacks]
+            (root / 'callbacks.h').write_text('\n'.join(methods).replace(' override', ''))
+            compile_and_run(self, 'registry', [FIXTURES / 'extension_registry.cc'], extra_includes=[root])
+
     def test_every_forwarded_management_call_has_an_engine_route(self):
         code = r'''
 #include "ardia/linux/ac_linux_contract.h"

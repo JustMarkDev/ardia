@@ -1584,12 +1584,7 @@ impl AppCoordinator {
                     self.extension_install_invalidated(&service);
                 }
                 ardia_engine::ServiceTopic::ExtensionsAction => {
-                    if service
-                        .payload
-                        .get("kind")
-                        .and_then(serde_json::Value::as_str)
-                        == Some("registry")
-                    {
+                    if self.extension_action_needs_list(&service) {
                         self.extensions_changed();
                     } else {
                         self.extension_actions_changed();
