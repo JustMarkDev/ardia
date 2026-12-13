@@ -1,5 +1,17 @@
 use super::*;
 
+impl NewTab {
+    pub const PROFILE_MOVED: &'static str = "the window shows another profile now";
+
+    pub fn restoring(snapshot: TabSnapshot) -> Self {
+        NewTab {
+            profile: Some(snapshot.profile_id.clone()),
+            snapshot: Some(Box::new(snapshot)),
+            ..NewTab::default()
+        }
+    }
+}
+
 impl Tx<'_> {
     pub(crate) fn new_tab(
         &mut self,

@@ -16,11 +16,9 @@ pub(super) fn pop_out(app: &AppCoordinator, source: Arc<Tab>) {
         profile: Some(source.profile_id.clone()),
     };
     app.decide_opening_then(ask, move |app, verdict| {
-        let url = match verdict {
-            Some(Opening::Cancel) => return,
-            Some(Opening::Url(target)) => target,
-            None => source.url.clone(),
-        };
+        if verdict == Some(Opening::Cancel) {
+            return;
+        }
         let state = app.store().snapshot();
         let Some(tile) = state.tab(source.id.as_str()) else {
             return;
@@ -34,7 +32,21 @@ pub(super) fn pop_out(app: &AppCoordinator, source: Arc<Tab>) {
         {
             return;
         }
-        let open = ardia_ui::host::top_app_popout(tile, url);
+        let Some(Opening::Url(target)) = verdict else {
+            app.dispatch(Action::PopOutTopApp {
+                tab: source.id.clone(),
+            });
+            return;
+        };
+        let open = Action::NewTab {
+            window: tile.window_id.clone(),
+            tab: ardia_state::NewTab {
+                url: Some(target),
+                profile: Some(tile.profile_id.clone()),
+                container: tile.container_id.clone(),
+                ..Default::default()
+            },
+        };
         passing_gate(|| {
             if app.dispatch_action(open).is_ok_and(|out| out.tab.is_some()) {
                 app.dispatch(Action::ReturnToPinnedUrl {

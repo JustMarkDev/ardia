@@ -381,6 +381,46 @@ fn parking_a_kept_pin_keeps_its_pending_restore_for_the_next_window() {
 }
 
 #[test]
+fn popping_out_a_shared_top_app_keeps_the_tile_and_page_independent() {
+    let mut w = World::new();
+    let current = "https://app.example.com/settings";
+    let (first, live) = pinned_at(&mut w, HOME, current);
+    w.act(Action::ToggleReopenAtPinnedUrl { tab: live.clone() });
+    w.act(Action::UpdateSettings {
+        patch: SettingsPatch::new().set("shareTabsAcrossWindows", true),
+        from_sync: false,
+    });
+    let win = w.open();
+    let mirror = copy_in(&w, &win, HOME).unwrap();
+    w.act(Action::ActivateTab {
+        tab: mirror.clone(),
+    });
+    assert_eq!(w.active(&win), live);
+    let before = w.state.tabs[&live].clone();
+    w.act(Action::PopOutTopApp { tab: live.clone() });
+    let home = copy_in(&w, &win, HOME).unwrap();
+    assert_eq!(w.active(&win), live);
+    assert_eq!(w.state.tabs[&live].page, before.page);
+    assert_eq!(w.state.tabs[&live].url, current);
+    assert_eq!(w.state.tabs[&live].close_return_to.as_ref(), Some(&home));
+    assert_eq!(w.state.tabs[&live].reopen_at_pinned_url, None);
+    assert_eq!(w.state.tabs[&home].reopen_at_pinned_url, Some(false));
+    assert_eq!(w.state.tabs[&home].pin_key(), before.pin_key());
+    assert_ne!(w.state.tabs[&live].pin_key(), before.pin_key());
+    assert_eq!(w.state.tabs[&home].page.navigation(), Some(HOME));
+    assert_eq!(copy_in(&w, &first, HOME), Some(mirror.clone()));
+    assert_eq!(w.state.tabs[&mirror].url, HOME);
+    assert_eq!(
+        ardia_state::pin_share::live_page_of(&w.state, &mirror),
+        home
+    );
+    close(&mut w, &live);
+    assert_eq!(copy_in(&w, &win, HOME), Some(home));
+    assert!(!w.state.tabs.values().any(|t| t.url == current));
+    check_invariants(&w.state);
+}
+
+#[test]
 fn a_shared_list_copy_keeps_the_tabs_own_reopen_choice() {
     let mut w = World::new();
     let (_, p) = pinned_at(&mut w, HOME, AWAY);

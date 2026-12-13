@@ -40,6 +40,8 @@ fn away(browser: &Browser, cx: &mut TestAppContext) -> TabId {
             tab: tab.clone(),
             update: PageUpdate {
                 url: Some(CURRENT.into()),
+                can_go_back: Some(true),
+                audible: Some(true),
                 ..PageUpdate::default()
             },
         },
@@ -48,7 +50,7 @@ fn away(browser: &Browser, cx: &mut TestAppContext) -> TabId {
     tab
 }
 
-fn pop(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, prefix: &str) {
+fn pop(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, prefix: &str) -> TabId {
     let before = browser.state();
     assert_eq!(before.tabs[tab].url, CURRENT);
     let primary = if cfg!(target_os = "macos") {
@@ -60,22 +62,33 @@ fn pop(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, prefix: &str) {
     browser.click_with(cx, tile, primary);
     let state = browser.state();
     assert_eq!(state.tabs.len(), before.tabs.len() + 1);
-    let copy = &state.tabs[&browser.active()];
-    assert!(!before.tabs.contains_key(&copy.id));
-    assert_eq!(copy.url, CURRENT);
-    assert_eq!(copy.profile_id, before.tabs[tab].profile_id);
-    assert_eq!(copy.window_id, browser.window);
-    assert!(!copy.is_pinned());
-    assert!(copy.pinned_url.is_none());
-    assert!(copy.custom_title.is_none());
-    assert!(copy.custom_icon.is_none());
-    assert!(state.split_of(copy.id.as_str()).is_none());
-    let source = &state.tabs[tab];
-    assert_eq!(source.url, HOME);
-    assert_eq!(source.pinned_url.as_deref(), Some(HOME));
-    assert_eq!(source.pin, Some(TabPin::TILE));
-    assert_eq!(source.custom_title.as_deref(), Some("Music"));
-    assert_eq!(source.custom_icon.as_deref(), Some("music.note"));
+    assert_eq!(&browser.active(), tab);
+    let live = &state.tabs[tab];
+    assert_eq!(live.url, CURRENT);
+    assert_eq!(live.page, before.tabs[tab].page);
+    assert_eq!(live.live, before.tabs[tab].live);
+    assert_eq!(live.profile_id, before.tabs[tab].profile_id);
+    assert_eq!(live.window_id, browser.window);
+    assert!(!live.is_pinned());
+    assert!(live.pinned_url.is_none());
+    assert!(live.custom_title.is_none());
+    assert!(live.custom_icon.is_none());
+    assert!(state.split_of(tab.as_str()).is_none());
+    let slot = before.windows[&browser.window]
+        .tab_ids
+        .iter()
+        .position(|id| id == tab)
+        .unwrap();
+    let home = &state.tabs[&state.windows[&browser.window].tab_ids[slot]];
+    assert!(!before.tabs.contains_key(&home.id));
+    assert_eq!(home.url, HOME);
+    assert_eq!(home.page.navigation(), Some(HOME));
+    assert_eq!(home.pinned_url.as_deref(), Some(HOME));
+    assert_eq!(home.pin, Some(TabPin::TILE));
+    assert_eq!(home.custom_title.as_deref(), Some("Music"));
+    assert_eq!(home.custom_icon.as_deref(), Some("music.note"));
+    assert!(!home.live.audible);
+    home.id.clone()
 }
 
 #[gpui::test]
@@ -109,11 +122,11 @@ fn floating_sidebar_preserves_the_split(cx: &mut TestAppContext) {
     );
     browser.settle_rows(cx);
     float_the_sidebar(&browser, cx);
-    pop(&browser, cx, &tab, "tile");
+    let home = pop(&browser, cx, &tab, "tile");
     let state = browser.state();
     assert_eq!(
-        state.split_of(tab.as_str()).unwrap().tab_ids(),
-        [tab, other]
+        state.split_of(home.as_str()).unwrap().tab_ids(),
+        [home, other]
     );
 }
 

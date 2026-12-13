@@ -53,18 +53,6 @@ pub struct NewTab {
     pub by_page: bool,
 }
 
-impl NewTab {
-    pub const PROFILE_MOVED: &'static str = "the window shows another profile now";
-
-    pub fn restoring(snapshot: TabSnapshot) -> Self {
-        NewTab {
-            profile: Some(snapshot.profile_id.clone()),
-            snapshot: Some(Box::new(snapshot)),
-            ..NewTab::default()
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProfileLane {
     List(Option<GroupId>),
@@ -272,6 +260,9 @@ pub enum Action {
         tabs: Vec<TabId>,
     },
     UnloadTopApp {
+        tab: TabId,
+    },
+    PopOutTopApp {
         tab: TabId,
     },
     ForgetPages {

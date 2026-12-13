@@ -40,6 +40,63 @@ pub fn pin_home_of(tab: &Tab, housed: bool) -> Option<String> {
 }
 
 impl Tx<'_> {
+    pub(super) fn pop_out_top_app(&mut self, id: &TabId) -> Result<(), ActionError> {
+        let source = self.require_listed_tab(id)?;
+        let home = source.pin_home();
+        if !crate::pin_share::is_top_app(&source)
+            || !source.page.has_page()
+            || source.url.is_empty()
+            || crate::tabs::same_page_key(&source.url, home)
+        {
+            return Ok(());
+        }
+        let window = self.require_window(&source.window_id)?;
+        let replacement = self.new_tab(
+            &window.id,
+            NewTab {
+                url: Some(home.to_owned()),
+                profile: Some(source.profile_id.clone()),
+                container: source.container_id.clone(),
+                background: true,
+                index: Some(self.arrival_index(&window, &source.profile_id)),
+                ..Default::default()
+            },
+        )?;
+        self.swap_places(id, &replacement);
+        if let Some(tile) = self.tab_mut(&replacement) {
+            tile.custom_title = source.custom_title.clone();
+            tile.custom_icon = source.custom_icon.clone();
+            tile.tile_letters = source.tile_letters.clone();
+            tile.reopen_at_pinned_url = source.reopen_at_pinned_url;
+            tile.muted = source.muted;
+            tile.zoom = source.zoom;
+            tile.engine = source.engine;
+            tile.unseen = false;
+            tile.last_active_at = source.last_active_at;
+        }
+        for copy in crate::pin_share::frozen_copies_of(self.s, id) {
+            if let Some(tab) = self.tab_mut(&copy.id) {
+                tab.page = crate::pin_share::frozen_on(tab, &replacement);
+            }
+        }
+        let return_to = window
+            .active_tab_ids
+            .get(&source.profile_id)
+            .map(|shown| if shown == id { &replacement } else { shown })
+            .and_then(|shown| self.shown_top_app(shown));
+        if let Some(live) = self.tab_mut(id) {
+            live.pin_key = Some(replacement.to_string());
+            live.custom_title = None;
+            live.custom_icon = None;
+            live.tile_letters = None;
+            live.reopen_at_pinned_url = None;
+            live.close_return_to = return_to;
+        }
+        self.activate(id);
+        self.out.tab = Some(id.clone());
+        Ok(())
+    }
+
     pub(super) fn toggle_reopen_at_pinned_url(&mut self, id: &TabId) -> Result<(), ActionError> {
         let tab = self.require_tab(id)?;
         let reopen = !reopens_at_pinned_url(&self.s.settings, &tab);

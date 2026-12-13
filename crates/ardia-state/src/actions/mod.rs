@@ -692,6 +692,7 @@ impl<'a> Tx<'a> {
                 self.unload_top_app(&tab);
                 Ok(())
             }
+            Action::PopOutTopApp { tab } => self.pop_out_top_app(&tab),
             Action::ForgetPages { tabs } => {
                 self.forget_pages(&tabs);
                 Ok(())

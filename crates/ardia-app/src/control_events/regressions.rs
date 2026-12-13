@@ -756,20 +756,13 @@ fn a_link_little_ardia_opens_in_place_skips_tab_opening_like_the_old_app() {
     assert!(f.app.state_tab(link).is_none());
 }
 
-#[test]
-fn top_app_popout_asks_once_even_when_the_hook_matches_both_urls() {
-    use ardia_ui::UiHost;
-
-    let _scope = ControlScope::isolated();
-    let f = Fixture::new("top-app-popout");
+fn away_tile(f: &Fixture, home: &str, current: &str) -> TabId {
     f.hold_clock();
     let window = f.app.store().snapshot().window_order[0].clone();
-    let home = "https://ask.test/home";
-    let current = "https://ask.test/album";
     let tile = f
         .app
         .dispatch_action(Action::NewTab {
-            window: window.clone(),
+            window,
             tab: ardia_state::NewTab {
                 pin: Some(ardia_state::model::TabPin::TILE),
                 pinned_url: Some(home.into()),
@@ -782,8 +775,48 @@ fn top_app_popout_asks_once_even_when_the_hook_matches_both_urls() {
         .expect("tile");
     f.pump();
     f.subscribe(json!([]));
+    tile
+}
+
+#[test]
+fn top_app_popout_honors_a_rewritten_destination() {
+    use ardia_ui::UiHost;
+
+    let _scope = ControlScope::isolated();
+    let f = Fixture::new("top-app-rewrite");
+    let home = "https://ask.test/home";
+    let tile = away_tile(&f, home, "https://ask.test/album");
+    let target = "https://ask.test/other";
+    f.app
+        .pop_out_top_app(f.app.store().snapshot().tabs[&tile].clone());
+    f.wait_for(Duration::from_secs(3), |_| !f.decides().is_empty());
+    crate::control_decide::answer(
+        f.connection,
+        &json!({"decide": f.decides()[0]["decide"], "answer": {"url": target}}),
+    )
+    .expect("answer");
+    f.pump();
+    let state = f.app.store().snapshot();
+    assert_eq!(state.tabs[&f.active_tab()].url, target);
+    assert_eq!(state.tabs[&tile].page.navigation(), Some(home));
+    assert_eq!(f.decides().len(), 1);
+}
+
+#[test]
+fn top_app_popout_asks_once_even_when_the_hook_matches_both_urls() {
+    use ardia_engine::TabCommand;
+    use ardia_engine::mock::MockCall;
+    use ardia_ui::UiHost;
+
+    let _scope = ControlScope::isolated();
+    let f = Fixture::new("top-app-popout");
+    let home = "https://ask.test/home";
+    let current = "https://ask.test/album";
+    let tile = away_tile(&f, home, current);
     let start = f.app.store().snapshot();
     let source = &start.tabs[&tile];
+    let page = f.app.engine_tab(&tile).expect("live page");
+    f.engine.take_calls();
     assert_eq!(source.url, current);
     let still_away = || {
         let state = f.app.store().snapshot();
@@ -815,9 +848,31 @@ fn top_app_popout_asks_once_even_when_the_hook_matches_both_urls() {
     }
     let state = f.app.store().snapshot();
     assert_eq!(state.tabs.len(), start.tabs.len() + 1);
-    let opened = state.active_tab(window.as_str()).expect("foreground tab");
+    let opened = state
+        .active_tab(source.window_id.as_str())
+        .expect("foreground tab");
     assert_eq!(opened.url, current);
     assert!(!opened.is_pinned());
-    assert_eq!(state.tabs[&tile].page.navigation(), Some(home));
+    assert_eq!(opened.id, tile);
+    assert_eq!(f.app.engine_tab(&opened.id), Some(page));
+    assert_eq!(opened.page.navigation_seq(), source.page.navigation_seq());
+    assert!(!f.engine.calls().iter().any(|call| matches!(
+        call,
+        MockCall::Tab(
+            id,
+            TabCommand::LoadUrl { .. }
+                | TabCommand::Reload
+                | TabCommand::ReloadIgnoringCache
+        ) if *id == page
+    )));
+    let reset = state
+        .tabs
+        .values()
+        .find(|t| t.pinned_url.as_deref() == Some(home))
+        .expect("reset tile");
+    assert_eq!(reset.page.navigation(), Some(home));
+    let replacement = f.app.engine_tab(&reset.id).expect("new home page");
+    assert_ne!(replacement, page);
+    assert_eq!(f.engine.tab_info(replacement).unwrap().url, home);
     assert_eq!(f.decides().len(), 2, "one decision per pop-out attempt");
 }
