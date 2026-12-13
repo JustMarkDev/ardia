@@ -411,7 +411,6 @@ struct Recorded {
     menu_pick: Option<Option<String>>,
     held_menus: Option<Vec<futures::channel::oneshot::Sender<Option<String>>>>,
     native_menu_open: bool,
-    native_popovers: bool,
     popover_events:
         Option<futures::channel::mpsc::UnboundedSender<crate::native_popover::PopoverEvent>>,
     prompt_answer: Option<Option<String>>,
@@ -448,6 +447,7 @@ pub struct MockUiHost {
     display: Mutex<HashMap<TabId, crate::media::share::DisplayRequest>>,
     shares: Mutex<HashMap<TabId, (TabId, crate::media::share::TabShare)>>,
     unlock_refused: Mutex<bool>,
+    native_popovers: Mutex<bool>,
 }
 
 thread_local! {
@@ -716,6 +716,7 @@ impl MockUiHost {
             display: Mutex::new(HashMap::new()),
             shares: Mutex::new(HashMap::new()),
             unlock_refused: Mutex::new(false),
+            native_popovers: Mutex::new(false),
         })
     }
 
@@ -1169,7 +1170,7 @@ impl MockUiHost {
     }
 
     pub fn set_native_popovers(&self, on: bool) {
-        self.recorded.lock().native_popovers = on;
+        *self.native_popovers.lock() = on;
     }
 
     pub fn popover_event(&self, event: crate::native_popover::PopoverEvent) {
@@ -2717,7 +2718,7 @@ impl UiHost for MockUiHost {
     }
 
     fn native_popovers(&self) -> bool {
-        self.recorded.lock().native_popovers
+        *self.native_popovers.lock()
     }
 
     fn show_popover(
@@ -2725,10 +2726,10 @@ impl UiHost for MockUiHost {
         json: String,
     ) -> Option<futures::channel::mpsc::UnboundedReceiver<crate::native_popover::PopoverEvent>>
     {
-        let mut recorded = self.recorded.lock();
-        if !recorded.native_popovers {
+        if !*self.native_popovers.lock() {
             return None;
         }
+        let mut recorded = self.recorded.lock();
         let (events, reply) = futures::channel::mpsc::unbounded();
         recorded.popover_events = Some(events);
         recorded.calls.push(HostCall::ShowPopover(json));

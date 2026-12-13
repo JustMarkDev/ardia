@@ -282,7 +282,7 @@ pub fn more_menu(c: &Chrome, tab: &Tab) -> Vec<MenuEntry> {
     if let Some(origin) = origin {
         site.extend(reader_entries(c, tab));
         let view = &data.translate;
-        if view.offered() {
+        if view.available && (view.source.is_some() || view.translated || view.never) {
             site.extend(translate_menu_entries(
                 &tab.id,
                 view,

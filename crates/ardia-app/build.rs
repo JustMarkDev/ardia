@@ -32,22 +32,24 @@ struct SwiftModule {
     failure: &'static str,
 }
 
-const MODULES: [SwiftModule; 2] = [
-    SwiftModule {
-        directory: "swift/translate",
-        module: "ArdiaTranslate",
-        library: "ardia_translate",
-        cfg: "translate_shim",
-        failure: "swiftc couldn't build the translation shim, so page translation is off",
-    },
-    SwiftModule {
-        directory: "swift/popovers",
-        module: "ArdiaPopovers",
-        library: "ardia_popovers",
-        cfg: "popover_shim",
-        failure: "swiftc couldn't build the native popovers, so they fall back to the built-in panels",
-    },
-];
+fn modules() -> [SwiftModule; 2] {
+    [
+        SwiftModule {
+            directory: "swift/translate",
+            module: "ArdiaTranslate",
+            library: "ardia_translate",
+            cfg: "translate_shim",
+            failure: "swiftc couldn't build the translation shim, so page translation is off",
+        },
+        SwiftModule {
+            directory: "swift/popovers",
+            module: "ArdiaPopovers",
+            library: "ardia_popovers",
+            cfg: "popover_shim",
+            failure: "swiftc couldn't build the native popovers, so they fall back to the built-in panels",
+        },
+    ]
+}
 
 fn build_module(module: &SwiftModule, manifest: &str, out_dir: &str, arch: &str) -> bool {
     let sources = swift_sources(&Path::new(manifest).join(module.directory));
@@ -109,7 +111,7 @@ fn main() {
     let (Ok(manifest), Ok(out_dir)) = (env::var("CARGO_MANIFEST_DIR"), env::var("OUT_DIR")) else {
         return;
     };
-    let built: Vec<bool> = MODULES
+    let built: Vec<bool> = modules()
         .iter()
         .map(|module| build_module(module, &manifest, &out_dir, arch))
         .collect();

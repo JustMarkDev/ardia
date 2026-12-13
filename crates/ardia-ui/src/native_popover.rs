@@ -3,14 +3,18 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use ardia_state::Action;
+use ardia_state::tabs::Tab;
 use ardia_state::windows::Popover;
 use base64::Engine as _;
 use futures::StreamExt as _;
-use gpui::{App, Image, Window};
+use gpui::{App, Context, Image, Window};
 use serde::Serialize;
 
 use crate::msg::{MenuTarget, Msg};
+use crate::site::SiteUi;
 use crate::site::spec::{PanelSpec, Run};
+use crate::window::browser_window::BrowserWindowView;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
@@ -268,6 +272,58 @@ pub fn site_wanted(c: &Chrome, spec: &PanelSpec, anchor: Rect) -> Wanted {
         json: envelope("site", c, anchor, Edge::Below, &body),
         presses,
         menus,
+    }
+}
+
+pub struct Surface<'a> {
+    pub site: &'a SiteUi,
+    pub tab: Option<&'a Tab>,
+    pub page: Rect,
+    pub sidebar_toggle: bool,
+}
+
+pub fn present(
+    state: &mut NativePopovers,
+    c: &Chrome,
+    popover: Option<Popover>,
+    surface: Surface,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let wanted = match popover {
+        Some(Popover::SiteControls) => surface.tab.map(|tab| {
+            crate::site::render::native_site_wanted(
+                c,
+                surface.site,
+                tab,
+                surface.page,
+                surface.sidebar_toggle,
+            )
+        }),
+        Some(Popover::Downloads) => Some(crate::popovers::native_downloads_wanted(c)),
+        _ => None,
+    };
+    sync(state, c, wanted, window, cx);
+}
+
+impl BrowserWindowView {
+    pub(crate) fn native_popover_closed(
+        &mut self,
+        generation: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = crate::sidebar::motion_clock::now();
+        if self.native_popovers.closed_by_user(generation, now) {
+            self.dispatch(
+                Action::SetPopover {
+                    window: self.window_id.clone(),
+                    popover: None,
+                },
+                window,
+                cx,
+            );
+        }
     }
 }
 

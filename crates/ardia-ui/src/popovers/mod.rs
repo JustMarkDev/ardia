@@ -2,6 +2,8 @@ pub mod cast;
 pub mod closing;
 pub mod context_menu;
 pub mod downloads;
+mod downloads_native;
+pub use downloads_native::native_wanted as native_downloads_wanted;
 pub mod extension_dialogs;
 pub mod extension_menus;
 pub mod extensions;

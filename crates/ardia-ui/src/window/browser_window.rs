@@ -1717,19 +1717,7 @@ impl BrowserWindowView {
             }
             Msg::NativeMenuClosed => self.retry_commit_refocus_after_menu(window, cx),
             Msg::NativePopoverClosed(generation) => {
-                if self
-                    .native_popovers
-                    .closed_by_user(generation, crate::sidebar::motion_clock::now())
-                {
-                    self.dispatch(
-                        Action::SetPopover {
-                            window: self.window_id.clone(),
-                            popover: None,
-                        },
-                        window,
-                        cx,
-                    );
-                }
+                self.native_popover_closed(generation, window, cx)
             }
             Msg::EditPinnedUrl(tab) => {
                 let state = Arc::clone(&self.state);
@@ -5991,22 +5979,19 @@ impl BrowserWindowView {
             window.request_animation_frame();
         }
         if native_host {
-            let wanted = match native_popover {
-                Some(Popover::SiteControls) => active.as_ref().map(|tab| {
-                    crate::site::render::native_site_wanted(
-                        &chrome,
-                        &self.site,
-                        tab,
-                        page,
-                        sidebar_toggle,
-                    )
-                }),
-                Some(Popover::Downloads) => {
-                    Some(crate::popovers::downloads::native_wanted(&chrome))
-                }
-                _ => None,
-            };
-            crate::native_popover::sync(&mut self.native_popovers, &chrome, wanted, window, cx);
+            crate::native_popover::present(
+                &mut self.native_popovers,
+                &chrome,
+                native_popover,
+                crate::native_popover::Surface {
+                    site: &self.site,
+                    tab: active.as_ref().map(|tab| -> &Tab { tab }),
+                    page,
+                    sidebar_toggle,
+                },
+                window,
+                cx,
+            );
         }
         let find_target = self.find_target().map(|tab| tab.id.clone());
         let find_plate = crate::window::caption_buttons::page_corner_plate(&layout);
