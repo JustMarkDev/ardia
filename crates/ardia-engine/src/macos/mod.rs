@@ -3,6 +3,7 @@ pub mod dock_menu;
 mod ffi;
 pub mod menu;
 pub mod platform;
+mod validation;
 
 use std::collections::HashMap;
 use std::ffi::{CString, c_char, c_void};
@@ -17,6 +18,8 @@ use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
 use serde_json::{Value, json};
 use zeroize::{Zeroize, Zeroizing};
+
+use self::validation::preflight;
 
 use crate::BrowserEngine;
 use crate::abi::{self, AcEngineCall, AcEngineDispatch, ServiceRoute, c_string, text_of};
@@ -446,23 +449,6 @@ pub fn missing_classes() -> Vec<String> {
     }
 }
 
-fn preflight(library: &'static EngineLibrary) -> Result<(), String> {
-    if library.set_event_sink().is_none() {
-        return Err(format!("it has no {}", abi::SET_EVENT_SINK_SYMBOL));
-    }
-    let check = class_check(Some(library))?;
-    if !check.missing.is_empty() {
-        return Err(format!("it doesn't define {}", check.missing.join(", ")));
-    }
-    if !check.foreign.is_empty() {
-        return Err(format!(
-            "{} come from another image",
-            check.foreign.join(", ")
-        ));
-    }
-    Ok(())
-}
-
 #[allow(clippy::missing_safety_doc)]
 pub unsafe fn retain_view(view: *mut c_void) -> Option<NativeView> {
     if view.is_null() {
@@ -564,7 +550,7 @@ impl MacEngine {
             )
         }
         .map_err(|attempts| EngineError::NotLoaded(describe_attempts(&attempts)))?;
-        unsafe { Self::with_library(library) }
+        Self::from_validated_library(library, EventBus::new())
     }
 
     #[allow(clippy::missing_safety_doc)]
@@ -583,6 +569,13 @@ impl MacEngine {
         preflight(library).map_err(|problem| {
             EngineError::NotLoaded(format!("{}: {problem}", library.path().display()))
         })?;
+        Self::from_validated_library(library, bus)
+    }
+
+    fn from_validated_library(
+        library: &'static EngineLibrary,
+        bus: EventBus,
+    ) -> EngineResult<Self> {
         let set_sink = library.set_event_sink().expect("checked by the preflight");
         ensure_bridge_host()?;
         platform::install_background_guard_if_requested()?;

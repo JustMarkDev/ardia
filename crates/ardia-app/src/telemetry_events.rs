@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 
 use crate::coordinator::AppCoordinator;
 use crate::premain::Premain;
+pub use crate::premain::process_start_ms;
 
 const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 60 * MINUTE_MS;
@@ -112,17 +113,6 @@ pub fn resource_usage() -> Option<Usage> {
         }
     }
     None
-}
-
-pub fn process_start_ms() -> Option<i64> {
-    #[cfg(target_os = "macos")]
-    {
-        crate::premain::process_start_us().map(|us| us / 1000)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        None
-    }
 }
 
 pub fn mark_main_entry() {

@@ -46,6 +46,7 @@ pub(crate) use keyboard::*;
 pub(crate) use platform::*;
 pub(crate) use window::*;
 
+pub use metal_prewarm::start as prewarm_metal;
 pub use platform::MacPlatform;
 #[doc(hidden)]
 pub use window::external_drag_source::external_drag_sources_in_flight;

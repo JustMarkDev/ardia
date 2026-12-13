@@ -49,7 +49,7 @@ pub fn filetime_to_unix_us(filetime: u64) -> Option<i64> {
     (filetime > FILETIME_UNIX_EPOCH).then(|| (filetime - FILETIME_UNIX_EPOCH) / 10)
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 fn unix_now_us() -> Option<i64> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -81,7 +81,7 @@ pub fn sample(cpu_ms: Option<i64>) -> Option<Premain> {
 }
 
 #[cfg(target_os = "linux")]
-pub fn sample(cpu_ms: Option<i64>) -> Option<Premain> {
+fn linux_process_times_us() -> Option<(i64, i64)> {
     let stat = crate::posix::read_lossy("/proc/self/stat")?;
     let per_second = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
     let started_us = ticks_to_us(stat_start_ticks(&stat)?, per_second)?;
@@ -94,12 +94,18 @@ pub fn sample(cpu_ms: Option<i64>) -> Option<Premain> {
     }
     #[allow(clippy::useless_conversion)]
     let now_us = i64::from(now.tv_sec) * 1_000_000 + i64::from(now.tv_nsec) / 1000;
+    Some((started_us, now_us))
+}
+
+#[cfg(target_os = "linux")]
+pub fn sample(cpu_ms: Option<i64>) -> Option<Premain> {
+    let (started_us, now_us) = linux_process_times_us()?;
     let wall_ms = elapsed_ms(started_us, now_us)?;
     Some(Premain { wall_ms, cpu_ms })
 }
 
 #[cfg(target_os = "windows")]
-pub fn sample(_cpu_ms: Option<i64>) -> Option<Premain> {
+fn windows_process_times() -> Option<(i64, Option<i64>)> {
     use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
     let empty = FILETIME {
@@ -120,9 +126,45 @@ pub fn sample(_cpu_ms: Option<i64>) -> Option<Premain> {
         return None;
     }
     let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
-    let wall_ms = elapsed_ms(filetime_to_unix_us(ticks(created))?, unix_now_us()?)?;
     let cpu_ms = i64::try_from(ticks(kernel).saturating_add(ticks(user)) / 10_000).ok();
+    Some((filetime_to_unix_us(ticks(created))?, cpu_ms))
+}
+
+#[cfg(target_os = "windows")]
+pub fn sample(_cpu_ms: Option<i64>) -> Option<Premain> {
+    let (started_us, cpu_ms) = windows_process_times()?;
+    let wall_ms = elapsed_ms(started_us, unix_now_us()?)?;
     Some(Premain { wall_ms, cpu_ms })
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn unix_start_us(started_us: i64, boottime_us: i64, unix_us: i64) -> Option<i64> {
+    if started_us <= 0 || started_us > boottime_us {
+        return None;
+    }
+    unix_us
+        .checked_sub(boottime_us - started_us)
+        .filter(|us| *us > 0)
+}
+
+#[cfg(target_os = "linux")]
+fn process_start_us() -> Option<i64> {
+    let (started_us, now_us) = linux_process_times_us()?;
+    unix_start_us(started_us, now_us, unix_now_us()?)
+}
+
+#[cfg(target_os = "windows")]
+fn process_start_us() -> Option<i64> {
+    Some(windows_process_times()?.0)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+fn process_start_us() -> Option<i64> {
+    None
+}
+
+pub fn process_start_ms() -> Option<i64> {
+    process_start_us().map(|us| us / 1000)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
@@ -200,6 +242,17 @@ mod tests {
     }
 
     #[test]
+    fn linux_process_age_is_anchored_before_rounding_to_milliseconds() {
+        assert_eq!(
+            unix_start_us(900_000, 969_800, 1_700_000_000_000_100),
+            Some(1_699_999_999_930_300)
+        );
+        assert_eq!(unix_start_us(0, 100, 1_000), None);
+        assert_eq!(unix_start_us(105, 100, 1_000), None);
+        assert_eq!(unix_start_us(1, 100, 99), None);
+    }
+
+    #[test]
     fn windows_creation_time_counts_from_1601() {
         assert_eq!(filetime_to_unix_us(0), None);
         assert_eq!(filetime_to_unix_us(FILETIME_UNIX_EPOCH as u64), None);
@@ -218,6 +271,9 @@ mod tests {
             target_os = "windows"
         )) {
             let sample = sample.expect("a start time on this platform");
+            let start = process_start_ms().expect("a Unix process start on this platform");
+            let now = ardia_telemetry::ids::now_ms();
+            assert!(start > 0 && start <= now && now - start < MAX_PREMAIN_MS * 6);
             assert!(
                 (0..MAX_PREMAIN_MS * 6).contains(&sample.wall_ms),
                 "{sample:?}"
