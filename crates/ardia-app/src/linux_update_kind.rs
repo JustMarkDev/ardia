@@ -1,4 +1,4 @@
-use ardia_ui::host::UpdateChannel;
+use ardia_ui::host::{PendingUpdate, UpdateChannel};
 use ardia_update_core::UpdateCpu;
 
 pub const MARKER_NAME: &str = "package-manager";
@@ -265,6 +265,312 @@ pub fn install_failed(version: &str, shown_version: &str, reason: &str) -> Updat
         message: format!("{why} You can install it from its release page."),
         release_page: release_page(version),
         manager: None,
+    }
+}
+
+pub(crate) struct Relaunch {
+    pub(crate) program: std::path::PathBuf,
+    pub(crate) data_dir: Option<std::path::PathBuf>,
+    pub(crate) background: bool,
+}
+
+pub(crate) struct Found {
+    pub(crate) channel: UpdateChannel,
+    pub(crate) install: crate::linux_updates::Install,
+    pub(crate) offer: crate::linux_updates::Offer,
+}
+
+pub(crate) static RELAUNCH: parking_lot::Mutex<Option<Relaunch>> = parking_lot::Mutex::new(None);
+
+thread_local! {
+    static NOTICE_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static FOUND: std::cell::RefCell<Option<Found>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn names_data_dir(config: &crate::coordinator::CoordinatorConfig) -> bool {
+    config.scratch || config.data_dir_from_env
+}
+
+pub(crate) fn feed() -> Option<crate::linux_updates::Feed> {
+    match crate::updater::Updater::feed_override() {
+        Some(base) => crate::updater::platform::with_attached(|attached| attached.scratch)
+            .unwrap_or(false)
+            .then(|| crate::linux_updates::Feed::local(&base))
+            .flatten(),
+        None => option_env!("ARDIA_RELEASE_VERSION").map(|_| crate::linux_updates::Feed::release()),
+    }
+}
+
+pub(crate) fn info_string(key: &str, has_data_dir: bool) -> Option<String> {
+    use base64::Engine as _;
+    let feed = feed().filter(|_| has_data_dir)?;
+    match key {
+        "SUFeedURL" => Some(feed.appcast_url().to_owned()),
+        "SUPublicEDKey" => Some(
+            base64::engine::general_purpose::STANDARD
+                .encode(ardia_update_core::LINUX_UPDATE_PUBLIC_KEY),
+        ),
+        _ => None,
+    }
+}
+
+pub(crate) fn clear_found() {
+    FOUND.with(|found| *found.borrow_mut() = None);
+}
+
+pub(crate) fn set_found(
+    channel: UpdateChannel,
+    install: crate::linux_updates::Install,
+    offer: crate::linux_updates::Offer,
+) {
+    FOUND.with(|found| {
+        *found.borrow_mut() = Some(Found {
+            channel,
+            install,
+            offer,
+        })
+    });
+}
+
+pub(crate) fn has_other_channel_found(current: UpdateChannel) -> bool {
+    !installed_awaiting_relaunch()
+        && FOUND.with(|found| {
+            found
+                .borrow()
+                .as_ref()
+                .is_some_and(|f| f.channel != current)
+        })
+}
+
+pub(crate) fn shows_steps(found: &Found, channel: UpdateChannel) -> bool {
+    found.channel == channel
+        && found.offer.package.is_none()
+        && found.install.kind != InstallKind::HelperFailed
+}
+
+pub(crate) fn show_found_steps(channel: UpdateChannel) -> bool {
+    let Some((install, offer)) = FOUND.with(|found| {
+        found
+            .borrow()
+            .as_ref()
+            .filter(|found| shows_steps(found, channel))
+            .map(|found| (found.install.clone(), found.offer.clone()))
+    }) else {
+        return false;
+    };
+    show_offer(&install, &offer);
+    true
+}
+
+pub(crate) fn install_ready(
+    coordinator: std::sync::Weak<crate::coordinator::AppCoordinator>,
+    backend: &crate::linux_updates::Backend,
+    ready: crate::linux_updates::Ready,
+    channel: UpdateChannel,
+) {
+    let after = backend.clone();
+    let shown = ready.clone();
+    backend.install_ready(ready, move |installed| {
+        let released = after.clone();
+        if !crate::updater::platform::later_on(&coordinator, std::time::Duration::ZERO, move || {
+            finish_install(&after, shown, channel, installed)
+        }) {
+            released.install_handled();
+        }
+    });
+}
+
+pub(crate) fn show(notice: UpdateNotice) {
+    let Some(coordinator) = crate::updater::platform::attached_coordinator().upgrade() else {
+        return;
+    };
+    if coordinator.config().background {
+        return log::info!("[updater] {}: {}", notice.title, notice.message);
+    }
+    coordinator.effect(crate::coordinator::ShellEffect::UpdateNotice(
+        notice,
+        crate::counted::carried(),
+    ));
+}
+
+pub(crate) fn show_offer(
+    install: &crate::linux_updates::Install,
+    offered: &crate::linux_updates::Offer,
+) {
+    show(offer(
+        &install.kind,
+        install.manager,
+        install.repositories,
+        &crate::updater::display_version(&crate::cli::current_app_version()),
+        &offered.version,
+        &crate::updater::display_version(&offered.version),
+    ));
+}
+
+pub(crate) fn installed_awaiting_relaunch() -> bool {
+    RELAUNCH.lock().is_some()
+}
+
+pub(crate) fn quit_to_relaunch() {
+    if let Some(coordinator) = crate::updater::platform::attached_coordinator().upgrade() {
+        coordinator.request_quit_to_relaunch();
+    }
+}
+
+pub(crate) fn finish_install(
+    backend: &crate::linux_updates::Backend,
+    ready: crate::linux_updates::Ready,
+    channel: UpdateChannel,
+    installed: crate::linux_updates::Installed,
+) {
+    backend.install_handled();
+    let version = ready.offer.version.clone();
+    match installed {
+        crate::linux_updates::Installed::Done
+        | crate::linux_updates::Installed::Failed("notNewer") => {
+            if installed == crate::linux_updates::Installed::Done {
+                ardia_telemetry::counts::count("linux_update_installs");
+            }
+            backend.forget_ready();
+            *RELAUNCH.lock() = backend.relaunch_program(ready.kind).and_then(|program| {
+                crate::updater::platform::with_attached(|attached| Relaunch {
+                    program,
+                    data_dir: attached
+                        .named_data_dir
+                        .then(|| attached.data_dir.clone())
+                        .flatten(),
+                    background: attached.background,
+                })
+            });
+            crate::updater::set_pending(Some(PendingUpdate {
+                version: crate::updater::display_version(&version),
+                downloaded: true,
+            }));
+            log::info!("[updater] Ardia {version} is installed; relaunching into it");
+            quit_to_relaunch();
+        }
+        crate::linux_updates::Installed::Failed("cancelled") => {
+            ardia_telemetry::counts::count("linux_update_install_cancels");
+            log::info!("[updater] the password prompt for Ardia {version} was dismissed");
+        }
+        crate::linux_updates::Installed::Failed(reason) => {
+            ardia_telemetry::counts::count(if reason == "polkit" {
+                "linux_update_install_password_failures"
+            } else {
+                "linux_update_install_failures"
+            });
+            log::warn!("[updater] Ardia {version} didn't install: {reason}");
+            if crate::linux_updates::discards_download(&installed) || reason == "missing" {
+                backend.forget_ready();
+                if channel == crate::updater::current_channel() {
+                    crate::updater::set_pending(Some(PendingUpdate {
+                        version: crate::updater::display_version(&version),
+                        downloaded: false,
+                    }));
+                }
+            }
+            show(install_failed(
+                &version,
+                &crate::updater::display_version(&version),
+                reason,
+            ));
+        }
+    }
+}
+
+pub(crate) fn take_relaunch(quit_relaunches: bool) -> Option<Relaunch> {
+    quit_relaunches.then(|| RELAUNCH.lock().take()).flatten()
+}
+
+pub(crate) fn relaunch_command(
+    relaunch: &Relaunch,
+    lifeline: std::io::PipeReader,
+) -> std::process::Command {
+    let program = relaunch.program.display().to_string();
+    let mut waiter = crate::gpu_access::waiter(lifeline, &program, &[]);
+    if let Some(dir) = &relaunch.data_dir {
+        waiter.env(crate::cli::DATA_DIR_ENV, dir);
+    }
+    if relaunch.background {
+        waiter.env(crate::cli::BACKGROUND_ENV, "1");
+    }
+    waiter
+}
+
+pub fn relaunch_into_update(app: &crate::coordinator::AppCoordinator) {
+    let Some(relaunch) = take_relaunch(app.quit_relaunches()) else {
+        return;
+    };
+    let started = std::io::pipe().and_then(|(lifeline, keep)| {
+        crate::spawn::spawn(&mut relaunch_command(&relaunch, lifeline))?;
+        std::mem::forget(keep);
+        Ok(())
+    });
+    match started {
+        Ok(()) => ardia_telemetry::counts::count("linux_update_relaunches"),
+        Err(problem) => log::warn!("[updater] couldn't relaunch into the update: {problem}"),
+    }
+}
+
+pub fn present_notice(
+    cx: &mut gpui::App,
+    notice: UpdateNotice,
+    carried: crate::counted::Carried,
+    palette: impl FnOnce(gpui::WindowAppearance) -> ardia_ui::look::Palette + 'static,
+    open_page: impl Fn(&str) -> Result<(), String> + 'static,
+) -> bool {
+    present_with(notice, carried, open_page, |alert, mut answer| {
+        ardia_ui::alert::open_alert_with(
+            cx,
+            alert,
+            palette,
+            move |choice, _| {
+                answer(choice);
+                ardia_ui::alert::AfterChoice::Close
+            },
+            |_| NOTICE_OPEN.with(|open| open.set(false)),
+        )
+        .map(|_| ())
+    })
+}
+
+pub(crate) fn present_with(
+    notice: UpdateNotice,
+    carried: crate::counted::Carried,
+    open_page: impl Fn(&str) -> Result<(), String> + 'static,
+    open: impl FnOnce(ardia_ui::alert::AlertSpec, Box<dyn FnMut(usize)>) -> anyhow::Result<()>,
+) -> bool {
+    if NOTICE_OPEN.with(std::cell::Cell::get) {
+        return true;
+    }
+    let action = notice.action();
+    let url = action.url.to_owned();
+    let count = action.count;
+    let answering = carried.clone();
+    let answer = Box::new(move |choice: usize| {
+        let _counting = answering.enter();
+        NOTICE_OPEN.with(|open| open.set(false));
+        match choice {
+            0 => match open_page(&url) {
+                Ok(()) => ardia_telemetry::counts::count(count),
+                Err(problem) => log::warn!("[updater] the update link didn't open: {problem}"),
+            },
+            _ => ardia_telemetry::counts::count("linux_update_notices_dismissed"),
+        }
+    });
+    match open(notice.alert(), answer) {
+        Ok(()) => {
+            NOTICE_OPEN.with(|open| open.set(true));
+            if let Some(manager) = notice.manager {
+                let _counting = carried.enter();
+                ardia_telemetry::counts::count(manager.offer_field());
+            }
+            true
+        }
+        Err(problem) => {
+            log::info!("[updater] couldn't show {:?}: {problem:#}", notice.title);
+            false
+        }
     }
 }
 

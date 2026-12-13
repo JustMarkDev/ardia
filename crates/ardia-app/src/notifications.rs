@@ -4,6 +4,42 @@ use std::sync::Arc;
 pub type PostFailure = PostDone;
 
 #[cfg(any(target_os = "linux", windows))]
+pub const MAX_TITLE_BYTES: usize = 1024;
+
+#[cfg(any(target_os = "linux", windows))]
+pub const MAX_BODY_BYTES: usize = 4096;
+
+#[cfg(any(target_os = "linux", windows))]
+const MAX_PENDING: usize = 16;
+
+#[cfg(any(target_os = "linux", windows))]
+fn has_pending_capacity(count: usize) -> bool {
+    count < MAX_PENDING
+}
+
+#[cfg(any(target_os = "linux", windows))]
+pub fn cut(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_owned();
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}
+
+#[cfg(any(target_os = "linux", windows))]
+pub fn shown_body(note: &RichNotification) -> String {
+    let body = match note.subtitle.as_deref().filter(|s| !s.is_empty()) {
+        Some(subtitle) if note.body.is_empty() => subtitle.to_owned(),
+        Some(subtitle) => format!("{subtitle}\n{}", note.body),
+        None => note.body.clone(),
+    };
+    cut(&body, MAX_BODY_BYTES)
+}
+
+#[cfg(any(target_os = "linux", windows))]
 #[derive(Default)]
 pub(super) struct PostCancellation(std::sync::atomic::AtomicU8);
 

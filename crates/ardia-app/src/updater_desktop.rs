@@ -1,53 +1,78 @@
-use std::cell::{Cell, RefCell};
-use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::cell::Cell;
+use std::cell::RefCell;
+use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use ardia_ui::host::UpdateChannel;
+#[cfg(windows)]
 use base64::Engine as _;
-use parking_lot::Mutex;
 use serde_json::Value;
 
 use super::{
     PendingUpdate, SwitchEvent, current_channel, display_version, note_later, set_pending,
     settle_now,
 };
-use crate::coordinator::{AppCoordinator, ShellEffect};
-use crate::linux_update_kind::{self as kind, InstallKind, UpdateNotice};
-use crate::linux_updates::{self as updates, Backend, Feed, Install, Installed, Ready, Session};
+use crate::coordinator::AppCoordinator;
+#[cfg(target_os = "linux")]
+use crate::linux_update_kind as kind;
+#[cfg(target_os = "linux")]
+use crate::linux_updates as updates;
+#[cfg(windows)]
+use crate::windows_updates as updates;
 use crate::windows_updates::Prefs;
+use updates::{Backend, Install, Ready, Session};
 
 const AUTOMATIC_CHECKS_KEY: &str = "SUEnableAutomaticChecks";
 const AUTOMATIC_DOWNLOADS_KEY: &str = "SUAutomaticallyUpdate";
+#[cfg(target_os = "linux")]
+const AUTOMATIC_DOWNLOADS_PREF: &str = AUTOMATIC_DOWNLOADS_KEY;
+#[cfg(windows)]
+const AUTOMATIC_DOWNLOADS_PREF: &str = AUTOMATIC_CHECKS_KEY;
 const LAST_CHECK_MS_KEY: &str = "ACUpdateLastCheckMs";
+#[cfg(windows)]
+pub const INSTALL_FAILED_KEY: &str = "ACUpdateInstallFailedBuild";
+#[cfg(windows)]
+const INSTALL_RETRY_AFTER: Duration = Duration::from_secs(60);
 
-struct Attached {
-    coordinator: Weak<AppCoordinator>,
-    data_dir: Option<PathBuf>,
-    scratch: bool,
-    named_data_dir: bool,
-    background: bool,
+#[cfg(target_os = "linux")]
+const LABELS: (&str, &str, &str, &str, &str) = (
+    "Linux",
+    "linux_update_downloads",
+    "linux_update_download_failures",
+    "linux_update_check_failures",
+    "linux_update_checks",
+);
+#[cfg(windows)]
+const LABELS: (&str, &str, &str, &str, &str) = (
+    "Windows",
+    "windows_update_downloads",
+    "windows_update_download_failures",
+    "windows_update_check_failures",
+    "windows_update_checks",
+);
+
+pub(crate) struct Attached {
+    pub(crate) coordinator: Weak<AppCoordinator>,
+    pub(crate) data_dir: Option<PathBuf>,
+    #[cfg(target_os = "linux")]
+    pub(crate) scratch: bool,
+    #[cfg(target_os = "linux")]
+    pub(crate) named_data_dir: bool,
+    #[cfg(target_os = "linux")]
+    pub(crate) background: bool,
 }
-
-struct Found {
-    channel: UpdateChannel,
-    install: Install,
-    offer: updates::Offer,
-}
-
-struct Relaunch {
-    program: PathBuf,
-    data_dir: Option<PathBuf>,
-    background: bool,
-}
-
-static RELAUNCH: Mutex<Option<Relaunch>> = Mutex::new(None);
 
 thread_local! {
     static ATTACHED: RefCell<Option<Attached>> = const { RefCell::new(None) };
     static PREFS: RefCell<Option<Prefs>> = const { RefCell::new(None) };
-    static FOUND: RefCell<Option<Found>> = const { RefCell::new(None) };
-    static NOTICE_OPEN: Cell<bool> = const { Cell::new(false) };
+    #[cfg(windows)]
+    static INSTALL: RefCell<Option<Option<Install>>> = const { RefCell::new(None) };
+    #[cfg(windows)]
+    static OFFERED: Cell<Option<(UpdateChannel, u64)>> = const { Cell::new(None) };
+    #[cfg(windows)]
+    static INSTALLING: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn attach(coordinator: &Arc<AppCoordinator>) {
@@ -62,22 +87,21 @@ pub fn attach(coordinator: &Arc<AppCoordinator>) {
         *attached.borrow_mut() = Some(Attached {
             coordinator: coordinator.weak(),
             data_dir,
+            #[cfg(target_os = "linux")]
             scratch: config.scratch,
-            named_data_dir: names_data_dir(config),
+            #[cfg(target_os = "linux")]
+            named_data_dir: kind::names_data_dir(config),
+            #[cfg(target_os = "linux")]
             background: config.background,
         })
     });
 }
 
-fn names_data_dir(config: &crate::coordinator::CoordinatorConfig) -> bool {
-    config.scratch || config.data_dir_from_env
-}
-
-fn with_attached<T>(read: impl FnOnce(&Attached) -> T) -> Option<T> {
+pub(crate) fn with_attached<T>(read: impl FnOnce(&Attached) -> T) -> Option<T> {
     ATTACHED.with(|attached| attached.borrow().as_ref().map(read))
 }
 
-fn attached_coordinator() -> Weak<AppCoordinator> {
+pub(crate) fn attached_coordinator() -> Weak<AppCoordinator> {
     with_attached(|attached| attached.coordinator.clone()).unwrap_or_default()
 }
 
@@ -85,21 +109,20 @@ fn data_dir() -> Option<PathBuf> {
     with_attached(|attached| attached.data_dir.clone()).flatten()
 }
 
-fn feed() -> Option<Feed> {
-    match super::Updater::feed_override() {
-        Some(base) => with_attached(|attached| attached.scratch)
-            .unwrap_or(false)
-            .then(|| Feed::local(&base))
-            .flatten(),
-        None => option_env!("ARDIA_RELEASE_VERSION").map(|_| Feed::release()),
-    }
+#[cfg(windows)]
+fn install() -> Option<Install> {
+    INSTALL.with(|slot| {
+        slot.borrow_mut()
+            .get_or_insert_with(updates::read_current_install)
+            .clone()
+    })
 }
 
-fn lib_dir() -> Option<PathBuf> {
-    std::env::current_exe()
-        .ok()?
-        .parent()
-        .map(Path::to_path_buf)
+#[cfg(windows)]
+fn peek_install() -> Option<Install> {
+    INSTALL
+        .with(|slot| slot.borrow().clone())
+        .unwrap_or_else(updates::read_current_install)
 }
 
 fn with_prefs<T>(run: impl FnOnce(&mut Prefs) -> T) -> Option<T> {
@@ -112,9 +135,31 @@ fn automatic(key: &str) -> bool {
         .unwrap_or(true)
 }
 
-pub fn held_update_dropped() {}
-pub fn remember_install_failure(_build: u64) {}
-pub fn after_launch(_coordinator: &AppCoordinator) {}
+#[cfg(windows)]
+fn feed() -> updates::Feed {
+    updates::Feed::release(super::Updater::feed_override())
+}
+
+pub fn held_update_dropped() {
+    #[cfg(windows)]
+    INSTALLING.with(|installing| installing.set(false));
+}
+
+pub fn remember_install_failure(_build: u64) {
+    #[cfg(windows)]
+    set_default_integer(INSTALL_FAILED_KEY, _build as i64);
+}
+
+pub fn after_launch(_coordinator: &AppCoordinator) {
+    #[cfg(windows)]
+    if let Some(build) = default_string(INSTALL_FAILED_KEY) {
+        with_prefs(|prefs| prefs.set(INSTALL_FAILED_KEY, Value::Null));
+        log::info!("[updater] the installer for build {build} didn't start when Ardia last quit");
+        if !_coordinator.show_update_notice(updates::install_failure_notice()) {
+            log::info!("[updater] no window to tell about the failed update");
+        }
+    }
+}
 
 pub fn flush_settings(wait_at_most: Duration) {
     PREFS.with(|prefs| {
@@ -128,6 +173,10 @@ pub fn flush_settings(wait_at_most: Duration) {
 
 pub fn channel_switched(channel: UpdateChannel) {
     drop_offer_from_another_channel(channel);
+    #[cfg(windows)]
+    if let Some(coordinator) = attached_coordinator().upgrade() {
+        coordinator.drop_held_update_off_channel(channel);
+    }
 }
 
 pub fn short_version() -> Option<String> {
@@ -139,19 +188,48 @@ pub fn build_channel() -> UpdateChannel {
 }
 
 pub fn info_string(key: &str) -> Option<String> {
-    let feed = feed().filter(|_| data_dir().is_some())?;
+    info_string_for(key, false)
+}
+
+pub fn info_string_peek(key: &str) -> Option<String> {
+    info_string_for(key, true)
+}
+
+#[cfg(target_os = "linux")]
+fn info_string_for(key: &str, _peek: bool) -> Option<String> {
+    kind::info_string(key, data_dir().is_some())
+}
+
+#[cfg(windows)]
+fn info_string_for(key: &str, peek: bool) -> Option<String> {
+    let refused_override = super::Updater::feed_override()
+        .is_some_and(|feed| !ardia_update_core::is_valid_windows_published_under(&feed));
+    if refused_override || data_dir().is_none() {
+        return None;
+    }
+    let current = if peek { peek_install() } else { install() };
+    current?;
     match key {
-        "SUFeedURL" => Some(feed.appcast_url().to_owned()),
-        "SUPublicEDKey" => Some(
-            base64::engine::general_purpose::STANDARD
-                .encode(ardia_update_core::LINUX_UPDATE_PUBLIC_KEY),
-        ),
+        "SUFeedURL" => Some(feed().base),
+        "SUPublicEDKey" => Some(base64::engine::general_purpose::STANDARD.encode(feed().key)),
         _ => None,
     }
 }
 
-pub fn info_string_peek(key: &str) -> Option<String> {
-    info_string(key)
+#[cfg(all(test, windows))]
+pub fn attach_for_test(data_dir: Option<PathBuf>, install: Option<Install>) {
+    PREFS.with(|prefs| {
+        *prefs.borrow_mut() = data_dir
+            .as_ref()
+            .map(|dir| Prefs::open(Some(dir.join(updates::PREFS_FILE))))
+    });
+    ATTACHED.with(|attached| {
+        *attached.borrow_mut() = data_dir.map(|data_dir| Attached {
+            coordinator: Weak::new(),
+            data_dir: Some(data_dir),
+        })
+    });
+    INSTALL.with(|slot| *slot.borrow_mut() = Some(install));
 }
 
 pub fn default_string(key: &str) -> Option<String> {
@@ -186,7 +264,7 @@ pub fn later(after: Duration, job: impl FnOnce() + Send + 'static) {
     later_on(&attached_coordinator(), after, job);
 }
 
-fn later_on(
+pub(crate) fn later_on(
     coordinator: &Weak<AppCoordinator>,
     after: Duration,
     job: impl FnOnce() + Send + 'static,
@@ -219,34 +297,43 @@ pub fn read_feed(
 }
 
 fn drop_offer() {
-    FOUND.with(|found| *found.borrow_mut() = None);
+    #[cfg(target_os = "linux")]
+    kind::clear_found();
+    #[cfg(windows)]
+    OFFERED.with(|offered| offered.set(None));
     set_pending(None);
 }
 
-fn drop_offer_from_another_channel(current: UpdateChannel) {
-    if installed_awaiting_relaunch() {
-        return;
-    }
-    let other = FOUND.with(|found| {
-        found
-            .borrow()
-            .as_ref()
-            .is_some_and(|found| found.channel != current)
-    });
-    if other {
+#[cfg(windows)]
+fn drop_offer_if(drops: impl FnOnce(UpdateChannel, u64) -> bool) {
+    if OFFERED
+        .with(Cell::get)
+        .is_some_and(|(channel, build)| drops(channel, build))
+    {
         drop_offer();
     }
 }
 
-fn keep_offer(channel: UpdateChannel, install: Install, offer: updates::Offer, downloaded: bool) {
+fn drop_offer_from_another_channel(current: UpdateChannel) {
+    #[cfg(target_os = "linux")]
+    if kind::has_other_channel_found(current) {
+        drop_offer();
+    }
+    #[cfg(windows)]
+    drop_offer_if(|channel, _| channel != current);
+}
+
+fn remember_offer(
+    channel: UpdateChannel,
+    #[cfg(target_os = "linux")] install: Install,
+    offer: &updates::Offer,
+    downloaded: bool,
+) {
     let shown = display_version(&offer.version);
-    FOUND.with(|found| {
-        *found.borrow_mut() = Some(Found {
-            channel,
-            install,
-            offer,
-        })
-    });
+    #[cfg(target_os = "linux")]
+    kind::set_found(channel, install, offer.clone());
+    #[cfg(windows)]
+    OFFERED.with(|offered| offered.set(Some((channel, offer.build))));
     set_pending(Some(PendingUpdate {
         version: shown.clone(),
         downloaded,
@@ -254,37 +341,10 @@ fn keep_offer(channel: UpdateChannel, install: Install, offer: updates::Offer, d
     note_later(SwitchEvent::Found(shown));
 }
 
-fn shows_steps(found: &Found, channel: UpdateChannel) -> bool {
-    found.channel == channel
-        && found.offer.package.is_none()
-        && found.install.kind != InstallKind::HelperFailed
-}
-
-fn show(notice: UpdateNotice) {
-    let Some(coordinator) = attached_coordinator().upgrade() else {
-        return;
-    };
-    if coordinator.config().background {
-        return log::info!("[updater] {}: {}", notice.title, notice.message);
-    }
-    coordinator.effect(ShellEffect::UpdateNotice(notice, crate::counted::carried()));
-}
-
-fn show_offer(install: &Install, offer: &updates::Offer) {
-    show(kind::offer(
-        &install.kind,
-        install.manager,
-        install.repositories,
-        &display_version(&crate::cli::current_app_version()),
-        &offer.version,
-        &display_version(&offer.version),
-    ));
-}
-
-fn deliver(
+pub(crate) fn deliver(
     backend: &Backend,
     channel: UpdateChannel,
-    install: Install,
+    #[cfg(target_os = "linux")] install: Install,
     session: Session,
     install_after: bool,
 ) {
@@ -300,29 +360,53 @@ fn deliver(
         return settle_now();
     }
     match session {
+        #[cfg(target_os = "linux")]
         Session::UpToDate { newer_than_latest } => {
             drop_offer();
             note_later(SwitchEvent::NotFound { newer_than_latest });
             note_later(SwitchEvent::Finished { failed: false });
         }
+        #[cfg(windows)]
+        Session::UpToDate => {
+            drop_offer();
+            note_later(SwitchEvent::NotFound {
+                newer_than_latest: false,
+            });
+            note_later(SwitchEvent::Finished { failed: false });
+        }
         Session::Found(offer) => {
+            #[cfg(target_os = "linux")]
             let downloaded = backend
                 .ready(channel)
                 .is_some_and(|ready| ready.offer.version == offer.version);
-            keep_offer(channel, install.clone(), offer.clone(), downloaded);
+            #[cfg(windows)]
+            let downloaded = backend
+                .ready(channel)
+                .is_some_and(|ready| ready.offer.build == offer.build);
+            #[cfg(target_os = "linux")]
+            remember_offer(channel, install.clone(), &offer, downloaded);
+            #[cfg(windows)]
+            remember_offer(channel, &offer, downloaded);
             note_later(SwitchEvent::Finished { failed: false });
+            #[cfg(target_os = "linux")]
             if install_after {
-                show_offer(&install, &offer);
+                kind::show_offer(&install, &offer);
             }
         }
         Session::Ready(ready) => {
-            let already = super::pending_update().is_some_and(|pending| {
+            #[cfg(target_os = "linux")]
+            let already_downloaded = super::pending_update().is_some_and(|pending| {
                 pending.downloaded && pending.version == display_version(&ready.offer.version)
             });
-            if !already {
-                ardia_telemetry::counts::count("linux_update_downloads");
+            #[cfg(windows)]
+            let already_downloaded = false;
+            if !already_downloaded {
+                ardia_telemetry::counts::count(LABELS.1);
             }
-            keep_offer(channel, install, ready.offer.clone(), true);
+            #[cfg(target_os = "linux")]
+            remember_offer(channel, install, &ready.offer, true);
+            #[cfg(windows)]
+            remember_offer(channel, &ready.offer, true);
             note_later(SwitchEvent::Finished { failed: false });
             if install_after {
                 install_ready(backend, ready, channel);
@@ -330,12 +414,13 @@ fn deliver(
         }
         Session::Failed(failure) => {
             ardia_telemetry::counts::count(if failure.downloading() {
-                "linux_update_download_failures"
+                LABELS.2
             } else {
-                "linux_update_check_failures"
+                LABELS.3
             });
             log::warn!(
-                "[updater] the Linux update check failed: {}",
+                "[updater] the {} update check failed: {}",
+                LABELS.0,
                 failure.describe()
             );
             note_later(SwitchEvent::Finished { failed: true });
@@ -346,178 +431,90 @@ fn deliver(
 
 fn install_ready(backend: &Backend, ready: Ready, channel: UpdateChannel) {
     let coordinator = attached_coordinator();
-    let after = backend.clone();
-    let shown = ready.clone();
-    backend.install_ready(ready, move |installed| {
-        let released = after.clone();
-        let posted = later_on(&coordinator, Duration::ZERO, move || {
-            finish_install(&after, shown, channel, installed)
-        });
-        if !posted {
-            released.install_handled();
+    #[cfg(target_os = "linux")]
+    kind::install_ready(coordinator, backend, ready, channel);
+    #[cfg(windows)]
+    {
+        let after = backend.clone();
+        if INSTALLING.with(|installing| installing.replace(true)) {
+            return;
         }
-    });
-}
-
-fn relaunch_for(backend: &Backend, kind: ardia_update_core::PackageKind) -> Option<Relaunch> {
-    let program = backend.relaunch_program(kind)?;
-    with_attached(|attached| Relaunch {
-        program,
-        data_dir: attached
-            .named_data_dir
-            .then(|| attached.data_dir.clone())
-            .flatten(),
-        background: attached.background,
-    })
-}
-
-fn installed_awaiting_relaunch() -> bool {
-    RELAUNCH.lock().is_some()
-}
-
-fn quit_to_relaunch() {
-    if let Some(coordinator) = attached_coordinator().upgrade() {
-        coordinator.request_quit_to_relaunch();
+        let started = crate::counted::thread_under(
+            "windows-update-install",
+            crate::counted::token(),
+            move || {
+                let build = ready.offer.build;
+                let held = updates::hold(&ready, channel);
+                later_on(&coordinator, Duration::ZERO, move || {
+                    held_for_quit(&after, channel, build, held)
+                });
+            },
+        );
+        if let Err(problem) = started {
+            INSTALLING.with(|installing| installing.set(false));
+            log::warn!("[updater] couldn't check the Windows update before installing: {problem}");
+        }
     }
 }
 
-fn finish_install(backend: &Backend, ready: Ready, channel: UpdateChannel, installed: Installed) {
-    backend.install_handled();
-    let version = ready.offer.version.clone();
-    match installed {
-        Installed::Done | Installed::Failed("notNewer") => {
-            if installed == Installed::Done {
-                ardia_telemetry::counts::count("linux_update_installs");
-            }
-            backend.forget_ready();
-            *RELAUNCH.lock() = relaunch_for(backend, ready.kind);
-            set_pending(Some(PendingUpdate {
-                version: display_version(&version),
-                downloaded: true,
-            }));
-            log::info!("[updater] Ardia {version} is installed; relaunching into it");
-            quit_to_relaunch();
-        }
-        Installed::Failed("cancelled") => {
-            ardia_telemetry::counts::count("linux_update_install_cancels");
-            log::info!("[updater] the password prompt for Ardia {version} was dismissed");
-        }
-        Installed::Failed(reason) => {
-            ardia_telemetry::counts::count(if reason == "polkit" {
-                "linux_update_install_password_failures"
-            } else {
-                "linux_update_install_failures"
+#[cfg(windows)]
+pub fn held_for_quit(
+    backend: &Backend,
+    channel: UpdateChannel,
+    build: u64,
+    held: Result<updates::Held, updates::Failure>,
+) {
+    match held {
+        Ok(held) => {
+            log::info!(
+                "[updater] build {} is verified and held; it installs once Ardia has quit",
+                held.ready().offer.build
+            );
+            let kept = attached_coordinator().upgrade().is_some_and(|coordinator| {
+                coordinator.hold_update_for_quit(held, current_channel())
             });
-            log::warn!("[updater] Ardia {version} didn't install: {reason}");
-            if updates::discards_download(&installed) || reason == "missing" {
-                backend.forget_ready();
-                if channel == current_channel() {
-                    set_pending(Some(PendingUpdate {
-                        version: display_version(&version),
-                        downloaded: false,
-                    }));
-                }
+            if kept {
+                later(INSTALL_RETRY_AFTER, held_update_dropped);
+            } else {
+                held_update_dropped();
             }
-            show(kind::install_failed(
-                &version,
-                &display_version(&version),
-                reason,
-            ));
         }
-    }
-}
-
-fn take_relaunch(quit_relaunches: bool) -> Option<Relaunch> {
-    quit_relaunches.then(|| RELAUNCH.lock().take()).flatten()
-}
-
-fn relaunch_command(relaunch: &Relaunch, lifeline: std::io::PipeReader) -> std::process::Command {
-    let program = relaunch.program.display().to_string();
-    let mut waiter = crate::gpu_access::waiter(lifeline, &program, &[]);
-    if let Some(dir) = &relaunch.data_dir {
-        waiter.env(crate::cli::DATA_DIR_ENV, dir);
-    }
-    if relaunch.background {
-        waiter.env(crate::cli::BACKGROUND_ENV, "1");
-    }
-    waiter
-}
-
-pub fn relaunch_into_update(app: &AppCoordinator) {
-    let Some(relaunch) = take_relaunch(app.quit_relaunches()) else {
-        return;
-    };
-    let started = std::io::pipe().and_then(|(lifeline, keep)| {
-        crate::spawn::spawn(&mut relaunch_command(&relaunch, lifeline))?;
-        std::mem::forget(keep);
-        Ok(())
-    });
-    match started {
-        Ok(()) => ardia_telemetry::counts::count("linux_update_relaunches"),
-        Err(problem) => log::warn!("[updater] couldn't relaunch into the update: {problem}"),
-    }
-}
-
-pub fn present_notice(
-    cx: &mut gpui::App,
-    notice: UpdateNotice,
-    carried: crate::counted::Carried,
-    palette: impl FnOnce(gpui::WindowAppearance) -> ardia_ui::look::Palette + 'static,
-    open_page: impl Fn(&str) -> Result<(), String> + 'static,
-) -> bool {
-    present_with(notice, carried, open_page, |alert, mut answer| {
-        ardia_ui::alert::open_alert_with(
-            cx,
-            alert,
-            palette,
-            move |choice, _| {
-                answer(choice);
-                ardia_ui::alert::AfterChoice::Close
-            },
-            |_| NOTICE_OPEN.with(|open| open.set(false)),
-        )
-        .map(|_| ())
-    })
-}
-
-fn present_with(
-    notice: UpdateNotice,
-    carried: crate::counted::Carried,
-    open_page: impl Fn(&str) -> Result<(), String> + 'static,
-    open: impl FnOnce(ardia_ui::alert::AlertSpec, Box<dyn FnMut(usize)>) -> anyhow::Result<()>,
-) -> bool {
-    if NOTICE_OPEN.with(Cell::get) {
-        return true;
-    }
-    let action = notice.action();
-    let url = action.url.to_owned();
-    let count = action.count;
-    let answering = carried.clone();
-    let answer = Box::new(move |choice: usize| {
-        let _counting = answering.enter();
-        NOTICE_OPEN.with(|open| open.set(false));
-        match choice {
-            0 => match open_page(&url) {
-                Ok(()) => ardia_telemetry::counts::count(count),
-                Err(problem) => log::warn!("[updater] the update link didn't open: {problem}"),
-            },
-            _ => ardia_telemetry::counts::count("linux_update_notices_dismissed"),
-        }
-    });
-    match open(notice.alert(), answer) {
-        Ok(()) => {
-            NOTICE_OPEN.with(|open| open.set(true));
-            if let Some(manager) = notice.manager {
-                let _counting = carried.enter();
-                ardia_telemetry::counts::count(manager.offer_field());
+        Err(failure) => {
+            held_update_dropped();
+            backend.forget_ready_of(channel, build);
+            if channel != current_channel() {
+                log::info!(
+                    "[updater] a {} update that no longer applies failed its check: {}",
+                    super::channel_name(channel),
+                    failure.describe()
+                );
+            } else {
+                ardia_telemetry::counts::count("windows_update_install_failures");
+                log::warn!(
+                    "[updater] the Windows update didn't install: {}",
+                    failure.describe()
+                );
+                drop_offer_if(|offered_on, offered| offered_on == channel && offered == build);
             }
-            true
-        }
-        Err(problem) => {
-            log::info!("[updater] couldn't show {:?}: {problem:#}", notice.title);
-            false
         }
     }
+}
+
+fn finish_check(
+    coordinator: &Weak<AppCoordinator>,
+    backend: Backend,
+    channel: UpdateChannel,
+    #[cfg(target_os = "linux")] install: Install,
+    session: Session,
+    install_after: bool,
+) {
+    later_on(coordinator, Duration::ZERO, move || {
+        set_default_integer(LAST_CHECK_MS_KEY, now_secs().saturating_mul(1000));
+        #[cfg(target_os = "linux")]
+        deliver(&backend, channel, install, session, install_after);
+        #[cfg(windows)]
+        deliver(&backend, channel, session, install_after);
+    });
 }
 
 pub struct Sparkle {
@@ -525,17 +522,30 @@ pub struct Sparkle {
 }
 
 impl Sparkle {
+    #[cfg(target_os = "linux")]
     pub fn available() -> bool {
         data_dir().is_some()
+    }
+
+    #[cfg(windows)]
+    pub fn available() -> bool {
+        data_dir().is_some() && peek_install().is_some()
     }
 
     pub fn start() -> Option<Sparkle> {
         let downloads = data_dir()?.join(updates::DOWNLOADS_FOLDER);
         let transport = crate::net::shared_when_first_used()?;
-        let env = updates::helper_env(|name| std::env::var(name).ok());
-        Some(Sparkle {
-            backend: Backend::new(feed()?, lib_dir(), env, downloads, transport),
-        })
+        #[cfg(target_os = "linux")]
+        let backend = {
+            let env = updates::helper_env(|name| std::env::var(name).ok());
+            let lib_dir = std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(PathBuf::from));
+            Backend::new(kind::feed()?, lib_dir, env, downloads, transport)
+        };
+        #[cfg(windows)]
+        let backend = Backend::new(install()?, feed(), downloads, transport);
+        Some(Sparkle { backend })
     }
 
     pub fn automatic_checks(&self) -> bool {
@@ -543,7 +553,7 @@ impl Sparkle {
     }
 
     pub fn automatic_downloads(&self) -> bool {
-        automatic(AUTOMATIC_DOWNLOADS_KEY)
+        automatic(AUTOMATIC_DOWNLOADS_PREF)
     }
 
     pub fn set_automatic(&self, on: bool) {
@@ -574,17 +584,26 @@ impl Sparkle {
         self.begin(self.automatic_downloads(), false);
     }
 
+    #[cfg(target_os = "linux")]
     pub fn feed_url(&self) -> Option<String> {
         Some(self.backend.feed_url())
     }
 
+    #[cfg(windows)]
+    pub fn feed_url(&self) -> Option<String> {
+        Some(self.backend.feed_url(current_channel()))
+    }
+
     pub fn install(&self) -> bool {
-        if installed_awaiting_relaunch() {
-            quit_to_relaunch();
-            return true;
-        }
-        if self.backend.busy() {
-            return true;
+        #[cfg(target_os = "linux")]
+        {
+            if kind::installed_awaiting_relaunch() {
+                kind::quit_to_relaunch();
+                return true;
+            }
+            if self.backend.busy() {
+                return true;
+            }
         }
         let channel = current_channel();
         drop_offer_from_another_channel(channel);
@@ -592,22 +611,17 @@ impl Sparkle {
             install_ready(&self.backend, ready, channel);
             return true;
         }
-        let managed = FOUND.with(|found| {
-            found
-                .borrow()
-                .as_ref()
-                .filter(|found| shows_steps(found, channel))
-                .map(|found| (found.install.clone(), found.offer.clone()))
-        });
-        match managed {
-            Some((install, offer)) => show_offer(&install, &offer),
-            None => self.begin(true, true),
+        #[cfg(target_os = "linux")]
+        if kind::show_found_steps(channel) {
+            return true;
         }
+        self.begin(true, true);
         true
     }
 
     fn begin(&self, fetch_package: bool, install_after: bool) {
-        if installed_awaiting_relaunch() {
+        #[cfg(target_os = "linux")]
+        if kind::installed_awaiting_relaunch() {
             log::info!("[updater] an installed update waits for Ardia to relaunch");
             note_later(SwitchEvent::Finished { failed: false });
             return;
@@ -615,36 +629,58 @@ impl Sparkle {
         let backend = self.backend.clone();
         let coordinator = attached_coordinator();
         let channel = current_channel();
+        #[cfg(target_os = "linux")]
         let started = self.backend.begin(
             channel,
             crate::cli::current_app_version(),
             fetch_package,
             move |install, session| {
-                later_on(&coordinator, Duration::ZERO, move || {
-                    set_default_integer(LAST_CHECK_MS_KEY, now_secs().saturating_mul(1000));
-                    deliver(&backend, channel, install, session, install_after);
-                });
+                finish_check(
+                    &coordinator,
+                    backend,
+                    channel,
+                    install,
+                    session,
+                    install_after,
+                )
             },
         );
+        #[cfg(windows)]
+        let started = self.backend.begin(channel, fetch_package, move |session| {
+            finish_check(&coordinator, backend, channel, session, install_after)
+        });
         if started {
-            ardia_telemetry::counts::count("linux_update_checks");
+            ardia_telemetry::counts::count(LABELS.4);
         } else if self.backend.busy() {
-            log::info!("[updater] a Linux update check is already running");
+            log::info!("[updater] a {} update check is already running", LABELS.0);
         } else {
             note_later(SwitchEvent::Finished { failed: true });
         }
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
     use super::*;
-    use crate::linux_update_kind::{InstallKind, PackageManager, RpmRepositories};
+    use crate::linux_update_kind::{
+        FOUND, Found, InstallKind, PackageManager, RELAUNCH, RpmRepositories, UpdateNotice,
+        finish_install, installed_awaiting_relaunch, names_data_dir, present_with,
+        relaunch_command, shows_steps, take_relaunch,
+    };
 
-    static RELAUNCH_TESTS: Mutex<()> = Mutex::new(());
+    static RELAUNCH_TESTS: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+    fn keep_offer(
+        channel: UpdateChannel,
+        install: Install,
+        offer: updates::Offer,
+        downloaded: bool,
+    ) {
+        remember_offer(channel, install, &offer, downloaded);
+    }
 
     fn notice(manager: Option<PackageManager>) -> UpdateNotice {
         UpdateNotice {
@@ -753,7 +789,7 @@ mod tests {
 
     fn backend_in(lib: &std::path::Path, downloads: &std::path::Path) -> Backend {
         Backend::new(
-            Feed::release(),
+            updates::Feed::release(),
             Some(lib.to_path_buf()),
             updates::helper_env(|_| None),
             downloads.to_path_buf(),
@@ -859,7 +895,7 @@ mod tests {
             &backend,
             ready_in(&downloads),
             current_channel(),
-            Installed::Failed("cancelled"),
+            updates::Installed::Failed("cancelled"),
         );
         assert_eq!(
             pending_downloaded(),
@@ -872,7 +908,7 @@ mod tests {
             &backend,
             ready_in(&downloads),
             current_channel(),
-            Installed::Failed("checksum"),
+            updates::Installed::Failed("checksum"),
         );
         assert_eq!(
             pending_downloaded(),
@@ -884,7 +920,7 @@ mod tests {
             &backend,
             ready_in(&downloads),
             current_channel(),
-            Installed::Failed("missing"),
+            updates::Installed::Failed("missing"),
         );
         assert_eq!(
             pending_downloaded(),
@@ -900,7 +936,7 @@ mod tests {
             &backend,
             ready_in(&downloads),
             current_channel(),
-            Installed::Done,
+            updates::Installed::Done,
         );
         assert_eq!(
             pending_downloaded(),
@@ -962,7 +998,7 @@ mod tests {
             &backend,
             ready_in(&downloads),
             current_channel(),
-            Installed::Failed("notNewer"),
+            updates::Installed::Failed("notNewer"),
         );
         assert!(
             installed_awaiting_relaunch(),

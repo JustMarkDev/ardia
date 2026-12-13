@@ -40,38 +40,17 @@ use windows::core::{
 
 use crate::counted;
 
+use super::has_pending_capacity;
 use super::{
     IconPosted, NotificationResponse, Notifier, PostCancellation, PostDone, PostFailure,
     PostReport, Responder, RichNotification,
 };
+pub use super::{MAX_BODY_BYTES, MAX_TITLE_BYTES, cut, shown_body};
 
 pub const APP_ID: &str = crate::shell::WINDOWS_APP_ID;
-pub const MAX_TITLE_BYTES: usize = 1024;
-pub const MAX_BODY_BYTES: usize = 4096;
-
-pub fn cut(text: &str, max: usize) -> String {
-    if text.len() <= max {
-        return text.to_owned();
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text[..end].to_owned()
-}
-
-pub fn shown_body(note: &RichNotification) -> String {
-    let body = match note.subtitle.as_deref().filter(|s| !s.is_empty()) {
-        Some(subtitle) if note.body.is_empty() => subtitle.to_owned(),
-        Some(subtitle) => format!("{subtitle}\n{}", note.body),
-        None => note.body.clone(),
-    };
-    cut(&body, MAX_BODY_BYTES)
-}
 
 const ACTIVATOR: GUID = GUID::from_u128(0xb4e95e49_a320_41ae_a1cf_5bfa4517fcd5);
 const GROUP: &HSTRING = h!("ardia");
-const MAX_PENDING: usize = 16;
 const MAX_ACTIVE: usize = 64;
 const ICON_LIFETIME: Duration = Duration::from_secs(24 * 3600);
 fn tag(id: &str) -> HSTRING {
@@ -689,7 +668,7 @@ impl DesktopNotifications {
         if self
             .pending
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                (n < MAX_PENDING).then_some(n + 1)
+                has_pending_capacity(n).then_some(n + 1)
             })
             .is_err()
         {
