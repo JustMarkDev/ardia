@@ -269,3 +269,32 @@ test("command mode refuses every spelling of --no-verify and config that redirec
   }
   assert.equal(mainCommandRun(side, "git -c push.default=current push -u origin HEAD:feat/test", { ARDIA_SKIP_PUSH_CHECKS: "1" }).verdict, "allowed");
 });
+
+test("an installed pre-push hook still blocks pushing another branch to main when ardia.agentGuards is off", () => {
+  const { tree, side, origin } = trackingMainFixture();
+  const head = rustGit(side, "rev-parse", "HEAD");
+  const remoteMain = rustGit(side, "rev-parse", "origin/main");
+
+  const direct = mainPrePush(side, [`refs/heads/feat/test ${head} refs/heads/main ${remoteMain}`], guardsOff);
+  assert.equal(direct.status, 1);
+  assert.match(direct.stderr, /Blocked: this push would update origin's main from branch feat\/test/);
+  assert.match(direct.stderr, mainHint);
+  assert.equal(mainPrePush(side, [`refs/heads/feat/test ${head} refs/heads/feat/test ${zeroSha}`], guardsOff).status, 0);
+  assert.equal(mainPrePush(side, [`refs/heads/feat/test ${head} refs/heads/main ${remoteMain}`], { ...guardsOff, ARDIA_ALLOW_PUSH_TO_MAIN: "1" }).status, 0);
+
+  const enabled = launch(tree, ["--enable"], { extra: guardsOff });
+  assert.equal(enabled.status, 0, enabled.stderr);
+  rustGit(tree, "config", "--unset-all", "ardia.agentGuards");
+  assert.equal(gitResult(tree, ["config", "--get", "ardia.agentGuards"]).status, 1);
+
+  const before = execFileSync("git", ["--git-dir", origin, "rev-parse", "main"], { encoding: "utf8", env: quietEnv() }).trim();
+  for (const args of [["push"], ["push", "-u", "origin", "feat/test"]]) {
+    const pushed = gitResult(side, args, guardsOff);
+    assert.notEqual(pushed.status, 0, `git ${args.join(" ")}`);
+    assert.match(pushed.stderr, /Blocked: this push would update origin's main from branch feat\/test/, `git ${args.join(" ")}`);
+    assert.equal(execFileSync("git", ["--git-dir", origin, "rev-parse", "main"], { encoding: "utf8", env: quietEnv() }).trim(), before);
+  }
+  const own = gitResult(side, ["push", "-q", "-u", "origin", "HEAD:feat/test"], guardsOff);
+  assert.equal(own.status, 0, own.stderr);
+  assert.equal(execFileSync("git", ["--git-dir", origin, "rev-parse", "main"], { encoding: "utf8", env: quietEnv() }).trim(), before);
+});
