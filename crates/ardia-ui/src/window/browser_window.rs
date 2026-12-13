@@ -809,7 +809,7 @@ impl BrowserWindowView {
                 .timer(crate::sidebar::tab_switcher::PICTURE_SETTLE)
                 .await;
             if crate::sidebar::tab_switcher::settle_current(&key, generation) {
-                host.remember_tab_picture(&tab);
+                host.settle_tab_picture(&tab);
             }
         })
         .detach();

@@ -1,8 +1,8 @@
+mod capture;
+
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 
-use ardia_engine::{BrowserEngine, EngineTabId};
 use ardia_state::{BrowserState, TabId};
 use ardia_ui::host_data::HostTopics;
 use base64::Engine as _;
@@ -17,7 +17,6 @@ pub const DECODED_KEEP: usize =
 pub const PICTURE_SCALE: f64 = 0.25;
 pub const PICTURE_QUALITY: u8 = 70;
 pub const PICTURE_MAX_WIDTH: u32 = 480;
-const CAPTURE_DEADLINE: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PictureFit {
@@ -44,6 +43,7 @@ struct Kept {
     fit: PictureFit,
     decoding: Option<u64>,
     shown: Option<Shown>,
+    refresh_deferred: bool,
 }
 
 #[derive(Default)]
@@ -58,6 +58,9 @@ pub struct TabPictures {
 
 impl TabPictures {
     pub fn ask(&mut self, tab: &TabId) -> u64 {
+        if let Some(kept) = self.pictures.get_mut(tab) {
+            kept.refresh_deferred = false;
+        }
         self.asks += 1;
         self.asked.insert(tab.clone(), self.asks);
         self.asks
@@ -65,6 +68,24 @@ impl TabPictures {
 
     pub fn is_latest_ask(&self, tab: &TabId, ask: u64) -> bool {
         self.asked.get(tab) == Some(&ask)
+    }
+
+    pub fn defer_refresh(&mut self, tab: &TabId) -> bool {
+        let Some(kept) = self
+            .pictures
+            .get_mut(tab)
+            .filter(|kept| kept.bytes.is_some() || kept.shown.is_some())
+        else {
+            return false;
+        };
+        kept.refresh_deferred = true;
+        true
+    }
+
+    pub fn take_deferred_refresh(&mut self, tab: &TabId) -> bool {
+        self.pictures
+            .get_mut(tab)
+            .is_some_and(|kept| std::mem::take(&mut kept.refresh_deferred))
     }
 
     pub fn keep_bytes(&mut self, tab: TabId, bytes: Vec<u8>) -> u64 {
@@ -90,6 +111,7 @@ impl TabPictures {
                         fit,
                         decoding: None,
                         shown: None,
+                        refresh_deferred: false,
                     },
                 );
             }
@@ -539,81 +561,19 @@ pub fn picture_from_reply(reply: &Value) -> Option<Arc<RenderImage>> {
     picture_from_bytes(&picture_bytes(reply)?)
 }
 
-async fn capture(engine: Arc<dyn BrowserEngine>, tab: EngineTabId) -> Option<Vec<u8>> {
-    let reply = engine
-        .devtools_call(
-            tab,
-            "Page.captureScreenshot",
-            Some(capture_params()),
-            CAPTURE_DEADLINE,
-        )
-        .await;
-    match reply {
-        Ok(answer) => picture_bytes(&answer),
-        Err(problem) => {
-            log::debug!("the tab's switcher picture wasn't taken: {problem}");
-            None
-        }
-    }
-}
-
 impl AppCoordinator {
-    pub(crate) fn remember_picture(&self, tab: &TabId) {
-        let state = self.store.snapshot();
-        if !may_picture(&state, tab) {
-            return;
-        }
-        if crate::webkit::page::has(tab) {
-            let ask = self.bridge.lock().tab_pictures.ask(tab);
-            let me = self.weak();
-            let taken = tab.clone();
-            crate::webkit::page::picture(
-                tab,
-                PICTURE_SCALE,
-                Box::new(move |bytes| {
-                    let Some(bytes) = bytes else {
-                        return;
-                    };
-                    if let Some(me) = me.upgrade() {
-                        me.switcher_picture_bytes_taken(taken, ask, bytes, PictureFit::Cap);
-                    }
-                }),
-            );
-            return;
-        }
-        let Some((engine, engine_tab)) = self.engine().zip(self.engine_tab(tab)) else {
-            return;
-        };
-        let ask = self.bridge.lock().tab_pictures.ask(tab);
-        let me = self.weak();
-        let tab = tab.clone();
-        self.spawn(async move {
-            let Some(bytes) = capture(engine, engine_tab).await else {
-                return;
-            };
-            if let Some(me) = me.upgrade() {
-                me.switcher_picture_bytes_taken(tab, ask, bytes, PictureFit::Shrink);
-            }
-        });
-    }
-
-    fn switcher_picture_bytes_taken(&self, tab: TabId, ask: u64, bytes: Vec<u8>, fit: PictureFit) {
-        let state = self.store.snapshot();
-        {
-            let mut bridge = self.bridge.lock();
-            bridge.tab_pictures.forget_closed(&state);
-            if !may_picture(&state, &tab) || !bridge.tab_pictures.is_latest_ask(&tab, ask) {
-                return;
-            }
-            bridge.tab_pictures.keep_fitted_bytes(tab, bytes, fit);
-        }
-        self.signal.emit(HostTopics::PICTURES);
-    }
-
     pub(crate) fn picture_of(&self, tab: &TabId) -> Option<Arc<RenderImage>> {
-        let (shown, job) = self.bridge.lock().tab_pictures.wanted(tab);
+        let (shown, job, refresh) = {
+            let mut bridge = self.bridge.lock();
+            let (shown, job) = bridge.tab_pictures.wanted(tab);
+            (shown, job, bridge.tab_pictures.take_deferred_refresh(tab))
+        };
         if let Some(job) = job {
             self.decode_picture(job);
+        }
+        if refresh {
+            let tab = tab.clone();
+            self.post(move |me| me.refresh_deferred_picture(&tab));
         }
         shown
     }

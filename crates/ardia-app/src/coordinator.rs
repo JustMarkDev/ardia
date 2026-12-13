@@ -6279,6 +6279,10 @@ impl UiHost for AppCoordinator {
         self.remember_picture(tab_id);
     }
 
+    fn settle_tab_picture(&self, tab_id: &TabId) {
+        self.settle_picture(tab_id);
+    }
+
     fn has_retired_tab_pictures(&self) -> bool {
         self.has_retired_pictures()
     }
