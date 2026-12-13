@@ -114,4 +114,19 @@ struct ComponentTokenTests {
   @Test func `default glass tokens keep the system's regular glass`() {
     #expect(GlassTokens.glass(interactive: false, tint: nil, incognito: false) == GlassTokens.glass(clarity: .standard, interactive: false, tint: nil, incognito: false))
   }
+
+  @Test func `chrome glass follows the stored clarity`() {
+    #expect(GlassTokens.glass(clarity: .clear, interactive: false, tint: nil, incognito: false) == Glass.clear.interactive(false))
+    #expect(GlassTokens.glass(clarity: GlassClarity(0.8), interactive: true, tint: nil, incognito: true) == Glass.clear.interactive(true))
+    #expect(GlassTokens.glass(clarity: .frosted, interactive: true, tint: nil, incognito: false) == Glass.regular.interactive(true))
+    #expect(EnvironmentValues().glassClarity == .standard)
+  }
+
+  @Test func `Reduce Transparency draws chrome at standard clarity with no veil`() {
+    for stored in [0, 0.25, 0.5, 0.8, 1.0] {
+      #expect(GlassClarity(stored).chrome(reduceTransparency: true) == .standard)
+      #expect(GlassClarity(stored).chrome(reduceTransparency: true).veil == 0)
+      #expect(GlassClarity(stored).chrome(reduceTransparency: false) == GlassClarity(stored))
+    }
+  }
 }

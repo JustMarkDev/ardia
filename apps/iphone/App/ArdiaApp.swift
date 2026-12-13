@@ -105,6 +105,7 @@ struct ArdiaApp: App {
             .environment(deck)
             .environment(library)
             .environment(\.searchGlassClarity, live?.settings.number(.glassClarity) ?? 0.5)
+            .chromeGlassClarity(live?.settings.number(.glassClarity) ?? 0.5)
             .environment(\.deckTransition, deck.transition)
             .environment(\.settingsServices, live?.settings)
             .environment(\.onboardingSettings, live?.onboarding)

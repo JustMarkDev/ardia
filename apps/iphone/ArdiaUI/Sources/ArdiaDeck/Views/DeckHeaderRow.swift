@@ -30,6 +30,7 @@ struct DeckSpaceSwitcher: View {
   let deck: DeckModel
 
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.glassClarity) private var clarity
 
   var body: some View {
     let spaces = deck.snapshot.spaces
@@ -50,7 +51,7 @@ struct DeckSpaceSwitcher: View {
       .padding(.leading, 14)
       .padding(.trailing, 16)
       .frame(height: HitTarget.minimum)
-      .glassEffect(.regular, in: .capsule)
+      .clarityGlass(clarity.glass, clarity: clarity, in: .capsule)
       .accessibilityAddTraits(.isHeader)
     } else {
       Menu {
@@ -72,7 +73,7 @@ struct DeckSpaceSwitcher: View {
         .padding(.trailing, 16)
         .frame(height: HitTarget.minimum)
         .contentShape(.capsule)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .clarityGlass(clarity.glass.interactive(), clarity: clarity, in: .capsule)
       }
       .menuOrder(.fixed)
       .accessibilityLabel("Space, " + (deck.snapshot.currentSpace?.name ?? ""))
@@ -151,6 +152,7 @@ struct DeckIncognitoSwitch: View {
   let deck: DeckModel
   let size: CGFloat
   let action: () -> Void
+  @Environment(\.glassClarity) private var clarity
 
   var body: some View {
     let on = deck.side.isIncognito
@@ -161,7 +163,7 @@ struct DeckIncognitoSwitch: View {
         .contentShape(.circle)
     }
     .buttonStyle(.ardiaGlyphOnGlass)
-    .glassEffect(GlassTokens.glass(interactive: true, tint: nil, incognito: on), in: .circle)
+    .clarityGlass(GlassTokens.glass(clarity: clarity, interactive: true, tint: nil, incognito: on), clarity: clarity, in: .circle)
     .incognitoGlassScheme(on)
     .contextMenu {
       if deck.hasIncognitoTabs {

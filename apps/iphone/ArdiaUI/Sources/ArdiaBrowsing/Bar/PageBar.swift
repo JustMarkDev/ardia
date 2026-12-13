@@ -43,6 +43,7 @@ struct PageBar: View {
   @Environment(\.searchMorphNamespace) private var morph
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.glassClarity) private var clarity
   @State private var pillWidth: CGFloat = 120
   @State private var labelWidth: CGFloat = 100
   @State private var labelSlot: CGFloat = 200
@@ -80,7 +81,7 @@ struct PageBar: View {
   private var anchorTint: RGBA? { incognito ? nil : tint }
 
   private var glass: Glass {
-    GlassTokens.glass(interactive: true, tint: tint, incognito: incognito)
+    GlassTokens.glass(clarity: clarity, interactive: true, tint: tint, incognito: incognito)
   }
 
   private var row: some View {
@@ -91,12 +92,12 @@ struct PageBar: View {
     return ZStack {
       tabsButton
         .frame(width: geometry.control, height: geometry.control)
-        .materializedGlass(shown, glass, in: .circle)
+        .materializedGlass(shown, glass, in: .circle, clarity: clarity)
         .position(x: geometry.tabsButton.midX + slide, y: geometry.tabsButton.midY)
       navButton
         .frame(width: nav.width, height: geometry.control)
         .clipShape(.capsule)
-        .materializedGlass(shown, glass, in: .capsule)
+        .materializedGlass(shown, glass, in: .capsule, clarity: clarity)
         .position(x: nav.midX - slide, y: nav.midY)
     }
     .frame(width: geometry.screen.width, height: geometry.screen.height)
@@ -198,7 +199,7 @@ struct PageBar: View {
     .clipShape(.capsule)
     .presentationSource(.reader)
     .handedOff(hiddenAnchor == .address)
-    .materializedGlass(true, glass, in: .capsule, handedOff: hiddenAnchor == .address)
+    .materializedGlass(true, glass, in: .capsule, handedOff: hiddenAnchor == .address, clarity: clarity)
     .searchAnchor(.address, shape: .capsule, glyph: .host(page.barHost), tint: anchorTint)
     .modifier(MorphID(id: .address, namespace: morph))
     .contentShape(.contextMenuPreview, Capsule())

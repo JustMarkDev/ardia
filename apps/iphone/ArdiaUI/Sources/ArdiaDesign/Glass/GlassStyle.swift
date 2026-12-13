@@ -48,6 +48,14 @@ nonisolated public struct GlassClarity: Hashable, Sendable {
   public func veilColor(dark: Bool) -> Color {
     (dark ? Color.black : Color.white).opacity(veil)
   }
+
+  public func chrome(reduceTransparency: Bool) -> GlassClarity {
+    reduceTransparency ? .standard : self
+  }
+}
+
+extension EnvironmentValues {
+  @Entry public var glassClarity: GlassClarity = .standard
 }
 
 public enum GlassTokens {
@@ -66,14 +74,41 @@ public enum GlassTokens {
   }
 }
 
+private struct ChromeGlassClarity: ViewModifier {
+  let stored: Double
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+  func body(content: Content) -> some View {
+    content.environment(\.glassClarity, GlassClarity(stored).chrome(reduceTransparency: reduceTransparency))
+  }
+}
+
+private struct ClarityVeil<S: Shape>: ViewModifier {
+  let clarity: GlassClarity
+  let isShown: Bool
+  let shape: S
+  @Environment(\.colorScheme) private var scheme
+
+  func body(content: Content) -> some View {
+    content.background {
+      shape
+        .fill(clarity.veilColor(dark: scheme == .dark))
+        .opacity(isShown ? 1 : 0)
+        .allowsHitTesting(false)
+    }
+  }
+}
+
 private struct MaterializedGlass<S: Shape>: ViewModifier {
   let isShown: Bool
   let handedOff: Bool
   let glass: Glass
+  let clarity: GlassClarity
   let shape: S
 
   func body(content: Content) -> some View {
     content
+      .modifier(ClarityVeil(clarity: clarity, isShown: isShown && !handedOff, shape: shape))
       .glassEffect(isShown && !handedOff ? glass : .identity, in: shape)
       .transaction(value: handedOff) { $0.animation = nil }
       .animation(Motion.glassMaterialize, value: isShown)
@@ -100,8 +135,23 @@ private struct IncognitoGlassScheme: ViewModifier {
 }
 
 extension View {
-  public func materializedGlass(_ isShown: Bool, _ glass: Glass = .regular, in shape: some Shape, handedOff: Bool = false) -> some View {
-    modifier(MaterializedGlass(isShown: isShown, handedOff: handedOff, glass: glass, shape: shape))
+  public func materializedGlass(
+    _ isShown: Bool,
+    _ glass: Glass = .regular,
+    in shape: some Shape,
+    handedOff: Bool = false,
+    clarity: GlassClarity = .standard
+  ) -> some View {
+    modifier(MaterializedGlass(isShown: isShown, handedOff: handedOff, glass: glass, clarity: clarity, shape: shape))
+  }
+
+  public func clarityGlass(_ glass: Glass, clarity: GlassClarity, in shape: some Shape) -> some View {
+    modifier(ClarityVeil(clarity: clarity, isShown: true, shape: shape))
+      .glassEffect(glass, in: shape)
+  }
+
+  public func chromeGlassClarity(_ stored: Double) -> some View {
+    modifier(ChromeGlassClarity(stored: stored))
   }
 
   public func handedOff(_ handedOff: Bool) -> some View {

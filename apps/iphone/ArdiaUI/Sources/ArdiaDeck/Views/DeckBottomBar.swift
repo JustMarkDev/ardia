@@ -48,6 +48,7 @@ struct DeckSearchField: View {
 
   @State private var text = ""
   @FocusState private var focused: Bool
+  @Environment(\.glassClarity) private var clarity
 
   var body: some View {
     HStack(spacing: Spacing.tight) {
@@ -78,7 +79,7 @@ struct DeckSearchField: View {
     .padding(.leading, Spacing.page)
     .padding(.trailing, text.isEmpty ? Spacing.page : 2)
     .frame(maxWidth: .infinity, minHeight: BarInsets.control, maxHeight: BarInsets.control)
-    .glassEffect(.regular.interactive(), in: .capsule)
+    .clarityGlass(clarity.glass.interactive(), clarity: clarity, in: .capsule)
     .onChange(of: text) { _, query in deck.setQuery(query) }
     .onChange(of: deck.side) { _, _ in text = "" }
   }
@@ -91,6 +92,7 @@ struct DeckPlusButton: View {
   @Environment(AppModel.self) private var app
   @Environment(\.searchMorphNamespace) private var morph
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.glassClarity) private var clarity
 
   private var incognito: Bool { deck.side.isIncognito }
 
@@ -108,9 +110,10 @@ struct DeckPlusButton: View {
     .buttonStyle(.ardiaGlyphOnGlass)
     .materializedGlass(
       true,
-      GlassTokens.glass(interactive: true, tint: SpaceInk.glassTint(for: app.spaceLook, incognito: incognito), incognito: incognito),
+      GlassTokens.glass(clarity: clarity, interactive: true, tint: SpaceInk.glassTint(for: app.spaceLook, incognito: incognito), incognito: incognito),
       in: .circle,
-      handedOff: app.shell.search?.anchor == .deckPlus
+      handedOff: app.shell.search?.anchor == .deckPlus,
+      clarity: clarity
     )
     .modifier(MorphID(id: SearchAnchorID.deckPlus.rawValue, namespace: morph))
     .searchAnchor(.deckPlus, shape: .circle, glyph: .symbol("plus"), tint: SpaceInk.glassTint(for: app.spaceLook, incognito: incognito))
