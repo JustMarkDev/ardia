@@ -11,7 +11,7 @@ still need more cores, Xcode 27 or a sticky disk.
 | `ubuntu-24.04-arm` | Native arm64 | reserved for lightweight native ARM64 checks |
 | `ubuntu-24.04` | 4 vCPU, 16 GB | the Land gate, vouch, CLA, stale, the PR shepherd, caches, every `gate`, `changes`, `plan`, `identity`, `coverage`, `tables` and verdict job, `checks.yml`, conventions, deploys, symbolication, the engine bots, `rust.yml`'s Linux jobs, `gpui.yml`'s `GPUI Linux shards` check, the `linux.yml` and `windows.yml` GPUI jobs of a pull request that skips the package build, the Android app and lab APK, Linux engine fixtures, the Windows source pack, the release's `preflight`, `checks`, `linux-sign`, `linux-rpm-sign`, `windows-sign`, `publish`, `intel-publish` and `aur`, the iPhone release's App Store Connect jobs, `scripts/agent/run --runner ubuntu` |
 | `macos-26` | M1, 3 vCPU, 7 GB | `core-rs (macos-latest)`, `scripts/agent/run` on CI (its default `macos` runner) |
-| `windows-latest` | 4 vCPU, 16 GB | `core-rs (windows-latest)`, `scripts/agent/run --runner windows` |
+| `windows-latest` | 4 vCPU, 16 GB | `gpui.yml` `windows` shards (unpacks and executes the `windows-build` archive via an NTFS junction at the build root), `core-rs (windows-latest)`, `scripts/agent/run --runner windows` |
 | `windows-11-arm` | 4 vCPU, 16 GB | the native Windows Arm64 installer verification (`windows.yml` `gpui-arm64`, downloading the cross-built installer from `gpui-arm64-build`), `scripts/agent/run --runner windows-arm` |
 
 Linux jobs pin `ubuntu-24.04`, the release Blacksmith's `ubuntu-2404` image mirrors. `ubuntu-latest` is Ubuntu
@@ -38,30 +38,30 @@ runners with fewer than 6 cores `gpui-tests.py` builds the test binaries before 
 
 | Label | Jobs |
 | - | - |
-| `blacksmith-32vcpu-ubuntu-2404` | `gpui.yml` `linux`, `linux.yml` `gpui-x64` (x64) whenever it builds the packages (see below), `engine-ci.yml` `pr-tree` and `main-tree`, `engine-seed-tree.yml` `chunk` |
-| `blacksmith-32vcpu-ubuntu-2404-arm` | `linux.yml` `gpui-x64` (arm64) whenever it builds the packages (32-core native arm64 cuts release build+package+smoke from 21m+ CDP-timeout failures on 4-core `ubuntu-24.04-arm` to ~3.5m) |
-| `blacksmith-16vcpu-ubuntu-2404` | `gpui.yml` `lint` and `windows-lint` (cross-compiled with `cargo-xwin`), `mobile-core.yml` `rust` and `android` (16-core builds with Blacksmith Cargo/Gradle caches instead of cold 4-core GitHub-hosted runs, keeping mobile target/Gradle caches out of GitHub's 10 GB budget), `android-release.yml` `release` |
-| `blacksmith-16vcpu-windows-2025` | `gpui.yml` `windows-build` (compiles the Windows GPUI test binaries once and packs them for the shards, with Blacksmith per-commit Cargo caching) and `windows.yml` `gpui-arm64-build` (cross-compiles `aarch64-pc-windows-msvc`, assembles, verifies PE imports, and builds the ARM64 installer with Blacksmith caching before `gpui-arm64` runs native installer checks on `windows-11-arm`) |
-| `blacksmith-8vcpu-windows-2025` | `gpui.yml` `windows` shards (unpacks and executes the `windows-build` archive at the matching workspace path) and `windows.yml` `gpui-x64` whenever it builds the packages |
+| `blacksmith-32vcpu-ubuntu-2404` | `engine-ci.yml` `pr-tree` and `main-tree`, `engine-seed-tree.yml` `chunk` |
+| `blacksmith-16vcpu-ubuntu-2404` | `gpui.yml` `linux`, `linux.yml` `gpui-x64` (x64) whenever it builds the packages (see below), `android-release.yml` `release` |
+| `blacksmith-16vcpu-ubuntu-2404-arm` | `linux.yml` `gpui-x64` (arm64) whenever it builds the packages (on `main`, releases, `full-ci`, and `prebuilt-engines-linux-arm64.tsv` changes) |
+| `blacksmith-8vcpu-ubuntu-2404` | `gpui.yml` `lint` and `windows-lint` (cross-compiled with `cargo-xwin`), `mobile-core.yml` `rust` and `android` (8-core builds with Blacksmith Cargo/Gradle caches instead of cold 4-core GitHub-hosted runs, keeping mobile target/Gradle caches out of GitHub's 10 GB budget) |
+| `blacksmith-8vcpu-windows-2025` | `gpui.yml` `windows-build` (compiles the Windows GPUI test binaries once and packs them for the free `windows-latest` shards, with Blacksmith per-commit Cargo caching), `windows.yml` `gpui-x64` whenever it builds the packages, and `windows.yml` `gpui-arm64-build` (cross-compiles `aarch64-pc-windows-msvc`, assembles, verifies PE imports, and builds the ARM64 installer with Blacksmith caching before `gpui-arm64` runs native installer checks on `windows-11-arm`) |
 | `blacksmith-12vcpu-macos-27` | `gpui.yml` `macos` (skipped on a draft pull request like `bundle`), `ios-release.yml` `release`, `engine-ci.yml` `pr-mac` and `main-mac`, `engine-seed-mac.yml` `chunk`, `release.yml` `build` and `intel-build` |
 | `blacksmith-6vcpu-macos-27` | `mobile-core.yml` `xcframework` (ArdiaUI tests require macOS 27 and the iPhone build uses Xcode 27.1), `gpui.yml` `bundle` (gated by `run_macos_bundle` on macOS, UI, app, engine, webkit, shared `gpui`/`gpui_platform`, and macOS bundle-packaging paths rather than every `macos` native test run; uploads a pull request's debug, mock-engine `Ardia-<head SHA>-macos-dmg` for 14 days, whose `README.txt` and job summary give the scratch-folder `open` command it needs to start; skipped with `macos` on a draft pull request unless it's labelled `full-ci` or `land`; `ready_for_review` runs them), `ios.yml` `app` and `packages` (on a pull request each only when `ios.yml`'s `changes` job, `scripts/ci/ios-changes.sh`, finds its inputs changed; pushes to `main` and pull requests labelled `full-ci` or `land` set `IOS_FULL=true` and run both), `release.yml` `checks-macos`, `sign`, `dmg` (runs DMG packaging and Apple notarization in parallel with `gpui-smoke` and `gpui-update-smoke`) and `intel-sign` (they mostly wait on `codesign` and `notarytool`) |
 | `blacksmith-6vcpu-macos-26` | `release.yml` `gpui-smoke` and `gpui-update-smoke` (an unlocked desktop session for Accessibility and ScreenCaptureKit; Blacksmith's `macos-27` image boots with `CGSSessionScreenIsLocked=1`) |
 
 The GPUI Linux jobs moved back to Blacksmith for pull request wall-clock time (#8732). On `ubuntu-24.04` the two
 `GPUI Linux (x64)` shards each compiled every test binary (6m 47s apiece) and `GPUI lint (Linux)` took 10.3 minutes
-with no cache hit, because GitHub's cache budget was full and read-only. One 32-vCPU job now compiles the tests once
-and runs them under nextest, Clippy runs on 16 vCPU, both link with mold (`use_mold` in `rust-env`, which installs it
+with no cache hit, because GitHub's cache budget was full and read-only. One 16-vCPU job now compiles the tests once
+and runs them under nextest, Clippy runs on 8 vCPU, both link with mold (`use_mold` in `rust-env`, which installs it
 with the dev packages), and their caches live in Blacksmith's cache instead of GitHub's. `linux.yml` links through
 `cargo-zigbuild`'s zig, so it keeps lld.
 
 `linux.yml` and `windows.yml` build the release x64 app, package it and smoke test it on `main`, on a release, on a pull
-request labelled `full-ci`, and on a pull request whose diff touches a packaging, platform, engine or dependency path
+request labelled `full-ci`, and on a ready-for-review pull request whose diff touches a packaging, platform, engine or dependency path
 (each `identity` job's `BUILD` list: the platform's `scripts/`, its workflow, `engine/`, `crates/ardia-engine`,
 `crates/ardia-app-host`, its `gpui_` backend, any `crates/**/*linux*` or `*windows*` file, `Cargo.lock`,
 `rust-toolchain.toml`, `version.env` and the helpers those builds run). The installers and the multi-distro install
-tests also need a `FULL` path: the platform's `scripts/`, its workflow or `engine/`. `Windows GPUI (arm64)` builds on
-`main`, releases, and pull requests labelled `full-ci`, and runs the fast notice skip on `ubuntu-24.04` for regular pull
-requests. Any other pull request runs `Linux GPUI (x64)`, `Windows GPUI (x64)` and `Windows GPUI (arm64)` on `ubuntu-24.04` as one notice step, so the
+tests also need a `FULL` path: the platform's `scripts/`, its workflow or `engine/`. `Linux GPUI (arm64)` and `Windows GPUI (arm64)` build on
+`main`, releases, and pull requests labelled `full-ci` (and `Linux GPUI (arm64)` when `packages/ardiacore/prebuilt-engines-linux-arm64.tsv` changes), and skip regular pull
+requests. Any other pull request (or draft pull request without `full-ci` or `land`) runs `Linux GPUI (x64)`, `Windows GPUI (x64)` and `Windows GPUI (arm64)` on `ubuntu-24.04` as one notice step, so the
 check names stay and pass while `GPUI lint`, `GPUI Linux` and `GPUI lint (Windows)` build and test what it changed.
 
 `GPUI macOS (native)` stays on 12 vCPU because its Rust build doesn't scale down: on 6 vCPU its median run took
@@ -106,7 +106,7 @@ execution environment.
   Blacksmith's own cache, and its macOS runners keep them in GitHub's repository cache (30 GB since December 2026).
   GitHub-hosted runners (`windows-11-arm`, `core-rs`) share that cache, so there pull requests only restore, and `main` saves one cache per UTC day and
   lockfile (keyed by day, so concurrent `main` runs race for one entry and the loser skips). The Windows GPUI
-  tests compile once in `GPUI Windows (x64) build` on `blacksmith-16vcpu-windows-2025`, which alone restores and saves that cache; its shards on `blacksmith-8vcpu-windows-2025` unpack the build's archive. The `Caches` workflow keeps only `main`'s newest copy of each, one prefix per architecture
+  tests compile once in `GPUI Windows (x64) build` on `blacksmith-8vcpu-windows-2025`, which alone restores and saves that cache; its shards unpack the build's archive on free `windows-latest`. The `Caches` workflow keeps only `main`'s newest copy of each, one prefix per architecture
   (`--main-only` and `--newest-only` in `caches.yml`, checked by `scripts/ci/prune-caches.test.mjs`), and deletes the
   GPUI Linux prefixes outright (`--drop-prefix`), since only Blacksmith saves those now. A full GitHub cache budget turns
   every save read-only ("Cache reservation failed: You have reached your configured budget"), which is why the

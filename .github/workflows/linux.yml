@@ -2,6 +2,7 @@ name: Linux
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: &linux
       - "crates/**"
       - "third_party/gpui/**"
@@ -84,7 +85,7 @@ permissions:
 
 concurrency:
   group: linux-gpui-${{ inputs.cpu || 'x64' }}-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   gate:
@@ -123,6 +124,7 @@ jobs:
       build: ${{ steps.identity.outputs.build }}
       full: ${{ steps.depth.outputs.full }}
       package_build: ${{ steps.depth.outputs.package_build }}
+      arm64_build: ${{ steps.depth.outputs.arm64_build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -154,24 +156,32 @@ jobs:
             const { execFileSync } = require("child_process");
             let full = context.eventName !== "pull_request";
             let build = full;
+            let arm64 = full;
+            let draftSkipped = false;
             if (!full) {
               const firstAttempt = Number(process.env.GITHUB_RUN_ATTEMPT || 1) === 1;
               const pr = firstAttempt
                 ? context.payload.pull_request
                 : (await github.rest.pulls.get({ ...context.repo, pull_number: context.payload.pull_request.number })).data;
-              full = build = (pr.labels || []).some((label) => label.name === "full-ci");
-              if (!full && process.env.BASE) {
+              const labels = (pr.labels || []).map((label) => label.name);
+              const fullCi = labels.includes("full-ci");
+              const land = labels.includes("land");
+              draftSkipped = Boolean(pr.draft) && !fullCi && !land;
+              full = build = arm64 = fullCi;
+              if (!draftSkipped && !full && process.env.BASE) {
                 try {
-                  ({ full, build } = JSON.parse(execFileSync("python3", ["-I", "scripts/ci/gpui-plan.py", "--package", "linux", "--base", process.env.BASE], { encoding: "utf8" })));
+                  ({ full, build, arm64 = false } = JSON.parse(execFileSync("python3", ["-I", "scripts/ci/gpui-plan.py", "--package", "linux", "--base", process.env.BASE], { encoding: "utf8" })));
                 } catch (error) {
                   core.warning(`the packaging diff failed, so this runs the full checks: ${error.message}`);
-                  full = build = true;
+                  full = build = arm64 = true;
                 }
               }
             }
             core.setOutput("full", full ? "true" : "false");
             core.setOutput("package_build", build ? "true" : "false");
-            core.info(full ? "Full run: build libardia_app.so, package all formats, smoke test and run install tests."
+            core.setOutput("arm64_build", arm64 ? "true" : "false");
+            core.info(draftSkipped ? "Draft pull request: Linux GPUI skips the release build, packaging and smoke test until ready for review, full-ci or land."
+              : full ? "Full run: build libardia_app.so, package all formats, smoke test and run install tests."
               : build ? "Fast run: build libardia_app.so, package tarball/.deb/.AppImage and smoke test."
               : "Regular pull request: it changes no Linux packaging, platform, engine or dependency file, so Linux GPUI skips the release build, packaging and smoke test. Main and the full-ci label run them.");
 
@@ -180,10 +190,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cpu: ${{ fromJSON(inputs.cpu == 'arm64' && '["arm64"]' || (inputs.cpu == '' && needs.identity.outputs.full == 'true' && '["x64","arm64"]' || '["x64"]')) }}
+        cpu: ${{ fromJSON(inputs.cpu == 'arm64' && '["arm64"]' || (inputs.cpu == '' && needs.identity.outputs.arm64_build == 'true' && '["x64","arm64"]' || '["x64"]')) }}
     needs: [gate, identity]
     if: ${{ !cancelled() && needs.identity.result == 'success' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    runs-on: ${{ matrix.cpu == 'arm64' && needs.identity.outputs.package_build == 'true' && 'blacksmith-32vcpu-ubuntu-2404-arm' || needs.identity.outputs.package_build == 'true' && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    runs-on: ${{ matrix.cpu == 'arm64' && needs.identity.outputs.package_build == 'true' && 'blacksmith-16vcpu-ubuntu-2404-arm' || needs.identity.outputs.package_build == 'true' && 'blacksmith-16vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 90
     permissions:
       contents: read

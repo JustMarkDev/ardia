@@ -1027,7 +1027,14 @@ def build_windows_tests(packages, out_dir, *, run_harnesses=False, root=REPO):
 
 def load_windows_tests(directory, packages, harnesses, root=REPO, *, require_doctests=True):
     manifest = json.loads((directory / WINDOWS_TESTS_MANIFEST).read_text())
-    if os.path.normcase(manifest["root"]) != os.path.normcase(str(root)):
+    built_root = Path(manifest["root"])
+    same_root = os.path.normcase(str(built_root)) == os.path.normcase(str(root))
+    if not same_root:
+        try:
+            same_root = built_root.exists() and built_root.resolve() == root.resolve()
+        except OSError:
+            same_root = False
+    if not same_root:
         raise ValueError(f"the tests were built in {manifest['root']}, not {root}, so their compiled-in paths are wrong here")
     wanted = (sorted(packages), [f"{pkg}/{target}" for pkg, target in harnesses])
     if (manifest["packages"], manifest["harnesses"]) != wanted:

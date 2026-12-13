@@ -2,6 +2,7 @@ name: Mobile core
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: &mobile
       - "apps/iphone/**"
       - "apps/android/**"
@@ -43,8 +44,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobile-core-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: true
+  group: mobile-core-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -85,9 +86,34 @@ jobs:
       pull-requests: read
     outputs:
       rust: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.rust == 'true' }}
-      xcframework: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.xcframework == 'true' }}
-      android: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.android == 'true' }}
+      xcframework: ${{ steps.draft.outputs.heavy == 'true' && (steps.filter.outcome != 'success' || steps.filter.outputs.xcframework == 'true') }}
+      android: ${{ steps.draft.outputs.heavy == 'true' && (steps.filter.outcome != 'success' || steps.filter.outputs.android == 'true') }}
     steps:
+      - id: draft
+        name: Resolve draft and full-ci overrides
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          set -euo pipefail
+          heavy=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            draft=$DRAFT
+            labels=$LABELS
+            if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+              draft=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .draft)
+              labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.labels[].name]')
+            fi
+            if [ "$draft" = true ]; then
+              case "$labels" in *'"full-ci"'* | *'"land"'*) ;; *) heavy=false ;; esac
+            fi
+          fi
+          echo "heavy=$heavy" >> "$GITHUB_OUTPUT"
+          if [ "$heavy" = false ]; then
+            echo "::notice::Mobile XCFramework and Android builds skip a draft pull request. Marking it ready for review runs them; on a draft, add full-ci and re-run."
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: github.event_name == 'push'
         with:
@@ -184,7 +210,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.rust == 'true' }}
     name: Format, lint, test and deny
-    runs-on: blacksmith-16vcpu-ubuntu-2404
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 30
     env:
       CARGO_INCREMENTAL: "0"
@@ -294,7 +320,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.android == 'true' }}
     name: Android app and Rust bindings
-    runs-on: blacksmith-16vcpu-ubuntu-2404
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 40
     steps:
       - name: Parallel checkout

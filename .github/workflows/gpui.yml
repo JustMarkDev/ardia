@@ -67,7 +67,7 @@ permissions:
 
 concurrency:
   group: gpui-${{ github.ref_type == 'tag' && github.run_id || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   gate:
@@ -107,7 +107,7 @@ jobs:
       crates_csv: ${{ steps.scope.outputs.crates_csv }}
       linux_crates_csv: ${{ steps.scope.outputs.linux_crates_csv }}
       windows_lint_crates_csv: ${{ steps.scope.outputs.windows_lint_crates_csv }}
-      windows_tests: ${{ steps.scope.outputs.windows_tests }}
+      windows_tests: ${{ steps.draft.outputs.macos == 'true' && steps.scope.outputs.windows_tests || 'none' }}
       windows_test_crates_csv: ${{ steps.scope.outputs.windows_test_crates_csv }}
       windows_shards: ${{ steps.scope.outputs.windows_shards }}
       macos_crates_csv: ${{ steps.scope.outputs.macos_crates_csv }}
@@ -118,7 +118,7 @@ jobs:
       run_macos_bundle: ${{ steps.draft.outputs.macos == 'true' && steps.scope.outputs.run_macos_bundle == 'true' }}
       macos_all_tests: ${{ steps.scope.outputs.macos_all_tests }}
       run_windows_lint: ${{ steps.scope.outputs.run_windows_lint }}
-      run_windows_tests: ${{ steps.scope.outputs.run_windows_tests }}
+      run_windows_tests: ${{ steps.draft.outputs.macos == 'true' && steps.scope.outputs.run_windows_tests == 'true' }}
       macos_visual: ${{ steps.scope.outputs.macos_visual }}
       macos_attached: ${{ steps.scope.outputs.macos_attached }}
     steps:
@@ -152,7 +152,7 @@ jobs:
           echo "macos=$macos" >> "$GITHUB_OUTPUT"
           echo "full_ci=$full_ci" >> "$GITHUB_OUTPUT"
           if [ "$macos" = false ]; then
-            echo "::notice::GPUI macOS and the bundle skip a draft pull request. Marking it ready for review runs them; on a draft, add full-ci and re-run."
+            echo "::notice::GPUI macOS, the bundle, and Windows tests skip a draft pull request. Marking it ready for review runs them; on a draft, add full-ci and re-run."
           fi
       - id: scope
         name: Select crates
@@ -176,7 +176,7 @@ jobs:
     name: GPUI lint (Linux)
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.run_linux_portable == 'true' || needs.plan.outputs.run_windows_lint == 'true' || needs.plan.outputs.run_macos == 'true') }}
-    runs-on: blacksmith-16vcpu-ubuntu-2404
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 20
     env:
       CARGO_TERM_COLOR: never
@@ -227,7 +227,7 @@ jobs:
     name: GPUI Linux (x64)
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_linux_portable == 'true' }}
-    runs-on: blacksmith-32vcpu-ubuntu-2404
+    runs-on: blacksmith-16vcpu-ubuntu-2404
     timeout-minutes: 30
     env:
       CARGO_TERM_COLOR: never
@@ -353,6 +353,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Start film tools install
+        if: needs.plan.outputs.macos_attached == 'true'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/ffmpeg-install.log"
+          status="$RUNNER_TEMP/ffmpeg-install.status"
+          rm -f "$log" "$status" "$status.part"
+          nohup bash -c '
+            rc=0
+            if [ ! -x /opt/homebrew/bin/ffmpeg ] || [ ! -x /opt/homebrew/bin/ffprobe ]; then
+              brew install ffmpeg >"$1" 2>&1 || rc=$?
+            fi
+            printf "%s\n" "$rc" >"$2.part"
+            mv "$2.part" "$2"
+          ' ffmpeg-install "$log" "$status" >/dev/null 2>&1 </dev/null &
       - id: env
         uses: ./.github/actions/rust-env
         with:
@@ -362,16 +379,6 @@ jobs:
           nextest: "true"
           metal: "true"
           restore_times: "false"
-      - name: Install film tools
-        if: needs.plan.outputs.macos_attached == 'true'
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-        run: |
-          if [ ! -x /opt/homebrew/bin/ffmpeg ] || [ ! -x /opt/homebrew/bin/ffprobe ]; then
-            brew install ffmpeg
-          fi
-          /opt/homebrew/bin/ffmpeg -version >/dev/null
-          /opt/homebrew/bin/ffprobe -version >/dev/null
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/clippy-target
@@ -379,6 +386,26 @@ jobs:
           restore-keys: |
             gpui-macos-clippy-v2-${{ steps.env.outputs.xcode_build }}-main-${{ steps.env.outputs.lock }}-
             gpui-macos-clippy-v2-${{ steps.env.outputs.xcode_build }}-main-
+      - name: Install film tools
+        if: needs.plan.outputs.macos_attached == 'true'
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/ffmpeg-install.log"
+          status="$RUNNER_TEMP/ffmpeg-install.status"
+          deadline=$((SECONDS + 600))
+          until [ -f "$status" ] || (( SECONDS > deadline )); do sleep 1; done
+          [ -f "$log" ] && cat "$log"
+          if [ ! -f "$status" ]; then
+            echo "::error::ffmpeg install did not finish in 10 minutes"
+            exit 1
+          fi
+          rc=$(cat "$status")
+          if [ "$rc" != 0 ]; then
+            echo "::error::ffmpeg install failed with exit code $rc"
+            exit 1
+          fi
+          /opt/homebrew/bin/ffmpeg -version >/dev/null
+          /opt/homebrew/bin/ffprobe -version >/dev/null
       - name: Reuse Cargo artifacts for sources both target dirs built
         run: python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" target/gpui-source-times.json "$RUNNER_TEMP/clippy-target/gpui-source-times.json"
       - name: Clippy and native tests
@@ -425,6 +452,8 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -504,7 +533,7 @@ jobs:
     name: GPUI lint (Windows)
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_windows_lint == 'true' }}
-    runs-on: blacksmith-16vcpu-ubuntu-2404
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 25
     env:
       CARGO_TERM_COLOR: never
@@ -570,7 +599,7 @@ jobs:
     name: GPUI Windows (x64) build
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_windows_tests == 'true' }}
-    runs-on: blacksmith-16vcpu-windows-2025
+    runs-on: blacksmith-8vcpu-windows-2025
     timeout-minutes: 60
     env:
       CARGO_TERM_COLOR: never
@@ -628,7 +657,7 @@ jobs:
     name: GPUI Windows (x64) shard ${{ matrix.shard }}
     needs: [plan, windows-build]
     if: ${{ !cancelled() && needs.windows-build.result == 'success' }}
-    runs-on: blacksmith-8vcpu-windows-2025
+    runs-on: windows-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -646,7 +675,7 @@ jobs:
         shell: pwsh
         run: |
           try {
-            Add-MpPreference -ExclusionPath @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP) -ExclusionProcess @("git.exe", "tar.exe", "zstd.exe") -ErrorAction Stop
+            Add-MpPreference -ExclusionPath @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP) -ExclusionProcess @("git.exe", "tar.exe", "zstd.exe", "python.exe") -ErrorAction Stop
           } catch {
             Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
           }
@@ -661,12 +690,29 @@ jobs:
         with:
           name: gpui-windows-tests
           path: ${{ runner.temp }}/gpui-windows-tests
+      - name: Map the build workspace path for compiled-in test paths
+        shell: pwsh
+        run: |
+          $manifest = Get-Content (Join-Path $env:RUNNER_TEMP "gpui-windows-tests/manifest.json") -Raw | ConvertFrom-Json
+          $buildRoot = [System.IO.Path]::GetFullPath($manifest.root).TrimEnd('\')
+          $here = [System.IO.Path]::GetFullPath($env:GITHUB_WORKSPACE).TrimEnd('\')
+          if ($buildRoot -ine $here) {
+            $parent = Split-Path -Parent $buildRoot
+            New-Item -ItemType Directory -Force -Path $parent | Out-Null
+            if (Test-Path -LiteralPath $buildRoot) { Remove-Item -LiteralPath $buildRoot -Force -Recurse }
+            New-Item -ItemType Junction -Path $buildRoot -Target $here | Out-Null
+            try { Add-MpPreference -ExclusionPath @($buildRoot) -ErrorAction Stop } catch {}
+          }
       - name: Tests and harnesses
         env:
           GPUI_ATTACHED_CAPTURE_DIR: ${{ runner.temp }}/gpui-attached-captures
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           REPORT: ${{ runner.temp }}/windows-${{ matrix.shard }}.json
         run: |
+          if ! command -v zstd >/dev/null 2>&1; then
+            choco install -y zstandard --no-progress >/dev/null
+            export PATH="/c/ProgramData/chocolatey/bin:$PATH"
+          fi
           args=(windows "$REPORT" --crates "$GPUI_CRATES" --harnesses "$HARNESSES" --shard "$SHARD" --archive "$RUNNER_TEMP/gpui-windows-tests")
           [ "$WINDOWS_CHECKS" = true ] && args+=(--gpui-windows-checks)
           python -I scripts/ci/gpui-tests.py "${args[@]}"

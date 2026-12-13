@@ -150,6 +150,20 @@ runs:
         else
           nohup bash "$GITHUB_ACTION_PATH/toolchain.sh" >/dev/null 2>&1 </dev/null &
         fi
+    - name: Start the Metal toolchain install
+      if: runner.os == 'macOS' && inputs.metal == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        log="$RUNNER_TEMP/metal-toolchain.log"
+        status="$RUNNER_TEMP/metal-toolchain.status"
+        rm -f "$log" "$status" "$status.part"
+        nohup bash -c '
+          rc=0
+          scripts/ci/metal-toolchain.sh >"$1" 2>&1 || rc=$?
+          printf "%s\n" "$rc" >"$2.part"
+          mv "$2.part" "$2"
+        ' metal-toolchain "$log" "$status" >/dev/null 2>&1 </dev/null &
     - id: cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
@@ -274,7 +288,22 @@ runs:
     - name: Metal toolchain
       if: runner.os == 'macOS' && inputs.metal == 'true'
       shell: bash
-      run: scripts/ci/metal-toolchain.sh
+      run: |
+        set -euo pipefail
+        log="$RUNNER_TEMP/metal-toolchain.log"
+        status="$RUNNER_TEMP/metal-toolchain.status"
+        deadline=$((SECONDS + 900))
+        until [ -f "$status" ] || (( SECONDS > deadline )); do sleep 1; done
+        [ -f "$log" ] && cat "$log"
+        if [ ! -f "$status" ]; then
+          echo "::error::The Metal toolchain install did not finish in 15 minutes"
+          exit 1
+        fi
+        rc=$(cat "$status")
+        if [ "$rc" != 0 ]; then
+          echo "::error::The Metal toolchain install failed with exit code $rc"
+          exit 1
+        fi
     - if: inputs.nextest == 'true'
       uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
       with:

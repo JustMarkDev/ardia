@@ -2,6 +2,7 @@ name: iOS
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: &ios
       - "packages/phone/ios/**"
       - "packages/phone/package.json"
@@ -35,7 +36,7 @@ permissions:
 
 concurrency:
   group: ios-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
@@ -84,15 +85,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          DRAFT: ${{ github.event.pull_request.draft }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
           set -o pipefail
           full=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             git rev-parse --verify HEAD^2 >/dev/null
+            draft=$DRAFT
             labels=$LABELS
-            [ "$GITHUB_RUN_ATTEMPT" = 1 ] || labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.labels[].name]')
+            if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+              draft=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .draft)
+              labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.labels[].name]')
+            fi
             case "$labels" in *'"full-ci"'* | *'"land"'*) full=true ;; *) full=false ;; esac
+            if [ "$draft" = true ] && [ "$full" = false ]; then
+              echo "::notice::iOS app and package checks skip a draft pull request. Marking it ready for review runs them; on a draft, add full-ci and re-run."
+              printf 'app=false\npackages=false\n' | tee -a "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
           IOS_FULL=$full scripts/ci/ios-changes.sh HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
 

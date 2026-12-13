@@ -98,8 +98,9 @@ test("the macOS jobs run unless the plan says they needn't, so a failed plan nev
   const step = text.match(/\n      - id: plan\n((?: {8}[^\n]*\n)+)/)?.[1] ?? "";
   assert.match(step, /\n          set -o pipefail\n/, "a failing plan fails the step");
   assert.match(step, /\n            git rev-parse --verify HEAD\^2 >\/dev\/null\n/, "a pull request diffs its merge commit");
-  assert.match(step, /\n            \[ "\$GITHUB_RUN_ATTEMPT" = 1 \] \|\| labels=\$\(gh api "repos\/\$GITHUB_REPOSITORY\/pulls\/\$PR" --jq '\[\.labels\[\]\.name\]'\)\n/, "a rerun reads the labels the pull request has now");
+  assert.match(step, /\n            if \[ "\$GITHUB_RUN_ATTEMPT" != 1 \]; then\n              draft=\$\(gh api "repos\/\$GITHUB_REPOSITORY\/pulls\/\$PR" --jq \.draft\)\n              labels=\$\(gh api "repos\/\$GITHUB_REPOSITORY\/pulls\/\$PR" --jq '\[\.labels\[\]\.name\]'\)\n            fi\n/, "a rerun reads the draft state and labels the pull request has now");
   assert.ok(step.includes(`case "$labels" in *'"full-ci"'* | *'"land"'*) full=true ;; *) full=false ;; esac`), "full-ci and land run both jobs");
+  assert.ok(step.includes(`if [ "$draft" = true ] && [ "$full" = false ]; then`), "draft pull requests skip macOS jobs unless labelled full-ci or land");
   assert.match(step, /\n          IOS_FULL=\$full scripts\/ci\/ios-changes\.sh HEAD\^1 HEAD \| tee -a "\$GITHUB_OUTPUT"\n/);
 });
 

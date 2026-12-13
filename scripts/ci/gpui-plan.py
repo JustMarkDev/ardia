@@ -539,7 +539,10 @@ def plan(packages, paths, full=False, changes=None):
     macos = workspace or gpui or "macos" in native or any(
         path.startswith(("crates/ardia-ui/", "crates/ardia-engine/", "crates/ardia-webkit/")) for path in shared
     )
-    bundle = full or any(only[path] in (None, "macos") and matches(path, MAC_BUNDLE) for path in paths)
+    bundle = full or any(
+        only[path] in (None, "macos") and not matches(path, ("*/tests/*",)) and matches(path, MAC_BUNDLE)
+        for path in paths
+    )
     windows = workspace or gpui or desktop_harness or "windows" in native
 
     def affected(inputs):
@@ -579,7 +582,7 @@ def plan(packages, paths, full=False, changes=None):
         "run_macos_bundle": bundle,
         "run_windows_lint": windows,
         "run_windows_tests": windows,
-        "macos_all_tests": full or (macos and not linux),
+        "macos_all_tests": macos and not linux,
         "macos_visual": full or any(path.startswith("crates/ardia-ui/") and only[path] in (None, "macos") for path in paths),
         "macos_attached": workspace or gpui or any(path.startswith("third_party/gpui/") and only[path] == "macos" for path in paths),
     }
@@ -608,7 +611,10 @@ def package_depth(platform, paths):
         build += ("crates/ardia-app/src/control_ops/windows.rs", "crates/ardia-app/src/hidden_windows.rs")
     relevant = [path for path in paths if platform_path(path) in (None, platform)]
     full = any(matches(path, release) for path in relevant)
-    return {"full": full, "build": full or any(platform_path(path) == platform or matches(path, build) for path in relevant)}
+    result = {"full": full, "build": full or any(platform_path(path) == platform or matches(path, build) for path in relevant)}
+    if platform == "linux":
+        result["arm64"] = any(path == "packages/ardiacore/prebuilt-engines-linux-arm64.tsv" for path in relevant)
+    return result
 
 
 def main():
@@ -625,7 +631,10 @@ def main():
         )
         paths = [os.fsdecode(path) for path in changed.split(b"\0") if path]
     if args.package:
-        print(json.dumps({"full": True, "build": True} if args.full else package_depth(args.package, paths)))
+        full_pkg = {"full": True, "build": True}
+        if args.package == "linux":
+            full_pkg["arm64"] = True
+        print(json.dumps(full_pkg if args.full else package_depth(args.package, paths)))
         return
     data = plan(cargo_packages(), paths, args.full, code_changes(args.base, paths) if args.base else {})
     print(json.dumps(data, indent=2))
