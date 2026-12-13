@@ -4313,6 +4313,10 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
 
 pub const STRIP_LABEL_FROM: f32 = 700.0;
 
+pub fn first_tab_clear_of_card(layout: &crate::window::layout::ChromeLayout, strip: Rect) -> f32 {
+    layout.card.x - strip.x + layout.frame.radius + FLARE
+}
+
 pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
     let frame = c
         .layout
@@ -4334,7 +4338,8 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
             crate::window::caption_buttons::Spot::Strip,
             frame,
         )
-    };
+    }
+    .max(first_tab_clear_of_card(c.layout, rect));
     let downloads = crate::sidebar::header::has_downloads(c);
     let fit = if rect.w < STRIP_LABEL_FROM {
         crate::sidebar::update_button::Fit::Icon
