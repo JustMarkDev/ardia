@@ -2,7 +2,7 @@ use ardia_state::model::EffectiveLayout;
 use ardia_state::omnibox::resolve_input;
 use ardia_state::settings::CommandBarPlacement;
 use ardia_state::splits::SplitSide;
-use ardia_state::windows::{CommandBarPlacementState, Popover, WindowKind};
+use ardia_state::windows::{CommandBarPlacementState, NewTabTarget, Popover, WindowKind};
 use ardia_state::{Action, BrowserState, TabId};
 use gpui::{ClipboardItem, Context, Window};
 
@@ -25,7 +25,7 @@ pub fn hero_shown_beside(
     back_new_tab: impl Fn(&TabId) -> bool,
 ) -> Option<TabId> {
     let shown = state.window(window)?;
-    if !shown.kind.shows_sidebar() {
+    if !shown.kind.shows_sidebar() || state.shown_peek(window).is_some() {
         return None;
     }
     let tab = state.active_tab(window)?;
@@ -300,7 +300,7 @@ impl BrowserWindowView {
                 Outcome::Stay
             }
             PanelMsg::Copying => {
-                let page = self.active_tab();
+                let page = self.page_focus_target();
                 if self
                     .panel
                     .copies_page_url(page.as_ref().map(|tab| tab.url.as_str()), cx)
@@ -402,7 +402,7 @@ impl BrowserWindowView {
                 self.dismiss_bar(window, cx);
                 match open {
                     ardia_state::omnibox::providers::ExtensionOpen::Action => {
-                        if let Some(tab) = self.active_tab() {
+                        if let Some(tab) = self.page_focus_target() {
                             self.host.extension_command(
                                 crate::host::ExtensionCommand::ExecuteAction {
                                     tab: tab.id.clone(),
@@ -425,7 +425,7 @@ impl BrowserWindowView {
             }
             Outcome::Bookmarklet(url) => {
                 self.dismiss_bar(window, cx);
-                if let Some(tab) = self.active_tab() {
+                if let Some(tab) = self.page_focus_target() {
                     self.host
                         .send(HostCommand::RunBookmarklet(tab.id.clone(), url));
                 }
@@ -452,12 +452,15 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let target = self.panel.new_tab.clone();
-        let hero = self.panel.is_hero();
         self.note_typed_redirect_chosen(&url);
         match disposition {
             Disposition::Current => {
-                if !hero {
+                let target = self.panel.new_tab.clone().or_else(|| {
+                    self.state
+                        .shown_peek(self.window_id.as_str())
+                        .map(|peek| NewTabTarget::Into(peek.tab_id.clone()))
+                });
+                if !self.panel.is_hero() {
                     self.close_panel(window, cx);
                 }
                 if let Some(loaded) =
@@ -478,13 +481,10 @@ impl BrowserWindowView {
                     return;
                 }
                 let shown = self.state.window(self.window_id.as_str()).cloned();
-                let kind = shown.as_ref().map_or(WindowKind::Main, |w| {
-                    if w.kind == WindowKind::Incognito {
-                        WindowKind::Incognito
-                    } else {
-                        WindowKind::Main
-                    }
-                });
+                let kind = match shown.as_ref().map(|w| w.kind) {
+                    Some(WindowKind::Incognito) => WindowKind::Incognito,
+                    _ => WindowKind::Main,
+                };
                 let profile = shown.map(|w| {
                     if w.profile_id.is_incognito() {
                         w.profile_id.incognito_original()
@@ -556,9 +556,7 @@ impl BrowserWindowView {
             }
         }
     }
-}
 
-impl BrowserWindowView {
     fn note_typed_redirect_chosen(&self, url: &str) {
         let Some(profile) = self
             .state

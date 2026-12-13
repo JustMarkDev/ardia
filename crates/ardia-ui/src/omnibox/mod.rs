@@ -317,10 +317,7 @@ fn window_actions(state: &BrowserState, window: Option<&str>) -> Vec<CommandActi
 }
 
 fn mute_actions(state: &BrowserState, window: &str) -> Vec<CommandAction> {
-    let tab = state
-        .shown_peek(window)
-        .and_then(|peek| state.tab(peek.tab_id.as_str()))
-        .or_else(|| state.active_tab(window));
+    let tab = state.shown_page(window);
     let Some(tab) = tab else {
         return Vec::new();
     };
@@ -1045,7 +1042,7 @@ impl CommandPanel {
             .and_then(|scope| scope.engine_id.as_ref())
             .and_then(|id| state.search_engines().into_iter().find(|e| &e.id == id));
         let bangs = Bangs::bundled().with_custom(&state.settings.custom_search_engines);
-        let active = state.active_tab(window.as_str());
+        let active = state.shown_page(window.as_str());
         let current_tab: Option<&TabId> = active.map(|t| &t.id).filter(|_| self.new_tab.is_none());
         let mut options = SuggestOptions::new(&default_engine, now);
         options.limit = SUGGESTION_LIMIT;

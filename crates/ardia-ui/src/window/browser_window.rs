@@ -655,7 +655,7 @@ impl BrowserWindowView {
     }
 
     pub(crate) fn find_target(&self) -> Option<Arc<Tab>> {
-        self.shown_peek_tab().or_else(|| self.active_tab())
+        self.page_focus_target()
     }
 
     pub(crate) fn reduce_motion(&self, cx: &App) -> bool {
@@ -2151,6 +2151,7 @@ impl BrowserWindowView {
 
     fn empty_card_takes_the_command_key(&self) -> bool {
         self.state.new_tab_opens_bar()
+            && self.state.shown_peek(self.window_id.as_str()).is_none()
             && self
                 .state
                 .window(self.window_id.as_str())
@@ -2230,7 +2231,11 @@ impl BrowserWindowView {
             cx.notify();
             return;
         }
-        let active = self.active_tab();
+        let active = if new_tab {
+            self.active_tab()
+        } else {
+            self.page_focus_target()
+        };
         let extension_home = active
             .as_ref()
             .and_then(|tab| self.host.extension_new_tab_page(&self.window_id, &tab.id));
@@ -2243,7 +2248,7 @@ impl BrowserWindowView {
             }
             _ => String::new(),
         });
-        let placement = if new_tab {
+        let placement = if new_tab || active.as_ref().is_some_and(|tab| tab.live.peek) {
             CommandBarPlacementState::Centred
         } else {
             chosen.unwrap_or_else(|| self.placement_for_active())
@@ -2283,6 +2288,7 @@ impl BrowserWindowView {
             state: request,
         });
         self.prepare_panel(initial, target, placement, window, cx);
+        self.peek_focus = self.shown_peek_focus();
         self.on_store(Topics::CHROME, window, cx);
     }
 
@@ -3428,11 +3434,8 @@ impl BrowserWindowView {
         self.refocus_page_restoring(FocusRestore::None, window, cx);
     }
 
-    fn page_focus_target(&self) -> Option<Arc<ardia_state::tabs::Tab>> {
-        self.state
-            .shown_peek(self.window_id.as_str())
-            .and_then(|peek| self.state.tab(peek.tab_id.as_str()).cloned())
-            .or_else(|| self.active_tab())
+    pub(crate) fn page_focus_target(&self) -> Option<Arc<Tab>> {
+        self.state.shown_page(self.window_id.as_str()).cloned()
     }
 
     fn refocus_page_restoring(
@@ -3746,12 +3749,23 @@ impl BrowserWindowView {
         .any(|handle| handle.is_focused(window))
     }
 
-    fn restore_focus_after_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self
-            .state
+    fn shown_peek_focus(&self) -> Option<(TabId, Option<TabId>)> {
+        self.state
             .shown_peek(self.window_id.as_str())
-            .map(|peek| (peek.tab_id.clone(), peek.source_tab_id.clone()));
+            .map(|peek| (peek.tab_id.clone(), peek.source_tab_id.clone()))
+    }
+
+    fn restore_focus_after_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.shown_peek_focus();
         let previous = std::mem::replace(&mut self.peek_focus, shown);
+        if previous != self.peek_focus
+            && self.panel.is_open()
+            && !self.panel.is_hero()
+            && self.panel.new_tab.is_none()
+        {
+            self.close_panel(window, cx);
+            return;
+        }
         if let Some((peek_tab, _)) = &self.peek_focus {
             let changed = previous
                 .as_ref()

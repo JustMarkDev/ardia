@@ -129,6 +129,15 @@ impl<'a> Harness<'a> {
         self.state().shown_peek(self.window.as_str()).is_some()
     }
 
+    fn show_preview(&mut self, url: &str) -> TabId {
+        self.open_peek(url, None, false);
+        self.state()
+            .shown_peek(self.window.as_str())
+            .expect("peek")
+            .tab_id
+            .clone()
+    }
+
     fn peek_phase(&mut self) -> PeekPhase {
         self.view(|v| v.peek_motion.motion().phase())
     }
@@ -1377,6 +1386,79 @@ fn the_mac_split_shortcuts_open_splits_through_the_keymap(cx: &mut TestAppContex
     let empty = h.active();
     h.keys("ctrl-shift-=");
     assert!(h.state().split_of(empty.as_str()).is_some());
+}
+
+#[gpui::test]
+fn peek_address_shortcut_selects_and_edits_only_the_preview(cx: &mut TestAppContext) {
+    for placement in ["field", "centred"] {
+        let mut h = Harness::open(cx);
+        h.act(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("commandBarPlacement", placement),
+            from_sync: false,
+        });
+        let source = h.new_tab("https://source.example/");
+        let url = "https://preview.example/story";
+        let peek = h.show_preview(url);
+        h.keys("cmd-l");
+        h.update(|v, w, cx| {
+            let input = v.panel.input.read(cx);
+            assert_eq!(input.text(), url);
+            assert_eq!(input.selection(), 0..url.len());
+            assert!(input.is_focused(w));
+            assert_eq!(v.panel.variant, crate::omnibox::Variant::Floating);
+        });
+        h.typed("https://edited.example/");
+        h.keys("enter");
+        assert!(h.peek_open());
+        assert_eq!(h.active(), source);
+        assert_eq!(
+            h.state().tab(source.as_str()).expect("source").url,
+            "https://source.example/"
+        );
+        assert_eq!(
+            h.state().tab(peek.as_str()).expect("peek").url,
+            "https://edited.example/"
+        );
+        assert!(h.host.calls().contains(&HostCall::BarLoad(peek)));
+    }
+}
+
+#[gpui::test]
+fn peek_address_shortcut_dismisses_back_to_the_preview_over_new_tab(cx: &mut TestAppContext) {
+    let mut h = Harness::open(cx);
+    h.keys("cmd-t");
+    let url = "https://preview.example/";
+    let peek = h.show_preview(url);
+    h.cmd("focusCommandBar");
+    assert_eq!(h.view(|v| v.panel.field_text()), url);
+    h.keys("escape");
+    assert!(h.peek_open());
+    assert!(!h.update(|v, w, cx| v.panel.input.read(cx).is_focused(w)));
+    h.keys("cmd-r");
+    assert!(h.host.calls().contains(&HostCall::Reload {
+        tab: peek,
+        hard: false
+    }));
+    h.keys("cmd-l cmd-w");
+    assert!(h.peek_open());
+    assert!(!h.view(|v| v.panel.is_open()));
+}
+
+#[gpui::test]
+fn peek_address_shortcut_does_not_leave_an_editor_on_the_source(cx: &mut TestAppContext) {
+    let mut h = Harness::open(cx);
+    let source = h.new_tab("https://source.example/");
+    h.show_preview("https://preview.example/");
+    h.keys("cmd-l");
+    h.typed("unfinished");
+    h.act(Action::ClosePeek {
+        window: h.window.clone(),
+    });
+    assert!(!h.peek_open());
+    assert!(!h.view(|v| v.panel.is_open()));
+    assert_eq!(h.active(), source);
+    h.keys("cmd-l");
+    assert_eq!(h.view(|v| v.panel.field_text()), "https://source.example/");
 }
 
 #[gpui::test]

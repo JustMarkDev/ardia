@@ -1680,6 +1680,9 @@ mod tests {
                 ("openSettings", "ctrl-,", "Ctrl+,"),
                 ("focusCommandBar", "ctrl-l", "Ctrl+L"),
                 ("copyUrl", "ctrl-shift-c", "Ctrl+Shift+C"),
+                ("reload", "ctrl-r", "Ctrl+R"),
+                ("closeTab", "ctrl-w", "Ctrl+W"),
+                ("openFile", "ctrl-o", "Ctrl+O"),
                 ("newWindow", "ctrl-n", "Ctrl+N"),
                 ("std:quit:", "ctrl-shift-q", "Ctrl+Shift+Q"),
             ] {
