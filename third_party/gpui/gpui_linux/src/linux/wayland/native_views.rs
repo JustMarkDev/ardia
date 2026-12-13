@@ -8,7 +8,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use gpui::{Bounds, Hsla, NativeViewId, PaintNativeView, Rgba, ScaledPixels, Scene, point};
+use gpui::{Bounds, Hsla, NativeViewId, PaintNativeView, Rgba, Scene, point};
 use gpui_util::ResultExt as _;
 use wayland_backend::client::ObjectId;
 use wayland_client::{
@@ -132,7 +132,8 @@ pub(crate) fn native_view_of_surface(
     owner_of(surface.as_ptr() as usize)
 }
 
-pub(crate) fn logical_rect(bounds: Bounds<ScaledPixels>, scale: f32) -> Option<Bounds<i32>> {
+#[cfg(test)]
+pub(crate) fn logical_rect(bounds: Bounds<gpui::ScaledPixels>, scale: f32) -> Option<Bounds<i32>> {
     gpui_wgpu::native_view_logical_rect(bounds, scale)
 }
 
@@ -140,23 +141,7 @@ pub(crate) fn native_view_frame(
     native_view: &PaintNativeView,
     scale: f32,
 ) -> Option<NativeViewFrame> {
-    placement_of(native_view.bounds, native_view.content_mask.bounds, scale)
-}
-
-fn placement_of(
-    bounds: Bounds<ScaledPixels>,
-    mask: Bounds<ScaledPixels>,
-    scale: f32,
-) -> Option<NativeViewFrame> {
-    let frame = logical_rect(bounds, scale)?;
-    let visible = logical_rect(bounds.intersect(&mask), scale)?;
-    if frame.size.width <= 0
-        || frame.size.height <= 0
-        || visible.size.width <= 0
-        || visible.size.height <= 0
-    {
-        return None;
-    }
+    let (frame, visible) = native_view.logical_placement(scale)?;
     Some(NativeViewFrame {
         frame,
         visible,
@@ -1199,7 +1184,7 @@ fn focus_notice(focused: Option<NativeViewId>, noticed: NativeViewId) -> FocusNo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::size;
+    use gpui::{ScaledPixels, size};
 
     #[test]
     fn a_focus_notice_for_the_focused_page_asks_the_engine_for_the_keyboard_again() {
@@ -1241,7 +1226,10 @@ mod tests {
         (page, mask): (Bounds<ScaledPixels>, Bounds<ScaledPixels>),
         scale: f32,
     ) -> Option<NativeViewFrame> {
-        placement_of(page, mask, scale)
+        let (id, hb) = (NativeViewId::for_test(1), gpui::HitboxId::placeholder());
+        let mask = gpui::ContentMask { bounds: mask };
+        let nv = PaintNativeView::new(id, hb, page, mask, Hsla::default());
+        super::native_view_frame(&nv, scale)
     }
 
     #[test]
@@ -2681,6 +2669,49 @@ mod tests {
         );
         assert!(logical_rect(bounds(f32::NAN, 0.0, 10.0, 10.0), 1.0).is_none());
     }
+
+    #[test]
+    fn held_resting_offset_keeps_logical_width_stable_across_fractional_shifts() {
+        let run = |x, w, mx, mw, shift, sc| {
+            let (id, hb) = (NativeViewId::for_test(1), gpui::HitboxId::placeholder());
+            let bounds_m = bounds(mx, 0., mw, 600.);
+            let mask = gpui::ContentMask { bounds: bounds_m };
+            let mut nv =
+                PaintNativeView::new(id, hb, bounds(x, 0., w, 600.), mask, Hsla::default());
+            nv.resting_offset = point(ScaledPixels(shift), ScaledPixels(0.));
+            nv.round_visible_clip = mw < w;
+            super::native_view_frame(&nv, sc).unwrap()
+        };
+        let ok = |f: NativeViewFrame, w: i32| {
+            let (fl, vl) = (f.frame.origin.x, f.visible.origin.x);
+            f.frame.size.width == w && fl <= vl && vl + f.visible.size.width <= fl + w
+        };
+        let settled = run(1031., 1003., 1031., 1003., 0., 1.5);
+        assert_eq!(settled.frame, rect(687, 0, 669, 400));
+        assert_eq!(run(778., 1003., 778., 752., 0., 1.5).frame.size.width, 668);
+        for x in [801., 778., 764., 757., 778., 801.] {
+            let f = run(x, 1003., x, x - 26., 1031. - x, 1.5);
+            assert!(ok(f, 669) && f.frame.origin.x == f.visible.origin.x);
+        }
+        let w0 = run(1030., 1003., 1030., 1003., 0., 1.5).frame.size.width;
+        assert_eq!(w0, 668);
+        for (x, mx, mw) in [
+            (778., 778., 752.),
+            (1029., 1029., 1002.),
+            (1028., 1029., 1002.),
+        ] {
+            assert!(ok(run(x, 1003., mx, mw, 1030. - x, 1.5), 668));
+        }
+        let vs = [
+            (1.75, 1., 52., 6., 51.),
+            (2.0, 1., 51., 0., 51.),
+            (3.0, 2., 50., 1., 49.),
+        ];
+        for (sc, vx, vw, mx, mw) in vs {
+            let want = run(vx, vw, vx, vw, 0., sc).frame.size.width;
+            assert!(ok(run(mx, vw, mx, mw, vx - mx, sc), want));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2878,6 +2909,30 @@ mod hole_tests {
             .filter(|&x| image.get_pixel(x, 30).0[3] == 0)
             .collect();
         assert_eq!(erased_columns, (6..66).collect::<Vec<_>>());
+        let (s, sc2) = (gpui::ScaledPixels, 1.75_f32);
+        let bx = |x, y, w, h| gpui::Bounds::new(gpui::point(s(x), s(y)), gpui::size(s(w), s(h)));
+        let (mut p2, mut sc_s) = (page, gpui::Scene::default());
+        p2.bounds = bx(6., 14., 52., 49.);
+        p2.content_mask.bounds = bx(6., 14., 51., 49.);
+        (p2.resting_offset, p2.round_visible_clip) = (gpui::point(s(-5.), s(0.)), true);
+        let pl = super::native_view_frame(&p2, sc2).unwrap();
+        assert_eq!((pl.frame.size.width, pl.visible.size.width), (29, 29));
+        let mut q = gpui::Quad::default();
+        (q.bounds, q.content_mask.bounds) = (background, background);
+        q.background = gpui::rgb(0x0000ff).into();
+        sc_s.insert_primitive(q);
+        sc_s.insert_primitive(p2);
+        sc_s.finish();
+        let (scale, shown) = (sc2, vec![p2.id]);
+        renderer.set_native_view_holes(Some(NativeViewHoles { scale, shown }));
+        let sz = gpui::size(gpui::DevicePixels(side), gpui::DevicePixels(side));
+        let img = renderer.render_scene_to_image(&sc_s, sz).unwrap();
+        let cols: Vec<_> = (0..img.width())
+            .filter(|&x| img.get_pixel(x, 30).0[3] == 0)
+            .collect();
+        let lo = (pl.visible.origin.x as f32 * sc2).ceil() as u32;
+        let hi = ((pl.visible.origin.x + pl.visible.size.width) as f32 * sc2).floor() as u32;
+        assert_eq!(cols, (lo..hi).collect::<Vec<_>>());
     }
 
     #[gpui::test]

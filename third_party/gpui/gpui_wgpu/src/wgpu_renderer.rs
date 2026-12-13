@@ -2617,21 +2617,7 @@ pub struct NativeViewHoles {
 }
 
 pub fn native_view_logical_rect(bounds: Bounds<ScaledPixels>, scale: f32) -> Option<Bounds<i32>> {
-    let scale = usable_scale(scale);
-    let edge = |value: f32| {
-        let logical = (value / scale).round();
-        logical
-            .is_finite()
-            .then(|| logical.clamp(i32::MIN as f32, i32::MAX as f32) as i32)
-    };
-    let left = edge(bounds.origin.x.0)?;
-    let top = edge(bounds.origin.y.0)?;
-    let right = edge((bounds.origin.x + bounds.size.width).0)?;
-    let bottom = edge((bounds.origin.y + bounds.size.height).0)?;
-    Some(Bounds {
-        origin: gpui::point(left, top),
-        size: gpui::size(right.saturating_sub(left), bottom.saturating_sub(top)),
-    })
+    gpui::PaintNativeView::logical_rect(bounds, scale)
 }
 
 fn usable_scale(scale: f32) -> f32 {
@@ -2642,18 +2628,18 @@ fn usable_scale(scale: f32) -> f32 {
     }
 }
 
-fn placed_device_rect(bounds: Bounds<ScaledPixels>, scale: f32) -> Option<Bounds<ScaledPixels>> {
-    let logical = native_view_logical_rect(bounds, scale)?;
-    let scale = usable_scale(scale);
-    let inward = |value: i32, round: fn(f32) -> f32| round(value as f32 * scale);
-    let left = inward(logical.origin.x, f32::ceil);
-    let top = inward(logical.origin.y, f32::ceil);
-    let right = inward(logical.origin.x + logical.size.width, f32::floor).max(left);
-    let bottom = inward(logical.origin.y + logical.size.height, f32::floor).max(top);
-    Some(Bounds {
-        origin: gpui::point(ScaledPixels(left), ScaledPixels(top)),
-        size: gpui::size(ScaledPixels(right - left), ScaledPixels(bottom - top)),
-    })
+fn inward_device_rect(r: Bounds<i32>, scale: f32) -> Bounds<ScaledPixels> {
+    let (sc, ox, oy) = (usable_scale(scale), r.origin.x, r.origin.y);
+    let (l, t) = ((ox as f32 * sc).ceil(), (oy as f32 * sc).ceil());
+    let (rw, rh) = (
+        ox.saturating_add(r.size.width),
+        oy.saturating_add(r.size.height),
+    );
+    let ri = (rw as f32 * sc).floor().max(l);
+    let b = (rh as f32 * sc).floor().max(t);
+    let o = gpui::point(ScaledPixels(l), ScaledPixels(t));
+    let s = gpui::size(ScaledPixels(ri - l), ScaledPixels(b - t));
+    Bounds::new(o, s)
 }
 
 pub(crate) fn native_view_erases(
@@ -2667,14 +2653,9 @@ pub(crate) fn native_view_erases(
                 .shown
                 .contains(&native_view.id)
                 .then(|| {
-                    let frame = placed_device_rect(native_view.bounds, holes.scale)?;
-                    let visible = placed_device_rect(
-                        native_view
-                            .bounds
-                            .intersect(&native_view.content_mask.bounds),
-                        holes.scale,
-                    )?;
-                    Some((frame, visible))
+                    let (f, v) = native_view.logical_placement(holes.scale)?;
+                    let sc = holes.scale;
+                    Some((inward_device_rect(f, sc), inward_device_rect(v, sc)))
                 })
                 .flatten();
             let (frame, visible) = placed.unwrap_or_default();

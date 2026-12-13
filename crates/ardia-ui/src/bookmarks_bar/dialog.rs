@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use super::BarCtx;
-use crate::content::split_view::pane_rects;
+use crate::content::split_view::visible_pane_rects;
 use crate::content::toolbar::lower_pane_bar;
 use crate::pages::bookmarks::{edits, model, resolved_url, tree_row};
 use crate::primitives::controls::{ButtonKind, PushButton};
@@ -106,7 +106,7 @@ fn active_pane(c: &Chrome) -> Option<PaneBar> {
     let active = c.active?;
     let split = c.state.split_of(active.id.as_str())?;
     let page = c.layout.page();
-    let (_, rect) = pane_rects(split, page.w, page.h, c.layout.frame.split_gap)
+    let (_, rect) = visible_pane_rects(c, split, page)
         .into_iter()
         .find(|(tab, _)| *tab == active.id)?;
     Some(PaneBar {
@@ -1126,6 +1126,7 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::split_view::pane_rects;
 
     #[test]
     fn editors_need_a_name_or_an_address() {

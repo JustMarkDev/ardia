@@ -367,6 +367,8 @@ struct Recorded {
     retiring_pages: HashMap<TabId, (usize, bool)>,
     resize_acks: HashMap<TabId, std::time::Duration>,
     devtools_layouts: HashMap<TabId, ardia_engine::DevToolsLayout>,
+    #[cfg(test)]
+    devtools_sizes: Vec<[f32; 2]>,
     page_focus_refused: std::collections::HashSet<TabId>,
     page_focus_asks: Vec<TabId>,
     pages_to_refocus: Vec<(WindowId, TabId)>,
@@ -965,6 +967,11 @@ impl MockUiHost {
             Some(latency) => recorded.resize_acks.insert(tab, latency),
             None => recorded.resize_acks.remove(&tab),
         };
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_devtools_sizes(&self) -> Vec<[f32; 2]> {
+        std::mem::take(&mut self.recorded.lock().devtools_sizes)
     }
 
     pub fn set_devtools_layout(&self, tab: TabId, layout: Option<ardia_engine::DevToolsLayout>) {
@@ -2066,6 +2073,8 @@ impl UiHost for MockUiHost {
         tab_id: TabId,
         _size: [f32; 2],
     ) -> Option<ardia_engine::DevToolsLayout> {
+        #[cfg(test)]
+        self.recorded.lock().devtools_sizes.push(_size);
         self.recorded.lock().devtools_layouts.get(&tab_id).copied()
     }
 

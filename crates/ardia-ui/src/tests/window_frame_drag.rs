@@ -1079,3 +1079,66 @@ fn an_address_press_whose_release_was_lost_never_moves_the_window_from_a_later_p
         "Little Ardia: a newer press elsewhere retires the address press"
     );
 }
+
+#[gpui::test]
+fn side_panel_slide_preserves_native_width_inside_linux_frame(cx: &mut TestAppContext) {
+    let _linux = DrawnAsLinux::on();
+    let _clock = super::support::SteppedClock::start();
+    for (frame, scale) in [(0, 2.0), (0, 1.5), (8, 1.5)] {
+        let browser = opened_as(
+            cx,
+            SettingsPatch::new()
+                .set("tabLayout", "top")
+                .set("pageFrame", frame),
+            gpui::Decorations::Client {
+                tiling: gpui::Tiling::default(),
+            },
+        );
+        cx.simulate_window_scale_factor_change(browser.handle.into(), scale);
+        browser.host.set_native_views(
+            browser.active(),
+            Some(super::support::handle_of(0x4500_0500)),
+            None,
+        );
+        let sample = |cx: &mut TestAppContext| {
+            browser.redraw(cx);
+            browser
+                .handle
+                .update(cx, |_, window, _| {
+                    let area = window.native_view_area().expect("rounded client frame");
+                    let scene = window.rendered_scene().flatten_groups();
+                    let page = scene.attached_native_views().next().expect("native page");
+                    let visible = page.bounds.intersect(&page.content_mask.bounds);
+                    let edge = |x| window.pixel_snap(x).scale(scale).0.round();
+                    assert!(visible.left().0 >= edge(area.left()));
+                    assert!(visible.right().0 <= edge(area.right()));
+                    page.layout_size.width.0
+                })
+                .expect("open")
+        };
+        let closed = sample(cx);
+        for open in [true, false] {
+            super::interactive_motion::set_side_panel_open(&browser, open);
+            let _ = sample(cx);
+            for ms in [16, 40, 60] {
+                crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(ms));
+                assert_eq!(
+                    sample(cx),
+                    closed,
+                    "frame={frame} scale={scale} open={open}"
+                );
+            }
+            crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(60));
+            let settled = sample(cx);
+            assert!(if open {
+                settled < closed
+            } else {
+                settled == closed
+            });
+        }
+        browser
+            .handle
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("open");
+    }
+}
