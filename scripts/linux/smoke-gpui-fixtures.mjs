@@ -235,7 +235,7 @@ if (args.includes("button3")) {
 `);
 }
 
-function fakeWtype(dir, { times = 1, lateClick = false, deafChrome = false, fullScreen = "fills", stuckFullScreen = false, screenLagMs = 0 } = {}) {
+function fakeWtype(dir, { times = 1, dropTail = 0, lateClick = false, deafChrome = false, fullScreen = "fills", stuckFullScreen = false, screenLagMs = 0 } = {}) {
   return script(join(dir, "wtype"), `import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(join(dir, "wtype.log"))}, JSON.stringify({ args, wayland: process.env.WAYLAND_DISPLAY, runtime: process.env.XDG_RUNTIME_DIR }) + "\\n");
@@ -276,11 +276,17 @@ if (args.includes("-M")) {
   if (!${deafChrome}) writeFileSync(${JSON.stringify(join(dir, "chrome-keys"))}, args.join(" "));
   process.exit(0);
 }
-const text = args.at(-1).repeat(${times});
+if (args.at(-1) !== "-") throw new Error("missing keyboard hold");
+const released = new Promise((resolve) => process.stdin.on("end", resolve).resume());
+const requested = args.at(-2);
+const text = requested.repeat(${times});
 const origin = readFileSync(${JSON.stringify(join(dir, "page-origin"))}, "utf8");
-for (let index = 0; index < text.length; index += 1) {
+for (let index = 0; index < text.length - ${dropTail}; index += 1) {
+  if (index === requested.length) await released;
+  if (index < requested.length && process.stdin.readableEnded) throw new Error("keyboard released before input acknowledgement");
   await fetch(origin + "/event?type=input&value=" + encodeURIComponent(text.slice(0, index + 1)) + "&seq=" + (100 + index));
 }
+await released;
 if (${lateClick}) setTimeout(() => fetch(origin + "/event?type=click&count=2&seq=900"), 200);
 `);
 }

@@ -574,12 +574,18 @@ export function clientEnv(sway, base = process.env) {
   return env;
 }
 
-function runTool(command, args, env, what, timeout = 30_000) {
+function runTool(command, args, env, what, timeout = 30_000, holdUntil) {
   return new Promise((resolvePromise, rejectPromise) => {
     let stdout = "";
     let stderr = "";
-    const child = spawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, args, { env, stdio: [holdUntil ? "pipe" : "ignore", "pipe", "pipe"] });
     const timer = setTimeout(() => child.kill("SIGKILL"), timeout);
+    let holdError;
+    if (holdUntil) {
+      holdUntil(() => child.exitCode !== null || child.signalCode !== null).catch((error) => {
+        holdError = error;
+      }).finally(() => child.stdin.end());
+    }
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
@@ -594,6 +600,7 @@ function runTool(command, args, env, what, timeout = 30_000) {
     });
     child.on("close", (code, signal) => {
       clearTimeout(timer);
+      if (holdError) return rejectPromise(holdError);
       if (code === 0) return resolvePromise(stdout);
       const said = stderr.trim() ? `: ${stderr.trim().split(/\r?\n/).slice(-3).join(" | ")}` : "";
       rejectPromise(new Error(`${what}: ${command} ${args.join(" ")} ${signal ? `was stopped by ${signal} after ${timeout} ms` : `exited ${code}`}${said}`));
@@ -1151,11 +1158,11 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
     if (clicks !== 1) throw new Error(`pointer: one swaymsg click at (${x},${y}) reached the page ${clicks} times`);
     results.push(`PASS  pointer: swaymsg clicked the page's field at (${x},${y}) through the seat's cursor and the page counted exactly 1 click`);
 
-    await runTool(tools.wtype ?? "wtype", ["-s", "1000", "-d", "30", TYPED_TEXT], env, "wtype", 60_000);
     const typed = () => server.events("input").at(-1)?.value;
-    await waitUntil(() => typed() === TYPED_TEXT || (typed() ?? "").length > TYPED_TEXT.length, tools.stageTimeoutMs ?? 15_000, `the page to see '${TYPED_TEXT}' typed`, exited).catch((error) => {
+    const received = (finished) => waitUntil(() => finished() || typed() === TYPED_TEXT || (typed() ?? "").length > TYPED_TEXT.length, tools.stageTimeoutMs ?? 15_000, `the page to see '${TYPED_TEXT}' typed`, exited).catch((error) => {
       throw new Error(`keyboard: ${error.message} (it holds '${typed() ?? ""}')`);
     });
+    await runTool(tools.wtype ?? "wtype", ["-s", "1000", "-d", "30", TYPED_TEXT, "-"], env, "wtype", 60_000, received);
     await waitTick(500);
     const inputs = server.events("input");
     if (typed() !== TYPED_TEXT) throw new Error(`keyboard: wtype typed '${TYPED_TEXT}' once, but the field holds '${typed()}'`);

@@ -1500,25 +1500,9 @@ fn divider_handle(
         } else {
             CursorStyle::ResizeUpDown
         })
-        .child(
-            div()
-                .id(("split-handle-mark", key))
-                .w(px(if vertical {
-                    HANDLE_THICKNESS
-                } else {
-                    HANDLE_LENGTH
-                }))
-                .h(px(if vertical {
-                    HANDLE_LENGTH
-                } else {
-                    HANDLE_THICKNESS
-                }))
-                .rounded_full()
-                .bg(mark)
-                .opacity(0.0)
-                .group_hover(group.clone(), |style| style.opacity(HANDLE_HOVER_OPACITY))
-                .group_active(group, |style| style.opacity(HANDLE_DRAG_OPACITY)),
-        )
+        .child(super::slots::divider_mark(
+            c, &split.id, divider, key, group, mark,
+        ))
         .on_click(move |event, window, cx| {
             let target = format!("split-handle:{}:{key}", even_split.id.as_str());
             if crate::click_chain::click(&target, event, window) != 2 {

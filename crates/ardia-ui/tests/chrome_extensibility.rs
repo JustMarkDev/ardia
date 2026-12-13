@@ -30,6 +30,10 @@ use gpui::{
 use serde_json::json;
 
 mod common;
+#[path = "chrome_extensibility/sidebar.rs"]
+mod sidebar_slots;
+#[path = "chrome_extensibility/surfaces.rs"]
+mod surface_slots;
 
 use common::{Opened, handle_of, owner_of};
 
@@ -1196,7 +1200,8 @@ fn a_plugin_chord_reaches_its_plugin_while_a_native_page_holds_keyboard_focus(
         ardia_ui::keybindings::plugins::set_command_sink(
             Some(std::rc::Rc::new(
                 move |owner: &str, command: &str, _: &mut gpui::App| {
-                    seen.lock().push((owner.to_owned(), command.to_owned()))
+                    seen.lock().push((owner.to_owned(), command.to_owned()));
+                    true
                 },
             )),
             cx,
@@ -1275,7 +1280,8 @@ fn a_key_after_a_finished_plugin_prefix_stays_with_the_focused_page(cx: &mut Tes
         ardia_ui::keybindings::plugins::set_command_sink(
             Some(std::rc::Rc::new(
                 move |_: &str, command: &str, _: &mut gpui::App| {
-                    seen.lock().push(command.to_owned())
+                    seen.lock().push(command.to_owned());
+                    true
                 },
             )),
             cx,
@@ -3419,3 +3425,6 @@ fn a_footer_view_cannot_paint_outside_the_footer_while_the_profile_name_still_ca
     cx.update(|cx| assert!(mount.dispose(cx)));
     opened.settle(cx);
 }
+
+#[path = "chrome_extensibility/customization.rs"]
+mod customization;

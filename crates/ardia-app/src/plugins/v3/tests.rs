@@ -26,7 +26,7 @@ struct StoreEnv {
     changed: AtomicUsize,
     stall: Mutex<Option<String>>,
     stalled: AtomicBool,
-    hold_changes: AtomicBool,
+    held_until: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     held_change: AtomicBool,
 }
 
@@ -98,9 +98,10 @@ impl V3Env for StoreEnv {
 
     fn changed(&self) {
         self.changed.fetch_add(1, Ordering::Relaxed);
-        while self.hold_changes.load(Ordering::Acquire) {
+        let held_until = self.held_until.lock().take();
+        if let Some(release) = held_until {
             self.held_change.store(true, Ordering::Release);
-            std::thread::sleep(Duration::from_millis(5));
+            let _ = release.recv();
         }
     }
 
@@ -167,7 +168,7 @@ impl World {
             changed: AtomicUsize::new(0),
             stall: Mutex::new(None),
             stalled: AtomicBool::new(false),
-            hold_changes: AtomicBool::new(false),
+            held_until: Mutex::new(None),
             held_change: AtomicBool::new(false),
         });
         let sink = Arc::new(Recorded::default());
@@ -697,7 +698,8 @@ fn bound_shortcuts_dispatch_from_live_key_input_and_release_with_the_plugin(
         set_command_sink(
             Some(std::rc::Rc::new(
                 move |owner: &str, command: &str, _: &mut gpui::App| {
-                    seen.lock().push((owner.to_owned(), command.to_owned()))
+                    seen.lock().push((owner.to_owned(), command.to_owned()));
+                    true
                 },
             )),
             cx,
@@ -1053,23 +1055,16 @@ fn removing_the_installed_copy_stops_a_runtime_even_when_a_dev_copy_matches() {
 #[test]
 fn closing_never_deadlocks_on_a_folder_change_that_is_still_being_handled() {
     let world = World::new();
+    let dir = world.plugin("poke", manifest("poke", json!({})), &[("main.ts", "")]);
     world.manager.watch_folders();
-    world.env.hold_changes.store(true, Ordering::Release);
-    let deadline = Instant::now() + WAIT;
-    let mut round = 0;
-    while !world.env.held_change.load(Ordering::Acquire) {
-        assert!(
-            Instant::now() < deadline,
-            "the folder watcher never reported a change"
-        );
-        world.plugin(
-            &format!("poke{round}"),
-            manifest(&format!("poke{round}"), json!({})),
-            &[("main.ts", "")],
-        );
-        round += 1;
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    assert!(world.manager.folder_watcher().unwrap().watching());
+    let (release, hold) = std::sync::mpsc::channel();
+    *world.env.held_until.lock() = Some(hold);
+    crate::folder_watch::write_until_seen(
+        |touch| std::fs::write(dir.join("main.ts"), touch.to_string()).unwrap(),
+        || world.env.held_change.load(Ordering::Acquire),
+        "watcher handling a plugin change",
+    );
     let manager = Arc::clone(&world.manager);
     let (closed, closing) = std::sync::mpsc::channel();
     let started = Instant::now();
@@ -1077,8 +1072,14 @@ fn closing_never_deadlocks_on_a_folder_change_that_is_still_being_handled() {
         manager.shutdown();
         let _ = closed.send(());
     });
-    std::thread::sleep(Duration::from_millis(100));
-    world.env.hold_changes.store(false, Ordering::Release);
+    while world.manager.folder_watcher().is_some() {
+        assert!(
+            started.elapsed() < super::manager::SHUTDOWN_BUDGET,
+            "shutdown never detached the folder watcher"
+        );
+        std::thread::yield_now();
+    }
+    drop(release);
     assert!(
         closing
             .recv_timeout(super::manager::SHUTDOWN_BUDGET + Duration::from_secs(2))
@@ -2263,4 +2264,83 @@ void run();
     let state = store.snapshot();
     assert_eq!(state.tabs[&placed[0]].window_id, world.window);
     assert!(!state.windows[&little].tab_ids.contains(&placed[0]));
+}
+
+#[test]
+fn a_plugin_discovers_slots_and_registers_one_group_without_changing_other_headers() {
+    let world = World::new();
+    world.plugin(
+        "chrome-demo",
+        manifest("chrome-demo", json!({"chrome":true})),
+        &[
+            (
+                "main.ts",
+                r#"
+import { slots, registerSlot } from "ardia/chrome";
+import { set } from "ardia/storage";
+const catalog = slots();
+registerSlot({slot:"sidebar.groupRow",key:"reading",view:"header.tsx"});
+set("catalog",catalog);
+"#,
+            ),
+            (
+                "header.tsx",
+                "export default function Header(){return <div>Reading</div>}",
+            ),
+        ],
+    );
+    world.approve("chrome-demo");
+    let catalog = world.wait_for_storage("chrome-demo", "catalog");
+    let entries = catalog.as_array().unwrap();
+    assert_eq!(entries.len(), ardia_ui::chrome_slots::SlotId::ALL.len());
+    assert!(entries.contains(&json!({"slot":"sidebar.groupRow","keyed":true,"layout":"row"})));
+    assert!(entries.contains(&json!({"slot":"window.root","keyed":false,"layout":"layers"})));
+    assert!(world.sink.take().iter().any(|op|matches!(op,UiOp::Slot(mount,_) if mount.key.as_deref()==Some("reading") && mount.slot==ardia_ui::chrome_slots::SlotId::SidebarGroupRow)));
+}
+
+#[test]
+fn action_discovery_and_replacement_use_the_owning_declared_command() {
+    let world = World::new();
+    let mut plugin = manifest("reader", json!({"chrome":true,"uiOverrides":true}));
+    plugin["contributes"] = json!({"commands":[{"id":"reader.refresh","title":"Refresh"}]});
+    world.plugin(
+        "reader",
+        plugin,
+        &[(
+            "main.ts",
+            r#"
+import { actions, bindAction } from "ardia/chrome";
+import { set } from "ardia/storage";
+bindAction("drop.group","reader.refresh","replace");
+bindAction("drop.group","reader.missing","replace").catch(()=>set("discovered",actions()));
+"#,
+        )],
+    );
+    world.approve("reader");
+    let events = world.wait_for_storage("reader", "discovered");
+    let events = events.as_array().unwrap();
+    assert!(events.contains(&json!("drop.group")));
+    assert!(!events.contains(&json!(ardia_state::commands::Command::Quit.id())));
+    let bindings = world
+        .sink
+        .take()
+        .into_iter()
+        .filter_map(|op| match op {
+            UiOp::ActionHook {
+                owner,
+                event,
+                binding,
+                ..
+            } => Some((owner, event, binding)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        bindings,
+        vec![(
+            "plugin:reader".into(),
+            "drop.group".into(),
+            Some(("reader.refresh".into(), true))
+        )]
+    );
 }

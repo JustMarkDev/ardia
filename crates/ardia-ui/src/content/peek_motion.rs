@@ -58,7 +58,7 @@ impl PeekSpring {
         if dt <= 0.0 || self.response <= 0.0 {
             return;
         }
-        let w = 2.0 * std::f64::consts::PI / self.response;
+        let w = 2.0 * std::f64::consts::PI / ardia_theme::plugin_style::response(self.response);
         let d0 = self.value - self.target;
         let v0 = self.velocity;
         let decay = (-w * dt).exp();

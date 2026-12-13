@@ -63,7 +63,10 @@ pub fn slot_mount(ctx: &Arc<PluginCtx>, options: &Map<String, Value>) -> Result<
         .and_then(Value::as_i64)
         .unwrap_or(0)
         .clamp(-1000, 1000) as i32;
+    let key = super::super::manifest::slot_key(Some(slot), options.get("key"))?;
+    super::super::manifest::check_page(&ctx.id, slot, mode, key.as_deref())?;
     Ok(SlotMount {
+        key,
         view: view_of(ctx, options)?,
         slot,
         mode,
@@ -97,6 +100,7 @@ pub fn dock_mount(ctx: &Arc<PluginCtx>, options: &Map<String, Value>) -> Result<
 }
 
 pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
+    let action_ctx = Arc::clone(ctx);
     let slot_ctx = Arc::clone(ctx);
     let dock_ctx = Arc::clone(ctx);
     let drop_ctx = Arc::clone(ctx);
@@ -104,12 +108,66 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
     let notify_ctx = Arc::clone(ctx);
     HostModule::new(MODULE)
         .doc("Adds views to Ardia's chrome slots and dock rails, and shows notifications.")
+        .sync_fn("actions", Signature::new().returns("string[]"), |_| {
+            use ardia_ui::plugins::hooks;
+            let commands = ardia_state::commands::COMMANDS.iter()
+                .map(|spec| spec.command.id())
+                .filter(|id| hooks::supported(id));
+            Ok(json!(commands.chain(hooks::GESTURES.iter().copied()).collect::<Vec<_>>()))
+        })
+        .async_fn(
+            "bindAction",
+            Signature::new()
+                .param("event", "string")
+                .param("command", "string | null")
+                .opt_param("mode", "'observe' | 'replace'")
+                .returns("boolean"),
+            move |args, responder| {
+                if !action_ctx.alive() {
+                    return responder.reject(STOPPED);
+                }
+                if !action_ctx.manifest.capabilities.chrome {
+                    return responder.reject("Action hooks require capabilities.chrome");
+                }
+                let Ok(event) = text_arg(&args, 0, "event") else {
+                    return responder.reject("Expected an action id");
+                };
+                let binding = match args.get(1) {
+                    Some(Value::Null) => None,
+                    Some(Value::String(command)) if action_ctx.manifest.commands.iter().any(|entry| entry.id == *command) => {
+                        let replace = match args.get(2) {
+                            None => false,
+                            Some(Value::String(mode)) if mode == "observe" => false,
+                            Some(Value::String(mode)) if mode == "replace" && action_ctx.manifest.capabilities.ui_overrides && action_ctx.effective.ui_overrides => true,
+                            _ => return responder.reject("Expected observe or replace with UI Overrides"),
+                        };
+                        Some((command.clone(), replace))
+                    }
+                    _ => return responder.reject("Expected a declared plugin command or null"),
+                };
+                action_ctx.ui.send(UiOp::ActionHook {
+                    owner: action_ctx.owner(),
+                    event,
+                    binding,
+                    live: Some(Arc::downgrade(&action_ctx)),
+                    reply: responder,
+                });
+            },
+        )
+        .sync_fn(
+            "slots",
+            Signature::new().returns("{ slot: string; keyed: boolean; layout: 'layers' | 'row' | 'column' }[]"),
+            |_| Ok(Value::Array(SlotId::ALL.iter().map(|slot| json!({
+                "slot": slot.as_str(), "keyed": slot.accepts_key(),
+                "layout": if slot.layered() { "layers" } else if slot.horizontal() { "row" } else { "column" }
+            })).collect())),
+        )
         .async_fn(
             "registerSlot",
             Signature::new()
                 .param(
                     "options",
-                    "{ slot: string; mode?: \"prepend\" | \"append\" | \"wrap\" | \"replace\"; view: string; export?: string; props?: unknown; priority?: number }",
+                    "{ slot: string; key?: string; mode?: \"prepend\" | \"append\" | \"wrap\" | \"replace\"; view: string; export?: string; props?: unknown; priority?: number }",
                 )
                 .returns("number"),
             move |args, responder| {

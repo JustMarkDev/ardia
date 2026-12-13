@@ -42,6 +42,7 @@ pub mod pin_share;
 pub mod pin_tables;
 pub mod platform_copy;
 pub mod plist;
+pub mod plugin_pages;
 pub mod profile_circles;
 pub mod profiles;
 pub mod saved_layout;

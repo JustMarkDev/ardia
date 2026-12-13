@@ -465,6 +465,7 @@ impl V3Env for CoordinatorV3Env {
 
     fn theme_overlay(&self, overlay: Option<ardia_theme::plugin_overlay::Overlay>) {
         if ardia_theme::plugin_overlay::set_overlay(overlay) {
+            crate::config_theme::publish_font_and_symbols();
             self.with(|c| {
                 c.theme_stale();
                 c.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);

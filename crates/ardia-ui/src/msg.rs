@@ -10,6 +10,7 @@ use crate::settings::rows::Pane;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuTarget {
+    Page(TabId),
     App,
     SidebarOverflow,
     StripOverflow,

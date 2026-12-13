@@ -12,7 +12,7 @@ pub const CHANGED: &str = "changed";
 pub const UI_OVERRIDES_OFF: &str =
     "turn on UI Overrides for this plugin in Settings › Plugins to change Ardia's theme";
 
-const OVERRIDE_TS: &str = "string | null | { mode?: \"light\" | \"dark\" | \"any\"; tokens?: Record<string, string | number>; glass?: { intensity?: number; tint?: string }; backdrop?: { tint?: string; grain?: number; shadow?: number } }";
+const OVERRIDE_TS: &str = "string | null | { mode?: \"light\" | \"dark\" | \"any\"; tokens?: Record<string, string | number>; type?: { family?: string; mono?: string; scale?: number; sizes?: Record<string, number>; weights?: Record<string, number | string> }; metrics?: { rowHeight?: number; rowGap?: number; pinnedHeight?: number; sidebarWidth?: number; radius?: Record<string, number> }; layout?: { hide?: string[]; addressField?: 'top' | 'bottom'; newTab?: 'top' | 'bottom' }; icons?: Record<string, string>; spacingScale?: number; motion?: { durationScale?: number; responseScale?: number; dampingScale?: number }; glass?: { intensity?: number; tint?: string }; backdrop?: { tint?: string; grain?: number; shadow?: number } }";
 
 pub fn resolve(
     pillars: &Pillars,

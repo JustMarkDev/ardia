@@ -447,7 +447,7 @@ fn read_themes(contributes: &Map<String, Value>, problems: &mut Vec<String>) -> 
                 problems,
             );
             let mut spec = Map::new();
-            for key in ["mode", "tokens", "glass", "backdrop"] {
+            for key in super::themes::OVERRIDE_KEYS {
                 if let Some(value) = item.get(key) {
                     spec.insert(key.to_owned(), value.clone());
                 }

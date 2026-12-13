@@ -221,7 +221,7 @@ fn plugin_setting(dark: &str, light: &str) -> crate::plugin_overlay::Overlay {
     let text = json!({"dark": {"panel": dark}, "light": {"panel": light}}).to_string();
     crate::plugin_overlay::Overlay {
         roles: parse_theme_file("p.json", &text).roles.expect("roles"),
-        radii: Vec::new(),
+        ..Default::default()
     }
 }
 

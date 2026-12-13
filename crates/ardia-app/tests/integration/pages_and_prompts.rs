@@ -654,6 +654,11 @@ fn internal_pages_never_reach_the_engine() {
         "going back reuses the page"
     );
 
+    let progress = "ardia://plugin/reading/progress";
+    let plugin = h.open(&window, progress);
+    assert_eq!(h.url(&plugin), progress);
+    assert_eq!(h.engine.tab_info(h.live(&plugin)).unwrap().url, "");
+
     let bookmarks = h.open(&window, "ardia://bookmarks");
     assert_eq!(h.url(&bookmarks), "ardia://bookmarks");
     assert_eq!(

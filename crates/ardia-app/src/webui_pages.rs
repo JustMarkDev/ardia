@@ -52,6 +52,9 @@ pub fn webui_page(url: &str) -> Option<String> {
     let rest = &url[scheme_end + 3..];
     let host_end = segment_end(rest);
     let host = page_name(&rest[..host_end])?;
+    if host.eq_ignore_ascii_case("plugin") {
+        return Some("plugin".into());
+    }
     let second = rest[host_end..]
         .strip_prefix('/')
         .and_then(|after| page_name(&after[..segment_end(after)]));
@@ -67,6 +70,7 @@ fn valid_page_value(page: &str) -> bool {
     let first = parts.next().and_then(page_name);
     let second = parts.next();
     first.is_some()
+        && !(first == Some("plugin") && second.is_some())
         && parts.next().is_none()
         && second.is_none_or(|second| page_name(second).is_some())
         && page.bytes().all(|b| !b.is_ascii_uppercase())
@@ -440,6 +444,11 @@ mod tests {
             Some("settings")
         );
         assert_eq!(webui_page("ardia://history").as_deref(), Some("history"));
+        assert_eq!(
+            webui_page("ardia://PLUGIN/reading/progress").as_deref(),
+            Some("plugin")
+        );
+        assert!(read_pages("plugin/reading@100").is_empty());
         assert_eq!(webui_page("ardia://newtab/").as_deref(), Some("newtab"));
         assert_eq!(
             webui_page("chrome://net-internals#dns").as_deref(),

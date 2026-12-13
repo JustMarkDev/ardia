@@ -11,6 +11,7 @@ mod screens;
 pub mod section_pager;
 pub mod setup_code;
 mod setup_screen;
+mod slots;
 pub mod source;
 pub mod tour;
 
@@ -1396,35 +1397,6 @@ impl OnboardingWindowView {
             )
             .into_any_element()
     }
-
-    fn header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let ink = self.ink();
-        let cancel = self.listen(cx, |this, window, cx| this.cancel(window, cx));
-        div()
-            .h(px(TITLE_BAR))
-            .flex_none()
-            .px(px(COLUMN_PAD))
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_end()
-            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                crate::sidebar::header::move_window_natively(window)
-            })
-            .when(self.flow.redo, |this| {
-                this.child(
-                    div()
-                        .id("onboarding-cancel")
-                        .cursor_pointer()
-                        .text_size(px(crate::primitives::tokens::type_size::body()))
-                        .text_color(ink.subtitle)
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cancel)
-                        .child(crate::i18n::t("Cancel")),
-                )
-            })
-            .into_any_element()
-    }
 }
 
 pub fn ease_out_cubic(t: f32) -> f32 {
@@ -1441,6 +1413,7 @@ pub fn ease_in_out_quad(t: f32) -> f32 {
 
 impl Render for OnboardingWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::chrome_slots::sync_thread(cx);
         crate::sidebar::motion_clock::note_still(cx.reduce_motion());
         crate::profiled::profiled_root(
             ardia_profile::FrameSlot::Onboarding,
@@ -1502,7 +1475,7 @@ impl OnboardingWindowView {
         let flow_cx = self.context();
         self.selected_preview = None;
         let header = self.header(cx);
-        let stack = self.section_stack(&flow_cx, window, cx);
+        let stack = slots::questions(self.flow.step, self.section_stack(&flow_cx, window, cx));
         if std::mem::take(&mut self.wants_frame) {
             window.request_animation_frame();
         }

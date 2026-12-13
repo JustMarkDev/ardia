@@ -289,9 +289,10 @@ impl Pushed {
 pub fn install_ui(cx: &mut gpui::App, coordinator: &Arc<AppCoordinator>) {
     let firing = Arc::downgrade(coordinator);
     let fired: ui::CommandFired = Arc::new(move |owner, command| {
-        if let Some(manager) = firing.upgrade().and_then(|c| c.plugins_v3()) {
-            manager.fire(owner, command);
-        }
+        firing
+            .upgrade()
+            .and_then(|c| c.plugins_v3())
+            .is_some_and(|manager| manager.fire(owner, command))
     });
     ui::install(
         cx,

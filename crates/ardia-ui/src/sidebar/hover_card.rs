@@ -969,9 +969,9 @@ fn card_for(c: &Chrome, tab: &Arc<Tab>) -> Option<AnyElement> {
         None => {
             let measured = with_state(key, |s| s.card);
             let origin = [x / scale, y / scale];
-            let panel_frame =
-                crate::sidebar::peek_backdrop::measured_panel(measured, origin, width);
-            sidebar_surface(panel, c, panel_frame, tab_card(c, tab))
+            let frame = super::peek_backdrop::measured_panel(measured, origin, width);
+            let body = crate::chrome_surfaces::hover(c, &tab.id, tab_card(c, tab));
+            sidebar_surface(panel, c, frame, body)
         }
     };
     let animated = FadingCard {

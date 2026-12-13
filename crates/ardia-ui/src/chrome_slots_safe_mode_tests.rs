@@ -18,6 +18,7 @@ fn an_armed_chord_timer_never_fires_once_safe_mode_latches(cx: &mut TestAppConte
         set_command_sink(
             Some(Rc::new(move |_: &str, command: &str, _: &mut App| {
                 log.borrow_mut().push(command.to_owned());
+                true
             })),
             cx,
         );

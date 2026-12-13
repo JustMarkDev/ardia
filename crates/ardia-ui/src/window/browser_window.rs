@@ -128,6 +128,7 @@ pub struct BrowserWindowView {
     pub(crate) emit: Emit,
     pub(crate) focus: FocusHandle,
     pub(crate) switcher_took_page_focus: bool,
+    pub(crate) thumbnail_visible: std::cell::Cell<bool>,
     pub(crate) switcher_modifiers: ardia_state::shortcuts::Modifiers,
     pub(crate) panel: CommandPanel,
     pub(crate) find_input: Entity<TextInput>,
@@ -225,7 +226,9 @@ impl Focusable for BrowserWindowView {
 fn recovery_interceptor(window: &Window, cx: &mut Context<BrowserWindowView>) -> Subscription {
     let me = window.window_handle().window_id();
     cx.intercept_keystrokes(move |event, window, cx| {
-        if event.is_held || window.window_handle().window_id() != me || !crate::chrome_slots::any()
+        if event.is_held
+            || window.window_handle().window_id() != me
+            || !(crate::chrome_slots::any() || crate::plugins::hooks::active(cx))
         {
             return;
         }
@@ -517,6 +520,7 @@ impl BrowserWindowView {
             emit,
             focus,
             switcher_took_page_focus: false,
+            thumbnail_visible: std::cell::Cell::new(false),
             switcher_modifiers: ardia_state::shortcuts::Modifiers::NONE,
             panel,
             find_input,
@@ -839,14 +843,7 @@ impl BrowserWindowView {
         {
             self.retry_commit_refocus_after_menu(window, cx);
         }
-        let switcher_only =
-            HostTopics::PICTURES | HostTopics::MENU_CLOSED | HostTopics::PAGE_PRESSED;
-        let retired_pictures =
-            topics.contains(HostTopics::PICTURES) && self.host.has_retired_tab_pictures();
-        if !switcher_open
-            && !retired_pictures
-            && !topics.intersects(HostTopics::ALL.without(switcher_only))
-        {
+        if !switcher_open && !self.needs_host_redraw(topics) {
             return;
         }
         if !self.removed {
@@ -893,7 +890,7 @@ impl BrowserWindowView {
                 &state,
                 host.as_ref(),
                 &self.window_id,
-                out,
+                crate::plugins::hooks::swipe(out, self.window_id.as_str(), cx),
             ) {
                 self.handle(msg, window, cx);
             }
@@ -5017,13 +5014,6 @@ impl BrowserWindowView {
         rect: Rect,
         in_viewport: bool,
     ) -> Option<AnyElement> {
-        if shows_empty_card(chrome.state, tab) {
-            return Some(crate::window::page_overlays::new_tab_drop_area(
-                div().size_full().into_any_element(),
-                &tab.id,
-                chrome.emit,
-            ));
-        }
         if let Some(pane) = self
             .split_empty
             .panes
@@ -5167,7 +5157,7 @@ impl BrowserWindowView {
             },
             bottom: radius,
         };
-        let slot = |tab: &Arc<Tab>, rect: Rect, viewport: Rect| -> AnyElement {
+        let stock = |tab: &Arc<Tab>, rect: Rect, viewport: Rect| -> AnyElement {
             if let Some(drawn) = self.drawn_tab_body(chrome, tab, rect, false) {
                 return drawn;
             }
@@ -5239,9 +5229,12 @@ impl BrowserWindowView {
                 .top(px(page.y))
                 .w(px(page.w))
                 .h(px(page.h))
-                .child(slot(full, page, page))
+                .child(stock(full, page, page))
                 .into_any_element();
         }
+        let slot = |tab: &Arc<Tab>, rect, viewport| {
+            crate::content::slots::pane(chrome, &tab.id, stock(tab, rect, viewport))
+        };
         match self.state.split_of(active.id.as_str()) {
             Some(split) => {
                 let gap = chrome.layout.frame.split_gap;
@@ -5282,11 +5275,8 @@ impl BrowserWindowView {
                         .over(Some(&active.id))
                         .and_then(|from| self.state.tab(from.as_str())),
                     |this, from| {
-                        let card = if shows_empty_card(chrome.state, from) {
-                            div().size_full().into_any_element()
-                        } else {
-                            new_tab_page(chrome, Rect::new(0.0, 0.0, page.w, page.h), from, None)
-                        };
+                        let card =
+                            new_tab_page(chrome, Rect::new(0.0, 0.0, page.w, page.h), from, None);
                         this.child(
                             div()
                                 .id("new-tab-linger")
@@ -5450,6 +5440,7 @@ pub fn peek_page_of(page: Rect, toolbar_lift: f32) -> Rect {
 
 impl Render for BrowserWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.thumbnail_visible.set(false);
         crate::sidebar::drag::note_frame();
         let glows = crate::ntp::GlowPass::begin();
         let root = self.render_root(window, cx);
@@ -5643,7 +5634,7 @@ impl BrowserWindowView {
             &state,
             self.host.as_ref(),
             &self.window_id,
-            swipe_effects,
+            crate::plugins::hooks::swipe(swipe_effects, self.window_id.as_str(), cx),
         ) {
             self.handle(msg, window, cx);
         }
@@ -5719,7 +5710,8 @@ impl BrowserWindowView {
         );
         self.stock_attached = natives.keys().cloned().collect();
         self.attach_viewports(&browser, &natives, root_replaced, private, window, cx);
-        let recoverable = !private && crate::chrome_slots::recoverable();
+        let recoverable =
+            !private && (crate::chrome_slots::recoverable() || crate::plugins::hooks::active(cx));
         if recoverable != self.chrome_recoverable {
             self.host
                 .set_chrome_recoverable(self.window_id.clone(), recoverable);
@@ -5772,7 +5764,10 @@ impl BrowserWindowView {
         };
         let active = state.active_tab(self.window_id.as_str()).cloned();
         let host = Arc::clone(&self.host);
-        let native_menu = if self.host.native_menus() {
+        let native_menu = if self.host.native_menus()
+            && !self.ui.menu.as_ref().is_some_and(|(target, _)| {
+                crate::popovers::context_menu::customized(self.window_id.as_str(), target)
+            }) {
             self.ui.menu.take()
         } else {
             None
@@ -6647,7 +6642,9 @@ impl BrowserWindowView {
                 this.child(context_menu_cached(&chrome, &state, &target, at))
             })
             .when_some(toasts(&chrome, page, &self.toast_stack), |this, toasts| {
-                this.child(deferred(toasts).with_priority(2))
+                this.child(
+                    deferred(crate::chrome_surfaces::toasts(&chrome, toasts)).with_priority(2),
+                )
             })
             .when_some(
                 crate::sidebar::tab_switcher::overlay_with_backdrop(

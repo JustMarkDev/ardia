@@ -142,9 +142,11 @@ pub fn run_action(action_id: &str, private: bool, cx: &mut App) -> bool {
     else {
         return false;
     };
-    ardia_telemetry::counts::count("plugin_commands_run_from_bar");
-    sink(&command.owner, &command.id, cx);
-    true
+    let accepted = sink(&command.owner, &command.id, cx);
+    if accepted {
+        ardia_telemetry::counts::count("plugin_commands_run_from_bar");
+    }
+    accepted
 }
 
 #[cfg(test)]

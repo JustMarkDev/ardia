@@ -180,7 +180,7 @@ impl AccessToggle {
             }
             AccessToggle::WindowRoot => "Lets it lay out the entire window (window.root).",
             AccessToggle::TabViewport => {
-                "Lets it embed live tabs; embedded tabs stay awake while on screen."
+                "Lets it show cached previews and live tabs. Live tabs stay awake while visible."
             }
             AccessToggle::WebViewOrigins => "Lets it show pages from the sites listed above.",
             AccessToggle::Extensions => "Lets it install its bundled Chrome extensions.",

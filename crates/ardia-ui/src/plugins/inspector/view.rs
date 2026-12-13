@@ -11,6 +11,7 @@ use super::model::{
     format_ms, snapshot, source,
 };
 
+use crate::chrome_slots::inspection;
 use crate::look::Palette;
 
 pub const REFRESH: Duration = Duration::from_millis(500);
@@ -21,6 +22,7 @@ pub const TAIL_SHOWN: usize = 6;
 pub struct PluginInspectorView {
     snapshot: InspectorSnapshot,
     hovered: Option<u64>,
+    inspection: inspection::Inspection,
     _refresh: Task<()>,
 }
 
@@ -35,6 +37,7 @@ impl PluginInspectorView {
             }
         });
         cx.on_release(|view: &mut PluginInspectorView, cx| {
+            inspection::reset(cx);
             if view.hovered.take().is_some() {
                 crate::chrome_slots::set_highlight(None, cx);
             }
@@ -43,6 +46,7 @@ impl PluginInspectorView {
         let mut view = PluginInspectorView {
             snapshot: InspectorSnapshot::default(),
             hovered: None,
+            inspection: inspection::state(),
             _refresh: refresh,
         };
         view.snapshot = collect(cx);
@@ -55,7 +59,9 @@ impl PluginInspectorView {
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let next = collect(cx);
-        if next != self.snapshot {
+        let inspect = inspection::state();
+        if next != self.snapshot || self.inspection != inspect {
+            self.inspection = inspect;
             self.snapshot = next;
             cx.notify();
         }
@@ -135,7 +141,7 @@ fn button(
             let fill = p.divider;
             move |style| style.bg(fill)
         })
-        .child(label)
+        .child(crate::i18n::t(label))
         .on_click(cx.listener(move |view, _, _, cx| on(view, cx)))
         .into_any_element()
 }
@@ -441,6 +447,29 @@ impl Render for PluginInspectorView {
                     .text_color(p.text)
                     .child(crate::i18n::t("Plugin Inspector")),
             )
+            .children((!latched).then(|| {
+                button(
+                    "inspector-pick",
+                    if self.inspection.picking {
+                        "Cancel pick"
+                    } else {
+                        "Pick UI"
+                    },
+                    p.accent,
+                    p,
+                    cx,
+                    |view, cx| {
+                        inspection::change(
+                            inspection::Inspection {
+                                picking: !inspection::picking(),
+                                ..Default::default()
+                            },
+                            cx,
+                        );
+                        view.refresh(cx);
+                    },
+                )
+            }))
             .child(if latched {
                 button(
                     "inspector-exit-safe-mode",
@@ -479,6 +508,72 @@ impl Render for PluginInspectorView {
             .bg(p.panel)
             .overflow_y_scroll()
             .child(header)
+            .children(self.inspection.picking.then(|| {
+                line(
+                    "Click a control in a regular browser window to inspect its slot.",
+                    p.text_secondary,
+                )
+            }))
+            .children(self.inspection.selected.as_ref().map(|selected| {
+                let slot = selected.slot;
+                let key = selected
+                    .key
+                    .as_deref()
+                    .filter(|_| slot.accepts_key())
+                    .map(|id| format!("   ·   {id}"))
+                    .unwrap_or_default();
+                let muted = crate::chrome_slots::muted(slot);
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(line(format!("{}{key}", slot.as_str()), p.text)),
+                    )
+                    .child(button(
+                        "inspector-dim",
+                        if self.inspection.dim {
+                            "Restore opacity"
+                        } else {
+                            "Dim"
+                        },
+                        p.accent,
+                        p,
+                        cx,
+                        |view, cx| {
+                            let mut state = inspection::state();
+                            state.dim = !state.dim;
+                            inspection::change(state, cx);
+                            view.refresh(cx);
+                        },
+                    ))
+                    .child(button(
+                        "inspector-mute-slot",
+                        if muted { "Unmute slot" } else { "Mute slot" },
+                        p.accent,
+                        p,
+                        cx,
+                        move |view, cx| {
+                            crate::chrome_slots::set_muted(slot, !muted, cx);
+                            view.refresh(cx);
+                            cx.notify();
+                        },
+                    ))
+                    .child(button(
+                        "inspector-clear",
+                        "Done",
+                        p.text_secondary,
+                        p,
+                        cx,
+                        |view, cx| {
+                            inspection::reset(cx);
+                            view.refresh(cx);
+                        },
+                    ))
+            }))
             .children(banner.map(|banner| {
                 div()
                     .id("inspector-safe-mode-banner")

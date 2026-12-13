@@ -448,6 +448,16 @@ impl Shell {
                     self.coordinator.quit_if_no_window_is_left();
                 }
             }
+            ShellEffect::PluginPageMenu(tab) => {
+                if let Some(id) = self.coordinator.window_of(&tab)
+                    && let Some(handle) = self.coordinator.gpui_window(&id)
+                    && let Some(browser) = handle.downcast::<ardia_ui::BrowserWindowView>()
+                {
+                    let _ = browser.update(cx, |view, window, cx| {
+                        view.show_plugin_page_menu(tab, window, cx)
+                    });
+                }
+            }
             ShellEffect::InstallMenu => {
                 self.menu_signature = None;
                 #[cfg(target_os = "macos")]

@@ -15,6 +15,7 @@ pub const STANDARD_WIDGETS: &[&str] = &[
     "VirtualList",
     "Markdown",
     "TabViewport",
+    "TabThumbnail",
     "NativeSlot",
     "DockArea",
     "WebView",

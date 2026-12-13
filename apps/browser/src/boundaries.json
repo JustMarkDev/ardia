@@ -3319,6 +3319,18 @@
       "detected": false
     },
     {
+      "id": "programmable-plugin:chrome-hooks",
+      "source": "plugin",
+      "guard": "Action bindings require chrome, a declared command and an eligible event. Replacements require UI Overrides. Dispatch uses the live command registry, respects private windows and Safe Mode and leaves recovery commands native. Page registrations require an exact owner and page name in replace mode.",
+      "checks": [
+        "crates/ardia-app/src/plugins/v3/host/chrome.rs#action_ctx.manifest.capabilities.chrome",
+        "crates/ardia-app/src/plugins/v3/manifest.rs#fn check_page(",
+        "crates/ardia-ui/src/plugins/hooks.rs#pub fn supported(",
+        "crates/ardia-ui/src/plugins/hooks.rs#pub fn dispatch("
+      ],
+      "detected": false
+    },
+    {
       "id": "programmable-plugin:chrome",
       "source": "plugin",
       "guard": "Plugin chrome registrations go through register_checked and register_dock_panel_checked: owners are 1 to 128 bytes with no control characters, dock panel ids pass valid_panel_id and titles are at most 256 bytes with no control characters, any window.root contribution needs the user's Window Root grant and wrap/replace need the UI Overrides grant, and contributions only reach private windows for owners the user allowed (never window.root). The main-thread applier keeps every handle, keymap and view per owner and release() disposes them all when the plugin stops",
@@ -3351,6 +3363,18 @@
         "crates/ardia-ui/src/window/viewports.rs#pub fn on_screen(",
         "crates/ardia-ui/src/shell_widgets.rs#pub fn plugin_widgets(",
         "crates/ardia-app/src/tab_lifecycle.rs#MAX_VIEWPORTS_PER_WINDOW"
+      ],
+      "detected": false
+    },
+    {
+      "id": "programmable-plugin:tab-thumbnail",
+      "source": "plugin",
+      "guard": "<TabThumbnail> requires Show Tabs in Its Panels. Only a tab in the current non-private window and profile can display its cached preview. The native renderer never returns pixels to the plugin, requests a fresh capture or mounts a live viewport.",
+      "checks": [
+        "crates/ardia-ui/src/shell_widgets/thumbnail.rs#fn cached_picture(",
+        "crates/ardia-ui/tests/chrome_extensibility/surfaces.rs#thumbnail_reads_only_local_cached_pictures_without_mounting_a_viewport",
+        "crates/ardia-ui/tests/chrome_extensibility/surfaces.rs#thumbnail_requires_viewport_access",
+        "crates/ardia-ui/tests/chrome_extensibility/surfaces.rs#thumbnail_never_reads_private_pictures_even_with_private_chrome_access"
       ],
       "detected": false
     },

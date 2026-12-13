@@ -156,7 +156,7 @@ impl Spring {
     }
 
     pub fn angular_frequency(&self) -> f64 {
-        TAU / self.response.max(1e-6)
+        TAU / crate::plugin_style::response(self.response).max(1e-6)
     }
 
     pub fn stiffness(&self) -> f64 {
@@ -164,15 +164,39 @@ impl Spring {
     }
 
     pub fn damping(&self) -> f64 {
-        4.0 * std::f64::consts::PI * self.damping_ratio / self.response.max(1e-6)
+        4.0 * std::f64::consts::PI * crate::plugin_style::damping(self.damping_ratio)
+            / crate::plugin_style::response(self.response).max(1e-6)
     }
 
+    pub fn snapshot(&self) -> SpringCurve {
+        SpringCurve {
+            frequency: self.angular_frequency(),
+            damping: crate::plugin_style::damping(self.damping_ratio).max(0.0),
+        }
+    }
+
+    pub fn value(&self, seconds: f64, initial_velocity: f64) -> f64 {
+        self.snapshot().value(seconds, initial_velocity)
+    }
+
+    pub fn settling_time(&self, epsilon: f64) -> f64 {
+        self.snapshot().settling_time(epsilon)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpringCurve {
+    frequency: f64,
+    damping: f64,
+}
+
+impl SpringCurve {
     pub fn value(&self, seconds: f64, initial_velocity: f64) -> f64 {
         if seconds <= 0.0 {
             return 0.0;
         }
-        let w = self.angular_frequency();
-        let z = self.damping_ratio.max(0.0);
+        let w = self.frequency;
+        let z = self.damping;
         let v0 = initial_velocity;
         if (z - 1.0).abs() < 1e-9 {
             return 1.0 + (-1.0 + (v0 - w) * seconds) * (-w * seconds).exp();
@@ -212,8 +236,8 @@ impl Spring {
             return SAMPLE_TIMES[MAX_STEPS - 1] + STEP;
         }
         const FAST_EPSILON_FLOOR: f64 = 1e-12;
-        let z = self.damping_ratio.max(0.0);
-        let w = self.angular_frequency();
+        let z = self.damping;
+        let w = self.frequency;
         let upper_step = if epsilon >= FAST_EPSILON_FLOOR && z > 0.0 && z < 1.0 {
             let amp = 1.0 / (1.0 - z * z).sqrt();
             let bound = (amp / epsilon).ln().max(0.0) / (z * w);

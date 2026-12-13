@@ -499,9 +499,7 @@ pub fn peek_overlay(
                     })
                 }),
         )
-        .children(side)
-        .child(chrome)
-        .child(page_layer)
+        .map(|shell| crate::chrome_surfaces::peek(c, &tab.id, shell, side, chrome, page_layer))
         .into_any_element()
 }
 

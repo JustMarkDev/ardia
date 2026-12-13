@@ -11,7 +11,18 @@ use serde_json::{Map, Value, json};
 use super::contributions::{ThemeDecl, valid_site};
 
 pub const MAX_SITE_RULES: usize = 64;
-pub const OVERRIDE_KEYS: [&str; 4] = ["mode", "tokens", "glass", "backdrop"];
+pub const OVERRIDE_KEYS: [&str; 10] = [
+    "mode",
+    "tokens",
+    "glass",
+    "backdrop",
+    "type",
+    "metrics",
+    "layout",
+    "icons",
+    "motion",
+    "spacingScale",
+];
 pub const ALIASES: [(&str, &[&str]); 4] = [
     ("accent", &["accent", "mark", "formAccent"]),
     ("surface", &["card", "panel"]),
@@ -56,6 +67,7 @@ pub struct ModeRadii {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Override {
+    styles: [ardia_theme::plugin_style::Style; 2],
     pub roles: ThemeRoles,
     pub radii: ModeRadii,
 }
@@ -63,6 +75,7 @@ pub struct Override {
 impl Override {
     pub fn for_mode(&self, dark: bool) -> Overlay {
         Overlay {
+            style: self.styles[usize::from(dark)].clone(),
             roles: self.roles.clone(),
             radii: if dark {
                 self.radii.dark.clone()
@@ -77,6 +90,9 @@ impl Override {
     }
 
     pub fn applies(&self, dark: bool) -> bool {
+        if !self.styles[usize::from(dark)].is_empty() {
+            return true;
+        }
         if dark {
             !self.roles.dark.is_empty() || !self.radii.dark.is_empty()
         } else {
@@ -243,7 +259,8 @@ pub fn parse_override(spec: &Value) -> Result<Override, Vec<String>> {
     for key in spec.keys() {
         if !OVERRIDE_KEYS.contains(&key.as_str()) {
             problems.push(format!(
-                "{key} isn't a theme override key (mode, tokens, glass, backdrop)"
+                "{key} isn't a theme override key ({})",
+                OVERRIDE_KEYS.join(", ")
             ));
         }
     }
@@ -266,6 +283,20 @@ pub fn parse_override(spec: &Value) -> Result<Override, Vec<String>> {
     };
     if let Some(given) = tokens {
         builder.tokens(given);
+    }
+    let mut style = ardia_theme::plugin_style::Style::parse(spec, &mut builder.problems);
+    let radii = style.take_radii();
+    for &dark in mode.darks() {
+        builder.overlay.styles[usize::from(dark)] = style.clone();
+        let list = if dark {
+            &mut builder.overlay.radii.dark
+        } else {
+            &mut builder.overlay.radii.light
+        };
+        for (name, radius) in &radii {
+            list.retain(|(given, _)| given != name);
+            list.push((name.clone(), *radius));
+        }
     }
     if let Some(given) = glass {
         builder.glass(given);
@@ -317,7 +348,7 @@ impl PluginThemes {
             self.sites
                 .iter()
                 .filter(|(site, _, overlay)| site_matches(site, host) && overlay.applies(dark))
-                .max_by_key(|(site, _, _)| site.len())
+                .max_by_key(|(site, _, _)| (!site.starts_with("*."), site.len()))
                 .map(|(_, _, overlay)| overlay)
         });
         out.extend(site);

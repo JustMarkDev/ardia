@@ -51,9 +51,7 @@ pub const TRASH: &str = if cfg!(target_os = "windows") {
 
 pub const FILE_MANAGER: &str = crate::platform_copy::FILE_MANAGER;
 
-pub fn awaits_keep(download: &Download) -> bool {
-    download.state == DownloadState::Downloading && download.dangerous == Some(true)
-}
+pub use crate::popovers::downloads::awaits_keep;
 
 pub fn format_bytes(bytes: f64) -> String {
     if bytes < 0.0 || !bytes.is_finite() {
@@ -151,6 +149,7 @@ fn window_scope(state: &BrowserState, window: &WindowId) -> Option<WindowScope> 
 
 #[derive(Clone)]
 pub struct ShownDownloads {
+    pub held: bool,
     pub items: Rc<[Download]>,
     pub keys: Rc<[SharedString]>,
     pub revision: u64,
@@ -197,6 +196,7 @@ pub fn shown_downloads(state: &BrowserState, window: &WindowId) -> ShownDownload
             .map(|download| SharedString::from(download.id.to_string()))
             .collect();
         let shown = ShownDownloads {
+            held: items.iter().any(awaits_keep),
             items,
             keys,
             revision: virtual_list::next_revision(),

@@ -26,13 +26,15 @@ pub(super) fn film_a_plugin_command_from_the_command_bar() {
             Some(std::rc::Rc::new(
                 move |owner: &str, command: &str, _: &mut gpui::App| {
                     eprintln!("plugin-command-bar: {owner} got {command}");
-                    let _ = store.dispatch(Action::UpdatePage {
-                        tab: tab.clone(),
-                        update: ardia_state::PageUpdate {
-                            title: Some(format!("{owner} got {command}")),
-                            ..ardia_state::PageUpdate::default()
-                        },
-                    });
+                    store
+                        .dispatch(Action::UpdatePage {
+                            tab: tab.clone(),
+                            update: ardia_state::PageUpdate {
+                                title: Some(format!("{owner} got {command}")),
+                                ..ardia_state::PageUpdate::default()
+                            },
+                        })
+                        .is_ok()
                 },
             )),
             cx,

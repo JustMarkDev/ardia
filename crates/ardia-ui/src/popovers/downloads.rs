@@ -912,7 +912,7 @@ pub fn downloads(c: &Chrome, appear: f32, closes_on_outside_press: bool) -> AnyE
         closes_on_outside_press,
         popover("downloads-popover", c.look.glass, placed.width, p),
     );
-    panel
+    let panel = panel
         .debug_selector(|| "downloads-popover".into())
         .absolute()
         .left(px(placed.left + dx))
@@ -929,70 +929,73 @@ pub fn downloads(c: &Chrome, appear: f32, closes_on_outside_press: bool) -> AnyE
         })
         .py(px(0.))
         .pt(px(PAD_TOP))
-        .pb(px(PAD_BOTTOM))
+        .pb(px(PAD_BOTTOM));
+    let header = div()
+        .h(px(HEADER))
+        .pl(px(panel::INSET))
+        .pr(px(panel::INSET - TEXT_BUTTON_PAD))
+        .flex()
+        .items_center()
         .child(
             div()
-                .h(px(HEADER))
-                .pl(px(panel::INSET))
-                .pr(px(panel::INSET - TEXT_BUTTON_PAD))
-                .flex()
-                .items_center()
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(crate::primitives::tokens::type_size::caption()))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.text_secondary)
-                        .child(crate::i18n::t("RECENT DOWNLOADS")),
-                )
-                .when(clearable, |this| {
-                    this.child(text_button(
-                        "downloads-clear",
-                        "Clear",
-                        p,
-                        vec![
-                            Msg::TogglePopover(Popover::Downloads),
-                            Msg::Store(Action::ClearDownloads {
-                                window: Some(c.window.id.clone()),
-                            }),
-                        ],
-                        c,
-                    ))
-                }),
+                .flex_1()
+                .text_size(px(crate::primitives::tokens::type_size::caption()))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text_secondary)
+                .child(crate::i18n::t("RECENT DOWNLOADS")),
         )
-        .when(items.is_empty(), |this| {
-            this.child(
-                div()
-                    .h(px(panel::ROW_HEIGHT))
-                    .px(px(panel::INSET))
-                    .flex()
-                    .items_center()
-                    .text_size(px(crate::primitives::tokens::type_size::body()))
-                    .text_color(p.text_secondary)
-                    .child(crate::i18n::t("No downloads yet")),
-            )
-        })
-        .when(!items.is_empty(), |this| {
-            let key = list_key(&c.window.id);
-            let handle = virtual_list::scroll_handle(key.clone());
-            let rows = virtual_list(key, &handle)
-                .items_with(revision, keys.len(), |ix| {
-                    VirtualItem::new(keys[ix].clone(), ROW)
-                })
-                .render(|ix, _| row(c, &items[ix]));
-            this.child(
-                div()
-                    .id("downloads-list")
-                    .max_h(px(list_max))
-                    .overflow_y_scroll()
-                    .track_scroll(&handle)
-                    .px(px(panel::ROW_INSET))
-                    .child(rows),
-            )
-        })
-        .child(separator(p))
-        .child(view_all(c))
-        .into_any_element()
+        .when(clearable, |this| {
+            this.child(text_button(
+                "downloads-clear",
+                "Clear",
+                p,
+                vec![
+                    Msg::TogglePopover(Popover::Downloads),
+                    Msg::Store(Action::ClearDownloads {
+                        window: Some(c.window.id.clone()),
+                    }),
+                ],
+                c,
+            ))
+        });
+    let list = if items.is_empty() {
+        div()
+            .h(px(panel::ROW_HEIGHT))
+            .px(px(panel::INSET))
+            .flex()
+            .items_center()
+            .text_size(px(crate::primitives::tokens::type_size::body()))
+            .text_color(p.text_secondary)
+            .child(crate::i18n::t("No downloads yet"))
+            .into_any_element()
+    } else {
+        let key = list_key(&c.window.id);
+        let handle = virtual_list::scroll_handle(key.clone());
+        let rows = virtual_list(key, &handle)
+            .items_with(revision, keys.len(), |ix| {
+                VirtualItem::new(keys[ix].clone(), ROW)
+            })
+            .render(|ix, _| row(c, &items[ix]));
+        div()
+            .id("downloads-list")
+            .max_h(px(list_max))
+            .overflow_y_scroll()
+            .track_scroll(&handle)
+            .px(px(panel::ROW_INSET))
+            .child(rows)
+            .into_any_element()
+    };
+    crate::chrome_surfaces::downloads(
+        c,
+        shown.held,
+        panel,
+        [
+            header.into_any_element(),
+            list,
+            separator(p).into_any_element(),
+            view_all(c),
+        ],
+    )
 }
 
 fn view_all(c: &Chrome) -> AnyElement {

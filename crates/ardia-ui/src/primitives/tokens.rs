@@ -4,6 +4,7 @@ use crate::scale::px;
 use ardia_theme::motion::{CubicBezier, Spring};
 use gpui::{BoxShadow, Hsla, black, point};
 
+pub use ardia_theme::plugin_style::spacing;
 pub use ardia_theme::tokens::{
     DISABLED_OPACITY, ShadowLevel, capsule, concentric, hairline, radius, shadow, sheet_width,
     space, swatch, toast_layout,
@@ -232,7 +233,7 @@ impl Tween {
         self.from = self.value(now);
         self.to = to;
         self.started = Some(now);
-        self.duration = duration;
+        self.duration = ardia_theme::plugin_style::transition(duration);
         self.curve = curve;
     }
 
@@ -245,7 +246,7 @@ impl Tween {
 pub struct SpringPair {
     pub from: (f32, f32),
     pub to: (f32, f32),
-    pub started: Option<Instant>,
+    flight: Option<(Instant, ardia_theme::motion::SpringCurve)>,
 }
 
 impl SpringPair {
@@ -253,12 +254,12 @@ impl SpringPair {
         SpringPair {
             from: value,
             to: value,
-            started: None,
+            flight: None,
         }
     }
 
-    fn progress(&self, now: Instant, spring: Spring) -> Option<f32> {
-        let started = self.started?;
+    fn progress(&self, now: Instant) -> Option<f32> {
+        let (started, spring) = self.flight?;
         let seconds = now.saturating_duration_since(started).as_secs_f64();
         if seconds >= spring.settling_time(0.001) {
             return None;
@@ -266,8 +267,8 @@ impl SpringPair {
         Some(spring.value(seconds, 0.0) as f32)
     }
 
-    pub fn value(&self, now: Instant, spring: Spring) -> (f32, f32) {
-        match self.progress(now, spring) {
+    pub fn value(&self, now: Instant) -> (f32, f32) {
+        match self.progress(now) {
             Some(t) => (
                 self.from.0 + (self.to.0 - self.from.0) * t,
                 self.from.1 + (self.to.1 - self.from.1) * t,
@@ -276,17 +277,17 @@ impl SpringPair {
         }
     }
 
-    pub fn running(&self, now: Instant, spring: Spring) -> bool {
-        self.progress(now, spring).is_some()
+    pub fn running(&self, now: Instant) -> bool {
+        self.progress(now).is_some()
     }
 
     pub fn retarget(&mut self, to: (f32, f32), now: Instant, spring: Spring) {
         if self.to == to {
             return;
         }
-        self.from = self.value(now, spring);
+        self.from = self.value(now);
         self.to = to;
-        self.started = Some(now);
+        self.flight = Some((now, spring.snapshot()));
     }
 
     pub fn jump(&mut self, to: (f32, f32)) {
@@ -362,12 +363,9 @@ mod tests {
         let start = Instant::now();
         let mut pair = SpringPair::at((0.0, 40.0));
         pair.retarget((60.0, 50.0), start, SNAPPY);
-        assert!(pair.running(start + Duration::from_millis(50), SNAPPY));
-        let (x, _) = pair.value(start + Duration::from_millis(50), SNAPPY);
+        assert!(pair.running(start + Duration::from_millis(50)));
+        let (x, _) = pair.value(start + Duration::from_millis(50));
         assert!(x > 0.0 && x < 60.0);
-        assert_eq!(
-            pair.value(start + Duration::from_secs(2), SNAPPY),
-            (60.0, 50.0)
-        );
+        assert_eq!(pair.value(start + Duration::from_secs(2)), (60.0, 50.0));
     }
 }

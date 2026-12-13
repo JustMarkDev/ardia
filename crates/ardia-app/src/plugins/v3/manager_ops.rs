@@ -416,6 +416,7 @@ impl Manager {
             }
             self.ui.send(UiOp::Slot(
                 Box::new(SlotMount {
+                    key: slot.key.clone(),
                     view: view(&slot.view, &slot.export),
                     slot: slot.slot,
                     mode: slot.mode,

@@ -406,3 +406,58 @@ fn growing_the_glass_section_keeps_the_gap_on_the_first_frame(cx: &mut TestAppCo
     }
     crate::look::note_liquid_glass_available(previous);
 }
+
+#[gpui::test]
+fn onboarding_views_leave_native_actions_available(cx: &mut TestAppContext) {
+    use crate::chrome_slots::{self, Composition, Contribution, SlotId};
+    use gpui::{div, prelude::*};
+
+    let mut onboarding = Onboarding::on_layout(cx);
+    let handle = cx.update(|cx| {
+        chrome_slots::register(
+            Contribution::new(
+                "plugin:reading",
+                SlotId::OnboardingRoot,
+                Composition::Replace,
+                |_, _| {
+                    div()
+                        .w_full()
+                        .h(px(60.))
+                        .debug_selector(|| "reading-onboarding".into())
+                        .into_any_element()
+                },
+            ),
+            cx,
+        )
+    });
+    onboarding.settle();
+    onboarding.bounds("reading-onboarding");
+    onboarding.bounds("onboarding-actions");
+    for step in [Step::SearchPrivacy, Step::Layout] {
+        onboarding
+            .handle
+            .update(cx, |view, _, cx| {
+                view.flow.go_to(step, 0);
+                cx.notify();
+            })
+            .expect("open");
+        onboarding.settle();
+        assert_eq!(
+            onboarding
+                .visual
+                .debug_bounds("reading-onboarding")
+                .is_some(),
+            step == Step::Layout
+        );
+        onboarding.bounds("onboarding-actions");
+    }
+    cx.update(|cx| handle.dispose(cx));
+    onboarding.settle();
+    assert!(
+        onboarding
+            .visual
+            .debug_bounds("reading-onboarding")
+            .is_none()
+    );
+    onboarding.bounds("onboarding-sections");
+}

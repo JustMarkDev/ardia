@@ -169,6 +169,7 @@ pub enum ShellEffect {
     DismissQuitQuestion {
         attempt: u64,
     },
+    PluginPageMenu(TabId),
     InstallMenu,
     Copy(String),
     Quit,

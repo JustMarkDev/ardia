@@ -1111,6 +1111,7 @@ impl PaneOverlays {
         if let Some(text) = self.status.text.as_ref() {
             out.push(status_bubble(
                 c,
+                tab,
                 page,
                 text,
                 self.status.at_top,
@@ -1223,8 +1224,14 @@ fn history_rows_that_fit(height: f32) -> usize {
     ((height - frame) / panel::ROW_HEIGHT).floor().max(1.0) as usize
 }
 
-fn status_bubble(c: &Chrome, page: Rect, text: &str, at_top: bool, opacity: f32) -> AnyElement {
-    let colors = window_colors(c.look.dark);
+fn status_bubble(
+    c: &Chrome,
+    tab: &TabId,
+    page: Rect,
+    text: &str,
+    at_top: bool,
+    opacity: f32,
+) -> AnyElement {
     let max_width = STATUS_MIN_WIDTH.max(page.w / 2.0);
     let left = page.x + space::S;
     let edge =
@@ -1241,21 +1248,7 @@ fn status_bubble(c: &Chrome, page: Rect, text: &str, at_top: bool, opacity: f32)
         }))
         .max_w(px(max_width))
         .opacity(opacity)
-        .child(
-            hud_plate(HudShape::Tile, STATUS_HEIGHT, c.look.dark).child(
-                div()
-                    .h(px(STATUS_HEIGHT))
-                    .px(px(space::M))
-                    .flex()
-                    .items_center()
-                    .text_size(px(crate::primitives::tokens::type_size::small()))
-                    .text_color(colors.status_text)
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis_middle()
-                    .child(SharedString::from(status_display(text))),
-            ),
-        )
+        .child(crate::content::slots::status(c, tab, text))
         .into_any_element()
 }
 

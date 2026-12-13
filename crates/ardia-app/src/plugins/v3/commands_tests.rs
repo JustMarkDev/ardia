@@ -238,9 +238,9 @@ fn wire_sink(cx: &mut TestAppContext, manager: &Arc<Manager>) {
         set_command_sink(
             Some(Rc::new(
                 move |owner: &str, command: &str, _: &mut gpui::App| {
-                    if let Some(manager) = firing.upgrade() {
-                        manager.fire(owner, command);
-                    }
+                    firing
+                        .upgrade()
+                        .is_some_and(|manager| manager.fire(owner, command))
                 },
             )),
             cx,
@@ -512,7 +512,27 @@ command.on((event) => set("command", event.command));
     }
     world.apply(cx, &state);
 
+    let event = "drop.group";
+    cx.update(|cx| {
+        ardia_ui::plugins::hooks::set(
+            "plugin:second",
+            event,
+            Some(("shared.run".into(), true)),
+            cx,
+        )
+        .unwrap();
+        assert!(ardia_ui::plugins::hooks::dispatch(event, "main", cx));
+    });
     assert!(world.manager.disable("second"));
+    cx.update(|cx| {
+        assert!(
+            bar::actions(false, cx)
+                .iter()
+                .any(|a| a.id == "plugin:second/shared.run")
+        );
+        assert!(!bar::run_action("plugin:second/shared.run", false, cx));
+        assert!(!ardia_ui::plugins::hooks::dispatch(event, "main", cx));
+    });
     world.apply(cx, &state);
     cx.update(|cx| {
         let mut ids: Vec<String> = bar::actions(false, cx).into_iter().map(|a| a.id).collect();

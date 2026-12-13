@@ -346,7 +346,7 @@ const ENGINE_PREFIX = /^(view-source:)?chrome:(?:\/\/)?/i;
 const ABOUT_PAGE = /^about:(blank|srcdoc)([?#]|$)/i;
 const ABOUT_ALIAS = /^about:([a-z][a-z0-9-]*)/i;
 
-const APP_PAGE_HOSTS = ["history", "bookmarks", "downloads"]         ;
+const APP_PAGE_HOSTS = ["history", "bookmarks", "downloads", "plugin"]         ;
                                                           
 
 function split(url        , prefix        )                                                            {

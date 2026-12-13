@@ -429,6 +429,9 @@ fn admit_app_url(given: &str) -> Option<String> {
         return None;
     }
     let admitted = match app_url_route(&url)? {
+        AppRoute::Page("plugin") => rest
+            .strip_prefix("plugin/")
+            .is_some_and(ardia_state::plugin_pages::valid_key),
         AppRoute::Page(_) | AppRoute::NewTab => true,
         AppRoute::Settings(_) => app_link_action(&url).is_some(),
         AppRoute::Engine(_) => ENGINE_PAGES_OPENED_FROM_APPS.contains(&host),
@@ -1099,6 +1102,8 @@ mod tests {
                 "example.com",
                 "search words",
                 "ardia://settings/nowhere",
+                "ardia://plugin/reading/progress?extra",
+                "ardia://plugin/reading",
                 "ardia://flags",
                 "chrome://net-internals",
                 "about:config",
@@ -1114,6 +1119,7 @@ mod tests {
                 "https://ok.test/",
                 "about:blank",
                 "ardia://history",
+                "ardia://plugin/reading/progress",
                 "chrome://version",
             ] {
                 app.open_url(admitted);

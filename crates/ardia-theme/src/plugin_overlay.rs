@@ -7,16 +7,21 @@ use crate::tokens::{self, ColorRoles};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Overlay {
+    pub style: crate::plugin_style::Style,
     pub roles: ThemeRoles,
     pub radii: Vec<(String, f32)>,
 }
 
 impl Overlay {
     pub fn is_empty(&self) -> bool {
-        self.roles.dark.is_empty() && self.roles.light.is_empty() && self.radii.is_empty()
+        self.roles.dark.is_empty()
+            && self.roles.light.is_empty()
+            && self.radii.is_empty()
+            && self.style.is_empty()
     }
 
     pub fn layer(&mut self, above: &Overlay) {
+        self.style.layer(&above.style);
         for (mine, theirs) in [
             (&mut self.roles.dark, &above.roles.dark),
             (&mut self.roles.light, &above.roles.light),
@@ -52,6 +57,11 @@ pub fn set_overlay(overlay: Option<Overlay>) -> bool {
     if slot.as_deref() == overlay.as_ref() {
         return false;
     }
+    let style = overlay
+        .as_ref()
+        .map(|o| o.style.clone())
+        .unwrap_or_default();
+    crate::theme_look::set_plugin_style(style);
     *slot = overlay.map(Arc::new);
     drop(slot);
     crate::theme_file::bump_revision();

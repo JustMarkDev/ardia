@@ -1,6 +1,7 @@
 pub mod alert;
 pub mod bookmarks_bar;
 pub mod chrome_slots;
+mod chrome_surfaces;
 pub mod click_chain;
 pub mod content;
 pub mod file_prompt;

@@ -134,7 +134,7 @@ const HIDDEN_CHARS: [(char, char); 12] = [
     ('\u{e0100}', '\u{e01ef}'),
 ];
 pub const APP_SCHEME: &str = "ardia";
-const APP_PAGES: [&str; 3] = ["history", "bookmarks", "downloads"];
+const APP_PAGES: [&str; 4] = ["history", "bookmarks", "downloads", "plugin"];
 
 const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
@@ -1252,6 +1252,10 @@ mod tests {
         assert_eq!(
             app_url_route("ardia://history"),
             Some(AppRoute::Page("history"))
+        );
+        assert_eq!(
+            app_url_route("ardia://plugin/reading/progress"),
+            Some(AppRoute::Page("plugin"))
         );
         assert_eq!(
             app_url_route("ardia://settings/appearance?x=1"),

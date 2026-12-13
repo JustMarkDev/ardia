@@ -5,9 +5,11 @@ mod folder_motion;
 pub(crate) mod glyphs;
 pub(crate) mod motion;
 pub(crate) mod panel;
+mod slots;
 
 use std::sync::Arc;
 
+use crate::chrome_slots::{self, SlotId};
 use crate::primitives::a11y::Accessible;
 use crate::scale::{px, snap_to_device};
 use crate::sidebar::motion_clock;
@@ -980,15 +982,15 @@ pub fn entry(c: &Chrome, entry: &Entry) -> AnyElement {
         Entry::Tab { tab, .. } => {
             let live = crate::sidebar::tab_row::row_in_motion(c, &tab.id);
             let tab = Arc::clone(tab);
-            let wraps = crate::chrome_slots::revision(crate::chrome_slots::SlotId::SidebarTabRow);
+            let wraps = chrome_slots::revision(SlotId::SidebarTabRow);
             crate::window::parts::tab_keyed_part(
                 c,
                 SharedString::from(format!("row:{}", tab.id.as_str())),
                 crate::window::parts::tab_deps([&tab]) ^ wraps.rotate_left(29),
                 live,
                 move |c| {
-                    crate::chrome_slots::compose(
-                        crate::chrome_slots::SlotId::SidebarTabRow,
+                    chrome_slots::compose(
+                        SlotId::SidebarTabRow,
                         c.window.id.as_str(),
                         Some(tab.id.as_str()),
                         || tab_row(c, &tab, 0),
@@ -1140,18 +1142,12 @@ pub fn group_block(c: &Chrome, group: &Arc<TabGroup>, children: &[Entry]) -> Any
         header: div()
             .relative()
             .child(list_motion::origin_probe(window, &inner))
-            .child({
-                let live = crate::sidebar::tab_row::list_in_motion(c);
-                let group = Arc::clone(group);
-                let children = children.to_vec();
-                crate::window::parts::sidebar_part(
-                    c,
-                    SharedString::from(format!("group-header:{}", group.id)),
-                    0,
-                    live,
-                    move |c| header(c, &group, &children, label.clone()),
-                )
-            })
+            .child(slots::group_row(
+                c,
+                Arc::clone(group),
+                children.to_vec(),
+                label,
+            ))
             .into_any_element(),
         members,
         first_gap: [head_gap(children.first()), head_gap(first_kept)],
