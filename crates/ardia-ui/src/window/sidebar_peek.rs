@@ -466,11 +466,16 @@ impl BrowserWindowView {
         {
             self.schedule_sidebar_close(Some(at), window, cx);
         }
+        let cover_page = crate::window::caption_buttons::platform()
+            == ardia_state::shortcuts::Platform::Linux
+            && layout.frame.inset < pointer.band
+            && self.sidebar_edge_enabled();
         Some(edge_watch(
             &self.emit,
             pointer,
             self.sidebar_edge.peek.strip_over,
             !self.sidebar_edge.peek.arm.armed,
+            cover_page,
         ))
     }
 

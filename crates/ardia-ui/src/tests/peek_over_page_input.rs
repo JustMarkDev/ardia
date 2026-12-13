@@ -260,6 +260,52 @@ fn the_peeked_sidebar_keeps_the_pointer_over_a_page(
     );
 }
 
+fn reveal_from_tiled_page(cx: &mut TestAppContext, side: &str, frame: u32) {
+    crate::window::caption_buttons::draw_as(Some(ardia_state::shortcuts::Platform::Linux));
+    let browser = compact_over_a_page(cx, side, frame, "toolbar");
+    cx.simulate_window_decorations_change(
+        browser.handle.into(),
+        gpui::Decorations::Client {
+            tiling: gpui::Tiling::tiled(),
+        },
+    );
+    browser.redraw(cx);
+    let (width, _) = window_size(&browser, cx);
+    let page = browser.bounds(cx, "page").expect("page");
+    let from_edge = |distance| {
+        let x = if side == "right" {
+            width - distance
+        } else {
+            distance
+        };
+        point(px(x), page.center().y)
+    };
+    let mut pointer = InputRegionPointer::new();
+    pointer.move_to(&browser, cx, point(page.center().x, px(20.0)));
+    assert!(pointer.on_window);
+    pointer.move_to(&browser, cx, page.center());
+    assert!(!pointer.on_window);
+    assert!(!window_takes(&browser, cx, from_edge(3.5)));
+    assert!(!window_takes(&browser, cx, from_edge(width - 2.5)));
+    pointer.move_to(&browser, cx, from_edge(2.5));
+    assert!(
+        pointer.on_window,
+        "{side} reveal strip belongs to the window"
+    );
+    assert!(peeking(&browser), "{side} sidebar opens from the page");
+    crate::window::caption_buttons::draw_as(None);
+}
+
+#[gpui::test]
+fn the_left_edge_reveals_over_a_frameless_page(cx: &mut TestAppContext) {
+    reveal_from_tiled_page(cx, "left", 0);
+}
+
+#[gpui::test]
+fn the_right_edge_reveals_over_a_one_point_frame(cx: &mut TestAppContext) {
+    reveal_from_tiled_page(cx, "right", 1);
+}
+
 #[gpui::test]
 fn the_peeked_left_sidebar_keeps_the_pointer_over_a_page(cx: &mut TestAppContext) {
     the_peeked_sidebar_keeps_the_pointer_over_a_page(cx, "left", 9, "toolbar");
