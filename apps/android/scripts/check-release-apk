@@ -212,7 +212,7 @@ def main():
     tools = max((sdk / "build-tools").iterdir(), key=lambda path: [int(part) if part.isdigit() else 0 for part in re.split(r"[.-]", path.name)])
     abis = options.abis.split(",")
 
-    planned = run(["node", "--no-warnings", str(root / "apps/phone/scripts/android-version.ts"), options.version])
+    planned = run(["node", "--no-warnings", str(root / "apps/android/scripts/android-version.ts"), options.version])
     if planned.returncode != 0:
         print(f"FAILED: android-version.ts refused {options.version}: {planned.stderr.strip()}")
         return 1
@@ -235,7 +235,7 @@ def main():
     results += checks
     results += native_checks(options.apk, abis)
 
-    engine = run([sys.executable, "-I", str(root / "apps/phone/scripts/phonon-check.py"), "apk", options.apk, "--abis", options.abis])
+    engine = run([sys.executable, "-I", str(root / "scripts/phonon/phonon-check.py"), "apk", options.apk, "--abis", options.abis])
     engine_problems = "none" if engine.returncode == 0 else "; ".join((engine.stdout + engine.stderr).strip().splitlines()) or "the check failed without saying why"
     results.append(("Talk to Me's engine problems", engine_problems, "none", engine.returncode == 0))
     aligned = run([str(tools / "zipalign"), "-c", "-P", "16", "4", options.apk])

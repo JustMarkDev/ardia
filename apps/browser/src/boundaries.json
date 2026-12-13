@@ -1400,7 +1400,7 @@
         "apps/phone/src/lib/appUpdate.ts#updateDownloadRequest",
         "apps/phone/src/lib/appUpdate.ts#parseUnpublished",
         "apps/phone/src/lib/appUpdate.ts#readGitHubJson",
-        "apps/phone/src/lib/androidRelease.ts#parseAndroidRelease",
+        "packages/core/src/androidRelease.ts#parseAndroidRelease",
         "packages/phone/android/src/main/java/com/ardia/phone/AppUpdateHandoff.kt#releaseApkName",
         "apps/phone/src/lib/appUpdate.test.ts#the download action builds its request only from this repo's exact APK address",
         "apps/phone/src/lib/appUpdate.ts#parseReleaseChecksum",

@@ -51,7 +51,7 @@ These count migration outcomes and retries, so they do not measure unique phones
 - Password filling requires a compatible WebView, synced logins and device authentication.
 - Browse for Me and Pinch to Summarize can use a connected ChatGPT plan. Reader supports images, text
   sizes, typefaces and themes.
-- To enable Talk to Me, run `apps/phone/scripts/build-phonon-android --abi arm64-v8a --print-dir` from
+- To enable Talk to Me, run `scripts/phonon/build-phonon-android --abi arm64-v8a --print-dir` from
   the repository root. Pass the printed directory as `-PardiaPhononDir=<directory>` and select the same
   ABI when building. The APK includes the engine and its third-party notices.
 - Usage sharing is optional. Only a release build with the store package can send reports. General
@@ -68,11 +68,11 @@ Releases go through the Android Release workflow with `app: native`. It keeps th
 contract, so the installed Expo app offers the build as an update and Android installs it over that app:
 
 - `scripts/release-plan` turns the version into the versionName and versionCode with
-  `apps/phone/scripts/android-version.ts` and refuses any version at or below a published `android-v` tag. Stable
+  `apps/android/scripts/android-version.ts` and refuses any version at or below a published `android-v` tag. Stable
   installs are offered only stable releases, so the first native release that reaches them is a stable above the
   newest published one.
 - `scripts/build-release-apk` builds a clean checkout of one commit with Talk to Me's engine.
-- `apps/phone/scripts/sign-release-apk` signs it with the release key from the workflow's secrets.
+- `apps/android/scripts/sign-release-apk` signs it with the release key from the workflow's secrets.
 - `scripts/check-release-apk` checks the signer, package, version, minimum SDK, launcher, link handling, native
   libraries, 16 KB alignment and stamps against what phones on the Expo app already have. A draft also needs
   `REQUEST_INSTALL_PACKAGES` for the in-app updater; a dry run only reports it.
@@ -83,7 +83,7 @@ To build and check a release locally, start from a clean checkout of the commit:
 
 ```sh
 apps/android/scripts/build-release-apk /tmp/ardia-android --version 1.1.0
-apps/phone/scripts/sign-release-apk /tmp/ardia-android/android-1.1.0.apk /tmp/ardia-android/Ardia-1.1.0.apk
+apps/android/scripts/sign-release-apk /tmp/ardia-android/android-1.1.0.apk /tmp/ardia-android/Ardia-1.1.0.apk
 python3 -I apps/android/scripts/check-release-apk /tmp/ardia-android/Ardia-1.1.0.apk --commit "$(git rev-parse HEAD)" \
   --version 1.1.0 --signer <certificate SHA-256> --updater optional
 ```

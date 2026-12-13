@@ -50,7 +50,7 @@ check() {
 }
 plain() { tr -d ': ' | tr '[:upper:]' '[:lower:]'; }
 
-planned="$(node --no-warnings "$here/android-version.ts" "$release")"
+planned="$(node --no-warnings "$here/../../android/scripts/android-version.ts" "$release")"
 "$tools/apksigner" verify "$apk" > /dev/null && echo "ok: the signature verifies" || { echo "FAILED: the signature doesn't verify"; failed=1; }
 check "the signer" "$("$tools/apksigner" verify --print-certs "$apk" | sed -n 's/.*certificate SHA-256 digest: //p' | awk 'NR == 1' | plain)" "$(printf '%s' "$signer" | plain)"
 badging="$("$tools/aapt2" dump badging "$apk")"
@@ -60,7 +60,7 @@ check "versionCode" "$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" <<<"$badging
 check "debuggable" "$(grep -c "^application-debuggable" <<<"$badging" || true)" "0"
 check "POST_NOTIFICATIONS asked for" "$(grep -c -E "^uses-permission: name='android\.permission\.POST_NOTIFICATIONS'$" <<<"$badging" || true)" "1"
 check "the native code" "$(sed -n "s/^native-code: //p" <<<"$badging" | tr -d "'" | tr ' ' ',')" "$abis"
-if engine="$(python3 -I "$here/phonon-check.py" apk "$apk" --abis "$abis" 2>&1)"; then engine=none; else engine="the check failed: ${engine:-it stopped without saying why}"; fi
+if engine="$(python3 -I "$here/../../../scripts/phonon/phonon-check.py" apk "$apk" --abis "$abis" 2>&1)"; then engine=none; else engine="the check failed: ${engine:-it stopped without saying why}"; fi
 engine="${engine//$'\n'/; }"
 check "Talk to Me's engine problems" "$engine" "none"
 loose="$(python3 -c '

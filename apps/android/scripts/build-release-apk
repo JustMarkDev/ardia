@@ -5,7 +5,7 @@
 # and the commit and release version stamped in its resources. It builds only from a clean checkout and fails when the
 # build changes a tracked or untracked file. Writes <out dir>/android-<RELEASE>.apk, for sign-release-apk, and
 # android-<RELEASE>.txt beside it. Talk to Me's engine comes from --phonon (a build-phonon-android folder) or is built
-# with apps/phone/scripts/build-phonon-android for the ABIs. Gradle's output goes to a private folder under TMPDIR that
+# with scripts/phonon/build-phonon-android for the ABIs. Gradle's output goes to a private folder under TMPDIR that
 # is removed afterwards. ARDIA_GRADLE_WORKERS caps Gradle's workers (4). Uses ANDROID_HOME's newest build-tools.
 set -euo pipefail
 if [ $# -lt 1 ] || [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
@@ -33,11 +33,11 @@ tools="$(ls -d "$sdk"/build-tools/* | sort -V | tail -1)"
 changes() { git -C "$root" status --porcelain --untracked-files=all; }
 [ -z "$(changes)" ] || { echo "build-release-apk: the checkout has changes, and a release builds only a commit:" >&2; changes | sed -n '1,20p' >&2; exit 1; }
 commit="$(git -C "$root" rev-parse HEAD)"
-planned="$(node --no-warnings "$root/apps/phone/scripts/android-version.ts" "$release")"
+planned="$(node --no-warnings "$here/android-version.ts" "$release")"
 name="$(sed -n 's/^name=//p' <<<"$planned")"
 code="$(sed -n 's/^code=//p' <<<"$planned")"
 if [ -z "$phonon" ]; then
-  phonon="$(bash "$root/apps/phone/scripts/build-phonon-android" --abi "$abis" --print-dir)"
+  phonon="$(bash "$root/scripts/phonon/build-phonon-android" --abi "$abis" --print-dir)"
 fi
 [ -d "$phonon" ] || { echo "build-release-apk: no Talk to Me engine at $phonon" >&2; exit 1; }
 build="$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/ardia-android-release.XXXXXX")"

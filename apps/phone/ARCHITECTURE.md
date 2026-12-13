@@ -2764,13 +2764,13 @@ rules are the ported `SpokenAnswer` and `EarListening` (#5852).
   engine build writes into the APK (below).
 
 - **The library is built from source**, at the revision `Package.resolved` pins, by
-  `apps/phone/scripts/build-phonon-android` (Rust 1.99.1, NDK 27.1.12297006, API 29, upstream's `android/build.sh`
+  `scripts/phonon/build-phonon-android` (Rust 1.99.1, NDK 27.1.12297006, API 29, upstream's `android/build.sh`
   flags without cargo-ndk): the generic arm64 build only, which runs on every arm64 phone and gives the same audio
   as the dotprod and fp16 build (the spike measured both; see #5792), plus x86_64 when a build asks for that ABI.
   It refuses a library that isn't 16 KB aligned or that needs more than libc, libdl and libm, and a revision whose
   `ptts.h` differs from the one the shim declares. The result is cached in `~/.cache/ardia-phonon/<revision>-<hash of
   the three scripts>` with each file's SHA-256 in `hashes.sha256`; every later run checks those hashes and the ELF
-  rules (`apps/phone/scripts/phonon-check.py`: the ABI's machine, 16 KB LOAD alignment, no needed library beyond libc,
+  rules (`scripts/phonon/phonon-check.py`: the ABI's machine, 16 KB LOAD alignment, no needed library beyond libc,
   libdl and libm) and rebuilds an entry that fails, so a corrupt cache never reaches an APK, and `build-apk` and
   `check-release-apk` run the same checks on the APK. corex's first build took about 3 minutes for both ABIs. Two
   builds give the same bytes.
@@ -2780,7 +2780,7 @@ rules are the ported `SpokenAnswer` and `EarListening` (#5852).
   `ARDIA_PHONON=skip` leaves it out. On CI `.github/actions/phonon-android` builds or restores it before the Android
   workflows' builds: only main's own runs save the cache main and release builds restore, other runs restore it
   read-only and save under a key scoped to their ref (`scripts/ci/phonon-trust.test.mjs`).
-- **Third-party notices.** `apps/phone/scripts/phonon-notices.py` combines the Cargo tree with the runtime crates
+- **Third-party notices.** `scripts/phonon/phonon-notices.py` combines the Cargo tree with the runtime crates
   found in the companion static library produced alongside each ABI's shared library. It writes
   `assets/phonon/THIRD_PARTY_NOTICES.txt` with each distinct text
   once: its LICENSE, COPYING, COPYRIGHT and NOTICE files, nested ones included, or, for a crate packaged without any,
@@ -4831,7 +4831,7 @@ gh run watch --exit-status                                     the run's summary
 
 - **What a run does.** It builds the shrunk arm64 APK on `blacksmith-8vcpu-ubuntu-2404` with `build-apk --store` from the commit's
   export, so the lab is off and `ardia_sync_offered` is false. Then it runs `sign-release-apk.test.sh`, signs the APK
-  with the release key through `apps/phone/scripts/sign-release-apk`, and runs `check-release-apk`.
+  with the release key through `apps/android/scripts/sign-release-apk`, and runs `check-release-apk`.
   - **dry-run** keeps `Ardia-<version>.apk`, its `.txt` stamp and `.sha256` as a workflow artifact for 14 days.
   - **draft** attaches the same three files to a new draft prerelease `android-v<version>`.
   - Neither publishes, and neither marks a release as latest.
@@ -4843,7 +4843,7 @@ gh run watch --exit-status                                     the run's summary
   - The password reaches `apksigner` as `env:` for both the store and the key. It's never on a command line, and never
     `file:`: given one file for both, apksigner reads the key's password from the file's second line, and the signer
     fails to load.
-  - `apps/phone/test/release/sign-release-apk.test.sh` makes a throwaway PKCS12 key and a minimal APK, and runs the
+  - `apps/android/scripts/sign-release-apk.test.sh` makes a throwaway PKCS12 key and a minimal APK, and runs the
     script. It checks:
     - the signer;
     - that no keystore is left behind;
@@ -4874,7 +4874,7 @@ gh run watch --exit-status                                     the run's summary
 
 **The version.** One source, no hand edits: the `version` input, or else the Mac app's `MARKETING_VERSION` at that
 commit, as `release-ios` takes it.
-- `apps/phone/scripts/android-version.ts` turns it into the versionName (the release version itself, e.g.
+- `apps/android/scripts/android-version.ts` turns it into the versionName (the release version itself, e.g.
   `0.2.47-nightly.2`) and the versionCode, by `main`'s release-channel formula (14a4f71f7, `.agents/guides/releasing-reference.md` ›
   Every platform): major·10^8 + minor·10^6 + patch·10^3 + the nightly's number, or 999 for a stable. So
   `0.2.47-nightly.2` is 2047002 and `0.2.47` is 2047999. It stops on a major over 20, a minor over 99, a patch over 999,
@@ -4936,7 +4936,7 @@ as `<name>-release.apk` with its stamp. The key never leaves that Mac. The phone
 
 **Updates on Android** (#4378). A release build (one with a release version, never Ardia Dev) asks GitHub whether a
 newer APK is out (`src/lib/appUpdate.ts`, `src/state/appUpdate/store.ts`). iPhone updates through TestFlight and the
-App Store and never checks. Versions are read by `src/lib/androidRelease.ts`, the same parser `scripts/android-version.ts`
+App Store and never checks. Versions are read by `packages/core/src/androidRelease.ts`, the same parser `apps/android/scripts/android-version.ts`
 builds the versionName and versionCode with, so the app takes exactly the versions a release can carry (no leading
 zeros, nightly 1 to 998) and orders them by versionCode.
 - **When.** 8 s after launch once the app is idle, and when it comes back to the front, only while it is in the front.

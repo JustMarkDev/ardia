@@ -182,7 +182,7 @@ android {
     ndkVersion = "29.0.14206865"
     val architectures = providers.gradleProperty("ardia.core.abis").orElse("arm64-v8a,x86_64").get().split(",")
     val phonon = providers.gradleProperty("ardiaPhononDir").orNull?.let { file(it) }
-    if (storeUpgrade) requireNotNull(phonon) { "Build Talk to Me with apps/phone/scripts/build-phonon-android first" }
+    if (storeUpgrade) requireNotNull(phonon) { "Build Talk to Me with scripts/phonon/build-phonon-android first" }
     if (phonon != null) {
         require(phonon.resolve("assets/phonon/THIRD_PARTY_NOTICES.txt").isFile())
         architectures.forEach { abi -> require(phonon.resolve("jniLibs/$abi/libptts_ffi.so").isFile()) }

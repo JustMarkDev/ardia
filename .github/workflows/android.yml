@@ -14,9 +14,9 @@ on:
       - "scripts/ci/tune-runner.sh"
       - ".github/actions/phonon-android/**"
       - ".github/actions/tune-runner/**"
-      - "apps/phone/scripts/build-phonon-android"
-      - "apps/phone/scripts/phonon-notices.py"
-      - "apps/phone/scripts/phonon-check.py"
+      - "scripts/phonon/build-phonon-android"
+      - "scripts/phonon/phonon-notices.py"
+      - "scripts/phonon/phonon-check.py"
       - "packages/phone/ios/ArdiaTalk/Package.resolved"
   push:
     branches: [main]
@@ -32,9 +32,9 @@ on:
       - "scripts/ci/tune-runner.sh"
       - ".github/actions/phonon-android/**"
       - ".github/actions/tune-runner/**"
-      - "apps/phone/scripts/build-phonon-android"
-      - "apps/phone/scripts/phonon-notices.py"
-      - "apps/phone/scripts/phonon-check.py"
+      - "scripts/phonon/build-phonon-android"
+      - "scripts/phonon/phonon-notices.py"
+      - "scripts/phonon/phonon-check.py"
       - "packages/phone/ios/ArdiaTalk/Package.resolved"
 
 permissions:

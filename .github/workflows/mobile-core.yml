@@ -8,6 +8,8 @@ on:
       - "scripts/mobile/build-android-core.sh"
       - "packages/core/src/tlds.ts"
       - "packages/core/src/bangList.json"
+      - "packages/core/src/androidRelease.ts"
+      - "scripts/phonon/**"
       - "crates/ardia-mobile/**"
       - "crates/ardia-mobile-store/**"
       - "crates/ardia-mobile-sync/**"
@@ -146,6 +148,8 @@ jobs:
             android:
               - "apps/android/**"
               - "packages/mobile-core/android/**"
+              - "packages/core/src/androidRelease.ts"
+              - "scripts/phonon/**"
               - "scripts/mobile/build-android-core.sh"
               - "packages/core/src/tlds.ts"
               - "packages/core/src/bangList.json"

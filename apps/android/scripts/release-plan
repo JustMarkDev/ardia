@@ -1,7 +1,7 @@
 #!/bin/bash
 # release-plan [release version] [--published "1.0.3 1.0.2"]
 # Prints the Android release's name, versionCode, channel and tag, one key=value a line, from
-# apps/phone/scripts/android-version.ts (ARDIA_VERSION in version.env when no version is given). Fails when any
+# apps/android/scripts/android-version.ts (ARDIA_VERSION in version.env when no version is given). Fails when any
 # published android-v<version> tag has a versionCode at or above this one: Android refuses that APK as a downgrade
 # and the installed app's updater never offers it, so existing users would be left behind. The published tags come
 # from origin (git ls-remote, no API), or from --published for a test.
@@ -12,7 +12,7 @@ if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
 fi
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
-version_script="$root/apps/phone/scripts/android-version.ts"
+version_script="$here/android-version.ts"
 release=""
 published=""
 listed=0

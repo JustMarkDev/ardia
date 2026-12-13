@@ -54,20 +54,17 @@ jobs:
         run: |
           set -euo pipefail
           missing=""
-          needed="apps/phone/scripts/android-version.ts apps/phone/scripts/sign-release-apk apps/phone/test/release/sign-release-apk.test.sh apps/android/scripts/release-plan apps/android/scripts/release-plan.test.sh"
+          needed="apps/android/scripts/android-version.ts packages/core/src/androidRelease.ts apps/android/scripts/sign-release-apk apps/android/scripts/sign-release-apk.test.sh apps/android/scripts/release-plan apps/android/scripts/release-plan.test.sh"
           if [ "$APP" = native ]; then
-            needed="$needed apps/android/scripts/build-release-apk apps/android/scripts/check-release-apk apps/android/scripts/check-release-apk.test.py apps/phone/scripts/phonon-check.py"
+            needed="$needed apps/android/scripts/build-release-apk apps/android/scripts/check-release-apk apps/android/scripts/check-release-apk.test.py scripts/phonon/phonon-check.py"
           else
             needed="$needed apps/phone/scripts/build-apk apps/phone/scripts/check-release-apk apps/phone/test/r8/check-names.py"
           fi
           for file in $needed; do
             [ -f "$file" ] || missing="$missing $file"
           done
-          if grep -q "androidRelease" apps/phone/scripts/android-version.ts 2>/dev/null && [ ! -f apps/phone/src/lib/androidRelease.ts ]; then
-            missing="$missing apps/phone/src/lib/androidRelease.ts"
-          fi
           if [ -n "$missing" ]; then
-            echo "::error::This commit doesn't have the Android release scripts (missing:$missing). They arrive with the Expo phone app; until it is merged, dispatch with --ref t3/unify-expo-architecture."
+            echo "::error::This commit doesn't have the Android release scripts (missing:$missing). Dispatch from a commit that has them."
             exit 1
           fi
       - if: inputs.app == 'expo'
@@ -177,7 +174,7 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ steps.gradle-key.outputs.key }}-${{ steps.plan.outputs.commit }}
       - name: The signing script loads a PKCS12 keystore (a throwaway key)
-        run: apps/phone/test/release/sign-release-apk.test.sh
+        run: apps/android/scripts/sign-release-apk.test.sh
       - name: Sign with the release key
         env:
           VERSION: ${{ steps.plan.outputs.version }}
@@ -190,7 +187,7 @@ jobs:
             || { echo "::error::missing the secrets ANDROID_RELEASE_KEYSTORE_B64, ANDROID_RELEASE_KEYSTORE_PASSWORD and ANDROID_RELEASE_KEY_ALIAS"; exit 1; }
           out="$RUNNER_TEMP/android-release"
           mkdir -p "$RUNNER_TEMP/release-keys"
-          TMPDIR="$RUNNER_TEMP/release-keys" apps/phone/scripts/sign-release-apk "$out/android-$VERSION.apk" "$out/Ardia-$VERSION.apk" > /dev/null
+          TMPDIR="$RUNNER_TEMP/release-keys" apps/android/scripts/sign-release-apk "$out/android-$VERSION.apk" "$out/Ardia-$VERSION.apk" > /dev/null
           rm -f "$out/android-$VERSION.apk"
       - if: inputs.app == 'native'
         name: The native release check's rules

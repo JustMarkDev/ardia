@@ -25,4 +25,5 @@ plans 1.0.4 "$published" "code=100004999"
 plans 1.1.0-nightly.1 "$published" "tag=android-v1.1.0-nightly.1"
 plans 1.1.0 "$published" "published=1.0.3"
 plans 0.2.48 "" "published=none"
+if "$plan" --published "" > /dev/null 2>&1; then echo "ok: version.env's ARDIA_VERSION plans"; else echo "FAILED: version.env's ARDIA_VERSION was refused"; failed=1; fi
 [ "$failed" = 0 ] && echo "all release-plan checks passed" || { echo "release-plan failed its checks"; exit 1; }
