@@ -144,6 +144,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ("shell.rs apply executor", "token-captured"),
     ("shell.rs apply executor", "token-captured"),
     ("shell.rs ask_about_downloads executor", "token-captured"),
+    ("shell.rs install executor", "no-telemetry"),
     ("shell.rs install executor", "per-event"),
     ("shell.rs install executor", "token-captured"),
     ("shell.rs prewarm_ui_fonts executor", "no-telemetry"),
