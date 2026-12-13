@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -15,6 +17,47 @@ function run(args, { ok = true } = {}) {
   if (ok) assert.equal(result.status, 0, result.stderr);
   else assert.notEqual(result.status, 0, `expected a refusal, got: ${result.stdout}`);
   return result.stdout + result.stderr;
+}
+
+function runAsync(args, { ok = true } = {}) {
+  return new Promise((resolve, reject) => {
+    const started = performance.now();
+    const child = spawn("python3", ["-I", tool, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.on("error", reject);
+    child.on("close", (status) => {
+      try {
+        if (ok) assert.equal(status, 0, stderr);
+        else assert.notEqual(status, 0, `expected a refusal, got: ${stdout}`);
+        resolve({ output: stdout + stderr, elapsedMs: performance.now() - started });
+      } catch (error) {
+        reject(error);
+      }
+    });
+  });
+}
+
+function startFixtureServer(artifactsDir, handler) {
+  return new Promise((resolve, reject) => {
+    const server = createServer((req, res) => handler(req, res, artifactsDir));
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      resolve({
+        url: `http://127.0.0.1:${address.port}`,
+        close: () =>
+          new Promise((done) => {
+            server.close(done);
+            server.closeAllConnections();
+          }),
+      });
+    });
+  });
 }
 
 function tarball(dir, name, top, files, extra = () => {}) {
@@ -209,4 +252,198 @@ test("arm64 Linux requires its own standalone command pin", () => {
   assert.match(JSON.parse(readFileSync(pin)).plugins[0].artifacts["linux-arm64"].sha256, /^[0-9a-f]{64}$/);
   run([...args, "linux-cli", "--cpu", "arm64", "0.2.48", out]);
   assert.equal(execFileSync("tar", ["-xOzf", out, "ardia-cli-0.2.48/bin/ardia"], { encoding: "utf8" }), "arm64");
+});
+
+test("pin fetches artifacts concurrently, preserves deterministic key order and SHA-256s, and retries transient HTTP errors", async () => {
+  const { dir, artifacts, pin } = scratch();
+  tarball(artifacts, "ardia-cli-0.3.0-linux-arm64.tar.gz", "ardia-cli-0.3.0", { "bin/ardia": "#!/bin/sh\necho arm64\n" });
+  tarball(artifacts, "cli-plugin-0.3.0-linux-arm64.tar.gz", "cli", { "plugin.json": JSON.stringify({ manifest: 3, id: "cli", version: "0.3.0" }), "bin/ardia": "#!/bin/sh\necho arm64\n" });
+  const originalPin = readFileSync(pin, "utf8");
+  const sequentialPin = join(dir, "pin-seq.json");
+  writeFileSync(sequentialPin, originalPin);
+
+  let inFlight = 0;
+  let maxConcurrent = 0;
+  let barrierReleased = false;
+  let retryOnce = true;
+  const barrierWaiters = [];
+  let barrierTimer = null;
+  const hits = new Map();
+  const perRequestDelayMs = 140;
+
+  const releaseBarrier = () => {
+    if (barrierReleased) return;
+    barrierReleased = true;
+    if (barrierTimer) clearTimeout(barrierTimer);
+    const batch = barrierWaiters.splice(0);
+    batch.sort((a, b) => (a.name.includes("linux-arm64-standalone") ? -1 : b.name.includes("linux-arm64-standalone") ? 1 : 0));
+    for (const waiter of batch) {
+      const extra = waiter.name.includes("cli-plugin-0.3.0-linux-arm64") ? 30 : 0;
+      setTimeout(waiter.finish, perRequestDelayMs + extra);
+    }
+  };
+
+  const serveFile = (name, res) => {
+    const filePath = join(artifacts, name);
+    if (!existsSync(filePath)) {
+      res.writeHead(404);
+      res.end("missing");
+      return;
+    }
+    const body = readFileSync(filePath);
+    res.writeHead(200, { "Content-Length": String(body.length) });
+    res.end(body);
+  };
+
+  const server = await startFixtureServer(artifacts, (req, res) => {
+    const name = req.url.replace(/^\/+/, "");
+    hits.set(name, (hits.get(name) ?? 0) + 1);
+    if (retryOnce && name === "cli-plugin-0.3.0-macos-arm64.tar.gz") {
+      retryOnce = false;
+      res.writeHead(503);
+      res.end("retry");
+      return;
+    }
+    inFlight += 1;
+    maxConcurrent = Math.max(maxConcurrent, inFlight);
+    const finish = () => {
+      inFlight -= 1;
+      serveFile(name, res);
+    };
+    if (!barrierReleased) {
+      barrierWaiters.push({ name, finish });
+      if (!barrierTimer) barrierTimer = setTimeout(releaseBarrier, 2000);
+      if (barrierWaiters.length >= 4) releaseBarrier();
+      return;
+    }
+    setTimeout(finish, perRequestDelayMs);
+  });
+
+  try {
+    const parallelRun = await runAsync(["--pin", pin, "--from", server.url, "pin", "cli", "0.3.0"]);
+    assert.ok(maxConcurrent >= 4, `expected >= 4 concurrent fetches, saw ${maxConcurrent}`);
+    assert.equal(hits.get("cli-plugin-0.3.0-macos-arm64.tar.gz"), 2, "transient 503 should retry once and succeed");
+
+    maxConcurrent = 0;
+    inFlight = 0;
+    barrierReleased = true;
+    const sequentialRun = await runAsync(["--pin", sequentialPin, "--from", server.url, "pin", "--jobs", "1", "cli", "0.3.0"]);
+    assert.equal(maxConcurrent, 1, "expected sequential mode to run 1 fetch at a time");
+    assert.ok(parallelRun.output.includes("pinned cli 0.3.0"));
+    assert.ok(sequentialRun.output.includes("pinned cli 0.3.0"));
+
+    const parallelJson = readFileSync(pin, "utf8");
+    const sequentialJson = readFileSync(sequentialPin, "utf8");
+    assert.equal(parallelJson, sequentialJson, "parallel and sequential pins must produce byte-identical JSON");
+    const parsed = JSON.parse(parallelJson).plugins[0];
+    assert.deepEqual(Object.keys(parsed.artifacts), [
+      "macos-arm64",
+      "linux-x64",
+      "linux-x64-standalone",
+      "installer",
+      "linux-arm64",
+      "linux-arm64-standalone",
+    ]);
+    for (const artifact of Object.values(parsed.artifacts)) {
+      const expectedSha = createHash("sha256").update(readFileSync(join(artifacts, artifact.file))).digest("hex");
+      assert.equal(artifact.sha256, expectedSha);
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test("pin --write-installer writes the verified installer once with mode 0755 and leaves no partials on failure", async () => {
+  const { dir, artifacts, pin } = scratch();
+  const hits = new Map();
+  let failLinux = false;
+  const server = await startFixtureServer(artifacts, (req, res) => {
+    const name = req.url.replace(/^\/+/, "");
+    hits.set(name, (hits.get(name) ?? 0) + 1);
+    if (failLinux && name === "cli-plugin-0.3.0-linux-x64.tar.gz") {
+      res.writeHead(404);
+      res.end("gone");
+      return;
+    }
+    const filePath = join(artifacts, name);
+    if (!existsSync(filePath)) {
+      res.writeHead(404);
+      res.end("missing");
+      return;
+    }
+    const body = readFileSync(filePath);
+    res.writeHead(200, { "Content-Length": String(body.length) });
+    res.end(body);
+  });
+
+  try {
+    const installerOut = join(dir, "synced", "install.sh");
+    await runAsync(["--pin", pin, "--from", server.url, "pin", "--write-installer", installerOut, "cli", "0.3.0"]);
+    assert.equal(hits.get("install.sh"), 1, "installer must be fetched exactly once during pin --write-installer");
+    assert.deepEqual(readFileSync(installerOut), readFileSync(join(artifacts, "install.sh")));
+    assert.equal(statSync(installerOut).mode & 0o777, 0o755);
+    const pinnedInstallerSha = JSON.parse(readFileSync(pin, "utf8")).plugins[0].artifacts.installer.sha256;
+    assert.equal(createHash("sha256").update(readFileSync(installerOut)).digest("hex"), pinnedInstallerSha);
+    assert.deepEqual(readdirSync(dirname(installerOut)), ["install.sh"]);
+    assert.equal(readdirSync(dirname(pin)).some((f) => f.endsWith(".partial")), false);
+
+    const fetchedInstaller = join(dir, "fetched-install.sh");
+    await runAsync(["--pin", pin, "--from", server.url, "fetch", "cli", "installer", fetchedInstaller]);
+    assert.equal(statSync(fetchedInstaller).mode & 0o777, 0o755);
+
+    failLinux = true;
+    const beforePin = readFileSync(pin, "utf8");
+    writeFileSync(installerOut, "keep-previous");
+    const failed = await runAsync(["--pin", pin, "--from", server.url, "pin", "--write-installer", installerOut, "cli", "0.3.0"], { ok: false });
+    assert.match(failed.output, /cli-plugin-0\.3\.0-linux-x64\.tar\.gz/);
+    assert.equal(readFileSync(pin, "utf8"), beforePin, "failed pin must not modify pin file");
+    assert.equal(readFileSync(installerOut, "utf8"), "keep-previous", "failed pin must not overwrite installer");
+    assert.deepEqual(readdirSync(dirname(installerOut)), ["install.sh"]);
+    assert.equal(readdirSync(dirname(pin)).some((f) => f.endsWith(".partial")), false);
+
+    const sameAsPin = await runAsync(["--pin", pin, "--from", server.url, "pin", "--write-installer", pin, "cli", "0.3.0"], { ok: false });
+    assert.match(sameAsPin.output, /--write-installer cannot target the pin file/);
+
+    const insecure = await runAsync(["--pin", pin, "--from", "http://example.com", "pin", "cli", "0.3.0"], { ok: false });
+    assert.match(insecure.output, /--from URL must use https:\/\/ or loopback http:\/\//);
+  } finally {
+    await server.close();
+  }
+});
+
+test("pin retries truncated Content-Length responses even when Content-Encoding is set", async () => {
+  const { dir, artifacts, pin } = scratch();
+  let installerHits = 0;
+  const server = await startFixtureServer(artifacts, (req, res) => {
+    const name = req.url.replace(/^\/+/, "");
+    const file = join(artifacts, name);
+    if (!existsSync(file)) {
+      res.writeHead(404);
+      res.end("missing");
+      return;
+    }
+    const body = readFileSync(file);
+    if (name === "install.sh") {
+      installerHits += 1;
+      if (installerHits === 1) {
+        res.writeHead(200, { "Content-Length": String(body.length), "Content-Encoding": "identity" });
+        res.write(body.subarray(0, 3), () => res.socket.destroy());
+        return;
+      }
+      res.writeHead(200, { "Content-Length": String(body.length), "Content-Encoding": "identity" });
+      res.end(body);
+      return;
+    }
+    res.writeHead(200, { "Content-Length": String(body.length) });
+    res.end(body);
+  });
+
+  try {
+    const installerOut = join(dir, "install.sh");
+    await runAsync(["--pin", pin, "--from", server.url, "pin", "--write-installer", installerOut, "cli", "0.3.0"]);
+    assert.equal(installerHits, 2, "truncated Content-Encoding response must be retried");
+    assert.deepEqual(readFileSync(installerOut), readFileSync(join(artifacts, "install.sh")));
+  } finally {
+    await server.close();
+  }
 });

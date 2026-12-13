@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 import argparse
+import concurrent.futures
 import hashlib
+import http.client
 import json
 import os
 import re
-import shutil
 import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -35,6 +39,11 @@ ARTIFACTS = {
 PLUGIN_FOLDERS = {"macos-arm64", "linux-x64", "linux-arm64"}
 STANDALONE = {"linux-x64-standalone", "linux-arm64-standalone"}
 LIMIT = 512 * 1024 * 1024
+DEFAULT_PIN_JOBS = 6
+DOWNLOAD_ATTEMPTS = 3
+RETRY_DELAY_BASE = 0.25
+RETRYABLE_HTTP_STATUS = {408, 429, 500, 502, 503, 504}
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 KNOWN_LEGACY_ROOTS = {"Library/Application Support/Ardia/CLI"}
 COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 ANCHOR = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,39}$")
@@ -59,11 +68,15 @@ one, a plugin folder that isn't <name>/ with its plugin.json, and a standalone c
   registry                      prints the program registry (reserved names, legacy installs) the pin implies, the
                                 JSON export-sign.sh puts in Info.plist as ArdiaProgramRegistry
   verify-registry <json>        checks a recorded registry against the pin
-  pin <name> <version>          writes the SHA-256s of <version>'s artifacts into the pin file
+  pin [--jobs N] [--write-installer <path>] <name> <version>  writes the SHA-256s of <version>'s artifacts into the pin file
   linux-cli [--cpu x64|arm64] <app version> <out> the pinned standalone ardia command, verified and renamed ardia-cli-<app version>, the
                                 name and top folder the Linux engine's installer expects (ac_linux_cli.cc)
 
---from <dir> reads artifacts from a folder instead of the plugin's GitHub release (a dry run, or a local build)."""
+--from <dir|url> reads artifacts from a folder or URL (https:// or loopback http://) instead of the plugin's GitHub release."""
+
+
+class PinError(Exception):
+    pass
 
 
 def fail(message):
@@ -173,20 +186,96 @@ def sha256_of(path):
     return digest.hexdigest()
 
 
-def download(source, out):
-    if source.startswith("https://"):
-        with urllib.request.urlopen(source, timeout=120) as response, open(out, "wb") as handle:
-            total = 0
-            for chunk in iter(lambda: response.read(1 << 20), b""):
-                total += len(chunk)
-                if total > LIMIT:
-                    fail(f"{source} is over {LIMIT} bytes")
+def is_loopback_http(url):
+    parsed = urllib.parse.urlparse(url)
+    return parsed.scheme == "http" and parsed.hostname in LOOPBACK_HOSTS
+
+
+def is_remote_url(value):
+    return value.startswith("https://") or is_loopback_http(value)
+
+
+def artifact_source(origin, release, filename):
+    if origin is None:
+        return f"{release}/{filename}"
+    if origin.startswith(("https://", "http://")):
+        parsed = urllib.parse.urlparse(origin)
+        if not parsed.netloc or (parsed.scheme == "http" and parsed.hostname not in LOOPBACK_HOSTS):
+            fail(f"--from URL must use https:// or loopback http://: {origin}")
+        return f"{origin.rstrip('/')}/{filename}"
+    return str(Path(origin) / filename)
+
+
+def stream_to_digest(reader, source, out=None, cancel=None):
+    digest = hashlib.sha256()
+    total = 0
+    handle = open(out, "wb") if out is not None else None
+    try:
+        while True:
+            if cancel is not None and cancel.is_set():
+                raise PinError("cancelled")
+            chunk = reader.read(1 << 20)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > LIMIT:
+                raise PinError(f"{source} is over {LIMIT} bytes")
+            digest.update(chunk)
+            if handle is not None:
                 handle.write(chunk)
-    else:
-        path = Path(source)
-        if not path.is_file() or path.is_symlink():
-            fail(f"{source} isn't a file")
-        shutil.copyfile(path, out)
+    except BaseException:
+        if handle is not None:
+            handle.close()
+            handle = None
+        if out is not None:
+            Path(out).unlink(missing_ok=True)
+        raise
+    finally:
+        if handle is not None:
+            handle.close()
+    return digest.hexdigest(), total
+
+
+def download(source, out=None, cancel=None, proxies=None):
+    if is_remote_url(source):
+        handler = urllib.request.ProxyHandler({}) if is_loopback_http(source) else urllib.request.ProxyHandler(proxies)
+        opener = urllib.request.build_opener(handler)
+        for attempt in range(DOWNLOAD_ATTEMPTS):
+            if cancel is not None and cancel.is_set():
+                raise PinError("cancelled")
+            try:
+                with opener.open(source, timeout=120) as response:
+                    expected = response.headers.get("Content-Length")
+                    if expected is not None and expected.isdigit() and int(expected) > LIMIT:
+                        raise PinError(f"{source} is over {LIMIT} bytes")
+                    digest, total = stream_to_digest(response, source, out, cancel)
+                    if expected is not None and expected.isdigit() and total != int(expected):
+                        if out is not None:
+                            Path(out).unlink(missing_ok=True)
+                        raise http.client.IncompleteRead(b"", int(expected) - total)
+                    return digest
+            except urllib.error.HTTPError as error:
+                if out is not None:
+                    Path(out).unlink(missing_ok=True)
+                if error.code not in RETRYABLE_HTTP_STATUS or attempt + 1 >= DOWNLOAD_ATTEMPTS or (cancel is not None and cancel.is_set()):
+                    raise
+            except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError, OSError):
+                if out is not None:
+                    Path(out).unlink(missing_ok=True)
+                if attempt + 1 >= DOWNLOAD_ATTEMPTS or (cancel is not None and cancel.is_set()):
+                    raise
+            delay = RETRY_DELAY_BASE * (2 ** attempt)
+            if cancel is not None:
+                if cancel.wait(delay):
+                    raise PinError("cancelled")
+            else:
+                time.sleep(delay)
+    path = Path(source)
+    if not path.is_file() or path.is_symlink():
+        raise PinError(f"{source} isn't a file")
+    with open(path, "rb") as reader:
+        digest, _total = stream_to_digest(reader, source, out, cancel)
+    return digest
 
 
 def fetch(plugin, key, out, origin=None):
@@ -195,18 +284,23 @@ def fetch(plugin, key, out, origin=None):
         fail(f"{plugin['name']} {plugin['version']} pins no {key} artifact")
     if artifact.get("sha256") is None:
         fail(f"{plugin['name']} {plugin['version']} has no SHA-256 for {artifact['file']}: publish it from its repo, then run official-plugins.py pin {plugin['name']} {plugin['version']}")
-    source = str(Path(origin) / artifact["file"]) if origin else f"{plugin['release']}/{artifact['file']}"
+    source = artifact_source(origin, plugin["release"], artifact["file"])
     out = Path(out)
     partial = out.with_name(out.name + ".partial")
-    download(source, partial)
-    got = sha256_of(partial)
+    try:
+        got = download(source, partial)
+    except (PinError, urllib.error.URLError, http.client.HTTPException, OSError) as error:
+        partial.unlink(missing_ok=True)
+        fail(f"{artifact['file']}: {error}")
     if got != artifact["sha256"]:
-        partial.unlink()
+        partial.unlink(missing_ok=True)
         fail(f"{artifact['file']} has SHA-256 {got}, not the pinned {artifact['sha256']}")
     problem = layout_problem(plugin, key, partial)
     if problem:
-        partial.unlink()
+        partial.unlink(missing_ok=True)
         fail(f"{artifact['file']}, pinned as {plugin['name']}'s {key} ({ARTIFACTS[key]}), {problem}")
+    if key == "installer":
+        os.chmod(partial, 0o755)
     os.replace(partial, out)
     return out
 
@@ -400,34 +494,137 @@ def check(pin):
     print(f"{PIN.relative_to(ROOT)}: {len(pin['plugins'])} pinned, {len(pin.get('comingSoon', []))} coming soon")
 
 
-def write_pin(name, version, origin=None, path=PIN):
+def write_pin(name, version, origin=None, path=PIN, write_installer=None, jobs=DEFAULT_PIN_JOBS):
+    if jobs < 1:
+        fail(f"bad jobs count: {jobs}")
     pin = load(path)
     plugin = plugin_of(pin, name)
     plugin["version"] = version
     plugin["release"] = re.sub(r"/[^/]+$", f"/{name}-v{version}", plugin["release"])
     artifacts = plugin["artifacts"]
-    candidates = dict(artifacts)
+    candidates = {key: dict(artifact) for key, artifact in artifacts.items()}
     if name == "cli":
         for key in ("linux-x64", "linux-x64-standalone"):
             if key in artifacts:
                 candidates.setdefault(key.replace("x64", "arm64"), {"file": artifacts[key]["file"].replace("linux-x64", "linux-arm64")})
+    pin_path = Path(path)
+    installer_target = None
+    if write_installer is not None:
+        if "installer" not in candidates:
+            fail(f"{name} {version} pins no installer artifact")
+        installer_target = Path(write_installer)
+        if installer_target.exists() and installer_target.is_dir():
+            fail(f"--write-installer target is a directory: {installer_target}")
+        same_target = installer_target.resolve() == pin_path.resolve()
+        if not same_target and installer_target.exists() and pin_path.exists():
+            same_target = os.path.samefile(installer_target, pin_path)
+        if same_target:
+            fail(f"--write-installer cannot target the pin file: {installer_target}")
+    plan = []
     for key, artifact in candidates.items():
-        artifact["file"] = re.sub(r"\d+\.\d+\.\d+(-[a-z]+\.\d+)?", version, artifact["file"], count=1) if key != "installer" else artifact["file"]
-        with tempfile.TemporaryDirectory() as scratch:
-            source = str(Path(origin) / artifact["file"]) if origin else f"{plugin['release']}/{artifact['file']}"
-            local = Path(scratch) / artifact["file"]
-            if key not in artifacts and origin and not Path(source).exists():
-                continue
+        filename = re.sub(r"\d+\.\d+\.\d+(-[a-z]+\.\d+)?", version, artifact["file"], count=1) if key != "installer" else artifact["file"]
+        source = artifact_source(origin, plugin["release"], filename)
+        plan.append((key, filename, source, key in artifacts))
+    proxies = urllib.request.getproxies() if any(is_remote_url(source) and not is_loopback_http(source) for _, _, source, _ in plan) else {}
+    staged_installer = None
+    installer_backup = None
+    installer_committed = False
+    had_prior_installer = False
+    staged_pin = None
+    cancel = threading.Event()
+    try:
+        if installer_target is not None:
+            installer_target.parent.mkdir(parents=True, exist_ok=True)
+            fd, staged_name = tempfile.mkstemp(dir=str(installer_target.parent), prefix=f".{installer_target.name}.", suffix=".partial")
+            os.close(fd)
+            staged_installer = Path(staged_name)
+
+        def pin_one(item):
+            key, _filename, source, required = item
+            if not required and not is_remote_url(source) and not Path(source).exists():
+                return None
+            out_path = staged_installer if (key == "installer" and staged_installer is not None) else None
             try:
-                download(source, local)
+                return download(source, out_path, cancel=cancel, proxies=proxies)
             except urllib.error.HTTPError as error:
-                if key not in artifacts and error.code == 404:
-                    continue
+                if not required and error.code == 404:
+                    return None
                 raise
-            artifact["sha256"] = sha256_of(local)
-            artifacts[key] = artifact
-    Path(path).write_text(json.dumps(pin, indent=2) + "\n", encoding="utf-8")
+
+        results = {}
+        first_error = None
+        worker_count = max(1, min(jobs, len(plan)))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=worker_count) as pool:
+            future_to_item = {pool.submit(pin_one, item): item for item in plan}
+            for future in concurrent.futures.as_completed(future_to_item):
+                key, filename, _source, _required = future_to_item[future]
+                if future.cancelled():
+                    continue
+                try:
+                    digest = future.result()
+                except concurrent.futures.CancelledError:
+                    continue
+                except Exception as error:
+                    if first_error is None:
+                        first_error = (filename, error)
+                        cancel.set()
+                        for pending in future_to_item:
+                            pending.cancel()
+                else:
+                    if digest is not None:
+                        results[key] = digest
+        if first_error is not None:
+            filename, error = first_error
+            fail(f"{filename}: {error}")
+        for key, filename, _source, _required in plan:
+            if key not in results:
+                continue
+            updated = dict(candidates[key])
+            updated["file"] = filename
+            updated["sha256"] = results[key]
+            artifacts[key] = updated
+        pin_mode = stat.S_IMODE(pin_path.stat().st_mode) if pin_path.exists() else 0o644
+        fd, staged_pin_name = tempfile.mkstemp(dir=str(pin_path.parent), prefix=f".{pin_path.name}.", suffix=".partial")
+        os.close(fd)
+        staged_pin = Path(staged_pin_name)
+        staged_pin.write_text(json.dumps(pin, indent=2) + "\n", encoding="utf-8")
+        os.chmod(staged_pin, pin_mode)
+        if staged_installer is not None:
+            if sha256_of(staged_installer) != results["installer"]:
+                fail("installer digest mismatch before commit")
+            os.chmod(staged_installer, 0o755)
+            if installer_target.exists():
+                had_prior_installer = True
+                prior_mode = stat.S_IMODE(installer_target.stat().st_mode)
+                fd, backup_name = tempfile.mkstemp(dir=str(installer_target.parent), prefix=f".{installer_target.name}.", suffix=".backup")
+                os.close(fd)
+                installer_backup = Path(backup_name)
+                installer_backup.write_bytes(installer_target.read_bytes())
+                os.chmod(installer_backup, prior_mode)
+            os.replace(staged_installer, installer_target)
+            staged_installer = None
+            installer_committed = True
+        try:
+            os.replace(staged_pin, pin_path)
+            staged_pin = None
+        except BaseException:
+            if installer_committed:
+                if had_prior_installer and installer_backup is not None and installer_backup.exists():
+                    os.replace(installer_backup, installer_target)
+                    installer_backup = None
+                elif not had_prior_installer:
+                    installer_target.unlink(missing_ok=True)
+            raise
+    finally:
+        if staged_installer is not None:
+            staged_installer.unlink(missing_ok=True)
+        if installer_backup is not None:
+            installer_backup.unlink(missing_ok=True)
+        if staged_pin is not None:
+            staged_pin.unlink(missing_ok=True)
     print(f"pinned {name} {version}")
+    if installer_target is not None:
+        print(f"wrote {installer_target}")
 
 
 def main():
@@ -457,13 +654,15 @@ def main():
     linux.add_argument("app_version")
     linux.add_argument("out")
     pinning = commands.add_parser("pin")
+    pinning.add_argument("--jobs", type=int, default=DEFAULT_PIN_JOBS, help=f"parallel artifact fetches (default: {DEFAULT_PIN_JOBS})")
+    pinning.add_argument("--write-installer", metavar="PATH", help="also write the verified installer artifact here (mode 0755)")
     pinning.add_argument("name")
     pinning.add_argument("version")
     args = parser.parse_args()
     if args.command == "pin":
         if not VERSION.match(args.version):
             fail(f"bad version: {args.version}")
-        return write_pin(args.name, args.version, args.origin, args.pin)
+        return write_pin(args.name, args.version, args.origin, args.pin, args.write_installer, args.jobs)
     pin = load(args.pin)
     if args.command == "check":
         return check(pin)
