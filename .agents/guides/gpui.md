@@ -19,6 +19,13 @@ Hard-won rules and pitfalls for the Rust/GPUI desktop app in `crates/` and `thir
 - "Matches the old app" is never a reason to keep a visible bug: fix real bugs minimally and list deliberate differences.
 - Check every layout and mode (vertical/horizontal tabs, docked/floating sidebar, minimalism on/off, light/dark, nested groups) — default-only is never a pass.
 
+## Measuring tab switches
+
+- The desktop session benchmark times dispatch through the **second** animation callback after the page becomes visible. Its paintability check finishes on an outgoing animation frame. GPUI sends the socket command immediately, while the legacy app timestamps the command inside a 50 ms polling loop. Compare builds with the same driver and keep the gate timings intact.
+- To separate the waits, run with `BENCH_DEBUG=1`. For each switch subtract the last `shown[1] - shown[0]` interval from its session `sw` sample to get dispatch to visibility. Check the browser window's `tab switch hold ended` log separately. A second animation callback alone cannot show when the outgoing page was replaced. Check for timeouts even if the outgoing page passed the paintability check.
+- In one 60 Hz control run for #9202, moving dispatch 6 ms later in a separate diagnostic shifted the second callback median from 15.6 to 8.25 ms. Both groups held the outgoing page for 9 ms. Keep diagnostic changes to dispatch timing out of gate comparisons.
+- A pending switch ticket belongs to a single visit. When a pump drains several activations, leaving a tab must retire its old ticket even if the last activation returns to that tab. The menu can use the final selection.
+
 ## Rendering, Color, Shadows, and Glass
 
 - **`CAMetalLayer` color space**: `setPixelFormat` sets an implicit color space when none was set (`BGRA8Unorm` -> `kCGColorSpaceSRGB`, `RGBA16Float` -> `kCGColorSpaceExtendedLinearSRGB`). A `BGRA8` layer and `MTKView` are sRGB-managed, not display-native. Always tag `kCGColorSpaceExtendedSRGB` (or `ExtendedDisplayP3`) *after* `setPixelFormat` on `RGBA16Float` layers so gamma-encoded shader output does not wash out.
