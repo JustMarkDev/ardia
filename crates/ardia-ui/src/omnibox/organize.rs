@@ -1,3 +1,5 @@
+pub(super) mod groups;
+
 use ardia_state::actions::Action;
 use ardia_state::model::Orientation;
 use ardia_state::omnibox::suggest::CommandAction;
@@ -313,6 +315,19 @@ fn move_tab_to_profile(state: &BrowserState, window: &str, target: &str) -> Opti
     let profile = ProfileId::new(target);
     (profile != tab.profile_id && state.profiles.contains_key(&profile))
         .then(|| vec![move_to(&tab.id, &profile)])
+}
+
+pub(super) fn run_command(
+    view: &mut crate::window::browser_window::BrowserWindowView,
+    id: &str,
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<crate::window::browser_window::BrowserWindowView>,
+) {
+    if let Some(pick) = groups::run(&view.state, view.window_id.as_str(), id) {
+        pick.apply(view, window, cx);
+    } else {
+        view.run_command(id, window, cx);
+    }
 }
 
 pub fn run(state: &BrowserState, window: &str, id: &str) -> Option<Run> {

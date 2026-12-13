@@ -66,6 +66,7 @@ mod nav_history_menu;
 mod nested_fold;
 mod new_tab_bar_swipes;
 mod ntp_placement;
+mod omnibox_groups;
 mod omnibox_hooks;
 mod onboarding_swipe;
 mod open_in_group;

@@ -1,3 +1,7 @@
+mod insets;
+
+pub use insets::{full_screen_menu_right, strip_left, strip_right};
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -3128,26 +3132,6 @@ fn scroll_of(window: &WindowId) -> ScrollMemo {
             .or_insert_with(|| (ScrollHandle::new(), None))
             .clone()
     })
-}
-
-pub fn strip_left(frame: crate::window::caption_buttons::WindowFrame, menu: bool) -> f32 {
-    if !frame.full_screen {
-        TRAFFIC_LIGHTS_WIDTH + LIGHTS_GAP
-    } else if menu {
-        full_screen_menu_right(frame) + LIGHTS_GAP
-    } else {
-        8.0
-    }
-}
-
-pub fn full_screen_menu_right(frame: crate::window::caption_buttons::WindowFrame) -> f32 {
-    use crate::window::caption_buttons::{caption_metrics_of, control_center, platform};
-    control_center(ardia_theme::layout::lights::TOP_STRIP_CENTER, 0, frame)[0]
-        + caption_metrics_of(platform()).button / 2.0
-}
-
-pub fn strip_right(controls: f32) -> f32 {
-    84.0f32.max(controls + 8.0 + 6.0)
 }
 
 const NEW_TAB_SLOT: &str = "~new";

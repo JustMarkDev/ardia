@@ -432,7 +432,7 @@ impl BrowserWindowView {
             }
             Outcome::Command(id) => {
                 self.dismiss_bar(window, cx);
-                self.run_command(&id, window, cx);
+                super::organize::run_command(self, &id, window, cx);
             }
             Outcome::Switch { tab, .. } => {
                 self.dismiss_bar(window, cx);

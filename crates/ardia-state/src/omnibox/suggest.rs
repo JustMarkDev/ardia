@@ -1,3 +1,5 @@
+mod groups;
+pub use groups::matching_groups;
 mod indexed_url;
 use indexed_url::{IndexedUrl, clip, words_of};
 
@@ -420,6 +422,7 @@ pub struct SuggestOptions<'a> {
     pub remote: &'a [String],
     pub remote_sites: &'a [(String, String)],
     pub actions: &'a [CommandAction],
+    pub group_actions: &'a [CommandAction],
     pub current_tab: Option<&'a TabId>,
     pub current_url: Option<&'a str>,
     pub prevent_inline: bool,
@@ -440,6 +443,7 @@ impl<'a> SuggestOptions<'a> {
             remote: &[],
             remote_sites: &[],
             actions: &[],
+            group_actions: &[],
             current_tab: None,
             current_url: None,
             prevent_inline: false,
@@ -1141,15 +1145,12 @@ pub fn build_suggestions(
         bang: false,
     };
     let calc = calculate(query);
-    let action_hits = match_actions(
-        query,
-        options.actions,
-        if query.chars().count() >= 4 { 4 } else { 2 },
-    );
-    let action_hits: Vec<_> = action_hits
+    let action_limit = if query.chars().count() >= 4 { 4 } else { 2 };
+    let mut action_hits = match_actions(query, options.actions, action_limit)
         .into_iter()
         .filter(|(_, score, exact)| *exact || *score >= 50.0)
-        .collect();
+        .peekable();
+    let default_action = action_hits.next_if(|(_, _, exact)| *exact);
     let target = inline.as_ref().map(|i| {
         let (text, url) = inline_target(&q, i.c);
         let saved = segment_cut
@@ -1276,7 +1277,7 @@ pub fn build_suggestions(
 
     let (extension_rows, extension_exact) =
         extension_suggestions(query, options.extensions, EXTENSION_ROWS);
-    let first = if let Some((action, _, true)) = action_hits.first() {
+    let first = if let Some((action, _, _)) = default_action {
         action_row(action)
     } else if let (Some((_, url)), false) = (&target, completion.is_empty()) {
         let (row, is_literal) = known(url).unwrap_or_else(|| {
@@ -1366,7 +1367,13 @@ pub fn build_suggestions(
             value: calc.display,
         });
     }
-    for (action, _, _) in &action_hits {
+    let actions = action_hits.map(|(action, _, _)| action);
+    for action in options
+        .group_actions
+        .iter()
+        .chain(actions)
+        .take(action_limit - usize::from(default_action.is_some()))
+    {
         out.push(action_row(action));
     }
     for row in &extension_rows {
@@ -1545,6 +1552,7 @@ fn scoped_suggestions(
         remote: &[],
         remote_sites: &[],
         actions: &[],
+        group_actions: &[],
         prevent_inline: true,
         limit: SCOPED_SEARCH_POOL,
         ..*options
@@ -1611,6 +1619,7 @@ fn bang_suggestions(
         remote: &[],
         remote_sites: &[],
         actions: &[],
+        group_actions: &[],
         ..*options
     };
     let pages = build_suggestions(&found.query, index, tabs, &scoped);
@@ -2404,6 +2413,82 @@ mod tests {
             .count();
         assert!(suggested <= 4);
         assert!(result.items.iter().all(|s| !matches!(s, Suggestion::Search { query, suggested: true, .. } if query.eq_ignore_ascii_case("rust"))));
+    }
+
+    #[test]
+    fn omnibox_groups_preserve_the_default_pick() {
+        let engines = built_in_engines();
+        let index = SuggestionIndex::build(history(), bookmarks());
+        let mut options = SuggestOptions::new(&engines[0], NOW);
+        let command = CommandAction {
+            id: "newTab".into(),
+            title: "New Tab".into(),
+            keywords: vec![],
+            hint: None,
+            icon: None,
+        };
+        options.actions = std::slice::from_ref(&command);
+        for query in ["new tab", "example.com", "git", "orchards"] {
+            let original = build_suggestions(query, &index, &[], &options);
+            let open = CommandAction {
+                id: "openGroup:g".into(),
+                title: format!("Open {query}"),
+                ..command.clone()
+            };
+            let result = build_suggestions(
+                query,
+                &index,
+                &[],
+                &SuggestOptions {
+                    group_actions: std::slice::from_ref(&open),
+                    ..options
+                },
+            );
+            assert_eq!(result.items[0], original.items[0]);
+            assert_eq!(result.completion, original.completion);
+            assert!(result.items.contains(&action_row(&open)));
+        }
+    }
+
+    #[test]
+    fn omnibox_groups_share_the_action_limit_with_the_default_command() {
+        let engines = built_in_engines();
+        let index = SuggestionIndex::build(history(), bookmarks());
+        let command = CommandAction {
+            id: "newTab".into(),
+            title: "New Tab".into(),
+            keywords: vec![],
+            hint: None,
+            icon: None,
+        };
+        let groups = ["New Tab", "New Tab notes"]
+            .into_iter()
+            .flat_map(|name| {
+                [
+                    CommandAction {
+                        id: format!("openGroup:{name}"),
+                        title: format!("Open {name}"),
+                        ..command.clone()
+                    },
+                    CommandAction {
+                        id: format!("addToGroup:{name}"),
+                        title: format!("Add to {name}"),
+                        ..command.clone()
+                    },
+                ]
+            })
+            .collect::<Vec<_>>();
+        let mut options = SuggestOptions::new(&engines[0], NOW);
+        options.actions = std::slice::from_ref(&command);
+        options.group_actions = &groups;
+        let result = build_suggestions("new tab", &index, &[], &options);
+        assert_eq!(result.items[0], action_row(&command));
+        let actions = result
+            .items
+            .iter()
+            .filter(|row| matches!(row, Suggestion::Action { .. }))
+            .count();
+        assert_eq!(actions, 4);
     }
 
     #[test]

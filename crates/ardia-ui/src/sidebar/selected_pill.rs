@@ -523,7 +523,7 @@ pub fn reveal_offset(
     }
 }
 
-fn reveal(handle: &gpui::ScrollHandle, window_key: &str, tab: &TabId) {
+pub(crate) fn reveal(handle: &gpui::ScrollHandle, window_key: &str, tab: &TabId) {
     let Some(top) = list_motion::row_top(window_key, tab) else {
         return;
     };

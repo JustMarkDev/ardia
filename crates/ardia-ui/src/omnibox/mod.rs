@@ -1066,6 +1066,8 @@ impl CommandPanel {
         let mut options = SuggestOptions::new(&default_engine, now);
         options.limit = SUGGESTION_LIMIT;
         options.actions = &self.actions;
+        let groups = organize::groups::actions(state, window.as_str(), &self.typed);
+        options.group_actions = &groups;
         options.current_tab = current_tab;
         options.current_url = current_tab.and(active.map(|t| t.url.as_str()));
         options.prevent_inline = prevent_inline;
@@ -2074,6 +2076,44 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn omnibox_groups_localize_actions_and_recheck_the_window_and_profile_on_pick() {
+        let (mut state, ids, a, b) = start_world();
+        let member = state
+            .view_tabs(a.as_str(), None)
+            .into_iter()
+            .find(|t| t.pin == Some(ardia_state::model::TabPin::Row))
+            .unwrap()
+            .id
+            .clone();
+        let id = state
+            .apply(
+                ardia_state::Action::GroupTabs {
+                    tabs: vec![member],
+                    name: "设计资料".into(),
+                    pinned: true,
+                },
+                9000,
+                &ids,
+            )
+            .unwrap()
+            .group
+            .unwrap();
+        let actions = crate::i18n::with_locale(crate::i18n::Locale::SimplifiedChinese, || {
+            organize::groups::actions(&state, a.as_str(), "资料")
+        });
+        assert_eq!(actions[0].title, "打开“设计资料”");
+        assert_eq!(actions[1].title, "固定到“设计资料”");
+        let mirrored = organize::groups::actions(&state, b.as_str(), "资料");
+        assert_ne!(mirrored[0].id, actions[0].id);
+        assert!(organize::groups::run(&state, b.as_str(), &mirrored[0].id).is_some());
+        assert!(organize::groups::run(&state, b.as_str(), &actions[0].id).is_none());
+        let group = Arc::make_mut(Arc::make_mut(&mut state.groups).get_mut(&id).unwrap());
+        group.profile_id = ardia_state::ProfileId::new("other");
+        assert!(organize::groups::actions(&state, a.as_str(), "资料").is_empty());
+        assert!(organize::groups::run(&state, a.as_str(), &actions[1].id).is_none());
     }
 
     #[test]
