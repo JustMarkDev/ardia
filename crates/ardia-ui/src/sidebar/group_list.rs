@@ -1520,7 +1520,7 @@ impl RenderOnce for Chevron {
 }
 
 impl RenderOnce for GroupBlock {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         motion::unhover_on_mount(&self.id, window, cx);
         let ui = group_ui(window, cx);
         let (open, moving) = ui.open(&self.id, !self.collapsed);
@@ -1531,15 +1531,35 @@ impl RenderOnce for GroupBlock {
         }
         let gap = sidebar::row_gap();
         let any_kept = self.members.iter().any(|m| m.kept);
+        let kept_now: Vec<bool> = self.members.iter().map(|m| m.kept).collect();
+        let leaving = group_ui(window, cx).leaving_rows(&self.id, self.collapsed, &kept_now);
+        let (open, moving) = match &leaving {
+            Some((_, share)) => (*share, true),
+            None => (open, moving),
+        };
+        if moving {
+            window.request_animation_frame();
+        }
+        let leaving_count = leaving.as_ref().map(|(flags, _)| {
+            self.members = std::mem::take(&mut self.members)
+                .into_iter()
+                .zip(flags)
+                .filter(|(_, was_kept)| **was_kept)
+                .map(|(member, _)| member)
+                .collect();
+            self.members.len()
+        });
         if moving && any_kept {
             group_ui(window, cx).keeps_rows(&self.id);
         }
-        let target_count = if self.collapsed {
+        let target_count = if let Some(count) = leaving_count {
+            count
+        } else if self.collapsed {
             self.members.iter().filter(|m| m.kept).count()
         } else {
             self.members.len()
         };
-        let pad_top = if self.collapsed && any_kept {
+        let pad_top = if self.collapsed && (any_kept || leaving_count.is_some()) {
             self.first_gap[1]
         } else {
             self.first_gap[0]
