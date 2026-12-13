@@ -214,14 +214,18 @@ jobs:
         run: pnpm run test:portable:mac
 
   repo:
-    name: repository, vouch and stale tests
+    name: repository, vouch and stale tests (${{ matrix.shard }}/3)
     needs: [gate, changes]
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) && (needs.changes.result != 'success' || needs.changes.outputs.repo == 'true') }}
     concurrency:
-      group: checks-repo-${{ github.ref }}
+      group: checks-repo-${{ matrix.shard }}-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
@@ -238,27 +242,37 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Repository tests
-        run: node --run test:root
+        env:
+          SHARD: ${{ matrix.shard }}/3
+        run: |
+          node -e '
+            const fs = require("fs");
+            const { spawnSync } = require("child_process");
+            const tokens = JSON.parse(fs.readFileSync("package.json", "utf8")).scripts["test:root"].trim().split(/\s+/);
+            const globs = tokens.slice(tokens.indexOf("--test") + 1).filter((t) => !t.startsWith("-")).map((t) => t.replace(/^"|"$/g, ""));
+            const result = spawnSync(process.execPath, ["--no-warnings", "--test", "--test-concurrency=4", `--test-shard=${process.env.SHARD}`, ...globs], { stdio: "inherit" });
+            process.exit(result.status ?? 1);
+          '
       - name: Verify the Hexclave docs upload
-        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs == 'true') }}
+        if: ${{ !cancelled() && matrix.shard == 1 && (needs.changes.result != 'success' || needs.changes.outputs.docs == 'true') }}
         run: |
           npm ci --prefix infra/hexclave-cli --ignore-scripts --no-audit --no-fund
           infra/docs/deploy.sh build
           node infra/hexclave-cli/check-docs.mjs
       - name: Verify pinned official plugin artifacts
-        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.pin == 'true') }}
+        if: ${{ !cancelled() && matrix.shard == 1 && (needs.changes.result != 'success' || needs.changes.outputs.pin == 'true') }}
         run: |
           set -euo pipefail
           python3 -c 'import json; [print(p["name"], k) for p in json.load(open("apps/browser/official-plugins.json"))["plugins"] for k, a in p["artifacts"].items() if a.get("sha256")]' | while read -r name key; do
             python3 scripts/release/official-plugins.py fetch "$name" "$key" "$RUNNER_TEMP/official-$name-$key"
           done
       - name: ArdiaCore prerender posts C++ test
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         run: |
           c++ -std=c++20 -Wall -Werror packages/ardiacore/tests/prerender-posts.test.cc -o "$RUNNER_TEMP/ardiacore-prerender-posts-test"
           "$RUNNER_TEMP/ardiacore-prerender-posts-test"
       - name: Vouch and stale tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         run: node --test .github/vouch/vouch.test.cjs .github/vouch/engine.test.cjs .github/stale/stale.test.cjs .github/cla/cla.test.cjs .github/land/gate.test.cjs .github/land/json-merge.test.cjs .github/land/merge-main.test.cjs .github/land/shepherd.test.cjs .github/land/nudge.test.cjs
 
   phone:

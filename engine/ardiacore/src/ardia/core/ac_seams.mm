@@ -89,6 +89,11 @@ bool IsHiddenFromExtensions(const BrowserWindowInterface* browser) {
   return host && host->internal();
 }
 
+bool AllowsHiddenNavigate(const BrowserWindowInterface* browser) {
+  WindowHost* host = WindowHost::ForBrowser(browser);
+  return host && host->allowing_internal_navigate();
+}
+
 bool KeepsWindowWithoutTabs(const BrowserWindowInterface* browser) {
   WindowHost* host = WindowHost::ForBrowser(browser);
   return host && browser->GetProfile()->IsOffTheRecord() && !host->closing() &&
@@ -187,6 +192,7 @@ void InstallChromeHooks() {
   g_ardia_cast_dialog = &HandleCastDialog;
   g_ardia_extension_side_panel = &HandleExtensionSidePanel;
   g_ardia_hidden_from_extensions = &IsHiddenFromExtensions;
+  g_ardia_allows_hidden_navigate = &AllowsHiddenNavigate;
   g_ardia_keeps_window_without_tabs = &KeepsWindowWithoutTabs;
   g_ardia_devtools_dock_changed = &DevToolsDockChanged;
   g_ardia_create_web_contents_delegate = &CreateWebContentsDelegate;

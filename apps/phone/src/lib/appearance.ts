@@ -1,7 +1,7 @@
 import type { Design } from "./design";
 
 export type InterfaceStyleChoice = "glass" | "classic";
-export type AndroidInterfaceStyle = InterfaceStyleChoice | "material";
+export type AndroidInterfaceStyle = "material" | "classic";
 export type SchemeChoice = "matchMac" | "system" | "light" | "dark";
 export type BarTint = "bar" | "plus" | "none";
 export type ChromeStyle = "glass" | "classic";
@@ -9,7 +9,7 @@ export type PreferredScheme = "light" | "dark" | null;
 export type MacLook = { interfaceStyle: "glass" | "classic" | null; appearance: "auto" | "light" | "dark" | null };
 
 export const INTERFACE_STYLES: readonly InterfaceStyleChoice[] = ["glass", "classic"];
-export const ANDROID_INTERFACE_STYLES: readonly AndroidInterfaceStyle[] = [...INTERFACE_STYLES, "material"];
+export const ANDROID_INTERFACE_STYLES: readonly AndroidInterfaceStyle[] = ["material", "classic"];
 export const SCHEME_CHOICES: readonly SchemeChoice[] = ["matchMac", "system", "light", "dark"];
 export const BAR_TINTS: readonly BarTint[] = ["bar", "plus", "none"];
 
@@ -50,17 +50,17 @@ export const materialDarkScheme = (choice: SchemeChoice, mac: MacLook | null, sy
 
 export const androidInterfaceStylesStack = (fontScale: number, accessibilityThreshold: number) => fontScale >= accessibilityThreshold;
 
-export const selectedAndroidInterfaceStyle = (material: boolean, interfaceStyle: InterfaceStyleChoice): AndroidInterfaceStyle => (material ? "material" : interfaceStyle);
+export const selectedAndroidInterfaceStyle = (material: boolean): AndroidInterfaceStyle => (material ? "material" : "classic");
 
 export function androidInterfaceStyleChange(
   current: { material: boolean; interfaceStyle: InterfaceStyleChoice },
   choice: AndroidInterfaceStyle,
 ): { interfaceStyle?: InterfaceStyleChoice; materialYou?: boolean } | null {
-  if (choice === selectedAndroidInterfaceStyle(current.material, current.interfaceStyle)) return null;
-  const wantsMaterial = choice === "material";
+  if (choice === "material") return current.material ? null : { materialYou: true };
+  if (!current.material && current.interfaceStyle === "classic") return null;
   return {
-    ...(wantsMaterial ? {} : { interfaceStyle: choice }),
-    ...(current.material !== wantsMaterial ? { materialYou: wantsMaterial } : {}),
+    ...(current.interfaceStyle === "classic" ? {} : { interfaceStyle: "classic" as const }),
+    ...(current.material ? { materialYou: false } : {}),
   };
 }
 
@@ -69,15 +69,15 @@ export function appearanceColorSection(material: boolean, wallpaper: boolean) {
     showsDynamicColors: material,
     showsColorSwatches: !wallpaper,
     customAvailable: !material,
-    footer: wallpaper ? "Uses your device wallpaper colors." : material ? "Custom themes are available in Glass and Classic." : undefined,
+    footer: wallpaper ? "Uses your device wallpaper colors." : material ? "Custom themes are available in Classic." : undefined,
   };
 }
 
 export const offeredScheme = (choice: SchemeChoice, offersSync: boolean): SchemeChoice => (offersSync || choice !== "matchMac" ? choice : "system");
 
-export function appearanceSummary(colorName: string | null, shownStyle: InterfaceStyleChoice, shownScheme: SchemeChoice, offersSync = true): string {
+export function appearanceSummary(colorName: string | null, shownStyle: InterfaceStyleChoice | null, shownScheme: SchemeChoice, offersSync = true): string {
   const scheme = offeredScheme(shownScheme, offersSync);
-  const parts = [colorName, shownStyle === "glass" ? null : INTERFACE_STYLE_NAMES[shownStyle], scheme === "matchMac" ? null : SCHEME_NAMES[scheme]].filter((part): part is string => part !== null);
+  const parts = [colorName, shownStyle === null || shownStyle === "glass" ? null : INTERFACE_STYLE_NAMES[shownStyle], scheme === "matchMac" ? null : SCHEME_NAMES[scheme]].filter((part): part is string => part !== null);
   return parts.length ? parts.join(", ") : "Match My Mac";
 }
 

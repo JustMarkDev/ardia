@@ -324,6 +324,11 @@ export function ChromeFrost({ solidFill, ...props }: Omit<FrostProps, "solid"> &
 
 export const usesGlass = () => glassIsNative();
 
+export function useDrawsGlass() {
+  const style = useChromeStyle();
+  return glassIsNative() && (Platform.OS !== "android" || style !== "classic");
+}
+
 export function solidChromeFill(baseFill: string, glassTint: string | null | undefined, dark: boolean, tinted: boolean, incognito: boolean): string {
   if (tinted || incognito || !glassTint) return baseFill;
   const channels = inkChannels(glassTint);
@@ -462,7 +467,9 @@ export function LookGlass({
   const privateContext = useIncognitoLook();
   const browsingPrivately = useGlassPrivately();
   const clarity = useGlassClarity();
+  const drawsGlass = useDrawsGlass();
   if (!glassIsNative()) return <LookFrost {...frost} />;
+  if (!drawsGlass) return <LookFrost {...frost} fill={compositeOver(frost.fill, chromeInk[(frost.incognito ?? false) || (frost.dark ?? theme.dark) ? "dark" : "light"].surface)} solid />;
   const shade = plateIsDark({ requested: (frost.incognito ?? false) || (frost.dark ?? theme.dark), incognitoLook: frost.incognito ?? false, themeDark: theme.dark, os: Platform.OS });
   return (
     <Glass

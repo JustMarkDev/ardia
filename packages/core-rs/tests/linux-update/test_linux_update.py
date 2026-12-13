@@ -364,11 +364,18 @@ class PackagedVerifierTests(unittest.TestCase):
         cls.scratch.cleanup()
 
     def problem(self, data):
-        return self.packaging.static_x86_64_executable_problem(data)
+        return self.packaging.static_executable_problem(data)
 
     def test_a_static_x86_64_executable_header_passes(self):
         self.assertIsNone(self.problem(elf()))
         self.assertIsNone(self.problem(elf(kind=3)))
+
+    def test_arm64_requires_a_static_aarch64_verifier(self):
+        problem = self.packaging.static_executable_problem
+        self.assertIsNone(problem(elf(machine=0xb7), cpu='arm64'))
+        self.assertIn('arm64', problem(elf(), cpu='arm64'))
+        dynamic = elf(machine=0xb7, segments=((3, 0, 28), (1, 0, 120)))
+        self.assertIn('aarch64-unknown-linux-musl', problem(dynamic, cpu='arm64'))
 
     def test_malformed_or_dynamic_elves_are_refused(self):
         refused = {
@@ -432,6 +439,17 @@ class PackagedVerifierTests(unittest.TestCase):
         destination = root / 'ardia.tar.xz'
         with self.assertRaisesRegex(ValueError, 'lib/ardia/ardia-update-verify'):
             self.packaging.package(output, app_lib, destination, update_verify=broken)
+        self.assertFalse(destination.exists())
+
+    def test_arm64_packaging_rejects_a_staged_x64_verifier(self):
+        root, output, app_lib = self.fake_build('arm64')
+        data = app_lib.read_bytes()
+        app_lib.write_bytes(data[:18] + bytes([0xb7, 0]) + data[20:])
+        verifier = root / 'ardia-update-verify'
+        verifier.write_bytes(elf())
+        destination = root / 'ardia.tar.xz'
+        with self.assertRaisesRegex(ValueError, 'lib/ardia/ardia-update-verify is not an ELF for arm64'):
+            self.packaging.package(output, app_lib, destination, update_verify=verifier, cpu='arm64')
         self.assertFalse(destination.exists())
 
     def test_the_built_verifier_passes_the_packaging_check(self):

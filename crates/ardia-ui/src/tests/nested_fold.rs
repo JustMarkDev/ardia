@@ -432,6 +432,79 @@ fn a_folder_taller_than_the_window_unfolds_at_the_old_apps_pace(cx: &mut TestApp
     }
 }
 
+#[gpui::test]
+fn hiding_the_tab_a_folded_group_still_shows_folds_it_away_over_the_fold_time(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let tabs: Vec<TabId> = (0..6)
+        .map(|i| browser.new_tab(cx, &format!("https://hide{i}.test/page")))
+        .collect();
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let group = group(&browser, cx, &tabs[1..4], "Reading");
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: tabs[2].clone(),
+        },
+    );
+    browser.redraw(cx);
+    set_folded(&browser, cx, &group, true);
+    browser.redraw(cx);
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: tabs[0].clone(),
+        },
+    );
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let shown = vec![tabs[2].as_str().to_owned()];
+    assert_eq!(
+        browser.state().groups[&group].shown_tab_ids.as_deref(),
+        Some(&tabs[2..3]),
+        "the folded group keeps the tab shown after the page moved away"
+    );
+    let stage = Stage {
+        browser,
+        tabs,
+        group: Some(group.clone()),
+    };
+    let film = shoot(
+        "hide shown tab",
+        &stage,
+        cx,
+        Some(GROUP_FOLD),
+        16,
+        move |stage, cx| {
+            stage.browser.act(
+                cx,
+                Action::UpdateGroup {
+                    group,
+                    patch: ardia_state::actions::GroupPatch {
+                        shown_tab_ids: Some(Vec::new()),
+                        ..Default::default()
+                    },
+                },
+            );
+        },
+    );
+    let heights: Vec<f32> = film.frames.iter().map(|f| revealed(f, &shown)).collect();
+    assert!(
+        heights[1] > 0.5 && heights[2] > 0.5,
+        "the hidden tab's row is still drawn while the fold runs: {heights:?}"
+    );
+    assert!(
+        heights.windows(2).all(|pair| pair[1] <= pair[0] + 0.5),
+        "the row only shrinks: {heights:?}"
+    );
+    assert!(
+        heights.last().is_some_and(|h| *h < 0.5),
+        "the row is gone once the fold ends: {heights:?}"
+    );
+}
+
 struct Sharing {
     dir: std::path::PathBuf,
     on: Option<ardia_telemetry::consent::Consent>,

@@ -1308,7 +1308,498 @@ fn import_walks_the_old_choose_and_profiles_steps(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn onboarding_intro_privacy_and_theme_fade_work_end_to_end(cx: &mut TestAppContext) {
+fn onboarding_keeps_the_selected_style_on_later_preview_controls(cx: &mut TestAppContext) {
+    use crate::onboarding::flow::QuestionId;
+
+    let _clock = SteppedClock::start();
+    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, crate::open_onboarding_picker);
+    let previous = crate::look::liquid_glass_available();
+    crate::look::note_liquid_glass_available(true);
+    for source in [Source::Chrome, Source::Arc] {
+        for (option, expected) in [
+            ("onboarding-style-classic", "onboarding-preview-classic"),
+            ("onboarding-style-glass", "onboarding-preview-glass"),
+        ] {
+            o.update(|v, w, cx| {
+                v.flow.go_to(Step::Source, 0);
+                v.flow.choose_source(Some(source));
+                v.forward(w, cx);
+                v.forward(w, cx);
+                assert_eq!(v.current(), Some(QuestionId::Style));
+                cx.notify();
+            });
+            o.settle();
+            o.click(option);
+            o.settle();
+            assert!(o.has(expected), "{option} on Style");
+            o.click("onboarding-next");
+            o.settle();
+            assert_eq!(
+                o.read(OnboardingWindowView::current),
+                Some(QuestionId::Pins)
+            );
+            assert!(o.has(expected), "{source:?} {option} on Pins");
+            o.update(|v, w, cx| v.back(w, cx));
+            o.settle();
+            assert!(o.has(expected), "{source:?} {option} after Back");
+        }
+    }
+    crate::look::note_liquid_glass_available(previous);
+}
+
+#[gpui::test]
+fn onboarding_previews_follow_the_checked_radio_across_pointer_moves(cx: &mut TestAppContext) {
+    use crate::onboarding::flow::QuestionId;
+    use crate::onboarding::mock::preview_for;
+
+    let _clock = SteppedClock::start();
+    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, crate::open_onboarding_picker);
+    let previous = crate::look::liquid_glass_available();
+    crate::look::note_liquid_glass_available(true);
+    let groups: &[(QuestionId, &str, &[&str])] = &[
+        (QuestionId::NewTab, "newtab", &["page", "commandBar"]),
+        (QuestionId::Address, "address", &["toolbar", "sidebar"]),
+        (QuestionId::Tabs, "tabs", &["sidebar", "top"]),
+        (QuestionId::Cmdl, "cmdl", &["field", "centred"]),
+        (
+            QuestionId::NewTabPosition,
+            "newtabpos",
+            &["bottom", "top", "nextToCurrent"],
+        ),
+        (QuestionId::CtrlTab, "ctrltab", &["step", "switcher"]),
+        (QuestionId::Tidy, "tidy", &["keep", "tidy"]),
+        (QuestionId::Quit, "quit", &["true", "false"]),
+        (QuestionId::Windows, "windows", &["false", "true"]),
+        (
+            QuestionId::Appearance,
+            "appearance",
+            &["auto", "light", "dark"],
+        ),
+        (QuestionId::Style, "style", &["glass", "classic"]),
+        (QuestionId::SiteColor, "sitecolor", &["true", "false"]),
+        (QuestionId::Links, "links", &["true", "false"]),
+    ];
+    for &(id, prefix, values) in groups {
+        o.update(|v, _, cx| {
+            v.flow.mode = crate::onboarding::flow::SetupMode::Custom;
+            let (step, sub, _) = v
+                .flow
+                .sections(&v.context())
+                .into_iter()
+                .find(|s| s.2 == id)
+                .unwrap();
+            v.flow.go_to(step, sub);
+            cx.notify();
+        });
+        o.settle();
+        for &value in values {
+            let row = |v: &mut VisualTestContext, name: &str| {
+                let selector = format!("onboarding-{prefix}-{name}");
+                v.update(|w, _| w.debug_bounds(&selector))
+                    .unwrap_or_else(|| panic!("{selector}"))
+                    .center()
+            };
+            let mut visual = VisualTestContext::from_window(o.handle.into(), o.cx);
+            let at = row(&mut visual, value);
+            visual.simulate_click(at, Modifiers::none());
+            o.settle();
+            let selected = preview_for(prefix, value).unwrap();
+            assert_eq!(o.read(|v| v.selected_preview), Some(selected));
+            for target in values
+                .iter()
+                .copied()
+                .filter(|other| *other != value)
+                .map(Some)
+                .chain([None])
+            {
+                let mut visual = VisualTestContext::from_window(o.handle.into(), o.cx);
+                let at = target.map_or(point(px(5.), px(5.)), |name| row(&mut visual, name));
+                visual.simulate_mouse_move(at, None, Modifiers::none());
+                visual.run_until_parked();
+                assert_eq!(
+                    o.read(|v| v.selected_preview),
+                    Some(selected),
+                    "{prefix} {value} over {target:?}"
+                );
+            }
+        }
+    }
+    crate::look::note_liquid_glass_available(previous);
+    o.update(|v, _, cx| {
+        v.flow.go_to(Step::Source, 0);
+        cx.notify();
+    });
+    o.settle();
+    assert_eq!(o.read(|v| v.selected_preview), None);
+}
+
+#[gpui::test]
+fn onboarding_continue_stays_under_the_pointer_when_back_becomes_available(
+    cx: &mut TestAppContext,
+) {
+    use crate::onboarding::flow::{QuestionId, SetupMode};
+    let _clock = SteppedClock::start();
+    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, crate::open_onboarding_picker);
+    for mode in [SetupMode::Quick, SetupMode::Custom] {
+        o.update(|v, _, cx| {
+            v.flow.go_to(Step::Source, 0);
+            v.flow.mode = mode;
+            v.flow.choose_source(Some(Source::Chrome));
+            cx.notify();
+        });
+        o.settle();
+        let back = o.bounds("onboarding-back").unwrap();
+        let next = o.bounds("onboarding-next").unwrap();
+        o.click_at(back.center());
+        o.settle();
+        assert_eq!(
+            o.read(OnboardingWindowView::current),
+            Some(QuestionId::Source)
+        );
+        let at = point(next.left() + px(16.), next.center().y);
+        for index in 1..=2 {
+            o.click_at(at);
+            o.settle();
+            assert_eq!(o.read(|v| v.flow.section_index(&v.context())), index);
+            assert_eq!(o.bounds("onboarding-back"), Some(back));
+            assert_eq!(o.bounds("onboarding-next"), Some(next));
+        }
+        o.click_at(back.center());
+        o.settle();
+        assert_eq!(o.read(|v| v.flow.section_index(&v.context())), 1);
+    }
+}
+
+#[gpui::test]
+fn onboarding_actions_and_section_gaps_stay_aligned_through_both_flows(cx: &mut TestAppContext) {
+    use crate::onboarding::flow::SetupMode;
+    use crate::onboarding::parts::{BUTTON_HEIGHT, SECTION_GAP};
+
+    let _clock = SteppedClock::start();
+    let cli = official_cli("Command Line", Some("0.8.0"));
+    let mut o = Win::<OnboardingWindowView>::open_with(
+        cx,
+        |h| h.set_official_plugins(Some(cli), None),
+        crate::open_onboarding_picker,
+    );
+    let previous = crate::look::liquid_glass_available();
+    crate::look::note_liquid_glass_available(true);
+    for (mode, source, width, height) in [
+        (SetupMode::Quick, Source::Chrome, 1360., 860.),
+        (SetupMode::Custom, Source::Arc, 1360., 860.),
+        (SetupMode::Custom, Source::Chrome, 780., 540.),
+    ] {
+        VisualTestContext::from_window(o.handle.into(), o.cx)
+            .simulate_resize(gpui::size(px(width), px(height)));
+        let steps = o.update(|v, _, cx| {
+            v.flow.mode = mode;
+            v.flow.choose_source(Some(source));
+            cx.set_reduce_motion(true);
+            v.flow.sections(&v.context())
+        });
+        let mut anchor = None;
+        for (step, sub, id) in steps {
+            o.update(|v, _, cx| {
+                v.flow.go_to(step, sub);
+                cx.notify();
+            });
+            o.settle();
+            let back = o.bounds("onboarding-back").unwrap();
+            let next = o.bounds("onboarding-next").unwrap();
+            assert_eq!(back.size.width, px(BUTTON_HEIGHT));
+            assert_eq!(back.size.height, next.size.height);
+            assert_eq!(back.center().y, next.center().y);
+            assert_eq!(next.origin, *anchor.get_or_insert(next.origin), "{id:?}");
+            if id == crate::onboarding::flow::QuestionId::LookMore {
+                let choices = [
+                    "onboarding-bookmarks-bar:0",
+                    "onboarding-bookmarks-bar:1",
+                    "onboarding-bookmarks-bar:2",
+                ];
+                let initial = choices.map(|key| o.bounds(key).unwrap());
+                for key in choices {
+                    o.click(key);
+                    o.settle();
+                    assert_eq!(choices.map(|name| o.bounds(name).unwrap()), initial);
+                }
+            }
+            let active = o.bounds("onboarding-active").unwrap();
+            if let Some(after) = o.bounds("onboarding-peek-after") {
+                let gap = f32::from(after.top() - active.bottom());
+                assert!((gap - SECTION_GAP).abs() <= 1., "{id:?} gap {gap}");
+            }
+        }
+    }
+    crate::look::note_liquid_glass_available(previous);
+}
+
+#[gpui::test]
+fn onboarding_setup_code_keeps_the_primary_action_in_place(cx: &mut TestAppContext) {
+    use crate::onboarding::setup_code::{SetupChoices, encode};
+    let _clock = SteppedClock::start();
+    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, crate::open_onboarding_picker);
+    o.settle();
+    let next = o.bounds("onboarding-next").unwrap();
+    o.click("onboarding-setup-code-link");
+    o.settle();
+    let apply = o.bounds("onboarding-setup-apply").unwrap();
+    assert_eq!(next.origin, apply.origin);
+    o.typed("invalid");
+    o.click("onboarding-setup-apply");
+    o.settle();
+    assert_eq!(o.bounds("onboarding-setup-apply"), Some(apply));
+    o.click("onboarding-setup-back");
+    o.click("onboarding-setup-code-link");
+    o.typed(&encode(&SetupChoices {
+        color: Some("blue".into()),
+        ..Default::default()
+    }));
+    o.click("onboarding-setup-apply");
+    o.settle();
+    assert_eq!(
+        o.bounds("onboarding-setup-continue").unwrap().origin,
+        next.origin
+    );
+}
+
+#[gpui::test]
+fn onboarding_card_glass_follows_the_inside_of_the_border(cx: &mut TestAppContext) {
+    use super::support::MacGlass;
+
+    let _clock = SteppedClock::start();
+    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, crate::open_onboarding_picker);
+    o.update(|v, _, cx| {
+        v.look.glass = false;
+        cx.notify();
+    });
+    o.settle();
+    let card = o.bounds("onboarding-source-chrome").unwrap();
+    VisualTestContext::from_window(o.handle.into(), o.cx).composite_mac_glass(true);
+    o.update(|v, _, cx| {
+        v.look.glass = true;
+        cx.notify();
+    });
+    for selected in [false, true] {
+        if selected {
+            o.click("onboarding-source-chrome");
+        }
+        o.settle();
+        assert_eq!(o.bounds("onboarding-source-chrome"), Some(card));
+        o.update(|_, window, _| {
+            let scale = window.scale_factor();
+            let inside = card.inset(px(1.)).scale(scale);
+            let glass = window
+                .rendered_scene()
+                .liquid_glass_regions
+                .iter()
+                .find(|region| region.bounds == inside)
+                .expect("glass inset by the card border");
+            assert_eq!(
+                glass.corner_radius,
+                px(ardia_theme::tokens::radius::panel() - 1.).scale(scale)
+            );
+        });
+    }
+}
+
+#[gpui::test]
+fn onboarding_setup_thumb_slides_inside_the_track_and_respects_reduced_motion(
+    cx: &mut TestAppContext,
+) {
+    let _clock = SteppedClock::start();
+    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, crate::open_onboarding_picker);
+    o.update(|_, _, cx| cx.set_reduce_motion(false));
+    o.settle();
+    let track = o.bounds("onboarding-setup-mode").unwrap();
+    let quick = o.bounds("onboarding-setup-thumb").unwrap();
+    assert!(quick.left() > track.left() && quick.top() > track.top());
+    assert_eq!(quick.right(), track.center().x);
+    o.click_at(point(
+        track.center().x + quick.size.width * 0.5,
+        track.center().y,
+    ));
+    motion_clock::advance(Duration::from_millis(48));
+    o.update(|_, w, _| w.refresh());
+    let moving = o.bounds("onboarding-setup-thumb").unwrap();
+    assert!(moving.left() > quick.left() && moving.left() < quick.right());
+    o.settle();
+    let custom = o.bounds("onboarding-setup-thumb").unwrap();
+    assert_eq!(quick.size, custom.size);
+    assert_eq!(custom.left(), track.center().x);
+    assert_eq!(track.right() - custom.right(), quick.left() - track.left());
+    o.update(|_, _, cx| cx.set_reduce_motion(true));
+    o.click_at(quick.center());
+    assert_eq!(o.bounds("onboarding-setup-thumb"), Some(quick));
+}
+
+#[gpui::test]
+fn onboarding_setup_mode_changes_the_next_question_without_resetting_the_browser(
+    cx: &mut TestAppContext,
+) {
+    use crate::onboarding::flow::QuestionId;
+    let _clock = SteppedClock::start();
+    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, crate::open_onboarding_picker);
+    o.update(|v, _, cx| {
+        v.flow.choose_source(Some(Source::Chrome));
+        cx.notify();
+    });
+    o.settle();
+    assert_eq!(
+        o.read(|v| v.flow.mode),
+        crate::onboarding::flow::SetupMode::Quick
+    );
+    for (fraction, question) in [(0.75, QuestionId::Tabs), (0.25, QuestionId::Color)] {
+        let mode = o.bounds("onboarding-setup-mode").unwrap();
+        o.click_at(point(
+            mode.left() + mode.size.width * fraction,
+            mode.center().y,
+        ));
+        o.settle();
+        assert_eq!(o.read(|v| v.flow.source), Some(Source::Chrome));
+        o.click("onboarding-next");
+        o.settle();
+        assert_eq!(o.read(OnboardingWindowView::current), Some(question));
+        o.update(|v, w, cx| v.back(w, cx));
+        o.settle();
+    }
+}
+
+#[gpui::test]
+fn onboarding_import_exposes_only_the_selected_browser_during_fades(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, crate::open_onboarding_picker);
+    o.update(|v, w, cx| {
+        v.tiles = crate::onboarding::source::source_tiles_on(
+            false,
+            |_| false,
+            &["arc".into(), "chrome".into()],
+        );
+        w.activate_a11y_for_tests();
+        cx.notify();
+    });
+    o.settle();
+    o.click("onboarding-source-arc");
+    o.settle();
+    for (tile, expected) in [
+        ("onboarding-source-chrome", Some("Import from Chrome")),
+        ("onboarding-source-arc", Some("Import from Arc")),
+        ("onboarding-source-fresh", None),
+        ("onboarding-source-chrome", Some("Import from Chrome")),
+    ] {
+        o.click(tile);
+        motion_clock::advance(Duration::from_millis(50));
+        o.update(|_, w, _| w.refresh());
+        o.cx.run_until_parked();
+        let tree = o.update(|_, w, _| w.a11y_tree_for_tests().unwrap());
+        let labels: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.label())
+            .filter(|label| label.starts_with("Import from "))
+            .collect();
+        assert_eq!(labels, expected.as_slice(), "{tile}");
+    }
+    o.click("onboarding-import");
+    assert_eq!(o.read(|v| v.importing), Some(Source::Chrome));
+}
+
+#[gpui::test]
+fn onboarding_picker_keeps_the_header_still_while_switching_browsers(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, crate::open_onboarding_picker);
+    o.settle();
+    let lights = o.bounds("onboarding-preview-lights").unwrap();
+    let page = o.bounds("onboarding-import-page").unwrap();
+    for source in [
+        Source::Chrome,
+        Source::Arc,
+        Source::Dia,
+        Source::Safari,
+        Source::Fresh,
+    ] {
+        o.update(|v, _, cx| {
+            v.flow.choose_source(Some(source));
+            cx.notify();
+        });
+        for _ in 0..5 {
+            motion_clock::advance(Duration::from_millis(100));
+            o.update(|_, w, _| w.refresh());
+            assert_eq!(o.bounds("onboarding-import-page"), Some(page), "{source:?}");
+            assert_eq!(
+                o.bounds("onboarding-preview-lights"),
+                Some(lights),
+                "{source:?}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn onboarding_switching_browsers_replaces_the_previous_live_layout(cx: &mut TestAppContext) {
+    let mut o = Win::onboarding(cx, |_| {});
+    o.update(|v, w, cx| {
+        v.flow.go_to(Step::Source, 0);
+        for (source, layout) in [
+            (Source::Arc, TabLayout::Sidebar),
+            (Source::Chrome, TabLayout::Top),
+            (Source::Arc, TabLayout::Sidebar),
+        ] {
+            v.flow.choose_source(Some(source));
+            let preview = v.mock_inputs_settings_in(&v.context());
+            assert_eq!(preview.tab_layout, layout);
+            v.forward(w, cx);
+            let context = v.context();
+            let journal = v.mock_inputs_settings_in(&context);
+            assert_eq!(preview.tab_layout, journal.tab_layout);
+            assert_eq!(preview.address_bar, journal.address_bar);
+            assert_eq!(v.step(), Step::Layout);
+            assert_eq!(context.window_layout, Some(layout));
+            for key in ["tabLayout", "addressBar", "commandBarPlacement"] {
+                assert_eq!(v.flow.resolve(key, &context), source.preset()[key]);
+            }
+            v.back(w, cx);
+            assert_eq!(v.step(), Step::Source);
+        }
+    });
+}
+
+#[gpui::test]
+fn onboarding_only_defaults_sharing_for_new_undecided_installs(cx: &mut TestAppContext) {
+    use ardia_state::ntp_extras::{NtpExtras, TelemetryChoice};
+    for (redo, existing_user, decided, ask_done, sharing, expected) in [
+        (false, false, false, false, false, true),
+        (true, false, false, false, false, false),
+        (false, true, false, false, false, false),
+        (false, false, true, false, false, false),
+        (false, false, false, true, false, false),
+        (false, false, false, false, true, false),
+    ] {
+        let mut o = Win::onboarding(cx, |host| {
+            host.stage(|s| {
+                s.ntp_extras = Some(NtpExtras {
+                    existing_user,
+                    telemetry: TelemetryChoice {
+                        sharing,
+                        decided,
+                        ask_done,
+                    },
+                    ..Default::default()
+                })
+            });
+        });
+        assert!(!o.has_call(&HostCall::Sharing(true)));
+        o.update(|v, w, cx| {
+            v.flow.redo = redo;
+            v.flow.go_to(Step::Outro, 0);
+            v.finish(w, cx);
+        });
+        assert_eq!(o.has_call(&HostCall::Sharing(true)), expected);
+        assert!(!o.has_call(&HostCall::Sharing(false)));
+    }
+}
+
+#[gpui::test]
+fn onboarding_intro_search_and_theme_fade_work_end_to_end(cx: &mut TestAppContext) {
     let mut o = Win::onboarding(cx, |_| {});
     let intro_w = o.bounds("onboarding-intro").map(|b| b.size.width);
     assert!(intro_w.is_some_and(|w| w > px(100.)));
@@ -1326,18 +1817,12 @@ fn onboarding_intro_privacy_and_theme_fade_work_end_to_end(cx: &mut TestAppConte
         let _ = o.bounds(sel);
     }
 
-    let mut o = Win::onboarding(cx, |_| {});
-    assert!(o.update(|v, _, _| {
-        v.flow.go_to(Step::SearchPrivacy, 1);
-        v.share()
-    }));
-    let mut o = Win::onboarding(cx, |_| {});
-    let state = o.update(|v, w, cx| {
+    o.update(|v, w, cx| {
+        v.flow.mode = crate::onboarding::flow::SetupMode::Custom;
         v.flow.go_to(Step::SearchPrivacy, 0);
         v.forward(w, cx);
-        (v.flow.sub, v.share(), v.flow.extras.share)
+        assert_eq!(v.step(), Step::Pins);
     });
-    assert_eq!(state, (1, true, None));
 
     let _clock = SteppedClock::start();
     motion_clock::advance(Duration::from_secs(10));

@@ -205,6 +205,7 @@ bool Attach(ACPiPSource *view, NSString *host, ACPiPStamp *stamp) {
     [controller roundCorners];
     JoinFullScreenSpaces(window);
     PreventActivation(window);
+    [view keepBrowserKeyOnEntry:window];
     if (fresh) NoteGesture(@"video window=%ld size=%.0fx%.0f", (long)window.windowNumber, NSWidth(window.frame), NSHeight(window.frame));
     if (fresh) [view emit:@"pictureInPicture" payload:[stamp onto:@{@"kind" : @"video", @"active" : @YES, @"fullScreenSpaces" : @(JoinsFullScreenSpaces(window)), @"leftApp" : @(view.leftAppInPictureInPicture), @"leftTab" : @(!view.seenByUser)}]];
     if (ardia_host::Background()) {
@@ -383,6 +384,7 @@ void LookForDocumentWindow(__weak ACPiPSource *weakView, NSUInteger session, ACP
     NoteGesture(@"document window=%ld size=%.0fx%.0f", (long)found.windowNumber, NSWidth(found.frame), NSHeight(found.frame));
     JoinFullScreenSpaces(found);
     PreventActivation(found);
+    [strongView keepBrowserKeyOnEntry:found];
     InstallZoomMonitor();
     [strongView emit:@"pictureInPicture" payload:[stamp onto:@{@"kind" : @"document", @"active" : @YES, @"fullScreenSpaces" : @(JoinsFullScreenSpaces(found)), @"leftApp" : @(strongView.leftAppInPictureInPicture), @"leftTab" : @(!strongView.seenByUser)}]];
   }

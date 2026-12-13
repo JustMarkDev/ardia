@@ -55,6 +55,10 @@ test("a click that never reaches the page fails the Wayland smoke", async (t) =>
   await failingWaylandSmoke(t, (dir) => ({ swaymsg: fakeSwaymsg(dir, { clicks: 0 }) }), /timed out after \d+ ms waiting for the page to count a click/);
 });
 
+test("a missing keyboard suffix still fails and releases the virtual keyboard", async (t) => {
+  await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { dropTail: 2 }) }), /keyboard: timed out .*it holds 'ardiawayland'/);
+});
+
 test("text the page sees twice fails the Wayland smoke", async (t) => {
   await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { times: 2 }) }), new RegExp(`keyboard: wtype typed '${TYPED_TEXT}' once, but the field holds '${TYPED_TEXT}${TYPED_TEXT}'`));
 });

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 
 const site = new URL("../../", import.meta.url);
 const root = new URL("../../../../", import.meta.url);
@@ -23,6 +24,31 @@ test("public /demo/ serves the GPUI WASM demo with Subresource Integrity and no 
   assert.match(html, /fetch\(WASM_PATH,\s*\{\s*integrity:\s*WASM_INTEGRITY\s*\}\)/);
   assert.ok(existsSync(new URL("public/demo/ardia_web_demo.js", site)));
   assert.equal(existsSync(new URL(`public/demo/${wasmName}`, site)), false);
+});
+
+function clickLight(light: string, { embedded = false, canGoBack = false, navigationApi = true } = {}) {
+  const handler = readDemoSpec().html.match(/lights\.addEventListener\("click", (event => \{.*?\n {6}\})\);/s)?.[1];
+  assert.ok(handler, "index.html must handle clicks on the traffic lights");
+  const calls: string[] = [];
+  const onClick = runInNewContext(`(${handler})`, {
+    embedded,
+    window: navigationApi ? { navigation: { canGoBack } } : {},
+    history: { back: () => calls.push("back") },
+    location: { assign: (url: string) => calls.push(new URL(url, "https://ardia.dev/demo/").href) },
+    document: { fullscreenElement: null },
+    frame: { requestFullscreen: async () => calls.push("fullscreen") },
+  });
+  onClick({ target: { closest: () => ({ dataset: { light } }) } });
+  return calls;
+}
+
+test("the full-page demo's red light returns to the site and the embedded one stays put", () => {
+  assert.deepEqual(clickLight("close", { canGoBack: true }), ["back"]);
+  assert.deepEqual(clickLight("close"), ["https://ardia.dev/"]);
+  assert.deepEqual(clickLight("close", { navigationApi: false }), ["https://ardia.dev/"]);
+  assert.deepEqual(clickLight("close", { embedded: true, canGoBack: true }), []);
+  assert.deepEqual(clickLight("minimize", { canGoBack: true }), []);
+  assert.deepEqual(clickLight("zoom", { canGoBack: true }), ["fullscreen"]);
 });
 
 test("nginx caches and throttles the exact GPUI demo WASM before contacting GitHub", () => {
@@ -55,6 +81,7 @@ test("nginx caches and throttles the exact GPUI demo WASM before contacting GitH
 
   const astroConfig = readFileSync(new URL("astro.config.mjs", site), "utf8");
   assert.match(astroConfig, /demoWasmProxy/);
+  assert.match(astroConfig, /path === "\/demo\/"/);
 });
 
 test("Showcase renders only the interactive demo with no walkthrough video toggle", () => {

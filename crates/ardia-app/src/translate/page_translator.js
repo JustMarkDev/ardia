@@ -52,6 +52,7 @@ if (!window[KEY]) {
     head: 0,
     behind: [],
     queued: new Set(),
+    deferred: new Set(),
     eagerChars: 0,
     eagerBlocks: 0,
     reserved: new WeakSet(),
@@ -163,7 +164,12 @@ if (!window[KEY]) {
       for (const [b, size] of blocks) this.enqueue(b, eager, size, later);
       this.admit(later);
     },
-    pieces(block) {
+    pieces(block, screen) {
+      if (screen && block.tagName === "DETAILS" && !block.open && getComputedStyle(block, "::details-content").contentVisibility === "hidden") {
+        this.deferred.add(block);
+        return [];
+      }
+      const range = screen && document.createRange();
       const out = [];
       const w = document.createTreeWalker(block, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
       let separated = false;
@@ -171,6 +177,13 @@ if (!window[KEY]) {
         if (n.nodeType === 1) {
           if (n.tagName === "BR") separated = true;
         } else if (eligible(n) && !this.records.has(n) && blockOf(n.parentElement) === block) {
+          if (range) {
+            range.selectNodeContents(n);
+            if (!range.getClientRects().length) {
+              this.deferred.add(block);
+              continue;
+            }
+          }
           const previous = out[out.length - 1];
           const gap = !!previous && separated && !ENDS_IN_SPACE.test(previous.node.nodeValue) && !STARTS_WITH_SPACE.test(n.nodeValue);
           out.push({ node: n, gap });
@@ -216,6 +229,14 @@ if (!window[KEY]) {
     },
     next(token, max, maxChars, screen) {
       if (!this.active || this.token !== token) return { passages: [], more: false, gone: true, done: 0, total: 0 };
+      if (!screen && this.deferred.size) {
+        for (const block of this.deferred) {
+          if (this.queued.has(block)) continue;
+          this.queued.add(block);
+          this.soon.push(block);
+        }
+        this.deferred.clear();
+      }
       this.refresh();
       const passages = [];
       let chars = 0;
@@ -225,8 +246,10 @@ if (!window[KEY]) {
         this.queued.delete(block);
         this.unwatch(block);
         if (!block.isConnected) continue;
-        const nodes = this.pieces(block);
-        for (let i = 0; i < nodes.length; i += MAX_PIECES) {
+        const nodes = this.pieces(block, screen);
+        const links = block.matches("nav,[role=navigation]") && nodes.map(({ node }) => node.parentElement.closest("a[href]"));
+        const labels = links && links.every(Boolean);
+        for (let i = 0; i < nodes.length;) {
           if (passages.length >= max) {
             this.front.unshift(block);
             this.queued.add(block);
@@ -235,7 +258,9 @@ if (!window[KEY]) {
           const pieces = [];
           let previous = null;
           let attempt = 0;
-          for (const { node, gap } of nodes.slice(i, i + MAX_PIECES)) {
+          const start = i;
+          while (i < nodes.length && i - start < MAX_PIECES && (!labels || links[i] === links[start])) {
+            const { node, gap } = nodes[i++];
             attempt = Math.max(attempt, this.retries.get(node) || 0);
             const id = ++this.seq;
             const spaced = gap && previous !== null;
@@ -287,6 +312,7 @@ if (!window[KEY]) {
       this.head = 0;
       this.behind = [];
       this.queued = new Set();
+      this.deferred.clear();
       this.eagerChars = this.eagerBlocks = 0;
       this.reserved = new WeakSet();
       this.watched = new WeakSet();

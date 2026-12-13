@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage="usage: [ARDIA_ARCH=arm64|x86_64] scripts/release.sh <version> [--rc] [--phased <seconds>] [--phase build|sign|check]  (<major>.<minor>.<patch> is a stable, a -nightly.<n> version a nightly; either builds the GPUI app in GPUI_TREE, this checkout by default; ARDIA_ARCH=x86_64 builds the Intel app into dist/<version>-x86_64 with arch-named assets and appcast-x86_64.xml)"
+usage="usage: [ARDIA_ARCH=arm64|x86_64] scripts/release.sh <version> [--rc] [--phased <seconds>] [--phase build|sign|dmg|check]  (<major>.<minor>.<patch> is a stable, a -nightly.<n> version a nightly; either builds the GPUI app in GPUI_TREE, this checkout by default; ARDIA_ARCH=x86_64 builds the Intel app into dist/<version>-x86_64 with arch-named assets and appcast-x86_64.xml)"
 version="${1:?$usage}"
 shift
 rc=0
@@ -13,7 +13,7 @@ while [ $# -gt 0 ]; do
     --phase)
       phase="${2:-}"
       shift
-      case "$phase" in build | sign | check) ;; *) echo "error: --phase is build, sign or check, got '$phase'" >&2; exit 1 ;; esac
+      case "$phase" in build | sign | dmg | check) ;; *) echo "error: --phase is build, sign, dmg or check, got '$phase'" >&2; exit 1 ;; esac
       ;;
     --phased)
       phased="${2:-}"
@@ -53,6 +53,30 @@ if [ "$phase" = check ]; then
   [ -d "$app" ] || die "no $app: run --phase sign first"
   "$stages/launch-check.sh" "$app"
   echo "Launch check passed: $app"
+  exit 0
+fi
+
+if [ "$phase" = dmg ]; then
+  [ -d "$app" ] || die "no $app: unpack Ardia-$version.zip into $dist/export first"
+  identity_name="Developer ID Application"
+  identity="$(security find-identity -v -p codesigning | awk -v n="$identity_name" 'index($0, n) && !found { print $2; found = 1 }')"
+  [ -n "$identity" ] || die "no $identity_name identity"
+  load_notary_auth
+  notarize=0
+  if xcrun notarytool history "${notary_auth[@]}" >/dev/null 2>&1; then
+    notarize=1
+  elif [ "${ALLOW_UNNOTARIZED:-0}" = 1 ]; then
+    echo "warning: no notarytool credentials; the DMG won't be notarized" >&2
+  else
+    echo "error: notarytool credentials are missing or invalid (scripts/.notary.env or the '${NOTARY_PROFILE:-ardia}' profile):" >&2
+    xcrun notarytool history "${notary_auth[@]}" 2>&1 | awk 'NR <= 2' >&2
+    exit 1
+  fi
+  "$stages/package.sh" "$dist" "$version" "$identity" --dmg-only
+  if [ "$notarize" = 1 ]; then
+    "$stages/notarize.sh" "$dist/$stem.dmg" "$dist"
+  fi
+  du -sh "$dist/$stem.dmg"
   exit 0
 fi
 
@@ -283,6 +307,31 @@ symbols_log="$work/symbols.log"
 echo "==> Pack app symbols"
 start_bg "$symbols_log" "$root/scripts/lib/pack-symbols.sh" --app "$app" "$archive/dSYMs" "$dist/$(app_symbols_name "$version")" "$dist/$(app_uuids_name "$version")"
 symbols_pid="$bg_pid"
+prefetch_dir="$work/delta-prefetch"
+prefetch_pid=""
+prefetch_started="$SECONDS"
+prefetch_budget="${APPCAST_DELTA_FETCH_SECONDS:-180}"
+prefetch_min="${APPCAST_DELTA_FETCH_MIN_SECONDS:-30}"
+if [ "${APPCAST_DELTAS:-3}" != 0 ] && [ -s "$base_feed" ] \
+  && [[ "$prefetch_budget" =~ ^[0-9]+$ ]] && [[ "$prefetch_min" =~ ^[0-9]+$ ]] \
+  && [ "$((10#$prefetch_budget))" -gt 0 ] && [ "$((10#$prefetch_budget))" -ge "$((10#$prefetch_min))" ]; then
+  mkdir -p "$prefetch_dir"
+  prefetch_log="$work/prefetch.log"
+  start_bg "$prefetch_log" bash -euo pipefail -c '
+    base_feed="$1" version="$2" count="$3" out="$4" appcast_py="$5" max_time="$6"
+    lines="$(python3 -I "$appcast_py" delta-bases "$base_feed" "$version" "$count" 2>/dev/null || true)"
+    pids=()
+    while read -r build url _ _; do
+      [ -n "$build" ] || continue
+      name="${url##*/}"
+      mkdir -p "$out/$build"
+      (curl -fsSL --connect-timeout 20 --max-time "$max_time" -o "$out/$build/$name.part" "$url" && mv "$out/$build/$name.part" "$out/$build/$name") &
+      pids+=("$!")
+    done <<<"$lines"
+    for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" || true; done
+  ' _ "$base_feed" "$version" "${APPCAST_DELTAS:-3}" "$prefetch_dir" "$root/.claude/skills/release/scripts/appcast.py" "$((10#$prefetch_budget))"
+  prefetch_pid="$bg_pid"
+fi
 [ "$phase" = sign ] || "$stages/launch-check.sh" "$app"
 if [ "$notarize" = 1 ]; then
   echo "==> Notarize app"
@@ -290,6 +339,7 @@ if [ "$notarize" = 1 ]; then
 fi
 symbols_rc=0
 wait "$symbols_pid" || symbols_rc=$?
+[ -z "$prefetch_pid" ] || wait "$prefetch_pid" || true
 bg_pids=()
 cat "$symbols_log"
 [ "$symbols_rc" = 0 ] || die "packing app symbols failed (above)"
@@ -307,22 +357,33 @@ gpui_commit="$(sed -n 's/^gpui port \([0-9a-f]\{40\}\)$/\1/p' "$dist/provenance.
 "$stages/notes.sh" "$version" "$notes_body" "$min_macos" ${notes_args[@]+"${notes_args[@]}"} > "$dist/release-notes.md"
 
 [ -n "$sparkle" ] || sparkle="$("$stages/sparkle.sh")/bin" || die "couldn't get Sparkle's tools (above)"
+dmg_pid=""
 dmg_log="$work/dmg.log"
-start_bg "$dmg_log" bash -euo pipefail -c '
-  "$1/package.sh" "$2" "$3" "$4" --dmg-only
-  if [ "$5" = 1 ]; then
-    "$1/notarize.sh" "$2/$6.dmg" "$2"
-  fi
-' _ "$stages" "$dist" "$version" "$identity" "$notarize" "$stem"
-dmg_pid="$bg_pid"
+if [ "${RELEASE_SKIP_DMG:-0}" != 1 ]; then
+  start_bg "$dmg_log" bash -euo pipefail -c '
+    "$1/package.sh" "$2" "$3" "$4" --dmg-only
+    if [ "$5" = 1 ]; then
+      "$1/notarize.sh" "$2/$6.dmg" "$2"
+    fi
+  ' _ "$stages" "$dist" "$version" "$identity" "$notarize" "$stem"
+  dmg_pid="$bg_pid"
+fi
 
-SPARKLE_BIN="$sparkle" SPARKLE_KEY_FILE="$sparkle_key_file" "$stages/appcast.sh" "$dist" "$version" "$headline" "$notes_body" "$base_feed" ${phased:+"$phased"} \
+if [ -n "$prefetch_pid" ] && [[ "$prefetch_budget" =~ ^[0-9]+$ ]]; then
+  prefetch_elapsed=$((SECONDS - prefetch_started))
+  remaining_fetch=$((10#$prefetch_budget - prefetch_elapsed))
+  [ "$remaining_fetch" -gt 0 ] || remaining_fetch=0
+  export APPCAST_DELTA_FETCH_SECONDS="$remaining_fetch"
+fi
+APPCAST_PREFETCH_DIR="$prefetch_dir" SPARKLE_BIN="$sparkle" SPARKLE_KEY_FILE="$sparkle_key_file" "$stages/appcast.sh" "$dist" "$version" "$headline" "$notes_body" "$base_feed" ${phased:+"$phased"} \
   || die "building appcast and Sparkle deltas failed (above)"
-dmg_rc=0
-wait "$dmg_pid" || dmg_rc=$?
-bg_pids=()
-cat "$dmg_log"
-[ "$dmg_rc" = 0 ] || die "building or notarizing $stem.dmg failed (above)"
+if [ -n "$dmg_pid" ]; then
+  dmg_rc=0
+  wait "$dmg_pid" || dmg_rc=$?
+  bg_pids=()
+  cat "$dmg_log"
+  [ "$dmg_rc" = 0 ] || die "building or notarizing $stem.dmg failed (above)"
+fi
 
 echo
 [ "$notarize" = 1 ] && echo "Notarized and stapled." || echo "NOT notarized."
@@ -333,4 +394,6 @@ echo
 [ "$channel" = stable ] && [ "$rc" = 0 ] && [ "$arch" != arm64 ] && echo "Intel stable: after the Apple Silicon one is published and latest, add it with ARDIA_ARCH=$arch .claude/skills/release/scripts/publish.sh $version ($feed_name and the Intel download follow)."
 [ "$phase" = sign ] && echo "Not launched yet: remove the signing keys, then run the launch check (--phase check)."
 [ -n "$phased" ] && echo "Phased rollout: $phased s between steps (the appcast item has phasedRolloutInterval; the whole release takes $((phased * 7)) s)."
-du -sh "$app" "$dist/$stem.dmg" "$dist/$stem.zip" "$dist/$feed_name" "$dist/release-notes.md"
+du_targets=("$app" "$dist/$stem.zip" "$dist/$feed_name" "$dist/release-notes.md")
+[ ! -f "$dist/$stem.dmg" ] || du_targets+=("$dist/$stem.dmg")
+du -sh "${du_targets[@]}"

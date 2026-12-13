@@ -8,6 +8,7 @@ pub mod pane_drag;
 pub mod pane_handle;
 pub mod peek_motion;
 pub mod peek_overlay;
+pub(crate) mod slots;
 pub mod split_empty;
 pub mod split_view;
 pub mod stop_breathing;

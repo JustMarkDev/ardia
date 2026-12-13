@@ -346,7 +346,7 @@ const ENGINE_PREFIX = /^(view-source:)?chrome:(?:\/\/)?/i;
 const ABOUT_PAGE = /^about:(blank|srcdoc)([?#]|$)/i;
 const ABOUT_ALIAS = /^about:([a-z][a-z0-9-]*)/i;
 
-const APP_PAGE_HOSTS = ["history", "bookmarks", "downloads"]         ;
+const APP_PAGE_HOSTS = ["history", "bookmarks", "downloads", "plugin"]         ;
                                                           
 
 function split(url        , prefix        )                                                            {
@@ -3712,12 +3712,12 @@ function buildSuggestions(raw        , source                  , options        
 
   const best = ranked[0];
   const target = inline && inlineTarget(q, inline.c);
-  const completion = target ? target.text.slice(bare.length) : "";
+  const suffix = target ? target.text.slice(bare.length) : "";
 
   const tabsLead = options.switchToOpenTab && websiteFirst && !guessedUrl;
   const bestTab = tabsLead ? tabTop.items[0] : undefined;
   const tabLeads = bestTab !== undefined && bestTab.m >= 40 && (!noInline || typedIsPage(bestTab.c.text, q)) ? bestTab : undefined;
-  const siteRoot = tabsLead && target && completion ? target.url.toLowerCase() : null;
+  const siteRoot = tabsLead && target && suffix ? target.url.toLowerCase() : null;
   const rootOf = (url        ) => `${/^https?:\/\/[^/?#]+/i.exec(url)?.[0] ?? ""}/`.toLowerCase();
   let siteTab                                          ;
   for (const t of siteRoot ? source.tabs : []) {
@@ -3728,10 +3728,13 @@ function buildSuggestions(raw        , source                  , options        
   const tabOnSite = siteRoot ? (tabTop.items.find((x) => x.m >= 40 && rootOf(x.c.url) === siteRoot) ?? (siteTab ? { c: siteTab.c, tabId: siteTab.id, m: 0, s: 0 } : undefined)) : undefined;
   const leadingTab = (x        ) => tag(pageSuggestion(x.c, x.tabId), "matching_tab");
 
+  const inlinePage                    = target && suffix
+    ? openTabAt(target.url) ?? (tabOnSite ? leadingTab(tabOnSite) : tag(known(target.url) ?? { kind: "page", url: target.url, title: "", favicon: target.favicon }, !websiteFirst && "search_first_inline"))
+    : null;
   let first            ;
   if (creates.length && /^\S+\s+\S/.test(query)) first = createRow(creates[0] );
+  else if (inlinePage) first = inlinePage;
   else if (actionMatches[0]?.exact) first = actionRow(actionMatches[0].action);
-  else if (target && completion) first = openTabAt(target.url) ?? (tabOnSite ? leadingTab(tabOnSite) : tag(known(target.url) ?? { kind: "page", url: target.url, title: "", favicon: target.favicon }, !websiteFirst && "search_first_inline"));
   else if (typedUrl) first = openTabAt(typedUrl) ?? known(typedUrl) ?? { kind: "page", url: typedUrl, title: "", favicon: null };
   else if (extensionMatches.exact) first = extensionMatches.rows[0] ;
   else if (!guessedUrl && websiteFirst && best && best.m >= 40 && (!noInline || typedIsPage(best.c.text, q))) first = tabLeads && !best.tabId && tabLeads.m >= best.m ? leadingTab(tabLeads) : tag(pageSuggestion(best.c, best.tabId), best.c.renamed && "renamed_tab");
@@ -3764,6 +3767,7 @@ function buildSuggestions(raw        , source                  , options        
   if (!options.remotePending) out.push(...(offered ? trailing.filter((x) => x.tabId || !offered.has(pageKey(x.c.url))) : trailing).map((x) => rowOf(x)));
   const items = providerRows.length ? [...out.items.slice(0, providerAt), ...providerRows, ...out.items.slice(providerAt)] : out.items;
   if (guessRow && out.items.includes(guessRow)) tag(guessRow, "spaced_address");
+  const completion = items[0] === inlinePage ? suffix : "";
   const shownVia = via.size ? viaOf(items, via) : undefined;
   return shownVia ? { items, completion, via: shownVia } : { items, completion };
 }

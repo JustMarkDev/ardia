@@ -501,7 +501,12 @@ pub fn draw_card(c: &Chrome, spec: &CardSpec, window: &mut Window, cx: &mut App)
                     .top(px(toolbar_row))
                     .w(px(card.w))
                     .h(px(bookmarks_bar))
-                    .child(crate::bookmarks_bar::bookmarks_bar(c, card.w, window, cx)),
+                    .child(crate::chrome_slots::compose(
+                        crate::chrome_slots::SlotId::BookmarksBar,
+                        c.window.id.as_str(),
+                        None,
+                        || crate::bookmarks_bar::bookmarks_bar(c, card.w, window, cx),
+                    )),
             )
         })
         .when(share_bar > 0.0, |this| {

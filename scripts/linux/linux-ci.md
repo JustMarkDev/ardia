@@ -1,7 +1,31 @@
 # Linux CI
 
 The Linux engine builds in the engine workflows. The Linux engine fixture workflow exercises its native host and build fixtures.
-GPUI packaging is tracked in #5416. Legacy release procedures below apply to the legacy desktop release line.
+## Native GPUI packages
+
+The Release workflow calls Linux separately for x64 and arm64. Full CI runs both CPUs. To check one CPU
+manually, dispatch Linux with `cpu=arm64` or `cpu=x64` (default). Leave the version empty for a smoke build.
+Engine CI cross-compiles Linux arm64 on main and records its own SHA-256 in
+`packages/ardiacore/prebuilt-engines-linux-arm64.tsv`. Wait for the row for the release commit's Linux
+engine key. Releases require that exact key for each CPU. After a self-update policy change, wait for
+Engine CI to publish both rows before tagging. An older engine may select the wrong update manifest.
+
+On an aarch64 Linux host with the packaging dependencies installed, run
+`scripts/linux/release.sh "$(sed -n 's/^ARDIA_VERSION=//p' version.env)" --cpu arm64`.
+For local testing, `--engine nearest --allow-dirty` permits a previous engine or uncommitted changes.
+Either makes the resulting build ineligible for signing. Check the tarball on both X11 and Wayland.
+The Widevine test remains x64-only. The official CLI is bundled on arm64 when the plugins release
+provides a native installer and the browser pin includes the verified `linux-arm64-standalone` archive.
+Run `scripts/release/official-plugins.py pin cli <version>` and copy the matching installer to
+`apps/cli/install.sh`. Pinning discovers both arm64 archives. Settings uses the separate `linux-arm64` plugin folder. Never use an x64 command in an arm64 package.
+
+The arm64 output lives in `dist/<version>/linux-arm64`. Its packages use `-linux-arm64`, its signed
+manifest uses `-linux-arm64-update.txt`, and the RPM repository uses `ardia-rpm-arm64-repodata-*`.
+Use `scripts/linux/release-assets.sh <dir> <version> --cpu arm64` after signing. The publish job
+combines both tarball digests into a single Arch source package when both builds succeed.
+The existing x64 manifest, repository and filenames stay unchanged.
+
+## Legacy desktop release procedures
 
 Linux CI follows the Mac's prebuilt-engine model. Chromium is compiled only on a Linux builder. Hosted CI never runs
 `gclient sync`, GN or a Chromium build.
@@ -387,6 +411,38 @@ answering makes dnf fail the whole repository, so there is only ever the one.) T
    (`sudo rm -rf /var/cache/dnf/ardia-*/pubring /var/cache/libdnf5/ardia-*/pubring`), then refresh the repository
    (`sudo dnf --refresh makecache` or `sudo zypper --gpg-auto-import-keys refresh ardia`) so only the replacement key
    remains trusted for both packages and repository metadata.
+
+### Signed Arch repositories
+
+[Installation and key verification](linux-port.md#installing-on-linux) cover both x86_64 channels.
+After publishing a signed Linux release, Release dispatches [Arch repository](../../.github/workflows/arch.yml)
+on `main`. Dry runs and releases without a signed Linux build skip dispatch. The Arch workflow has its own
+status. Check its run before announcing pacman availability.
+
+For the first publication or a retry, run `gh workflow run arch.yml --ref main -f version=0.2.51-nightly.7`
+with the published version. Wait for the run and test the nightly repository before seeding stable with the
+latest signed stable Linux release. This adds assets to the existing release without cutting a new app version.
+
+1. An Arch container checks the Ed25519 signature, version, filename, digest and size before building from
+   the pinned tarball as an unprivileged user. The build gets no signing credentials.
+2. A separate offline container signs the package and both pacman databases with the Arch OpenPGP signing
+   subkey. Retries reuse a previously signed package. A stable advances both channels where newer.
+   A nightly advances only nightly. `vercmp` and the previous signed database prevent downgrades.
+3. The workflow checks GitHub's digests of the uploaded package and signature before pushing all metadata
+   in one fast-forward update to the `arch-repo` branch. Nginx serves stable URLs by redirecting to the
+   branch and versioned release assets. Never delete packages still referenced by cached databases.
+   If an upload leaves only one asset, verify the release and remove only that incomplete, unpublished
+   pair before retrying. To correct a bad published package, publish a newer version.
+
+The `engine-publish` environment allows only the `main` branch. Its separate `ARCH_SIGNING_SUBKEY` and
+`ARCH_SIGNING_PASSPHRASE` secrets hold an armored `gpg --export-secret-subkeys` and its passphrase.
+Keep the certification key and revocation certificate outside CI. Before the signing subkey expires,
+extend or replace it with the certification key, deploy the updated [public key](../../apps/site/public/arch/ardia.asc),
+have users refresh it after checking the fingerprint, and update the environment secrets before signing again.
+
+The Arch PR test builds tiny packages with disposable keys and checks upgrades, channel ordering and tampering.
+Run it locally in a disposable Arch container with `base-devel` installed and this checkout mounted read-only,
+using `scripts/linux/arch/test-repo.sh`. The test changes the container's pacman keyring and installed packages.
 
 ### The AUR
 

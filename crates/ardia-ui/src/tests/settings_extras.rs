@@ -768,6 +768,38 @@ fn what_it_gets_always_lists_the_plugins_access(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_first_agent_task_requires_an_active_linked_official_command(cx: &mut TestAppContext) {
+    use crate::plugins::model::{PluginPrograms, ProgramsStatus};
+    let (host, handle) = plugins_pane(cx);
+    let mut listed = details();
+    listed[0].programs = vec!["ardia".into()];
+    host.set_plugin_details(listed.clone());
+    click(cx, handle.into(), "official:cli");
+    assert!(!shown(cx, handle.into(), "plugin-agent-task"));
+    host.set_plugin_programs(vec![PluginPrograms {
+        plugin: "cli".into(),
+        title: "Command Line".into(),
+        programs: vec!["ardia".into()],
+        status: ProgramsStatus::Linked {
+            linked: vec!["ardia".into()],
+            refused: vec![],
+            bin_dir: "~/.local/bin".into(),
+        },
+    }]);
+    handle.update(cx, |_, _, cx| cx.notify()).expect("open");
+    assert!(shown(cx, handle.into(), "plugin-agent-task"));
+    listed[0].active = false;
+    host.set_plugin_details(listed.clone());
+    handle.update(cx, |_, _, cx| cx.notify()).expect("open");
+    assert!(!shown(cx, handle.into(), "plugin-agent-task"));
+    listed[0].active = true;
+    listed[0].official = false;
+    host.set_plugin_details(listed);
+    handle.update(cx, |_, _, cx| cx.notify()).expect("open");
+    assert!(!shown(cx, handle.into(), "plugin-agent-task"));
+}
+
+#[gpui::test]
 fn the_command_line_page_holds_the_control_pill_switch_and_the_programs_you_let_in(
     cx: &mut TestAppContext,
 ) {

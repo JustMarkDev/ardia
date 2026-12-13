@@ -25,6 +25,7 @@ impl Tx<'_> {
                 .filter(|p| self.s.profiles.contains_key(p))
                 .unwrap_or_else(|| w.profile_id.clone())
         };
+        spec.background |= spec.by_page && profile != w.profile_id;
         if spec.opener.is_some() && !spec.background {
             self.forget_openers(window, &profile);
         }
@@ -33,7 +34,6 @@ impl Tx<'_> {
             .as_ref()
             .filter(|_| !spec.background)
             .and_then(|id| self.shown_top_app(id));
-        let link_opener = spec.opener.clone().filter(|_| !spec.background);
         let id = self.ids.tab();
         let opener = spec
             .opener
@@ -86,7 +86,7 @@ impl Tx<'_> {
             }
         }
         tab.opener_id = spec.opener.clone();
-        tab.link_opener_id = spec.opener;
+        tab.link_opener_id = spec.opener.clone();
         tab.live.opened_by_page = spec.by_page;
         tab.close_return_to = shown_top_app.filter(|_| tab.pin.is_none());
         tab.unseen = spec.background;
@@ -135,7 +135,7 @@ impl Tx<'_> {
         self.reorder_window(window);
         if !spec.background {
             self.activate(&id);
-            self.note_strip_detour(window, &profile, &id, link_opener, shown_before);
+            self.note_strip_detour(window, &profile, &id, spec.opener, shown_before);
         }
         self.out.tab = Some(id.clone());
         Ok(id)
@@ -354,15 +354,11 @@ impl Tx<'_> {
         if from != *window {
             self.settle_peeks(&HashSet::from([id.clone()]));
             let gone = HashSet::from([id.clone()]);
-            if let Some(split) = self.s.split_of(id.as_str()).cloned() {
-                let rest = split.without_panes(&gone);
-                let splits = self.splits_mut();
-                if rest.pane_count() >= 2 {
-                    splits.insert(split.id.clone(), Arc::new(rest))
-                } else {
-                    splits.shift_remove(&split.id)
-                };
+            let (mut carried, dissolved) = self.detach_from_splits(&gone);
+            if let Some(origin) = carried.shift_remove(id) {
+                self.restore_origin_pin(id, &origin);
             }
+            self.restore_dissolved_origins(dissolved);
             let left = groups::leave_groups(&self.s.groups, &gone);
             self.set_groups(left);
             let source = self.require_window(&from)?;

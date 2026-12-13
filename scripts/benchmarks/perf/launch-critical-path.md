@@ -331,9 +331,10 @@ for the launches after it, and all of the gap is before JS (JS to window is ~150
   helps by itself.
 - **Shipped:** `UpdatePrewarm` also runs the staged copy when Sparkle shows a staged update (`showReady`, a resumed
   alert) and holds the Install choice until that run ends (15 s at most), so every Install and Relaunch gets it, and
-  a resumed one re-runs it (an already-evaluated copy takes ~60 ms). The run is recorded and the next `perf_launch`
-  says `update_prewarm` (`done`, `failed`, `none`) and `update_prewarm_ago`, which tells field launches with and
-  without it apart.
+  a resumed one re-runs it once the last run is over 10 minutes old (`STALE_AFTER`; an already-evaluated copy takes
+  ~60 ms). Background checks and the Install choice itself still reuse a completed run of the same copy. The run is
+  recorded and the next `perf_launch` says `update_prewarm` (`done`, `failed`, `none`) and `update_prewarm_ago`, which
+  tells field launches with and without it apart.
 - **What stays the OS's:** a copy nothing ran before (a DMG install, a manual copy) pays the evaluation once, 2 to 5 s
   here and more on a loaded Mac; a cold first launch adds the page cache. A run killed at quit (the user quits while it
   runs) leaves the rest to the first launch.

@@ -101,6 +101,7 @@ pub fn start(
     let native_messaging = crate::native_messaging::sync_at_launch(&config.chromium_data_dir());
     crate::telemetry_events::mark_main();
     if !engine.is_started() {
+        crate::content_blocker::migrate_legacy_storage(&config.chromium_data_dir());
         engine.run_with_args(&config.launch_options().to_args())?;
     }
     crate::telemetry_events::mark_engine_started();

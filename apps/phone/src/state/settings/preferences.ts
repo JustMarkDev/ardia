@@ -216,7 +216,7 @@ const PARSERS: { [K in keyof Preferences]: (raw: string) => Preferences[K] | und
 
 export const acceptsPreference = (name: keyof Preferences, raw: string) => PARSERS[name](raw) !== undefined;
 
-export const defaultPreferences = (platform?: string): Preferences => ({ ...DEFAULT_PREFERENCES, collapsesBottomBar: platform === "android" || platform === "ios" });
+export const defaultPreferences = (platform?: string): Preferences => ({ ...DEFAULT_PREFERENCES, collapsesBottomBar: platform === "android" || platform === "ios", materialYou: platform === "android" });
 
 export function parsePreferences(stored: Record<string, string>, platform?: string): Preferences {
   const out = { ...defaultPreferences(platform) } as Record<keyof Preferences, unknown>;
@@ -226,6 +226,7 @@ export function parsePreferences(stored: Record<string, string>, platform?: stri
     const value = PARSERS[name](raw);
     if (value !== undefined) out[name] = value;
   }
+  if (platform === "android") out.materialYou = stored[PREFERENCE_KEYS.materialYou] === "true" || out.interfaceStyle !== "classic";
   return out as Preferences;
 }
 

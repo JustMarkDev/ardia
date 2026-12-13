@@ -19,7 +19,7 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::{NSView, NSWindow};
-use objc2_foundation::NSString;
+use objc2_foundation::{NSArray, NSString};
 use std::{
     cell::{Cell, RefCell},
     ffi::c_void,
@@ -41,6 +41,9 @@ const MAX_WINDOWS_TO_SCAN: usize = 16;
 const MAX_VIEWS_PER_WINDOW: usize = 512;
 
 thread_local! {
+    static ACTIVE_WINDOW: Cell<Option<usize>> = const { Cell::new(None) };
+    static LAYOUT_WINDOW: Cell<Option<usize>> = const { Cell::new(None) };
+    static EXCEPTION_OBSERVER: Cell<Option<fn(&str)>> = const { Cell::new(None) };
     static LEDGER: RefCell<Ledger> = RefCell::new(Ledger::default());
     static BURST_OBSERVER: Cell<Option<BurstObserver>> = const { Cell::new(None) };
     static WATCHING_TURNS: Cell<Option<bool>> = const { Cell::new(None) };
@@ -117,14 +120,39 @@ pub(super) fn layout_subtree(view: &NSView, layers: &[&NSView]) {
     }
 }
 
-pub(super) extern "C-unwind" fn window_layout(this: &AnyObject, _: Sel) {
+pub(super) fn with_window_layout(window: usize, layout: impl FnOnce()) {
+    struct EnclosingWindow(Option<usize>);
+
+    impl Drop for EnclosingWindow {
+        fn drop(&mut self) {
+            ACTIVE_WINDOW.set(self.0);
+        }
+    }
+
     let _guard = enter_layout_callback();
-    unsafe { msg_send![super(this, class!(NSWindow)), layoutIfNeeded] }
+    let enclosing = EnclosingWindow(ACTIVE_WINDOW.replace(Some(window)));
+    LAYOUT_WINDOW.set(Some(window));
+    layout();
+    LAYOUT_WINDOW.set(enclosing.0.or(Some(window)));
+}
+
+pub(super) extern "C-unwind" fn window_layout(this: &AnyObject, _: Sel) {
+    with_window_layout(ptr::from_ref(this) as usize, || unsafe {
+        msg_send![super(this, class!(NSWindow)), layoutIfNeeded]
+    });
 }
 
 pub(super) extern "C-unwind" fn panel_layout(this: &AnyObject, _: Sel) {
-    let _guard = enter_layout_callback();
-    unsafe { msg_send![super(this, class!(NSPanel)), layoutIfNeeded] }
+    with_window_layout(ptr::from_ref(this) as usize, || unsafe {
+        msg_send![super(this, class!(NSPanel)), layoutIfNeeded]
+    });
+}
+
+pub fn observe_layout_exceptions(observer: Option<fn(&str)>) {
+    EXCEPTION_OBSERVER.set(observer);
+    if observer.is_some() && main_thread_marker().is_some() {
+        let _ = watching_turns();
+    }
 }
 
 pub fn observe_layout_write_bursts(observer: Option<BurstObserver>) {
@@ -171,8 +199,11 @@ extern "C" fn begin_turn(
     _activity: CFRunLoopActivity,
     _info: *mut c_void,
 ) {
-    TURN.fetch_add(1, Ordering::AcqRel);
-    crash_note::clear();
+    if !in_layout_or_display_callback() {
+        TURN.fetch_add(1, Ordering::AcqRel);
+        LAYOUT_WINDOW.set(None);
+        crash_note::clear();
+    }
 }
 
 fn watching_turns() -> bool {
@@ -263,7 +294,7 @@ pub(crate) fn classify_view_class(name: &str) -> &'static str {
     }
 }
 
-fn find_dirty_view_category(check_constraints: bool) -> &'static str {
+fn find_dirty_view_category(target: Option<usize>, check_constraints: bool) -> &'static str {
     let app: *mut AnyObject = unsafe { msg_send![class!(NSApplication), sharedApplication] };
     if app.is_null() {
         return "none";
@@ -275,7 +306,7 @@ fn find_dirty_view_category(check_constraints: bool) -> &'static str {
     let window_count: usize = unsafe { msg_send![windows, count] };
     for w_index in 0..window_count.min(MAX_WINDOWS_TO_SCAN) {
         let window: *mut AnyObject = unsafe { msg_send![windows, objectAtIndex: w_index] };
-        if window.is_null() {
+        if window.is_null() || target.is_some_and(|address| address != window as usize) {
             continue;
         }
         let content: *mut AnyObject = unsafe { msg_send![window, contentView] };
@@ -351,20 +382,36 @@ pub(crate) fn note_exception_object(exception: *mut AnyObject) {
         return;
     }
     let reason: Option<Retained<NSString>> = unsafe { msg_send![exception, reason] };
-    let Some(reason) = reason else {
+    let kind = reason
+        .and_then(|reason| classify_exception_reason(&reason.to_string()))
+        .or_else(|| {
+            let symbols: Option<Retained<NSArray<NSString>>> =
+                unsafe { msg_send![exception, callStackSymbols] };
+            symbols?
+                .iter()
+                .take(64)
+                .find_map(|symbol| classify_exception_reason(&symbol.to_string()))
+        });
+    let Some(kind) = kind else {
         return;
     };
-    let text = reason.to_string();
-    let Some(kind) = classify_exception_reason(&text) else {
-        return;
+    let target = LAYOUT_WINDOW.get();
+    let dirty = if main_thread_marker().is_some() {
+        find_dirty_view_category(target, kind == "constraints_loop")
+    } else {
+        "none"
     };
-    let dirty = find_dirty_view_category(kind == "constraints_loop");
     let turn = TURN.load(Ordering::Acquire);
-    LEDGER.with(|ledger| {
-        if let Ok(mut ledger) = ledger.try_borrow_mut() {
-            ledger.note_exception(turn, kind, dirty);
-        }
+    let line = LEDGER.with(|ledger| {
+        ledger.try_borrow_mut().map_or_else(
+            |_| ledger::Writes::default().line_with_exception(kind, dirty),
+            |mut ledger| ledger.exception_line(turn, target, kind, dirty),
+        )
     });
+    crash_note::publish(&line);
+    if let Some(observer) = EXCEPTION_OBSERVER.get() {
+        observer(&line);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -424,6 +471,27 @@ fn install_exception_hook() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_nested_window_yields_the_crash_note_back_to_the_outer_window() {
+        with_window_layout(7, || {
+            with_window_layout(8, || assert_eq!(LAYOUT_WINDOW.get(), Some(8)));
+            assert_eq!(LAYOUT_WINDOW.get(), Some(7));
+        });
+        assert_eq!(LAYOUT_WINDOW.get(), Some(7));
+        assert!(ACTIVE_WINDOW.get().is_none());
+    }
+
+    #[test]
+    fn unwinding_preserves_the_throwing_window_for_report_exception() {
+        let result = std::panic::catch_unwind(|| {
+            with_window_layout(7, || with_window_layout(8, || panic!("layout")));
+        });
+        assert!(result.is_err());
+        assert_eq!(LAYOUT_WINDOW.get(), Some(8));
+        assert!(ACTIVE_WINDOW.get().is_none());
+        assert!(!in_layout_or_display_callback());
+    }
 
     #[test]
     fn deferred_work_waits_for_the_outermost_callback_even_if_another_pass_starts() {
@@ -527,8 +595,14 @@ mod tests {
                 userInfo: ptr::null::<AnyObject>()
             ]
         };
+        thread_local! {
+            static OBSERVED: RefCell<Option<String>> = const { RefCell::new(None) };
+        }
+        observe_layout_exceptions(Some(|line| OBSERVED.set(Some(line.to_owned()))));
         note_exception_object(Retained::as_ptr(&exception).cast_mut());
+        observe_layout_exceptions(None);
         let note = crash_note::published().expect("layout exception publishes crash note");
+        assert_eq!(OBSERVED.take().as_ref(), Some(&note));
         assert!(note.starts_with("ardia-layout-writes "), "{note}");
         assert!(note.contains(" exc=layout_loop "), "{note}");
         assert!(note.contains(" dirty="), "{note}");

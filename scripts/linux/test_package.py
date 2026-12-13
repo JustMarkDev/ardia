@@ -231,6 +231,35 @@ class LinuxGpuiPackageTests(unittest.TestCase):
                     package.package(engine, app_lib, root / f'{name}.tar.xz', fast=fast)
                     self.assertEqual(write_archive.call_args.args[2], level)
 
+    def test_arm64_package_rejects_x64_gpui_and_engine_binaries(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            engine = make_fake_engine(root / 'engine')
+            app_lib = root / 'libardia_app_host.so'
+            x64 = elf_fixture.elf_needing('GLIBC_2.17')
+            app_lib.write_bytes(x64)
+            with self.assertRaisesRegex(ValueError, 'libardia_app_host.so is not an ELF for arm64'):
+                package.package(engine, app_lib, root / 'ardia.tar.xz', cpu='arm64')
+            app_lib.write_bytes(x64[:18] + bytes([183, 0]) + x64[20:])
+            (engine / 'chrome').write_bytes(x64 + package.HAND_OFF_MARKER)
+            with self.assertRaisesRegex(ValueError, 'chrome is not an ELF for arm64'):
+                package.package(engine, app_lib, root / 'ardia.tar.xz', cpu='arm64')
+
+    def test_appimage_uses_the_host_compressor_and_target_runtime(self):
+        with tempfile.TemporaryDirectory() as cache:
+            folder = pathlib.Path(cache) / linux_formats.APPIMAGE_TOOLS['folder']
+            compressor = folder / 'linux/arm64/mksquashfs'
+            runtime = folder / 'runtimes/runtime-x64'
+            for path in (compressor, runtime):
+                path.parent.mkdir(parents=True)
+                path.touch()
+            with mock.patch.object(linux_formats.platform, 'system', return_value='Linux'), \
+                    mock.patch.object(linux_formats.platform, 'machine', return_value='aarch64'):
+                self.assertEqual(linux_formats.appimage_tools(cache), {'runtime': runtime, 'mksquashfs': compressor})
+                arm_runtime = folder / 'runtimes/runtime-arm64'
+                arm_runtime.touch()
+                self.assertEqual(linux_formats.appimage_tools(cache, cpu='arm64'), {'runtime': arm_runtime, 'mksquashfs': compressor})
+
     def test_a_flatpak_repo_is_exported_without_building_the_bundle(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = pathlib.Path(scratch)
@@ -242,9 +271,32 @@ class LinuxGpuiPackageTests(unittest.TestCase):
                     mock.patch.object(package.linux_formats, 'build_flatpak_from_dir') as bundle:
                 package.package(engine, app_lib, root / 'ardia.tar.xz', version='0.3.0', fast=True, flatpak_repo=root / 'flatpak-repo')
             self.assertEqual(export.call_args.args[1:], (root / 'flatpak-repo', '0.3.0'))
+            self.assertEqual(export.call_args.kwargs['cpu'], 'x64')
             bundle.assert_not_called()
             with self.assertRaisesRegex(ValueError, 'needs --version'):
                 package.package(engine, app_lib, root / 'other.tar.xz', flatpak_repo=root / 'other-repo')
+
+    def test_stage_only_and_from_stage_pack_the_staged_runtime_tree(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            engine = make_fake_engine(root / 'engine')
+            app_lib = root / 'libardia_app_host.so'
+            app_lib.write_bytes(elf_fixture.elf_needing('GLIBC_2.2.5', 'GLIBC_2.28'))
+            staged = package.stage_runtime(engine, app_lib, root / 'staged/ardia', version='0.3.0')
+            self.assertTrue((staged / 'lib/ardia/ardia').is_file())
+            self.assertEqual((staged / 'lib/ardia/VERSION').read_text(), '0.3.0\n')
+            destination = root / 'Ardia-0.3.0-linux-x64.tar.xz'
+            package.pack_staged(staged, destination, version='0.3.0', fast=True)
+            self.assertTrue(destination.is_file())
+            with tarfile.open(destination, 'r:xz') as archive:
+                names = set(archive.getnames())
+            self.assertIn('ardia/lib/ardia/ardia', names)
+            self.assertIn('ardia/lib/ardia/libardia_app.so', names)
+            self.assertIn('ardia/lib/ardia/VERSION', names)
+            with self.assertRaisesRegex(ValueError, 'is not an ELF for arm64'):
+                package.pack_staged(staged, root / 'wrong-cpu.tar.xz', version='0.3.0', fast=True, cpu='arm64')
+            with self.assertRaisesRegex(ValueError, 'staged tree holds VERSION 0.3.0, not 0.4.0'):
+                package.pack_staged(staged, root / 'wrong-ver.tar.xz', version='0.4.0', fast=True)
 
 
 if __name__ == '__main__':

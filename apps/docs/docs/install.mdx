@@ -1,7 +1,7 @@
 ---
 title: "Install and update"
 description: "Download Ardia for Mac, Linux or Windows, and choose how it updates."
-date: "2026-12-01"
+date: "2026-12-13"
 category: "Getting Started"
 categoryOrder: 0
 categoryIcon: "rocket"
@@ -40,30 +40,16 @@ Download Ardia from [ardia.dev](https://ardia.dev/downloads/), install it, and c
     Ardia is signed and notarized by Apple.
   </TabContent>
   <TabContent title="Linux" icon="terminal">
-    **You need:** a 64-bit Intel or AMD (x86-64) PC, on Wayland or X11.
+    Ardia runs on Wayland or X11. Check that your release has a package for your CPU.
 
-    Each release on GitHub has several formats. Pick the one that fits your distribution:
+    On **[Arch Linux and Omarchy](/linux#arch-linux)** (x86-64), we recommend Ardia's signed pacman repository. Choose Stable or Nightly and get `ardia-bin` with your system updates.
 
-    | Distribution | Format | Install with |
-    |---|---|---|
-    | Debian 13, Ubuntu 24.04 and later | `.deb` | `sudo apt install ./Ardia-<version>-linux-x64.deb` |
-    | Fedora, RHEL family | `.rpm` | `sudo dnf install ./Ardia-<version>-linux-x64.rpm` |
-    | openSUSE | `.rpm` | `sudo zypper install --allow-unsigned-rpm ./Ardia-<version>-linux-x64.rpm` |
-    | Any, with Flatpak | `.flatpak` | `flatpak install --user ./Ardia-<version>-linux-x64.flatpak` |
-    | Arch | `ardia-bin` source package | `makepkg -si` inside the unpacked package |
-    | Any, no install | AppImage | `chmod +x` the file, then run it |
-    | Any | Tarball | see below |
+    For [Arch Linux ARM](/linux#manual-arch-installs), use the manual package instead.
 
-    To install from the tarball:
-
-    ```bash
-    tar xf Ardia-<version>-linux-x64.tar.xz
-    sudo ./ardia/install.sh
-    ```
-
-    <Callout type="warning">
-      The AppImage needs unprivileged user namespaces, which Ubuntu 24.04 and later restrict. On those versions, use the `.deb`.
-    </Callout>
+    - [Debian and Ubuntu](/linux#debian-and-ubuntu)
+    - [Fedora and openSUSE](/linux#fedora-and-opensuse)
+    - [Flatpak](/linux#flatpak)
+    - [AppImage and tarball](/linux#appimage-and-tarball)
   </TabContent>
   <TabContent title="Windows" icon="monitor">
     **You need:** Windows 10 or 11, on x64 or Arm64.
@@ -98,7 +84,8 @@ Download Ardia from [ardia.dev](https://ardia.dev/downloads/), install it, and c
   </TabContent>
   <TabContent title="Linux" icon="terminal">
     - **`.deb`, tarball and AppImage:** Ardia updates itself. With **Settings › General › Updates › Download updates automatically** on, updates download in the background, and the **Update** button installs them (asking for your password on a `.deb` or tarball) and restarts Ardia.
-    - **`.rpm`, Flatpak and Arch:** Ardia tells you when a new release is out. Install it the same way you installed the first one.
+    - **Arch and Omarchy** get updates through [pacman](/linux#arch-linux) once you add the repository.
+    - **[RPM](/linux#fedora-and-opensuse) and [Flatpak](/linux#flatpak)** users get a notification when a new release is out. Follow the instructions for your package.
   </TabContent>
   <TabContent title="Windows" icon="monitor">
     Ardia updates itself.
@@ -107,7 +94,7 @@ Download Ardia from [ardia.dev](https://ardia.dev/downloads/), install it, and c
 
 ## Stable or Nightly
 
-Ardia has two update channels. Pick one in **Settings › General › Updates › Update channel**.
+Ardia has two update channels. Pick one in **Settings › General › Updates › Update channel**. On Arch and Omarchy, this setting controls notifications. Choose the [pacman repository](/linux#choose-a-channel) to change which builds you install.
 
 | Channel | What you get |
 |---|---|
@@ -117,7 +104,9 @@ Ardia has two update channels. Pick one in **Settings › General › Updates �
 On Windows, every build is a Nightly for now.
 
 <Callout type="warning">
-  To go back from Nightly to Stable, quit Ardia, install the latest stable release from ardia.dev over it, then set **Update channel** back to **Stable**. Don't install a version older than the one you last ran: an older Ardia runs an older Chromium, which can't open profiles a newer one has used.
+  To go back from Nightly to Stable, wait until Stable catches up. An older Chromium can't open profiles a newer one has used.
+
+  With pacman, replace the Nightly section with the Stable section and update your system. For self-updating installs, quit Ardia and install the latest stable release from ardia.dev. Then set **Update channel** back to **Stable**.
 </Callout>
 
 ## Make Ardia your default browser

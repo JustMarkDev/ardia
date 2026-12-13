@@ -17,7 +17,7 @@ class CompressionTest(unittest.TestCase):
         squashfs = linux_formats.mksquashfs_command('/tools/mksquashfs', '/AppDir', '/out/Ardia.AppImage', 4096)
         self.assertEqual(squashfs[1:5], ['/AppDir', '/out/Ardia.AppImage', '-offset', '4096'])
         self.assertEqual(squashfs[squashfs.index('-comp'):], ['-comp', 'zstd', '-Xcompression-level', '19', '-b', '1048576'])
-        self.assertEqual(linux_formats.RPM_PAYLOAD, 'w19T.zstdio')
+        self.assertEqual(linux_formats.RPM_PAYLOAD, 'w9T.zstdio')
 
     def test_fast_packages_compress_at_the_lowest_levels(self):
         deb = linux_formats.dpkg_deb_command('/tree', '/out/ardia.deb', fast=True)
@@ -29,11 +29,12 @@ class CompressionTest(unittest.TestCase):
     def test_release_sh_never_packages_fast(self):
         release = (pathlib.Path(__file__).resolve().parent / 'release.sh').read_text()
         self.assertNotIn('--fast', release)
-        self.assertNotIn('--flatpak-repo', release)
+        self.assertIn('--flatpak "$out/$flatpak_name"', release)
+        self.assertIn('--defer-flatpak-bundle', release)
 
 
 class FlatpakExportTest(unittest.TestCase):
-    def build(self, scratch, bundle, builder_fails=False):
+    def build(self, scratch, bundle, builder_fails=False, cpu='x64'):
         destination = pathlib.Path(scratch) / ('ardia.flatpak' if bundle else 'out/repo')
 
         def flatpak_builder(command):
@@ -48,18 +49,21 @@ class FlatpakExportTest(unittest.TestCase):
                 mock.patch.object(linux_formats, 'run_flatpak_builder', side_effect=flatpak_builder) as builder, \
                 mock.patch.object(linux_formats.subprocess, 'run') as run:
             if bundle:
-                linux_formats.build_flatpak_from_dir(scratch, destination, '0.3.0', work=scratch)
+                linux_formats.build_flatpak_from_dir(scratch, destination, '0.3.0', work=scratch, cpu=cpu)
             else:
-                linux_formats.export_flatpak_repo_from_dir(scratch, destination, '0.3.0')
+                linux_formats.export_flatpak_repo_from_dir(scratch, destination, '0.3.0', cpu=cpu)
         commands = [call.args[0] for call in run.call_args_list]
         return destination, builder.call_args.args[0], commands
 
     def test_the_release_bundle_is_the_standard_build_bundle_of_the_exported_repo(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            destination, builder, commands = self.build(scratch, bundle=True)
-            repo = next(arg for arg in builder if arg.startswith('--repo='))[len('--repo='):]
-            self.assertNotEqual(pathlib.Path(repo), destination)
-            self.assertIn(['flatpak', 'build-bundle', f'--runtime-repo={linux_formats.FLATHUB}', repo, str(destination), linux_formats.FLATPAK_ID, 'stable'], commands)
+        for cpu, arch in (('x64', 'x86_64'), ('arm64', 'aarch64')):
+            with self.subTest(cpu=cpu), tempfile.TemporaryDirectory() as scratch:
+                destination, builder, commands = self.build(scratch, bundle=True, cpu=cpu)
+                repo = next(arg for arg in builder if arg.startswith('--repo='))[len('--repo='):]
+                self.assertNotEqual(pathlib.Path(repo), destination)
+                self.assertIn(f'--arch={arch}', builder)
+                self.assertIn(['flatpak', 'build-bundle', f'--arch={arch}', f'--runtime-repo={linux_formats.FLATHUB}',
+                               repo, str(destination), linux_formats.FLATPAK_ID, 'stable'], commands)
 
     def test_the_ci_repo_export_skips_the_bundle_compression(self):
         with tempfile.TemporaryDirectory() as scratch:

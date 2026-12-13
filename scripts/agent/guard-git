@@ -46,9 +46,6 @@ def agent_guards_enabled(directories):
     return False
 
 
-if PRE_PUSH and not agent_guards_enabled([cwd]):
-    sys.exit(0)
-
 HOME = os.path.expanduser("~")
 ASSIGNMENT = re.compile(r"^[A-Za-z_]\w*=")
 OPERATORS = ("&&", "||", ";;", ";", "|&", "|", "&", "\n")
@@ -2087,15 +2084,21 @@ def unchecked_push():
 
 
 def unchecked_pre_push(lines):
+    guards_on = agent_guards_enabled([cwd])
+    targets_main = any(len(line.split()) == 4 and line.split()[2] == MAIN_REF for line in lines)
+    if not guards_on and not targets_main:
+        return None
     try:
         top = checkout_of(cwd)
     except UnresolvedCheckout as unresolved:
-        return unresolved_message(unresolved)
+        return unresolved_message(unresolved) if guards_on else None
     if top is None:
-        return unresolved_message(f"git could not resolve the checkout at {cwd}")
+        return unresolved_message(f"git could not resolve the checkout at {cwd}") if guards_on else None
     onto_main = main_push_in_pre_push(top, sys.argv[2] if len(sys.argv) > 2 else None, lines)
     if onto_main:
         return onto_main
+    if not guards_on:
+        return None
     commits = []
     for line in lines:
         fields = line.split()

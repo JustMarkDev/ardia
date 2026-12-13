@@ -12,7 +12,7 @@ const SCRIPTS = {
   ardiacore: new URL("../scripts/ubo.sh", import.meta.url),
   gpui: new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url),
 };
-const UBO_PATCHES = { ardiacore: "34", gpui: "40" };
+const UBO_PATCHES = { ardiacore: "43", gpui: "43" };
 const BAIT_CLASSES = ["advert-sidebar", "adrectangle"];
 const BAIT_STYLE = "display:block;position:absolute;left:-9999px;top:-9999px;width:300px;height:250px;visibility:visible";
 
@@ -170,4 +170,14 @@ test("Ad-Shield's bait check sees blocking under the generic hides and passes wi
   assert.deepEqual(Object.values(before), BAIT_CLASSES.map(() => true), "the generic hides trip the bait check, as on gumtree.com");
   const after = await baitSeenAsBlocked(css);
   assert.deepEqual(after, Object.fromEntries(BAIT_CLASSES.map((name) => [name, false])), "with the fix every bait looks like a shown ad slot");
+});
+
+test("both ubo.sh copies strip the first-run Chromium restart in js/start.js", () => {
+  for (const [name, script] of Object.entries(scripts)) {
+    assert.match(
+      script,
+      /patch\("js\/start\.js",\n\s+"        if \( lastVersionInt === 0 && vAPI\.webextFlavor\.soup\.has\('chromium'\) \) \{\\n"\n\s+"            vAPI\.app\.restart\(\);\\n"\n\s+"            return;\\n"\n\s+"        \}\\n",\n\s+""\)/,
+      `${name}: strips the managed-storage first-run restart that races with webRequest`,
+    );
+  }
 });

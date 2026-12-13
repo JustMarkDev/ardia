@@ -8,8 +8,9 @@ use std::process::ExitCode;
 
 use ardia_crypto::Backend;
 use ardia_update_core::{
-    verify_linux_update, verify_windows_update, Channel, Package, PackageKind, UpdateError, Version, WindowsCpu,
-    MAX_MANIFEST_BYTES, MAX_WINDOWS_BUILD, MAX_WINDOWS_MANIFEST_BYTES, PUBLIC_KEY_BYTES, SHA256_BYTES, SIGNATURE_BYTES,
+    verify_linux_update_for, verify_windows_update, Channel, Package, PackageKind, UpdateCpu, UpdateError, Version,
+    WindowsCpu, MAX_MANIFEST_BYTES, MAX_WINDOWS_BUILD, MAX_WINDOWS_MANIFEST_BYTES, PUBLIC_KEY_BYTES, SHA256_BYTES,
+    SIGNATURE_BYTES,
 };
 use base64::Engine;
 use sha2::{Digest, Sha256};
@@ -43,7 +44,7 @@ Checks a signed Ardia update manifest and package with ardia-update-core.
   --installed <V>          Linux: the version installed now
   --kind <kind>            Linux: deb, tarball or appimage
   --published-under <url>  Windows: allowed installer URL prefix
-  --cpu <cpu>              Windows: x64 or arm64
+  --cpu <cpu>              x64 or arm64 (Linux defaults to x64)
   --current-build <n>      Windows: installed build number (0 to accept any build >= 1)
   --channel <channel>      stable refuses a nightly manifest; nightly (the default)
                            takes both
@@ -126,6 +127,7 @@ struct Request {
     version: String,
     installed: String,
     kind: PackageKind,
+    cpu: UpdateCpu,
     channel: Channel,
     package: Option<PathBuf>,
 }
@@ -231,6 +233,7 @@ fn parse_request(mut args: impl Iterator<Item = OsString>, with_package: bool) -
     let mut version = None;
     let mut installed = None;
     let mut kind = None;
+    let mut cpu = None;
     let mut channel = None;
     let mut package = None;
     while let Some(flag) = args.next() {
@@ -242,6 +245,7 @@ fn parse_request(mut args: impl Iterator<Item = OsString>, with_package: bool) -
             "--version" => &mut version,
             "--installed" => &mut installed,
             "--kind" => &mut kind,
+            "--cpu" => &mut cpu,
             "--channel" => &mut channel,
             "--package" if with_package => &mut package,
             _ => return Err(refuse(Reason::Usage, "unknown flag")),
@@ -264,6 +268,8 @@ fn parse_request(mut args: impl Iterator<Item = OsString>, with_package: bool) -
         signature: absolute_path(required(signature, "--signature")?, "--signature")?,
         version: required(version, "--version")?,
         installed: required(installed, "--installed")?,
+        cpu: UpdateCpu::from_name(cpu.as_deref().unwrap_or("x64"))
+            .ok_or_else(|| refuse(Reason::Usage, "--cpu is x64 or arm64"))?,
         kind: PackageKind::from_name(&kind)
             .ok_or_else(|| refuse(Reason::Usage, "--kind is deb, tarball or appimage"))?,
         channel: parse_channel(channel)?,
@@ -435,13 +441,13 @@ fn verify(request: &Request) -> Result<Package, Refusal> {
         "signature",
         Reason::Signature,
     )?;
-    verify_linux_update::<Backend>(
+    verify_linux_update_for::<Backend>(
         &key,
         &manifest,
         &signature,
         &request.version,
         &request.installed,
-        request.kind,
+        (request.cpu, request.kind),
         request.channel,
     )
     .map_err(|error| {
@@ -557,7 +563,7 @@ fn run(args: Vec<OsString>) -> Result<String, Refusal> {
             }
             Ok(format!(
                 "ok {} {} {}",
-                package.kind.package_name(&request.version),
+                package.kind.package_name_for(&request.version, request.cpu),
                 hex(&package.sha256),
                 package.size
             ))

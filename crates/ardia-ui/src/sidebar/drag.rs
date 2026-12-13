@@ -86,13 +86,8 @@ impl FoldedHead {
     }
 }
 
-fn in_a_group(
-    groups: &HashMap<TabId, GroupId>,
-    folded: &HashMap<TabId, FoldedHead>,
-    tab: &TabId,
-) -> bool {
-    groups.contains_key(tab) || folded.values().any(|head| head.members.contains(tab))
-}
+mod drop_hooks;
+use drop_hooks::{drop_event, in_a_group};
 
 pub type FoldedHeads = Rc<HashMap<TabId, FoldedHead>>;
 
@@ -2743,7 +2738,12 @@ impl DropContext {
             win.refresh();
             return;
         }
-        let messages = self.messages(drag.dragged(), &state);
+        let mut messages = self.messages(drag.dragged(), &state);
+        if !messages.is_empty()
+            && crate::plugins::hooks::dispatch(drop_event(&state), &self.window, cx)
+        {
+            messages.clear();
+        }
         let unchanged = messages
             .iter()
             .all(|msg| matches!(msg, Msg::Store(Action::PushToast { .. })));

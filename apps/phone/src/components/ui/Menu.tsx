@@ -68,12 +68,13 @@ export const useMenuFloor = () => useContext(MenuFloorContext);
 const PRESS = menuLook.pressInset;
 
 const MATERIAL = !menuLook.frosted;
+const FROSTED = Platform.OS !== "android" && menuLook.frosted;
 
 export const menuDrawsGlass = (frost: "thin" | "glass", source: string | null, nativeLook: boolean, nativeGlass: boolean, solidChrome: boolean) => frost === "glass" && source !== null && nativeLook && nativeGlass && !solidChrome;
 
 function useMenuGlass(source: string | null) {
   const solidChrome = useSolidChrome();
-  return !MATERIAL && menuDrawsGlass(menuLook.frost, source, lookIsNative(), usesGlass(), solidChrome);
+  return FROSTED && menuDrawsGlass(menuLook.frost, source, lookIsNative(), usesGlass(), solidChrome);
 }
 
 const CHECK_TRAILING = menuLook.checkSide === "trailing";
@@ -538,7 +539,7 @@ function ClassicMenu({ items, place, placer, onDismiss, dimmed = false, origin =
         style={[styles.panel, { boxShadow: menuLook.shadow, borderColor: glassFace ? ink.clear : paint.rim, transformOrigin: spot.origin }, spot.place, spot.maxHeight === undefined ? null : { maxHeight: spot.maxHeight }, revealed ? null : styles.unseen, grow]}
       >
         <MenuMaterial source={source} glass={glassFace} privately={privately} dark={menuDark} fill={paint.fill} solid={paint.solid} radius={concentricRadius(menuLook.radius, menuLook.rim)} style={[styles.material, spot.maxHeight === undefined ? null : { maxHeight: spot.maxHeight - 2 * menuLook.rim }]}>
-          {MATERIAL || glassFace ? null : <View pointerEvents="none" style={[styles.specular, { backgroundColor: paint.specular }]} />}
+          {!FROSTED || glassFace ? null : <View pointerEvents="none" style={[styles.specular, { backgroundColor: paint.specular }]} />}
           {tint ? <View testID="drawnMenuTint" pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: tint.wash }]} /> : null}
           <ScrollView testID="drawnMenuRows" keyboardShouldPersistTaps="handled" style={styles.scroll} contentContainerStyle={styles.rows} bounces={false} overScrollMode="never" onContentSizeChange={(_width, height) => setContent(height + 2 * menuLook.rim)}>
           <Animated.View style={rowsFade}>
@@ -560,7 +561,7 @@ function ClassicMenu({ items, place, placer, onDismiss, dimmed = false, origin =
 }
 
 export function MenuMaterial({ source, glass = false, privately = false, dark, fill, solid, radius, style, children }: { source: string | null; glass?: boolean; privately?: boolean; dark: boolean; fill: string; solid: string; radius: number; style?: StyleProp<ViewStyle>; children: ReactNode }) {
-  if (!source || !lookIsNative() || MATERIAL) return <View style={[style, { backgroundColor: solid, borderRadius: radius }]}>{children}</View>;
+  if (!FROSTED || !source || !lookIsNative()) return <View style={[style, { backgroundColor: solid, borderRadius: radius }]}>{children}</View>;
   return (
     <LookFrost source={source} variant={glass ? "glass" : "thin"} privately={privately} overlay={glass} cornerRadius={radius} fill={ink.clear} dark={dark} style={style}>
       {glass ? null : <View testID="menuMaterialFill" pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: fill }]} />}

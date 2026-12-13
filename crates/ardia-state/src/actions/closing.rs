@@ -653,27 +653,7 @@ impl Tx<'_> {
         if groups != *self.s.groups {
             self.set_groups(groups);
         }
-        if self
-            .s
-            .splits
-            .values()
-            .any(|s| s.tab_ids().iter().any(|t| gone.contains(t)))
-        {
-            let splits = self.splits_mut();
-            let ids: Vec<SplitId> = splits.keys().cloned().collect();
-            for sid in ids {
-                let view = splits[&sid].clone();
-                if !view.tab_ids().iter().any(|t| gone.contains(t)) {
-                    continue;
-                }
-                let rest = view.without_panes(&gone);
-                if rest.pane_count() >= 2 {
-                    splits.insert(sid, Arc::new(rest));
-                } else {
-                    splits.shift_remove(&sid);
-                }
-            }
-        }
+        self.detach_closed_from_splits(&gone);
         for (w, _) in windows {
             if let Some(active) = self
                 .s
@@ -1217,17 +1197,7 @@ impl Tx<'_> {
             })
             .cloned()
             .collect();
-        let touched: Vec<SplitId> = self
-            .s
-            .splits
-            .values()
-            .filter(|s| s.tab_ids().iter().any(|t| leaving_splits.contains(t)))
-            .map(|s| s.id.clone())
-            .collect();
-        for split in touched {
-            let rest = self.s.splits[&split].without_panes(&leaving_splits);
-            self.replace_split(&split, Some(rest));
-        }
+        self.detach_unloaded_from_splits(&leaving_splits);
         for (window, profile, shown, replacement) in planned {
             let replacement = match replacement {
                 Some(tab) => tab,

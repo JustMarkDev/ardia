@@ -1,0 +1,77 @@
+{
+  "team": "U5L5T3NGVV",
+  "deploymentTarget": "26.0",
+  "deviceFamily": "1",
+  "identity": "replacement",
+  "appGroup": "group.com.ardia.browser.ios",
+  "urlScheme": "ardia",
+  "app": {
+    "target": "Ardia",
+    "product": "Ardia.app",
+    "bundleId": "com.ardia.browser.ios",
+    "displayName": "Ardia"
+  },
+  "extensions": [
+    {
+      "target": "ArdiaShare",
+      "product": "ArdiaShare.appex",
+      "bundleId": "com.ardia.browser.ios.share",
+      "point": "com.apple.share-services",
+      "displayName": "Ardia"
+    },
+    {
+      "target": "ArdiaOpen",
+      "product": "ArdiaOpen.appex",
+      "bundleId": "com.ardia.browser.ios.open",
+      "point": "com.apple.ui-services",
+      "displayName": "Open in Ardia"
+    },
+    {
+      "target": "ArdiaWidgets",
+      "product": "ArdiaWidgets.appex",
+      "bundleId": "com.ardia.browser.ios.widgets",
+      "point": "com.apple.widgetkit-extension"
+    }
+  ],
+  "backgroundTasks": ["com.ardia.browser.ios.sync"],
+  "backgroundModes": ["audio", "fetch"],
+  "alternateIcons": [
+    "AppIcon-midnight",
+    "AppIcon-daylight",
+    "AppIcon-plum",
+    "AppIcon-ocean",
+    "AppIcon-mono",
+    "AppIcon-noir",
+    "AppIcon-default-flat",
+    "AppIcon-midnight-flat",
+    "AppIcon-daylight-flat",
+    "AppIcon-plum-flat",
+    "AppIcon-ocean-flat",
+    "AppIcon-mono-flat",
+    "AppIcon-noir-flat"
+  ],
+  "widgetKinds": ["Search", "MacTabs", "SearchLockScreen", "SearchLockScreenRectangular", "VoiceSearchLockScreen"],
+  "controlKinds": ["com.ardia.browser.ios.control.search", "com.ardia.browser.ios.control.voice", "com.ardia.browser.ios.control.incognito"],
+  "usageDescriptions": [
+    "NSCameraUsageDescription",
+    "NSFaceIDUsageDescription",
+    "NSLocationWhenInUseUsageDescription",
+    "NSMicrophoneUsageDescription",
+    "NSPhotoLibraryAddUsageDescription",
+    "NSSpeechRecognitionUsageDescription"
+  ],
+  "refusedInDefaultBrowser": [
+    "NSPhotoLibraryUsageDescription",
+    "NSLocationAlwaysUsageDescription",
+    "NSLocationAlwaysAndWhenInUseUsageDescription",
+    "NSHomeKitUsageDescription",
+    "NSBluetoothAlwaysUsageDescription",
+    "NSBluetoothPeripheralUsageDescription",
+    "NSHealthShareUsageDescription",
+    "NSHealthUpdateUsageDescription"
+  ],
+  "retiredFromExpo": {
+    "backgroundTasks": ["com.ardia.browser.ios.share-outbox"],
+    "backgroundModes": ["processing"]
+  }
+}

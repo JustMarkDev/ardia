@@ -17,7 +17,7 @@ fn claim(started: &AtomicBool) -> bool {
     !started.swap(true, Ordering::AcqRel)
 }
 
-pub(crate) fn start() {
+pub fn start() {
     if !allowed_by(std::env::var(KILL_SWITCH).ok().as_deref()) || !claim(&STARTED) {
         return;
     }

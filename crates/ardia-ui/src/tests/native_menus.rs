@@ -736,3 +736,62 @@ fn a_tile_away_from_home_offers_reset_and_replace(cx: &mut TestAppContext) {
         "{lines:#?}"
     );
 }
+
+#[gpui::test]
+fn a_keyed_menu_customizes_only_its_target_and_unmount_restores_native(cx: &mut TestAppContext) {
+    use crate::chrome_slots::{self, Composition, Contribution, SlotId};
+    use gpui::{InteractiveElement, IntoElement, Styled, div};
+    let browser = Browser::open(cx);
+    let tab = browser.active();
+    browser.host.set_menu_pick(Some(None));
+    let handle = cx.update(|cx| {
+        chrome_slots::register(
+            Contribution::new("demo", SlotId::MenusTab, Composition::Replace, |_, _| {
+                div()
+                    .w(px(140.))
+                    .h(px(64.))
+                    .debug_selector(|| "plugin-tab-action".into())
+                    .into_any_element()
+            })
+            .for_key(tab.to_string()),
+            cx,
+        )
+    });
+    let open = |cx: &mut TestAppContext| {
+        browser
+            .handle
+            .update(cx, |view, window, cx| {
+                view.handle(
+                    Msg::Menu(Some((
+                        MenuTarget::Tab(tab.clone()),
+                        point(px(64.), px(96.)),
+                    ))),
+                    window,
+                    cx,
+                );
+            })
+            .unwrap();
+        browser.redraw(cx);
+        cx.run_until_parked();
+    };
+    open(cx);
+    assert!(browser.bounds(cx, "plugin-tab-action").is_some());
+    assert!(
+        !browser
+            .host
+            .calls()
+            .iter()
+            .any(|c| matches!(c, HostCall::ShowMenu(_)))
+    );
+    cx.update(|cx| handle.dispose(cx));
+    browser.redraw(cx);
+    cx.run_until_parked();
+    assert!(browser.bounds(cx, "plugin-tab-action").is_none());
+    assert!(
+        browser
+            .host
+            .calls()
+            .iter()
+            .any(|c| matches!(c, HostCall::ShowMenu(_)))
+    );
+}

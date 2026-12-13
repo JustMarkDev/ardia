@@ -14,6 +14,13 @@ members = [
   "crates/ardia-telemetry",
   "crates/ardia-profile",
   "crates/ardia-shell",
+  "crates/ardia-sync-merge",
+  "crates/ardia-omnibox",
+  "crates/ardia-content-rules",
+  "crates/ardia-mobile-sync",
+  "crates/ardia-mobile-store",
+  "crates/ardia-mobile",
+  "crates/ardia-uniffi-bindgen",
   "third_party/gpui/gpui",
   "third_party/gpui/gpui_macos",
   "third_party/gpui/gpui_platform",
@@ -68,6 +75,10 @@ ardia-ui = { path = "crates/ardia-ui" }
 ardia-telemetry = { path = "crates/ardia-telemetry" }
 ardia-profile = { path = "crates/ardia-profile" }
 ardia-shell = { path = "crates/ardia-shell" }
+ardia-sync-merge = { path = "crates/ardia-sync-merge" }
+ardia-omnibox = { path = "crates/ardia-omnibox" }
+ardia-content-rules = { path = "crates/ardia-content-rules" }
+ardia-mobile-store = { path = "crates/ardia-mobile-store" }
 ardia-sync-core = { path = "packages/core-rs/crates/ardia-sync-core", default-features = false }
 ardia-import-readers = { path = "crates/ardia-import-readers" }
 ardia-fs = { path = "crates/ardia-fs" }
@@ -106,6 +117,15 @@ gpui_windows = { path = "third_party/gpui/gpui_windows" }
 gpui_linux = { path = "third_party/gpui/gpui_linux" }
 gpui_apple = { path = "third_party/gpui/gpui_apple" }
 gpui_wgpu = { path = "third_party/gpui/gpui_wgpu" }
+
+[profile.mobile]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+debug = "line-tables-only"
+incremental = false
 
 [profile.dev]
 opt-level = 1

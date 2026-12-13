@@ -1,0 +1,6 @@
+/core/
+/build/
+/.gradle/
+/.kotlin/
+/local.properties
+/.core.lock/

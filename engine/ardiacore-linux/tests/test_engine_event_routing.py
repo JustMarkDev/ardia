@@ -212,6 +212,11 @@ int main() {
   send("history.changed", base::DictValue().Set("profile", "/data/Default").Set("offTheRecord", true));
   for (auto* host : all) assert(host->events.empty());
 
+  send("extensions.changed", base::DictValue().Set("profile", "/data/Default").Set("id", "abc").Set("event", "installed"));
+  assert(plain.events.size() == 1 && plain.events[0].name == "extensions.changed");
+  assert(plain.events[0].module == "ArdiaExtensions" && String(plain.events[0].data, "profile") == "default");
+  assert(String(plain.events[0].data, "id") == "abc" && String(plain.events[0].data, "event") == "installed");
+
   plain.bindings[7] = TabBinding{"t-7"};
   plain.events.clear();
   plain.EngineEvent("extensions.action", base::DictValue().Set("profile", "/data/Default").Set("browserId", 7));

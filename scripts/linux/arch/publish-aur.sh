@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-usage='usage: scripts/linux/arch/publish-aur.sh <version> (--sha256 HEX | --package TARBALL) [--dry-run]
+usage='usage: scripts/linux/arch/publish-aur.sh <version> (--sha256 HEX | --package TARBALL) [--arm64-sha256 HEX | --arm64-package TARBALL] [--dry-run]
 
 Updates the AUR package ardia-bin to Ardia <version>: clones
 ssh://aur@aur.archlinux.org/ardia-bin.git, writes PKGBUILD and .SRCINFO with
@@ -33,13 +33,13 @@ dry=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) echo "$usage"; exit 0 ;;
-    --sha256|--package) [ $# -ge 2 ] || die "$1 needs a value"; digest_args+=("$1" "$2"); shift 2 ;;
+    --sha256|--package|--arm64-sha256|--arm64-package) [ $# -ge 2 ] || die "$1 needs a value"; digest_args+=("$1" "$2"); shift 2 ;;
     --dry-run) dry=1; shift ;;
     -*) echo "$usage" >&2; exit 64 ;;
     *) [ -z "$version" ] || { echo "$usage" >&2; exit 64; }; version=$1; shift ;;
   esac
 done
-[ -n "$version" ] && [ ${#digest_args[@]} -eq 2 ] || { echo "$usage" >&2; exit 64; }
+[ -n "$version" ] && [ ${#digest_args[@]} -ge 2 ] || { echo "$usage" >&2; exit 64; }
 pkgver=${version/-nightly/nightly}
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/ardia-aur.XXXXXX")
@@ -80,10 +80,19 @@ if [ "$dry" = 1 ]; then
   echo "dry run: pushed nothing to $remote"
   exit 0
 fi
-url=$(bash -c 'source ./PKGBUILD; printf "%s\n" "${source[0]#*::}"')
-expected=$(sed -n 's/^\tsha256sums = //p' .SRCINFO)
-actual=$(curl -fsSL --retry 3 "$url" | sha256sum | cut -d' ' -f1)
-[ "$actual" = "$expected" ] || die "$url has sha256 ${actual:-nothing}, not $expected: publish the tarball first"
-echo "ok   $url matches the PKGBUILD's sha256"
+verify_tarball() {
+  local url=${1#*::} expected=$2 actual
+  actual=$(curl -fsSL --retry 3 "$url" | sha256sum | cut -d' ' -f1)
+  [ "$actual" = "$expected" ] || die "$url has sha256 ${actual:-nothing}, not $expected: publish the tarball first"
+  echo "ok   $url matches the PKGBUILD's sha256"
+}
+source ./PKGBUILD
+if [ "${#arch[@]}" = 2 ]; then
+  verify_tarball "${source_x86_64[0]}" "${sha256sums_x86_64[0]}"
+  verify_tarball "${source_aarch64[0]}" "${sha256sums_aarch64[0]}"
+else
+  [ "${arch[0]}" = x86_64 ] || die "publishing ardia-bin needs the x64 release"
+  verify_tarball "${source[0]}" "${sha256sums[0]}"
+fi
 git push -q origin HEAD:master
 echo "pushed ardia-bin $pkgver-1 to the AUR"

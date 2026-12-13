@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
-import { FIELD_COLOR, PAGE_COLOR, X11_MENU_SHOTS, backtraceCommand, displayLaunch, menuBoxOverPage, pagePressAway, verifyX11Menu, captureBacktrace, checkLayout, crashedBeforeSocket, PAINT_MIN_PIXELS, paintVerdict, parseArgs, parseProcStat, quitOnceReady, resolveAppLayout, RPM_REPOSITORY_FILES, runSmoke, sampleScreenWithX11, statusReady, tabLoaded, tryConnectUnix, waitForPaint, watchProcessFamily, xDisplayOf, COMPOSITED_START, launchCommand } from "./smoke-gpui.mjs";
+import { FIELD_COLOR, PAGE_COLOR, X11_MENU_SHOTS, backtraceCommand, displayLaunch, isTransientStartupTimeout, menuBoxOverPage, pagePressAway, verifyX11Menu, captureBacktrace, checkLayout, crashedBeforeSocket, PAINT_MIN_PIXELS, paintVerdict, parseArgs, parseProcStat, quitOnceReady, resolveAppLayout, RPM_REPOSITORY_FILES, runSmoke, sampleScreenWithX11, statusReady, tabLoaded, tryConnectUnix, waitForPaint, watchProcessFamily, xDisplayOf, COMPOSITED_START, launchCommand } from "./smoke-gpui.mjs";
 import { test } from "node:test";
 import { paintedScreen, blankScreen, makeTempDir, killRecorded, fakeApp, alive, OUTPUT, PAGE_RECT, FIELD_RECT } from "./smoke-gpui-fixtures.mjs";
 
@@ -1019,4 +1019,23 @@ test("the X11 menu check fails when the click that closes the menu also reaches 
   const { run, results } = x11MenuRun(t, { pageClickClosesMenu: true, pageTakesClick: true });
   await assert.rejects(run, /menu: a click on the page at \(990,775\) closed the sidebar's menu, but the page took it too \(1 more page clicks\), so it would press whatever lay under the menu \(x11-menu-page-click\.png\)/);
   assert.equal(results.length, 1);
+});
+
+test("runSmoke retries hello and status when Ardia transiently times out during cold startup", async (t) => {
+  assert.equal(isTransientStartupTimeout({ code: "failed", message: "control method hello failed: failed - Ardia didn't answer in time; the request may still run." }), true);
+  assert.equal(isTransientStartupTimeout({ code: "unsupported_protocol", message: "unsupported" }), false);
+  assert.equal(isTransientStartupTimeout({ code: "failed", message: "Control is off." }), false);
+  const dir = makeTempDir(t);
+  const app = join(dir, "app");
+  const runtime = join(app, "lib/ardia");
+  mkdirSync(runtime, { recursive: true });
+  writeFileSync(join(runtime, "libardia_app.so"), "so");
+  const chrome = join(runtime, "chrome");
+  writeFileSync(chrome, fakeApp(0, { timeoutHello: 1, timeoutStatus: 1 }));
+  chmodSync(chrome, 0o755);
+  const out = join(dir, "out");
+  const report = await runSmoke({ app, out, expectedVersion: "0.2.50-nightly.9", timeoutSeconds: 10, requireUbo: false, layoutOnly: false, xvfb: false, features: false, menu: false, sampleScreen: paintedScreen });
+  assert.equal(report.ok, true);
+  assert.match(report.results.join("\n"), /PASS {2}hello -> Ardia 0\.2\.50-nightly\.9/);
+  assert.match(report.results.join("\n"), /PASS {2}status -> started=true/);
 });

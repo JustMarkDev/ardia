@@ -1,5 +1,5 @@
-pub mod anon;
 pub mod copy;
+mod entry;
 pub mod flow;
 pub mod intro_window;
 pub mod mock;
@@ -11,6 +11,7 @@ mod screens;
 pub mod section_pager;
 pub mod setup_code;
 mod setup_screen;
+mod slots;
 pub mod source;
 pub mod tour;
 
@@ -32,9 +33,7 @@ use gpui::{
 };
 use serde_json::{Map, Value};
 
-use crate::host::{
-    OnboardingRecord, OnboardingSystem, OnboardingSystemChoice, UiHost, UtilityWindowKind,
-};
+use crate::host::{OnboardingSystem, OnboardingSystemChoice, UiHost, UtilityWindowKind};
 use crate::keybindings::{Dismiss, RunCommand, RunReservedCommand};
 use crate::look::{Look, ui_font};
 use crate::ntp::mark_image;
@@ -51,6 +50,7 @@ use parts::{
 };
 use section_pager::{SectionPager, Stops, Turn};
 
+pub use entry::OnboardingRecord;
 pub use flow::Step;
 
 pub const ONBOARDING_SIZE: [f32; 2] = [1360.0, 860.0];
@@ -105,16 +105,15 @@ pub struct OnboardingWindowView {
     pub(crate) system: OnboardingSystem,
     pub(crate) tiles: Vec<source::SourceTile>,
     pub(crate) source_motion: source::SourceMotion,
-    pub(crate) mock_focus: mock::MockFocus,
+    setup_thumb: Option<crate::primitives::tokens::Tween>,
+    pub(crate) selected_preview: Option<mock::PreviewId>,
     pub(crate) mock: mock::MockWindow,
     pub(crate) director: mock::SceneDirector,
     pub(crate) stage: preview::Stage,
-    pub(crate) style_started: Option<Instant>,
     pub(crate) setup_code: Option<setup_screen::SetupCode>,
     pub(crate) leaving: Option<(Instant, bool)>,
     pub(crate) overlay: overlay_motion::OverlayMotion,
     pub(crate) ring_themes: Vec<(u64, ardia_theme::IconTheme)>,
-    pub(crate) anon_started: Option<Instant>,
     pub(crate) editor_shown: Option<Instant>,
     pub(crate) theme_stop: usize,
     pub(crate) wants_frame: bool,
@@ -135,9 +134,9 @@ pub struct OnboardingWindowView {
     after_height: Rc<std::cell::Cell<f32>>,
     arriving: Option<i32>,
     placed_section: Option<usize>,
-    measure_frames: u8,
     focus: FocusHandle,
     backdrop: BackdropDriver,
+    _focus_lost: gpui::Subscription,
     _store: StoreLink,
     _plugins: crate::host_data::HostLink,
 }
@@ -150,6 +149,15 @@ impl Focusable for OnboardingWindowView {
 
 impl OnboardingWindowView {
     pub fn new(host: Arc<dyn UiHost>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::open(host, false, window, cx)
+    }
+
+    pub(crate) fn open(
+        host: Arc<dyn UiHost>,
+        picker: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let state = crate::store_link::utility_snapshot(host.store());
         crate::scale::sync(&state, cx);
         crate::look::note_window_glass(window);
@@ -177,21 +185,10 @@ impl OnboardingWindowView {
         }
         let target = state.main_window_for(None).cloned();
         let record = host.onboarding_record();
-        let flow = match &record {
-            Some(saved) if saved.completed => {
-                ardia_telemetry::counts::count("onboarding_redo_opened");
-                Flow::redo(
-                    saved.source.as_deref().and_then(Source::from_key),
-                    saved.preset.as_deref().and_then(Source::from_key),
-                )
-            }
-            Some(saved) if saved.step.is_some() => Flow::resume(
-                saved.step.as_deref().and_then(Step::from_key),
-                saved.source.as_deref().and_then(Source::from_key),
-                saved.preset.as_deref().and_then(Source::from_key),
-            ),
-            _ => Flow::new(),
-        };
+        let flow = entry::flow(record.as_ref(), picker);
+        if flow.redo {
+            ardia_telemetry::counts::count("onboarding_redo_opened");
+        }
         cx.set_global(crate::import::FirstSetupOpen(!flow.redo));
         cx.on_release(|_: &mut OnboardingWindowView, cx| {
             cx.set_global(crate::import::FirstSetupOpen(false));
@@ -208,16 +205,19 @@ impl OnboardingWindowView {
             system,
             tiles: Vec::new(),
             source_motion: source::SourceMotion::default(),
-            mock_focus: mock::MockFocus::default(),
+            setup_thumb: None,
+            selected_preview: None,
             mock: mock::MockWindow::new(),
             director: mock::SceneDirector::new(None),
             stage: preview::Stage::default(),
-            style_started: None,
             setup_code: None,
             leaving: None,
-            overlay: overlay_motion::OverlayMotion::new(crate::sidebar::motion_clock::now()),
+            overlay: if picker {
+                overlay_motion::OverlayMotion::settled()
+            } else {
+                overlay_motion::OverlayMotion::new(crate::sidebar::motion_clock::now())
+            },
             ring_themes: Vec::new(),
-            anon_started: None,
             editor_shown: None,
             theme_stop: 0,
             wants_frame: false,
@@ -239,9 +239,13 @@ impl OnboardingWindowView {
             after_height: Rc::new(std::cell::Cell::new(0.0)),
             arriving: None,
             placed_section: None,
-            measure_frames: 3,
             focus: cx.focus_handle(),
             backdrop: BackdropDriver::default(),
+            _focus_lost: cx.on_focus_lost(window, |_, window, cx| {
+                if let Some(target) = window.focus_lost_restore_target(cx) {
+                    window.focus(&target, cx);
+                }
+            }),
             _store: store,
             _plugins: plugins_link,
         };
@@ -287,17 +291,6 @@ impl OnboardingWindowView {
 
     pub(crate) fn focus_handle_of(&self) -> FocusHandle {
         self.focus.clone()
-    }
-
-    pub(crate) fn section_key_in(&self, cx: &FlowContext, id: QuestionId) -> String {
-        self.flow
-            .sections(cx)
-            .into_iter()
-            .find(|(_, _, q)| *q == id)
-            .map_or_else(
-                || format!("{id:?}"),
-                |(step, _, q)| format!("{}.{q:?}", step.key()),
-            )
     }
 
     pub(crate) fn ink(&self) -> Ink {
@@ -380,6 +373,7 @@ impl OnboardingWindowView {
         }
         self.host.save_onboarding(OnboardingRecord {
             completed: false,
+            mode: self.flow.mode,
             step: Some(self.flow.step.key().to_owned()),
             source: self.flow.source.map(|s| s.key().to_owned()),
             preset: Some(self.flow.preset.key().to_owned()),
@@ -582,16 +576,11 @@ impl OnboardingWindowView {
         .render();
         Some(
             parts::card_face(
-                div()
+                parts::panel(&ink)
                     .id("onboarding-theme-card")
-                    .p(px(ardia_theme::tokens::space::XL))
-                    .rounded(px(ardia_theme::tokens::radius::panel()))
-                    .border(px(1.))
-                    .border_color(ink.tile_border),
+                    .p(px(ardia_theme::tokens::space::XL)),
                 "onboarding-theme-card-face".into(),
-                ardia_theme::tokens::radius::panel(),
-                true,
-                false,
+                parts::CardState::Editor,
                 &ink,
             )
             .opacity(t)
@@ -656,7 +645,11 @@ impl OnboardingWindowView {
         let flow_cx = self.context();
         let before = self.flow.section_index(&flow_cx);
         if index == before + 1 {
-            self.forward(window, cx);
+            if self.flow.step == Step::Source {
+                self.key_forward(window, cx);
+            } else {
+                self.forward(window, cx);
+            }
             if self.flow.section_index(&self.context()) != before {
                 ardia_telemetry::counts::count("onboarding_click_moves");
             }
@@ -711,13 +704,21 @@ impl OnboardingWindowView {
         let record = if self.flow.redo {
             OnboardingRecord {
                 completed: true,
+                mode: self.flow.mode,
                 step: None,
                 source: self.flow.source.map(|s| s.key().to_owned()),
                 preset: Some(self.flow.source.unwrap_or(Source::Dia).key().to_owned()),
             }
         } else {
+            let extras = self.host.ntp_extras();
+            let choice = extras.telemetry;
+            if !extras.existing_user && !choice.decided && !choice.ask_done && !choice.sharing {
+                self.host
+                    .set_sharing(true, ardia_telemetry::SharingSource::Onboarding, None);
+            }
             OnboardingRecord {
                 completed: true,
+                mode: self.flow.mode,
                 step: Some(self.flow.step.key().to_owned()),
                 source: self.flow.source.map(|s| s.key().to_owned()),
                 preset: Some(self.flow.preset.key().to_owned()),
@@ -935,8 +936,8 @@ impl OnboardingWindowView {
         }
     }
 
-    fn on_dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
-        self.skip_intro(cx);
+    fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_preview(window, cx);
     }
 
     fn on_wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1025,7 +1026,14 @@ impl OnboardingWindowView {
             return;
         }
         match keystroke.key.as_str() {
-            "escape" => self.skip_intro(cx),
+            "tab" if self.current() == Some(QuestionId::Default) && cfg!(target_os = "macos") => {
+                if keystroke.modifiers.shift {
+                    window.focus_prev_in(&self.focus, cx);
+                } else {
+                    window.focus_next_in(&self.focus, cx);
+                }
+            }
+            "escape" => self.dismiss_preview(window, cx),
             "down" | "pagedown" if self.flow.step != Step::Intro => {
                 self.counted_move("onboarding_key_moves", true, window, cx)
             }
@@ -1094,40 +1102,24 @@ impl OnboardingWindowView {
         } else {
             "Mute intro music"
         };
-        let mute_button = div()
-            .id("onboarding-intro-mute")
-            .debug_selector(|| "onboarding-intro-mute".into())
-            .size(px(parts::BUTTON_HEIGHT))
-            .rounded_full()
-            .relative()
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .when(ink.glass, |this| {
-                this.child(parts::glass_fill(parts::BUTTON_HEIGHT / 2., None))
-            })
-            .when(!ink.glass, |this| {
-                this.border(px(1.)).border_color(ink.no_thanks_border)
-            })
-            .hover(move |s| s.bg(ink.outlined_hover))
-            .tooltip(crate::primitives::controls::tooltip(
-                mute_label.into(),
-                &self.look.p,
-            ))
-            .on_click(mute)
-            .child(crate::icon_picker::symbols::symbol(
-                self.host.as_ref(),
-                if muted {
-                    "speaker.slash.fill"
-                } else {
-                    "speaker.wave.3.fill"
-                },
-                13.,
-                20.,
-                crate::icon_picker::symbols::SymbolWeight::Medium,
-                ink.no_thanks_text,
-            ));
+        let mute_button =
+            parts::circle_button("onboarding-intro-mute", mute_label, &ink, Some(mute))
+                .tooltip(crate::primitives::controls::tooltip(
+                    mute_label.into(),
+                    &self.look.p,
+                ))
+                .child(crate::icon_picker::symbols::symbol(
+                    self.host.as_ref(),
+                    if muted {
+                        "speaker.slash.fill"
+                    } else {
+                        "speaker.wave.3.fill"
+                    },
+                    13.,
+                    20.,
+                    crate::icon_picker::symbols::SymbolWeight::Medium,
+                    ink.no_thanks_text,
+                ));
         let skip = self.listen(cx, |this, _, cx| this.skip_intro(cx));
         div()
             .id("onboarding-intro")
@@ -1237,7 +1229,6 @@ impl OnboardingWindowView {
 
     fn reanchor(&mut self, active: usize, viewport: f32, now: Instant) {
         let placed = self.placed_section.replace(active);
-        self.measure_frames = 3;
         if self.pager.engaged() {
             let at = self.pager.position(now);
             self.pager.place(at);
@@ -1301,10 +1292,6 @@ impl OnboardingWindowView {
                 None => self.pager.keep_in(stops, now),
             }
         }
-        if self.measure_frames > 0 {
-            self.measure_frames -= 1;
-            window.request_animation_frame();
-        }
         let y = self.pager.position(now);
         if self.pager.running() {
             window.request_animation_frame();
@@ -1313,11 +1300,13 @@ impl OnboardingWindowView {
         let lift = (1.0 - PEEK_OPACITY) * progress;
         let lit = |direction: i32| PEEK_OPACITY + if toward == direction { lift } else { 0.0 };
         let active_top = -y;
-        let active_height = self.active_height.get();
         let probe = |cell: Rc<std::cell::Cell<f32>>| {
             gpui::canvas(
-                move |bounds, _, _| {
-                    cell.set(f32::from(bounds.size.height) / crate::scale::current());
+                move |bounds, window, _| {
+                    let height = f32::from(bounds.size.height) / crate::scale::current();
+                    if cell.replace(height) != height {
+                        window.request_animation_frame();
+                    }
                 },
                 |_, _, _, _| {},
             )
@@ -1333,7 +1322,8 @@ impl OnboardingWindowView {
          -> Option<AnyElement> {
             let (_, _, id) = *sections.get(index)?;
             let body = this.section(id, flow_cx, cx);
-            let reachable = index == active + 1 || index < active;
+            let reachable =
+                index < active || (index == active + 1 && this.can_key_forward_in(flow_cx));
             let go = this.listen(cx, move |this, window, cx| {
                 this.go_to_section(index, window, cx)
             });
@@ -1341,6 +1331,7 @@ impl OnboardingWindowView {
                 div()
                     .id(SharedString::from(format!("onboarding-peek-{index}")))
                     .relative()
+                    .flex_none()
                     .opacity(opacity)
                     .debug_selector(move || label.into())
                     .child(probe(cell))
@@ -1390,48 +1381,20 @@ impl OnboardingWindowView {
                     .left(px(COLUMN_PAD))
                     .right(px(COLUMN_PAD))
                     .top(px(active_top))
-                    .opacity(active_opacity)
-                    .debug_selector(|| "onboarding-active".into())
-                    .child(probe(self.active_height.clone()))
-                    .children(current),
+                    .flex()
+                    .flex_col()
+                    .gap(px(SECTION_GAP))
+                    .child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .opacity(active_opacity)
+                            .debug_selector(|| "onboarding-active".into())
+                            .child(probe(self.active_height.clone()))
+                            .children(current),
+                    )
+                    .children(after),
             )
-            .children(after.map(|after| {
-                div()
-                    .absolute()
-                    .left(px(COLUMN_PAD))
-                    .right(px(COLUMN_PAD))
-                    .top(px(active_top + active_height + SECTION_GAP))
-                    .child(after)
-            }))
-            .into_any_element()
-    }
-
-    fn header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let ink = self.ink();
-        let cancel = self.listen(cx, |this, window, cx| this.cancel(window, cx));
-        div()
-            .h(px(TITLE_BAR))
-            .flex_none()
-            .px(px(COLUMN_PAD))
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_end()
-            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                crate::sidebar::header::move_window_natively(window)
-            })
-            .when(self.flow.redo, |this| {
-                this.child(
-                    div()
-                        .id("onboarding-cancel")
-                        .cursor_pointer()
-                        .text_size(px(crate::primitives::tokens::type_size::body()))
-                        .text_color(ink.subtitle)
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cancel)
-                        .child(crate::i18n::t("Cancel")),
-                )
-            })
             .into_any_element()
     }
 }
@@ -1450,6 +1413,7 @@ pub fn ease_in_out_quad(t: f32) -> f32 {
 
 impl Render for OnboardingWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::chrome_slots::sync_thread(cx);
         crate::sidebar::motion_clock::note_still(cx.reduce_motion());
         crate::profiled::profiled_root(
             ardia_profile::FrameSlot::Onboarding,
@@ -1509,13 +1473,9 @@ impl OnboardingWindowView {
                 .child(intro);
         }
         let flow_cx = self.context();
-        let active_key = self
-            .flow
-            .current(&flow_cx)
-            .map(|id| self.section_key_in(&flow_cx, id));
-        self.mock_focus.show(active_key);
+        self.selected_preview = None;
         let header = self.header(cx);
-        let stack = self.section_stack(&flow_cx, window, cx);
+        let stack = slots::questions(self.flow.step, self.section_stack(&flow_cx, window, cx));
         if std::mem::take(&mut self.wants_frame) {
             window.request_animation_frame();
         }

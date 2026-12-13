@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 535" width="1520" height="1070">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="1" x2=".86" y2="0">
+      <stop stop-color="#ed8961"/><stop offset=".46" stop-color="#cb7792"/><stop offset=".72" stop-color="#8884c5"/><stop offset="1" stop-color="#35539a"/>
+    </linearGradient>
+    <linearGradient id="light" x2=".25" y2="1">
+      <stop stop-color="#acc9fd" stop-opacity=".62"/><stop offset="1" stop-color="#b6b5eb" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="ridge" x2=".18" y2="1">
+      <stop stop-color="#ff9265"/><stop offset=".65" stop-color="#c3433f"/><stop offset="1" stop-color="#713425"/>
+    </linearGradient>
+    <linearGradient id="hill" x1=".1" y1=".3" x2=".94" y2=".75">
+      <stop stop-color="#18442d"/><stop offset=".58" stop-color="#4c6d35"/><stop offset="1" stop-color="#adbe57"/>
+    </linearGradient>
+    <linearGradient id="grass" x1=".1" y1=".16" x2=".22" y2=".94">
+      <stop stop-color="#0a4330"/><stop offset=".33" stop-color="#376529"/><stop offset=".87" stop-color="#97be42"/><stop offset="1" stop-color="#7aa042"/>
+    </linearGradient>
+    <linearGradient id="shade" x1=".1" y1=".1" x2=".9" y2=".7">
+      <stop stop-color="#112f23"/><stop offset=".7" stop-color="#54832a"/><stop offset="1" stop-color="#c1d95c"/>
+    </linearGradient>
+    <clipPath id="screen"><rect width="760" height="535" rx="20"/></clipPath>
+  </defs>
+  <g clip-path="url(#screen)">
+    <rect width="760" height="535" fill="url(#sky)"/>
+    <path fill="url(#light)" d="M140 -20 C360 128 578 -20 785 131 L785 293 C589 113 249 147 140 -20"/>
+    <path fill="url(#light)" opacity=".48" d="M225 -75 C422 114 617 138 800 163 L800 332 C604 102 380 185 225 -75"/>
+    <path fill="url(#ridge)" d="M0 58 C335 76 506 376 760 356 L760 535 H0Z"/>
+    <path fill="url(#hill)" d="M0 98 C310 192 535 437 760 273 V535 H0Z"/>
+    <path fill="url(#grass)" d="M0 135 C364 242 507 506 760 336 V535 H0Z"/>
+    <path fill="url(#shade)" d="M0 347 C233 173 367 529 760 419 V535 H0Z"/>
+    <path fill="url(#grass)" d="M0 438 C180 240 340 544 638 535 H0Z"/>
+    <path fill="url(#shade)" d="M0 490 Q92 385 300 535 H0Z"/>
+    <rect width="760" height="535" fill="#0f1120" opacity=".28"/>
+    <rect width="760" height="30" fill="#08091c" opacity=".24"/>
+    <rect x=".65" y=".65" width="758.7" height="533.7" rx="20" fill="none" stroke="#ffffff" stroke-opacity=".27" stroke-width="1.3"/>
+  </g>
+</svg>

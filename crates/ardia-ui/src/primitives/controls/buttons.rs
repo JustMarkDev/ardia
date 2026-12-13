@@ -323,8 +323,8 @@ impl IconButton {
     }
 }
 
-impl RenderOnce for IconButton {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl IconButton {
+    fn stock(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let enabled = !self.disabled;
         let ink = self.ink();
         let toggled = self.toggled.filter(|_| enabled);
@@ -536,8 +536,8 @@ impl TextButton {
     }
 }
 
-impl RenderOnce for TextButton {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl TextButton {
+    fn stock(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let enabled = !self.disabled;
         let plate = self.plate;
         let bounce = press_motion(cx) == PressMotion::Bounce;
@@ -761,8 +761,8 @@ impl PillButton {
     }
 }
 
-impl RenderOnce for PillButton {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl PillButton {
+    fn stock(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let chip = self.tone == PillTone::Chip;
         let enabled = chip || !self.disabled;
         let (height, corner) = self.metrics();
@@ -889,8 +889,8 @@ impl StepperButton {
     }
 }
 
-impl RenderOnce for StepperButton {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl StepperButton {
+    fn stock(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let enabled = !self.disabled;
         let p = self.p;
         let (element, shown) = interactive(
@@ -992,8 +992,8 @@ impl CloseButton {
     }
 }
 
-impl RenderOnce for CloseButton {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl CloseButton {
+    fn stock(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = self.p;
         let look = self.look;
         let (element, shown) = interactive(
@@ -1222,68 +1222,7 @@ impl Badge {
     }
 }
 
-impl RenderOnce for Badge {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
-        let (height, size, weight_token) = self.size.metrics();
-        let (look_fill, look_ink) = badge_look(&self.p, self.tone);
-        let ink = self
-            .color
-            .unwrap_or(if self.outline { look_fill } else { look_ink });
-        let features = FontFeatures(Arc::new(vec![("tnum".into(), 1)]));
-        let font_size = size.points();
-        let (pad, scale) = match self.fit {
-            Some(room) => {
-                let mut font = window.text_style().font();
-                font.weight = weight(weight_token);
-                font.features = features.clone();
-                let run = TextRun {
-                    len: self.text.len(),
-                    font,
-                    color: ink,
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                };
-                let measured = window
-                    .text_system()
-                    .shape_line(self.text.clone(), px(font_size), &[run], None)
-                    .width;
-                badge_fit(
-                    crate::scale::points(measured),
-                    room,
-                    space::XS,
-                    space::XXS,
-                    BADGE_FITTED_MIN_SCALE,
-                )
-            }
-            None => (space::XS, 1.0),
-        };
-        div()
-            .flex_none()
-            .h(px(height))
-            .min_w(px(height))
-            .rounded(px(capsule(height)))
-            .px(px(pad))
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(!self.outline, |this| {
-                this.bg(self.fill.unwrap_or(look_fill))
-            })
-            .map(|this| match (self.outline, self.ring) {
-                (true, _) => this.border(px(hairline::PANEL)).border_color(ink),
-                (false, Some(ring)) => this.border(px(1.0)).border_color(ring),
-                (false, None) => this,
-            })
-            .text_size(px(font_size * scale))
-            .line_height(px(size.line_height()))
-            .font_weight(weight(weight_token))
-            .font_features(features)
-            .text_color(ink)
-            .whitespace_nowrap()
-            .child(self.text)
-    }
-}
+mod slots;
 
 pub fn badge(text: impl Into<SharedString>, p: &Palette) -> Badge {
     Badge::new(text, p)
@@ -1292,17 +1231,18 @@ pub fn badge(text: impl Into<SharedString>, p: &Palette) -> Badge {
 const SPINNER_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.5\"><circle cx=\"6\" cy=\"6\" r=\"4.75\" stroke-opacity=\"0.18\"/><circle cx=\"6\" cy=\"6\" r=\"4.75\" stroke-linecap=\"round\" stroke-dasharray=\"21.49 29.85\" transform=\"rotate(-90 6 6)\"/></svg>";
 
 pub fn spinner(side: f32, color: Hsla) -> impl IntoElement {
+    let period = Duration::from_millis(ardia_theme::motion::SPINNER_PERIOD_MS);
+    spinner_with_period(side, color, period)
+}
+
+pub(crate) fn spinner_with_period(side: f32, color: Hsla, period: Duration) -> impl IntoElement {
     svg()
         .data(SPINNER_SVG.as_bytes())
         .flex_none()
         .size(px(side))
         .text_color(color)
         .with_timed_transformation(
-            TimedTransformation::rotation(
-                Duration::from_millis(ardia_theme::motion::SPINNER_PERIOD_MS),
-                Transformation::default(),
-            )
-            .with_max_fps(30.0),
+            TimedTransformation::rotation(period, Transformation::default()).with_max_fps(30.0),
         )
 }
 
@@ -1468,8 +1408,8 @@ impl PushButton {
     }
 }
 
-impl RenderOnce for PushButton {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl PushButton {
+    fn stock(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let enabled = !self.disabled;
         let kind = self.kind;
         let look = push_look(&self.p, kind);

@@ -1107,22 +1107,21 @@ pub fn anonymous_avatar(install_id: &str, size: f32) -> AnyElement {
     };
     let angle = identity.angle as f32;
     let (start, end) = arc_base_stops(angle);
+    let overlay = linear_gradient(
+        angle + 45.0,
+        linear_color_stop(third.opacity(0.0), 0.0),
+        linear_color_stop(*third, 1.0),
+    );
     div()
         .flex_none()
         .size(px(size))
         .rounded_full()
-        .overflow_hidden()
-        .relative()
         .bg(linear_gradient(
             angle,
             linear_color_stop(*first, start),
             linear_color_stop(*second, end),
         ))
-        .child(div().absolute().inset_0().bg(linear_gradient(
-            angle + 45.0,
-            linear_color_stop(third.opacity(0.0), 0.0),
-            linear_color_stop(*third, 1.0),
-        )))
+        .child(div().size_full().rounded_full().bg(overlay))
         .into_any_element()
 }
 

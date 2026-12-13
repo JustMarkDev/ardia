@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <bool name="ardia_sync_offered">true</bool>
+    <string name="app_name">Ardia Rust</string>
+</resources>

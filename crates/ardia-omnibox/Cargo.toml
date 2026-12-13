@@ -1,0 +1,25 @@
+[package]
+name = "ardia-omnibox"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+url.workspace = true
+percent-encoding = "2"
+memchr = "2"
+idna = "1"
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2.4", default-features = false, features = ["compiled_data"] }
+unicode-script = "0.5.9"
+indexmap = { version = "2", features = ["serde"] }
+sha2.workspace = true
+
+[dev-dependencies]
+proptest = "1"
+
+[lints]
+workspace = true

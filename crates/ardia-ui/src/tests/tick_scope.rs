@@ -239,6 +239,42 @@ fn drawn_title(cx: &mut TestAppContext, browser: &Browser, tab: &TabId) -> Optio
 }
 
 #[gpui::test]
+fn opening_the_new_tab_bar_reuses_an_unchanged_sidebar(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    super::support::setting(&browser, cx, "newTabOpens", "commandBar");
+    browser.redraw(cx);
+    let before = browser.view(cx, |view| view.sidebar_drawn().unwrap());
+    browser.keys(cx, "cmd-t");
+    assert!(browser.bounds(cx, "command-panel").is_some());
+    browser.view(cx, |view| {
+        assert!(view.panel().is_open());
+        assert!(std::sync::Arc::ptr_eq(
+            &before,
+            &view.sidebar_drawn().unwrap()
+        ));
+    });
+}
+
+#[gpui::test]
+fn opening_the_new_tab_bar_includes_a_pending_title_change(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tab = browser.active();
+    browser.redraw(cx);
+    browser
+        .handle
+        .update(cx, |view, window, cx| {
+            title(&browser, &tab, "Renamed before opening");
+            view.open_panel(true, None, window, cx);
+        })
+        .expect("the window is open");
+    cx.run_until_parked();
+    assert_eq!(
+        drawn_title(cx, &browser, &tab).as_deref(),
+        Some("Renamed before opening")
+    );
+}
+
+#[gpui::test]
 fn a_title_committed_while_a_progress_tick_waits_still_reaches_the_sidebar(
     cx: &mut TestAppContext,
 ) {

@@ -410,3 +410,26 @@ pub(super) fn shoot_a_scrolled_arc_sidebar_with_its_field_hidden() {
         shot.film_frame(name, 0, 300, 200);
     }
 }
+
+pub(super) fn shoot_the_sidebar_field_revealing_a_path() {
+    for appearance in ["light", "dark"] {
+        let mut shot = Shot::open(|host, _| {
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new()
+                    .set("addressBar", "sidebar")
+                    .set("appearance", appearance),
+                from_sync: false,
+            });
+        });
+        let field = bounds_of(&mut shot, "arc-address");
+        shot.pointer(field.center());
+        bounds_of(&mut shot, "url-trail-shown");
+        let bottom = f32::from(field.bottom()) + 8.0;
+        shot.film_frame(
+            &format!("sidebar-field-path-{appearance}"),
+            0,
+            300,
+            bottom as u32,
+        );
+    }
+}

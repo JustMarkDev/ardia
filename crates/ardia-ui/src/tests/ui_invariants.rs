@@ -1460,3 +1460,172 @@ fn the_incognito_icon_stays_in_a_160pt_sidebar_when_a_theme_hides_the_address_fi
         "Incognito {indicator:?} crowds the sidebar edge {sidebar:?}"
     );
 }
+
+#[gpui::test]
+fn reload_stays_visible_and_clickable_at_minimum_sidebar_width(cx: &mut TestAppContext) {
+    use crate::mock::HostCall;
+    use crate::window::caption_buttons::draw_as;
+    use ardia_state::shortcuts::Platform;
+
+    struct PlatformGuard;
+    impl Drop for PlatformGuard {
+        fn drop(&mut self) {
+            draw_as(None);
+        }
+    }
+    let _platform = PlatformGuard;
+
+    let count_reloads = |browser: &Browser, tab: &TabId| {
+        browser
+            .host
+            .calls()
+            .iter()
+            .filter(|call| matches!(call, HostCall::Reload { tab: t, hard: false } if t == tab))
+            .count()
+    };
+
+    let assert_header_clear =
+        |browser: &Browser, cx: &mut TestAppContext, container_sel: &'static str, case: &str| {
+            let sidebar = browser
+                .bounds(cx, container_sel)
+                .unwrap_or_else(|| panic!("{case}: {container_sel} renders"));
+            let reload = browser
+                .bounds(cx, "arc-reload")
+                .unwrap_or_else(|| panic!("{case}: arc-reload must remain visible"));
+            assert!(
+                reload.size.width >= px(28.0) && reload.size.height >= px(28.0),
+                "{case}: arc-reload {reload:?} is too small to click"
+            );
+            assert!(
+                reload.left() >= sidebar.left() && reload.right() <= sidebar.right(),
+                "{case}: arc-reload {reload:?} stays inside {sidebar:?}"
+            );
+            for other_sel in [
+                "arc-sidebar-toggle",
+                "arc-back",
+                "arc-forward",
+                "app-menu",
+                "caption-minimize",
+                "caption-maximize",
+                "caption-close",
+                "traffic-light-close",
+                "traffic-light-minimize",
+                "traffic-light-zoom",
+            ] {
+                if let Some(other) = browser.bounds(cx, other_sel) {
+                    let horizontal_apart = reload.right() <= other.left() + px(0.01)
+                        || other.right() <= reload.left() + px(0.01);
+                    let vertical_apart = reload.bottom() <= other.top() + px(0.01)
+                        || other.bottom() <= reload.top() + px(0.01);
+                    assert!(
+                        horizontal_apart || vertical_apart,
+                        "{case}: arc-reload {reload:?} overlaps {other_sel} {other:?}"
+                    );
+                }
+            }
+            reload
+        };
+
+    let browser = Browser::open(cx);
+    let tab = browser.active();
+    let min_w = ardia_theme::layout::SIDEBAR_MIN_WIDTH;
+    let default_w = ardia_theme::layout::DEFAULT_SIDEBAR_WIDTH;
+
+    for width in [min_w, default_w, 240.0] {
+        for show_toggle in [true, false] {
+            browser.act(
+                cx,
+                Action::UpdateSettings {
+                    patch: SettingsPatch::new()
+                        .set("tabLayout", "sidebar")
+                        .set("addressBar", "sidebar")
+                        .set("sidebarWidth", f64::from(width))
+                        .set("showSidebarButton", show_toggle),
+                    from_sync: false,
+                },
+            );
+            browser.redraw(cx);
+            let case = format!("docked {width}pt toggle={show_toggle}");
+            let reload = assert_header_clear(&browser, cx, "sidebar", &case);
+            let sidebar = browser.bounds(cx, "sidebar").expect("sidebar");
+            assert!(
+                reload.left() >= sidebar.left() + px(77.75),
+                "{case}: arc-reload {reload:?} clears macOS traffic lights in {sidebar:?}"
+            );
+            if width == min_w && show_toggle {
+                let before = count_reloads(&browser, &tab);
+                browser.click(cx, "arc-reload");
+                assert_eq!(
+                    count_reloads(&browser, &tab),
+                    before + 1,
+                    "{case}: clicking arc-reload dispatches reload"
+                );
+            }
+        }
+    }
+
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new()
+                .set("tabLayout", "sidebar")
+                .set("addressBar", "sidebar")
+                .set("sidebarWidth", f64::from(min_w))
+                .set("showSidebarButton", true)
+                .set("sidebarVisible", false),
+            from_sync: false,
+        },
+    );
+    browser
+        .handle
+        .update(cx, |view, _, _| {
+            view.dock.snap(0.0);
+            view.peek.snap(1.0);
+        })
+        .expect("window is open");
+    browser.redraw(cx);
+    let _ = assert_header_clear(&browser, cx, "peek-sidebar", "floating 160pt");
+    let before = count_reloads(&browser, &tab);
+    browser.click(cx, "arc-reload");
+    assert_eq!(
+        count_reloads(&browser, &tab),
+        before + 1,
+        "floating 160pt: clicking arc-reload dispatches reload"
+    );
+
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new()
+                .set("sidebarVisible", true)
+                .set("sidebarWidth", f64::from(min_w))
+                .set("showSidebarButton", true),
+            from_sync: false,
+        },
+    );
+    browser
+        .handle
+        .update(cx, |view, _, _| {
+            view.dock.snap(1.0);
+            view.peek.snap(0.0);
+        })
+        .expect("window is open");
+
+    draw_as(Some(Platform::Windows));
+    browser.redraw(cx);
+    let _ = assert_header_clear(&browser, cx, "sidebar", "windows 160pt");
+
+    draw_as(Some(Platform::Linux));
+    for style in ["hidden", "native", "trafficLights"] {
+        browser.act(
+            cx,
+            Action::UpdateSettings {
+                patch: SettingsPatch::new().set("windowButtons", style),
+                from_sync: false,
+            },
+        );
+        browser.redraw(cx);
+        let case = format!("linux 160pt windowButtons={style}");
+        let _ = assert_header_clear(&browser, cx, "sidebar", &case);
+    }
+}

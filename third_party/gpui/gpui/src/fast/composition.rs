@@ -1830,6 +1830,26 @@ pub(crate) fn dispatch_native(
     }
 }
 
+#[doc(hidden)]
+pub fn whole_scene_layer<'a>(
+    scene: &'a Scene,
+    layers: &[ComposedSceneLayer],
+) -> Option<(usize, &'a Scene)> {
+    let mut target = None;
+    for (index, layer) in layers.iter().enumerate() {
+        if !layer.ranges.is_empty() {
+            let [range] = layer.ranges.as_slice() else {
+                return None;
+            };
+            if target.is_some() || range.start != 0 || range.end != scene.len() {
+                return None;
+            }
+            target = Some((index, scene));
+        }
+    }
+    target
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{

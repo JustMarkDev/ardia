@@ -40,7 +40,7 @@ pub(in crate::omnibox) fn actions(
         .filter(|g| visible(window, g))
         .map(AsRef::as_ref);
     let mut rows = Vec::new();
-    for group in matching_groups(query, groups) {
+    for group in matching_groups(query, groups, |g: &TabGroup| g.name.as_str()) {
         let row = |prefix: &str, template: &str, icon: &str| CommandAction {
             id: format!("{prefix}{}", group.id),
             title: crate::i18n::fill(template, &[("name", group.name.trim())]),

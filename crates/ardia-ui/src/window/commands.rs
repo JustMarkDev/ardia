@@ -36,28 +36,10 @@ fn flip(settings: &ardia_state::settings::Settings, key: &str) -> SettingsPatch 
     SettingsPatch::new().set(key, !on)
 }
 
-thread_local! {
-    static FROM_MENU: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-pub(crate) fn from_menu() -> bool {
-    FROM_MENU.with(std::cell::Cell::get)
-}
-
-pub(crate) fn running_from_menu<R>(run: impl FnOnce() -> R) -> R {
-    let before = FROM_MENU.with(|flag| flag.replace(true));
-    let out = run();
-    FROM_MENU.with(|flag| flag.set(before));
-    out
-}
-
-pub fn close_kept_window_field(from_menu: bool) -> &'static str {
-    if from_menu {
-        "close_tab_menu_kept_window"
-    } else {
-        "close_tab_key_kept_window"
-    }
-}
+#[path = "command_origin.rs"]
+mod origin;
+pub use origin::close_kept_window_field;
+pub(crate) use origin::{from_menu, running_from_menu};
 
 impl BrowserWindowView {
     fn settings(&mut self, patch: SettingsPatch, window: &mut Window, cx: &mut Context<Self>) {
@@ -827,7 +809,10 @@ impl BrowserWindowView {
             return;
         }
         let _span = ardia_profile::command(command.id());
-        if self.blocked_here(command) || self.setting_command(command, arg, window, cx) {
+        if self.blocked_here(command)
+            || crate::plugins::hooks::dispatch(command.id(), self.window_id.as_str(), cx)
+            || self.setting_command(command, arg, window, cx)
+        {
             return;
         }
         let window_id = self.window_id.clone();

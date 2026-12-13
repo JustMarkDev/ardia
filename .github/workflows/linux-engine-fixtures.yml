@@ -32,7 +32,7 @@ on:
       - "crates/ardia-engine/src/macos/bridge.mm"
       - "crates/ardia-state/src/commands.rs"
       - "crates/ardia-state/src/live/**"
-      - "crates/ardia-state/src/omnibox/bangs.rs"
+      - "crates/ardia-omnibox/src/bangs.rs"
       - "crates/ardia-theme/src/layout.rs"
       - "crates/ardia-ui/src/keybindings.rs"
       - "crates/ardia-ui/src/report/state.rs"
@@ -127,23 +127,23 @@ jobs:
             const vouch = require(`${process.env.GITHUB_WORKSPACE}/.github/vouch/vouch.cjs`);
             await vouch.gate({ github, context, core });
 
-  checks:
-    name: Linux engine fixtures
+  scope:
+    name: Linux engine fixture scope
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
+    outputs:
+      only: ${{ steps.scope.outputs.only }}
+      shards: ${{ steps.shards.outputs.shards }}
     steps:
-      - name: Parallel checkout
-        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 2
-      - uses: ./.github/actions/tune-runner
       - id: scope
         name: Fixture modules this change reaches
         if: github.event_name == 'pull_request'
@@ -159,6 +159,33 @@ jobs:
           fi
           case "$labels" in *'"full-ci"'*) echo "::notice::full-ci runs every Linux engine fixture"; exit 0 ;; esac
           node scripts/ci/linux-fixture-scope.mjs --base HEAD^1
+      - id: shards
+        env:
+          ONLY: ${{ steps.scope.outputs.only }}
+        run: |
+          if [ -n "$ONLY" ]; then
+            echo "shards=[1]" >> "$GITHUB_OUTPUT"
+          else
+            echo "shards=[1,2,3,4]" >> "$GITHUB_OUTPUT"
+          fi
+
+  checks:
+    name: Linux engine fixtures
+    needs: [gate, scope]
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) && needs.scope.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.scope.outputs.shards) }}
+    steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/tune-runner
       - id: linux-setup
         uses: ./.github/actions/linux-setup
       - name: The Rust sync core the host tests link
@@ -172,16 +199,23 @@ jobs:
           chromium=/usr/bin/chromium
           echo "$(readlink -f "$chromium") $("$chromium" --version)"
       - env:
-          ONLY: ${{ steps.scope.outputs.only }}
-        run: scripts/engine/linux-fixtures.sh --logs "$RUNNER_TEMP/checks" ${ONLY:+--only "$ONLY"}
+          ONLY: ${{ needs.scope.outputs.only }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: |
+          if [ -n "$ONLY" ]; then
+            scripts/engine/linux-fixtures.sh --logs "$RUNNER_TEMP/checks" --only "$ONLY"
+          else
+            scripts/engine/linux-fixtures.sh --logs "$RUNNER_TEMP/checks" --shard "$SHARD/$SHARDS"
+          fi
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: linux-engine-fixture-logs
+          name: linux-engine-fixture-logs-${{ matrix.shard }}
           path: ${{ runner.temp }}/checks
           if-no-files-found: ignore
           retention-days: 14
-      - if: ${{ !cancelled() && steps.linux-setup.outcome == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.linux-setup.outputs.apt-cache-hit != 'true' }}
+      - if: ${{ !cancelled() && matrix.shard == 1 && steps.linux-setup.outcome == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.linux-setup.outputs.apt-cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt

@@ -1,153 +1,80 @@
 pub struct Choice {
     pub value: &'static str,
     pub title: &'static str,
-    pub subtitle: &'static str,
 }
 
-const fn choice(value: &'static str, title: &'static str, subtitle: &'static str) -> Choice {
-    Choice {
-        value,
-        title,
-        subtitle,
-    }
+const fn choice(value: &'static str, title: &'static str) -> Choice {
+    Choice { value, title }
 }
 
 pub const TAB_CHOICES: [Choice; 2] = [
-    choice(
-        "sidebar",
-        "In the sidebar",
-        "A tall list down the side, as in Arc",
-    ),
-    choice("top", "Along the top", "Classic tabs above the page"),
+    choice("sidebar", "In the sidebar"),
+    choice("top", "Along the top"),
 ];
 
 pub const ADDRESS_CHOICES: [Choice; 2] = [
-    choice("toolbar", "In the toolbar", "Above the page, as in Dia"),
-    choice(
-        "sidebar",
-        "In the sidebar",
-        "On top of your tabs, as in Arc",
-    ),
+    choice("toolbar", "In the toolbar"),
+    choice("sidebar", "In the sidebar"),
 ];
 
 pub const CMDL_CHOICES: [Choice; 2] = [
-    choice(
-        "field",
-        "Under the address",
-        "Drops down from the field, as in Dia",
-    ),
-    choice(
-        "centred",
-        "In the center",
-        "Floats over the page, as in Arc",
-    ),
+    choice("field", "Below the address bar"),
+    choice("centred", "Centered on the page"),
 ];
 
 pub const NEW_TAB_CHOICES: [Choice; 2] = [
-    choice(
-        "page",
-        "The New Tab page",
-        "Your apps and a search box, as in Dia",
-    ),
-    choice(
-        "commandBar",
-        "The command bar",
-        "Start typing right away, as in Arc",
-    ),
+    choice("page", "The New Tab page"),
+    choice("commandBar", "The command bar"),
 ];
 
 pub const TIDY_CHOICES: [Choice; 2] = [
-    choice("keep", "Keep them", "Tabs stay until you close them"),
-    choice(
-        "tidy",
-        "Tidy them up",
-        "Close the ones you haven't used in a while",
-    ),
+    choice("keep", "Keep tabs until I close them"),
+    choice("tidy", "Close inactive tabs automatically"),
 ];
 
 pub const QUIT_CHOICES: [Choice; 2] = [
-    choice("true", "Restore my tabs", "Pick up where you left off"),
-    choice("false", "Start fresh", "Open to a clean window"),
+    choice("true", "Restore my tabs"),
+    choice("false", "Start fresh"),
 ];
 
 pub const WINDOW_CHOICES: [Choice; 2] = [
-    choice("false", "Separate", "Each window has its own tabs"),
-    choice(
-        "true",
-        "Shared",
-        "Every window shows the same tabs, as in Arc",
-    ),
+    choice("false", "Keep tabs separate in each window"),
+    choice("true", "Share tabs across windows"),
 ];
 
 pub const CTRL_TAB_CHOICES: [Choice; 2] = [
-    choice(
-        "step",
-        "Step through tabs",
-        "Goes one tab down the list, like Chrome.",
-    ),
-    choice(
-        "switcher",
-        "Recent tabs switcher",
-        "Shows recent tabs; let go to switch, like Arc.",
-    ),
+    choice("step", "Switch tabs in order"),
+    choice("switcher", "Show recent tabs"),
 ];
 
 pub const APPEARANCE_CHOICES: [Choice; 3] = [
-    choice(
-        "auto",
-        "Automatic",
-        "Light by day, dark by night, like your Mac",
-    ),
-    choice("light", "Light", "Always light"),
-    choice("dark", "Dark", "Always dark"),
+    choice("auto", "Match the system"),
+    choice("light", "Light"),
+    choice("dark", "Dark"),
 ];
 
 pub const SITE_COLOR_CHOICES: [Choice; 2] = [
-    choice(
-        "true",
-        "Take on the site's color",
-        "The tab bar blends into the page",
-    ),
-    choice(
-        "false",
-        "Keep my theme color",
-        "The same color on every site",
-    ),
+    choice("true", "Take on the site's color"),
+    choice("false", "Keep my theme color"),
 ];
 
 pub const STYLE_CHOICES: [Choice; 2] = [
-    choice(
-        "glass",
-        "Liquid Glass",
-        "Buttons and panels catch the light, as in Tahoe",
-    ),
-    choice("classic", "Classic", "Flat and quiet, as in Dia"),
+    choice("glass", "Liquid Glass"),
+    choice("classic", "Classic"),
 ];
 
 pub const LINK_CHOICES: [Choice; 2] = [
-    choice(
-        "true",
-        "Little Ardia",
-        "A small window that's gone when you're done",
-    ),
-    choice("false", "A new tab", "Right in your main window"),
+    choice("true", "In a small Little Ardia window"),
+    choice("false", "In a new tab"),
 ];
 
 pub const FRAME_DEFAULT: f64 = 9.0;
 pub const FRAME_MAX: f64 = 12.0;
 
-pub const FRAME_CHOICES: [(f64, &str, &str); 3] = [
-    (
-        FRAME_DEFAULT,
-        "Framed",
-        "Rounded corners with a little room around the page",
-    ),
-    (4.0, "Thin", "A slim frame and softer corners"),
-    (
-        0.0,
-        "Edge to edge",
-        "No frame: the page meets the window and the sidebar",
-    ),
+pub const FRAME_CHOICES: [(f64, &str); 3] = [
+    (FRAME_DEFAULT, "Framed"),
+    (4.0, "Thin"),
+    (0.0, "Edge to edge"),
 ];
 
 pub const TIDY_AFTER: [(f64, &str); 3] = [(720.0, "12 h"), (1440.0, "1 day"), (10080.0, "1 week")];
@@ -171,11 +98,6 @@ pub const ENGINES: [&str; 7] = [
 ];
 
 pub const SWITCH_TABS_KEY: &str = "⌃Tab";
-
-pub const SHARING_TITLE: &str = "Help us fix what breaks";
-pub const SHARING_TOGGLE: &str = "Share anonymous crash reports and usage stats";
-pub const SHARING_ROW: &str =
-    "Crashes, errors, feature counts and speed. Never your sites, typing or tabs.";
 
 pub struct PinnableSite {
     pub id: &'static str,

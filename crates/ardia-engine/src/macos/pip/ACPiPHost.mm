@@ -120,6 +120,8 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
 
 @implementation ACPiPSource {
   BOOL _hostShown;
+  __weak NSWindow *_shownWindow;
+  __weak NSWindow *_keyBeforeHide;
   BOOL _reported;
   BOOL _mountWaitOver;
   NSUInteger _sightTurn;
@@ -185,9 +187,24 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
 }
 
 - (void)setHostShown:(BOOL)shown {
+  if (shown) {
+    _keyBeforeHide = nil;
+  } else if (_hostShown && !_inPictureInPicture && NSApp.isActive && NSApp.keyWindow == _shownWindow) {
+    _keyBeforeHide = _shownWindow;
+  }
   _hostShown = shown;
   WatchSight();
   [self reconsiderSightForHost:YES];
+}
+
+- (void)keepBrowserKeyOnEntry:(NSWindow *)pip {
+  NSWindow *browser = _keyBeforeHide;
+  _keyBeforeHide = nil;
+  if (!browser || !NSApp.isActive || NSApp.keyWindow != pip || NSApp.modalWindow || ardia_host::Background()) return;
+  if (!browser.visible || browser.miniaturized || browser.attachedSheet || ardia_pip::PressHeldOverPictureInPicture()) return;
+  NSEvent *event = NSApp.currentEvent;
+  if (event.window == pip && (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeLeftMouseUp)) return;
+  [browser makeKeyWindow];
 }
 
 - (BOOL)seenNow {
@@ -210,6 +227,7 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
 
 - (void)setInPictureInPicture:(BOOL)active {
   if (active != _inPictureInPicture) _pictureInPictureSession++;
+  if (!active || _requestStamp) _keyBeforeHide = nil;
   _inPictureInPicture = active;
 }
 
@@ -234,6 +252,11 @@ extern "C" void ardia_bridge_set_consent_epoch(const char *epoch) {
 - (void)reconsiderSightForHost:(BOOL)hostChanged {
   ArdiaCoreTab *tab = self.tab;
   if (!tab) return;
+  if (_hostShown && tab.view.window) _shownWindow = tab.view.window;
+  if (_keyBeforeHide) {
+    NSWindow *key = NSApp.keyWindow;
+    if (!NSApp.isActive || (key && key != _keyBeforeHide && !ACPiPIsChromeFramelessWindow(key))) _keyBeforeHide = nil;
+  }
   if (!_hostShown || tab.view.window) _mountWaitOver = NO;
   if (_hostShown && !tab.view.window && !_mountWaitOver) return [self awaitMount:kMountChecks];
   if (!hostChanged && ardia_pip::SightWaitsForFocus()) return;

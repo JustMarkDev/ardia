@@ -46,6 +46,7 @@ mod rearrange;
 mod reopen;
 mod shared_ungroup;
 mod split_ops;
+mod split_origins;
 mod sync_mark;
 mod tab_mirror;
 mod tab_ops;
@@ -1030,7 +1031,9 @@ impl BrowserState {
         let fast = self.is_fast_live_update(&action);
         let mut next = self.clone();
         let mut tx = Tx::new(&mut next, now, ids);
+        let clear_origins = tx.affected_origin_tabs(&action);
         tx.run(action)?;
+        tx.clear_split_origins_for(&clear_origins);
         let out = std::mem::take(&mut tx.out);
         if fast {
             return Ok((next, out));

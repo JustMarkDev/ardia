@@ -2,6 +2,7 @@ use crate::ids::{SplitId, TabId, WindowId};
 use crate::json::{self, Fields};
 use crate::macros::string_enum;
 use crate::model::Orientation;
+use crate::split_origins::{PaneOrigins, deserialize_origins, pruned_origins};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Value, json};
@@ -174,6 +175,12 @@ pub struct SplitView {
         serialize_with = "serialize_slots"
     )]
     pub slots: Vec<SplitSlot>,
+    #[serde(
+        default,
+        skip_serializing_if = "PaneOrigins::is_empty",
+        deserialize_with = "deserialize_origins"
+    )]
+    pub origins: PaneOrigins,
     #[serde(flatten)]
     pub extra: Fields,
 }
@@ -244,6 +251,7 @@ impl SplitView {
             window_id,
             orientation,
             slots,
+            origins: PaneOrigins::new(),
             extra: Fields::new(),
         }
     }
@@ -298,20 +306,16 @@ impl SplitView {
         let sizes: Vec<f64> = self.slots.iter().map(SplitSlot::size).collect();
         let mut out = Vec::new();
         for (slot, (start, size)) in self.slots.iter().zip(spans(&sizes)) {
-            let bx = if horizontal {
-                PaneBox {
-                    x: start,
-                    y: 0.0,
-                    width: size,
-                    height: 1.0,
-                }
+            let (x, y, width, height) = if horizontal {
+                (start, 0.0, size, 1.0)
             } else {
-                PaneBox {
-                    x: 0.0,
-                    y: start,
-                    width: 1.0,
-                    height: size,
-                }
+                (0.0, start, 1.0, size)
+            };
+            let bx = PaneBox {
+                x,
+                y,
+                width,
+                height,
             };
             match slot {
                 SplitSlot::Pane { tab_id, .. } => out.push((tab_id.clone(), bx)),
@@ -319,19 +323,12 @@ impl SplitView {
                     stack, stack_sizes, ..
                 } => {
                     for (tab, (s, z)) in stack.iter().zip(spans(stack_sizes)) {
-                        let inner = if horizontal {
-                            PaneBox {
-                                y: s,
-                                height: z,
-                                ..bx
-                            }
+                        let mut inner = bx;
+                        if horizontal {
+                            (inner.y, inner.height) = (s, z);
                         } else {
-                            PaneBox {
-                                x: s,
-                                width: z,
-                                ..bx
-                            }
-                        };
+                            (inner.x, inner.width) = (s, z);
+                        }
                         out.push((tab.clone(), inner));
                     }
                 }
@@ -590,6 +587,7 @@ impl SplitView {
         };
         SplitView {
             slots,
+            origins: pruned_origins(&self.origins, gone),
             ..self.clone()
         }
         .normalized()
@@ -629,15 +627,14 @@ impl SplitView {
 
     fn redocked(&self, tab: &TabId, anchor: &TabId, side: SplitSide) -> Option<SplitView> {
         let rest = self.without_panes(&HashSet::from([tab.clone()]));
-        if rest.pane_count() < 2 {
-            let pair =
-                SplitView::paired(self.id.clone(), self.window_id.clone(), anchor, tab, side);
-            return Some(SplitView {
-                extra: self.extra.clone(),
-                ..pair
-            });
-        }
-        rest.inserted(anchor, tab, side)
+        let mut next = if rest.pane_count() < 2 {
+            SplitView::paired(self.id.clone(), self.window_id.clone(), anchor, tab, side)
+        } else {
+            rest.inserted(anchor, tab, side)?
+        };
+        next.origins = self.origins.clone();
+        next.extra = self.extra.clone();
+        Some(next)
     }
 
     pub fn moved_pane(&self, tab: &TabId, anchor: &TabId, side: SplitSide) -> Option<SplitView> {

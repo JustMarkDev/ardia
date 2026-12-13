@@ -107,15 +107,14 @@ pub(super) unsafe fn patch_method(
 fn layout_imp(next: NextMethod) -> Imp {
     type Layout = unsafe extern "C-unwind" fn(*mut AnyObject, Sel);
     let block = RcBlock::new(move |this: *mut AnyObject| {
-        let _guard = window_state(this).map(|_| super::layout_writes::enter_layout_callback());
-        match next {
+        super::layout_writes::with_window_layout(this as usize, || match next {
             NextMethod::Own(original) => unsafe {
                 mem::transmute::<Imp, Layout>(original)(this, sel!(layoutIfNeeded));
             },
             NextMethod::Superclass(superclass) => unsafe {
                 let _: () = msg_send![super(this, superclass), layoutIfNeeded];
             },
-        }
+        });
     });
     unsafe { ffi::imp_implementationWithBlock(RcBlock::as_ptr(&block).cast()) }
 }

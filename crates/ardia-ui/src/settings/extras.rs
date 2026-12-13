@@ -1,3 +1,5 @@
+mod programs;
+
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -979,35 +981,10 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
     {
         top.push(status);
     }
-    if detail.active && !detail.programs.is_empty() {
-        let entry = view
-            .host
-            .plugin_programs()
-            .into_iter()
-            .find(|e| e.plugin == name);
-        let line = entry
-            .as_ref()
-            .map(programs_text)
-            .unwrap_or_else(|| detail.programs.join(", "));
-        let mut programs = row("plugin-programs", &p)
-            .title(if detail.programs.len() == 1 {
-                "Its command"
-            } else {
-                "Its commands"
-            })
-            .description(line);
-        if entry.as_ref().is_some_and(PluginPrograms::can_relink) {
-            programs = programs.child(
-                PushButton::new("plugin-programs-again", "Try Again", &p).on_click(
-                    view.emit.click(Msg::Command(SharedString::from(format!(
-                        "settings:relinkPrograms:{name}"
-                    )))),
-                ),
-            );
-        }
-        top.push(tagged("plugin-programs".into(), programs));
-    }
     let control_plugin = detail.official && name == CONTROL_PLUGIN;
+    if detail.active && !detail.programs.is_empty() {
+        programs::rows(view, name, &detail, &mut top);
+    }
     if control_plugin {
         top.push(tagged(
             "plugin-control-pill".into(),

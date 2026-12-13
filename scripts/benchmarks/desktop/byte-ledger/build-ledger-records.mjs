@@ -2,9 +2,8 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { UBO_ID } from '../ubo-cache.mjs';
+import { UBO_ORIGINS } from '../ubo-cache.mjs';
 
-const extension = `chrome-extension://${UBO_ID}`;
 const urlhausPaths = new Map([
   ['malware-filter.gitlab.io', '/urlhaus-filter/urlhaus-filter-vivaldi-online.txt'],
   ['curbengh.github.io', '/malware-filter/urlhaus-filter-vivaldi-online.txt'],
@@ -36,7 +35,7 @@ function httpTiming(log, capture, legacy) {
         requests.delete(requestId);
         continue;
       }
-      const isExtension = params.initiator === extension;
+      const isExtension = UBO_ORIGINS.has(params.initiator);
       const isSite = hostIsSite(url) || hostIsSite(URL.parse(params.initiator ?? ''));
       const category = isExtension ? 'uBlock Origin' : (isSite && url.pathname.startsWith('/otel/'))
         ? 'ardia.dev telemetry' : isSite ? 'ardia.dev' : params.targetDocument ? 'HTTPS document' : 'other';

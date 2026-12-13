@@ -566,3 +566,64 @@ fn a_stopped_generation_never_puts_its_theme_back() {
     assert!(themes.set_base("p", Some(2), "look", Some(look)));
     assert!(themes.applied().is_some());
 }
+
+#[test]
+fn style_only_themes_follow_the_mode_and_validate_at_the_plugin_boundary() {
+    let spec = json!({
+        "mode":"dark", "metrics":{"rowGap":5}, "type":{"sizes":{"body":14}},
+        "motion":{"responseScale":0.8}, "spacingScale":1.1
+    });
+    let mut declaration = spec.clone();
+    declaration["id"] = json!("density");
+    declaration["name"] = json!("Density");
+    let text = json!({
+        "manifest":3, "id":"density", "name":"Density", "version":"1.0.0",
+        "capabilities":{"theme":true,"uiOverrides":true},
+        "contributes":{"themes":[declaration]}
+    })
+    .to_string();
+    let manifest = super::manifest::parse(&text).unwrap();
+    let overrides = PluginThemes::from_contributions(&manifest.contributions.themes);
+    let themes = Themes::new(Arc::new(|_| {}));
+    assert!(themes.replace("density", None, overrides));
+    assert_eq!(
+        themes.applied(),
+        Some(parse_override(&spec).unwrap().for_mode(true))
+    );
+    assert!(themes.set_dark(false));
+    assert!(themes.applied().is_none());
+    assert!(themes.set_dark(true));
+    assert!(themes.clear("density"));
+    assert!(themes.applied().is_none());
+    for invalid in [
+        json!({"spacingScale":0}),
+        json!({"motion":{"responseScale":0}}),
+        json!({"motion":{"dampingScale":10}}),
+        json!({"motion":{"unknown":1}}),
+        json!({"metrics":{"rowHeight":300}}),
+        json!({"layout":{"hide":["unknown"]}}),
+    ] {
+        assert!(parse_override(&invalid).is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn literal_site_themes_beat_wildcards_in_either_order() {
+    let exact = parse_override(&json!({"spacingScale":1.1})).unwrap();
+    let wildcard = parse_override(&json!({"spacingScale":0.8})).unwrap();
+    let mut themes = PluginThemes::default();
+    themes
+        .sites
+        .push(("example.org".into(), "site".into(), exact.clone()));
+    themes
+        .sites
+        .push(("*.example.org".into(), "all".into(), wildcard.clone()));
+    for _ in 0..2 {
+        assert_eq!(themes.for_host(Some("example.org"), true), vec![&exact]);
+        assert_eq!(
+            themes.for_host(Some("docs.example.org"), true),
+            vec![&wildcard]
+        );
+        themes.sites.reverse();
+    }
+}

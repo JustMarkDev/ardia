@@ -12,17 +12,13 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 pub const SAVE_DELAY: Duration = Duration::from_millis(800);
 pub const COSMETIC_SAVE_DELAY: Duration = Duration::from_secs(10);
 pub const RETRY_DELAY: Duration = Duration::from_secs(5);
 
-pub fn now_ms() -> Millis {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| {
-        Millis::try_from(d.as_millis()).unwrap_or(Millis::MAX)
-    })
-}
+pub use ardia_sync_merge::now_ms;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Interest {

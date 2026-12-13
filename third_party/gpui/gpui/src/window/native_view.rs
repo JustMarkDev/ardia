@@ -35,6 +35,49 @@ pub enum NativeViewInputStep {
     ScrollThrough(Bounds<Pixels>),
 }
 
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeViewDevicePlacement {
+    pub container: [i32; 4],
+    pub view: [i32; 4],
+}
+
+impl NativeViewDevicePlacement {
+    pub fn new(native_view: &PaintNativeView, subtract: fn(i32, i32) -> i32) -> Option<Self> {
+        let bounds = native_view.bounds;
+        let visible = bounds.intersect(&native_view.content_mask.bounds);
+        if visible.is_empty() {
+            return None;
+        }
+        let rect = |bounds: Bounds<ScaledPixels>| {
+            let left = bounds.origin.x.0.round() as i32;
+            let top = bounds.origin.y.0.round() as i32;
+            let right = (bounds.origin.x + bounds.size.width).0.round() as i32;
+            let bottom = (bounds.origin.y + bounds.size.height).0.round() as i32;
+            [left, top, subtract(right, left), subtract(bottom, top)]
+        };
+        let container = rect(visible);
+        if container[2] <= 0 || container[3] <= 0 {
+            return None;
+        }
+        let [x, y, width, height] = rect(bounds);
+        Some(Self {
+            container,
+            view: [
+                subtract(x, container[0]),
+                subtract(y, container[1]),
+                width.max(1),
+                height.max(1),
+            ],
+        })
+    }
+
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        let [left, top, width, height] = self.container;
+        x >= left && y >= top && x < left + width && y < top + height
+    }
+}
+
 impl NativeViewId {
     pub(crate) const LIQUID_GLASS: Self = Self(u64::MAX);
 }

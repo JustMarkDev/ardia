@@ -1,0 +1,378 @@
+#if canImport(UIKit) && canImport(WebKit)
+import ArdiaDesign
+import ArdiaShell
+import Foundation
+import Observation
+import UIKit
+import WebKit
+
+@Observable
+public final class WebSession {
+  public static let applicationName = "Version/26.0 Mobile/15E148 Safari/604.1"
+  public static let shared = WebSession()
+  public static let loadedLimit = 6
+
+  public let snapshots: TabSnapshotStore
+  public let downloads: DownloadCenter
+  public private(set) var liveTabID: String?
+  public private(set) var revision = 0
+  public private(set) var mediaRevision = 0
+
+  @ObservationIgnored public let blocker: ContentBlocker
+  @ObservationIgnored let sessions: SessionStateStore
+  @ObservationIgnored public private(set) var certificateExceptions = CertificateExceptions()
+  @ObservationIgnored public var haptics: Haptics?
+  @ObservationIgnored public var isInspectable = false
+  @ObservationIgnored weak var model: AppModel?
+  @ObservationIgnored private var tabs: [String: WebTab] = [:]
+  @ObservationIgnored private var privateStore: WKWebsiteDataStore?
+  @ObservationIgnored private var nowPlaying: NowPlayingBridge?
+  @ObservationIgnored public var loginVault: any LoginVault = UnconnectedLoginVault()
+  @ObservationIgnored public var summarizer: (any PageSummarizing)?
+  @ObservationIgnored public var sites: SiteStore?
+  @ObservationIgnored public var opensAppLinks: () -> Bool = { false }
+  @ObservationIgnored public internal(set) var neverSave = NeverSaveList()
+  @ObservationIgnored private var pendingSaves: [UUID: PendingSave] = [:]
+  @ObservationIgnored public var background: any BackgroundWork = ImmediateBackgroundWork()
+  @ObservationIgnored private var keptTabIDs: Set<String>?
+  @ObservationIgnored private var warmView: WKWebView?
+  @ObservationIgnored private var warming: Task<Void, Never>?
+  #if canImport(ActivityKit)
+  @ObservationIgnored private let liveActivities = DownloadLiveActivities()
+  #endif
+
+  public init(
+    snapshots: TabSnapshotStore = TabSnapshotStore(),
+    downloads: DownloadCenter = DownloadCenter(),
+    sessions: SessionStateStore = .standard(),
+    blocker: ContentBlocker = ContentBlocker()
+  ) {
+    self.snapshots = snapshots
+    self.downloads = downloads
+    self.sessions = sessions
+    self.blocker = blocker
+    downloads.onFailure = { [weak self] name, reason in
+      self?.model?.toasts.show(.downloadFailed(file: name, detail: reason.detail))
+    }
+    #if canImport(ActivityKit)
+    downloads.observer = liveActivities
+    #endif
+  }
+
+  public func attach(_ model: AppModel) {
+    guard self.model !== model else { return }
+    self.model = model
+    haptics = model.haptics
+    model.selectedTabLoader = { [weak self, weak model] validated in
+      guard let self, let model, let selected = model.selectedTab, let url = NavigationPolicy.pageLink(validated.url) else { return false }
+      self.tab(for: selected).load(url)
+      return true
+    }
+    model.pageCommands = self
+    #if canImport(FoundationModels)
+    if summarizer == nil { summarizer = OnDeviceSummarizer() }
+    #endif
+    if blocker.source is NoContentRules {
+      let bundled = Bundle.main.url(forResource: "ContentRules", withExtension: nil)
+      blocker.source = CoreContentRuleSource(core: model.core, bundledDirectory: bundled) { Self.bundledLists(in: bundled) }
+    }
+    Task { await blocker.refresh(isPrivate: false) }
+  }
+
+  public func tab(for core: CoreTab) -> WebTab {
+    if let existing = tabs[core.id] { return existing }
+    let url = NavigationPolicy.pageLink(core.url)
+    let tab = WebTab(id: core.id, isPrivate: core.isPrivate, url: url, title: core.title, session: self)
+    tabs[core.id] = tab
+    return tab
+  }
+
+  public func existingTab(_ id: String) -> WebTab? { tabs[id] }
+
+  fileprivate func tabs(_ id: String) -> WebTab? { tabs[id] }
+
+  public var liveTab: WebTab? { liveTabID.flatMap { tabs[$0] } }
+
+  @discardableResult
+  public func show(_ core: CoreTab) -> WebTab {
+    let next = tab(for: core)
+    if liveTabID != core.id {
+      liveTab?.park()
+      liveTabID = core.id
+    }
+    next.makeLive()
+    enforceLoadedLimit()
+    prefetchNeighbours(of: core)
+    revision &+= 1
+    return next
+  }
+
+  private func prefetchNeighbours(of core: CoreTab) {
+    guard let tabs = model?.tabs.tabs.filter({ $0.isPrivate == core.isPrivate }), let index = tabs.firstIndex(where: { $0.id == core.id }) else { return }
+    let neighbours = [index - 1, index + 1].filter(tabs.indices.contains).map { tabs[$0].id }
+    snapshots.prefetch(neighbours)
+  }
+
+  public func parkLive() {
+    liveTab?.park()
+  }
+
+  public func sync(with snapshot: CoreTabsSnapshot) {
+    let alive = Set(snapshot.tabs.map(\.id))
+    for (id, tab) in tabs where !alive.contains(id) {
+      tab.discard()
+      tabs[id] = nil
+      snapshots.remove(id)
+      sessions.remove(id)
+      if liveTabID == id { liveTabID = nil }
+    }
+    if !snapshot.tabs.contains(where: \.isPrivate) { endPrivateSession() }
+    guard snapshot.revision > 0 else { return }
+    let kept = Set(snapshot.tabs.filter { !$0.isPrivate }.map(\.id))
+    guard kept != keptTabIDs else { return }
+    keptTabIDs = kept
+    sessions.prune(keeping: kept)
+    snapshots.pruneDisk(keeping: kept)
+  }
+
+  public func didReceiveMemoryWarning() {
+    let playing = playingTab?.id
+    for tab in tabs.values where tab.id != liveTabID && tab.id != playing && tab.webView != nil {
+      tab.unload()
+    }
+    warming?.cancel()
+    warmView = nil
+    snapshots.trimMemory(keeping: Set([liveTabID].compactMap(\.self)))
+  }
+
+  public func sceneDidEnterBackground() {
+    for tab in tabs.values { tab.saveState() }
+    liveTab?.captureSnapshot()
+    let sessions = sessions
+    background.run(named: "ardia.web.sessions") { await sessions.flushed() }
+  }
+
+  public func prewarm(after delay: Duration = .milliseconds(800)) {
+    guard warming == nil, warmView == nil else { return }
+    warming = Task { [weak self] in
+      try? await Task.sleep(for: delay)
+      guard let self, !Task.isCancelled else { return }
+      self.warming = nil
+      guard self.warmView == nil, !self.tabs.values.contains(where: { $0.webView != nil }) else { return }
+      self.warmView = WKWebView(frame: .zero, configuration: self.configuration(isPrivate: false))
+    }
+  }
+
+  func takeWarmView(isPrivate: Bool) -> WKWebView? {
+    warming?.cancel()
+    warming = nil
+    guard !isPrivate, let view = warmView else { return nil }
+    warmView = nil
+    return view
+  }
+
+  public func setInsets(top: CGFloat, bottom: CGFloat) {
+    liveTab?.setInsets(top: top, bottom: bottom)
+  }
+
+  func configuration(isPrivate: Bool) -> WKWebViewConfiguration {
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = isPrivate ? privateDataStore() : .default()
+    configuration.userContentController = WKUserContentController()
+    configuration.applicationNameForUserAgent = Self.applicationName
+    configuration.defaultWebpagePreferences.preferredContentMode = .mobile
+    configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+    configuration.allowsInlineMediaPlayback = true
+    configuration.allowsPictureInPictureMediaPlayback = true
+    configuration.allowsAirPlayForMediaPlayback = true
+    configuration.mediaTypesRequiringUserActionForPlayback = .audio
+    configuration.upgradeKnownHostsToHTTPS = true
+    configuration.preferences.isFraudulentWebsiteWarningEnabled = true
+    configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+    configuration.preferences.isElementFullscreenEnabled = true
+    configuration.dataDetectorTypes = [.phoneNumber, .address, .calendarEvent, .trackingNumber, .flightNumber]
+    return configuration
+  }
+
+  private func privateDataStore() -> WKWebsiteDataStore {
+    if let privateStore { return privateStore }
+    let store = WKWebsiteDataStore.nonPersistent()
+    privateStore = store
+    return store
+  }
+
+  private func endPrivateSession() {
+    sites?.endPrivateBrowsing()
+    guard privateStore != nil else { return }
+    privateStore = nil
+    certificateExceptions.forgetPrivate()
+    snapshots.forgetPrivate()
+    downloads.forgetPrivate()
+  }
+
+  private func enforceLoadedLimit() {
+    let kept = Set([liveTabID, playingTab?.id].compactMap(\.self))
+    let loaded = tabs.values.filter { $0.webView != nil && !kept.contains($0.id) }.sorted { $0.lastShown < $1.lastShown }
+    let excess = loaded.count - (Self.loadedLimit - kept.count)
+    guard excess > 0 else { return }
+    for tab in loaded.prefix(excess) { tab.unload() }
+  }
+
+  func allowCertificate(_ site: UntrustedSite, isPrivate: Bool) {
+    certificateExceptions.allow(site, isPrivate: isPrivate)
+  }
+
+  func pageMoved(_ tab: WebTab) {
+    if tab.id == liveTabID { revision &+= 1 }
+  }
+
+  func pageCommitted(_ tab: WebTab) {
+    if tab.id == liveTabID { revision &+= 1 }
+  }
+
+  func mediaChanged(_ tab: WebTab) {
+    mediaRevision &+= 1
+    if nowPlaying == nil, tab.state.media != nil, !tab.isPrivate { nowPlaying = NowPlayingBridge(session: self) }
+    nowPlaying?.update()
+  }
+
+  func mediaSeeked(_ tab: WebTab) {
+    nowPlaying?.update()
+  }
+
+  public var mediaTab: WebTab? {
+    _ = mediaRevision
+    let shown = tabs.values.filter { $0.state.media != nil && !$0.state.isMiniPlayerDismissed }
+    return shown.filter { !$0.isPrivate && $0.state.media?.state == .playing }.max { $0.lastShown < $1.lastShown }
+      ?? shown.max { $0.lastShown < $1.lastShown }
+  }
+
+  var playingTab: WebTab? {
+    tabs.values.filter { !$0.isPrivate && $0.state.media?.state == .playing }.max { $0.lastShown < $1.lastShown }
+  }
+
+  func openInNewTab(_ url: URL, from tab: WebTab, background: Bool) {
+    guard let model, NavigationPolicy.isWebPage(url) else { return }
+    do {
+      let validated = try model.core.validateExternalUrl(url.absoluteString, source: .page)
+      let previous = model.selectedTab?.id
+      model.openPage(validated, isPrivate: tab.isPrivate)
+      if background, let previous { model.selectTab(id: previous) }
+    } catch {
+      model.toasts.show(.noAppCanOpen())
+    }
+  }
+
+  func closeRequested(_ tab: WebTab) {
+    model?.closeTab(id: tab.id)
+  }
+
+  func openExternal(_ url: URL) {
+    UIApplication.shared.open(url, options: [:]) { [weak self] opened in
+      if !opened { self?.model?.toasts.show(.noAppCanOpen()) }
+    }
+  }
+
+  func copyLink(_ url: URL, isPrivate: Bool) {
+    LinkPasteboard.copy(url, isPrivate: isPrivate)
+    model?.toasts.show(.copiedLink())
+  }
+
+  func share(_ url: URL) {
+    model?.send(.present(.share(url: url.absoluteString)))
+  }
+}
+
+struct PendingSave {
+  let origin: LoginOrigin
+  let username: String
+  let password: String
+  let heldAt: TimeInterval
+}
+
+
+extension WebSession {
+  nonisolated static func bundledLists(in directory: URL?) -> [CoreFilterList] {
+    guard let directory, let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)) else { return [] }
+    return names.filter { $0.hasSuffix(".rules") }.sorted().prefix(64).map { CoreFilterList(id: String($0.dropLast(6)), source: .bundled) }
+  }
+
+  func commitNavigation(_ tab: WebTab, navigationId: UInt64, transition: CoreTransition) {
+    guard let model, let navigation = model.core.navigation, let url = tab.state.url, NavigationPolicy.isWebPage(url) else { return }
+    let commit = CoreNavigationCommit(
+      tabId: tab.id,
+      navigationId: navigationId,
+      url: url.absoluteString,
+      title: tab.state.title,
+      faviconUrl: nil,
+      transition: transition,
+      canGoBack: tab.state.canGoBack,
+      canGoForward: tab.state.canGoForward,
+      committedMs: Int64(Date().timeIntervalSince1970 * 1000)
+    )
+    Task { _ = try? await navigation.commitNavigation(commit) }
+  }
+
+  func holdPendingSave(_ offer: SaveOffer, password: String) {
+    let now = ProcessInfo.processInfo.systemUptime
+    pendingSaves = pendingSaves.filter { now - $0.value.heldAt < LoginArming.keptFor }
+    pendingSaves[offer.id] = PendingSave(origin: offer.origin, username: offer.username, password: password, heldAt: now)
+  }
+
+  func commitPendingSave(_ offer: SaveOffer) {
+    guard let pending = pendingSaves.removeValue(forKey: offer.id),
+      ProcessInfo.processInfo.systemUptime - pending.heldAt < LoginArming.keptFor
+    else { return }
+    let vault = loginVault
+    Task { [weak self] in
+      let saved = await vault.save(origin: pending.origin, username: pending.username, password: pending.password)
+      if saved { self?.haptics?.play(.success) } else { self?.model?.toasts.show(Toast(key: "password-save-failed", title: "Ardia couldn’t save this password.", tone: .warning, outcome: .error)) }
+    }
+  }
+
+  func declinePendingSave(_ offer: SaveOffer) {
+    pendingSaves[offer.id] = nil
+    if !offer.isUpdate { neverSave.add(offer.origin) }
+  }
+
+  func forgetPendingSaves() {
+    pendingSaves.removeAll()
+  }
+}
+
+extension WebSession: PageCommands {
+  private var selected: WebTab? {
+    guard let id = model?.selectedTab?.id else { return liveTab }
+    return tabs(id)
+  }
+
+  public var pageInfo: PageInfo? { selected?.pageInfo }
+  public func find() { selected?.presentFind() }
+  public func reload() { selected?.reload() }
+  public func stop() { selected?.stopLoading() }
+  public func goBack() { selected?.goBack() }
+  public func goForward() { selected?.goForward() }
+
+  public func share() {
+    guard let url = selected?.state.shareableURL else { return }
+    share(url)
+  }
+
+  public func toggleReader() {
+    guard let tab = selected, let model else { return }
+    if tab.state.reader == nil, tab.state.isReadable {
+      tab.showReader()
+      model.present(.reader, from: .reader)
+    } else if model.shell.cover == .reader {
+      model.send(.dismissCover)
+    }
+  }
+
+  public func zoom(_ change: PageZoomChange) { selected?.zoom(change) }
+  public func setDesktopSite(_ enabled: Bool) { selected?.setDesktopSite(enabled) }
+  public func print() { selected?.printPage() }
+  public func summarize() { selected?.summarize() }
+  public var pageHasApp: Bool { selected?.pageApp != nil }
+  public func openInApp() { selected?.openInApp() }
+}
+#endif

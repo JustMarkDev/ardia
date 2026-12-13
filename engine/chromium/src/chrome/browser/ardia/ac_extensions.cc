@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "ardia/core/ac_hooks.h"
 #include "base/files/file_path.h"
 #include "base/functional/callback_helpers.h"
 #include "base/functional/bind.h"
@@ -122,7 +123,9 @@ content::WebContents* PromptTab(Profile* profile) {
   content::WebContents* tab = nullptr;
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
       [&](BrowserWindowInterface* window) {
-        if (window->GetProfile() != profile || !window->GetTabStripModel()) {
+        if (window->GetProfile() != profile || !window->GetTabStripModel() ||
+            (g_ardia_hidden_from_extensions &&
+             g_ardia_hidden_from_extensions(window))) {
           return true;
         }
         tab = window->GetTabStripModel()->GetActiveWebContents();
@@ -335,6 +338,7 @@ using ardia::Call;
 using ardia::Reply;
 
 AC_PROFILE_CALL(ac_extensions_list) {
+  ardia::WatchExtensionActions(call.profile());
   ardia::StateFor<ardia::ExtensionsState>(call.profile())
       .List(call.TakeReply());
 }

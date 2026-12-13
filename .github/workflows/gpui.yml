@@ -584,6 +584,16 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: Exclude the workspace from Windows Defender
+        shell: pwsh
+        run: |
+          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:CARGO_HOME, $env:RUSTUP_HOME, $env:CARGO_TARGET_DIR, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
+          $processes = @("git.exe", "tar.exe", "zstd.exe", "cargo.exe", "rustc.exe", "rustup.exe", "rustdoc.exe", "clippy-driver.exe", "build-script-build.exe", "lld-link.exe", "link.exe", "cl.exe")
+          try {
+            Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
+          } catch {
+            Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
+          }
       - name: Line endings as committed
         run: |
           git config --global core.autocrlf false
@@ -632,6 +642,14 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: Exclude the workspace from Windows Defender
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP) -ExclusionProcess @("git.exe", "tar.exe", "zstd.exe") -ErrorAction Stop
+          } catch {
+            Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
+          }
       - name: Line endings as committed
         run: |
           git config --global core.autocrlf false
@@ -639,14 +657,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Exclude the workspace from Windows Defender
-        shell: pwsh
-        run: |
-          try {
-            Add-MpPreference -ExclusionPath @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP) -ErrorAction Stop
-          } catch {
-            Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
-          }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: gpui-windows-tests

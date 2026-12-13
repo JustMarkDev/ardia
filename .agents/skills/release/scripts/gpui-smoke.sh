@@ -176,11 +176,31 @@ if [ "$new_kind" = gpui ]; then
   item_channel="$(python3 -I "$here/appcast.py" channel "$feed" "$version")" || item_channel=""
   [ "$item_channel" = "$track" ] && ok=1 || ok=0
   check "the GPUI app's appcast item is on the $track channel" "$ok" "${item_channel:-no item}"
-  for installed_as in Ardia.app Netnyahoo.app; do
-    echo "      an install named $installed_as"
-    UPDATE_TEST_INSTALLED_NAME="$installed_as" step update-test.sh "$update_from" "$new" "$feed" "$version" || status=1
-  done
-  step delta-test.sh "$update_from" "$dist" "$version" || status=1
+  if [ "${GPUI_SMOKE_PLAN:-0}" = 1 ]; then
+    for installed_as in Ardia.app Netnyahoo.app; do
+      echo "      an install named $installed_as"
+      UPDATE_TEST_INSTALLED_NAME="$installed_as" step update-test.sh "$update_from" "$new" "$feed" "$version" || status=1
+    done
+    step delta-test.sh "$update_from" "$dist" "$version" || status=1
+  else
+    mkdir -p "$work/parallel-smoke"
+    UPDATE_TEST_INSTALLED_NAME=Ardia.app UPDATE_TEST_BUNDLE_ID=com.ardia.browser.updatetest.ardia step update-test.sh "$update_from" "$new" "$feed" "$version" >"$work/parallel-smoke/ardia.log" 2>&1 &
+    u_ardia=$!
+    UPDATE_TEST_INSTALLED_NAME=Netnyahoo.app UPDATE_TEST_BUNDLE_ID=com.ardia.browser.updatetest.netnyahoo step update-test.sh "$update_from" "$new" "$feed" "$version" >"$work/parallel-smoke/netnyahoo.log" 2>&1 &
+    u_net=$!
+    step delta-test.sh "$update_from" "$dist" "$version" >"$work/parallel-smoke/delta.log" 2>&1 &
+    u_delta=$!
+    u_ardia_rc=0 u_net_rc=0 u_delta_rc=0
+    wait "$u_ardia" || u_ardia_rc=$?
+    wait "$u_net" || u_net_rc=$?
+    wait "$u_delta" || u_delta_rc=$?
+    echo "      an install named Ardia.app"
+    cat "$work/parallel-smoke/ardia.log"
+    echo "      an install named Netnyahoo.app"
+    cat "$work/parallel-smoke/netnyahoo.log"
+    cat "$work/parallel-smoke/delta.log"
+    [ "$u_ardia_rc" = 0 ] && [ "$u_net_rc" = 0 ] && [ "$u_delta_rc" = 0 ] || status=1
+  fi
   react_native=""
   newest_stable_kind=""
   if [ "$previous_kind" = react-native ]; then

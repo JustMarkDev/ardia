@@ -116,6 +116,7 @@ pub(super) struct Outcome {
 struct Tally {
     writes: Writes,
     reported: bool,
+    last_writer: Option<Writer>,
 }
 
 #[derive(Default)]
@@ -124,7 +125,6 @@ pub(super) struct Ledger {
     windows: HashMap<usize, Tally>,
     published_window: Option<usize>,
     published_total: u32,
-    last_writes: Writes,
 }
 
 impl Ledger {
@@ -134,7 +134,6 @@ impl Ledger {
             self.windows.clear();
             self.published_window = None;
             self.published_total = 0;
-            self.last_writes = Writes::default();
         }
     }
 
@@ -155,14 +154,32 @@ impl Ledger {
         }
     }
 
-    pub(super) fn note_exception(&mut self, turn: u64, exception: &str, dirty: &str) {
+    pub(super) fn exception_line(
+        &mut self,
+        turn: u64,
+        target: Option<usize>,
+        exception: &str,
+        dirty: &str,
+    ) -> String {
         self.reset_if_new_turn(turn);
-        crash_note::publish(&self.last_writes.line_with_exception(exception, dirty));
+        let tally = target
+            .or(self.published_window)
+            .and_then(|id| self.windows.get(&id));
+        let writes = tally.map_or_default(|tally| tally.writes);
+        let mut line = writes.line_with_exception(exception, dirty);
+        if let Some(writer) = tally.and_then(|tally| tally.last_writer) {
+            line.push_str(" writer=");
+            line.push_str(writer.name());
+        }
+        line
     }
 
     fn record(&mut self, turn: u64, window: usize, writer: Writer, reentrant: bool) -> Outcome {
         self.reset_if_new_turn(turn);
         let tally = self.windows.entry(window).or_default();
+        if !matches!(writer, Writer::Callback | Writer::AppearanceNotice) {
+            tally.last_writer = Some(writer);
+        }
         let count = tally.writes.count_mut(writer);
         *count = count.saturating_add(1);
         if reentrant {
@@ -173,7 +190,6 @@ impl Ledger {
         if publish {
             self.published_window = Some(window);
             self.published_total = total;
-            self.last_writes = tally.writes;
         }
         let burst = if total > BURST_AFTER && !tally.reported {
             tally.reported = true;
@@ -313,11 +329,13 @@ mod tests {
 
         ledger.note(1, 7, Writer::Callback, true, None);
         ledger.note(1, 7, Writer::TrafficLights, true, None);
-        ledger.note_exception(1, "layout_loop", "titlebar");
+        ledger.note(1, 7, Writer::Callback, true, None);
+        note_many(&mut ledger, 1, 8, Writer::LiquidGlass, 5);
+        crash_note::publish(&ledger.exception_line(1, Some(7), "layout_loop", "titlebar"));
         assert_eq!(
             crash_note::published(),
             Some(
-                "ardia-layout-writes traffic=1 glass=0 effect=0 page=0 appearance=0 appearance_changes=0 callbacks=1 reentrant=2 exc=layout_loop dirty=titlebar"
+                "ardia-layout-writes traffic=1 glass=0 effect=0 page=0 appearance=0 appearance_changes=0 callbacks=2 reentrant=3 exc=layout_loop dirty=titlebar writer=traffic"
                     .to_owned()
             )
         );
@@ -371,7 +389,8 @@ mod tests {
             *all.count_mut(writer) = u32::MAX;
         }
         all.reentrant = u32::MAX;
-        let line = all.line_with_exception("constraints_loop", "bridged_content");
+        let line =
+            all.line_with_exception("constraints_loop", "bridged_content") + " writer=appearance";
         assert!(line.len() < crash_note::NOTE_CAPACITY, "{}", line.len());
     }
 }

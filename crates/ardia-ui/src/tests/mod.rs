@@ -143,6 +143,7 @@ mod space_swipe_top_apps;
 mod split_cases;
 mod split_pane_handle;
 mod split_pane_replace;
+mod split_unsplit_origins;
 mod split_zero_frame;
 mod stepped_folders;
 mod strip_groups;

@@ -7,7 +7,7 @@ import YAML from "yaml";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const WORKFLOWS = join(REPO, ".github/workflows");
-const GITHUB_FREE = new Set(["ubuntu-latest", "ubuntu-24.04", "macos-26", "macos-15", "windows-latest", "windows-11-arm"]);
+const GITHUB_FREE = new Set(["ubuntu-latest", "ubuntu-24.04", "ubuntu-24.04-arm", "macos-26", "macos-15", "windows-latest", "windows-11-arm"]);
 const BLACKSMITH_ALLOWED = {
   "android-release.yml": { release: "blacksmith-16vcpu-ubuntu-2404" },
   "engine-ci.yml": {
@@ -28,13 +28,19 @@ const BLACKSMITH_ALLOWED = {
     windows: "blacksmith-8vcpu-windows-2025",
   },
   "ios.yml": { app: "blacksmith-6vcpu-macos-27", packages: "blacksmith-6vcpu-macos-27" },
+  "mobile-core.yml": {
+    rust: "blacksmith-16vcpu-ubuntu-2404",
+    xcframework: "blacksmith-6vcpu-macos-27",
+    android: "blacksmith-16vcpu-ubuntu-2404",
+  },
   "ios-release.yml": { release: "blacksmith-12vcpu-macos-27" },
-  "linux.yml": { "gpui-x64": "blacksmith-32vcpu-ubuntu-2404" },
-  "windows.yml": { "gpui-x64": "blacksmith-8vcpu-windows-2025" },
+  "linux.yml": { "gpui-x64": ["blacksmith-32vcpu-ubuntu-2404", "blacksmith-32vcpu-ubuntu-2404-arm"] },
+  "windows.yml": { "gpui-x64": "blacksmith-8vcpu-windows-2025", "gpui-arm64-build": "blacksmith-16vcpu-windows-2025" },
   "release.yml": {
     "checks-macos": "blacksmith-6vcpu-macos-27",
     build: "blacksmith-12vcpu-macos-27",
     sign: "blacksmith-6vcpu-macos-27",
+    dmg: "blacksmith-6vcpu-macos-27",
     "gpui-smoke": "blacksmith-6vcpu-macos-26",
     "gpui-update-smoke": "blacksmith-6vcpu-macos-26",
     "intel-build": "blacksmith-12vcpu-macos-27",
@@ -80,12 +86,18 @@ function jobsOf(doc) {
   return Object.entries((doc && doc.jobs) || {});
 }
 
+function allowedLabels(allowed, name, id) {
+  const entry = allowed[name] && allowed[name][id];
+  if (!entry) return [];
+  return Array.isArray(entry) ? entry : [entry];
+}
+
 function policyProblems(entries, allowed = BLACKSMITH_ALLOWED) {
   const problems = [];
   for (const { name, doc } of entries) {
     for (const [id, job] of jobsOf(doc)) {
       for (const label of runnerLabels(job)) {
-        if (GITHUB_FREE.has(label) || (allowed[name] && allowed[name][id] === label)) continue;
+        if (GITHUB_FREE.has(label) || allowedLabels(allowed, name, id).includes(label)) continue;
         problems.push(`${name} job ${id} runs on ${label}: move it to a free GitHub runner (${[...GITHUB_FREE].join(", ")}), or add it to BLACKSMITH_ALLOWED with the reason in the commit and .agents/guides/ci-runners.md`);
       }
     }
@@ -138,11 +150,14 @@ test("every Blacksmith allowlist entry names a job that still runs on that label
   for (const [name, jobs] of Object.entries(BLACKSMITH_ALLOWED)) {
     assert.ok(byName.has(name), `${name} is allowlisted but no longer exists`);
     const doc = byName.get(name);
-    for (const [id, label] of Object.entries(jobs)) {
-      assert.ok(/^blacksmith-/.test(label), `${name} job ${id} is allowlisted for ${label}, which isn't a Blacksmith label`);
+    for (const [id, entry] of Object.entries(jobs)) {
+      const labels = Array.isArray(entry) ? entry : [entry];
       const job = doc.jobs && doc.jobs[id];
       assert.ok(job, `${name} job ${id} is allowlisted but no longer exists`);
-      assert.ok(runnerLabels(job).includes(label), `${name} job ${id} is allowlisted for ${label} but runs on ${runnerLabels(job).join(", ")}: drop its entry`);
+      for (const label of labels) {
+        assert.ok(/^blacksmith-/.test(label), `${name} job ${id} is allowlisted for ${label}, which isn't a Blacksmith label`);
+        assert.ok(runnerLabels(job).includes(label), `${name} job ${id} is allowlisted for ${label} but runs on ${runnerLabels(job).join(", ")}: drop its entry`);
+      }
     }
   }
 });

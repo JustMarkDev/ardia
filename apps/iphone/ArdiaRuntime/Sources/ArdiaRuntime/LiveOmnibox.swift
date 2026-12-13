@@ -1,0 +1,105 @@
+import ArdiaCoreKit
+import ArdiaShell
+import Foundation
+
+public nonisolated final class LiveOmnibox: OmniboxServices {
+  private let runtime: CoreRuntime
+
+  public init(runtime: CoreRuntime) {
+    self.runtime = runtime
+  }
+
+  public var remoteSuggestionsEnabled: Bool { runtime.remoteSuggestionsEnabled }
+
+  public func classify(_ text: String) -> OmniboxInput {
+    guard let client = runtime.client else { return .search(text) }
+    switch client.omnibox.classify(text: text) {
+    case .url(let url): return .url(url)
+    case .search(let query): return .search(query)
+    }
+  }
+
+  public func resolve(_ text: String) -> String {
+    runtime.client?.omnibox.resolve(text: text) ?? ""
+  }
+
+  public func currentEngine() -> OmniboxEngine {
+    guard let engine = runtime.client?.omnibox.currentEngine() else { return OmniboxEngine(id: "google", name: "Google") }
+    return OmniboxEngine(id: engine.id, name: engine.name)
+  }
+
+  public func remoteRequest(_ query: String) -> String? {
+    guard remoteSuggestionsEnabled else { return nil }
+    return runtime.client?.omnibox.remoteRequest(query: query)
+  }
+
+  public func parseRemote(_ body: Data) -> OmniboxRemote {
+    guard let client = runtime.client else { return .none }
+    return CoreMapping.remote(client.omnibox.parseRemote(body: body))
+  }
+
+  public func suggest(_ query: String, options: OmniboxSuggestOptions) async throws(ArdiaShell.CoreError) -> OmniboxResult {
+    guard let client = await runtime.openedClient() else { throw .closed }
+    let mobile = SuggestOptions(
+      limit: min(options.limit, 32),
+      nowMs: options.nowMs,
+      currentTabId: options.currentTabId,
+      currentUrl: options.currentUrl,
+      preventInline: options.preventInline,
+      remote: CoreMapping.remote(options.remote)
+    )
+    do {
+      let result = try await client.suggest(query, options: mobile)
+      return OmniboxResult(items: result.items.map(CoreMapping.suggestion), completion: result.completion)
+    } catch {
+      throw CoreMapping.error(error)
+    }
+  }
+
+  static let searchedRows: UInt32 = 400
+
+  public func idle(limit: Int) async -> OmniboxIdle {
+    var idle = runtime.syncView.map { Self.idle(from: $0, limit: limit) } ?? .empty
+    idle.recentSearches = await recentSearches()
+    return idle
+  }
+
+  func searchedVisits() async -> [SearchHistoryVisit] {
+    guard let client = await runtime.openedClient(), let rows = try? await client.historySummary(limit: Self.searchedRows) else { return [] }
+    return rows.map { SearchHistoryVisit(url: $0.url, lastVisitMs: $0.lastVisitMs) }
+  }
+
+  func recentSearches() async -> [String] {
+    SearchHistoryQuery.recent(await searchedVisits())
+  }
+
+  nonisolated static func idle(from view: SyncView, limit: Int) -> OmniboxIdle {
+    let limit = max(0, min(limit, 64))
+    let profile = view.profiles.first(where: \.isDefault) ?? view.profiles.first
+    let macTabs =
+      profile?.deviceTabs
+      .filter { $0.kind == .mac }
+      .flatMap { device in device.tabs.map { OmniboxMacTab(url: $0.url, title: $0.title, device: device.deviceName) } } ?? []
+    let pins =
+      profile?.pinned.tiles.compactMap { tile -> OmniboxPin? in
+        if let folder = tile.folder {
+          return OmniboxPin(id: tile.tab.key, title: tile.tab.title, kind: .folder(links: folder.map { OmniboxRemoteSite(url: $0.url, title: $0.title) }))
+        }
+        return OmniboxPin(id: tile.tab.key, title: tile.tab.title, kind: .link(url: tile.tab.url))
+      } ?? []
+    return OmniboxIdle(recentSearches: [], macTabs: Array(macTabs.prefix(limit)), pins: Array(pins.prefix(limit)))
+  }
+
+  public func forgetSearch(_ query: String) async throws(ArdiaShell.CoreError) {
+    guard let client = await runtime.openedClient() else { throw .closed }
+    let resolved = client.omnibox.resolve(text: query)
+    var urls = SearchHistoryQuery.urls(matching: query, in: await searchedVisits())
+    if !resolved.isEmpty, !urls.contains(resolved) { urls.append(resolved) }
+    guard !urls.isEmpty else { return }
+    do {
+      _ = try await client.history.deleteUrls(urls: urls, scope: .everywhere)
+    } catch {
+      throw CoreMapping.error(folding: error)
+    }
+  }
+}

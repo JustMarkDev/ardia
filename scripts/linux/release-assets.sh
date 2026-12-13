@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-usage='usage: scripts/linux/release-assets.sh <linux dir> <version>
+usage='usage: scripts/linux/release-assets.sh <linux dir> <version> [--cpu x64|arm64]
 
 Checks that a Linux release build in <linux dir> can ship as <version>: its
 provenance.txt names this commit'"'"'s exact engine and no uncommitted changes,
@@ -19,6 +19,9 @@ the uploads.'
 case "${1:-}" in
   -h|--help) echo "$usage"; exit 0 ;;
 esac
+cpu=x64
+if [ $# -eq 4 ] && [ "$3" = --cpu ]; then cpu=$4; set -- "$1" "$2"; fi
+case $cpu in x64) suffix="" ;; arm64) suffix=-arm64 ;; *) echo "$usage" >&2; exit 64 ;; esac
 [ $# -eq 2 ] || { echo "$usage" >&2; exit 64; }
 linux=$1
 version=$2
@@ -29,14 +32,17 @@ provenance="$linux/provenance.txt"
 [ -f "$provenance" ] || fail "$linux has no provenance.txt"
 grep -q '^engine key [0-9a-f]\{40\} (exact[,)]' "$provenance" && ! grep -q 'uncommitted changes' "$provenance" \
   || fail "$linux is a Linux test build (an inexact engine or uncommitted changes, $provenance), not a release"
-files=("Ardia-$version-linux-x64.tar.xz" "Ardia-$version-linux-x64.AppImage" "ardia-bin-$version.src.tar.gz" "ardia-cli-$version-linux-x64.tar.gz")
-rpm_name="Ardia-$version-linux-x64.rpm"
+files=("Ardia-$version-linux-${cpu}.tar.xz" "Ardia-$version-linux-${cpu}.AppImage" "ardia-bin-$version$suffix.src.tar.gz")
+if [ "$cpu" = x64 ] || ! grep -q '^cli dropped:' "$provenance"; then
+  files+=("ardia-cli-$version-linux-${cpu}.tar.gz")
+fi
+rpm_name="Ardia-$version-linux-${cpu}.rpm"
 rpm_shipped=0
 for format in deb rpm flatpak; do
   if grep -q "^$format dropped" "$provenance"; then
     echo "note: $(grep -m1 "^$format dropped" "$provenance"): the release ships without the .$format" >&2
   else
-    files+=("Ardia-$version-linux-x64.$format")
+    files+=("Ardia-$version-linux-${cpu}.$format")
     [ "$format" != rpm ] || rpm_shipped=1
   fi
 done
@@ -68,12 +74,12 @@ if [ "$rpm_shipped" = 1 ]; then
   case $version in
     *-*) ;;
     *)
-      listing=$(python3 -I "$here/rpm/repodata.py" check --dir "$linux" --version "$version" --sha256 "$signed_digest" --key "$here/rpm/ardia.asc") \
+      listing=$(python3 -I "$here/rpm/repodata.py" check --cpu "$cpu" --dir "$linux" --version "$version" --sha256 "$signed_digest" --key "$here/rpm/ardia.asc") \
         || fail "$linux has no whole, signed dnf and zypper repository for the signed .rpm (above; scripts/linux/rpm/sign-release.sh writes it)"
       pair=$(sed -n 's/^rpm repo \([0-9a-f]\{64\}\) \([0-9a-f]\{64\}\)$/\1 \2/p' "$provenance" | tail -1)
       [ -n "$pair" ] \
         || fail "$provenance has no \"rpm repo <sha256> <sha256>\" line, the repomd.xml and .asc sign-release.sh verified: sign it again with scripts/linux/rpm/sign-release.sh"
-      [ "$pair" = "$(digest_of "$linux/ardia-rpm-repodata-repomd.xml") $(digest_of "$linux/ardia-rpm-repodata-repomd.xml.asc")" ] \
+      [ "$pair" = "$(digest_of "$linux/ardia-rpm${suffix}-repodata-repomd.xml") $(digest_of "$linux/ardia-rpm${suffix}-repodata-repomd.xml.asc")" ] \
         || fail "$linux's ardia-rpm-repodata-repomd.xml and .asc aren't the pair sign-release.sh verified ($provenance): sign it again with scripts/linux/rpm/sign-release.sh"
       while read -r kind value _; do
         [ "$kind" != file ] || repodata+=("$value")

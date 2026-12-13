@@ -1654,3 +1654,199 @@ fn a_keyboard_opened_pill_leaves_the_transport_enabled_for_assistive_tech(cx: &m
         "Pause stays pressable for assistive tech while the slider has focus"
     );
 }
+
+fn pip_video() -> NowPlaying {
+    NowPlaying::sanitized(&serde_json::json!({
+        "title": "Astra 6.3",
+        "artist": "Nerd Snipe",
+        "playbackState": "playing",
+        "position": 3935.0,
+        "duration": 4540.0,
+        "playbackRate": 1.0,
+        "timestamp": now_ms(),
+        "hasVideo": true,
+        "volume": 0.7,
+        "actions": ["play", "pause"],
+        "controllable": true,
+    }))
+    .expect("a video report")
+}
+
+fn pip_calls(browser: &Browser, tab: &TabId) -> usize {
+    browser
+        .host
+        .calls()
+        .iter()
+        .filter(|call| matches!(call, HostCall::Pip(at) if at == tab))
+        .count()
+}
+
+fn set_sidebar_width(browser: &Browser, cx: &mut TestAppContext, width: f32) {
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("sidebarWidth", width),
+            from_sync: false,
+        },
+    );
+    browser.redraw(cx);
+}
+
+#[gpui::test]
+fn hovering_remaining_time_on_a_pip_video_never_overlaps_or_blocks_exit_pip(
+    cx: &mut TestAppContext,
+) {
+    for sidebar_width in [
+        ardia_theme::layout::DEFAULT_SIDEBAR_WIDTH,
+        ardia_theme::layout::SIDEBAR_MIN_WIDTH,
+    ] {
+        let _clock = super::support::SteppedClock::start();
+        let browser = Browser::open(cx);
+        set_sidebar_width(&browser, cx, sidebar_width);
+        let tab = playing_in_background(cx, &browser, 1, |_| None).remove(0);
+        browser
+            .host
+            .set_now_playing(&tab, Some(pip_video()), now_ms());
+        browser.host.set_media_pip_open(&tab, true);
+        browser.redraw(cx);
+
+        let key = player_key(&browser);
+        let rest = browser.bounds(cx, "sidebar-player").expect("card");
+        assert!(near(height(rest), ROW_HEIGHT));
+        let rest_nodes = super::a11y_scenes::tree(cx, browser.handle.into());
+        assert!(
+            rest_nodes
+                .iter()
+                .any(|node| node.label.ends_with(" left") && node.presses),
+            "width {sidebar_width}: resting card shows remaining time"
+        );
+
+        let remaining_area = gpui::point(rest.right() - gpui::px(16.0), rest.center().y);
+        move_pointer(&browser, cx, remaining_area);
+        step_frames(&browser, cx, 25);
+
+        let expanded = browser.bounds(cx, "sidebar-player").expect("expanded card");
+        assert!(near(height(expanded), EXPANDED_HEIGHT));
+        let hovered_nodes = super::a11y_scenes::tree(cx, browser.handle.into());
+        assert!(
+            !hovered_nodes
+                .iter()
+                .any(|node| node.label.ends_with(" left")),
+            "width {sidebar_width}: remaining time must not stay mounted over the expanded controls"
+        );
+
+        let pip = browser
+            .bounds(cx, leaked(format!("{key}:pip")))
+            .expect("Exit PiP");
+        let ahead = browser
+            .bounds(cx, leaked(format!("{key}:ahead")))
+            .expect("ahead");
+        assert!(
+            ahead.right() <= pip.left() + gpui::px(0.5),
+            "width {sidebar_width}: ahead {ahead:?} overlaps Exit PiP {pip:?}"
+        );
+        assert!(
+            pip.right() <= expanded.right() - gpui::px(6.0),
+            "width {sidebar_width}: Exit PiP {pip:?} loses right inset inside card {expanded:?}"
+        );
+
+        let before_clicks = pip_calls(&browser, &tab);
+        browser.click_at(cx, pip.center());
+        assert_eq!(
+            pip_calls(&browser, &tab),
+            before_clicks + 1,
+            "width {sidebar_width}: clicking Exit PiP after hovering remaining time must toggle PiP"
+        );
+
+        move_pointer(&browser, cx, gpui::point(gpui::px(700.0), gpui::px(80.0)));
+        wait_past_collapse(&browser, cx);
+        let collapsed = browser.bounds(cx, "sidebar-player").expect("collapsed");
+        assert!(near(height(collapsed), ROW_HEIGHT));
+        let collapsed_nodes = super::a11y_scenes::tree(cx, browser.handle.into());
+        assert!(
+            collapsed_nodes
+                .iter()
+                .any(|node| node.label.ends_with(" left") && node.presses),
+            "width {sidebar_width}: remaining time returns at rest"
+        );
+
+        move_pointer(&browser, cx, collapsed.center());
+        step_frames(&browser, cx, 9);
+        let mid_pip = browser
+            .bounds(cx, leaked(format!("{key}:pip")))
+            .expect("mid-expand Exit PiP");
+        move_pointer(&browser, cx, mid_pip.center());
+        step_frames(&browser, cx, 16);
+        let mid_nodes = super::a11y_scenes::tree(cx, browser.handle.into());
+        assert!(
+            !mid_nodes.iter().any(|node| node.label.ends_with(" left")),
+            "width {sidebar_width}: moving onto Exit PiP mid-expand must never snap remaining time back"
+        );
+        let before_mid_click = pip_calls(&browser, &tab);
+        let settled_pip = browser
+            .bounds(cx, leaked(format!("{key}:pip")))
+            .expect("settled Exit PiP");
+        browser.click_at(cx, settled_pip.center());
+        assert_eq!(
+            pip_calls(&browser, &tab),
+            before_mid_click + 1,
+            "width {sidebar_width}: Exit PiP stays clickable after moving onto it mid-expand"
+        );
+    }
+}
+
+#[gpui::test]
+fn narrow_sidebar_media_controls_fit_without_overlapping_exit_pip(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
+    let browser = Browser::open(cx);
+    set_sidebar_width(&browser, cx, ardia_theme::layout::SIDEBAR_MIN_WIDTH);
+    let tab = playing_in_background(cx, &browser, 1, |_| None).remove(0);
+    browser
+        .host
+        .set_now_playing(&tab, Some(pip_video()), now_ms());
+    browser.host.set_media_pip_open(&tab, true);
+    browser.redraw(cx);
+
+    let rest = browser.bounds(cx, "sidebar-player").expect("card");
+    hover(&browser, cx, rest.center());
+    let card = browser.bounds(cx, "sidebar-player").expect("expanded");
+    let key = player_key(&browser);
+    let vol = volume_pill(&browser, cx);
+    let back = browser
+        .bounds(cx, leaked(format!("{key}:back")))
+        .expect("back");
+    let play = browser
+        .bounds(cx, leaked(format!("{key}:play:true")))
+        .expect("play");
+    let ahead = browser
+        .bounds(cx, leaked(format!("{key}:ahead")))
+        .expect("ahead");
+    let pip = browser
+        .bounds(cx, leaked(format!("{key}:pip")))
+        .expect("pip");
+
+    assert!(
+        vol.left() >= card.left() + gpui::px(6.0),
+        "volume {vol:?} loses left inset inside {card:?}"
+    );
+    assert!(
+        vol.right() <= back.left() + gpui::px(0.5),
+        "volume {vol:?} overlaps back {back:?}"
+    );
+    assert!(
+        back.right() <= play.left() + gpui::px(0.5),
+        "back {back:?} overlaps play {play:?}"
+    );
+    assert!(
+        play.right() <= ahead.left() + gpui::px(0.5),
+        "play {play:?} overlaps ahead {ahead:?}"
+    );
+    assert!(
+        ahead.right() <= pip.left() + gpui::px(0.5),
+        "ahead {ahead:?} overlaps pip {pip:?}"
+    );
+    assert!(
+        pip.right() <= card.right() - gpui::px(6.0),
+        "pip {pip:?} loses right inset inside {card:?}"
+    );
+}

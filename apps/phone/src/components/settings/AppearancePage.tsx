@@ -140,7 +140,7 @@ function BarTintGroup() {
   const choice = usePreferences((p) => p.barTint);
   const tintsMenu = usePreferences((p) => p.tintsNewTabMenu);
   return (
-    <Group footer={BAR_TINT_WORDS.footer}>
+    <Group footer={materialYouOffered() ? "Uses the current Space’s color for the bar or the new tab button. The start page already uses that color." : BAR_TINT_WORDS.footer}>
       <PickerRow title={BAR_TINT_WORDS.title} options={BAR_TINT_OPTIONS} selected={choice} divider onSelect={setBarTint} />
       <ToggleRow title={PLUS_MENU_TINT_WORDS.title} value={tintsMenu} onChange={setTintsNewTabMenu} />
     </Group>
@@ -150,7 +150,7 @@ function BarTintGroup() {
 function AndroidInterfaceStyles({ material, selectedRef, onMaterialYou }: { material: boolean; selectedRef: Ref<ViewInstance>; onMaterialYou: (value: boolean) => void }) {
   const interfaceStyle = usePreferences((p) => p.interfaceStyle);
   const stacks = androidInterfaceStylesStack(useWindowDimensions().fontScale, settingsLayout.accessibilityFontScale);
-  const selected = selectedAndroidInterfaceStyle(material, interfaceStyle);
+  const selected = selectedAndroidInterfaceStyle(material);
   const select = (choice: AndroidInterfaceStyle) => {
     const next = androidInterfaceStyleChange({ material, interfaceStyle }, choice);
     if (!next) return;
@@ -171,7 +171,7 @@ function AndroidInterfaceStyles({ material, selectedRef, onMaterialYou }: { mate
 function InterfaceSpecimen({ choice, selected, stacked, selectedRef, onPress }: { choice: AndroidInterfaceStyle; selected: boolean; stacked: boolean; selectedRef?: Ref<ViewInstance>; onPress: () => void }) {
   const theme = useTheme();
   const material = choice === "material";
-  const label = material ? "Material 3" : INTERFACE_STYLE_NAMES[choice];
+  const label = material ? "Material 3" : INTERFACE_STYLE_NAMES.classic;
   return (
     <Press
       kind="text"

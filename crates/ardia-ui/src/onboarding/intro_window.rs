@@ -9,16 +9,21 @@ use gpui::{
     prelude::*,
 };
 
+use ardia_theme::layout::{CARD_INSET, DEFAULT_WINDOW_CORNER_RADIUS};
+
 use super::intro;
-use crate::host::{OnboardingRecord, UiHost, UtilityWindowKind};
+use super::mock::{STRIP_H, frame_lights};
+use crate::host::UiHost;
 use crate::look::system_dark;
 
 pub const APPEAR_IN: f32 = 0.5;
-pub const BOOM_FADE: f32 = 0.45;
 pub const READY_LIMIT: Duration = Duration::from_millis(2500);
-pub const BOOM_LIMIT: Duration = Duration::from_millis(9000);
 pub const CARD_AFTER_WINDOW: Duration = Duration::from_millis(300);
+const PREPARE_PICKER: f32 = 1.1;
+const LANDING: f32 = 1.24;
+const LANDED: f32 = 0.75;
 pub const HANDOFF: f32 = 0.4;
+const DUSK_REVEAL: f32 = 1.05;
 pub const SKIP_FADE: f32 = 0.25;
 pub const COVER_DEADLINE: Duration = Duration::from_millis(15000);
 pub const TICK_AT_MOST: Duration = Duration::from_millis(100);
@@ -28,7 +33,6 @@ pub const TICK_AT_LEAST: Duration = Duration::from_millis(4);
 pub enum Exit {
     Timed,
     Skipped(Instant),
-    Boom(Instant),
 }
 
 pub struct Poster {
@@ -90,28 +94,112 @@ pub fn ease_in_out_quad(t: f32) -> f32 {
     }
 }
 
-pub fn ease_in_quad(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t
-}
-
 pub fn handoff_curve(t: f32) -> f32 {
     ardia_theme::motion::CubicBezier::new(0.37, 0.0, 0.63, 1.0).ease(f64::from(t.clamp(0.0, 1.0)))
         as f32
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct BrowserFrame {
+    pub bounds: gpui::Bounds<gpui::Pixels>,
+    pub display: gpui::DisplayId,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LandingFrame {
+    pub bounds: gpui::Bounds<gpui::Pixels>,
+    pub scale: f32,
+    pub tint: [gpui::Hsla; 2],
+}
+
+pub(super) type LandingTarget = std::rc::Rc<std::cell::Cell<Option<LandingFrame>>>;
+
+fn picker_frame(cx: &App) -> Option<LandingFrame> {
+    cx.windows().into_iter().find_map(|handle| {
+        let view = handle
+            .downcast::<super::OnboardingWindowView>()?
+            .read(cx)
+            .ok()?;
+        view.stage.landing.get()
+    })
+}
+
+pub(crate) fn browser_frame(host: &dyn UiHost, cx: &mut App) -> Option<BrowserFrame> {
+    let state = host.store().snapshot();
+    let handle = crate::window::WindowRegistry::get(state.main_window_for(None)?, cx)?;
+    handle
+        .update(cx, |_, window, cx| {
+            let bounds = window.bounds();
+            if bounds.size.width <= gpui::px(0.) || bounds.size.height <= gpui::px(0.) {
+                return None;
+            }
+            Some(BrowserFrame {
+                bounds,
+                display: window.display(cx)?.id(),
+            })
+        })
+        .ok()
+        .flatten()
+}
+
+fn landing_opacity(progress: f32) -> f32 {
+    1.0 - handoff_curve((progress - LANDED) / (1. - LANDED))
+}
+
+fn landing_progress(progress: f32) -> f32 {
+    handoff_curve((progress - 0.16) / (LANDED - 0.16))
+}
+
+fn frame_reveal(progress: f32) -> f32 {
+    handoff_curve(progress / 0.20)
+}
+
+fn landing_bounds(
+    size: gpui::Size<gpui::Pixels>,
+    target: gpui::Bounds<gpui::Pixels>,
+    t: f32,
+) -> gpui::Bounds<gpui::Pixels> {
+    let p = landing_progress(t);
+    gpui::Bounds::new(
+        target.origin * p,
+        gpui::size(
+            size.width + (target.size.width - size.width) * p,
+            size.height + (target.size.height - size.height) * p,
+        ),
+    )
+}
+
+fn window_frame(
+    browser: LandingFrame,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    reveal: f32,
+    scale: f32,
+) -> gpui::Div {
+    div()
+        .absolute()
+        .left(bounds.left())
+        .top(bounds.top())
+        .w(bounds.size.width)
+        .h(bounds.size.height)
+        .rounded(gpui::px(DEFAULT_WINDOW_CORNER_RADIUS * scale * reveal))
+        .bg(gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(browser.tint[0], 0.),
+            gpui::linear_color_stop(browser.tint[1], 1.),
+        ))
+        .child(frame_lights(scale).opacity(handoff_curve((reveal - 0.4) / 0.6)))
+}
+
 pub struct IntroWindowView {
+    browser: Option<LandingFrame>,
     host: Arc<dyn UiHost>,
     focus: FocusHandle,
     night: bool,
-    creeper: bool,
     view: Option<NativeView>,
     created: Instant,
     began: Option<Instant>,
     ready_at: Option<Instant>,
     exit: Option<Exit>,
-    exit_started: bool,
-    handed_off: Option<Instant>,
     finished: Option<Instant>,
     was_active: bool,
     handed_over: bool,
@@ -129,11 +217,13 @@ impl IntroWindowView {
     pub fn new(host: Arc<dyn UiHost>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         host.cover_screen(window);
         let night = system_dark(window.appearance());
-        let creeper = night;
-        let view = host.open_meadow(night, creeper).and_then(|handle| {
+        let view = host.open_meadow(night, false).and_then(|handle| {
             let raw = NonNull::new(handle.0)?;
             unsafe { NativeView::new(raw, window, cx) }.ok()
         });
+        if let Some(view) = &view {
+            view.set_scales_by_layer(true);
+        }
         if !night {
             host.set_meadow_alpha(0.0);
         }
@@ -159,17 +249,15 @@ impl IntroWindowView {
             }
         });
         IntroWindowView {
+            browser: None,
             host,
             focus,
             night,
-            creeper,
             view,
             created: cx.background_executor().now(),
             began: None,
             ready_at: None,
             exit: None,
-            exit_started: false,
-            handed_off: None,
             finished: None,
             was_active: host_active,
             handed_over: false,
@@ -192,22 +280,20 @@ impl IntroWindowView {
         }
         match self.began {
             None => due.push(self.created + READY_LIMIT),
-            Some(began) if self.exit.is_none() => due.push(if self.creeper {
-                began + BOOM_LIMIT
-            } else {
-                began + Duration::from_secs_f32(intro::exit_at())
-            }),
+            Some(began) if self.exit.is_none() => {
+                let prepare = began + Duration::from_secs_f32(intro::exit_at() - PREPARE_PICKER);
+                if now < prepare {
+                    due.push(prepare);
+                }
+                due.push(began + Duration::from_secs_f32(intro::exit_at()));
+            }
             Some(_) => {}
-        }
-        if let Some(at) = self.handed_off {
-            due.push(at + CARD_AFTER_WINDOW);
         }
         match (self.exit, self.began) {
             (Some(Exit::Timed), Some(began)) => {
-                due.push(began + Duration::from_secs_f32(intro::exit_at() + intro::EXIT));
+                due.push(began + Duration::from_secs_f32(intro::exit_at() + self.exit_duration()));
             }
             (Some(Exit::Skipped(at)), _) => due.push(at + Duration::from_secs_f32(SKIP_FADE)),
-            (Some(Exit::Boom(at)), _) => due.push(at + Duration::from_secs_f32(BOOM_FADE)),
             _ => {}
         }
         let next = due
@@ -216,6 +302,14 @@ impl IntroWindowView {
             .min()
             .unwrap_or(TICK_AT_MOST);
         Some(next.clamp(TICK_AT_LEAST, TICK_AT_MOST))
+    }
+
+    fn exit_duration(&self) -> f32 {
+        if self.browser.is_some() {
+            LANDING
+        } else {
+            intro::EXIT
+        }
     }
 
     pub fn exit(&self) -> Option<Exit> {
@@ -244,36 +338,13 @@ impl IntroWindowView {
         ardia_telemetry::counts::count("intros_skipped");
         self.host
             .intro_music(crate::host::IntroMusicCommand::Stop { fade: 0.35 });
-        self.start_exit(now);
-    }
-
-    fn boom(&mut self, now: Instant) {
-        if self.exit.is_some() || self.finished.is_some() {
-            return;
-        }
-        self.exit = Some(Exit::Boom(now));
-        self.start_exit(now);
-    }
-
-    fn start_exit(&mut self, now: Instant) {
-        if self.exit_started {
-            return;
-        }
-        self.exit_started = true;
-        self.handed_off = Some(now);
     }
 
     fn hand_off(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.handed_over, true) {
             return;
         }
-        self.host.save_onboarding(OnboardingRecord {
-            completed: false,
-            step: Some("source".to_owned()),
-            source: None,
-            preset: Some("dia".to_owned()),
-        });
-        self.host.open_utility_window(UtilityWindowKind::Onboarding);
+        self.host.open_onboarding_picker();
         cx.notify();
     }
 
@@ -282,87 +353,89 @@ impl IntroWindowView {
         now: Instant,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<f32> {
+    ) -> Option<(f32, f32)> {
         let active = self.host.app_active();
         if self.was_active && !active {
             self.skip(now);
         }
         self.was_active |= active;
         for event in self.host.meadow_events() {
-            match event.as_str() {
-                "ready" => {
-                    self.ready_at.get_or_insert(now);
-                    self.begin(now);
-                }
-                "boom" if self.creeper => self.boom(now),
-                _ => {}
+            if event == "ready" && self.exit.is_none() {
+                self.ready_at.get_or_insert(now);
+                self.begin(now);
             }
         }
-        if self.began.is_none() && now.duration_since(self.created) >= READY_LIMIT {
+        if self.began.is_none()
+            && self.exit.is_none()
+            && now.duration_since(self.created) >= READY_LIMIT
+        {
             self.begin(self.created + READY_LIMIT);
         }
-        let began = self.began?;
+        let began = self.began.or(match self.exit {
+            Some(Exit::Skipped(at)) => Some(at),
+            _ => None,
+        })?;
         let elapsed = now.duration_since(began).as_secs_f32();
-        if self.exit.is_none() {
-            if self.creeper {
-                if now.duration_since(began) >= BOOM_LIMIT {
-                    self.boom(now);
-                }
-            } else if elapsed >= intro::exit_at() {
-                self.exit = Some(Exit::Timed);
-                self.start_exit(now);
+        let skipped = matches!(self.exit, Some(Exit::Skipped(_)));
+        let deadline = now.duration_since(self.created) >= COVER_DEADLINE;
+        if !self.handed_over
+            && (deadline || skipped || elapsed >= intro::exit_at() - PREPARE_PICKER)
+        {
+            if deadline {
+                ardia_telemetry::counts::add_for(
+                    self.consent.as_ref(),
+                    "intros_deadline_handoffs",
+                    1,
+                );
+            }
+            if browser_frame(self.host.as_ref(), cx).is_some()
+                || deadline
+                || skipped
+                || elapsed >= intro::exit_at() + CARD_AFTER_WINDOW.as_secs_f32()
+            {
+                self.hand_off(cx);
             }
         }
+        if self.exit.is_none() && elapsed >= intro::exit_at() {
+            self.browser = picker_frame(cx);
+            self.exit = Some(Exit::Timed);
+        }
         let appear = ease_out_cubic(elapsed / APPEAR_IN);
-        let (fade, done) = match self.exit {
+        let (progress, fade) = match self.exit {
             Some(Exit::Timed) => {
-                let t = (elapsed - intro::exit_at()) / intro::EXIT;
-                (ease_in_out_quad(t), t >= 1.0)
+                let t = (elapsed - intro::exit_at()) / self.exit_duration();
+                (t, ease_in_out_quad(t))
             }
             Some(Exit::Skipped(at)) => {
                 let t = now.duration_since(at).as_secs_f32() / SKIP_FADE;
-                (ease_out_cubic(t), t >= 1.0)
+                (t, ease_out_cubic(t))
             }
-            Some(Exit::Boom(at)) => {
-                let t = now.duration_since(at).as_secs_f32() / BOOM_FADE;
-                (ease_in_quad(t), t >= 1.0)
-            }
-            None => (0.0, false),
+            None => (0.0, 0.0),
         };
-        if let Some(at) = self.handed_off
-            && now.duration_since(at) >= CARD_AFTER_WINDOW
-        {
-            self.handed_off = None;
-            self.hand_off(cx);
-        }
-        if !self.handed_over && now.duration_since(self.created) >= COVER_DEADLINE {
-            ardia_telemetry::counts::add_for(self.consent.as_ref(), "intros_deadline_handoffs", 1);
-            if self.exit.is_none() {
-                self.exit = Some(Exit::Skipped(now));
-                self.host
-                    .intro_music(crate::host::IntroMusicCommand::Stop { fade: 0.35 });
-            }
-            self.exit_started = true;
-            self.handed_off = None;
-            self.hand_off(cx);
-        }
-        if done && self.finished.is_none() {
+        if progress >= 1.0 && self.finished.is_none() {
             if !matches!(self.exit, Some(Exit::Skipped(_))) {
                 ardia_telemetry::counts::add_for(self.consent.as_ref(), "intros_finished", 1);
             }
             self.finished = Some(now);
         }
-        if self.finished.is_some() && self.handed_off.is_none() {
+        if self.finished.is_some() && self.handed_over {
             self.host.close_meadow();
             window.remove_window();
             return None;
         }
         let ready = self.ready_at.map_or(0.0, |at| {
-            handoff_curve(now.duration_since(at).as_secs_f32() / HANDOFF)
+            let duration = if self.night { DUSK_REVEAL } else { HANDOFF };
+            handoff_curve(now.duration_since(at).as_secs_f32() / duration)
         });
-        let opacity = appear * (1.0 - fade);
-        self.host.set_meadow_alpha(f64::from(ready * opacity));
-        Some(opacity)
+        let opacity = if skipped {
+            1.0 - fade
+        } else if self.browser.is_some() {
+            landing_opacity(progress)
+        } else {
+            appear * (1.0 - fade)
+        };
+        self.host.set_meadow_alpha(f64::from(ready));
+        Some((opacity, if skipped { 0. } else { progress }))
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -376,17 +449,57 @@ impl IntroWindowView {
 impl Render for IntroWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = cx.background_executor().now();
-        window.request_animation_frame();
-        let opacity = self.presence(now, window, cx).unwrap_or(0.0);
+        let presence = self.presence(now, window, cx);
+        if self.finished.is_some() && self.handed_over {
+            return div().id("intro-window");
+        }
+        if self.handed_over {
+            window.request_interactive_frame();
+        } else {
+            window.request_animation_frame();
+        }
+        let (opacity, progress) = presence.unwrap_or((1.0, 0.0));
         let size = window.viewport_size();
+        let bounds = self
+            .browser
+            .map_or(gpui::Bounds::new(Default::default(), size), |browser| {
+                landing_bounds(size, browser.bounds, progress)
+            });
+        let reveal = if self.browser.is_some() {
+            frame_reveal(progress)
+        } else {
+            0.
+        };
+        let scale = self
+            .browser
+            .map_or(1., |b| 1. + (b.scale - 1.) * landing_progress(progress));
+        let inset = gpui::px(CARD_INSET * scale * reveal);
+        let title = gpui::px(STRIP_H * scale * reveal);
+        let sx = (bounds.size.width - inset * 2.) / size.width.max(gpui::px(1.0));
+        let sy = (bounds.size.height - title - inset) / size.height.max(gpui::px(1.0));
+        let offset =
+            bounds.center() - gpui::point(size.width * 0.5, (size.height - title + inset) * 0.5);
+        let radius = gpui::px(
+            (DEFAULT_WINDOW_CORNER_RADIUS - CARD_INSET) * scale * reveal / sx.min(sy).max(0.01),
+        );
+        if let Some(view) = &self.view {
+            window.set_native_view_corner_radius(view, radius);
+            window.set_native_view_hole_radius(view, radius);
+        }
         let aspect = f32::from(size.width) / f32::from(size.height).max(1.0);
         let background = if self.night {
             gpui::black()
         } else {
             gpui::white()
         };
-        let poster = (!self.night).then(|| {
+        let poster = (!self.night && (progress <= 0.0 || self.ready_at.is_none())).then(|| {
             let index = nearest_poster(aspect);
+            if progress > 0.0 && self.browser.is_some() {
+                return img(poster_image(index))
+                    .size_full()
+                    .object_fit(gpui::ObjectFit::Cover)
+                    .rounded(radius);
+            }
             let p = &DAWN[index];
             let width = f32::from(size.width).max(f32::from(size.height) * p.aspect);
             let height = width / p.aspect;
@@ -404,14 +517,27 @@ impl Render for IntroWindowView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
-            .relative()
-            .bg(background)
             .opacity(opacity)
-            .children(poster)
             .children(
-                self.view
-                    .clone()
-                    .map(|view| div().absolute().inset_0().child(view)),
+                self.browser
+                    .filter(|_| reveal > 0. && progress < LANDED)
+                    .map(|browser| window_frame(browser, bounds, reveal, scale)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .size_full()
+                    .left(offset.x)
+                    .top(offset.y)
+                    .scale_xy(sx, sy)
+                    .rounded(radius)
+                    .bg(background)
+                    .children(poster)
+                    .children(
+                        self.view
+                            .clone()
+                            .map(|view| div().absolute().inset_0().child(view)),
+                    ),
             )
     }
 }
@@ -430,7 +556,7 @@ pub fn intro_options(cx: &App) -> WindowOptions {
             appears_transparent: true,
             traffic_light_position: Some(gpui::point(gpui::px(-200.), gpui::px(-200.))),
         }),
-        window_background: WindowBackgroundAppearance::Opaque,
+        window_background: WindowBackgroundAppearance::Transparent,
         focus: true,
         show: true,
         kind: WindowKind::PopUp,
@@ -451,6 +577,85 @@ pub fn open(host: Arc<dyn UiHost>, cx: &mut App) -> anyhow::Result<AnyWindowHand
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host::UtilityWindowKind;
+
+    #[test]
+    fn the_picker_is_revealed_once_as_the_scene_settles() {
+        assert_eq!(landing_progress(0.16), 0.);
+        assert!(frame_reveal(0.2) > 0.9);
+        assert_eq!(frame_reveal(0.3), 1.);
+        assert_eq!(landing_opacity(LANDED), 1.);
+        assert_eq!(landing_progress(LANDED), 1.);
+        assert!(landing_progress(0.4) > 0.);
+        assert!(landing_opacity(0.9) > 0.);
+        assert_eq!(landing_opacity(1.), 0.);
+        for tick in 1..=100 {
+            let t = tick as f32 / 100.;
+            assert!(landing_opacity(t) <= landing_opacity(t - 0.01));
+        }
+    }
+
+    #[test]
+    fn the_intro_lands_on_all_four_browser_edges_before_it_fades_out() {
+        use gpui::{Bounds, point, px, size};
+        let screen = size(px(1512.), px(982.));
+        let target = Bounds::new(point(px(101.), px(56.)), size(px(1150.), px(820.)));
+        let start = landing_bounds(screen, target, 0.);
+        assert_eq!(start, Bounds::new(Default::default(), screen));
+        let mut previous = start;
+        for tick in 1..=100 {
+            let frame = landing_bounds(screen, target, tick as f32 / 100.);
+            assert!(frame.left() >= previous.left() && frame.top() >= previous.top());
+            assert!(frame.right() <= previous.right() && frame.bottom() <= previous.bottom());
+            previous = frame;
+        }
+        assert_eq!(landing_bounds(screen, target, 0.9), target);
+        assert_eq!(previous, target);
+    }
+
+    #[gpui::test]
+    fn onboarding_and_the_intro_share_the_live_browser_frame(cx: &mut gpui::TestAppContext) {
+        let browser = crate::tests::support::Browser::open(cx);
+        let host: Arc<dyn UiHost> = browser.host.clone();
+        let expected = browser
+            .handle
+            .update(cx, |_, window, _| window.bounds())
+            .unwrap();
+        let target = cx.update(|cx| browser_frame(host.as_ref(), cx)).unwrap();
+        assert_eq!(target.bounds, expected);
+        let onboarding = cx
+            .update(|cx| crate::open_onboarding_picker(host, cx))
+            .unwrap()
+            .downcast::<crate::onboarding::OnboardingWindowView>()
+            .unwrap();
+        let step = onboarding
+            .update(cx, |view, _, _| {
+                let first = view.overlay.frame(crate::sidebar::motion_clock::now());
+                assert_eq!(first.card_rise, 0.);
+                assert_eq!(first.card_scale, 1.);
+                assert!(!first.moving);
+                view.step()
+            })
+            .unwrap();
+        assert_eq!(step, crate::onboarding::Step::Source);
+        let actual = onboarding
+            .update(cx, |_, window, _| window.bounds())
+            .unwrap();
+        assert_eq!(actual, expected);
+        cx.run_until_parked();
+        let target = cx
+            .update(|cx| picker_frame(cx))
+            .expect("the source page reports its frame");
+        assert!(target.bounds.left() > actual.left());
+        assert!(target.bounds.right() < actual.right());
+        assert!(target.bounds.top() > actual.top());
+        assert!(target.bounds.bottom() < actual.bottom());
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        let settled = cx.update(|cx| picker_frame(cx)).unwrap();
+        assert_eq!(target.bounds, settled.bounds);
+        assert_eq!(target.scale, settled.scale);
+    }
 
     #[test]
     fn posters_follow_the_screen_shape() {
@@ -517,7 +722,6 @@ mod tests {
     fn exit_curves_end_where_they_should() {
         assert_eq!(ease_out_cubic(1.0), 1.0);
         assert_eq!(ease_in_out_quad(0.5), 0.5);
-        assert_eq!(ease_in_quad(1.0), 1.0);
         assert!((handoff_curve(1.0) - 1.0).abs() < 1e-4);
     }
 }

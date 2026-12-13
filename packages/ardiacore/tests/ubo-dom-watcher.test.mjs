@@ -11,6 +11,7 @@ import { dumpDom, dumpEnd, QUIET_CHROME_FLAGS } from "./headless-dom.mjs";
 
 const UBO_SCRIPT = fileURLToPath(new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url));
 const UBO_SOURCE = readFileSync(UBO_SCRIPT, "utf8");
+const UBO_REPO = /^UBO_REPO="([^"]+)"/m.exec(UBO_SOURCE)?.[1] ?? "imputnet/uBlock";
 const UBO_VERSION = /^UBO_VERSION="([^"]+)"/m.exec(UBO_SOURCE)[1];
 const UBO_SHA256 = /^UBO_SHA256="([0-9a-f]{64})"/m.exec(UBO_SOURCE)[1];
 const UBO_CACHE = fileURLToPath(new URL("../../../apps/browser/node_modules/.cache/ublock/", import.meta.url));
@@ -21,7 +22,7 @@ async function pinnedZip() {
   if (existsSync(cached) && sha256(cached) === UBO_SHA256) return cached;
   let body;
   try {
-    const response = await fetch(`https://github.com/gorhill/uBlock/releases/download/${UBO_VERSION}/uBlock0_${UBO_VERSION}.chromium.zip`, { signal: AbortSignal.timeout(60_000) });
+    const response = await fetch(`https://github.com/${UBO_REPO}/releases/download/${UBO_VERSION}/uBlock0_${UBO_VERSION}.chromium.zip`, { signal: AbortSignal.timeout(60_000) });
     if (!response.ok) return null;
     body = Buffer.from(await response.arrayBuffer());
   } catch {
@@ -56,14 +57,14 @@ const NO_CHROMIUM = !chromium && "no Chromium to run uBlock Origin's content scr
 
 let built;
 
-async function patchedContentScript(t) {
-  built ??= buildContentScript();
-  const source = await built;
-  if (!source) t.skip(`couldn't download uBlock Origin ${UBO_VERSION}`);
-  return source;
+async function patchedFiles(t) {
+  built ??= buildPatchedFiles();
+  const files = await built;
+  if (!files) t.skip(`couldn't download uBlock Origin ${UBO_VERSION}`);
+  return files;
 }
 
-async function buildContentScript() {
+async function buildPatchedFiles() {
   const zip = await pinnedZip();
   if (!zip) return null;
   const vendor = mkdtempSync(join(tmpdir(), "ubo-dom-watcher-"));
@@ -71,7 +72,12 @@ async function buildContentScript() {
     mkdirSync(join(vendor, "ubo"), { recursive: true });
     copyFileSync(zip, join(vendor, "ubo", `uBlock0_${UBO_VERSION}.chromium.zip`));
     execFileSync("bash", [UBO_SCRIPT], { env: { ...process.env, UBO_VENDOR_DIR: vendor, UBO_LOCKED: "1" }, stdio: ["ignore", "ignore", "pipe"] });
-    return readFileSync(join(vendor, "ubo/ext/js/contentscript.js"), "utf8");
+    return {
+      contentscript: readFileSync(join(vendor, "ubo/ext/js/contentscript.js"), "utf8"),
+      storage: readFileSync(join(vendor, "ubo/ext/js/storage.js"), "utf8"),
+      about: readFileSync(join(vendor, "ubo/ext/js/about.js"), "utf8"),
+      assets: readFileSync(join(vendor, "ubo/ext/assets/assets.json"), "utf8"),
+    };
   } finally {
     rmSync(vendor, { recursive: true, force: true });
   }
@@ -94,6 +100,11 @@ async function runInChromium(body, name) {
       `<!doctype html><meta charset="utf-8"><body><pre id="out"></pre><script>
 self.vAPI = {
   setTimeout: (fn, ms) => setTimeout(fn, ms),
+  SafeAnimationFrame: class {
+    constructor(cb) { this.cb = cb; this.id = 0; }
+    start() { if (!this.id) this.id = setTimeout(() => { this.id = 0; this.cb(); }, 16); }
+    clear() { if (this.id) { clearTimeout(this.id); this.id = 0; } }
+  },
   shutdown: {
     jobs: [],
     add(job) { this.jobs.push(job); },
@@ -121,236 +132,99 @@ ${body}
   }
 }
 
-test("the DOM watcher reports an iframe inserted before its delayed observer attaches", { skip: NO_CHROMIUM, timeout: 180_000 }, async (t) => {
-  const source = await patchedContentScript(t);
-  if (!source) return;
+test("the DOM watcher stays idle until a listener actually requests DOM changes", { skip: NO_CHROMIUM, timeout: 180_000 }, async (t) => {
+  const files = await patchedFiles(t);
+  if (!files) return;
   const result = await runInChromium(
-    `${block(source, "domWatcher")}
-const reported = new Set();
+    `let observes = 0;
+const origObserve = MutationObserver.prototype.observe;
+MutationObserver.prototype.observe = function (...args) {
+  observes += 1;
+  return origObserve.apply(this, args);
+};
+${block(files.contentscript, "domWatcher")}
+let created = 0;
+vAPI.domWatcher.addListener({ onDOMCreated() { created += 1; } });
+vAPI.domWatcher.start();
+const observesWithCreatedOnly = observes;
+const reported = [];
 vAPI.domWatcher.addListener({
   onDOMCreated() {},
   onDOMChanged(added) {
-    for (const node of added)
-      for (const id of ["gap", "late"]) if (node.id === id || (node.querySelector && node.querySelector("#" + id))) reported.add(id);
+    for (const node of added) if (node.id === "late") reported.push(node.id);
   },
 });
-vAPI.domWatcher.start();
-const gap = document.createElement("iframe");
-gap.id = "gap";
-document.body.appendChild(gap);
-setTimeout(() => {
-  const late = document.createElement("iframe");
-  late.id = "late";
-  document.body.appendChild(late);
-}, 1000);
-setTimeout(() => finish([...reported].sort()), 3000);`,
-    "dom-watcher",
+const observesAfterChangeListener = observes;
+const late = document.createElement("iframe");
+late.id = "late";
+document.body.appendChild(late);
+setTimeout(() => finish({ created, observesWithCreatedOnly, observesAfterChangeListener, reported }), 1000);`,
+    "dom-watcher-lazy",
   );
-  assert.deepEqual(result, ["gap", "late"], "both the iframe inserted during the startup delay and a later one reach the listeners");
+  assert.equal(result.created, 1);
+  assert.equal(result.observesWithCreatedOnly, 0);
+  assert.equal(result.observesAfterChangeListener, 1);
+  assert.deepEqual(result.reported, ["late"]);
 });
 
-test("repeated small mutation bursts on a 16,384-node page keep the generic cosmetic surveyor running", { skip: NO_CHROMIUM, timeout: 180_000 }, async (t) => {
-  const source = await patchedContentScript(t);
-  if (!source) return;
+test("the DOM surveyor delegates selector token observation to heliumObserveSelectorTokens without attaching a JS MutationObserver", { skip: NO_CHROMIUM, timeout: 180_000 }, async (t) => {
+  const files = await patchedFiles(t);
+  if (!files) return;
   const result = await runInChromium(
-    `const host = document.createElement("div");
-for (let i = 0; i < 16384; i++) {
-  const el = document.createElement("div");
-  el.className = "c" + (i % 64);
-  host.appendChild(el);
-}
-document.body.appendChild(host);
+    `let observes = 0;
+const origObserve = MutationObserver.prototype.observe;
+MutationObserver.prototype.observe = function (...args) {
+  observes += 1;
+  return origObserve.apply(this, args);
+};
+let tokenCallback = null;
+self.heliumObserveSelectorTokens = (cb) => {
+  tokenCallback = cb;
+  cb(["promo"], ["banner"]);
+};
 const queries = [];
 vAPI.domFilterer = { exceptions: [], addCSS() {}, exceptCSSRules() {} };
 vAPI.messaging = {
   send(channel, message) {
-    if (message.what === "retrieveGenericCosmeticSelectors") queries.push({ at: performance.now(), hashes: message.hashes.length });
+    if (message.what === "retrieveGenericCosmeticSelectors") queries.push(message.hashes);
     return Promise.resolve(null);
   },
 };
-${block(source, "domSurveyor")}
+${block(files.contentscript, "domSurveyor")}
 vAPI.domSurveyor.start({ hostname: "example.com" });
-const bursts = 8;
-for (let b = 0; b < bursts; b++)
-  setTimeout(() => {
-    for (let k = 0; k < 4; k++) host.children[b * 4 + k].className = "c" + ((b * 4 + k + 1) % 64);
-  }, 400 + b * 500);
-let freshAt = 0;
 setTimeout(() => {
-  freshAt = performance.now();
-  const fresh = document.createElement("div");
-  fresh.className = "ardia-fresh-ad-class";
-  document.body.appendChild(fresh);
-}, 400 + bursts * 500 + 300);
-setTimeout(() => finish({ alive: !!vAPI.domSurveyor, queriedAfterFresh: queries.filter((q) => q.at >= freshAt && q.hashes > 0).length }), 400 + bursts * 500 + 2000);`,
-    "dom-surveyor",
-  );
-  assert.equal(result.alive, true, "the surveyor is still running after the bursts");
-  assert.ok(result.queriedAfterFresh >= 1, "a class that shows up after the bursts is still looked up");
-});
-
-test("a frame shut down before the DOM watcher's delayed start never starts watching", { skip: NO_CHROMIUM, timeout: 180_000 }, async (t) => {
-  const source = await patchedContentScript(t);
-  if (!source) return;
-  const result = await runInChromium(
-    `${block(source, "domWatcher")}
-let notified = 0;
-vAPI.domWatcher.addListener({ onDOMCreated() {}, onDOMChanged() { notified += 1; } });
-vAPI.domWatcher.start();
-vAPI.shutdown.exec();
-setTimeout(() => document.body.appendChild(document.createElement("iframe")), 600);
-setTimeout(() => finish({ notified, jobsLeft: vAPI.shutdown.jobs.length }), 2000);`,
-    "dom-watcher-shutdown",
-  );
-  assert.deepEqual(result, { notified: 0, jobsLeft: 0 });
-});
-
-test("text-only edits never trigger a whole-document rescan in the DOM watcher or the surveyor", { skip: NO_CHROMIUM, timeout: 180_000 }, async (t) => {
-  const source = await patchedContentScript(t);
-  if (!source) return;
-  const result = await runInChromium(
-    `const host = document.createElement("div");
-for (let i = 0; i < 64; i++) {
-  const el = document.createElement("p");
-  el.className = "row";
-  el.textContent = "row " + i;
-  host.appendChild(el);
-}
-document.body.appendChild(host);
-let wholeDocumentSurveys = 0;
-const querySelectorAll = Document.prototype.querySelectorAll;
-Document.prototype.querySelectorAll = function (selector) {
-  if (this === document && selector === "[id],[class]") wholeDocumentSurveys += 1;
-  return querySelectorAll.call(this, selector);
-};
-vAPI.domFilterer = { exceptions: [], addCSS() {}, exceptCSSRules() {} };
-vAPI.messaging = { send: () => Promise.resolve(null) };
-${block(source, "domWatcher")}
-${block(source, "domSurveyor")}
-let wholeDocumentNotices = 0;
-vAPI.domWatcher.addListener({
-  onDOMCreated() {},
-  onDOMChanged(added) {
-    if (added.includes(document.documentElement)) wholeDocumentNotices += 1;
-  },
-});
-vAPI.domWatcher.start();
-vAPI.domSurveyor.start({ hostname: "example.com" });
-let surveysBefore = 0;
-let noticesBefore = 0;
-setTimeout(() => {
-  surveysBefore = wholeDocumentSurveys;
-  noticesBefore = wholeDocumentNotices;
-}, 800);
-for (let b = 0; b < 6; b++)
+  tokenCallback(["late-ad"], []);
   setTimeout(() => {
-    for (let k = 0; k < 8; k++) host.children[b * 8 + k].textContent = "edited " + b + "." + k;
-  }, 1000 + b * 400);
-setTimeout(() => finish({ surveys: wholeDocumentSurveys - surveysBefore, notices: wholeDocumentNotices - noticesBefore }), 1000 + 6 * 400 + 1000);`,
-    "text-only",
+    finish({ observes, queryCount: queries.length, hashCount: queries.flat().length });
+  }, 200);
+}, 200);`,
+    "dom-surveyor-helium-tokens",
   );
-  assert.deepEqual(result, { surveys: 0, notices: 0 });
+  assert.equal(result.observes, 0);
+  assert.ok(result.queryCount >= 2);
+  assert.equal(result.hashCount, 3);
 });
 
-test("text-only edits delivered in successive microtasks never trigger a whole-document watcher rescan", { skip: NO_CHROMIUM, timeout: 180_000 }, async (t) => {
-  const source = await patchedContentScript(t);
-  if (!source) return;
-  const result = await runInChromium(
-    `const host = document.createElement("div");
-for (let i = 0; i < 32; i++) {
-  const el = document.createElement("p");
-  el.textContent = "row " + i;
-  host.appendChild(el);
-}
-document.body.appendChild(host);
-${block(source, "domWatcher")}
-let wholeDocumentNotices = 0;
-vAPI.domWatcher.addListener({
-  onDOMCreated() {},
-  onDOMChanged(added) {
-    if (added.includes(document.documentElement)) wholeDocumentNotices += 1;
-  },
-});
-vAPI.domWatcher.start();
-let noticesBefore = 0;
-setTimeout(async () => {
-  noticesBefore = wholeDocumentNotices;
-  for (let i = 0; i < 32; i++) {
-    host.children[i].textContent = "edited " + i;
-    await new Promise((resolve) => queueMicrotask(resolve));
-    await new Promise((resolve) => queueMicrotask(resolve));
+test("patched Helium uBO strips Helium branding, restores filter updates, and avoids startup suspend-reload", { timeout: 180_000 }, async (t) => {
+  const files = await patchedFiles(t);
+  if (!files) return;
+  assert.ok(!files.about.includes("(Helium)"), "about.js does not show Helium branding");
+  assert.ok(!files.assets.includes('"Helium filters"'), "assets.json renames Helium filters");
+  assert.ok(!files.assets.includes('"^cdnURLs"') && !files.assets.includes('"^patchURLs"'), "assets.json restores CDN and patch update URLs");
+  const registry = JSON.parse(files.assets);
+  for (const key of ["easylist", "easyprivacy", "ublock-filters", "ublock-badware", "ublock-privacy", "ublock-unbreak", "ublock-quick-fixes", "urlhaus-1"]) {
+    assert.ok(Array.isArray(registry[key]?.cdnURLs) && registry[key].cdnURLs.some((u) => u.startsWith("https://")), `${key} has cdnURLs`);
+    assert.ok(Array.isArray(registry[key]?.contentURL) && registry[key].contentURL.some((u) => u.startsWith("https://")), `${key} has remote contentURL for hasRemoteURL`);
+    assert.ok(registry[key].contentURL.some((u) => u.startsWith("assets/")), `${key} keeps bundled fallback`);
   }
-}, 800);
-setTimeout(() => finish({ notices: wholeDocumentNotices - noticesBefore }), 2000);`,
-    "text-microtasks",
-  );
-  assert.deepEqual(result, { notices: 0 });
-});
-
-test("a subframe shut down while the DOM watcher waits for idle time cancels that wait and never observes", { skip: NO_CHROMIUM, timeout: 180_000 }, async (t) => {
-  const source = await patchedContentScript(t);
-  if (!source) return;
-  const result = await runInChromium(
-    `const frame = document.createElement("iframe");
-document.body.appendChild(frame);
-const win = frame.contentWindow;
-win.eval("self.idle = []; self.requestIdleCallback = (fn) => idle.push({ fn, cancelled: false }) - 1; self.cancelIdleCallback = (id) => { if (idle[id]) idle[id].cancelled = true; };");
-const idle = win.idle;
-let observing = 0;
-const observe = win.MutationObserver.prototype.observe;
-win.MutationObserver.prototype.observe = function (...args) {
-  observing += 1;
-  return observe.apply(this, args);
-};
-win.vAPI = self.vAPI;
-win.eval(${JSON.stringify(block(source, "domWatcher"))});
-win.vAPI.domWatcher.addListener({ onDOMCreated() {}, onDOMChanged() {} });
-win.vAPI.domWatcher.start();
-setTimeout(() => {
-  const pendingBeforeShutdown = idle.length;
-  win.vAPI.shutdown.exec();
-  for (const entry of idle) if (!entry.cancelled) entry.fn({ didTimeout: true, timeRemaining: () => 0 });
-  setTimeout(() => finish({ pendingBeforeShutdown, cancelled: idle.filter((entry) => entry.cancelled).length, observing }), 500);
-}, 600);`,
-    "subframe-idle-shutdown",
-  );
-  assert.equal(result.pendingBeforeShutdown, 1, "the 200ms subframe delay had handed off to an idle callback");
-  assert.equal(result.cancelled, 1, "shutdown cancels the pending idle callback");
-  assert.equal(result.observing, 0, "the observer never attaches");
-});
-
-test("a node that gains class=\"null\" during a mutation burst still has that class looked up", { skip: NO_CHROMIUM, timeout: 180_000 }, async (t) => {
-  const source = await patchedContentScript(t);
-  if (!source) return;
-  const result = await runInChromium(
-    `const rows = [];
-for (let i = 0; i < 8; i++) {
-  const el = document.createElement("div");
-  el.className = "seen";
-  document.body.appendChild(el);
-  rows.push(el);
-}
-const target = document.createElement("div");
-target.id = "surveyed-without-class";
-document.body.appendChild(target);
-const queries = [];
-vAPI.domFilterer = { exceptions: [], addCSS() {}, exceptCSSRules() {} };
-vAPI.messaging = {
-  send(channel, message) {
-    if (message.what === "retrieveGenericCosmeticSelectors") queries.push({ at: performance.now(), hashes: message.hashes.length });
-    return Promise.resolve(null);
-  },
-};
-${block(source, "domSurveyor")}
-vAPI.domSurveyor.start({ hostname: "example.com" });
-let burstAt = 0;
-setTimeout(() => {
-  burstAt = performance.now();
-  for (let k = 0; k < 3; k++) rows[k].className = "seen";
-  target.className = "null";
-}, 600);
-setTimeout(() => finish({ lookedUp: queries.filter((q) => q.at >= burstAt && q.hashes > 0).length }), 2000);`,
-    "class-null",
-  );
-  assert.ok(result.lookedUp >= 1, "the class that appeared during the burst was looked up");
+  assert.ok(Array.isArray(registry.easylist?.patchURLs) && registry.easylist.patchURLs.some((u) => u.startsWith("https://")));
+  assert.ok(registry["plowe-0"]?.contentURL?.some((u) => u.startsWith("https://")));
+  assert.ok(registry["public_suffix_list.dat"]?.contentURL?.some((u) => u.startsWith("https://")));
+  for (const key of ["adguard-generic", "adguard-cookies", "adguard-spyware-url", "easylist-newsletters", "easylist-notifications", "fanboy-cookiemonster", "ublock-annoyances", "ublock-cookies-easylist"]) {
+    assert.equal(registry[key]?.off, true, `${key} defaults off`);
+    assert.ok(Array.isArray(registry[key]?.contentURL) && registry[key].contentURL.some((u) => u.startsWith("https://")), `${key} has remote contentURL`);
+  }
+  assert.ok(files.contentscript.includes("document.getElementsByTagName('noscript').length !== 0"), "noscript check skips IPC when no noscript tag exists");
+  assert.ok(files.storage.includes("vAPI.Net.canSuspend() && µb.readyToFilter"), "startup filter load does not suspend before readyToFilter");
+  assert.ok(files.storage.includes("if ( suspended ) {\n            suspended = false;\n            vAPI.net.unsuspend();\n        }"), "startup filter load only unsuspends when it suspended");
 });

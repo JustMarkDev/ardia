@@ -463,7 +463,7 @@ export function buildSuggestions(raw: string, source: SuggestionSource, options:
 
   const best = ranked[0];
   const target = inline && inlineTarget(q, inline.c);
-  const completion = target ? target.text.slice(bare.length) : "";
+  const suffix = target ? target.text.slice(bare.length) : "";
 
   const typedIs = (x: Ranked) => !noInline || q === x.c.text.shownLower || q === hostPart(x.c.text.shownLower);
   const tabsLead = options.switchToOpenTab && websiteFirst && !guessedUrl;
@@ -471,7 +471,7 @@ export function buildSuggestions(raw: string, source: SuggestionSource, options:
   const bestTab = tabsFirst[0];
   const tabLeads = bestTab && bestTab.m >= 40 && typedIs(bestTab) ? bestTab : undefined;
   const rootOf = (url: string) => `${/^https?:\/\/[^/?#]+/i.exec(url)?.[0] ?? ""}/`.toLowerCase();
-  const siteRoot = tabsLead && target && completion ? target.url.toLowerCase() : null;
+  const siteRoot = tabsLead && target && suffix ? target.url.toLowerCase() : null;
   let siteTab: { id: string; c: Candidate } | undefined;
   for (const t of siteRoot ? source.tabs : []) {
     if (siteTab || !t.url || t.id === options.currentTabId || rootOf(t.url) !== siteRoot) continue;
@@ -480,10 +480,13 @@ export function buildSuggestions(raw: string, source: SuggestionSource, options:
   }
   const tabOnSite = siteRoot ? (tabsFirst.find((x) => x.m >= 40 && rootOf(x.c.url) === siteRoot) ?? (siteTab ? { c: siteTab.c, tabId: siteTab.id, m: 0, s: 0 } : undefined)) : undefined;
 
+  const inlinePage: Suggestion | null = target && suffix
+    ? openTabAt(target.url) ?? (tabOnSite ? pageSuggestion(tabOnSite.c, tabOnSite.tabId) : (known(target.url) ?? { kind: "page", url: target.url, title: "", favicon: target.favicon }))
+    : null;
   let first: Suggestion;
   if (creates.length && /^\S+\s+\S/.test(query)) first = createRow(creates[0]!);
+  else if (inlinePage) first = inlinePage;
   else if (actionMatches[0]?.exact) first = actionRow(actionMatches[0].action);
-  else if (target && completion) first = openTabAt(target.url) ?? (tabOnSite ? pageSuggestion(tabOnSite.c, tabOnSite.tabId) : (known(target.url) ?? { kind: "page", url: target.url, title: "", favicon: target.favicon }));
   else if (typedUrl) first = openTabAt(typedUrl) ?? known(typedUrl) ?? { kind: "page", url: typedUrl, title: "", favicon: null };
   else if (!guessedUrl && websiteFirst && best && best.m >= 40 && typedIs(best)) first = tabLeads && !best.tabId && tabLeads.m >= best.m ? pageSuggestion(tabLeads.c, tabLeads.tabId) : pageSuggestion(best.c, best.tabId);
   else first = tabLeads ? pageSuggestion(tabLeads.c, tabLeads.tabId) : search;
@@ -513,6 +516,7 @@ export function buildSuggestions(raw: string, source: SuggestionSource, options:
   out.push(...lead.map(rowOf));
   out.push(...remoteRows((text) => searchUrl(engine, text), engine.name));
   if (!options.remotePending) out.push(...listed.filter((x) => !lead.includes(x)).map(rowOf));
+  const completion = out.items[0] === inlinePage ? suffix : "";
   return { items: out.items, completion };
 }
 

@@ -603,6 +603,19 @@ fn nav_left_bound(toggle: bool, window_full_screen: bool) -> f32 {
     }
 }
 
+fn nav_buttons_for_count(count: usize) -> Vec<HeaderButton> {
+    match count {
+        0 => Vec::new(),
+        1 => vec![HeaderButton::Reload],
+        2 => vec![HeaderButton::Back, HeaderButton::Reload],
+        _ => vec![
+            HeaderButton::Back,
+            HeaderButton::Forward,
+            HeaderButton::Reload,
+        ],
+    }
+}
+
 pub fn nav_buttons_fitting(
     width: f32,
     toggle: bool,
@@ -610,17 +623,12 @@ pub fn nav_buttons_fitting(
 ) -> (Vec<HeaderButton>, f32) {
     let span = width - TOOLS_EDGE - TOOLS_BUTTON / 2.0 - nav_left_bound(toggle, window_full_screen);
     let count = (span / TOOLS_BUTTON).floor().clamp(0.0, 3.0) as usize;
-    let all = [
-        HeaderButton::Back,
-        HeaderButton::Forward,
-        HeaderButton::Reload,
-    ];
     let step = if count > 0 {
         TOOLS_PITCH.min(span / count as f32)
     } else {
         TOOLS_PITCH
     };
-    (all[..count].to_vec(), step)
+    (nav_buttons_for_count(count), step)
 }
 
 fn shows_arc_toggle(c: &Chrome) -> bool {
@@ -639,9 +647,9 @@ fn arc_lights_hidden(c: &Chrome) -> bool {
     c.window.is_full_screen() && !crate::sidebar::app_menu::shown_on(platform)
 }
 
-pub fn nav_plate(step: f32, back_from_toggle: Option<f32>) -> f32 {
+pub fn nav_plate(step: f32, first_from_toggle: Option<f32>) -> f32 {
     let plate = TOOLS_PLATE.min(step);
-    back_from_toggle.map_or(plate, |distance| plate.min(2.0 * distance - TOOLS_PLATE))
+    first_from_toggle.map_or(plate, |distance| plate.min(2.0 * distance - TOOLS_PLATE))
 }
 
 fn nav_last_center(width: f32) -> f32 {
@@ -667,17 +675,12 @@ fn arc_incognito_left(toggle: bool, at: f32) -> f32 {
 fn nav_buttons_fitting_from(width: f32, left_bound: f32) -> (Vec<HeaderButton>, f32) {
     let span = (width - TOOLS_EDGE - left_bound).max(0.0);
     let count = (span / TOOLS_PLATE).floor().clamp(0.0, 3.0) as usize;
-    let all = [
-        HeaderButton::Back,
-        HeaderButton::Forward,
-        HeaderButton::Reload,
-    ];
     let step = if count > 1 {
         TOOLS_PITCH.min((span - TOOLS_PLATE) / (count - 1) as f32)
     } else {
         TOOLS_PITCH
     };
-    (all[..count].to_vec(), step)
+    (nav_buttons_for_count(count), step)
 }
 
 fn arc_nav_layout(c: &Chrome, show_incognito: bool) -> ArcNav {
@@ -691,12 +694,12 @@ fn arc_nav_layout(c: &Chrome, show_incognito: bool) -> ArcNav {
     } else {
         nav_buttons_fitting(width, toggle, full_screen)
     };
-    let back_from_toggle = (toggle && !show_incognito && !buttons.is_empty())
+    let first_from_toggle = (toggle && !show_incognito && !buttons.is_empty())
         .then(|| nav_last_center(width) - (buttons.len() - 1) as f32 * step - at);
     ArcNav {
         toggle,
         at,
-        plate: nav_plate(step, back_from_toggle),
+        plate: nav_plate(step, first_from_toggle),
         buttons,
         step,
     }
@@ -1010,12 +1013,45 @@ mod tests {
     #[test]
     fn header_tools_fit_three_buttons_in_a_wide_sidebar() {
         let (buttons, step) = nav_buttons_fitting(240.0, true, false);
-        assert_eq!(buttons.len(), 3);
+        assert_eq!(
+            buttons,
+            vec![
+                HeaderButton::Back,
+                HeaderButton::Forward,
+                HeaderButton::Reload
+            ]
+        );
         assert_eq!(step, 35.0);
+        let (default_width, _) = nav_buttons_fitting(190.0, true, false);
+        assert_eq!(
+            default_width,
+            vec![HeaderButton::Back, HeaderButton::Reload]
+        );
         let (narrow, _) = nav_buttons_fitting(160.0, true, false);
-        assert_eq!(narrow, vec![HeaderButton::Back]);
+        assert_eq!(narrow, vec![HeaderButton::Reload]);
         let (without_toggle, _) = nav_buttons_fitting(160.0, false, false);
-        assert_eq!(without_toggle.len(), 2);
+        assert_eq!(
+            without_toggle,
+            vec![HeaderButton::Back, HeaderButton::Reload]
+        );
+    }
+
+    #[test]
+    fn incognito_header_keeps_reload_before_back_and_forward() {
+        let left = arc_incognito_left(true, TOOLS_TOGGLE_X) + INDICATOR_ICON_WIDTH + 6.0;
+        let (one, _) = nav_buttons_fitting_from(left + TOOLS_EDGE + TOOLS_PLATE, left);
+        assert_eq!(one, vec![HeaderButton::Reload]);
+        let (two, _) = nav_buttons_fitting_from(left + TOOLS_EDGE + 2.0 * TOOLS_PLATE, left);
+        assert_eq!(two, vec![HeaderButton::Back, HeaderButton::Reload]);
+        let (three, _) = nav_buttons_fitting_from(left + TOOLS_EDGE + 3.0 * TOOLS_PLATE, left);
+        assert_eq!(
+            three,
+            vec![
+                HeaderButton::Back,
+                HeaderButton::Forward,
+                HeaderButton::Reload
+            ]
+        );
     }
 
     #[test]

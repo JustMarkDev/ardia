@@ -769,3 +769,74 @@ fn post_stats_from_an_earlier_consent_period_are_not_reported_in_the_next_one() 
     assert_eq!(client.take_post_stats(next.as_ref()), (0, 0, 0));
     stop();
 }
+
+#[test]
+fn a_layout_exception_without_asi_reaches_the_native_crash_upload_after_restart() {
+    use ardia_telemetry::native_crash::{Owner, report_new, save_layout_exception};
+
+    let _serial = SERIAL.lock();
+    let dir = tempfile::tempdir().unwrap();
+    let note = dir.path().join("telemetry-layout-exception.json");
+    let line =
+        "ardia-layout-writes page=1 callbacks=3 exc=layout_loop dirty=page_container writer=page";
+    let poster = Capture::new(200);
+    sharing_doc(dir.path(), false);
+    start(dir.path(), poster.clone());
+    save_layout_exception(line);
+    assert!(!note.exists());
+    stop();
+
+    sharing_doc(dir.path(), true);
+    start(dir.path(), poster.clone());
+    save_layout_exception(line);
+    let saved = ardia_telemetry::store::read_json(&note).unwrap();
+    stop();
+
+    let owner = Owner {
+        executable: "/Applications/Ardia.app/Contents/MacOS/Ardia".into(),
+        bundle: "/Applications/Ardia.app".into(),
+        bundle_id: "dev.ardia".into(),
+        ..Owner::default()
+    };
+    let report = dir.path().join("Ardia-layout.ips");
+    let header = json!({"bundleID": owner.bundle_id});
+    let body = json!({
+        "procPath": owner.executable, "pid": std::process::id(),
+        "exception": {"type": "EXC_BREAKPOINT", "signal": "SIGTRAP"},
+        "lastExceptionBacktrace": [{"imageIndex":0, "imageOffset": 42}]
+    });
+    std::fs::write(&report, format!("{header}\n{body}")).unwrap();
+    let at = Duration::from_millis(saved["at"].as_u64().unwrap());
+    std::fs::File::options()
+        .write(true)
+        .open(&report)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + at)
+        .unwrap();
+    start(dir.path(), poster.clone());
+    let client = ardia_telemetry::client().unwrap();
+    assert_eq!(
+        report_new(
+            &client,
+            &owner,
+            dir.path(),
+            ardia_telemetry::consent_now().as_ref(),
+            &|_| Map::new()
+        ),
+        1
+    );
+    assert!(!note.exists());
+    assert!(flush_until_sent(&poster, &["$exception"]));
+    let (_, props) = poster
+        .events()
+        .into_iter()
+        .find(|(name, _)| name == "$exception")
+        .unwrap();
+    assert_eq!(props["source"], "native_crash");
+    assert_eq!(props["crash_layout_exception"], "layout_loop");
+    assert_eq!(props["crash_layout_dirty_view"], "page_container");
+    assert_eq!(props["crash_layout_last_writer"], "page");
+    assert_eq!(props["crash_layout_writes_callbacks"], 3);
+    assert!(!json!(props).to_string().contains("ardia-layout-writes"));
+    stop();
+}

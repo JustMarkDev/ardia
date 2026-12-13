@@ -1,0 +1,186 @@
+import ArdiaCoreKit
+import ArdiaLibrary
+import ArdiaRuntime
+import ArdiaShell
+import Foundation
+import Testing
+
+@Suite("Core runtime against the real core", .timeLimit(.minutes(1)))
+struct CoreRuntimeTests {
+  @Test("A first launch opens an empty store and announces a resync")
+  func firstLaunch() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, report) = await scratch.openRuntime()
+    #expect(report.phase == .open)
+    #expect(report.legacy == .nothingToImport)
+    #expect(runtime.tabsSnapshot().tabs.isEmpty)
+    var events = runtime.events().makeAsyncIterator()
+    #expect(await events.next() == .resync)
+    await runtime.close()
+    #expect(await events.next() == nil)
+  }
+
+  @Test("Calls made before the core opens wait or report busy instead of crashing")
+  func beforeOpen() async throws {
+    let runtime = CoreRuntime()
+    #expect(runtime.tabsSnapshot() == .empty)
+    #expect(throws: ArdiaShell.CoreError.storage(code: .busy)) {
+      try runtime.apply(.open(url: "https://example.com/", isPrivate: false, fromAnotherApp: false), nowMs: 1)
+    }
+    try await runtime.checkpoint()
+    await runtime.close()
+    #expect(await runtime.openedClient() == nil)
+  }
+
+  @Test("Opening tabs coalesces the core's events into one change")
+  func coalescedEvents() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    var events = runtime.events().makeAsyncIterator()
+    #expect(await events.next() == .resync)
+    let first = try runtime.apply(.open(url: "https://example.com/", isPrivate: false, fromAnotherApp: false), nowMs: 1)
+    let second = try runtime.apply(.open(url: "https://example.org/", isPrivate: false, fromAnotherApp: false), nowMs: 2)
+    #expect(first.tabs.count == 1)
+    #expect(second.tabs.map(\.url) == ["https://example.com/", "https://example.org/"])
+    var revisions: [UInt64] = []
+    while let event = await events.next() {
+      guard case .tabsChanged(let revision) = event else { continue }
+      revisions.append(revision)
+      if revision >= second.revision { break }
+    }
+    #expect(revisions.last == second.revision)
+    #expect(revisions.count <= 2)
+    await runtime.close()
+  }
+
+  @Test("Tabs, the selection and history survive a relaunch")
+  func relaunch() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let opened = try runtime.apply(.open(url: "https://example.com/", isPrivate: false, fromAnotherApp: false), nowMs: 10)
+    let tabId = try #require(opened.selectedId)
+    let outcome = try await runtime.commitNavigation(
+      CoreNavigationCommit(
+        tabId: tabId, navigationId: 1, url: "https://example.com/a", title: "Example A", faviconUrl: nil, transition: .typed,
+        canGoBack: false, canGoForward: false, committedMs: Date().unixMilliseconds))
+    #expect(outcome.tabChanged)
+    try runtime.apply(.open(url: "https://incognito.example/", isPrivate: true, fromAnotherApp: false), nowMs: 30)
+    try await runtime.checkpoint()
+    await runtime.close()
+
+    let (again, report) = await scratch.openRuntime()
+    #expect(report.legacy == .nothingToImport)
+    let snapshot = again.tabsSnapshot()
+    #expect(snapshot.tabs.map(\.url) == ["https://example.com/a"])
+    #expect(snapshot.tabs.first?.title == "Example A")
+    #expect(snapshot.tabs.allSatisfy { !$0.isPrivate })
+    let library = LiveLibrarySource(runtime: again, downloadsDirectory: nil, actions: .none)
+    let visits = try await library.history(query: "")
+    #expect(visits.map(\.url) == ["https://example.com/a"])
+    await again.close()
+  }
+
+  @Test("Typed data and javascript addresses are refused, page links pass unchanged")
+  func linkGate() throws {
+    let runtime = CoreRuntime()
+    #expect(throws: ArdiaShell.CoreError.self) { try runtime.validateExternalUrl("javascript:alert(1)", source: .typed) }
+    #expect(throws: ArdiaShell.CoreError.self) { try runtime.validateExternalUrl("data:text/html,hi", source: .pasted) }
+    let page = try runtime.validateExternalUrl("https://example.com/path?q=1", source: .page)
+    #expect(page.url == "https://example.com/path?q=1")
+    #expect(page.kind == .web)
+    #expect(runtime.displayUrl("https://www.example.com/a").host.contains("example.com"))
+  }
+
+  @Test("Navigation commits record one visit and later title updates amend it")
+  func navigationCommits() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let tabId = try #require(try runtime.apply(.open(url: "https://example.com/", isPrivate: false, fromAnotherApp: false), nowMs: 1).selectedId)
+    let commit = CoreNavigationCommit(
+      tabId: tabId, navigationId: 7, url: "https://example.com/", title: "", faviconUrl: nil, transition: .link, canGoBack: false,
+      canGoForward: false, committedMs: 5)
+    _ = try await runtime.commitNavigation(commit)
+    var titled = commit
+    titled.title = "Example"
+    _ = try await runtime.commitNavigation(titled)
+    let repeated = try await runtime.commitNavigation(titled)
+    #expect(!repeated.tabChanged)
+    let visits = try await LiveLibrarySource(runtime: runtime, downloadsDirectory: nil, actions: .none).history(query: "")
+    #expect(visits.count == 1)
+    #expect(visits.first?.title == "Example")
+    await runtime.close()
+  }
+
+  @Test("Content rules compile once per list signature")
+  func contentRules() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let lists = [CoreFilterList(id: "mine", source: .filters(text: "||ads.example^\n||tracker.example^\n"))]
+    let first = try #require(try await runtime.contentRules(bundledDir: nil, lists: lists))
+    let chunk = try #require(first.chunks().first)
+    #expect(chunk.listId == "mine")
+    #expect(chunk.identifier.hasPrefix(first.prefix))
+    #expect(first.json(identifier: chunk.identifier)?.contains("ads") == true)
+    let second = try #require(try await runtime.contentRules(bundledDir: nil, lists: lists))
+    #expect(second === first)
+    let changed = try #require(try await runtime.contentRules(bundledDir: nil, lists: [CoreFilterList(id: "mine", source: .filters(text: "||other.example^\n"))]))
+    #expect(changed !== first)
+    #expect(try await runtime.contentRules(bundledDir: nil, lists: []) == nil)
+    await runtime.close()
+  }
+
+  @Test("Omnibox suggestions find visited pages and a cancelled query stops")
+  func omnibox() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let omnibox = try #require(runtime.omnibox)
+    let tabId = try #require(try runtime.apply(.open(url: "https://swift.org/", isPrivate: false, fromAnotherApp: false), nowMs: 1).selectedId)
+    _ = try await runtime.commitNavigation(
+      CoreNavigationCommit(
+        tabId: tabId, navigationId: 1, url: "https://swift.org/", title: "Swift", faviconUrl: nil, transition: .typed, canGoBack: false,
+        canGoForward: false, committedMs: Date().unixMilliseconds))
+    #expect(omnibox.classify("swift.org") == .url("https://swift.org/") || omnibox.classify("swift.org").isURL)
+    let result = try await omnibox.suggest("swif", options: OmniboxSuggestOptions(limit: 8, nowMs: Date().unixMilliseconds))
+    #expect(result.items.contains { if case .page(_, let url, _, _, _) = $0 { url == "https://swift.org/" } else { false } })
+    let cancelled = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      return try await omnibox.suggest("swift", options: OmniboxSuggestOptions(limit: 8, nowMs: 1))
+    }
+    await #expect(throws: ArdiaShell.CoreError.cancelled) { try await cancelled.value }
+    await runtime.close()
+  }
+}
+
+extension OmniboxInput {
+  var isURL: Bool {
+    if case .url = self { return true }
+    return false
+  }
+}
+
+@Suite("Event delivery", .timeLimit(.minutes(1)))
+struct EventDeliveryTests {
+  @Test("A change made right after opening is never lost", arguments: 0..<20)
+  func changeRightAfterOpen(attempt: Int) async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    var events = runtime.events().makeAsyncIterator()
+    let change = try runtime.apply(.open(url: "https://example.com/\(attempt)", isPrivate: false, fromAnotherApp: false), nowMs: 1)
+    var delivered = false
+    while let event = await events.next() {
+      if event == .tabsChanged(revision: change.revision) {
+        delivered = true
+        break
+      }
+    }
+    #expect(delivered)
+    await runtime.close()
+  }
+}

@@ -259,6 +259,23 @@ void TabState::DidUpdateAudioMutingState(bool muted) {
   SendMedia();
 }
 
+void TabState::MediaPictureInPictureChanged(bool active) {
+  if (key_.empty()) {
+    return;
+  }
+  base::DictValue state;
+  state.Set("active", active);
+  if (active) {
+    const bool document = web_contents()->HasPictureInPictureDocument();
+    state.Set("kind", document ? "document" : "video");
+  }
+  base::DictValue event;
+  event.Set("event", "pip");
+  event.Set("key", key_);
+  event.Set("state", std::move(state));
+  Emit("bridge", std::move(event));
+}
+
 void TabState::OnWebContentsFocused(
     content::RenderWidgetHost* render_widget_host) {
   Send("focus", base::DictValue());

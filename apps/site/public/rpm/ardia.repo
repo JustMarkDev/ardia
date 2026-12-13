@@ -1,6 +1,6 @@
 [ardia]
 name=Ardia
-baseurl=https://ardia.dev/rpm/stable/
+baseurl=https://ardia.dev/rpm/stable/$basearch/
 enabled=1
 gpgcheck=1
 repo_gpgcheck=1

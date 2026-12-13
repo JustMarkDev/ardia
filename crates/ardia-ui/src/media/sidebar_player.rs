@@ -48,6 +48,9 @@ const SEEK_ROW: f32 = 18.0;
 const CONTROLS_ROW: f32 = 32.0;
 const CONTROLS_GAP: f32 = space::S;
 const CONTROLS_LIFT: f32 = space::S;
+const TRANSPORT_BUTTONS_WIDTH: f32 = 4.0 * BUTTON + 26.0;
+const TRAILING_FADE_END: f32 = 0.45;
+const PIN_HANDOFF: f32 = 0.5;
 const EXPANDED_BOTTOM: f32 = space::XS;
 pub const EXPANDED_HEIGHT: f32 = ROW_HEIGHT + SEEK_ROW + CONTROLS_ROW + EXPANDED_BOTTOM;
 pub const GROWTH: f32 = EXPANDED_HEIGHT - ROW_HEIGHT;
@@ -73,7 +76,7 @@ const VOLUME_HOLD: usize = OPENER_HOLD - 1;
 pub const SWITCH_MS: f32 = 160.0;
 const SWITCH_FROM: f32 = 0.4;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Motion {
     hovered: bool,
     trailing_hovered: bool,
@@ -91,29 +94,6 @@ pub struct Motion {
     pin_started: Option<Instant>,
     pin_span_ms: f32,
     switched: Option<Instant>,
-}
-
-impl Default for Motion {
-    fn default() -> Self {
-        Motion {
-            hovered: false,
-            trailing_hovered: false,
-            held_rows: 0,
-            expanded: false,
-            slot_expanded: false,
-            collapse_from: None,
-            from: 0.0,
-            to: 0.0,
-            started: None,
-            span_ms: 0.0,
-            pinned: false,
-            pin_from: 0.0,
-            pin_to: 0.0,
-            pin_started: None,
-            pin_span_ms: 0.0,
-            switched: None,
-        }
-    }
 }
 
 fn fade(t: f32) -> f32 {
@@ -154,6 +134,7 @@ impl Motion {
     }
 
     pub fn step(&mut self, want: bool, now: Instant) {
+        let was_expanded = self.expanded;
         if want {
             self.collapse_from = None;
             if !self.expanded {
@@ -180,7 +161,9 @@ impl Motion {
         if !instant && self.expanded && self.settled(now) {
             self.slot_expanded = true;
         }
-        if self.trailing_hovered && !self.slot_expanded && !self.pinned {
+        let trailing_visible =
+            !was_expanded || self.progress(now) < TRAILING_FADE_END || self.pin_moving(now);
+        if self.trailing_hovered && !self.slot_expanded && !self.pinned && trailing_visible {
             let interrupting = self.pin_moving(now);
             let current = if interrupting { self.pin(now) } else { 1.0 };
             self.pinned = true;
@@ -266,6 +249,15 @@ impl Motion {
         self.trailing_hovered = hovered;
     }
 
+    fn clear_pin(&mut self) {
+        self.trailing_hovered = false;
+        self.pinned = false;
+        self.pin_from = 0.0;
+        self.pin_to = 0.0;
+        self.pin_started = None;
+        self.pin_span_ms = 0.0;
+    }
+
     pub fn hold_row(&mut self, index: usize, focused: bool) -> bool {
         let bit = u32::try_from(index)
             .ok()
@@ -312,12 +304,12 @@ fn ramp(p: f32, from: f32, to: f32) -> f32 {
 
 pub fn reveal(p: f32, pin: f32) -> Reveal {
     Reveal {
-        trailing: ((1.0 - ramp(p, 0.0, 0.5)) + pin).clamp(0.0, 1.0),
-        unpinned: 1.0 - pin,
+        trailing: (1.0 - ramp(p, 0.0, TRAILING_FADE_END)).max(ramp(pin, PIN_HANDOFF, 1.0)),
+        unpinned: 1.0 - ramp(pin, 0.0, PIN_HANDOFF),
         title_drop: TITLE_DROP * (1.0 - p),
         artist: ramp(p, 0.3, 1.0),
         seek: ramp(p, 0.7, 1.0),
-        controls: ramp(p, 0.45, 1.0),
+        controls: ramp(p, TRAILING_FADE_END, 1.0),
         controls_lift: (-GROWTH + CONTROLS_LIFT) * (1.0 - p),
         closing: ramp(p, 0.5, 1.0),
     }
@@ -1171,7 +1163,6 @@ fn controls(
     tab: &Tab,
     session: &Session,
     r: Reveal,
-    pinned: bool,
     enabled: bool,
 ) -> AnyElement {
     let tokens = media_tokens(c);
@@ -1184,6 +1175,8 @@ fn controls(
     let pip_tab = tab.id.clone();
     let open = pill_openness(key, &tab.id, crate::sidebar::motion_clock::now());
     let live = enabled && !pill_held(key, &tab.id);
+    let inner = (card_width(c) - 2.0 * (ROW_INSET + 2.0)).max(0.0);
+    let controls_gap = ((inner - TRANSPORT_BUTTONS_WIDTH) / 4.0).clamp(0.0, CONTROLS_GAP);
     div()
         .px(px(ROW_INSET + 2.0))
         .flex()
@@ -1210,7 +1203,7 @@ fn controls(
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(CONTROLS_GAP))
+                        .gap(px(controls_gap))
                         .opacity(1.0 - open)
                         .when(!call, |this| {
                             this.child(icon_button(
@@ -1246,7 +1239,7 @@ fn controls(
                             BUTTON,
                             11.0,
                             pip_tip,
-                            enabled && !pinned,
+                            enabled && r.unpinned > 0.0,
                             move |_, _| pip_host.send(HostCommand::ToggleMediaPip(pip_tab.clone())),
                         ))
                     } else {
@@ -1431,26 +1424,15 @@ fn sidebar_tick_ms(
     }
 }
 
-fn time_left(
-    c: &Chrome,
-    key: &str,
-    tab: &TabId,
-    session: &Session,
-    enabled: bool,
-    show_elapsed: bool,
-) -> AnyElement {
+fn shows_time_left(c: &Chrome, tab: &TabId, session: &Session) -> bool {
+    !session.now.is_call(c.host.media_access(tab))
+        && session.now.is_playing()
+        && session.now.duration.is_some()
+}
+
+fn time_left(c: &Chrome, key: &str, tab: &TabId, session: &Session, enabled: bool) -> AnyElement {
     let tokens = media_tokens(c);
-    let duration = session.now.duration.unwrap_or(0.0);
-    let pos = session.now.position_at(now_ms());
-    let remaining = duration - pos;
-    let left = format_time(remaining);
-    let tick_ms = sidebar_tick_ms(
-        pos,
-        duration,
-        session.now.rate,
-        session.now.looping,
-        show_elapsed,
-    );
+    let left = format_time(session.now.duration.unwrap_or(0.0) - session.now.position_at(now_ms()));
     div()
         .id(gpui::SharedString::from(format!("{key}:left")))
         .a11y_button(format!("{left} left"))
@@ -1462,9 +1444,6 @@ fn time_left(
         .flex()
         .items_center()
         .justify_end()
-        .when_some(tick_ms, |this, every| {
-            this.child(ticker(format!("{key}:left"), every))
-        })
         .child(tabular_label(
             format!("-{left}"),
             11.0,
@@ -1605,12 +1584,19 @@ pub fn shared_card(
     )
 }
 
-pub fn step_shared_motion(c: &Chrome) {
+pub fn step_shared_motion(c: &Chrome, position: f32) {
     if !shares_card(c) {
         return;
     }
-    let key = motion_key(c.window.id.as_str(), &c.window.profile_id, true);
-    stepped(&key, &key, crate::sidebar::motion_clock::now());
+    let order = &c.state.profile_order;
+    let profile = order
+        .get(lead_slot(position, order.len()))
+        .unwrap_or(&c.window.profile_id);
+    let key = motion_key(c.window.id.as_str(), profile, true);
+    let pinnable = shown_players(c, profile)
+        .first()
+        .is_none_or(|(tab, _, session)| !shows_time_left(c, tab, session));
+    stepped(&key, &key, crate::sidebar::motion_clock::now(), pinnable);
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1625,9 +1611,12 @@ struct Stepped {
     switch: f32,
 }
 
-fn stepped(key: &str, motion_key: &str, now: Instant) -> Stepped {
+fn stepped(key: &str, motion_key: &str, now: Instant, pinnable: bool) -> Stepped {
     let seeking = seek_dragging(&format!("{key}:seek")) || volume_dragging(key);
     with_motion(motion_key, |m| {
+        if !pinnable {
+            m.clear_pin();
+        }
         let want = m.hovered || seeking || m.row_focused();
         m.step(want, now);
         Stepped {
@@ -1666,33 +1655,36 @@ fn card(
     with_motion(&motion_key, |m| {
         m.keep_rows(siblings.stacked, opens_by_keyboard)
     });
-    let step = stepped(key, &motion_key, now);
-    let Stepped {
-        p,
-        pin,
-        expanded,
-        slot_expanded,
-        pinned,
-        moving,
-        want,
-        switch,
-    } = step;
-    let r = reveal(p, pin);
-    let settled = expanded && slot_expanded;
+    let show_time_left = shows_time_left(c, &tab_id, &session);
+    let step = stepped(key, &motion_key, now, !show_time_left);
+    let r = reveal(step.p, step.pin);
+    let settled = step.expanded && step.slot_expanded;
     let playing = session.now.is_playing();
     let call = session.now.is_call(c.host.media_access(&tab_id));
+    let tick_ms = show_time_left
+        .then(|| {
+            let duration = session.now.duration.unwrap_or(0.0);
+            sidebar_tick_ms(
+                session.now.position_at(now_ms()),
+                duration,
+                session.now.rate,
+                session.now.looping,
+                r.seek > 0.0,
+            )
+        })
+        .flatten();
     let below = if docked { 0.0 } else { HOVER_SLOP };
-    let height = card_height(p, slot_expanded);
-    let unfold = stack_reveal(p, slot_expanded);
+    let height = card_height(step.p, step.slot_expanded);
+    let unfold = stack_reveal(step.p, step.slot_expanded);
     let stack_height = siblings.stack_height();
     let chips_width = siblings.chips_width();
-    let shrink = chips_width * (1.0 - p.clamp(0.0, 1.0));
+    let shrink = chips_width * (1.0 - step.p.clamp(0.0, 1.0));
     let hover_key = motion_key.clone();
     let trailing_key = motion_key.clone();
-    let fill = visible.then(|| surface(c, radius::panel(), want));
+    let fill = visible.then(|| surface(c, radius::panel(), step.want));
     let close_host = Arc::clone(c.host);
     let close_tab = tab_id.clone();
-    let room = if playing && session.now.duration.is_some() {
+    let room = if show_time_left {
         div()
             .px(px(space::XS))
             .child(tabular_label(
@@ -1712,6 +1704,9 @@ fn card(
         .bottom_0()
         .right(px(shrink))
         .h(px(height))
+        .when_some(tick_ms, |this, every| {
+            this.child(ticker(format!("{key}:left"), every))
+        })
         .children(fill)
         .child(
             div()
@@ -1719,14 +1714,14 @@ fn card(
                 .inset_0()
                 .rounded(px(radius::panel()))
                 .overflow_hidden()
-                .opacity(switch)
+                .opacity(step.switch)
                 .child(
                     div()
                         .absolute()
                         .left_0()
                         .right_0()
                         .top(px(ROW_HEIGHT + r.controls_lift))
-                        .child(controls(c, key, &tab, &session, r, pinned, settled)),
+                        .child(controls(c, key, &tab, &session, r, settled)),
                 )
                 .child(
                     div()
@@ -1740,7 +1735,7 @@ fn card(
                         .flex()
                         .flex_row()
                         .items_center()
-                        .child(row(c, key, &tab, &session, r, want))
+                        .child(row(c, key, &tab, &session, r, step.want))
                         .child(
                             div()
                                 .debug_selector(|| "sidebar-player-close-slot".into())
@@ -1776,34 +1771,38 @@ fn card(
                         ),
                 ),
         )
-        .child(
-            div()
-                .id(gpui::SharedString::from(format!("{key}:trailing")))
-                .absolute()
-                .right_0()
-                .bottom_0()
-                .h(px(ROW_HEIGHT))
-                .pr(px(TRAILING_INSET))
-                .flex()
-                .items_center()
-                .justify_end()
-                .opacity(r.trailing * switch)
-                .on_hover(move |hovered, window, _| {
-                    with_motion(&trailing_key, |m| m.trailing_hovered = *hovered);
-                    window.refresh();
-                })
-                .map(|this| {
-                    let enabled = pinned || !settled;
-                    if call {
-                        this.child(mute_button(c, key, "call-mute", &tab, true, enabled))
-                    } else if playing && session.now.duration.is_some() {
-                        this.child(time_left(c, key, &tab_id, &session, enabled, r.seek > 0.0))
-                    } else {
-                        this.child(play_button(c, key, &tab_id, playing, false, enabled))
-                    }
-                }),
-        );
-    let stack_alpha = ramp(unfold, 0.35, 1.0) * switch;
+        .when(r.trailing > 0.0, |this| {
+            this.child(
+                div()
+                    .id(gpui::SharedString::from(format!("{key}:trailing")))
+                    .absolute()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(ROW_HEIGHT))
+                    .pr(px(TRAILING_INSET))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .opacity(r.trailing * step.switch)
+                    .when(!show_time_left, |this| {
+                        this.on_hover(move |hovered, window, _| {
+                            with_motion(&trailing_key, |m| m.trailing_hovered = *hovered);
+                            window.refresh();
+                        })
+                    })
+                    .map(|this| {
+                        let enabled = step.pinned || !settled;
+                        if call {
+                            this.child(mute_button(c, key, "call-mute", &tab, true, enabled))
+                        } else if show_time_left {
+                            this.child(time_left(c, key, &tab_id, &session, enabled))
+                        } else {
+                            this.child(play_button(c, key, &tab_id, playing, false, enabled))
+                        }
+                    }),
+            )
+        });
+    let stack_alpha = ramp(unfold, 0.35, 1.0) * step.switch;
     let stack = (visible && stack_alpha > 0.0).then(|| {
         others
             .iter()
@@ -1824,7 +1823,7 @@ fn card(
                         profile,
                         index,
                         other,
-                        expanded,
+                        step.expanded,
                     ))
                     .into_any_element()
             })
@@ -1849,12 +1848,12 @@ fn card(
                     next,
                 ))
         });
-    let chips_alpha = (1.0 - ramp(p, 0.0, 0.45)) * switch;
+    let chips_alpha = (1.0 - ramp(step.p, 0.0, 0.45)) * step.switch;
     let chips = (visible && siblings.slots() > 0 && chips_alpha > 0.0).then(|| {
         div()
             .debug_selector(|| "sidebar-player-chips".into())
             .absolute()
-            .right(px(-CHIP_DRIFT * ramp(p, 0.0, 0.45)))
+            .right(px(-CHIP_DRIFT * ramp(step.p, 0.0, 0.45)))
             .bottom_0()
             .h(px(ROW_HEIGHT))
             .flex()
@@ -1868,7 +1867,7 @@ fn card(
                     .take(siblings.chips)
                     .enumerate()
                     .map(|(index, other)| {
-                        chip(c, key, &motion_key, profile, index, other, !expanded)
+                        chip(c, key, &motion_key, profile, index, other, !step.expanded)
                     }),
             )
             .children(
@@ -1883,7 +1882,7 @@ fn card(
                             profile,
                             siblings.overflow,
                             next,
-                            !expanded,
+                            !step.expanded,
                         )
                     }),
             )
@@ -1902,7 +1901,7 @@ fn card(
             .right(px(shrink + ROW_INSET + 2.0 + pill_room))
             .bottom(px(pill_bottom))
             .h(px(BUTTON))
-            .opacity(r.controls * switch)
+            .opacity(r.controls * step.switch)
             .child(volume_pill(
                 c,
                 key,
@@ -1913,7 +1912,7 @@ fn card(
                 settled,
             ))
     });
-    let zone_right = if expanded || siblings.slots() == 0 {
+    let zone_right = if step.expanded || siblings.slots() == 0 {
         -HOVER_SLOP
     } else {
         chips_width
@@ -1923,7 +1922,7 @@ fn card(
         .relative()
         .w_full()
         .h(px(height + stack_height * unfold))
-        .child(animating(moving))
+        .child(animating(step.moving))
         .child(
             div()
                 .id(gpui::SharedString::from(format!("{key}:hover")))
@@ -1931,7 +1930,7 @@ fn card(
                 .left(px(-HOVER_SLOP))
                 .right(px(zone_right))
                 .bottom(px(-below))
-                .h(px(if expanded {
+                .h(px(if step.expanded {
                     EXPANDED_HEIGHT + stack_height
                 } else {
                     ROW_HEIGHT
@@ -2243,5 +2242,54 @@ mod tests {
             "position_at never clamps a zero duration, so the expanded elapsed label keeps ticking"
         );
         assert_eq!(sidebar_tick_ms(5.5, 0.0, 1.0, false, false), None);
+    }
+
+    #[test]
+    fn trailing_and_pip_are_never_visible_together_for_any_progress_or_pin() {
+        for p_step in 0..=20 {
+            let p = p_step as f32 / 20.0;
+            for pin_step in 0..=20 {
+                let pin = pin_step as f32 / 20.0;
+                let r = reveal(p, pin);
+                assert_eq!(
+                    r.trailing * (r.controls * r.unpinned),
+                    0.0,
+                    "p={p} pin={pin}: trailing={} controls={} unpinned={}",
+                    r.trailing,
+                    r.controls,
+                    r.unpinned
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hovering_trailing_after_it_faded_out_mid_expand_never_pins_it_back() {
+        let t0 = Instant::now();
+        let mut m = Motion::default();
+        m.step(true, t0);
+        let mid = t0 + Duration::from_millis(140);
+        assert!(m.progress(mid) >= TRAILING_FADE_END);
+        assert!(!m.slot_expanded());
+        m.trailing_hovered = true;
+        m.step(true, mid);
+        assert!(!m.pinned());
+        assert_eq!(m.pin(mid), 0.0);
+    }
+
+    #[test]
+    fn clearing_pin_drops_hovered_and_pinned_state_immediately() {
+        let t0 = Instant::now();
+        let mut m = Motion {
+            trailing_hovered: true,
+            ..Motion::default()
+        };
+        m.step(true, t0);
+        assert!(m.pinned());
+        assert_eq!(m.pin(t0), 1.0);
+        m.clear_pin();
+        assert!(!m.pinned());
+        assert_eq!(m.pin(t0), 0.0);
+        assert!(!m.moving(t0 + Duration::from_millis(300)));
     }
 }

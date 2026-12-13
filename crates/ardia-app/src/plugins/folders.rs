@@ -18,13 +18,15 @@ pub const PLATFORM_ARTIFACT: &str = "linux-arm64";
 pub const PLATFORM_ARTIFACT: &str = "windows-x64";
 #[cfg(all(windows, target_arch = "aarch64"))]
 pub const PLATFORM_ARTIFACT: &str = "windows-arm64";
-const TRUSTED_HISTORY: [&str; 6] = [
+const TRUSTED_HISTORY: [&str; 8] = [
     "076c2139d35b59acc826ea4db8dbce4526f6406bc8e3b2ef5de440d0d28be022",
     "5f6442242c0a7d42d9ec592c599a167faa3675dbbc18999ef2cf34fc2336339e",
     "ca438f2159460804a8e8f1eef50cfb6a3d0149ada247cc463b04586df39feadb",
     "e59c2ac4c30d950cd39fbfe1023921fc12d3ef045b3e53c4c635554db388b9d9",
     "3d7b5617e192eca50149a556abf106514527e73e53bc870b24ee6df20faf6282",
     "2b67d8785feb7237a85811007dc511fa5135f24c8eb377c28dad081345ae24c7",
+    "7128c3a0b29a2d4171636ef99dd342a317301b7fd6ad949b7a95b3c02fe3beee",
+    "fafc2f9d3430a539963936c0358e26b03dfdfdbf4442523fa872139d81cdb75d",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -403,30 +405,42 @@ mod tests {
     }
 
     #[test]
-    fn an_intact_cli_0_8_0_install_stays_trusted_after_the_pin_moves_past_it() {
+    fn an_intact_earlier_cli_install_stays_trusted_after_the_pin_moves_past_it() {
         use std::collections::BTreeMap;
 
         use crate::plugins::official::tree_pinned;
         use crate::plugins::v3::official::{Receipt, trusted_copy};
 
-        let installed_0_8_0 = [
+        let installed_previous = [
             (
+                "0.8.0",
                 "macos-arm64",
                 "3d7b5617e192eca50149a556abf106514527e73e53bc870b24ee6df20faf6282",
             ),
             (
+                "0.8.0",
                 "linux-x64",
                 "2b67d8785feb7237a85811007dc511fa5135f24c8eb377c28dad081345ae24c7",
             ),
+            (
+                "0.9.0",
+                "macos-arm64",
+                "7128c3a0b29a2d4171636ef99dd342a317301b7fd6ad949b7a95b3c02fe3beee",
+            ),
+            (
+                "0.9.0",
+                "linux-x64",
+                "fafc2f9d3430a539963936c0358e26b03dfdfdbf4442523fa872139d81cdb75d",
+            ),
         ];
-        for (platform, artifact) in installed_0_8_0 {
+        for (version, platform, artifact) in installed_previous {
             let catalog = parse_pin_for(PIN_TEXT, platform);
             let home = tempfile::tempdir().unwrap();
             let dir = home.path().join("cli");
             std::fs::create_dir(&dir).unwrap();
             std::fs::write(
                 dir.join("plugin.json"),
-                r#"{"manifest":3,"id":"cli","version":"0.8.0"}"#,
+                format!(r#"{{"manifest":3,"id":"cli","version":"{version}"}}"#),
             )
             .unwrap();
             let digest = tree_pinned(&dir).unwrap().payload().to_owned();
@@ -434,13 +448,13 @@ mod tests {
                 "cli".to_owned(),
                 Receipt {
                     sha256: artifact.to_owned(),
-                    version: "0.8.0".to_owned(),
+                    version: version.to_owned(),
                     digest,
                 },
             )]);
             assert!(
                 trusted_copy(&catalog, &receipts, "cli", &dir).is_some(),
-                "an intact {platform} Command Line 0.8.0 install is refused as tampered under the pinned {}",
+                "an intact {platform} Command Line {version} install is refused as tampered under the pinned {}",
                 catalog
                     .iter()
                     .find(|entry| entry.name == "cli")
@@ -464,6 +478,11 @@ mod tests {
         assert!(
             linux.iter().any(|entry| entry.name == "cli"),
             "Command Line has a Linux x86_64 build to install"
+        );
+        let linux_arm64 = parse_pin_for(PIN_TEXT, "linux-arm64");
+        assert!(
+            linux_arm64.iter().any(|entry| entry.name == "cli"),
+            "Command Line has a Linux arm64 build to install"
         );
         for platform in platforms {
             for entry in parse_pin_for(PIN_TEXT, platform) {

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -25,12 +26,14 @@ FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 RELEASE = re.compile(r"^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/releases/download/[A-Za-z0-9._-]+$")
 ARTIFACTS = {
     "macos-arm64": "the plugin folder Ardia fetches on Install on macOS",
+    "linux-arm64": "the Linux arm64 plugin folder",
+    "linux-arm64-standalone": "the Linux arm64 standalone command",
     "linux-x64": "the plugin folder Ardia fetches on Install on Linux",
     "linux-x64-standalone": "the standalone command's tarball the Linux package bundles",
     "installer": "install.sh",
 }
-PLUGIN_FOLDERS = {"macos-arm64", "linux-x64"}
-STANDALONE = "linux-x64-standalone"
+PLUGIN_FOLDERS = {"macos-arm64", "linux-x64", "linux-arm64"}
+STANDALONE = {"linux-x64-standalone", "linux-arm64-standalone"}
 LIMIT = 512 * 1024 * 1024
 KNOWN_LEGACY_ROOTS = {"Library/Application Support/Ardia/CLI"}
 COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -57,7 +60,7 @@ one, a plugin folder that isn't <name>/ with its plugin.json, and a standalone c
                                 JSON export-sign.sh puts in Info.plist as ArdiaProgramRegistry
   verify-registry <json>        checks a recorded registry against the pin
   pin <name> <version>          writes the SHA-256s of <version>'s artifacts into the pin file
-  linux-cli <app version> <out> the pinned linux-x64-standalone ardia command, verified and renamed ardia-cli-<app version>, the
+  linux-cli [--cpu x64|arm64] <app version> <out> the pinned standalone ardia command, verified and renamed ardia-cli-<app version>, the
                                 name and top folder the Linux engine's installer expects (ac_linux_cli.cc)
 
 --from <dir> reads artifacts from a folder instead of the plugin's GitHub release (a dry run, or a local build)."""
@@ -211,7 +214,7 @@ def fetch(plugin, key, out, origin=None):
 def layout_problem(plugin, key, path):
     if key in PLUGIN_FOLDERS:
         top = plugin["name"]
-    elif key == STANDALONE:
+    elif key in STANDALONE:
         top = f"ardia-cli-{plugin['version']}"
     else:
         return None
@@ -363,13 +366,13 @@ def verify_registry(pin, recorded):
     print("program registry: matches the pin")
 
 
-def linux_cli(pin, app_version, out, origin=None):
+def linux_cli(pin, app_version, out, origin=None, cpu="x64"):
     if not VERSION.match(app_version):
         fail(f"bad app version: {app_version}")
     plugin = plugin_of(pin, "cli")
     out = Path(out)
     with tempfile.TemporaryDirectory() as scratch:
-        fetched = fetch(plugin, STANDALONE, Path(scratch) / "pinned.tar.gz", origin)
+        fetched = fetch(plugin, f"linux-{cpu}-standalone", Path(scratch) / "pinned.tar.gz", origin)
         old, new = f"ardia-cli-{plugin['version']}", f"ardia-cli-{app_version}"
         renamed = lambda name: new + name[len(old):] if name == old or name.startswith(old + "/") else fail(f"{name!r} isn't inside {old}/")
         with tarfile.open(fetched, "r:gz") as source, tarfile.open(out, "w:gz") as target:
@@ -402,13 +405,27 @@ def write_pin(name, version, origin=None, path=PIN):
     plugin = plugin_of(pin, name)
     plugin["version"] = version
     plugin["release"] = re.sub(r"/[^/]+$", f"/{name}-v{version}", plugin["release"])
-    for key, artifact in plugin["artifacts"].items():
+    artifacts = plugin["artifacts"]
+    candidates = dict(artifacts)
+    if name == "cli":
+        for key in ("linux-x64", "linux-x64-standalone"):
+            if key in artifacts:
+                candidates.setdefault(key.replace("x64", "arm64"), {"file": artifacts[key]["file"].replace("linux-x64", "linux-arm64")})
+    for key, artifact in candidates.items():
         artifact["file"] = re.sub(r"\d+\.\d+\.\d+(-[a-z]+\.\d+)?", version, artifact["file"], count=1) if key != "installer" else artifact["file"]
         with tempfile.TemporaryDirectory() as scratch:
             source = str(Path(origin) / artifact["file"]) if origin else f"{plugin['release']}/{artifact['file']}"
             local = Path(scratch) / artifact["file"]
-            download(source, local)
+            if key not in artifacts and origin and not Path(source).exists():
+                continue
+            try:
+                download(source, local)
+            except urllib.error.HTTPError as error:
+                if key not in artifacts and error.code == 404:
+                    continue
+                raise
             artifact["sha256"] = sha256_of(local)
+            artifacts[key] = artifact
     Path(path).write_text(json.dumps(pin, indent=2) + "\n", encoding="utf-8")
     print(f"pinned {name} {version}")
 
@@ -436,6 +453,7 @@ def main():
     verifying = commands.add_parser("verify-registry")
     verifying.add_argument("recorded")
     linux = commands.add_parser("linux-cli")
+    linux.add_argument("--cpu", choices=("x64", "arm64"), default="x64")
     linux.add_argument("app_version")
     linux.add_argument("out")
     pinning = commands.add_parser("pin")
@@ -468,7 +486,7 @@ def main():
     if args.command == "history-check":
         return history_check(pin, load_history(args.history))
     if args.command == "linux-cli":
-        return linux_cli(pin, args.app_version, args.out, args.origin)
+        return linux_cli(pin, args.app_version, args.out, args.origin, args.cpu)
     fixtures(pin, args.out, args.origin)
 
 

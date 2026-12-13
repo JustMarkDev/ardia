@@ -778,6 +778,89 @@ fn a_toolbar_click_under_a_peek_opens_the_side_panel_of_the_tab_it_ran_on() {
 }
 
 #[test]
+fn extension_install_signals_refresh_the_menu_toolbar_and_settings_before_registry_delivery() {
+    let id = "a".repeat(32);
+    for (topic, profile) in [
+        ("extensions.action", ""),
+        ("extensionInstalled", "/chromium/Default"),
+    ] {
+        let rows = Arc::new(Mutex::new(json!([])));
+        let listed = rows.clone();
+        let h = Harness::new(CoordinatorConfig::default(), move |engine| {
+            engine.set_service_handler("ac_extensions_list", move |_, _| {
+                Ok(json!({"extensions": *listed.lock()}))
+            });
+        });
+        let window = h.window();
+        let query = SettingsQuery::Extensions(ProfileId::from(
+            h.app.store().snapshot().settings.default_profile_id.clone(),
+        ));
+        assert!(h.loaded_extensions(&window).menu().is_empty());
+        h.pump_until(|app| app.settings_value(&query).is_some());
+        *rows.lock() = json!([{"id": id, "name": "Example", "enabled": true, "pinned": true}]);
+        let event = json!({"profile": profile, "id": id, "name": "Example", "kind": "action"});
+        h.engine.emit(ardia_engine::abi::decode_service_event(
+            topic,
+            &event.to_string(),
+        ));
+        h.app.pump();
+        assert_eq!(h.toolbar_ids(&window), [id.as_str()], "{topic}");
+        assert_eq!(h.app.extensions(&window).menu()[0].id, id);
+        assert_eq!(
+            h.app.settings_value(&query).unwrap()["extensions"][0]["id"],
+            id
+        );
+
+        let calls = h.service_calls("ac_extensions_list").len();
+        h.emit_service("extensions.action", json!({"id": id, "kind": "action"}));
+        assert_eq!(h.service_calls("ac_extensions_list").len(), calls);
+        *rows.lock() = json!([]);
+        h.emit_service(
+            "extensions.changed",
+            json!({"event": "uninstalled", "id": id}),
+        );
+        assert!(h.app.extensions(&window).menu().is_empty());
+        assert!(h.toolbar_ids(&window).is_empty());
+        assert_eq!(
+            h.app.settings_value(&query).unwrap()["extensions"],
+            json!([])
+        );
+    }
+}
+
+#[test]
+fn extension_settings_ignore_a_list_started_before_a_registry_change() {
+    let rows = Arc::new(Mutex::new(json!([])));
+    let listed = rows.clone();
+    let h = Harness::new(CoordinatorConfig::default(), move |engine| {
+        engine.set_service_handler("ac_extensions_list", move |_, _| {
+            Ok(json!({"extensions": *listed.lock()}))
+        });
+    });
+    let query = SettingsQuery::Extensions(ProfileId::from(
+        h.app.store().snapshot().settings.default_profile_id.clone(),
+    ));
+    h.engine.gate().hold_services(&["ac_extensions_list"]);
+    assert!(h.app.settings_value(&query).is_none());
+    h.engine.gate().stop_holding();
+    *rows.lock() = json!([{"id": "new", "enabled": false}]);
+    h.emit_service(
+        "extensions.changed",
+        json!({"event": "installed", "id": "new"}),
+    );
+    assert_eq!(
+        h.app.settings_value(&query).unwrap()["extensions"],
+        *rows.lock()
+    );
+    assert_eq!(h.engine.gate().release_all(), 1);
+    h.app.poll_parked();
+    assert_eq!(
+        h.app.settings_value(&query).unwrap()["extensions"],
+        *rows.lock()
+    );
+}
+
+#[test]
 fn extension_registry_events_settings_pinning_and_inflight_refetch() {
     let pinned = Arc::new(Mutex::new(false));
     let p = Arc::clone(&pinned);

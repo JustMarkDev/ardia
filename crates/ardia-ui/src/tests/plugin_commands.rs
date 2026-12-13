@@ -23,7 +23,8 @@ fn listen(cx: &mut TestAppContext) -> Fired {
         set_command_sink(
             Some(Rc::new(
                 move |owner: &str, command: &str, _: &mut gpui::App| {
-                    seen.lock().push((owner.to_owned(), command.to_owned()))
+                    seen.lock().push((owner.to_owned(), command.to_owned()));
+                    true
                 },
             )),
             cx,

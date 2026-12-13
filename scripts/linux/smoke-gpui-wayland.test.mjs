@@ -424,7 +424,7 @@ test("the Wayland smoke runs Ardia on sway with no X display, sees its page draw
   assert.deepEqual(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")), { newTabOpens: "commandBar" });
   assert.deepEqual(chromeKeys.args, NEW_TAB_KEYS);
   assert.equal(chromeKeys.wayland, "wayland-1");
-  assert.deepEqual(wtype.args, ["-s", "1000", "-d", "30", TYPED_TEXT]);
+  assert.deepEqual(wtype.args, ["-s", "1000", "-d", "30", TYPED_TEXT, "-"]);
   assert.equal(wtype.wayland, "wayland-1");
   assert.deepEqual(readFileSync(join(dir, "wayland.log"), "utf8").trim().split("\n"), ["bind wl_seat v1", `bind ${VIRTUAL_POINTER_MANAGER} v1`, "create_virtual_pointer seat=wl_seat", "destroy virtual pointer"]);
   const summary = readFileSync(join(out, "smoke-gpui.md"), "utf8");

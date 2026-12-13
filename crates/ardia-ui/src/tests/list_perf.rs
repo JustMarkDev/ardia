@@ -326,3 +326,174 @@ fn list_perf_settings(cx: &mut TestAppContext) {
     let cost = whats_sent_case(cx);
     report("whats-sent", 239, cost);
 }
+
+fn omnibox_browser(cx: &mut TestAppContext, n: usize) -> Browser {
+    let browser = Browser::open(cx);
+    let profile = profile(&browser);
+    super::support::setting(&browser, cx, "newTabOpens", "commandBar");
+    super::support::setting(&browser, cx, "searchSuggestions", false);
+    for i in 0..400 {
+        browser.host.dispatch(Action::NewTab {
+            window: browser.window.clone(),
+            tab: ardia_state::NewTab {
+                url: Some(format!("https://tab{i}.example.org/work/{i}")),
+                background: true,
+                ..Default::default()
+            },
+        });
+    }
+    for i in 0..1000 {
+        browser.host.dispatch(Action::AddBookmark {
+            profile: profile.clone(),
+            parent: None,
+            title: format!("Saved guide {i}"),
+            url: format!("https://docs.example.org/book/{i}"),
+        });
+    }
+    let entries = (0..n)
+        .map(|i| HistoryEntry {
+            url: format!("https://site{}.example.org/project/{i}/issues", i % 5000),
+            title: format!("Project {i} · Issue tracker and release notes"),
+            favicon: None,
+            visits: (i % 37 + 1) as u32,
+            last_visit: 1_800_000_000_000 - i as i64 * 60_000,
+            visit_times: Vec::new(),
+        })
+        .collect();
+    browser.act(cx, Action::ReplaceHistory { profile, entries });
+    browser
+}
+
+#[gpui::test]
+#[ignore = "@mantrakp04 until 2027-02-28: opt-in omnibox timing measurement, #9248"]
+fn list_perf_omnibox(cx: &mut TestAppContext) {
+    let n = 100_000;
+    let browser = omnibox_browser(cx, n);
+    let window = browser.handle.into();
+    let press = |cx: &mut TestAppContext, name, key| {
+        let os = cx.read(|cx| cx.platform_info().os);
+        let key = gpui::Keystroke::parse_with_os(&super::support::chord(key), os).unwrap();
+        let at = Instant::now();
+        cx.dispatch_keystroke(window, key);
+        report(name, n, at.elapsed());
+    };
+    press(cx, "open", "cmd-t");
+    let at = Instant::now();
+    cx.update_window(window, |_, w, cx| w.draw(cx).clear(cx))
+        .unwrap();
+    report("open-draw", n, at.elapsed());
+    press(cx, "first", "s");
+    cx.run_until_parked();
+    assert_eq!(browser.view(cx, |v| v.panel().typed().to_owned()), "s");
+    assert!(browser.view(cx, |v| !v.panel().shown_completion().is_empty()));
+    report("draw", n, frame_cost(cx, window));
+    for key in ["i", "t", "e", "4", "2"] {
+        press(cx, "warm", key);
+        cx.run_until_parked();
+    }
+    browser.act(
+        cx,
+        Action::RecordVisit {
+            profile: profile(&browser),
+            url: "https://site420.example.org/new".into(),
+            title: "Recent page".into(),
+            favicon: None,
+        },
+    );
+    press(cx, "after-visit", "0");
+    cx.run_until_parked();
+    assert_eq!(
+        browser.view(cx, |v| v.panel().typed().to_owned()),
+        "site420"
+    );
+}
+
+fn cold_omnibox(cx: &mut TestAppContext) -> Browser {
+    let browser = Browser::open(cx);
+    super::support::setting(&browser, cx, "newTabOpens", "commandBar");
+    super::support::setting(&browser, cx, "searchSuggestions", false);
+    let entries = (0..4096)
+        .map(|i| HistoryEntry {
+            url: format!("https://site{i}.example.org/"),
+            title: format!("Site {i}"),
+            favicon: None,
+            visits: if i == 4095 { 50 } else { 1 },
+            last_visit: 1_800_000_000_000,
+            visit_times: Vec::new(),
+        })
+        .collect();
+    browser.host.dispatch(Action::ReplaceHistory {
+        profile: profile(&browser),
+        entries,
+    });
+    browser
+        .handle
+        .update(cx, |view, window, cx| {
+            view.on_store(ardia_state::Topics::HISTORY, window, cx);
+        })
+        .unwrap();
+    press_without_workers(&browser, cx, "cmd-t");
+    cx.update_window(browser.handle.into(), |_, w, cx| w.draw(cx).clear(cx))
+        .unwrap();
+    browser
+}
+
+fn press_without_workers(browser: &Browser, cx: &mut TestAppContext, key: &str) {
+    let os = cx.read(|cx| cx.platform_info().os);
+    let key = gpui::Keystroke::parse_with_os(&super::support::chord(key), os).unwrap();
+    cx.dispatch_keystroke(browser.handle.into(), key);
+}
+
+#[gpui::test]
+fn omnibox_accepts_keys_while_the_first_index_is_pending(cx: &mut TestAppContext) {
+    let browser = cold_omnibox(cx);
+    press_without_workers(&browser, cx, "s");
+    press_without_workers(&browser, cx, "i");
+    browser.view(cx, |view| {
+        assert_eq!(view.panel().typed(), "si");
+        assert!(view.panel().chosen().is_none());
+    });
+    let before = browser.active();
+    press_without_workers(&browser, cx, "enter");
+    assert_eq!(browser.active(), before);
+    cx.run_until_parked();
+    assert_eq!(
+        browser
+            .state()
+            .active_tab(browser.window.as_str())
+            .unwrap()
+            .url,
+        "https://site4095.example.org/"
+    );
+}
+
+#[gpui::test]
+fn closing_the_bar_cancels_an_enter_waiting_for_history(cx: &mut TestAppContext) {
+    let browser = cold_omnibox(cx);
+    let before = browser.active();
+    for key in ["s", "down", "enter", "escape"] {
+        press_without_workers(&browser, cx, key);
+    }
+    cx.run_until_parked();
+    assert_eq!(browser.active(), before);
+    assert!(!browser.view(cx, |view| view.panel().is_open()));
+}
+
+#[gpui::test]
+fn a_pending_site_keyword_keeps_text_typed_after_the_space(cx: &mut TestAppContext) {
+    let browser = cold_omnibox(cx);
+    for key in [
+        "s", "i", "t", "e", "1", ".", "e", "x", "a", "m", "p", "l", "e", ".", "o", "r", "g",
+        "space", "a", "b",
+    ] {
+        press_without_workers(&browser, cx, key);
+    }
+    cx.run_until_parked();
+    browser.view(cx, |view| {
+        assert_eq!(view.panel().typed(), "ab");
+        assert_eq!(
+            view.panel().scope.as_ref().unwrap().host,
+            "site1.example.org"
+        );
+    });
+}

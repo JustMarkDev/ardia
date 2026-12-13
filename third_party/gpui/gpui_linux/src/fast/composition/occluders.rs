@@ -55,20 +55,7 @@ fn collect(
     );
     for sprite in &scene.polychrome_sprites {
         let bounds = clipped(sprite.bounds, &sprite.content_mask);
-        let group = sprite
-            .tile
-            .texture_id
-            .index
-            .checked_sub(0xF000_0000)
-            .filter(|_| sprite.tile.texture_id.index >= 0xF100_0000)
-            .and_then(|key| {
-                scene
-                    .layers
-                    .frames
-                    .iter()
-                    .find(|frame| frame.key.0 == key && frame.tile_size == 0)
-            });
-        if let Some(group) = group {
+        if let Some(group) = gpui::rounded_clip_group(scene, sprite.tile.texture_id) {
             if let Some(child) = group.content.scene() {
                 collect(child, opaque_only, Some(bounds), rectangles);
             }

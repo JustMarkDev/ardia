@@ -3,7 +3,7 @@ set -euo pipefail
 usage='usage: scripts/linux/publish-engine.sh --out <chromium out dir> --source <ardia checkout> [--cpu x64|arm64] [--dest DIR] [--repo OWNER/NAME] [--upload]
 
 Packs a Linux Chromium build into the prebuilt engine archive CI fetches with
-packages/ardiacore/scripts/fetch-engine.sh --arch linux-x86_64:
+packages/ardiacore/scripts/fetch-engine.sh --arch linux-x86_64|linux-arm64:
 ArdiaCore-<key12>-linux-<cpu>.tar.xz and its .sha256, plus the symbols the
 stripping removes, ArdiaCore-<key12>-linux-<cpu>-symbols.tar.xz and its .sha256
 (scripts/linux/symbolize.py reads it), where key is the engine

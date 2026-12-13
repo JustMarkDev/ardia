@@ -169,15 +169,6 @@ jobs:
         run: cargo test --locked --all-features
       - name: Release static libraries
         run: cargo build --locked --release -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
-      - name: The shared and static libraries export exactly the header's functions in every build
-        run: |
-          python3 -I tests/check_exports.py
-          for build in "--all-targets -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi" "--all-targets --all-features" "--workspace --all-targets --all-features"; do
-            echo "cargo build --release $build"
-            cargo build --locked --release $build
-            python3 -I tests/check_exports.py
-          done
-          cargo build --locked --release -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
       - name: C and C++ smoke against the static library
         run: |
           extra="-lpthread -ldl -lm"
@@ -214,6 +205,72 @@ jobs:
             ~/.cargo/registry/cache
             packages/core-rs/target
           key: core-rs-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - name: Linux updater, engine policy, OpenSSL and TypeScript against the shared update vectors
+        env:
+          ARDIA_REQUIRE_LINUX_CROSSCHECK: "1"
+        run: python3 -I tests/linux-update/test_linux_update.py -v
+      - name: Windows updater verifier and signing script against the shared update vectors and hostile inputs
+        env:
+          ARDIA_REQUIRE_WINDOWS_CROSSCHECK: "1"
+        run: python3 -I tests/windows-update/test_windows_update.py -v && node --test ../../scripts/windows/sign-update.test.mjs
+      - name: Rust through the C ABI and the Linux C++ Netscape HTML parsers against the shared vectors and hostile inputs
+        env:
+          ARDIA_REQUIRE_IMPORT_CROSSCHECK: "rust,linux"
+        run: python3 -I tests/import-netscape/test_import_netscape.py -v
+
+  core-linux-exports:
+    name: core-rs exports (ubuntu-latest)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.core_linux == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: packages/core-rs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            packages/core-rs/target
+          key: core-rs-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
+          restore-keys: core-rs-${{ runner.os }}-
+      - name: Toolchain
+        run: ../../scripts/ci/rustup.sh toolchain install --profile minimal && ../../scripts/ci/rustup.sh component add llvm-tools && rustc --version && cargo --version
+      - name: The shared and static libraries export exactly the header's functions in every build
+        run: |
+          cargo build --locked --release -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
+          python3 -I tests/check_exports.py
+          for build in "--all-targets -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi" "--workspace --all-targets --all-features"; do
+            echo "cargo build --release $build"
+            cargo build --locked --release $build
+            python3 -I tests/check_exports.py
+          done
+
+  core-linux-boringssl:
+    name: core-rs BoringSSL (ubuntu-latest)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.core_linux == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BINDGEN_CLI_VERSION: "0.73.2"
+    defaults:
+      run:
+        shell: bash
+        working-directory: packages/core-rs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - id: bindgen
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -230,6 +287,17 @@ jobs:
           path: ~/.cache/ardia-apt
           key: apt-v1-ubuntu-24.04-x86_64-rust-boringssl-${{ steps.apt.outputs.week }}
           restore-keys: apt-v1-ubuntu-24.04-x86_64-rust-boringssl-
+      - id: boringssl-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            packages/core-rs/target/boringssl-src
+            packages/core-rs/target/boringssl-build-clang
+            packages/core-rs/target/boringssl-check
+          key: boringssl-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/tests/boringssl/check.sh', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
+          restore-keys: boringssl-build-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Toolchain
+        run: ../../scripts/ci/rustup.sh toolchain install --profile minimal && rustc --version && cargo --version
       - name: The crypto known answers and the update vectors through the BoringSSL backend
         run: |
           command -v cmake >/dev/null && command -v ninja >/dev/null && command -v clang++ >/dev/null && dpkg -s libclang-dev >/dev/null 2>&1 \
@@ -249,21 +317,14 @@ jobs:
         with:
           path: ~/.cache/ardia-bindgen-cli-${{ env.BINDGEN_CLI_VERSION }}
           key: bindgen-cli-${{ env.BINDGEN_CLI_VERSION }}-${{ runner.os }}-${{ runner.arch }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - if: ${{ !cancelled() && github.event_name == 'push' && steps.boringssl-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          node-version: 24
-      - name: Linux updater, engine policy, OpenSSL and TypeScript against the shared update vectors
-        env:
-          ARDIA_REQUIRE_LINUX_CROSSCHECK: "1"
-        run: python3 -I tests/linux-update/test_linux_update.py -v
-      - name: Windows updater verifier and signing script against the shared update vectors and hostile inputs
-        env:
-          ARDIA_REQUIRE_WINDOWS_CROSSCHECK: "1"
-        run: python3 -I tests/windows-update/test_windows_update.py -v && node --test ../../scripts/windows/sign-update.test.mjs
-      - name: Rust through the C ABI and the Linux C++ Netscape HTML parsers against the shared vectors and hostile inputs
-        env:
-          ARDIA_REQUIRE_IMPORT_CROSSCHECK: "rust,linux"
-        run: python3 -I tests/import-netscape/test_import_netscape.py -v
+          path: |
+            packages/core-rs/target/boringssl-src
+            packages/core-rs/target/boringssl-build-clang
+            packages/core-rs/target/boringssl-check
+          key: boringssl-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/tests/boringssl/check.sh', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
 
   core-macos:
     name: core-rs (macos-latest)

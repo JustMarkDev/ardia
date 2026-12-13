@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 
 use crate::coordinator::AppCoordinator;
 
+mod changes;
+
 #[derive(Default)]
 pub(crate) struct ActionRefresh {
     state: ActionRefreshState,
@@ -1139,31 +1141,6 @@ impl AppCoordinator {
         });
     }
 
-    pub(crate) fn refresh_toolbar_extensions(&self) {
-        let profiles = {
-            let mut bridge = self.bridge.lock();
-            bridge.clear_action_states();
-            bridge
-                .action_refresh
-                .mark_refreshed(std::time::Instant::now());
-            let profiles: std::collections::HashSet<_> = bridge
-                .extension_loads
-                .keys()
-                .chain(bridge.extension_lists.keys())
-                .cloned()
-                .collect();
-            if !bridge.extension_lists.is_empty() {
-                bridge.extension_lists.clear();
-                bridge.extension_lists_revision = bridge.extension_lists_revision.wrapping_add(1);
-            }
-            profiles
-        };
-        for profile in profiles {
-            self.reload_extensions(&profile);
-        }
-        self.refresh_snapshots();
-    }
-
     pub(crate) fn extension_installed(&self, service: &ardia_engine::ServiceEvent) {
         let Some((profile, id)) = install_notice_identity(service) else {
             return;
@@ -1186,6 +1163,7 @@ impl AppCoordinator {
         }) {
             return;
         }
+        self.extensions_changed();
         let mut bridge = self.bridge.lock();
         bridge.discard_install_notice(profile, id);
         if let Some((window, _)) = install_notice_window(&state, profile) {
@@ -1354,11 +1332,6 @@ impl AppCoordinator {
                     .run(|notice| self.show_extension_install_notice(window.clone(), &notice.name));
             }
         }
-    }
-
-    pub(crate) fn extensions_changed(&self) {
-        self.refresh_toolbar_extensions();
-        self.refresh_extension_settings();
     }
 
     pub(crate) fn extension_actions_changed(&self) {

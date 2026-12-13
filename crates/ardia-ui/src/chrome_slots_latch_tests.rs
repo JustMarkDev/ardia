@@ -59,7 +59,7 @@ fn safe_mode_latches_all_slots_so_late_registrations_stay_hidden_until_exit(
         assert!(!enter_safe_mode(cx), "a second request is a no-op");
         assert!(
             SlotId::ALL.iter().all(|slot| is_muted(*slot, cx)),
-            "all 35 slots and the four docks latch"
+            "all slots and the four docks latch"
         );
         assert!(!contributed(SlotId::ContentOverlay));
 
@@ -129,6 +129,7 @@ fn plugin_shortcuts_never_fire_while_safe_mode_is_latched(cx: &mut TestAppContex
         set_command_sink(
             Some(Rc::new(move |_: &str, _: &str, _: &mut App| {
                 *counter.borrow_mut() += 1;
+                true
             })),
             cx,
         );

@@ -31,21 +31,21 @@ const setupSteps = [
     text: "Open Settings › Plugins › Command Line and approve install. Ardia links ~/.local/bin/ardia on your PATH and keeps it updated with the app.",
   },
   {
-    name: "Connect Claude Code or Codex",
-    text: "Run ardia skills install --auto (run automatically on updates) so Claude Code and Codex know how to invoke ardia browse and ardia computer.",
+    name: "Try a first task",
+    text: "Ardia installs skills for detected coding agents, skipping custom folders and skills you removed. Start a new agent session and ask “Use Ardia to read the title of example.com in a temporary tab, then close it.”",
   },
 ];
 
 const commands = [
   {
-    label: "Agent skills",
-    command: "ardia skills install --auto",
-    desc: "Installs the Ardia skill definitions for Claude Code and Codex so your agents use the CLI cleanly.",
+    label: "Check agent setup",
+    command: "ardia skills status",
+    desc: "See which skills are installed. Added an agent later? Run ardia skills install --auto.",
   },
   {
-    label: "Live browser automation",
-    command: "ardia browse",
-    desc: "Navigate, inspect DOM, click, type, upload files, wait for downloads, read console deltas, and run off-screen tabs with your real logins.",
+    label: "Read a page title",
+    command: "ardia browse script --close -e \"return await withTab('https://example.com', p => p.title())\"",
+    desc: "Expect Example Domain. Use ardia browse script for complex tasks like comparing several pages in one call.",
   },
   {
     label: "macOS desktop control",
@@ -360,6 +360,7 @@ const jsonLd = [
     cursor: pointer;
   }
   .cmd-card code {
+    overflow-wrap: anywhere;
     font-size: 0.88rem;
     color: var(--ink);
     font-weight: 600;

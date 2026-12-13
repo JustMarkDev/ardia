@@ -4,11 +4,22 @@ use ardia_state::persistence::DataDir;
 use ardia_state::persistence::documents::{self, Onboarding};
 use ardia_state::store::now_ms;
 use ardia_ui::OnboardingRecord;
+use ardia_ui::onboarding::flow::SetupMode;
 
 pub fn read(dir: &Path) -> Option<OnboardingRecord> {
     let doc = documents::load_onboarding(&DataDir::new(dir))?;
     Some(OnboardingRecord {
         completed: doc.completed(),
+        mode: if doc
+            .extra
+            .get("customSetup")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+        {
+            SetupMode::Custom
+        } else {
+            SetupMode::Quick
+        },
         step: doc.step,
         source: doc.source,
         preset: doc.preset,
@@ -23,6 +34,10 @@ fn merge_record(doc: &mut Onboarding, record: &OnboardingRecord, now: i64) {
         doc.completed_at = Some(now);
     }
     if record.step.is_some() {
+        doc.extra.insert(
+            "customSetup".into(),
+            serde_json::json!(record.mode == SetupMode::Custom),
+        );
         doc.step.clone_from(&record.step);
     }
     doc.source.clone_from(&record.source);
@@ -190,6 +205,7 @@ mod tests {
             &dir,
             &OnboardingRecord {
                 step: Some("tabs".into()),
+                mode: SetupMode::Custom,
                 source: Some("chrome".into()),
                 preset: Some("chrome".into()),
                 ..OnboardingRecord::default()
@@ -197,6 +213,7 @@ mod tests {
         );
         let saved = read(&dir).expect("saved");
         assert!(!saved.completed);
+        assert_eq!(saved.mode, SetupMode::Custom);
         assert_eq!(saved.step.as_deref(), Some("tabs"));
         mark_completed_for_existing_session(&dir);
         assert!(read(&dir).expect("saved").completed);

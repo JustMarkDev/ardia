@@ -5,7 +5,7 @@
 use std::{mem, ptr::NonNull};
 
 use anyhow::{Context as _, Result};
-use gpui::{AtlasTextureId, LayerFrame, PolychromeSprite, Rgba, Scene};
+use gpui::{PolychromeSprite, Rgba, Scene};
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
     MTLBlendFactor, MTLDevice, MTLPixelFormat, MTLRenderCommandEncoder,
@@ -14,7 +14,7 @@ use objc2_metal::{
 
 use crate::metal_renderer::MetalRenderer;
 
-const CLIP_TEXTURE_BASE: u32 = 0xF100_0000;
+pub(crate) use gpui::rounded_clip_group as group;
 
 /// Geometry is copied into Metal's command stream, never retained in a shared
 /// mutable texture. A stack remains valid when sibling scopes overlap.
@@ -24,18 +24,6 @@ pub(crate) struct Clip {
     bounds: [f32; 4],
     horizontal: [f32; 4],
     vertical: [f32; 4],
-}
-
-pub(crate) fn group(scene: &Scene, texture: AtlasTextureId) -> Option<&LayerFrame> {
-    let key = texture.index.checked_sub(0xF000_0000)?;
-    if texture.index < CLIP_TEXTURE_BASE {
-        return None;
-    }
-    scene
-        .layers
-        .frames
-        .iter()
-        .find(|frame| frame.key.0 == key && frame.tile_size == 0)
 }
 
 /// Scale the destination by the uncovered fraction of each native view pixel.

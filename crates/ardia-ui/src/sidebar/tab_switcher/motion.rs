@@ -63,12 +63,27 @@ impl Spring {
         self.velocity = 0.0;
     }
 
+    fn step_focus(&mut self, dt: f32) -> bool {
+        let remaining = self.target - self.value;
+        if remaining * self.velocity <= 0.0 {
+            self.velocity = 0.0;
+        }
+        let moving = self.step(dt, FOCUS_RESPONSE, 1.0);
+        if (self.target - self.value) * remaining <= 0.0 {
+            self.snap(self.target);
+            return false;
+        }
+        moving
+    }
+
     pub fn step(&mut self, dt: f32, response: f32, damping: f32) -> bool {
         if !dt.is_finite() || dt <= 0.0 || response <= 0.0 {
             return !self.is_settled();
         }
         let clamped_dt = f64::from(dt.min(MAX_FRAME_DT));
-        let omega = std::f64::consts::TAU / f64::from(response);
+        let omega =
+            std::f64::consts::TAU / ardia_theme::plugin_style::response(f64::from(response));
+        let damping = ardia_theme::plugin_style::damping(f64::from(damping)) as f32;
         if (damping - 1.0).abs() <= 1e-4 {
             let e = (-omega * clamped_dt).exp();
             let x0 = self.value - self.target;
@@ -175,7 +190,7 @@ impl MotionTrack {
         self.focus.target = target_focus;
 
         let open_moving = !self.open.is_settled() && self.open.step(dt, OPEN_RESPONSE, 1.0);
-        let focus_moving = !self.focus.is_settled() && self.focus.step(dt, FOCUS_RESPONSE, 1.0);
+        let focus_moving = !self.focus.is_settled() && self.focus.step_focus(dt);
         let scroll_moving =
             track_scroll && !self.scroll.is_settled() && self.scroll.step(dt, SCROLL_RESPONSE, 1.0);
         let pulsing = now.saturating_duration_since(self.pulse_started) < PULSE_DURATION;
@@ -429,6 +444,26 @@ mod tests {
         assert!(spring.is_settled());
         assert!((spring.value - 1.0).abs() < 1e-4);
         assert!(max_seen <= 1.001, "overshot to {max_seen}");
+    }
+
+    #[test]
+    fn focus_does_not_pass_its_target_or_continue_away_after_retargeting() {
+        let mut spring = Spring::from_to(0., 2.);
+        spring.step_focus(1. / 60.);
+        assert!(spring.velocity > 0.);
+        spring.target = 0.;
+        let mut previous = spring.value;
+        for _ in 0..120 {
+            spring.step_focus(1. / 60.);
+            assert!((0.0..=previous).contains(&spring.value));
+            previous = spring.value;
+        }
+        assert_eq!(spring.value, 0.);
+        spring.target = 1.;
+        spring.velocity = 500.;
+        assert!(!spring.step_focus(1. / 60.));
+        assert_eq!(spring.value, 1.);
+        assert_eq!(spring.velocity, 0.);
     }
 
     #[test]

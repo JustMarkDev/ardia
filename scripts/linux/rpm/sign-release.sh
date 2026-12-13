@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-usage='usage: scripts/linux/rpm/sign-release.sh --dir DIR --key FILE [--public-key FILE] [--repo-only]
+usage='usage: scripts/linux/rpm/sign-release.sh [--cpu x64|arm64] --dir DIR --key FILE [--public-key FILE] [--repo-only]
 
-Signs the one Ardia-<version>-linux-x64.rpm in DIR and builds the dnf and
+Signs the one Ardia-<version>-linux-<cpu>.rpm in DIR and builds the dnf and
 zypper repository that offers it, the step of a release that holds the
 LINUX_RPM_GPG_PRIVATE_KEY secret (the Release workflow'"'"'s linux-rpm-sign job):
 
@@ -47,8 +47,10 @@ dir=""
 key=""
 public=$here/ardia.asc
 repo_only=0
+cpu=x64
 while [ $# -gt 0 ]; do
   case "$1" in
+    --cpu) [ $# -ge 2 ] || { echo "$usage" >&2; exit 64; }; cpu=$2; shift 2 ;;
     -h|--help) echo "$usage"; exit 0 ;;
     --dir) [ $# -ge 2 ] || die "--dir needs a folder"; dir=$2; shift 2 ;;
     --key) [ $# -ge 2 ] || die "--key needs a file"; key=$2; shift 2 ;;
@@ -57,6 +59,11 @@ while [ $# -gt 0 ]; do
     *) echo "$usage" >&2; exit 64 ;;
   esac
 done
+case "$cpu" in
+  x64) prefix=ardia-rpm-repodata-; rpm_arch=x86_64 ;;
+  arm64) prefix=ardia-rpm-arm64-repodata-; rpm_arch=aarch64 ;;
+  *) echo "$usage" >&2; exit 64 ;;
+esac
 [ -n "$dir" ] && [ -n "$key" ] || { echo "$usage" >&2; exit 64; }
 [ -d "$dir" ] || die "no folder $dir"
 [ -s "$key" ] || die "no private key at $key"
@@ -65,15 +72,15 @@ for tool in gpg gpgconf rpm rpmsign createrepo_c python3 sha256sum; do
   command -v "$tool" >/dev/null || die "$tool is required (apt install gnupg rpm createrepo-c, dnf install gnupg2 rpm-sign createrepo_c)"
 done
 dir=$(cd "$dir" && pwd -P)
-mapfile -t rpms < <(find "$dir" -maxdepth 1 -type f -name 'Ardia-*-linux-x64.rpm' | sort)
-[ ${#rpms[@]} -eq 1 ] || die "$dir holds ${#rpms[@]} Ardia-<version>-linux-x64.rpm files, not one"
+mapfile -t rpms < <(find "$dir" -maxdepth 1 -type f -name "Ardia-*-linux-$cpu.rpm" | sort)
+[ ${#rpms[@]} -eq 1 ] || die "$dir holds ${#rpms[@]} Ardia-<version>-linux-$cpu.rpm files, not one"
 rpm_file=${rpms[0]}
 name=${rpm_file##*/}
 version=${name#Ardia-}
-version=${version%-linux-x64.rpm}
+version=${version%-linux-$cpu.rpm}
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?$ ]] || die "$name names version $version, neither <major>.<minor>.<patch> nor <major>.<minor>.<patch>-<channel>.<n>"
 packaged=$(rpm -qp --qf '%{NAME} %{VERSION} %{ARCH}' "$rpm_file" 2>/dev/null) || die "$name doesn't read as an rpm"
-[ "$packaged" = "ardia ${version/-/\~} x86_64" ] || die "$name holds $packaged, not ardia ${version/-/\~} x86_64"
+[ "$packaged" = "ardia ${version/-/\~} $rpm_arch" ] || die "$name holds $packaged, not ardia ${version/-/\~} $rpm_arch"
 provenance=$dir/provenance.txt
 if [ "$repo_only" = 0 ] && [ -f "$provenance" ] && grep -q '^rpm dropped' "$provenance"; then
   die "$provenance says $(grep -m1 '^rpm dropped' "$provenance"), yet $name is there"
@@ -114,7 +121,7 @@ if [ "$repo_only" = 0 ]; then
   rpmsign --define "__gpg $(command -v gpg)" --define "_gpg_path $GNUPGHOME" --define "_gpg_name $fingerprint" \
     --define '_gpg_digest_algo sha256' --addsign "$staged_rpm" >"$work/rpmsign.log" 2>&1 \
     || { cat "$work/rpmsign.log" >&2; die "rpmsign could not sign $name"; }
-  rpm --dbpath "$work/rpmdb" --initdb
+  mkdir "$work/rpmdb"
   rpm --dbpath "$work/rpmdb" --import "$public" || die "rpm could not import $public"
   checked=0
   report=$(LC_ALL=C rpm --dbpath "$work/rpmdb" -Kv "$staged_rpm" 2>&1) || checked=$?
@@ -153,18 +160,18 @@ mkdir "$work/flat"
 for file in "$repodata"/*; do
   base=${file##*/}
   [[ "$base" =~ ^[0-9A-Za-z][0-9A-Za-z._-]{0,127}$ ]] || die "createrepo_c wrote $base, outside the names https://ardia.dev/rpm/stable/repodata/ redirects"
-  cp "$file" "$work/flat/ardia-rpm-repodata-$base"
+  cp "$file" "$work/flat/${prefix}$base"
 done
-python3 -I "$here/repodata.py" check --dir "$work/flat" --version "$version" --sha256 "$(sha256sum "$rpm_file" | cut -d' ' -f1)" >/dev/null \
+python3 -I "$here/repodata.py" check --cpu "$cpu" --dir "$work/flat" --version "$version" --sha256 "$(sha256sum "$rpm_file" | cut -d' ' -f1)" >/dev/null \
   || die "the repository metadata doesn't offer $name as signed (above)"
-find "$dir" -maxdepth 1 -name 'ardia-rpm-repodata-*' -delete
-cp "$work/flat"/ardia-rpm-repodata-* "$dir/"
+find "$dir" -maxdepth 1 -name "$prefix*" -delete
+cp "$work/flat/$prefix"* "$dir/"
 if [ "$repo_only" = 0 ] && [ -f "$provenance" ]; then
-  repomd_digest=$(sha256sum "$dir/ardia-rpm-repodata-repomd.xml" | cut -d' ' -f1)
-  signature_digest=$(sha256sum "$dir/ardia-rpm-repodata-repomd.xml.asc" | cut -d' ' -f1)
+  repomd_digest=$(sha256sum "$dir/${prefix}repomd.xml" | cut -d' ' -f1)
+  signature_digest=$(sha256sum "$dir/${prefix}repomd.xml.asc" | cut -d' ' -f1)
   grep -v '^rpm repo ' "$provenance" > "$work/provenance" || true
   echo "rpm repo $repomd_digest $signature_digest" >> "$work/provenance"
   cat "$work/provenance" > "$provenance"
 fi
 echo "repository metadata for $name, signed with $fingerprint:"
-find "$dir" -maxdepth 1 -name 'ardia-rpm-repodata-*' -printf '  %f\n' | sort
+find "$dir" -maxdepth 1 -name "$prefix*" -printf '  %f\n' | sort

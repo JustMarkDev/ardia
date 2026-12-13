@@ -380,6 +380,7 @@ fn internal_page(url: &str) -> bool {
             ardia_ui::pages::InternalPage::History { .. }
                 | ardia_ui::pages::InternalPage::Bookmarks { .. }
                 | ardia_ui::pages::InternalPage::Downloads
+                | ardia_ui::pages::InternalPage::Plugin { key: Some(_) }
         )
     )
 }
@@ -404,7 +405,7 @@ pub fn openable_url(value: &str) -> Result<String, String> {
         Some(parts) if parts.scheme == "http" || parts.scheme == "https" => Ok(url),
         Some(parts) if parts.scheme == "file" && parts.authority => Ok(url),
         _ => Err(format!(
-            "{}: the ardia command opens http, https and file URLs, about:blank and ardia://history, bookmarks, downloads and newtab.",
+            "{}: the ardia command opens http, https and file URLs, about:blank and ardia://history, bookmarks, downloads, plugin pages and newtab.",
             shown_value(value)
         )),
     }
@@ -675,6 +676,9 @@ pub(crate) mod tests {
 
     #[test]
     fn urls_open_only_what_the_old_app_opens() {
+        let page = "ardia://plugin/reading/progress";
+        assert_eq!(openable_url(page), Ok(page.into()));
+        assert!(openable_url("ardia://plugin/reading").is_err());
         assert_eq!(openable_url(" "), Err("An empty URL.".into()));
         assert_eq!(openable_url("about:blank"), Ok("about:blank".into()));
         assert_eq!(openable_url("ardia://newtab"), Ok(String::new()));
@@ -857,6 +861,9 @@ pub(crate) mod tests {
             || url.starts_with("ardia://history")
             || url.starts_with("ardia://bookmarks")
             || url.starts_with("ardia://downloads")
+            || url
+                .strip_prefix("ardia://plugin/")
+                .is_some_and(ardia_state::plugin_pages::valid_key)
             || ["http:", "https:", "file:"]
                 .iter()
                 .any(|p| url.to_ascii_lowercase().starts_with(p))

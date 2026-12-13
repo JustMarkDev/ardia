@@ -447,19 +447,9 @@ pub fn split_menu(
         } else {
             Icon::Split
         })
-        .msg(Msg::Stores(vec![
-            Action::Unsplit {
-                split: split.id.clone(),
-            },
-            Action::SplitTabs {
-                tabs: split.tab_ids(),
-                orientation: if horizontal {
-                    Orientation::Vertical
-                } else {
-                    Orientation::Horizontal
-                },
-            },
-        ]))
+        .msg(store(Action::FlipSplit {
+            split: split.id.clone(),
+        }))
         .entry(),
     );
     let remove = MenuItem::new("remove", "Remove from Split View")

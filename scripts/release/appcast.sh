@@ -103,45 +103,88 @@ elif ! public_key="$(trusted_key)" || ! ed25519="$(verifier)"; then
   problem="the earlier zips can't be checked"
 else
   base_lines="$(appcast delta-bases "$base_feed" "$version" "$delta_count")" || die "couldn't read the published appcast for the zips to build deltas from"
+  prefetch_dir="${APPCAST_PREFETCH_DIR:-}"
+  fetch_items=()
+  seen_names=" $zip_name "
   while read -r base_build base_url base_length base_signature; do
     [ -n "$base_build" ] || continue
     wanted=$((wanted + 1))
     base_name="${base_url##*/}"
-    if [ "$base_name" = "$zip_name" ] || [ -e "$updates/$base_name" ]; then
+    if [[ "$seen_names" == *" $base_name "* ]]; then
       annotate warning "build $base_build's zip is named $base_name, like a file already staged: no delta from it"
       continue
     fi
-    staging="$updates.fetch/$base_build"
-    mkdir -p "$staging"
-    base_zip="$staging/$base_name"
-    fetched=0
-    for attempt in 1 2 3; do
-      budget=$((fetch_deadline - SECONDS))
-      [ "$budget" -ge "$fetch_min" ] || break
-      if curl -fsSL --connect-timeout 20 --max-time "$budget" -o "$base_zip" "$base_url"; then
-        fetched=1
-        break
-      fi
-      [ "$attempt" = 3 ] || [ $((fetch_deadline - SECONDS - fetch_min)) -lt "$fetch_pause" ] || sleep "$fetch_pause"
-    done
-    if [ "$fetched" = 0 ]; then
-      if [ $((fetch_deadline - SECONDS)) -lt "$fetch_min" ]; then
-        annotate warning "out of time for earlier zips (APPCAST_DELTA_FETCH_SECONDS): no delta from build $base_build"
-      else
-        annotate warning "couldn't download build $base_build ($base_url) to build a delta from"
-      fi
-      continue
-    fi
-    if ! is_signature "$base_signature" || [ "$(size_of "$base_zip")" != "$base_length" ] \
-      || ! "$ed25519" verify "$base_zip" "$base_signature" "$public_key" >/dev/null 2>&1; then
-      annotate warning "build $base_build's zip ($base_url) doesn't match the length and EdDSA signature the published appcast lists, checked with the app's SUPublicEDKey: no delta from it"
-      continue
-    fi
-    mv "$base_zip" "$updates/$base_name"
-    bases+=("$base_build")
-    base_zips+=("$base_name")
-    echo "    build $base_build's zip: downloaded and verified ($(( $(size_of "$updates/$base_name") / 1048576 )) MB)"
+    seen_names+="$base_name "
+    fetch_items+=("$base_build"$'\t'"$base_url"$'\t'"$base_length"$'\t'"$base_signature"$'\t'"$base_name")
   done <<<"$base_lines"
+  fetch_pids=()
+  fetch_idx=0
+  for item in ${fetch_items[@]+"${fetch_items[@]}"}; do
+    IFS=$'\t' read -r base_build base_url base_length base_signature base_name <<<"$item"
+    fetch_idx=$((fetch_idx + 1))
+    staging="$updates.fetch/$fetch_idx"
+    mkdir -p "$staging"
+    (
+      base_zip="$staging/$base_name"
+      fetched=0
+      if [ -n "$prefetch_dir" ] && [ -f "$prefetch_dir/$base_build/$base_name" ]; then
+        cp "$prefetch_dir/$base_build/$base_name" "$base_zip"
+        fetched=1
+      else
+        for attempt in 1 2 3; do
+          budget=$((fetch_deadline - SECONDS))
+          [ "$budget" -ge "$fetch_min" ] || break
+          if curl -fsSL --connect-timeout 20 --max-time "$budget" -o "$base_zip" "$base_url"; then
+            fetched=1
+            break
+          fi
+          [ "$attempt" = 3 ] || [ $((fetch_deadline - SECONDS - fetch_min)) -lt "$fetch_pause" ] || sleep "$fetch_pause"
+        done
+      fi
+      if [ "$fetched" = 0 ]; then
+        if [ $((fetch_deadline - SECONDS)) -lt "$fetch_min" ]; then
+          echo "timeout" > "$staging/.status"
+        else
+          echo "download" > "$staging/.status"
+        fi
+        exit 0
+      fi
+      if ! is_signature "$base_signature" || [ "$(size_of "$base_zip")" != "$base_length" ] \
+        || ! "$ed25519" verify "$base_zip" "$base_signature" "$public_key" >/dev/null 2>&1; then
+        echo "verify" > "$staging/.status"
+        exit 0
+      fi
+      echo "ok" > "$staging/.status"
+    ) &
+    fetch_pids+=("$!")
+  done
+  for pid in ${fetch_pids[@]+"${fetch_pids[@]}"}; do
+    wait "$pid" || true
+  done
+  fetch_idx=0
+  for item in ${fetch_items[@]+"${fetch_items[@]}"}; do
+    IFS=$'\t' read -r base_build base_url base_length base_signature base_name <<<"$item"
+    fetch_idx=$((fetch_idx + 1))
+    staging="$updates.fetch/$fetch_idx"
+    status="$(cat "$staging/.status" 2>/dev/null || echo download)"
+    case "$status" in
+      ok)
+        mv "$staging/$base_name" "$updates/$base_name"
+        bases+=("$base_build")
+        base_zips+=("$base_name")
+        echo "    build $base_build's zip: downloaded and verified ($(( $(size_of "$updates/$base_name") / 1048576 )) MB)"
+        ;;
+      timeout)
+        annotate warning "out of time for earlier zips (APPCAST_DELTA_FETCH_SECONDS): no delta from build $base_build"
+        ;;
+      download)
+        annotate warning "couldn't download build $base_build ($base_url) to build a delta from"
+        ;;
+      verify)
+        annotate warning "build $base_build's zip ($base_url) doesn't match the length and EdDSA signature the published appcast lists, checked with the app's SUPublicEDKey: no delta from it"
+        ;;
+    esac
+  done
 fi
 rm -rf "$updates.fetch"
 

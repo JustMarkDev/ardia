@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import pathlib
+import platform
 import re
 import shutil
 import signal
@@ -31,7 +32,10 @@ DEB_MAINTAINER = 'Ardia <hello@ardia.dev>'
 DEB_SOURCE = 'https://github.com/ardia-browser/ardia'
 DEB_RELEASE_NOTES = 'https://ardia.dev/release-notes'
 DEB_VERSION = re.compile(r'^[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?$')
-GLIBC_SONAMES = {'libc.so.6', 'libm.so.6', 'libdl.so.2', 'libpthread.so.0', 'librt.so.1', 'ld-linux-x86-64.so.2'}
+GLIBC_SONAMES = {'libc.so.6', 'libm.so.6', 'libdl.so.2', 'libpthread.so.0', 'librt.so.1', 'ld-linux-x86-64.so.2', 'ld-linux-aarch64.so.1'}
+DEB_ARCH = {'x64': 'amd64', 'arm64': 'arm64'}
+RPM_ARCH = {'x64': 'x86_64', 'arm64': 'aarch64'}
+VALID_CPUS = ('x64', 'arm64')
 OPTIONAL_LIBRARIES = {'libqt5_shim.so', 'libqt6_shim.so'}
 SONAME_PACKAGES = {
     'libgcc_s.so.1': 'libgcc-s1',
@@ -172,7 +176,7 @@ RPM_REQUIRES = ('libgtk-3.so.0()(64bit)', 'libsecret-1.so.0()(64bit)', 'liberati
 RPM_RECOMMENDS = ('polkit', '/usr/bin/pkexec', '(Mesa-dri or mesa-dri-drivers)', '(libvulkan_lvp or mesa-vulkan-drivers)')
 RPM_SHARED_FOLDERS = ('/usr/share/polkit-1', '/usr/share/polkit-1/actions', '/usr/share/icons/hicolor', '/usr/share/icons/hicolor/256x256',
                       '/usr/share/icons/hicolor/256x256/apps', '/usr/share/licenses')
-RPM_PAYLOAD = 'w19T.zstdio'
+RPM_PAYLOAD = 'w9T.zstdio'
 RPM_FAST_PAYLOAD = 'w1T.zstdio'
 DEB_COMPRESSION = ('-Zxz',)
 DEB_FAST_COMPRESSION = ('-Zzstd', '-z1')
@@ -215,7 +219,6 @@ RELEASE_CHECKER = {
     'timestamp-query': '.published_at',
     'is-main-source': True,
 }
-FLATHUB_JSON = {'only-arches': ['x86_64']}
 COBALT_INI = '''[Application]
 Name=ardia
 EntryPoint=/app/lib/ardia/ardia
@@ -466,7 +469,14 @@ def dpkg_deb_command(tree, destination, fast=False):
     return ['dpkg-deb', '--root-owner-group', *(DEB_FAST_COMPRESSION if fast else DEB_COMPRESSION), '--build', str(tree), str(destination)]
 
 
-def build_deb(root, destination, version, fast=False):
+def check_cpu(cpu):
+    if cpu not in VALID_CPUS:
+        raise ValueError(f'unsupported Linux CPU {cpu!r}')
+    return cpu
+
+
+def build_deb(root, destination, version, fast=False, cpu='x64'):
+    cpu = check_cpu(cpu)
     if shutil.which('dpkg-deb') is None:
         raise ValueError('dpkg-deb is required to build the .deb')
     control_version = deb_version(version)
@@ -486,7 +496,7 @@ def build_deb(root, destination, version, fast=False):
         (control / 'control').write_text('\n'.join([
             'Package: ardia',
             f'Version: {control_version}',
-            'Architecture: amd64',
+            f'Architecture: {DEB_ARCH[cpu]}',
             f'Maintainer: {DEB_MAINTAINER}',
             f'Installed-Size: {size}',
             f'Depends: {", ".join(deb_depends(usr / "lib/ardia"))}',
@@ -541,7 +551,8 @@ def rpm_gpu_requires(sonames):
     return [*RPM_GPU_LOADED_AT_RUNTIME, *([] if RPM_VULKAN_LOADER in sonames else [f'{RPM_VULKAN_LOADER}()(64bit)'])]
 
 
-def rpm_spec(version, sonames, tree, date):
+def rpm_spec(version, sonames, tree, date, cpu='x64'):
+    rpm_arch = RPM_ARCH[check_cpu(cpu)]
     optional = '|'.join(re.escape(name).replace('\\', '\\\\') for name in sorted(OPTIONAL_LIBRARIES))
     stamp = date.strftime('%a %b %d %Y')
     owned = '\n'.join(f'%dir {folder}' for folder in RPM_SHARED_FOLDERS + RPM_REPO_FOLDERS)
@@ -562,7 +573,7 @@ License: GPL-3.0-only
 URL: https://ardia.dev
 Vendor: Ardia
 Packager: {DEB_MAINTAINER}
-BuildArch: x86_64
+BuildArch: {rpm_arch}
 AutoReqProv: yes
 {chr(10).join(f'Requires: {name}' for name in (*RPM_REQUIRES, *rpm_gpu_requires(sonames)))}
 {chr(10).join(f'Recommends: {name}' for name in RPM_RECOMMENDS)}
@@ -612,7 +623,8 @@ def stage_rpm_tree(root, tree, version):
     return usr
 
 
-def rpmbuild(tree, destination, version, payload=RPM_PAYLOAD):
+def rpmbuild(tree, destination, version, payload=RPM_PAYLOAD, cpu='x64'):
+    rpm_arch = RPM_ARCH[check_cpu(cpu)]
     if shutil.which('rpmbuild') is None:
         raise ValueError('rpmbuild is required to build the .rpm (apt install rpm, dnf install rpm-build)')
     usr = tree / 'usr'
@@ -627,9 +639,9 @@ def rpmbuild(tree, destination, version, payload=RPM_PAYLOAD):
     with tempfile.TemporaryDirectory(prefix='ardia-rpmbuild-') as scratch:
         top = pathlib.Path(scratch)
         spec = top / 'ardia.spec'
-        spec.write_text(rpm_spec(version, bundled_sonames(usr / 'lib/ardia'), tree, date))
+        spec.write_text(rpm_spec(version, bundled_sonames(usr / 'lib/ardia'), tree, date, cpu=cpu))
         environment = {**os.environ, 'LC_ALL': 'C', 'SOURCE_DATE_EPOCH': str(int(date.timestamp()))}
-        result = subprocess.run(['rpmbuild', '-bb', '--quiet', '--target', 'x86_64', '--define', f'_topdir {top}', '--define', f'_rpmdir {top}/out',
+        result = subprocess.run(['rpmbuild', '-bb', '--quiet', '--target', rpm_arch, '--define', f'_topdir {top}', '--define', f'_rpmdir {top}/out',
                                  '--define', '_build_name_fmt ardia.rpm', '--define', f'_binary_payload {payload}',
                                  '--define', 'use_source_date_epoch_as_buildtime 1', '--define', 'clamp_mtime_to_source_date_epoch 1',
                                  '--define', '_buildhost ardia.dev', str(spec)], capture_output=True, text=True, env=environment)
@@ -639,19 +651,22 @@ def rpmbuild(tree, destination, version, payload=RPM_PAYLOAD):
     return destination
 
 
-def build_rpm(root, destination, version, payload=RPM_PAYLOAD):
+def build_rpm(root, destination, version, payload=RPM_PAYLOAD, cpu='x64'):
     rpm_version(version)
     with tempfile.TemporaryDirectory(prefix='ardia-rpm-') as scratch:
         tree = pathlib.Path(scratch) / 'tree'
         stage_rpm_tree(root, tree, version)
-        return rpmbuild(tree, destination, version, payload)
+        return rpmbuild(tree, destination, version, payload, cpu=cpu)
 
 
-def flatpak_manifest(source, bundle=True):
+def flatpak_manifest(source, bundle=True, cpu='x64'):
     if set(source) == {'dir'}:
         payload_source = {'type': 'dir', 'path': source['dir']}
     elif set(source) in ({'url', 'sha256'}, {'path', 'sha256'}) and re.fullmatch(r'[0-9a-f]{64}', source['sha256']):
-        payload_source = {'type': 'archive', **source, **({'x-checker-data': RELEASE_CHECKER} if 'url' in source else {})}
+        payload_source = {'type': 'archive', **source}
+        if 'url' in source:
+            query = RELEASE_CHECKER['url-query'].replace('linux-x64', f'linux-{check_cpu(cpu)}')
+            payload_source['x-checker-data'] = {**RELEASE_CHECKER, 'url-query': query}
     else:
         raise ValueError(f'the Flatpak source is the release tarball, a url or path with its sha256, not {source!r}')
     return {
@@ -813,14 +828,14 @@ def release_date(version, notes=RELEASE_NOTES):
     return min(built, datetime.datetime.strptime(note['date'], '%Y-%m-%d').replace(tzinfo=datetime.timezone.utc))
 
 
-def write_flatpak_manifest(folder, version, source, screenshots_ref=None, bundle=True):
+def write_flatpak_manifest(folder, version, source, screenshots_ref=None, bundle=True, cpu='x64'):
     rpm_version(version)
     folder.mkdir(parents=True, exist_ok=True)
     manifest = folder / f'{FLATPAK_ID}.json'
-    manifest.write_text(json.dumps(flatpak_manifest(source, bundle), indent=2) + '\n')
+    manifest.write_text(json.dumps(flatpak_manifest(source, bundle, cpu), indent=2) + '\n')
     (folder / f'{FLATPAK_ID}.metainfo.xml').write_text(flatpak_metainfo(version, release_date(version), screenshots_ref))
     (folder / 'cobalt.ini').write_text(COBALT_INI)
-    (folder / 'flathub.json').write_text(json.dumps(FLATHUB_JSON, indent=2) + '\n')
+    (folder / 'flathub.json').write_text(json.dumps({'only-arches': [RPM_ARCH[check_cpu(cpu)]]}, indent=2) + '\n')
     return manifest
 
 
@@ -900,7 +915,8 @@ def run_flatpak_builder(command):
     print(f'flatpak-builder: done in {time.monotonic() - started:.1f}s', file=sys.stderr, flush=True)
 
 
-def build_flatpak_from_source(source, destination, version, work=None, screenshots_ref=None, bundle=True):
+def build_flatpak_from_source(source, destination, version, work=None, screenshots_ref=None, bundle=True, cpu='x64'):
+    arch = RPM_ARCH[check_cpu(cpu)]
     for tool in ('flatpak', 'flatpak-builder'):
         if shutil.which(tool) is None:
             raise ValueError(f'{tool} is required to build the Flatpak (apt install flatpak flatpak-builder)')
@@ -914,13 +930,13 @@ def build_flatpak_from_source(source, destination, version, work=None, screensho
         with flatpak_state_lock(state_dir):
             manifest_folder = state_dir / 'manifest'
             shutil.rmtree(manifest_folder, ignore_errors=True)
-            manifest = write_flatpak_manifest(manifest_folder, version, source, screenshots_ref)
+            manifest = write_flatpak_manifest(manifest_folder, version, source, screenshots_ref, cpu=cpu)
             subprocess.run(['flatpak', 'remote-add', '--user', '--if-not-exists', 'flathub', FLATHUB], check=True)
-            run_flatpak_builder([*bus, 'flatpak-builder', '--user', '--install-deps-from=flathub', '--disable-rofiles-fuse', '--force-clean', '--default-branch=stable',
+            run_flatpak_builder([*bus, 'flatpak-builder', f'--arch={arch}', '--user', '--install-deps-from=flathub', '--disable-rofiles-fuse', '--force-clean', '--default-branch=stable',
                                  '--rebuild-on-sdk-change', f'--state-dir={state_dir}', f'--repo={repo}', str(folder / 'build'), str(manifest)])
         if bundle:
             started = time.monotonic()
-            subprocess.run(['flatpak', 'build-bundle', f'--runtime-repo={FLATHUB}', str(repo), str(destination), FLATPAK_ID, 'stable'],
+            subprocess.run(['flatpak', 'build-bundle', f'--arch={arch}', f'--runtime-repo={FLATHUB}', str(repo), str(destination), FLATPAK_ID, 'stable'],
                            check=True, stdout=subprocess.DEVNULL)
             print(f'flatpak build-bundle: done in {time.monotonic() - started:.1f}s', file=sys.stderr)
         else:
@@ -928,28 +944,53 @@ def build_flatpak_from_source(source, destination, version, work=None, screensho
     return destination
 
 
-def build_flatpak(tarball, destination, version, work=None, screenshots_ref=None):
+def build_flatpak(tarball, destination, version, work=None, screenshots_ref=None, cpu='x64'):
     tarball = pathlib.Path(tarball).resolve()
     digest = hashlib.sha256(tarball.read_bytes()).hexdigest()
-    return build_flatpak_from_source({'path': str(tarball), 'sha256': digest}, destination, version, work=work, screenshots_ref=screenshots_ref)
+    return build_flatpak_from_source({'path': str(tarball), 'sha256': digest}, destination, version, work=work, screenshots_ref=screenshots_ref, cpu=cpu)
 
 
-def build_flatpak_from_dir(root, destination, version, work=None, screenshots_ref=None):
+def build_flatpak_from_dir(root, destination, version, work=None, screenshots_ref=None, cpu='x64'):
     root = pathlib.Path(root).resolve()
-    return build_flatpak_from_source({'dir': str(root)}, destination, version, work=work, screenshots_ref=screenshots_ref)
+    return build_flatpak_from_source({'dir': str(root)}, destination, version, work=work, screenshots_ref=screenshots_ref, cpu=cpu)
 
 
-def export_flatpak_repo_from_dir(root, repo, version):
+def export_flatpak_repo_from_dir(root, repo, version, screenshots_ref=None, cpu='x64'):
     root = pathlib.Path(root).resolve()
     repo = pathlib.Path(repo).absolute()
     repo.parent.mkdir(parents=True, exist_ok=True)
-    return build_flatpak_from_source({'dir': str(root)}, repo, version, work=repo.parent, bundle=False)
+    return build_flatpak_from_source({'dir': str(root)}, repo, version, work=repo.parent, screenshots_ref=screenshots_ref, bundle=False, cpu=cpu)
 
 
-def appimage_tools(cache=None):
+def bundle_flatpak_repo(repo, destination, cpu='x64'):
+    arch = RPM_ARCH[check_cpu(cpu)]
+    if shutil.which('flatpak') is None:
+        raise ValueError('flatpak is required to bundle the Flatpak (apt install flatpak)')
+    repo = pathlib.Path(repo).resolve()
+    destination = pathlib.Path(destination).absolute()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    subprocess.run(['flatpak', 'build-bundle', f'--arch={arch}', f'--runtime-repo={FLATHUB}', str(repo), str(destination), FLATPAK_ID, 'stable'],
+                   check=True, stdout=subprocess.DEVNULL)
+    print(f'flatpak build-bundle: done in {time.monotonic() - started:.1f}s', file=sys.stderr)
+    return destination
+
+
+def host_mksquashfs(folder):
+    machine = platform.machine().lower()
+    host_cpu = 'arm64' if machine in ('aarch64', 'arm64') else 'x64'
+    host_os = 'darwin' if platform.system().lower() == 'darwin' else 'linux'
+    candidate = folder / host_os / host_cpu / 'mksquashfs'
+    if candidate.is_file():
+        return candidate
+    return folder / 'mksquashfs'
+
+
+def appimage_tools(cache=None, cpu='x64'):
+    cpu = check_cpu(cpu)
     cache = pathlib.Path(cache or os.environ.get('ARDIA_APPIMAGE_TOOLS') or pathlib.Path.home() / '.cache/ardia-appimage')
     folder = cache / APPIMAGE_TOOLS['folder']
-    tools = {'runtime': folder / 'runtimes/runtime-x64', 'mksquashfs': folder / 'mksquashfs'}
+    tools = {'runtime': folder / f'runtimes/runtime-{cpu}', 'mksquashfs': host_mksquashfs(folder)}
     if all(path.is_file() for path in tools.values()):
         return tools
     cache.mkdir(parents=True, exist_ok=True)
@@ -967,6 +1008,7 @@ def appimage_tools(cache=None):
         source = unpacked / APPIMAGE_TOOLS['folder'] if (unpacked / APPIMAGE_TOOLS['folder']).is_dir() else unpacked
         shutil.rmtree(folder, ignore_errors=True)
         shutil.move(str(source), str(folder))
+    tools = {'runtime': folder / f'runtimes/runtime-{cpu}', 'mksquashfs': host_mksquashfs(folder)}
     for path in tools.values():
         if not path.is_file():
             raise ValueError(f'the AppImage toolset has no {path.relative_to(folder)}')
@@ -979,8 +1021,8 @@ def mksquashfs_command(mksquashfs, app, destination, offset, fast=False):
             '-no-fragments', '-comp', 'zstd', '-Xcompression-level', str(APPIMAGE_FAST_ZSTD_LEVEL if fast else APPIMAGE_ZSTD_LEVEL), '-b', '1048576']
 
 
-def build_appimage(root, destination, tools=None, fast=False):
-    tools = tools or appimage_tools()
+def build_appimage(root, destination, tools=None, fast=False, cpu='x64'):
+    tools = tools or appimage_tools(cpu=cpu)
     with tempfile.TemporaryDirectory(prefix='ardia-appimage-') as scratch:
         app = pathlib.Path(scratch) / 'AppDir'
         shutil.copytree(root, app, symlinks=True, ignore=shutil.ignore_patterns('install.sh', 'apparmor.d', 'polkit-1'))
@@ -1002,7 +1044,7 @@ def build_appimage(root, destination, tools=None, fast=False):
     return destination
 
 
-def from_tarball(tarball, version, rpm=None, flatpak=None, screenshots_ref=None):
+def from_tarball(tarball, version, rpm=None, flatpak=None, screenshots_ref=None, cpu='x64'):
     for path in (rpm, flatpak):
         if path is not None and path.exists():
             raise ValueError(f'refusing to overwrite {path}')
@@ -1010,15 +1052,31 @@ def from_tarball(tarball, version, rpm=None, flatpak=None, screenshots_ref=None)
         with tempfile.TemporaryDirectory(prefix='ardia-tarball-') as scratch:
             with tarfile.open(tarball, 'r:xz') as packed:
                 packed.extractall(scratch, filter='tar')
-            build_rpm(pathlib.Path(scratch) / 'ardia', rpm, version)
+            build_rpm(pathlib.Path(scratch) / 'ardia', rpm, version, cpu=cpu)
             print(rpm)
     if flatpak is not None:
-        build_flatpak(tarball, flatpak, version, screenshots_ref=screenshots_ref)
+        build_flatpak(tarball, flatpak, version, screenshots_ref=screenshots_ref, cpu=cpu)
         print(flatpak)
 
 
-def release_tarball_url(version):
-    return f'{DEB_SOURCE}/releases/download/v{version}/Ardia-{version}-linux-x64.tar.xz'
+def from_dir(root, version, rpm=None, flatpak=None, flatpak_repo=None, screenshots_ref=None, cpu='x64'):
+    for path in (rpm, flatpak, flatpak_repo):
+        if path is not None and path.exists():
+            raise ValueError(f'refusing to overwrite {path}')
+    root = pathlib.Path(root).resolve()
+    if rpm is not None:
+        build_rpm(root, rpm, version, cpu=cpu)
+        print(rpm)
+    if flatpak is not None:
+        build_flatpak_from_dir(root, flatpak, version, screenshots_ref=screenshots_ref, cpu=cpu)
+        print(flatpak)
+    if flatpak_repo is not None:
+        export_flatpak_repo_from_dir(root, flatpak_repo, version, screenshots_ref=screenshots_ref, cpu=cpu)
+        print(flatpak_repo)
+
+
+def release_tarball_url(version, cpu='x64'):
+    return f'{DEB_SOURCE}/releases/download/v{version}/Ardia-{version}-linux-{check_cpu(cpu)}.tar.xz'
 
 
 def main():
@@ -1027,27 +1085,46 @@ def main():
     tarball = commands.add_parser('from-tarball', help='build the .rpm and the Flatpak from a release tarball, such as one already published')
     tarball.add_argument('--tarball', type=pathlib.Path, required=True)
     tarball.add_argument('--version', required=True)
+    tarball.add_argument('--cpu', choices=VALID_CPUS, default='x64')
     tarball.add_argument('--rpm', type=pathlib.Path)
     tarball.add_argument('--flatpak', type=pathlib.Path)
     tarball.add_argument('--screenshots-ref', help='the tag or full commit the Flatpak screenshot URLs are pinned to (default: v<version>)')
+    staged = commands.add_parser('from-dir', help='build the .rpm and the Flatpak or its OSTree repository directly from a staged runtime directory')
+    staged.add_argument('--dir', type=pathlib.Path, required=True)
+    staged.add_argument('--version', required=True)
+    staged.add_argument('--cpu', choices=VALID_CPUS, default='x64')
+    staged.add_argument('--rpm', type=pathlib.Path)
+    staged.add_argument('--flatpak', type=pathlib.Path)
+    staged.add_argument('--flatpak-repo', type=pathlib.Path)
+    staged.add_argument('--screenshots-ref', help='the tag or full commit the Flatpak screenshot URLs are pinned to (default: v<version>)')
+    bundle = commands.add_parser('bundle-flatpak', help='bundle a Flatpak OSTree repository into a single-file .flatpak bundle')
+    bundle.add_argument('--repo', type=pathlib.Path, required=True)
+    bundle.add_argument('--destination', type=pathlib.Path, required=True)
+    bundle.add_argument('--cpu', choices=VALID_CPUS, default='x64')
     rpm = commands.add_parser('rpm', help='build an .rpm from an installed tree (a folder holding usr/), as the .rpm install test does for its older build')
     rpm.add_argument('--tree', type=pathlib.Path, required=True)
     rpm.add_argument('--version', required=True)
     rpm.add_argument('--destination', type=pathlib.Path, required=True)
+    rpm.add_argument('--cpu', choices=VALID_CPUS, default='x64')
     rpm.add_argument('--fast', action='store_true', help='a quickly compressed payload, for tests')
     flathub = commands.add_parser('flathub', help='write dev.ardia.Ardia.json and its metainfo for a published release tarball')
     flathub.add_argument('--version', required=True)
     flathub.add_argument('--sha256', required=True)
+    flathub.add_argument('--cpu', choices=VALID_CPUS, default='x64')
     flathub.add_argument('--out', type=pathlib.Path, required=True)
     flathub.add_argument('--screenshots-ref', help='the tag or full commit the screenshot URLs are pinned to (default: v<version>)')
     args = parser.parse_args()
     try:
         if args.command == 'from-tarball':
-            from_tarball(args.tarball.resolve(), args.version, args.rpm and args.rpm.resolve(), args.flatpak and args.flatpak.resolve(), args.screenshots_ref)
+            from_tarball(args.tarball.resolve(), args.version, args.rpm and args.rpm.resolve(), args.flatpak and args.flatpak.resolve(), args.screenshots_ref, cpu=args.cpu)
+        elif args.command == 'from-dir':
+            from_dir(args.dir.resolve(), args.version, args.rpm and args.rpm.resolve(), args.flatpak and args.flatpak.resolve(), args.flatpak_repo and args.flatpak_repo.resolve(), args.screenshots_ref, cpu=args.cpu)
+        elif args.command == 'bundle-flatpak':
+            print(bundle_flatpak_repo(args.repo.resolve(), args.destination.resolve(), cpu=args.cpu))
         elif args.command == 'rpm':
-            print(rpmbuild(args.tree.resolve(), args.destination.resolve(), args.version, RPM_FAST_PAYLOAD if args.fast else RPM_PAYLOAD))
+            print(rpmbuild(args.tree.resolve(), args.destination.resolve(), args.version, RPM_FAST_PAYLOAD if args.fast else RPM_PAYLOAD, cpu=args.cpu))
         else:
-            print(write_flatpak_manifest(args.out, args.version, {'url': release_tarball_url(args.version), 'sha256': args.sha256}, args.screenshots_ref, bundle=False))
+            print(write_flatpak_manifest(args.out, args.version, {'url': release_tarball_url(args.version, args.cpu), 'sha256': args.sha256}, args.screenshots_ref, bundle=False, cpu=args.cpu))
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
 

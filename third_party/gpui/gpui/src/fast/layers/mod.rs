@@ -17,6 +17,7 @@ pub(crate) mod record;
 pub(crate) mod reuse;
 pub mod scene;
 pub(crate) mod scroll_to_bottom;
+pub mod tile_cache;
 pub(crate) mod tiles;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod verify;

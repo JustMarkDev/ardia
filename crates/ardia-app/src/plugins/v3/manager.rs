@@ -198,6 +198,11 @@ impl Manager {
     }
 
     #[cfg(test)]
+    pub(super) fn folder_watcher(&self) -> Option<Arc<crate::folder_watch::FolderWatcher>> {
+        self.folder_watch.lock().clone()
+    }
+
+    #[cfg(test)]
     pub fn settled(&self) -> bool {
         self.pending_work.load(Ordering::Acquire) == 0
     }

@@ -49,6 +49,7 @@ test("the Appearance row's summary lists the chosen colour, a Classic style and 
   assert.equal(appearanceSummary("Green", "classic", "dark"), "Green, Classic, Dark");
   assert.equal(appearanceSummary(null, "glass", "system"), "System");
   assert.equal(appearanceSummary(null, "glass", "matchMac", false), "System");
+  assert.equal(appearanceSummary("Green", null, "dark"), "Green, Dark");
 });
 
 test("telemetry carries the two choices and the synced Mac's style as fixed words", () => {
@@ -108,19 +109,17 @@ test("Android interface style cards stack vertically once fontScale reaches the 
   assert.equal(androidInterfaceStylesStack(2.0, 1.35), true);
 });
 
-test("Android interface style picker lists Glass, Classic and Material 3 and switches cleanly between them", () => {
-  assert.deepEqual(ANDROID_INTERFACE_STYLES, ["glass", "classic", "material"]);
-  assert.equal(selectedAndroidInterfaceStyle(false, "glass"), "glass");
-  assert.equal(selectedAndroidInterfaceStyle(false, "classic"), "classic");
-  assert.equal(selectedAndroidInterfaceStyle(true, "glass"), "material");
-  assert.equal(selectedAndroidInterfaceStyle(true, "classic"), "material");
-  assert.equal(androidInterfaceStyleChange({ material: false, interfaceStyle: "glass" }, "glass"), null);
+test("Android interface style picker lists Material 3 and Classic only and switches cleanly between them", () => {
+  assert.deepEqual(ANDROID_INTERFACE_STYLES, ["material", "classic"]);
+  assert.equal(selectedAndroidInterfaceStyle(false), "classic");
+  assert.equal(selectedAndroidInterfaceStyle(true), "material");
+  assert.equal(androidInterfaceStyleChange({ material: false, interfaceStyle: "classic" }, "classic"), null);
   assert.equal(androidInterfaceStyleChange({ material: true, interfaceStyle: "classic" }, "material"), null);
-  assert.deepEqual(androidInterfaceStyleChange({ material: false, interfaceStyle: "glass" }, "classic"), { interfaceStyle: "classic" });
-  assert.deepEqual(androidInterfaceStyleChange({ material: false, interfaceStyle: "classic" }, "glass"), { interfaceStyle: "glass" });
-  assert.deepEqual(androidInterfaceStyleChange({ material: false, interfaceStyle: "glass" }, "material"), { materialYou: true });
-  assert.deepEqual(androidInterfaceStyleChange({ material: true, interfaceStyle: "classic" }, "glass"), { interfaceStyle: "glass", materialYou: false });
+  assert.equal(androidInterfaceStyleChange({ material: true, interfaceStyle: "glass" }, "material"), null);
+  assert.deepEqual(androidInterfaceStyleChange({ material: false, interfaceStyle: "classic" }, "material"), { materialYou: true });
+  assert.deepEqual(androidInterfaceStyleChange({ material: true, interfaceStyle: "classic" }, "classic"), { materialYou: false });
   assert.deepEqual(androidInterfaceStyleChange({ material: true, interfaceStyle: "glass" }, "classic"), { interfaceStyle: "classic", materialYou: false });
+  assert.deepEqual(androidInterfaceStyleChange({ material: false, interfaceStyle: "glass" }, "classic"), { interfaceStyle: "classic" });
 });
 
 test("Color section adapts to Material 3 and Dynamic Colors without exposing custom themes in Material 3", () => {
@@ -140,6 +139,6 @@ test("Color section adapts to Material 3 and Dynamic Colors without exposing cus
     showsDynamicColors: true,
     showsColorSwatches: true,
     customAvailable: false,
-    footer: "Custom themes are available in Glass and Classic.",
+    footer: "Custom themes are available in Classic.",
   });
 });

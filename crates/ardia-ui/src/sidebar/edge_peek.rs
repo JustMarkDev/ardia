@@ -425,10 +425,30 @@ impl EdgePeek {
     }
 }
 
-pub fn edge_watch(emit: &Emit, watch: PointerWatch, reported: bool, rearm: bool) -> AnyElement {
+pub fn edge_watch(
+    emit: &Emit,
+    watch: PointerWatch,
+    reported: bool,
+    rearm: bool,
+    cover_page: bool,
+) -> AnyElement {
     let emit = emit.clone();
     canvas(
-        |_, _, _| {},
+        move |_, window, _| {
+            if cover_page {
+                use crate::scale::px;
+                let x = if watch.trailing {
+                    watch.width - watch.band
+                } else {
+                    0.0
+                };
+                let strip = gpui::Bounds::new(
+                    gpui::point(px(x), px(0.0)),
+                    gpui::size(px(watch.band), px(watch.height)),
+                );
+                window.insert_hitbox(strip, gpui::HitboxBehavior::Normal);
+            }
+        },
         move |_, _, window, _| {
             let last = Rc::new(Cell::new((reported, rearm)));
             let moved = (emit.clone(), Rc::clone(&last));

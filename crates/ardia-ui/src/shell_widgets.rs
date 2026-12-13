@@ -6,7 +6,6 @@ use std::time::Instant;
 use ardia_shell::{
     CompiledStyle, NativeWidget, NativeWidgetRegistry, WidgetContext, WidgetEmitter,
 };
-use ardia_state::TabId;
 use ardia_state::docks::DockEdge;
 use gpui::{
     AnyElement, App, Bounds, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -20,11 +19,12 @@ use crate::plugins::markdown::{Block, Span, parse_markdown};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::primitives::virtual_list::{self, VirtualItem};
 use crate::sidebar::motion_clock;
-use crate::window::viewports::tab_viewport;
+pub use thumbnail::TabViewportWidget;
 
 mod card_faces;
 mod group_faces;
 mod tab_faces;
+mod thumbnail;
 
 pub const MAX_MARKDOWN_BYTES: usize = 256 * 1024;
 pub const MAX_LIST_ITEMS: usize = 100_000;
@@ -224,43 +224,6 @@ impl NativeWidget for SlotContent {
     fn render(&self, cx: WidgetContext<'_>, _: &mut Window, _: &mut App) -> AnyElement {
         native_slot(Some(self.0.as_str().into()))
             .styled(slot_style(cx.style))
-            .into_any_element()
-    }
-}
-
-pub struct TabViewportWidget {
-    pub allowed: bool,
-}
-
-impl NativeWidget for TabViewportWidget {
-    fn props_type(&self) -> &str {
-        "{ tabId: string; radius?: number }"
-    }
-
-    fn doc(&self) -> Option<&str> {
-        Some(
-            "Shows a live browser tab. The first viewport of a tab in a frame gets its page; later ones show a placeholder.",
-        )
-    }
-
-    fn render(&self, cx: WidgetContext<'_>, _: &mut Window, _: &mut App) -> AnyElement {
-        if !self.allowed {
-            ardia_telemetry::counts::count("shell_tab_viewports_refused");
-            return styled(
-                div().debug_selector(|| "tab-viewport-refused".to_owned()),
-                cx.style,
-            )
-            .into_any_element();
-        }
-        let Some(tab) = cx
-            .prop_str("tabId")
-            .filter(|tab| !tab.is_empty() && tab.len() <= 256)
-        else {
-            return styled(div(), cx.style).into_any_element();
-        };
-        let radius = finite(cx.prop_f64("radius"), 0.0, 64.0, 0.0);
-        styled(div().relative(), cx.style)
-            .child(tab_viewport(TabId::new(tab)).radius(radius))
             .into_any_element()
     }
 }
@@ -1698,6 +1661,10 @@ fn register_widgets(
     webview: WebViewWidget,
 ) -> Result<(), String> {
     registry.register("NativeSlot", Arc::new(NativeSlotWidget))?;
+    registry.register(
+        "TabThumbnail",
+        Arc::new(thumbnail::TabThumbnailWidget(viewport.allowed)),
+    )?;
     registry.register("TabViewport", Arc::new(viewport))?;
     registry.register("DockArea", Arc::new(DockAreaWidget))?;
     registry.register("LiquidGlass", Arc::new(LiquidGlassWidget))?;

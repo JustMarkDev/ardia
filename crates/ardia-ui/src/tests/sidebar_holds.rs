@@ -274,6 +274,91 @@ fn narrow_toolbar_keeps_blocked_popups_reachable_beside_a_pin(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn folded_navigation_moves_with_prepended_controls(cx: &mut TestAppContext) {
+    use super::corner_plate_overlays::{Drawn, desktops};
+    use crate::chrome_slots::{self, Composition, Contribution, SlotId};
+    use gpui::prelude::*;
+    let (_, platform, buttons) = desktops()[2];
+    let _drawn = Drawn::on(platform, buttons);
+    let browser = pinned_toolbar(cx, 500.);
+    let mut actions = Vec::new();
+    for (count, compact) in [(1, false), (1, true), (4, false), (4, true)] {
+        while actions.len() < count {
+            let index = actions.len();
+            actions.push(cx.update(|cx| {
+                chrome_slots::register(
+                    Contribution::new(
+                        "leading",
+                        SlotId::ToolbarLeading,
+                        Composition::Prepend,
+                        move |_, _| {
+                            gpui::div()
+                                .size(gpui::px(28.))
+                                .flex_none()
+                                .debug_selector(move || format!("before-navigation-{index}"))
+                                .into_any_element()
+                        },
+                    ),
+                    cx,
+                )
+            }));
+        }
+        super::support::apply_settings_and_redraw(
+            &browser,
+            cx,
+            ardia_state::settings::SettingsPatch::new().set("compactToolbar", compact),
+        );
+        let button = browser.bounds(cx, "before-navigation-0").unwrap();
+        let viewport = browser.bounds(cx, "toolbar-prepend").unwrap();
+        let nav = browser.bounds(cx, "toolbar-navigation").unwrap();
+        assert!((nav.center().y - button.center().y).abs() <= gpui::px(1.));
+        let field = browser.bounds(cx, "url-field").unwrap();
+        assert!(viewport.size.width >= button.size.width);
+        if count == 1 {
+            assert_eq!(button, viewport);
+        } else if !compact {
+            let at = viewport.center();
+            let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+            visual.simulate_mouse_move(at, None, Modifiers::none());
+            visual.simulate_event(super::support::swipe_event(
+                at,
+                -36.,
+                gpui::ScrollPhase::Changed,
+            ));
+            visual.run_until_parked();
+            browser.redraw(cx);
+            assert!(browser.bounds(cx, "before-navigation-0").unwrap().left() < button.left());
+            assert_eq!(browser.bounds(cx, "toolbar-navigation"), Some(nav));
+        }
+        assert!(
+            viewport.right() <= nav.left() && nav.right() <= field.left(),
+            "{button:?} {nav:?} {field:?}"
+        );
+        let tab = browser.active();
+        browser.act(
+            cx,
+            Action::UpdatePage {
+                tab: tab.clone(),
+                update: ardia_state::PageUpdate {
+                    loading: Some(false),
+                    ..Default::default()
+                },
+            },
+        );
+        browser.host.take_calls();
+        browser.click(cx, "toolbar-navigation");
+        browser.redraw(cx);
+        browser.click(cx, "menu-reload");
+        assert!(
+            browser
+                .host
+                .calls()
+                .contains(&crate::mock::HostCall::Reload { tab, hard: false })
+        );
+    }
+}
+
+#[gpui::test]
 fn folded_toolbar_keeps_navigation_reachable_beside_a_pin(cx: &mut TestAppContext) {
     use super::corner_plate_overlays::{Drawn, desktops};
     use crate::mock::HostCall;

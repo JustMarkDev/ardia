@@ -313,17 +313,12 @@ impl ConfigTheme {
         let (changed, next_sidebar_width) = {
             #[cfg(test)]
             let _base_theme_lock = lock_base_theme();
-            let width_before = ardia_theme::theme_look::active_look().and_then(|l| l.sidebar_width);
+            let width_before = ardia_theme::theme_look::configured_width();
             let restyled = theme_file::set_base_theme(roles);
             let relooked = ardia_theme::theme_look::set_active_look(look.clone());
             let mut next_sidebar_width = None;
             if relooked {
-                gpui::set_font_weight_map(font_weights(look.as_ref()));
-                ardia_ui::primitives::symbol_glyphs::set_symbol_names(
-                    look.as_ref()
-                        .map(|l| l.icons.clone().into_iter().collect())
-                        .unwrap_or_default(),
-                );
+                publish_font_and_symbols();
                 if let Some(width) = look.as_ref().and_then(|l| l.sidebar_width)
                     && Some(width) != width_before
                 {
@@ -430,6 +425,17 @@ impl ConfigTheme {
             watcher.stop();
         }
     }
+}
+
+pub(crate) fn publish_font_and_symbols() {
+    static PUBLISH: Mutex<()> = Mutex::new(());
+    let _guard = PUBLISH.lock();
+    let look = ardia_theme::theme_look::active_look();
+    gpui::set_font_weight_map(font_weights(look.as_ref()));
+    ardia_ui::primitives::symbol_glyphs::set_symbol_names(
+        look.map(|l| l.icons.into_iter().collect())
+            .unwrap_or_default(),
+    );
 }
 
 pub fn font_weights(

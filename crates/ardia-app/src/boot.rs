@@ -1,9 +1,7 @@
-use std::ffi::OsString;
-use std::sync::Arc;
+use std::{ffi::OsString, sync::Arc};
 
 use ardia_engine::{BrowserEngine, MockBrowserEngine};
-use ardia_state::persistence::documents;
-use ardia_state::persistence::session::SessionSource;
+use ardia_state::persistence::{documents, session::SessionSource};
 use ardia_state::{BrowserStore, DataDir};
 use futures::channel::mpsc::unbounded;
 
@@ -702,6 +700,7 @@ fn run_standalone(
         ardia_engine::macos::platform::install_background_guard()?;
     }
     if !engine.is_started() {
+        crate::content_blocker::migrate_legacy_storage(&config.chromium_data_dir());
         engine.run_with_args(&config.launch_options().to_args())?;
     }
     if let Some(adoption) = adoption
@@ -820,6 +819,7 @@ mod chromium {
     use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 
     use super::{HostedBoot, Owned, main_queue};
+    use crate::adopt::holds_engine_lock;
     use crate::cli::LaunchConfig;
     use crate::coordinator::AppCoordinator;
     use crate::hosted_input::GpuiInputRoutes;
@@ -971,9 +971,7 @@ mod chromium {
             let config = config.clone();
             let engine_for_profile = engine.clone();
             engine.on_profile_acquired(move |user_data_dir| {
-                if let Err(problem) =
-                    crate::adopt::holds_engine_lock(&config.data_dir, user_data_dir)
-                {
+                if let Err(problem) = holds_engine_lock(&config.data_dir, user_data_dir) {
                     *acquired.borrow_mut() = Acquired::Foreign(problem);
                     return PROFILE_REFUSED_EXIT;
                 }
@@ -988,6 +986,7 @@ mod chromium {
                 match own_profile(&config, &engine_for_profile) {
                     Ok((coordinator, booted)) => {
                         crate::native_messaging::sync_at_launch(user_data_dir);
+                        crate::content_blocker::migrate_legacy_storage(user_data_dir);
                         let drained = coordinator.clone();
                         engine_for_profile.on_shutdown_will_begin(|session_ending| {
                             super::arm_shutdown_watchdog(super::drain_budget(session_ending));
@@ -1005,6 +1004,7 @@ mod chromium {
                 }
             });
         }
+        gpui_platform::prewarm_metal();
         crate::launch_journey::mark_chromium();
         let exit = engine.launch(&config.launch_options());
         let outcome = std::mem::replace(&mut *acquired.borrow_mut(), Acquired::Waiting);

@@ -1,0 +1,499 @@
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use ardia_omnibox::safety::{LONGEST_TITLE, clamp_text, is_clean_id, is_clean_url};
+
+use crate::{
+    Delta, IncomingTab, LONGEST_TAB_STATE, OpenRequest, SharedTab, Store, StoreError, StoreEvent,
+    StoreResult, Tab, TabAction, TabOrigin, TabPatch, TabSpaces, TabsData, TabsOutcome,
+    TabsSnapshot, check_id, check_url, history, ids, navigation, rows, tabs,
+};
+
+const LONGEST_SNAPSHOT_NAME: usize = 1024;
+const LONGEST_THEME_COLOR: usize = 32;
+
+fn clean_request(request: OpenRequest) -> StoreResult<OpenRequest> {
+    check_url(&request.url)?;
+    for id in [&request.after, &request.space_id, &request.pinned_key]
+        .into_iter()
+        .flatten()
+    {
+        check_id(id)?;
+    }
+    if let Some(received) = &request.received {
+        check_id(&received.key)?;
+        if let Some(device) = &received.from_device {
+            check_id(device)?;
+        }
+    }
+    Ok(OpenRequest {
+        title: request.title.map(|title| clamp_text(&title, LONGEST_TITLE)),
+        ..request
+    })
+}
+
+fn clean_patch(patch: TabPatch) -> StoreResult<TabPatch> {
+    if let Some(url) = &patch.url {
+        check_url(url)?;
+    }
+    if let Some(pinned) = &patch.pinned_key {
+        check_id(pinned)?;
+    }
+    let favicon_url = match patch.favicon_url {
+        Some(url) if tabs::is_syncable_url(&url) && is_clean_url(&url) => Some(url),
+        Some(_) => return Err(StoreError::Invalid("favicon url")),
+        None => None,
+    };
+    let theme_color = match patch.theme_color {
+        Some(color)
+            if color.len() <= LONGEST_THEME_COLOR
+                && color.chars().all(|c| c.is_ascii_graphic()) =>
+        {
+            Some(color)
+        }
+        Some(_) => return Err(StoreError::Invalid("theme color")),
+        None => None,
+    };
+    let snapshot_file = match patch.snapshot_file {
+        Some(name) if name.len() <= LONGEST_SNAPSHOT_NAME && is_clean_url(&name) => Some(name),
+        Some(_) => return Err(StoreError::Invalid("snapshot file")),
+        None => None,
+    };
+    Ok(TabPatch {
+        title: patch.title.map(|title| clamp_text(&title, LONGEST_TITLE)),
+        favicon_url,
+        theme_color,
+        snapshot_file,
+        ..patch
+    })
+}
+impl Store {
+    fn persist(&self, delta: &Delta) -> StoreResult<()> {
+        if delta.put.is_empty() && delta.remove.is_empty() && !delta.clear_archived {
+            return Ok(());
+        }
+        let put = delta.put.clone();
+        let remove = delta.remove.clone();
+        let clear = delta.clear_archived;
+        self.db.writer().enqueue(move |tx| {
+            if clear {
+                let keep: Vec<String> = put.iter().map(|t| t.id.clone()).collect();
+                rows::clear_archived(tx, &keep)?;
+            }
+            for tab in &put {
+                rows::put_tab(tx, tab)?;
+            }
+            for id in &remove {
+                rows::remove_tab(tx, id)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn finish(
+        &self,
+        data: &TabsData,
+        delta: Delta,
+        opened: Option<Tab>,
+        reopened: Vec<String>,
+    ) -> StoreResult<TabsOutcome> {
+        let changed = !delta.is_empty() || opened.is_some();
+        self.persist(&delta)?;
+        let revision = if changed {
+            self.revision
+                .fetch_add(1, Ordering::AcqRel)
+                .saturating_add(1)
+        } else {
+            self.revision.load(Ordering::Acquire)
+        };
+        if changed {
+            self.emit(StoreEvent::TabsChanged { revision });
+        }
+        Ok(TabsOutcome {
+            revision,
+            delta,
+            opened,
+            reopened,
+            selected_id: data.selected_id.clone(),
+        })
+    }
+
+    fn archived_from_db(&self, id: &str) -> StoreResult<Option<Tab>> {
+        self.db.writer().flush()?;
+        self.db.read(|conn| rows::archived_tab(conn, id))
+    }
+
+    fn already_received(&self, data: &TabsData, request: &OpenRequest) -> StoreResult<bool> {
+        let Some(received) = &request.received else {
+            return Ok(false);
+        };
+        if request.origin != TabOrigin::Sent || request.is_private {
+            return Ok(false);
+        }
+        if data
+            .open
+            .iter()
+            .any(|tab| tab.received_key.as_ref() == Some(&received.key))
+        {
+            return Ok(true);
+        }
+        self.db.read(|conn| {
+            Ok(conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM received_tabs WHERE receipt = ?1)",
+                [&received.key],
+                |row| row.get::<_, bool>(0),
+            )?)
+        })
+    }
+
+    pub fn apply(&self, action: TabAction, now: i64) -> StoreResult<TabsOutcome> {
+        let restoring = match &action {
+            TabAction::RestoreArchived { id } => {
+                check_id(id)?;
+                let cached = self
+                    .tabs
+                    .lock()
+                    .archive
+                    .iter()
+                    .flatten()
+                    .find(|t| &t.id == id)
+                    .cloned();
+                match cached {
+                    Some(tab) => Some(tab),
+                    None => self.archived_from_db(id)?,
+                }
+            }
+            _ => None,
+        };
+        let mut data = self.tabs.lock();
+        let mut delta = Delta::default();
+        let mut opened = None;
+        let mut reopened = Vec::new();
+        match action {
+            TabAction::Open { request } => {
+                let request = clean_request(request)?;
+                if self.already_received(&data, &request)? {
+                    return self.finish(&data, delta, None, reopened);
+                }
+                opened = Some(data.open_tab(&request, now, ids::new_tab_id(), &mut delta));
+            }
+            TabAction::Select { id } => {
+                if let Some(id) = &id {
+                    check_id(id)?;
+                    if !data
+                        .open
+                        .iter()
+                        .chain(data.privates.iter())
+                        .any(|t| &t.id == id)
+                    {
+                        return Err(StoreError::Invalid("tab"));
+                    }
+                }
+                data.select(id.as_deref(), now, &mut delta);
+            }
+            TabAction::Update { id, patch } => {
+                check_id(&id)?;
+                data.update(&id, &clean_patch(patch)?, &mut delta);
+            }
+            TabAction::Close { id } => data.close_tab(&id, now, &mut delta),
+            TabAction::Archive { ids, undoable } => {
+                data.archive_tabs(&ids, undoable, now, &mut delta);
+            }
+            TabAction::ClosePrivate { ids } => data.close_private_tabs(&ids, &mut delta),
+            TabAction::CloseAllPrivate => data.close_all_private(&mut delta),
+            TabAction::CloseAll => data.close_all(now, &mut delta),
+            TabAction::ForgetAll => data.forget_all(&mut delta),
+            TabAction::ReopenLastClosed => reopened = data.reopen_last_closed(now, &mut delta),
+            TabAction::RestoreArchived { .. } => {
+                if let Some(tab) = restoring {
+                    let id = tab.id.clone();
+                    if data.restore_archived(tab, now, &mut delta) {
+                        reopened.push(id);
+                    }
+                }
+            }
+            TabAction::DeleteArchived { ids } => data.delete_archived(&ids, &mut delta),
+            TabAction::ClearArchive => data.clear_archive(&mut delta),
+            TabAction::MoveToSpace { id, space_id } => {
+                if let Some(space) = &space_id {
+                    check_id(space)?;
+                }
+                data.move_to_space(&id, space_id, &mut delta);
+            }
+            TabAction::MoveTabsToSpace { ids, space_id } => {
+                if let Some(space) = &space_id {
+                    check_id(space)?;
+                }
+                if ids.len() > tabs::MOST_MOVED_TABS {
+                    return Err(StoreError::Invalid("tab ids"));
+                }
+                data.move_tabs_to_space(&ids, space_id.as_ref(), &mut delta);
+            }
+            TabAction::Move { id, before } => data.move_tab(&id, before.as_deref(), &mut delta),
+            TabAction::RunAutoArchive { interval } => {
+                data.run_auto_archive(interval, now, &mut delta);
+            }
+        }
+        self.finish(&data, delta, opened, reopened)
+    }
+
+    pub fn commit_navigation(
+        &self,
+        commit: navigation::NavigationCommit,
+    ) -> StoreResult<navigation::NavigationOutcome> {
+        check_id(&commit.tab_id)?;
+        check_url(&commit.url)?;
+        let commit = navigation::NavigationCommit {
+            title: clamp_text(commit.title.trim(), LONGEST_TITLE),
+            favicon_url: commit
+                .favicon_url
+                .filter(|url| tabs::is_syncable_url(url) && is_clean_url(url)),
+            ..commit
+        };
+        let (outcome, tab_changed, tab) = {
+            let mut data = self.tabs.lock();
+            let Some(tab) = data
+                .open
+                .iter()
+                .chain(data.privates.iter())
+                .find(|t| t.id == commit.tab_id)
+                .cloned()
+            else {
+                return Err(StoreError::Invalid("tab"));
+            };
+            let patch = TabPatch {
+                url: Some(commit.url.clone()),
+                title: (!commit.title.is_empty()).then(|| commit.title.clone()),
+                favicon_url: commit.favicon_url.clone(),
+                ..TabPatch::default()
+            };
+            let mut delta = Delta::default();
+            let changed = data.update(&commit.tab_id, &patch, &mut delta);
+            let mut outcome = self.finish(&data, delta, None, Vec::new())?;
+            if changed && outcome.delta.is_empty() {
+                outcome.revision = self
+                    .revision
+                    .fetch_add(1, Ordering::AcqRel)
+                    .saturating_add(1);
+                self.emit(StoreEvent::TabsChanged {
+                    revision: outcome.revision,
+                });
+            }
+            (outcome, changed, tab)
+        };
+        let mut commits = self.commits.lock();
+        let keeps_history = !tab.is_private && history::keeps_url(&commit.url);
+        let visit_id = match commits.step(&commit, keeps_history) {
+            navigation::VisitStep::Record => self
+                .record_visit(&history::VisitInput {
+                    url: commit.url.clone(),
+                    title: commit.title.clone(),
+                    transition: commit.transition,
+                    space_id: tab.space_id,
+                    visited_ms: commit.committed_ms,
+                    is_private: false,
+                })?
+                .map(|visit| visit.id),
+            navigation::VisitStep::Amend { id, url, title } => {
+                self.amend_visit(
+                    id,
+                    url.then(|| commit.url.clone()),
+                    title.then(|| commit.title.clone()),
+                )?;
+                Some(id)
+            }
+            navigation::VisitStep::Nothing => None,
+        };
+        commits.remember(&commit, visit_id, || {
+            let data = self.tabs.lock();
+            data.open
+                .iter()
+                .chain(data.privates.iter())
+                .map(|t| t.id.clone())
+                .collect()
+        });
+        let visit_id = commits.get(&commit.tab_id).and_then(|c| c.visit_id);
+        Ok(navigation::NavigationOutcome {
+            revision: outcome.revision,
+            tab_changed,
+            visit_id,
+            navigation: navigation::TabNavigation {
+                can_go_back: commit.can_go_back,
+                can_go_forward: commit.can_go_forward,
+            },
+        })
+    }
+
+    #[must_use]
+    pub fn navigation_of(&self, tab_id: &str) -> Option<navigation::TabNavigation> {
+        self.commits.lock().get(tab_id).map(|c| c.navigation)
+    }
+
+    pub fn set_spaces(&self, spaces: TabSpaces) -> StoreResult<u64> {
+        if spaces.known.len() > tabs::MOST_SPACES {
+            return Err(StoreError::Invalid("spaces"));
+        }
+        for id in spaces
+            .current
+            .iter()
+            .chain(spaces.default_id.iter())
+            .chain(spaces.known.iter())
+        {
+            check_id(id)?;
+        }
+        let mut data = self.tabs.lock();
+        if data.set_spaces(spaces) {
+            let revision = self
+                .revision
+                .fetch_add(1, Ordering::AcqRel)
+                .saturating_add(1);
+            self.emit(StoreEvent::TabsChanged { revision });
+            return Ok(revision);
+        }
+        Ok(self.revision.load(Ordering::Acquire))
+    }
+
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+
+    #[must_use]
+    pub fn snapshot(&self) -> TabsSnapshot {
+        let data = self.tabs.lock();
+        TabsSnapshot {
+            revision: self.revision.load(Ordering::Acquire),
+            open: data.open.clone(),
+            privates: data.privates.clone(),
+            selected_id: data.selected_id.clone(),
+            archived_count: data.archived_count,
+            can_reopen: !data.undo.is_empty(),
+            spaces: data.spaces.clone(),
+        }
+    }
+
+    #[must_use]
+    pub fn spaces(&self) -> TabSpaces {
+        self.tabs.lock().spaces.clone()
+    }
+
+    #[must_use]
+    pub fn deck_order(&self) -> Vec<Tab> {
+        self.tabs.lock().deck_order()
+    }
+
+    pub fn receive_tabs(&self, incoming: &[IncomingTab], now: i64) -> StoreResult<TabsOutcome> {
+        let incoming: Vec<IncomingTab> = incoming
+            .iter()
+            .filter(|t| {
+                is_clean_id(&t.key)
+                    && is_clean_url(&t.url)
+                    && t.space_id.as_deref().is_none_or(is_clean_id)
+            })
+            .map(|t| IncomingTab {
+                title: clamp_text(&t.title, LONGEST_TITLE),
+                from_device: t.from_device.clone().filter(|d| is_clean_id(d)),
+                ..t.clone()
+            })
+            .collect();
+        let keys: Vec<String> = incoming.iter().map(|t| t.key.clone()).collect();
+        self.db.writer().flush()?;
+        let known = self
+            .db
+            .read(|conn| rows::known_received_keys(conn, &keys))?;
+        let mut data = self.tabs.lock();
+        let mut delta = Delta::default();
+        let mut make_id = ids::new_tab_id;
+        let opened = data.receive_tabs(&incoming, &known, now, &mut make_id, &mut delta);
+        let reopened = opened.into_iter().map(|t| t.id).collect();
+        self.finish(&data, delta, None, reopened)
+    }
+
+    pub fn add_shared_tab(&self, shared: &SharedTab, now: i64) -> StoreResult<TabsOutcome> {
+        check_id(&shared.key)?;
+        check_url(&shared.url)?;
+        if let Some(space) = &shared.space_id {
+            check_id(space)?;
+        }
+        let shared = SharedTab {
+            title: clamp_text(&shared.title, LONGEST_TITLE),
+            ..shared.clone()
+        };
+        self.db.writer().flush()?;
+        let key = [shared.key.clone()];
+        let known: HashSet<String> = self.db.read(|conn| rows::known_received_keys(conn, &key))?;
+        let mut data = self.tabs.lock();
+        let mut delta = Delta::default();
+        let opened = data.add_shared_tab(&shared, &known, now, ids::new_tab_id(), &mut delta);
+        self.finish(&data, delta, opened, Vec::new())
+    }
+
+    pub fn prune_archive(&self, now: i64) -> StoreResult<TabsOutcome> {
+        self.db.writer().flush()?;
+        let cutoff = now.saturating_sub(tabs::ARCHIVE_RETENTION_MS);
+        let expired = self
+            .db
+            .read(|conn| rows::expired_archived_ids(conn, cutoff, tabs::ARCHIVE_LIMIT))?;
+        self.apply(TabAction::DeleteArchived { ids: expired }, now)
+    }
+
+    pub fn archive_page(
+        &self,
+        before: Option<&rows::ArchiveCursor>,
+        query: &str,
+        space_id: Option<&str>,
+        limit: u32,
+    ) -> StoreResult<Vec<Tab>> {
+        if let Some(space) = space_id {
+            check_id(space)?;
+        }
+        let spaces = self.spaces();
+        let space = space_id.map(|id| rows::SpaceFilter {
+            id,
+            unassigned: (spaces.default_id.as_deref() == Some(id))
+                .then_some(spaces.known.as_slice()),
+        });
+        self.db.writer().flush()?;
+        let words = history::search_words(query);
+        self.db
+            .read(|conn| rows::archive_page(conn, before, &words, space.as_ref(), limit))
+    }
+
+    #[must_use]
+    pub fn recently_closed(&self, limit: u32) -> Vec<Tab> {
+        self.tabs
+            .lock()
+            .recently_closed(usize::try_from(limit).unwrap_or(usize::MAX))
+    }
+
+    pub fn save_tab_state(&self, id: &str, state: Vec<u8>) -> StoreResult<()> {
+        check_id(id)?;
+        if state.len() > LONGEST_TAB_STATE {
+            return Err(StoreError::TooLarge {
+                field: "tab state",
+                limit: u64::try_from(LONGEST_TAB_STATE).unwrap_or(u64::MAX),
+            });
+        }
+        {
+            let data = self.tabs.lock();
+            if data.is_private_tab(id) || data.find(id).is_none() {
+                return Ok(());
+            }
+        }
+        let id = id.to_owned();
+        let state = Arc::new(state);
+        self.db
+            .writer()
+            .enqueue(move |tx| rows::save_state(tx, &id, Some(state.as_slice())))
+    }
+
+    pub fn load_tab_state(&self, id: &str) -> StoreResult<Option<Vec<u8>>> {
+        check_id(id)?;
+        if self.tabs.lock().is_private_tab(id) {
+            return Ok(None);
+        }
+        self.db.writer().flush()?;
+        self.db.read(|conn| rows::load_state(conn, id))
+    }
+}

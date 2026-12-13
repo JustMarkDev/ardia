@@ -19,8 +19,6 @@ use crate::coordinator::{AppCoordinator, Applied, HostedWindow, ShellEffect};
 
 const PROFILE_ATTEMPTS: u32 = 3;
 const WINDOW_ATTEMPTS: u32 = 2;
-const DEFERRED_ACTIVATE_DEADLINE: std::time::Duration =
-    ardia_ui::window::switch_hold::SWITCH_ACTIVATE_AFTER;
 const BLOCKED_RESTORE_CHROME_HOSTS: &[&str] = &[
     "badcastcrash",
     "checkcrash",
@@ -56,7 +54,7 @@ fn engine_restore_url(url: &str) -> String {
 
 #[cfg(test)]
 thread_local! {
-    static WAKES_SWITCHES_WITHOUT_A_WINDOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static MANUAL_TAB_SWITCHES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn ticket_for(
@@ -1397,27 +1395,17 @@ impl AppCoordinator {
                 if let Some(previous) = current {
                     self.cancel_scroll_for_engine_tab(previous);
                 }
-                let can_wake = current.is_some()
-                    && window
-                        .active_tab()
-                        .is_some_and(|tab| self.can_wake_into(&window.id, tab));
-                let deferral = window.active_tab().filter(|_| can_wake).and_then(|tab| {
-                    self.defer_tab_switch(&window.id, engine_window, engine_tab, tab)
-                });
-                if let (Some(seq), Some(tab)) = (deferral, window.active_tab()) {
+                if current.is_some()
+                    && let Some(tab) = window.active_tab()
+                    && self.can_wake_into(&window.id, tab)
+                    && let Some(seq) =
+                        self.defer_tab_switch(&window.id, engine_window, engine_tab, tab)
+                {
                     self.note_front_tab(&window.id, tab);
-                    let window_id = window.id.clone();
-                    self.later_under(
-                        "ardia-tab-activate",
-                        crate::counted::token(),
-                        DEFERRED_ACTIVATE_DEADLINE,
-                        move |coordinator| {
-                            coordinator.flush_deferred_activate(&window_id, Some(seq));
-                        },
-                    );
+                    self.schedule_deferred_activate(window.id.clone(), seq);
                 } else {
                     self.bridge.lock().deferred_activate.remove(&window.id);
-                    let shown = self.activate_engine_tab(
+                    profile_page_shown = self.activate_engine_tab(
                         &window.id,
                         engine,
                         engine_window,
@@ -1425,7 +1413,6 @@ impl AppCoordinator {
                         window.active_tab(),
                         current,
                     );
-                    profile_page_shown = shown;
                 }
             }
         }
@@ -1542,12 +1529,25 @@ impl AppCoordinator {
 
     fn can_wake_into(&self, window_id: &WindowId, tab_id: &TabId) -> bool {
         #[cfg(test)]
-        if WAKES_SWITCHES_WITHOUT_A_WINDOW.with(std::cell::Cell::get) {
+        if MANUAL_TAB_SWITCHES.get() {
             return true;
         }
         cfg!(target_os = "macos")
             && self.gpui_window(window_id).is_some()
             && ardia_ui::UiHost::page_frame(self, tab_id).is_some_and(|frame| frame.widget_hidden)
+    }
+
+    fn schedule_deferred_activate(&self, window_id: WindowId, seq: u64) {
+        #[cfg(test)]
+        if MANUAL_TAB_SWITCHES.get() {
+            return;
+        }
+        self.later_under(
+            "ardia-tab-activate",
+            crate::counted::token(),
+            ardia_ui::window::switch_hold::SWITCH_ACTIVATE_AFTER,
+            move |app| app.flush_deferred_activate(&window_id, Some(seq)),
+        );
     }
 
     fn drop_stale_deferral(&self, window_id: &WindowId, active: Option<&TabId>) {
@@ -3191,6 +3191,7 @@ pub fn chromium_profile_folder(engine_profile: &str) -> String {
 #[cfg(test)]
 mod little_frame_tests {
     use super::*;
+    use crate::control_scope::ControlScope;
     use ardia_engine::mock::MockCall;
     use ardia_state::settings::SettingsPatch;
 
@@ -3594,6 +3595,57 @@ mod little_frame_tests {
     }
 
     #[test]
+    fn auto_pip_refocuses_only_the_selected_page_once_when_the_player_opens() {
+        let _scope = ControlScope::isolated();
+        for kind in [
+            ardia_engine::PipKind::Video,
+            ardia_engine::PipKind::Document,
+        ] {
+            let world = SwitchWorld::new();
+            let take =
+                || ardia_ui::UiHost::take_pages_to_refocus(world.app.as_ref(), &world.window);
+            let pip = |source: usize, active| {
+                world.engine.emit(EngineEvent::PipChanged {
+                    tab: world.tabs[source].1,
+                    state: ardia_engine::PipState {
+                        active,
+                        kind,
+                        ..Default::default()
+                    },
+                });
+                world.app.pump();
+            };
+            world.select(1);
+            world.app.pump();
+            take();
+            pip(2, true);
+            assert_eq!(take(), vec![world.tabs[1].0.clone()], "{kind:?}");
+            pip(2, true);
+            pip(2, false);
+            pip(1, true);
+            assert!(
+                take().is_empty(),
+                "updates, close and foreground entry leave focus alone"
+            );
+            let peek = world
+                .app
+                .dispatch_action(Action::OpenPeek {
+                    window: world.window.clone(),
+                    url: "https://peek.example/".into(),
+                    source: Some(world.tabs[1].0.clone()),
+                })
+                .unwrap()
+                .tab
+                .unwrap();
+            world.app.pump();
+            world.app.reconcile();
+            take();
+            pip(2, true);
+            assert_eq!(take(), vec![peek], "the Peek page owns the keyboard");
+        }
+    }
+
+    #[test]
     fn tab_activated_in_another_profile_leaves_engine_active_on_the_shown_tab() {
         let world = SwitchWorld::new();
         let shown = world.tabs[2].clone();
@@ -3874,7 +3926,7 @@ mod little_frame_tests {
         let shown = |app: &AppCoordinator| app.bridge.lock().engine_active.get(&window).copied();
         let _ = take(&app);
         assert_eq!(shown(&app), app.engine_tab(&home_tab));
-        WAKES_SWITCHES_WITHOUT_A_WINDOW.with(|wakes| wakes.set(true));
+        MANUAL_TAB_SWITCHES.set(true);
 
         app.dispatch_action(Action::SwitchProfile {
             window: window.clone(),
@@ -4083,6 +4135,31 @@ mod little_frame_tests {
     }
 
     #[test]
+    fn posted_tab_switches_retire_the_previous_visit_before_returning_to_the_same_tab() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = SwitchWorld::new();
+        pump_settled(&world.app);
+        world.select(1);
+        let previous = world.defer(1).expect("the first visit waits for a frame");
+        for index in [0, 1] {
+            let tab = world.tabs[index].0.clone();
+            world.app.post(move |app| {
+                app.dispatch_action(Action::ActivateTab { tab }).unwrap();
+            });
+        }
+        let previous_mode = MANUAL_TAB_SWITCHES.replace(true);
+        world.app.pump();
+        MANUAL_TAB_SWITCHES.set(previous_mode);
+        let (tab, current) = world.deferred().expect("the last visit waits for a frame");
+        assert_eq!(tab, world.tabs[1].0);
+        assert_ne!(current, previous);
+        world.release(1, previous);
+        assert_eq!(world.shown(), Some(world.tabs[2].1));
+        world.release(1, current);
+        assert_eq!(world.shown(), Some(world.tabs[1].1));
+    }
+
+    #[test]
     fn deferred_tab_switch_tickets_releases_and_echoes() {
         let world = SwitchWorld::new();
         assert_eq!(world.shown(), Some(world.tabs[2].1));
@@ -4153,7 +4230,7 @@ mod little_frame_tests {
     #[test]
     fn deferred_tab_switch_timers_do_not_fire_after_abandonment_or_replacement() {
         let world = SwitchWorld::new();
-        WAKES_SWITCHES_WITHOUT_A_WINDOW.with(|wakes| wakes.set(true));
+        MANUAL_TAB_SWITCHES.set(true);
         assert_eq!(world.shown(), Some(world.tabs[2].1));
         world.select(1);
         world.app.reconcile();
@@ -4209,7 +4286,7 @@ mod little_frame_tests {
         assert_eq!(world.shown(), Some(world.tabs[1].1));
 
         let world = SwitchWorld::new();
-        WAKES_SWITCHES_WITHOUT_A_WINDOW.with(|wakes| wakes.set(true));
+        MANUAL_TAB_SWITCHES.set(true);
         world.select(1);
         world.app.reconcile();
         let (_, first_visit) = world.deferred().expect("deferred");
@@ -4650,6 +4727,7 @@ mod little_frame_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::control_scope::ControlScope;
     use crate::tab_lifecycle::tests::World;
     use ardia_engine::desktop::{DesktopEngine, DesktopTransport, Done, Sink};
     use ardia_engine::mock::MockCall;
@@ -5041,6 +5119,49 @@ mod tests {
 
         fn fail_next_show(&self, msg: &str) {
             self.transport.fail_shows.lock().push_back(msg.into());
+        }
+    }
+
+    #[test]
+    fn auto_pip_refocuses_the_selected_desktop_slot() {
+        let _scope = ControlScope::isolated();
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let h = SlotApp::build(backend, false);
+            h.slots(Vec::new());
+            let key = h.show_calls()[0]["key"].clone();
+            let selected = h
+                .app
+                .dispatch_action(Action::NewTab {
+                    window: h.window.clone(),
+                    tab: ardia_state::actions::NewTab {
+                        url: Some("https://slot-reconcile.test/next".into()),
+                        ..Default::default()
+                    },
+                })
+                .unwrap()
+                .tab
+                .unwrap();
+            h.app.page_slots(
+                h.window.clone(),
+                vec![(selected.clone(), h.frame)],
+                Vec::new(),
+            );
+            h.pump_all();
+            let take = || h.app.take_pages_to_refocus(&h.window);
+            take();
+            for kind in ["document", "video"] {
+                let pip = |active: bool| {
+                    let state = json!({"active": active, "kind": kind});
+                    h.engine_sends(
+                        "bridge",
+                        json!({"event": "pip", "key": key, "state": state}),
+                    );
+                };
+                pip(true);
+                assert_eq!(take(), vec![selected.clone()], "{backend:?} {kind}");
+                pip(false);
+                assert!(take().is_empty());
+            }
         }
     }
 

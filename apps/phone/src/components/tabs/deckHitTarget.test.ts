@@ -290,7 +290,7 @@ test("the first Work deck render mounts Work's card before effects run", () => {
     "../../state/tabs/hooks": { useShownSpace: () => space, useIncognito: no, usePrivateCount: () => 0, useCanReopen: no, useHasArchivedTabs: no },
     "../../state/tabs/tabModels": { plusMenuCloses: noop },
     "../browsing/PersistentMaterialBar": { useMaterialBarHosted: no },
-    "../ui": { capsule: (size: number) => size / 2, deckChromeLayout: {}, tabsLayout: {}, tabsMotion: {}, useDesign: () => "material", useTheme: () => ({ dark: false }), useFocusReturn: noop, useReduceMotion: no },
+    "../ui": { capsule: (size: number) => size / 2, deckChromeLayout: {}, tabsLayout: {}, tabsMotion: {}, useDesign: () => "material", useTheme: () => ({ dark: false }), useFocusReturn: noop, useReduceMotion: no, useDrawsGlass: no },
     "../ui/contrast": { useScreenReader: no },
     "../ui/materialRoles": { MATERIAL_STATE: {} },
     "../ui/materialTokens": { materialSize: { fab: 56 } },

@@ -9,6 +9,11 @@ on:
         type: choice
         options: [status, dry-run, upload, device, public-link, listing, app-store, add-tester, expire, certificate]
         default: status
+      app:
+        description: dry-run, upload and device modes only. expo archives apps/phone; native archives the SwiftUI app in apps/iphone under the shipping identity (apps/iphone/Config/release-contract.json)
+        type: choice
+        options: [expo, native]
+        default: expo
       build:
         description: Build number (empty takes the one after the highest uploaded)
         type: string
@@ -50,6 +55,9 @@ on:
       mode:
         type: string
         required: true
+      app:
+        type: string
+        default: expo
       version:
         type: string
         default: ""
@@ -323,6 +331,7 @@ jobs:
       ASC_ISSUER: ${{ secrets.NOTARY_ISSUER }}
       OUT: ${{ github.workspace }}/.ci/ios-release
       MODE: ${{ inputs.mode }}
+      APP: ${{ inputs.app }}
       BUILD_INPUT: ${{ inputs.build }}
       DEFAULT_BROWSER: ${{ inputs.default_browser }}
       LAB: ${{ inputs.lab }}
@@ -357,34 +366,57 @@ jobs:
           echo "RELEASE_VERSION=$pinned" >> "$GITHUB_ENV"
       - name: Toolchain
         run: xcodebuild -version
+      - name: The app to archive
+        run: |
+          case "$APP" in
+            expo | native) echo "### Archiving the $APP iPhone app" >> "$GITHUB_STEP_SUMMARY" ;;
+            *) echo "::error::app is expo or native, not '$APP'"; exit 1 ;;
+          esac
       - id: cas-key
-        run: echo "prefix=xcode-cas-phone-release-$(xcodebuild -version | awk '/Build version/ { print $3 }')-$(date -u +%Y-%m)-" >> "$GITHUB_OUTPUT"
+        run: echo "prefix=xcode-cas-${{ inputs.app == 'native' && 'iphone-native' || 'phone' }}-release-$(xcodebuild -version | awk '/Build version/ { print $3 }')-$(date -u +%Y-%m)-" >> "$GITHUB_OUTPUT"
       - id: cas
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .ci/cas
           key: ${{ steps.cas-key.outputs.prefix }}${{ github.sha }}
           restore-keys: ${{ steps.cas-key.outputs.prefix }}
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - if: inputs.app != 'native'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: apps/phone/ios/Pods
           key: phone-pods-${{ hashFiles('apps/phone/ios/Podfile.lock', 'apps/phone/pnpm-lock.yaml') }}
           restore-keys: phone-pods-
       - id: rn-key
+        if: inputs.app != 'native'
         run: echo "key=$(scripts/ci/pod-install.sh --cache-key)" >> "$GITHUB_OUTPUT"
       - id: rn-cache
+        if: inputs.app != 'native'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/Library/Caches/ReactNative
           key: ${{ steps.rn-key.outputs.key }}
-      - uses: ./.github/actions/core-rs-xcframework
-      - name: The Expo app's dependencies and Pods
+      - if: inputs.app != 'native'
+        uses: ./.github/actions/core-rs-xcframework
+      - if: inputs.app != 'native'
+        name: The Expo app's dependencies and Pods
         run: |
           set -euo pipefail
           (cd apps/phone && pnpm install --frozen-lockfile)
           scripts/ci/pod-install.sh
           git diff --exit-code -- apps/phone/ios/Podfile.lock || { echo "::error::pod install changed apps/phone/ios/Podfile.lock: commit the lockfile pod install writes"; exit 1; }
           git diff --exit-code -- apps/phone/ios ':!apps/phone/ios/Pods' || { echo "::error::pod install rewrote the iPhone project (diff above): run pod install locally and commit what it writes"; exit 1; }
+      - if: inputs.app == 'native'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: mobile-core-macos-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: mobile-core-macos-
+      - if: inputs.app == 'native'
+        name: The native app's Rust toolchain
+        run: scripts/ci/rustup.sh toolchain install && scripts/ci/rustup.sh target add aarch64-apple-ios aarch64-apple-ios-sim && rustc --version
       - name: App Store Connect key
         env:
           ASC_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
@@ -448,7 +480,9 @@ jobs:
             args+=(--lab)
           fi
           export RELEASE_COMPILATION_CACHE_CAS_PATH="$GITHUB_WORKSPACE/.ci/cas"
-          apps/phone/scripts/release-ios "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          script=apps/phone/scripts/release-ios
+          [ "$APP" != native ] || script=apps/iphone/scripts/release-ios
+          "$script" "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
       - if: ${{ !cancelled() && steps.cas.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

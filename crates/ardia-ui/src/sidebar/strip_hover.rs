@@ -530,7 +530,7 @@ pub fn overlay(c: &Chrome, strip_bottom: f32) -> Option<AnyElement> {
             })),
         c,
         panel_frame,
-        body,
+        crate::chrome_surfaces::hover(c, &tab.id, body),
     );
     let animated = FadingStripCard {
         window_key: key.to_owned(),

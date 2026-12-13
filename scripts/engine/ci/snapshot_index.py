@@ -88,6 +88,38 @@ def signature(index):
     return hmac.new(key, body.encode(), hashlib.sha256).hexdigest()
 
 
+def check_signature(index, prefix=None):
+    if not isinstance(index, dict):
+        sys.exit("snapshot: index is not a JSON object")
+    if not hmac.compare_digest(signature(index), str(index.get("mac", ""))):
+        sys.exit("snapshot: this index isn't one main saved; refusing it")
+    if prefix and index.get("prefix") != prefix:
+        sys.exit(f"snapshot: this index is for {index.get('prefix')!r}, not {prefix!r}")
+
+
+def validate_keys(index, prefix=None):
+    if not isinstance(index, dict):
+        sys.exit("snapshot: index is not a JSON object")
+    index_prefix = index.get("prefix")
+    if not isinstance(index_prefix, str) or not index_prefix:
+        sys.exit("snapshot: index is missing prefix")
+    if prefix and index_prefix != prefix:
+        sys.exit(f"snapshot: this index is for {index_prefix!r}, not {prefix!r}")
+    base = index.get("base")
+    if not isinstance(base, dict) or not isinstance(base.get("keys"), list) or not base["keys"]:
+        sys.exit("snapshot: index has no base keys")
+    keys = {f"base{i}": k for i, k in enumerate(base["keys"], 1)}
+    for part in ("overlay", "out", "listing"):
+        entry = index.get(part)
+        if not isinstance(entry, dict) or not isinstance(entry.get("key"), str):
+            sys.exit(f"snapshot: index is missing {part} key")
+        keys[part] = entry["key"]
+    for name, key in sorted(keys.items()):
+        if not isinstance(key, str) or not KEY.fullmatch(key) or not key.startswith(index_prefix + "-"):
+            sys.exit(f"snapshot: bad cache key {key!r}")
+    return keys, bool(index.get("complete"))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("command", choices=["list", "overlay", "reconcile", "index", "keys", "verify", "files", "sign", "check-signature"])
@@ -144,14 +176,10 @@ def main():
         index["base_new"] = a.base_new == "1"
         print(json.dumps(index, sort_keys=True))
     elif a.command == "keys":
-        index = json.load(open(a.index_file))
-        keys = {f"base{i}": k for i, k in enumerate(index["base"]["keys"], 1)}
-        keys.update({part: index[part]["key"] for part in ("overlay", "out", "listing")})
+        keys, complete = validate_keys(json.load(open(a.index_file)))
         for name, key in sorted(keys.items()):
-            if not KEY.fullmatch(key) or not key.startswith(index["prefix"] + "-"):
-                sys.exit(f"snapshot: bad cache key {key!r}")
             print(f"{name}={key}")
-        print(f"complete={'true' if index.get('complete') else 'false'}")
+        print(f"complete={'true' if complete else 'false'}")
     elif a.command == "verify":
         index = json.load(open(a.index))
         base = hashlib.sha256()
@@ -172,11 +200,7 @@ def main():
             json.dump(index, f, sort_keys=True)
         os.replace(a.index + ".tmp", a.index)
     elif a.command == "check-signature":
-        index = json.load(open(a.index))
-        if not hmac.compare_digest(signature(index), str(index.get("mac", ""))):
-            sys.exit("snapshot: this index isn't one main saved; refusing it")
-        if a.prefix and index.get("prefix") != a.prefix:
-            sys.exit(f"snapshot: this index is for {index.get('prefix')!r}, not {a.prefix!r}")
+        check_signature(json.load(open(a.index)), a.prefix)
     elif a.command == "files":
         print("\n".join(part_files(json.load(open(a.index)), a.parts, a.part)))
 

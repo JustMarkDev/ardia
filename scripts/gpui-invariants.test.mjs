@@ -94,7 +94,7 @@ const isDestination = (route, native, sections) => {
 test("desktop internal URLs are routed and native routes render through the GPUI page dispatcher", () => {
   const core = read("packages/core/src/appUrls.ts");
   const appPages = quoted(block(core, /APP_PAGE_HOSTS\s*=\s*\[([^\]]+)\]/, "desktop app URL hosts"));
-  const router = read(`${state}/omnibox/url.rs`);
+  const router = read("crates/ardia-omnibox/src/url.rs");
   const appHosts = quoted(block(router, /const APP_PAGES[^=]+=[^\[]*\[([^\]]+)\]/, "GPUI app URL hosts"));
   const renderHosts = matches(block(read(`${ui}/pages/mod.rs`), /pub fn of\([\s\S]*?match [^\n]+\.as_str\(\) \{([\s\S]*?)\n        \}\)?/, "GPUI page dispatcher"), /"([a-z-]+)"\s*=>/g);
   const destinations = settingsTargets();
@@ -1509,34 +1509,24 @@ test("the accept rule rejects a polled listener whose accepted stream stays non-
   assert.deepEqual(nonblockingAccepts("fn serve(l: &TcpListener) {\n    l.set_nonblocking(true).unwrap();\n}\n#[cfg(test)]\nmod tests {\n    fn t(l: &TcpListener) { let _ = l.accept(); }\n}"), []);
 });
 
-const uncomposedSlots = {
-  SidebarRoot: "only embedded as a portal inside a replaced window.root (#8079)",
-  TabStripRoot: "only embedded as a portal inside a replaced window.root (#8079)",
-  ...Object.fromEntries([
-    "SidebarHeader", "SidebarPinned", "SidebarTabs", "SidebarGroupRow",
-    "TabStripTab", "TabStripLeading", "TabStripTrailing",
-    "ToolbarRoot", "ToolbarLeading", "ToolbarOmnibox", "ToolbarTrailing", "ToolbarExtensions",
-    "OmniboxPopup", "OmniboxResultRow", "OmniboxInput",
-    "ContentRoot", "ContentTopBar", "ContentBottomBar", "ContentStatusBar", "ContentSplitDivider",
-    "NewTabRoot", "MenusTab", "MenusGroup", "MenusPage", "MenusToolbar",
-  ].map((slot) => [slot, "accepted but not yet composed or reserved (#8079)"])),
-};
-
 const slotSource = (source) => maskLiterals(production(source));
 
 function composedSlots(declared, code) {
   const composed = new Set(matches(code, /\bcompose(?:_covered)?\(\s*(?:(?:crate::)?chrome_slots::)?SlotId::(\w+)/g));
-  const composesDock = fnBodies(code).some(({ body }) => matches(body, /\blet\s+(\w+)\s*=\s*(?:(?:crate::)?chrome_slots::)?SlotId::dock\(/g)
+  const bodies = fnBodies(code);
+  const composesDock = bodies.some(({ body }) => matches(body, /\blet\s+(\w+)\s*=\s*(?:(?:crate::)?chrome_slots::)?SlotId::dock\(/g)
     .some((name) => new RegExp(String.raw`\bcompose(?:_covered)?\(\s*${name}\b`).test(body)));
   if (composesDock) for (const slot of declared.filter((name) => /^Dock[A-Z]/.test(name))) composed.add(slot);
+  const routes = bodies.find(({ name }) => name === "menu_slot");
+  const placesMenu = bodies.some(({ body }) => /target\.and_then\(menu_slot\)/.test(body) && /\bcompose\(slot,/.test(body));
+  if (routes && placesMenu) for (const slot of matches(routes.body, /SlotId::(Menus\w+|ProfileSwitcher)/g)) composed.add(slot);
   return composed;
 }
 
-test("every declared chrome slot is composed where its chrome renders, or listed as not yet composed", () => {
+test("every declared chrome slot is composed where its chrome renders", () => {
   const declared = matches(block(read(`${ui}/chrome_slots.rs`), /\bslots!\s*\{([\s\S]*?)\n\}/, "the slots! list"), /^\s*(\w+)\s*=/gm);
   const composed = composedSlots(declared, rust(ui).map((path) => slotSource(read(path))).join("\n"));
-  requireParity(declared, composed, uncomposedSlots);
-  assert.deepEqual(Object.keys(uncomposedSlots).filter((slot) => !declared.includes(slot)), [], "remove uncomposedSlots entries for slots that no longer exist");
+  requireParity(declared, composed);
 });
 
 test("the chrome slot rule rejects a declared slot nothing composes", () => {
@@ -1548,6 +1538,14 @@ test("the chrome slot rule rejects a declared slot nothing composes", () => {
   assert.deepEqual([...composedSlots(declared, slotSource("fn f() { let note = \"compose(SlotId::SidebarFooter, w, None, d)\"; let raw = r#\"compose(SlotId::WindowRoot, w, None, d)\"#; }"))], []);
   assert.deepEqual([...composedSlots(declared, slotSource("fn f() { let label = \"footer\"; compose(SlotId::SidebarFooter, label, None, d) }"))], ["SidebarFooter"]);
   assert.deepEqual([...composedSlots(declared, "fn dock(edge: E) -> SlotId { SlotId::dock(edge) }\npub fn compose(slot: SlotId) -> El { compose_covered(slot, w, None, d, None) }")], []);
+});
+
+test("menu slots require a target route and a renderer that consumes it", () => {
+  const route = "fn menu_slot(target: &MenuTarget) { (SlotId::MenusTab, None) }";
+  const place = "fn placed_menu() { if let Some((slot, key)) = target.and_then(menu_slot) { compose(slot, window, key, stock) } }";
+  assert.deepEqual([...composedSlots([], route)], []);
+  assert.deepEqual([...composedSlots([], place)], []);
+  assert.deepEqual([...composedSlots([], route + place)], ["MenusTab"]);
 });
 
 const extensionTabHosts = {
@@ -1787,4 +1785,43 @@ test("the window app id rule rejects a hardcoded, missing or bundle app id", () 
   assert.deepEqual(unclassedWindows(titled("        app_id: Some(crate::window::WindowClass::Main.app_id()),\n")), []);
   assert.deepEqual(unclassedWindows(titled("        app_id: Some(spec.class.app_id()),\n")), []);
   assert.deepEqual(unclassedWindows("fn pill() -> WindowOptions {\n    WindowOptions {\n        titlebar: None,\n        ..WindowOptions::default()\n    }\n}\n"), []);
+});
+
+function occludingHoverCardBodies(source) {
+  const code = maskLiterals(production(source));
+  return [...code.matchAll(/\b(?:glass_panel|popover)\s*\(|\.\s*occlude\s*\(/g)].map((m) => m[0].replace(/\s+/g, ""));
+}
+
+test("hover card bodies never occlude the hover_card shell that dismisses them on leave", () => {
+  const groupPanel = read(`${ui}/sidebar/group_list/panel.rs`);
+  assert.deepEqual(
+    occludingHoverCardBodies(groupPanel),
+    [],
+    "GroupPanel renders inside hover_card::card_shell, so an inner .occlude() or glass_panel() blocks card_hover and leaves the collapsed folder preview stuck on screen (#9302); use hover_glass_panel",
+  );
+  assert.match(
+    production(groupPanel),
+    /\bhover_glass_panel\s*\(/,
+    "GroupPanel renders its glass/fallback shell through hover_glass_panel",
+  );
+  const bodies = [
+    { path: `${ui}/media/mini_player.rs`, fn: "hover_player" },
+    { path: `${ui}/live/views.rs`, fn: "calendar_card" },
+  ];
+  for (const { path, fn } of bodies) {
+    const body = fnBodies(maskLiterals(production(read(path)))).find(({ name }) => name === fn)?.body;
+    assert.ok(body, `expected ${fn} in ${path}`);
+    assert.deepEqual(
+      occludingHoverCardBodies(body),
+      [],
+      `${path}#${fn} renders inside hover_card::card_for and must not occlude its parent's card_hover`,
+    );
+  }
+});
+
+test("the hover card occlusion rule rejects glass_panel, popover and .occlude inside a hover card body", () => {
+  assert.deepEqual(occludingHoverCardBodies('glass_panel("group-panel", p.glass, r, &p)'), ["glass_panel("]);
+  assert.deepEqual(occludingHoverCardBodies('popover("p", p.glass, w, &p)'), ["popover("]);
+  assert.deepEqual(occludingHoverCardBodies('div().occlude()'), [".occlude("]);
+  assert.deepEqual(occludingHoverCardBodies('hover_glass_panel("group-panel", p.glass, r, &p)'), []);
 });

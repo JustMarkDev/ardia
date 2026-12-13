@@ -18,7 +18,7 @@ use std::ptr;
 
 use anyhow::{Context as _, Result};
 use block2::RcBlock;
-use gpui::{DevicePixels, LayerKey, Rgba, Scene, TileCoord, decode_layer_tile, size};
+use gpui::{DevicePixels, Rgba, Scene, TileCoord, direct_layer_tiles, size};
 use objc2::{Message as _, runtime::ProtocolObject};
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::CVMetalTexture;
@@ -40,7 +40,7 @@ pub(crate) fn rasterize_tiles(renderer: &mut MetalRenderer, scene: &Scene, forma
         cache.set_format(format);
     }
     cache.note_composited(scene);
-    let planned = cache.begin_frame(&scene.layers, composited_tiles(scene));
+    let planned = cache.begin_frame(&scene.layers, direct_layer_tiles(scene));
     if planned.is_empty() {
         return;
     }
@@ -51,16 +51,6 @@ pub(crate) fn rasterize_tiles(renderer: &mut MetalRenderer, scene: &Scene, forma
         renderer.fast_layers.clear();
     }
     renderer.fast_layers.note_composited(scene);
-}
-
-/// The layer tiles `scene` composites, in the order it lists them.
-fn composited_tiles(scene: &Scene) -> impl Iterator<Item = (LayerKey, TileCoord)> + '_ {
-    let has_layers = !scene.layers.frames.is_empty();
-    scene
-        .polychrome_sprites
-        .iter()
-        .take_while(move |_| has_layers)
-        .filter_map(|sprite| decode_layer_tile(sprite.tile.texture_id, sprite.tile.tile_id))
 }
 
 /// The clear colour a tile over `background` starts from: the bytes an

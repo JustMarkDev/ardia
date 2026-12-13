@@ -5,12 +5,12 @@ import { lstat, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const USAGE = `usage: node scripts/linux/sign-update.mjs --dir DIR --version V (--key PEM | --unsigned) [--public-key PEM]
+const USAGE = `usage: node scripts/linux/sign-update.mjs --dir DIR --version V (--key PEM | --unsigned) [--public-key PEM] [--cpu x64|arm64]
 
-Writes Ardia-<V>-linux-update.txt, the Linux self-update manifest, for the
-Ardia-<V>-linux-x64.deb, .tar.xz and .AppImage present in DIR (each line
+Writes Ardia-<V>-linux-update.txt (x64, default) or Ardia-<V>-linux-arm64-update.txt
+for Ardia-<V>-linux-<cpu>.deb, .tar.xz and .AppImage present in DIR (each line
 carries the file's sha256 and size), and with --key its raw Ed25519 signature
-Ardia-<V>-linux-update.txt.sig. --key is a PKCS#8 PEM (openssl genpkey
+alongside it as .sig. --key is a PKCS#8 PEM (openssl genpkey
 -algorithm ed25519); the script refuses a key whose public half isn't
 --public-key (default scripts/linux/linux-update.pem, the key installs verify
 with). --unsigned writes only the manifest, for a build without the key.`;
@@ -25,8 +25,8 @@ const MAX_PACKAGE_BYTES = 512 * 1024 * 1024;
 export const MAX_MANIFEST_BYTES = 4096;
 export const DEFAULT_PUBLIC_KEY = fileURLToPath(new URL("./linux-update.pem", import.meta.url));
 
-export const packageName = (version, extension) => `Ardia-${version}-linux-x64.${extension}`;
-export const manifestName = (version) => `Ardia-${version}-linux-update.txt`;
+export const packageName = (version, extension, cpu = "x64") => `Ardia-${version}-linux-${cpu}.${extension}`;
+export const manifestName = (version, cpu = "x64") => `Ardia-${version}-linux${cpu === "arm64" ? "-arm64" : ""}-update.txt`;
 
 function sha256File(path) {
   return new Promise((done, failed) => {
@@ -48,11 +48,12 @@ async function regularFile(path) {
   return info;
 }
 
-export async function buildManifest(dir, version) {
+export async function buildManifest(dir, version, cpu = "x64") {
+  if (cpu !== "x64" && cpu !== "arm64") throw new Error(`bad cpu ${JSON.stringify(cpu)}: expected x64 or arm64`);
   if (typeof version !== "string" || !VERSION_PATTERN.test(version)) throw new Error(`bad version ${JSON.stringify(version)}: expected <major>.<minor>.<patch> or <major>.<minor>.<patch>-nightly.<n>`);
   const lines = ["ardia-linux-update 1", `version ${version}`];
   for (const [format, extension] of FORMATS) {
-    const name = packageName(version, extension);
+    const name = packageName(version, extension, cpu);
     const path = join(dir, name);
     const info = await regularFile(path);
     if (info === null) continue;
@@ -66,7 +67,7 @@ export async function buildManifest(dir, version) {
     if (sidecar !== null && sidecar.trim().split(/\s+/)[0] !== digest) throw new Error(`${name} has sha256 ${digest}, but ${name}.sha256 says otherwise`);
     lines.push(`${format} ${name} ${digest} ${info.size}`);
   }
-  if (lines.length === 2) throw new Error(`no Ardia-${version}-linux-x64.deb, .tar.xz or .AppImage in ${dir}`);
+  if (lines.length === 2) throw new Error(`no Ardia-${version}-linux-${cpu}.deb, .tar.xz or .AppImage in ${dir}`);
   const manifest = Buffer.from(lines.map((line) => `${line}\n`).join(""), "ascii");
   if (manifest.length > MAX_MANIFEST_BYTES) throw new Error(`the manifest is ${manifest.length} bytes, over ${MAX_MANIFEST_BYTES}`);
   return manifest;
@@ -88,9 +89,9 @@ function signManifest(manifest, privatePem, publicPem) {
   return signature;
 }
 
-export async function writeUpdate({ dir, version, keyPath, publicKeyPath = DEFAULT_PUBLIC_KEY, unsigned = false }) {
-  const manifest = await buildManifest(dir, version);
-  const manifestPath = join(dir, manifestName(version));
+export async function writeUpdate({ dir, version, cpu, keyPath, publicKeyPath = DEFAULT_PUBLIC_KEY, unsigned = false }) {
+  const manifest = await buildManifest(dir, version, cpu);
+  const manifestPath = join(dir, manifestName(version, cpu));
   const signaturePath = `${manifestPath}.sig`;
   await rm(signaturePath, { force: true });
   if (unsigned) {
@@ -115,6 +116,7 @@ export function parseArguments(argv) {
     };
     if (flag === "--dir") options.dir = resolve(value());
     else if (flag === "--version") options.version = value();
+    else if (flag === "--cpu") options.cpu = value();
     else if (flag === "--key") options.keyPath = resolve(value());
     else if (flag === "--public-key") options.publicKeyPath = resolve(value());
     else if (flag === "--unsigned") options.unsigned = true;

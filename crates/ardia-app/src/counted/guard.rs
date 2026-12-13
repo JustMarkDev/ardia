@@ -144,6 +144,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ("shell.rs apply executor", "token-captured"),
     ("shell.rs apply executor", "token-captured"),
     ("shell.rs ask_about_downloads executor", "token-captured"),
+    ("shell.rs install executor", "no-telemetry"),
     ("shell.rs install executor", "per-event"),
     ("shell.rs install executor", "token-captured"),
     ("shell.rs prewarm_ui_fonts executor", "no-telemetry"),
@@ -313,7 +314,7 @@ const REVIEWED_QUEUES: &[(&str, &str)] = &[
     ("recorder.rs PENDING_CLOSE", "data"),
     ("recorder.rs withheld", "data"),
     ("report.rs queue", "no-telemetry"),
-    ("webkit/content_rules/user_filters.rs pending", "data"),
+    ("content_rules/user_filters.rs pending", "data"),
     ("webkit/logins.rs pending", "no-telemetry"),
     ("webkit/page.rs HELD", "data"),
     ("webkit/page.rs held_decisions", "no-telemetry"),
@@ -692,7 +693,12 @@ fn test_only(relative: &str) -> bool {
 fn scan_sources(root: &Path, scan: fn(&str, &str) -> Vec<String>) -> Vec<String> {
     let webkit = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ardia-webkit/src");
     let mut found = Vec::new();
-    for (prefix, dir) in [("", root), ("webkit/", webkit.as_path())] {
+    let rules = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ardia-content-rules/src");
+    for (prefix, dir) in [
+        ("", root),
+        ("webkit/", webkit.as_path()),
+        ("content_rules/", rules.as_path()),
+    ] {
         let mut files = Vec::new();
         sources(dir, &mut files);
         for file in files {

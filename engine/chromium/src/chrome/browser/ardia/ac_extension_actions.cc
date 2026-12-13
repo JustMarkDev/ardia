@@ -2,6 +2,7 @@
 
 #include "chrome/browser/ardia/ac_engine.h"
 
+#include <map>
 #include <string>
 #include <utility>
 
@@ -95,26 +96,33 @@ class ActionWatch : public ProfileState,
     }
   }
 
-  void OnExtensionLoaded(content::BrowserContext* browser_context,
-                         const extensions::Extension* extension) override {
-    Changed(extension->id(), "registry");
+  void OnExtensionInstalled(content::BrowserContext*,
+                            const extensions::Extension* extension,
+                            bool is_update) override {
+    RegistryChanged(extension->id(), is_update ? "updated" : "installed");
   }
 
-  void OnExtensionUnloaded(content::BrowserContext* browser_context,
+  void OnExtensionLoaded(content::BrowserContext*,
+                         const extensions::Extension* extension) override {
+    RegistryChanged(extension->id(), "loaded");
+  }
+
+  void OnExtensionUnloaded(content::BrowserContext*,
                            const extensions::Extension* extension,
                            extensions::UnloadedExtensionReason reason) override {
     if (reason != extensions::UnloadedExtensionReason::PROFILE_SHUTDOWN) {
       const bool updating =
           reason == extensions::UnloadedExtensionReason::UPDATE;
       InvalidateInstallNotice(extension->id(), updating ? "update" : "unload");
+      RegistryChanged(extension->id(), "unloaded");
     }
-    Changed(extension->id(), "registry");
   }
 
-  void OnExtensionUninstalled(content::BrowserContext* browser_context,
+  void OnExtensionUninstalled(content::BrowserContext*,
                               const extensions::Extension* extension,
-                              extensions::UninstallReason reason) override {
+                              extensions::UninstallReason) override {
     InvalidateInstallNotice(extension->id(), "uninstall");
+    RegistryChanged(extension->id(), "uninstalled");
   }
 
   void OnShutdown(extensions::ExtensionRegistry* registry) override {
@@ -139,6 +147,21 @@ class ActionWatch : public ProfileState,
                 base::DictValue().Set("id", extension_id).Set("reason", reason));
   }
 
+  void RegistryChanged(const extensions::ExtensionId& id, const char* event) {
+    if (!pending_changes_.insert_or_assign(id, event).second) {
+      return;
+    }
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&ActionWatch::EmitRegistryChange,
+                                  weak_factory_.GetWeakPtr(), id));
+  }
+
+  void EmitRegistryChange(const extensions::ExtensionId& id) {
+    auto change = pending_changes_.extract(id);
+    ardia::Emit("extensions.changed", profile(),
+                base::DictValue().Set("id", id).Set("event", change.mapped()));
+  }
+
   void Changed(const extensions::ExtensionId& extension_id, const char* kind) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&ActionWatch::Emit, weak_factory_.GetWeakPtr(),
@@ -151,6 +174,7 @@ class ActionWatch : public ProfileState,
                 base::DictValue().Set("id", extension_id).Set("kind", kind));
   }
 
+  std::map<extensions::ExtensionId, std::string> pending_changes_;
   raw_ptr<extensions::ExtensionActionDispatcher> dispatcher_;
   raw_ptr<extensions::SidePanelService> side_panels_;
   base::ScopedObservation<extensions::ExtensionRegistry,

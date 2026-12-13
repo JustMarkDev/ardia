@@ -119,13 +119,17 @@ case "$name" in
     ;;
 esac
 
-guards_enabled || exit 0
-
-if [ "$name" = --install ]; then
-  install_hooks
+pre_push=0
+[ "$name" = guard-git ] && [ "${1:-}" = --pre-push ] && pre_push=1
+if guards_enabled; then
+  if [ "$name" = --install ]; then
+    install_hooks
+    exit 0
+  fi
+  [ -n "$common" ] && install_needed && install_hooks
+elif [ "$pre_push" -ne 1 ]; then
   exit 0
 fi
-[ -n "$common" ] && install_needed && install_hooks
 
 if [ -n "$blob" ]; then
   cached="$store/$name-$blob"

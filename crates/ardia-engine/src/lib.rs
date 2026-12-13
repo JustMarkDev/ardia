@@ -14,6 +14,7 @@ pub mod policy;
 pub mod reply;
 pub mod services;
 pub mod types;
+mod wire_engine;
 
 #[cfg(target_os = "linux")]
 pub mod linux;

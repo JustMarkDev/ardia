@@ -10,7 +10,8 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ElementTree
 
-PREFIX = 'ardia-rpm-repodata-'
+PREFIXES = {'x64': 'ardia-rpm-repodata-', 'arm64': 'ardia-rpm-arm64-repodata-'}
+ARCHES = {'x64': 'x86_64', 'arm64': 'aarch64'}
 NAME = re.compile(r'[0-9A-Za-z][0-9A-Za-z._-]{0,127}')
 VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?')
 RELEASES = 'https://github.com/ardia-browser/ardia/releases/download/'
@@ -64,8 +65,8 @@ def checked(element, kind, data, name):
         raise Refused(f'{name} does not match the {kind} repomd.xml lists for it')
 
 
-def check(folder, version=None, digest=None):
-    repomd_name = f'{PREFIX}repomd.xml'
+def check(folder, version=None, digest=None, cpu='x64'):
+    repomd_name = f'{PREFIXES[cpu]}repomd.xml'
     repomd = parsed('repomd.xml', read(folder / repomd_name))
     read(folder / f'{repomd_name}.asc')
     files = [repomd_name, f'{repomd_name}.asc']
@@ -79,7 +80,7 @@ def check(folder, version=None, digest=None):
             raise Refused(f'repomd.xml lists {href!r}, outside the names https://ardia.dev/rpm/stable/repodata/ redirects')
         if kind in metadata:
             raise Refused(f'repomd.xml lists {kind} twice')
-        name = f'{PREFIX}{match[1]}'
+        name = f'{PREFIXES[cpu]}{match[1]}'
         content = read(folder / name)
         checked(data, 'checksum', content, name)
         if data.find(f'{REPO}checksum') is None:
@@ -103,8 +104,8 @@ def check(folder, version=None, digest=None):
     arch = package.findtext(f'{COMMON}arch')
     entry = package.find(f'{COMMON}version')
     packaged = (entry.get('ver') or '').replace('~', '-') if entry is not None else ''
-    if (name, arch) != ('ardia', 'x86_64') or not VERSION.fullmatch(packaged):
-        raise Refused(f'the primary metadata lists {name} {packaged} {arch}, not ardia <version> x86_64')
+    if (name, arch) != ('ardia', ARCHES[cpu]) or not VERSION.fullmatch(packaged):
+        raise Refused(f'the primary metadata lists {name} {packaged} {arch}, not ardia <version> {ARCHES[cpu]}')
     if version is not None and packaged != version:
         raise Refused(f'the primary metadata offers Ardia {packaged}, not {version}')
     checksum = package.find(f'{COMMON}checksum')
@@ -116,16 +117,16 @@ def check(folder, version=None, digest=None):
     location = package.find(f'{COMMON}location')
     base = location.get(XML_BASE) if location is not None else None
     href = location.get('href') if location is not None else None
-    if base != f'{RELEASES}v{packaged}/' or href != f'Ardia-{packaged}-linux-x64.rpm':
+    if base != f'{RELEASES}v{packaged}/' or href != f'Ardia-{packaged}-linux-{cpu}.rpm':
         raise Refused(f'the primary metadata locates the package at {base}{href}, not on the v{packaged} release')
     return files, f'{base}{href}', package_digest
 
 
-def signature(folder, key):
+def signature(folder, key, cpu='x64'):
     gpg = shutil.which('gpg')
     if gpg is None:
         return 'unchecked'
-    repomd = folder / f'{PREFIX}repomd.xml'
+    repomd = folder / f'{PREFIXES[cpu]}repomd.xml'
     base = '/tmp' if sys.platform == 'darwin' else None
     with tempfile.TemporaryDirectory(prefix='agpg-', dir=base) as home:
         pathlib.Path(home).chmod(0o700)
@@ -152,14 +153,15 @@ def main():
                                      '"signature verified" or "signature unchecked" (no gpg).')
     commands = parser.add_subparsers(dest='command', required=True)
     command = commands.add_parser('check')
+    command.add_argument('--cpu', choices=ARCHES, default='x64')
     command.add_argument('--dir', type=pathlib.Path, required=True)
     command.add_argument('--version', help='the version the package must be')
     command.add_argument('--sha256', help='the sha256 the package must have')
     command.add_argument('--key', type=pathlib.Path, help='the public key repomd.xml.asc must verify with')
     args = parser.parse_args()
     try:
-        files, url, digest = check(args.dir, args.version, args.sha256)
-        signed = signature(args.dir, args.key) if args.key else None
+        files, url, digest = check(args.dir, args.version, args.sha256, args.cpu)
+        signed = signature(args.dir, args.key, args.cpu) if args.key else None
     except (Refused, OSError, EOFError, gzip.BadGzipFile, subprocess.TimeoutExpired) as error:
         print(f'repodata.py: {args.dir}: {error}', file=sys.stderr)
         return 1

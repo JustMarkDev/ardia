@@ -121,6 +121,10 @@ class WindowHost : public TabStripModelObserver,
   [[nodiscard]] base::AutoReset<OpenOrigin> ScopedPendingOpen(OpenOrigin origin) {
     return base::AutoReset<OpenOrigin>(&pending_open_, std::move(origin));
   }
+  [[nodiscard]] base::AutoReset<bool> ScopedAllowInternalNavigate() {
+    return base::AutoReset<bool>(&allow_internal_navigate_, true);
+  }
+  bool allowing_internal_navigate() const { return allow_internal_navigate_; }
 
   BrowserWindow* HostChromeBrowser(Browser* browser);
 
@@ -176,6 +180,7 @@ class WindowHost : public TabStripModelObserver,
   int close_attempt_ = 0;
   bool widget_close_allowed_ = false;
   bool internal_ = false;
+  bool allow_internal_navigate_ = false;
   bool automation_ = false;
   bool acted_fullscreen_ = false;
   OpenOrigin pending_open_;

@@ -203,7 +203,7 @@ struct Sprung {
     from: f32,
     to: f32,
     started: Option<Instant>,
-    spring: Spring,
+    spring: ardia_theme::motion::SpringCurve,
     settle: f64,
 }
 
@@ -213,7 +213,7 @@ impl Sprung {
             from: value,
             to: value,
             started: None,
-            spring: SNAPPY,
+            spring: SNAPPY.snapshot(),
             settle: 0.0,
         }
     }
@@ -241,8 +241,8 @@ impl Sprung {
         }
         self.from = self.value(now);
         self.to = to;
-        self.spring = spring;
-        self.settle = spring.settling_time(0.001);
+        self.spring = spring.snapshot();
+        self.settle = self.spring.settling_time(0.001);
         self.started = Some(now);
     }
 }

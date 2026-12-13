@@ -759,6 +759,8 @@ pub(crate) struct MacWindowState {
     toggle_tab_bar_callback: Option<Box<dyn FnMut()>>,
     activated_least_once: bool,
     closed: Arc<AtomicBool>,
+    pending_resize: bool,
+    pending_move: bool,
     pending_appearance_change: bool,
     delivered_appearance: Option<String>,
     pending_traffic_light_layout: bool,
@@ -960,6 +962,7 @@ impl MacWindowState {
         if let Some(titlebar_container) = Self::titlebar_container(&close_button) {
             let hidden = !self.native_titlebar_visible;
             if titlebar_container.isHidden() != hidden {
+                layout_writes::record_in_window(Writer::TrafficLights, self.native_window());
                 titlebar_container.setHidden(hidden);
             }
         }
@@ -1045,7 +1048,7 @@ impl MacWindowState {
         }
     }
 
-    fn restore_traffic_light_after_sheet(&mut self) {
+    fn schedule_host_button_restore(&mut self) {
         let Some(frames) = self.traffic_light_frames.take() else {
             return;
         };
@@ -1575,6 +1578,8 @@ impl MacWindow {
                 toggle_tab_bar_callback: None,
                 activated_least_once: false,
                 closed: Arc::new(AtomicBool::new(false)),
+                pending_resize: false,
+                pending_move: false,
                 pending_appearance_change: false,
                 delivered_appearance: None,
                 pending_traffic_light_layout: false,
@@ -2098,8 +2103,10 @@ impl Drop for MacWindow {
         let blurred_view = this.blurred_view.take();
         if let Some(mut detached) = detached {
             if !host_closed {
-                if this.holds_traffic_lights_for_sheet() {
-                    this.restore_traffic_light_after_sheet();
+                if layout_writes::in_layout_or_display_callback()
+                    || this.holds_traffic_lights_for_sheet()
+                {
+                    this.schedule_host_button_restore();
                 } else {
                     this.restore_traffic_light();
                 }
@@ -2114,6 +2121,7 @@ impl Drop for MacWindow {
             }
             foreground_executor
                 .spawn(async move {
+                    layout_writes::after_callbacks().await;
                     detached.finish(native_views.into_iter().chain(blurred_view), host_closed);
                     if let Some(glass) = glass {
                         glass.remove();
@@ -2144,6 +2152,7 @@ impl Drop for MacWindow {
         ));
         foreground_executor
             .spawn(async move {
+                layout_writes::after_callbacks().await;
                 unsafe {
                     if let Some(parent) = sheet_parent {
                         let _: () = msg_send![parent, endSheet: window];
@@ -2190,6 +2199,7 @@ impl PlatformWindow for MacWindow {
         let closed = this.closed.clone();
         this.foreground_executor
             .spawn(async move {
+                layout_writes::after_callbacks().await;
                 if_window_not_closed(closed, || unsafe {
                     let _: () = msg_send![window, setContentSize: NSSize {
                         width: size.width.as_f32() as f64,
@@ -4487,6 +4497,7 @@ fn report_visibility(window_state: &Rc<Mutex<MacWindowState>>) {
         .spawn({
             let window_state = window_state.clone();
             async move {
+                layout_writes::after_callbacks().await;
                 let mut state = window_state.lock();
                 let visibility = visibility(&state);
                 if state.last_visibility == Some(visibility) {
@@ -4756,7 +4767,23 @@ fn ns_error_description(error: *mut AnyObject) -> String {
 
 extern "C" fn window_did_move(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let window_state = unsafe { get_window_state(this) };
-    let mut lock = window_state.as_ref().lock();
+    let mut lock = window_state.lock();
+    if lock.pending_move || lock.moved_callback.is_none() {
+        return;
+    }
+    if layout_writes::in_layout_or_display_callback() {
+        lock.pending_move = true;
+        drop(lock);
+        after_window_callbacks(&window_state, deliver_move);
+    } else {
+        drop(lock);
+        deliver_move(&window_state);
+    }
+}
+
+fn deliver_move(window_state: &Rc<Mutex<MacWindowState>>) {
+    let mut lock = window_state.lock();
+    lock.pending_move = false;
     if let Some(mut callback) = lock.moved_callback.take() {
         drop(lock);
         callback();
@@ -4764,8 +4791,28 @@ extern "C" fn window_did_move(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     }
 }
 
-// Update the window scale factor and drawable size, and call the resize callback if any.
-fn update_window_scale_factor(window_state: &Rc<Mutex<MacWindowState>>) {
+fn notify_resize(window_state: &Rc<Mutex<MacWindowState>>, nested: bool) {
+    let mut lock = window_state.lock();
+    if lock.pending_resize || lock.resize_callback.is_none() {
+        return;
+    }
+    if nested {
+        lock.pending_resize = true;
+        drop(lock);
+        after_window_callbacks(window_state, |state| {
+            state.lock().pending_resize = false;
+            notify_resize(state, false);
+        });
+    } else if let Some(mut callback) = lock.resize_callback.take() {
+        let content_size = lock.content_size();
+        let scale_factor = lock.scale_factor();
+        drop(lock);
+        callback(content_size, scale_factor);
+        window_state.lock().resize_callback = Some(callback);
+    }
+}
+
+fn update_window_scale_factor(window_state: &Rc<Mutex<MacWindowState>>, nested: bool) {
     let mut lock = window_state.as_ref().lock();
     let scale_factor = lock.scale_factor();
     let size = lock.content_size();
@@ -4783,13 +4830,8 @@ fn update_window_scale_factor(window_state: &Rc<Mutex<MacWindowState>>) {
     lock.set_drawable_size(drawable_size);
     crate::fast::composition::scale_factor_changed(&mut lock, scale_factor, drawable_size);
 
-    if let Some(mut callback) = lock.resize_callback.take() {
-        let content_size = lock.content_size();
-        let scale_factor = lock.scale_factor();
-        drop(lock);
-        callback(content_size, scale_factor);
-        window_state.as_ref().lock().resize_callback = Some(callback);
-    };
+    drop(lock);
+    notify_resize(window_state, nested);
 }
 
 extern "C" fn window_did_change_screen(this: &AnyObject, _: Sel, _: *mut AnyObject) {
@@ -4807,7 +4849,10 @@ extern "C" fn window_did_change_screen(this: &AnyObject, _: Sel, _: *mut AnyObje
         lock.start_display_link(&window_state);
     }
     drop(lock);
-    update_window_scale_factor(&window_state);
+    update_window_scale_factor(
+        &window_state,
+        layout_writes::in_layout_or_display_callback(),
+    );
     report_display_change(&window_state);
 }
 
@@ -4819,6 +4864,7 @@ fn report_display_change(window_state: &Rc<Mutex<MacWindowState>>) {
         .spawn({
             let window_state = window_state.clone();
             async move {
+                layout_writes::after_callbacks().await;
                 let callback = window_state.lock().display_changed_callback.take();
                 if let Some(mut callback) = callback {
                     callback();
@@ -4955,7 +5001,7 @@ extern "C" fn view_did_change_backing_properties(this: &AnyObject, _: Sel) {
     let layout_guard = layout_writes::enter_layout_callback();
     let window_state = unsafe { get_window_state(this) };
     layout_guard.record(Writer::Callback, window_state.lock().native_window());
-    update_window_scale_factor(&window_state);
+    update_window_scale_factor(&window_state, layout_guard.is_nested());
 }
 
 extern "C" fn set_frame_size(this: &AnyObject, _: Sel, size: NSSize) {
@@ -4991,13 +5037,8 @@ extern "C" fn set_frame_size(this: &AnyObject, _: Sel, size: NSSize) {
     lock.set_drawable_size(drawable_size);
     crate::fast::composition::drawable_size_changed(&mut lock, drawable_size);
 
-    if let Some(mut callback) = lock.resize_callback.take() {
-        let content_size = lock.content_size();
-        let scale_factor = lock.scale_factor();
-        drop(lock);
-        callback(content_size, scale_factor);
-        window_state.lock().resize_callback = Some(callback);
-    };
+    drop(lock);
+    notify_resize(&window_state, layout_guard.is_nested());
 }
 
 extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {

@@ -1,4 +1,6 @@
 mod insets;
+mod slots;
+use slots::{strip_body, tab_chip_tucked};
 
 pub use insets::{full_screen_menu_right, strip_left, strip_right};
 
@@ -1363,7 +1365,7 @@ fn favicon_speaker_badge(
     }
 }
 
-fn tab_chip_tucked(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> AnyElement {
+fn native_tab_chip(c: &Chrome, tab: &Tab, width: f32, tuck: Option<TabId>) -> AnyElement {
     let active = c.is_active(&tab.id);
     let surface = c.surface();
     let c = if active { &surface } else { c };
@@ -1718,7 +1720,11 @@ fn split_chip(c: &Chrome, tabs: &[TabId], width: f32) -> AnyElement {
                         })
                         .child(fade_label(tab_title(tab), color, 12.)),
                 );
-            Some(press_handlers(c, tab, part).into_any_element())
+            Some(slots::split_part(
+                c,
+                id,
+                press_handlers(c, tab, part).into_any_element(),
+            ))
         })
         .collect();
     let now = crate::sidebar::motion_clock::now();
@@ -2661,7 +2667,7 @@ fn pinned_dock(c: &Chrome, ids: &[TabId]) -> AnyElement {
                     .relative()
                     .w(px(PINNED_CELL))
                     .h(px(ITEM_HEIGHT - 1.0))
-                    .child(face)
+                    .child(slots::tab_face(c, id, face.into_any_element()))
                     .children(dock_face_unread(c, tab))
                     .into_any_element(),
                 offset,
@@ -3207,23 +3213,6 @@ pub struct StripFrame {
     pub left: f32,
     pub right: f32,
     pub floating: bool,
-}
-
-fn strip_body(c: &Chrome, frame: StripFrame) -> AnyElement {
-    FLOATING.with(|f| f.set(frame.floating));
-    let body = strip_items(c, &frame);
-    FLOATING.with(|f| f.set(false));
-    let strip_bottom = if frame.floating {
-        c.layout.resting_strip_peek().bottom()
-    } else {
-        STRIP_HEIGHT
-    };
-    div()
-        .size_full()
-        .relative()
-        .child(body)
-        .children(crate::sidebar::strip_hover::overlay(c, strip_bottom))
-        .into_any_element()
 }
 
 pub(crate) fn slot_outer_span(entry: &Entry, slot: &Slot) -> (f32, f32) {
@@ -4356,23 +4345,24 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
                 right,
                 floating: false,
             },
+            Some(
+                div()
+                    .id("tab-strip-controls")
+                    .absolute()
+                    .right(px(8. + corner_room))
+                    .top(px(MID - 17.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(CONTROLS_GAP))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(crate::sidebar::header::profile_indicator(c, PROFILE_ROOM))
+                    .children(update)
+                    .when(downloads, |this| {
+                        this.child(crate::sidebar::header::downloads_button(c))
+                    })
+                    .into_any_element(),
+            ),
         ))
-        .child(
-            div()
-                .id("tab-strip-controls")
-                .absolute()
-                .right(px(8. + corner_room))
-                .top(px(MID - 17.0))
-                .flex()
-                .items_center()
-                .gap(px(CONTROLS_GAP))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(crate::sidebar::header::profile_indicator(c, PROFILE_ROOM))
-                .children(update)
-                .when(downloads, |this| {
-                    this.child(crate::sidebar::header::downloads_button(c))
-                }),
-        )
         .into_any_element()
 }
 
@@ -4676,6 +4666,7 @@ pub fn strip_peek(c: &Chrome, controls: Vec<AnyElement>, surface: StripPeekSurfa
                                 ),
                                 floating: true,
                             },
+                            None,
                         )),
                 )
                 .on_mouse_move(move |event, w, cx| {

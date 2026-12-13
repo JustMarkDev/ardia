@@ -761,3 +761,72 @@ fn opening_the_group_under_its_panel_puts_the_panel_away(cx: &mut TestAppContext
     let_frames_pass(&mut visual);
     assert_eq!(folded.query(&mut visual), Some("ga".to_owned()));
 }
+
+#[gpui::test]
+fn leaving_the_panel_onto_the_page_dismisses_it_and_returns_focus(cx: &mut TestAppContext) {
+    let folded = Folded::with_focused_page(cx);
+    let header = folded.header(cx);
+    let page = folded
+        .browser
+        .bounds(cx, "page")
+        .expect("the page")
+        .center();
+    let mut visual = folded.hover_header(cx);
+    let panel = visual.debug_bounds("group-panel").expect("panel").center();
+    glide(&mut visual, header, panel);
+    let_frames_pass(&mut visual);
+    assert!(folded.shown(), "the panel stays up while hovered");
+    assert!(
+        folded.field_focused(&mut visual),
+        "the panel field has the keyboard while hovered"
+    );
+
+    glide(&mut visual, panel, page);
+    let_frames_pass(&mut visual);
+    assert!(
+        !folded.shown(),
+        "leaving the panel onto the page dismisses it"
+    );
+    assert!(
+        visual.debug_bounds("group-panel").is_none(),
+        "the panel fades away after the pointer leaves it"
+    );
+    assert!(
+        folded.page_focused(cx),
+        "the page gets the keyboard back once the pointer leaves the panel"
+    );
+}
+
+#[gpui::test]
+fn clicking_the_page_while_the_panel_is_open_dismisses_it_immediately(cx: &mut TestAppContext) {
+    let folded = Folded::with_focused_page(cx);
+    let page = folded
+        .browser
+        .bounds(cx, "page")
+        .expect("the page")
+        .center();
+    let mut visual = folded.hover_header(cx);
+    assert!(folded.shown(), "the panel is open");
+    assert!(
+        folded.field_focused(&mut visual),
+        "the panel field has the keyboard"
+    );
+
+    visual.simulate_mouse_move(page, None, Modifiers::none());
+    visual.simulate_mouse_down(page, gpui::MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_up(page, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    assert!(
+        !folded.shown(),
+        "clicking outside the panel dismisses it without waiting for the leave grace"
+    );
+    assert!(
+        folded.page_focused(cx),
+        "clicking the page returns the keyboard to the page right away"
+    );
+    let_frames_pass(&mut visual);
+    assert!(
+        visual.debug_bounds("group-panel").is_none(),
+        "the panel finishes leaving after an outside click"
+    );
+}

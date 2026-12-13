@@ -64,7 +64,31 @@ slots! {
     MenusGroup = "menus.group",
     MenusPage = "menus.page",
     MenusToolbar = "menus.toolbar",
+    PageRoot = "page.root",
+    BookmarksRoot = "bookmarks.root",
+    DownloadsRoot = "downloads.root",
+    HistoryRoot = "history.root",
+    SettingsRoot = "settings.root",
+    SettingsSection = "settings.section",
+    OnboardingRoot = "onboarding.root",
+    TabSwitcherRoot = "tabSwitcher.root",
+    TabHoverCard = "tab.hoverCard",
+    BookmarksBar = "bookmarks.bar",
+    DownloadsPopover = "downloads.popover",
+    ProfileSwitcher = "profile.switcher",
+    ToastRoot = "toast.root",
+    FindBar = "find.bar",
+    PeekRoot = "peek.root",
+    MenusApp = "menus.app",
+    SidebarLayout = "sidebar.layout",
+    ComponentButton = "component.button",
 }
+
+#[path = "chrome_slot_inspection.rs"]
+pub mod inspection;
+
+#[path = "chrome_slot_layout.rs"]
+mod layout;
 
 const SLOT_COUNT: usize = SlotId::ALL.len();
 
@@ -78,26 +102,6 @@ impl SlotId {
 
     pub const fn index(self) -> usize {
         self as usize
-    }
-
-    pub const fn horizontal(self) -> bool {
-        matches!(
-            self,
-            SlotId::TabStripRoot
-                | SlotId::TabStripLeading
-                | SlotId::TabStripTrailing
-                | SlotId::ToolbarRoot
-                | SlotId::ToolbarLeading
-                | SlotId::ToolbarOmnibox
-                | SlotId::ToolbarTrailing
-                | SlotId::ToolbarExtensions
-                | SlotId::DockTop
-                | SlotId::DockBottom
-        )
-    }
-
-    pub const fn layered(self) -> bool {
-        matches!(self, SlotId::WindowRoot | SlotId::ContentOverlay)
     }
 
     pub const fn dock(edge: DockEdge) -> SlotId {
@@ -156,6 +160,7 @@ pub struct Contribution {
     pub mode: Composition,
     pub priority: i32,
     pub render: SlotRender,
+    key: Option<SharedString>,
 }
 
 impl Contribution {
@@ -171,7 +176,17 @@ impl Contribution {
             mode,
             priority: 0,
             render: Rc::new(render),
+            key: None,
         }
+    }
+
+    pub fn for_key(mut self, key: impl Into<SharedString>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+
+    fn matches(&self, key: Option<&str>) -> bool {
+        self.key.as_deref().is_none_or(|target| Some(target) == key)
     }
 
     pub fn priority(mut self, priority: i32) -> Self {
@@ -678,7 +693,7 @@ pub fn recover(cx: &mut App) -> bool {
     let busy = cx
         .try_global::<Registry>()
         .is_some_and(|registry| SlotId::ALL.iter().any(|slot| registry.table.active(*slot)));
-    if !busy {
+    if !busy && !crate::plugins::hooks::active(cx) {
         return false;
     }
     latch(cx);
@@ -710,6 +725,7 @@ fn tell_safe_mode(on: bool, cx: &mut App) {
 }
 
 fn latch(cx: &mut App) {
+    inspection::reset(cx);
     edit(cx, SlotTable::latch);
     crate::keybindings::plugins::cancel_pending(cx);
 }
@@ -890,49 +906,9 @@ fn info(entry: &Entry, shadowed: bool, silenced: bool) -> ContributionInfo {
     }
 }
 
-pub fn contributions(slot: SlotId, cx: &App) -> Vec<ContributionInfo> {
-    let Some(registry) = cx.try_global::<Registry>() else {
-        return Vec::new();
-    };
-    let table = &registry.table;
-    let winner = table.replacer(slot).map(|entry| entry.id);
-    table.entries[slot.index()]
-        .iter()
-        .map(|entry| {
-            let silenced = !table.heard(entry.id);
-            let shadowed = entry.contribution.mode == Composition::Replace
-                && winner.is_some_and(|winner| winner != entry.id);
-            info(
-                entry,
-                shadowed || silenced || table.muted[slot.index()],
-                silenced,
-            )
-        })
-        .collect()
-}
-
-pub fn conflicts(cx: &App) -> Vec<SlotConflict> {
-    let Some(registry) = cx.try_global::<Registry>() else {
-        return Vec::new();
-    };
-    let table = &registry.table;
-    SlotId::ALL
-        .iter()
-        .filter_map(|slot| {
-            let mut replacers = table.entries[slot.index()].iter().filter(|entry| {
-                entry.contribution.mode == Composition::Replace && table.heard(entry.id)
-            });
-            let winner = replacers.next()?;
-            let shadowed: Vec<ContributionInfo> =
-                replacers.map(|entry| info(entry, true, false)).collect();
-            (!shadowed.is_empty()).then(|| SlotConflict {
-                slot: *slot,
-                winner: info(winner, false, false),
-                shadowed,
-            })
-        })
-        .collect()
-}
+#[path = "chrome_slot_conflicts.rs"]
+mod resolution;
+pub use resolution::{conflicts, contributions, inline_count};
 
 pub fn sync_thread(cx: &App) {
     let current = cx
@@ -955,11 +931,12 @@ fn with_table<R>(read: impl FnOnce(&SlotTable) -> R) -> Option<R> {
 }
 
 pub fn any() -> bool {
-    with_table(|table| {
-        table.entries.iter().any(|entries| !entries.is_empty())
-            || table.panels.iter().any(|panels| !panels.is_empty())
-    })
-    .unwrap_or(false)
+    inspection::is_open()
+        || with_table(|table| {
+            table.entries.iter().any(|entries| !entries.is_empty())
+                || table.panels.iter().any(|panels| !panels.is_empty())
+        })
+        .unwrap_or(false)
 }
 
 pub fn active(slot: SlotId) -> bool {
@@ -976,11 +953,20 @@ pub fn contributed_in(slot: SlotId, private: bool) -> bool {
 }
 
 pub fn shown_in(slot: SlotId, window: &str) -> bool {
+    visible(slot, window, |_| true)
+}
+
+pub fn shown_for(slot: SlotId, window: &str, key: Option<&str>) -> bool {
+    visible(slot, window, |entry| entry.contribution.matches(key))
+}
+
+fn visible(slot: SlotId, window: &str, matches: impl Fn(&Entry) -> bool) -> bool {
     let private = private_window(window);
     with_table(|table| {
         table.active(slot)
             && table.entries[slot.index()].iter().any(|entry| {
                 table.heard(entry.id)
+                    && matches(entry)
                     && (!private || table.allows_private(&entry.contribution.owner))
             })
     })
@@ -1099,6 +1085,21 @@ pub fn compose_covered(
     default: impl FnOnce() -> AnyElement,
     cover: Option<Cover<'_>>,
 ) -> AnyElement {
+    inspection::track(
+        slot,
+        window,
+        key,
+        compose_inner(slot, window, key, default, cover),
+    )
+}
+
+fn compose_inner(
+    slot: SlotId,
+    window: &str,
+    key: Option<&str>,
+    default: impl FnOnce() -> AnyElement,
+    cover: Option<Cover<'_>>,
+) -> AnyElement {
     let table = THREAD_TABLE.with_borrow(|thread| {
         thread
             .as_ref()
@@ -1115,7 +1116,7 @@ pub fn compose_covered(
     let context = SlotContext { slot, window, key };
     let entries: Vec<&Entry> = table.entries[slot.index()]
         .iter()
-        .filter(|entry| table.heard(entry.id))
+        .filter(|entry| table.heard(entry.id) && entry.contribution.matches(key))
         .filter(|entry| !private || table.allows_private(&entry.contribution.owner))
         .collect();
     let lit = table.highlight;
@@ -1184,25 +1185,7 @@ pub fn compose_covered(
             .children(after.map(render).map(layer))
             .into_any_element();
     }
-    let row = div().flex().when_horizontal(slot.horizontal());
-    row.children(before.map(render))
-        .child(base)
-        .children(after.map(render))
-        .into_any_element()
-}
-
-trait Axis {
-    fn when_horizontal(self, horizontal: bool) -> Self;
-}
-
-impl Axis for gpui::Div {
-    fn when_horizontal(self, horizontal: bool) -> Self {
-        if horizontal {
-            self.flex_row().items_center()
-        } else {
-            self.flex_col()
-        }
-    }
+    layout::inline(slot, before.map(render), base, after.map(render))
 }
 
 #[derive(Default)]

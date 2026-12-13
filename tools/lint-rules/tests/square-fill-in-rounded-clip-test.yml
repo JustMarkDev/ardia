@@ -1,0 +1,11 @@
+id: square-fill-in-rounded-clip
+valid:
+  - "fn panel() { div().rounded(r).overflow_hidden().child(div().rounded_t(inner).bg(color)); }"
+  - "fn panel() { div().rounded(r).overflow_hidden().p(pad).child(div().bg(color)); }"
+  - "fn panel() { div().overflow_hidden().child(div().bg(color)); }"
+  - "fn panel() { let bar = div().rounded_t(r).bg(color); div().rounded(r).overflow_hidden().child(bar); }"
+  - "fn panel() { div().rounded(r).overflow_hidden().child(div().child(div().bg(color))); }"
+invalid:
+  - "fn panel() { div().rounded(r).overflow_hidden().child(div().h(h).bg(color).child(label)); }"
+  - "fn panel() { let bar = div().h(h).bg(color).child(icon); div().overflow_hidden().rounded(r).border(b).child(bar).child(body); }"
+  - "fn panel() { div().rounded(r).overflow_hidden().child(div().absolute().inset_0().bg(color)); }"

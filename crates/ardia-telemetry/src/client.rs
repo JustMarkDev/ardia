@@ -249,6 +249,7 @@ pub struct Client {
     dropped_full: AtomicU64,
     ending: AtomicBool,
     gate: crate::gate::WriteGate,
+    pub(crate) layout_note_lock: Mutex<()>,
     requests: AtomicU64,
     dry_runs: AtomicU64,
     post_stats: Mutex<Option<PostStats>>,
@@ -334,6 +335,7 @@ fn build(config: Config) -> (Arc<Client>, Receiver<Msg>) {
         dropped_full: AtomicU64::new(0),
         ending: AtomicBool::new(false),
         gate: crate::gate::WriteGate::default(),
+        layout_note_lock: Mutex::new(()),
         requests: AtomicU64::new(0),
         dry_runs: AtomicU64::new(0),
         post_stats: Mutex::new(None),
@@ -688,11 +690,7 @@ impl Client {
     }
 
     fn post_in(&self, kind: PostKind, body: &[u8], epoch: &str) -> u16 {
-        if !self.send.allows(kind) {
-            self.dry_runs.fetch_add(1, Ordering::Relaxed);
-            return 200;
-        }
-        let Some(poster) = &self.poster else {
+        let Some(poster) = self.poster.as_ref().filter(|_| self.send.allows(kind)) else {
             self.dry_runs.fetch_add(1, Ordering::Relaxed);
             return 200;
         };

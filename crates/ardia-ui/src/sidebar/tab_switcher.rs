@@ -2285,7 +2285,7 @@ pub fn overlay_with_backdrop(
                         .when(overflows, |this| {
                             this.on_scroll(wheel(Arc::clone(&key), true, content, size.viewport))
                         })
-                        .child(strip),
+                        .child(crate::chrome_surfaces::switcher(c, strip)),
                 )
                 .into_any_element(),
         );
@@ -2402,7 +2402,7 @@ pub fn overlay_with_backdrop(
                 .when(overflows, |this| {
                     this.on_scroll(wheel(Arc::clone(&key), false, content, size.viewport))
                 })
-                .child(body),
+                .child(crate::chrome_surfaces::switcher(c, body)),
         )
         .into_any_element(),
     )

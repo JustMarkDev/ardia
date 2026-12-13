@@ -83,8 +83,9 @@ mod visual_effect;
 
 pub use a11y::A11ySubtreeBuilder;
 pub use liquid_glass::PaintLiquidGlass;
+pub use native_view::NativeViewInputStep;
 use native_view::NativeViewState;
-pub use native_view::{ForeignWindowShade, NativeView, NativeViewId, NativeViewInputStep};
+pub use native_view::{ForeignWindowShade, NativeView, NativeViewDevicePlacement, NativeViewId};
 pub use visual_effect::PaintVisualEffect;
 
 use self::a11y::A11y;

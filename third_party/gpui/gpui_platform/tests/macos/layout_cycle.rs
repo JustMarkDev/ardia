@@ -23,11 +23,126 @@ fn layout_probe() -> Retained<AnyObject> {
 }
 
 pub(super) fn run() {
+    check_host_resize();
     check_layout(window_params(None));
     let host = offscreen_host_window();
     check_layout(hosted_params(&host, None));
     let _: () = unsafe { msg_send![&*host, close] };
     check_observed_host();
+}
+
+fn check_host_resize() {
+    let platform = MacPlatform::new_attached();
+    let host = offscreen_host_window();
+    let content: *mut AnyObject = unsafe { msg_send![&*host, contentView] };
+    let mut bounds: Rect = unsafe { msg_send![content, bounds] };
+    let slot: Retained<AnyObject> =
+        unsafe { msg_send![msg_send![class!(NSView), alloc], initWithFrame: bounds] };
+    let probe = layout_probe();
+    unsafe {
+        let _: () = msg_send![content, addSubview: &*slot];
+        let _: () = msg_send![content, addSubview: &*probe];
+    }
+    let original = close_button_frame(&host);
+    let (window, _) = open_hosted(&platform, 97, &host, Some(&slot));
+    let window: Rc<dyn PlatformWindow> = window.into();
+    let _: () = unsafe { msg_send![&*host, layoutIfNeeded] };
+    let page: Retained<AnyObject> = unsafe { msg_send![class!(NSView), new] };
+    let sizes = Rc::new(RefCell::new(Vec::new()));
+    window.on_resize(Box::new({
+        let window = Rc::downgrade(&window);
+        let page = page.clone();
+        let sizes = sizes.clone();
+        let mut attachment = None;
+        move |size, _| {
+            sizes.borrow_mut().push(size);
+            attachment.get_or_insert_with(|| unsafe {
+                window
+                    .upgrade()
+                    .unwrap()
+                    .attach_native_view(NativeViewId::for_test(97), NonNull::from(&*page).cast())
+                    .unwrap()
+            });
+        }
+    }));
+    let during = Rc::new(Cell::new(None));
+    ON_LAYOUT.set(Some(Box::new({
+        let during = during.clone();
+        let page = page.clone();
+        let sizes = sizes.clone();
+        move || unsafe {
+            for _ in 0..2 {
+                bounds.width -= 10.;
+                let _: () = msg_send![&*slot, setFrame: bounds];
+            }
+            let parent: *mut AnyObject = msg_send![&*page, window];
+            during.set(Some((sizes.borrow().len(), !parent.is_null())));
+        }
+    })));
+    unsafe {
+        let _: () = msg_send![&*probe, setNeedsLayout: Bool::YES];
+        let _: () = msg_send![&*host, layoutIfNeeded];
+    }
+    let (callbacks, attached) = during.get().unwrap();
+    println!("Host layout: resize callbacks={callbacks}, page attached={attached}");
+    assert_eq!((callbacks, attached), (0, false));
+    assert!(run_main_queue_until(|| !sizes.borrow().is_empty()));
+    assert_eq!(&*sizes.borrow(), &[window.content_size()]);
+    let parent: *mut AnyObject = unsafe { msg_send![&*page, window] };
+    assert!(ptr::eq(parent, &*host));
+    println!("After host layout: one final resize, page attached=true");
+    let sibling = offscreen_host_window();
+    let (moves, moved) = counter();
+    window.on_moved(moved);
+    let during = Rc::new(Cell::new(None));
+    ON_LAYOUT.set(Some(Box::new({
+        let during = during.clone();
+        let moves = moves.clone();
+        let host = host.clone();
+        move || unsafe {
+            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let name = ns_string(c"NSWindowDidMoveNotification");
+            for _ in 0..2 {
+                let _: () = msg_send![center, postNotificationName: &*name, object: &*host];
+            }
+            during.set(Some(moves.get()));
+        }
+    })));
+    unsafe {
+        let content: *mut AnyObject = msg_send![&*sibling, contentView];
+        let _: () = msg_send![content, addSubview: &*probe];
+        let _: () = msg_send![&*probe, setNeedsLayout: Bool::YES];
+        let _: () = msg_send![&*sibling, layoutIfNeeded];
+    }
+    assert_eq!(during.get(), Some(0));
+    assert!(run_main_queue_until(|| moves.get() == 1));
+    let _: () = unsafe { msg_send![&*sibling, close] };
+    window.set_traffic_light_position(point(px(30.), px(20.)));
+    let placed = close_button_frame(&host);
+    assert_ne!(placed, original);
+    let during = Rc::new(Cell::new(None));
+    ON_LAYOUT.set(Some(Box::new({
+        let host = host.clone();
+        let during = during.clone();
+        move || {
+            drop(window);
+            during.set(Some(close_button_frame(&host)));
+        }
+    })));
+    unsafe {
+        let _: () = msg_send![content, addSubview: &*probe];
+        let _: () = msg_send![&*probe, setNeedsLayout: Bool::YES];
+        let _: () = msg_send![&*host, layoutIfNeeded];
+    }
+    assert_eq!(during.get(), Some(placed));
+    println!(
+        "Host detach in layout: button x={}, y={}",
+        placed.x, placed.y
+    );
+    assert!(run_main_queue_until(
+        || close_button_frame(&host) == original
+    ));
+    let _: () = unsafe { msg_send![&*host, close] };
 }
 
 fn check_observed_host() {

@@ -64,9 +64,17 @@ new_build="$(plutil -extract CFBundleVersion raw "$new_app/Contents/Info.plist" 
 delta_name="$new_name$new_build-$from.delta"
 delta="$work/$delta_name"
 format="$(delta_format "$old_app")"
+compression="${APPCAST_DELTA_COMPRESSION:-lzfse}"
+case "$compression" in
+  '' | default | lzfse | lzma | bzip2 | zlib | lz4 | none) ;;
+  *) finish "failed unknown APPCAST_DELTA_COMPRESSION '$compression'" ;;
+esac
 format_args=()
 [ -z "$format" ] || format_args=(--version "$format")
-echo "    delta from build $from$kinds: started${format:+, Sparkle delta format $format}"
+if [ -n "$format" ] && [ "$format" -ge 3 ] && [ -n "$compression" ] && [ "$compression" != default ]; then
+  format_args+=(--compression "$compression")
+fi
+echo "    delta from build $from$kinds: started${format:+, Sparkle delta format $format}${format_args[2]:+ (${format_args[3]})}"
 rm -f "$delta"
 if ! "$sparkle/BinaryDelta" create ${format_args[@]+"${format_args[@]}"} "$old_app" "$new_app" "$delta" >"$work/$from.log" 2>&1; then
   rm -f "$delta"

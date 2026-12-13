@@ -1,6 +1,11 @@
 pub fn install() {
     #[cfg(target_os = "macos")]
-    gpui_macos::observe_layout_write_bursts(Some(count_burst));
+    {
+        gpui_macos::observe_layout_write_bursts(Some(count_burst));
+        gpui_macos::observe_layout_exceptions(Some(
+            ardia_telemetry::native_crash::save_layout_exception,
+        ));
+    }
 }
 
 #[cfg(target_os = "macos")]

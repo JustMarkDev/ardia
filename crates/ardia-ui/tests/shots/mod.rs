@@ -456,6 +456,10 @@ pub fn main() {
             "arc-scrolled-hidden-field",
             sidebar::shoot_a_scrolled_arc_sidebar_with_its_field_hidden,
         ),
+        (
+            "sidebar-field-path",
+            sidebar::shoot_the_sidebar_field_revealing_a_path,
+        ),
         ("sidebar-media-card", sidebar::shoot_the_sidebar_media_card),
         (
             "media-pill",

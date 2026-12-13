@@ -1,8 +1,8 @@
 # Ardia on Linux
 
 The Linux port runs the same browser UI as the Mac app on the same Chromium (158.0.8127.88) and Helium (0.22.4, with
-helium-linux 0.22.4.1) pins. It targets x86-64 Linux on Wayland, with Hyprland and Omarchy as the main desktop; X11
-works, and arm64 builds are configured but untested. It answers upstream issue #1, "Linux Support".
+helium-linux 0.22.4.1) pins. It targets x86-64 and arm64 Linux on Wayland, with Hyprland and Omarchy as the main desktop; X11
+also works. It answers upstream issue #1, "Linux Support".
 
 On the Mac, ArdiaCore is a framework that the React Native app hosts. On Linux there is no React Native: Chromium's own
 `chrome` executable is the app. It serves Ardia's UI from `chrome://ardia/` inside each browser window and hands the
@@ -563,8 +563,10 @@ fake device, "Ardia Test Sink", and records routes without sending anything anyw
 
 ## Building on Linux
 
-x64 Linux engine builds and development run in **`msi`'s WSL 2 Ubuntu**. ARM64 Linux builds (`AC_TARGET_CPU=arm64`)
-are configured in the scripts but untested and not shipped yet.
+x64 Linux engine builds and development run in **`msi`'s WSL 2 Ubuntu**. For ARM64 Linux builds use
+`AC_TARGET_CPU=arm64`. To use a prebuilt engine on an aarch64 machine, run
+`packages/ardiacore/scripts/fetch-engine.sh --arch linux-arm64`. The package and release commands
+default to x64, so pass `--cpu arm64` explicitly. See [Linux CI](linux-ci.md) for the release gates.
 
 Use a dedicated build root, apart from any Mac Chromium tree. `01-sync.sh` is for a fresh tree and refuses to run
 when an output directory exists; after that, builds are incremental.
@@ -692,9 +694,51 @@ a `.sha256` file beside it (`sha256sum -c <asset>.sha256` checks a download):
   ([flathub.md](flathub.md)), and once it is live, `flatpak install flathub dev.ardia.Ardia` installs it and `flatpak update`
   keeps it current. `flatpak uninstall --delete-data dev.ardia.Ardia` removes it and its data. What works differently
   in the sandbox is under Packaging and installing › Flatpak.
-- **Arch: `ardia-bin`.** Build it from the release's Arch source package; `ardia-bin` isn't on the AUR yet. The
-  package holds the PKGBUILD and `.SRCINFO` pinned to that release's tarball, which makepkg downloads and checks
-  against its sha256:
+- **Arch Linux (x86_64)**. The stable and nightly repositories both provide `ardia-bin`. An existing
+  installation from a release's PKGBUILD upgrades in place. Choose one repository. Nightly also receives
+  newer stable builds. Pacman uses this choice independently of the browser's update setting.
+
+  Download the signing key and check the full primary fingerprint against this guide from a trusted checkout.
+  Stop if you see more than one primary key or if the fingerprint differs from
+  `A7B4 D285 1BB4 4561 DD10 C03B 4847 42F0 A39B 0332`. Trusting a key in pacman applies system-wide.
+
+  ```bash
+  curl -fLSs https://ardia.dev/arch/ardia.asc -o ardia.asc
+  gpg --show-keys --fingerprint ardia.asc
+  ```
+
+  After verifying the fingerprint, add and locally sign that key.
+
+  ```bash
+  sudo pacman-key --add ardia.asc
+  sudo pacman-key --lsign-key A7B4D2851BB44561DD10C03B484742F0A39B0332
+  ```
+
+  Append one of these sections to `/etc/pacman.conf`, after the distribution repositories.
+  For stable use
+
+  ```ini
+  [ardia]
+  SigLevel = Required TrustedOnly
+  Server = https://ardia.dev/arch/stable/$arch
+  ```
+
+  For nightly use
+
+  ```ini
+  [ardia-nightly]
+  SigLevel = Required TrustedOnly
+  Server = https://ardia.dev/arch/nightly/$arch
+  ```
+
+  On Arch run `sudo pacman -Syu --needed ardia-bin`. On Omarchy run `omarchy update`, then
+  `sudo pacman -S --needed ardia-bin` for a fresh install. Check the selected repository with
+  `pacman -Si ardia-bin`. Future system upgrades pick up new versions. Restart Ardia after an upgrade.
+  To leave the repository, remove its section, then remove the key with
+  `sudo pacman-key --delete A7B4D2851BB44561DD10C03B484742F0A39B0332` if no other channel uses it.
+
+  To install a specific release manually, download its Arch source package. The PKGBUILD pins the tarball's
+  SHA-256 digest.
 
   ```bash
   tar xf ardia-bin-<version>.src.tar.gz
@@ -724,8 +768,8 @@ a `.sha256` file beside it (`sha256sum -c <asset>.sha256` checks a download):
   `/usr/share/polkit-1/actions/dev.ardia.linux.policy` and, on Ubuntu, `/etc/apparmor.d/ardia`.
 
 The `.deb`, a tarball installed with `install.sh` and the AppImage update themselves from each release's signed
-self-update manifest (`lib/ardia/ardia-update`, under Packaging and installing). `ardia-bin` updates by building the
-new release's Arch source package, the `.rpm` through dnf or zypper from Ardia's repository (`dnf upgrade`,
+self-update manifest (`lib/ardia/ardia-update`, under Packaging and installing). `ardia-bin` updates through pacman after
+repository enrollment or by building the next Arch source package, the `.rpm` through dnf or zypper from Ardia's repository (`dnf upgrade`,
 `zypper update`) and the Flatpak by installing the new `.flatpak`: Ardia tells you about a new release and leaves
 installing it to you.
 
@@ -800,7 +844,7 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   - `lib/ardia/VERSION` (with `--version`), one line with the Ardia version (`0.2.44`, `0.2.44-nightly.3`);
   - `lib/ardia/ardia-update` (mode 0755), the self-update helper, `lib/ardia/ardia-update-verify` (0755, with
     `--update-verify`), the static `ardia-update-core` verifier it checks every manifest and package with
-    (`scripts/linux/update-verify.sh` builds it for `x86_64-unknown-linux-musl`; a package without it reports
+    (`scripts/linux/update-verify.sh` builds it for `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`; a package without it reports
     `unsupported noVerifier` and never updates itself), and `lib/ardia/linux-update.pem` (0644), the Ed25519 public
     key the manifests are signed for;
   - `lib/ardia/cli/` (with `--cli`): `ardia-cli-install.sh` (`apps/cli/install.sh`, the pinned installer from
@@ -1075,7 +1119,7 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   verified. The helper parses nothing itself: `lib/ardia/ardia-update-verify manifest` (`packages/core-rs`'s
   `ardia-update-verify`, a thin command line over `ardia-update-core`) verifies the Ed25519 signature against
   `lib/ardia/linux-update.pem`, parses the manifest strictly (canonical format 1, each package name exactly
-  `Ardia-<V>-linux-x64.<deb|tar.xz|AppImage>` for the `<V>` the file name gives), requires `<V>` to be newer than
+  `Ardia-<V>-linux-<cpu>.<deb|tar.xz|AppImage>` for the installed CPU and the `<V>` the file name gives), requires `<V>` to be newer than
   `lib/ardia/VERSION` (a nightly sorts before its stable) and a line for this kind, and answers one line,
   `ok <name> <sha256> <size>` or `failed <reason>`. The helper then copies the package (at most that size, the same
   way) and `ardia-update-verify package` checks the signature again and the copy's size and sha256. The verifier
@@ -1096,9 +1140,9 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   hand with pkexec's text agent; an admin who wants less can override the action with a polkit rule or
   local-authority file. `org.freedesktop.policykit.exec.path` limits it to the helper, which only installs a release
   signed with Ardia's key that is newer than the installed one.
-- **Signed manifest.** Each release carries `Ardia-<V>-linux-update.txt` (`ardia-linux-update 1`, `version <V>`, then
+- **Signed manifest.** Each CPU has a manifest, `Ardia-<V>-linux-update.txt` on x64 or `Ardia-<V>-linux-arm64-update.txt` on arm64 (`ardia-linux-update 1`, `version <V>`, then
   `deb`, `tarball` and `appimage` lines with file name, sha256 and size, for the formats on the release) and
-  `Ardia-<V>-linux-update.txt.sig`, the raw Ed25519 signature.
+  a matching `.sig` file with the raw Ed25519 signature. Pass `--cpu arm64` to sign the arm64 manifest.
   `node scripts/linux/sign-update.mjs --key <pem> --dir <assets> --version <V>` writes both, and refuses a key whose
   public half isn't `scripts/linux/linux-update.pem`; `--unsigned` writes only the manifest. `release.sh` writes the
   unsigned manifest unless `--update-key` (or `LINUX_UPDATE_KEY_FILE`) gives it the key. The Release workflow's
@@ -1210,7 +1254,7 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
     channels: `releases/latest/download/appcast.xml`, at most 8 MiB, redirects only over HTTPS to github.com and its
     release asset hosts) for its version strings, keeps those newer than this build on the channel (Stable takes only
     stable versions, Nightly both), and for the newest, then older ones up to ten versions in all, fetches
-    `Ardia-<V>-linux-update.txt` and its `.sig` from the `v<V>` release. The first one there is the offer, once
+    the installed CPU’s manifest and its `.sig` from the `v<V>` release. The first one there is the offer, once
     `ardia-update-core` verifies it against the pinned `LINUX_UPDATE_PUBLIC_KEY` and it names the same version; a
     version without them (no Linux build) is skipped, a bad signature fails the check, and so does an appcast that doesn't end in `</rss>` outside a comment or more than ten newer versions without Linux files. It reads no GitHub API, so the
     release list's engine builds can't push a stable release off its first page and no API rate limit applies.
@@ -1242,9 +1286,10 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
     failed newer download leaves the ready one installable. Nothing installs on
     quit: the password prompt needs the click.
   - **Package-manager installs.** A newer release lights the Update button; clicking it opens the alert with that
-    install's steps, Open Release Page and Later, naming a command only where its channel exists:
-    - Arch: build the new `ardia-bin` source package with `makepkg -si` (`ardia-bin` isn't on the AUR yet, so no AUR
-      helper is named);
+    install's steps and Later. Arch gets View Update Instructions. Other packages get Open Release Page.
+    - Arch opens the [pacman guide](https://ardia.dev/docs/linux#arch-linux). Both repository and manual
+      `ardia-bin` installs have the same marker, so the guide covers setup, system updates and manual builds.
+      On aarch64 the alert points straight to manual builds because the repositories serve only x86_64.
     - `.rpm`: for a stable release, `sudo dnf upgrade ardia` when `/etc/yum.repos.d/ardia.repo` has the repository
       enabled and `sudo zypper update ardia` when `/etc/zypp/repos.d/ardia.repo` does (the `.rpm` installs both; enabled
       means an `[ardia]` section whose `enabled` isn't `0`, `false`, `no` or `off`), each named only for its own file and only where that command is installed (`/usr/bin/dnf`, `/usr/bin/zypper`);
@@ -1256,7 +1301,8 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
     `linux_update_download_failures`, `linux_update_installs`, `linux_update_install_failures`,
     `linux_update_install_password_failures`, `linux_update_install_cancels`, `linux_update_relaunches`,
     `linux_update_offers_<pacman|rpm|flatpak|package>` (counted once the alert with that install's steps has opened,
-    under the consent its check began with), `linux_update_release_page_opens` and `linux_update_notices_dismissed`,
+    under the consent its check began with), `linux_update_arch_instructions_opens`, `linux_update_release_page_opens`
+    and `linux_update_notices_dismissed`,
     plus the Mac's `update_checks_scheduled_*`, `update_button_shown` and `update_button_clicks`. Watch installs against
     downloads, the password failures, and `linux_update_offers_package` for managed installs with no marker.
     `rpm_repo_check` counts repository metadata fetches, which don't confirm an update was installed.
@@ -1292,7 +1338,7 @@ longer reached from the GPUI app.
   - `status()` answers `{phase, version, reason, kind, run}`, phase `idle`, `downloading`, `installing`, `ready` or
     `failed`. `ready` lasts until the restart: no newer run starts after it.
   - `update(version)` starts a run unless one is busy or an update is ready, and answers the status at once. The run
-    downloads `Ardia-<V>-linux-update.txt`, its `.sig` and the package the manifest names for this kind from the `v<V>`
+    downloads the installed CPU’s manifest, its `.sig` and the package the manifest names for this kind from the `v<V>`
     release into `<user data dir>/Updates/<V>/` (cookieless, no cache, traffic annotation `ardia_linux_update_download`;
     `Updates` must be a real directory, and only version folders in it are pruned). Redirects go only to https on
     github.com, objects.githubusercontent.com and release-assets.githubusercontent.com. Caps: 4096 bytes for the

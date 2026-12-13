@@ -1,3 +1,4 @@
+use crate::wire_engine::acknowledged;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{CString, c_char, c_void};
 use std::marker::PhantomData;
@@ -5,7 +6,6 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, MutexGuard, Weak};
 use std::thread::ThreadId;
-use std::time::Duration;
 
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
@@ -1034,16 +1034,6 @@ fn is_missing_profile_error(error: &EngineError) -> bool {
                     || lower.contains("closed"))
         }
         _ => false,
-    }
-}
-
-fn acknowledged(verb: &str, answer: &Value) -> EngineResult<()> {
-    if answer.get("ok").and_then(Value::as_bool) == Some(true) {
-        Ok(())
-    } else {
-        Err(EngineError::BadReply(format!(
-            "{verb} answered without ok: {answer}"
-        )))
     }
 }
 
@@ -2480,6 +2470,181 @@ pub fn adopted_disposition(offer: &TabOffer) -> &'static str {
 }
 
 impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
+    crate::wire_engine::delegate_wire_engine_methods!();
+
+    fn window_info(&self, window: EngineWindowId) -> EngineResult<WindowInfo> {
+        let state = self.shared.state.lock();
+        let entry = state.window(window)?;
+        Ok(WindowInfo {
+            active_profile: entry.active_profile,
+            visible: !entry.hidden,
+            internal: entry.internal,
+            window_number: entry.native as i64,
+            ..WindowInfo::default()
+        })
+    }
+
+    fn off_the_record_profile(&self, profile: EngineProfileId) -> Reply<EngineProfileId> {
+        self.off_the_record_op(profile)
+    }
+
+    fn open_extension_view(
+        &self,
+        window: EngineWindowId,
+        url: &str,
+        profile: EngineProfileId,
+        kind: ExtensionViewKind,
+    ) -> EngineResult<Option<EngineTabId>> {
+        self.open_extension_view_op(window, url, profile, kind)
+    }
+
+    fn restore_tab(
+        &self,
+        window: EngineWindowId,
+        state: Option<&str>,
+        profile: EngineProfileId,
+        foreground: bool,
+        container: Option<&str>,
+    ) -> EngineResult<Option<EngineTabId>> {
+        self.require_tab_containers(container)?;
+        self.restore_tab_op(window, state, profile, foreground, container)
+    }
+
+    fn duplicate_tab(
+        &self,
+        window: EngineWindowId,
+        source: EngineTabId,
+        profile: EngineProfileId,
+        foreground: bool,
+        container: Option<&str>,
+    ) -> EngineResult<Option<EngineTabId>> {
+        self.require_tab_containers(container)?;
+        self.duplicate_tab_op(window, source, profile, foreground, container)
+    }
+
+    fn adopt_tab(&self, window: EngineWindowId, tab: EngineTabId) -> EngineResult<Adoption> {
+        self.on_owner()?;
+        self.require_host("move tabs")?;
+        let (key, from, native) = {
+            let state = self.shared.state.lock();
+            let native = state.window(window)?.native;
+            let entry = state.live_tab(tab)?;
+            (entry.key.clone(), entry.window, native)
+        };
+        if from == Some(window) {
+            return Ok(Adoption::Adopted);
+        }
+        if let Some(entry) = self.shared.state.lock().tabs.get_mut(&tab) {
+            entry.moving_to = Some(window);
+            entry.app_places = false;
+            entry.invalidate_slot_shown();
+        }
+        let moved = self.sync("tab.create", json!({ "key": key }), native);
+        if let Some(entry) = self.shared.state.lock().tabs.get_mut(&tab) {
+            entry.moving_to = None;
+        }
+        let answer = match moved {
+            Ok(answer) => answer,
+            Err(EngineError::BadReply(problem)) => Value::String(problem),
+            Err(error) => return Err(error),
+        };
+        if chromium_tab_id(&answer).is_none() {
+            let home = from
+                .and_then(|from| {
+                    self.shared
+                        .state
+                        .lock()
+                        .windows
+                        .get(&from)
+                        .map(|w| w.native)
+                })
+                .unwrap_or(0);
+            let restored = self
+                .sync("tab.create", json!({ "key": key }), home)
+                .is_ok_and(|reply| chromium_tab_id(&reply).is_some());
+            if !restored {
+                self.shared
+                    .reject("a tab whose failed move couldn't be put back");
+                return Err(EngineError::failed(format!(
+                    "moving {tab} failed and putting it back failed too; its next show places it in the window the app has it in",
+                )));
+            }
+            self.show_again_after_rollback(tab, from, &key, home);
+            return Err(EngineError::BadReply(format!(
+                "moving {tab} answered without a tab id: {answer}"
+            )));
+        }
+        let mut events = Vec::new();
+        {
+            let mut state = self.shared.state.lock();
+            if let Some(from) = from
+                && let Some(old) = state.windows.get_mut(&from)
+            {
+                old.tabs.retain(|t| *t != tab);
+                if old.shown == Some(tab) {
+                    old.shown = None;
+                }
+                events.push(EngineEvent::TabRemoved { window: from, tab });
+            }
+            if let Some(entry) = state.tabs.get_mut(&tab) {
+                entry.window = Some(window);
+                entry.slot_frame = None;
+                entry.slot_holes.clear();
+                entry.app_places = false;
+                entry.invalidate_slot_shown();
+            }
+            state.request_visibility(tab, false);
+            if let Some(entry) = state.windows.get_mut(&window) {
+                entry.tabs.push(tab);
+            }
+            events.push(EngineEvent::TabInserted {
+                window,
+                tab,
+                opener: None,
+                disposition: "adopted".into(),
+            });
+        }
+        self.shared.publish(events);
+        Ok(Adoption::Adopted)
+    }
+
+    fn can_adopt_tab(&self, window: EngineWindowId, tab: EngineTabId) -> EngineResult<Adoption> {
+        let state = self.shared.state.lock();
+        state.window(window)?;
+        let entry = state.tab(tab)?;
+        Ok(if !self.transport.has_host_calls() {
+            Adoption::Refused
+        } else if entry.phase != Phase::Live {
+            Adoption::Busy
+        } else {
+            Adoption::Adopted
+        })
+    }
+
+    fn tabs_for_profile(
+        &self,
+        window: EngineWindowId,
+        profile: EngineProfileId,
+    ) -> EngineResult<Vec<EngineTabId>> {
+        let state = self.shared.state.lock();
+        Ok(state
+            .window(window)?
+            .tabs
+            .iter()
+            .copied()
+            .filter(|tab| {
+                state
+                    .tabs
+                    .get(tab)
+                    .is_some_and(|entry| entry.info.profile == Some(profile))
+            })
+            .collect())
+    }
+
+    fn tab_info(&self, tab: EngineTabId) -> EngineResult<TabInfo> {
+        Ok(self.shared.state.lock().tab(tab)?.info.clone())
+    }
+
     fn adopt_offer(&self, window: EngineWindowId, offer: &str) -> EngineResult<EngineTabId> {
         self.on_owner()?;
         self.require_host("adopt engine tabs")?;
@@ -2580,10 +2745,6 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         }
     }
 
-    fn set_page_script(&self, script: Option<&str>) -> EngineResult<()> {
-        self.set_page_script_op(script)
-    }
-
     fn set_link_keys(&self, peek: &str, split: &str) -> EngineResult<()> {
         if self.backend() != EngineBackend::Windows {
             return Err(EngineError::Unsupported("set the link peek keys"));
@@ -2608,14 +2769,6 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
             )),
             command => self.global_op(command),
         }
-    }
-
-    fn begin_tracing(&self) -> Reply<bool> {
-        self.begin_tracing_op()
-    }
-
-    fn end_tracing(&self, keep: bool) -> Reply<Option<String>> {
-        self.end_tracing_op(keep)
     }
 
     fn read_clipboard_text(&self) -> Reply<String> {
@@ -2679,14 +2832,6 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         Reply::ok(state.profile_named(wire_profile_name(directory_name)))
     }
 
-    fn off_the_record_profile(&self, profile: EngineProfileId) -> Reply<EngineProfileId> {
-        self.off_the_record_op(profile)
-    }
-
-    fn delete_profile(&self, profile: EngineProfileId) -> Reply<bool> {
-        self.delete_profile_op(profile)
-    }
-
     fn profile_info(&self, profile: EngineProfileId) -> EngineResult<ProfileInfo> {
         self.profile_info_op(profile)
     }
@@ -2735,10 +2880,6 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         self.sleep_idle_profile_op(profile, hosted_tabs)
     }
 
-    fn unload_idle_profile(&self, profile: EngineProfileId) -> EngineResult<String> {
-        self.unload_idle_profile_op(profile)
-    }
-
     fn fetch_icon(
         &self,
         profile: EngineProfileId,
@@ -2746,36 +2887,6 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         max_bytes: usize,
     ) -> Reply<Option<Vec<u8>>> {
         self.fetch_icon_op(profile, url, max_bytes)
-    }
-
-    fn clear_browsing_data(
-        &self,
-        profile: EngineProfileId,
-        kinds: &[BrowsingDataKind],
-        since_ms: Option<f64>,
-    ) -> Reply<()> {
-        self.clear_browsing_data_op(profile, kinds, since_ms)
-    }
-
-    fn clear_container(
-        &self,
-        profile: EngineProfileId,
-        container: &str,
-        kinds: &[BrowsingDataKind],
-        since_ms: Option<f64>,
-        origin: Option<&str>,
-    ) -> Reply<()> {
-        match self.require_tab_containers(Some(container)) {
-            Ok(()) => self.clear_container_op(profile, container, kinds, since_ms, origin),
-            Err(problem) => Reply::err(problem),
-        }
-    }
-
-    fn delete_container(&self, profile: EngineProfileId, container: &str) -> Reply<()> {
-        match self.require_tab_containers(Some(container)) {
-            Ok(()) => self.delete_container_op(profile, container),
-            Err(problem) => Reply::err(problem),
-        }
     }
 
     fn create_window(&self, frame: Rect) -> EngineResult<EngineWindowId> {
@@ -2798,18 +2909,6 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
             entry.hidden = true;
         }
         Ok(window)
-    }
-
-    fn window_info(&self, window: EngineWindowId) -> EngineResult<WindowInfo> {
-        let state = self.shared.state.lock();
-        let entry = state.window(window)?;
-        Ok(WindowInfo {
-            active_profile: entry.active_profile,
-            visible: !entry.hidden,
-            internal: entry.internal,
-            window_number: entry.native as i64,
-            ..WindowInfo::default()
-        })
     }
 
     fn native_window_handle(&self, window: EngineWindowId) -> EngineResult<NativeWindow> {
@@ -2950,180 +3049,6 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         };
         self.create(tab, json!({ "key": key, "url": request.url, "profile": profile, "container": request.container, "background": !request.foreground }), native);
         Ok(tab)
-    }
-
-    fn open_extension_view(
-        &self,
-        window: EngineWindowId,
-        url: &str,
-        profile: EngineProfileId,
-        kind: ExtensionViewKind,
-    ) -> EngineResult<Option<EngineTabId>> {
-        self.open_extension_view_op(window, url, profile, kind)
-    }
-
-    fn restore_tab(
-        &self,
-        window: EngineWindowId,
-        state: Option<&str>,
-        profile: EngineProfileId,
-        foreground: bool,
-        container: Option<&str>,
-    ) -> EngineResult<Option<EngineTabId>> {
-        self.require_tab_containers(container)?;
-        self.restore_tab_op(window, state, profile, foreground, container)
-    }
-
-    fn duplicate_tab(
-        &self,
-        window: EngineWindowId,
-        source: EngineTabId,
-        profile: EngineProfileId,
-        foreground: bool,
-        container: Option<&str>,
-    ) -> EngineResult<Option<EngineTabId>> {
-        self.require_tab_containers(container)?;
-        self.duplicate_tab_op(window, source, profile, foreground, container)
-    }
-
-    fn adopt_tab(&self, window: EngineWindowId, tab: EngineTabId) -> EngineResult<Adoption> {
-        self.on_owner()?;
-        self.require_host("move tabs")?;
-        let (key, from, native) = {
-            let state = self.shared.state.lock();
-            let native = state.window(window)?.native;
-            let entry = state.live_tab(tab)?;
-            (entry.key.clone(), entry.window, native)
-        };
-        if from == Some(window) {
-            return Ok(Adoption::Adopted);
-        }
-        if let Some(entry) = self.shared.state.lock().tabs.get_mut(&tab) {
-            entry.moving_to = Some(window);
-            entry.app_places = false;
-            entry.invalidate_slot_shown();
-        }
-        let moved = self.sync("tab.create", json!({ "key": key }), native);
-        if let Some(entry) = self.shared.state.lock().tabs.get_mut(&tab) {
-            entry.moving_to = None;
-        }
-        let answer = match moved {
-            Ok(answer) => answer,
-            Err(EngineError::BadReply(problem)) => Value::String(problem),
-            Err(error) => return Err(error),
-        };
-        if chromium_tab_id(&answer).is_none() {
-            let home = from
-                .and_then(|from| {
-                    self.shared
-                        .state
-                        .lock()
-                        .windows
-                        .get(&from)
-                        .map(|w| w.native)
-                })
-                .unwrap_or(0);
-            let restored = self
-                .sync("tab.create", json!({ "key": key }), home)
-                .is_ok_and(|reply| chromium_tab_id(&reply).is_some());
-            if !restored {
-                self.shared
-                    .reject("a tab whose failed move couldn't be put back");
-                return Err(EngineError::failed(format!(
-                    "moving {tab} failed and putting it back failed too; its next show places it in the window the app has it in"
-                )));
-            }
-            self.show_again_after_rollback(tab, from, &key, home);
-            return Err(EngineError::BadReply(format!(
-                "moving {tab} answered without a tab id: {answer}"
-            )));
-        }
-        let mut events = Vec::new();
-        {
-            let mut state = self.shared.state.lock();
-            if let Some(from) = from
-                && let Some(old) = state.windows.get_mut(&from)
-            {
-                old.tabs.retain(|t| *t != tab);
-                if old.shown == Some(tab) {
-                    old.shown = None;
-                }
-                events.push(EngineEvent::TabRemoved { window: from, tab });
-            }
-            if let Some(entry) = state.tabs.get_mut(&tab) {
-                entry.window = Some(window);
-                entry.slot_frame = None;
-                entry.slot_holes.clear();
-                entry.app_places = false;
-                entry.invalidate_slot_shown();
-            }
-            state.request_visibility(tab, false);
-            if let Some(entry) = state.windows.get_mut(&window) {
-                entry.tabs.push(tab);
-            }
-            events.push(EngineEvent::TabInserted {
-                window,
-                tab,
-                opener: None,
-                disposition: "adopted".into(),
-            });
-        }
-        self.shared.publish(events);
-        Ok(Adoption::Adopted)
-    }
-
-    fn can_adopt_tab(&self, window: EngineWindowId, tab: EngineTabId) -> EngineResult<Adoption> {
-        let state = self.shared.state.lock();
-        state.window(window)?;
-        let entry = state.tab(tab)?;
-        Ok(if !self.transport.has_host_calls() {
-            Adoption::Refused
-        } else if entry.phase != Phase::Live {
-            Adoption::Busy
-        } else {
-            Adoption::Adopted
-        })
-    }
-
-    fn tabs_for_profile(
-        &self,
-        window: EngineWindowId,
-        profile: EngineProfileId,
-    ) -> EngineResult<Vec<EngineTabId>> {
-        let state = self.shared.state.lock();
-        Ok(state
-            .window(window)?
-            .tabs
-            .iter()
-            .copied()
-            .filter(|tab| {
-                state
-                    .tabs
-                    .get(tab)
-                    .is_some_and(|entry| entry.info.profile == Some(profile))
-            })
-            .collect())
-    }
-
-    fn chrome_window_id(
-        &self,
-        window: EngineWindowId,
-        profile: EngineProfileId,
-    ) -> EngineResult<i32> {
-        self.chrome_window_id_op(window, profile)
-    }
-
-    fn execute_chrome_command(
-        &self,
-        window: EngineWindowId,
-        command: i32,
-        profile: EngineProfileId,
-    ) -> EngineResult<bool> {
-        self.execute_chrome_command_op(window, command, profile)
-    }
-
-    fn tab_info(&self, tab: EngineTabId) -> EngineResult<TabInfo> {
-        Ok(self.shared.state.lock().tab(tab)?.info.clone())
     }
 
     fn native_view_handle(&self, tab: EngineTabId) -> EngineResult<NativeView> {
@@ -3377,18 +3302,6 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         self.resolve_password_op(tab, action, username, password)
     }
 
-    fn cover_page(&self, tab: EngineTabId, keep_shape: bool) -> Reply<Option<u64>> {
-        self.cover_page_op(tab, keep_shape)
-    }
-
-    fn uncover_page(&self, tab: EngineTabId, cover: u64, fade: bool) -> EngineResult<()> {
-        self.uncover_page_op(tab, cover, fade)
-    }
-
-    fn devtools_layout(&self, tab: EngineTabId, size: Size) -> EngineResult<DevToolsLayout> {
-        self.devtools_layout_op(tab, size)
-    }
-
     fn app_owns_windows(&self) -> bool {
         self.transport.has_host_calls()
     }
@@ -3493,20 +3406,6 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         self.ask_before_leaving_op(tab)
     }
 
-    fn enter_pip(&self, tab: EngineTabId, click_time: f64) -> Reply<PipEntry> {
-        self.enter_pip_op(tab, click_time)
-    }
-
-    fn devtools_call(
-        &self,
-        tab: EngineTabId,
-        method: &str,
-        params: Option<Value>,
-        timeout: Duration,
-    ) -> Reply<Value> {
-        self.devtools_call_op(tab, method, params, timeout)
-    }
-
     fn call_service(&self, name: &str, profile_dir: &str, args_json: &str) -> Reply<Value> {
         let prepared = self
             .on_owner()
@@ -3558,6 +3457,7 @@ mod tests {
     use futures::executor::block_on;
     use std::ffi::CString;
     use std::sync::LazyLock;
+    use std::time::Duration;
 
     #[derive(Default)]
     struct FakeHost {
@@ -5116,7 +5016,7 @@ mod tests {
             .open_tab(
                 hidden,
                 OpenTab {
-                    url: "chrome-extension://fajbdaomknpkicfjcpipdmcpoamdmilh/blank.html".into(),
+                    url: "chrome-extension://blockjmkbacgjkknlgpkjjiijinjdanf/blank.html".into(),
                     profile,
                     foreground: true,
                     container: None,
@@ -5128,7 +5028,7 @@ mod tests {
         assert_eq!(native, 0x9000, "the page's host window is the hidden one");
         assert_eq!(
             args["url"],
-            json!("chrome-extension://fajbdaomknpkicfjcpipdmcpoamdmilh/blank.html")
+            json!("chrome-extension://blockjmkbacgjkknlgpkjjiijinjdanf/blank.html")
         );
         assert!(
             !host
@@ -6890,7 +6790,7 @@ mod tests {
             .open_tab(
                 hidden,
                 OpenTab {
-                    url: "chrome-extension://fajbdaomknpkicfjcpipdmcpoamdmilh/blank.html".into(),
+                    url: "chrome-extension://blockjmkbacgjkknlgpkjjiijinjdanf/blank.html".into(),
                     profile,
                     container: None,
                     foreground: true,

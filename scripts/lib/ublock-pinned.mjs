@@ -8,13 +8,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const uboScript = readFileSync(join(ROOT, "packages/ardiacore/scripts/ubo.sh"), "utf8");
 
+const UBLOCK_REPO = /^UBO_REPO="([^"]+)"/m.exec(uboScript)?.[1] ?? "imputnet/uBlock";
 const UBLOCK_VERSION = /^UBO_VERSION="([^"]+)"/m.exec(uboScript)[1];
 const UBLOCK_SHA256 = /^UBO_SHA256="([0-9a-f]{64})"/m.exec(uboScript)[1];
 const UBLOCK_CACHE = join(ROOT, "apps/browser/node_modules/.cache/ublock");
 export const HIDING_CLEANUP = /^hiding_cleanup = r'''\n([\s\S]*?)^'''$/m.exec(uboScript)?.[1];
 
 const ZIP = `uBlock0_${UBLOCK_VERSION}.chromium.zip`;
-const URL_OF_ZIP = `https://github.com/gorhill/uBlock/releases/download/${UBLOCK_VERSION}/${ZIP}`;
+const URL_OF_ZIP = `https://github.com/${UBLOCK_REPO}/releases/download/${UBLOCK_VERSION}/${ZIP}`;
 const NEEDED = ["js/static-filtering-parser.js", "js/text-utils.js", "js/cosmetic-filtering.js", "lib/csstree/css-tree.js", "lib/publicsuffixlist/publicsuffixlist.js"];
 const HOST_MODULES = {
   "js/background.js": "export default { hiddenSettings: { allowGenericProceduralFilters: false } };\n",

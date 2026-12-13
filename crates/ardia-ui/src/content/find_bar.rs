@@ -610,7 +610,7 @@ pub fn find_bar(
     .flex_col()
     .overflow_hidden()
     .text_color(p.text)
-    .child(rows)
+    .child(crate::chrome_surfaces::find(c, pane.tab, rows))
     .with_animation(
         SharedString::from(format!("find-bar-appear:{}", pane.tab)),
         Animation::new(FIND_APPEAR)

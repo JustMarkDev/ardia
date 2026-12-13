@@ -1,0 +1,11 @@
+--- a/chrome/browser/ui/navigator/browser_navigator.cc
++++ b/chrome/browser/ui/navigator/browser_navigator.cc
+@@ -593,3 +593,8 @@
+     case ui::mojom::WindowOpenDisposition::kNewPictureInPicture:
+       PictureInPictureWindowManager::SetWindowParams(*params);
++      if (params->source_contents->GetVisibility() ==
++          content::Visibility::HIDDEN) {
++        params->window_action =
++            NavigateParams::WindowAction::kShowWindowInactive;
++      }
+       break;

@@ -322,13 +322,15 @@ impl<'a> Runner<'a> {
     }
 
     fn act(&self, action: Action) -> Option<Outcome> {
-        match crate::close_warnings::without_warnings(|| self.c.dispatch_action(action)) {
-            Ok(outcome) => Some(outcome),
-            Err(problem) => {
-                log::debug!("an apply op changed nothing: {problem}");
-                None
-            }
+        if self.folders.is_none()
+            && crate::sync_engine::ui_bridge::can_build(self.c)
+            && crate::shared_folders::removed_group(&action, &self.s()).is_some()
+        {
+            return None;
         }
+        crate::close_warnings::without_warnings(|| self.c.dispatch_action(action))
+            .inspect_err(|problem| log::debug!("an apply op changed nothing: {problem}"))
+            .ok()
     }
 
     fn kept_open(&self, state: &BrowserState, group: &GroupId) -> bool {
@@ -2061,18 +2063,16 @@ impl<'a> Runner<'a> {
     fn remove_group(&self, op: &Op) -> Done<OpResult> {
         let g = self.group_ref(op.get("group").unwrap_or(&Value::Null), &Self::any_scope)?;
         self.refuse_kept_open(&g, "remove")?;
-        let state = self.s();
         let target = if op.name == "group.ungroup" {
             Arc::clone(&g)
         } else {
-            closed_group_for(&state, &g)
+            closed_group_for(&self.s(), &g)
         };
         let mut named = self.labelled(&target.id);
         self.refuse_kept_open(&target, "remove")?;
         if op.name != "group.ungroup" {
             self.guard_emptied(&target.tab_ids.iter().cloned().collect(), &[])?;
         }
-        let tabs: Vec<String> = target.tab_ids.iter().map(|t| t.to_string()).collect();
         let pending = closes::GroupClose::before(self.c, op.name, &target);
         self.act(match op.name {
             "group.ungroup" => Action::Ungroup {
@@ -2088,7 +2088,7 @@ impl<'a> Runner<'a> {
         if self.s().group(target.id.as_str()).is_some() {
             named.outcomes = Some(pending.waits().map_err(fail)?);
         }
-        named.tabs = Some(tabs);
+        named.tabs = Some(target.tab_ids.iter().map(ToString::to_string).collect());
         Ok(named)
     }
 

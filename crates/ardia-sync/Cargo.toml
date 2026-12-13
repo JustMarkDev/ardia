@@ -38,6 +38,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 test-hooks = []
 
 [dev-dependencies]
+ardia-mobile-sync = { path = "../ardia-mobile-sync" }
 ardia-fs = { workspace = true, features = ["test-hooks"] }
 ardia-state = { workspace = true, features = ["test-hooks"] }
 ardia-telemetry = { workspace = true, features = ["test-hooks"] }

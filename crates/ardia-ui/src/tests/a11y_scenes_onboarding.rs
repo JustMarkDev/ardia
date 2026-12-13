@@ -33,6 +33,7 @@ pub fn show_question(
 ) {
     handle
         .update(cx, |view, _, cx| {
+            view.flow.mode = crate::onboarding::flow::SetupMode::Custom;
             let (step, sub, _) = view
                 .flow
                 .sections(&view.context())
@@ -77,23 +78,9 @@ pub fn setup_code_entry(cx: &mut TestAppContext) -> Vec<Node> {
     tree(cx, handle.into())
 }
 
-pub fn anon_card_label(host: &MockUiHost) -> String {
-    format!(
-        "Anonymous ID card for {}",
-        crate::onboarding::anon::identity(&host.install_id()).name
-    )
-}
-
-pub fn anon_card(cx: &mut TestAppContext) -> Vec<Node> {
-    let (host, handle) = onboarding_window(cx);
-    eprintln!("EXPECT anon_card Group {:?}", anon_card_label(&host));
-    spoken_on(cx, handle, QuestionId::Crash)
-}
-
 pub fn option_checks(cx: &mut TestAppContext) -> Vec<Node> {
     let (_, handle) = onboarding_window(cx);
     let mut nodes = spoken_on(cx, handle, QuestionId::TabsMore);
-    nodes.extend(spoken_on(cx, handle, QuestionId::Crash));
     nodes.extend(spoken_on(cx, handle, QuestionId::Default));
     nodes
 }

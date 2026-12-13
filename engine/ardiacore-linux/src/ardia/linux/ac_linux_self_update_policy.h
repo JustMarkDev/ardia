@@ -7,6 +7,10 @@
 #include <string>
 #include <string_view>
 
+#if __has_include("build/build_config.h")
+#include "build/build_config.h"
+#endif
+
 namespace ardia::linux_self_update_policy {
 
 inline constexpr const char* kSelfUpdateCapabilities[] = {"ArdiaUpdates.installKind", "ArdiaUpdates.update",
@@ -19,6 +23,13 @@ inline constexpr std::string_view kRedirectHosts[] = {"github.com", "objects.git
 inline constexpr std::string_view kFeedPrefix = "http://127.0.0.1:";
 inline constexpr std::string_view kHelperName = "ardia-update";
 inline constexpr std::string_view kUpdatesFolder = "Updates";
+#if defined(ARCH_CPU_ARM64)
+inline constexpr char kManifestSuffix[] = "-linux-arm64-update.txt";
+inline constexpr char kPackagePlatform[] = "-linux-arm64";
+#else
+inline constexpr char kManifestSuffix[] = "-linux-update.txt";
+inline constexpr char kPackagePlatform[] = "-linux-x64";
+#endif
 inline constexpr std::string_view kManifestHeader = "ardia-linux-update 1";
 inline constexpr std::string_view kNoHelper = "unsupported noHelper";
 inline constexpr std::string_view kHelperFailed = "unsupported helperFailed";
@@ -134,7 +145,7 @@ inline std::string_view LastLine(std::string_view output) {
 }
 
 inline std::string ManifestName(std::string_view version) {
-  return "Ardia-" + std::string(version) + "-linux-update.txt";
+  return "Ardia-" + std::string(version) + kManifestSuffix;
 }
 
 inline std::string SignatureName(std::string_view version) {
@@ -142,7 +153,7 @@ inline std::string SignatureName(std::string_view version) {
 }
 
 inline std::string PackageName(std::string_view version, Kind kind) {
-  return "Ardia-" + std::string(version) + "-linux-x64" + std::string(PackageSuffix(kind));
+  return "Ardia-" + std::string(version) + kPackagePlatform + std::string(PackageSuffix(kind));
 }
 
 inline bool ValidPackageName(std::string_view name, std::string_view version, Kind kind) {

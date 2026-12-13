@@ -1,3 +1,5 @@
+mod pip;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -219,23 +221,7 @@ impl AppCoordinator {
                     self.clear_page_media(&tab);
                 }
             }
-            EngineEvent::PipChanged { tab, state } => {
-                if let Some(tab) = self.engine_media_tab(*tab) {
-                    let changed = {
-                        let mut bridge = self.bridge.lock();
-                        if state.active {
-                            bridge.media.pip_kinds.insert(tab.clone(), state.kind);
-                        } else {
-                            bridge.media.pip_kinds.remove(&tab);
-                        }
-                        bridge.media.book.set_pip(&tab, state.active)
-                    };
-                    if changed {
-                        self.signal.emit(HostTopics::PAGE);
-                        self.wake_lifecycle();
-                    }
-                }
-            }
+            EngineEvent::PipChanged { tab, state } => self.note_pip_changed(*tab, state),
             EngineEvent::LoadingChanged { tab, loading } => {
                 if let Some(tab) = self.state_tab(*tab) {
                     self.waking_load_changed(&tab, *loading);

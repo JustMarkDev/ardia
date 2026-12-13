@@ -265,6 +265,11 @@
       lights.addEventListener("pointerdown", event => event.preventDefault());
       lights.addEventListener("click", event => {
         const light = event.target.closest("button")?.dataset.light;
+        if (light === "close" && !embedded) {
+          if (window.navigation?.canGoBack) history.back();
+          else location.assign("../");
+          return;
+        }
         if (light !== "zoom" || !frame.requestFullscreen) return;
         if (document.fullscreenElement) document.exitFullscreen();
         else frame.requestFullscreen().catch(() => {});

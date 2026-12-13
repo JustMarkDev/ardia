@@ -132,11 +132,13 @@ small-order key's trivial signature; that can't matter for a release, since inst
 `scripts/linux/linux-update.pem`, but it's recorded.
 
 `crates/ardia-update-verify` is the command line called by both the Linux root helper (`lib/ardia/ardia-update-verify`,
-built static for `x86_64-unknown-linux-musl` by `scripts/linux/update-verify.sh`) and the Windows updater
+built static for `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl` by `scripts/linux/update-verify.sh`) and the Windows updater
 (`ardia-update-verify.exe`, built static with `+crt-static`): `version <V>`, `manifest` and `package` over
-`verify_linux_update`, and `windows-manifest` and `windows-package` over `verify_windows_update`, with no rule of its
+`verify_linux_update_for`, and `windows-manifest` and `windows-package` over `verify_windows_update`, with no rule of its
 own besides reading the key's PEM, capping and refusing to follow its inputs (including Windows reparse points), and
-hashing the package. `--channel stable` makes both refuse a signed nightly manifest (`manifest`, from
+hashing the package. The Linux helper passes `--cpu x64` or `--cpu arm64` for both checks. Every package name in
+the signed manifest must match that CPU. Omitting the flag retains the x64 behavior of the original CLI and
+`ardia_update_verify_linux` C ABI. `--channel stable` makes both refuse a signed nightly manifest (`manifest`, from
 `UpdateError::Channel`); `nightly`, the default, takes both, as the C entry points do. It links `ardia-update-core` as a Rust crate, not `libardia_update`, and nothing in `BUILD.gn`
 builds it, so no engine key moves.
 

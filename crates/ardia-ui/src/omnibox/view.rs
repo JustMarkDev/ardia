@@ -1,4 +1,9 @@
 mod layout;
+mod slots;
+mod suggestions;
+
+use crate::chrome_slots;
+use suggestions::suggestion_list;
 
 use layout::{Footer, fit_toolbar, snap};
 pub use layout::{field_height, list_room};
@@ -192,7 +197,7 @@ pub fn url_anchor(c: &Chrome) -> UrlAnchor {
         crate::window::caption_buttons::platform(),
         card.w,
     );
-    let plan = crate::content::toolbar::plan(
+    let mut plan = crate::content::toolbar::plan(
         row,
         (card.w - corner_room).max(0.0),
         c.layout.frame.radius,
@@ -200,6 +205,9 @@ pub fn url_anchor(c: &Chrome) -> UrlAnchor {
         casting,
         feed.actions_of(&c.window.profile_id).len(),
     );
+    if chrome_slots::any() && active.is_none_or(|id| c.state.split_of(id.as_str()).is_none()) {
+        plan.reserve_plugins(c, c.active.map(|tab| tab.as_ref()));
+    }
     UrlAnchor {
         left: card.x + plan.field_left,
         top: card.y,
@@ -674,60 +682,6 @@ pub fn panel_height(c: &Chrome, variant: Variant, list: f32) -> f32 {
     field_height(c, variant) + list + bottom
 }
 
-fn suggestion_list(c: &Chrome, panel: &CommandPanel, variant: Variant) -> Option<AnyElement> {
-    let look = super::motion::look().map(|look| look.list);
-    if !panel.list_shown() && look.as_ref().is_none_or(|l| l.height <= 0.0) {
-        return None;
-    }
-    let dropdown = variant == Variant::Dropdown;
-    let selected = panel.selected_index();
-    let trailing = panel.tab_scope_hint();
-    let live = super::motion::live();
-    let shown = panel.result.items.len();
-    let rows_in = look.as_ref().and_then(|l| l.rows_in);
-    let height = look.as_ref().map_or_else(
-        || list_height(c, variant, shown).min(list_room(c, variant)),
-        |look| look.height,
-    );
-    if live && (panel.scroll.bounds().size.height - px(height)).abs() > gpui::px(0.01) {
-        panel.scroll.scroll_to_item(selected);
-    }
-    let slot = |row: AnyElement| div().flex_none().h(px(ROW_PITCH)).child(row);
-    let list = div()
-        .id("command-suggestions")
-        .debug_selector(|| "command-suggestions-viewport".into())
-        .role(Role::ListBox)
-        .flex()
-        .flex_col()
-        .flex_none()
-        .h(px(height))
-        .overflow_hidden()
-        .when(live, |this| this.overflow_y_scroll())
-        .track_scroll(&panel.scroll)
-        .px(px(if dropdown { DROPDOWN_LIST_X } else { LIST_X }))
-        .pb(px(list_below(variant)))
-        .children(panel.result.items.iter().enumerate().map(|(index, s)| {
-            let row = suggestion_row(
-                c,
-                index,
-                s,
-                index == selected,
-                (index == 0).then(|| trailing.clone()).flatten(),
-                live,
-            );
-            match rows_in {
-                Some((from, alpha)) if index >= from => slot(row).opacity(alpha),
-                _ => slot(row),
-            }
-        }))
-        .when_some(look.as_ref(), |this, look| {
-            this.children(look.rows_out.iter().enumerate().map(|(at, s)| {
-                slot(suggestion_row(c, shown + at, s, false, None, false)).opacity(look.out_alpha)
-            }))
-        });
-    Some(list.into_any_element())
-}
-
 fn add_chip(c: &Footer, compact: bool) -> AnyElement {
     let p = c.look.p;
     let glass = c.look.glass;
@@ -967,17 +921,23 @@ fn site_controls_button(c: &Chrome) -> AnyElement {
         .into_any_element()
 }
 
-fn body(c: &Chrome, variant: Variant, panel: Option<&CommandPanel>, width: f32) -> gpui::Div {
+fn body(
+    c: &Chrome,
+    variant: Variant,
+    command: Option<(&CommandPanel, AnyElement)>,
+    width: f32,
+) -> gpui::Div {
+    let panel = command.as_ref().map(|(panel, _)| *panel);
     let compact = c.state.settings.compact_toolbar;
     let hero = variant.hero();
     let dropdown = variant == Variant::Dropdown;
-    let field = match panel {
-        Some(panel) => div()
+    let field = match command {
+        Some((_, input)) => div()
             .debug_selector(|| "command-field".into())
             .flex_1()
             .min_w_0()
             .mt(px(field_lift(variant)))
-            .child(panel.input.clone())
+            .child(input)
             .into_any_element(),
         None => static_field(c, variant),
     };
@@ -1169,7 +1129,7 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
                 .when_some(panel.scope.as_ref(), |this, scope| {
                     this.child(scope_pulse(c, scope, radius))
                 })
-                .child(body(c, variant, Some(panel), frame.width)),
+                .child(slots::popup(c, variant, panel, frame.width, live)),
         )
         .children(menu)
         .into_any_element()

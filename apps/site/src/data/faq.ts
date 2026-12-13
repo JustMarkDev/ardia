@@ -20,7 +20,7 @@ export const FAQ: Question[] = [
   {
     question: "Which platforms does Ardia run on?",
     answer:
-      "Ardia runs on macOS (Apple Silicon, macOS 14 Sonoma+), Windows 10 and 11 (x64 and Arm64), Linux (x86-64 on Wayland and X11), iPhone and iPad (TestFlight), and Android (signed APK).",
+      "Ardia runs on macOS (Apple Silicon and Intel, macOS 14 Sonoma+), Windows 10 and 11 (x64 and Arm64), Linux (x86-64 on Wayland and X11), iPhone and iPad (TestFlight), and Android (signed APK).",
     more: { path: "downloads/", label: "Download for your platform." },
   },
   {
@@ -43,7 +43,7 @@ export const FAQ: Question[] = [
   {
     question: "What does it collect?",
     answer:
-      "Once a day, Ardia sends one anonymous version ping with no lasting ID so we know how many copies are active. Update checks log only the version, day and first-install flag. Crash reports and feature counts stay off unless you opt in, and never include your sites or searches.",
+      "Once a day, Ardia sends one anonymous version ping with no lasting ID so we know how many copies are active. Update checks log only the version, day and first-install flag. Crash reports and feature counts are on by default after first setup on desktop. They never include your sites or searches. You can turn them off in Settings › General.",
   },
   {
     question: "And this website?",

@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { UBO_ID } from '../ubo-cache.mjs';
+import { UBO_ORIGINS } from '../ubo-cache.mjs';
 import { isUrlhaus, publicResponseHeaders } from './build-ledger-records.mjs';
 
 const [dest, ...reports] = process.argv.slice(2);
@@ -12,7 +12,6 @@ const publicHosts = new Set([
   'ardia.dev', 'www.ardia.dev', 'malware-filter.gitlab.io', 'curbengh.github.io',
   'cdn.jsdelivr.net', 'publicsuffix.org', 'ublockorigin.github.io', 'ublockorigin.pages.dev', 'raw.githubusercontent.com',
 ]);
-const extension = `chrome-extension://${UBO_ID}`;
 const selectedTypes = [
   'URL_REQUEST_START_JOB',
   'URL_REQUEST_JOB_BYTES_READ',
@@ -30,7 +29,7 @@ function safeHost(host) {
 }
 function safeURL(raw, forInitiator = false) {
   if (typeof raw !== 'string') return null;
-  if (raw === extension || raw === 'not an origin') return raw;
+  if (UBO_ORIGINS.has(raw) || raw === 'not an origin') return raw;
   const url = URL.parse(raw);
   if (!url) return 'not an origin';
   if (!url.hostname) return 'about:blank';

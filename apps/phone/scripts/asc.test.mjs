@@ -1288,6 +1288,16 @@ test("listing refuses text over Apple's limits, bad URLs, a wrong size, alpha an
   assert.match(none.err, /has no iPhone screenshots: App Review needs APP_IPHONE_61 or APP_IPHONE_67/);
 });
 
+test("listing --check passes on the committed store and iPhone project, so ios-release mode=listing can send it", () => {
+  const offline = `globalThis.fetch = () => { throw new Error("listing --check made a request"); };`;
+  const run = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(offline)}`, script, "listing", "--check"], {
+    env: { ...process.env, ASC_KEY: "", ASC_KEY_ID: "", ASC_ISSUER: "", ...NO_CONTACT },
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /^listing checked: version \d+\.\d+\.\d+, en-US, screenshots /m);
+});
+
 test("listing skips the App Review contact with a note when its secrets are unset, and never makes them up", () => {
   for (const contact of [NO_CONTACT, { ...NO_CONTACT, ASC_REVIEW_CONTACT_EMAIL: "contact@example.com" }]) {
     const run = listingRun(listingState(), { contact });

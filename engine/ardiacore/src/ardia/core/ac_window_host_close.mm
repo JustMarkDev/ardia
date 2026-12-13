@@ -315,8 +315,17 @@ void WindowHost::BrowserWindowDestroyed(ACBrowserWindow* window) {
 void ConfirmQuitWithDownloads(int count, base::OnceCallback<void(bool)> callback) {
   WindowHost* host =
       WindowHost::ForBrowser(GetLastActiveBrowserWindowInterfaceWithAnyProfile());
-  if (!host && !WindowHost::All().empty()) {
-    host = WindowHost::All().back();
+  if (host && host->internal()) {
+    host = nullptr;
+  }
+  if (!host) {
+    for (auto it = WindowHost::All().rbegin(); it != WindowHost::All().rend();
+         ++it) {
+      if (!(*it)->internal()) {
+        host = *it;
+        break;
+      }
+    }
   }
   if (host) {
     host->ConfirmCloseWithDownloads(count, std::move(callback));

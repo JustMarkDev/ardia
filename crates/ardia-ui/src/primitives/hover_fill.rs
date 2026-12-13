@@ -84,7 +84,7 @@ pub struct ScaleSpring {
     to: f32,
     velocity: f32,
     started: Option<Instant>,
-    spring: Spring,
+    spring: ardia_theme::motion::SpringCurve,
     rest: f32,
 }
 
@@ -95,7 +95,7 @@ impl ScaleSpring {
             to: value,
             velocity: 0.0,
             started: None,
-            spring: SNAPPY,
+            spring: SNAPPY.snapshot(),
             rest: press_motion::STILL_REST,
         }
     }
@@ -153,7 +153,7 @@ impl ScaleSpring {
             to,
             velocity,
             started: Some(now),
-            spring,
+            spring: spring.snapshot(),
             rest,
         };
     }

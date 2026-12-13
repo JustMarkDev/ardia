@@ -139,6 +139,7 @@ pub enum ShellEffect {
         token: Option<String>,
     },
     OpenUtility(UtilityWindowKind),
+    OpenOnboardingPicker,
     UtilityCommand {
         kind: UtilityWindowKind,
         command: String,
@@ -168,6 +169,7 @@ pub enum ShellEffect {
     DismissQuitQuestion {
         attempt: u64,
     },
+    PluginPageMenu(TabId),
     InstallMenu,
     Copy(String),
     Quit,
@@ -5378,6 +5380,10 @@ impl UiHost for AppCoordinator {
         self.dispatch(Action::PromoteLittleArdia { window: window_id });
     }
 
+    fn open_onboarding_picker(&self) {
+        self.effect(ShellEffect::OpenOnboardingPicker);
+    }
+
     fn open_utility_window(&self, kind: UtilityWindowKind) {
         self.effect(ShellEffect::OpenUtility(kind));
     }
@@ -6294,6 +6300,10 @@ impl UiHost for AppCoordinator {
 
     fn remember_tab_picture(&self, tab_id: &TabId) {
         self.remember_picture(tab_id);
+    }
+
+    fn settle_tab_picture(&self, tab_id: &TabId) {
+        self.settle_picture(tab_id);
     }
 
     fn has_retired_tab_pictures(&self) -> bool {

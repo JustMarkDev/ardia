@@ -1,0 +1,1740 @@
+{
+  "entropy": "10bb3da9402c3809a0b346104d44c0c8c62b7fbbb4e422745a014ec3b9285a8e",
+  "chainTag": "h2zf35mqk7uz4achercqnm7zbm",
+  "scopes": {
+    "app": "gh4leaam7ko2d356dfvkhtcc7m",
+    "p:profileoneaaaaaaaaaaaaaaaa": "hda4dafgw2ne4xgcn2btmh5i3i",
+    "p:profiletwoaaaaaaaaaaaaaaaa": "y6kdvqjuntp6hf6bmi72wsav3m",
+    "p:profilethreeaaaaaaaaaaaaaa": "cshndfwe6zer6iunk2z2cf4gxm"
+  },
+  "state": {
+    "v": 1,
+    "device": "rustphoneaaaaaaaaaaaaaaaaa",
+    "folder": "file:///rust-folder/",
+    "clock": "0murmlp94.0006.rustphoneaaaaaaaaaaaaaaaaa",
+    "scopes": {
+      "app": {
+        "records": {
+          "dev:rustphoneaaaaaaaaaaaaaaaaa": {
+            "h": "0muotuhs0.0000.rustphoneaaaaaaaaaaaaaaaaa",
+            "v": {
+              "n": "Rust iPhone",
+              "k": "phone",
+              "f": [
+                "send"
+              ],
+              "s": "20261001"
+            },
+            "o": [
+              "rustphoneaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "dev:macaaaaaaaaaaaaaaaaaaaaaaa": {
+            "h": "0muorpc00.0000.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "n": "MacBook Pro",
+              "k": "mac",
+              "f": [
+                "send"
+              ],
+              "v": "1.2.3",
+              "os": "macOS 27",
+              "o": [
+                "profiletwoaaaaaaaaaaaaaaaa",
+                "profileoneaaaaaaaaaaaaaaaa",
+                "profilethreeaaaaaaaaaaaaaa"
+              ]
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "prof:profileoneaaaaaaaaaaaaaaaa": {
+            "h": "0muorpc00.0001.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "n": "Personal",
+              "c": "blue",
+              "i": null,
+              "d": true
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "prof:profiletwoaaaaaaaaaaaaaaaa": {
+            "h": "0muorpc00.0002.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "n": "Work",
+              "c": "green",
+              "i": "briefcase"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "prof:profilethreeaaaaaaaaaaaaaa": {
+            "h": "0muorpc00.0003.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "n": "School",
+              "c": "pink",
+              "i": null,
+              "th": {
+                "stops": [
+                  {
+                    "color": {
+                      "r": 0,
+                      "g": 1,
+                      "b": 0,
+                      "a": 1
+                    }
+                  }
+                ],
+                "mode": "light",
+                "intensity": 1,
+                "grain": 0.3,
+                "translucency": 0.5,
+                "angle": 370
+              }
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "share:profilethreeaaaaaaaaaaaaaa": {
+            "h": "0muorpc00.0004.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "o": "profileoneaaaaaaaaaaaaaaaa"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pth:profileoneaaaaaaaaaaaaaaaa": {
+            "h": "0muorpc00.0005.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "t": {
+                "stops": [
+                  {
+                    "color": {
+                      "r": 1,
+                      "g": 0.5,
+                      "b": 0,
+                      "a": 1
+                    },
+                    "x": 0,
+                    "y": 0
+                  },
+                  {
+                    "color": {
+                      "r": 0,
+                      "g": 0,
+                      "b": 1,
+                      "a": 0.5
+                    },
+                    "x": 1,
+                    "y": 1
+                  }
+                ],
+                "intensity": 0.6,
+                "grain": 0,
+                "texture": "grain",
+                "translucency": 1,
+                "mode": "auto",
+                "dark": {
+                  "stops": [
+                    {
+                      "color": {
+                        "r": 0.1,
+                        "g": 0.2,
+                        "b": 0.3
+                      },
+                      "x": 2,
+                      "y": -1
+                    }
+                  ],
+                  "texture": "tweed",
+                  "angle": -90
+                }
+              }
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pth:profileoneaaaaaaaaaaaaaaaa:angle": {
+            "h": "0muorpc00.0006.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "a": 45
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pth:profiletwoaaaaaaaaaaaaaaaa": {
+            "h": "0muorpc00.0007.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "preset": true
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "set:searchEngine": {
+            "h": "0muorpc00.0008.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "v": "duckduckgo"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "set:customSearchUrl": {
+            "h": "0muorpc00.0009.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "v": ""
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "set:customSearchEngines": {
+            "h": "0muorpc00.000a.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "v": [
+                {
+                  "id": "c1",
+                  "name": "Docs",
+                  "keyword": "docs",
+                  "url": "https://docs.example/?q=%s"
+                },
+                {
+                  "id": 7
+                }
+              ]
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "set:appearance": {
+            "h": "0muorpc00.000b.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "v": "dark"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "set:interfaceStyle": {
+            "h": "0muorpc00.000c.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "v": "classic"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "set:shortcuts": {
+            "h": "0muorpc00.000d.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "v": {
+                "newTab": "cmd+t"
+              }
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pta:x": {
+            "h": "0muorpc00.000e.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "apps": [
+                "a"
+              ],
+              "extra": {
+                "nested": [
+                  1,
+                  2.5,
+                  "ü"
+                ]
+              }
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "zz:future": {
+            "h": "0muorpc00.000f.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "kind": "unknown",
+              "n": 1e+21,
+              "deep": {
+                "a": [
+                  null,
+                  true,
+                  -0.5
+                ]
+              }
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "dev:phoneaaaaaaaaaaaaaaaaaaaaa": {
+            "h": "0murmlp94.0000.phoneaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "n": "My iPhone",
+              "k": "phone",
+              "f": [
+                "send"
+              ],
+              "s": "20261003"
+            },
+            "o": [
+              "phoneaaaaaaaaaaaaaaaaaaaaa",
+              2
+            ]
+          }
+        },
+        "base": {
+          "dev:rustphoneaaaaaaaaaaaaaaaaa": "{\"f\":[\"send\"],\"k\":\"phone\",\"n\":\"Rust iPhone\",\"s\":\"20261001\"}",
+          "dev:macaaaaaaaaaaaaaaaaaaaaaaa": "{\"f\":[\"send\"],\"k\":\"mac\",\"n\":\"MacBook Pro\",\"o\":[\"profiletwoaaaaaaaaaaaaaaaa\",\"profileoneaaaaaaaaaaaaaaaa\",\"profilethreeaaaaaaaaaaaaaa\"],\"os\":\"macOS 27\",\"v\":\"1.2.3\"}",
+          "dev:phoneaaaaaaaaaaaaaaaaaaaaa": "{\"f\":[\"send\"],\"k\":\"phone\",\"n\":\"My iPhone\",\"s\":\"20261003\"}"
+        },
+        "unapplied": [],
+        "vv": {
+          "macaaaaaaaaaaaaaaaaaaaaaaa": 1,
+          "phoneaaaaaaaaaaaaaaaaaaaaa": 2,
+          "rustphoneaaaaaaaaaaaaaaaaa": 1
+        },
+        "extra": {},
+        "files": {
+          "raaaaaaaaaaaaaaaaaaaaaaaab": {
+            "d": "rustphoneaaaaaaaaaaaaaaaaa",
+            "k": "log",
+            "s": 1,
+            "at": 1790816400000,
+            "b": 244
+          },
+          "faaaaaaaaaaaaaaaaaaaaaaaab": {
+            "d": "macaaaaaaaaaaaaaaaaaaaaaaa",
+            "k": "log",
+            "s": 1,
+            "at": 1790812800000,
+            "b": 2481
+          },
+          "faaaaaaaaaaaaaaaaaaaaaaaaf": {
+            "d": "phoneaaaaaaaaaaaaaaaaaaaaa",
+            "k": "log",
+            "s": 1,
+            "at": 1790812801000,
+            "b": 239
+          },
+          "faaaaaaaaaaaaaaaaaaaaaaaam": {
+            "d": "phoneaaaaaaaaaaaaaaaaaaaaa",
+            "k": "log",
+            "s": 2,
+            "at": 1790985631000,
+            "b": 242
+          }
+        },
+        "damaged": {},
+        "seq": 1,
+        "outbox": [],
+        "seen": {
+          "macaaaaaaaaaaaaaaaaaaaaaaa": 1790812800000,
+          "phoneaaaaaaaaaaaaaaaaaaaaa": 1790985631000,
+          "rustphoneaaaaaaaaaaaaaaaaa": 1790816400000
+        },
+        "joined": true,
+        "applyAs": {
+          "dev:": "joined"
+        },
+        "snapshotAt": 0,
+        "pending": 0
+      },
+      "p:profileoneaaaaaaaaaaaaaaaa": {
+        "records": {
+          "tabs:rustphoneaaaaaaaaaaaaaaaaa": {
+            "h": "0murmlp94.0001.rustphoneaaaaaaaaaaaaaaaaa",
+            "v": {
+              "n": "Rust iPhone",
+              "k": "phone",
+              "tabs": [
+                {
+                  "u": "https://example.com/a",
+                  "t": "A"
+                }
+              ]
+            },
+            "o": [
+              "rustphoneaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "tabs:macaaaaaaaaaaaaaaaaaaaaaaa": {
+            "h": "0muorpc00.000g.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "n": "MacBook Pro",
+              "tabs": [
+                {
+                  "u": "https://news.example/",
+                  "t": "News"
+                },
+                {
+                  "u": "https://mail.example/",
+                  "t": "Mail"
+                },
+                {
+                  "u": "https://news.example/",
+                  "t": "News"
+                },
+                {
+                  "u": "netnyahoo://yahu",
+                  "t": "Game"
+                }
+              ]
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pin:t:t1": {
+            "h": "0muorpc00.000h.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "g": null,
+              "u": "https://calendar.example/",
+              "t": null,
+              "i": null,
+              "ti": "Calendar",
+              "pos": "1"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pin:t:t2": {
+            "h": "0muorpc00.000i.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "g": null,
+              "u": "https://a.example/",
+              "t": "A",
+              "i": null,
+              "ti": "A page",
+              "pos": "2"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pin:t:t3": {
+            "h": "0muorpc00.000j.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "g": null,
+              "u": "https://b.example/",
+              "t": null,
+              "i": "star",
+              "ti": "B page",
+              "pos": "3"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "tilefold:t2": {
+            "h": "0muorpc00.000k.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "f": "F"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "tilefold:t3": {
+            "h": "0muorpc00.000l.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "f": "F"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "tilefold:n:F": {
+            "h": "0muorpc00.000m.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "n": "Reading"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pin:t:r1": {
+            "h": "0muorpc00.000n.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "g": null,
+              "u": "https://r1.example/",
+              "t": null,
+              "i": null,
+              "ti": "Row one",
+              "pos": "4"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pin:t:r2": {
+            "h": "0muorpc00.000o.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "g": null,
+              "u": "https://r2.example/",
+              "t": null,
+              "i": null,
+              "ti": "Row two",
+              "pos": "5"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pinrow:r1": {
+            "h": "0muorpc00.000p.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": 1,
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pinrow:r2": {
+            "h": "0muorpc00.000q.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": 1,
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pinrow:t1": {
+            "h": "0muorpc00.000r.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": 0,
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pin:g:G1": {
+            "h": "0muorpc00.000s.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "n": "Projects",
+              "i": null,
+              "c": "blue",
+              "pos": "6"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pin:t:m1": {
+            "h": "0muorpc00.000t.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "g": "G1",
+              "u": "https://m1.example/",
+              "t": null,
+              "i": null,
+              "ti": "Member one",
+              "pos": "1"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pin:t:m2": {
+            "h": "0muorpc00.000u.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "g": "G1",
+              "u": "https://m2.example/",
+              "t": null,
+              "i": null,
+              "ti": "Member two",
+              "pos": "2"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pinn:g:N1": {
+            "h": "0muorpc00.000v.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "n": "Sub",
+              "i": null,
+              "c": "red",
+              "p": "G1"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pinn:g:L1": {
+            "h": "0muorpc00.000w.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "n": "Loop one",
+              "p": "L2"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pinn:g:L2": {
+            "h": "0muorpc00.000x.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "n": "Loop two",
+              "p": "L1"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pinn:t:m2": {
+            "h": "0muorpc00.000y.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "g": "N1"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pord:g:G1": {
+            "h": "0muorpc00.000z.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "a": "r1"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "plet:x": {
+            "h": "0muorpc00.0010.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "l": "A"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "bm:f1": {
+            "h": "0muorpc00.0011.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "k": "f",
+              "p": "bar",
+              "t": "Work",
+              "a": 1,
+              "pos": "1"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "bm:b1": {
+            "h": "0muorpc00.0012.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "k": "u",
+              "p": "f1",
+              "t": "Docs",
+              "u": "https://docs.example/",
+              "a": 2,
+              "pos": "2"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "bm:b0": {
+            "h": "0muorpc00.0013.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "k": "u",
+              "p": "f1",
+              "t": "Wiki",
+              "u": "https://wiki.example/",
+              "a": 3,
+              "pos": "1"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "bm:orphan": {
+            "h": "0muorpc00.0014.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "k": "u",
+              "p": "gone",
+              "t": "Orphan",
+              "u": "https://orphan.example/",
+              "a": 4,
+              "pos": "5"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "bm:c1": {
+            "h": "0muorpc00.0015.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "k": "f",
+              "p": "c2",
+              "t": "Loop A",
+              "a": 5,
+              "pos": "1"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "bm:c2": {
+            "h": "0muorpc00.0016.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "k": "f",
+              "p": "c1",
+              "t": "Loop B",
+              "a": 6,
+              "pos": "1"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "bm:legacy": {
+            "h": "0muorpc00.0017.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "k": "u",
+              "p": "bar",
+              "t": "Game",
+              "u": "netnyahoo://yahu",
+              "a": 7,
+              "pos": "2"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "bm:weird": {
+            "h": "0muorpc00.0018.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "k": "x",
+              "p": "bar",
+              "t": "Unknown kind",
+              "future": true
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pws:https://bank.example\nluke": {
+            "h": "0muorpc00.0019.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "o": "https://bank.example",
+              "u": "luke",
+              "s": "c2VhbGVkLWxvZ2lu"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pws:http://plain.example\nluke": {
+            "h": "0muorpc00.001a.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "o": "http://plain.example",
+              "u": "luke",
+              "s": "c2VhbGVkLWxvZ2lu"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "pws:https://wrong.example\nluke": {
+            "h": "0muorpc00.001b.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "o": "https://other.example",
+              "u": "luke",
+              "s": "c2VhbGVkLWxvZ2lu"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "ext:abc": {
+            "h": "0muorpc00.001c.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "on": true,
+              "inc": false,
+              "pin": true
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "otab:t:1": {
+            "h": "0muorpc00.001d.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "u": "https://open.example/",
+              "extra": "kept"
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "h:https://read.example/": {
+            "h": "0muorpc00.001e.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "t": "Reading",
+              "n": 1,
+              "vt": [
+                1790640000000
+              ]
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "tabs:phoneaaaaaaaaaaaaaaaaaaaaa": {
+            "h": "0muorpocg.0000.phoneaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "n": "iPhone",
+              "k": "phone",
+              "tabs": [
+                {
+                  "u": "https://phone.example/",
+                  "t": "Phone"
+                }
+              ]
+            },
+            "o": [
+              "phoneaaaaaaaaaaaaaaaaaaaaa",
+              3
+            ]
+          },
+          "h:https://both.example/": {
+            "h": "0munc9hc0.0000.phoneaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "t": "Both",
+              "n": 1,
+              "vt": [
+                1790726400000
+              ]
+            },
+            "o": [
+              "phoneaaaaaaaaaaaaaaaaaaaaa",
+              2
+            ]
+          },
+          "h:https://rust.example/": {
+            "h": "0muotudx4.0000.rustphoneaaaaaaaaaaaaaaaaa",
+            "v": {
+              "t": "Rust",
+              "n": 2,
+              "vt": [
+                1790816390000,
+                1790816395000
+              ]
+            },
+            "o": [
+              "rustphoneaaaaaaaaaaaaaaaaa",
+              2
+            ]
+          }
+        },
+        "base": {
+          "tabs:rustphoneaaaaaaaaaaaaaaaaa": "{\"k\":\"phone\",\"n\":\"Rust iPhone\",\"tabs\":[{\"t\":\"A\",\"u\":\"https://example.com/a\"}]}",
+          "tabs:macaaaaaaaaaaaaaaaaaaaaaaa": "{\"n\":\"MacBook Pro\",\"tabs\":[{\"t\":\"News\",\"u\":\"https://news.example/\"},{\"t\":\"Mail\",\"u\":\"https://mail.example/\"},{\"t\":\"News\",\"u\":\"https://news.example/\"},{\"t\":\"Game\",\"u\":\"netnyahoo://yahu\"}]}",
+          "tabs:phoneaaaaaaaaaaaaaaaaaaaaa": "{\"k\":\"phone\",\"n\":\"iPhone\",\"tabs\":[{\"t\":\"Phone\",\"u\":\"https://phone.example/\"}]}",
+          "h:https://rust.example/": "{\"n\":2,\"t\":\"Rust\",\"vt\":[1790816390000,1790816395000]}",
+          "h:https://read.example/": "{\"n\":1,\"t\":\"Reading\",\"vt\":[1790640000000]}",
+          "h:https://both.example/": "{\"n\":1,\"t\":\"Both\",\"vt\":[1790726400000]}",
+          "bm:f1": "{\"a\":1,\"k\":\"f\",\"p\":\"bar\",\"pos\":\"1\",\"t\":\"Work\"}",
+          "bm:b1": "{\"a\":2,\"k\":\"u\",\"p\":\"f1\",\"pos\":\"2\",\"t\":\"Docs\",\"u\":\"https://docs.example/\"}",
+          "bm:b0": "{\"a\":3,\"k\":\"u\",\"p\":\"f1\",\"pos\":\"1\",\"t\":\"Wiki\",\"u\":\"https://wiki.example/\"}",
+          "bm:orphan": "{\"a\":4,\"k\":\"u\",\"p\":\"gone\",\"pos\":\"5\",\"t\":\"Orphan\",\"u\":\"https://orphan.example/\"}",
+          "bm:c1": "{\"a\":5,\"k\":\"f\",\"p\":\"c2\",\"pos\":\"1\",\"t\":\"Loop A\"}",
+          "bm:c2": "{\"a\":6,\"k\":\"f\",\"p\":\"c1\",\"pos\":\"1\",\"t\":\"Loop B\"}",
+          "bm:legacy": "{\"a\":7,\"k\":\"u\",\"p\":\"bar\",\"pos\":\"2\",\"t\":\"Game\",\"u\":\"netnyahoo://yahu\"}",
+          "bm:weird": "{\"future\":true,\"k\":\"x\",\"p\":\"bar\",\"t\":\"Unknown kind\"}",
+          "pws:https://bank.example\nluke": "{\"o\":\"https://bank.example\",\"s\":\"c2VhbGVkLWxvZ2lu\",\"u\":\"luke\"}",
+          "pws:http://plain.example\nluke": "{\"o\":\"http://plain.example\",\"s\":\"c2VhbGVkLWxvZ2lu\",\"u\":\"luke\"}",
+          "pws:https://wrong.example\nluke": "{\"o\":\"https://other.example\",\"s\":\"c2VhbGVkLWxvZ2lu\",\"u\":\"luke\"}"
+        },
+        "unapplied": [],
+        "vv": {
+          "macaaaaaaaaaaaaaaaaaaaaaaa": 1,
+          "phoneaaaaaaaaaaaaaaaaaaaaa": 3,
+          "rustphoneaaaaaaaaaaaaaaaaa": 2
+        },
+        "extra": {},
+        "files": {
+          "raaaaaaaaaaaaaaaaaaaaaaaac": {
+            "d": "rustphoneaaaaaaaaaaaaaaaaa",
+            "k": "log",
+            "s": 1,
+            "at": 1790816400000,
+            "b": 264
+          },
+          "faaaaaaaaaaaaaaaaaaaaaaaac": {
+            "d": "macaaaaaaaaaaaaaaaaaaaaaaa",
+            "k": "log",
+            "s": 1,
+            "at": 1790812800000,
+            "b": 4393
+          },
+          "faaaaaaaaaaaaaaaaaaaaaaaag": {
+            "d": "phoneaaaaaaaaaaaaaaaaaaaaa",
+            "k": "log",
+            "s": 1,
+            "at": 1790812801000,
+            "b": 308
+          },
+          "faaaaaaaaaaaaaaaaaaaaaaaah": {
+            "d": "phoneaaaaaaaaaaaaaaaaaaaaa",
+            "k": "log",
+            "s": 2,
+            "at": 1790812801000,
+            "b": 217
+          },
+          "faaaaaaaaaaaaaaaaaaaaaaaak": {
+            "d": "phoneaaaaaaaaaaaaaaaaaaaaa",
+            "k": "log",
+            "s": 3,
+            "at": 1790812816000,
+            "b": 264
+          },
+          "raaaaaaaaaaaaaaaaaaaaaaaad": {
+            "d": "rustphoneaaaaaaaaaaaaaaaaa",
+            "k": "log",
+            "s": 2,
+            "at": 1790816400000,
+            "b": 231
+          }
+        },
+        "damaged": {},
+        "seq": 2,
+        "outbox": [],
+        "seen": {
+          "macaaaaaaaaaaaaaaaaaaaaaaa": 1790812800000,
+          "phoneaaaaaaaaaaaaaaaaaaaaa": 1790812816000,
+          "rustphoneaaaaaaaaaaaaaaaaa": 1790816400000
+        },
+        "joined": true,
+        "applyAs": {
+          "tabs:": "joined",
+          "h:": "joined",
+          "bm:": "joined",
+          "pws:": "joined"
+        },
+        "snapshotAt": 0,
+        "pending": 0
+      },
+      "p:profilethreeaaaaaaaaaaaaaa": {
+        "records": {
+          "tabs:rustphoneaaaaaaaaaaaaaaaaa": {
+            "h": "0murmlp94.0002.rustphoneaaaaaaaaaaaaaaaaa",
+            "v": {
+              "n": "Rust iPhone",
+              "k": "phone",
+              "tabs": []
+            },
+            "o": [
+              "rustphoneaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "tabs:macaaaaaaaaaaaaaaaaaaaaaaa": {
+            "h": "0muorpc00.001g.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "n": "MacBook Pro",
+              "tabs": []
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "tabs:phoneaaaaaaaaaaaaaaaaaaaaa": {
+            "h": "0muorpcrs.0002.phoneaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "n": "iPhone",
+              "k": "phone",
+              "tabs": []
+            },
+            "o": [
+              "phoneaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          }
+        },
+        "base": {
+          "tabs:rustphoneaaaaaaaaaaaaaaaaa": "{\"k\":\"phone\",\"n\":\"Rust iPhone\",\"tabs\":[]}",
+          "tabs:macaaaaaaaaaaaaaaaaaaaaaaa": "{\"n\":\"MacBook Pro\",\"tabs\":[]}",
+          "tabs:phoneaaaaaaaaaaaaaaaaaaaaa": "{\"k\":\"phone\",\"n\":\"iPhone\",\"tabs\":[]}"
+        },
+        "unapplied": [],
+        "vv": {
+          "macaaaaaaaaaaaaaaaaaaaaaaa": 1,
+          "phoneaaaaaaaaaaaaaaaaaaaaa": 1,
+          "rustphoneaaaaaaaaaaaaaaaaa": 1
+        },
+        "extra": {},
+        "files": {
+          "raaaaaaaaaaaaaaaaaaaaaaaae": {
+            "d": "rustphoneaaaaaaaaaaaaaaaaa",
+            "k": "log",
+            "s": 1,
+            "at": 1790816400000,
+            "b": 227
+          },
+          "faaaaaaaaaaaaaaaaaaaaaaaae": {
+            "d": "macaaaaaaaaaaaaaaaaaaaaaaa",
+            "k": "log",
+            "s": 1,
+            "at": 1790812800000,
+            "b": 215
+          },
+          "faaaaaaaaaaaaaaaaaaaaaaaai": {
+            "d": "phoneaaaaaaaaaaaaaaaaaaaaa",
+            "k": "log",
+            "s": 1,
+            "at": 1790812801000,
+            "b": 222
+          }
+        },
+        "damaged": {},
+        "seq": 1,
+        "outbox": [],
+        "seen": {
+          "macaaaaaaaaaaaaaaaaaaaaaaa": 1790812800000,
+          "phoneaaaaaaaaaaaaaaaaaaaaa": 1790812801000,
+          "rustphoneaaaaaaaaaaaaaaaaa": 1790816400000
+        },
+        "joined": true,
+        "applyAs": {
+          "tabs:": "joined"
+        },
+        "snapshotAt": 0,
+        "pending": 0
+      },
+      "p:profiletwoaaaaaaaaaaaaaaaa": {
+        "records": {
+          "tabs:rustphoneaaaaaaaaaaaaaaaaa": {
+            "h": "0murmlp94.0003.rustphoneaaaaaaaaaaaaaaaaa",
+            "v": {
+              "n": "Rust iPhone",
+              "k": "phone",
+              "tabs": []
+            },
+            "o": [
+              "rustphoneaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "tabs:macaaaaaaaaaaaaaaaaaaaaaaa": {
+            "h": "0muorpc00.001f.macaaaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "n": "MacBook Pro",
+              "tabs": [
+                {
+                  "u": "https://work.example/",
+                  "t": "Work"
+                }
+              ]
+            },
+            "o": [
+              "macaaaaaaaaaaaaaaaaaaaaaaa",
+              1
+            ]
+          },
+          "tabs:phoneaaaaaaaaaaaaaaaaaaaaa": {
+            "h": "0muorpocg.0001.phoneaaaaaaaaaaaaaaaaaaaaa",
+            "v": {
+              "n": "iPhone",
+              "k": "phone",
+              "tabs": []
+            },
+            "o": [
+              "phoneaaaaaaaaaaaaaaaaaaaaa",
+              2
+            ]
+          },
+          "send:rustsendaaaaaaaaaaaaaaaaaa": {
+            "h": "0murmlp94.0004.rustphoneaaaaaaaaaaaaaaaaa",
+            "v": {
+              "u": "https://rust.example/sent",
+              "t": "Sent",
+              "to": "macaaaaaaaaaaaaaaaaaaaaaaa",
+              "from": "rustphoneaaaaaaaaaaaaaaaaa",
+              "at": 1790816400000
+            },
+            "o": [
+              "rustphoneaaaaaaaaaaaaaaaaa",
+              2
+            ]
+          },
+          "bm:raaaaaaaaaaaaaaaaaaaaaaaag": {
+            "h": "0murmlp94.0005.rustphoneaaaaaaaaaaaaaaaaa",
+            "v": {
+              "k": "u",
+              "p": "other",
+              "t": "Bookmark",
+              "u": "https://rust.example/bookmark",
+              "a": 1790816400000,
+              "pos": "V"
+            },
+            "o": [
+              "rustphoneaaaaaaaaaaaaaaaaa",
+              2
+            ]
+          },
+          "pws:https://rust.example\nluke": {
+            "h": "0murmlp94.0006.rustphoneaaaaaaaaaaaaaaaaa",
+            "v": {
+              "o": "https://rust.example",
+              "u": "luke",
+              "s": "AdJQbV4vjsxZO0uDI41YboP457A3GFghg1Nh9kVj7bAYXspPXVvgMvqYBJVDYqYJ9uG94NIciWs4jrd2ww=="
+            },
+            "o": [
+              "rustphoneaaaaaaaaaaaaaaaaa",
+              3
+            ]
+          }
+        },
+        "base": {
+          "tabs:rustphoneaaaaaaaaaaaaaaaaa": "{\"k\":\"phone\",\"n\":\"Rust iPhone\",\"tabs\":[]}",
+          "tabs:macaaaaaaaaaaaaaaaaaaaaaaa": "{\"n\":\"MacBook Pro\",\"tabs\":[{\"t\":\"Work\",\"u\":\"https://work.example/\"}]}",
+          "tabs:phoneaaaaaaaaaaaaaaaaaaaaa": "{\"k\":\"phone\",\"n\":\"iPhone\",\"tabs\":[]}",
+          "send:rustsendaaaaaaaaaaaaaaaaaa": "{\"at\":1790816400000,\"from\":\"rustphoneaaaaaaaaaaaaaaaaa\",\"t\":\"Sent\",\"to\":\"macaaaaaaaaaaaaaaaaaaaaaaa\",\"u\":\"https://rust.example/sent\"}",
+          "bm:raaaaaaaaaaaaaaaaaaaaaaaag": "{\"a\":1790816400000,\"k\":\"u\",\"p\":\"other\",\"pos\":\"V\",\"t\":\"Bookmark\",\"u\":\"https://rust.example/bookmark\"}",
+          "pws:https://rust.example\nluke": "{\"o\":\"https://rust.example\",\"s\":\"AdJQbV4vjsxZO0uDI41YboP457A3GFghg1Nh9kVj7bAYXspPXVvgMvqYBJVDYqYJ9uG94NIciWs4jrd2ww==\",\"u\":\"luke\"}"
+        },
+        "unapplied": [],
+        "vv": {
+          "macaaaaaaaaaaaaaaaaaaaaaaa": 1,
+          "phoneaaaaaaaaaaaaaaaaaaaaa": 2,
+          "rustphoneaaaaaaaaaaaaaaaaa": 3
+        },
+        "extra": {},
+        "files": {
+          "raaaaaaaaaaaaaaaaaaaaaaaaf": {
+            "d": "rustphoneaaaaaaaaaaaaaaaaa",
+            "k": "log",
+            "s": 1,
+            "at": 1790816400000,
+            "b": 227
+          },
+          "faaaaaaaaaaaaaaaaaaaaaaaad": {
+            "d": "macaaaaaaaaaaaaaaaaaaaaaaa",
+            "k": "log",
+            "s": 1,
+            "at": 1790812800000,
+            "b": 255
+          },
+          "faaaaaaaaaaaaaaaaaaaaaaaaj": {
+            "d": "phoneaaaaaaaaaaaaaaaaaaaaa",
+            "k": "log",
+            "s": 1,
+            "at": 1790812801000,
+            "b": 268
+          },
+          "faaaaaaaaaaaaaaaaaaaaaaaal": {
+            "d": "phoneaaaaaaaaaaaaaaaaaaaaa",
+            "k": "log",
+            "s": 2,
+            "at": 1790812816000,
+            "b": 222
+          },
+          "raaaaaaaaaaaaaaaaaaaaaaaah": {
+            "d": "rustphoneaaaaaaaaaaaaaaaaa",
+            "k": "log",
+            "s": 2,
+            "at": 1790816400000,
+            "b": 510
+          },
+          "raaaaaaaaaaaaaaaaaaaaaaaai": {
+            "d": "rustphoneaaaaaaaaaaaaaaaaa",
+            "k": "log",
+            "s": 3,
+            "at": 1790816400000,
+            "b": 315
+          }
+        },
+        "damaged": {},
+        "seq": 3,
+        "outbox": [],
+        "seen": {
+          "macaaaaaaaaaaaaaaaaaaaaaaa": 1790812800000,
+          "phoneaaaaaaaaaaaaaaaaaaaaa": 1790812816000,
+          "rustphoneaaaaaaaaaaaaaaaaa": 1790816400000
+        },
+        "joined": true,
+        "applyAs": {
+          "tabs:": "joined"
+        },
+        "snapshotAt": 0,
+        "pending": 0
+      }
+    },
+    "sends": [
+      {
+        "scope": "p:profiletwoaaaaaaaaaaaaaaaa",
+        "key": "send:rustsendaaaaaaaaaaaaaaaaaa",
+        "value": {
+          "u": "https://rust.example/sent",
+          "t": "Sent",
+          "to": "macaaaaaaaaaaaaaaaaaaaaaaa",
+          "from": "rustphoneaaaaaaaaaaaaaaaaa",
+          "at": 1790816400000
+        }
+      }
+    ],
+    "acks": [],
+    "bookmarks": [],
+    "floors": {},
+    "pulled": {
+      "app": true,
+      "p:profileoneaaaaaaaaaaaaaaaa": true,
+      "p:profilethreeaaaaaaaaaaaaaa": true,
+      "p:profiletwoaaaaaaaaaaaaaaaa": true
+    },
+    "logins": [],
+    "visited": {
+      "p:profileoneaaaaaaaaaaaaaaaa": {
+        "https://rust.example/": 1790816395000
+      }
+    },
+    "due": {},
+    "removals": {},
+    "ghosts": [],
+    "sent": {
+      "send:rustsendaaaaaaaaaaaaaaaaaa": 1790816400000
+    }
+  },
+  "now": 1790816400000,
+  "visible": {
+    "app": {
+      "dev:macaaaaaaaaaaaaaaaaaaaaaaa": {
+        "n": "MacBook Pro",
+        "k": "mac",
+        "f": [
+          "send"
+        ],
+        "v": "1.2.3",
+        "os": "macOS 27",
+        "o": [
+          "profiletwoaaaaaaaaaaaaaaaa",
+          "profileoneaaaaaaaaaaaaaaaa",
+          "profilethreeaaaaaaaaaaaaaa"
+        ]
+      },
+      "prof:profileoneaaaaaaaaaaaaaaaa": {
+        "n": "Personal",
+        "c": "blue",
+        "i": null,
+        "d": true
+      },
+      "prof:profiletwoaaaaaaaaaaaaaaaa": {
+        "n": "Work",
+        "c": "green",
+        "i": "briefcase"
+      },
+      "prof:profilethreeaaaaaaaaaaaaaa": {
+        "n": "School",
+        "c": "pink",
+        "i": null,
+        "th": {
+          "stops": [
+            {
+              "color": {
+                "r": 0,
+                "g": 1,
+                "b": 0,
+                "a": 1
+              }
+            }
+          ],
+          "mode": "light",
+          "intensity": 1,
+          "grain": 0.3,
+          "translucency": 0.5,
+          "angle": 370
+        }
+      },
+      "share:profilethreeaaaaaaaaaaaaaa": {
+        "o": "profileoneaaaaaaaaaaaaaaaa"
+      },
+      "pth:profileoneaaaaaaaaaaaaaaaa": {
+        "t": {
+          "stops": [
+            {
+              "color": {
+                "r": 1,
+                "g": 0.5,
+                "b": 0,
+                "a": 1
+              },
+              "x": 0,
+              "y": 0
+            },
+            {
+              "color": {
+                "r": 0,
+                "g": 0,
+                "b": 1,
+                "a": 0.5
+              },
+              "x": 1,
+              "y": 1
+            }
+          ],
+          "intensity": 0.6,
+          "grain": 0,
+          "texture": "grain",
+          "translucency": 1,
+          "mode": "auto",
+          "dark": {
+            "stops": [
+              {
+                "color": {
+                  "r": 0.1,
+                  "g": 0.2,
+                  "b": 0.3
+                },
+                "x": 2,
+                "y": -1
+              }
+            ],
+            "texture": "tweed",
+            "angle": -90
+          }
+        }
+      },
+      "pth:profileoneaaaaaaaaaaaaaaaa:angle": {
+        "a": 45
+      },
+      "pth:profiletwoaaaaaaaaaaaaaaaa": {
+        "preset": true
+      },
+      "set:searchEngine": {
+        "v": "duckduckgo"
+      },
+      "set:customSearchUrl": {
+        "v": ""
+      },
+      "set:customSearchEngines": {
+        "v": [
+          {
+            "id": "c1",
+            "name": "Docs",
+            "keyword": "docs",
+            "url": "https://docs.example/?q=%s"
+          },
+          {
+            "id": 7
+          }
+        ]
+      },
+      "set:appearance": {
+        "v": "dark"
+      },
+      "set:interfaceStyle": {
+        "v": "classic"
+      },
+      "set:shortcuts": {
+        "v": {
+          "newTab": "cmd+t"
+        }
+      },
+      "pta:x": {
+        "apps": [
+          "a"
+        ],
+        "extra": {
+          "nested": [
+            1,
+            2.5,
+            "ü"
+          ]
+        }
+      },
+      "zz:future": {
+        "kind": "unknown",
+        "n": 1e+21,
+        "deep": {
+          "a": [
+            null,
+            true,
+            -0.5
+          ]
+        }
+      },
+      "dev:phoneaaaaaaaaaaaaaaaaaaaaa": {
+        "n": "My iPhone",
+        "k": "phone",
+        "f": [
+          "send"
+        ],
+        "s": "20261003"
+      },
+      "dev:rustphoneaaaaaaaaaaaaaaaaa": {
+        "n": "Rust iPhone",
+        "k": "phone",
+        "f": [
+          "send"
+        ],
+        "s": "20261001"
+      }
+    },
+    "p:profileoneaaaaaaaaaaaaaaaa": {
+      "tabs:macaaaaaaaaaaaaaaaaaaaaaaa": {
+        "n": "MacBook Pro",
+        "tabs": [
+          {
+            "u": "https://news.example/",
+            "t": "News"
+          },
+          {
+            "u": "https://mail.example/",
+            "t": "Mail"
+          },
+          {
+            "u": "https://news.example/",
+            "t": "News"
+          },
+          {
+            "u": "netnyahoo://yahu",
+            "t": "Game"
+          }
+        ]
+      },
+      "pin:t:t1": {
+        "g": null,
+        "u": "https://calendar.example/",
+        "t": null,
+        "i": null,
+        "ti": "Calendar",
+        "pos": "1"
+      },
+      "pin:t:t2": {
+        "g": null,
+        "u": "https://a.example/",
+        "t": "A",
+        "i": null,
+        "ti": "A page",
+        "pos": "2"
+      },
+      "pin:t:t3": {
+        "g": null,
+        "u": "https://b.example/",
+        "t": null,
+        "i": "star",
+        "ti": "B page",
+        "pos": "3"
+      },
+      "tilefold:t2": {
+        "f": "F"
+      },
+      "tilefold:t3": {
+        "f": "F"
+      },
+      "tilefold:n:F": {
+        "n": "Reading"
+      },
+      "pin:t:r1": {
+        "g": null,
+        "u": "https://r1.example/",
+        "t": null,
+        "i": null,
+        "ti": "Row one",
+        "pos": "4"
+      },
+      "pin:t:r2": {
+        "g": null,
+        "u": "https://r2.example/",
+        "t": null,
+        "i": null,
+        "ti": "Row two",
+        "pos": "5"
+      },
+      "pinrow:r1": 1,
+      "pinrow:r2": 1,
+      "pinrow:t1": 0,
+      "pin:g:G1": {
+        "n": "Projects",
+        "i": null,
+        "c": "blue",
+        "pos": "6"
+      },
+      "pin:t:m1": {
+        "g": "G1",
+        "u": "https://m1.example/",
+        "t": null,
+        "i": null,
+        "ti": "Member one",
+        "pos": "1"
+      },
+      "pin:t:m2": {
+        "g": "G1",
+        "u": "https://m2.example/",
+        "t": null,
+        "i": null,
+        "ti": "Member two",
+        "pos": "2"
+      },
+      "pinn:g:N1": {
+        "n": "Sub",
+        "i": null,
+        "c": "red",
+        "p": "G1"
+      },
+      "pinn:g:L1": {
+        "n": "Loop one",
+        "p": "L2"
+      },
+      "pinn:g:L2": {
+        "n": "Loop two",
+        "p": "L1"
+      },
+      "pinn:t:m2": {
+        "g": "N1"
+      },
+      "pord:g:G1": {
+        "a": "r1"
+      },
+      "plet:x": {
+        "l": "A"
+      },
+      "bm:f1": {
+        "k": "f",
+        "p": "bar",
+        "t": "Work",
+        "a": 1,
+        "pos": "1"
+      },
+      "bm:b1": {
+        "k": "u",
+        "p": "f1",
+        "t": "Docs",
+        "u": "https://docs.example/",
+        "a": 2,
+        "pos": "2"
+      },
+      "bm:b0": {
+        "k": "u",
+        "p": "f1",
+        "t": "Wiki",
+        "u": "https://wiki.example/",
+        "a": 3,
+        "pos": "1"
+      },
+      "bm:orphan": {
+        "k": "u",
+        "p": "gone",
+        "t": "Orphan",
+        "u": "https://orphan.example/",
+        "a": 4,
+        "pos": "5"
+      },
+      "bm:c1": {
+        "k": "f",
+        "p": "c2",
+        "t": "Loop A",
+        "a": 5,
+        "pos": "1"
+      },
+      "bm:c2": {
+        "k": "f",
+        "p": "c1",
+        "t": "Loop B",
+        "a": 6,
+        "pos": "1"
+      },
+      "bm:legacy": {
+        "k": "u",
+        "p": "bar",
+        "t": "Game",
+        "u": "netnyahoo://yahu",
+        "a": 7,
+        "pos": "2"
+      },
+      "bm:weird": {
+        "k": "x",
+        "p": "bar",
+        "t": "Unknown kind",
+        "future": true
+      },
+      "pws:https://bank.example\nluke": {
+        "o": "https://bank.example",
+        "u": "luke",
+        "s": "c2VhbGVkLWxvZ2lu"
+      },
+      "pws:http://plain.example\nluke": {
+        "o": "http://plain.example",
+        "u": "luke",
+        "s": "c2VhbGVkLWxvZ2lu"
+      },
+      "pws:https://wrong.example\nluke": {
+        "o": "https://other.example",
+        "u": "luke",
+        "s": "c2VhbGVkLWxvZ2lu"
+      },
+      "ext:abc": {
+        "on": true,
+        "inc": false,
+        "pin": true
+      },
+      "otab:t:1": {
+        "u": "https://open.example/",
+        "extra": "kept"
+      },
+      "h:https://read.example/": {
+        "t": "Reading",
+        "n": 1,
+        "vt": [
+          1790640000000
+        ]
+      },
+      "tabs:phoneaaaaaaaaaaaaaaaaaaaaa": {
+        "n": "iPhone",
+        "k": "phone",
+        "tabs": [
+          {
+            "u": "https://phone.example/",
+            "t": "Phone"
+          }
+        ]
+      },
+      "h:https://both.example/": {
+        "t": "Both",
+        "n": 1,
+        "vt": [
+          1790726400000
+        ]
+      },
+      "tabs:rustphoneaaaaaaaaaaaaaaaaa": {
+        "n": "Rust iPhone",
+        "k": "phone",
+        "tabs": [
+          {
+            "u": "https://example.com/a",
+            "t": "A"
+          }
+        ]
+      },
+      "h:https://rust.example/": {
+        "t": "Rust",
+        "n": 2,
+        "vt": [
+          1790816390000,
+          1790816395000
+        ]
+      }
+    },
+    "p:profiletwoaaaaaaaaaaaaaaaa": {
+      "tabs:macaaaaaaaaaaaaaaaaaaaaaaa": {
+        "n": "MacBook Pro",
+        "tabs": [
+          {
+            "u": "https://work.example/",
+            "t": "Work"
+          }
+        ]
+      },
+      "tabs:phoneaaaaaaaaaaaaaaaaaaaaa": {
+        "n": "iPhone",
+        "k": "phone",
+        "tabs": []
+      },
+      "tabs:rustphoneaaaaaaaaaaaaaaaaa": {
+        "n": "Rust iPhone",
+        "k": "phone",
+        "tabs": []
+      },
+      "send:rustsendaaaaaaaaaaaaaaaaaa": {
+        "u": "https://rust.example/sent",
+        "t": "Sent",
+        "to": "macaaaaaaaaaaaaaaaaaaaaaaa",
+        "from": "rustphoneaaaaaaaaaaaaaaaaa",
+        "at": 1790816400000
+      },
+      "bm:raaaaaaaaaaaaaaaaaaaaaaaag": {
+        "k": "u",
+        "p": "other",
+        "t": "Bookmark",
+        "u": "https://rust.example/bookmark",
+        "a": 1790816400000,
+        "pos": "V"
+      },
+      "pws:https://rust.example\nluke": {
+        "o": "https://rust.example",
+        "u": "luke",
+        "s": "AdJQbV4vjsxZO0uDI41YboP457A3GFghg1Nh9kVj7bAYXspPXVvgMvqYBJVDYqYJ9uG94NIciWs4jrd2ww=="
+      }
+    },
+    "p:profilethreeaaaaaaaaaaaaaa": {
+      "tabs:macaaaaaaaaaaaaaaaaaaaaaaa": {
+        "n": "MacBook Pro",
+        "tabs": []
+      },
+      "tabs:phoneaaaaaaaaaaaaaaaaaaaaa": {
+        "n": "iPhone",
+        "k": "phone",
+        "tabs": []
+      },
+      "tabs:rustphoneaaaaaaaaaaaaaaaaa": {
+        "n": "Rust iPhone",
+        "k": "phone",
+        "tabs": []
+      }
+    }
+  }
+}

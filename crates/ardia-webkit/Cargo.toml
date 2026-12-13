@@ -10,6 +10,7 @@ ardia-state.workspace = true
 ardia-engine.workspace = true
 ardia-telemetry.workspace = true
 ardia-profile.workspace = true
+ardia-content-rules.workspace = true
 log.workspace = true
 parking_lot.workspace = true
 serde.workspace = true

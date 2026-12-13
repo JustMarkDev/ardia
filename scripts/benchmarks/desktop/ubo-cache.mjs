@@ -1,7 +1,10 @@
-import { readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-export const UBO_ID = "fajbdaomknpkicfjcpipdmcpoamdmilh";
+export const UBO_ID = "blockjmkbacgjkknlgpkjjiijinjdanf";
+export const LEGACY_UBO_ID = "fajbdaomknpkicfjcpipdmcpoamdmilh";
+export const UBO_IDS = [UBO_ID, LEGACY_UBO_ID];
+export const UBO_ORIGINS = new Set(UBO_IDS.map((id) => `chrome-extension://${id}`));
 export const UBO_ENGINE_KEY_SETS = ["", "Ardia2"].map((infix) => ["Main", "NetFilteringEngine", "ExtFilteringEngine"].map((engine) => `cache/selfie/static${infix}${engine}`));
 export const UBO_ENGINE_KEYS = UBO_ENGINE_KEY_SETS[0];
 
@@ -9,9 +12,15 @@ const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 const UBO_LOG_FLUSHED_BYTES = 1048576;
 
-export const uboStoreDir = (dataDir) => join(dataDir, "Chromium", "Default", "Local Extension Settings", UBO_ID);
-const uboIndexedDb = (dataDir, kind) => join(dataDir, "Chromium", "Default", "IndexedDB", `chrome-extension_${UBO_ID}_0.indexeddb.${kind}`);
-export const uboBlobDir = (dataDir) => uboIndexedDb(dataDir, "blob");
+function resolveUboId(dataDir) {
+  const settingsDir = join(dataDir, "Chromium", "Default", "Local Extension Settings");
+  if (!existsSync(join(settingsDir, UBO_ID)) && existsSync(join(settingsDir, LEGACY_UBO_ID))) return LEGACY_UBO_ID;
+  return UBO_ID;
+}
+
+export const uboStoreDir = (dataDir, id = resolveUboId(dataDir)) => join(dataDir, "Chromium", "Default", "Local Extension Settings", id);
+const uboIndexedDb = (dataDir, kind, id = resolveUboId(dataDir)) => join(dataDir, "Chromium", "Default", "IndexedDB", `chrome-extension_${id}_0.indexeddb.${kind}`);
+export const uboBlobDir = (dataDir, id = resolveUboId(dataDir)) => uboIndexedDb(dataDir, "blob", id);
 
 function files(dir, recursive) {
   try {
@@ -64,7 +73,7 @@ async function storedKeys(port) {
   } catch {
     return null;
   }
-  const background = targets.find((t) => t.url.startsWith(`chrome-extension://${UBO_ID}/`) && t.webSocketDebuggerUrl);
+  const background = targets.find((t) => UBO_IDS.some((id) => t.url.startsWith(`chrome-extension://${id}/`)) && t.webSocketDebuggerUrl);
   if (!background) return null;
   const socket = new WebSocket(background.webSocketDebuggerUrl);
   try {

@@ -133,6 +133,10 @@ impl Release {
     }
 
     fn check(&self, command: &str, version: &str, installed: &str, kind: &str) -> Outcome {
+        self.check_cpu(command, version, installed, kind, None)
+    }
+
+    fn check_cpu(&self, command: &str, version: &str, installed: &str, kind: &str, cpu: Option<&str>) -> Outcome {
         let key = self.path("key.pem");
         let manifest = self.path("manifest");
         let signature = self.path("signature");
@@ -152,6 +156,9 @@ impl Release {
             "--kind",
             kind,
         ];
+        if let Some(cpu) = cpu {
+            args.extend(["--cpu", cpu]);
+        }
         if command == "package" {
             args.extend(["--package", &package]);
         }
@@ -169,6 +176,30 @@ impl Release {
 
 fn expect(outcome: Outcome, line: &str, status: i32, label: &str) {
     assert_eq!((outcome.line.as_str(), outcome.status), (line, status), "{label}");
+}
+
+#[test]
+fn only_the_requested_cpu_passes_even_with_a_valid_signature() {
+    let release = Release::new();
+    let arm = |command| release.check_cpu(command, "0.2.48", "0.2.47", "deb", Some("arm64"));
+    expect(arm("manifest"), "failed manifest", 1, "x64 manifest on arm64");
+    let manifest = release.manifest("0.2.48").replace("-linux-x64.", "-linux-arm64.");
+    release.sign(&manifest, &RELEASE_SEED);
+    expect(
+        arm("package"),
+        &release.ok_line().replace("-linux-x64.", "-linux-arm64."),
+        0,
+        "arm64 package",
+    );
+    expect(
+        release.check("manifest", "0.2.48", "0.2.47", "deb"),
+        "failed manifest",
+        1,
+        "arm64 manifest on x64",
+    );
+    let mixed = format!("{manifest}tarball Ardia-0.2.48-linux-x64.tar.xz {} 1\n", "a".repeat(64));
+    release.sign(&mixed, &RELEASE_SEED);
+    expect(arm("manifest"), "failed manifest", 1, "mixed cpu manifest");
 }
 
 #[test]

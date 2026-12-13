@@ -12,26 +12,7 @@ pub const MAX_WINDOWS_PREFIX_BYTES: usize = 256;
 pub const MAX_WINDOWS_VERSION_BYTES: usize = 64;
 pub const WINDOWS_UPDATE_PUBLIC_KEY: [u8; PUBLIC_KEY_BYTES] = LINUX_UPDATE_PUBLIC_KEY;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum WindowsCpu {
-    X64,
-    Arm64,
-}
-
-impl WindowsCpu {
-    pub const ALL: [WindowsCpu; 2] = [WindowsCpu::X64, WindowsCpu::Arm64];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            WindowsCpu::X64 => "x64",
-            WindowsCpu::Arm64 => "arm64",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<Self> {
-        WindowsCpu::ALL.into_iter().find(|cpu| cpu.name() == name)
-    }
-}
+pub use crate::UpdateCpu as WindowsCpu;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WindowsInstaller<'a> {
