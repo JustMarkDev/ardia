@@ -127,6 +127,18 @@ pub fn glass_shadow(size: GlassShadowSize) -> Vec<gpui::BoxShadow> {
         .collect()
 }
 
+pub const GLASS_SHADOW_CONTROL_LIGHT_ALPHA: f32 = 0.5;
+
+pub fn control_glass_shadow(dark: bool) -> Vec<gpui::BoxShadow> {
+    let mut shadows = glass_shadow(GlassShadowSize::Control);
+    if !dark {
+        for shadow in &mut shadows {
+            shadow.color = shadow.color.opacity(GLASS_SHADOW_CONTROL_LIGHT_ALPHA);
+        }
+    }
+    shadows
+}
+
 pub const CONTROL_GLASS_ID: &str = "control-glass";
 pub const PANEL_GLASS_ID: &str = "panel-glass";
 pub const PINNED_GRID_GLASS_GROUP: u64 = 0x7069_6e6e_6564_6772;
@@ -314,7 +326,7 @@ fn control_glass_in(look: &Look, radius: f32, state: GlassState, group: Option<u
         .absolute()
         .inset_0()
         .rounded(px(radius))
-        .shadow(glass_shadow(GlassShadowSize::Control))
+        .shadow(control_glass_shadow(look.dark))
         .shadow_outside_only()
         .child(ControlGlassLayer {
             radius: px(radius),

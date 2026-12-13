@@ -1,3 +1,4 @@
+mod chevron;
 pub(crate) mod folder_art;
 mod folder_icon;
 mod folder_motion;
@@ -22,6 +23,10 @@ use gpui::{
 
 pub use folder_art::{FolderPalette, folder_art, folder_palette, group_tint};
 
+#[cfg(test)]
+pub(crate) use chevron::CHEVRON_DRAWN;
+use chevron::Chevron;
+pub(crate) use chevron::disclosure;
 use folder_icon::ghost_folder_art;
 pub(crate) use folder_icon::{folder_or_icon, folder_or_icon_ajar, sidebar_folder};
 
@@ -1433,43 +1438,8 @@ pub(crate) fn glide_shares(
         .collect()
 }
 
-#[derive(IntoElement)]
-struct Chevron {
-    group: GroupId,
-    open: bool,
-    color: Hsla,
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static CHEVRON_DRAWN: std::cell::RefCell<std::collections::HashMap<GroupId, f32>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
-pub(crate) fn disclosure(color: Hsla, open: f32) -> AnyElement {
-    glyphs::turned(
-        glyphs::CHEVRON_DOWN,
-        CHEVRON_BOX,
-        color,
-        -std::f32::consts::FRAC_PI_2 * (1.0 - open),
-    )
-    .into_any_element()
-}
-
-impl RenderOnce for Chevron {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (open, moving) = group_ui(window, cx).open(&self.group, self.open);
-        if moving {
-            window.request_animation_frame();
-        }
-        #[cfg(test)]
-        CHEVRON_DRAWN.with(|drawn| drawn.borrow_mut().insert(self.group.clone(), open));
-        disclosure(self.color, open)
-    }
-}
-
 impl RenderOnce for GroupBlock {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         motion::unhover_on_mount(&self.id, window, cx);
         let ui = group_ui(window, cx);
         let (open, moving) = ui.open(&self.id, !self.collapsed);
@@ -1480,15 +1450,35 @@ impl RenderOnce for GroupBlock {
         }
         let gap = sidebar::row_gap();
         let any_kept = self.members.iter().any(|m| m.kept);
+        let kept_now: Vec<bool> = self.members.iter().map(|m| m.kept).collect();
+        let leaving = group_ui(window, cx).leaving_rows(&self.id, self.collapsed, &kept_now);
+        let (open, moving) = match &leaving {
+            Some((_, share)) => (*share, true),
+            None => (open, moving),
+        };
+        if moving {
+            window.request_animation_frame();
+        }
+        let leaving_count = leaving.as_ref().map(|(flags, _)| {
+            self.members = std::mem::take(&mut self.members)
+                .into_iter()
+                .zip(flags)
+                .filter(|(_, was_kept)| **was_kept)
+                .map(|(member, _)| member)
+                .collect();
+            self.members.len()
+        });
         if moving && any_kept {
             group_ui(window, cx).keeps_rows(&self.id);
         }
-        let target_count = if self.collapsed {
+        let target_count = if let Some(count) = leaving_count {
+            count
+        } else if self.collapsed {
             self.members.iter().filter(|m| m.kept).count()
         } else {
             self.members.len()
         };
-        let pad_top = if self.collapsed && any_kept {
+        let pad_top = if self.collapsed && (any_kept || leaving_count.is_some()) {
             self.first_gap[1]
         } else {
             self.first_gap[0]
