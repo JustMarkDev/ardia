@@ -7,8 +7,8 @@ use std::{
 };
 
 use gpui::{
-    Bounds, Corners, Hsla, NativeViewId, NativeViewInputStep, PaintNativeView, Pixels, Point, Rgba,
-    ScaledPixels, Scene, Size,
+    Bounds, Corners, Hsla, NativeViewDevicePlacement, NativeViewId, NativeViewInputStep,
+    PaintNativeView, Pixels, Point, Rgba, ScaledPixels, Scene, Size,
 };
 use gpui_util::ResultExt as _;
 use x11rb::{
@@ -34,24 +34,11 @@ pub(crate) struct NativeViewPlacement {
 
 impl NativeViewPlacement {
     pub(crate) fn new(native_view: &PaintNativeView) -> Option<Self> {
-        let bounds = native_view.bounds;
-        let visible = bounds.intersect(&native_view.content_mask.bounds);
-        if visible.is_empty() {
-            return None;
-        }
-        let container = device_rect(visible);
-        if container[2] <= 0 || container[3] <= 0 {
-            return None;
-        }
-        let [x, y, width, height] = device_rect(bounds);
+        let placement =
+            NativeViewDevicePlacement::new(native_view, |view, container| view - container)?;
         Some(Self {
-            container,
-            view: [
-                x - container[0],
-                y - container[1],
-                width.max(1),
-                height.max(1),
-            ],
+            container: placement.container,
+            view: placement.view,
             round_visible: native_view.round_visible_clip,
             layout: native_view.layout_size,
             scales: native_view.scales(),

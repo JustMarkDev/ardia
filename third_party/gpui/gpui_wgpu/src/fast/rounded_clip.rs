@@ -3,7 +3,8 @@
 //! Every colour pipeline evaluates its stack of padding edges. A disabled
 //! binding keeps ordinary frames on the same pipelines without mask passes.
 
-use gpui::{AtlasTextureId, LayerFrame, Scene};
+use gpui::Scene;
+pub(crate) use gpui::rounded_clip_group as group;
 /// Three RGBA32Float texels per padding edge: bounds, horizontal radii and
 /// vertical radii. Texture transport also works on WebGL without storage buffers.
 #[repr(C)]
@@ -229,18 +230,6 @@ pub(crate) fn bind_unmasked(
 
 pub(crate) fn shader_source(source: &str) -> wgpu::ShaderSource<'static> {
     wgpu::ShaderSource::Wgsl(shader(source).into())
-}
-
-pub(crate) fn group(scene: &Scene, texture: AtlasTextureId) -> Option<&LayerFrame> {
-    if texture.index < 0xF100_0000 {
-        return None;
-    }
-    let key = texture.index - 0xF000_0000;
-    scene
-        .layers
-        .frames
-        .iter()
-        .find(|frame| frame.key.0 == key && frame.tile_size == 0)
 }
 
 /// Extend the unchanged upstream WGSL entry points.

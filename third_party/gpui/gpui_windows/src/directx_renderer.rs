@@ -1537,7 +1537,7 @@ pub(crate) fn native_view_erases(
         .iter()
         .map(|native_view| {
             let placement = shows_native_view(native_view.id)
-                .then(|| NativeViewPlacement::new(native_view))
+                .then(|| NativeViewDevicePlacement::new(native_view, i32::saturating_sub))
                 .flatten();
             match placement {
                 Some(placement) => NativeViewErase {

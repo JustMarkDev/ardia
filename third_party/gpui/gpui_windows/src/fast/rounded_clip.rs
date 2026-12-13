@@ -5,7 +5,8 @@
 use std::{path::PathBuf, slice};
 
 use anyhow::{Context as _, Result};
-use gpui::{AtlasTextureId, LayerFrame, Scene};
+use gpui::LayerFrame;
+pub(crate) use gpui::rounded_clip_group as group;
 use windows::{
     Win32::Graphics::Direct3D11::{
         D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_SHADER_RESOURCE, D3D11_BUFFER_DESC,
@@ -27,18 +28,6 @@ pub(crate) fn shader_path(original: PathBuf, out_dir: &str) -> PathBuf {
     } else {
         original
     }
-}
-
-pub(crate) fn group(scene: &Scene, texture: AtlasTextureId) -> Option<&LayerFrame> {
-    if texture.index < 0xF100_0000 {
-        return None;
-    }
-    let key = texture.index - 0xF000_0000;
-    scene
-        .layers
-        .frames
-        .iter()
-        .find(|frame| frame.key.0 == key && frame.tile_size == 0)
 }
 
 #[derive(Default)]

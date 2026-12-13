@@ -24,9 +24,9 @@ use std::{
 use anyhow::{Context as _, Result, anyhow};
 use collections::{FxHashMap, FxHashSet};
 use gpui::{
-    Bounds, ComposedScene, ComposedSceneLayer, CompositionSurfaceId, DevicePixels,
-    PlatformCompositionSurface, PlatformCompositionSurfaceContent, PlatformSurfaceAttachment,
-    Point, Scene, Size, px,
+    Bounds, ComposedScene, CompositionSurfaceId, DevicePixels, PlatformCompositionSurface,
+    PlatformCompositionSurfaceContent, PlatformSurfaceAttachment, Point, Size, px,
+    whole_scene_layer,
 };
 use objc2::{
     class, msg_send,
@@ -1047,28 +1047,6 @@ pub(crate) fn draw_composed(window: &MacWindow, scene: ComposedScene<'_>) {
         }
     }
     unsafe { follow_native_cursor_now(window_state) };
-}
-
-/// `present` supplies the current frame's scene after `Frame::finish`.
-/// Only the layer covering its full stream may borrow it; other layers must
-/// have empty range lists and still replay and draw to clear their surfaces.
-fn whole_scene_layer<'a>(
-    scene: &'a Scene,
-    layers: &[ComposedSceneLayer],
-) -> Option<(usize, &'a Scene)> {
-    let mut target = None;
-    for (index, layer) in layers.iter().enumerate() {
-        if !layer.ranges.is_empty() {
-            let [range] = layer.ranges.as_slice() else {
-                return None;
-            };
-            if target.is_some() || range.start != 0 || range.end != scene.len() {
-                return None;
-            }
-            target = Some((index, scene));
-        }
-    }
-    target
 }
 
 #[cfg(test)]

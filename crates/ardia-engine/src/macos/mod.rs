@@ -1,3 +1,6 @@
+use crate::wire_engine::{
+    checked_sleep_seconds, field_mac as field, tab_id, typed_mac as typed, validate_profile_folder,
+};
 pub mod dialogs;
 pub mod dock_menu;
 mod ffi;
@@ -12,7 +15,6 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
-use std::time::Duration;
 
 use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
@@ -206,15 +208,6 @@ pub(crate) fn take_text(text: *mut c_char) -> Option<String> {
     copied
 }
 
-fn checked_container(container: Option<&str>) -> EngineResult<()> {
-    match container {
-        Some(container) if !crate::types::valid_container_id(container) => {
-            Err(EngineError::bad_argument("that is not a container id"))
-        }
-        _ => Ok(()),
-    }
-}
-
 pub(crate) fn status_error(status: ffi::Status, gone: impl FnOnce() -> EngineError) -> EngineError {
     status_error_with(status, |_| gone())
 }
@@ -323,19 +316,6 @@ fn page_window_drag_eligible(reply: &Value) -> EngineResult<bool> {
     field(reply, "eligible")
 }
 
-fn field<T: serde::de::DeserializeOwned>(value: &Value, name: &str) -> EngineResult<T> {
-    serde_json::from_value(value.get(name).cloned().unwrap_or(Value::Null))
-        .map_err(|e| EngineError::BadReply(format!("{name}: {e}")))
-}
-
-fn typed<T: serde::de::DeserializeOwned>(value: Value) -> EngineResult<T> {
-    serde_json::from_value(value).map_err(|e| EngineError::BadReply(e.to_string()))
-}
-
-fn tab_id(value: Value) -> EngineResult<Option<EngineTabId>> {
-    Ok(value.as_u64().and_then(EngineTabId::from_raw))
-}
-
 pub fn is_main_thread() -> bool {
     unsafe { ffi::ardia_bridge_is_main_thread() }
 }
@@ -385,16 +365,6 @@ pub fn class_check(library: Option<&EngineLibrary>) -> Result<ClassCheck, String
 }
 
 pub const SLEEP_IF_UNUSED_SELECTOR: &str = "sleepIfUnused";
-
-fn checked_sleep_seconds(seconds: f64) -> EngineResult<f64> {
-    if seconds.is_finite() && seconds >= 0.0 {
-        Ok(seconds)
-    } else {
-        Err(EngineError::bad_argument(
-            "sleep time must be a non-negative number",
-        ))
-    }
-}
 
 #[allow(clippy::missing_safety_doc)]
 pub unsafe fn sleep_tab_object_if_unused(tab: *mut c_void, seconds: f64) -> EngineResult<Vec<i32>> {
@@ -465,17 +435,6 @@ pub unsafe fn retain_window(window: *mut c_void) -> Option<NativeWindow> {
     }
     unsafe { ffi::ardia_bridge_retain(window) };
     Some(unsafe { NativeWindow::adopt_retained(NativeWindowHandle(window), ownership()) })
-}
-
-fn validate_profile_folder(name: &str) -> EngineResult<()> {
-    let bad = name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']);
-    if bad {
-        Err(EngineError::bad_argument(
-            "a profile is a folder name inside the data folder",
-        ))
-    } else {
-        Ok(())
-    }
 }
 
 pub const PROFILE_ACQUIRED_PANIC_EXIT: i32 = 70;
@@ -864,7 +823,168 @@ fn tear_down(bus: &EventBus, requests: &PendingRequests, services: &PendingReque
     requests.cancel_all();
 }
 
+impl crate::wire_engine::WireTransport for MacEngine {
+    const DESKTOP_WIRE: bool = false;
+
+    fn wire_sync(
+        &self,
+        target: crate::wire_engine::WireTarget,
+        request: Value,
+    ) -> EngineResult<Value> {
+        match target {
+            crate::wire_engine::WireTarget::Engine => self.engine_call(&request),
+            crate::wire_engine::WireTarget::Profile(profile) => {
+                self.profile_call(profile, &request)
+            }
+            crate::wire_engine::WireTarget::Tab(tab) => self.tab_call(tab, &request, false),
+        }
+    }
+
+    fn wire_window_profile_sync(
+        &self,
+        window: EngineWindowId,
+        profile: EngineProfileId,
+        request: Value,
+    ) -> EngineResult<Value> {
+        self.window_profile_call(window, profile, &request)
+    }
+
+    fn wire_async<R: Send + 'static>(
+        &self,
+        target: crate::wire_engine::WireTarget,
+        request: Value,
+        decode: impl FnOnce(Value) -> EngineResult<R> + Send + 'static,
+    ) -> Reply<R> {
+        match target {
+            crate::wire_engine::WireTarget::Engine => {
+                self.engine_async(&request, move |completion| decode(payload(completion)?))
+            }
+            crate::wire_engine::WireTarget::Profile(profile) => {
+                self.profile_async(profile, &request, move |completion| {
+                    decode(payload(completion)?)
+                })
+            }
+            crate::wire_engine::WireTarget::Tab(tab) => {
+                self.tab_async(tab, &request, move |completion| {
+                    decode(payload(completion)?)
+                })
+            }
+        }
+    }
+
+    fn wire_validate_container(&self, container: &str) -> EngineResult<()> {
+        crate::wire_engine::checked_container(Some(container))
+    }
+}
+
 impl BrowserEngine for MacEngine {
+    crate::wire_engine::delegate_wire_engine_methods!();
+
+    fn window_info(&self, window: EngineWindowId) -> EngineResult<WindowInfo> {
+        typed(self.window_call(window, &json!({ "op": "info" }))?)
+    }
+
+    fn off_the_record_profile(&self, profile: EngineProfileId) -> Reply<EngineProfileId> {
+        self.profile_async(profile, &json!({ "op": "offTheRecord" }), |c| {
+            field::<u64>(&payload(c)?, "profile").and_then(|raw| {
+                EngineProfileId::from_raw(raw).ok_or(EngineError::BadReply("no profile".into()))
+            })
+        })
+    }
+
+    fn open_extension_view(
+        &self,
+        window: EngineWindowId,
+        url: &str,
+        profile: EngineProfileId,
+        kind: ExtensionViewKind,
+    ) -> EngineResult<Option<EngineTabId>> {
+        tab_id(self.window_profile_call(
+            window,
+            profile,
+            &json!({ "op": "openExtensionView", "url": url, "profile": profile, "kind": kind }),
+        )?)
+    }
+
+    fn restore_tab(
+        &self,
+        window: EngineWindowId,
+        state: Option<&str>,
+        profile: EngineProfileId,
+        foreground: bool,
+        container: Option<&str>,
+    ) -> EngineResult<Option<EngineTabId>> {
+        crate::wire_engine::checked_container(container)?;
+        tab_id(self.window_profile_call(
+            window,
+            profile,
+            &json!({
+                "op": "restoreTab",
+                "state": state,
+                "profile": profile,
+                "foreground": foreground,
+                "container": container,
+            }),
+        )?)
+    }
+
+    fn duplicate_tab(
+        &self,
+        window: EngineWindowId,
+        source: EngineTabId,
+        profile: EngineProfileId,
+        foreground: bool,
+        container: Option<&str>,
+    ) -> EngineResult<Option<EngineTabId>> {
+        crate::wire_engine::checked_container(container)?;
+        tab_id(self.window_profile_call(
+            window,
+            profile,
+            &json!({
+                "op": "duplicateTab",
+                "source": source,
+                "profile": profile,
+                "foreground": foreground,
+                "container": container,
+            }),
+        )?)
+    }
+
+    fn adopt_tab(&self, window: EngineWindowId, tab: EngineTabId) -> EngineResult<Adoption> {
+        let value = self.window_call(window, &json!({ "op": "adoptTab", "tab": tab }))?;
+        Ok(Adoption::from_raw(value.as_i64().unwrap_or(0)))
+    }
+
+    fn can_adopt_tab(&self, window: EngineWindowId, tab: EngineTabId) -> EngineResult<Adoption> {
+        let value = self.window_call(window, &json!({ "op": "canAdoptTab", "tab": tab }))?;
+        Ok(Adoption::from_raw(value.as_i64().unwrap_or(0)))
+    }
+
+    fn tabs_for_profile(
+        &self,
+        window: EngineWindowId,
+        profile: EngineProfileId,
+    ) -> EngineResult<Vec<EngineTabId>> {
+        let value = self.window_profile_call(
+            window,
+            profile,
+            &json!({ "op": "tabsForProfile", "profile": profile }),
+        )?;
+        Ok(value
+            .as_array()
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(Value::as_u64)
+                    .filter_map(EngineTabId::from_raw)
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    fn tab_info(&self, tab: EngineTabId) -> EngineResult<TabInfo> {
+        typed(self.tab_call(tab, &json!({ "op": "info" }), false)?)
+    }
+
     fn backend(&self) -> EngineBackend {
         EngineBackend::Mac
     }
@@ -918,11 +1038,6 @@ impl BrowserEngine for MacEngine {
         self.engine_call(&query)
     }
 
-    fn set_page_script(&self, script: Option<&str>) -> EngineResult<()> {
-        self.engine_call(&json!({ "op": "setPageScript", "script": script }))
-            .map(|_| ())
-    }
-
     fn ask_before_terminating(&self) -> EngineResult<()> {
         platform::ask_before_terminating()
     }
@@ -956,18 +1071,6 @@ impl BrowserEngine for MacEngine {
         Ok(())
     }
 
-    fn begin_tracing(&self) -> Reply<bool> {
-        self.engine_async(&json!({ "op": "beginTracing" }), |c| {
-            field(&payload(c)?, "started")
-        })
-    }
-
-    fn end_tracing(&self, keep: bool) -> Reply<Option<String>> {
-        self.engine_async(&json!({ "op": "endTracing", "keep": keep }), |c| {
-            field(&payload(c)?, "path")
-        })
-    }
-
     fn pick_native_display_source(&self, window: bool) -> Reply<Option<String>> {
         self.engine_async(
             &json!({ "op": "pickNativeDisplaySource", "window": window }),
@@ -995,20 +1098,6 @@ impl BrowserEngine for MacEngine {
                 })
             },
         )
-    }
-
-    fn off_the_record_profile(&self, profile: EngineProfileId) -> Reply<EngineProfileId> {
-        self.profile_async(profile, &json!({ "op": "offTheRecord" }), |c| {
-            field::<u64>(&payload(c)?, "profile").and_then(|raw| {
-                EngineProfileId::from_raw(raw).ok_or(EngineError::BadReply("no profile".into()))
-            })
-        })
-    }
-
-    fn delete_profile(&self, profile: EngineProfileId) -> Reply<bool> {
-        self.profile_async(profile, &json!({ "op": "delete" }), |c| {
-            field(&payload(c)?, "deleted")
-        })
     }
 
     fn profile_info(&self, profile: EngineProfileId) -> EngineResult<ProfileInfo> {
@@ -1052,10 +1141,6 @@ impl BrowserEngine for MacEngine {
         typed(self.engine_call(&json!({ "op": "holdTabsForCli", "holds": holds }))?)
     }
 
-    fn unload_idle_profile(&self, profile: EngineProfileId) -> EngineResult<String> {
-        typed(self.profile_call(profile, &json!({ "op": "unloadIdleProfile" }))?)
-    }
-
     fn fetch_icon(
         &self,
         profile: EngineProfileId,
@@ -1074,58 +1159,6 @@ impl BrowserEngine for MacEngine {
                     None
                 })
             },
-        )
-    }
-
-    fn clear_browsing_data(
-        &self,
-        profile: EngineProfileId,
-        kinds: &[BrowsingDataKind],
-        since_ms: Option<f64>,
-    ) -> Reply<()> {
-        if since_ms.is_some_and(|since| !since.is_finite()) {
-            return Reply::err(EngineError::bad_argument(
-                "the start time must be a finite number",
-            ));
-        }
-        self.profile_async(
-            profile,
-            &json!({ "op": "clearBrowsingData", "types": kinds, "sinceMs": since_ms }),
-            |c| payload(c).map(|_| ()),
-        )
-    }
-
-    fn clear_container(
-        &self,
-        profile: EngineProfileId,
-        container: &str,
-        kinds: &[BrowsingDataKind],
-        since_ms: Option<f64>,
-        origin: Option<&str>,
-    ) -> Reply<()> {
-        if since_ms.is_some_and(|since| !since.is_finite()) {
-            return Reply::err(EngineError::bad_argument(
-                "the start time must be a finite number",
-            ));
-        }
-        if let Err(problem) = checked_container(Some(container)) {
-            return Reply::err(problem);
-        }
-        self.profile_async(
-            profile,
-            &json!({ "op": "container_clear", "container": container, "types": kinds, "since": since_ms, "origin": origin }),
-            |completion| payload(completion).map(|_| ()),
-        )
-    }
-
-    fn delete_container(&self, profile: EngineProfileId, container: &str) -> Reply<()> {
-        if let Err(problem) = checked_container(Some(container)) {
-            return Reply::err(problem);
-        }
-        self.profile_async(
-            profile,
-            &json!({ "op": "container_delete", "container": container }),
-            |completion| payload(completion).map(|_| ()),
         )
     }
 
@@ -1150,10 +1183,6 @@ impl BrowserEngine for MacEngine {
         }
         EngineWindowId::from_raw(window)
             .ok_or_else(|| EngineError::failed("the engine made no window"))
-    }
-
-    fn window_info(&self, window: EngineWindowId) -> EngineResult<WindowInfo> {
-        typed(self.window_call(window, &json!({ "op": "info" }))?)
     }
 
     fn native_window_handle(&self, window: EngineWindowId) -> EngineResult<NativeWindow> {
@@ -1185,111 +1214,13 @@ impl BrowserEngine for MacEngine {
     }
 
     fn open_tab(&self, window: EngineWindowId, request: OpenTab) -> EngineResult<EngineTabId> {
-        checked_container(request.container.as_deref())?;
+        crate::wire_engine::checked_container(request.container.as_deref())?;
         let value = self.window_profile_call(
             window,
             request.profile,
             &json!({ "op": "openTab", "url": request.url, "profile": request.profile, "foreground": request.foreground, "container": request.container }),
         )?;
         tab_id(value)?.ok_or_else(|| EngineError::failed("the engine opened no tab"))
-    }
-
-    fn open_extension_view(
-        &self,
-        window: EngineWindowId,
-        url: &str,
-        profile: EngineProfileId,
-        kind: ExtensionViewKind,
-    ) -> EngineResult<Option<EngineTabId>> {
-        tab_id(self.window_profile_call(
-            window,
-            profile,
-            &json!({ "op": "openExtensionView", "url": url, "profile": profile, "kind": kind }),
-        )?)
-    }
-
-    fn restore_tab(
-        &self,
-        window: EngineWindowId,
-        state: Option<&str>,
-        profile: EngineProfileId,
-        foreground: bool,
-        container: Option<&str>,
-    ) -> EngineResult<Option<EngineTabId>> {
-        checked_container(container)?;
-        tab_id(self.window_profile_call(window, profile, &json!({ "op": "restoreTab", "state": state, "profile": profile, "foreground": foreground, "container": container }))?)
-    }
-
-    fn duplicate_tab(
-        &self,
-        window: EngineWindowId,
-        source: EngineTabId,
-        profile: EngineProfileId,
-        foreground: bool,
-        container: Option<&str>,
-    ) -> EngineResult<Option<EngineTabId>> {
-        checked_container(container)?;
-        tab_id(self.window_profile_call(window, profile, &json!({ "op": "duplicateTab", "source": source, "profile": profile, "foreground": foreground, "container": container }))?)
-    }
-
-    fn adopt_tab(&self, window: EngineWindowId, tab: EngineTabId) -> EngineResult<Adoption> {
-        let value = self.window_call(window, &json!({ "op": "adoptTab", "tab": tab }))?;
-        Ok(Adoption::from_raw(value.as_i64().unwrap_or(0)))
-    }
-
-    fn can_adopt_tab(&self, window: EngineWindowId, tab: EngineTabId) -> EngineResult<Adoption> {
-        let value = self.window_call(window, &json!({ "op": "canAdoptTab", "tab": tab }))?;
-        Ok(Adoption::from_raw(value.as_i64().unwrap_or(0)))
-    }
-
-    fn tabs_for_profile(
-        &self,
-        window: EngineWindowId,
-        profile: EngineProfileId,
-    ) -> EngineResult<Vec<EngineTabId>> {
-        let value = self.window_profile_call(
-            window,
-            profile,
-            &json!({ "op": "tabsForProfile", "profile": profile }),
-        )?;
-        Ok(value
-            .as_array()
-            .map(|ids| {
-                ids.iter()
-                    .filter_map(Value::as_u64)
-                    .filter_map(EngineTabId::from_raw)
-                    .collect()
-            })
-            .unwrap_or_default())
-    }
-
-    fn chrome_window_id(
-        &self,
-        window: EngineWindowId,
-        profile: EngineProfileId,
-    ) -> EngineResult<i32> {
-        typed(self.window_profile_call(
-            window,
-            profile,
-            &json!({ "op": "chromeWindowId", "profile": profile }),
-        )?)
-    }
-
-    fn execute_chrome_command(
-        &self,
-        window: EngineWindowId,
-        command: i32,
-        profile: EngineProfileId,
-    ) -> EngineResult<bool> {
-        typed(self.window_profile_call(
-            window,
-            profile,
-            &json!({ "op": "executeChromeCommand", "command": command, "profile": profile }),
-        )?)
-    }
-
-    fn tab_info(&self, tab: EngineTabId) -> EngineResult<TabInfo> {
-        typed(self.tab_call(tab, &json!({ "op": "info" }), false)?)
     }
 
     fn native_view_handle(&self, tab: EngineTabId) -> EngineResult<NativeView> {
@@ -1437,33 +1368,6 @@ impl BrowserEngine for MacEngine {
         )
     }
 
-    fn cover_page(&self, tab: EngineTabId, keep_shape: bool) -> Reply<Option<u64>> {
-        self.tab_async(
-            tab,
-            &json!({ "op": "coverPage", "keepShape": keep_shape }),
-            |c| {
-                let reply = payload(c)?;
-                let covered: bool = field(&reply, "covered")?;
-                let cover: u64 = field(&reply, "cover")?;
-                Ok((covered && cover > 0).then_some(cover))
-            },
-        )
-    }
-
-    fn uncover_page(&self, tab: EngineTabId, cover: u64, fade: bool) -> EngineResult<()> {
-        if cover == 0 {
-            return Err(EngineError::bad_argument(
-                "uncover needs the cover it lifts",
-            ));
-        }
-        self.tab_call(
-            tab,
-            &json!({ "op": "uncoverPage", "cover": cover, "fade": fade }),
-            false,
-        )
-        .map(|_| ())
-    }
-
     fn capture_frame(&self, tab: EngineTabId) -> Reply<Option<crate::CaptureFrame>> {
         self.tab_async(tab, &json!({ "op": "captureFrame" }), |mut completion| {
             let bgra = completion.bytes.take().unwrap_or_default();
@@ -1565,55 +1469,6 @@ impl BrowserEngine for MacEngine {
             None => None,
         };
         dialogs::FilePanel::open_files().show(parent.as_ref())
-    }
-
-    fn enter_pip(&self, tab: EngineTabId, click_time: f64) -> Reply<PipEntry> {
-        if !click_time.is_finite() {
-            return Reply::err(EngineError::bad_argument(
-                "the click time must be a finite number",
-            ));
-        }
-        self.tab_async(
-            tab,
-            &json!({ "op": "enterPip", "clickTime": click_time }),
-            |c| typed(payload(c)?),
-        )
-    }
-
-    fn devtools_call(
-        &self,
-        tab: EngineTabId,
-        method: &str,
-        params: Option<Value>,
-        timeout: Duration,
-    ) -> Reply<Value> {
-        if method.is_empty() || timeout.is_zero() {
-            return Reply::err(EngineError::bad_argument(
-                "a DevTools call needs a method and a timeout",
-            ));
-        }
-        self.tab_async(
-            tab,
-            &json!({ "op": "devToolsCall", "method": method, "params": params, "timeoutSeconds": timeout.as_secs_f64() }),
-            |c| Ok(payload(c)?.get("result").cloned().unwrap_or(Value::Null)),
-        )
-    }
-
-    fn devtools_layout(&self, tab: EngineTabId, size: Size) -> EngineResult<DevToolsLayout> {
-        if !(size.width.is_finite()
-            && size.height.is_finite()
-            && size.width >= 0.0
-            && size.height >= 0.0)
-        {
-            return Err(EngineError::bad_argument(
-                "the size must be finite and not negative",
-            ));
-        }
-        typed(self.tab_call(
-            tab,
-            &json!({ "op": "devToolsLayout", "width": size.width, "height": size.height }),
-            false,
-        )?)
     }
 
     fn call_service(&self, name: &str, profile_dir: &str, args_json: &str) -> Reply<Value> {
