@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-usage='usage: scripts/linux/release.sh <version> [--cpu x64|arm64] [--engine exact|nearest|<dir>] [--app-lib <path>] [--ubo-dir <dir>] [--update-verify <path>] [--out <dir>] [--update-key <pem>] [--allow-dirty] [--skip-smoke]
+usage='usage: scripts/linux/release.sh <version> [--cpu x64|arm64] [--engine exact|nearest|<dir>] [--app-lib <path>] [--ubo-dir <dir>] [--update-verify <path>] [--out <dir>] [--update-key <pem>] [--defer-flatpak-bundle <repo-dir>] [--allow-dirty] [--skip-smoke]
 
 Builds the Linux GPUI release of Ardia <version> (a -nightly.<n> version is
 a nightly), the Linux counterpart of scripts/release.sh: it fetches the engine,
@@ -28,6 +28,9 @@ manifest Ardia-<version>-linux-update.txt (scripts/linux/sign-update.mjs).
   --update-verify FILE prebuilt ardia-update-verify (default: scripts/linux/update-verify.sh)
   --out DIR            where the assets go (default dist/<version>/linux)
   --update-key PEM     sign the manifest with this Ed25519 private key
+  --defer-flatpak-bundle DIR
+                       export the Flatpak OSTree repository to DIR instead of
+                       running flatpak build-bundle synchronously
   --allow-dirty        build with uncommitted changes (a test build, never a release)
   --skip-smoke         skip scripts/linux/smoke-gpui.mjs
   -h, --help           show this help'
@@ -37,6 +40,7 @@ warn() { echo "warning: $*" >&2; }
 
 bg_pids=()
 srcpkg=""
+stage_dir=""
 start_bg() {
   local log="$1"
   shift
@@ -73,6 +77,7 @@ cleanup_linux_release() {
     stop_bg_group "$pid"
   done
   [ -z "$srcpkg" ] || rm -rf "$srcpkg"
+  [ -z "$stage_dir" ] || rm -rf "$stage_dir"
 }
 trap cleanup_linux_release EXIT
 
@@ -83,6 +88,7 @@ app_lib=""
 ubo_dir=""
 update_verify=""
 out=""
+defer_flatpak_repo=""
 allow_dirty=0
 skip_smoke=0
 update_key=${LINUX_UPDATE_KEY_FILE:-}
@@ -96,6 +102,7 @@ while [ $# -gt 0 ]; do
     --update-verify) [ $# -ge 2 ] || die "--update-verify needs a file"; update_verify=$2; shift 2 ;;
     --out) [ $# -ge 2 ] || die "--out needs a directory"; out=$2; shift 2 ;;
     --update-key) [ $# -ge 2 ] || die "--update-key needs a PEM file"; update_key=$2; shift 2 ;;
+    --defer-flatpak-bundle) [ $# -ge 2 ] || die "--defer-flatpak-bundle needs a directory"; defer_flatpak_repo=$2; shift 2 ;;
     --allow-dirty) allow_dirty=1; shift ;;
     --skip-smoke) skip_smoke=1; shift ;;
     -*) echo "$usage" >&2; exit 64 ;;
@@ -153,7 +160,7 @@ node scripts/lib/release-note.mjs "$notes" headline >/dev/null \
 
 release_output_entry() {
   case $1 in
-    provenance.txt|.ardia-linux-release|app-lib-build.log|plugin-host-build.log|plugin-launcher-build.log|update-verify.log|ubo.log|rpm-build.log|flatpak-build.log|smoke|smoke-deb|smoke-rpm|smoke-appimage) return 0 ;;
+    provenance.txt|.ardia-linux-release|app-lib-build.log|plugin-host-build.log|plugin-launcher-build.log|update-verify.log|ubo.log|package-build.log|rpm-build.log|flatpak-build.log|smoke|smoke-deb|smoke-rpm|smoke-appimage) return 0 ;;
     Ardia-*-linux-${cpu}.tar.xz|Ardia-*-linux-${cpu}.tar.xz.sha256) return 0 ;;
     Ardia-*-linux-${cpu}.deb|Ardia-*-linux-${cpu}.deb.sha256|Ardia-*-linux-${cpu}.AppImage|Ardia-*-linux-${cpu}.AppImage.sha256) return 0 ;;
     Ardia-*-linux-${cpu}.rpm|Ardia-*-linux-${cpu}.rpm.sha256|Ardia-*-linux-${cpu}.flatpak|Ardia-*-linux-${cpu}.flatpak.sha256) return 0 ;;
@@ -252,18 +259,26 @@ if [ -z "$ubo_dir" ]; then
 fi
 
 echo "==> Package"
-package_args=(
+stage_dir=$(mktemp -d)
+stage_root="$stage_dir/ardia"
+stage_args=(
   --out "$engine"
   --app-lib "$app_lib"
   --content-blocker "$ubo_dir"
   --version "$version"
   --cpu "$cpu"
   --update-verify "$update_verify"
-  --destination "$out/$package_name"
-  --deb "$out/$deb_name"
-  --appimage "$out/$appimage_name"
+  --stage-only "$stage_root"
 )
-python3 scripts/linux/package.py "${package_args[@]}" "${cli_args[@]}" >/dev/null
+python3 scripts/linux/package.py "${stage_args[@]}" "${cli_args[@]}" >/dev/null
+start_bg "$out/package-build.log" python3 scripts/linux/package.py \
+  --from-stage "$stage_root" \
+  --version "$version" \
+  --cpu "$cpu" \
+  --destination "$out/$package_name" \
+  --deb "$out/$deb_name" \
+  --appimage "$out/$appimage_name"
+pkg_pid="$bg_pid"
 rpm_dropped=""
 drop_rpm() {
   rpm_dropped=$1
@@ -278,17 +293,36 @@ rpm_pid=""
 if [ -n "$missing_rpm_tools" ]; then
   drop_rpm "building it needs${missing_rpm_tools}"
 else
-  start_bg "$out/rpm-build.log" timeout -k 1m 10m python3 scripts/linux/linux_formats.py from-tarball --cpu "$cpu" --tarball "$out/$package_name" --version "$version" --rpm "$out/$rpm_name"
+  start_bg "$out/rpm-build.log" timeout -k 1m 10m python3 scripts/linux/linux_formats.py from-dir --cpu "$cpu" --dir "$stage_root" --version "$version" --rpm "$out/$rpm_name"
   rpm_pid="$bg_pid"
 fi
 flatpak_built=1
 flatpak_pid=""
 if command -v flatpak >/dev/null && command -v flatpak-builder >/dev/null; then
-  start_bg "$out/flatpak-build.log" timeout -k 1m 20m python3 scripts/linux/linux_formats.py from-tarball --cpu "$cpu" --tarball "$out/$package_name" --version "$version" --flatpak "$out/$flatpak_name"
+  if [ -n "$defer_flatpak_repo" ]; then
+    if [ -e "$defer_flatpak_repo" ]; then
+      [ -d "$defer_flatpak_repo" ] || die "--defer-flatpak-bundle $defer_flatpak_repo is not a directory"
+      if [ -n "$(ls -A "$defer_flatpak_repo")" ]; then
+        [ -f "$defer_flatpak_repo/config" ] && [ -d "$defer_flatpak_repo/objects" ] \
+          || die "--defer-flatpak-bundle $defer_flatpak_repo is neither empty nor a Flatpak OSTree repository"
+      fi
+      rm -rf "$defer_flatpak_repo"
+    fi
+    start_bg "$out/flatpak-build.log" timeout -k 1m 20m python3 scripts/linux/linux_formats.py from-dir --cpu "$cpu" --dir "$stage_root" --version "$version" --flatpak-repo "$defer_flatpak_repo"
+  else
+    start_bg "$out/flatpak-build.log" timeout -k 1m 20m python3 scripts/linux/linux_formats.py from-dir --cpu "$cpu" --dir "$stage_root" --version "$version" --flatpak "$out/$flatpak_name"
+  fi
   flatpak_pid="$bg_pid"
 else
   flatpak_built=0
   warn "flatpak or flatpak-builder is not installed: the release goes without the Flatpak"
+fi
+pkg_rc=0
+wait "$pkg_pid" || pkg_rc=$?
+clear_bg "$pkg_pid"
+if [ "$pkg_rc" != 0 ]; then
+  cat "$out/package-build.log" >&2
+  die "packaging $package_name, $deb_name and $appimage_name failed ($out/package-build.log)"
 fi
 srcpkg=$(mktemp -d)
 scripts/linux/arch/update-pkgbuild.sh "$version" "$arch_flag" "$out/$package_name" --out "$srcpkg/ardia-bin" >/dev/null \
@@ -318,14 +352,17 @@ if [ -n "$flatpak_pid" ]; then
     { [ "$flatpak_rc" = 124 ] || [ "$flatpak_rc" = 137 ]; } && echo "release.sh: stopped after 20 minutes or killed" >>"$out/flatpak-build.log"
     flatpak_built=0
     rm -f "$out/$flatpak_name"
+    [ -z "$defer_flatpak_repo" ] || rm -rf "$defer_flatpak_repo"
     tail -20 "$out/flatpak-build.log" >&2
     warn "building the Flatpak failed ($out/flatpak-build.log): the release goes without it"
   fi
 fi
+rm -rf "$stage_dir"
+stage_dir=""
 built_names=("$package_name" "$deb_name" "$appimage_name" "$srcpkg_name")
 [ ${#cli_args[@]} -eq 0 ] || built_names+=("$cli_name")
 [ -n "$rpm_dropped" ] || built_names+=("$rpm_name")
-[ "$flatpak_built" = 0 ] || built_names+=("$flatpak_name")
+[ "$flatpak_built" = 0 ] || [ -n "$defer_flatpak_repo" ] || built_names+=("$flatpak_name")
 for built in "${built_names[@]}"; do
   (cd "$out" && sha256sum "$built" > "$built.sha256")
 done
@@ -346,8 +383,10 @@ write_provenance() {
       echo "rpm dropped: $rpm_dropped"
     fi
     echo "appimage $(cut -d' ' -f1 "$out/$appimage_name.sha256")  $appimage_name"
-    if [ "$flatpak_built" = 1 ]; then
+    if [ "$flatpak_built" = 1 ] && [ -z "$defer_flatpak_repo" ]; then
       echo "flatpak $(cut -d' ' -f1 "$out/$flatpak_name.sha256")  $flatpak_name"
+    elif [ "$flatpak_built" = 1 ]; then
+      echo "flatpak deferred: $defer_flatpak_repo"
     else
       echo "flatpak dropped: building it failed or tools unavailable (flatpak-build.log)"
     fi

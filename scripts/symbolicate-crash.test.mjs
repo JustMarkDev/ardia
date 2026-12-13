@@ -445,7 +445,7 @@ test("release.sh packs the archive's dSYM from the exported app after verify.sh 
   const release = readFileSync(join(scripts, "release.sh"), "utf8");
   const verify = release.indexOf('"$stages/verify.sh" "$app" "$archive"');
   const pack = release.indexOf('pack-symbols.sh" --app "$app" "$archive/dSYMs" "$dist/$(app_symbols_name "$version")" "$dist/$(app_uuids_name "$version")"');
-  const packaged = release.indexOf('"$stages/package.sh"');
+  const packaged = release.indexOf('"$stages/package.sh"', verify);
   assert.ok(verify > 0 && pack > verify && packaged > pack, "pack-symbols.sh --app runs after verify.sh and before package.sh");
 });
 

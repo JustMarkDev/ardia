@@ -17,7 +17,7 @@ class CompressionTest(unittest.TestCase):
         squashfs = linux_formats.mksquashfs_command('/tools/mksquashfs', '/AppDir', '/out/Ardia.AppImage', 4096)
         self.assertEqual(squashfs[1:5], ['/AppDir', '/out/Ardia.AppImage', '-offset', '4096'])
         self.assertEqual(squashfs[squashfs.index('-comp'):], ['-comp', 'zstd', '-Xcompression-level', '19', '-b', '1048576'])
-        self.assertEqual(linux_formats.RPM_PAYLOAD, 'w19T.zstdio')
+        self.assertEqual(linux_formats.RPM_PAYLOAD, 'w9T.zstdio')
 
     def test_fast_packages_compress_at_the_lowest_levels(self):
         deb = linux_formats.dpkg_deb_command('/tree', '/out/ardia.deb', fast=True)
@@ -29,7 +29,8 @@ class CompressionTest(unittest.TestCase):
     def test_release_sh_never_packages_fast(self):
         release = (pathlib.Path(__file__).resolve().parent / 'release.sh').read_text()
         self.assertNotIn('--fast', release)
-        self.assertNotIn('--flatpak-repo', release)
+        self.assertIn('--flatpak "$out/$flatpak_name"', release)
+        self.assertIn('--defer-flatpak-bundle', release)
 
 
 class FlatpakExportTest(unittest.TestCase):

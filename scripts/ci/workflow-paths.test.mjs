@@ -405,7 +405,7 @@ test("GPUI aggregators allow planned skips and reject missing jobs and failed re
 test("linux.yml and windows.yml skip the package build of a regular pull request on a free runner and keep the job green", () => {
   for (const [name, jobs] of [
     ["linux.yml", [["gpui-x64", "package_build", "blacksmith-32vcpu-ubuntu-2404"]]],
-    ["windows.yml", [["gpui-x64", "package_build", "blacksmith-8vcpu-windows-2025"], ["gpui-arm64", "arm64_build", "windows-11-arm"]]],
+    ["windows.yml", [["gpui-x64", "package_build", "blacksmith-8vcpu-windows-2025"], ["gpui-arm64-build", "arm64_build", "blacksmith-16vcpu-windows-2025"], ["gpui-arm64", "arm64_build", "windows-11-arm"]]],
   ]) {
     const text = workflow(name);
     assert.match(text, /^      package_build: \$\{\{ steps\.depth\.outputs\.package_build \}\}$/m);
@@ -422,7 +422,7 @@ test("linux.yml and windows.yml skip the package build of a regular pull request
     for (const [id, output, builder] of jobs) {
       const job = text.match(new RegExp(`^  ${id}:\\n((?: {4}[^\\n]*\\n|\\n)+)`, "m"))?.[1];
       assert.ok(job, `${name} has a ${id} job`);
-      const arm = name === "linux.yml" ? "matrix.cpu == 'arm64' && 'ubuntu-24.04-arm' || " : "";
+      const arm = name === "linux.yml" ? "matrix.cpu == 'arm64' && needs.identity.outputs.package_build == 'true' && 'blacksmith-32vcpu-ubuntu-2404-arm' || " : "";
       assert.ok(job.includes(arm));
       const runner = job.replace(arm, "").match(new RegExp(`^    runs-on: \\$\\{\\{ needs\\.identity\\.outputs\\.${output} == 'true' && '([^']+)' \\|\\| 'ubuntu-24\\.04' \\}\\}$`, "m"));
       assert.ok(runner, `${name} ${id} picks a free runner when it builds nothing`);

@@ -206,7 +206,7 @@ jobs:
       BUILD: ${{ needs.identity.outputs.build }}
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: "0"
-    steps: &gpui_steps
+    steps:
       - name: Skip the package build on a regular pull request
         if: env.PACKAGE_BUILD != 'true'
         shell: bash
@@ -230,22 +230,20 @@ jobs:
         if: env.PACKAGE_BUILD == 'true'
         with:
           node-version: 24
-      - name: Check GPUI layout and installer refusals
-        if: env.PACKAGE_BUILD == 'true' && env.SLUG == 'x64'
+      - name: Run Windows script tests
+        if: env.PACKAGE_BUILD == 'true'
         shell: pwsh
-        run: scripts/windows/gpui-layout.test.ps1
-      - name: Check the PE import reader
-        if: env.PACKAGE_BUILD == 'true' && env.SLUG == 'x64'
-        shell: pwsh
-        run: scripts/windows/pe-imports.test.ps1
-      - name: Check how the installer picks its Inno Setup compiler
-        if: env.PACKAGE_BUILD == 'true' && env.SLUG == 'x64'
-        shell: pwsh
-        run: scripts/windows/inno-compiler.test.ps1
-      - name: Check the Windows update verifier script
-        if: env.PACKAGE_BUILD == 'true' && env.SLUG == 'x64'
-        shell: pwsh
-        run: scripts/windows/update-verify.test.ps1
+        run: |
+          foreach ($test in @(
+            "scripts/windows/gpui-layout.test.ps1",
+            "scripts/windows/pe-imports.test.ps1",
+            "scripts/windows/inno-compiler.test.ps1",
+            "scripts/windows/update-verify.test.ps1"
+          )) {
+            $global:LASTEXITCODE = 0
+            & $test
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - id: ubo
         if: env.PACKAGE_BUILD == 'true'
         uses: ./.github/actions/ubo
@@ -331,46 +329,58 @@ jobs:
         if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
         shell: pwsh
         run: scripts/windows/dependency-check.ps1 -App "${{ runner.temp }}/ArdiaGPUI"
-      - name: Smoke test GPUI on Windows
-        id: smoke
-        if: ${{ !cancelled() && steps.assemble.outcome == 'success' && env.SMOKE == 'true' }}
-        timeout-minutes: 10
-        shell: pwsh
-        run: |
-          $code = 1
-          try {
-            scripts/windows/smoke-gpui.ps1 -App "${{ runner.temp }}/ArdiaGPUI" -Out "${{ runner.temp }}/smoke-gpui" -ExpectedVersion $env:VERSION
-            $code = $LASTEXITCODE
-          } finally {
-            if (Test-Path "${{ runner.temp }}/smoke-gpui/smoke-gpui.md") { Get-Content "${{ runner.temp }}/smoke-gpui/smoke-gpui.md" >> $env:GITHUB_STEP_SUMMARY }
-          }
-          exit $code
-      - name: Peek opens from real Shift and Alt clicks on Windows
-        if: ${{ !cancelled() && steps.assemble.outcome == 'success' && env.SMOKE == 'true' }}
-        timeout-minutes: 10
-        shell: pwsh
-        run: |
-          $code = 1
-          try {
-            scripts/windows/peek-clicks-gpui.ps1 -App "${{ runner.temp }}/ArdiaGPUI" -Out "${{ runner.temp }}/peek-clicks"
-            $code = $LASTEXITCODE
-          } finally {
-            if (Test-Path "${{ runner.temp }}/peek-clicks/peek-clicks.md") { Get-Content "${{ runner.temp }}/peek-clicks/peek-clicks.md" >> $env:GITHUB_STEP_SUMMARY }
-          }
-          exit $code
-      - name: Make the GPUI installer
+      - name: Smoke test, Peek clicks and package GPUI installer
         id: installer
-        if: ${{ !cancelled() && steps.assemble.outcome == 'success' && env.FULL == 'true' }}
+        if: ${{ !cancelled() && steps.assemble.outcome == 'success' && (env.SMOKE == 'true' || env.FULL == 'true') }}
+        timeout-minutes: 30
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
-          $installerParams = @{ Source = "${{ runner.temp }}/ArdiaGPUI"; Out = "${{ runner.temp }}/installer-gpui"; Cpu = $env:SLUG; Version = $env:VERSION }
-          if (-not $env:RELEASE_VERSION) { $installerParams.FastCompression = $true }
-          scripts/windows/make-installer.ps1 @installerParams
+          $installerProc = $null
+          $installerOut = Join-Path $env:RUNNER_TEMP "installer-build.out.log"
+          $installerErr = Join-Path $env:RUNNER_TEMP "installer-build.err.log"
+          $smokeCode = 0
+          $peekCode = 0
+          $installerCode = 0
+          if ($env:FULL -eq "true") {
+            $installerArgs = @("-NoProfile", "-File", "scripts/windows/make-installer.ps1", "-Source", "${{ runner.temp }}/ArdiaGPUI", "-Out", "${{ runner.temp }}/installer-gpui", "-Cpu", $env:SLUG, "-Version", $env:VERSION)
+            if (-not $env:RELEASE_VERSION) { $installerArgs += "-FastCompression" }
+            $installerProc = Start-Process -FilePath "pwsh" -ArgumentList $installerArgs -NoNewWindow -PassThru -RedirectStandardOutput $installerOut -RedirectStandardError $installerErr
+          }
+          try {
+            if ($env:SMOKE -eq "true") {
+              try {
+                scripts/windows/smoke-gpui.ps1 -App "${{ runner.temp }}/ArdiaGPUI" -Out "${{ runner.temp }}/smoke-gpui" -ExpectedVersion $env:VERSION
+                $smokeCode = $LASTEXITCODE
+              } finally {
+                if (Test-Path "${{ runner.temp }}/smoke-gpui/smoke-gpui.md") { Get-Content "${{ runner.temp }}/smoke-gpui/smoke-gpui.md" >> $env:GITHUB_STEP_SUMMARY }
+              }
+              if ($smokeCode -eq 0) {
+                try {
+                  scripts/windows/peek-clicks-gpui.ps1 -App "${{ runner.temp }}/ArdiaGPUI" -Out "${{ runner.temp }}/peek-clicks"
+                  $peekCode = $LASTEXITCODE
+                } finally {
+                  if (Test-Path "${{ runner.temp }}/peek-clicks/peek-clicks.md") { Get-Content "${{ runner.temp }}/peek-clicks/peek-clicks.md" >> $env:GITHUB_STEP_SUMMARY }
+                }
+              }
+            }
+          } finally {
+            if ($installerProc) {
+              $installerProc.WaitForExit()
+              $installerCode = $installerProc.ExitCode
+              Write-Host "::group::Make the GPUI installer"
+              if (Test-Path $installerOut) { Get-Content $installerOut }
+              if (Test-Path $installerErr) { Get-Content $installerErr }
+              Write-Host "::endgroup::"
+            }
+          }
+          if ($smokeCode -ne 0) { exit $smokeCode }
+          if ($peekCode -ne 0) { exit $peekCode }
+          if ($installerCode -ne 0) { exit $installerCode }
       - name: Install and uninstall the GPUI build
         id: installer-check
-        if: ${{ !cancelled() && steps.installer.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' && env.FULL == 'true' }}
         shell: pwsh
         run: scripts/windows/installer-check.ps1 -Setup "${{ runner.temp }}/installer-gpui/Ardia-Setup-$env:SLUG.exe"
       - name: Name release files
@@ -436,22 +446,226 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  gpui-arm64:
-    name: Windows GPUI (arm64)
+  gpui-arm64-build:
+    name: Windows GPUI (arm64 build)
     needs: [gate, identity]
     if: ${{ !cancelled() && needs.identity.result == 'success' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    runs-on: ${{ needs.identity.outputs.arm64_build == 'true' && 'windows-11-arm' || 'ubuntu-24.04' }}
+    runs-on: ${{ needs.identity.outputs.arm64_build == 'true' && 'blacksmith-16vcpu-windows-2025' || 'ubuntu-24.04' }}
     timeout-minutes: 90
     permissions:
       contents: read
+    outputs:
+      staged: ${{ steps.installer.outcome == 'success' && 'true' || 'false' }}
     env:
       SLUG: arm64
       TARGET: aarch64-pc-windows-msvc
-      SMOKE: "false"
       FULL: ${{ needs.identity.outputs.full }}
       PACKAGE_BUILD: ${{ needs.identity.outputs.arm64_build }}
       VERSION: ${{ needs.identity.outputs.version }}
       BUILD: ${{ needs.identity.outputs.build }}
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: "0"
-    steps: *gpui_steps
+    steps:
+      - name: Skip the package build on a regular pull request
+        if: env.PACKAGE_BUILD != 'true'
+        shell: bash
+        run: |
+          echo "::notice::Windows GPUI (arm64) skips pull requests without the full-ci label. Main, releases and the full-ci label build Windows Arm64."
+      - name: Line endings as committed
+        if: env.PACKAGE_BUILD == 'true'
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: env.PACKAGE_BUILD == 'true'
+        with:
+          persist-credentials: false
+      - id: ubo
+        if: env.PACKAGE_BUILD == 'true'
+        uses: ./.github/actions/ubo
+        with:
+          out_dir: ${{ runner.temp }}/gpui-ubo
+      - id: env
+        if: env.PACKAGE_BUILD == 'true'
+        uses: ./.github/actions/rust-env
+        with:
+          cache_prefix: gpui-win-app-v3-arm64
+          lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          cache_path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          target: aarch64-pc-windows-msvc
+          use_lld: "true"
+      - id: verify-cache
+        if: env.PACKAGE_BUILD == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: packages/core-rs/target
+          key: gpui-win-verify-v1-arm64-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
+          restore-keys: gpui-win-verify-v1-arm64-
+      - name: Ensure MSVC ARM64 toolchain and redist
+        if: env.PACKAGE_BUILD == 'true'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -property installationPath
+          if (-not $vs) { throw "vswhere found no Visual Studio installation" }
+          $armLib = Get-ChildItem -Path (Join-Path $vs "VC\Tools\MSVC") -Filter "libcmt.lib" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match '\\lib\\arm64\\libcmt\.lib$' } | Select-Object -First 1
+          $armRedist = Get-ChildItem -Path (Join-Path $vs "VC\Redist\MSVC") -Filter "vcruntime140.dll" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match '\\arm64\\' } | Select-Object -First 1
+          if (-not $armLib -or -not $armRedist) {
+            $installer = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vs_installer.exe"
+            Write-Host "Installing MSVC ARM64 cross-build tools and redist into $vs"
+            & $installer modify --installPath $vs --add Microsoft.VisualStudio.Component.VC.Tools.ARM64 --add Microsoft.VisualStudio.Component.VC.Redist.14.Latest --quiet --norestart --wait
+            if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) { throw "vs_installer exited with $LASTEXITCODE" }
+            $global:LASTEXITCODE = 0
+          }
+      - name: Build ArdiaApp.dll, update verifier and fetch engine
+        id: build
+        if: env.PACKAGE_BUILD == 'true'
+        shell: bash
+        env:
+          ARDIA_RELEASE_VERSION: ${{ env.VERSION }}
+          GH_TOKEN: ${{ github.token }}
+          FETCH_ENGINE: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/win-build"
+          mkdir -p "$work"
+          cargo build --locked --release -p ardia-app-host --target "$TARGET" >"$work/app.log" 2>&1 &
+          app_pid=$!
+          pwsh -NoProfile -File scripts/windows/update-verify.ps1 -Cpu "$SLUG" -Out "$RUNNER_TEMP/update-verify" >"$work/verify.log" 2>&1 &
+          verify_pid=$!
+          engine_pid=""
+          if [ "$FETCH_ENGINE" = true ]; then
+            pwsh -NoProfile -File scripts/windows/fetch-engine.ps1 -Cpu "$SLUG" -Out "$RUNNER_TEMP/engine" >"$work/engine.log" 2>&1 &
+            engine_pid=$!
+          fi
+          failed=0
+          for entry in "app:$app_pid" "verify:$verify_pid"; do
+            name=${entry%%:*}
+            pid=${entry#*:}
+            rc=0
+            wait "$pid" || rc=$?
+            echo "::group::$name"
+            cat "$work/$name.log"
+            echo "::endgroup::"
+            [ "$rc" = 0 ] || failed=1
+          done
+          engine_ok=false
+          if [ -n "$engine_pid" ]; then
+            rc=0
+            wait "$engine_pid" || rc=$?
+            echo "::group::engine"
+            cat "$work/engine.log"
+            echo "::endgroup::"
+            if [ "$rc" = 0 ]; then engine_ok=true; else failed=1; fi
+          fi
+          echo "engine_ok=$engine_ok" >> "$GITHUB_OUTPUT"
+          [ "$failed" = 0 ]
+      - name: Assemble the shippable GPUI Windows app
+        id: assemble
+        if: ${{ !cancelled() && steps.build.outputs.engine_ok == 'true' }}
+        shell: pwsh
+        run: scripts/windows/assemble-gpui.ps1 -Engine "${{ runner.temp }}/engine" -AppDll "target/$env:TARGET/release/ardia_app_host.dll" -UboDir "${{ steps.ubo.outputs.ext_dir }}" -UpdateVerify "${{ runner.temp }}/update-verify/ardia-update-verify.exe" -Out "${{ runner.temp }}/ArdiaGPUI" -Shippable -Version $env:VERSION -Build $env:BUILD
+      - name: Verify every DLL dependency
+        if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
+        shell: pwsh
+        run: scripts/windows/dependency-check.ps1 -App "${{ runner.temp }}/ArdiaGPUI"
+      - name: Make the GPUI installer
+        id: installer
+        if: ${{ !cancelled() && steps.assemble.outcome == 'success' && env.FULL == 'true' }}
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          $installerParams = @{ Source = "${{ runner.temp }}/ArdiaGPUI"; Out = "${{ runner.temp }}/installer-gpui"; Cpu = $env:SLUG; Version = $env:VERSION }
+          if (-not $env:RELEASE_VERSION) { $installerParams.FastCompression = $true }
+          scripts/windows/make-installer.ps1 @installerParams
+      - uses: ./.github/actions/rust-cache-save
+        if: env.PACKAGE_BUILD == 'true'
+        with:
+          key_prefix: ${{ steps.env.outputs.key_prefix }}
+          lock: ${{ steps.env.outputs.lock }}
+          save: ${{ steps.env.outputs.save }}
+          main_scope: ${{ steps.env.outputs.main_scope }}
+          cache_path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+      - if: ${{ success() && steps.verify-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: packages/core-rs/target
+          key: gpui-win-verify-v1-arm64-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
+      - if: ${{ success() && steps.installer.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-arm64-staged
+          path: |
+            ${{ runner.temp }}/installer-gpui/Ardia-Setup-arm64.exe
+            ${{ runner.temp }}/ArdiaGPUI/Ardia.build.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  gpui-arm64:
+    name: Windows GPUI (arm64)
+    needs: [gate, identity, gpui-arm64-build]
+    if: ${{ !cancelled() && needs.identity.result == 'success' && needs.gpui-arm64-build.result == 'success' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    runs-on: ${{ needs.identity.outputs.arm64_build == 'true' && 'windows-11-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      SLUG: arm64
+      FULL: ${{ needs.identity.outputs.full }}
+      PACKAGE_BUILD: ${{ needs.identity.outputs.arm64_build }}
+      STAGED: ${{ needs.gpui-arm64-build.outputs.staged }}
+      VERSION: ${{ needs.identity.outputs.version }}
+      BUILD: ${{ needs.identity.outputs.build }}
+    steps:
+      - name: Skip the package build on a regular pull request
+        if: env.PACKAGE_BUILD != 'true'
+        shell: bash
+        run: |
+          echo "::notice::Windows GPUI (arm64) skips pull requests without the full-ci label. Main, releases and the full-ci label build Windows Arm64."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: env.PACKAGE_BUILD == 'true' && env.STAGED == 'true'
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/windows
+      - if: env.PACKAGE_BUILD == 'true' && env.STAGED == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-arm64-staged
+          path: ${{ runner.temp }}/arm64-staged
+      - name: Install and uninstall the GPUI build
+        id: installer-check
+        if: env.PACKAGE_BUILD == 'true' && env.STAGED == 'true'
+        shell: pwsh
+        run: scripts/windows/installer-check.ps1 -Setup "${{ runner.temp }}/arm64-staged/installer-gpui/Ardia-Setup-arm64.exe"
+      - name: Name release files
+        id: release-files
+        if: ${{ success() && steps.installer-check.outcome == 'success' }}
+        shell: pwsh
+        run: scripts/windows/release-files.ps1 -Installer "${{ runner.temp }}/arm64-staged/installer-gpui" -Identity "${{ runner.temp }}/arm64-staged/ArdiaGPUI/Ardia.build.json" -Cpu arm64 -Out "${{ runner.temp }}/release"
+      - if: ${{ success() && steps.installer-check.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Ardia-Setup-arm64
+          path: ${{ runner.temp }}/arm64-staged/installer-gpui
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 14
+      - if: ${{ inputs.version && steps.release-files.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-release-arm64
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

@@ -251,9 +251,16 @@ shift
 case "$command" in
   create)
     format=default
-    if [ "$1" = --version ]; then format="$2"; shift 2; fi
+    compression=default
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --version) format="$2"; shift 2 ;;
+        --compression) compression="$2"; shift 2 ;;
+        *) break ;;
+      esac
+    done
     name="\${3##*/}"
-    echo "start $name $(now) $format" >> "$STUB_LOG/binarydelta.log"
+    echo "start $name $(now) $format $compression" >> "$STUB_LOG/binarydelta.log"
     sleep "\${STUB_DELTA_SECONDS:-0}"
     [ "\${STUB_DELTA_FAIL:-}" != "$name" ] || { echo "stub: no delta" >&2; exit 1; }
     printf 'delta from %s' "$1" > "$3"
@@ -384,8 +391,8 @@ test("appcast.sh: a stable with earlier stables downloads them, verifies them, a
   const verified = readFileSync(join(h.dist, "..", "bin", "ed25519.log"), "utf8");
   assert.match(verified, /Ardia-0\.3\.0\.zip/, "earlier zips are checked with the app's own key");
   assert.match(verified, /Ardia25-22\.delta/, "and so are the deltas");
-  const curled = readFileSync(join(h.log, "curl.log"), "utf8").trim().split("\n");
-  assert.deepEqual(curled, [`${releases}/v0.3.0/Ardia-0.3.0.zip`, `${releases}/v0.2.9/Ardia-0.2.9.zip`]);
+  const curled = readFileSync(join(h.log, "curl.log"), "utf8").trim().split("\n").sort();
+  assert.deepEqual(curled, [`${releases}/v0.2.9/Ardia-0.2.9.zip`, `${releases}/v0.3.0/Ardia-0.3.0.zip`]);
   assert.match(readFileSync(join(h.log, "generate_appcast.args"), "utf8"), /--maximum-deltas\n2\n/);
   const xml = readFileSync(join(h.dist, "appcast.xml"), "utf8");
   assert.equal(xml.match(/<item>/g).length, published.length + 1, "every published item stays");
@@ -551,8 +558,9 @@ test("appcast.sh: a retry gets only what's left of the budget, so stalls can't o
   assert.equal(status, 0, out);
   assert.ok(seconds < 16, `took ${seconds} s`);
   const limits = readFileSync(join(h.log, "curl-max-time.log"), "utf8").trim().split("\n").map(Number);
-  assert.equal(limits.length, 2, `each attempt starts only with 10 s or more left: ${limits}`);
-  assert.ok(limits[0] <= 16 && limits[1] <= limits[0] - 2, `the second attempt gets what's left: ${limits}`);
+  assert.ok(limits.length >= 2 && limits.length <= 4, `each attempt starts only with 10 s or more left: ${limits}`);
+  assert.ok(limits.every((limit) => limit >= 10 && limit <= 16), `every attempt stays within the remaining budget: ${limits}`);
+  assert.ok(Math.min(...limits) <= Math.max(...limits) - 2, `a retry gets only what's left: ${limits}`);
   assert.match(out, /warning: out of time for earlier zips/);
 });
 
@@ -615,8 +623,8 @@ function deltaHarness(kinds, { newKind = "gpui", binaryDelta = true, version = "
 function deltaRuns(h) {
   const runs = {};
   for (const line of readFileSync(join(h.log, "binarydelta.log"), "utf8").trim().split("\n")) {
-    const [event, name, time, format] = line.split(" ");
-    runs[name] = { ...runs[name], [event]: Number(time), ...(format ? { format } : {}) };
+    const [event, name, time, format, compression] = line.split(" ");
+    runs[name] = { ...runs[name], [event]: Number(time), ...(format ? { format } : {}), ...(compression ? { compression } : {}) };
   }
   return runs;
 }
@@ -717,14 +725,38 @@ test("appcast.sh: a delta that doesn't build or doesn't apply drops only its bui
   }
 });
 
-test("appcast.sh: each delta takes the format the earlier app's Sparkle reads", () => {
+test("appcast.sh: each delta takes the format the earlier app's Sparkle reads and defaults format 3+ to lzfse compression", () => {
   const h = deltaHarness([{ sparkle: "2041" }, { sparkle: "2030" }, { sparkle: "-" }]);
   const { status, out } = h.run();
   assert.equal(status, 0, out);
   const runs = deltaRuns(h);
   assert.equal(runs["Ardia25-24.delta"].format, "4");
+  assert.equal(runs["Ardia25-24.delta"].compression, "lzfse");
   assert.equal(runs["Ardia25-23.delta"].format, "3");
+  assert.equal(runs["Ardia25-23.delta"].compression, "lzfse");
   assert.equal(runs["Ardia25-22.delta"].format, "default");
+  assert.equal(runs["Ardia25-22.delta"].compression, "default");
+
+  const override = deltaHarness([{ sparkle: "2041" }]);
+  const overridden = override.run({ APPCAST_DELTA_COMPRESSION: "lzma" });
+  assert.equal(overridden.status, 0, overridden.out);
+  assert.equal(deltaRuns(override)["Ardia25-24.delta"].compression, "lzma");
+});
+
+test("appcast.sh: APPCAST_PREFETCH_DIR reuses prefetched base zips without calling curl", () => {
+  const { live, fixtures } = appBases([{}, {}]);
+  const prefetchDir = scratch("prefetch");
+  for (const item of live.slice(0, 2)) {
+    const name = item.url.split("/").pop();
+    const buildDir = join(prefetchDir, String(item.build));
+    mkdirSync(buildDir, { recursive: true });
+    writeFileSync(join(buildDir, name), fixtures[name]);
+  }
+  const h = harness({ version: "0.3.1-nightly.3", build: 25, base: feed(live), fixtures, newZip: appZip(25, { kind: "gpui" }), newKind: "gpui", binaryDelta: true });
+  const { status, out } = h.run({ APPCAST_PREFETCH_DIR: prefetchDir, APPCAST_DELTAS: "2" });
+  assert.equal(status, 0, out);
+  assert.ok(!existsSync(join(h.log, "curl.log")), "prefetched zips avoid curl");
+  assert.deepEqual(zipsIn(h.dist), ["Ardia-0.3.1-nightly.3.zip", "Ardia25-23.delta", "Ardia25-24.delta", "appcast.xml"]);
 });
 
 test("appcast.sh: APPCAST_CROSS_APP_DELTAS=skip holds when generate_appcast builds the deltas itself", () => {

@@ -382,10 +382,13 @@ test("without GPUI_SMOKE_PLAN each check runs the real tool with the smoke's own
   const result = spawnSync("bash", [join(tools, "gpui-smoke.sh"), release("0.2.52", "gpui", { channel: "stable", build: "160" }), "0.2.52"], { encoding: "utf8", env: { ...process.env, GPUI_SMOKE_FEED: feed, GPUI_SMOKE_PLAN: "", UPDATE_TEST_INSTALLED_NAME: "" }, timeout: 120_000 });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.doesNotMatch(result.stdout, /^PLAN/m);
-  assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), [
+  const calls = readFileSync(log, "utf8").trim().split("\n");
+  assert.deepEqual(calls.slice(0, 3).sort(), [
+    "delta-test.sh 0.2.51 dist-0.2.52-gpui-stable 0.2.52 tmp=smoke name=",
     "update-test.sh 0.2.51 0.2.52 appcast.xml 0.2.52 tmp=smoke name=Ardia.app",
     "update-test.sh 0.2.51 0.2.52 appcast.xml 0.2.52 tmp=smoke name=Netnyahoo.app",
-    "delta-test.sh 0.2.51 dist-0.2.52-gpui-stable 0.2.52 tmp=smoke name=",
+  ]);
+  assert.deepEqual(calls.slice(3), [
     "update-test.sh 0.2.50 0.2.52 appcast.xml 0.2.52 tmp=smoke name=Ardia.app",
     "carryover.sh 0.2.51 0.2.52 --gpui-update tmp=smoke name=",
     "carryover.sh 0.2.50 0.2.52 --gpui tmp=smoke name=",
