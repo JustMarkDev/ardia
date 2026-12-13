@@ -22,8 +22,12 @@ impl CommitRequest {
         self.require_presentation
     }
 
-    pub(super) fn request(&mut self) -> bool {
+    pub(super) fn require_next_frame(&mut self) {
         self.require_presentation = true;
+    }
+
+    pub(super) fn request(&mut self) -> bool {
+        self.require_next_frame();
         self.display()
     }
 
@@ -36,6 +40,10 @@ impl CommitRequest {
         if self.require_presentation {
             self.yield_until = Some(until);
         }
+    }
+
+    pub(super) fn take_for_layer(&mut self, acquisition_pending: bool) -> bool {
+        !acquisition_pending && self.take()
     }
 
     pub(super) fn take(&mut self) -> bool {
@@ -77,6 +85,18 @@ mod tests {
     use super::*;
 
     const YIELD: Duration = Duration::from_millis(7);
+
+    #[test]
+    fn an_unpark_without_a_drawable_waits_for_a_native_frame_without_forcing_a_commit() {
+        let mut commit = CommitRequest::default();
+        commit.require_next_frame();
+        assert_eq!(
+            commit.before_waiting(false, Instant::now()),
+            BeforeWaiting::Idle
+        );
+        assert!(commit.take());
+        assert!(!commit.take());
+    }
 
     #[test]
     fn a_nested_run_loop_cannot_commit_during_layout_or_display() {

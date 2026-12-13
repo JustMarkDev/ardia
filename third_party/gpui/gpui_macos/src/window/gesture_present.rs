@@ -16,7 +16,7 @@ use gpui::{
     DispatchEventResult, FrameRequestSource, PlatformFrameSignal, PlatformInput,
     RequestFrameOptions,
 };
-use objc2::{Message, msg_send, runtime::AnyObject};
+use objc2::{msg_send, runtime::AnyObject};
 use objc2_app_kit::{NSEventPhase, NSEventType};
 use parking_lot::{Mutex, MutexGuard};
 use std::{rc::Rc, sync::atomic::Ordering};
@@ -132,21 +132,11 @@ pub(super) fn refresh_interval(state: &MacWindowState) -> f64 {
 
 fn draw(window_state: &Rc<Mutex<MacWindowState>>, metal_frames: &MetalFrames) {
     let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
-    let drawable = frame_drawable::with_unlocked(
-        window_state,
-        |state| {
-            if state.closed.load(Ordering::Acquire)
-                || state.keeps_drawables_parked()
-                || !state.deferred_presents.is_empty()
-            {
-                return None;
-            }
-            state.request_frame_callback.as_ref()?;
-            state.renderer.layer().map(|layer| layer.retain())
-        },
-        |layer| layer.nextDrawable(),
-    );
-    let Some(Some(drawable)) = drawable else {
+    let Some(drawable) = frame_drawable::immediate(window_state, |state| {
+        !state.closed.load(Ordering::Acquire)
+            && !state.keeps_drawables_parked()
+            && state.deferred_presents.is_empty()
+    }) else {
         return;
     };
     let mut lock = window_state.lock();

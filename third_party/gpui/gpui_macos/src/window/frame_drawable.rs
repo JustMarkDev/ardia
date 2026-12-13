@@ -5,9 +5,18 @@
 //! the lock and would otherwise fail for as long as it blocks.
 
 use super::{MacWindowState, renderer::Renderer};
+use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use objc2::{Message, rc::Retained, runtime::ProtocolObject};
-use objc2_quartz_core::CAMetalDrawable;
+use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use parking_lot::Mutex;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::Duration,
+};
 
 pub(super) type Drawable = Retained<ProtocolObject<dyn CAMetalDrawable>>;
 
@@ -23,13 +32,88 @@ pub(super) enum FrameDrawable {
 
 /// Runs `prepare` with `state` locked and then `acquire` with it unlocked.
 /// Returns `None` when `prepare` does.
-pub(super) fn with_unlocked<S, L, R>(
+fn with_unlocked<S, L, R>(
     state: &Mutex<S>,
     prepare: impl FnOnce(&mut S) -> Option<L>,
-    acquire: impl FnOnce(L) -> R,
+    acquire: impl FnOnce(L) -> Option<R>,
 ) -> Option<R> {
     let prepared = prepare(&mut state.lock())?;
-    Some(acquire(prepared))
+    acquire(prepared)
+}
+
+const IMMEDIATE_DRAWABLE_WAIT: Duration = Duration::from_millis(17);
+
+#[derive(Clone, Default)]
+pub(super) struct Acquisition {
+    pending: Arc<AtomicBool>,
+}
+
+struct LayerRequest(Retained<CAMetalLayer>);
+struct Acquired(Option<Drawable>);
+
+unsafe impl Send for LayerRequest {}
+unsafe impl Send for Acquired {}
+
+impl LayerRequest {
+    fn acquire(self) -> Acquired {
+        objc2::rc::autoreleasepool(|_| Acquired(self.0.nextDrawable()))
+    }
+}
+
+impl Acquisition {
+    pub(super) fn is_pending(&self) -> bool {
+        self.pending.load(Ordering::Acquire)
+    }
+
+    pub(super) fn acquire(
+        &self,
+        layer: Retained<CAMetalLayer>,
+        wait: Duration,
+    ) -> Option<Drawable> {
+        let request = LayerRequest(layer);
+        self.run(wait, move || request.acquire())?.0
+    }
+
+    fn run<T: Send + 'static>(
+        &self,
+        wait: Duration,
+        acquire: impl FnOnce() -> T + Send + 'static,
+    ) -> Option<T> {
+        if self.pending.swap(true, Ordering::AcqRel) {
+            return None;
+        }
+        let pending = self.pending.clone();
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let queue = DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
+            DispatchQoS::UserInteractive,
+        ));
+        queue.exec_async(move || {
+            let result = acquire();
+            pending.store(false, Ordering::Release);
+            let _ = sender.send(result);
+        });
+        receiver.recv_timeout(wait).ok()
+    }
+}
+
+pub(super) fn immediate(
+    window_state: &Mutex<MacWindowState>,
+    prepare: impl FnOnce(&mut MacWindowState) -> bool,
+) -> Option<Drawable> {
+    with_unlocked(
+        window_state,
+        |state| {
+            state.request_frame_callback.as_ref()?;
+            if !prepare(state) || state.deferred_presents.len() >= MAX_DEFERRED_DRAWABLES {
+                return None;
+            }
+            Some((
+                state.drawable_acquisition.clone(),
+                state.renderer.layer()?.retain(),
+            ))
+        },
+        |(acquisition, layer)| acquisition.acquire(layer, IMMEDIATE_DRAWABLE_WAIT),
+    )
 }
 
 const MAX_DEFERRED_DRAWABLES: usize = 3;
@@ -37,7 +121,7 @@ const MAX_DEFERRED_DRAWABLES: usize = 3;
 enum DrawableNeed {
     Supplied,
     Unavailable,
-    Acquire(Retained<objc2_quartz_core::CAMetalLayer>),
+    Acquire(Retained<CAMetalLayer>),
 }
 
 pub(super) fn next_drawable(window_state: &Mutex<MacWindowState>) -> FrameDrawable {
@@ -45,7 +129,8 @@ pub(super) fn next_drawable(window_state: &Mutex<MacWindowState>) -> FrameDrawab
         let state = window_state.lock();
         if state.renderer.is_display_link_attached() {
             DrawableNeed::Supplied
-        } else if state.deferred_presents.len() >= MAX_DEFERRED_DRAWABLES
+        } else if state.drawable_acquisition.is_pending()
+            || state.deferred_presents.len() >= MAX_DEFERRED_DRAWABLES
             || (state.in_frame_callback && !state.deferred_presents.is_empty())
         {
             DrawableNeed::Unavailable
@@ -82,6 +167,68 @@ mod tests {
     use super::*;
 
     #[test]
+    fn acquisition_never_runs_on_the_calling_thread() {
+        let caller = std::thread::current().id();
+        let (sender, receiver) = mpsc::channel();
+        Acquisition::default().run(Duration::ZERO, move || {
+            sender.send(std::thread::current().id()).unwrap();
+        });
+        assert_ne!(receiver.recv().unwrap(), caller);
+    }
+
+    fn pending_acquisition() -> (Acquisition, mpsc::Sender<()>, mpsc::Receiver<()>) {
+        let acquisition = Acquisition::default();
+        let (release, wait) = mpsc::channel();
+        let (late, dropped) = mpsc::channel::<()>();
+        let result = acquisition.run(Duration::ZERO, move || {
+            wait.recv().unwrap();
+            late
+        });
+        assert!(result.is_none());
+        (acquisition, release, dropped)
+    }
+
+    #[test]
+    fn a_missed_deadline_does_not_queue_more_acquisitions_or_reuse_a_late_drawable() {
+        let (acquisition, release, dropped) = pending_acquisition();
+        assert!(acquisition.run(Duration::from_secs(5), || 1).is_none());
+        release.send(()).unwrap();
+        assert!(dropped.recv().is_err());
+        assert_eq!(acquisition.run(Duration::from_secs(5), || 2), Some(2));
+    }
+
+    #[test]
+    fn an_idle_display_link_presents_after_a_restore_outlasts_all_retries() {
+        use super::super::{PRESENT_RETRIES, commit_request::CommitRequest};
+
+        let (acquisition, release, dropped) = pending_acquisition();
+
+        let mut commit = CommitRequest::default();
+        commit.require_next_frame();
+        let mut needs_present = false;
+        let mut failures = 0;
+        let mut tick = || {
+            let pending = acquisition.is_pending();
+            if !commit.take_for_layer(pending) && !needs_present {
+                return false;
+            }
+            if pending {
+                failures += 1;
+            }
+            needs_present = pending && failures <= PRESENT_RETRIES;
+            !pending
+        };
+        for _ in 0..PRESENT_RETRIES + 3 {
+            assert!(!tick());
+        }
+        release.send(()).unwrap();
+        assert!(dropped.recv().is_err());
+        assert!(tick(), "the first free tick must present without new input");
+        assert!(!tick(), "the restore is satisfied once");
+        assert_eq!(failures, 0);
+    }
+
+    #[test]
     fn the_drawable_is_acquired_with_the_lock_released() {
         let state = Mutex::new(1);
         let acquired = with_unlocked(
@@ -95,7 +242,7 @@ mod tests {
                     state.try_lock().is_some(),
                     "acquiring must not hold the lock"
                 );
-                prepared * 10
+                Some(prepared * 10)
             },
         );
         assert_eq!(acquired, Some(20));
@@ -104,7 +251,7 @@ mod tests {
     #[test]
     fn nothing_is_acquired_when_preparation_declines() {
         let state = Mutex::new(());
-        let acquired = with_unlocked(&state, |_| None::<()>, |_| unreachable!());
+        let acquired: Option<()> = with_unlocked(&state, |_| None::<()>, |_| unreachable!());
         assert_eq!(acquired, None);
     }
 }

@@ -186,6 +186,7 @@ fn area(size: Size<DevicePixels>) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use objc2::Message;
 
     fn device_size(width: i32, height: i32) -> Size<DevicePixels> {
         size(DevicePixels(width), DevicePixels(height))
@@ -256,7 +257,12 @@ mod tests {
 
         assert!(unpark_layer(&mut parking, &mut renderer));
         assert_eq!(layer_size(&renderer), device_size(640, 400));
-        let drawable = renderer.layer().unwrap().nextDrawable().unwrap();
+        let drawable = super::super::frame_drawable::Acquisition::default()
+            .acquire(
+                renderer.layer().unwrap().retain(),
+                std::time::Duration::from_secs(5),
+            )
+            .unwrap();
         let texture = objc2_quartz_core::CAMetalDrawable::texture(&*drawable);
         assert_eq!(
             (

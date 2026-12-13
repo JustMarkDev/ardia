@@ -701,6 +701,7 @@ pub(crate) struct MacWindowState {
     pub(crate) renderer: renderer::Renderer,
     instance_buffer_pool: renderer::Context,
     drawable_parking: drawable_parking::DrawableParking,
+    drawable_acquisition: frame_drawable::Acquisition,
     idle_park_scheduled: bool,
     last_frame_at: std::time::Instant,
     first_frame: first_frame::FirstFrame,
@@ -1518,6 +1519,7 @@ impl MacWindow {
                 renderer,
                 instance_buffer_pool: renderer_context,
                 drawable_parking,
+                drawable_acquisition: frame_drawable::Acquisition::default(),
                 idle_park_scheduled: false,
                 last_frame_at: std::time::Instant::now(),
                 first_frame: first_frame::FirstFrame::from_env(),
@@ -4565,20 +4567,25 @@ extern "C" fn window_did_change_occlusion_state(this: &AnyObject, _: Sel, _: *mu
 /// the screen together instead of showing a stretched or empty layer.
 fn present_unparked_frame(window_state: &Rc<Mutex<MacWindowState>>) {
     let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
-    let mut lock = window_state.lock();
-    if layout_writes::in_layout_or_display_callback() {
-        if lock.commit_request.request() {
-            drop(lock);
-            schedule_commit_display(window_state);
+    let drawable = frame_drawable::immediate(window_state, |state| {
+        if layout_writes::in_layout_or_display_callback() {
+            return false;
         }
+        state.stop_display_link();
+        true
+    });
+    let mut lock = window_state.lock();
+    lock.commit_request.take();
+    let Some(drawable) = drawable.filter(|drawable| lock.update_can_draw(drawable)) else {
+        lock.commit_request.require_next_frame();
         return;
-    }
+    };
     let Some(mut callback) = lock.request_frame_callback.take() else {
         return;
     };
-    lock.commit_request.take();
-    lock.stop_display_link();
     lock.renderer.set_presents_with_transaction(true);
+    lock.renderer.set_display_link_attached(true);
+    lock.renderer.set_frame_drawable(Some(drawable));
     drop(lock);
     callback(RequestFrameOptions {
         require_presentation: true,
@@ -4588,6 +4595,7 @@ fn present_unparked_frame(window_state: &Rc<Mutex<MacWindowState>>) {
     });
     let mut lock = window_state.lock();
     lock.request_frame_callback = Some(callback);
+    lock.renderer.set_display_link_attached(false);
     lock.renderer.set_presents_with_transaction(false);
 }
 
@@ -5033,7 +5041,8 @@ fn present_commit_frame(window_state: &Rc<Mutex<MacWindowState>>) {
         return;
     }
     if let Some(mut callback) = lock.request_frame_callback.take() {
-        let requested = lock.commit_request.take();
+        let pending = lock.drawable_acquisition.is_pending();
+        let requested = lock.commit_request.take_for_layer(pending);
         crate::fast::composition::set_presents_with_transaction(&mut lock, true);
         lock.stop_display_link();
         drop(lock);
@@ -5243,7 +5252,8 @@ extern "C" fn step(view: *mut c_void) {
     }
 
     if let Some(mut callback) = lock.request_frame_callback.take() {
-        let requested = lock.commit_request.take();
+        let pending = lock.drawable_acquisition.is_pending();
+        let requested = lock.commit_request.take_for_layer(pending);
         let signal = match &lock.frame_source {
             FrameSource::DisplayLink(Some(frame_source)) => frame_source.take_signal(),
             _ => None,
