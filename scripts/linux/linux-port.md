@@ -1286,9 +1286,10 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
     failed newer download leaves the ready one installable. Nothing installs on
     quit: the password prompt needs the click.
   - **Package-manager installs.** A newer release lights the Update button; clicking it opens the alert with that
-    install's steps, Open Release Page and Later, naming a command only where its channel exists:
-    - Arch: build the new `ardia-bin` source package with `makepkg -si` (`ardia-bin` isn't on the AUR yet, so no AUR
-      helper is named);
+    install's steps and Later. Arch gets View Update Instructions. Other packages get Open Release Page.
+    - Arch opens the [pacman guide](https://ardia.dev/docs/linux#arch-linux). Both repository and manual
+      `ardia-bin` installs have the same marker, so the guide covers setup, system updates and manual builds.
+      On aarch64 the alert points straight to manual builds because the repositories serve only x86_64.
     - `.rpm`: for a stable release, `sudo dnf upgrade ardia` when `/etc/yum.repos.d/ardia.repo` has the repository
       enabled and `sudo zypper update ardia` when `/etc/zypp/repos.d/ardia.repo` does (the `.rpm` installs both; enabled
       means an `[ardia]` section whose `enabled` isn't `0`, `false`, `no` or `off`), each named only for its own file and only where that command is installed (`/usr/bin/dnf`, `/usr/bin/zypper`);
@@ -1300,7 +1301,8 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
     `linux_update_download_failures`, `linux_update_installs`, `linux_update_install_failures`,
     `linux_update_install_password_failures`, `linux_update_install_cancels`, `linux_update_relaunches`,
     `linux_update_offers_<pacman|rpm|flatpak|package>` (counted once the alert with that install's steps has opened,
-    under the consent its check began with), `linux_update_release_page_opens` and `linux_update_notices_dismissed`,
+    under the consent its check began with), `linux_update_arch_instructions_opens`, `linux_update_release_page_opens`
+    and `linux_update_notices_dismissed`,
     plus the Mac's `update_checks_scheduled_*`, `update_button_shown` and `update_button_clicks`. Watch installs against
     downloads, the password failures, and `linux_update_offers_package` for managed installs with no marker.
     `rpm_repo_check` counts repository metadata fetches, which don't confirm an update was installed.

@@ -489,15 +489,17 @@ fn present_with(
     if NOTICE_OPEN.with(Cell::get) {
         return true;
     }
-    let release_page = notice.release_page.clone();
+    let action = notice.action();
+    let url = action.url.to_owned();
+    let count = action.count;
     let answering = carried.clone();
     let answer = Box::new(move |choice: usize| {
         let _counting = answering.enter();
         NOTICE_OPEN.with(|open| open.set(false));
         match choice {
-            0 => match open_page(&release_page) {
-                Ok(()) => ardia_telemetry::counts::count("linux_update_release_page_opens"),
-                Err(problem) => log::warn!("[updater] the release page didn't open: {problem}"),
+            0 => match open_page(&url) {
+                Ok(()) => ardia_telemetry::counts::count(count),
+                Err(problem) => log::warn!("[updater] the update link didn't open: {problem}"),
             },
             _ => ardia_telemetry::counts::count("linux_update_notices_dismissed"),
         }
@@ -668,10 +670,15 @@ mod tests {
                 |_| Ok(()),
                 |_, _| Err(anyhow::anyhow!("no display"))
             ));
-            for choice in [0, 1] {
+            for (manager, choice) in [
+                (PackageManager::Rpm, 0),
+                (PackageManager::Rpm, 1),
+                (PackageManager::Pacman, 0),
+                (PackageManager::Pacman, 1),
+            ] {
                 let opened = opened.clone();
                 assert!(present_with(
-                    notice(Some(PackageManager::Rpm)),
+                    notice(Some(manager)),
                     carried.clone(),
                     move |url| {
                         opened.borrow_mut().push(url.to_owned());
@@ -692,7 +699,13 @@ mod tests {
                 (answers.last_mut().unwrap())(choice);
             }
         });
-        assert_eq!(*opened.borrow(), [kind::release_page("0.2.99")]);
+        assert_eq!(
+            *opened.borrow(),
+            [
+                kind::release_page("0.2.99"),
+                kind::ARCH_INSTRUCTIONS.to_owned()
+            ]
+        );
         let counts = ardia_telemetry::counts::take(consent.as_ref());
         let field = |name: &str| {
             counts
@@ -702,7 +715,13 @@ mod tests {
         };
         assert_eq!(field("linux_update_offers_rpm"), 2, "{counts:?}");
         assert_eq!(field("linux_update_release_page_opens"), 1, "{counts:?}");
-        assert_eq!(field("linux_update_notices_dismissed"), 1, "{counts:?}");
+        assert_eq!(field("linux_update_offers_pacman"), 2, "{counts:?}");
+        assert_eq!(
+            field("linux_update_arch_instructions_opens"),
+            1,
+            "{counts:?}"
+        );
+        assert_eq!(field("linux_update_notices_dismissed"), 2, "{counts:?}");
     }
 
     #[test]
