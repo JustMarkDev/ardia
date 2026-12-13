@@ -2,6 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>ArdiaBuildCommit</key>
+	<string>$(ARDIA_BUILD_COMMIT)</string>
+	<key>ArdiaBuildDirty</key>
+	<string>$(ARDIA_BUILD_DIRTY)</string>
+	<key>ArdiaBuildSource</key>
+	<string>$(ARDIA_BUILD_SOURCE)</string>
 	<key>ArdiaDefaultBrowser</key>
 	<string>$(ARDIA_DEFAULT_BROWSER)</string>
 	<key>ArdiaIdentity</key>

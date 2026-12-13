@@ -185,6 +185,33 @@ Security (every external input is untrusted)
   static codes.
 - Copy Link from a private tab writes a local-only pasteboard item that expires after two minutes.
 
+## Release
+
+The native app ships to the shipping Expo app's App Store record and replaces it in place, so a release build is
+always the replacement identity.
+
+- `Config/release-contract.json` is what existing users depend on: team, bundle ids, products, app group, URL
+  scheme, display names, extension points, background task ids and modes, alternate icon names, widget and control
+  kinds, purpose strings and the keys Apple refuses in a default browser. `retiredFromExpo` lists what the native app
+  drops on purpose.
+- `scripts/release-parity.test.mjs` (Conventions CI, Linux, no Xcode) resolves the generated project's Release
+  settings and plists under `ARDIA_IDENTITY=replacement` and holds them to the contract. While `apps/phone/ios`
+  exists it holds the Expo project to the same contract, and checks that purpose strings, extension `NSExtension`
+  dictionaries, export options and `release-ios` arguments match Expo's. Change the contract only with the owner's
+  agreement: a changed bundle id, app group, scheme, icon name or widget kind strands existing users' data, links,
+  icons or placed widgets.
+- `scripts/release-ios <build> [--version] [--unsigned | --no-upload | --development [--lab]] [--no-default-browser]`
+  takes the Expo script's arguments and runs its checks, plus the identity in every bundle, extension points,
+  background tasks, alternate icons, privacy manifests, per-extension dSYMs and the app group in every signature. It
+  rebuilds the Rust core, requires a clean tree and the generator's project, and stamps `ArdiaBuildCommit`,
+  `ArdiaBuildDirty` and `ArdiaBuildSource`. `--unsigned` needs no Apple account and sends nothing.
+- `ios-release.yml` takes `app: expo | native` (default `expo`) for `dry-run`, `upload` and `device`. `release.yml`
+  passes nothing, so the nightly and stable pipeline keeps archiving Expo until the default changes.
+- Still in `apps/phone` and still read from `apps/phone/ios`: `scripts/asc.mjs` (version pin, first build, next build,
+  preflight, listing, App Review), `scripts/check-privacy-keys`, `Config/release-version`,
+  `Config/first-iphone-only-build`, `Config/TestFlight-WhatToTest.txt` and `store/`. `asc.mjs preflight` checks
+  Expo's Info.plist and privacy manifest. They move here when Expo is deleted.
+
 ## Contracts between modules
 
 - `CoreServices` (`ArdiaShell/Core`): what the shell needs from the core. URL validation and display, tab snapshots
@@ -234,4 +261,11 @@ These are read only when `ArdiaTestBuild` is YES (the Debug configuration). Rele
   over. What iOS does with a request Expo had already scheduled is untested.
 - `mobile-core.yml` builds the app and runs `ArdiaUI` on macOS and `ArdiaRuntime` on an iOS simulator.
 - Intel and `x86_64` simulators are unsupported (arm64 slices only).
+- `release-ios` has not archived a signed build. No native build has gone to App Store Connect, TestFlight or a
+  device. Signing uses the same App IDs and entitlements as Expo, but the provisioning profiles have not been tried
+  with the native binaries.
+- Settings shows `CFBundleShortVersionString (CFBundleVersion)`, not Expo's release label from `ArdiaReleaseVersion`
+  ("Ardia 0.2.47 Nightly 2 (10)").
+- The Search widget's `SearchWidgetConfiguration` moved from the widget extension's module into `ArdiaSystem`.
+  Whether iOS keeps a placed Search widget's settings across the upgrade is untested.
 - Swift releases the recovery phrase and pending sync entropy without wiping the underlying storage.

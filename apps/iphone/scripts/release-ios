@@ -1,0 +1,273 @@
+#!/usr/bin/env bash
+# Archive the native SwiftUI iPhone app for App Store Connect and send it to TestFlight.
+#
+#   apps/iphone/scripts/release-ios <build number> [--version <release version>] [--commit REV] [--no-upload]
+#                                   [--development [--lab]] [--unsigned] [--no-default-browser] [--out <dir>]
+#   apps/iphone/scripts/release-ios -h | --help
+#
+# The native counterpart of apps/phone/scripts/release-ios, with the same arguments, outputs and checks, so
+# ios-release.yml can switch between them with its app input. It builds the replacement identity
+# (ARDIA_IDENTITY=replacement), the one that takes over the shipping Expo app in place: the same App Store record,
+# team, bundle ids, products, app group, URL scheme, extensions and alternate icons. Every one of those comes
+# from apps/iphone/Config/release-contract.json, which release-parity.test.mjs holds the native and Expo projects to.
+#
+# The version scheme is Expo's: the release version is --version (a stable 0.2.47 or a nightly 0.2.47-nightly.2),
+# without it the Mac app's MARKETING_VERSION. An upload takes the iPhone's pinned version,
+# apps/phone/ios/Config/release-version, refuses any other --version, and refuses a build below
+# apps/phone/ios/Config/first-iphone-only-build. The build number must be above the highest App Store Connect holds
+# (apps/phone/scripts/asc.mjs next-build), because the native app uploads to the same record.
+#
+# Everything is native, so the archive builds the checkout. --commit is accepted for the Expo script's sake and must
+# name HEAD. The tree must be clean, untracked files included, because the synchronized groups compile them. The
+# Rust core is rebuilt (scripts/mobile/build-core.sh) and the generated project must match its generator. The app
+# carries ArdiaBuildCommit, ArdiaBuildDirty and ArdiaBuildSource like the Expo stamp.
+#
+# Checks before anything leaves the machine: the identity in every bundle, every bundle id and product, every
+# target's version and build, the release version, the display names, three extensions and their extension
+# points, the URL scheme, the background task ids, the alternate icons, the privacy manifests, the stamp, the lab
+# off, stripped executables, a dSYM matching each executable, the default browser flag, every privacy API having
+# its purpose string (apps/phone/scripts/check-privacy-keys) and, when signed, the app group in every signature
+# and the web-browser entitlement unless --no-default-browser.
+#
+# --unsigned archives without signing and stops after the checks: proof without the Apple account.
+# --no-upload signs the archive and stops: nothing reaches App Store Connect.
+# --development signs and exports a development-signed .ipa for the team's registered iPhones; it never uploads.
+# Its build number may carry a dotted suffix, like 22.140.
+# --lab, with --development only, turns the lab on (ArdiaTestBuild YES).
+# Signing and upload take ASC_KEY (path to the .p8), ASC_KEY_ID and ASC_ISSUER, or the account Xcode is signed
+# in to. Output and logs go to dist/ios-native/<release version>-<build>, or --out.
+# RELEASE_COMPILATION_CACHE_CAS_PATH, when set, turns on Xcode's compilation cache for the archive.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+root="$(cd "$here/../../.." && pwd -P)"
+iphone="$root/apps/iphone"
+contractFile="$iphone/Config/release-contract.json"
+asc="$root/apps/phone/scripts/asc.mjs"
+privacyKeys="$root/apps/phone/scripts/check-privacy-keys"
+
+die() { echo "error: $*" >&2; exit 1; }
+
+source "$root/scripts/lib/releases.sh"
+
+help() {
+  awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
+  exit 0
+}
+
+contract() {
+  node -e '
+    const value = process.argv[2].split(".").reduce((node, key) => node?.[key], JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")));
+    if (value === undefined) { console.error(`no ${process.argv[2]} in ${process.argv[1]}`); process.exit(1); }
+    console.log(Array.isArray(value) ? value.map((entry) => typeof entry === "object" ? [entry.product, entry.bundleId, entry.point, entry.displayName ?? ""].join("\t") : entry).join("\n") : value);
+  ' "$contractFile" "$1"
+}
+
+build="" release_version="" rev=HEAD upload=1 development=0 unsigned=0 default_browser=YES out="" lab=NO
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h | --help) help ;;
+    --no-upload) upload=0; shift ;;
+    --development) development=1; upload=0; shift ;;
+    --unsigned) unsigned=1; upload=0; shift ;;
+    --lab) lab=YES; shift ;;
+    --no-default-browser) default_browser=NO; shift ;;
+    --out) [ $# -ge 2 ] || die "--out needs a directory"; out="$2"; shift 2 ;;
+    --version) [ $# -ge 2 ] || die "--version needs a release version"; release_version="$2"; shift 2 ;;
+    --commit) [ $# -ge 2 ] || die "--commit needs a revision"; rev="$2"; shift 2 ;;
+    -*) die "unknown option $1" ;;
+    *) [ -z "$build" ] || die "one build number, got $build and $1"; build="$1"; shift ;;
+  esac
+done
+if [ "$development" = 1 ]; then
+  [[ "$build" =~ ^[1-9][0-9]*(\.[0-9]+){0,2}$ ]] || die "a development build number is a positive integer or up to three dot-separated ones, like 22.140 (apps/iphone/scripts/release-ios --help)"
+else
+  [[ "$build" =~ ^[1-9][0-9]*$ ]] || die "the build number must be a positive integer (apps/iphone/scripts/release-ios --help)"
+fi
+[ "$development" = 0 ] || [ "$unsigned" = 0 ] || die "--development signs the build: it can't go with --unsigned"
+[ "$lab" = NO ] || [ "$development" = 1 ] || die "--lab goes only with --development: a build that can reach App Store Connect keeps the lab off"
+
+[ "$(uname -s)" = Darwin ] || die "archiving the iPhone app needs macOS and Xcode"
+command -v xcodebuild >/dev/null || die "no xcodebuild: install Xcode or set DEVELOPER_DIR"
+
+if [ "$upload" = 1 ]; then
+  pinned="$(node "$asc" version)" || die "the iPhone's pinned version can't be read (above)"
+  firstBuild="$(node "$asc" version --first-build)" || die "the first iPhone-only build can't be read (above)"
+  [ -n "$release_version" ] || release_version="$pinned"
+  [ "$release_version" = "$pinned" ] || die "an upload takes the pinned iPhone version $pinned (apps/phone/ios/Config/release-version), not $release_version: change the pin in a commit"
+  [ "$build" -ge "$firstBuild" ] || die "build $build is below $firstBuild, the first iPhone-only build (apps/phone/ios/Config/first-iphone-only-build)"
+fi
+
+if [ -z "$release_version" ]; then
+  release_version="$(app_version)"
+  [ -n "$release_version" ] || die "no ARDIA_VERSION in version.env"
+  [ "$(wc -l <<<"$release_version" | tr -d ' ')" = 1 ] || die "version.env has more than one ARDIA_VERSION: $(tr '\n' ' ' <<<"$release_version")"
+fi
+channel="$(channel_of "$release_version")" || exit 1
+version="$(apple_version_of "$release_version")"
+
+commit="$(git -C "$root" rev-parse HEAD)"
+wanted="$(git -C "$root" rev-parse --verify "$rev^{commit}" 2>/dev/null)" || die "--commit $rev is not a commit"
+[ "$wanted" = "$commit" ] || die "the native app builds the checkout: check out $rev ($wanted) first, HEAD is $commit"
+nativePaths=(apps/iphone packages/mobile-core packages/core-rs packages/core/src/tlds.ts packages/core/src/bangList.json crates Cargo.toml Cargo.lock rust-toolchain.toml scripts/mobile/build-core.sh)
+dirtyNative="$(cd "$root" && git status --porcelain=v1 --untracked-files=all -- "${nativePaths[@]}" | cut -c4- | tr '\n' ' ')"
+[ -z "$dirtyNative" ] || { (cd "$root" && git --no-pager diff --stat -- "${nativePaths[@]}" >&2); die "the native tree has uncommitted changes, commit them first: $dirtyNative"; }
+node "$here/generate-project.mjs" --check >/dev/null || die "apps/iphone/Ardia.xcodeproj differs from its generator: run node apps/iphone/scripts/generate-project.mjs and commit"
+
+identity="$(contract identity)"
+appGroup="$(contract appGroup)"
+urlScheme="$(contract urlScheme)"
+appBundleId="$(contract app.bundleId)"
+appProduct="$(contract app.product)"
+appDisplayName="$(contract app.displayName)"
+team="$(contract team)"
+
+out="${out:-$root/dist/ios-native/$release_version-$build}"
+mkdir -p "$out"
+out="$(cd "$out" && pwd -P)"
+archive="$out/Ardia.xcarchive"
+
+auth=()
+if [ "$unsigned" = 0 ] && [ -n "${ASC_KEY:-}" ]; then
+  [ -f "$ASC_KEY" ] || die "ASC_KEY is not a file: $ASC_KEY"
+  [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER:-}" ] || die "ASC_KEY needs ASC_KEY_ID and ASC_ISSUER"
+  key="$(cd "$(dirname "$ASC_KEY")" && pwd -P)/$(basename "$ASC_KEY")"
+  auth=(-authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER")
+fi
+
+without_key_ids() {
+  [ ${#auth[@]} -gt 0 ] || return 0
+  ASC_KEY_ID="$ASC_KEY_ID" ASC_ISSUER="$ASC_ISSUER" perl -pi -e 's/\Q$ENV{ASC_KEY_ID}\E/<key id>/g; s/\Q$ENV{ASC_ISSUER}\E/<issuer>/g' "$1"
+}
+
+run_logged() {
+  local name="$1" log="$out/$1.log" status=0
+  shift
+  echo "==> $name (log: $log)"
+  "$@" >"$log" 2>&1 || status=$?
+  without_key_ids "$log"
+  if [ "$status" != 0 ]; then
+    grep -E "error:|Error Domain|errors? occurred|\*\* .* FAILED \*\*" "$log" | sort -u | tail -40 >&2 || true
+    tail -15 "$log" >&2
+    die "$name failed"
+  fi
+}
+
+echo "Ardia for iPhone (native) $release_version ($channel, version $version, build $build), commit $commit, identity $identity, default browser $default_browser$([ "$unsigned" = 1 ] && echo ', unsigned')"
+
+rm -rf "$archive" "$out/export"
+
+signing=(-allowProvisioningUpdates ${auth[@]+"${auth[@]}"})
+[ "$unsigned" = 0 ] || signing=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO)
+extra_build_settings=()
+if [ -n "${RELEASE_COMPILATION_CACHE_CAS_PATH:-}" ]; then
+  extra_build_settings=("COMPILATION_CACHE_ENABLE_CACHING=YES" "COMPILATION_CACHE_CAS_PATH=$RELEASE_COMPILATION_CACHE_CAS_PATH")
+fi
+run_logged core "$root/scripts/mobile/build-core.sh"
+run_logged archive xcodebuild archive \
+  -project "$iphone/Ardia.xcodeproj" -scheme Ardia -configuration Release \
+  -destination "generic/platform=iOS" \
+  -archivePath "$archive" -derivedDataPath "$out/dd" \
+  "${signing[@]}" \
+  ARDIA_IDENTITY="$identity" \
+  DEVELOPMENT_TEAM="$team" \
+  CURRENT_PROJECT_VERSION="$build" \
+  MARKETING_VERSION="$version" \
+  ARDIA_RELEASE_VERSION="$release_version" \
+  ARDIA_DEFAULT_BROWSER="$default_browser" \
+  ARDIA_TEST_BUILD=$lab \
+  ARDIA_BUILD_COMMIT="$commit" \
+  ARDIA_BUILD_DIRTY=no \
+  ARDIA_BUILD_SOURCE="native checkout" \
+  ENABLE_SIGNATURE_AGGREGATION=NO \
+  COMPILER_INDEX_STORE_ENABLE=NO \
+  ${extra_build_settings[@]+"${extra_build_settings[@]}"}
+
+app="$archive/Products/Applications/$appProduct"
+[ -d "$app" ] || die "the archive has no $appProduct"
+plist_value() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Info.plist" 2>/dev/null; }
+[ "$(plist_value "$app" CFBundleIdentifier)" = "$appBundleId" ] || die "the archive is $(plist_value "$app" CFBundleIdentifier), not $appBundleId"
+[ "$(plist_value "$app" CFBundleDisplayName)" = "$appDisplayName" ] || die "the app is named $(plist_value "$app" CFBundleDisplayName), not $appDisplayName"
+[ "$(plist_value "$app" CFBundleURLTypes:0:CFBundleURLSchemes:0)" = "$urlScheme" ] || die "the app's first URL scheme is $(plist_value "$app" CFBundleURLTypes:0:CFBundleURLSchemes:0), not $urlScheme"
+for bundle in "$app" "$app"/PlugIns/*.appex; do
+  [ "$(plist_value "$bundle" ArdiaIdentity)" = "$identity" ] || die "$(basename "$bundle") is the $(plist_value "$bundle" ArdiaIdentity) identity, not $identity"
+  [ "$(plist_value "$bundle" CFBundleVersion)" = "$build" ] || die "$(basename "$bundle") is build $(plist_value "$bundle" CFBundleVersion), not $build"
+  [ "$(plist_value "$bundle" CFBundleShortVersionString)" = "$version" ] || die "$(basename "$bundle") is version $(plist_value "$bundle" CFBundleShortVersionString), not $version"
+  [ -f "$bundle/PrivacyInfo.xcprivacy" ] || die "$(basename "$bundle") has no PrivacyInfo.xcprivacy"
+done
+[ "$(plist_value "$app" ArdiaReleaseVersion)" = "$release_version" ] || die "the app's ArdiaReleaseVersion is $(plist_value "$app" ArdiaReleaseVersion), not $release_version"
+expected=0
+while IFS=$'\t' read -r product bundleId point displayName; do
+  expected=$((expected + 1))
+  extension="$app/PlugIns/$product"
+  [ -d "$extension" ] || die "the archive has no $product"
+  [ "$(plist_value "$extension" CFBundleIdentifier)" = "$bundleId" ] || die "$product is $(plist_value "$extension" CFBundleIdentifier), not $bundleId"
+  [ "$(plist_value "$extension" NSExtension:NSExtensionPointIdentifier)" = "$point" ] || die "$product extends $(plist_value "$extension" NSExtension:NSExtensionPointIdentifier), not $point"
+  [ -z "$displayName" ] || [ "$(plist_value "$extension" CFBundleDisplayName)" = "$displayName" ] || die "$product is named $(plist_value "$extension" CFBundleDisplayName), not $displayName"
+done < <(contract extensions)
+[ "$(find "$app/PlugIns" -maxdepth 1 -name '*.appex' | wc -l | tr -d ' ')" = "$expected" ] || die "the archive should hold $expected extensions"
+tasks="$(/usr/libexec/PlistBuddy -c "Print :BGTaskSchedulerPermittedIdentifiers" "$app/Info.plist" 2>/dev/null)"
+while read -r task; do
+  grep -Fx "    $task" <<<"$tasks" >/dev/null || die "the app doesn't permit the background task $task"
+done < <(contract backgroundTasks)
+icons="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIcons:CFBundleAlternateIcons" "$app/Info.plist" 2>/dev/null)"
+while read -r icon; do
+  grep -F "    $icon = Dict {" <<<"$icons" >/dev/null || die "the app lost the alternate icon $icon, which a user may have chosen"
+done < <(contract alternateIcons)
+[ "$(plist_value "$app" ArdiaDefaultBrowser)" = "$default_browser" ] || die "the app offers the default browser steps: $(plist_value "$app" ArdiaDefaultBrowser), expected $default_browser"
+if [ "$default_browser" = YES ]; then
+  while read -r key; do
+    [ -z "$(plist_value "$app" "$key")" ] || die "the app asks for $key, which Apple refuses in a default browser"
+  done < <(contract refusedInDefaultBrowser)
+fi
+"$privacyKeys" "$app" $([ "$default_browser" = YES ] && echo --default-browser) || die "the app calls an API whose purpose string is missing or refused (above)"
+[ "$(plist_value "$app" ArdiaTestBuild)" = "$lab" ] || die "ArdiaTestBuild is $(plist_value "$app" ArdiaTestBuild), not $lab"
+[ "$(plist_value "$app" ArdiaBuildCommit)" = "$commit" ] || die "the app's stamp says ${commit:-none}: $(plist_value "$app" ArdiaBuildCommit)"
+[ "$(plist_value "$app" ArdiaBuildDirty)" = no ] || die "the app's stamp says dirty"
+for bundle in "$app" "$app"/PlugIns/*.appex; do
+  name="$(basename "$bundle")"
+  executable="$bundle/$(plist_value "$bundle" CFBundleExecutable)"
+  [ -f "$executable" ] || die "$name has no executable"
+  debugMap="$(nm -a "$executable" 2>/dev/null | grep ' - ' | grep -v ' OPT radr://5614542$' | awk 'NR <= 3' || true)"
+  [ -z "$debugMap" ] || die "$name still carries its debug map, the Release strip didn't run: $debugMap"
+  dsym="$archive/dSYMs/$name.dSYM"
+  [ -d "$dsym" ] || die "the archive keeps no dSYM for $name"
+  binaryUUID="$(dwarfdump --uuid "$executable" | awk '{print $2}' | sort)"
+  dsymUUID="$(dwarfdump --uuid "$dsym" | awk '{print $2}' | sort)"
+  [ -n "$binaryUUID" ] && [ "$binaryUUID" = "$dsymUUID" ] || die "$name.dSYM doesn't match its binary ($dsymUUID against $binaryUUID)"
+done
+if [ "$unsigned" = 0 ]; then
+  for bundle in "$app" "$app"/PlugIns/*.appex; do
+    entitlements="$(codesign -d --entitlements - --xml "$bundle" 2>/dev/null)"
+    plutil -extract 'com\.apple\.security\.application-groups' xml1 -o - - <<<"$entitlements" | grep -F "<string>$appGroup</string>" >/dev/null || die "$(basename "$bundle")'s signature lacks the app group $appGroup"
+  done
+  entitlements="$(codesign -d --entitlements - --xml "$app" 2>/dev/null)"
+  signed=NO
+  if plutil -extract 'com\.apple\.developer\.web-browser' raw -o - - <<<"$entitlements" 2>/dev/null | grep -x true >/dev/null; then signed=YES; fi
+  [ "$signed" = "$default_browser" ] || die "the app's signature carries the default browser entitlement: $signed, expected $default_browser"
+fi
+echo "checks passed: $(du -sk "$app" | awk '{printf "%.1f MB", $1 / 1024}') installed, commit $commit, release $release_version, build $build"
+
+options="$out/ExportOptions.plist"
+if [ "$development" = 1 ]; then
+  cp "$iphone/Config/ExportOptions-TestFlight.plist" "$options"
+  /usr/libexec/PlistBuddy -c "Set :method debugging" -c "Set :destination export" -c "Delete :uploadSymbols" "$options"
+  run_logged export xcodebuild -exportArchive \
+    -archivePath "$archive" -exportOptionsPlist "$options" -exportPath "$out/export" \
+    -allowProvisioningUpdates ${auth[@]+"${auth[@]}"}
+  ipa="$(find "$out/export" -maxdepth 1 -name '*.ipa' | awk 'NR == 1')"
+  [ -n "$ipa" ] || die "the export wrote no .ipa"
+  echo "Development-signed for the team's registered devices, nothing sent to App Store Connect: $ipa"
+  exit 0
+fi
+
+if [ "$upload" = 0 ]; then
+  if [ "$unsigned" = 1 ]; then echo "Unsigned archive, nothing sent to App Store Connect: $archive"; else echo "Signed archive, nothing sent to App Store Connect: $archive"; fi
+  exit 0
+fi
+
+cp "$iphone/Config/ExportOptions-TestFlight.plist" "$options"
+run_logged upload xcodebuild -exportArchive \
+  -archivePath "$archive" -exportOptionsPlist "$options" -exportPath "$out/export" \
+  -allowProvisioningUpdates ${auth[@]+"${auth[@]}"}
+echo "Uploaded Ardia for iPhone (native) $release_version ($build) to App Store Connect."

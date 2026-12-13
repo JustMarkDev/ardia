@@ -277,6 +277,9 @@
 				ARDIA_APP_GROUP_fixture = group.com.shivamhwp.ardiaupgrade;
 				ARDIA_APP_GROUP_isolated = group.com.shivamhwp.ardiarust;
 				ARDIA_APP_GROUP_replacement = group.com.ardia.browser.ios;
+				ARDIA_BUILD_COMMIT = "";
+				ARDIA_BUILD_DIRTY = "";
+				ARDIA_BUILD_SOURCE = "";
 				ARDIA_BUNDLE_ROOT = "$(ARDIA_BUNDLE_ROOT_$(ARDIA_IDENTITY))";
 				ARDIA_BUNDLE_ROOT_fixture = com.shivamhwp.ardiaupgrade;
 				ARDIA_BUNDLE_ROOT_isolated = com.shivamhwp.ardiarust;
@@ -342,6 +345,9 @@
 				ARDIA_APP_GROUP_fixture = group.com.shivamhwp.ardiaupgrade;
 				ARDIA_APP_GROUP_isolated = group.com.shivamhwp.ardiarust;
 				ARDIA_APP_GROUP_replacement = group.com.ardia.browser.ios;
+				ARDIA_BUILD_COMMIT = "";
+				ARDIA_BUILD_DIRTY = "";
+				ARDIA_BUILD_SOURCE = "";
 				ARDIA_BUNDLE_ROOT = "$(ARDIA_BUNDLE_ROOT_$(ARDIA_IDENTITY))";
 				ARDIA_BUNDLE_ROOT_fixture = com.shivamhwp.ardiaupgrade;
 				ARDIA_BUNDLE_ROOT_isolated = com.shivamhwp.ardiarust;
