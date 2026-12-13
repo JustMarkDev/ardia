@@ -272,12 +272,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PREFIX: ${{ steps.prefix.outputs.prefix }}
         run: |
-          found=$(python3 -I scripts/engine/ci/artifact_store.py fetch-index --prefix "$PREFIX" --kind index --dest "$MAC_INDEX")
-          echo "$found"
-          echo "$found" | grep -qx 'found=true' || { echo "::error::no Mac tree for $PREFIX: a maintainer runs the Engine seed workflow"; exit 1; }
-          mkdir -p "$MAC_PARTS" && cp "$MAC_INDEX/index.json" "$MAC_PARTS/index.json"
-          scripts/engine/ci/mac_tree.sh keys --parts "$MAC_PARTS" | grep -qx 'complete=true' || { echo "::error::the Mac tree's seed hasn't finished"; exit 1; }
-          python3 -I scripts/engine/ci/artifact_store.py fetch-parts --index "$MAC_PARTS/index.json" --parts "$MAC_PARTS"
+          if python3 -I scripts/engine/ci/artifact_store.py --help 2>&1 | grep -qw fetch-tree; then
+            python3 -I scripts/engine/ci/artifact_store.py fetch-tree --prefix "$PREFIX" --dest "$MAC_INDEX" --parts "$MAC_PARTS" --require-complete
+          else
+            found=$(python3 -I scripts/engine/ci/artifact_store.py fetch-index --prefix "$PREFIX" --kind index --dest "$MAC_INDEX")
+            echo "$found"
+            echo "$found" | grep -qx 'found=true' || { echo "::error::no tree for $PREFIX: a maintainer runs the Engine seed workflow"; exit 1; }
+            mkdir -p "$MAC_PARTS" && cp "$MAC_INDEX/index.json" "$MAC_PARTS/index.json"
+            scripts/engine/ci/mac_tree.sh keys --parts "$MAC_PARTS" | grep -qx 'complete=true' || { echo "::error::the tree's seed hasn't finished"; exit 1; }
+            python3 -I scripts/engine/ci/artifact_store.py fetch-parts --index "$MAC_PARTS/index.json" --parts "$MAC_PARTS"
+          fi
       - run: scripts/engine/ci/mac_tree.sh unpack --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS"
       - run: scripts/engine/ci/tree.sh build --platform mac-arm64 --root "$TREE_ROOT_MAC" --budget-minutes 90
       - run: scripts/engine/ci/tree.sh package --platform mac-arm64 --root "$TREE_ROOT_MAC" --dest "$RUNNER_TEMP/engine"
@@ -459,13 +463,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PREFIX: ${{ steps.prefix.outputs.prefix }}
         run: |
-          found=$(python3 -I scripts/engine/ci/artifact_store.py fetch-index --prefix "$PREFIX" --kind index --dest "$MAC_INDEX")
-          echo "$found"
-          echo "$found" | grep -qx 'found=true' || { echo "::error::no tree for $PREFIX: a maintainer runs the Engine seed workflow"; exit 1; }
-          mkdir -p "$MAC_PARTS" && cp "$MAC_INDEX/index.json" "$MAC_PARTS/index.json"
-          python3 -I scripts/engine/ci/snapshot_index.py check-signature --index "$MAC_PARTS/index.json" --prefix "$PREFIX"
-          scripts/engine/ci/mac_tree.sh keys --parts "$MAC_PARTS" | grep -qx 'complete=true' || { echo "::error::the tree's seed hasn't finished"; exit 1; }
-          python3 -I scripts/engine/ci/artifact_store.py fetch-parts --index "$MAC_PARTS/index.json" --parts "$MAC_PARTS"
+          python3 -I scripts/engine/ci/artifact_store.py fetch-tree --prefix "$PREFIX" --dest "$MAC_INDEX" --parts "$MAC_PARTS" --check-signature --require-complete
       - run: scripts/engine/ci/mac_tree.sh unpack --platform "${{ matrix.platform }}" --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS"
       - id: build
         run: |
