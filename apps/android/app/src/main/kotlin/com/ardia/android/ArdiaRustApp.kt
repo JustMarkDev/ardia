@@ -1,0 +1,81 @@
+package com.ardia.android
+
+import android.app.Application
+import android.content.ComponentCallbacks2
+import android.os.Build
+import android.provider.Settings
+import android.util.Log
+import com.ardia.android.browse.Browser
+import com.ardia.android.browse.DownloadCenter
+import com.ardia.android.browse.TabPictures
+import com.ardia.android.core.CoreStore
+import com.ardia.android.sync.AndroidSync
+import com.ardia.android.sync.SyncOwner
+import com.ardia.android.sync.SyncProcessWatch
+import com.ardia.browser.DevelopmentWebViewEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+sealed interface Launch {
+    data object Opening : Launch
+    data class Ready(val browser: Browser) : Launch
+    data class Failed(val reason: String) : Launch
+}
+
+class ArdiaRustApp : Application(), SyncOwner {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val launchState = MutableStateFlow<Launch>(Launch.Opening)
+    val launch: StateFlow<Launch> = launchState.asStateFlow()
+    private val syncState = MutableStateFlow<AndroidSync?>(null)
+    val sync: StateFlow<AndroidSync?> = syncState.asStateFlow()
+
+    override suspend fun awaitSync(): AndroidSync? {
+        launch.first { it !is Launch.Opening }
+        return syncState.value
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        open()
+    }
+
+    fun open() {
+        launchState.value = Launch.Opening
+        scope.launch {
+            launchState.value = try {
+                val store = CoreStore.open(this@ArdiaRustApp, scope)
+                store.start()
+                val engine = DevelopmentWebViewEngine(this@ArdiaRustApp)
+                val downloads = DownloadCenter(this@ArdiaRustApp, store, { engine }, scope)
+                val browser = Browser(this@ArdiaRustApp, store, engine, downloads, TabPictures(this@ArdiaRustApp), scope)
+                engine.warmUp()
+                browser.start()
+                val deviceName = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
+                val sync = AndroidSync(this@ArdiaRustApp, store, scope, deviceName)
+                syncState.value = sync
+                SyncProcessWatch(sync).attach()
+                scope.launch {
+                    sync.received.collect { notices -> browser.notice(if (notices.size == 1) "Tab from ${notices[0].device}" else "${notices.size} tabs from your devices") }
+                }
+                scope.launch { store.maintain() }
+                Launch.Ready(browser)
+            } catch (error: Throwable) {
+                Log.e("ArdiaRust", "core failed to open", error)
+                Launch.Failed(error.message ?: error.javaClass.simpleName)
+            }
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        val ready = launchState.value as? Launch.Ready ?: return
+        ready.browser.store.core.trimMemory()
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) ready.browser.engine.discardBackgroundPages()
+    }
+}

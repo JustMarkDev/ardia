@@ -604,45 +604,16 @@ impl TabSnapshot {
     }
 }
 
+pub use ardia_omnibox::new_tab::{NEW_TAB_ADDRESS, app_new_tab_address, is_new_tab_address};
+
 pub const BLANK_ADDRESS: &str = "about:blank";
-pub const NEW_TAB_ADDRESS: &str = "ardia://newtab";
 
 pub fn is_blank_address(url: &str) -> bool {
     url.is_empty() || url == BLANK_ADDRESS
 }
 
-const NEW_TAB_SCHEMES: [&str; 3] = ["ardia://", "chrome://", "chrome-native://"];
-const NEW_TAB_HOST: &str = "newtab";
-
-pub fn is_new_tab_address(url: &str) -> bool {
-    let url = url.trim();
-    NEW_TAB_SCHEMES.iter().any(|scheme| {
-        let Some(rest) = url
-            .get(..scheme.len())
-            .filter(|given| given.eq_ignore_ascii_case(scheme))
-            .and_then(|_| url.get(scheme.len()..))
-        else {
-            return false;
-        };
-        rest.get(..NEW_TAB_HOST.len())
-            .is_some_and(|host| host.eq_ignore_ascii_case(NEW_TAB_HOST))
-            && matches!(
-                rest[NEW_TAB_HOST.len()..].chars().next(),
-                None | Some('/' | '?' | '#')
-            )
-    })
-}
-
 pub fn is_new_tab_url(url: &str) -> bool {
     url.is_empty() || is_new_tab_address(url)
-}
-
-pub fn app_new_tab_address(url: String) -> String {
-    if is_new_tab_address(&url) {
-        NEW_TAB_ADDRESS.to_owned()
-    } else {
-        url
-    }
 }
 
 fn url_from_disk<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {

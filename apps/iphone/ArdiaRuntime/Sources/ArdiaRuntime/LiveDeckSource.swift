@@ -1,0 +1,201 @@
+import ArdiaCoreKit
+import ArdiaDeck
+import ArdiaDesign
+import ArdiaShell
+import Foundation
+import Observation
+
+@Observable
+public final class LiveDeckSource: DeckSource {
+  @ObservationIgnored private let runtime: CoreRuntime
+  @ObservationIgnored private weak var model: AppModel?
+  @ObservationIgnored private let wallClockMs: () -> Int64
+  @ObservationIgnored private var closedCounts: [Int] = []
+  @ObservationIgnored private var cached: (key: SnapshotKey, snapshot: DeckSnapshot)?
+  @ObservationIgnored private var hosts: [String: String] = [:]
+  public private(set) var currentSpaceId: String?
+  public var syncOn = false
+  public var devices: [String] = []
+
+  public init(runtime: CoreRuntime, model: AppModel, wallClockMs: @escaping () -> Int64 = { Date().unixMilliseconds }) {
+    self.runtime = runtime
+    self.model = model
+    self.wallClockMs = wallClockMs
+  }
+
+  nonisolated static func look(for color: String?) -> SpaceLook {
+    guard let color else { return .defaultLook }
+    if let preset = SpacePreset(rawValue: color) { return SpaceLook(preset: preset) }
+    if let rgb = RGB(hexString: color) { return SpaceLook(custom: rgb) }
+    return .defaultLook
+  }
+
+  nonisolated static func space(_ space: MobileSpace) -> DeckSpace {
+    let icon = space.icon.flatMap { $0.isEmpty ? nil : String($0.prefix(64)) }
+    let isSymbol = icon?.unicodeScalars.allSatisfy { $0.isASCII } ?? false
+    return DeckSpace(id: space.id, name: space.name, symbol: isSymbol ? icon : nil, emoji: isSymbol ? nil : icon, look: look(for: space.color))
+  }
+
+  struct SnapshotKey: Equatable {
+    var revision: UInt64
+    var spacesRevision: UInt64
+    var currentSpaceId: String?
+    var syncOn: Bool
+    var devices: [String]
+  }
+
+  nonisolated static func host(of url: String) -> String {
+    let display = mobileDisplay(url)
+    return display.hostUnicode.isEmpty ? display.host : display.hostUnicode
+  }
+
+  nonisolated static func tab(_ tab: MobileTab, host: String) -> DeckTab {
+    DeckTab(
+      id: tab.id,
+      url: tab.url,
+      title: tab.title,
+      host: host,
+      isPrivate: tab.isPrivate,
+      spaceId: tab.isPrivate ? nil : tab.spaceId,
+      receivedFrom: tab.receivedFromDevice,
+      isPinned: tab.pinnedKey != nil
+    )
+  }
+
+  public var snapshot: DeckSnapshot {
+    guard let client = runtime.client else { return DeckSnapshot(syncOn: syncOn, devices: devices) }
+    let key = SnapshotKey(revision: client.tabs.revision(), spacesRevision: client.tabs.spacesRevision(), currentSpaceId: currentSpaceId, syncOn: syncOn, devices: devices)
+    if let cached, cached.key == key { return cached.snapshot }
+    let snapshot = makeSnapshot(client)
+    cached = (key, snapshot)
+    return snapshot
+  }
+
+  private func makeSnapshot(_ client: CoreClient) -> DeckSnapshot {
+    let core = client.tabs.snapshot()
+    let mobileSpaces = client.tabs.spaces()
+    let spaces = mobileSpaces.map(Self.space)
+    let fallback = mobileSpaces.first(where: \.isCurrent)?.id ?? mobileSpaces.first(where: \.isDefault)?.id ?? spaces.first?.id
+    let current = spaces.contains(where: { $0.id == currentSpaceId }) ? currentSpaceId : fallback
+    let defaultId = mobileSpaces.first(where: \.isDefault)?.id ?? spaces.first?.id
+    let known = Set(spaces.map(\.id))
+    let order = client.tabs.deckOrder()
+    hosts = Dictionary(order.map { ($0.url, hosts[$0.url] ?? Self.host(of: $0.url)) }, uniquingKeysWith: { first, _ in first })
+    let ordered = order.map { tab in
+      var deckTab = Self.tab(tab, host: hosts[tab.url] ?? "")
+      if !deckTab.isPrivate, deckTab.spaceId.map(known.contains) != true { deckTab.spaceId = defaultId }
+      return deckTab
+    }
+    return DeckSnapshot(
+      tabs: ordered,
+      selectedId: core.selectedId,
+      spaces: spaces,
+      currentSpaceId: current,
+      canReopen: core.canReopen,
+      syncOn: syncOn,
+      devices: devices,
+      canUnpin: false
+    )
+  }
+
+  public func lastClosedCount() -> Int { closedCounts.last ?? 0 }
+
+  public func currentID(for id: String) -> String { id }
+
+  @discardableResult
+  public func perform(_ action: DeckAction) -> Bool {
+    guard let model else { return false }
+    switch action {
+    case .select(let id):
+      guard model.tabs.tabs.contains(where: { $0.id == id }) else { return false }
+      model.selectTab(id: id)
+      return true
+    case .close(let ids):
+      let live = model.tabs.tabs.filter { ids.contains($0.id) }
+      let privates = live.filter(\.isPrivate).map(\.id)
+      let normal = live.filter { !$0.isPrivate }.map(\.id)
+      var changed = false
+      if !privates.isEmpty { changed = run(.closePrivate(ids: privates)) || changed }
+      if normal.count == 1, let id = normal.first {
+        changed = run(.close(id: id)) || changed
+      } else if !normal.isEmpty {
+        changed = run(.archive(ids: normal, undoable: true)) || changed
+      }
+      if !normal.isEmpty { closedCounts.append(normal.count) }
+      return finish(changed)
+    case .closeAll:
+      let count = model.tabs.tabs.filter { !$0.isPrivate }.count
+      var changed = run(.closeAllPrivate)
+      if count > 0 {
+        changed = run(.closeAll) || changed
+        closedCounts.append(count)
+      }
+      return finish(changed)
+    case .closeAllPrivate:
+      return finish(run(.closeAllPrivate))
+    case .reopenLastClosed:
+      let changed = run(.reopenLastClosed)
+      if changed, !closedCounts.isEmpty { closedCounts.removeLast() }
+      return finish(changed)
+    case .moveToSpace(let id, let spaceId):
+      return finish(run(.moveToSpace(id: id, spaceId: spaceId)))
+    case .move(let id, let before):
+      return finish(run(.move(id: id, before: before)))
+    case .selectSpace(let id):
+      guard id != currentSpaceId, snapshot.spaces.contains(where: { $0.id == id }) else { return false }
+      currentSpaceId = id
+      if let look = snapshot.currentSpace?.look { model.spaceLook = look }
+      return true
+    case .setPinned(let id, let pinned):
+      guard pinned, syncOn, let tab = model.tabs.tabs.first(where: { $0.id == id }), !tab.isPrivate else { return false }
+      return pin(tab)
+    }
+  }
+
+  private func pin(_ tab: CoreTab) -> Bool {
+    let lower = tab.url.lowercased()
+    guard lower.hasPrefix("https://") || lower.hasPrefix("http://") else { return false }
+    let runtime = runtime
+    let url = tab.url
+    let title = tab.title
+    let space = currentSpaceId
+    Task { [weak model] in
+      let added: Bool
+      if let client = await runtime.openedClient() {
+        added = (try? await client.bookmarks.add(url: url, title: title, spaceId: space)) != nil
+      } else {
+        added = false
+      }
+      guard let model else { return }
+      if added {
+        model.refreshTabs()
+      } else {
+        model.toasts.show(Toast(key: "pin-failed", title: String(localized: "Couldn’t Pin to Your Mac"), tone: .warning, outcome: .error))
+      }
+    }
+    return true
+  }
+
+  private func run(_ action: TabAction) -> Bool {
+    do {
+      try runtime.applyMobile(action, nowMs: wallClockMs())
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private func finish(_ changed: Bool) -> Bool {
+    if changed { model?.refreshTabs() }
+    return changed
+  }
+
+  public func recentlyClosed(limit: Int = 20) -> [DeckTab] {
+    let closed = runtime.client?.tabs.recentlyClosed(limit: UInt32(clamping: max(0, limit))) ?? []
+    return closed.map { Self.tab($0, host: hosts[$0.url] ?? Self.host(of: $0.url)) }
+  }
+
+  public func restoreClosed(id: String) -> Bool {
+    finish(run(.restoreArchived(id: id)))
+  }
+}

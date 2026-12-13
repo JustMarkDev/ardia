@@ -1,0 +1,64 @@
+use std::io;
+
+use rusqlite::ErrorCode;
+
+#[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
+pub enum StoreError {
+    #[error("the database is busy")]
+    Busy,
+    #[error("the disk is full")]
+    Full,
+    #[error("the database is damaged")]
+    Corrupt,
+    #[error("the database was written by a newer version ({found} > {supported})")]
+    NewerSchema { found: i64, supported: i64 },
+    #[error("protected data is unavailable while the device is locked")]
+    ProtectedDataUnavailable,
+    #[error("file error {0:?}")]
+    Io(io::ErrorKind),
+    #[error("sqlite error {0}")]
+    Sqlite(i32),
+    #[error("invalid {0}")]
+    Invalid(&'static str),
+    #[error("{field} is over {limit} bytes")]
+    TooLarge { field: &'static str, limit: u64 },
+    #[error("the outbox already holds {limit} items")]
+    OutboxFull { limit: u64 },
+    #[error("the store is closed")]
+    Closed,
+}
+
+pub type StoreResult<T> = Result<T, StoreError>;
+
+impl From<rusqlite::Error> for StoreError {
+    fn from(error: rusqlite::Error) -> Self {
+        match error {
+            rusqlite::Error::SqliteFailure(failure, _) => match failure.code {
+                ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked => Self::Busy,
+                ErrorCode::DiskFull => Self::Full,
+                ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase => Self::Corrupt,
+                ErrorCode::PermissionDenied | ErrorCode::AuthorizationForStatementDenied => {
+                    Self::ProtectedDataUnavailable
+                }
+                ErrorCode::CannotOpen => Self::Io(io::ErrorKind::NotFound),
+                ErrorCode::SystemIoFailure => Self::Io(io::ErrorKind::Other),
+                _ => Self::Sqlite(failure.extended_code),
+            },
+            rusqlite::Error::QueryReturnedNoRows => Self::Invalid("row"),
+            rusqlite::Error::FromSqlConversionFailure(..)
+            | rusqlite::Error::InvalidColumnType(..)
+            | rusqlite::Error::IntegralValueOutOfRange(..) => Self::Corrupt,
+            _ => Self::Sqlite(-1),
+        }
+    }
+}
+
+impl From<io::Error> for StoreError {
+    fn from(error: io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::PermissionDenied => Self::ProtectedDataUnavailable,
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Self::Full,
+            kind => Self::Io(kind),
+        }
+    }
+}

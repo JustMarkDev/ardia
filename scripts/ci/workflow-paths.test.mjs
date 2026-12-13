@@ -870,7 +870,7 @@ function unwatchedEmbeds({ inputs, members, packages }, workflows = { gpui: trig
 test("every file a GPUI crate embeds at compile time starts gpui.yml, linux.yml and windows.yml like its source does, and gpui-plan.py tests the crate that embeds it", () => {
   const embeds = embeddedInputs();
   assert.ok(embeds.inputs.filter((input) => !input.build).length > 100, "the scan still finds the crates' include_str! and include_bytes! files");
-  assert.ok(embeds.inputs.some((input) => input.path === "packages/core/src/tlds.ts" && input.crate === "crates/ardia-state"), "the scan resolves a CARGO_MANIFEST_DIR concat! path");
+  assert.ok(embeds.inputs.some((input) => input.path === "packages/core/src/tlds.ts" && input.crate === "crates/ardia-omnibox"), "the scan resolves a CARGO_MANIFEST_DIR concat! path");
   assert.ok(embeds.inputs.some((input) => input.build && input.path === "engine/chromium/src/chrome/browser/ardia/any"), "the scan reads the engine sources ardia-engine's build script registers");
   for (const name of ["gpui", "linux", "windows"]) assert.match(workflow(`${name}.yml`), new RegExp(`^  push:\\n(?:    .*\\n)*?    paths: \\*${name}$`, "m"), `${name}.yml starts on main on the same paths as on a pull request`);
   assert.deepEqual(unwatchedEmbeds(embeds), []);

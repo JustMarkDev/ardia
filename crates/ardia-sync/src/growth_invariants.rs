@@ -66,20 +66,20 @@ const ALL_SYNC_TYPES: [&str; 7] = [
 ];
 
 #[derive(Default)]
-struct EngineData {
+pub(super) struct EngineData {
     extensions: Vec<Value>,
     installing_extensions: Vec<String>,
     extension_applies: Vec<Value>,
-    logins: Vec<(String, String, String)>,
+    pub(super) logins: Vec<(String, String, String)>,
     partial_origins: HashSet<String>,
     fail_extension_ids: HashSet<String>,
 }
 
-struct Node {
-    engine: Arc<SyncEngine>,
-    store: Arc<BrowserStore>,
-    fake: Arc<FakeEngine>,
-    data: Arc<Mutex<EngineData>>,
+pub(super) struct Node {
+    pub(super) engine: Arc<SyncEngine>,
+    pub(super) store: Arc<BrowserStore>,
+    pub(super) fake: Arc<FakeEngine>,
+    pub(super) data: Arc<Mutex<EngineData>>,
     dir: tempfile::TempDir,
     _quiet: Option<ardia_telemetry::counts::CountingNothing>,
 }
@@ -99,7 +99,7 @@ fn empty_bookmark_tree() -> BookmarkTree {
     bookmark_tree(Vec::new())
 }
 
-fn bookmark_tree(nodes: Vec<(&str, &str, Option<&str>, &str)>) -> BookmarkTree {
+pub(super) fn bookmark_tree(nodes: Vec<(&str, &str, Option<&str>, &str)>) -> BookmarkTree {
     let mut list = Vec::new();
     let mut kids: IndexMap<String, Vec<BookmarkId>> = IndexMap::new();
     for (id, parent, url, title) in &nodes {
@@ -227,7 +227,7 @@ fn wire_fake_engine(fake: &Arc<FakeEngine>, data: Arc<Mutex<EngineData>>) {
     });
 }
 
-fn install_fake(engine: &SyncEngine, fake: Arc<FakeEngine>) {
+pub(super) fn install_fake(engine: &SyncEngine, fake: Arc<FakeEngine>) {
     engine.memory.lock().slot::<EngineHook>(HOOK).0 = Some(fake);
 }
 
@@ -264,7 +264,7 @@ fn node_with_ubiquity(name: &str, ubiquity: Arc<dyn Ubiquity>) -> Node {
     }
 }
 
-fn node(name: &str) -> Node {
+pub(super) fn node(name: &str) -> Node {
     node_with_ubiquity(name, Arc::new(PlainFolders))
 }
 
@@ -303,7 +303,7 @@ fn reopen_node(
     (engine, fake)
 }
 
-fn enable_all_types(engine: &SyncEngine) {
+pub(super) fn enable_all_types(engine: &SyncEngine) {
     for kind in ALL_SYNC_TYPES {
         assert!(engine.set_type_synced(kind, true));
     }

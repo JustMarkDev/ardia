@@ -5,6 +5,8 @@ use serde_json::{Map, Value};
 
 pub use ardia_theme::json::{is_integral, js_number, serialize_f64, serialize_option_f64};
 
+pub use ardia_sync_merge::json::{as_millis, millis};
+
 pub type Fields = Map<String, Value>;
 
 pub fn lenient<'de, D, T>(deserializer: D) -> Result<T, D::Error>
@@ -25,23 +27,9 @@ where
     Ok(T::deserialize(value).ok())
 }
 
-pub fn millis<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
-    let value = Value::deserialize(deserializer)?;
-    Ok(as_millis(&value).unwrap_or(0))
-}
-
 pub fn option_millis<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i64>, D::Error> {
     let value = Value::deserialize(deserializer)?;
     Ok(as_millis(&value))
-}
-
-pub fn as_millis(value: &Value) -> Option<i64> {
-    let n = value.as_f64()?;
-    if n.is_finite() && n.abs() < 9.0e15 {
-        Some(n as i64)
-    } else {
-        None
-    }
 }
 
 pub fn true_flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {

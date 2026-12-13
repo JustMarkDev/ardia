@@ -1,0 +1,63 @@
+import CoreGraphics
+
+nonisolated public struct DeckHeaderLayout: Hashable, Sendable {
+  public static let inset: CGFloat = 16
+  public static let trailing: CGFloat = 8
+  public static let titleHidden: CGFloat = 36
+  public static let titleShown: CGFloat = 48
+  public static let iconFade: CGFloat = 12
+  public static let closeSize: CGFloat = 22
+  public static let closeHit: CGFloat = 44
+  public static let closeGap: CGFloat = 6
+  public static let closeShownFrom: CGFloat = 112
+  public static let icon: CGFloat = 16
+  public static let iconSpacing: CGFloat = 6
+  public static let height: CGFloat = 20
+  public static let maxFontScale: CGFloat = 1.35
+  public static let trailingFade: CGFloat = 14
+
+  public let left: CGFloat
+  public let available: CGFloat
+
+  public init(cardLeft: CGFloat, visible: CGFloat) {
+    left = cardLeft + Self.inset
+    available = max(visible - Self.inset - Self.trailing, 0)
+  }
+
+  public var closeReveal: CGFloat {
+    min(max((available - Self.closeShownFrom) / Self.iconFade + 1, 0), 1)
+  }
+
+  public var closeReserve: CGFloat { (Self.closeSize + Self.closeGap) * closeReveal }
+
+  public var iconReveal: CGFloat { min(max((available - Self.icon) / Self.iconFade, 0), 1) }
+
+  public var titleReveal: CGFloat {
+    min(max((available - Self.icon - Self.iconSpacing - Self.titleHidden) / (Self.titleShown - Self.titleHidden), 0), 1)
+  }
+
+  public var closeCenterX: CGFloat { left + available - Self.closeSize / 2 }
+
+  public var titleWidth: CGFloat { max(available - Self.icon - Self.iconSpacing - closeReserve, 0) }
+
+  public static func liftFade(_ lift: CGFloat) -> CGFloat {
+    min(max(1 + lift / DeckGeometry.liftFade, 0), 1)
+  }
+}
+
+extension DeckGeometry {
+  public func header(_ relative: CGFloat, isLast: Bool) -> DeckHeaderLayout {
+    let frame = cardFrame(relative)
+    return DeckHeaderLayout(cardLeft: frame.minX, visible: visibleWidth(relative, isLast: isLast))
+  }
+
+  public func closeHit(_ relative: CGFloat, isLast: Bool, at point: CGPoint, lift: CGFloat = 0) -> Bool {
+    guard DeckHeaderLayout.liftFade(lift) > 0 else { return false }
+    let header = header(relative, isLast: isLast)
+    guard header.closeReveal > 0 else { return false }
+    let frame = cardFrame(relative, lift: lift)
+    let centerY = frame.minY - Self.headerGap - DeckHeaderLayout.height / 2
+    let half = DeckHeaderLayout.closeHit / 2
+    return abs(point.x - header.closeCenterX) <= half && abs(point.y - centerY) <= half
+  }
+}

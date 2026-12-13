@@ -1,0 +1,125 @@
+import ArdiaShell
+import CoreGraphics
+import Foundation
+
+nonisolated public enum PageMenuLayout {
+  public static let padding: CGFloat = 12
+  public static let spacing: CGFloat = 12
+  public static let sheetCorner: CGFloat = 38
+  public static let groupCorner: CGFloat = 16
+  public static let tileCorner: CGFloat = 18
+  public static let capsuleTopCorner: CGFloat = sheetCorner - padding
+  static let captionPointSize: CGFloat = 12
+  static let characterWidth: CGFloat = 0.55
+
+  public static func tileColumns(available: CGFloat, captions: [String], fontScale: CGFloat) -> Int {
+    for columns in [4, 2] {
+      let width = (available - spacing * CGFloat(columns - 1)) / CGFloat(columns)
+      if captions.allSatisfy({ fits($0, width: width, fontScale: fontScale) }) { return columns }
+    }
+    return 1
+  }
+
+  static func fits(_ caption: String, width: CGFloat, fontScale: CGFloat) -> Bool {
+    let perCharacter = characterWidth * captionPointSize * max(fontScale, 0.1)
+    let space = perCharacter
+    var lines = 1
+    var lineWidth: CGFloat = 0
+    for word in caption.split(separator: " ") {
+      let wordWidth = CGFloat(word.count) * perCharacter
+      if wordWidth > width { return false }
+      if lineWidth == 0 {
+        lineWidth = wordWidth
+      } else if lineWidth + space + wordWidth <= width {
+        lineWidth += space + wordWidth
+      } else {
+        lines += 1
+        lineWidth = wordWidth
+      }
+    }
+    return lines <= 2
+  }
+
+  public static func groups(for facts: PageMenuFacts) -> [[PageMenuRow]] {
+    guard facts.isWebPage else { return [] }
+    var rows: [PageMenuRow] = []
+    if facts.offersPasswords { rows.append(.fillPassword) }
+    rows.append(.contentBlockers(isOn: facts.blockersOn, blocked: facts.blockedCount))
+    if facts.hasApp { rows.append(.openInApp) }
+    if facts.offersDefaultBrowser { rows.append(.openInDefaultBrowser) }
+    if facts.summarizeOffered, !facts.isLoading { rows.append(.summarize) }
+    if !facts.isPrivate, case .paired(let devices, _) = facts.sync {
+      if devices.count == 1, let only = devices.first {
+        rows.append(.sendTo(only))
+      } else if devices.count > 1 {
+        rows.append(.sendToDevices(devices))
+      }
+    }
+    if facts.translateOffered { rows.append(.translate(language: facts.translateLanguage)) }
+    if facts.canPrint, !facts.shareOffersPrint { rows.append(.print) }
+    if !facts.isPrivate, !facts.isLoading, facts.canAddToHomeScreen { rows.append(.addToHomeScreen) }
+    rows.append(.siteSettings)
+    return [rows]
+  }
+
+  public static func showsPin(_ facts: PageMenuFacts) -> Bool {
+    facts.sync != .notOffered
+  }
+
+  public static func pinEnabled(_ facts: PageMenuFacts) -> Bool {
+    facts.isWebPage && !facts.isPrivate
+  }
+
+  public static func isPinned(_ facts: PageMenuFacts) -> Bool {
+    if case .paired(_, let pinned) = facts.sync { return pinned }
+    return false
+  }
+
+  public static func closesMenu(_ action: PageMenuAction) -> Bool {
+    switch action {
+    case .stop, .copyLink, .togglePin, .setNightShade, .setZoom, .revoke: false
+    case .back, .forward, .reload, .editAddress, .reader, .find, .share, .summarize, .send, .setBlockers, .fillPassword,
+      .translate, .print, .addToHomeScreen, .openInApp, .openInDefaultBrowser, .setDesktopSite, .allSiteSettings:
+      true
+    }
+  }
+
+  public static func runsAfterDismissal(_ action: PageMenuAction) -> Bool {
+    switch action {
+    case .reader, .find, .share, .print, .summarize, .fillPassword, .editAddress, .allSiteSettings, .addToHomeScreen: true
+    default: false
+    }
+  }
+
+  public static func titleParts(url: String, title: String, isWebPage: Bool) -> (host: String, rest: String) {
+    guard isWebPage, let components = URLComponents(string: url), let host = components.host, !host.isEmpty else {
+      return (title.isEmpty ? url : title, "")
+    }
+    var rest = components.percentEncodedPath
+    if let query = components.percentEncodedQuery, !query.isEmpty { rest += "?" + query }
+    if rest == "/" { rest = "" }
+    return (host, rest)
+  }
+
+  public static func nextZoom(_ percent: Int, steps: [Int], up: Bool) -> Int {
+    let sorted = steps.sorted()
+    if up { return sorted.first { $0 > percent } ?? sorted.last ?? percent }
+    return sorted.last { $0 < percent } ?? sorted.first ?? percent
+  }
+
+  public static func zoomLabel(_ percent: Int) -> String {
+    percent.formatted(.percent.scale(1))
+  }
+
+  public static func pinFeedback(wasPinned: Bool) -> String {
+    wasPinned ? String(localized: "Already Pinned to Mac") : String(localized: "Pinned to Mac")
+  }
+
+  public static func pinNeedsSync(_ facts: PageMenuFacts) -> Bool {
+    facts.sync == .notPaired
+  }
+
+  public static let copiedFeedback = String(localized: "Copied Link")
+  public static let feedbackDuration: Duration = .milliseconds(1000)
+  public static let heldSwitchDuration: Duration = .milliseconds(2500)
+}

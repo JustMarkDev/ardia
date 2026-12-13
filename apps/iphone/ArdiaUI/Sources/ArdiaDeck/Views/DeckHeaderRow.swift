@@ -1,0 +1,178 @@
+#if os(iOS)
+import ArdiaDesign
+import ArdiaShell
+import SwiftUI
+
+struct DeckHeaderRow: View {
+  let deck: DeckModel
+  let onIncognito: () -> Void
+
+  @Environment(AppModel.self) private var app
+
+  private var incognito: Bool { deck.side.isIncognito }
+
+  var body: some View {
+    GlassEffectContainer(spacing: GlassTokens.deckHeaderSpacing) {
+      HStack(spacing: GlassTokens.deckHeaderSpacing) {
+        DeckSpaceSwitcher(deck: deck)
+        Spacer(minLength: Spacing.tight)
+        if deck.snapshot.syncOn {
+          DeckIncognitoSwitch(deck: deck, size: HitTarget.minimum, action: onIncognito)
+        }
+        DeckMoreMenu(deck: deck, syncOn: deck.snapshot.syncOn, incognito: incognito)
+      }
+    }
+    .incognitoGlassScheme(incognito)
+  }
+}
+
+struct DeckSpaceSwitcher: View {
+  let deck: DeckModel
+
+  @Environment(\.colorScheme) private var scheme
+
+  var body: some View {
+    let spaces = deck.snapshot.spaces
+    if !deck.snapshot.syncOn || spaces.isEmpty {
+      Text(deck.side.isIncognito ? DeckCopy.incognito : DeckCopy.tabs)
+        .font(.body.weight(.semibold))
+        .foregroundStyle(.primary)
+        .accessibilityAddTraits(.isHeader)
+        .padding(.horizontal, Spacing.hairline)
+    } else if spaces.count == 1 || deck.side.isIncognito {
+      Label {
+        Text(deck.side.isIncognito ? DeckCopy.incognito : spaces[0].name)
+      } icon: {
+        if !deck.side.isIncognito { DeckSpaceGlyph(space: spaces[0]) }
+      }
+      .font(.body)
+      .labelStyle(.titleOnly)
+      .padding(.leading, 14)
+      .padding(.trailing, 16)
+      .frame(height: HitTarget.minimum)
+      .glassEffect(.regular, in: .capsule)
+      .accessibilityAddTraits(.isHeader)
+    } else {
+      Menu {
+        Picker("Space", selection: spaceBinding) {
+          ForEach(spaces) { space in
+            Label(space.name, systemImage: space.symbol ?? "square.stack").tag(space.id)
+          }
+        }
+      } label: {
+        HStack(spacing: 6) {
+          Text(deck.snapshot.currentSpace?.name ?? "")
+            .font(.body)
+            .foregroundStyle(.primary)
+          Image(systemName: "chevron.down")
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.secondary)
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 16)
+        .frame(height: HitTarget.minimum)
+        .contentShape(.capsule)
+        .glassEffect(.regular.interactive(), in: .capsule)
+      }
+      .menuOrder(.fixed)
+      .accessibilityLabel("Space, " + (deck.snapshot.currentSpace?.name ?? ""))
+      .accessibilityHint("Shows your Mac’s spaces.")
+    }
+  }
+
+  private var spaceBinding: Binding<String> {
+    Binding(
+      get: { deck.snapshot.currentSpace?.id ?? "" },
+      set: { id in
+        if let space = deck.snapshot.spaces.first(where: { $0.id == id }) { deck.selectSpace(space) }
+      }
+    )
+  }
+}
+
+struct DeckSpaceGlyph: View {
+  let space: DeckSpace
+
+  var body: some View {
+    if let emoji = space.emoji {
+      Text(emoji)
+    } else {
+      Image(systemName: space.symbol ?? "square.stack")
+    }
+  }
+}
+
+struct DeckMoreMenu: View {
+  let deck: DeckModel
+  let syncOn: Bool
+  let incognito: Bool
+
+  @Environment(AppModel.self) private var app
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    Menu {
+      Picker("View", selection: layoutBinding) {
+        Label("Stack", systemImage: "square.stack").tag(DeckLayoutMode.stack)
+        Label("Grid", systemImage: "square.grid.2x2").tag(DeckLayoutMode.grid)
+      }
+      .pickerStyle(.inline)
+      if syncOn {
+        Button("Spaces", systemImage: "laptopcomputer.and.iphone") { app.send(.present(.spaces)) }
+      }
+      Button("History", systemImage: "clock.arrow.circlepath") { app.send(.present(.library(.history))) }
+      Button("Bookmarks", systemImage: "star") { app.send(.present(.library(.bookmarks))) }
+      Button("Downloads", systemImage: "arrow.down.circle") { app.send(.present(.library(.downloads))) }
+      Button("Settings", systemImage: "gearshape") { app.send(.present(.settings(page: nil))) }
+    } label: {
+      DeckGlassCircle(size: HitTarget.minimum, incognito: incognito, tint: nil) {
+        Image(systemName: "ellipsis")
+          .font(.system(size: 16, weight: .medium))
+          .foregroundStyle(.primary)
+      }
+    }
+    .menuOrder(.fixed)
+    .tint(.primary)
+    .roundMenuPreview()
+    .accessibilityLabel("More")
+  }
+
+  private var layoutBinding: Binding<DeckLayoutMode> {
+    Binding(
+      get: { deck.layout },
+      set: { mode in
+        withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { deck.layout = mode }
+      }
+    )
+  }
+}
+
+struct DeckIncognitoSwitch: View {
+  let deck: DeckModel
+  let size: CGFloat
+  let action: () -> Void
+
+  var body: some View {
+    let on = deck.side.isIncognito
+    Button(action: action) {
+      IncognitoEyes(isOpen: true, size: 20)
+        .foregroundStyle(.primary)
+        .frame(width: size, height: size)
+        .contentShape(.circle)
+    }
+    .buttonStyle(.ardiaGlyphOnGlass)
+    .glassEffect(GlassTokens.glass(interactive: true, tint: nil, incognito: on), in: .circle)
+    .incognitoGlassScheme(on)
+    .contextMenu {
+      if deck.hasIncognitoTabs {
+        Button("Close Incognito Tabs", systemImage: "xmark", role: .destructive) { deck.requestCloseIncognito() }
+      }
+    }
+    .roundMenuPreview()
+    .accessibilityLabel(DeckCopy.incognito)
+    .accessibilityHint(on ? "Shows your tabs." : "Shows your Incognito tabs.")
+    .accessibilityAddTraits(on ? [.isToggle, .isSelected] : .isToggle)
+    .accessibilityAction(named: "Close Incognito Tabs") { deck.requestCloseIncognito() }
+  }
+}
+#endif

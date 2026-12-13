@@ -1,0 +1,198 @@
+# Native iPhone app
+
+Rules and map for `apps/iphone`, `packages/mobile-core` and the `ardia-mobile*` crates. The root `AGENTS.md` still
+applies (no comments in code, no attribution, issues first). `apps/phone/AGENTS.md` covers the Expo app.
+
+## What this is
+
+This SwiftUI app runs alongside Expo. The native Android app in `apps/android` shares its Rust core.
+Both shipping apps still use Expo. Use UIKit for features such as WKWebView hosting that need it.
+
+Logic shared with the Mac lives in Rust and reaches Swift through UniFFI. UniFFI is pinned to `=0.33.0` and uses proc
+macros. The app links a single Rust static library: `ardia-mobile`, which also re-exports the `packages/core-rs` C
+functions. Toolchain: Swift 6 language mode, strict concurrency complete, MainActor default isolation, warnings as
+errors, iOS 26 minimum, iPhone only.
+
+## Layout
+
+`apps/iphone`
+- `Ardia.xcodeproj` is generated. Run `node apps/iphone/scripts/generate-project.mjs` and never edit
+  `project.pbxproj` by hand. Targets: `Ardia`, `ArdiaShare`, `ArdiaOpen` (the Action extension) and `ArdiaWidgets`. They use
+  file-system synchronized groups, so adding a source file needs no regeneration. Ids are content hashes, so the
+  output is stable.
+- `App/`: the app target. `ArdiaApp.swift` reads launch options and builds the model. `CoreBootstrap.swift` opens the
+  core. `BuildFlags.swift` reads `ArdiaTestBuild` and `ArdiaDefaultBrowser` from Info.plist. App Intents and
+  Shortcuts are here too.
+- `Config/`: Info.plists and entitlements per target. `Ardia-DefaultBrowser.entitlements` adds
+  `com.apple.developer.web-browser` when `ARDIA_DEFAULT_BROWSER=YES`.
+- `Extensions/Share`, `Extensions/Action`, `Extensions/Widgets`: each extension writes to the App Group outbox
+  (`CoreOutboxWriter.swift`) and checks links with `CoreLinkGate.swift`. None of them opens the database.
+- `ArdiaUI/`: a local Swift package with one module per feature. It builds for iOS and macOS, so most tests run with
+  `swift test`.
+  - `ArdiaDesign`: tokens, glass, motion, haptics, components and the cross-module contracts in `Contracts/`.
+  - `ArdiaShell`: `AppModel`, routes, the root view, toasts, link intake and the `CoreServices` protocol.
+  - `ArdiaSystem`: App Group paths, outbox, share sheet views, widgets data, Spotlight, quick actions and debug screens.
+  - `ArdiaIntegration`: the intent router, app link signer, Spotlight tab indexer and quick actions wiring.
+  - `ArdiaWeb`: `WebTab` (one WKWebView per tab), navigation policy, page scripts, downloads, passwords, reader,
+    summaries and tab snapshot storage.
+  - `ArdiaBrowsing`: the browsing screen, its bar, gestures, overlays and reader root.
+  - `ArdiaSearch`: the search stage, field, rows and voice.
+  - `ArdiaStart`, `ArdiaDeck`, `ArdiaLibrary`, `ArdiaPageMenu`, `ArdiaSettings`, `ArdiaOnboarding`: one screen each.
+  - Feature modules depend only on `ArdiaDesign` and `ArdiaShell`. Only two more edges exist: `ArdiaBrowsing` to
+    `ArdiaWeb`, and `ArdiaWeb` to `ArdiaSystem`. Anything else goes through a contract.
+- `ArdiaRuntime/`: an iOS-only package that implements the `ArdiaUI` protocols on top of the Rust core
+  (`Live*Source`, `LiveServices`, `CoreRuntime`, `SyncCoordinator`, `KeychainItem`, `CorePaths`, the legacy import
+  and pairing migration). It is the only Swift package that imports `ArdiaCoreKit`.
+- `Ardia.xctestplan`: the app's test plan (ArdiaUI test targets, random order).
+
+Rust and packaging
+- `packages/mobile-core`: the Swift package `ArdiaMobileCore`. It contains `ArdiaMobileFFI.xcframework` (built, not
+  committed), `Sources/ArdiaMobile/ArdiaMobile.swift` (generated, not committed) and the hand-written `ArdiaCoreKit`
+  (`CoreClient`, `CoreEvents`, typed `throws(CoreError)`, cancellation). See its `README.md`.
+- `crates/ardia-mobile`: the UniFFI facade (core, worker thread, events, library, omnibox, sync, content rules, logging).
+- `crates/ardia-mobile-store`: the SQLite store (schema, migrations, tabs, history, bookmarks, downloads, outbox and the
+  Expo import in `legacy.rs`).
+- `crates/ardia-mobile-sync`: the phone's sync engine, a port of the TypeScript companion, checked against the
+  vectors from `scripts/mobile/sync-vectors.mjs`.
+- `crates/ardia-sync-merge`: the HLC and merge, shared with the Mac. `ardia-state` re-exports it.
+- `crates/ardia-omnibox`: omnibox ranking and the single URL and input safety gate. `ardia-state` re-exports it.
+- `crates/ardia-content-rules`: compiles filter lists into WKContentRuleList chunks.
+- `crates/ardia-uniffi-bindgen`: the bindgen binary, built from the same pinned UniFFI.
+- `scripts/mobile/build-core.sh`: builds the xcframework (`aarch64-apple-ios` and `aarch64-apple-ios-sim`, cargo
+  profile `mobile`) and generates the Swift. It hashes its inputs and skips the build when nothing changed.
+  `--force` rebuilds, `--device-only` skips the simulator slice, and `--check` builds nothing and fails when the
+  framework is stale.
+- `.github/workflows/mobile-core.yml`: fmt, clippy, tests and cargo-deny (a checksum-pinned binary) on Linux, then
+  the xcframework build and the `ArdiaMobileCore` simulator tests on macOS.
+
+## Build and test
+
+Run these from the repo root. Keep `CARGO_TARGET_DIR`, `TMPDIR` and `-derivedDataPath` somewhere you own.
+
+```sh
+scripts/mobile/build-core.sh
+xcodebuild build -project apps/iphone/Ardia.xcodeproj -scheme Ardia \
+  -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath <dd>
+cd apps/iphone/ArdiaUI && swift test
+cd apps/iphone/ArdiaRuntime && xcodebuild test -scheme ArdiaRuntime -destination 'platform=iOS Simulator,name=<iPhone>'
+cd packages/mobile-core && xcodebuild test -scheme ArdiaMobileCore -destination 'platform=iOS Simulator,name=<iPhone>'
+cargo test -p ardia-mobile -p ardia-mobile-store -p ardia-mobile-sync -p ardia-omnibox -p ardia-sync-merge -p ardia-content-rules
+node apps/browser/src/conventions.test.mjs
+```
+
+- The `Ardia` target's first build phase, "Check Mobile Core", runs `build-core.sh --check`. A missing or stale
+  xcframework fails the build with a message to run `build-core.sh`. On a machine without `rustc` it only warns.
+- Only arm64 slices are built. Intel simulators and `x86_64` are not supported, so always pass `ARCHS=arm64`.
+- `swift test` covers the `ArdiaUI` modules that build on macOS. Some views compile only for iOS (`#if os(iOS)`).
+- `ArdiaRuntime` and `ArdiaCoreKit` link the static library, so their tests run only on an iOS simulator.
+- Sync changes must keep `packages/sync` (the TypeScript side, still used by Android) in step. Regenerate vectors with
+  `node scripts/mobile/sync-vectors.mjs` and run the `packages/sync` tests.
+
+## Decisions
+
+Storage
+- The database is `Application Support/Core`, file protection `completeUntilFirstUserAuthentication`, and included in
+  backups. `Application Support/Sync` uses the same protection and is excluded from backups. `CorePaths.prepare` sets
+  both.
+- Tab snapshots and other caches live in `Caches`. Private tabs, history and downloads are never written to disk.
+  `Documents` holds only Downloads.
+- Keychain items are `ThisDeviceOnly`, not synchronizable, and use the data-protection keychain. `KeychainItem.write`
+  updates in place and falls back to add.
+- A locked store waits for protected data. A damaged store is set aside once (`CoreClient.setAsideAndReopen`) and
+  reopened; a second failure shows a message. A store written by a newer Ardia fails with its own message.
+
+Isolated development build
+- Ardia Rust uses `com.shivamhwp.ardiarust`, its own extensions and app group, and `ardiarust://` links.
+  A normal install has no access to the Expo container. Test upgrades only with a separate simulator fixture.
+- The Expo database is never written. The import copies `Application Support/SQLite/browser.db` and its `-wal` and
+  `-journal` into staging, reads the copy in bounded batches that resume after a kill, and runs once. Proof:
+  `crates/ardia-mobile-store/src/legacy.rs` tests and `ArdiaRuntimeTests/LegacyImportTests.swift` hold a live WAL
+  connection open, import twice, reset a damaged native store, and compare bytes, inode, mtime and the folder listing.
+- The Expo pairing in `Sync/sync.json` is only read (`LegacySyncPairing.swift`). The device id, folder bookmark,
+  subfolder and `chainSeen` carry over, and the existing sync key is reused. The SHA-256 of the handled bytes goes to
+  `sync.expo-handled`, so the same file is never carried over twice. If the key or folder is gone, the old device id
+  goes on a retire list and Settings asks the user to connect again. `LegacySyncPairingTests` proves `sync.json`
+  keeps its bytes, inode and mtime through every outcome.
+- Saved passwords use their own Keychain accounts (`native-state`, `native-key`). The Expo `state` item is read only
+  until the native app first writes its own, and nothing writes or deletes the Expo accounts.
+- Reinstalling the Expo build has to bring the user's data back. Keep that true.
+
+Sync
+- The wire format matches the Mac exactly, including the iPhone's `pws:` writes. `ardia-mobile-sync` tests run every
+  vector in both directions against the Mac's Rust engine and the TypeScript folder.
+- The clock lead rule is shared by Rust (`ardia-sync-merge/src/hlc.rs`, `scope.rs`) and TypeScript
+  (`packages/sync/src/hlc.ts`, `ingest.ts`). A stamp more than `MOST_CLOCK_LEAD` (30 days) ahead of the local clock
+  is refused like a malformed stamp. Its record stays unapplied and is retried each cycle. The clock never observes
+  it, and compaction drops tombstones stamped beyond the lead. Change both sides together.
+- Spaces belong to the Mac and are read-only on the phone. Bookmarks are add-only: the phone queues a SaveBookmark
+  outbox item and never edits, moves or deletes.
+- Not in this pass: Google Drive transport and compaction on the phone.
+
+UI
+- WKWebView, one per tab, hosted through UIKit in `ArdiaWeb/Host`. Unloaded tabs keep their interaction state and a
+  snapshot.
+- The search morph is the system Liquid Glass morph (`glassEffectID` in a `GlassEffectContainer`). The UIKit
+  SearchStage animation was not ported.
+- Glass Clarity is Frosted or Clear (`Glass.regular`, `Glass.clear`). There is no slider.
+- The paste row detects clipboard patterns without reading them and reads only on tap, so no paste banner appears.
+- Archive Inactive Tabs defaults to Never.
+
+Security (every external input is untrusted)
+- Every URL from typing, pasting, links, intents, widgets, extensions or sync goes through `validate_external_url`
+  in `ardia-omnibox`. Typed or pasted `data:`, `blob:` and `file:` are blocked at the top level, and `javascript:`
+  is blocked everywhere.
+- An unsigned `ardia://open` is external input. Unsigned links downgrade voice and Incognito to a plain search and
+  never auto-submit. Private tabs refuse the `ardia:` scheme.
+- Pasted and fetched sizes are capped. Research fetches check the resolved IP.
+- `ardiaMedia` and the password scripts run in isolated content worlds. Password fill is main frame only, https
+  only, origin checked, fills on tap, and is off in private tabs.
+- Download names lose control, bidi and path characters and are length capped. https to http redirects are refused.
+- Ids come from the system random source. Secrets are zeroized in Rust and never logged. The log bridge passes only
+  static codes.
+- Copy Link from a private tab writes a local-only pasteboard item that expires after two minutes.
+
+## Contracts between modules
+
+- `CoreServices` (`ArdiaShell/Core`): what the shell needs from the core. URL validation and display, tab snapshots
+  and actions, outbox ingest, sync cycles, checkpoint, memory trim, close, the event stream and `omnibox`.
+  `ArdiaRuntime.LiveServices` implements it. Previews and demos use in-memory fakes.
+- `SearchAnchor` (`ArdiaDesign/Contracts`): where the search stage grows from. `SearchAnchorID` covers address,
+  barPlus, startPlus and deckPlus. Each anchor reports its frame, shape and glyph, and the stage morphs out of it.
+- `DeckTransition`: the pull from a page into the deck and opening a card back. Phases, progress and pose, with
+  `beginPull`, `updatePull`, `endPull` (returns deck or page), `cancelPull`, `openCard` and `finish`. Injected through
+  the `deckTransition` environment value.
+- `PageCommands`: what the bar and page menu can ask of the current page (find, reload, stop, back, forward, share,
+  reader, zoom, desktop site, print, summarize) plus `pageInfo`. `WebTab` implements it.
+- `TabSnapshotProviding` (`TabSnapshots.swift`): `snapshot(for:)` and a `revision` that bumps on change. Injected as
+  `tabSnapshots`. Backed by `TabSnapshotStore` in `Caches/TabSnapshots`. Private snapshots stay in memory.
+- `PageMenuSource` (`ArdiaShell/Contracts`): the page menu's data, implemented by `LivePageMenuSource`.
+
+## Launch arguments for captures
+
+These are read only when `ArdiaTestBuild` is YES (the Debug configuration). Release builds ignore them. Most are
+`-Key value` pairs.
+
+- `-ArdiaDemo YES`: demo data. `-ArdiaNoCore`: run without the Rust core. `-ArdiaLaunchTrace`: log launch timing. These two take no value.
+- `-ArdiaSurface start|browsing|deck`, `-ArdiaColorScheme light|dark`, `-ArdiaOnboarding YES`, `-ArdiaToast <text>`
+  (32 characters at most).
+- `-ArdiaOpenSheet settings|settings:<page>|archive|spaces|history|bookmarks|downloads|pageMenu`.
+- `-BrowseQuery <text>` and `-ArdiaSearchFrom address|plus|start|deck` open the search stage. `-BrowseIncognito YES`.
+- `-ArdiaDeck <steps>` (comma list: `many[:n]`, `one`, `two`, `empty`, `incognito[:n]`, `grid`, `spaces`, ...) and
+  `-ArdiaLibrary <steps>` script the demo deck and library. Read `DeckDemoPlan.swift` and `LibraryDemo.swift` for the
+  full list.
+- `-ArdiaPageURL <url>`, `-ArdiaFind <query>`, `-ArdiaPageOverlay <name>`, `-ArdiaBrowseDelay <0-60 s>` stage the
+  browsing screen (`BrowsingLaunch.swift`).
+- `-ArdiaSystemScreen share|share-many|share-mac|share-not-paired|share-offline|share-links|share-refused|action|widgets|lock-screen`
+  shows the extension and widget screens inside the app.
+
+## Known gaps and what is not verified
+
+- Pairing with a real Mac end to end, the QR scanner and Face ID on a device, and widgets placed on a real Home Screen
+  have not been tested on hardware. Only the simulator and unit tests cover them.
+- Whether a reinstalled Expo build reads sync state that the native app has advanced (`chainSeen`, applied ranges) is
+  not tested.
+- The development app has its own Keychain access group. In a future in-place upgrade, a successful Stop Sync
+  would delete the migrated key. Check rollback with a test pairing before changing the app identity.
+- `mobile-core.yml` builds the app and runs `ArdiaUI` on macOS and `ArdiaRuntime` on an iOS simulator.
+- Intel and `x86_64` simulators are unsupported (arm64 slices only).
+- Swift releases the recovery phrase and pending sync entropy without wiping the underlying storage.

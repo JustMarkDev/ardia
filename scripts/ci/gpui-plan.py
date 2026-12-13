@@ -511,7 +511,7 @@ def input_roots(packages, path, platform):
     if path.startswith("packages/core-rs/crates/"):
         return {"/".join(path.split("/")[:4])}
     if path.startswith("packages/core/src/"):
-        return {"crates/ardia-state"}
+        return {"crates/ardia-omnibox"}
     if path.startswith("engine/"):
         return {"crates/ardia-engine"}
     if path.startswith(("apps/browser/", "extras/plugins/")):

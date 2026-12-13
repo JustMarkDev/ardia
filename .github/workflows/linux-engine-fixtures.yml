@@ -32,7 +32,7 @@ on:
       - "crates/ardia-engine/src/macos/bridge.mm"
       - "crates/ardia-state/src/commands.rs"
       - "crates/ardia-state/src/live/**"
-      - "crates/ardia-state/src/omnibox/bangs.rs"
+      - "crates/ardia-omnibox/src/bangs.rs"
       - "crates/ardia-theme/src/layout.rs"
       - "crates/ardia-ui/src/keybindings.rs"
       - "crates/ardia-ui/src/report/state.rs"

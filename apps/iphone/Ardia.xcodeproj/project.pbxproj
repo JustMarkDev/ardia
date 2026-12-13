@@ -1,0 +1,566 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		043EEB58069278FC40147E39 = {isa = PBXBuildFile; productRef = 54DA58125FF401763B771807; };
+		153FDF6E45584B1B227641A3 = {isa = PBXBuildFile; productRef = A6C4E58983C67665B8DE0CB5; };
+		1B9BD056EAA8567F1567A337 = {isa = PBXBuildFile; productRef = 377D0ED2341E9B9B79005081; };
+		249D25E087327676BA01A3F7 = {isa = PBXBuildFile; productRef = 4DB0E6DF73BBF53F346252ED; };
+		3480532C22E7E963F24D8883 = {isa = PBXBuildFile; productRef = 9035071FF0BC4F4B3B595037; };
+		3F183D60A74B850BC0D86A22 = {isa = PBXBuildFile; productRef = 37EA2199C6D18BE28E732B0D; };
+		4FF95E3D2998CC420087E7F5 = {isa = PBXBuildFile; productRef = 87FF2CD5BAB93F02676C64ED; };
+		510894662467AC982336F9CE = {isa = PBXBuildFile; productRef = CB9BFCE16DDC0CF380C90488; };
+		670C0ACA2E54BCC4ED7EE6EC = {isa = PBXBuildFile; productRef = 384FF9C003DAA006B889A2EB; };
+		685472C2B77529E37B65F40F = {isa = PBXBuildFile; productRef = B6FB5C14AF7D7C15BDA6AA3D; };
+		7249A3400DAD34A301DDC66E = {isa = PBXBuildFile; fileRef = 3883E3B74717CA15BD3047B1; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		793436A712CC6CCEB99DB6A6 = {isa = PBXBuildFile; productRef = 3A135F606140535D7561E578; };
+		7D5E6D2F171C64B9F3765CF8 = {isa = PBXBuildFile; productRef = 4B98A03FA9FA2E75F7364071; };
+		94E6A1D14D0176C5AAB1018B = {isa = PBXBuildFile; productRef = 0C8A1C75A06B43E39B9D0BBF; };
+		A3D7E27C36D9A0731074881C = {isa = PBXBuildFile; productRef = BA5F5BC9592F92346546DDCA; };
+		A7340DBFDD832C950BB88D06 = {isa = PBXBuildFile; fileRef = AB665A1481CA13A6B31D53D4; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		BE7A2BCB8B239B302680D666 = {isa = PBXBuildFile; productRef = D02AF5ADF392F1C2D6317E3E; };
+		C4E84D1D4D4269E07FAD6F5E = {isa = PBXBuildFile; productRef = 7C3C84D098B30CB263E87F46; };
+		C68DCBA0CC664D0DD01A5AB1 = {isa = PBXBuildFile; productRef = A67AE808B957A7E8F8AC8E7E; };
+		D00BC9960F171746CC1EB771 = {isa = PBXBuildFile; fileRef = E70E1DABB337AE13B1A30E87; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		D8C6E173EC8720B24B8778FF = {isa = PBXBuildFile; productRef = A4C76E8DDE4CE8534D39C01E; };
+		D9B397F19BFC0B7C335CC960 = {isa = PBXBuildFile; productRef = 8BC8170FFAE469ED197259B7; };
+		E95CEB9356B4E50EE1A8D46C = {isa = PBXBuildFile; productRef = 6E57B48AF81B6FE5AFC16055; };
+		F40D161643D6063D7EBA437E = {isa = PBXBuildFile; productRef = A299E133B39431EEB4932201; };
+		FD965AFD481EF8103252C4E3 = {isa = PBXBuildFile; productRef = 2B41039FB0B58BEED4CFBE79; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		02254DD5F604D4BA977D0E62 = {isa = PBXContainerItemProxy; containerPortal = 244210E48437B6556980A702; proxyType = 1; remoteGlobalIDString = FA151A29C4F1C3E0995E5C39; remoteInfo = ArdiaShare; };
+		9F372F4A8ABB6733CF298AF3 = {isa = PBXContainerItemProxy; containerPortal = 244210E48437B6556980A702; proxyType = 1; remoteGlobalIDString = 37D675CB35675FA39786963F; remoteInfo = ArdiaWidgets; };
+		C755F7EBBC52140E563A0277 = {isa = PBXContainerItemProxy; containerPortal = 244210E48437B6556980A702; proxyType = 1; remoteGlobalIDString = 584CAEB40200CA6D2A005517; remoteInfo = ArdiaOpen; };
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		8E70465FD97C1DD0339488BD = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (D00BC9960F171746CC1EB771, A7340DBFDD832C950BB88D06, 7249A3400DAD34A301DDC66E, ); name = "Embed Foundation Extensions"; runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		3883E3B74717CA15BD3047B1 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ArdiaWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A7FAB32B968FB9207AF0A7E6 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Ardia.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AB665A1481CA13A6B31D53D4 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ArdiaOpen.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		E70E1DABB337AE13B1A30E87 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ArdiaShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		3C67B0C73B77773AFDE4851B = {isa = PBXFileSystemSynchronizedRootGroup; path = Extensions/Widgets; sourceTree = "<group>"; };
+		5AFC3157472F0E98314FE4F4 = {isa = PBXFileSystemSynchronizedRootGroup; path = scripts; sourceTree = "<group>"; };
+		721A6791D77A52B818CB6B65 = {isa = PBXFileSystemSynchronizedRootGroup; path = Extensions/Share; sourceTree = "<group>"; };
+		764B7A8527FAD96E02F0DE36 = {isa = PBXFileSystemSynchronizedRootGroup; path = Extensions/Action; sourceTree = "<group>"; };
+		822B40FB1A2468E7A2FAA3A3 = {isa = PBXFileSystemSynchronizedRootGroup; path = Config; sourceTree = "<group>"; };
+		CF4E9F881684EB1AA7B5023E = {isa = PBXFileSystemSynchronizedRootGroup; path = App; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		4960A634F41CB883945DA3CD = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (F40D161643D6063D7EBA437E, D9B397F19BFC0B7C335CC960, 043EEB58069278FC40147E39, ); runOnlyForDeploymentPostprocessing = 0; };
+		845CFF5090BDA5A1AAC85E2F = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (153FDF6E45584B1B227641A3, A3D7E27C36D9A0731074881C, ); runOnlyForDeploymentPostprocessing = 0; };
+		CBF2405F370A142316F13A1F = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (3F183D60A74B850BC0D86A22, 510894662467AC982336F9CE, D8C6E173EC8720B24B8778FF, ); runOnlyForDeploymentPostprocessing = 0; };
+		D3DF48737CD4A7B9646404E5 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (E95CEB9356B4E50EE1A8D46C, 249D25E087327676BA01A3F7, BE7A2BCB8B239B302680D666, 1B9BD056EAA8567F1567A337, 670C0ACA2E54BCC4ED7EE6EC, FD965AFD481EF8103252C4E3, 685472C2B77529E37B65F40F, 7D5E6D2F171C64B9F3765CF8, 4FF95E3D2998CC420087E7F5, 793436A712CC6CCEB99DB6A6, 94E6A1D14D0176C5AAB1018B, C68DCBA0CC664D0DD01A5AB1, 3480532C22E7E963F24D8883, C4E84D1D4D4269E07FAD6F5E, ); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		664F835B1ED89846DAB355B5 = {isa = PBXGroup; children = (CF4E9F881684EB1AA7B5023E, 721A6791D77A52B818CB6B65, 764B7A8527FAD96E02F0DE36, 3C67B0C73B77773AFDE4851B, 822B40FB1A2468E7A2FAA3A3, 5AFC3157472F0E98314FE4F4, BEAD8915881B60FC177E63AB, ); sourceTree = "<group>"; };
+		BEAD8915881B60FC177E63AB = {isa = PBXGroup; children = (A7FAB32B968FB9207AF0A7E6, E70E1DABB337AE13B1A30E87, AB665A1481CA13A6B31D53D4, 3883E3B74717CA15BD3047B1, ); name = Products; sourceTree = "<group>"; };
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		37D675CB35675FA39786963F = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 23772DE2E60C9C431D02B03F;
+			buildPhases = (
+				4F177701069D0AD30F5BC539,
+				845CFF5090BDA5A1AAC85E2F,
+				627143E2CE84118F7389CB85,
+			);
+			buildRules = (
+			);
+			dependencies = (
+
+			);
+			fileSystemSynchronizedGroups = (
+				3C67B0C73B77773AFDE4851B,
+			);
+			name = ArdiaWidgets;
+			packageProductDependencies = (
+				A6C4E58983C67665B8DE0CB5,
+				BA5F5BC9592F92346546DDCA,
+			);
+			productName = ArdiaWidgets;
+			productReference = 3883E3B74717CA15BD3047B1;
+			productType = "com.apple.product-type.app-extension";
+		};
+		584CAEB40200CA6D2A005517 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D7D97401075E75DF37FD8F02;
+			buildPhases = (
+				199E1AB999BB0FBC62FFF3BF,
+				CBF2405F370A142316F13A1F,
+				2B342D8010D0B47D283B4148,
+			);
+			buildRules = (
+			);
+			dependencies = (
+
+			);
+			fileSystemSynchronizedGroups = (
+				764B7A8527FAD96E02F0DE36,
+			);
+			name = ArdiaOpen;
+			packageProductDependencies = (
+				37EA2199C6D18BE28E732B0D,
+				CB9BFCE16DDC0CF380C90488,
+				A4C76E8DDE4CE8534D39C01E,
+			);
+			productName = ArdiaOpen;
+			productReference = AB665A1481CA13A6B31D53D4;
+			productType = "com.apple.product-type.app-extension";
+		};
+		FA151A29C4F1C3E0995E5C39 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5D16C774430ACD20EDC32F41;
+			buildPhases = (
+				9E32EBC39C2D783D1A4828E9,
+				4960A634F41CB883945DA3CD,
+				E244BC26F4A50119FD7484A4,
+			);
+			buildRules = (
+			);
+			dependencies = (
+
+			);
+			fileSystemSynchronizedGroups = (
+				721A6791D77A52B818CB6B65,
+			);
+			name = ArdiaShare;
+			packageProductDependencies = (
+				A299E133B39431EEB4932201,
+				8BC8170FFAE469ED197259B7,
+				54DA58125FF401763B771807,
+			);
+			productName = ArdiaShare;
+			productReference = E70E1DABB337AE13B1A30E87;
+			productType = "com.apple.product-type.app-extension";
+		};
+		FBF0A7246A51249E00514C38 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 62B598E0D9F49AF4F8C3F1A0;
+			buildPhases = (
+				6125F95F0B25CC7FF317A6BD,
+				4EB25914FB53FCB0D9C536F3,
+				D3DF48737CD4A7B9646404E5,
+				86676DD8EDBA100C97446C2C,
+				8E70465FD97C1DD0339488BD,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4BF73A32B0AB2151DF4BDC63,
+				E9FE9EB8F4332483BB14F88C,
+				EAB4B339BE3CBB40846FC43E,
+			);
+			fileSystemSynchronizedGroups = (
+				CF4E9F881684EB1AA7B5023E,
+			);
+			name = Ardia;
+			packageProductDependencies = (
+				6E57B48AF81B6FE5AFC16055,
+				4DB0E6DF73BBF53F346252ED,
+				D02AF5ADF392F1C2D6317E3E,
+				377D0ED2341E9B9B79005081,
+				384FF9C003DAA006B889A2EB,
+				2B41039FB0B58BEED4CFBE79,
+				B6FB5C14AF7D7C15BDA6AA3D,
+				4B98A03FA9FA2E75F7364071,
+				87FF2CD5BAB93F02676C64ED,
+				3A135F606140535D7561E578,
+				0C8A1C75A06B43E39B9D0BBF,
+				A67AE808B957A7E8F8AC8E7E,
+				9035071FF0BC4F4B3B595037,
+				7C3C84D098B30CB263E87F46,
+			);
+			productName = Ardia;
+			productReference = A7FAB32B968FB9207AF0A7E6;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		244210E48437B6556980A702 = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2720;
+				LastUpgradeCheck = 2720;
+				TargetAttributes = {
+					FBF0A7246A51249E00514C38 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+					FA151A29C4F1C3E0995E5C39 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+					584CAEB40200CA6D2A005517 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+					37D675CB35675FA39786963F = {
+						CreatedOnToolsVersion = 27.2;
+					};
+				};
+			};
+			buildConfigurationList = B2B4ECC9A8CC5D22C95C629A;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 664F835B1ED89846DAB355B5;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				79B9CEFB1B598E9474866D9C,
+				450CD576048E51DF9201929F,
+				9A1C74E02B55D6CBD6866C43,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = BEAD8915881B60FC177E63AB;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				FBF0A7246A51249E00514C38,
+				FA151A29C4F1C3E0995E5C39,
+				584CAEB40200CA6D2A005517,
+				37D675CB35675FA39786963F,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		2B342D8010D0B47D283B4148 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		627143E2CE84118F7389CB85 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		86676DD8EDBA100C97446C2C = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		E244BC26F4A50119FD7484A4 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		6125F95F0B25CC7FF317A6BD = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputFileListPaths = (); inputPaths = (); name = "Check Mobile Core"; outputFileListPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "if [ \"${ARDIA_BUILD_CORE:-0}\" = 1 ]; then exec \"$SRCROOT/../../scripts/mobile/build-core.sh\"; fi\nexec \"$SRCROOT/../../scripts/mobile/build-core.sh\" --check\n"; showEnvVarsInLog = 0; };
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		199E1AB999BB0FBC62FFF3BF = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		4EB25914FB53FCB0D9C536F3 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		4F177701069D0AD30F5BC539 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		9E32EBC39C2D783D1A4828E9 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		4BF73A32B0AB2151DF4BDC63 = {isa = PBXTargetDependency; target = FA151A29C4F1C3E0995E5C39; targetProxy = 02254DD5F604D4BA977D0E62; };
+		E9FE9EB8F4332483BB14F88C = {isa = PBXTargetDependency; target = 584CAEB40200CA6D2A005517; targetProxy = C755F7EBBC52140E563A0277; };
+		EAB4B339BE3CBB40846FC43E = {isa = PBXTargetDependency; target = 37D675CB35675FA39786963F; targetProxy = 9F372F4A8ABB6733CF298AF3; };
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		072B2ACD6EED88F2ED9B18E9 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARDIA_DEFAULT_BROWSER = YES;
+				ARDIA_ENTITLEMENTS_NO = "";
+				ARDIA_ENTITLEMENTS_YES = "-DefaultBrowser";
+				ARDIA_RELEASE_VERSION = "";
+				ARDIA_TEST_BUILD = YES;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = U5L5T3NGVV;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 0.1.0;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				STRIP_INSTALLED_PRODUCT = NO;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_UPCOMING_FEATURE_EXISTENTIAL_ANY = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		30943A48C2ACE2A5A019BC47 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARDIA_DEFAULT_BROWSER = YES;
+				ARDIA_ENTITLEMENTS_NO = "";
+				ARDIA_ENTITLEMENTS_YES = "-DefaultBrowser";
+				ARDIA_RELEASE_VERSION = "";
+				ARDIA_TEST_BUILD = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = U5L5T3NGVV;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_UPCOMING_FEATURE_EXISTENTIAL_ANY = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		37606148498283B2D4A1C224 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIcon-midnight AppIcon-daylight AppIcon-plum AppIcon-ocean AppIcon-mono AppIcon-noir AppIcon-default-flat AppIcon-midnight-flat AppIcon-daylight-flat AppIcon-plum-flat AppIcon-ocean-flat AppIcon-mono-flat AppIcon-noir-flat";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "Config/Ardia$(ARDIA_ENTITLEMENTS_$(ARDIA_DEFAULT_BROWSER)).entitlements";
+				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "Config/Ardia-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.shivamhwp.ardiarust;
+			};
+			name = Debug;
+		};
+		420E5CA55451261DDFFDB0C6 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/Open.entitlements;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Open-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Open in Ardia Rust";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.shivamhwp.ardiarust.open;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		554ADF86104BE68E2EE932FA = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/Share.entitlements;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Share-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Ardia Rust";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.shivamhwp.ardiarust.share;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		7F8D6A5897FA7A7C5B6182FA = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/Open.entitlements;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Open-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Open in Ardia Rust";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.shivamhwp.ardiarust.open;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		A0158A3D6B44AD65C46DB424 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIcon-midnight AppIcon-daylight AppIcon-plum AppIcon-ocean AppIcon-mono AppIcon-noir AppIcon-default-flat AppIcon-midnight-flat AppIcon-daylight-flat AppIcon-plum-flat AppIcon-ocean-flat AppIcon-mono-flat AppIcon-noir-flat";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "Config/Ardia$(ARDIA_ENTITLEMENTS_$(ARDIA_DEFAULT_BROWSER)).entitlements";
+				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "Config/Ardia-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.shivamhwp.ardiarust;
+			};
+			name = Release;
+		};
+		B0AD548A4A805F50810EDD2F = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/Share.entitlements;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Share-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Ardia Rust";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.shivamhwp.ardiarust.share;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		C4137744CDA71EA600BAFF1A = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/Widgets.entitlements;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Widgets-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Ardia Rust";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.shivamhwp.ardiarust.widgets;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		E287EF8A308C65F09E044D9C = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/Widgets.entitlements;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Widgets-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Ardia Rust";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.shivamhwp.ardiarust.widgets;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		23772DE2E60C9C431D02B03F = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E287EF8A308C65F09E044D9C,
+				C4137744CDA71EA600BAFF1A,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5D16C774430ACD20EDC32F41 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B0AD548A4A805F50810EDD2F,
+				554ADF86104BE68E2EE932FA,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		62B598E0D9F49AF4F8C3F1A0 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				37606148498283B2D4A1C224,
+				A0158A3D6B44AD65C46DB424,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2B4ECC9A8CC5D22C95C629A = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				072B2ACD6EED88F2ED9B18E9,
+				30943A48C2ACE2A5A019BC47,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D7D97401075E75DF37FD8F02 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7F8D6A5897FA7A7C5B6182FA,
+				420E5CA55451261DDFFDB0C6,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		450CD576048E51DF9201929F = {isa = XCLocalSwiftPackageReference; relativePath = ../../packages/mobile-core; };
+		79B9CEFB1B598E9474866D9C = {isa = XCLocalSwiftPackageReference; relativePath = ArdiaUI; };
+		9A1C74E02B55D6CBD6866C43 = {isa = XCLocalSwiftPackageReference; relativePath = ArdiaRuntime; };
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		0C8A1C75A06B43E39B9D0BBF = {isa = XCSwiftPackageProductDependency; package = 79B9CEFB1B598E9474866D9C; productName = ArdiaPageMenu; };
+		2B41039FB0B58BEED4CFBE79 = {isa = XCSwiftPackageProductDependency; package = 79B9CEFB1B598E9474866D9C; productName = ArdiaWeb; };
+		377D0ED2341E9B9B79005081 = {isa = XCSwiftPackageProductDependency; package = 79B9CEFB1B598E9474866D9C; productName = ArdiaIntegration; };
+		37EA2199C6D18BE28E732B0D = {isa = XCSwiftPackageProductDependency; package = 79B9CEFB1B598E9474866D9C; productName = ArdiaDesign; };
+		384FF9C003DAA006B889A2EB = {isa = XCSwiftPackageProductDependency; package = 79B9CEFB1B598E9474866D9C; productName = ArdiaBrowsing; };
+		3A135F606140535D7561E578 = {isa = XCSwiftPackageProductDependency; package = 79B9CEFB1B598E9474866D9C; productName = ArdiaLibrary; };
+		4B98A03FA9FA2E75F7364071 = {isa = XCSwiftPackageProductDependency; package = 79B9CEFB1B598E9474866D9C; productName = ArdiaStart; };
+		4DB0E6DF73BBF53F346252ED = {isa = XCSwiftPackageProductDependency; package = 79B9CEFB1B598E9474866D9C; productName = ArdiaShell; };
+		54DA58125FF401763B771807 = {isa = XCSwiftPackageProductDependency; package = 450CD576048E51DF9201929F; productName = ArdiaCoreKit; };
+		6E57B48AF81B6FE5AFC16055 = {isa = XCSwiftPackageProductDependency; package = 79B9CEFB1B598E9474866D9C; productName = ArdiaDesign; };
+		7C3C84D098B30CB263E87F46 = {isa = XCSwiftPackageProductDependency; package = 9A1C74E02B55D6CBD6866C43; productName = ArdiaRuntime; };
+		87FF2CD5BAB93F02676C64ED = {isa = XCSwiftPackageProductDependency; package = 79B9CEFB1B598E9474866D9C; productName = ArdiaDeck; };
+		8BC8170FFAE469ED197259B7 = {isa = XCSwiftPackageProductDependency; package = 79B9CEFB1B598E9474866D9C; productName = ArdiaSystem; };
+		9035071FF0BC4F4B3B595037 = {isa = XCSwiftPackageProductDependency; package = 79B9CEFB1B598E9474866D9C; productName = ArdiaOnboarding; };
+		A299E133B39431EEB4932201 = {isa = XCSwiftPackageProductDependency; package = 79B9CEFB1B598E9474866D9C; productName = ArdiaDesign; };
+		A4C76E8DDE4CE8534D39C01E = {isa = XCSwiftPackageProductDependency; package = 450CD576048E51DF9201929F; productName = ArdiaCoreKit; };
+		A67AE808B957A7E8F8AC8E7E = {isa = XCSwiftPackageProductDependency; package = 79B9CEFB1B598E9474866D9C; productName = ArdiaSettings; };
+		A6C4E58983C67665B8DE0CB5 = {isa = XCSwiftPackageProductDependency; package = 79B9CEFB1B598E9474866D9C; productName = ArdiaDesign; };
+		B6FB5C14AF7D7C15BDA6AA3D = {isa = XCSwiftPackageProductDependency; package = 79B9CEFB1B598E9474866D9C; productName = ArdiaSearch; };
+		BA5F5BC9592F92346546DDCA = {isa = XCSwiftPackageProductDependency; package = 79B9CEFB1B598E9474866D9C; productName = ArdiaSystem; };
+		CB9BFCE16DDC0CF380C90488 = {isa = XCSwiftPackageProductDependency; package = 79B9CEFB1B598E9474866D9C; productName = ArdiaSystem; };
+		D02AF5ADF392F1C2D6317E3E = {isa = XCSwiftPackageProductDependency; package = 79B9CEFB1B598E9474866D9C; productName = ArdiaSystem; };
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 244210E48437B6556980A702;
+}

@@ -1,0 +1,98 @@
+import ArdiaDesign
+import ArdiaShell
+import SwiftUI
+
+nonisolated enum PinMetrics {
+  static let face: CGFloat = 52
+  static let corner: CGFloat = 11.6
+  static let column: CGFloat = 80
+  static let spacing: CGFloat = 16
+  static let side: CGFloat = 16
+
+  static func columns(width: CGFloat) -> Int {
+    max(Int(((width - 2 * side + spacing) / column).rounded(.down)), 1)
+  }
+}
+
+struct SearchPinsRow: View {
+  let pins: [OmniboxPin]
+  let width: CGFloat
+  let showsTitles: Bool
+  let menusLive: Bool
+  let open: (String) -> Void
+  let copyLink: (String) -> Void
+  let share: (String) -> Void
+
+  var body: some View {
+    let shown = Array(pins.prefix(PinMetrics.columns(width: width)))
+    HStack(spacing: PinMetrics.spacing) {
+      ForEach(shown) { pin in
+        tile(pin)
+          .frame(maxWidth: .infinity)
+      }
+    }
+    .padding(.horizontal, PinMetrics.side)
+    .padding(.top, 4)
+    .padding(.bottom, 8)
+  }
+
+  @ViewBuilder
+  private func tile(_ pin: OmniboxPin) -> some View {
+    switch pin.kind {
+    case .link(let url):
+      Button { open(url) } label: { face(pin) }
+        .buttonStyle(.ardiaFilled)
+        .draggableLink(url)
+        .contextMenu {
+          Button("Open", systemImage: "arrow.up.forward") { open(url) }
+          Button("Copy Link", systemImage: "link") { copyLink(url) }
+          Button("Share", systemImage: "square.and.arrow.up") { share(url) }
+        }
+        .accessibilityLabel(pin.title)
+    case .folder(let links):
+      face(pin)
+        .overlay {
+          if menusLive {
+            Menu {
+              ForEach(links, id: \.url) { link in
+                Button(link.title) { open(link.url) }
+              }
+            } label: {
+              Color.clear.contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(pin.title)
+            .accessibilityHint("Shows the tabs in this folder.")
+          }
+        }
+        .accessibilityElement(children: .contain)
+    }
+  }
+
+  private func face(_ pin: OmniboxPin) -> some View {
+    VStack(spacing: 6) {
+      Group {
+        switch pin.kind {
+        case .link(let url):
+          Favicon(image: nil, pageURL: url, size: PinMetrics.face)
+        case .folder:
+          RoundedRectangle(cornerRadius: PinMetrics.corner, style: .continuous)
+            .fill(.primary.opacity(0.08))
+            .overlay {
+              Image(systemName: "folder.fill")
+                .font(.system(size: 22))
+                .foregroundStyle(.secondary)
+            }
+        }
+      }
+      .frame(width: PinMetrics.face, height: PinMetrics.face)
+      .clipShape(.rect(cornerRadius: PinMetrics.corner, style: .continuous))
+      if showsTitles {
+        Text(pin.title)
+          .font(.caption.weight(.medium))
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+      }
+    }
+  }
+}

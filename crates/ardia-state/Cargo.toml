@@ -8,6 +8,8 @@ publish.workspace = true
 [dependencies]
 ardia-profile.workspace = true
 ardia-theme.workspace = true
+ardia-sync-merge.workspace = true
+ardia-omnibox.workspace = true
 ardia-sync-core = { workspace = true, features = ["rustcrypto"] }
 ardia-import-core.workspace = true
 serde = { workspace = true, features = ["rc"] }

@@ -1,0 +1,301 @@
+#!/bin/bash
+# Builds the Android Rust core into packages/mobile-core/android/core: libardia_mobile.so per ABI and the Kotlin bindings.
+# Usage: scripts/mobile/build-android-core.sh [--force] [--check] [--abi <abi>[,<abi>]]... [--host|--host-only] [--ndk <dir>]
+# ABIs: arm64-v8a, x86_64, armeabi-v7a, x86 (default: the abis line of packages/mobile-core/android/core.properties).
+# --host also builds this machine's library into core/host for JVM unit tests; --host-only builds just that.
+# --check builds nothing and fails when an output is missing or older than the Rust inputs.
+# Honors CARGO_TARGET_DIR, ANDROID_NDK_HOME, ANDROID_HOME and TMPDIR. One build at a time per checkout.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../.." && pwd -P)"
+module="$root/packages/mobile-core/android"
+out="$module/core"
+properties="$module/core.properties"
+force=0
+check=0
+host=0
+host_only=0
+ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+requested=()
+
+while (($#)); do
+  case "$1" in
+    --force) force=1 ;;
+    --check) check=1 ;;
+    --host) host=1 ;;
+    --host-only) host=1; host_only=1 ;;
+    --abi) shift; requested+=("${1:?--abi needs a value}") ;;
+    --abi=*) requested+=("${1#--abi=}") ;;
+    --ndk) shift; ndk="${1:?--ndk needs a directory}" ;;
+    --ndk=*) ndk="${1#--ndk=}" ;;
+    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
+    *) echo "unknown option $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+property() {
+  sed -n "s/^$1=//p" "$properties" | tail -1
+}
+
+ndk_version="$(property ndkVersion)"
+min_sdk="$(property minSdk)"
+((${#requested[@]})) || requested=("$(property abis)")
+abis=()
+if [[ $host_only -eq 0 ]]; then
+  for abi in $(printf '%s\n' "${requested[@]}" | tr ', ' '\n\n'); do
+    abis+=("$abi")
+  done
+fi
+
+triple_for() {
+  case "$1" in
+    arm64-v8a) echo aarch64-linux-android ;;
+    x86_64) echo x86_64-linux-android ;;
+    armeabi-v7a) echo armv7-linux-androideabi ;;
+    x86) echo i686-linux-android ;;
+    *) echo "unknown ABI $1" >&2; exit 2 ;;
+  esac
+}
+
+clang_for() {
+  case "$1" in
+    armv7-linux-androideabi) echo "armv7a-linux-androideabi$min_sdk-clang" ;;
+    *) echo "$1$min_sdk-clang" ;;
+  esac
+}
+
+for abi in ${abis[@]+"${abis[@]}"}; do triple_for "$abi" >/dev/null; done
+
+for bin in "${CARGO_HOME:-$HOME/.cargo}/bin" "$HOME/.cargo/bin"; do
+  [[ -d "$bin" ]] && PATH="$bin:$PATH"
+done
+export PATH
+
+if [[ -z "$ndk" ]]; then
+  sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+  if [[ -z "$sdk" ]]; then
+    case "$(uname -s)" in
+      Darwin) sdk="$HOME/Library/Android/sdk" ;;
+      *) sdk="$HOME/Android/Sdk" ;;
+    esac
+  fi
+  ndk="$sdk/ndk/$ndk_version"
+fi
+
+case "$(uname -s)" in
+  Darwin) host_tag=darwin-x86_64 ;;
+  Linux) host_tag=linux-x86_64 ;;
+  *) echo "error: building the Android core needs macOS or Linux" >&2; exit 1 ;;
+esac
+toolchain="$ndk/toolchains/llvm/prebuilt/$host_tag"
+
+ndk_revision=""
+if [[ -f "$ndk/source.properties" ]]; then
+  ndk_revision="$(sed -n 's/^Pkg.Revision *= *//p' "$ndk/source.properties")"
+fi
+if [[ $check -eq 0 && ${#abis[@]} -gt 0 ]]; then
+  if [[ ! -x "$toolchain/bin/clang" ]]; then
+    echo "error: no Android NDK at $ndk. Install it with: sdkmanager \"ndk;$ndk_version\"" >&2
+    exit 1
+  fi
+  if [[ "$ndk_revision" != "$ndk_version" ]]; then
+    echo "warning: NDK $ndk_revision at $ndk is not the pinned $ndk_version; the libraries won't match CI byte for byte" >&2
+  fi
+fi
+
+target_dir="${CARGO_TARGET_DIR:-$root/target}"
+work="${TMPDIR:-/tmp}/ardia-android-core.$$"
+host_triple="$(rustc -vV | sed -n 's/^host: //p')"
+case "$host_triple" in
+  *-apple-darwin) host_lib=libardia_mobile.dylib ;;
+  *) host_lib=libardia_mobile.so ;;
+esac
+lock="$module/.core.lock"
+locked=0
+cleanup() {
+  rm -rf "$work"
+  if [[ $locked -eq 1 ]]; then rm -rf "$lock"; fi
+}
+trap cleanup EXIT
+
+acquire_lock() {
+  local waited=0 holder
+  until mkdir "$lock" 2>/dev/null; do
+    holder="$(cat "$lock/pid" 2>/dev/null || true)"
+    if [[ -n "$holder" ]] && ! kill -0 "$holder" 2>/dev/null; then
+      rm -rf "$lock"
+      continue
+    fi
+    if ((waited % 30 == 0)); then echo "waiting for another Android core build (pid ${holder:-?})" >&2; fi
+    if ((waited >= 1800)); then echo "error: gave up after 30 minutes waiting for $lock" >&2; exit 1; fi
+    waited=$((waited + 1))
+    sleep 1
+  done
+  locked=1
+  echo $$ > "$lock/pid"
+}
+
+source_hash() {
+  cd "$root"
+  local crates
+  crates="$(cargo tree --locked -p ardia-mobile -p ardia-uniffi-bindgen --target all -e normal,build --prefix none \
+    --format '{p}' | sed -n "s|.*(\\($root/[^)]*\\)).*|\\1|p" | sed "s|^$root/||" | LC_ALL=C sort -u)"
+  if [[ -z "$crates" ]]; then
+    echo "error: cargo tree listed no local crates for ardia-mobile" >&2
+    return 1
+  fi
+  {
+    rustc --version
+    printf '%s\n' "$crates"
+    shasum -a 256 Cargo.toml Cargo.lock rust-toolchain.toml scripts/mobile/build-android-core.sh \
+      packages/mobile-core/android/uniffi.toml packages/mobile-core/android/core.properties
+    printf '%s\n' "$crates" | while read -r crate; do
+      find "$crate" -type f -not -path '*/target/*' -not -name '.DS_Store'
+    done | LC_ALL=C sort | while read -r file; do
+      shasum -a 256 "$file"
+    done
+    if [[ -f "$out/stamps/inputs" ]]; then
+      while read -r file; do
+        if [[ -f "$file" ]]; then shasum -a 256 "$file"; else echo "missing $file"; fi
+      done < "$out/stamps/inputs"
+    fi
+  } | shasum -a 256 | cut -d' ' -f1
+}
+
+record_inputs() {
+  local target_prefix="${target_dir#"$root"/}/"
+  for depfile in "$@"; do
+    head -1 "$depfile" | sed 's/^[^:]*: *//' | tr ' ' '\n' | sed -n "s|^$root/||p"
+  done | grep -v "^$target_prefix" | LC_ALL=C sort -u > "$out/stamps/inputs.tmp" || true
+  mv "$out/stamps/inputs.tmp" "$out/stamps/inputs"
+}
+
+stamp_ok() {
+  [[ -f "$out/stamps/$1" && "$(cat "$out/stamps/$1")" == "$2" ]]
+}
+
+kotlin_file="$out/kotlin/com/ardia/mobile/ardia_mobile.kt"
+if [[ $check -eq 0 ]]; then
+  acquire_lock
+fi
+wanted="$(source_hash)"
+ndk_stamp="$wanted ndk=$ndk_revision api=$min_sdk"
+
+if [[ $check -eq 1 ]]; then
+  stale=()
+  stamp_ok kotlin "$wanted" && [[ -f "$kotlin_file" ]] || stale+=(kotlin)
+  for abi in ${abis[@]+"${abis[@]}"}; do
+    [[ -f "$out/jniLibs/$abi/libardia_mobile.so" && -f "$out/stamps/$abi" ]] \
+      && [[ "$(cut -d' ' -f1 "$out/stamps/$abi")" == "$wanted" ]] || stale+=("$abi")
+  done
+  if [[ $host -eq 1 ]]; then
+    stamp_ok host "$wanted" && [[ -f "$out/host/$host_lib" ]] || stale+=(host)
+  fi
+  if ((${#stale[@]})); then
+    echo "error: the Android core is missing or older than the Rust sources (${stale[*]-}). Run scripts/mobile/build-android-core.sh." >&2
+    exit 1
+  fi
+  echo "android core is up to date ($wanted)"
+  exit 0
+fi
+
+todo=()
+for abi in ${abis[@]+"${abis[@]}"}; do
+  if [[ $force -eq 1 ]] || ! stamp_ok "$abi" "$ndk_stamp" || [[ ! -f "$out/jniLibs/$abi/libardia_mobile.so" ]]; then
+    todo+=("$abi")
+  fi
+done
+build_host=0
+if [[ $host -eq 1 ]] && { [[ $force -eq 1 ]] || ! stamp_ok host "$wanted" || [[ ! -f "$out/host/$host_lib" ]]; }; then
+  build_host=1
+fi
+build_kotlin=0
+if [[ $force -eq 1 ]] || ! stamp_ok kotlin "$wanted" || [[ ! -f "$kotlin_file" ]]; then
+  build_kotlin=1
+fi
+
+if [[ ${#todo[@]} -eq 0 && $build_host -eq 0 && $build_kotlin -eq 0 ]]; then
+  echo "android core is up to date ($wanted)"
+  exit 0
+fi
+
+cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+export SOURCE_DATE_EPOCH=0
+export CARGO_INCREMENTAL=0
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$root=/ardia --remap-path-prefix=$cargo_home=/cargo"
+mkdir -p "$work" "$out/stamps"
+cd "$root"
+depfiles=()
+stamped=()
+
+for abi in ${todo[@]+"${todo[@]}"}; do
+  triple="$(triple_for "$abi")"
+  if ! rustup target list --installed 2>/dev/null | grep -Fx "$triple" >/dev/null; then
+    scripts/ci/rustup.sh target add "$triple"
+  fi
+  cc="$toolchain/bin/$(clang_for "$triple")"
+  upper="$(tr 'a-z-' 'A-Z_' <<<"$triple")"
+  lower="${triple//-/_}"
+  env \
+    "CARGO_TARGET_${upper}_LINKER=$cc" \
+    "CC_${lower}=$cc" \
+    "CXX_${lower}=$cc++" \
+    "AR_${lower}=$toolchain/bin/llvm-ar" \
+    "RANLIB_${lower}=$toolchain/bin/llvm-ranlib" \
+    "CFLAGS_${lower}=-ffile-prefix-map=$ndk=/ndk -ffile-prefix-map=$cargo_home=/cargo -ffile-prefix-map=$target_dir=/target -ffile-prefix-map=$root=/ardia" \
+    cargo rustc --locked --profile mobile --target "$triple" -p ardia-mobile --lib --crate-type cdylib -- \
+      -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-soname,libardia_mobile.so
+  built="$target_dir/$triple/mobile/libardia_mobile.so"
+  mkdir -p "$out/jniLibs/$abi"
+  cp "$built" "$out/jniLibs/$abi/libardia_mobile.so.tmp"
+  mv "$out/jniLibs/$abi/libardia_mobile.so.tmp" "$out/jniLibs/$abi/libardia_mobile.so"
+  depfiles+=("$target_dir/$triple/mobile/libardia_mobile.d")
+  stamped+=("$abi")
+  echo "$abi libardia_mobile.so $(($(wc -c < "$built") / 1048576)) MiB"
+done
+
+if [[ $build_host -eq 1 ]]; then
+  cargo rustc --locked --target "$host_triple" -p ardia-mobile --lib --crate-type cdylib
+  mkdir -p "$out/host"
+  cp "$target_dir/$host_triple/debug/$host_lib" "$out/host/$host_lib.tmp"
+  mv "$out/host/$host_lib.tmp" "$out/host/$host_lib"
+  depfiles+=("$target_dir/$host_triple/debug/libardia_mobile.d")
+  stamped+=(host)
+  echo "host $host_lib"
+fi
+
+if [[ $build_kotlin -eq 1 ]]; then
+  source_lib=""
+  for abi in ${abis[@]+"${abis[@]}"}; do
+    [[ -f "$out/jniLibs/$abi/libardia_mobile.so" ]] && { source_lib="$out/jniLibs/$abi/libardia_mobile.so"; break; }
+  done
+  if [[ -z "$source_lib" && $host -eq 1 && -f "$out/host/$host_lib" ]]; then
+    source_lib="$out/host/$host_lib"
+  fi
+  if [[ -z "$source_lib" ]]; then
+    echo "error: the Kotlin bindings need a built library; pass --abi or --host" >&2
+    exit 1
+  fi
+  cargo build --locked -p ardia-uniffi-bindgen --bin uniffi-bindgen
+  "$target_dir/debug/uniffi-bindgen" generate --language kotlin --no-format \
+    --config "$module/uniffi.toml" --out-dir "$work/kotlin" "$source_lib"
+  [[ -f "$work/kotlin/com/ardia/mobile/ardia_mobile.kt" ]] || { echo "error: uniffi-bindgen wrote no Kotlin" >&2; exit 1; }
+  rm -rf "$out/kotlin"
+  mv "$work/kotlin" "$out/kotlin"
+  stamped+=(kotlin)
+  echo "kotlin $(wc -l < "$kotlin_file" | tr -d ' ') lines"
+fi
+
+if ((${#depfiles[@]})); then
+  record_inputs ${depfiles[@]+"${depfiles[@]}"}
+  wanted="$(source_hash)"
+  ndk_stamp="$wanted ndk=$ndk_revision api=$min_sdk"
+fi
+for name in ${stamped[@]+"${stamped[@]}"}; do
+  case "$name" in
+    host|kotlin) printf '%s\n' "$wanted" > "$out/stamps/$name" ;;
+    *) printf '%s\n' "$ndk_stamp" > "$out/stamps/$name" ;;
+  esac
+done
+echo "built $out ($wanted)"

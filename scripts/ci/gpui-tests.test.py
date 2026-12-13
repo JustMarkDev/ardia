@@ -1865,6 +1865,8 @@ class ScopeTest(unittest.TestCase):
         self.assertEqual(len(self.plan("crates/ardia-state/src/lib.rs")["crates"]), 3)
 
     def test_external_embeds_select_their_consumers_without_enabling_full_ci(self):
+        self.packages["crates/ardia-omnibox"] = {"name": "ardia-omnibox", "dependencies": []}
+        self.packages["crates/ardia-state"]["dependencies"].append(self.dependency("ardia-omnibox"))
         for path in ("packages/core/src/tlds.ts", "packages/core/src/bangList.json", "scripts/linux/rpm/ardia.repo"):
             scope = self.plan(path)
             self.assertFalse(scope["full"], path)

@@ -1,0 +1,100 @@
+#if os(iOS)
+import ArdiaDesign
+import ArdiaShell
+import SwiftUI
+
+struct LinkRow<Subtitle: View>: View {
+  let title: String
+  let url: String?
+  @ViewBuilder let subtitle: Subtitle
+
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @ScaledMetric(relativeTo: .body) private var icon: CGFloat = 20
+
+  var body: some View {
+    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.tight)) : AnyLayout(HStackLayout(spacing: Spacing.small))
+    layout {
+      Favicon(image: nil, pageURL: url, size: min(icon, 40))
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title)
+          .font(.body)
+          .foregroundStyle(.primary)
+          .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+        subtitle
+          .font(.footnote)
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .padding(.vertical, 5)
+    .contentShape(.rect)
+  }
+}
+
+struct LinkPreviewCard: View {
+  let title: String
+  let url: String
+  let host: String
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: Spacing.tight) {
+      Favicon(image: nil, pageURL: url, size: 32)
+      Text(title)
+        .font(.headline)
+        .foregroundStyle(.primary)
+        .lineLimit(3)
+      Text(host.isEmpty ? url : host)
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+    .padding(Spacing.medium)
+    .frame(width: 320, alignment: .leading)
+    .background(Color(.secondarySystemGroupedBackground))
+  }
+}
+
+struct LinkMenu<Extra: View>: ViewModifier {
+  let title: String
+  let url: String
+  let host: String
+  let open: (() -> Void)?
+  @ViewBuilder let extra: Extra
+
+  @Environment(AppModel.self) private var app
+
+  func body(content: Content) -> some View {
+    let link = URL(string: url)
+    content
+      .draggableLink(link)
+      .contextMenu {
+        if let open {
+          Button("Open", systemImage: "arrow.up.forward.square", action: open)
+        }
+        Button("Copy Link", systemImage: "link") { LibraryPasteboard.copy(url, app: app) }
+        if let link {
+          ShareLink(item: link) { Label("Share", systemImage: "square.and.arrow.up") }
+        }
+        extra
+      } preview: {
+        LinkPreviewCard(title: title, url: url, host: host)
+      }
+  }
+}
+
+extension View {
+  func linkMenu(title: String, url: String, host: String, open: (() -> Void)? = nil) -> some View {
+    modifier(LinkMenu(title: title, url: url, host: host, open: open) { EmptyView() })
+  }
+
+  func linkMenu(title: String, url: String, host: String, open: (() -> Void)? = nil, @ViewBuilder extra: () -> some View) -> some View {
+    modifier(LinkMenu(title: title, url: url, host: host, open: open, extra: extra))
+  }
+
+  @ViewBuilder
+  func draggableLink(_ url: URL?) -> some View {
+    if let url { draggable(url) } else { self }
+  }
+}
+#endif

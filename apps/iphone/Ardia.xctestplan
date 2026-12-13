@@ -1,0 +1,63 @@
+{
+  "configurations": [
+    {
+      "id": "6A1B2C3D-0000-4000-8000-000000000001",
+      "name": "Default",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {
+    "testExecutionOrdering": "random"
+  },
+  "testTargets": [
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:ArdiaUI",
+        "identifier": "ArdiaDesignTests",
+        "name": "ArdiaDesignTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:ArdiaUI",
+        "identifier": "ArdiaShellTests",
+        "name": "ArdiaShellTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:ArdiaUI",
+        "identifier": "ArdiaPageMenuTests",
+        "name": "ArdiaPageMenuTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:ArdiaUI",
+        "identifier": "ArdiaSettingsTests",
+        "name": "ArdiaSettingsTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:ArdiaUI",
+        "identifier": "ArdiaOnboardingTests",
+        "name": "ArdiaOnboardingTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:ArdiaUI",
+        "identifier": "ArdiaSystemTests",
+        "name": "ArdiaSystemTests"
+      }
+    }
+  ],
+  "version": 1
+}

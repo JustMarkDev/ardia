@@ -1,0 +1,302 @@
+use std::path::Path;
+use std::sync::atomic::Ordering;
+
+use crate::{
+    SettingKey, SettingValue, Store, StoreEvent, StoreResult, TabsData, bookmarks, check_id,
+    downloads, history, legacy, outbox, rows, settings,
+};
+
+const MOST_LISTED_CHANGES: usize = 1000;
+
+impl Store {
+    pub fn record_visit(&self, visit: &history::VisitInput) -> StoreResult<Option<history::Visit>> {
+        if visit.is_private || !history::keeps_url(&visit.url) {
+            return Ok(None);
+        }
+        if let Some(space) = &visit.space_id {
+            check_id(space)?;
+        }
+        let visit = visit.clone();
+        let recorded = self.db.write(move |tx| history::record(tx, &visit))?;
+        if let Some(visit) = &recorded {
+            self.emit(StoreEvent::HistoryChanged {
+                change: history::HistoryChange::Added {
+                    visit: visit.clone(),
+                },
+            });
+        }
+        Ok(recorded)
+    }
+
+    pub fn amend_visit(
+        &self,
+        id: i64,
+        url: Option<String>,
+        title: Option<String>,
+    ) -> StoreResult<bool> {
+        let previous = self
+            .db
+            .write(move |tx| history::amend(tx, id, url.as_deref(), title.as_deref()))?;
+        let Some(previous_url) = previous else {
+            return Ok(false);
+        };
+        self.db.writer().flush()?;
+        let change = match self.db.read(|conn| history::by_id(conn, id))? {
+            Some(visit) => history::HistoryChange::Amended {
+                visit,
+                previous_url,
+            },
+            None => history::HistoryChange::Reset,
+        };
+        self.emit(StoreEvent::HistoryChanged { change });
+        Ok(true)
+    }
+
+    pub fn history_page(
+        &self,
+        before: Option<history::VisitCursor>,
+        query: &str,
+        limit: u32,
+    ) -> StoreResult<Vec<history::Visit>> {
+        let words = history::search_words(query);
+        self.db
+            .read(|conn| history::page(conn, before, &words, limit))
+    }
+
+    pub fn history_days(
+        &self,
+        before: Option<history::VisitCursor>,
+        query: &str,
+        limit: u32,
+        utc_offset_ms: i64,
+    ) -> StoreResult<history::HistoryDays> {
+        let visits = self.history_page(before, query, limit)?;
+        let full = limit > 0 && visits.len() >= usize::try_from(limit).unwrap_or(usize::MAX);
+        Ok(history::group_by_day(visits, utc_offset_ms, full))
+    }
+
+    pub fn delete_visits(&self, ids: Vec<i64>) -> StoreResult<u64> {
+        let removed = self.db.write(move |tx| history::delete_visits(tx, &ids))?;
+        let count = u64::try_from(removed.len()).unwrap_or(u64::MAX);
+        if !removed.is_empty() {
+            self.emit(StoreEvent::HistoryChanged {
+                change: history::HistoryChange::RemovedVisits { ids: removed },
+            });
+        }
+        Ok(count)
+    }
+
+    pub fn history_summary(&self, limit: u32) -> StoreResult<Vec<history::HistoryRow>> {
+        self.db.read(|conn| history::summary(conn, limit))
+    }
+
+    pub fn history_summary_of(&self, url: &str) -> StoreResult<Option<history::HistoryRow>> {
+        self.db.read(|conn| history::summary_of(conn, url))
+    }
+
+    pub fn delete_history_urls(
+        &self,
+        urls: Vec<String>,
+        space: Option<Option<String>>,
+    ) -> StoreResult<u64> {
+        let change = if space.is_none() && urls.len() <= MOST_LISTED_CHANGES {
+            history::HistoryChange::RemovedUrls { urls: urls.clone() }
+        } else {
+            history::HistoryChange::Reset
+        };
+        let removed = self.db.write(move |tx| {
+            history::delete_urls(tx, &urls, space.as_ref().map(Option::as_deref))
+        })?;
+        self.emit(StoreEvent::HistoryChanged { change });
+        Ok(removed)
+    }
+
+    pub fn delete_history_range(&self, from_ms: i64, to_ms: i64) -> StoreResult<u64> {
+        let removed = self
+            .db
+            .write(move |tx| history::delete_range(tx, from_ms, to_ms))?;
+        self.emit(StoreEvent::HistoryChanged {
+            change: history::HistoryChange::RemovedRange { from_ms, to_ms },
+        });
+        Ok(removed)
+    }
+
+    pub fn clear_history(&self) -> StoreResult<u64> {
+        let removed = self.db.write(history::delete_all)?;
+        self.emit(StoreEvent::HistoryChanged {
+            change: history::HistoryChange::Reset,
+        });
+        Ok(removed)
+    }
+
+    pub fn prune_history(&self, now: i64) -> StoreResult<u64> {
+        let cutoff = now.saturating_sub(history::HISTORY_RETENTION_MS);
+        let removed = self.db.write(move |tx| history::prune_before(tx, cutoff))?;
+        if removed > 0 {
+            self.emit(StoreEvent::HistoryChanged {
+                change: history::HistoryChange::RemovedRange {
+                    from_ms: i64::MIN,
+                    to_ms: cutoff,
+                },
+            });
+        }
+        Ok(removed)
+    }
+
+    pub fn replace_bookmarks(
+        &self,
+        space_id: Option<String>,
+        items: Vec<bookmarks::Bookmark>,
+    ) -> StoreResult<u64> {
+        if let Some(space) = &space_id {
+            check_id(space)?;
+        }
+        let stored = self
+            .db
+            .write(move |tx| bookmarks::replace_space(tx, space_id.as_deref(), &items))?;
+        self.emit(StoreEvent::BookmarksChanged);
+        Ok(stored)
+    }
+
+    pub fn bookmark_children(
+        &self,
+        space_id: Option<&str>,
+        parent_id: Option<&str>,
+    ) -> StoreResult<Vec<bookmarks::Bookmark>> {
+        self.db
+            .read(|conn| bookmarks::children(conn, space_id, parent_id))
+    }
+
+    pub fn search_bookmarks(
+        &self,
+        query: &str,
+        limit: u32,
+    ) -> StoreResult<Vec<bookmarks::Bookmark>> {
+        self.db.read(|conn| bookmarks::search(conn, query, limit))
+    }
+
+    pub fn bookmark_urls(&self, limit: u32) -> StoreResult<Vec<(String, String)>> {
+        self.db.read(|conn| bookmarks::all_urls(conn, limit))
+    }
+
+    pub fn put_download(
+        &self,
+        record: &downloads::DownloadRecord,
+    ) -> StoreResult<downloads::DownloadRecord> {
+        let record = record.clone();
+        let stored = self.db.write(move |tx| downloads::put(tx, &record))?;
+        self.emit(StoreEvent::DownloadsChanged {
+            change: downloads::DownloadsChange::Put {
+                record: stored.clone(),
+            },
+        });
+        Ok(stored)
+    }
+
+    pub fn downloads(&self, limit: u32) -> StoreResult<Vec<downloads::DownloadRecord>> {
+        self.db.writer().flush()?;
+        self.db.read(|conn| downloads::list(conn, limit))
+    }
+
+    pub fn downloads_page(
+        &self,
+        before: Option<&downloads::DownloadCursor>,
+        limit: u32,
+    ) -> StoreResult<Vec<downloads::DownloadRecord>> {
+        self.db.writer().flush()?;
+        self.db.read(|conn| downloads::page(conn, before, limit))
+    }
+
+    pub fn remove_downloads(&self, ids: Vec<String>) -> StoreResult<u64> {
+        let listed = ids.clone();
+        let removed = self.db.write(move |tx| downloads::remove(tx, &ids))?;
+        self.emit(StoreEvent::DownloadsChanged {
+            change: downloads::DownloadsChange::Removed { ids: listed },
+        });
+        Ok(removed)
+    }
+
+    #[must_use]
+    pub fn setting(&self, key: SettingKey) -> SettingValue {
+        self.settings.read().get(key)
+    }
+
+    #[must_use]
+    pub fn all_settings(&self) -> Vec<(SettingKey, SettingValue, bool)> {
+        self.settings.read().all()
+    }
+
+    pub fn set_setting(&self, key: SettingKey, value: &SettingValue) -> StoreResult<()> {
+        let stored = {
+            let mut settings = self.settings.write();
+            let before = settings.get(key);
+            let stored = settings.set(key, value)?;
+            if settings.get(key) == before && settings.is_explicit(key) == stored.is_some() {
+                None
+            } else {
+                Some(stored)
+            }
+        };
+        let Some(stored) = stored else {
+            return Ok(());
+        };
+        self.db
+            .writer()
+            .enqueue(move |tx| settings::write_setting(tx, key, stored.as_deref()))?;
+        self.emit(StoreEvent::SettingsChanged { keys: vec![key] });
+        Ok(())
+    }
+
+    pub fn outbox_was_applied(&self, id: &str) -> StoreResult<bool> {
+        self.db.writer().flush()?;
+        self.db.read(|conn| outbox::was_applied(conn, id))
+    }
+
+    pub fn outbox_mark_applied(&self, id: &str, now: i64) -> StoreResult<()> {
+        let id = id.to_owned();
+        self.db.write(move |tx| outbox::mark_applied(tx, &id, now))
+    }
+
+    pub fn import_legacy(&self, source: &Path, now: i64) -> StoreResult<legacy::ImportOutcome> {
+        self.db.writer().flush()?;
+        let outcome = legacy::import(&self.db, source, &self.data_dir, now)?;
+        if let legacy::ImportOutcome::Imported(_) = &outcome {
+            let (open, archived, loaded) = self.db.read(|conn| {
+                Ok((
+                    rows::open_tabs(conn)?,
+                    rows::archived_count(conn)?,
+                    settings::Settings::load(conn)?,
+                ))
+            })?;
+            {
+                let mut data = self.tabs.lock();
+                let privates = std::mem::take(&mut data.privates);
+                let spaces = data.spaces.clone();
+                let selected_private = data
+                    .selected_id
+                    .clone()
+                    .filter(|id| privates.iter().any(|t| &t.id == id));
+                let mut fresh = TabsData::launch(open, archived);
+                fresh.privates = privates;
+                fresh.set_spaces(spaces);
+                if selected_private.is_some() {
+                    fresh.selected_id = selected_private;
+                }
+                *data = fresh;
+            }
+            *self.settings.write() = loaded;
+            let revision = self
+                .revision
+                .fetch_add(1, Ordering::AcqRel)
+                .saturating_add(1);
+            self.emit(StoreEvent::TabsChanged { revision });
+            self.emit(StoreEvent::HistoryChanged {
+                change: history::HistoryChange::Reset,
+            });
+            self.emit(StoreEvent::SettingsChanged {
+                keys: SettingKey::ALL.to_vec(),
+            });
+        }
+        Ok(outcome)
+    }
+}

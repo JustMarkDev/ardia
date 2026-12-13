@@ -28,6 +28,7 @@ const BLACKSMITH_ALLOWED = {
     windows: "blacksmith-8vcpu-windows-2025",
   },
   "ios.yml": { app: "blacksmith-6vcpu-macos-27", packages: "blacksmith-6vcpu-macos-27" },
+  "mobile-core.yml": { xcframework: "blacksmith-6vcpu-macos-27" },
   "ios-release.yml": { release: "blacksmith-12vcpu-macos-27" },
   "linux.yml": { "gpui-x64": "blacksmith-32vcpu-ubuntu-2404" },
   "windows.yml": { "gpui-x64": "blacksmith-8vcpu-windows-2025" },

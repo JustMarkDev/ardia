@@ -20,9 +20,11 @@
     "plugin-extension": "a plugin's bundled Chrome extension or its synthesized page-script extension, connecting to the plugin over the loopback bridge; its content scripts run beside pages a site controls",
     "phone-other-app": "another app or a web page on the phone, through an opened link (ardia:// or http(s)), the share sheet, a Siri or Shortcuts intent, Handoff or a Spotlight result",
     "phone-files-visible": "the old iPhone storage in Documents/SQLite, which someone can edit in Files",
-    "phone-app-group": "files in Ardia's app group container on iPhone, written by the app and its extensions (widgets, Share, Open in Ardia) and read by the others",
+    "phone-app-group": "files in Ardia's app group container on iPhone, written by the app and its extensions (widgets, Share, Open in Ardia) and readable or writable by any process holding the group entitlement",
     "vault-client": "any client on the internet reaching the Cloud Vault service, which writes its own headers, forwarded hops and request bodies",
-    "phone-darwin-notify": "a Darwin notification on iPhone, which any process on the device can post by name and which carries no payload"
+    "phone-darwin-notify": "a Darwin notification on iPhone, which any process on the device can post by name and which carries no payload",
+    "phone-legacy": "the Expo iPhone app's browser.db (and its -wal), read once by the native core on first launch",
+    "search-engine": "the reply body of the chosen search engine's suggestion endpoint, fetched by the app's URLSession"
   },
   "customEvents": {
     "ardia:media-element": "Page-world shim names a media element for the isolated world to track; only an HTMLMediaElement is taken, and only its own playback state is read",
@@ -2055,6 +2057,57 @@
       ]
     },
     {
+      "id": "rust-sync-adapter:ardia-mobile-sync/src/companion/adapters.rs#DeviceAdapter",
+      "source": "sync",
+      "guard": "Port of sync-adapter:adapters.ts#deviceAdapter for the native iPhone: publishes this phone's own name and kind and its apply ignores what peers wrote; peer device names reach the UI only through the read-only sync view",
+      "checks": [
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#impl Adapter for DeviceAdapter"
+      ]
+    },
+    {
+      "id": "rust-sync-adapter:ardia-mobile-sync/src/companion/adapters.rs#DeviceTabsAdapter",
+      "source": "sync",
+      "guard": "Port of sync-adapter:adapters.ts#deviceTabsAdapter for the native iPhone: publishes at most MAX_DEVICE_TABS of this phone's own http(s) tabs and its apply ignores what peers wrote; peer tab lists are read only through the read-only sync view",
+      "checks": [
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#impl Adapter for DeviceTabsAdapter",
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#pub const MAX_DEVICE_TABS"
+      ]
+    },
+    {
+      "id": "rust-sync-adapter:ardia-mobile-sync/src/companion/adapters/history.rs#HistoryAdapter",
+      "source": "sync",
+      "guard": "Port of sync-adapter:historyAdapter.ts#historyAdapter for the native iPhone: a peer's history value is read only for its visit times (kept_times keeps finite numbers, at most MAX_VISIT_TIMES) to decide whether this phone republishes its own visit, and a tombstone only removes this phone's own entry for that URL; nothing is opened on receipt",
+      "checks": [
+        "crates/ardia-mobile-sync/src/companion/adapters/history.rs#impl Adapter for HistoryAdapter",
+        "crates/ardia-mobile-sync/src/companion/adapters/history.rs#fn kept_times",
+        "crates/ardia-mobile-sync/src/companion/adapters.rs#pub const MAX_VISIT_TIMES"
+      ]
+    },
+    {
+      "id": "rust-sync-adapter:ardia-mobile-sync/src/companion/adapters/outbox.rs#SendsAdapter",
+      "source": "sync",
+      "guard": "Port of the phone's send outbox: publishes this phone's own queued sends and its apply ignores what peers wrote",
+      "checks": [
+        "crates/ardia-mobile-sync/src/companion/adapters/outbox.rs#impl Adapter for SendsAdapter"
+      ]
+    },
+    {
+      "id": "rust-sync-adapter:ardia-mobile-sync/src/companion/adapters/outbox.rs#LoginsAdapter",
+      "source": "sync",
+      "guard": "Port of the phone's login outbox: publishes this phone's own queued password changes and its apply ignores what peers wrote; incoming logins are read only through the read-only sync view",
+      "checks": [
+        "crates/ardia-mobile-sync/src/companion/adapters/outbox.rs#impl Adapter for LoginsAdapter"
+      ]
+    },
+    {
+      "id": "rust-sync-adapter:ardia-mobile-sync/src/companion/adapters/outbox.rs#BookmarksAdapter",
+      "source": "sync",
+      "guard": "Port of the phone's bookmark outbox: publishes this phone's own queued bookmark edits and its apply ignores what peers wrote; incoming bookmarks are read only through the read-only sync view",
+      "checks": [
+        "crates/ardia-mobile-sync/src/companion/adapters/outbox.rs#impl Adapter for BookmarksAdapter"
+      ]
+    },
+    {
       "id": "rust-sync-adapter:ardia-sync/src/adapters/tabs.rs#SentTabsAdapter",
       "source": "sync",
       "guard": "Port of sync-adapter:sentTabsAdapter.ts#sentTabsAdapter: send records decoded with send_record; sendable_url opens only http or https with a parsed host and no leading space or BOM (JavaScript's \\s set), at most 8192 UTF-16 units",
@@ -2383,9 +2436,9 @@
         "crates/ardia-app/src/control_ops/table.rs#pub fn checked",
         "crates/ardia-app/src/control_ops/schema.rs#hostile_inputs_never_panic_the_schema_check",
         "crates/ardia-app/src/control_ops.rs#pub fn openable_url",
-        "crates/ardia-state/src/omnibox/site_search.rs#pub fn validate_site_search",
-        "crates/ardia-state/src/omnibox/site_search.rs#pub fn custom_site_searches_from",
-        "crates/ardia-state/src/omnibox/engines.rs#pub fn search_template_error"
+        "crates/ardia-omnibox/src/site_search.rs#pub fn validate_site_search",
+        "crates/ardia-omnibox/src/site_search.rs#pub fn custom_site_searches_from",
+        "crates/ardia-omnibox/src/engines.rs#pub fn search_template_error"
       ],
       "count": 9
     },
@@ -3561,6 +3614,62 @@
         "apps/vault/src/routes.ts#VERIFY_FIRST",
         "apps/vault/src/repository.ts#export function overQuota(",
         "apps/vault/src/repository.ts#export function conflicted("
+      ],
+      "detected": false
+    },
+    {
+      "id": "mobile-core:externalUrl",
+      "source": "other-app",
+      "guard": "Every URL that reaches the native iPhone core from outside the app (unsigned and signed ardia://open links, default browser opens, share and action extensions, widgets, intents, Handoff, pasteboard) goes through validate_external_url with its source: length caps per source (64 KiB pasted, 32 KiB otherwise), control characters refused, javascript:, data:, blob:, file:, vbscript: and view-source: refused for every source, ardia:// and about:blank only when typed or pasted, mailto/tel/sms style schemes only when typed or pasted, otherwise http(s) with a host and credentials stripped; the display form marks IDN lookalike hosts and errors never carry the URL",
+      "checks": [
+        "crates/ardia-omnibox/src/safety.rs#pub fn validate_external_url(",
+        "crates/ardia-omnibox/src/safety.rs#const BLOCKED_TOP_LEVEL",
+        "crates/ardia-mobile/src/lib.rs#pub fn validate_external_url(",
+        "crates/ardia-omnibox/tests/safety_corpus.rs"
+      ],
+      "detected": false
+    },
+    {
+      "id": "mobile-core:outbox",
+      "source": "phone-app-group",
+      "guard": "Outbox items are written to a temporary file, synced and renamed, capped at 64 KiB and 100 waiting items. On drain each file name must be a 13 digit time plus a canonical UUID matching the id inside, the envelope version must be known, items older than seven days or dated more than a day ahead are deleted, the URL is validated again with UrlSource::Outbox and titles and ids are cleaned; anything else is moved to SetAside unread. Applied ids are recorded in SQLite and shared tabs dedupe by received key, so a drain repeated after a crash opens each page once",
+      "checks": [
+        "crates/ardia-mobile-store/src/outbox.rs#fn judge(",
+        "crates/ardia-mobile-store/src/outbox.rs#pub const LONGEST_ITEM",
+        "crates/ardia-mobile-store/src/outbox.rs#pub fn mark_applied(",
+        "crates/ardia-mobile-store/tests/store.rs#fn the_outbox_refuses_and_sets_aside_hostile_items("
+      ],
+      "detected": false
+    },
+    {
+      "id": "mobile-core:legacyImport",
+      "source": "phone-legacy",
+      "guard": "The one time import copies browser.db and its -wal into a scratch folder and reads the copy, refuses a schema newer than version 2, tolerates missing tables and columns, skips rows with unclean ids or URLs, decodes page state from base64 with an 8 MiB cap, keeps only http(s) visits, accepts only known preference keys with valid values, writes everything in one transaction with a marker so it runs once, and never deletes or writes the source",
+      "checks": [
+        "crates/ardia-mobile-store/src/legacy/files.rs#fn copy_family(",
+        "crates/ardia-mobile-store/src/legacy.rs#pub const EXPO_SCHEMA_VERSION",
+        "crates/ardia-mobile-store/src/legacy/read.rs#fn decode_state(",
+        "crates/ardia-mobile-store/tests/store.rs#fn a_corrupt_or_newer_or_missing_expo_database_is_left_alone("
+      ],
+      "detected": false
+    },
+    {
+      "id": "mobile-core:remoteSuggestions",
+      "source": "search-engine",
+      "guard": "Suggestion replies over 256 KiB are dropped unparsed; at most 20 queries and 20 sites are kept, queries are clamped to the query limit, site URLs must be clean and titles are cleaned before they reach the omnibox",
+      "checks": [
+        "crates/ardia-mobile/src/omnibox.rs#const LONGEST_REMOTE_BODY",
+        "crates/ardia-mobile/src/omnibox.rs#pub fn parse_remote("
+      ],
+      "detected": false
+    },
+    {
+      "id": "mobile-core:downloadNames",
+      "source": "page",
+      "guard": "Download records store the file name only after clean_file_name strips bidi and invisible format characters, path separators and control characters and caps it at 255 bytes; MIME types and failure codes must be short printable ASCII, the source URL is length capped and control free, and only the last 20 failed records are kept",
+      "checks": [
+        "crates/ardia-omnibox/src/safety.rs#pub fn clean_file_name(",
+        "crates/ardia-mobile-store/src/downloads.rs#pub fn put("
       ],
       "detected": false
     },

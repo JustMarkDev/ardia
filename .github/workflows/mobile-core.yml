@@ -1,0 +1,183 @@
+name: Mobile core
+
+on:
+  pull_request:
+    paths: &mobile
+      - "apps/iphone/**"
+      - "apps/android/**"
+      - "scripts/mobile/build-android-core.sh"
+      - "packages/core/src/tlds.ts"
+      - "packages/core/src/bangList.json"
+      - "crates/ardia-mobile/**"
+      - "crates/ardia-mobile-store/**"
+      - "crates/ardia-mobile-sync/**"
+      - "crates/ardia-omnibox/**"
+      - "crates/ardia-content-rules/**"
+      - "crates/ardia-sync-merge/**"
+      - "crates/ardia-uniffi-bindgen/**"
+      - "packages/core-rs/crates/ardia-ffi/**"
+      - "packages/core-rs/crates/ardia-import-ffi/**"
+      - "packages/core-rs/crates/ardia-import-core/**"
+      - "packages/core-rs/crates/ardia-sync-core/**"
+      - "packages/core-rs/crates/ardia-crypto/**"
+      - "packages/mobile-core/**"
+      - "scripts/mobile/build-core.sh"
+      - "scripts/security/hostile-inputs.mjs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "deny.toml"
+      - "rust-toolchain.toml"
+      - ".github/workflows/mobile-core.yml"
+  push:
+    branches: [main]
+    paths: *mobile
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-core-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  MOBILE_CRATES: -p ardia-mobile -p ardia-content-rules -p ardia-mobile-store -p ardia-mobile-sync -p ardia-omnibox -p ardia-sync-merge -p ardia-uniffi-bindgen
+
+jobs:
+  gate:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.vouch.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github
+      - id: vouch
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          retries: 3
+          script: |
+            const vouch = require(`${process.env.GITHUB_WORKSPACE}/.github/vouch/vouch.cjs`);
+            await vouch.gate({ github, context, core });
+
+  rust:
+    needs: gate
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    name: Format, lint, test and deny
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: mobile-core-linux-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: mobile-core-linux-
+      - name: Toolchain
+        run: scripts/ci/rustup.sh toolchain install && rustc --version && cargo --version
+      - name: Format
+        run: cargo fmt --check $MOBILE_CRATES
+      - name: Clippy
+        run: cargo clippy --locked --all-targets $MOBILE_CRATES -- -D warnings
+      - name: Test
+        run: cargo test --locked $MOBILE_CRATES
+      - name: Install cargo-deny
+        env:
+          DENY_VERSION: 0.22.2
+          DENY_SHA256: 9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf
+        run: |
+          archive="$RUNNER_TEMP/cargo-deny.tar.gz"
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$archive" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${DENY_VERSION}/cargo-deny-${DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          echo "${DENY_SHA256}  ${archive}" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/cargo-deny"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/cargo-deny" --strip-components=1
+          echo "$RUNNER_TEMP/cargo-deny" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/cargo-deny/cargo-deny" --version | grep -Fx "cargo-deny ${DENY_VERSION}"
+      - name: Deny
+        run: |
+          for manifest in crates/ardia-mobile/Cargo.toml crates/ardia-uniffi-bindgen/Cargo.toml; do
+            cargo deny --manifest-path "$manifest" --exclude-dev check advisories bans licenses sources
+          done
+
+  xcframework:
+    needs: gate
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    name: XCFramework and Swift package
+    runs-on: blacksmith-6vcpu-macos-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: mobile-core-macos-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: mobile-core-macos-
+      - name: Toolchain
+        run: scripts/ci/rustup.sh toolchain install && scripts/ci/rustup.sh target add aarch64-apple-ios aarch64-apple-ios-sim && rustc --version
+      - name: Build the XCFramework
+        run: scripts/mobile/build-core.sh --force
+      - name: The build leaves tracked files unchanged
+        run: |
+          git diff --exit-code -- packages/mobile-core ':!packages/mobile-core/Sources/ArdiaMobile/ArdiaMobile.swift'
+      - name: Swift package tests on a simulator
+        working-directory: packages/mobile-core
+        run: |
+          set -o pipefail
+          device="$(xcrun simctl list devices available -j | python3 -I -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')"
+          xcodebuild test -scheme ArdiaMobileCore -destination "id=$device" -derivedDataPath "$RUNNER_TEMP/dd" | tail -40
+          cd ../../apps/iphone/ArdiaRuntime
+          xcodebuild test -scheme ArdiaRuntime SWIFT_SUPPRESS_WARNINGS=NO -destination "id=$device" -derivedDataPath "$RUNNER_TEMP/runtime" | tail -40
+      - name: Test the iPhone UI and build the app
+        run: |
+          swift test --package-path apps/iphone/ArdiaUI
+          xcodebuild build -project apps/iphone/Ardia.xcodeproj -scheme Ardia SWIFT_SUPPRESS_WARNINGS=NO -configuration Release -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO -derivedDataPath "$RUNNER_TEMP/iphone" -quiet
+
+  android:
+    needs: gate
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    name: Android app and Rust bindings
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install the Android SDK and Rust toolchain
+        run: |
+          ndk="$(sed -n 's/^ndkVersion=//p' packages/mobile-core/android/core.properties)"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platforms;android-37.0" "build-tools;37.0.0" "ndk;$ndk"
+          scripts/ci/rustup.sh toolchain install
+      - name: Build the app and test the bindings
+        working-directory: apps/android
+        run: ./gradlew --no-daemon --max-workers=2 -PardiaBuildRoot="$RUNNER_TEMP/android" :app:assembleDebug :app:testDebugUnitTest :ardia-mobile:testDebugUnitTest

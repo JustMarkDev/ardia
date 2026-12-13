@@ -286,7 +286,7 @@ jobs:
           mkdir -p "$work"
           profile=()
           if [ "$FAST_CODEGEN" = true ]; then
-            for crate in ardia-theme ardia-state ardia-engine ardia-import-readers ardia-fs ardia-sync ardia-webkit ardia-ui ardia-app ardia-app-host ardia-telemetry ardia-profile ardia-shell; do
+            for crate in ardia-theme ardia-state ardia-sync-merge ardia-omnibox ardia-content-rules ardia-engine ardia-import-readers ardia-fs ardia-sync ardia-webkit ardia-ui ardia-app ardia-app-host ardia-telemetry ardia-profile ardia-shell; do
               profile+=(--config "profile.release.package.$crate.opt-level=0")
             done
             echo "Fast PR build: workspace ardia-* crates at opt-level 0, every dependency at the shipped release profile; label the PR full-ci to build and smoke test the shipped profile" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,5 @@
+ArdiaMobileFFI.xcframework/
+Sources/ArdiaMobile/ArdiaMobile.swift
+.build/
+.inputs-hash
+.swiftpm/

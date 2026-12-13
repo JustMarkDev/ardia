@@ -15,7 +15,7 @@ platform="$1"
 shift
 step="check"
 case "${1:-}" in check | clippy) step="$1"; shift ;; esac
-crates=(-p ardia-app -p ardia-app-host -p ardia-state -p ardia-engine -p ardia-ui -p ardia-theme -p ardia-telemetry -p ardia-profile -p ardia-shell -p ardia-import-readers -p ardia-fs -p ardia-sync -p ardia-webkit)
+crates=(-p ardia-app -p ardia-app-host -p ardia-state -p ardia-sync-merge -p ardia-omnibox -p ardia-content-rules -p ardia-engine -p ardia-ui -p ardia-theme -p ardia-telemetry -p ardia-profile -p ardia-shell -p ardia-import-readers -p ardia-fs -p ardia-sync -p ardia-webkit)
 if [ "$step" = clippy ]; then
   args=(--locked --no-deps "${crates[@]}" --all-targets "$@" -- -D warnings)
 else

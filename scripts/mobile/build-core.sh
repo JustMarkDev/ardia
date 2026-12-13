@@ -1,0 +1,105 @@
+#!/bin/bash
+# Builds the iPhone Rust core into packages/mobile-core/ArdiaMobileFFI.xcframework and regenerates the Swift bindings.
+# Usage: scripts/mobile/build-core.sh [--force] [--device-only] [--check]
+# Honors CARGO_TARGET_DIR and TMPDIR. Skips the build when no input changed since the last run.
+# --check builds nothing and fails when the XCFramework is missing or older than the Rust inputs.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+package="$root/packages/mobile-core"
+force=0
+check=0
+targets=(aarch64-apple-ios aarch64-apple-ios-sim)
+for arg in "$@"; do
+  case "$arg" in
+    --force) force=1 ;;
+    --device-only) targets=(aarch64-apple-ios) ;;
+    --check) check=1 ;;
+    -h|--help) sed -n '2,5p' "$0"; exit 0 ;;
+    *) echo "unknown option $arg" >&2; exit 2 ;;
+  esac
+done
+
+target_dir="${CARGO_TARGET_DIR:-$root/target}"
+work="${TMPDIR:-/tmp}/ardia-mobile-core"
+hash_file="$package/.inputs-hash"
+framework="$package/ArdiaMobileFFI.xcframework"
+generated="$package/Sources/ArdiaMobile/ArdiaMobile.swift"
+
+inputs_hash() {
+  cd "$root"
+  {
+    printf '%s\n' "${targets[@]}"
+    rustc --version
+    git ls-files -s -- Cargo.toml Cargo.lock rust-toolchain.toml scripts/mobile/build-core.sh \
+      crates/ardia-mobile crates/ardia-mobile-store crates/ardia-mobile-sync crates/ardia-omnibox crates/ardia-content-rules \
+      crates/ardia-sync-merge crates/ardia-uniffi-bindgen packages/core-rs
+    git diff --no-ext-diff -- Cargo.toml Cargo.lock crates packages/core-rs scripts/mobile/build-core.sh
+    git ls-files --others --exclude-standard -- crates packages/core-rs | while read -r file; do
+      shasum -a 256 "$file"
+    done
+  } | shasum -a 256 | cut -d' ' -f1
+}
+
+if [[ $check -eq 1 ]]; then
+  for bin in "${CARGO_HOME:-$HOME/.cargo}/bin" "$HOME/.cargo/bin"; do
+    [[ -d "$bin" ]] && PATH="$bin:$PATH"
+  done
+  if ! command -v rustc >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1; then
+    echo "warning: can't check the mobile core without rustc and git; build it with scripts/mobile/build-core.sh"
+    exit 0
+  fi
+  if [[ ! -d "$framework" || ! -f "$generated" || ! -f "$hash_file" ]]; then
+    echo "error: the mobile core isn't built. Run scripts/mobile/build-core.sh, then build again."
+    exit 1
+  fi
+  wanted="$(inputs_hash)"
+  if [[ "$(cat "$hash_file")" != "$wanted" ]]; then
+    echo "error: ArdiaMobileFFI.xcframework is older than the Rust sources. Run scripts/mobile/build-core.sh, then build again."
+    exit 1
+  fi
+  echo "mobile core is up to date ($wanted)"
+  exit 0
+fi
+
+wanted="$(inputs_hash)"
+if [[ $force -eq 0 && -f "$hash_file" && -d "$framework" && -f "$generated" && "$(cat "$hash_file")" == "$wanted" ]]; then
+  echo "mobile core is up to date ($wanted)"
+  exit 0
+fi
+
+export IPHONEOS_DEPLOYMENT_TARGET=18.0
+export SOURCE_DATE_EPOCH=0
+export ZERO_AR_DATE=1
+export CARGO_INCREMENTAL=0
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$root=/ardia --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+
+cd "$root"
+for target in "${targets[@]}"; do
+  cargo build --locked --profile mobile --target "$target" -p ardia-mobile
+done
+cargo build --locked -p ardia-uniffi-bindgen
+bindgen="$target_dir/debug/uniffi-bindgen-swift"
+
+rm -rf "$work"
+mkdir -p "$work/generated" "$work/headers/ArdiaMobileFFI"
+device_lib="$target_dir/aarch64-apple-ios/mobile/libardia_mobile.a"
+"$bindgen" --swift-sources --headers -c crates/ardia-mobile/uniffi-roots.toml "$device_lib" "$work/generated"
+cp "$work/generated/ardia_mobileFFI.h" "$work/headers/ArdiaMobileFFI/"
+printf 'module ArdiaMobileFFI {\n    header "ardia_mobileFFI.h"\n    export *\n}\n' > "$work/headers/ArdiaMobileFFI/module.modulemap"
+
+libraries=()
+for target in "${targets[@]}"; do
+  libraries+=(-library "$target_dir/$target/mobile/libardia_mobile.a" -headers "$work/headers")
+done
+rm -rf "$framework"
+xcodebuild -create-xcframework "${libraries[@]}" -output "$framework" >/dev/null
+mkdir -p "$(dirname "$generated")"
+cp "$work/generated/ArdiaMobile.swift" "$generated"
+printf '%s\n' "$wanted" > "$hash_file"
+
+for target in "${targets[@]}"; do
+  size="$(stat -f %z "$target_dir/$target/mobile/libardia_mobile.a")"
+  echo "$target libardia_mobile.a $((size / 1048576)) MiB"
+done
+echo "built $framework"
