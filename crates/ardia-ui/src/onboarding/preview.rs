@@ -207,7 +207,11 @@ impl OnboardingWindowView {
             let source = self.stage.source.value(now);
             if source > 0. {
                 viewport.show_source(
-                    self.source_preview(window, cx),
+                    self.source_preview(
+                        current == Some(QuestionId::Source) && overlay.is_none(),
+                        window,
+                        cx,
+                    ),
                     source,
                     self.stage.landing.clone(),
                 );

@@ -680,6 +680,7 @@ impl OnboardingWindowView {
 
     pub(crate) fn source_preview(
         &mut self,
+        interactive: bool,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, f32) {
@@ -987,30 +988,34 @@ impl OnboardingWindowView {
                                 .into_any_element()
                         });
                         let has_button = buttons.iter().any(|(_, _, live)| *live);
-                        let buttons_el = buttons.iter().map(|(name, o, live)| {
-                            let chosen = self.flow.source;
-                            let click: parts::Click =
-                                Box::new(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                                    if let Some(source) = chosen {
-                                        this.open_import(source, cx);
-                                    }
-                                }));
+                        let buttons_el = buttons.iter().map(|(name, opacity, button_live)| {
+                            let title = SharedString::from(format!("Import from {name}"));
+                            let button = if live
+                                && *button_live
+                                && interactive
+                                && let Some(source) = selected
+                            {
+                                parts::secondary_button(
+                                    "onboarding-import",
+                                    title,
+                                    true,
+                                    &ink,
+                                    self.listen(cx, move |this, _, cx| {
+                                        this.open_import(source, cx)
+                                    }),
+                                )
+                            } else {
+                                parts::secondary_button_face(title, true, &ink).into_any_element()
+                            };
                             div()
                                 .absolute()
                                 .top_0()
                                 .left_0()
                                 .right_0()
-                                .opacity(*o)
+                                .opacity(*opacity)
                                 .flex()
                                 .justify_center()
-                                .when(!*live, |this| this.occlude())
-                                .child(parts::secondary_button(
-                                    "onboarding-import",
-                                    format!("Import from {name}"),
-                                    true,
-                                    &ink,
-                                    click,
-                                ))
+                                .child(button)
                                 .into_any_element()
                         });
                         div()

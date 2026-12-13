@@ -1665,6 +1665,45 @@ fn onboarding_setup_mode_changes_the_next_question_without_resetting_the_browser
 }
 
 #[gpui::test]
+fn onboarding_import_exposes_only_the_selected_browser_during_fades(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, crate::open_onboarding_picker);
+    o.update(|v, w, cx| {
+        v.tiles = crate::onboarding::source::source_tiles_on(
+            false,
+            |_| false,
+            &["arc".into(), "chrome".into()],
+        );
+        w.activate_a11y_for_tests();
+        cx.notify();
+    });
+    o.settle();
+    o.click("onboarding-source-arc");
+    o.settle();
+    for (tile, expected) in [
+        ("onboarding-source-chrome", Some("Import from Chrome")),
+        ("onboarding-source-arc", Some("Import from Arc")),
+        ("onboarding-source-fresh", None),
+        ("onboarding-source-chrome", Some("Import from Chrome")),
+    ] {
+        o.click(tile);
+        motion_clock::advance(Duration::from_millis(50));
+        o.update(|_, w, _| w.refresh());
+        o.cx.run_until_parked();
+        let tree = o.update(|_, w, _| w.a11y_tree_for_tests().unwrap());
+        let labels: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.label())
+            .filter(|label| label.starts_with("Import from "))
+            .collect();
+        assert_eq!(labels, expected.as_slice(), "{tile}");
+    }
+    o.click("onboarding-import");
+    assert_eq!(o.read(|v| v.importing), Some(Source::Chrome));
+}
+
+#[gpui::test]
 fn onboarding_picker_keeps_the_header_still_while_switching_browsers(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, crate::open_onboarding_picker);

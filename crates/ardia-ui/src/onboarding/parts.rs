@@ -236,12 +236,15 @@ pub fn card_symbol(name: &str, ink: &Ink) -> crate::primitives::icons::IconEleme
 pub const PRESS_SCALE: f32 = 0.98;
 pub const CIRCLE_PRESS_SCALE: f32 = 0.96;
 
-fn button(id: SharedString, title: SharedString) -> gpui::Stateful<gpui::Div> {
+fn button(face: gpui::Div, id: SharedString, title: SharedString) -> gpui::Stateful<gpui::Div> {
     let selector = id.to_string();
-    div()
-        .id(id)
+    face.id(id)
         .a11y_button(title)
         .debug_selector(move || selector)
+}
+
+fn button_face() -> gpui::Div {
+    div()
         .h(px(BUTTON_HEIGHT))
         .rounded(px(BUTTON_RADIUS))
         .relative()
@@ -258,7 +261,7 @@ pub fn circle_button(
     on_click: Option<Click>,
 ) -> gpui::Stateful<gpui::Div> {
     let ink = *ink;
-    button(id.into(), title.into())
+    button(button_face(), id.into(), title.into())
         .aria_disabled(on_click.is_none())
         .flex_none()
         .w(px(BUTTON_HEIGHT))
@@ -286,7 +289,7 @@ pub fn primary_button(
 ) -> AnyElement {
     let ink = *ink;
     let title = title.into();
-    button(id.into(), title.clone())
+    button(button_face(), id.into(), title.clone())
         .aria_disabled(disabled)
         .px(px(space::XXL))
         .gap(px(space::S))
@@ -314,22 +317,31 @@ pub fn secondary_button(
     ink: &Ink,
     on_click: Click,
 ) -> AnyElement {
-    let ink = *ink;
     let title = title.into();
-    button(id.into(), title.clone())
+    let hover = if filled && !ink.glass {
+        ink.button_hover
+    } else {
+        ink.outlined_hover
+    };
+    button(
+        secondary_button_face(title.clone(), filled, ink),
+        id.into(),
+        title,
+    )
+    .cursor_pointer()
+    .hover(move |s| s.bg(hover))
+    .active(|s| s.scale(PRESS_SCALE))
+    .on_click(on_click)
+    .into_any_element()
+}
+
+pub(super) fn secondary_button_face(title: SharedString, filled: bool, ink: &Ink) -> gpui::Div {
+    button_face()
         .px(px(space::XL))
-        .cursor_pointer()
-        .when(ink.glass, |this| {
-            this.child(button_glass())
-                .hover(move |s| s.bg(ink.outlined_hover))
-        })
-        .when(filled && !ink.glass, |this| {
-            this.bg(ink.button).hover(move |s| s.bg(ink.button_hover))
-        })
+        .when(ink.glass, |this| this.child(button_glass()))
+        .when(filled && !ink.glass, |this| this.bg(ink.button))
         .when(!filled && !ink.glass, |this| {
-            this.border(px(1.))
-                .border_color(ink.no_thanks_border)
-                .hover(move |s| s.bg(ink.outlined_hover))
+            this.border(px(1.)).border_color(ink.no_thanks_border)
         })
         .font_weight(FontWeight::MEDIUM)
         .text_color(if filled {
@@ -337,10 +349,7 @@ pub fn secondary_button(
         } else {
             ink.no_thanks_text
         })
-        .active(|s| s.scale(PRESS_SCALE))
-        .on_click(on_click)
         .child(title)
-        .into_any_element()
 }
 
 pub fn back_button(id: impl Into<SharedString>, ink: &Ink, on_click: Option<Click>) -> AnyElement {
