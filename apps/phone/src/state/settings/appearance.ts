@@ -1,4 +1,4 @@
-import { Appearance, useColorScheme } from "react-native";
+import { Appearance, Platform, useColorScheme } from "react-native";
 import { create } from "zustand";
 import { appearanceSummary, appliedDark, chromeStyle, macLookOf, materialDarkScheme, preferredScheme, type ChromeStyle, type PreferredScheme } from "../../lib/appearance";
 import type { Design } from "../../lib/design";
@@ -98,7 +98,7 @@ export const useGlassClarity = () => usePreferences((p) => p.glassClarity);
 
 export function useAppearanceSummary(colorName: (choice: string) => string): string {
   const color = usePreferences((p) => p.colorChoice);
-  const style = usePreferences((p) => p.interfaceStyle);
+  const style = usePreferences((p) => (Platform.OS === "android" && p.materialYou ? null : p.interfaceStyle));
   const scheme = usePreferences((p) => p.schemeChoice);
   return appearanceSummary(color === null ? null : colorName(color), style, scheme, syncOffered());
 }

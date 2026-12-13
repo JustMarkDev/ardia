@@ -1,29 +1,25 @@
 import { StyleSheet, View } from "react-native";
 import { mixColors, withAlpha } from "../../lib/color";
-import type { InterfaceStyleChoice } from "../../lib/appearance";
-import { capsule, FrostSource, GlassPrivacy, GlassSource, PlateInk, smoothCorners, space, Symbol, useProfileLook, useReduceTransparency, useTheme } from "../ui";
+import type { AndroidInterfaceStyle } from "../../lib/appearance";
+import { capsule, PlateInk, smoothCorners, space, Symbol, useProfileLook, useTheme } from "../ui";
 import { IncognitoEyes } from "../ui/IncognitoEyes";
 import { useMaterialPreviewTheme } from "../ui/materialTheme";
 import { MaterialBottomBarSurface } from "../ui/MaterialBottomBar";
 import { materialBottomBar, materialShape, materialSize } from "../ui/materialTokens";
 import { appearancePreviewInk } from "./appearancePreviewTokens";
-import { ChromeGlass, useChromeSystemGlass } from "../browsing/ChromeGlass";
+import { ChromeGlass } from "../browsing/ChromeGlass";
 
-const DECK_FROST = "interfaceDeckPreview";
 const CONTROL = 17;
 const GLYPH = 9;
 const MATERIAL_PREVIEW_SCALE = 0.30;
 const materialPreviewSize = (size: number) => size * MATERIAL_PREVIEW_SCALE;
 const MATERIAL_GLYPH = materialPreviewSize(materialSize.icon);
 
-export function InterfaceDeckPreview({ choice }: { choice: InterfaceStyleChoice | "material" }) {
+export function InterfaceDeckPreview({ choice }: { choice: AndroidInterfaceStyle }) {
   const theme = useTheme();
   const look = useProfileLook();
-  const reduced = useReduceTransparency();
   const { scheme, dark: materialDark } = useMaterialPreviewTheme();
   const material = choice === "material";
-  const previewsSystemGlass = useChromeSystemGlass(choice === "glass" ? "glass" : "classic");
-  const surface = previewsSystemGlass || (choice === "glass" && !reduced) ? "glass" : "classic";
   const dark = material ? materialDark : theme.dark;
   const page = dark ? appearancePreviewInk.dark : appearancePreviewInk.light;
   const accent = material ? scheme.primary : look.swatch;
@@ -60,22 +56,18 @@ export function InterfaceDeckPreview({ choice }: { choice: InterfaceStyleChoice 
         </>
       ) : (
         <>
-          {choice === "glass" ? <FrostSource name={DECK_FROST} style={StyleSheet.absoluteFill} collapsable={false}>{cards}</FrostSource> : cards}
-          <GlassPrivacy value={false}>
-            <GlassSource name={DECK_FROST}>
-              <View style={styles.bar}>
-                <ChromeGlass shape="circle" cornerRadius={capsule(CONTROL)} style={styles.icon} surface={surface} dark={dark} incognito={false} interactive={false} tellsTone={false}>
-                  <PlateInk>{(plate) => <IncognitoEyes incognito={false} size={GLYPH} color={plate.chrome.foreground} />}</PlateInk>
-                </ChromeGlass>
-                <ChromeGlass shape="capsule" cornerRadius={capsule(CONTROL)} style={styles.field} surface={surface} dark={dark} incognito={false} interactive={false} tellsTone={false}>
-                  <PlateInk>{(plate) => <Symbol name="magnifyingglass" size={GLYPH} color={plate.chrome.secondary} />}</PlateInk>
-                </ChromeGlass>
-                <ChromeGlass shape="circle" cornerRadius={capsule(CONTROL)} style={styles.icon} surface={surface} dark={dark} incognito={false} interactive={false} tellsTone={false}>
-                  <PlateInk>{(plate) => <Symbol name="plus" size={GLYPH} color={plate.chrome.foreground} />}</PlateInk>
-                </ChromeGlass>
-              </View>
-            </GlassSource>
-          </GlassPrivacy>
+          {cards}
+          <View style={styles.bar}>
+            <ChromeGlass shape="circle" cornerRadius={capsule(CONTROL)} style={styles.icon} surface="classic" dark={dark} incognito={false} interactive={false} tellsTone={false}>
+              <PlateInk>{(plate) => <IncognitoEyes incognito={false} size={GLYPH} color={plate.chrome.foreground} />}</PlateInk>
+            </ChromeGlass>
+            <ChromeGlass shape="capsule" cornerRadius={capsule(CONTROL)} style={styles.field} surface="classic" dark={dark} incognito={false} interactive={false} tellsTone={false}>
+              <PlateInk>{(plate) => <Symbol name="magnifyingglass" size={GLYPH} color={plate.chrome.secondary} />}</PlateInk>
+            </ChromeGlass>
+            <ChromeGlass shape="circle" cornerRadius={capsule(CONTROL)} style={styles.icon} surface="classic" dark={dark} incognito={false} interactive={false} tellsTone={false}>
+              <PlateInk>{(plate) => <Symbol name="plus" size={GLYPH} color={plate.chrome.foreground} />}</PlateInk>
+            </ChromeGlass>
+          </View>
         </>
       )}
     </View>

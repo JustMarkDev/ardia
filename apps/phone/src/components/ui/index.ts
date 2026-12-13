@@ -62,7 +62,7 @@ export { FullSheet, SheetBackground, SheetHiddenContext, useSheetFrame } from ".
 export { SwipeToDelete } from "./SwipeToDelete";
 export { useIncreasedContrast, useReduceMotion, useReduceTransparency } from "./contrast";
 export { FadingBackdrop } from "./FadingBackdrop";
-export { ChromeSurface, overlayInkFor, overlayPlateFill, CustomLookBackdrop, DeckLookBackdrop, DeckLookBackdropBase, LookBackdrop, LookBackdropBase, LookFrost, LookGlass, GlassBehind, GlassBranch, GlassPrivacy, GlassSource, PAGE_FROST, START_FROST, SURFACES_FROST, usesGlass } from "./LookViews";
+export { ChromeSurface, overlayInkFor, overlayPlateFill, CustomLookBackdrop, DeckLookBackdrop, DeckLookBackdropBase, LookBackdrop, LookBackdropBase, LookFrost, LookGlass, GlassBehind, GlassBranch, GlassPrivacy, GlassSource, PAGE_FROST, START_FROST, SURFACES_FROST, useDrawsGlass, usesGlass } from "./LookViews";
 export { appDesign, currentDesign, DesignProvider, designWith, followDesign, materialYouOffered, useDesign, usePageSoftScrollEdges, usePageUnderBars } from "./design";
 export { FadeView, fadeIsNative, FrostSource, motionReportsNearEnd, pageObscuresInsets, pageReportsDrawn, pageSoftScrollEdges, PasteButton, pasteButtonIsNative, ScrollActions } from "@ardia/phone-native";
 export { MotionView, type MotionCurve, type MotionTarget } from "@ardia/phone-native";

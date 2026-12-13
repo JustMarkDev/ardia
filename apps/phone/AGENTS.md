@@ -35,7 +35,7 @@ On iPhone, missing on Android:
 | Durable Share to Mac delivery with a notice for expired or rejected sends | Android saves the chosen device and selected Space. `ShareResumeWorker` still drops interrupted sends after 24 hours without a notice. |
 | Choose a Mac's Space, add the page to a Space on the phone, or pick one of several shared links (#8430) | The Android share sheet sends to the Mac's selected Space. It has no snapshot of the Mac's Spaces, Add to Phone action, or multi-link picker. |
 | Search opened with + grows out of the + button and folds back into it on every cancel, reopening from wherever the fold is (#8345) | the same unanchored open; the + only lifts on touch-down. The shape can ship in Reanimated in `TrayLayer` (a childless glass backdrop springing `left`, `top`, `width`, `height` and `borderRadius` from the measured + to the panel), no Kotlin |
-| The search field's Incognito eyes close with a blink when Incognito turns on and open again when it turns off, with a light haptic as they close | in the default Android design, `IncognitoMark` swaps to its closed state with no animation (an AnimatedVectorDrawable from the open to the closed mark would match; Material You's `MaterialSearchTray` already animates the eyelids in `MaterialSearchBarView.kt`); neither Android design plays the light haptic as they close |
+| The search field's Incognito eyes close with a blink when Incognito turns on and open again when it turns off, with a light haptic as they close | in Android's Classic design, `IncognitoMark` swaps to its closed state with no animation (an AnimatedVectorDrawable from the open to the closed mark would match; Material You's `MaterialSearchTray` already animates the eyelids in `MaterialSearchBarView.kt`); neither Android design plays the light haptic as they close |
 | The bar unfolds at the bottom of a page and projects velocity ahead so a fast fling can cross the fold threshold on its first frame (#8343) | Android's tracker keeps the bar folded at the end of a page and has no fling projection |
 | In Anywhere mode, an in-history page swipe that starts while the last in-history swipe settles is taken, so two quick back swipes go back twice; a settling close or reopen past history still blocks another swipe (Edges mode keeps WebKit's built-in in-history edge gesture) (#8343) | Android's `busy` still refuses it |
 | Downloads ask first (`Download “name”?` with View or Cancel, and Download) | Android still starts a page's download straight away |
@@ -69,8 +69,8 @@ These are decided and are not gaps:
 - iPhone uses the system context menus and action sheets; Android draws its own menus.
 - Pinch to Summarize and Browse for Me use Apple Intelligence on iPhone, and Gemini Nano or the user's connected
   ChatGPT plan on Android.
-- Material You is Android's own.
-- Liquid Glass is drawn differently on each phone; the look is the same.
+- Android's interface styles are Material You (its default) and Classic; iPhone's are Glass (its default) and Classic.
+  Liquid Glass is iPhone's only.
 - Control Center controls on iPhone are Quick Settings tiles on Android.
 - Full Page screenshots on iPhone is Capture more on Android.
 - Page Zoom scales the whole page on iPhone and only the text on Android (`pageZoomScalesTextOnly`, #5711).

@@ -1,4 +1,4 @@
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, Platform } from "react-native";
 import type { BarTint, InterfaceStyleChoice, SchemeChoice } from "../../lib/appearance";
 import { deckSteps, LAUNCH_TIMING, TRUSTED_SITES_SAMPLE, type DeckStep, type LaunchArguments } from "../../lib/launchArguments";
 import { neighbourAt } from "../../lib/pagerPhysics";
@@ -47,7 +47,9 @@ export function applyLaunchSettings() {
     setPreference("colorChoice", "custom");
   }
   if (color && acceptsPreference("colorChoice", color)) setPreference("colorChoice", color as ColorChoice);
-  if (args.interfaceStyle && acceptsPreference("interfaceStyle", args.interfaceStyle)) setPreference("interfaceStyle", args.interfaceStyle as InterfaceStyleChoice);
+  const interfaceStyle = args.interfaceStyle && acceptsPreference("interfaceStyle", args.interfaceStyle) ? (args.interfaceStyle as InterfaceStyleChoice) : null;
+  if (interfaceStyle && (Platform.OS !== "android" || interfaceStyle === "classic")) setPreference("interfaceStyle", interfaceStyle);
+  if (interfaceStyle === "classic" && Platform.OS === "android") setPreference("materialYou", false);
   if (args.barTint && acceptsPreference("barTint", args.barTint)) setPreference("barTint", args.barTint as BarTint);
   if (args.tintNewTabMenu && acceptsPreference("tintsNewTabMenu", args.tintNewTabMenu)) setPreference("tintsNewTabMenu", args.tintNewTabMenu === "true");
   if (args.colorScheme && acceptsPreference("schemeChoice", args.colorScheme)) setPreference("schemeChoice", args.colorScheme as SchemeChoice);

@@ -4,7 +4,7 @@ import { haptics } from "../../state/app/haptics";
 import { StyleSheet, View, type ViewInstance } from "react-native";
 import { noteDeckBarTop, watchDeckBar } from "../../state/toasts/store";
 import type { FrostVariant } from "@ardia/phone-native";
-import { backdropColors, browseLayout, capsule, LookGlass, PlateSymbol, PressInPlace, SurfaceInkProvider, tabsLayout, useBackdropDark, usesGlass, useTheme, type SymbolName } from "../ui";
+import { backdropColors, browseLayout, capsule, LookGlass, PlateSymbol, PressInPlace, SurfaceInkProvider, tabsLayout, useBackdropDark, useDrawsGlass, useTheme, type SymbolName } from "../ui";
 import { backdropIsDark, compositeOver } from "../../lib/readableInk";
 import { NoticeDot, dotBesideGlyph, withUpdateWords } from "../settings/UpdateDot";
 import { useUpdateDot } from "../../state/appUpdate/store";
@@ -39,7 +39,7 @@ export function DeckBar({ leading, plusLabel, frost, onPlus, onPlusMenu, onSetti
   const deckDark = useBackdropDark("deck", frost.incognito ?? false);
   const updateDot = useUpdateDot();
   const plus = tabsLayout.barPlus;
-  const glass = usesGlass();
+  const glass = useDrawsGlass();
   const sideSize = (name: SymbolName) => (glass ? (GLASS_GLYPHS[name] ?? GLASS_GLYPHS.gearshape) : FROST_ICONS.side);
   const edge = glass ? null : [styles.edge, { borderColor: theme.controlEdge }];
   const row = useRef<ViewInstance>(null);
