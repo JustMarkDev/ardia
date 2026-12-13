@@ -36,15 +36,10 @@
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density">
-            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
             <intent-filter android:label="@string/process_text_search">
                 <action android:name="android.intent.action.PROCESS_TEXT" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -63,6 +58,16 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <activity-alias
+            android:name="com.ardia.browser.android.MainActivity"
+            android:exported="true"
+            android:targetActivity=".MainActivity">
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
         <activity-alias
             android:name="com.ardia.browser.android.system.ShortcutActivity"
             android:exported="false"

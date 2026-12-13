@@ -1,5 +1,5 @@
 name: Android Release
-run-name: ${{ inputs.mode == 'draft' && (inputs.version != '' && format('Prepare Android release draft {0}', inputs.version) || 'Prepare Android release draft') || 'Android release dry run' }}
+run-name: ${{ inputs.mode == 'draft' && (inputs.version != '' && format('Prepare Android release draft {0} ({1})', inputs.version, inputs.app) || format('Prepare Android release draft ({0})', inputs.app)) || format('Android release dry run ({0})', inputs.app) }}
 
 on:
   workflow_dispatch:
@@ -9,6 +9,11 @@ on:
         type: choice
         options: [dry-run, draft]
         default: dry-run
+      app:
+        description: expo builds the Expo app in apps/phone; native builds the Compose and Rust app in apps/android as the same package, signed with the same key, so it installs over the Expo app as an update
+        type: choice
+        options: [expo, native]
+        default: expo
       commit:
         description: The commit to build (empty takes the head of the ref the run is dispatched on)
         type: string
@@ -36,6 +41,7 @@ jobs:
       contents: write
     env:
       MODE: ${{ inputs.mode }}
+      APP: ${{ inputs.app }}
       VERSION_INPUT: ${{ inputs.version }}
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -48,8 +54,14 @@ jobs:
         run: |
           set -euo pipefail
           missing=""
-          for needed in apps/phone/scripts/android-version.ts apps/phone/scripts/build-apk apps/phone/scripts/sign-release-apk apps/phone/scripts/check-release-apk apps/phone/test/release/sign-release-apk.test.sh apps/phone/test/r8/check-names.py; do
-            [ -f "$needed" ] || missing="$missing $needed"
+          needed="apps/phone/scripts/android-version.ts apps/phone/scripts/sign-release-apk apps/phone/test/release/sign-release-apk.test.sh apps/android/scripts/release-plan apps/android/scripts/release-plan.test.sh"
+          if [ "$APP" = native ]; then
+            needed="$needed apps/android/scripts/build-release-apk apps/android/scripts/check-release-apk apps/android/scripts/check-release-apk.test.py apps/phone/scripts/phonon-check.py"
+          else
+            needed="$needed apps/phone/scripts/build-apk apps/phone/scripts/check-release-apk apps/phone/test/r8/check-names.py"
+          fi
+          for file in $needed; do
+            [ -f "$file" ] || missing="$missing $file"
           done
           if grep -q "androidRelease" apps/phone/scripts/android-version.ts 2>/dev/null && [ ! -f apps/phone/src/lib/androidRelease.ts ]; then
             missing="$missing apps/phone/src/lib/androidRelease.ts"
@@ -58,22 +70,31 @@ jobs:
             echo "::error::This commit doesn't have the Android release scripts (missing:$missing). They arrive with the Expo phone app; until it is merged, dispatch with --ref t3/unify-expo-architecture."
             exit 1
           fi
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - if: inputs.app == 'expo'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - if: inputs.app == 'expo'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
           cache: pnpm
           cache-dependency-path: apps/phone/pnpm-lock.yaml
+      - if: inputs.app == 'native'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - name: The release plan refuses a version phones already have
+        run: apps/android/scripts/release-plan.test.sh
       - id: plan
-        name: Commit, version and tag
+        name: Commit, version and tag (above every published android-v tag)
         run: |
           set -euo pipefail
           commit="$(git rev-parse HEAD)"
-          planned="$(node --no-warnings apps/phone/scripts/android-version.ts ${VERSION_INPUT:+"$VERSION_INPUT"})"
+          planned="$(apps/android/scripts/release-plan ${VERSION_INPUT:+"$VERSION_INPUT"})"
           version="$(sed -n 's/^name=//p' <<<"$planned")"
           code="$(sed -n 's/^code=//p' <<<"$planned")"
           channel="$(sed -n 's/^channel=//p' <<<"$planned")"
-          tag="android-v$version"
+          tag="$(sed -n 's/^tag=//p' <<<"$planned")"
+          newest="$(sed -n 's/^published=//p' <<<"$planned")"
           if [ "$MODE" = draft ] && gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "::error::$tag already exists: a release version is built once"
             exit 1
@@ -84,7 +105,7 @@ jobs:
             echo "code=$code"
             echo "tag=$tag"
           } >> "$GITHUB_OUTPUT"
-          echo "### Ardia for Android $version ($channel, versionCode $code) from $commit, $MODE" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Ardia for Android $version ($APP app, $channel, versionCode $code, above the published $newest) from $commit, $MODE" >> "$GITHUB_STEP_SUMMARY"
       - name: Room for the build
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
@@ -92,7 +113,12 @@ jobs:
           distribution: temurin
           java-version: 17
       - id: gradle-key
-        run: echo "key=gradle-phone-${{ hashFiles('apps/phone/android/gradle/wrapper/gradle-wrapper.properties', 'apps/phone/android/**/*.gradle', 'packages/phone/android/build.gradle', 'apps/phone/pnpm-lock.yaml') }}" >> "$GITHUB_OUTPUT"
+        run: |
+          if [ "$APP" = native ]; then
+            echo "key=gradle-android-native-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/**/*.kts', 'packages/mobile-core/android/*.kts') }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "key=gradle-phone-${{ hashFiles('apps/phone/android/gradle/wrapper/gradle-wrapper.properties', 'apps/phone/android/**/*.gradle', 'packages/phone/android/build.gradle', 'apps/phone/pnpm-lock.yaml') }}" >> "$GITHUB_OUTPUT"
+          fi
       - id: gradle
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -102,19 +128,38 @@ jobs:
           key: ${{ steps.gradle-key.outputs.key }}-${{ steps.plan.outputs.commit }}
           restore-keys: |
             ${{ steps.gradle-key.outputs.key }}-
-            gradle-phone-
+            ${{ inputs.app == 'native' && 'gradle-android-native-' || 'gradle-phone-' }}
       - name: The Android SDK parts the build pins
         run: |
           set -euo pipefail
           manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$manager" --licenses > /dev/null || true
           "$manager" --install "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1" > /dev/null
-      - name: Talk to Me's engine (Phonon, built from source or restored)
+          if [ "$APP" = native ]; then
+            "$manager" --install "platforms;android-36" "ndk;$(sed -n 's/^ndkVersion=//p' packages/mobile-core/android/core.properties)" > /dev/null
+          fi
+      - id: phonon
+        name: Talk to Me's engine (Phonon, built from source or restored)
         if: ${{ hashFiles('.github/actions/phonon-android/action.yml') != '' }}
         uses: ./.github/actions/phonon-android
-      - name: The phone app's dependencies
+      - if: inputs.app == 'native'
+        name: The Rust toolchain for the mobile core
+        run: scripts/ci/rustup.sh toolchain install
+      - if: inputs.app == 'native'
+        name: Build the native release APK (unsigned, store package)
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          PHONON: ${{ steps.phonon.outputs.dir }}
+          ARDIA_GRADLE_WORKERS: "16"
+        run: |
+          set -euo pipefail
+          [ -n "$PHONON" ] || { echo "::error::a native release carries Talk to Me's engine, and the Phonon step gave no folder"; exit 1; }
+          TMPDIR="$RUNNER_TEMP" apps/android/scripts/build-release-apk "$RUNNER_TEMP/android-release" --version "$VERSION" --phonon "$PHONON"
+      - if: inputs.app == 'expo'
+        name: The phone app's dependencies
         run: (cd apps/phone && pnpm install --frozen-lockfile)
-      - name: Build the release APK (lab off, sync not offered)
+      - if: inputs.app == 'expo'
+        name: Build the release APK (lab off, sync not offered)
         env:
           COMMIT: ${{ steps.plan.outputs.commit }}
           VERSION: ${{ steps.plan.outputs.version }}
@@ -147,13 +192,23 @@ jobs:
           mkdir -p "$RUNNER_TEMP/release-keys"
           TMPDIR="$RUNNER_TEMP/release-keys" apps/phone/scripts/sign-release-apk "$out/android-$VERSION.apk" "$out/Ardia-$VERSION.apk" > /dev/null
           rm -f "$out/android-$VERSION.apk"
+      - if: inputs.app == 'native'
+        name: The native release check's rules
+        run: python3 -I apps/android/scripts/check-release-apk.test.py
       - name: Check the signed APK
         env:
           COMMIT: ${{ steps.plan.outputs.commit }}
           VERSION: ${{ steps.plan.outputs.version }}
         run: |
           set -euo pipefail
-          apps/phone/scripts/check-release-apk "$RUNNER_TEMP/android-release/Ardia-$VERSION.apk" --commit "$COMMIT" --version "$VERSION" --signer "$RELEASE_SIGNER" | tee -a "$GITHUB_STEP_SUMMARY"
+          apk="$RUNNER_TEMP/android-release/Ardia-$VERSION.apk"
+          if [ "$APP" = native ]; then
+            updater=required
+            [ "$MODE" = draft ] || updater=optional
+            python3 -I apps/android/scripts/check-release-apk "$apk" --commit "$COMMIT" --version "$VERSION" --signer "$RELEASE_SIGNER" --updater "$updater" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            apps/phone/scripts/check-release-apk "$apk" --commit "$COMMIT" --version "$VERSION" --signer "$RELEASE_SIGNER" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Stamp and checksum
         env:
           COMMIT: ${{ steps.plan.outputs.commit }}
@@ -199,7 +254,11 @@ jobs:
             echo "Ardia for Android $VERSION, built from $COMMIT."
             echo
             echo "For Android 10 or newer on a 64-bit Arm phone. Download $apk, check it against $apk.sha256, and let your browser install it."
-            echo "This release doesn't sync with Ardia for Mac yet."
+            if [ "$APP" = native ]; then
+              echo "It installs over Ardia for Android as an update and brings its tabs, history and settings across. Keep a copy of anything you can't lose: going back to an earlier version means uninstalling, which deletes the app's data."
+            else
+              echo "This release doesn't sync with Ardia for Mac yet."
+            fi
             echo "A test build of Ardia installed before this one was signed with another key: uninstall it first."
           } > "$out/notes.md"
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --prerelease --latest=false --target "$COMMIT" \

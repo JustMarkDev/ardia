@@ -205,6 +205,12 @@ android {
         targetSdk = 36
         versionCode = if (storeUpgrade) providers.gradleProperty("ardiaVersionCode").get().toInt() else if (upgradeTarget == "dev") 2 else 1
         versionName = if (storeUpgrade) providers.gradleProperty("ardiaVersionName").get() else "0.1.0"
+        if (storeUpgrade) {
+            val commit = providers.gradleProperty("ardiaCommit").orNull
+            require(commit != null && commit.matches(Regex("[0-9a-f]{40}"))) { "A store build needs -PardiaCommit=<the full commit it builds>" }
+            resValue("string", "ardia_build_commit", commit)
+            resValue("string", "ardia_release_version", versionName!!)
+        }
         ndk {
             abiFilters += architectures
         }
@@ -232,6 +238,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
     packaging {
         jniLibs {

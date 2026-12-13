@@ -57,10 +57,36 @@ These count migration outcomes and retries, so they do not measure unique phones
 - Usage sharing is optional. Only a release build with the store package can send reports. General
   settings lists the fields under What's Sent.
 
-## Release candidate
+## Release
 
 `-PardiaUpgradeTarget=store` selects `com.ardia.browser.android` and disables debug builds and debug signing.
-Pass `-PardiaVersionName` and `-PardiaVersionCode` from `apps/phone/scripts/android-version.ts`, the Phonon
-directory, and the matching ABIs. This produces an unsigned release APK. For Drive use
-`ARDIA_GOOGLE_DRIVE_ANDROID_CLIENT_ID`. Verify migration, pairing, rollback and the release certificate
-before distributing an update.
+It needs `-PardiaVersionName`, `-PardiaVersionCode` and `-PardiaCommit`, the Phonon directory and the matching ABIs,
+and produces an unsigned release APK stamped with the commit and release version. For Drive use
+`ARDIA_GOOGLE_DRIVE_ANDROID_CLIENT_ID`.
+
+Releases go through the Android Release workflow with `app: native`. It keeps the Expo app's distribution
+contract, so the installed Expo app offers the build as an update and Android installs it over that app:
+
+- `scripts/release-plan` turns the version into the versionName and versionCode with
+  `apps/phone/scripts/android-version.ts` and refuses any version at or below a published `android-v` tag. Stable
+  installs are offered only stable releases, so the first native release that reaches them is a stable above the
+  newest published one.
+- `scripts/build-release-apk` builds a clean checkout of one commit with Talk to Me's engine.
+- `apps/phone/scripts/sign-release-apk` signs it with the release key from the workflow's secrets.
+- `scripts/check-release-apk` checks the signer, package, version, minimum SDK, launcher, link handling, native
+  libraries, 16 KB alignment and stamps against what phones on the Expo app already have. A draft also needs
+  `REQUEST_INSTALL_PACKAGES` for the in-app updater; a dry run only reports it.
+- The workflow attaches `Ardia-<version>.apk`, `.apk.txt` and `.apk.sha256` to a draft prerelease
+  `android-v<version>`. Only the owner publishes it.
+
+To build and check a release locally, start from a clean checkout of the commit:
+
+```sh
+apps/android/scripts/build-release-apk /tmp/ardia-android --version 1.1.0
+apps/phone/scripts/sign-release-apk /tmp/ardia-android/android-1.1.0.apk /tmp/ardia-android/Ardia-1.1.0.apk
+python3 -I apps/android/scripts/check-release-apk /tmp/ardia-android/Ardia-1.1.0.apk --commit "$(git rev-parse HEAD)" \
+  --version 1.1.0 --signer <certificate SHA-256> --updater optional
+```
+
+Sign a local build only with a throwaway key, never the release key. Verify migration, pairing and rollback on a
+disposable profile before publishing an update.

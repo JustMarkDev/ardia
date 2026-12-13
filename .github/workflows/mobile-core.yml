@@ -330,6 +330,13 @@ jobs:
             "$sdk/cmdline-tools/latest/bin/sdkmanager" "${missing[@]}" >/dev/null
           fi
           wait "$rust_pid"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - name: The release plan and release APK check rules
+        run: |
+          apps/android/scripts/release-plan.test.sh
+          python3 -I apps/android/scripts/check-release-apk.test.py
       - name: Build the app and test the bindings
         working-directory: apps/android
         run: ./gradlew --no-daemon --build-cache --parallel -PardiaBuildRoot="$RUNNER_TEMP/android" :app:assembleDebug :app:testDebugUnitTest :ardia-mobile:testDebugUnitTest
