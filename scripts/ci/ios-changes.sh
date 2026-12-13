@@ -60,7 +60,7 @@ packages=(
   apps/phone/scripts/bundle-shared.mjs
   apps/phone/src/components/ui/LookViews.tsx
   apps/phone/src/components/ui/tokens.ts
-  apps/phone/android/ardia-design/src/main/java/com/ardia/design/FrostedStyle.kt
+  packages/phone/android/ardia-design/src/main/java/com/ardia/design/FrostedStyle.kt
   packages/phone/android/src/main/java/com/ardia/phone/LiquidGlass.kt
   ":(exclude,glob)packages/sync/**/*.md"
   ":(exclude,glob)packages/sync/**/*.test.ts"

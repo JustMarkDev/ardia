@@ -214,5 +214,5 @@ jobs:
           path: |
             packages/phone/android/build/reports/tests
             apps/phone/android/app/build/reports/tests
-            apps/phone/android/ardia-design/build/reports/tests
+            packages/phone/android/ardia-design/build/reports/tests
           if-no-files-found: ignore

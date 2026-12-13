@@ -5,7 +5,7 @@ import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View, type 
 import Animated, { useAnimatedStyle, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { boundedBottomBarSide } from "../../lib/bottomBarSpan";
 import { withAlpha } from "../../lib/color";
-import type { MaterialScheme } from "../../lib/material/schemes";
+import type { MaterialScheme } from "@ardia/phone-native/src/materialSchemes.ts";
 import { menuOpenedHaptic } from "../../state/browse/tabMenus";
 import { useCanReopen } from "../../state/tabs/hooks";
 import { noteDeckBarTop, watchDeckBar } from "../../state/toasts/store";

@@ -14,7 +14,7 @@ const alternates = macIds.filter((id) => id !== "default");
 const sorted = (list) => [...list].sort();
 
 const catalog = "apps/phone/ios/App/Assets.xcassets";
-const res = "apps/phone/android/app/src/main/res";
+const resDirs = ["apps/phone/android/app/src/main/res", "packages/phone/android/res-launcher"];
 
 const pngHeader = (path) => {
   const bytes = readFileSync(join(root, path));
@@ -79,10 +79,10 @@ test("each Android alias's icon exists, with its layers", () => {
     const expected = alias.id === "default" ? "ic_launcher" : `ic_launcher_${alias.id.replaceAll("-", "_")}`;
     assert.equal(alias.icon, expected, alias.id);
     for (const icon of [alias.icon, alias.roundIcon]) {
-      const adaptive = read(`${res}/mipmap-anydpi-v26/${icon}.xml`);
+      const adaptive = read(resDirs.map((res) => `${res}/mipmap-anydpi-v26/${icon}.xml`).find((path) => existsSync(join(root, path))) ?? `${resDirs[0]}/mipmap-anydpi-v26/${icon}.xml`);
       for (const [, kind, name] of adaptive.matchAll(/android:drawable="@(drawable|color)\/([^"]+)"/g)) {
         if (kind === "color") continue;
-        const found = readdirSync(join(root, res)).some((folder) => folder.startsWith("drawable") && readdirSync(join(root, res, folder)).some((file) => file.replace(/\.[^.]+$/, "") === name));
+        const found = resDirs.some((res) => readdirSync(join(root, res)).some((folder) => folder.startsWith("drawable") && readdirSync(join(root, res, folder)).some((file) => file.replace(/\.[^.]+$/, "") === name)));
         assert.ok(found, `${icon} needs @drawable/${name}`);
       }
       assert.match(adaptive, /<monochrome /, `${icon} keeps a themed-icon layer`);

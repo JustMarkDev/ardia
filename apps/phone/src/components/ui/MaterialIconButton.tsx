@@ -12,7 +12,7 @@ import {
 import type { PressableEvent } from "react-native-gesture-handler";
 import { GesturePressable as Pressable } from "./GesturePressable";
 import { withAlpha } from "../../lib/color";
-import type { MaterialScheme } from "../../lib/material/schemes";
+import type { MaterialScheme } from "@ardia/phone-native/src/materialSchemes.ts";
 import { MATERIAL_STATE } from "./materialRoles";
 import { useMaterialTheme } from "./materialTheme";
 import { materialShape, materialSize } from "./materialTokens";

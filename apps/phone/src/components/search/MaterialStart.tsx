@@ -16,7 +16,7 @@ import { materialBottomBar, materialDuration, materialMotion, materialMove, mate
 import { StartMark } from "./StartSpaces";
 import { reducedMotionMs } from "../ui/motion";
 import { boundedBottomBarSide } from "../../lib/bottomBarSpan";
-import type { MaterialScheme } from "../../lib/material/schemes";
+import type { MaterialScheme } from "@ardia/phone-native/src/materialSchemes.ts";
 import { actionWords, destinationWords } from "../../lib/sharedWords";
 import { dotBesideGlyph, NoticeDot, withUpdateWords } from "../settings/UpdateDot";
 import { useUpdateDot } from "../../state/appUpdate/store";

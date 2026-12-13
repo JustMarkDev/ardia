@@ -51,6 +51,8 @@ const UI_AREAS = [
   { prefix: "apps/phone/assets/", kinds: /\.(?:png|jpe?g|webp|gif|svg|ttf|otf)$/ },
   { prefix: "apps/phone/ios/", kinds: /\.(?:swift|storyboard|xib|png|jpe?g|webp|svg)$/ },
   { prefix: "apps/phone/android/", kinds: /\.(?:kt|java|png|jpe?g|webp|svg)$|\/res(?:-system)?\/(?:layout|drawable|values|color|anim|menu|navigation|mipmap|font)[^/]*\/[^/]+\.xml$/ },
+  { prefix: "packages/phone/src/materialSchemes.ts", kinds: /\.ts$/ },
+  { prefix: "packages/phone/android/", kinds: /^packages\/phone\/android\/(?:ardia-design\/src\/main\/java\/.+\.kt|(?:ardia-design\/src\/main\/res|res-launcher|res-system)\/(?:layout|drawable|values|color|anim|menu|navigation|mipmap|font)[^/]*\/[^/]+\.xml)$/ },
   { prefix: "packages/shaders/src/", kinds: /\.[cm]?[jt]sx?$/, skip: /^packages\/shaders\/src\/generated\// },
   { prefix: "packages/shaders/assets/", kinds: /\.(?:html|png|jpe?g|webp|gif|avif|svg)$/ },
   { prefix: "packages/shaders/windows/", kinds: /\.(?:[cm]?[jt]sx?|html|png|jpe?g|webp|gif|avif|svg)$/ },

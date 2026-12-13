@@ -6,7 +6,7 @@ import { colorRoles, PROFILE_COLORS, tabsInk, type ColorRoles, type ProfileColor
 import { useDesign } from "./design";
 import { rolesFromScheme } from "./materialRoles";
 import { schemeFor } from "../../lib/material/schemePick";
-import type { MaterialSchemePair } from "../../lib/material/schemes";
+import type { MaterialSchemePair } from "@ardia/phone-native/src/materialSchemes.ts";
 import { useMaterialSchemePair } from "./materialTheme";
 import { spaceAccentFor, type SpaceAccent } from "./accentRoles";
 

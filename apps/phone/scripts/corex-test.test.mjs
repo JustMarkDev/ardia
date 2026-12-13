@@ -321,7 +321,7 @@ test("filtered unit test mode invokes Gradle once per unique filter with --rerun
         },
         [f3]: {
           files: {
-            "apps/phone/android/ardia-design/build/test-results/testDebugUnitTest/TEST-com.ardia.design.ProfileLookTest.xml":
+            "packages/phone/android/ardia-design/build/test-results/testDebugUnitTest/TEST-com.ardia.design.ProfileLookTest.xml":
               xmlSuite("com.ardia.design.ProfileLookTest", [
                 { name: "the window tint matches the Mac for every profile color", classname: "com.ardia.design.ProfileLookTest" },
               ]),

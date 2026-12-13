@@ -5,6 +5,8 @@ on:
     paths: &mobile
       - "apps/iphone/**"
       - "apps/android/**"
+      - "packages/phone/android/**"
+      - "packages/phone/src/materialSchemes.ts"
       - "scripts/mobile/build-android-core.sh"
       - "packages/core/src/tlds.ts"
       - "packages/core/src/bangList.json"
@@ -150,6 +152,8 @@ jobs:
               - ".github/workflows/mobile-core.yml"
             android:
               - "apps/android/**"
+              - "packages/phone/android/**"
+              - "packages/phone/src/materialSchemes.ts"
               - "packages/mobile-core/android/**"
               - "packages/core/src/androidRelease.ts"
               - "scripts/phonon/**"

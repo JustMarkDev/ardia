@@ -302,7 +302,7 @@ Pages in Ardia can create and use passkeys through Android's Credential Manager,
   | Build | Package | Signing certificate SHA-256 |
   |---|---|---|
   | Release (GitHub Releases, `android-release.yml`) | `com.ardia.browser.android` | `8A:B5:0E:90:D9:09:5D:F3:6A:0C:C7:EA:61:AD:AD:2B:DD:58:26:27:52:D2:9F:1B:83:D9:EA:69:62:41:98:BC` (the signer of `Ardia-1.0.3.apk`, and `RELEASE_SIGNER` in the workflow) |
-  | Lab / debug (Ardia Dev, corex and CI lab APKs) | `com.ardia.browser.android.dev` | `FA:C6:17:45:DC:09:03:78:6F:B9:ED:E6:2A:96:2B:39:9F:73:48:F0:BB:6F:89:9B:83:32:66:75:91:03:3B:9C` (`apps/phone/android/app/debug.keystore`, alias `androiddebugkey`) |
+  | Lab / debug (Ardia Dev, corex and CI lab APKs) | `com.ardia.browser.android.dev` | `FA:C6:17:45:DC:09:03:78:6F:B9:ED:E6:2A:96:2B:39:9F:73:48:F0:BB:6F:89:9B:83:32:66:75:91:03:3B:9C` (`packages/phone/android/debug.keystore`, alias `androiddebugkey`) |
 
   In the allowlist format providers read: `{"type": "android", "info": {"package_name": "com.ardia.browser.android",
   "signatures": [{"build": "release", "cert_fingerprint_sha256": "8A:B5:…:98:BC"}]}}`, and a second entry for the
@@ -1383,7 +1383,7 @@ Nothing in the Compose app's data is changed or deleted, so installing the Compo
   - every database, preferences and key name the legacy reader opens.
 - **Signing.** Android installs an update only when both apps have the same signing key and the new versionCode is
   not lower. The Compose debug build is signed with the building machine's `~/.android/debug.keystore`. The Expo
-  app signs with `apps/phone/android/app/debug.keystore`, so for an upgrade it is re-signed with the Compose key
+  app signs with `packages/phone/android/debug.keystore`, so for an upgrade it is re-signed with the Compose key
   (`apksigner sign --ks ~/.android/debug.keystore --ks-pass pass:android`). The Expo app is versionCode 2, the
   Compose app 1.
 
@@ -4773,7 +4773,7 @@ apps/phone/scripts/corex-test <commit> [--patch FILE] [--tests filters]   the Ko
 - **The same `build-apk`.** It runs with `ARDIA_BUILD_ROOT` at the clone, so the stamp, the dirty check and
   `check-names.py` are unchanged. Gradle runs without a daemon and Kotlin in-process, so nothing stays resident on
   the shared machine.
-  - The signer is the committed `apps/phone/android/app/debug.keystore`, the same as on the Mac, so a corex APK
+  - The signer is the committed `packages/phone/android/debug.keystore`, the same as on the Mac, so a corex APK
     installs over a Mac one.
   - `--compose-key` (the upgrade pair, signed with the Compose app's key) is built on the Mac only.
 - **Output.** `~/Developer/ardia-phone-apks/<name>.apk`, with `<name>.txt` (the stamp, plus a `built on:` line

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import type { MaterialScheme } from "../../lib/material/schemes";
+import type { MaterialScheme } from "@ardia/phone-native/src/materialSchemes.ts";
 import { schemeFor, schemePairFor } from "../../lib/material/schemePick";
 import { useDynamicScheme } from "../../state/app/dynamicScheme";
 import { currentDarkScheme, useAppearanceDesign, useDarkScheme, useMaterialDarkScheme } from "../../state/settings/appearance";

@@ -20,7 +20,7 @@ on:
       - "packages/core/**"
       - "apps/phone/src/components/ui/LookViews.tsx"
       - "apps/phone/src/components/ui/tokens.ts"
-      - "apps/phone/android/ardia-design/src/main/java/com/ardia/design/FrostedStyle.kt"
+      - "packages/phone/android/ardia-design/src/main/java/com/ardia/design/FrostedStyle.kt"
       - "packages/phone/android/src/main/java/com/ardia/phone/LiquidGlass.kt"
       - ".github/workflows/ios.yml"
       - "scripts/ci/rustup.sh"

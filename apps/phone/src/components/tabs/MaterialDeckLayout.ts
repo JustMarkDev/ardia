@@ -1,5 +1,5 @@
 import { DECK_LIFT_FADE, deckGeometry, deckLeading, deckSlot, deckVisibleWidth, type DeckGeometry, type DeckSlots } from "../../lib/deckGeometry";
-import type { MaterialScheme } from "../../lib/material/schemes";
+import type { MaterialScheme } from "@ardia/phone-native/src/materialSchemes.ts";
 import { useMaterialTheme } from "../ui/materialTheme";
 import { materialBottomBar, materialSize } from "../ui/materialTokens";
 import { tabsLayout } from "../ui/tokens";

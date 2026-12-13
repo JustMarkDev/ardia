@@ -196,7 +196,7 @@ for name in ${names[@]+"${names[@]}"}; do
   done
   [ "$seen" = "0" ] && uniqueNames+=("$name")
 done
-results=("$src/packages/phone/android/build/test-results/testDebugUnitTest" "$src/apps/phone/android/app/build/test-results/testDebugUnitTest" "$src/apps/phone/android/ardia-design/build/test-results/testDebugUnitTest")
+results=("$src/packages/phone/android/build/test-results/testDebugUnitTest" "$src/apps/phone/android/app/build/test-results/testDebugUnitTest" "$src/packages/phone/android/ardia-design/build/test-results/testDebugUnitTest")
 tasks=(:ardia-phone-native:testDebugUnitTest :app:testDebugUnitTest :ardia-design:testDebugUnitTest)
 deviceArgs=()
 case "$mode" in

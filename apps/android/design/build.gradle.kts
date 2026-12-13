@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val phoneDesign = projectDir.resolve("../../phone/android/ardia-design/src/main")
+val phoneDesign = projectDir.resolve("../../../packages/phone/android/ardia-design/src/main")
 
 android {
     namespace = "com.ardia.design"

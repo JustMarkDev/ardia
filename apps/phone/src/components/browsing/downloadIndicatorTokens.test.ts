@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { inkContrastOnPlate, READABLE_GLYPH, READABLE_TEXT } from "../../lib/readableInk.ts";
 import { presetLook } from "../../lib/profileLook.ts";
-import { SEEDED_SCHEMES } from "../../lib/material/schemes.ts";
+import { SEEDED_SCHEMES } from "@ardia/phone-native/src/materialSchemes.ts";
 import { spaceAccentFor } from "../ui/accentRoles.ts";
 import { PROFILE_COLORS, type ProfileColor } from "../ui/paletteTokens.ts";
 import { colorContrast, downloadAccent, downloadBars, downloadOutcomeInk } from "./downloadIndicatorTokens.ts";

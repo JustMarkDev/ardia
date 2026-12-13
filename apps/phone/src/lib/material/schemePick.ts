@@ -1,5 +1,5 @@
 import { readableInkOn } from "../color.ts";
-import { SEEDED_SCHEMES, type MaterialScheme, type MaterialSchemeKey, type MaterialSchemePair } from "./schemes.ts";
+import { SEEDED_SCHEMES, type MaterialScheme, type MaterialSchemeKey, type MaterialSchemePair } from "@ardia/phone-native/src/materialSchemes.ts";
 
 export type MaterialSeed = keyof typeof SEEDED_SCHEMES;
 

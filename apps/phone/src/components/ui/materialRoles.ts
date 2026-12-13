@@ -1,6 +1,6 @@
 import type { ColorRoles } from "./tokens";
 import { withAlpha } from "../../lib/color";
-import type { MaterialScheme } from "../../lib/material/schemes";
+import type { MaterialScheme } from "@ardia/phone-native/src/materialSchemes.ts";
 
 export const MATERIAL_STATE = { hover: 0.08, focus: 0.1, pressed: 0.1, dragged: 0.16, disabledContent: 0.38, disabledContainer: 0.12, scrim: 0.32 } as const;
 

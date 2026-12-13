@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { contrastBetween, luminance } from "../color.ts";
 import { materialColorSource, MATERIAL_FALLBACK_SEED, readableSchemePair, schemeFor, schemePairFor, unreadableInks } from "./schemePick.ts";
-import { MATERIAL_SCHEME_KEYS, SEEDED_SCHEMES, type MaterialSchemePair } from "./schemes.ts";
+import { MATERIAL_SCHEME_KEYS, SEEDED_SCHEMES, type MaterialSchemePair } from "@ardia/phone-native/src/materialSchemes.ts";
 
 const wallpaper: MaterialSchemePair = { light: { ...SEEDED_SCHEMES.purple.light, primary: "#123456" }, dark: { ...SEEDED_SCHEMES.purple.dark, primary: "#654321" } };
 

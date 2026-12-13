@@ -47,7 +47,8 @@ def ardiaVersionCode = (findProperty('ardiaVersionCode') ?: '2') as int
 def ardiaReleasePackage = 'com.ardia.browser.android'
 def ardiaDevBuild = !ardiaReleaseVersion && findProperty('ardiaReleasePackage') != 'true'
 def ardiaPackage = ardiaDevBuild ? "${ardiaReleasePackage}.dev" : ardiaReleasePackage
-def ardiaShortcutsSource = file('src/main/res-shortcuts')
+def sharedAndroid = new File(repoRoot, 'packages/phone/android')
+def ardiaShortcutsSource = new File(sharedAndroid, 'res-shortcuts')
 def ardiaShortcuts = ardiaShortcutsSource
 if (ardiaDevBuild) {
     ardiaShortcuts = layout.buildDirectory.dir('generated/ardia-dev-shortcuts').get().asFile
@@ -91,7 +92,8 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace 'com.ardia.browser.android'
-    sourceSets.main.res.srcDirs += "src/main/res-system"
+    sourceSets.main.res.srcDirs += new File(sharedAndroid, "res-launcher")
+    sourceSets.main.res.srcDirs += new File(sharedAndroid, "res-system")
     sourceSets.main.res.srcDirs += ardiaShortcuts
     testOptions {
         unitTests.includeAndroidResources = true
@@ -116,7 +118,7 @@ android {
     }
     signingConfigs {
         debug {
-            storeFile file('debug.keystore')
+            storeFile new File(sharedAndroid, 'debug.keystore')
             storePassword 'android'
             keyAlias 'androiddebugkey'
             keyPassword 'android'

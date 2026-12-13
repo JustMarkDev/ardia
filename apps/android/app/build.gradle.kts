@@ -11,7 +11,7 @@ val nativePackage = when (upgradeTarget) {
     "dev" -> "com.ardia.browser.android.dev"
     else -> "com.shivamhwp.ardiarust"
 }
-val phoneApp = projectDir.resolve("../../phone")
+val phoneShared = projectDir.resolve("../../../packages/phone")
 
 abstract class GenerateSeededSchemes : DefaultTask() {
     @get:InputFile
@@ -109,10 +109,10 @@ abstract class ShareLauncherIcon : DefaultTask() {
 }
 
 val shareLauncherIcon = tasks.register<ShareLauncherIcon>("shareLauncherIcon") {
-    val main = phoneApp.resolve("android/app/src/main")
-    source.set(main.resolve("res"))
-    shortcuts.set(main.resolve("res-shortcuts/xml/phone_shortcuts.xml"))
-    systemResources.set(main.resolve("res-system"))
+    val shared = phoneShared.resolve("android")
+    source.set(shared.resolve("res-launcher"))
+    shortcuts.set(shared.resolve("res-shortcuts/xml/phone_shortcuts.xml"))
+    systemResources.set(shared.resolve("res-system"))
     targetPackage.set(nativePackage)
     destination.set(layout.buildDirectory.dir("generated/launcher"))
 }
@@ -141,7 +141,7 @@ abstract class SharePhoneSources : DefaultTask() {
 }
 
 val sharePhoneSources = tasks.register<SharePhoneSources>("sharePhoneSources") {
-    source.set(phoneApp.resolve("../../packages/phone/android/src/main/java/com/ardia"))
+    source.set(phoneShared.resolve("android/src/main/java/com/ardia"))
     shared.set(
         listOf(
             "sync/GoogleDriveClient.kt",
@@ -184,7 +184,7 @@ val sharePhoneSources = tasks.register<SharePhoneSources>("sharePhoneSources") {
 }
 
 val generateSeededSchemes = tasks.register<GenerateSeededSchemes>("generateSeededSchemes") {
-    schemes.set(phoneApp.resolve("src/lib/material/schemes.ts"))
+    schemes.set(phoneShared.resolve("src/materialSchemes.ts"))
     destination.set(layout.buildDirectory.dir("generated/schemes"))
 }
 
@@ -228,10 +228,10 @@ android {
         }
     }
     if (upgradeTarget == "dev") {
-        val expoDevKeystore = phoneApp.resolve("android/app/debug.keystore")
-        require(expoDevKeystore.isFile()) { "Expected the Expo development keystore at $expoDevKeystore" }
+        val sharedDevKeystore = phoneShared.resolve("android/debug.keystore")
+        require(sharedDevKeystore.isFile()) { "Expected the shared development keystore at $sharedDevKeystore" }
         signingConfigs.getByName("debug") {
-            storeFile = expoDevKeystore
+            storeFile = sharedDevKeystore
         }
     }
     buildTypes {

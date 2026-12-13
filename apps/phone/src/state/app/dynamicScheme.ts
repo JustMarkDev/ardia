@@ -1,7 +1,7 @@
 import { materialColors } from "@ardia/phone-native";
 import { create } from "zustand";
 import { readableSchemePair, unreadableInks } from "../../lib/material/schemePick";
-import type { MaterialSchemePair } from "../../lib/material/schemes";
+import type { MaterialSchemePair } from "@ardia/phone-native/src/materialSchemes.ts";
 
 export const useDynamicScheme = create<{ pair: MaterialSchemePair | null; inksFixed: number }>()(() => ({ pair: null, inksFixed: 0 }));
 

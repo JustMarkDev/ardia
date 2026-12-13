@@ -33,4 +33,5 @@ expoAutolinking.useExpoVersionCatalog()
 
 include ':app'
 include ':ardia-design'
+project(':ardia-design').projectDir = new File(rootDir, '../../../packages/phone/android/ardia-design')
 includeBuild(expoAutolinking.reactNativeGradlePlugin)
