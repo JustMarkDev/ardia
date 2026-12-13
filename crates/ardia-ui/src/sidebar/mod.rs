@@ -1690,7 +1690,7 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
         PAGE_SNAPSHOTS
             .with(|m| crate::window::forget::forget_in(&mut *m.borrow_mut(), c.window.id.as_str()));
     }
-    crate::media::sidebar_player::step_shared_motion(c);
+    crate::media::sidebar_player::step_shared_motion(c, position);
     let children = slots.into_iter().filter_map(|slot| {
         let profile = match slot {
             Some(slot) => order.get(slot)?.clone(),
