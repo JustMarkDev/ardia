@@ -33,7 +33,7 @@ pub const ROW: f32 = 40.0;
 pub const FILE_ICON: f32 = 24.0;
 pub const HEADER: f32 = 24.0;
 pub const VISIBLE_ROWS: usize = 8;
-const PROGRESS_MIN: f32 = 0.03;
+pub(super) const PROGRESS_MIN: f32 = 0.03;
 const ROW_BUTTON: f32 = 24.0;
 const TEXT_BUTTON_PAD: f32 = 8.0;
 const INK_INSET: f32 = panel::INSET + 1.0;
@@ -442,7 +442,7 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
 pub const MARGIN: f32 = 8.0;
 pub const ARROW_HEIGHT: f32 = 9.0;
 pub const ARROW_GAP: f32 = 1.0;
-const FALLBACK_TOP: f32 = 44.0;
+pub(super) const FALLBACK_TOP: f32 = 44.0;
 pub const FALLBACK_SIDEBAR_LEFT: f32 = 10.0;
 const FALLBACK_FOOTER_BOTTOM: f32 = ardia_theme::layout::sidebar::FOOTER_HEIGHT + 2.0;
 
@@ -514,7 +514,7 @@ pub fn place(
     }
 }
 
-fn button_rect(c: &Chrome) -> Option<Rect> {
+pub(super) fn button_rect(c: &Chrome) -> Option<Rect> {
     button_rect_in(
         c.layout,
         crate::sidebar::header::downloads_in_footer(c),
@@ -998,11 +998,10 @@ pub fn downloads(c: &Chrome, appear: f32, closes_on_outside_press: bool) -> AnyE
     )
 }
 
-fn view_all(c: &Chrome) -> AnyElement {
-    let emit = c.emit.clone();
+pub(super) fn show_all_msg(c: &Chrome) -> Msg {
     let window = c.window.id.clone();
     let url = crate::pages::PageKind::Downloads.page().url();
-    let open = match crate::pages::plan_open(c.state, &window, crate::pages::PageKind::Downloads) {
+    match crate::pages::plan_open(c.state, &window, crate::pages::PageKind::Downloads) {
         crate::pages::OpenPlan::Activate(tab) => Msg::Store(Action::ActivateTab { tab }),
         crate::pages::OpenPlan::NavigateIn(tab) => Msg::Navigate { tab, input: url },
         crate::pages::OpenPlan::NewTab => Msg::Store(Action::NewTab {
@@ -1012,7 +1011,12 @@ fn view_all(c: &Chrome) -> AnyElement {
                 ..ardia_state::NewTab::default()
             },
         }),
-    };
+    }
+}
+
+fn view_all(c: &Chrome) -> AnyElement {
+    let emit = c.emit.clone();
+    let open = show_all_msg(c);
     let p = *c.p;
     div()
         .px(px(panel::ROW_INSET))

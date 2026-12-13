@@ -1031,19 +1031,14 @@ pub fn chip_button(c: &Chrome, chip: Chip, on_click: Option<Click>) -> AnyElemen
     .into_any_element()
 }
 
-pub fn more_button(c: &Chrome, open: bool, on_click: Click) -> AnyElement {
+pub fn more_button(c: &Chrome, on_click: Click) -> AnyElement {
     let p = *c.p;
-    let label = if open {
-        "Fewer Site Controls"
-    } else {
-        "More Site Controls"
-    };
+    let label = "More Site Controls";
     tile(
         c,
         "site-more",
         TileSpec {
             shape: TileShape::Capsule,
-            open,
             ..TileSpec::tile(FOOTER_CONTROL)
         },
         Some(on_click),

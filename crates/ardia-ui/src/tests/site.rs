@@ -262,12 +262,13 @@ fn site_controls_show_live_settings_and_expand(cx: &mut TestAppContext) {
     );
     browser.click(cx, "site-blocker");
     assert!(answers(&browser).contains(&SiteAnswer::SetBlocking(false)));
-    browser.click(cx, "site-more");
-    assert!(browser.bounds(cx, "site-other:location").is_some());
-    assert!(browser.bounds(cx, "site-settings").is_some());
-    browser.click(cx, "site-connection");
-    assert!(browser.bounds(cx, "site-connection-row").is_some());
-    assert!(browser.bounds(cx, "site-settings").is_none());
+    let more = browser.pick_from_menu(cx, "site-more", None);
+    assert!(more.iter().any(|item| item.id == "site-other:location"));
+    assert!(more.iter().any(|item| item.id == "site-settings"));
+    let connection = browser.pick_from_menu(cx, "site-connection", None);
+    assert!(!connection.is_empty());
+    assert!(connection.iter().all(|item| !item.enabled));
+    assert!(!connection.iter().any(|item| item.id == "site-settings"));
 }
 
 #[gpui::test]
@@ -291,8 +292,9 @@ fn site_controls_scroll_to_connection_after_a_resize(cx: &mut TestAppContext) {
     let roomy = size(px(1440.), px(1500.));
     resize(cx, roomy);
     browser.click(cx, "url-site-controls");
-    browser.click(cx, "site-more");
-    let expanded = browser.bounds(cx, "site-controls").unwrap();
+    cx.executor().advance_clock(super::support::CLICK_REACH);
+    browser.redraw(cx);
+    let roomy_panel = browser.bounds(cx, "site-controls").unwrap();
     let first = browser.bounds(cx, "site-copy").unwrap();
     let window = Bounds::new(
         Default::default(),
@@ -310,16 +312,11 @@ fn site_controls_scroll_to_connection_after_a_resize(cx: &mut TestAppContext) {
     );
     assert!(browser.bounds(cx, "site-connection").unwrap().top() > panel.bottom());
     scroll_to_site_footer(&browser, cx);
-    assert!(browser.bounds(cx, "site-settings").is_some());
-    browser.click(cx, "site-connection");
-    assert!(browser.bounds(cx, "site-settings").is_none());
-    let panel = browser.bounds(cx, "site-controls").unwrap();
-    let detail = browser.bounds(cx, "site-connection-row").unwrap();
-    assert_eq!(detail.intersect(&panel), detail);
+    let connection = browser.pick_from_menu(cx, "site-connection", None);
+    assert!(!connection.is_empty());
     assert_eq!(browser.active(), tab);
-    browser.click(cx, "site-more");
     resize(cx, roomy);
-    assert_eq!(browser.bounds(cx, "site-controls"), Some(expanded));
+    assert_eq!(browser.bounds(cx, "site-controls"), Some(roomy_panel));
     assert_eq!(browser.bounds(cx, "site-copy"), Some(first));
 }
 
@@ -396,12 +393,8 @@ fn site_controls_make_room_for_whole_rows_below_a_top_dock(cx: &mut TestAppConte
     assert!(panel.top() < crate::scale::px(page.y));
     assert!(panel.bottom() <= px(400.));
     scroll_to_site_footer(&browser, cx);
-    browser.click(cx, "site-more");
-    assert!(browser.bounds(cx, "site-settings").is_some());
-    scroll_to_site_footer(&browser, cx);
-    browser.click(cx, "site-connection");
-    let detail = browser.bounds(cx, "site-connection-row").unwrap();
-    assert_eq!(detail.intersect(&panel), detail);
+    let more = browser.pick_from_menu(cx, "site-more", None);
+    assert!(more.iter().any(|item| item.id == "site-settings"));
     browser.keys(cx, "escape");
     assert_eq!(super::support::popover(&browser), None);
     cx.update(|cx| dock.dispose(cx));
@@ -676,7 +669,7 @@ fn scrolling_over_the_selection_search_bar_dismisses_it(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn translate_rows_answer_and_open_the_language_menu(cx: &mut TestAppContext) {
+fn translate_items_answer_from_the_more_menu(cx: &mut TestAppContext) {
     let (browser, tab) = web_browser(cx);
     browser.host.set_site_panel(
         tab,
@@ -694,20 +687,8 @@ fn translate_rows_answer_and_open_the_language_menu(cx: &mut TestAppContext) {
         },
     );
     send(&browser, cx, Msg::TogglePopover(Popover::SiteControls));
-    browser.click(cx, "site-more");
-    assert!(browser.bounds(cx, "site-never-translate").is_some());
-    browser.click(cx, "site-translate-other");
-    let menu = browser.view(cx, |view| view.ui.menu.clone());
-    assert!(matches!(
-        menu,
-        Some((
-            crate::msg::MenuTarget::Site(crate::site::menus::SiteMenu::Languages(_)),
-            _
-        ))
-    ));
-    send(&browser, cx, Msg::TogglePopover(Popover::SiteControls));
-    browser.click(cx, "site-more");
-    browser.click(cx, "site-translate");
+    let more = browser.pick_from_menu(cx, "site-more", Some("translate"));
+    assert!(more.iter().any(|item| item.id == "never"));
     assert!(answers(&browser).contains(&SiteAnswer::Translate));
 }
 
@@ -764,8 +745,7 @@ fn a_zoom_reset_at_100_percent_still_reaches_the_page(cx: &mut TestAppContext) {
         "⌘0 at 100% still resets the page, which is what clears a trackpad pinch"
     );
     send(&browser, cx, Msg::TogglePopover(Popover::SiteControls));
-    browser.click(cx, "site-more");
-    browser.click(cx, "site-zoom-reset");
+    browser.pick_from_menu(cx, "site-more", Some("site-zoom-reset"));
     assert_eq!(
         resets(&browser),
         2,
@@ -812,8 +792,7 @@ fn command_zero_returns_to_the_default_page_zoom_and_only_other_zooms_show(
     browser.keys(cx, "cmd--");
     assert_eq!(zoom(&browser), 1.1);
     send(&browser, cx, Msg::TogglePopover(Popover::SiteControls));
-    browser.click(cx, "site-more");
-    browser.click(cx, "site-zoom-reset");
+    browser.pick_from_menu(cx, "site-more", Some("site-zoom-reset"));
     assert_eq!(
         zoom(&browser),
         1.25,

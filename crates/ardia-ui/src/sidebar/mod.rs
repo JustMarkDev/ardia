@@ -729,6 +729,11 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
         out.push(
             div()
                 .ml(px(FIELD_CONTROL_INSET))
+                .relative()
+                .child(crate::window::hover_hold::site_button_probe(
+                    c.window.id.as_str().to_owned(),
+                    true,
+                ))
                 .child(field_control(
                     c,
                     "field-site",
@@ -828,14 +833,24 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
         });
     }
     if shown.site_controls {
-        trailing.push(field_control(
-            c,
-            "field-site-trailing",
-            Icon::Sliders,
-            site_open,
-            SharedString::new_static("Site Controls"),
-            site,
-        ));
+        trailing.push(
+            div()
+                .flex_none()
+                .relative()
+                .child(crate::window::hover_hold::site_button_probe(
+                    c.window.id.as_str().to_owned(),
+                    true,
+                ))
+                .child(field_control(
+                    c,
+                    "field-site-trailing",
+                    Icon::Sliders,
+                    site_open,
+                    SharedString::new_static("Site Controls"),
+                    site,
+                ))
+                .into_any_element(),
+        );
     }
     if let Some(row) = field_accessories(c, actions_hovered, Some(shown), None) {
         trailing.push(row);

@@ -338,6 +338,27 @@ impl Browser {
         visual.run_until_parked();
     }
 
+    pub fn pick_from_menu(
+        &self,
+        cx: &mut TestAppContext,
+        opener: &'static str,
+        pick: Option<&str>,
+    ) -> Vec<crate::host::NativeMenuItem> {
+        self.host.set_menu_pick(Some(pick.map(str::to_owned)));
+        let before = self.host.calls().len();
+        self.click(cx, opener);
+        cx.run_until_parked();
+        self.host
+            .calls()
+            .into_iter()
+            .skip(before)
+            .find_map(|call| match call {
+                crate::mock::HostCall::ShowMenu(items) => Some(items),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{opener} shows a native menu"))
+    }
+
     pub fn click_at(&self, cx: &mut TestAppContext, at: gpui::Point<Pixels>) {
         cx.executor().advance_clock(CLICK_REACH);
         self.redraw(cx);

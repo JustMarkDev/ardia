@@ -214,6 +214,7 @@ pub enum Msg {
         into: (MenuTarget, Point<Pixels>),
     },
     NativeMenuClosed,
+    NativePopoverClosed(u64),
     Rename(Option<RenameTarget>),
     TileLetters(Option<TabId>),
     HoverTab(Option<TabId>),

@@ -24,9 +24,74 @@ fn swift_sources(dir: &Path) -> Vec<PathBuf> {
     sources
 }
 
+struct SwiftModule {
+    directory: &'static str,
+    module: &'static str,
+    library: &'static str,
+    cfg: &'static str,
+    failure: &'static str,
+}
+
+fn modules() -> Vec<SwiftModule> {
+    vec![
+        SwiftModule {
+            directory: "swift/translate",
+            module: "ArdiaTranslate",
+            library: "ardia_translate",
+            cfg: "translate_shim",
+            failure: "swiftc couldn't build the translation shim, so page translation is off",
+        },
+        SwiftModule {
+            directory: "swift/popovers",
+            module: "ArdiaPopovers",
+            library: "ardia_popovers",
+            cfg: "popover_shim",
+            failure: "swiftc couldn't build the native popovers, so they fall back to the built-in panels",
+        },
+    ]
+}
+
+fn build_module(module: &SwiftModule, manifest: &str, out_dir: &str, arch: &str) -> bool {
+    let sources = swift_sources(&Path::new(manifest).join(module.directory));
+    if sources.is_empty() {
+        return false;
+    }
+    let library = Path::new(out_dir).join(format!("lib{}.a", module.library));
+    let target = format!("{arch}-apple-macos12.0");
+    let built = Command::new("xcrun")
+        .args([
+            "swiftc",
+            "-parse-as-library",
+            "-emit-library",
+            "-static",
+            "-module-name",
+            module.module,
+            "-target",
+            &target,
+            "-O",
+            "-swift-version",
+            "5",
+            "-o",
+        ])
+        .arg(&library)
+        .args(&sources)
+        .status()
+        .is_ok_and(|status| status.success());
+    if !built {
+        println!("cargo:warning={}", module.failure);
+        return false;
+    }
+    println!("cargo:rustc-link-search=native={out_dir}");
+    println!("cargo:rustc-link-lib=static={}", module.library);
+    println!("cargo:rustc-cfg={}", module.cfg);
+    true
+}
+
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(translate_shim)");
+    println!("cargo:rustc-check-cfg=cfg(popover_shim)");
     println!("cargo:rerun-if-changed=swift/translate");
+    println!("cargo:rerun-if-changed=swift/popovers");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=ARDIA_LINK_CHROMIUM_FRAMEWORK");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
@@ -46,39 +111,13 @@ fn main() {
     let (Ok(manifest), Ok(out_dir)) = (env::var("CARGO_MANIFEST_DIR"), env::var("OUT_DIR")) else {
         return;
     };
-    let sources = swift_sources(&Path::new(&manifest).join("swift/translate"));
-    if sources.is_empty() {
+    let built: Vec<bool> = modules()
+        .iter()
+        .map(|module| build_module(module, &manifest, &out_dir, arch))
+        .collect();
+    if !built.contains(&true) {
         return;
     }
-    let library = Path::new(&out_dir).join("libardia_translate.a");
-    let target = format!("{arch}-apple-macos12.0");
-    let built = Command::new("xcrun")
-        .args([
-            "swiftc",
-            "-parse-as-library",
-            "-emit-library",
-            "-static",
-            "-module-name",
-            "ArdiaTranslate",
-            "-target",
-            &target,
-            "-O",
-            "-swift-version",
-            "5",
-            "-o",
-        ])
-        .arg(&library)
-        .args(&sources)
-        .status()
-        .is_ok_and(|status| status.success());
-    if !built {
-        println!(
-            "cargo:warning=swiftc couldn't build the translation shim, so page translation is off"
-        );
-        return;
-    }
-    println!("cargo:rustc-link-search=native={out_dir}");
-    println!("cargo:rustc-link-lib=static=ardia_translate");
     if let Some(sdk) = output("xcrun", &["--sdk", "macosx", "--show-sdk-path"]) {
         println!("cargo:rustc-link-search=native={sdk}/usr/lib/swift");
     }
@@ -91,6 +130,7 @@ fn main() {
         );
     }
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
-    println!("cargo:rustc-link-arg=-Wl,-weak_framework,Translation");
-    println!("cargo:rustc-cfg=translate_shim");
+    if built[0] {
+        println!("cargo:rustc-link-arg=-Wl,-weak_framework,Translation");
+    }
 }

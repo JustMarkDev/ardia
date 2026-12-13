@@ -744,6 +744,25 @@ pub trait UiHost: Send + Sync + 'static {
         false
     }
 
+    fn native_popovers(&self) -> bool {
+        false
+    }
+
+    fn show_popover(
+        &self,
+        json: String,
+    ) -> Option<futures::channel::mpsc::UnboundedReceiver<crate::native_popover::PopoverEvent>>
+    {
+        let _ = json;
+        None
+    }
+
+    fn update_popover(&self, json: String) {
+        let _ = json;
+    }
+
+    fn close_popover(&self) {}
+
     fn prompt_in_window(
         &self,
         window: WindowId,

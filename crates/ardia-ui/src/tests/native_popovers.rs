@@ -1,0 +1,221 @@
+use ardia_state::Action;
+use ardia_state::windows::Popover;
+use gpui::TestAppContext;
+
+use super::support::{Browser, SteppedClock, apply_settings_and_redraw, popover, send_and_park};
+use crate::mock::HostCall;
+use crate::msg::Msg;
+use crate::native_popover::PopoverEvent;
+
+fn shown(browser: &Browser) -> Vec<serde_json::Value> {
+    browser
+        .host
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            HostCall::ShowPopover(json) => serde_json::from_str(&json).ok(),
+            _ => None,
+        })
+        .collect()
+}
+
+fn closes(browser: &Browser) -> usize {
+    browser
+        .host
+        .calls()
+        .into_iter()
+        .filter(|call| matches!(call, HostCall::ClosePopover))
+        .count()
+}
+
+fn open_site_controls(cx: &mut TestAppContext) -> Browser {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://example.com/");
+    browser.host.set_native_popovers(true);
+    toggle_site_controls(&browser, cx);
+    browser
+}
+
+fn toggle_site_controls(browser: &Browser, cx: &mut TestAppContext) {
+    send_and_park(browser, cx, Msg::TogglePopover(Popover::SiteControls));
+    browser.redraw(cx);
+}
+
+#[gpui::test]
+fn site_controls_open_as_a_native_popover(cx: &mut TestAppContext) {
+    let browser = open_site_controls(cx);
+    let all = shown(&browser);
+    assert_eq!(all.len(), 1);
+    let panel = &all[0];
+    assert_eq!(panel["kind"], "site");
+    assert!(
+        panel["body"]["actions"]
+            .as_array()
+            .expect("actions")
+            .iter()
+            .any(|action| action["id"] == "site-copy")
+    );
+    assert!(panel["body"]["rows"].is_array());
+    assert_eq!(panel["body"]["chip"]["id"], "site-connection");
+    assert_eq!(popover(&browser), Some(Popover::SiteControls));
+    assert_eq!(browser.bounds(cx, "site-controls"), None);
+}
+
+#[gpui::test]
+fn a_native_press_runs_its_messages_and_closes_the_popover(cx: &mut TestAppContext) {
+    let browser = open_site_controls(cx);
+    browser
+        .host
+        .popover_event(PopoverEvent::Press("site-copy".to_owned()));
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(popover(&browser), None);
+    assert_eq!(closes(&browser), 1);
+}
+
+#[gpui::test]
+fn a_native_menu_press_asks_for_the_native_menu(cx: &mut TestAppContext) {
+    let browser = open_site_controls(cx);
+    browser.host.set_menu_pick(Some(None));
+    browser
+        .host
+        .popover_event(PopoverEvent::Press("site-more".to_owned()));
+    cx.run_until_parked();
+    browser.redraw(cx);
+    cx.run_until_parked();
+    assert!(
+        browser
+            .host
+            .calls()
+            .iter()
+            .any(|call| matches!(call, HostCall::ShowMenu(items) if !items.is_empty()))
+    );
+    assert_eq!(popover(&browser), Some(Popover::SiteControls));
+}
+
+#[gpui::test]
+fn dismissing_the_native_popover_closes_it_and_ignores_the_button_click_that_did_it(
+    cx: &mut TestAppContext,
+) {
+    let _clock = SteppedClock::start();
+    let browser = open_site_controls(cx);
+    browser.host.popover_event(PopoverEvent::Closed);
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(popover(&browser), None);
+    toggle_site_controls(&browser, cx);
+    assert_eq!(popover(&browser), None);
+    toggle_site_controls(&browser, cx);
+    assert_eq!(popover(&browser), Some(Popover::SiteControls));
+    assert_eq!(shown(&browser).len(), 2);
+}
+
+#[gpui::test]
+fn downloads_open_as_a_native_popover(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.host.set_native_popovers(true);
+    browser.act(
+        cx,
+        Action::SetPopover {
+            window: browser.window.clone(),
+            popover: Some(Popover::Downloads),
+        },
+    );
+    cx.run_until_parked();
+    browser.redraw(cx);
+    let all = shown(&browser);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0]["kind"], "downloads");
+    assert_eq!(all[0]["body"]["all"], "downloads-all");
+    assert_eq!(browser.bounds(cx, "downloads-popover"), None);
+    browser
+        .host
+        .popover_event(PopoverEvent::Press("downloads-all".to_owned()));
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(popover(&browser), None);
+}
+
+#[gpui::test]
+fn the_built_in_panels_stay_when_the_host_has_no_native_popovers(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://example.com/");
+    toggle_site_controls(&browser, cx);
+    cx.executor().advance_clock(super::support::CLICK_REACH);
+    browser.redraw(cx);
+    assert!(shown(&browser).is_empty());
+    assert!(browser.bounds(cx, "site-controls").is_some());
+}
+
+fn anchor_of(browser: &Browser) -> gpui::Bounds<gpui::Pixels> {
+    let all = shown(browser);
+    let anchor = &all[0]["anchor"];
+    let value = |index: usize| gpui::px(anchor[index].as_f64().expect("anchor") as f32);
+    gpui::Bounds::new(
+        gpui::point(value(0), value(1)),
+        gpui::size(value(2), value(3)),
+    )
+}
+
+fn open_with_visible_buttons(cx: &mut TestAppContext, bar: &str, scale: f64) -> Browser {
+    use ardia_state::settings::SettingsPatch;
+
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://example.com/");
+    browser.host.set_native_popovers(true);
+    apply_settings_and_redraw(
+        &browser,
+        cx,
+        SettingsPatch::new()
+            .set("addressBar", bar)
+            .set("addressBarButtons", "always")
+            .set("interfaceScale", scale),
+    );
+    browser.redraw(cx);
+    browser
+}
+
+fn assert_close(anchor: gpui::Bounds<gpui::Pixels>, button: gpui::Bounds<gpui::Pixels>) {
+    let close = |a: gpui::Pixels, b: gpui::Pixels| (f32::from(a) - f32::from(b)).abs() <= 1.0;
+    assert!(close(anchor.left(), button.left()), "{anchor:?} {button:?}");
+    assert!(close(anchor.top(), button.top()), "{anchor:?} {button:?}");
+    assert!(
+        close(anchor.right(), button.right()),
+        "{anchor:?} {button:?}"
+    );
+    assert!(
+        close(anchor.bottom(), button.bottom()),
+        "{anchor:?} {button:?}"
+    );
+}
+
+#[gpui::test]
+fn a_sidebar_address_bar_anchors_the_native_popover_on_its_button(cx: &mut TestAppContext) {
+    let browser = open_with_visible_buttons(cx, "sidebar", 1.5);
+    let button = browser
+        .bounds(cx, "field-site-trailing")
+        .or_else(|| browser.bounds(cx, "field-site"))
+        .expect("site button");
+    toggle_site_controls(&browser, cx);
+    assert_close(anchor_of(&browser), button);
+}
+
+#[gpui::test]
+fn a_toolbar_address_bar_anchors_the_native_popover_on_its_button(cx: &mut TestAppContext) {
+    let browser = open_with_visible_buttons(cx, "toolbar", 1.5);
+    let button = browser
+        .bounds(cx, "url-site-controls")
+        .expect("site button");
+    toggle_site_controls(&browser, cx);
+    assert_close(anchor_of(&browser), button);
+}
+
+#[gpui::test]
+fn the_native_popover_stays_open_while_its_window_holds_key(cx: &mut TestAppContext) {
+    let browser = open_site_controls(cx);
+    gpui::VisualTestContext::from_window(browser.handle.into(), cx).deactivate_window();
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(popover(&browser), Some(Popover::SiteControls));
+    assert_eq!(closes(&browser), 0);
+}

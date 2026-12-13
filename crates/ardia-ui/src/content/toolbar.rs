@@ -1099,13 +1099,22 @@ fn address(
                     ))
                 })
                 .when(shown.site_controls, |this| {
-                    this.child(bar.field(
-                        "url-site-controls",
-                        Icon::Sliders,
-                        "Site Controls",
-                        site_open,
-                        focus_first(Msg::TogglePopover(Popover::SiteControls)),
-                    ))
+                    this.child(
+                        div()
+                            .flex_none()
+                            .relative()
+                            .child(crate::window::hover_hold::site_button_probe(
+                                c.window.id.as_str().to_owned(),
+                                false,
+                            ))
+                            .child(bar.field(
+                                "url-site-controls",
+                                Icon::Sliders,
+                                "Site Controls",
+                                site_open,
+                                focus_first(Msg::TogglePopover(Popover::SiteControls)),
+                            )),
+                    )
                 })
                 .map(|this| page_actions(this, true))
                 .when(tools, |this| {

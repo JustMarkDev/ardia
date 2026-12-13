@@ -1,0 +1,196 @@
+import AppKit
+
+public typealias ArdiaPopoverEvent = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Void
+
+private struct Header: Decodable {
+  let kind: String
+  let dark: Bool
+  let anchor: [Double]
+  let edge: String
+}
+
+private struct Envelope<Body: Decodable>: Decodable {
+  let body: Body
+}
+
+private func onMain(_ work: @escaping () -> Void) {
+  if Thread.isMainThread {
+    work()
+  } else {
+    DispatchQueue.main.sync(execute: work)
+  }
+}
+
+final class PopoverHost: NSObject {
+  static let shared = PopoverHost()
+
+  private var popover: NSPopover?
+  private var context: UnsafeMutableRawPointer?
+  private var event: ArdiaPopoverEvent?
+  private var kind = ""
+  private weak var anchorWindow: NSWindow?
+  private var downloads: DownloadsPanel?
+  private var monitors: [Any] = []
+  private var observers: [NSObjectProtocol] = []
+
+  func show(json: String, context: UnsafeMutableRawPointer?, event: ArdiaPopoverEvent?) {
+    finish()
+    guard let data = json.data(using: .utf8),
+      let header = try? JSONDecoder().decode(Header.self, from: data),
+      let anchorWindow = NSApp.keyWindow ?? NSApp.mainWindow,
+      let view = anchorWindow.contentView,
+      let controller = makeController(kind: header.kind, data: data),
+      header.anchor.count == 4
+    else {
+      Self.send("closed", context: context, event: event)
+      return
+    }
+    self.context = context
+    self.event = event
+    kind = header.kind
+    let popover = NSPopover()
+    popover.behavior = .applicationDefined
+    popover.animates = true
+    popover.appearance = NSAppearance(named: header.dark ? .darkAqua : .aqua)
+    popover.contentViewController = controller
+    popover.delegate = self
+    self.popover = popover
+    popover.show(
+      relativeTo: Self.rect(header.anchor, in: view), of: view,
+      preferredEdge: Self.edge(header.edge, in: view))
+    self.anchorWindow = anchorWindow
+    popover.contentViewController?.view.window?.makeKey()
+    watchForDismissal()
+  }
+
+  func update(json: String) {
+    guard let popover, let data = json.data(using: .utf8),
+      let header = try? JSONDecoder().decode(Header.self, from: data), header.kind == kind
+    else { return }
+    popover.appearance = NSAppearance(named: header.dark ? .darkAqua : .aqua)
+    if kind == "downloads", let next = try? JSONDecoder().decode(Envelope<DownloadsBody>.self, from: data),
+      downloads?.refresh(with: next.body) == true
+    {
+      return
+    }
+    if let controller = makeController(kind: kind, data: data) {
+      popover.contentViewController = controller
+    }
+  }
+
+  func finish() {
+    let context = self.context
+    let event = self.event
+    let popover = self.popover
+    self.context = nil
+    self.event = nil
+    self.popover = nil
+    downloads = nil
+    monitors.forEach { NSEvent.removeMonitor($0) }
+    monitors = []
+    observers.forEach { NotificationCenter.default.removeObserver($0) }
+    observers = []
+    popover?.delegate = nil
+    popover?.close()
+    anchorWindow?.makeKey()
+    anchorWindow = nil
+    if context != nil { Self.send("closed", context: context, event: event) }
+  }
+
+  private func makeController(kind: String, data: Data) -> NSViewController? {
+    let press: (String) -> Void = { [weak self] id in self?.emit("press:\(id)") }
+    let secondary: (String) -> Void = { [weak self] id in self?.emit("menu:\(id)") }
+    switch kind {
+    case "site":
+      guard let envelope = try? JSONDecoder().decode(Envelope<SiteBody>.self, from: data) else {
+        return nil
+      }
+      downloads = nil
+      return SitePanel(body: envelope.body, press: press, secondary: secondary).makeController()
+    case "downloads":
+      guard let envelope = try? JSONDecoder().decode(Envelope<DownloadsBody>.self, from: data) else {
+        return nil
+      }
+      let panel = DownloadsPanel(body: envelope.body, press: press, secondary: secondary)
+      downloads = panel
+      return panel.makeController()
+    default:
+      return nil
+    }
+  }
+
+  private func emit(_ text: String) {
+    Self.send(text, context: context, event: event)
+  }
+
+  private func watchForDismissal() {
+    let outside = NSEvent.addLocalMonitorForEvents(
+      matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]
+    ) { [weak self] event in
+      guard let self, let popover = self.popover else { return event }
+      if event.type == .keyDown {
+        guard event.keyCode == 53 else { return event }
+        self.finish()
+        return nil
+      }
+      if event.window === popover.contentViewController?.view.window { return event }
+      self.finish()
+      return event
+    }
+    let elsewhere = NSEvent.addGlobalMonitorForEvents(
+      matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+    ) { [weak self] _ in self?.finish() }
+    monitors = [outside, elsewhere].compactMap { $0 }
+    observers = [
+      NotificationCenter.default.addObserver(
+        forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+      ) { [weak self] _ in self?.finish() }
+    ]
+  }
+
+  private static func rect(_ anchor: [Double], in view: NSView) -> NSRect {
+    let x = CGFloat(anchor[0])
+    let y = CGFloat(anchor[1])
+    let width = max(CGFloat(anchor[2]), 1)
+    let height = max(CGFloat(anchor[3]), 1)
+    return NSRect(
+      x: x, y: view.isFlipped ? y : view.bounds.height - y - height, width: width, height: height)
+  }
+
+  private static func edge(_ name: String, in view: NSView) -> NSRectEdge {
+    switch name {
+    case "above": return view.isFlipped ? .minY : .maxY
+    default: return view.isFlipped ? .maxY : .minY
+    }
+  }
+
+  static func send(_ text: String, context: UnsafeMutableRawPointer?, event: ArdiaPopoverEvent?) {
+    guard let event else { return }
+    text.withCString { event(context, $0) }
+  }
+}
+
+extension PopoverHost: NSPopoverDelegate {
+  func popoverDidClose(_ notification: Notification) {
+    finish()
+  }
+}
+
+@_cdecl("ardia_popover_show")
+public func ardiaPopoverShow(
+  _ json: UnsafePointer<CChar>?, _ context: UnsafeMutableRawPointer?, _ event: ArdiaPopoverEvent?
+) {
+  let text = json.map { String(cString: $0) } ?? ""
+  onMain { PopoverHost.shared.show(json: text, context: context, event: event) }
+}
+
+@_cdecl("ardia_popover_update")
+public func ardiaPopoverUpdate(_ json: UnsafePointer<CChar>?) {
+  let text = json.map { String(cString: $0) } ?? ""
+  onMain { PopoverHost.shared.update(json: text) }
+}
+
+@_cdecl("ardia_popover_close")
+public func ardiaPopoverClose() {
+  onMain { PopoverHost.shared.finish() }
+}
