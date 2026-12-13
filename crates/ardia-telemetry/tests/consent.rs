@@ -807,7 +807,9 @@ fn a_layout_exception_without_asi_reaches_the_native_crash_upload_after_restart(
     });
     std::fs::write(&report, format!("{header}\n{body}")).unwrap();
     let at = Duration::from_millis(saved["at"].as_u64().unwrap());
-    std::fs::File::open(&report)
+    std::fs::File::options()
+        .write(true)
+        .open(&report)
         .unwrap()
         .set_modified(std::time::UNIX_EPOCH + at)
         .unwrap();
