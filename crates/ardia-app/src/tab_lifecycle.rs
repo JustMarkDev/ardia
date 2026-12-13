@@ -35,7 +35,6 @@ const SWEEP_EVERY_MS: Millis = MINUTE_MS;
 const PRESSURE_ARMS_AFTER: Duration = Duration::from_secs(10);
 const ASK_AGAIN_MS: Millis = 10 * MINUTE_MS;
 const KEPT_RECENTLY_MS: Millis = 60 * MINUTE_MS;
-const LOW_BATTERY_PERCENT: f64 = 20.0;
 const GIB: f64 = (1u64 << 30) as f64;
 const OVERRIDDEN_BY_ASKING: [i32; 10] = [6, 7, 13, 14, 23, 25, 100, 101, 102, 103];
 const REOPENED_SOON_MS: Millis = 30 * MINUTE_MS;
@@ -375,10 +374,7 @@ pub fn battery_saver_wanted(
     };
     let low = when == BatterySaverWhen::LowBattery
         && system.on_battery
-        && (low_battery_held
-            || system
-                .battery_level
-                .is_some_and(|level| (level * 100.0).round() <= LOW_BATTERY_PERCENT));
+        && (low_battery_held || system.low_battery());
     let on =
         system.low_power_mode || (system.on_battery && when == BatterySaverWhen::Unplugged) || low;
     (on, low)

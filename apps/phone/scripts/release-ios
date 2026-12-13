@@ -8,11 +8,11 @@
 # The Expo counterpart of main's scripts/release-ios.sh, which archives the SwiftUI app. Same app record, same
 # bundle ids and extensions, same version scheme: the release version is --version (a stable 0.2.47 or a
 # nightly 0.2.47-nightly.2), without it the Mac app's MARKETING_VERSION. An upload takes the iPhone's pinned
-# version, apps/phone/ios/Config/release-version, which the App Store submission shares, refuses any other
-# --version, and refuses a build below apps/phone/ios/Config/first-iphone-only-build. Every target's
+# version, apps/iphone/Config/release-version, which the App Store submission shares, refuses any other
+# --version, and refuses a build below apps/iphone/Config/first-iphone-only-build. Every target's
 # CFBundleShortVersionString is its Apple form and the app's ArdiaReleaseVersion key carries the release version,
 # so the Settings footer reads "Ardia 0.2.47 Nightly 2 (10)" from TestFlight. The build number must be above the
-# highest App Store Connect holds (apps/phone/scripts/asc.mjs next-build).
+# highest App Store Connect holds (apps/iphone/scripts/asc.mjs next-build).
 #
 # The JavaScript is REV's (default HEAD), from a git export as build-sim-app does, compiled with Hermes with
 # the lab off, and handed to the archive's bundle phase through ARDIA_PREBUILT_BUNDLE with a stamp
@@ -43,6 +43,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 root="$(cd "$here/../../.." && pwd -P)"
+asc="$root/apps/iphone/scripts/asc.mjs"
 phoneIos="$root/apps/phone/ios"
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -81,11 +82,11 @@ labJs=false
 [ "$lab" = NO ] || labJs=true
 
 if [ "$upload" = 1 ]; then
-  pinned="$(node "$here/asc.mjs" version)" || die "the iPhone's pinned version can't be read (above)"
-  firstBuild="$(node "$here/asc.mjs" version --first-build)" || die "the first iPhone-only build can't be read (above)"
+  pinned="$(node "$asc" version)" || die "the iPhone's pinned version can't be read (above)"
+  firstBuild="$(node "$asc" version --first-build)" || die "the first iPhone-only build can't be read (above)"
   [ -n "$release_version" ] || release_version="$pinned"
-  [ "$release_version" = "$pinned" ] || die "an upload takes the pinned iPhone version $pinned (apps/phone/ios/Config/release-version), not $release_version: change the pin in a commit"
-  [ "$build" -ge "$firstBuild" ] || die "build $build is below $firstBuild, the first iPhone-only build (apps/phone/ios/Config/first-iphone-only-build)"
+  [ "$release_version" = "$pinned" ] || die "an upload takes the pinned iPhone version $pinned (apps/iphone/Config/release-version), not $release_version: change the pin in a commit"
+  [ "$build" -ge "$firstBuild" ] || die "build $build is below $firstBuild, the first iPhone-only build (apps/iphone/Config/first-iphone-only-build)"
 fi
 
 if [ -z "$release_version" ]; then
@@ -96,7 +97,7 @@ fi
 channel="$(channel_of "$release_version")" || exit 1
 version="$(apple_version_of "$release_version")"
 
-nativePaths=(apps/phone/ios packages/phone/ios apps/phone/app.json apps/phone/package.json apps/phone/pnpm-lock.yaml packages/phone/expo-module.config.json apps/phone/patches)
+nativePaths=(apps/iphone/Config/release-version apps/iphone/Config/first-iphone-only-build apps/phone/ios packages/phone/ios apps/phone/app.json apps/phone/package.json apps/phone/pnpm-lock.yaml packages/phone/expo-module.config.json apps/phone/patches)
 dirtyNative="$(cd "$root" && git status --porcelain=v1 --untracked-files=no -- "${nativePaths[@]}" | cut -c4- | tr '\n' ' ')"
 [ -z "$dirtyNative" ] || { (cd "$root" && git --no-pager diff --stat -- "${nativePaths[@]}" >&2); die "the native tree has uncommitted changes, commit them first: $dirtyNative"; }
 nativeCommit="$(git -C "$root" rev-parse HEAD)"
@@ -200,7 +201,7 @@ if [ "$default_browser" = YES ]; then
     [ -z "$(plist_value "$app" "$key")" ] || die "the app asks for $key, which Apple refuses in a default browser"
   done
 fi
-"$here/check-privacy-keys" "$app" $([ "$default_browser" = YES ] && echo --default-browser) || die "the app calls an API whose purpose string is missing or refused (above)"
+"$root/apps/iphone/scripts/check-privacy-keys" "$app" $([ "$default_browser" = YES ] && echo --default-browser) || die "the app calls an API whose purpose string is missing or refused (above)"
 [ "$(plist_value "$app" ArdiaTestBuild)" = "$lab" ] || die "ArdiaTestBuild is $(plist_value "$app" ArdiaTestBuild), not $lab"
 [ "$(plist_value "$app" ArdiaBuildCommit)" = "$commit" ] || die "the app's stamp says JS ${commit:-none}: $(plist_value "$app" ArdiaBuildCommit)"
 [ "$(plist_value "$app" ArdiaBuildDirty)" = no ] || die "the app's stamp says dirty"

@@ -39,6 +39,7 @@ pub struct ChromeUi {
     pub a11y_active: bool,
     pub middle_tab: Option<TabId>,
     pub address_press: crate::sidebar::header::PressToDrag,
+    pub native_page: Option<crate::window::layout::Rect>,
 }
 
 impl ChromeUi {

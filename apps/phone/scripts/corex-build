@@ -78,7 +78,7 @@ cat > "$base/README.md" <<'README'
 Every build fetches, detaches it at the requested commit and resets it there; untracked files are removed, and only
 the build outputs Git ignores stay. Never edit, commit or push from here: all work happens in the main checkout on
 the Mac. `apps/phone/scripts/corex-test` runs the Kotlin unit tests here too: it may apply a diff from the main
-checkout for one run and resets the clone when it ends. Both hold `clone.lock`. `tools/` holds the branch head's `apps/phone/scripts`, `apps/phone/src/lib/androidRelease.ts` (which android-version.ts imports) and `apps/phone/test/r8`, rewritten every build.
+checkout for one run and resets the clone when it ends. Both hold `clone.lock`. `tools/` holds the branch head's `apps/phone/scripts`, `apps/phone/test/r8`, and the Android release inputs build-apk runs from beside them (`apps/android/scripts/android-version.ts`, the `packages/core/src/androidRelease.ts` it imports, and `scripts/phonon`), rewritten every build.
 `pnpm-<version>/` is the pinned pnpm, `sdk-view/` the pinned apkanalyzer in an SDK layout that links the shared
 SDK's parts, and `tmp/` holds the bundle exports.
 APKs go to `~/Developer/ardia-phone-apks/`.
@@ -99,7 +99,9 @@ rm -rf "$tools"
 mkdir -p "$tools"
 toolPaths=(apps/phone/scripts apps/phone/test/r8)
 if git -C "$src" cat-file -e "$head:scripts/ci/rustup.sh" 2>/dev/null; then toolPaths+=(scripts/ci/rustup.sh); fi
-if git -C "$src" cat-file -e "$head:apps/phone/src/lib/androidRelease.ts" 2>/dev/null; then toolPaths+=(apps/phone/src/lib/androidRelease.ts); fi
+for shared in apps/android/scripts/android-version.ts packages/core/src/androidRelease.ts scripts/phonon apps/phone/src/lib/androidRelease.ts; do
+  if git -C "$src" cat-file -e "$head:$shared" 2>/dev/null; then toolPaths+=("$shared"); fi
+done
 git -C "$src" archive "$head" "${toolPaths[@]}" | tar -x -C "$tools"
 sdkView="$base/sdk-view"
 mkdir -p "$sdkView/cmdline-tools"

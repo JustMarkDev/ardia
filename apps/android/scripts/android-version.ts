@@ -7,7 +7,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { androidRelease } from "../src/lib/androidRelease.ts";
+import { androidRelease } from "../../../packages/core/src/androidRelease.ts";
 
 export type AndroidVersion = { name: string; code: number; channel: "stable" | "nightly" };
 

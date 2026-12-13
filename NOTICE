@@ -51,5 +51,5 @@ Ardia builds on and ships third-party software under its own licenses, including
   PhononCore.xcframework; the licence of each Rust crate it is built from is in apps/phone/src/state/settings/
   phononNotices.json, written by apps/phone/scripts/phonon-notices-ios and shown in the app under Settings › About
   Ardia › Open Source Licenses › Talk to Me's Engine. The Android app carries ptts' C library,
-  libptts_ffi.so, built from source by apps/phone/scripts/build-phonon-android; the licence of each Rust crate linked
-  into it is in the APK at assets/phonon/THIRD_PARTY_NOTICES.txt, written by apps/phone/scripts/phonon-notices.py
+  libptts_ffi.so, built from source by scripts/phonon/build-phonon-android; the licence of each Rust crate linked
+  into it is in the APK at assets/phonon/THIRD_PARTY_NOTICES.txt, written by scripts/phonon/phonon-notices.py

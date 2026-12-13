@@ -5,12 +5,12 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: status lists what App Store Connect holds; dry-run builds and signs the archive and sends nothing to App Store Connect; upload sends the build to TestFlight's Internal group; device registers an iPhone's UDID on the team and builds a development-signed .ipa it can install over a cable; public-link submits a build for Beta App Review and prints the link to share; listing pushes the App Store listing from apps/phone/store; app-store submits a processed build for App Review with a manual release; add-tester invites an email to the Public Testers group; expire ends testing of an older build for good; certificate makes the development certificate CI signs with
+        description: status lists what App Store Connect holds; dry-run builds and signs the archive and sends nothing to App Store Connect; upload sends the build to TestFlight's Internal group; device registers an iPhone's UDID on the team and builds a development-signed .ipa it can install over a cable; public-link submits a build for Beta App Review and prints the link to share; listing pushes the App Store listing from apps/iphone/store; app-store submits a processed build for App Review with a manual release; add-tester invites an email to the Public Testers group; expire ends testing of an older build for good; certificate makes the development certificate CI signs with
         type: choice
         options: [status, dry-run, upload, device, public-link, listing, app-store, add-tester, expire, certificate]
         default: status
       app:
-        description: dry-run, upload and device modes only. expo archives apps/phone; native archives the SwiftUI app in apps/iphone under the shipping identity (apps/iphone/Config/release-contract.json)
+        description: dry-run, upload, device, listing and app-store modes only. expo archives and preflights apps/phone; native archives and preflights the SwiftUI app in apps/iphone under the shipping identity (apps/iphone/Config/release-contract.json)
         type: choice
         options: [expo, native]
         default: expo
@@ -47,7 +47,7 @@ on:
         type: string
         default: ""
       version:
-        description: Device build version. Leave empty to use ARDIA_VERSION in version.env for a USB build or apps/phone/ios/Config/release-version for TestFlight and the App Store, which refuse any other.
+        description: Device build version. Leave empty to use ARDIA_VERSION in version.env for a USB build or apps/iphone/Config/release-version for TestFlight and the App Store, which refuse any other.
         type: string
         default: ""
   workflow_call:
@@ -111,7 +111,7 @@ jobs:
           key="$RUNNER_TEMP/AuthKey.p8"
           trap 'rm -f "$key"' EXIT
           (umask 077 && printf '%s' "$ASC_KEY_P8" | base64 -d > "$key")
-          ASC_KEY="$key" node apps/phone/scripts/asc.mjs status | tee -a "$GITHUB_STEP_SUMMARY"
+          ASC_KEY="$key" node apps/iphone/scripts/asc.mjs status | tee -a "$GITHUB_STEP_SUMMARY"
 
   public-link:
     if: inputs.mode == 'public-link'
@@ -136,8 +136,8 @@ jobs:
           key="$RUNNER_TEMP/AuthKey.p8"
           trap 'rm -f "$key"' EXIT
           (umask 077 && printf '%s' "$ASC_KEY_P8" | base64 -d > "$key")
-          ASC_KEY="$key" node apps/phone/scripts/asc.mjs public-link --build "$BUILD" \
-            --what-to-test apps/phone/ios/Config/TestFlight-WhatToTest.txt --privacy-policy https://ardia.dev/privacy | tee -a "$GITHUB_STEP_SUMMARY"
+          ASC_KEY="$key" node apps/iphone/scripts/asc.mjs public-link --build "$BUILD" \
+            --what-to-test apps/iphone/Config/TestFlight-WhatToTest.txt --privacy-policy https://ardia.dev/privacy | tee -a "$GITHUB_STEP_SUMMARY"
 
   app-store:
     if: inputs.mode == 'app-store'
@@ -155,12 +155,13 @@ jobs:
           node-version: 24
       - name: Preflight
         env:
+          APP: ${{ inputs.app }}
           DEFAULT_BROWSER: ${{ inputs.default_browser }}
         run: |
           set -euo pipefail
-          args=(preflight)
+          args=(preflight --app "$APP")
           [ "$DEFAULT_BROWSER" = true ] || args+=(--no-default-browser)
-          node apps/phone/scripts/asc.mjs "${args[@]}"
+          node apps/iphone/scripts/asc.mjs "${args[@]}"
       - name: Submit for App Review
         env:
           ASC_KEY_P8: ${{ secrets.ASC_APP_MANAGER_KEY_P8 }}
@@ -169,6 +170,7 @@ jobs:
           BUILD: ${{ inputs.build }}
           VERSION_INPUT: ${{ inputs.version }}
           NOTES: ${{ inputs.notes }}
+          APP: ${{ inputs.app }}
           DEFAULT_BROWSER: ${{ inputs.default_browser }}
         run: |
           set -euo pipefail
@@ -177,7 +179,7 @@ jobs:
             echo "::error::app-store mode needs the App Manager key in ASC_APP_MANAGER_KEY_P8, ASC_APP_MANAGER_KEY_ID and ASC_APP_MANAGER_ISSUER (apps/phone/ARCHITECTURE.md › The App Store)"
             exit 1
           fi
-          args=(app-store --build "$BUILD" --timeout 1200)
+          args=(app-store --build "$BUILD" --timeout 1200 --app "$APP")
           [ -z "$VERSION_INPUT" ] || args+=(--version "$VERSION_INPUT")
           [ -z "$NOTES" ] || args+=(--notes "$NOTES" --notes-root "$GITHUB_WORKSPACE")
           [ "$DEFAULT_BROWSER" = true ] || args+=(--no-default-browser)
@@ -185,7 +187,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           (umask 077 && printf '%s' "$ASC_KEY_P8" | base64 -d > "$key")
           grep -q 'BEGIN PRIVATE KEY' "$key" || { echo "::error::ASC_APP_MANAGER_KEY_P8 isn't a base64 .p8 key"; exit 1; }
-          ASC_KEY="$key" node apps/phone/scripts/asc.mjs "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          ASC_KEY="$key" node apps/iphone/scripts/asc.mjs "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
   listing:
     if: inputs.mode == 'listing'
@@ -203,14 +205,16 @@ jobs:
           node-version: 24
       - name: Check the listing
         env:
+          APP: ${{ inputs.app }}
           VERSION_INPUT: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          args=(listing --check)
+          args=(listing --check --app "$APP")
           [ -z "$VERSION_INPUT" ] || args+=(--version "$VERSION_INPUT")
-          node apps/phone/scripts/asc.mjs "${args[@]}"
+          node apps/iphone/scripts/asc.mjs "${args[@]}"
       - name: Push the listing
         env:
+          APP: ${{ inputs.app }}
           VERSION_INPUT: ${{ inputs.version }}
           ASC_KEY_P8: ${{ secrets.ASC_APP_MANAGER_KEY_P8 }}
           ASC_KEY_ID: ${{ secrets.ASC_APP_MANAGER_KEY_ID }}
@@ -229,9 +233,9 @@ jobs:
           trap 'rm -f "$key"' EXIT
           (umask 077 && printf '%s' "$ASC_KEY_P8" | base64 -d > "$key")
           grep -q 'BEGIN PRIVATE KEY' "$key" || { echo "::error::ASC_APP_MANAGER_KEY_P8 isn't a base64 .p8 key"; exit 1; }
-          args=(listing)
+          args=(listing --app "$APP")
           [ -z "$VERSION_INPUT" ] || args+=(--version "$VERSION_INPUT")
-          ASC_KEY="$key" node apps/phone/scripts/asc.mjs "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          ASC_KEY="$key" node apps/iphone/scripts/asc.mjs "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
   add-tester:
     if: inputs.mode == 'add-tester'
@@ -257,7 +261,7 @@ jobs:
           key="$RUNNER_TEMP/AuthKey.p8"
           trap 'rm -f "$key"' EXIT
           (umask 077 && printf '%s' "$ASC_KEY_P8" | base64 -d > "$key")
-          ASC_KEY="$key" node apps/phone/scripts/asc.mjs add-tester --email "$EMAIL" | tee -a "$GITHUB_STEP_SUMMARY"
+          ASC_KEY="$key" node apps/iphone/scripts/asc.mjs add-tester --email "$EMAIL" | tee -a "$GITHUB_STEP_SUMMARY"
 
   expire:
     if: inputs.mode == 'expire'
@@ -282,7 +286,7 @@ jobs:
           key="$RUNNER_TEMP/AuthKey.p8"
           trap 'rm -f "$key"' EXIT
           (umask 077 && printf '%s' "$ASC_KEY_P8" | base64 -d > "$key")
-          ASC_KEY="$key" node apps/phone/scripts/asc.mjs expire --build "$BUILD" | tee -a "$GITHUB_STEP_SUMMARY"
+          ASC_KEY="$key" node apps/iphone/scripts/asc.mjs expire --build "$BUILD" | tee -a "$GITHUB_STEP_SUMMARY"
 
   certificate:
     if: inputs.mode == 'certificate'
@@ -309,7 +313,7 @@ jobs:
           (umask 077 && printf '%s' "$ASC_KEY_P8" | base64 -d > "$key")
           printf '%s' "$SIGNING_REQUEST" | base64 -d > "$RUNNER_TEMP/request.csr"
           mkdir -p "$RUNNER_TEMP/certificate"
-          ASC_KEY="$key" node apps/phone/scripts/asc.mjs certificates --create "$RUNNER_TEMP/request.csr" --out "$RUNNER_TEMP/certificate/development.cer"
+          ASC_KEY="$key" node apps/iphone/scripts/asc.mjs certificates --create "$RUNNER_TEMP/request.csr" --out "$RUNNER_TEMP/certificate/development.cer"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ios-development-certificate
@@ -358,9 +362,9 @@ jobs:
         name: Use the pinned iPhone version
         run: |
           set -euo pipefail
-          pinned="$(node apps/phone/scripts/asc.mjs version)"
+          pinned="$(node apps/iphone/scripts/asc.mjs version)"
           if [ -n "$RELEASE_VERSION" ] && [ "$RELEASE_VERSION" != "$pinned" ]; then
-            echo "::error::Leave version empty for TestFlight. This workflow uses $pinned from apps/phone/ios/Config/release-version (apps/phone/ARCHITECTURE.md)."
+            echo "::error::Leave version empty for TestFlight. This workflow uses $pinned from apps/iphone/Config/release-version (apps/phone/ARCHITECTURE.md)."
             exit 1
           fi
           echo "RELEASE_VERSION=$pinned" >> "$GITHUB_ENV"
@@ -425,7 +429,7 @@ jobs:
           mkdir -p "$(dirname "$ASC_KEY")" && chmod 700 "$(dirname "$ASC_KEY")"
           (umask 077 && printf '%s' "$ASC_KEY_P8" | base64 -D > "$ASC_KEY")
           grep -q 'BEGIN PRIVATE KEY' "$ASC_KEY" || { echo "::error::NOTARY_KEY_P8 isn't a base64 .p8 key"; exit 1; }
-          node apps/phone/scripts/asc.mjs certificates --save "$(dirname "$ASC_KEY")/certificates.json"
+          node apps/iphone/scripts/asc.mjs certificates --save "$(dirname "$ASC_KEY")/certificates.json"
       - name: Development certificate
         env:
           IOS_DEVELOPMENT_P12: ${{ secrets.IOS_DEVELOPMENT_P12 }}
@@ -454,7 +458,7 @@ jobs:
         run: |
           set -euo pipefail
           build="$BUILD_INPUT"
-          [ -n "$build" ] || build="$(node apps/phone/scripts/asc.mjs next-build)"
+          [ -n "$build" ] || build="$(node apps/iphone/scripts/asc.mjs next-build)"
           if [ "$MODE" = device ] && [ -z "$BUILD_INPUT" ]; then build="$build.$GITHUB_RUN_NUMBER"; [ "$GITHUB_RUN_ATTEMPT" = 1 ] || build="$build.$GITHUB_RUN_ATTEMPT"; fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "### Ardia for iPhone ${RELEASE_VERSION:-from version.env}, build $build ($MODE)" >> "$GITHUB_STEP_SUMMARY"
@@ -465,7 +469,7 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "$UDID" ] || { echo "::error::device mode needs udid"; exit 1; }
-          node apps/phone/scripts/asc.mjs register-device --udid "$UDID"
+          node apps/iphone/scripts/asc.mjs register-device --udid "$UDID"
       - name: Archive, sign${{ inputs.mode == 'upload' && ', upload' || '' }}
         env:
           BUILD: ${{ steps.plan.outputs.build }}
@@ -494,20 +498,20 @@ jobs:
           BUILD: ${{ steps.plan.outputs.build }}
         run: |
           set -euo pipefail
-          node apps/phone/scripts/asc.mjs wait --build "$BUILD" --timeout 2400 | tee -a "$GITHUB_STEP_SUMMARY"
+          node apps/iphone/scripts/asc.mjs wait --build "$BUILD" --timeout 2400 | tee -a "$GITHUB_STEP_SUMMARY"
       - if: inputs.mode == 'upload' && inputs.public_testers
         name: Send the build to public testers
         env:
           BUILD: ${{ steps.plan.outputs.build }}
         run: |
           set -euo pipefail
-          node apps/phone/scripts/asc.mjs public-link --build "$BUILD" \
-            --what-to-test apps/phone/ios/Config/TestFlight-WhatToTest.txt --privacy-policy https://ardia.dev/privacy | tee -a "$GITHUB_STEP_SUMMARY"
+          node apps/iphone/scripts/asc.mjs public-link --build "$BUILD" \
+            --what-to-test apps/iphone/Config/TestFlight-WhatToTest.txt --privacy-policy https://ardia.dev/privacy | tee -a "$GITHUB_STEP_SUMMARY"
       - if: always()
         name: No certificate was made
         run: |
           snapshot="$(dirname "$ASC_KEY")/certificates.json"
-          [ ! -f "$snapshot" ] || node apps/phone/scripts/asc.mjs certificates --new-since "$snapshot" \
+          [ ! -f "$snapshot" ] || node apps/iphone/scripts/asc.mjs certificates --new-since "$snapshot" \
             || echo "::error::this run made a development certificate instead of signing with the stored one; it is still on the team"
       - if: always()
         name: Remove the key

@@ -117,7 +117,8 @@ struct ComponentTokenTests {
 
   @Test func `chrome glass follows the stored clarity`() {
     #expect(GlassTokens.glass(clarity: .clear, interactive: false, tint: nil, incognito: false) == Glass.clear.interactive(false))
-    #expect(GlassTokens.glass(clarity: GlassClarity(0.8), interactive: true, tint: nil, incognito: true) == Glass.clear.interactive(true))
+    #expect(GlassTokens.glass(clarity: GlassClarity(0.8), interactive: true, tint: nil, incognito: true) == Glass.clear.tint(GlassTokens.incognitoClearTint.color).interactive(true))
+    #expect(GlassTokens.glass(clarity: .frosted, interactive: true, tint: nil, incognito: true) == Glass.regular.interactive(true))
     #expect(GlassTokens.glass(clarity: .frosted, interactive: true, tint: nil, incognito: false) == Glass.regular.interactive(true))
     #expect(EnvironmentValues().glassClarity == .standard)
   }

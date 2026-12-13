@@ -529,14 +529,84 @@ test("preflight refuses a missing export compliance answer, privacy manifest or 
   writeFileSync(join(ios, "Config", "first-iphone-only-build"), "1\n");
   const unsigned = spawnSync(process.execPath, [script, "preflight", "--no-default-browser", "--ios-dir", ios], { encoding: "utf8", env: { ...process.env, ASC_KEY: "", ASC_KEY_ID: "", ASC_ISSUER: "" } });
   assert.equal(unsigned.status, 0, unsigned.stderr);
-  assert.match(unsigned.stdout, /preflight passed: [^\n]*version 1\.0\.1 from build 1, for iPhone and iPad/);
+  assert.match(unsigned.stdout, /preflight passed for the expo app: [^\n]*version 1\.0\.1 from build 1, for iPhone and iPad/);
   const signed = spawnSync(process.execPath, [script, "preflight", "--ios-dir", ios], { encoding: "utf8" });
   assert.equal(signed.status, 1);
   assert.match(signed.stderr, /--no-default-browser/);
   const repo = spawnSync(process.execPath, [script, "preflight"], { encoding: "utf8" });
   assert.equal(repo.status, 0, repo.stderr);
-  const pinned = readFileSync(fileURLToPath(new URL("../ios/Config/release-version", import.meta.url)), "utf8").trim();
+  const pinned = readFileSync(fileURLToPath(new URL("../Config/release-version", import.meta.url)), "utf8").trim();
   assert.match(repo.stdout, new RegExp(`version ${pinned.replaceAll(".", "\\.")} from build \\d+, for iPhone\n`));
+});
+
+function fakeNativeDir({ appFamily, projectFamily = "1", apps = 1 } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "asc-native-"));
+  for (const sub of ["App", "Config", "Ardia.xcodeproj"]) mkdirSync(join(dir, sub));
+  const plist = (body) => `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n${body}\n</dict>\n</plist>\n`;
+  writeFileSync(join(dir, "Config", "Ardia-Info.plist"), plist("\t<key>ITSAppUsesNonExemptEncryption</key>\n\t<false/>"));
+  writeFileSync(join(dir, "App", "PrivacyInfo.xcprivacy"), plist(""));
+  writeFileSync(join(dir, "Config", "Ardia-DefaultBrowser.entitlements"), plist("\t<key>com.apple.developer.web-browser</key>\n\t<true/>"));
+  writeFileSync(join(dir, "Config", "release-version"), "1.0.1\n");
+  writeFileSync(join(dir, "Config", "first-iphone-only-build"), "1\n");
+  const id = (n) => n.toString(16).toUpperCase().padStart(24, "0");
+  const config = (n, name, settings) =>
+    `\t\t${id(n)} = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = {\n${settings.map((line) => `\t\t\t\t${line}\n`).join("")}\t\t\t};\n\t\t\tname = ${name};\n\t\t};\n`;
+  const list = (n, debug, release) => `\t\t${id(n)} = {\n\t\t\tisa = XCConfigurationList;\n\t\t\tbuildConfigurations = (\n\t\t\t\t${id(debug)},\n\t\t\t\t${id(release)},\n\t\t\t);\n\t\t};\n`;
+  const target = (n, listId, name, type) =>
+    `\t\t${id(n)} = {\n\t\t\tisa = PBXNativeTarget;\n\t\t\tbuildConfigurationList = ${id(listId)};\n\t\t\tname = ${name};\n\t\t\tproductType = "com.apple.product-type.${type}";\n\t\t};\n`;
+  const project =
+    `\t\t${id(1)} = {\n\t\t\tisa = PBXProject;\n\t\t\tbuildConfigurationList = ${id(2)};\n\t\t};\n` +
+    list(2, 3, 4) +
+    config(3, "Debug", ['TARGETED_DEVICE_FAMILY = "1,2";']) +
+    config(4, "Release", projectFamily === null ? [] : [`TARGETED_DEVICE_FAMILY = ${projectFamily};`]) +
+    target(5, 6, "Ardia", "application") +
+    list(6, 7, 8) +
+    config(7, "Debug", ['PRODUCT_BUNDLE_IDENTIFIER = "$(ARDIA_BUNDLE_ROOT)";', 'TARGETED_DEVICE_FAMILY = "1,2";']) +
+    config(8, "Release", ['PRODUCT_BUNDLE_IDENTIFIER = "$(ARDIA_BUNDLE_ROOT)";', ...(appFamily ? [`TARGETED_DEVICE_FAMILY = ${appFamily};`] : [])]) +
+    target(9, 10, "ArdiaWidgets", "app-extension") +
+    list(10, 11, 12) +
+    config(11, "Debug", ['TARGETED_DEVICE_FAMILY = "1,2";']) +
+    config(12, "Release", ['TARGETED_DEVICE_FAMILY = "1,2";']) +
+    (apps > 1 ? target(13, 6, "ArdiaCopy", "application") : "");
+  writeFileSync(join(dir, "Ardia.xcodeproj", "project.pbxproj"), project);
+  return dir;
+}
+
+test("preflight --app native reads the SwiftUI app's own Info.plist, privacy manifest and resolved device family, never Expo's", () => {
+  const preflight = (dir, extra = []) => spawnSync(process.execPath, [script, "preflight", "--app", "native", "--ios-dir", dir, ...extra], { encoding: "utf8" });
+  const inherited = preflight(fakeNativeDir());
+  assert.equal(inherited.status, 0, inherited.stderr);
+  assert.match(inherited.stdout, /preflight passed for the native app: [^\n]*version 1\.0\.1 from build 1, for iPhone\n/);
+  const own = preflight(fakeNativeDir({ appFamily: '"1,2"' }));
+  assert.equal(own.status, 0, own.stderr);
+  assert.match(own.stdout, /for iPhone and iPad\n/, "the app target's own family wins over the project's");
+  const none = preflight(fakeNativeDir({ projectFamily: null }));
+  assert.equal(none.status, 1);
+  assert.match(none.stderr, /TARGETED_DEVICE_FAMILY/);
+  const twoApps = preflight(fakeNativeDir({ apps: 2 }));
+  assert.equal(twoApps.status, 1, "two application targets leave the shipping one ambiguous");
+  assert.match(twoApps.stderr, /TARGETED_DEVICE_FAMILY/);
+  const expoShaped = fakeIosDir("1");
+  const wrongLayout = preflight(expoShaped);
+  assert.equal(wrongLayout.status, 1);
+  assert.match(wrongLayout.stderr, /Config\/Ardia-Info\.plist is missing/);
+  assert.match(wrongLayout.stderr, /App\/PrivacyInfo\.xcprivacy is missing/);
+  assert.doesNotMatch(wrongLayout.stderr, /Ardia\/Info\.plist/);
+  const unknown = spawnSync(process.execPath, [script, "preflight", "--app", "react"], { encoding: "utf8" });
+  assert.equal(unknown.status, 64);
+  assert.match(unknown.stderr, /--app is expo or native, not react/);
+});
+
+test("both apps in the repo pass preflight and share one version pin and first build from apps/iphone/Config", () => {
+  const native = spawnSync(process.execPath, [script, "preflight", "--app", "native"], { encoding: "utf8" });
+  assert.equal(native.status, 0, native.stderr);
+  const pinned = readFileSync(fileURLToPath(new URL("../Config/release-version", import.meta.url)), "utf8").trim();
+  const floor = readFileSync(fileURLToPath(new URL("../Config/first-iphone-only-build", import.meta.url)), "utf8").trim();
+  assert.match(native.stdout, new RegExp(`^preflight passed for the native app: .*version ${pinned.replaceAll(".", "\\.")} from build ${floor}, for iPhone\n$`));
+  const expo = spawnSync(process.execPath, [script, "preflight"], { encoding: "utf8" });
+  assert.equal(expo.status, 0, expo.stderr);
+  assert.match(expo.stdout, /^preflight passed for the expo app: /, "expo stays the default until the shipping app changes");
+  assert.equal(expo.stdout.replace("expo", "native"), native.stdout);
 });
 
 test("status lists the App Store versions with their state and the newest review submission first", () => {
@@ -768,11 +838,11 @@ test("app-store wants a finished screenshot for each device family the app targe
   assert.equal(both.code, 1);
   assert.match(both.err, /- en-US iPad screenshots/);
   assert.doesNotMatch(both.err, /iPhone screenshots/);
-  const repoFloor = readFileSync(fileURLToPath(new URL("../ios/Config/first-iphone-only-build", import.meta.url)), "utf8").trim();
+  const repoFloor = readFileSync(fileURLToPath(new URL("../Config/first-iphone-only-build", import.meta.url)), "utf8").trim();
   const repo = appStore(
     ready101({ ...iphoneOnly, builds: [{ id: "bfloor", number: repoFloor, version: "1.0.1", processing: [] }], versions: [shippedBefore, draft101({ build: "bfloor" })] }),
-    ["--build", repoFloor],
-    fileURLToPath(new URL("../ios", import.meta.url)),
+    ["--build", repoFloor, "--app", "native"],
+    fileURLToPath(new URL("..", import.meta.url)),
   );
   assert.equal(repo.code, 0, repo.err);
   assert.doesNotMatch(repo.out + repo.err, /iPad/);
@@ -1376,7 +1446,7 @@ test("round 5: app-store refuses a build made before the app became iPhone only"
   const edge = appStore(ready101(), [], fakeIosDir("1", "1.0.1", 12));
   assert.equal(edge.code, 0, edge.err);
   assert.equal(fresh.code, 0, fresh.err);
-  const repo = readFileSync(fileURLToPath(new URL("../ios/Config/first-iphone-only-build", import.meta.url)), "utf8");
+  const repo = readFileSync(fileURLToPath(new URL("../Config/first-iphone-only-build", import.meta.url)), "utf8");
   assert.match(repo, /^[1-9]\d*\n$/);
 });
 

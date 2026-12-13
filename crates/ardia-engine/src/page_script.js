@@ -388,7 +388,10 @@
     };
     const poll = () => {
       observe();
-      if (!cleared) schedule(poll, INHERITED_ACTIVATION_POLL_MS);
+      if (!cleared) {
+        const age = now() - embedStartedAt;
+        schedule(poll, Math.max(INHERITED_ACTIVATION_POLL_MS, Math.min(INHERITED_ACTIVATION_WINDOW_MS, INHERITED_ACTIVATION_WINDOW_MS - age)));
+      }
     };
     poll();
     return () => observe() && (cleared || inputInEmbed());

@@ -48,7 +48,7 @@ mod hover_card_aim;
 mod hover_card_fade;
 mod hover_flicker;
 mod import_steps;
-mod interactive_motion;
+pub(crate) mod interactive_motion;
 mod list_perf;
 mod little_ardia_counts;
 mod little_ardia_prompts;

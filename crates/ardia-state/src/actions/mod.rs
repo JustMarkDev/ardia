@@ -30,6 +30,7 @@ mod bookmarks_edit;
 mod changes;
 mod closing;
 mod container_ops;
+mod fast_path;
 mod folder_looks;
 mod group_moves;
 mod group_ops;
@@ -1029,6 +1030,7 @@ impl BrowserState {
             return self.tear_off(tabs, *frame, now, ids);
         }
         let fast = self.is_fast_live_update(&action);
+        let activation = self.is_fast_activate(&action);
         let mut next = self.clone();
         let mut tx = Tx::new(&mut next, now, ids);
         let clear_origins = tx.affected_origin_tabs(&action);
@@ -1038,31 +1040,12 @@ impl BrowserState {
         if fast {
             return Ok((next, out));
         }
+        if activation && out.changes.tabs.len() == 1 {
+            return Ok(next.finish_settling(self, now, out, true));
+        }
         let moved = std::mem::take(&mut tx.sidebar_moves);
         let restore = tx.window_restore;
         Ok(next.settled_with(self, now, ids, out, &moved, restore))
-    }
-
-    fn is_fast_live_update(&self, action: &Action) -> bool {
-        let Action::UpdatePage { tab: id, update } = action else {
-            return false;
-        };
-        if update.url.is_some() || update.engine_tab_id.is_some() || update.requested.is_some() {
-            return false;
-        }
-        if self.settings.share_tabs_across_windows
-            && (update.title.is_some() || update.favicon.is_some() || update.security.is_some())
-        {
-            return false;
-        }
-        let Some(tab) = self.tabs.get(id) else {
-            return false;
-        };
-        tab.pin.is_none()
-            && !tab.live.peek
-            && tab.pin_key.is_none()
-            && tab.live_item.is_none()
-            && !self.in_pinned_container(id.as_str())
     }
 
     fn tear_off(
@@ -1114,7 +1097,17 @@ impl BrowserState {
         tx.expand_pins_on_pin(prev);
         tx.settle_containers(prev);
         tx.note_profiles_left(prev);
-        let mut out = std::mem::take(&mut tx.out);
+        let out = std::mem::take(&mut tx.out);
+        self.finish_settling(prev, now, out, false)
+    }
+
+    fn finish_settling(
+        mut self,
+        prev: &BrowserState,
+        now: Millis,
+        mut out: Outcome,
+        plain: bool,
+    ) -> (BrowserState, Outcome) {
         let next = &mut self;
         if crate::auto_clean_up::settle(next, prev, now) {
             out.changes.note(Topics::CLOSED, false);
@@ -1123,7 +1116,7 @@ impl BrowserState {
             next.groups = Arc::new(groups);
             out.changes.note(Topics::GROUPS, false);
         }
-        if let Some(settled) = crate::pin_share::settle_shared_pins(next, prev) {
+        if !plain && let Some(settled) = crate::pin_share::settle_shared_pins(next, prev) {
             out.changes.note_settled(next, &settled);
             *next = settled;
         }

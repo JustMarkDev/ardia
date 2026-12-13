@@ -7,22 +7,22 @@ import { crc32, inflateSync } from "node:zlib";
 
 const HELP = `App Store Connect, for the iPhone app's TestFlight and App Store builds.
 
-  node apps/phone/scripts/asc.mjs status
-  node apps/phone/scripts/asc.mjs builds [--build <number>]
-  node apps/phone/scripts/asc.mjs next-build
-  node apps/phone/scripts/asc.mjs wait --build <number> [--timeout <seconds>]
-  node apps/phone/scripts/asc.mjs certificates --save <file>
-  node apps/phone/scripts/asc.mjs certificates --new-since <file>
-  node apps/phone/scripts/asc.mjs certificates --create <request.csr> --out <file.cer>
-  node apps/phone/scripts/asc.mjs register-device --udid <udid> [--name <name>]
-  node apps/phone/scripts/asc.mjs public-link --build <number> [--what-to-test <file>] [--privacy-policy <url>]
-  node apps/phone/scripts/asc.mjs add-tester --email <address> [--group <name>]
-  node apps/phone/scripts/asc.mjs expire --build <number>
-  node apps/phone/scripts/asc.mjs app-store --build <number> [--version <x.y.z>] [--notes <file> [--notes-root <dir>]]
-      [--timeout <seconds>] [--no-default-browser] [--ios-dir <dir>]
-  node apps/phone/scripts/asc.mjs listing [--check] [--version <x.y.z>] [--store <dir>] [--timeout <seconds>] [--ios-dir <dir>]
-  node apps/phone/scripts/asc.mjs version [--first-build] [--ios-dir <dir>]
-  node apps/phone/scripts/asc.mjs preflight [--no-default-browser] [--ios-dir <dir>]
+  node apps/iphone/scripts/asc.mjs status
+  node apps/iphone/scripts/asc.mjs builds [--build <number>]
+  node apps/iphone/scripts/asc.mjs next-build
+  node apps/iphone/scripts/asc.mjs wait --build <number> [--timeout <seconds>]
+  node apps/iphone/scripts/asc.mjs certificates --save <file>
+  node apps/iphone/scripts/asc.mjs certificates --new-since <file>
+  node apps/iphone/scripts/asc.mjs certificates --create <request.csr> --out <file.cer>
+  node apps/iphone/scripts/asc.mjs register-device --udid <udid> [--name <name>]
+  node apps/iphone/scripts/asc.mjs public-link --build <number> [--what-to-test <file>] [--privacy-policy <url>]
+  node apps/iphone/scripts/asc.mjs add-tester --email <address> [--group <name>]
+  node apps/iphone/scripts/asc.mjs expire --build <number>
+  node apps/iphone/scripts/asc.mjs app-store --build <number> [--version <x.y.z>] [--notes <file> [--notes-root <dir>]]
+      [--timeout <seconds>] [--no-default-browser] [--app expo|native] [--ios-dir <dir>]
+  node apps/iphone/scripts/asc.mjs listing [--check] [--version <x.y.z>] [--store <dir>] [--timeout <seconds>] [--app expo|native] [--ios-dir <dir>]
+  node apps/iphone/scripts/asc.mjs version [--first-build] [--ios-dir <dir>]
+  node apps/iphone/scripts/asc.mjs preflight [--no-default-browser] [--app expo|native] [--ios-dir <dir>]
 
 Reads the API key from ASC_KEY (path to AuthKey_<id>.p8), ASC_KEY_ID and ASC_ISSUER.
 status lists what the key can see: the app record, the App IDs and their capabilities,
@@ -41,10 +41,11 @@ to an external tester group (Public Testers unless --group names another); TestF
 the invite once the group has an approved build. expire ends testing of an older build for
 good: nobody can install it again and Apple can't undo it. It refuses the newest build.
 register-device adds an iPhone to the team's devices, so a development-signed build
-(apps/phone/scripts/release-ios --development) installs on it; an iPhone already there is left as it is.
-The iPhone's release version is pinned in apps/phone/ios/Config/release-version: TestFlight uploads, listing
+(apps/iphone/scripts/release-ios --development) installs on it; an iPhone already there is left as it is.
+The iPhone's release version is pinned in apps/iphone/Config/release-version: TestFlight uploads, listing
 and app-store all take it, and listing and app-store refuse a --version that differs from it. app-store also
-refuses a build below apps/phone/ios/Config/first-iphone-only-build, the first build of the iPhone-only project.
+refuses a build below apps/iphone/Config/first-iphone-only-build, the first build of the iPhone-only project.
+Both apps ship under one record and share these pins.
 version prints the pin (or, with --first-build, that build number) and fails unless each file is one plain line.
 app-store sends a processed build to App Review with an App Manager key. It picks the build of the pinned
 version by number; finds or makes the App Store version for it;
@@ -56,7 +57,9 @@ instead of doing it twice. --notes-root refuses notes that resolve outside that 
 waits that long for a build still processing. preflight, which app-store runs first and which needs no
 key, checks the export compliance answer in Info.plist, the
 privacy manifest, the pinned version and, unless --no-default-browser, the default browser entitlement.
-listing pushes the App Store listing from apps/phone/store (or --store) with the same App Manager key: each
+--app picks the app those checks read: expo (the default, the shipping app, apps/phone/ios) or native
+(the SwiftUI app, apps/iphone). --ios-dir reads that app's files and the pins from another directory.
+listing pushes the App Store listing from apps/iphone/store (or --store) with the same App Manager key: each
 locale's description, keywords, promotional text and subtitle, the URLs, categories, age rating answers,
 content rights, a free price, availability in every territory, the App Review notes and, from
 ASC_REVIEW_CONTACT_FIRST_NAME, _LAST_NAME, _PHONE and _EMAIL, the App Review contact, and the iPhone
@@ -70,7 +73,12 @@ const PUBLIC_GROUP = "Public Testers";
 const API = "https://api.appstoreconnect.apple.com";
 const TOKEN_LIFETIME_S = 900;
 const TOKEN_MARGIN_S = 60;
-const IOS_DIR = fileURLToPath(new URL("../ios", import.meta.url));
+const IPHONE_DIR = fileURLToPath(new URL("..", import.meta.url));
+const SHIPPING_APP = "expo";
+const APP_LAYOUTS = {
+  expo: { dir: fileURLToPath(new URL("../../phone/ios", import.meta.url)), info: join("Ardia", "Info.plist"), privacy: "PrivacyInfo.xcprivacy" },
+  native: { dir: IPHONE_DIR, info: join("Config", "Ardia-Info.plist"), privacy: join("App", "PrivacyInfo.xcprivacy") },
+};
 const DEFAULT_WHATS_NEW = "Bug fixes and improvements.";
 const WHATS_NEW_LIMIT = 4000;
 const EDITABLE_VERSION_STATES = new Set(["PREPARE_FOR_SUBMISSION", "READY_FOR_REVIEW", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED", "INVALID_BINARY"]);
@@ -102,7 +110,7 @@ const DEVICE_FAMILIES = new Map([
 ]);
 const RELEASE_VERSION_FILE = join("Config", "release-version");
 const FIRST_BUILD_FILE = join("Config", "first-iphone-only-build");
-const STORE_DIR = fileURLToPath(new URL("../store", import.meta.url));
+const STORE_DIR = join(IPHONE_DIR, "store");
 const LOCALE_DIR = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 const LISTING_TEXT = [
   { file: "description.txt", field: "description", rule: "the description takes", limit: 4000, unit: "characters", required: true },
@@ -827,15 +835,46 @@ function contents(path) {
   }
 }
 
-function projectPath(iosDir) {
-  return join(iosDir, "Ardia.xcodeproj", "project.pbxproj");
+function appLayout(args) {
+  const name = option(args, "--app") ?? SHIPPING_APP;
+  const layout = APP_LAYOUTS[name];
+  if (!layout) {
+    console.error(`asc: --app is ${Object.keys(APP_LAYOUTS).join(" or ")}, not ${name}`);
+    process.exit(64);
+  }
+  const dir = option(args, "--ios-dir");
+  return { name, dir: dir ?? layout.dir, pins: dir ?? IPHONE_DIR, info: join(dir ?? layout.dir, layout.info), privacy: join(dir ?? layout.dir, layout.privacy) };
 }
 
-function targetedFamilies(iosDir) {
-  const project = contents(projectPath(iosDir)) ?? "";
+function projectPath(app) {
+  return join(app.dir, "Ardia.xcodeproj", "project.pbxproj");
+}
+
+function expoReleaseFamily(project) {
   const releases = project.match(/\/\* Release \*\/ = \{[\s\S]*?\n\t\t\};/g) ?? [];
   const bundle = new RegExp(`PRODUCT_BUNDLE_IDENTIFIER = "?${BUNDLE_PREFIX.replaceAll(".", "\\.")}"?;`);
-  const value = releases.find((block) => bundle.test(block))?.match(/TARGETED_DEVICE_FAMILY = "?([\d,]+)"?;/)?.[1];
+  return releases.find((block) => bundle.test(block))?.match(/TARGETED_DEVICE_FAMILY = "?([\d,]+)"?;/)?.[1];
+}
+
+function nativeReleaseFamily(project) {
+  const objects = new Map();
+  for (const [, id, body] of project.matchAll(/^\t\t([0-9A-F]{24})(?: \/\*[^\n]*?\*\/)? = \{\n([\s\S]*?)^\t\t\};$/gm)) objects.set(id, body);
+  const field = (body, name) => body?.match(new RegExp(`^\\t\\t\\t${name} = "?([^";\\n]+)"?;`, "m"))?.[1];
+  const setting = (body, name) => body?.match(new RegExp(`^\\t\\t\\t\\t${name} = "?([^";\\n]+)"?;`, "m"))?.[1];
+  const release = (owner) => {
+    const ids = objects.get(field(owner, "buildConfigurationList"))?.match(/buildConfigurations = \(([\s\S]*?)\);/)?.[1].match(/[0-9A-F]{24}/g) ?? [];
+    return ids.map((id) => objects.get(id)).find((body) => field(body, "name") === "Release");
+  };
+  const bodies = [...objects.values()];
+  const projectObject = bodies.find((body) => field(body, "isa") === "PBXProject");
+  const apps = bodies.filter((body) => field(body, "isa") === "PBXNativeTarget" && field(body, "productType") === "com.apple.product-type.application");
+  if (!projectObject || apps.length !== 1) return undefined;
+  return setting(release(apps[0]), "TARGETED_DEVICE_FAMILY") ?? setting(release(projectObject), "TARGETED_DEVICE_FAMILY");
+}
+
+function targetedFamilies(app) {
+  const project = contents(projectPath(app)) ?? "";
+  const value = app.name === "native" ? nativeReleaseFamily(project) : expoReleaseFamily(project);
   const families = (value ?? "").split(",").map((code) => DEVICE_FAMILIES.get(code.trim())).filter(Boolean);
   return families.length > 0 ? families : null;
 }
@@ -844,50 +883,50 @@ function shown(path) {
   return relative(process.cwd(), path) || path;
 }
 
-function pinnedLine(iosDir, file, pattern) {
-  const raw = contents(join(iosDir, file));
+function pinnedLine(pinsDir, file, pattern) {
+  const raw = contents(join(pinsDir, file));
   return raw !== null && pattern.test(raw) ? raw.replace(/\n$/, "") : null;
 }
 
-function pinnedVersion(iosDir) {
-  return pinnedLine(iosDir, RELEASE_VERSION_FILE, /^\d+\.\d+\.\d+\n?$/);
+function pinnedVersion(pinsDir) {
+  return pinnedLine(pinsDir, RELEASE_VERSION_FILE, /^\d+\.\d+\.\d+\n?$/);
 }
 
-function firstIphoneOnlyBuild(iosDir) {
-  const line = pinnedLine(iosDir, FIRST_BUILD_FILE, /^[1-9]\d*\n?$/);
+function firstIphoneOnlyBuild(pinsDir) {
+  const line = pinnedLine(pinsDir, FIRST_BUILD_FILE, /^[1-9]\d*\n?$/);
   return line === null ? null : Number(line);
 }
 
-function pinProblems(iosDir) {
+function pinProblems(pinsDir) {
   const problems = [];
-  if (!pinnedVersion(iosDir)) problems.push(`${shown(join(iosDir, RELEASE_VERSION_FILE))} must hold one line with the version as x.y.z`);
-  if (!firstIphoneOnlyBuild(iosDir)) problems.push(`${shown(join(iosDir, FIRST_BUILD_FILE))} must hold one line with a build number`);
+  if (!pinnedVersion(pinsDir)) problems.push(`${shown(join(pinsDir, RELEASE_VERSION_FILE))} must hold one line with the version as x.y.z`);
+  if (!firstIphoneOnlyBuild(pinsDir)) problems.push(`${shown(join(pinsDir, FIRST_BUILD_FILE))} must hold one line with a build number`);
   return problems;
 }
 
 async function version(args) {
-  const iosDir = option(args, "--ios-dir") ?? IOS_DIR;
-  const problems = pinProblems(iosDir);
+  const pinsDir = option(args, "--ios-dir") ?? IPHONE_DIR;
+  const problems = pinProblems(pinsDir);
   if (problems.length > 0) refuse(problems.join("\n"));
-  console.log(args.includes("--first-build") ? firstIphoneOnlyBuild(iosDir) : pinnedVersion(iosDir));
+  console.log(args.includes("--first-build") ? firstIphoneOnlyBuild(pinsDir) : pinnedVersion(pinsDir));
 }
 
-function preflightGaps(iosDir, defaultBrowser) {
+function preflightGaps(app, defaultBrowser) {
   const gaps = [];
-  const infoPath = join(iosDir, "Ardia", "Info.plist");
+  const infoPath = app.info;
   const info = contents(infoPath);
   if (info === null) gaps.push(`${shown(infoPath)} is missing`);
   else if (!/<key>ITSAppUsesNonExemptEncryption<\/key>\s*<(true|false)\/>/.test(info)) {
     gaps.push(`${shown(infoPath)} doesn't answer export compliance: set ITSAppUsesNonExemptEncryption (apps/phone/ARCHITECTURE.md › Export compliance)`);
   }
-  const privacyPath = join(iosDir, "PrivacyInfo.xcprivacy");
+  const privacyPath = app.privacy;
   if (!/<plist/.test(contents(privacyPath) ?? "")) gaps.push(`${shown(privacyPath)} is missing: App Review refuses an app without its privacy manifest`);
-  if (!targetedFamilies(iosDir)) {
-    gaps.push(`${shown(projectPath(iosDir))} gives ${BUNDLE_PREFIX}'s Release build no TARGETED_DEVICE_FAMILY, so the screenshots it needs are unknown`);
+  if (!targetedFamilies(app)) {
+    gaps.push(`${shown(projectPath(app))} gives ${BUNDLE_PREFIX}'s Release build no TARGETED_DEVICE_FAMILY, so the screenshots it needs are unknown`);
   }
-  gaps.push(...pinProblems(iosDir));
+  gaps.push(...pinProblems(app.pins));
   if (defaultBrowser) {
-    const entitlementsPath = join(iosDir, "Config", "Ardia-DefaultBrowser.entitlements");
+    const entitlementsPath = join(app.dir, "Config", "Ardia-DefaultBrowser.entitlements");
     if (!/<key>com\.apple\.developer\.web-browser<\/key>\s*<true\/>/.test(contents(entitlementsPath) ?? "")) {
       gaps.push(`${shown(entitlementsPath)} doesn't grant com.apple.developer.web-browser: restore it, or pass --no-default-browser for a build signed without it`);
     }
@@ -897,14 +936,14 @@ function preflightGaps(iosDir, defaultBrowser) {
 
 function requirePreflight(args) {
   const defaultBrowser = !args.includes("--no-default-browser");
-  const iosDir = option(args, "--ios-dir") ?? IOS_DIR;
-  const gaps = preflightGaps(iosDir, defaultBrowser);
-  if (gaps.length > 0) refuse(`the iPhone app isn't ready for App Review:\n${gaps.map((gap) => `- ${gap}`).join("\n")}`);
-  const families = targetedFamilies(iosDir);
-  const version = pinnedVersion(iosDir);
-  const firstBuild = firstIphoneOnlyBuild(iosDir);
+  const app = appLayout(args);
+  const gaps = preflightGaps(app, defaultBrowser);
+  if (gaps.length > 0) refuse(`the ${app.name} iPhone app isn't ready for App Review:\n${gaps.map((gap) => `- ${gap}`).join("\n")}`);
+  const families = targetedFamilies(app);
+  const version = pinnedVersion(app.pins);
+  const firstBuild = firstIphoneOnlyBuild(app.pins);
   console.log(
-    `preflight passed: export compliance answered, privacy manifest present${defaultBrowser ? ", default browser entitlement present" : ""}, ` +
+    `preflight passed for the ${app.name} app: export compliance answered, privacy manifest present${defaultBrowser ? ", default browser entitlement present" : ""}, ` +
       `version ${version} from build ${firstBuild}, for ${families.map((family) => family.name).join(" and ")}`,
   );
   return { families, version, firstBuild };
@@ -1117,13 +1156,13 @@ async function appStore(args) {
   const { families, version: pinned, firstBuild } = requirePreflight(args);
   if (Number(number) < firstBuild) {
     refuse(
-      `build ${number} is older than build ${firstBuild}, the first iPhone-only build (apps/phone/ios/${FIRST_BUILD_FILE}); ` +
+      `build ${number} is older than build ${firstBuild}, the first iPhone-only build (apps/iphone/${FIRST_BUILD_FILE}); ` +
         "builds before it were made for iPhone and iPad, so upload a new build to TestFlight and submit that one",
     );
   }
   const asked = option(args, "--version");
   if (asked !== undefined && asked !== pinned) {
-    refuse(`--version ${asked} isn't the pinned iPhone version ${pinned} (apps/phone/ios/${RELEASE_VERSION_FILE}), which TestFlight uploads too; change the pin in a commit instead`);
+    refuse(`--version ${asked} isn't the pinned iPhone version ${pinned} (apps/iphone/${RELEASE_VERSION_FILE}), which TestFlight uploads too; change the pin in a commit instead`);
   }
   const whatsNew = whatsNewText(option(args, "--notes"), option(args, "--notes-root"));
   const app = await requireApp();
@@ -1218,7 +1257,7 @@ async function appStore(args) {
 
   const detail = await reviewDetail(version.id);
   const gaps = [...(await listingGaps(primary, locale, families)), ...reviewDetailGaps(detail)];
-  if (!version.copyright?.trim()) gaps.push(`version ${versionString} copyright (mode=listing sets it from apps/phone/store/listing.json)`);
+  if (!version.copyright?.trim()) gaps.push(`version ${versionString} copyright (mode=listing sets it from apps/iphone/store/listing.json)`);
   if (gaps.length > 0) {
     refuse(`fill these in App Store Connect before version ${versionString} goes to App Review, then run this again:\n${gaps.map((gap) => `- ${gap}`).join("\n")}`);
   }
@@ -1779,7 +1818,7 @@ async function withoutContactInErrors(what, write) {
 
 async function listing(args) {
   const storeDir = option(args, "--store") ?? STORE_DIR;
-  const iosDir = option(args, "--ios-dir") ?? IOS_DIR;
+  const iphoneApp = appLayout(args);
   const timeout = Number(option(args, "--timeout") ?? 600);
   if (!Number.isFinite(timeout) || timeout < 0) {
     console.error("asc: --timeout takes seconds");
@@ -1787,17 +1826,17 @@ async function listing(args) {
   }
   const store = readStore(storeDir);
   const contact = reviewContact(store.problems);
-  const versionString = pinnedVersion(iosDir);
-  store.problems.push(...pinProblems(iosDir));
+  const versionString = pinnedVersion(iphoneApp.pins);
+  store.problems.push(...pinProblems(iphoneApp.pins));
   const asked = option(args, "--version");
   if (asked !== undefined && versionString && asked !== versionString) {
-    store.problems.push(`--version ${asked} isn't the pinned iPhone version ${versionString} (apps/phone/ios/${RELEASE_VERSION_FILE}); change the pin in a commit instead`);
+    store.problems.push(`--version ${asked} isn't the pinned iPhone version ${versionString} (apps/iphone/${RELEASE_VERSION_FILE}); change the pin in a commit instead`);
   }
-  const families = targetedFamilies(iosDir);
+  const families = targetedFamilies(iphoneApp);
   if (!families) {
-    store.problems.push(`${shown(projectPath(iosDir))} gives ${BUNDLE_PREFIX}'s Release build no TARGETED_DEVICE_FAMILY, so the screenshots it needs are unknown`);
+    store.problems.push(`${shown(projectPath(iphoneApp))} gives ${BUNDLE_PREFIX}'s Release build no TARGETED_DEVICE_FAMILY, so the screenshots it needs are unknown`);
   } else if (families.some((family) => family.name !== "iPhone")) {
-    store.problems.push(`${shown(projectPath(iosDir))} targets ${families.map((family) => family.name).join(" and ")}; listing pushes only iPhone screenshots`);
+    store.problems.push(`${shown(projectPath(iphoneApp))} targets ${families.map((family) => family.name).join(" and ")}; listing pushes only iPhone screenshots`);
   }
   if (store.problems.length > 0) refuse(`the listing in ${shown(storeDir)} isn't ready, so nothing was sent:\n${store.problems.map((problem) => `- ${problem}`).join("\n")}`);
   const counts = store.screenshots.map((kind) => `${kind.files.length} ${kind.displayType}`).join(", ");

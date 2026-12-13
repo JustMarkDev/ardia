@@ -1,4 +1,4 @@
-import { compareAndroidReleases, parseAndroidRelease, type AndroidRelease, type AndroidReleaseChannel } from "./androidRelease.ts";
+import { compareAndroidReleases, parseAndroidRelease, type AndroidRelease, type AndroidReleaseChannel } from "@ardia/core/src/androidRelease.ts";
 
 export const RELEASE_REPO = "ardia-browser/ardia";
 export const RELEASE_TAG_PREFIX = "android-v";

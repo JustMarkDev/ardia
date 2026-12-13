@@ -12,6 +12,7 @@ struct MiniPlayer: View {
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.haptics) private var haptics
+  @Environment(\.glassClarity) private var clarity
   @State private var swipe = SpringAnimator(0, scale: 100)
   @State private var swipeBase: Double?
   @State private var threshold = HapticThreshold()
@@ -71,7 +72,7 @@ struct MiniPlayer: View {
     .padding(.leading, 8)
     .padding(.trailing, 6)
     .frame(width: width, height: Self.height)
-    .glassEffect(.regular.interactive(), in: .capsule)
+    .clarityGlass(GlassTokens.glass(clarity: clarity, interactive: true, tint: nil, incognito: tab.isPrivate), clarity: clarity, in: .capsule)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(String(localized: "Now Playing"))
     .accessibilityAction(.magicTap) { tab.send(isPlaying ? .pause : .play) }
@@ -160,6 +161,7 @@ struct MiniPlayer: View {
 struct MiniPlayerBeside: View {
   let tab: WebTab
   let media: MediaReport
+  @Environment(\.glassClarity) private var clarity
 
   var body: some View {
     let playing = media.state == .playing
@@ -181,7 +183,7 @@ struct MiniPlayerBeside: View {
     }
     .padding(.leading, 6)
     .frame(width: 64, height: 30)
-    .glassEffect(.regular, in: .capsule)
+    .clarityGlass(GlassTokens.glass(clarity: clarity, interactive: false, tint: nil, incognito: tab.isPrivate), clarity: clarity, in: .capsule)
   }
 }
 #endif

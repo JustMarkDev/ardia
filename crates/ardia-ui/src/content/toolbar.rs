@@ -166,8 +166,7 @@ pub fn toolbar_incognito_owner(c: &Chrome) -> Option<TabId> {
         return Some(active.id.clone());
     };
     let page = c.layout.page();
-    let mut panes =
-        crate::content::split_view::pane_rects(split, page.w, page.h, c.layout.frame.split_gap);
+    let mut panes = crate::content::split_view::visible_pane_rects(c, split, page);
     panes.sort_by(|(_, a), (_, b)| a.y.total_cmp(&b.y).then_with(|| a.x.total_cmp(&b.x)));
     panes
         .iter()
@@ -257,12 +256,11 @@ pub fn corner_ink(c: &Chrome) -> ToolbarInk {
         return ink(c);
     };
     let page = c.layout.page();
-    let rightmost =
-        crate::content::split_view::pane_rects(split, page.w, page.h, c.layout.frame.split_gap)
-            .into_iter()
-            .filter(|(_, rect)| rect.y <= 0.5)
-            .max_by(|(_, a), (_, b)| a.right().total_cmp(&b.right()))
-            .and_then(|(id, _)| c.state.tab(id.as_str()));
+    let rightmost = crate::content::split_view::visible_pane_rects(c, split, page)
+        .into_iter()
+        .filter(|(_, rect)| rect.y <= 0.5)
+        .max_by(|(_, a), (_, b)| a.right().total_cmp(&b.right()))
+        .and_then(|(id, _)| c.state.tab(id.as_str()));
     match rightmost {
         Some(tab) => ink_for(c, Some(tab)),
         None => ink(c),
@@ -2105,8 +2103,7 @@ pub fn toolbar(c: &Chrome, card: Rect, collapsed_height: Option<f32>) -> AnyElem
         );
     };
     let page = c.layout.page();
-    let panes =
-        crate::content::split_view::pane_rects(split, page.w, page.h, c.layout.frame.split_gap);
+    let panes = crate::content::split_view::visible_pane_rects(c, split, page);
     div()
         .id("toolbar-panes")
         .absolute()

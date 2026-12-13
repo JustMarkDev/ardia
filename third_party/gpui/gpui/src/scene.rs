@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, HitboxId, Hsla,
     NativeViewId, Path, PathTiles, Pixels, Point, Radians, Rgba, ScaledPixels, Size,
-    TimedTransformation, bounds_tree::BoundsTree, point,
+    TimedTransformation, bounds_tree::BoundsTree, point, size,
 };
 use smallvec::{SmallVec, smallvec};
 use std::{
@@ -2234,6 +2234,8 @@ pub struct PaintNativeView {
     pub hole_corner_radii: Corners<ScaledPixels>,
     #[allow(missing_docs)]
     pub round_visible_clip: bool,
+    #[allow(missing_docs)]
+    pub resting_offset: Point<ScaledPixels>,
 }
 
 impl PaintNativeView {
@@ -2259,6 +2261,7 @@ impl PaintNativeView {
             scales_by_layer: false,
             hole_corner_radii: Corners::default(),
             round_visible_clip: false,
+            resting_offset: Point::default(),
         }
     }
 
@@ -2295,6 +2298,62 @@ impl PaintNativeView {
     pub fn is_transformed(&self) -> bool {
         self.scale != 1. || self.axis_scale != (Point { x: 1., y: 1. })
     }
+
+    #[allow(missing_docs)]
+    pub fn logical_rect(bounds: Bounds<ScaledPixels>, scale: f32) -> Option<Bounds<i32>> {
+        let sc = valid_scale(scale);
+        let edge = |v: f32| {
+            let l = (v / sc).round();
+            l.is_finite()
+                .then(|| l.clamp(i32::MIN as f32, i32::MAX as f32) as i32)
+        };
+        let (l, t) = (edge(bounds.origin.x.0)?, edge(bounds.origin.y.0)?);
+        let r = edge((bounds.origin.x + bounds.size.width).0)?;
+        let b = edge((bounds.origin.y + bounds.size.height).0)?;
+        let (w, h) = (r.saturating_sub(l), b.saturating_sub(t));
+        Some(Bounds::new(point(l, t), size(w, h)))
+    }
+
+    #[allow(missing_docs)]
+    pub fn logical_placement(&self, scale: f32) -> Option<(Bounds<i32>, Bounds<i32>)> {
+        let vd = self.bounds.intersect(&self.content_mask.bounds);
+        let lr = Self::logical_rect;
+        let (mut f, mut v) = (lr(self.bounds, scale)?, lr(vd, scale)?);
+        let s = self.resting_offset;
+        if s.x.0.is_finite() && s.y.0.is_finite() && (s.x.0 != 0.0 || s.y.0 != 0.0) {
+            let ox = ScaledPixels(self.bounds.origin.x.0 + s.x.0);
+            let oy = ScaledPixels(self.bounds.origin.y.0 + s.y.0);
+            let t = lr(Bounds::new(point(ox, oy), self.bounds.size), scale)?;
+            if t.size.width <= 0 || t.size.height <= 0 {
+                return None;
+            }
+            let sc = valid_scale(scale);
+            let axis = |fo: i32, (mut vo, mut vs): (i32, i32), (d0, d1): (f32, f32), tw: i32| {
+                if vs > tw {
+                    if d0 / sc - vo as f32 > (vo as f32 + vs as f32) - (d0 + d1) / sc {
+                        vo = vo.saturating_add(vs - tw);
+                    }
+                    vs = tw;
+                }
+                let lo = vo.saturating_add(vs).saturating_sub(tw);
+                ((fo.clamp(lo, vo.max(lo)), tw), (vo, vs))
+            };
+            let (fo, vo, vs, ts) = (f.origin, v.origin, v.size, t.size);
+            let (do_, ds) = (vd.origin, vd.size);
+            let (fx, vx) = axis(fo.x, (vo.x, vs.width), (do_.x.0, ds.width.0), ts.width);
+            let (fy, vy) = axis(fo.y, (vo.y, vs.height), (do_.y.0, ds.height.0), ts.height);
+            f = Bounds::new(point(fx.0, fy.0), size(fx.1, fy.1));
+            v = Bounds::new(point(vx.0, vy.0), size(vx.1, vy.1));
+        }
+        (f.size.width > 0 && f.size.height > 0 && v.size.width > 0 && v.size.height > 0)
+            .then_some((f, v))
+    }
+}
+
+fn valid_scale(scale: f32) -> f32 {
+    (scale.is_finite() && scale > 0.0)
+        .then_some(scale)
+        .unwrap_or(1.0)
 }
 
 impl From<PaintNativeView> for Primitive {

@@ -10,21 +10,22 @@ use oo7::zbus;
 use oo7::zbus::zvariant::{Structure, Value};
 use parking_lot::{Condvar, Mutex};
 
+#[cfg(test)]
+use super::MAX_PENDING;
+use super::has_pending_capacity;
 use super::{
     IconPosted, NotificationResponse, Notifier, PostCancellation, PostDone, PostReport, Responder,
     RichNotification,
 };
+pub use super::{MAX_BODY_BYTES, MAX_TITLE_BYTES, cut, shown_body};
 
 pub const DESTINATION: &str = "org.freedesktop.Notifications";
 pub const PATH: &str = "/org/freedesktop/Notifications";
 pub const INTERFACE: &str = "org.freedesktop.Notifications";
 pub const MAX_TRACKED: usize = 64;
 pub const MAX_EARLY: usize = 16;
-pub const MAX_TITLE_BYTES: usize = 1024;
-pub const MAX_BODY_BYTES: usize = 4096;
 const EVICTION_WAIT: Duration = Duration::from_millis(250);
 const WITHDRAWAL_SHUTDOWN_WAIT: Duration = Duration::from_millis(200);
-const MAX_PENDING: usize = 16;
 const CLOSED_BY_USER: u32 = 2;
 const CALL_WAIT: Duration = Duration::from_secs(5);
 const PORTAL_DESTINATION: &str = "org.freedesktop.portal.Desktop";
@@ -43,17 +44,6 @@ fn dbus_text(text: &str, max: usize) -> String {
 
 fn desktop_entry() -> String {
     ardia_ui::window::WindowClass::Main.app_id()
-}
-
-pub fn cut(text: &str, max: usize) -> String {
-    if text.len() <= max {
-        return text.to_owned();
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text[..end].to_owned()
 }
 
 pub fn escaped(text: &str) -> String {
@@ -79,15 +69,6 @@ pub fn escaped(text: &str) -> String {
         out.push_str(entity);
     }
     out
-}
-
-pub fn shown_body(note: &RichNotification) -> String {
-    let body = match note.subtitle.as_deref().filter(|s| !s.is_empty()) {
-        Some(subtitle) if note.body.is_empty() => subtitle.to_owned(),
-        Some(subtitle) => format!("{subtitle}\n{}", note.body),
-        None => note.body.clone(),
-    };
-    cut(&body, MAX_BODY_BYTES)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -502,7 +483,7 @@ struct JobQueue {
 impl JobQueue {
     fn push(&self, post: Job) {
         let mut pending = self.pending.lock();
-        if pending.posts.len() == MAX_PENDING {
+        if !has_pending_capacity(pending.posts.len()) {
             drop(pending);
             post.rejected();
         } else {
@@ -567,7 +548,7 @@ impl JobQueue {
             }
             return;
         }
-        if pending.closed || pending.posts.len() == MAX_PENDING {
+        if pending.closed || !has_pending_capacity(pending.posts.len()) {
             drop(pending);
             job.rejected();
         } else {

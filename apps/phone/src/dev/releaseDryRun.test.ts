@@ -38,23 +38,23 @@ test("the upload is the only step that sends anything, and the dry run reads the
   assert.match(workflow, /if \[ "\$MODE" = device \]; then args\+=\(--development\); elif \[ "\$MODE" != upload \]; then args\+=\(--no-upload\); fi/, "device builds for a cable, and every other mode but upload passes --no-upload");
   assert.match(workflow, /steps:\n\s+- if: inputs\.mode == 'device'\n\s+name: Mask the UDID/, "the UDID is masked by the job's first step, before any step's environment is printed");
   assert.doesNotMatch(workflow, /apps\/ios\//, "the workflow runs the Expo app's scripts");
-  const nextBuild = read("../../scripts/asc.mjs").match(/async function nextBuild\(\) \{[\s\S]*?\n\}/)?.[0] ?? "";
+  const nextBuild = read("../../../iphone/scripts/asc.mjs").match(/async function nextBuild\(\) \{[\s\S]*?\n\}/)?.[0] ?? "";
   assert.ok(nextBuild.length > 0);
   assert.doesNotMatch(nextBuild, /\bpost\(|\bpatch\(|method: "(POST|PATCH|DELETE)"/, "next-build only reads");
 });
 
 test("TestFlight dry runs and uploads build one pinned version, and the desktop release passes none of its own", () => {
-  const pin = read("../../ios/Config/release-version");
+  const pin = read("../../../iphone/Config/release-version");
   assert.match(pin, /^\d+\.\d+\.\d+\n$/, "one committed pin");
   assert.doesNotMatch(workflow, /TESTFLIGHT_VERSION/, "the workflow keeps no copy of the pin");
   const pinStep = workflow.match(/- if: inputs\.mode != 'device'\n\s+name: Use the pinned iPhone version\n[\s\S]*?>> "\$GITHUB_ENV"\n/)?.[0] ?? "";
   assert.ok(pinStep.length > 0, "USB builds skip the pin");
   const releaseJob = workflow.indexOf("\n  release:\n");
   assert.ok(workflow.indexOf(pinStep) > workflow.indexOf("actions/setup-node", releaseJob), "the pin is read once Node is set up");
-  assert.match(pinStep, /pinned="\$\(node apps\/phone\/scripts\/asc\.mjs version\)"/, "it reads the pin with asc.mjs's one parser");
+  assert.match(pinStep, /pinned="\$\(node apps\/iphone\/scripts\/asc\.mjs version\)"/, "it reads the pin with asc.mjs's one parser");
   assert.match(pinStep, /if \[ -n "\$RELEASE_VERSION" \] && \[ "\$RELEASE_VERSION" != "\$pinned" \]; then[\s\S]*?exit 1/, "any other version is refused");
   assert.match(pinStep, /echo "RELEASE_VERSION=\$pinned" >> "\$GITHUB_ENV"/, "the archive gets the pin");
-  assert.match(script, /if \[ "\$upload" = 1 \]; then\n  pinned="\$\(node "\$here\/asc\.mjs" version\)"[\s\S]*?\[ "\$release_version" = "\$pinned" \] \|\| die[\s\S]*?\[ "\$build" -ge "\$firstBuild" \] \|\| die/, "release-ios uploads only the pin, from the first iPhone-only build on");
+  assert.match(script, /if \[ "\$upload" = 1 \]; then\n  pinned="\$\(node "\$asc" version\)"[\s\S]*?\[ "\$release_version" = "\$pinned" \] \|\| die[\s\S]*?\[ "\$build" -ge "\$firstBuild" \] \|\| die/, "release-ios uploads only the pin, from the first iPhone-only build on");
   assert.match(workflow, /if: inputs\.mode == 'upload' && inputs\.public_testers\n\s+run: \|\n\s+echo "::error::/, "an upload with public testers is still refused");
   const release = read("../../../../.github/workflows/release.yml");
   const iphone = release.match(/^  iphone:\n(?:    .*\n)*/m)?.[0] ?? "";

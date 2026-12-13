@@ -1,5 +1,5 @@
 name: Phonon for Android
-description: Restores or builds Talk to Me's engine, libptts_ffi.so and its third-party notices, with apps/phone/scripts/build-phonon-android into ~/.cache/ardia-phonon, where build-apk finds it. A restored entry is checked against its recorded hashes and the ELF rules and rebuilt when it fails. Selects the NDK the script pins, installing it when the runner lacks it. Only trusted runs save under the key main and release builds restore; a pull request saves under a key named by its number, and a dispatch on another branch under one named by its ref.
+description: Restores or builds Talk to Me's engine, libptts_ffi.so and its third-party notices, with scripts/phonon/build-phonon-android into ~/.cache/ardia-phonon, where build-apk finds it. A restored entry is checked against its recorded hashes and the ELF rules and rebuilt when it fails. Selects the NDK the script pins, installing it when the runner lacks it. Only trusted runs save under the key main and release builds restore; a pull request saves under a key named by its number, and a dispatch on another branch under one named by its ref.
 inputs:
   abis:
     description: The ABIs to build, comma-separated (arm64-v8a, x86_64)
@@ -21,7 +21,7 @@ runs:
       run: |
         set -euo pipefail
         [[ "$ABIS" =~ ^(arm64-v8a|x86_64)(,(arm64-v8a|x86_64))?$ ]] || { echo "::error::abis must be arm64-v8a, x86_64 or both, not '$ABIS'"; exit 1; }
-        inputs="${{ hashFiles('apps/phone/scripts/build-phonon-android', 'apps/phone/scripts/phonon-notices.py', 'apps/phone/scripts/phonon-check.py', 'packages/phone/ios/ArdiaTalk/Package.resolved') }}"
+        inputs="${{ hashFiles('scripts/phonon/build-phonon-android', 'scripts/phonon/phonon-notices.py', 'scripts/phonon/phonon-check.py', 'packages/phone/ios/ArdiaTalk/Package.resolved') }}"
         name="${ABIS//,/-}-$inputs"
         echo "name=$name" >> "$GITHUB_OUTPUT"
         echo "trusted=phonon-android-v1-$name" >> "$GITHUB_OUTPUT"
@@ -48,7 +48,7 @@ runs:
         ABIS: ${{ inputs.abis }}
       run: |
         set -euo pipefail
-        ndk="$(sed -n 's/^ndkVersion=//p' apps/phone/scripts/build-phonon-android)"
+        ndk="$(sed -n 's/^ndkVersion=//p' scripts/phonon/build-phonon-android)"
         [ -n "$ndk" ] || { echo "::error::build-phonon-android pins no NDK"; exit 1; }
         sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
         [ -d "$sdk" ] || { echo "::error::no Android SDK at ANDROID_HOME"; exit 1; }
@@ -63,7 +63,7 @@ runs:
         scripts/ci/rustup.sh
         export PATH="$HOME/.cargo/bin:$PATH"
         started=$(date +%s)
-        dir="$(apps/phone/scripts/build-phonon-android --abi "$ABIS" --print-dir)"
+        dir="$(scripts/phonon/build-phonon-android --abi "$ABIS" --print-dir)"
         echo "dir=$dir" >> "$GITHUB_OUTPUT"
         echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
         echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" >> "$GITHUB_ENV"

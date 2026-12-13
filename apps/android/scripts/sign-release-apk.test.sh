@@ -1,6 +1,6 @@
 #!/bin/bash
 # sign-release-apk.test.sh
-# Proves apps/phone/scripts/sign-release-apk loads a real PKCS12 keystore the way the release workflow gives it: makes
+# Proves apps/android/scripts/sign-release-apk loads a real PKCS12 keystore the way the release workflow gives it: makes
 # a throwaway PKCS12 key and a minimal APK, signs it, and checks the signer is that key, the keystore is gone afterwards,
 # a wrong password fails, and no password reaches the output. Needs keytool, and ANDROID_HOME with build-tools and a
 # platform's android.jar. Touches no real key.
@@ -10,7 +10,7 @@ if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
   exit 0
 fi
 here="$(cd "$(dirname "$0")" && pwd)"
-script="$here/../../scripts/sign-release-apk"
+script="$here/sign-release-apk"
 sdk="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 tools="$(ls -d "$sdk"/build-tools/* | sort -V | tail -1)"
 platform="$(ls -d "$sdk"/platforms/android-* | sort -V | tail -1)"

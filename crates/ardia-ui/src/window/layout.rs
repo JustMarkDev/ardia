@@ -1,3 +1,4 @@
+use crate::content::held_viewport::HeldPageSpans;
 use crate::window::caption_buttons::WindowFrame;
 use ardia_state::model::EffectiveLayout;
 use ardia_theme::layout::{PageFrame, lights, sidebar, tab_strip, toolbar};
@@ -72,7 +73,7 @@ pub struct ChromeLayout {
     pub header: f32,
     pub first_row_top: f32,
     pub card: Rect,
-    pub(crate) undocked_card_width: f32,
+    pub(crate) held: HeldPageSpans,
     pub toolbar: f32,
     pub toolbar_row: f32,
     pub custom_bar: bool,
@@ -85,7 +86,6 @@ pub struct ChromeLayout {
     pub peek: Option<Rect>,
     pub edge_band: f32,
     pub resize: Option<Rect>,
-    pub(crate) dock_left_room: f32,
 }
 
 pub const DOCK_ROOM_SHARE: f32 = 0.6;
@@ -111,7 +111,7 @@ impl ChromeLayout {
                 .max(crate::window::caption_buttons::corner_floor());
         }
         self.card.w = narrowed;
-        self.undocked_card_width = (self.undocked_card_width - undocked_room).max(0.0);
+        self.held.reserve_side_panel(undocked_room);
     }
 
     fn reserve_dock_room_with_side_room(
@@ -144,10 +144,6 @@ impl ChromeLayout {
         let [left, right] = [drop_empty(left), drop_empty(right)];
         let [top, bottom] = fit([room(sizes[2]), room(sizes[3])], card.h);
         let [top, bottom] = [drop_empty(top), drop_empty(bottom)];
-        let undocked_span = (self.undocked_card_width - side_room.max(0.0)).max(0.0);
-        let [undocked_left, undocked_right] = fit([room(sizes[0]), room(sizes[1])], undocked_span);
-        let [undocked_left, undocked_right] =
-            [drop_empty(undocked_left), drop_empty(undocked_right)];
         let inner_x = card.x + left;
         let inner_w = (card.w - left - right).max(0.0);
         let rail = |extent: f32| (extent - gap).max(0.0);
@@ -165,9 +161,11 @@ impl ChromeLayout {
             inner_w,
             (card.h - top - bottom).max(0.0),
         );
-        self.undocked_card_width =
-            (self.undocked_card_width - undocked_left - undocked_right).max(0.0);
-        self.dock_left_room += undocked_left;
+        let fit_h = |span| {
+            let [l, r] = fit([room(sizes[0]), room(sizes[1])], span);
+            [drop_empty(l), drop_empty(r)]
+        };
+        self.held.reserve_docks(side_room.max(0.0), fit_h);
         rects
     }
 
@@ -183,26 +181,21 @@ impl ChromeLayout {
         };
         let rails = self.reserve_dock_room_with_side_room(dock_sizes, side_room);
         let room = side_room.clamp(0.0, self.card.w);
-        let undocked_room = side_room.clamp(0.0, self.undocked_card_width);
+        let undocked_room = side_room.clamp(0.0, self.held.undocked_width());
         self.reserve_side_panel_room_beside(room, undocked_room);
         let side =
             (room > 0.0).then(|| Rect::new(self.card.right(), self.card.y, room, self.card.h));
         (rails, side)
     }
 
-    pub(crate) fn native_page(&self, dock_sliding: bool) -> Rect {
-        let page = self.page();
-        let width = self.undocked_card_width;
-        if dock_sliding && self.layout != EffectiveLayout::TopStrip && width > page.w {
-            Rect::new(
-                self.frame.inset + self.dock_left_room,
-                page.y,
-                width,
-                page.h,
-            )
-        } else {
-            page
-        }
+    pub(crate) fn native_page(&self, dock_sliding: bool, panel_sliding: bool) -> Rect {
+        self.held.native_page(
+            self.page(),
+            self.layout,
+            self.frame.inset,
+            dock_sliding,
+            panel_sliding,
+        )
     }
 
     pub fn resting_peek(&self) -> Rect {
@@ -431,7 +424,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
             header,
             first_row_top,
             card,
-            undocked_card_width: card.w,
+            held: HeldPageSpans::new(card, card.w),
             toolbar: row.height,
             toolbar_row: row.height,
             custom_bar: false,
@@ -460,7 +453,6 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
             peek: None,
             edge_band: frame.edge_watch_band(),
             resize: None,
-            dock_left_room: 0.0,
         };
     }
     let dock = ease(input.dock);
@@ -550,7 +542,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
         header,
         first_row_top,
         card,
-        undocked_card_width: (width - 2.0 * inset).max(0.0),
+        held: HeldPageSpans::new(card, (width - 2.0 * inset).max(0.0)),
         toolbar: if arc { 0.0 } else { row.height },
         toolbar_row: if arc { 0.0 } else { row.height },
         custom_bar: false,
@@ -573,7 +565,6 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
         peek: peek_rect,
         edge_band: frame.edge_watch_band(),
         resize,
-        dock_left_room: 0.0,
     }
 }
 
@@ -1237,7 +1228,7 @@ mod tests {
                         for step in (0..=100).chain((0..100).rev()) {
                             let dock = step as f32 / 100.0;
                             let laid = frame(dock);
-                            let held = laid.native_page(true);
+                            let held = laid.native_page(true, false);
                             let case = format!(
                                 "{layout:?} dock {dock}, right {trailing}, window {width}, rails {rails:?}"
                             );
@@ -1246,7 +1237,7 @@ mod tests {
                                 assert_eq!(held, undocked, "{case}");
                             }
                             held_widths.push(held.w.max(laid.page().w));
-                            assert_eq!(laid.native_page(false), laid.page());
+                            assert_eq!(laid.native_page(false, false), laid.page());
                         }
                         held_widths.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
                         assert_eq!(
@@ -1261,7 +1252,48 @@ mod tests {
         let mut top = input(EffectiveLayout::TopStrip, 9.0);
         top.dock = 0.5;
         let laid = chrome_layout(top);
-        assert_eq!(laid.native_page(true), laid.page());
+        assert_eq!(laid.native_page(true, false), laid.page());
+    }
+
+    #[test]
+    fn held_side_panel_viewport_keeps_the_unpaneled_page_through_the_slide() {
+        use EffectiveLayout::{ArcSidebar, Sidebar, TopStrip};
+        for layout in [Sidebar, ArcSidebar, TopStrip] {
+            for trailing in [false, true] {
+                for width in [1512.0, 1240.0, 600.0] {
+                    for [l_rail, r_rail] in [[0., 0.], [400., 300.], [700., 0.], [0., 520.]] {
+                        let base = LayoutInput {
+                            width,
+                            trailing,
+                            ..input(layout, 9.0)
+                        };
+                        let frame = |dock, room| {
+                            let mut l = chrome_layout(LayoutInput { dock, ..base });
+                            l.reserve_docks_and_side_panels([l_rail, r_rail, 0., 0.], room);
+                            l
+                        };
+                        let unp = frame(1.0, 0.0).page();
+                        let both = if layout == TopStrip {
+                            unp
+                        } else {
+                            frame(0.0, 0.0).page()
+                        };
+                        for step in (0..=100).chain((0..100).rev()) {
+                            let a = step as f32 / 100.0;
+                            let (laid, comb) = (frame(1.0, 369. * a), frame(1.0 - a, 369. * a));
+                            let chk = |l: ChromeLayout, d, e: Rect| {
+                                let w = if l.page().w < e.w { e } else { l.page() };
+                                assert_eq!(l.native_page(d, true), w, "{layout:?} {a}");
+                            };
+                            assert_eq!(laid.native_page(false, false), laid.page());
+                            chk(laid, false, unp);
+                            let cp = comb.page();
+                            chk(comb, true, Rect::new(both.x, cp.y, both.w, cp.h));
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

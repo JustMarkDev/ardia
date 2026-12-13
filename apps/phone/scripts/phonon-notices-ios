@@ -74,5 +74,5 @@ for slice in ios-arm64 ios-arm64-simulator; do
     || die "cargo tree failed for $target"
   trees+=("$work/tree-$target.txt")
 done
-python3 -I "$here/phonon-notices.py" --json --revision "$revision" --version "$version" --root "$src" --metadata "$work/metadata.json" --out "$out" "${archives[@]}" "${trees[@]}" \
+python3 -I "$here/../../../scripts/phonon/phonon-notices.py" --json --revision "$revision" --version "$version" --root "$src" --metadata "$work/metadata.json" --out "$out" "${archives[@]}" "${trees[@]}" \
   || die "the notices could not be written"

@@ -21,6 +21,7 @@ struct StartBar: View {
 
   @Environment(\.searchMorphNamespace) private var morph
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.glassClarity) private var clarity
 
   private var glyphFade: Animation {
     reduceMotion ? Motion.fade : Motion.contentHide.animation
@@ -34,14 +35,14 @@ struct StartBar: View {
           .contentShape(.circle)
           .presentationSource(.spaces)
           .accessibilityShowsLargeContentViewer()
-          .materializedGlass(!searching, .regular.interactive(), in: .circle)
+          .materializedGlass(!searching, clarity.glass.interactive(), in: .circle, clarity: clarity)
         plus
         Button("Settings", systemImage: "gearshape", action: actions.settings)
           .frame(width: BarInsets.control, height: BarInsets.control)
           .contentShape(.circle)
           .presentationSource(.settings)
           .accessibilityShowsLargeContentViewer()
-          .materializedGlass(!searching, .regular.interactive(), in: .circle)
+          .materializedGlass(!searching, clarity.glass.interactive(), in: .circle, clarity: clarity)
       }
       .labelStyle(.iconOnly)
       .font(.system(size: 16, weight: .medium))
@@ -66,7 +67,7 @@ struct StartBar: View {
     .accessibilityShowsLargeContentViewer {
       Label(incognito ? "New Incognito Tab" : "New Tab", systemImage: "plus")
     }
-    .materializedGlass(!searching, .regular.interactive(), in: .capsule, handedOff: hidesPlusGlass)
+    .materializedGlass(!searching, clarity.glass.interactive(), in: .capsule, handedOff: hidesPlusGlass, clarity: clarity)
     .modifier(SharedMorphID(id: SearchAnchorID.startPlus.rawValue, namespace: morph))
     .searchAnchor(.startPlus, shape: .capsule, glyph: .symbol("plus"))
     .contextMenu {

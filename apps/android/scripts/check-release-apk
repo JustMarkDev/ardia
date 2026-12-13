@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+import argparse
+import os
+import pathlib
+import re
+import struct
+import subprocess
+import sys
+import zipfile
+
+HELP = """Checks a signed release APK of the native Android app (apps/android) before it leaves CI, prints every check,
+and exits 1 if any fails.
+
+  check-release-apk APK --commit SHA --version RELEASE --signer SHA256 [--abis arm64-v8a] [--updater required|optional]
+
+It holds the APK to what phones running the published Expo app already have, so Android installs it over them as an
+update and keeps their data:
+- the signature verifies with APK Signature Scheme v2 or v3, and the signer's certificate SHA-256 is --signer;
+- the package is com.ardia.browser.android, with the versionName and versionCode android-version.ts gives for
+  --version, and minSdkVersion 29, the published app's;
+- no debuggable or testOnly flag, no profiling by the shell, the label Ardia, and POST_NOTIFICATIONS asked for;
+- one enabled launcher entry, named com.ardia.browser.android.MainActivity like every published Expo release's, so
+  home screen icons and pinned shortcuts keep pointing at the app, and a browsable http and https link filter, so
+  the default browser choice holds;
+- exactly --abis as native code, the Rust core and Talk to Me's engine for each, every native library 16 KB aligned
+  in its ELF LOAD segments and in the zip;
+- the commit and release version stamped in its resources;
+- REQUEST_INSTALL_PACKAGES, which an in-app updater needs, or phones stay on this version. --updater optional
+  reports it without failing, for a dry run.
+Uses ANDROID_HOME's newest build-tools, android-version.ts and phonon-check.py."""
+
+PACKAGE = "com.ardia.browser.android"
+PUBLISHED_MIN_SDK = "29"
+LABEL = "Ardia"
+PUBLISHED_LAUNCHER = "com.ardia.browser.android.MainActivity"
+CORE_LIBRARY = "libardia_mobile.so"
+ATTRIBUTE = re.compile(r"^(?:\S*?:)?([A-Za-z_]+)(?:\(0x[0-9a-fA-F]+\))?=(.*)$")
+QUOTED = re.compile(r'^"((?:[^"\\]|\\.)*)"')
+
+
+class Element:
+    def __init__(self, tag):
+        self.tag = tag
+        self.attributes = {}
+        self.children = []
+
+    def find(self, tag):
+        return [child for child in self.children if child.tag == tag]
+
+    def walk(self):
+        yield self
+        for child in self.children:
+            yield from child.walk()
+
+    def get(self, name, default=None):
+        return self.attributes.get(name, default)
+
+
+def attribute_value(text):
+    quoted = QUOTED.match(text)
+    if quoted:
+        return quoted.group(1)
+    token = text.split(" ", 1)[0]
+    if token in ("0xffffffff", "-1"):
+        return "true"
+    if token in ("0x0", "0x00000000"):
+        return "false"
+    return token
+
+
+def parse_xmltree(text):
+    root = Element("#document")
+    stack = [(-1, root)]
+    for line in text.splitlines():
+        stripped = line.lstrip(" ")
+        indent = len(line) - len(stripped)
+        if stripped.startswith("E: "):
+            while stack[-1][0] >= indent:
+                stack.pop()
+            element = Element(stripped[3:].split(" ", 1)[0])
+            stack[-1][1].children.append(element)
+            stack.append((indent, element))
+        elif stripped.startswith("A: "):
+            while stack[-1][0] >= indent:
+                stack.pop()
+            match = ATTRIBUTE.match(stripped[3:])
+            if match:
+                stack[-1][1].attributes[match.group(1)] = attribute_value(match.group(2))
+    manifests = root.find("manifest")
+    if len(manifests) != 1:
+        raise ValueError("the manifest dump has no single <manifest>")
+    return manifests[0]
+
+
+def named(elements):
+    return {element.get("name") for element in elements}
+
+
+def is_enabled(element):
+    return element.get("enabled", "true") != "false"
+
+
+def launcher_entries(application):
+    entries = []
+    for component in application.children:
+        if component.tag not in ("activity", "activity-alias"):
+            continue
+        for intent_filter in component.find("intent-filter"):
+            if "android.intent.action.MAIN" in named(intent_filter.find("action")) and "android.intent.category.LAUNCHER" in named(intent_filter.find("category")):
+                entries.append(component)
+                break
+    return entries
+
+
+def opens_web_links(application):
+    for component in application.children:
+        if component.tag not in ("activity", "activity-alias") or not is_enabled(component) or component.get("exported") == "false":
+            continue
+        for intent_filter in component.find("intent-filter"):
+            actions = named(intent_filter.find("action"))
+            categories = named(intent_filter.find("category"))
+            schemes = {data.get("scheme") for data in intent_filter.find("data")}
+            hosts = {data.get("host") for data in intent_filter.find("data")} - {None}
+            if "android.intent.action.VIEW" in actions and "android.intent.category.BROWSABLE" in categories and {"http", "https"} <= schemes and not hosts:
+                return True
+    return False
+
+
+def manifest_checks(manifest, expected):
+    results = []
+
+    def check(label, actual, wanted):
+        results.append((label, actual, wanted, actual == wanted))
+
+    application = (manifest.find("application") or [Element("application")])[0]
+    sdk = (manifest.find("uses-sdk") or [Element("uses-sdk")])[0]
+    permissions = named(manifest.find("uses-permission"))
+    check("the package", manifest.get("package"), PACKAGE)
+    check("versionName", manifest.get("versionName"), expected["name"])
+    check("versionCode", manifest.get("versionCode"), expected["code"])
+    check("minSdkVersion", sdk.get("minSdkVersion"), PUBLISHED_MIN_SDK)
+    check("debuggable", application.get("debuggable", "false"), "false")
+    check("testOnly", application.get("testOnly", "false"), "false")
+    profileable = application.find("profileable")
+    check("the shell's profiling", profileable[0].get("shell", "false") if profileable else "false", "false")
+    check("the label", application.get("label"), LABEL)
+    check("POST_NOTIFICATIONS asked for", "android.permission.POST_NOTIFICATIONS" in permissions, True)
+    enabled_launchers = sorted(entry.get("name") for entry in launcher_entries(application) if is_enabled(entry))
+    check("the enabled launcher entries", ", ".join(enabled_launchers) or "none", PUBLISHED_LAUNCHER)
+    check("a browsable http and https link filter", opens_web_links(application), True)
+    return results, "android.permission.REQUEST_INSTALL_PACKAGES" in permissions
+
+
+def elf_alignment_problems(name, data):
+    if data[:4] != b"\x7fELF" or data[4] != 2:
+        return [f"{name} (not a 64-bit ELF)"]
+    phoff = struct.unpack_from("<Q", data, 0x20)[0]
+    phentsize, phnum = struct.unpack_from("<HH", data, 0x36)
+    for index in range(phnum):
+        base = phoff + index * phentsize
+        kind = struct.unpack_from("<I", data, base)[0]
+        align = struct.unpack_from("<Q", data, base + 0x30)[0]
+        if kind == 1 and align < 16384:
+            return [f"{name} (LOAD aligned to {align})"]
+    return []
+
+
+def native_checks(apk, abis):
+    results = []
+    with zipfile.ZipFile(apk) as archive:
+        libraries = [info.filename for info in archive.infolist() if info.filename.startswith("lib/") and info.filename.endswith(".so")]
+        present = sorted({name.split("/")[1] for name in libraries})
+        results.append(("the native code", ",".join(present), ",".join(sorted(abis)), present == sorted(abis)))
+        missing = [f"lib/{abi}/{CORE_LIBRARY}" for abi in abis if f"lib/{abi}/{CORE_LIBRARY}" not in libraries]
+        results.append(("the Rust core missing", ", ".join(missing) or "none", "none", not missing))
+        loose = [problem for name in libraries for problem in elf_alignment_problems(name, archive.read(name))]
+        results.append(("native libraries not 16 KB aligned", ", ".join(loose) or "none", "none", not loose))
+    return results
+
+
+def run(command):
+    return subprocess.run(command, check=False, capture_output=True, text=True)
+
+
+def resource_string(resources, name):
+    lines = resources.splitlines()
+    for index, line in enumerate(lines):
+        if re.search(rf"\bstring/{re.escape(name)}\b", line):
+            for candidate in lines[index:index + 3]:
+                found = re.search(r'"(.*)"', candidate)
+                if found:
+                    return found.group(1)
+    return None
+
+
+def plain(fingerprint):
+    return fingerprint.replace(":", "").replace(" ", "").lower()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("apk")
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--signer", required=True)
+    parser.add_argument("--abis", default="arm64-v8a")
+    parser.add_argument("--updater", choices=("required", "optional"), default="required")
+    options = parser.parse_args()
+    here = pathlib.Path(__file__).resolve().parent
+    root = here.parents[2]
+    sdk = pathlib.Path(os.environ.get("ANDROID_HOME") or pathlib.Path.home() / "Library/Android/sdk")
+    tools = max((sdk / "build-tools").iterdir(), key=lambda path: [int(part) if part.isdigit() else 0 for part in re.split(r"[.-]", path.name)])
+    abis = options.abis.split(",")
+
+    planned = run(["node", "--no-warnings", str(root / "apps/android/scripts/android-version.ts"), options.version])
+    if planned.returncode != 0:
+        print(f"FAILED: android-version.ts refused {options.version}: {planned.stderr.strip()}")
+        return 1
+    expected = dict(line.split("=", 1) for line in planned.stdout.splitlines() if "=" in line)
+
+    results = []
+    verified = run([str(tools / "apksigner"), "verify", "--verbose", "--print-certs", options.apk])
+    schemes = {scheme for scheme in ("v2", "v3") if re.search(rf"Verified using {scheme} scheme.*: true", verified.stdout)}
+    results.append(("the signature", "verifies" if verified.returncode == 0 else "fails", "verifies", verified.returncode == 0))
+    results.append(("a v2 or v3 signature", ", ".join(sorted(schemes)) or "none", "v2 or v3", bool(schemes)))
+    signers = re.findall(r"certificate SHA-256 digest: ([0-9a-fA-F:]+)", verified.stdout)
+    signer = plain(signers[0]) if signers else ""
+    results.append(("the signer", signer or "nothing", plain(options.signer), signer == plain(options.signer)))
+
+    dumped = run([str(tools / "aapt2"), "dump", "xmltree", "--file", "AndroidManifest.xml", options.apk])
+    if dumped.returncode != 0:
+        print(f"FAILED: aapt2 couldn't read the manifest: {dumped.stderr.strip()}")
+        return 1
+    checks, has_updater = manifest_checks(parse_xmltree(dumped.stdout), expected)
+    results += checks
+    results += native_checks(options.apk, abis)
+
+    engine = run([sys.executable, "-I", str(root / "scripts/phonon/phonon-check.py"), "apk", options.apk, "--abis", options.abis])
+    engine_problems = "none" if engine.returncode == 0 else "; ".join((engine.stdout + engine.stderr).strip().splitlines()) or "the check failed without saying why"
+    results.append(("Talk to Me's engine problems", engine_problems, "none", engine.returncode == 0))
+    aligned = run([str(tools / "zipalign"), "-c", "-P", "16", "4", options.apk])
+    results.append(("the zip's 16 KB alignment of native libraries", "kept" if aligned.returncode == 0 else "broken", "kept", aligned.returncode == 0))
+
+    resources = run([str(tools / "aapt2"), "dump", "resources", options.apk]).stdout
+    results.append(("the commit stamp", resource_string(resources, "ardia_build_commit"), options.commit, resource_string(resources, "ardia_build_commit") == options.commit))
+    results.append(("the release version stamp", resource_string(resources, "ardia_release_version"), options.version, resource_string(resources, "ardia_release_version") == options.version))
+
+    failed = False
+    for label, actual, wanted, passed in results:
+        if passed:
+            print(f"ok: {label}: {actual}")
+        else:
+            print(f"FAILED: {label}: {actual if actual not in (None, '') else 'nothing'}, expected {wanted}")
+            failed = True
+    if has_updater:
+        print("ok: REQUEST_INSTALL_PACKAGES asked for, for the in-app updater")
+    elif options.updater == "optional":
+        print("warning: no REQUEST_INSTALL_PACKAGES, so this build can't install its own updates; a draft requires it")
+    else:
+        print("FAILED: no REQUEST_INSTALL_PACKAGES: with no in-app updater, phones that take this update stay on it")
+        failed = True
+    print("the release APK failed its checks" if failed else "all checks passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

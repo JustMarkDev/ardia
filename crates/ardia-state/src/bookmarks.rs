@@ -5,6 +5,7 @@ use crate::omnibox::suggest::PageRow;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+mod batch;
 
 pub const BAR_ROOT: &str = "bar";
 pub const OTHER_ROOT: &str = "other";
@@ -405,6 +406,20 @@ impl BookmarkTree {
 
     pub fn get(&self, id: &str) -> Option<&BookmarkNode> {
         self.nodes.get(id)
+    }
+
+    pub fn node_snapshot(&self) -> Self {
+        Self {
+            engine_profile: self.engine_profile.clone(),
+            nodes: self.nodes.clone(),
+            url_index: Default::default(),
+            pending_engine: Default::default(),
+            pending_engine_keys: Default::default(),
+        }
+    }
+
+    pub fn shares_nodes(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.nodes, &other.nodes)
     }
 
     pub fn nodes(&self) -> impl Iterator<Item = &BookmarkNode> {
@@ -845,121 +860,6 @@ impl BookmarkTree {
         }
         nodes.retain(|k, _| !to_remove.contains(k));
         removed
-    }
-
-    pub fn restore_removed(&mut self, removed: &RemovedBookmarks) -> usize {
-        let mut by_parent: IndexMap<BookmarkId, Vec<&BookmarkPlace>> = IndexMap::new();
-        for place in &removed.places {
-            if self.nodes.contains_key(&place.id) {
-                continue;
-            }
-            by_parent
-                .entry(place.parent.clone())
-                .or_default()
-                .push(place);
-        }
-        by_parent.retain(|parent, _| {
-            matches!(self.nodes.get(parent), Some(BookmarkNode::Folder { .. }))
-        });
-        if by_parent.is_empty() {
-            return 0;
-        }
-        let mut restored = 0;
-        self.invalidate_url_index();
-        let nodes = std::sync::Arc::make_mut(&mut self.nodes);
-        for (parent, mut list) in by_parent {
-            let Some(BookmarkNode::Folder { children, .. }) = nodes.get(&parent) else {
-                continue;
-            };
-            list.sort_by_key(|p| p.index);
-            let staying = children.clone();
-            let mut next: Vec<BookmarkId> = Vec::with_capacity(staying.len() + list.len());
-            let mut kept = 0;
-            for place in &list {
-                while next.len() < place.index && kept < staying.len() {
-                    next.push(staying[kept].clone());
-                    kept += 1;
-                }
-                next.push(place.id.clone());
-            }
-            next.extend(staying[kept..].iter().cloned());
-            if let Some(BookmarkNode::Folder { children, .. }) = nodes.get_mut(&parent) {
-                *children = next;
-            }
-            let mut stack: Vec<BookmarkId> = list.iter().map(|p| p.id.clone()).collect();
-            while let Some(id) = stack.pop() {
-                if nodes.contains_key(&id) {
-                    continue;
-                }
-                let Some(node) = removed.nodes.iter().find(|n| n.id() == &id) else {
-                    continue;
-                };
-                if let BookmarkNode::Folder { children, .. } = node {
-                    stack.extend(children.iter().cloned());
-                }
-                nodes.insert(id.clone(), node.clone());
-                self.pending_engine.insert(id);
-                restored += 1;
-            }
-        }
-        restored
-    }
-
-    pub fn move_many(
-        &mut self,
-        ids: &[BookmarkId],
-        parent: &BookmarkId,
-        index: Option<usize>,
-    ) -> Result<usize, BookmarkError> {
-        if !self.nodes.contains_key(parent) {
-            return Err(BookmarkError::Missing);
-        }
-        if !self.is_folder(parent.as_str()) {
-            return Err(BookmarkError::NotAFolder);
-        }
-        let mut above: std::collections::HashSet<BookmarkId> =
-            self.ancestors(parent.as_str()).into_iter().collect();
-        above.insert(parent.clone());
-        let picked: Vec<BookmarkId> = ids
-            .iter()
-            .filter(|id| {
-                self.nodes.get(*id).and_then(BookmarkNode::parent).is_some() && !above.contains(*id)
-            })
-            .fold(Vec::new(), |mut out, id| {
-                if !out.contains(id) {
-                    out.push(id.clone());
-                }
-                out
-            });
-        let picked_set: std::collections::HashSet<&BookmarkId> = picked.iter().collect();
-        let moving: Vec<BookmarkId> = picked
-            .iter()
-            .filter(|id| {
-                !self
-                    .ancestors(id.as_str())
-                    .iter()
-                    .any(|a| picked_set.contains(a))
-            })
-            .cloned()
-            .collect();
-        if moving.is_empty() {
-            return Ok(0);
-        }
-        for id in &moving {
-            self.detach(id.as_str());
-            let nodes = self.nodes_mut();
-            if let Some(node) = nodes.get_mut(id) {
-                node.set_parent(parent.clone());
-            }
-        }
-        let nodes = self.nodes_mut();
-        if let Some(BookmarkNode::Folder { children, .. }) = nodes.get_mut(parent) {
-            let at = index.unwrap_or(children.len()).min(children.len());
-            for (offset, id) in moving.iter().enumerate() {
-                children.insert(at + offset, id.clone());
-            }
-        }
-        Ok(moving.len())
     }
 }
 

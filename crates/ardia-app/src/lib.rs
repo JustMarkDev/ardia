@@ -231,6 +231,7 @@ pub use boot::run;
 pub use coordinator::{
     AppCoordinator, CoordinatorConfig, HostedWindow, Presentation, PumpReport, ShellEffect,
 };
+pub(crate) mod desktop_update_worker;
 pub mod synthetic_input;
 pub mod update_cadence;
 #[cfg(target_os = "macos")]

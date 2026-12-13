@@ -182,7 +182,7 @@ android {
     ndkVersion = "29.0.14206865"
     val architectures = providers.gradleProperty("ardia.core.abis").orElse("arm64-v8a,x86_64").get().split(",")
     val phonon = providers.gradleProperty("ardiaPhononDir").orNull?.let { file(it) }
-    if (storeUpgrade) requireNotNull(phonon) { "Build Talk to Me with apps/phone/scripts/build-phonon-android first" }
+    if (storeUpgrade) requireNotNull(phonon) { "Build Talk to Me with scripts/phonon/build-phonon-android first" }
     if (phonon != null) {
         require(phonon.resolve("assets/phonon/THIRD_PARTY_NOTICES.txt").isFile())
         architectures.forEach { abi -> require(phonon.resolve("jniLibs/$abi/libptts_ffi.so").isFile()) }
@@ -205,6 +205,12 @@ android {
         targetSdk = 36
         versionCode = if (storeUpgrade) providers.gradleProperty("ardiaVersionCode").get().toInt() else if (upgradeTarget == "dev") 2 else 1
         versionName = if (storeUpgrade) providers.gradleProperty("ardiaVersionName").get() else "0.1.0"
+        if (storeUpgrade) {
+            val commit = providers.gradleProperty("ardiaCommit").orNull
+            require(commit != null && commit.matches(Regex("[0-9a-f]{40}"))) { "A store build needs -PardiaCommit=<the full commit it builds>" }
+            resValue("string", "ardia_build_commit", commit)
+            resValue("string", "ardia_release_version", versionName!!)
+        }
         ndk {
             abiFilters += architectures
         }
@@ -232,6 +238,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
     packaging {
         jniLibs {

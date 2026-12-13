@@ -106,7 +106,7 @@ gradleArgs+=(-Pandroid.enableMinifyInReleaseBuilds=$([ "$r8" = "1" ] && echo tru
 gradleArgs+=(-Pandroid.enableShrinkResourcesInReleaseBuilds=$([ "$r8" = "1" ] && echo true || echo false))
 if [ -n "$release" ]; then
   [ "$lab" = "0" ] || { echo "--version is for a --store build: a lab build carries no release version" >&2; exit 64; }
-  planned="$(node --no-warnings "$here/android-version.ts" "$release")"
+  planned="$(node --no-warnings "$here/../../android/scripts/android-version.ts" "$release")"
   versionName="$(sed -n 's/^name=//p' <<<"$planned")"
   versionCode="$(sed -n 's/^code=//p' <<<"$planned")"
   gradleArgs+=(-PardiaVersionName="$versionName" -PardiaVersionCode="$versionCode")
@@ -116,7 +116,7 @@ gradleArgs+=(-PreactNativeArchitectures="$abis")
 phononDir=""
 if [ "${ARDIA_PHONON:-build}" = skip ]; then
   phononNote="absent (ARDIA_PHONON=skip)"
-elif phononDir="$(ARDIA_BUILD_ROOT="$root" bash "$here/build-phonon-android" --abi "$abis" --print-dir)"; then
+elif phononDir="$(ARDIA_BUILD_ROOT="$root" bash "$here/../../../scripts/phonon/build-phonon-android" --abi "$abis" --print-dir)"; then
   gradleArgs+=(-PardiaPhononDir="$phononDir")
   phononNote="$(basename "$phononDir")"
 else
@@ -167,7 +167,7 @@ if [ "$r8" = "1" ] && ! names="$(ARDIA_BUILD_ROOT="$root" python3 "$here/../test
   echo "check-names.py found names R8 lost: kept as $name.rejected.apk, not shipped" >&2
   exit 1
 fi
-if [ -n "$phononDir" ] && ! missing="$(python3 -I "$here/phonon-check.py" apk "$built" --abis "$abis" 2>&1)"; then
+if [ -n "$phononDir" ] && ! missing="$(python3 -I "$here/../../../scripts/phonon/phonon-check.py" apk "$built" --abis "$abis" 2>&1)"; then
   mv "$built" "$out/$name.rejected.apk"
   [ "$bundle" = "1" ] && mv "$out/$name.building.aab" "$out/$name.rejected.aab"
   echo "Talk to Me's engine in the APK failed its checks (${missing//$'\n'/; }): kept as $name.rejected.apk, not shipped" >&2

@@ -1,0 +1,50 @@
+#!/bin/bash
+# release-plan [release version] [--published "1.0.3 1.0.2"]
+# Prints the Android release's name, versionCode, channel and tag, one key=value a line, from
+# apps/android/scripts/android-version.ts (ARDIA_VERSION in version.env when no version is given). Fails when any
+# published android-v<version> tag has a versionCode at or above this one: Android refuses that APK as a downgrade
+# and the installed app's updater never offers it, so existing users would be left behind. The published tags come
+# from origin (git ls-remote, no API), or from --published for a test.
+set -euo pipefail
+if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
+  sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'
+  exit 0
+fi
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$here/../../.." && pwd)"
+version_script="$here/android-version.ts"
+release=""
+published=""
+listed=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --published) published="$2"; listed=1; shift ;;
+    -*) echo "unknown option $1" >&2; exit 64 ;;
+    *) [ -z "$release" ] || { echo "one release version at most" >&2; exit 64; }; release="$1" ;;
+  esac
+  shift
+done
+planned="$(node --no-warnings "$version_script" ${release:+"$release"})"
+name="$(sed -n 's/^name=//p' <<<"$planned")"
+code="$(sed -n 's/^code=//p' <<<"$planned")"
+channel="$(sed -n 's/^channel=//p' <<<"$planned")"
+if [ "$listed" = 0 ]; then
+  refs="$(git -C "$root" ls-remote --tags --refs origin 'refs/tags/android-v*')" || { echo "release-plan: couldn't list origin's android-v tags" >&2; exit 1; }
+  published="$(sed -n 's|.*refs/tags/android-v||p' <<<"$refs" | tr '\n' ' ')"
+fi
+newest="" newest_code=0
+for tagged in $published; do
+  tagged_code="$(node --no-warnings "$version_script" "$tagged" | sed -n 's/^code=//p')" || { echo "release-plan: the published tag android-v$tagged isn't a release version" >&2; exit 1; }
+  if [ "$tagged_code" -gt "$newest_code" ]; then
+    newest="$tagged" newest_code="$tagged_code"
+  fi
+done
+if [ "$newest_code" -ge "$code" ]; then
+  echo "release-plan: $name (versionCode $code) isn't above the published $newest (versionCode $newest_code): phones on $newest would refuse it as a downgrade and never be offered it" >&2
+  exit 1
+fi
+echo "name=$name"
+echo "code=$code"
+echo "channel=$channel"
+echo "tag=android-v$name"
+echo "published=${newest:-none}"

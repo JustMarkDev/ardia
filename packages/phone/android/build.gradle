@@ -102,7 +102,7 @@ abstract class StagePhonon extends DefaultTask {
     assets.deleteDir()
     architectures.get().each { abi ->
       def library = new File(built, "jniLibs/${abi}/libptts_ffi.so")
-      if (!library.isFile()) throw new GradleException("${built} has no Phonon library for ${abi}: run apps/phone/scripts/build-phonon-android --abi ${architectures.get().join(',')}")
+      if (!library.isFile()) throw new GradleException("${built} has no Phonon library for ${abi}: run scripts/phonon/build-phonon-android --abi ${architectures.get().join(',')}")
       new File(jni, abi).mkdirs()
       java.nio.file.Files.copy(library.toPath(), new File(jni, "${abi}/libptts_ffi.so").toPath())
     }

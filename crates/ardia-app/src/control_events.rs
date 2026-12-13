@@ -6,7 +6,6 @@ use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::time::{Duration, Instant};
 
 use ardia_state::actions::Topics;
-use ardia_state::bookmarks::BookmarkNode;
 use ardia_state::{BrowserState, Interest, TabId, WindowId};
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
@@ -228,13 +227,62 @@ struct IdleRecord {
     restored_at: Option<i64>,
 }
 
+struct EventSnapshot {
+    tabs: Arc<ardia_state::state::TabMap>,
+    windows: Arc<ardia_state::state::WindowMap>,
+    window_order: Arc<Vec<WindowId>>,
+    focus_order: Arc<Vec<WindowId>>,
+    splits: Arc<ardia_state::state::SplitMap>,
+    profiles: Arc<ardia_state::state::ProfileMap>,
+    profile_order: Arc<Vec<ardia_state::ProfileId>>,
+    settings: Arc<ardia_state::settings::Settings>,
+    downloads: Arc<ardia_state::downloads::DownloadList>,
+    bookmarks: Option<Arc<bookmarks::Baseline>>,
+}
+
+impl EventSnapshot {
+    fn capture(state: &BrowserState, bookmarks: Option<Arc<bookmarks::Baseline>>) -> Self {
+        Self {
+            tabs: Arc::clone(&state.tabs),
+            windows: Arc::clone(&state.windows),
+            window_order: Arc::clone(&state.window_order),
+            focus_order: Arc::clone(&state.focus_order),
+            splits: Arc::clone(&state.splits),
+            profiles: Arc::clone(&state.profiles),
+            profile_order: Arc::clone(&state.profile_order),
+            settings: Arc::clone(&state.settings),
+            downloads: Arc::clone(&state.downloads),
+            bookmarks,
+        }
+    }
+
+    fn view(&self) -> BrowserState {
+        static EMPTY: std::sync::LazyLock<BrowserState> =
+            std::sync::LazyLock::new(BrowserState::default);
+        let mut state = EMPTY.clone();
+        state.tabs = Arc::clone(&self.tabs);
+        state.windows = Arc::clone(&self.windows);
+        state.window_order = Arc::clone(&self.window_order);
+        state.focus_order = Arc::clone(&self.focus_order);
+        state.splits = Arc::clone(&self.splits);
+        state.profiles = Arc::clone(&self.profiles);
+        state.profile_order = Arc::clone(&self.profile_order);
+        state.settings = Arc::clone(&self.settings);
+        state.downloads = Arc::clone(&self.downloads);
+        if let Some(bookmarks) = &self.bookmarks {
+            state.bookmarks = bookmarks.view();
+        }
+        state
+    }
+}
+
 #[derive(Default)]
 struct Book {
     writers: HashMap<u64, (Writer, Permit)>,
     queues: HashMap<u64, Queue>,
     subs: HashMap<u64, Subscription>,
     watching: Option<ardia_state::Subscription>,
-    prev: Option<Arc<BrowserState>>,
+    prev: Option<EventSnapshot>,
     idle: HashMap<i64, HashMap<TabId, IdleRecord>>,
     touched: HashMap<TabId, i64>,
     commits: HashMap<TabId, Commit>,
@@ -329,6 +377,11 @@ pub fn closed(connection: u64) {
             .retain(|(listed, _), _| *listed != connection);
         book.launch_sent.remove(&connection);
         book.subs.remove(&connection);
+        if !wants(book, "bookmarks.changed")
+            && let Some(prev) = &mut book.prev
+        {
+            prev.bookmarks = None;
+        }
         book.subs.is_empty()
     });
     refresh_user_idle();
@@ -344,6 +397,11 @@ pub fn retire_connection(connection: u64) {
             .retain(|(listed, _), _| *listed != connection);
         book.launch_sent.remove(&connection);
         book.subs.remove(&connection);
+        if !wants(book, "bookmarks.changed")
+            && let Some(prev) = &mut book.prev
+        {
+            prev.bookmarks = None;
+        }
         book.subs.is_empty()
     });
     refresh_user_idle();
@@ -545,7 +603,7 @@ pub fn note_challenge(tab: &TabId, name: &'static str, extra: Value) {
         if !wants(book, name) {
             return;
         }
-        let Some(state) = book.prev.clone() else {
+        let Some(state) = book.prev.as_ref().map(EventSnapshot::view) else {
             return;
         };
         if !eligible_tab(&state, tab.as_str()) {
@@ -1403,7 +1461,7 @@ pub fn diff(
             }
         }
     }
-    if !Arc::ptr_eq(&prev.bookmarks, &next.bookmarks) {
+    if wanted("bookmarks.changed") && !Arc::ptr_eq(&prev.bookmarks, &next.bookmarks) {
         for data in bookmark_changes(prev, next) {
             send("bookmarks.changed", data);
         }
@@ -1411,112 +1469,8 @@ pub fn diff(
     out
 }
 
-const MAX_BOOKMARK_IDS: usize = 1000;
-
-fn same_bookmark(a: &BookmarkNode, b: &BookmarkNode) -> bool {
-    match (a, b) {
-        (
-            BookmarkNode::Url {
-                title: ta,
-                parent_id: pa,
-                url: ua,
-                ..
-            },
-            BookmarkNode::Url {
-                title: tb,
-                parent_id: pb,
-                url: ub,
-                ..
-            },
-        ) => ta == tb && pa == pb && ua == ub,
-        (
-            BookmarkNode::Folder {
-                title: ta,
-                parent_id: pa,
-                children: ca,
-                ..
-            },
-            BookmarkNode::Folder {
-                title: tb,
-                parent_id: pb,
-                children: cb,
-                ..
-            },
-        ) => ta == tb && pa == pb && ca == cb,
-        _ => false,
-    }
-}
-
-fn bookmark_owners(state: &BrowserState, key: &str) -> Vec<String> {
-    state
-        .profile_order
-        .iter()
-        .filter(|p| !p.is_incognito() && state.engine_profile(p) == key)
-        .map(|p| p.to_string())
-        .collect()
-}
-
-pub fn bookmark_changes(prev: &BrowserState, next: &BrowserState) -> Vec<Value> {
-    let mut by_profile: Vec<(String, [Vec<String>; 3])> = Vec::new();
-    let mut note = |owners: &[String], bucket: usize, id: &str| {
-        for owner in owners {
-            let slot = match by_profile.iter().position(|(p, _)| p == owner) {
-                Some(at) => at,
-                None => {
-                    by_profile.push((owner.clone(), Default::default()));
-                    by_profile.len() - 1
-                }
-            };
-            by_profile[slot].1[bucket].push(id.to_owned());
-        }
-    };
-    for (key, tree) in next.bookmarks.iter() {
-        let before = prev.bookmarks.get(key);
-        if before.is_some_and(|b| Arc::ptr_eq(b, tree)) {
-            continue;
-        }
-        let owners = bookmark_owners(next, key);
-        let loaded_before = before.is_some();
-        for node in tree.nodes() {
-            match before.and_then(|b| b.get(node.id().as_str())) {
-                None if loaded_before => note(&owners, 0, node.id().as_str()),
-                None => {}
-                Some(was) if !same_bookmark(was, node) => note(&owners, 1, node.id().as_str()),
-                Some(_) => {}
-            }
-        }
-        if let Some(before) = before {
-            for node in before.nodes() {
-                if tree.get(node.id().as_str()).is_none() {
-                    note(&owners, 2, node.id().as_str());
-                }
-            }
-        }
-    }
-    for (key, tree) in prev.bookmarks.iter() {
-        if next.bookmarks.contains_key(key) {
-            continue;
-        }
-        let owners = bookmark_owners(prev, key);
-        for node in tree.nodes() {
-            note(&owners, 2, node.id().as_str());
-        }
-    }
-    let capped =
-        |ids: &[String]| -> Vec<String> { ids.iter().take(MAX_BOOKMARK_IDS).cloned().collect() };
-    by_profile
-        .into_iter()
-        .map(|(profile, [added, changed, removed])| {
-            json!({
-                "profile": profile,
-                "count": added.len() + changed.len() + removed.len(),
-                "added": capped(&added),
-                "changed": capped(&changed),
-                "removed": capped(&removed),
-            })
-        })
-        .collect()
-}
+mod bookmarks;
+pub use bookmarks::bookmark_changes;
 
 fn shown_tabs(state: &BrowserState) -> HashSet<TabId> {
     crate::menu_bridge::focused_window(state)
@@ -1619,7 +1573,13 @@ fn idle_needs(book: &Book) -> BTreeSet<i64> {
 
 fn on_update(state: &Arc<BrowserState>) {
     with_book(|book| {
-        let prev = book.prev.replace(Arc::clone(state));
+        let bookmarks = wants(book, "bookmarks.changed").then(|| {
+            bookmarks::Baseline::capture(
+                state,
+                book.prev.as_ref().and_then(|p| p.bookmarks.as_ref()),
+            )
+        });
+        let prev = book.prev.replace(EventSnapshot::capture(state, bookmarks));
         if prev
             .as_ref()
             .is_some_and(|p| !Arc::ptr_eq(&p.tabs, &state.tabs))
@@ -1635,7 +1595,7 @@ fn on_update(state: &Arc<BrowserState>) {
         let mut events = match prev {
             Some(prev) => {
                 let wanted = |name: &str| wants(book, name);
-                diff(&prev, state, &wanted)
+                diff(&prev.view(), state, &wanted)
             }
             None => Vec::new(),
         };
@@ -1767,8 +1727,12 @@ impl AppCoordinator {
                     });
                 }
             }
-            if book.prev.is_none() {
-                book.prev = Some(Arc::clone(&state));
+            let bookmarks = wants(book, "bookmarks.changed");
+            let prev = book
+                .prev
+                .get_or_insert_with(|| EventSnapshot::capture(&state, None));
+            if bookmarks != prev.bookmarks.is_some() {
+                prev.bookmarks = bookmarks.then(|| bookmarks::Baseline::capture(&state, None));
             }
             !book.subs.is_empty() && book.watching.is_none()
         });

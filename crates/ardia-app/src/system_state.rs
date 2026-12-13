@@ -38,6 +38,13 @@ pub struct SystemState {
     pub physical_memory: u64,
 }
 
+impl SystemState {
+    pub(crate) fn low_battery(self) -> bool {
+        self.battery_level
+            .is_some_and(|level| (level * 100.0).round() <= 20.0)
+    }
+}
+
 pub const LOW_POWER_TEST_KEY: &str = "lowPowerMode";
 
 pub fn low_power_forced(scratch: bool, test: Option<&str>) -> bool {
@@ -122,12 +129,12 @@ impl WatchHub {
             let _refresh = self.refresh_lock.lock();
             let next = reader();
             let mut guard = self.state.lock();
-            if *guard == next {
-                false
-            } else {
-                *guard = next;
-                true
-            }
+            let previous = std::mem::replace(&mut *guard, next);
+            previous.on_battery != next.on_battery
+                || previous.low_power_mode != next.low_power_mode
+                || previous.memory_pressure != next.memory_pressure
+                || previous.physical_memory != next.physical_memory
+                || previous.low_battery() != next.low_battery()
         };
         if changed {
             self.notify_listeners();
@@ -560,6 +567,15 @@ mod tests {
             assert_eq!(current_for_hub(Some(&hub), false), snapshot);
         }
         assert_eq!(hits.load(Ordering::Relaxed), 1);
+        for (level, expected) in [(0.79, 1), (0.20, 2), (0.19, 2), (0.21, 3)] {
+            let latest = SystemState {
+                battery_level: Some(level),
+                ..on_battery
+            };
+            hub.refresh_with(|| latest);
+            assert_eq!(current_for_hub(Some(&hub), false), latest);
+            assert_eq!(hits.load(Ordering::Relaxed), expected);
+        }
         hub.unsubscribe(id);
         let real_low_power = SystemState {
             low_power_mode: true,
@@ -567,7 +583,7 @@ mod tests {
         };
         hub.refresh_with(|| real_low_power);
         assert_eq!(current_for_hub(Some(&hub), false), real_low_power);
-        assert_eq!(hits.load(Ordering::Relaxed), 1);
+        assert_eq!(hits.load(Ordering::Relaxed), 3);
     }
 
     #[test]

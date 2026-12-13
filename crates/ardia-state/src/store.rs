@@ -132,6 +132,7 @@ type CommitHook = Arc<dyn Fn(&BrowserState) + Send + Sync>;
 struct Shared {
     state: ardia_profile::strict::RwLock<Arc<BrowserState>>,
     revision: AtomicU64,
+    pin_revision: AtomicU64,
     ids: IdGen,
     listeners: RwLock<Listeners>,
     pending: Mutex<VecDeque<Update>>,
@@ -253,6 +254,7 @@ impl BrowserStore {
         Arc::new(Shared {
             state: ardia_profile::strict::RwLock::new(Arc::new(state)),
             revision: AtomicU64::new(0),
+            pin_revision: AtomicU64::new(0),
             ids,
             listeners: RwLock::new(Listeners::default()),
             commit_hooks: RwLock::new(Vec::new()),
@@ -379,6 +381,20 @@ impl BrowserStore {
         hook.and_then(|stamp| stamp())
     }
 
+    fn note_pin_inputs(&self, before: &BrowserState, next: &BrowserState) {
+        if !Arc::ptr_eq(&before.windows, &next.windows)
+            || !Arc::ptr_eq(&before.tabs, &next.tabs)
+            || !Arc::ptr_eq(&before.groups, &next.groups)
+            || !Arc::ptr_eq(&before.splits, &next.splits)
+            || !Arc::ptr_eq(&before.profiles, &next.profiles)
+            || !Arc::ptr_eq(&before.persisted, &next.persisted)
+            || !Arc::ptr_eq(&before.settings, &next.settings)
+            || !Arc::ptr_eq(&before.history, &next.history)
+        {
+            self.shared.pin_revision.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     fn committed(&self, next: &BrowserState) {
         for hook in self.shared.commit_hooks.read().iter() {
             hook(next);
@@ -424,6 +440,7 @@ impl BrowserStore {
                 return Ok(Some(outcome));
             }
             let next = Arc::new(next);
+            self.note_pin_inputs(&state, &next);
             *state = Arc::clone(&next);
             self.committed(&next);
             self.schedule_save(&outcome.changes);
@@ -570,6 +587,7 @@ impl BrowserStore {
             &cast_windows,
             &mut changes.closed_cast_dialogs,
         );
+        self.note_pin_inputs(current, &state);
         let next = Arc::new(state);
         *current = Arc::clone(&next);
         self.committed(&next);
@@ -850,98 +868,8 @@ struct SaveOutcome {
     pin_backup_failed: bool,
 }
 
-fn save_dirty(
-    dir: &DataDir,
-    files: &mut SessionFiles,
-    pin_guard: &mut PinGuard,
-    state: &Arc<BrowserState>,
-    dirty: Dirty,
-    now: Millis,
-) -> SaveOutcome {
-    let mut failed = Dirty::default();
-    let mut errors = Vec::new();
-    let mut downloads_written = None;
-    let mut pin_backup = PinBackupOutcome::None;
-    let mut pin_backup_failed = false;
-    let mut note = |ok: Result<(), String>, flag: &mut bool| {
-        if let Err(e) = ok {
-            *flag = true;
-            errors.push(e);
-        }
-    };
-    if dirty.session {
-        match pin_guard.prepare(dir, state, now) {
-            Ok(outcome) => {
-                pin_backup = outcome;
-                let json = state.session_json();
-                match files.write_session(&json, now) {
-                    Ok(()) => {
-                        pin_guard.commit(Arc::clone(state));
-                        #[cfg(test)]
-                        fence_tests::pause_before_daily_backup(dir.root());
-                        note(
-                            files
-                                .write_daily_backup(&json, now)
-                                .map_err(|e| format!("session backup: {e}")),
-                            &mut failed.session,
-                        );
-                    }
-                    Err(e) => note(Err(format!("session: {e}")), &mut failed.session),
-                }
-            }
-            Err(e) => {
-                pin_backup_failed = true;
-                note(Err(format!("pin backup: {e}")), &mut failed.session);
-            }
-        }
-    }
-    if dirty.downloads {
-        let kept = if files.downloads_aside {
-            dir.keep_aside(documents::DOWNLOADS, now)
-                .map(|_| files.downloads_aside = false)
-        } else {
-            Ok(())
-        };
-        note(
-            kept.and_then(|_| documents::save_downloads(dir, &state.downloads))
-                .map(|written| downloads_written = written)
-                .map_err(|e| format!("downloads: {e}")),
-            &mut failed.downloads,
-        );
-    }
-    if dirty.bookmarks {
-        note(
-            documents::save_bookmarks(dir, state.bookmarks.iter().map(|(k, t)| (k, &**t)))
-                .map(|_| ())
-                .map_err(|e| format!("bookmarks: {e}")),
-            &mut failed.bookmarks,
-        );
-    }
-    if dirty.air_traffic {
-        note(
-            documents::save_air_traffic(dir, &state.air_traffic)
-                .map(|_| ())
-                .map_err(|e| format!("air traffic: {e}")),
-            &mut failed.air_traffic,
-        );
-    }
-    if dirty.typed_redirects {
-        note(
-            documents::save_typed_redirects(dir, &state.typed_redirects)
-                .map(|_| ())
-                .map_err(|e| format!("typed redirects: {e}")),
-            &mut failed.typed_redirects,
-        );
-    }
-    let error = (!errors.is_empty()).then(|| errors.join("; "));
-    SaveOutcome {
-        failed,
-        error,
-        downloads_written,
-        pin_backup,
-        pin_backup_failed,
-    }
-}
+mod save;
+use save::save_dirty;
 
 fn persist_loop(shared: &Shared, files: SessionFiles, pin_guard: PinGuard) {
     let ended = catch_unwind(AssertUnwindSafe(|| {
@@ -992,10 +920,24 @@ fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: 
             )
         };
         let outcome = if dirty.any() {
-            let state = Arc::clone(&shared.state.read());
+            let (state, revision) = {
+                let state = shared.state.read();
+                (
+                    Arc::clone(&state),
+                    shared.pin_revision.load(Ordering::Relaxed),
+                )
+            };
             let saved = catch_unwind(AssertUnwindSafe(|| {
                 let _span = ardia_profile::span(ardia_profile::Span::SessionSave);
-                save_dirty(&dir, &mut files, &mut pin_guard, &state, dirty, now_ms())
+                save_dirty(
+                    &dir,
+                    &mut files,
+                    &mut pin_guard,
+                    Some(revision),
+                    &state,
+                    dirty,
+                    now_ms(),
+                )
             }));
             let outcome = saved.unwrap_or_else(|_| SaveOutcome {
                 failed: dirty,
@@ -1197,6 +1139,7 @@ mod fence_tests {
                 &data,
                 &mut files,
                 &mut guard,
+                None,
                 &pinned_for_first,
                 dirty,
                 now + 1,
@@ -1222,6 +1165,7 @@ mod fence_tests {
             &fresh_data,
             &mut fresh_files,
             &mut guard,
+            None,
             &Arc::new(unpinned),
             dirty,
             now + 2,
@@ -1291,6 +1235,7 @@ mod fence_tests {
             &data,
             &mut files,
             &mut guard,
+            None,
             &Arc::new(dropped),
             Dirty {
                 session: true,
@@ -1508,6 +1453,7 @@ mod fence_tests {
             &data,
             &mut files,
             &mut pin_guard,
+            None,
             &state,
             Dirty {
                 session: true,

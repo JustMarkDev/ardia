@@ -112,9 +112,12 @@ fn newly_shown(next: &BrowserState, prev: &BrowserState) -> Vec<TabId> {
 }
 
 pub fn settle_shown_tabs(next: &BrowserState, prev: &BrowserState) -> Option<Groups> {
+    let windows_changed = !Arc::ptr_eq(&next.windows, &prev.windows);
     if Arc::ptr_eq(&next.groups, &prev.groups)
-        && Arc::ptr_eq(&next.windows, &prev.windows)
-        && !next.groups.values().any(|g| g.shown_tab_ids.is_some())
+        && !next
+            .groups
+            .values()
+            .any(|g| g.shown_tab_ids.is_some() || (windows_changed && g.collapsed))
     {
         return None;
     }

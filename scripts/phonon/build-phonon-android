@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build Phonon's CPU library, libptts_ffi.so, for Talk to Me on Android, or reuse the cached build.
 #
-#   apps/phone/scripts/build-phonon-android [--abi arm64-v8a[,x86_64]] [--cache DIR] [--print-dir]
-#   apps/phone/scripts/build-phonon-android -h | --help
+#   scripts/phonon/build-phonon-android [--abi arm64-v8a[,x86_64]] [--cache DIR] [--print-dir]
+#   scripts/phonon/build-phonon-android -h | --help
 #
 # Builds gradium-ai/xn-ptts' ptts-ffi at the commit packages/phone/ios/ArdiaTalk/Package.resolved pins, with Rust
 # 1.99.1 and NDK 27.1.12297006, for each --abi (default arm64-v8a; x86_64 only for emulators on an x86 machine), as
@@ -37,7 +37,7 @@ ndkVersion=27.1.12297006
 apiLevel=29
 headerSha=f01108336807a04aec25e90e096aa660b68627ed0a39f9ebb6d24d49da06eaca
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-root="${ARDIA_BUILD_ROOT:-$(cd "$here/../../.." && pwd -P)}"
+root="${ARDIA_BUILD_ROOT:-$(cd "$here/../.." && pwd -P)}"
 resolved="$root/packages/phone/ios/ArdiaTalk/Package.resolved"
 die() { echo "build-phonon-android: $*" >&2; exit 1; }
 say() { if [ "$printDir" = 1 ]; then echo "$*" >&2; else echo "$*"; fi; }
@@ -98,7 +98,7 @@ if [ -d "$out" ]; then
 fi
 
 export RUSTUP_TOOLCHAIN="$rust"
-retriedRustup="$here/../../../scripts/ci/rustup.sh"
+retriedRustup="$here/../ci/rustup.sh"
 [ -x "$retriedRustup" ] || retriedRustup=rustup
 "$retriedRustup" toolchain install "$rust" --profile minimal --component rust-src >/dev/null 2>&1 || die "could not install Rust $rust and rust-src"
 targets=()

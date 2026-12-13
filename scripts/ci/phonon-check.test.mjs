@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const CHECK = fileURLToPath(new URL("../../apps/phone/scripts/phonon-check.py", import.meta.url));
+const CHECK = fileURLToPath(new URL("../phonon/phonon-check.py", import.meta.url));
 
 function elf({ align = 16384, offset = 0, vaddr = 0, machine = 183, needed = ["libc.so"] }) {
   const strings = Buffer.from(`\0${needed.join("\0")}\0`);
