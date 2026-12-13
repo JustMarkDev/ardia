@@ -610,6 +610,12 @@ jobs:
               echo "::error::package.py --flatpak-repo left no Flatpak repository at $out/flatpak-repo, so the Flatpak can't be install-tested"
             fi
           fi
+          deb_rc=0 rpm_rc=0 flatpak_rc=0
+          if [ "$CPU" = arm64 ]; then
+            wait "$deb_pid" || deb_rc=$?
+            [ -z "$rpm_pid" ] || wait "$rpm_pid" || rpm_rc=$?
+            deb_pid="" rpm_pid=""
+          fi
           if [ -n "$flatpak_package" ]; then
             flatpak_args=(--cpu "$CPU" "$flatpak_package")
             flatpak_limit=15m
@@ -623,8 +629,7 @@ jobs:
             echo "::error::release.sh couldn't build the Flatpak ($(grep -m1 '^flatpak dropped' "$out/provenance.txt" || echo 'see its log')), so the release ships without it"
             echo "- Linux: the Flatpak didn't build and is left out" >> "$GITHUB_STEP_SUMMARY"
           fi
-          deb_rc=0 rpm_rc=0 flatpak_rc=0
-          wait "$deb_pid" || deb_rc=$?
+          [ -z "$deb_pid" ] || wait "$deb_pid" || deb_rc=$?
           [ -z "$rpm_pid" ] || wait "$rpm_pid" || rpm_rc=$?
           [ -z "$flatpak_pid" ] || wait "$flatpak_pid" || flatpak_rc=$?
           printf '\n| Install test | Seconds | Exit |\n| --- | --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"

@@ -1,8 +1,12 @@
+import json
 import os
 import pathlib
+import re
 import shutil
+import socket
 import subprocess
 import tempfile
+import threading
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -159,6 +163,66 @@ class InstallTestScriptTests(unittest.TestCase):
                 result, _, _ = run_with_stub_engine(broken, package, root)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn("syntax error near unexpected token `}'", result.stdout + result.stderr)
+
+    def test_flatpak_control_driver_retries_transient_startup_timeouts(self):
+        script = (HERE / 'flatpak-install-test.sh').read_text()
+        match = re.search(r'cat >"\$box/control\.py" <<"PY"\n(.*?)\nPY\n', script, re.S)
+        self.assertIsNotNone(match)
+        control_source = match.group(1).replace('\'"\'"\'', "'")
+        with tempfile.TemporaryDirectory() as scratch:
+            box = pathlib.Path(scratch)
+            control = box / 'control.py'
+            control.write_text(control_source)
+            sock_path = box / 'ArdiaControl.sock'
+            server = socket.socket(socket.AF_UNIX)
+            server.bind(str(sock_path))
+            server.listen(1)
+            seen = []
+
+            def serve():
+                conn, _ = server.accept()
+                with conn, conn.makefile('r') as reader:
+                    counts = {'hello': 0, 'status': 0}
+                    for line in reader:
+                        req = json.loads(line)
+                        method = req['method']
+                        seen.append(method)
+                        if method in counts:
+                            counts[method] += 1
+                            if counts[method] == 1:
+                                reply = {'id': req['id'], 'error': {'code': 'failed', 'message': "Ardia didn't answer in time; the request may still run."}}
+                            elif method == 'hello':
+                                reply = {'id': req['id'], 'result': {'app': 'Ardia', 'version': '0.2.51', 'protocol': 4}}
+                            else:
+                                reply = {'id': req['id'], 'result': {'started': True, 'windows': 1}}
+                        elif method == 'new_tab':
+                            reply = {'id': req['id'], 'result': {'tab': 'tab-1'}}
+                        elif method == 'list_tabs':
+                            tabs = [
+                                {'id': 'tab-1', 'url': 'file://' + str(box / 'page.html'), 'title': 'ardia', 'loading': False},
+                                {'id': 'tab-2', 'url': 'file://' + str(box / 'second.html'), 'title': 'second', 'loading': False},
+                            ]
+                            reply = {'id': req['id'], 'result': tabs}
+                        elif method == 'quit':
+                            reply = {'id': req['id'], 'result': {'quitting': True}}
+                        else:
+                            reply = {'id': req['id'], 'result': {}}
+                        conn.sendall((json.dumps(reply) + '\n').encode())
+                        if method == 'quit':
+                            break
+                server.close()
+
+            worker = threading.Thread(target=serve, daemon=True)
+            worker.start()
+            (box / 'second').write_text('')
+            (box / 'quit').write_text('')
+            result = subprocess.run(['python3', str(control), str(box), str(sock_path)], capture_output=True, text=True, timeout=30)
+            worker.join(timeout=5)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr + (box / 'failed').read_text() if (box / 'failed').exists() else result.stdout + result.stderr)
+            self.assertEqual(seen.count('hello'), 2)
+            self.assertEqual(seen.count('status'), 2)
+            self.assertTrue((box / 'loaded').exists())
+            self.assertTrue((box / 'quitting').exists())
 
 
 if __name__ == '__main__':

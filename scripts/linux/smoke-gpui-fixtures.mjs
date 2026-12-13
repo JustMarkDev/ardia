@@ -33,7 +33,7 @@ function killRecorded(pidFile) {
   } catch {}
 }
 
-function fakeApp(quitExit = 0, { replyToQuit = true, quitting = "true", handOff = null, headlessExit = 21, headlessLine = "Another Ardia (pid 7) is using the profile in " } = {}) {
+function fakeApp(quitExit = 0, { replyToQuit = true, quitting = "true", handOff = null, headlessExit = 21, headlessLine = "Another Ardia (pid 7) is using the profile in ", timeoutHello = 0, timeoutStatus = 0 } = {}) {
   return `#!/usr/bin/env node
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import http from "node:http";
@@ -64,6 +64,8 @@ if (existsSync(join(dataDir, "ArdiaControl.sock"))) {
 const session = JSON.parse(readFileSync(join(dataDir, "session.json"), "utf8"));
 if (!session.settings.cliControl) process.exit(2);
 const tabs = [];
+let helloTimeouts = ${timeoutHello};
+let statusTimeouts = ${timeoutStatus};
 const server = net.createServer((socket) => {
   let buf = "";
   socket.setEncoding("utf8");
@@ -75,9 +77,19 @@ const server = net.createServer((socket) => {
       buf = buf.slice(nl + 1);
       appendFileSync(process.argv[1] + ".trace", req.method + "\\n");
       if (req.method === "hello") {
-        socket.write(JSON.stringify({ id: req.id, result: { app: "Ardia", version: "0.2.50-nightly.9", protocol: 4 } }) + "\\n");
+        if (helloTimeouts > 0) {
+          helloTimeouts -= 1;
+          socket.write(JSON.stringify({ id: req.id, error: { code: "failed", message: "Ardia didn't answer in time; the request may still run." } }) + "\\n");
+        } else {
+          socket.write(JSON.stringify({ id: req.id, result: { app: "Ardia", version: "0.2.50-nightly.9", protocol: 4 } }) + "\\n");
+        }
       } else if (req.method === "status") {
-        socket.write(JSON.stringify({ id: req.id, result: { started: true, windows: 1, engine: "chromium" } }) + "\\n");
+        if (statusTimeouts > 0) {
+          statusTimeouts -= 1;
+          socket.write(JSON.stringify({ id: req.id, error: { code: "failed", message: "Ardia didn't answer in time; the request may still run." } }) + "\\n");
+        } else {
+          socket.write(JSON.stringify({ id: req.id, result: { started: true, windows: 1, engine: "chromium" } }) + "\\n");
+        }
       } else if (req.method === "new_tab") {
         const tab = { id: "tab-1", url: req.params.url, title: "", loading: true };
         tabs.push(tab);

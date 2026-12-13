@@ -215,13 +215,20 @@ def call(method, params=None):
     if reply.get("error"):
         raise RuntimeError(method + " failed: " + json.dumps(reply.get("error")))
     return reply.get("result")
+def call_ready(method, params=None):
+    try:
+        return call(method, params)
+    except RuntimeError as error:
+        if "Ardia didn" + chr(39) + "t answer in time" in str(error):
+            return None
+        raise
 try:
     conn = until("the control socket", connected, 60)
     replies = conn.makefile("rb")
-    hello = call("hello", {"protocol": 4})
+    hello = until("hello", lambda: call_ready("hello", {"protocol": 4}), 60)
     if hello.get("app") != "Ardia":
         raise RuntimeError("hello answered " + json.dumps(hello))
-    until("a started window", lambda: (lambda status: status.get("started") and status.get("windows", 0) >= 1)(call("status")))
+    until("a started window", lambda: (lambda status: status and status.get("started") and status.get("windows", 0) >= 1)(call_ready("status")), 60)
     url = "file://" + os.path.join(box, "page.html")
     tab = call("new_tab", {"url": url})["tab"]
     loaded = until("tab " + str(tab) + " to load " + url, lambda: next((item for item in call("list_tabs") if item.get("id") == tab and item.get("title") == "ardia" and item.get("loading") is False), None))
@@ -316,6 +323,13 @@ def call(method, params=None):
     if reply.get("error"):
         raise RuntimeError(method + " failed: " + json.dumps(reply.get("error")))
     return reply.get("result")
+def call_ready(method, params=None):
+    try:
+        return call(method, params)
+    except RuntimeError as error:
+        if "Ardia didn" + chr(39) + "t answer in time" in str(error):
+            return None
+        raise
 def installed_cdm():
     try:
         with open(marker) as text:
@@ -348,10 +362,10 @@ class Page(http.server.BaseHTTPRequestHandler):
 try:
     conn = until("the control socket", connected, 90)
     replies = conn.makefile("rb")
-    hello = call("hello", {"protocol": 4})
+    hello = until("hello", lambda: call_ready("hello", {"protocol": 4}), 60)
     if hello.get("app") != "Ardia":
         raise RuntimeError("hello answered " + json.dumps(hello))
-    until("a started window", lambda: (lambda status: status.get("started") and status.get("windows", 0) >= 1)(call("status")), 30)
+    until("a started window", lambda: (lambda status: status and status.get("started") and status.get("windows", 0) >= 1)(call_ready("status")), 60)
     if mode == "fetch":
         version = until("the component updater to install the Widevine CDM", installed_cdm, 600, 1)
         result = "the component updater installed Widevine CDM " + version + " in " + str(round(time.monotonic() - started)) + " s"

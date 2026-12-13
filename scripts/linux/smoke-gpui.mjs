@@ -1749,6 +1749,10 @@ export function captureBacktrace(launch, debuggerPath, outRoot, deadline = 180_0
   });
 }
 
+export function isTransientStartupTimeout(error) {
+  return Boolean(error && error.code === "failed" && /Ardia didn't answer in time/.test(String(error.message ?? "")));
+}
+
 export function statusReady(status) {
   return Boolean(status && status.started === true && typeof status.windows === "number" && status.windows >= 1);
 }
@@ -2160,7 +2164,22 @@ export async function runSmoke(options) {
       await record({ display: display.DISPLAY, size: options.xvfb ? XVFB_SCREEN : null }, recorderEnv);
     }
 
-    const hello = await client.request(1, "hello", { protocol: CONTROL_PROTOCOL });
+    let startupId = 1;
+    let hello = null;
+    const helloDeadline = Date.now() + 30_000;
+    while (Date.now() < helloDeadline) {
+      if (exitInfo) throw new Error(`Ardia exited early (code=${exitInfo.code}) while waiting for hello`);
+      try {
+        hello = await client.request(startupId, "hello", { protocol: CONTROL_PROTOCOL });
+        startupId += 1;
+        break;
+      } catch (error) {
+        startupId += 1;
+        if (!isTransientStartupTimeout(error) || Date.now() >= helloDeadline) throw error;
+        await waitTick(250);
+      }
+    }
+    if (!hello) throw new Error("hello did not answer within 30 s");
     if (hello.app !== "Ardia") throw new Error(`hello returned app='${hello.app}', expected Ardia`);
     if (hello.protocol !== CONTROL_PROTOCOL) throw new Error(`hello returned protocol=${hello.protocol}, expected ${CONTROL_PROTOCOL}`);
     if (options.expectedVersion && hello.version !== options.expectedVersion) {
@@ -2172,7 +2191,15 @@ export async function runSmoke(options) {
     const statusDeadline = Date.now() + 30_000;
     while (Date.now() < statusDeadline) {
       if (exitInfo) throw new Error(`Ardia exited early (code=${exitInfo.code}) while waiting for status`);
-      status = await client.request(2, "status", {});
+      try {
+        status = await client.request(startupId, "status", {});
+        startupId += 1;
+      } catch (error) {
+        startupId += 1;
+        if (!isTransientStartupTimeout(error) || Date.now() >= statusDeadline) throw error;
+        await waitTick(250);
+        continue;
+      }
       if (statusReady(status)) break;
       await waitTick(250);
     }
@@ -2191,12 +2218,13 @@ export async function runSmoke(options) {
       await verifyWaylandChromeInput({ sway, listTabs, exited: () => exitInfo, results, allowGap: options.allowChromeInputGap, tools: { wtype: options.wtype, stageTimeoutMs: options.stageTimeoutMs } });
     }
 
-    const opened = await client.request(3, "new_tab", { url: server.url });
+    let reqId = Math.max(startupId, 3);
+    const opened = await client.request(reqId, "new_tab", { url: server.url });
+    reqId += 1;
     if (!opened || !opened.tab) throw new Error("new_tab returned no tab id");
 
     let loadedTab = null;
     let tabs = [];
-    let reqId = 4;
     const loadDeadline = Date.now() + 30_000;
     while (Date.now() < loadDeadline) {
       if (exitInfo) throw new Error(`Ardia exited early (code=${exitInfo.code}) while waiting for ${server.url} to load`);

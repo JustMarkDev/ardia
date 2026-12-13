@@ -6,7 +6,7 @@ vendor="${UBO_VENDOR_DIR:?set UBO_VENDOR_DIR}"
 UBO_VERSION="1.77.2"
 UBO_SHA256="636cfa6c640b29ab7251b765225d6c0f580bd9fe830d1319005ea7093cf4303c"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAv1MPdIgJjIsN4Y0N/20GDNPfN4J//aknk5dsH8Y1LBxSnz3Jp/BT187Gub5cv6lee5CUVDmVBa3Yiqow8GMna5KwX+ZP+yc1pt/ewzyNxm2BzoQPgWz+1DgZaahz56/szi1EEtWVYxd3wNxFN4wPDqwV6aqlnV4R3RnxlF1ocw1kDgJ+8BxR1EY+MB+H8bymdef+xB3TNifBZIVmZt81cC3UMOG6KWRTU1wtIXsW+ZqSv5zaeFHLkjG4MPB7EfcMGrvO80ElJBZZLdrTmYOL4uUPsz2Wy6GiPWzpDmzzI9RfsZm11sLiJo63blcPF0Cz3sM0wQfxJPPcQuqkZDReswIDAQAB"
-UBO_PATCH="40"
+UBO_PATCH="41"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
 installed() { [ -f "$ubo/.version" ] && [ "$(cat "$ubo/.version")" = "$stamp" ]; }
@@ -122,6 +122,12 @@ patch("js/start.js",
 patch("js/vapi-background.js",
       "    if ( webext.storage.managed instanceof Object === false ) {\n        return {",
       "    if ( true ) {\n        return {")
+patch("js/start.js",
+      "        if ( lastVersionInt === 0 && vAPI.webextFlavor.soup.has('chromium') ) {\n"
+      "            vAPI.app.restart();\n"
+      "            return;\n"
+      "        }\n",
+      "")
 patch("js/diff-updater.js",
       "const resolveURL = (path, url) => {\n",
       "const ardiaPatchAllowed = (patchPath, base, patchURL) => {\n"
