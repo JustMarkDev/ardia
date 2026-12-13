@@ -165,11 +165,12 @@ pub fn url_bar_menu(
 pub struct PaneMenu {
     pub tab: TabId,
     pub window: ardia_state::WindowId,
+    pub split: Option<ardia_state::SplitId>,
     pub active: bool,
     pub history: Option<super::nav_buttons::History>,
     pub loading: Option<bool>,
-    pub site_controls: bool,
-    pub popups: bool,
+    pub buttons: super::toolbar::FieldButtons,
+    pub tools: bool,
 }
 
 impl PaneMenu {
@@ -184,14 +185,14 @@ impl PaneMenu {
     ) -> Option<(&'a ardia_state::tabs::Tab, bool)> {
         let tab = state.tab(self.tab.as_str())?;
         let active = state.active_tab(self.window.as_str())?;
-        state.split_of(self.tab.as_str())?;
-        if tab.window_id != self.window
+        if state.split_of(self.tab.as_str()).map(|split| &split.id) != self.split.as_ref()
+            || tab.window_id != self.window
             || self.active != (active.id == self.tab)
-            || self.site_controls == tab.shows_new_tab()
+            || self.buttons.site_controls == tab.shows_new_tab()
         {
             return None;
         }
-        if self.popups
+        if self.buttons.popups
             && host
                 .site_page(&self.tab)
                 .is_none_or(|page| page.popups.is_empty())
@@ -221,26 +222,78 @@ pub fn pane_toolbar_menu(c: &crate::window::chrome::Chrome, menu: &PaneMenu) -> 
         return Vec::new();
     };
     let split = split_menu(c.state, &c.window.id, id);
-    let item = |key, title, icon| {
-        let mut item = MenuItem::new(key, title).icon(icon);
+    let item = |key, title: &str, icon| {
+        let mut item = MenuItem::new(key, title.to_owned()).icon(icon);
         if !menu.active {
             item = item.msg(Msg::Store(ActivateTab { tab: id.clone() }));
         }
         item
     };
-    let page_item = |key, title, icon| item(key, title, icon).msg(Msg::FocusPanePage);
+    let page_item = |key, title: &str, icon| item(key, title, icon).msg(Msg::FocusPanePage);
     let mut page = Vec::new();
     if menu.history.is_some() {
         let edit = item("editAddress", "Edit Address", Icon::Pencil);
         page.push(edit.msg(Msg::EditPaneAddress).entry());
     }
-    if menu.site_controls {
+    if menu.buttons.site_controls {
         let site = page_item("siteControls", "Site Controls", Icon::Sliders);
         page.push(site.msg(Msg::TogglePopover(SiteControls)).entry());
     }
-    if menu.popups {
+    if menu.buttons.popups {
         let blocked = page_item("popups", BLOCKED_POPUPS, Icon::PopupBlocked);
         page.push(blocked.msg(Msg::TogglePopover(BlockedPopups)).entry());
+    }
+    use ardia_state::commands::Command;
+    let buttons = menu.buttons;
+    let primary = if c.state.settings.show_bookmarks {
+        Command::BookmarkPage
+    } else {
+        Command::CopyUrl
+    };
+    for (hidden, command) in [
+        (buttons.page, primary),
+        (buttons.split, Command::OpenSplitPane),
+        (buttons.reader, Command::ToggleReader),
+        (menu.tools, Command::JavaScriptConsole),
+        (menu.tools, Command::DevTools),
+        (menu.tools, Command::InspectElements),
+    ] {
+        if hidden {
+            let key = command.id();
+            let mut entry = MenuItem::new(key, command.title(None)).shortcut(hint(c.state, key));
+            if !menu.active {
+                entry = entry.msg(Msg::Store(ActivateTab { tab: id.clone() }));
+            }
+            page.push(entry.msg(Msg::FocusPanePage).msg(Msg::command(key)).entry());
+        }
+    }
+    if buttons.zoom {
+        page.push(
+            page_item("zoom", "Zoom", Icon::ZoomIn)
+                .msg(Msg::TogglePopover(ardia_state::windows::Popover::Zoom))
+                .entry(),
+        );
+    }
+    if buttons.translate {
+        let title = super::toolbar::translate_tooltip(&c.host.translate_view(id));
+        page.push(
+            page_item("translate", &title, Icon::Globe)
+                .msg(Msg::Site(crate::site::SiteMsg::Answer(
+                    id.clone(),
+                    crate::site::SiteAnswer::ToggleTranslation,
+                )))
+                .entry(),
+        );
+    }
+    if buttons.open_in_app
+        && let Some(app) = c.host.installed_app(id)
+    {
+        let title = crate::i18n::tf("Open in {app}", &[("app", &app)]);
+        page.push(
+            page_item("openInApp", &title, Icon::ArrowUpRight)
+                .msg(Msg::Command(format!("openInApp:{id}").into()))
+                .entry(),
+        );
     }
     let Some(history) = menu.history else {
         return sections(vec![page, split]);

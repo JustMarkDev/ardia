@@ -460,9 +460,7 @@ fn address_field(c: &Chrome) -> AnyElement {
                 let always = c.state.settings.address_bar_buttons
                     == ardia_state::settings::AddressBarButtons::Always;
                 let actions_hovered = crate::window::hover_hold::address_field_buttons_hovered(c);
-                let room = field_accessory_room(c.layout.sidebar_width, None);
-                let has_accessories =
-                    crate::content::toolbar::sidebar_field_has_accessories(c, room);
+                let has_accessories = crate::content::toolbar::sidebar_field_has_accessories(c);
                 let accessories = has_accessories.then(|| {
                     let shown_row = field_accessories(
                         c,
@@ -2272,9 +2270,24 @@ mod tests {
         let shown = field_buttons(false, true, false);
         let row = crate::content::toolbar::sidebar_field_row();
         let fit = |width: f32, buttons: Option<FieldButtons>| {
-            crate::content::toolbar::items_fitting(&row, field_accessory_room(width, buttons))
+            let room = field_accessory_room(width, buttons);
+            crate::content::toolbar::sidebar_field_items(&row, room, false, 10).count()
         };
-        assert_eq!(fit(160.0, Some(shown)), 0);
+        for width in ardia_theme::layout::SIDEBAR_MIN_WIDTH as usize
+            ..=ardia_theme::layout::SIDEBAR_MAX_WIDTH as usize
+        {
+            for buttons in [None, Some(shown), Some(field_buttons(true, false, false))] {
+                let room = field_accessory_room(width as f32, buttons);
+                for casting in [false, true] {
+                    let items = |count| {
+                        crate::content::toolbar::sidebar_field_items(&row, room, casting, count)
+                    };
+                    assert_eq!(items(1).actions, 1, "{width} pt, {buttons:?}");
+                    assert!(items(20).overflow, "{width} pt, {buttons:?}");
+                    assert_eq!(items(20).cast, casting);
+                }
+            }
+        }
         assert_eq!(fit(190.0, Some(shown)), 1);
         assert_eq!(fit(250.0, Some(shown)), 2);
         assert_eq!(fit(300.0, Some(shown)), 3);

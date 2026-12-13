@@ -5,8 +5,9 @@ use ardia_theme::layout::toolbar;
 use gpui::{AnyElement, MouseButton, SharedString, div, prelude::*};
 
 use super::{
-    Bar, FIELD_TEXT_LEFT, FIELD_TRAILING_INSET, LOCK_GAP, LOCK_LEFT, LOCK_WIDTH, ToolbarInk,
-    capture_icon, capture_tooltip, insecure, pane_owns_incognito, send_all,
+    Bar, FIELD_TEXT_LEFT, FIELD_TRAILING_INSET, FieldButtons, LOCK_GAP, LOCK_LEFT, LOCK_WIDTH,
+    ToolbarInk, ToolbarPlan, capture_icon, capture_tooltip, insecure, pane_owns_incognito,
+    send_all,
 };
 use crate::content::toolbar_menus::PaneMenu;
 use crate::host_data::MediaCapture;
@@ -134,11 +135,68 @@ pub fn toolbar_width(
     }
 }
 
+impl FieldButtons {
+    pub(super) fn count(self) -> usize {
+        [
+            self.page,
+            self.split,
+            self.site_controls,
+            self.reader,
+            self.translate,
+            self.zoom,
+            self.popups,
+            self.open_in_app,
+        ]
+        .into_iter()
+        .filter(|visible| *visible)
+        .count()
+    }
+
+    pub(super) fn hidden_by(self, shown: Self, site_overflow: bool) -> Self {
+        Self {
+            site_controls: site_overflow || self.site_controls && !shown.site_controls,
+            popups: self.popups && !shown.popups,
+            page: self.page && !shown.page,
+            split: self.split && !shown.split,
+            reader: self.reader && !shown.reader,
+            translate: self.translate && !shown.translate,
+            zoom: self.zoom && !shown.zoom,
+            open_in_app: self.open_in_app && !shown.open_in_app,
+            lock: false,
+        }
+    }
+}
+
+impl ToolbarPlan {
+    pub(super) fn reserve_field(
+        &mut self,
+        row: &toolbar::ToolbarRow,
+        minimum: f32,
+        controls: usize,
+    ) {
+        if self.navigation_left.is_some()
+            || (self.items.actions == 0 && !self.items.overflow)
+            || self.field_width >= minimum + controls as f32 * row.field_button
+        {
+            return;
+        }
+        let end = self.field_left + self.field_width;
+        let left = if end - self.toggle_end >= minimum + row.button {
+            self.toggle_end
+        } else {
+            0.0
+        };
+        self.navigation_left = Some(left);
+        self.field_left = left + row.button;
+        self.field_width = end - self.field_left;
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PaneOverflow {
     pub folded: Option<MediaCapture>,
-    pub site_controls: bool,
-    pub popups: Option<bool>,
+    pub buttons: Option<FieldButtons>,
+    pub tools: bool,
 }
 
 pub(super) fn pane_buttons(
@@ -186,6 +244,58 @@ pub struct PaneControlLook {
     pub badges: PaneBadges,
 }
 
+fn toolbar_menu(c: &Chrome, tab: &Tab, folded: bool, overflow: PaneOverflow) -> MenuTarget {
+    MenuTarget::PaneToolbar(PaneMenu {
+        tab: tab.id.clone(),
+        window: c.window.id.clone(),
+        split: c.state.split_of(tab.id.as_str()).map(|s| s.id.clone()),
+        active: c.is_active(&tab.id),
+        history: folded
+            .then(|| crate::content::nav_buttons::history_of(c.state, tab, c.host.as_ref())),
+        loading: (folded && super::reload_enabled(tab)).then_some(tab.live.loading),
+        buttons: FieldButtons {
+            site_controls: !tab.shows_new_tab(),
+            ..overflow.buttons.unwrap_or_else(|| FieldButtons {
+                popups: !crate::site::render::site_page_of(c, tab).popups.is_empty(),
+                ..Default::default()
+            })
+        },
+        tools: overflow.tools,
+    })
+}
+
+pub(super) fn navigation_button(
+    bar: &Bar,
+    tab: &Tab,
+    left: f32,
+    overflow: PaneOverflow,
+) -> AnyElement {
+    let row = bar.row;
+    let menu = toolbar_menu(bar.c, tab, true, overflow);
+    let emit = bar.c.emit.clone();
+    div()
+        .absolute()
+        .left(px(left))
+        .top(px(row.center - row.button / 2.0))
+        .child(
+            IconButton::new("toolbar-navigation", Icon::Ellipsis, bar.c.p)
+                .selector("toolbar-navigation")
+                .square(row.button, row.button_radius)
+                .glyph(toolbar::GLYPH)
+                .color(bar.ink.icon)
+                .fills(bar.ink.hover, bar.ink.pressed)
+                .tooltip("Navigation", bar.c.p)
+                .on_click(move |event, window, cx| {
+                    emit.send(
+                        Msg::Menu(Some((menu.clone(), event.position()))),
+                        window,
+                        cx,
+                    )
+                }),
+        )
+        .into_any_element()
+}
+
 pub fn pane_controls(
     c: &Chrome,
     tab: &Tab,
@@ -215,20 +325,11 @@ pub fn pane_controls(
     };
     let glyph_size = toolbar::GLYPH.min(look.square);
     let split_emit = c.emit.clone();
-    let menu = if folded || look.overflow.site_controls {
-        MenuTarget::PaneToolbar(PaneMenu {
-            tab: tab.id.clone(),
-            window: c.window.id.clone(),
-            active: c.is_active(&tab.id),
-            history: folded
-                .then(|| crate::content::nav_buttons::history_of(c.state, tab, c.host.as_ref())),
-            loading: (folded && super::reload_enabled(tab)).then_some(tab.live.loading),
-            site_controls: !tab.shows_new_tab(),
-            popups: look
-                .overflow
-                .popups
-                .unwrap_or_else(|| !crate::site::render::site_page_of(c, tab).popups.is_empty()),
-        })
+    let menu = if folded
+        || look.overflow.buttons.unwrap_or_default() != FieldButtons::default()
+        || look.overflow.tools
+    {
+        toolbar_menu(c, tab, folded, look.overflow)
     } else {
         MenuTarget::SplitPane(tab.id.clone())
     };

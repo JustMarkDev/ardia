@@ -397,6 +397,10 @@ impl TrailingItems {
     }
 }
 
+fn minimum_slots(casting: bool, actions: usize) -> usize {
+    usize::from(casting) + usize::from(actions > 0)
+}
+
 pub fn trailing_items(casting: bool, actions: usize, room: usize) -> TrailingItems {
     let room = room.saturating_sub(usize::from(casting));
     let overflow = actions > room;
@@ -411,7 +415,7 @@ pub fn trailing_items(casting: bool, actions: usize, room: usize) -> TrailingIte
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FieldButtons {
     pub page: bool,
     pub split: bool,
@@ -441,7 +445,13 @@ pub struct FieldInputs {
 }
 
 pub fn field_buttons(inputs: &FieldInputs) -> FieldButtons {
-    let shown = inputs.hovered || inputs.mode == AddressBarButtons::Always;
+    buttons_for(
+        inputs,
+        inputs.hovered || inputs.mode == AddressBarButtons::Always,
+    )
+}
+
+fn buttons_for(inputs: &FieldInputs, shown: bool) -> FieldButtons {
     let quiet = !shown;
     FieldButtons {
         page: shown,
@@ -847,8 +857,7 @@ fn address(
     bar: &Bar,
     tab: &Tab,
     feed: &ToolbarFeed,
-    left: f32,
-    width: f32,
+    plan: &mut ToolbarPlan,
     in_split: bool,
     leading: bool,
     focus: Option<Msg>,
@@ -888,7 +897,18 @@ fn address(
     let hover_translate = on_hover && !inputs.translated;
     let hover_zoom = on_hover && !inputs.zoom_open;
     let mut overflow = PaneOverflow::default();
-    if in_split {
+    let pinned = plan.items.actions > 0 || plan.items.overflow;
+    let requested = if pinned {
+        buttons_for(&inputs, true)
+    } else {
+        shown
+    };
+    if pinned {
+        let extra = usize::from(show_capture) + 3 * usize::from(tools);
+        plan.reserve_field(row, badges.field_min(row), requested.count() + extra);
+    }
+    let width = plan.field_width;
+    if in_split || pinned {
         let mut room = width - badges.field_min(row);
         let mut reserve = |visible: bool, count: usize| {
             let needed = count as f32 * row.field_button;
@@ -900,21 +920,24 @@ fn address(
             }
         };
         show_capture = reserve(show_capture, 1);
+        if !in_split {
+            shown.site_controls = reserve(shown.site_controls, 1);
+        }
         shown.popups = reserve(shown.popups, 1);
-        overflow.popups = Some(inputs.popups > 0 && !shown.popups);
         shown.zoom = reserve(shown.zoom && !hover_zoom, 1);
         shown.translate = reserve(shown.translate && !hover_translate, 1);
         shown.reader = reserve(shown.reader && !hover_reader, 1);
         shown.open_in_app = reserve(shown.open_in_app, 1);
         tools = reserve(tools, 3);
-        if !reserve(true, 1) {
-            shown.site_controls = false;
-            overflow.site_controls = true;
-        }
+        let site_overflow = in_split && !reserve(true, 1);
+        shown.site_controls &= !site_overflow;
         shown.zoom |= reserve(hover_zoom && hovered && inputs.zoomed, 1);
         shown.translate |= reserve(hover_translate && hovered && inputs.translate_offered, 1);
         shown.reader |= reserve(hover_reader && hovered && inputs.reader_available, 1);
+        shown.split = reserve(shown.split, 1);
         shown.page = reserve(shown.page, 1);
+        overflow.buttons = Some(requested.hidden_by(shown, site_overflow));
+        overflow.tools = developer && !tools;
     }
     let emit = c.emit.clone();
     let window = c.window.id.clone();
@@ -977,7 +1000,7 @@ fn address(
             tab.id.clone(),
         ))
         .absolute()
-        .left(px(left))
+        .left(px(plan.field_left))
         .top(px(toolbar::url_field_top(row)))
         .w(px(width.max(0.0)))
         .h(px(row.field))
@@ -1314,7 +1337,17 @@ pub fn sidebar_field_extensions_shown(c: &Chrome, hovered: bool) -> bool {
         || crate::content::toolbar_extensions::drag_of(&c.window.id).is_some()
 }
 
-pub fn sidebar_field_has_accessories(c: &Chrome, room: f32) -> bool {
+pub(crate) fn sidebar_field_items(
+    row: &toolbar::ToolbarRow,
+    room: f32,
+    casting: bool,
+    actions: usize,
+) -> TrailingItems {
+    let slots = items_fitting(row, room).max(minimum_slots(casting, actions));
+    trailing_items(casting, actions, slots)
+}
+
+pub fn sidebar_field_has_accessories(c: &Chrome) -> bool {
     let Some(tab) = c.active else {
         return false;
     };
@@ -1323,11 +1356,7 @@ pub fn sidebar_field_has_accessories(c: &Chrome, room: f32) -> bool {
         &c.window.id,
         Some(&tab.id),
     );
-    let actions = feed.actions_of(&c.window.profile_id);
-    let casting = feed.casting.contains(&tab.id);
-    let row = &sidebar_field_row();
-    let limit = items_fitting(row, room);
-    trailing_items(casting && limit > 0, actions.len(), limit).count() > 0
+    feed.casting.contains(&tab.id) || !feed.actions_of(&c.window.profile_id).is_empty()
 }
 
 pub fn sidebar_field_accessories(
@@ -1352,8 +1381,7 @@ pub fn sidebar_field_accessories(
         .zip(tab)
         .is_some_and(|(feed, tab)| feed.casting.contains(&tab.id));
     let row = &sidebar_field_row();
-    let limit = items_fitting(row, room);
-    let items = trailing_items(casting && limit > 0, actions.len(), limit);
+    let items = sidebar_field_items(row, room, casting, actions.len());
     tab.filter(|_| items.count() > 0).map(|tab| {
         let bar = Bar {
             c,
@@ -1486,6 +1514,8 @@ fn trailing_row(
 }
 
 pub struct ToolbarPlan {
+    toggle_end: f32,
+    navigation_left: Option<f32>,
     pub items: TrailingItems,
     pub trailing: Trailing,
     pub field_left: f32,
@@ -1503,14 +1533,30 @@ pub fn plan(
     let field_left = breadcrumb_x(sidebar_toggle) - FIELD_TEXT_LEFT;
     let alone = trailing_layout(row, 0, card_radius);
     let room = card_width - field_left - FIELD_MIN_WIDTH - alone.items_right - alone.field_right;
-    let items = trailing_items(casting, actions, items_fitting(row, room.max(0.0)));
+    let needed = minimum_slots(casting, actions);
+    let end = card_width - trailing_layout(row, needed, card_radius).field_right;
+    let minimum = PaneBadges::default().field_min(row);
+    let mut slots = items_fitting(row, room);
+    if end >= minimum + row.button {
+        slots = slots.max(needed);
+    }
+    let items = trailing_items(casting, actions, slots);
     let trailing = trailing_layout(row, items.count(), card_radius);
-    ToolbarPlan {
+    let mut plan = ToolbarPlan {
+        toggle_end: if sidebar_toggle {
+            toolbar::ICON_CENTERS[0] + row.button / 2.0
+        } else {
+            0.0
+        },
+        navigation_left: None,
         items,
         trailing,
         field_left,
-        field_width: (card_width - field_left - trailing.field_right).max(0.0),
-    }
+        field_width: card_width - field_left - trailing.field_right,
+    };
+    plan.reserve_field(row, minimum, 1);
+    plan.field_width = plan.field_width.max(0.0);
+    plan
 }
 
 pub fn toolbar_update_fit(
@@ -1749,7 +1795,8 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
         shown_actions,
     );
     let mut split_room = split_trailing(row);
-    let mut folded = false;
+    let mut folded = plan.navigation_left.is_some();
+    sidebar_toggle &= plan.navigation_left != Some(0.0);
     let mut show_field = true;
     if pane.in_split {
         let minimum = badges.field_min(row);
@@ -1802,6 +1849,22 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
     });
     let focus = focus.flatten();
     let mut controls = div().absolute().left_0().top_0().bottom_0().w(px(width));
+    let mut overflow = PaneOverflow::default();
+    if let Some(shown) = tab.filter(|_| show_field && !is_new_tab_page(tab)) {
+        let (field, field_overflow) = address(
+            &bar,
+            shown,
+            feed,
+            &mut plan,
+            pane.in_split,
+            pane.owns_incognito,
+            focus.clone(),
+            extension_new_tab,
+        );
+        controls = controls.child(field);
+        overflow = field_overflow;
+        folded |= plan.navigation_left.is_some();
+    }
     if sidebar_toggle {
         let tip = crate::content::find_bar::with_shortcut(
             if tabs_shown { "Hide Tabs" } else { "Show Tabs" },
@@ -1878,22 +1941,10 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
         focus: focus.clone(),
     });
     controls = controls.children(reload);
-    let mut overflow = PaneOverflow::default();
-    if let Some(shown) = tab.filter(|_| show_field && !is_new_tab_page(tab)) {
-        let (field, field_overflow) = address(
-            &bar,
-            shown,
-            feed,
-            plan.field_left,
-            plan.field_width,
-            pane.in_split,
-            pane.owns_incognito,
-            focus,
-            extension_new_tab,
-        );
-        controls = controls.child(field);
-        overflow = field_overflow;
-    } else if show_field && shows_incognito_badge(c, pane.owns_incognito) {
+    if show_field
+        && (tab.is_none() || is_new_tab_page(tab))
+        && shows_incognito_badge(c, pane.owns_incognito)
+    {
         controls = controls.child(
             div()
                 .id("url-incognito")
@@ -1922,6 +1973,9 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
     }
     if let Some(shown) = tab.filter(|_| plan.items.count() > 0) {
         controls = controls.child(trailing(&bar, shown, actions, plan.items, plan.trailing));
+    }
+    if let (Some(shown), Some(left)) = (tab, plan.navigation_left) {
+        controls = controls.child(pane::navigation_button(&bar, shown, left, overflow));
     }
     if let Some(shown) = tab.filter(|_| pane.in_split && width > 0.0) {
         if folded {
@@ -2282,6 +2336,36 @@ mod tests {
         assert_eq!(one.field_right, 8.0 + 28.0 + 14.0 - 6.0);
         let three = trailing_layout(&toolbar::REGULAR, 3, 10.0);
         assert_eq!(three.items_width, 3.0 * 30.0 - 2.0);
+    }
+
+    #[test]
+    fn narrow_toolbars_keep_pinned_extensions_reachable() {
+        use ardia_theme::layout::{
+            DEFAULT_SIDEBAR_WIDTH, MIN_WINDOW_WIDTH, PAGE_FRAME_MAX, PageFrame,
+        };
+        let frame = PageFrame::default_window(f32::from(PAGE_FRAME_MAX));
+        let narrowest =
+            MIN_WINDOW_WIDTH - frame.docked_card_left(DEFAULT_SIDEBAR_WIDTH) - frame.inset;
+        for row in [&toolbar::REGULAR, &toolbar::COMPACT] {
+            for toggle in [true, false] {
+                for width in narrowest as usize..=400 {
+                    for cast in [false, true] {
+                        let one = plan(row, width as f32, frame.radius, toggle, cast, 1);
+                        assert_eq!(
+                            one.items.actions, 1,
+                            "{width} pt, toggle={toggle}, cast={cast}"
+                        );
+                        let many = plan(row, width as f32, frame.radius, toggle, cast, 10);
+                        assert!(many.items.overflow);
+                        assert_eq!(many.items.cast, cast);
+                        assert!(
+                            many.field_width
+                                >= PaneBadges::default().field_min(row) + row.field_button
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

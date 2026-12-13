@@ -823,7 +823,7 @@ fn capture(camera: bool, microphone: bool) -> MediaCapture {
     }
 }
 
-fn block_popup(b: &Browser, tab: &TabId) {
+pub(super) fn block_popup(b: &Browser, tab: &TabId) {
     use crate::site::model::{BlockedPopupItem, SitePage};
     b.host.set_site_page(
         tab.clone(),
