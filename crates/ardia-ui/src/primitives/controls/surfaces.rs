@@ -291,11 +291,17 @@ pub fn surface(glass: bool, radius: f32, p: &Palette) -> gpui::Div {
 
 pub type PagePanel = crate::content::web_slot::PageHoleShell<gpui::Stateful<gpui::Div>>;
 
-pub fn glass_panel(id: impl Into<ElementId>, glass: bool, radius: f32, p: &Palette) -> PagePanel {
+fn panel_shell(
+    id: impl Into<ElementId>,
+    glass: bool,
+    radius: f32,
+    p: &Palette,
+    occlude: bool,
+) -> PagePanel {
     let shell = div()
         .id(id)
         .relative()
-        .occlude()
+        .when(occlude, |this| this.occlude())
         .rounded(px(radius))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
@@ -323,6 +329,19 @@ pub fn glass_panel(id: impl Into<ElementId>, glass: bool, radius: f32, p: &Palet
             .children(popover_material(radius, p))
     };
     crate::content::web_slot::page_hole_shell(shell, radius)
+}
+
+pub fn glass_panel(id: impl Into<ElementId>, glass: bool, radius: f32, p: &Palette) -> PagePanel {
+    panel_shell(id, glass, radius, p, true)
+}
+
+pub fn hover_glass_panel(
+    id: impl Into<ElementId>,
+    glass: bool,
+    radius: f32,
+    p: &Palette,
+) -> PagePanel {
+    panel_shell(id, glass, radius, p, false)
 }
 
 pub fn popover(id: impl Into<ElementId>, glass: bool, width: f32, p: &Palette) -> PagePanel {

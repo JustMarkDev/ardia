@@ -1786,3 +1786,42 @@ test("the window app id rule rejects a hardcoded, missing or bundle app id", () 
   assert.deepEqual(unclassedWindows(titled("        app_id: Some(spec.class.app_id()),\n")), []);
   assert.deepEqual(unclassedWindows("fn pill() -> WindowOptions {\n    WindowOptions {\n        titlebar: None,\n        ..WindowOptions::default()\n    }\n}\n"), []);
 });
+
+function occludingHoverCardBodies(source) {
+  const code = maskLiterals(production(source));
+  return [...code.matchAll(/\b(?:glass_panel|popover)\s*\(|\.\s*occlude\s*\(/g)].map((m) => m[0].replace(/\s+/g, ""));
+}
+
+test("hover card bodies never occlude the hover_card shell that dismisses them on leave", () => {
+  const groupPanel = read(`${ui}/sidebar/group_list/panel.rs`);
+  assert.deepEqual(
+    occludingHoverCardBodies(groupPanel),
+    [],
+    "GroupPanel renders inside hover_card::card_shell, so an inner .occlude() or glass_panel() blocks card_hover and leaves the collapsed folder preview stuck on screen (#9302); use hover_glass_panel",
+  );
+  assert.match(
+    production(groupPanel),
+    /\bhover_glass_panel\s*\(/,
+    "GroupPanel renders its glass/fallback shell through hover_glass_panel",
+  );
+  const bodies = [
+    { path: `${ui}/media/mini_player.rs`, fn: "hover_player" },
+    { path: `${ui}/live/views.rs`, fn: "calendar_card" },
+  ];
+  for (const { path, fn } of bodies) {
+    const body = fnBodies(maskLiterals(production(read(path)))).find(({ name }) => name === fn)?.body;
+    assert.ok(body, `expected ${fn} in ${path}`);
+    assert.deepEqual(
+      occludingHoverCardBodies(body),
+      [],
+      `${path}#${fn} renders inside hover_card::card_for and must not occlude its parent's card_hover`,
+    );
+  }
+});
+
+test("the hover card occlusion rule rejects glass_panel, popover and .occlude inside a hover card body", () => {
+  assert.deepEqual(occludingHoverCardBodies('glass_panel("group-panel", p.glass, r, &p)'), ["glass_panel("]);
+  assert.deepEqual(occludingHoverCardBodies('popover("p", p.glass, w, &p)'), ["popover("]);
+  assert.deepEqual(occludingHoverCardBodies('div().occlude()'), [".occlude("]);
+  assert.deepEqual(occludingHoverCardBodies('hover_glass_panel("group-panel", p.glass, r, &p)'), []);
+});

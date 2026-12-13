@@ -228,3 +228,43 @@ fn a_calendar_preview_stays_reachable_across_the_top_of_the_next_tile(cx: &mut T
     visual.run_until_parked();
     assert_eq!(shown_tab(browser.window.as_str()), Some(calendar));
 }
+
+#[gpui::test]
+fn clicking_the_page_while_a_tab_hover_card_is_open_dismisses_it_immediately(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let tab = browser.new_tab(cx, "https://example.org/");
+    browser.settle_rows(cx);
+    let page = browser.bounds(cx, "page").expect("the page").center();
+    let row_selector: &'static str =
+        Box::leak(format!("tab-row:{}", tab.as_str()).into_boxed_str());
+    let row = browser.bounds(cx, row_selector).expect("the row");
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_move(row.center(), None, Modifiers::none());
+    visual.run_until_parked();
+    visual.simulate_mouse_move(
+        row.center() + point(px(2.), px(0.)),
+        None,
+        Modifiers::none(),
+    );
+    let mut waited = 0;
+    while visual.debug_bounds("tab-hover-card").is_none() {
+        visual.executor().advance_clock(Duration::from_millis(10));
+        visual.run_until_parked();
+        waited += 10;
+        assert!(waited < 2000, "the card shows once the pointer rests");
+    }
+    let window = browser.window.as_str().to_owned();
+    assert_eq!(shown_tab(&window), Some(tab));
+
+    visual.simulate_mouse_move(page, None, Modifiers::none());
+    visual.simulate_mouse_down(page, gpui::MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_up(page, gpui::MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(
+        shown_tab(&window),
+        None,
+        "clicking outside the tab hover card dismisses it right away"
+    );
+}
