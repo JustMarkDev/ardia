@@ -128,7 +128,9 @@ public final class LiveSettings: SettingsServices {
     return SyncSummary(
       isEnabled: coordinator.isEnabled,
       attention: Self.attention(coordinator.health),
-      statusText: Self.status(coordinator.health, pending: coordinator.pending),
+      statusText: coordinator.isHeldByLegacyInbox && coordinator.isEnabled
+        ? String(localized: "Sync paused. Ardia will retry pending history changes from before the update.")
+        : Self.status(coordinator.health, pending: coordinator.pending),
       hasOversized: false,
       deviceName: coordinator.deviceName,
       folderName: coordinator.pairing?.folderName,

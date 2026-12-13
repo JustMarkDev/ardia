@@ -74,6 +74,21 @@ nonisolated struct InboxLedger: Equatable, Sendable {
     handled.removeFirst(overflow)
   }
 
+  mutating func prepareRemovals(_ inbox: LegacyPhoneInbox, at file: URL) -> Bool {
+    let old = Set(handled.filter { $0.hasPrefix("removal:space:") || $0.hasPrefix("removal:everywhere|") })
+    guard !old.isEmpty else { return true }
+    var remaining = old
+    let matches = inbox.removals.filter { removal in
+      let key = Self.removal(removal.legacyIdentity)
+      return finishedDigest == nil ? remaining.remove(key) != nil : old.contains(key)
+    }
+    if let finishedDigest, finishedDigest != inbox.digest, !matches.isEmpty { return false }
+    handled.removeAll { old.contains($0) }
+    members.subtract(old)
+    remember(matches.map { Self.removal($0.identity) })
+    return save(to: file)
+  }
+
   static func tab(_ key: String) -> String { "tab:" + key }
   static func removal(_ identity: String) -> String { "removal:" + identity }
   static func share(_ id: UUID) -> String { "share:" + id.uuidString.lowercased() }
@@ -105,11 +120,16 @@ nonisolated struct LegacyReceivedTab: Hashable, Sendable {
 }
 
 nonisolated struct LegacyRemoval: Hashable, Sendable {
+  var entryId: Int64
   var profileSyncId: String?
   var urls: [String]
   var includesUnassigned: Bool
 
-  var identity: String {
+  var receipt: String { SHA256.hash(data: Data(identity.utf8)).hexText }
+
+  var identity: String { "entry:\(entryId)|\(legacyIdentity)" }
+
+  var legacyIdentity: String {
     let digest = SHA256.hash(data: Data(urls.sorted().joined(separator: "\n").utf8)).hexText
     let scope = profileSyncId.map { "space:" + $0 } ?? "everywhere"
     return "\(scope)|\(includesUnassigned ? 1 : 0)|\(digest)"
@@ -128,25 +148,28 @@ nonisolated struct LegacyPhoneInbox: Equatable, Sendable {
     return parse(data)
   }
 
-  static func parse(_ data: Data) -> LegacyPhoneInbox {
-    var inbox = LegacyPhoneInbox(digest: SHA256.hash(data: data).hexText)
-    guard !data.isEmpty, let value = try? JSONSerialization.jsonObject(with: data) else { return inbox }
+  static func parse(_ data: Data) -> LegacyPhoneInbox? {
+    guard !data.isEmpty, let value = try? JSONSerialization.jsonObject(with: data) else { return nil }
     let entries: [Any]
     var applied = Set<String>()
     if let list = value as? [Any] {
       entries = list
-    } else if let object = value as? [String: Any], let list = object["entries"] as? [Any] {
+    } else if let object = value as? [String: Any], object["v"] as? Int == 2, let list = object["entries"] as? [Any] {
       entries = list
-      applied = Set((object["applied"] as? [Any])?.compactMap { $0 as? String } ?? [])
+      if let keys = object["applied"] {
+        guard let keys = keys as? [String] else { return nil }
+        applied = Set(keys)
+      }
     } else {
-      return inbox
+      return nil
     }
+    var inbox = LegacyPhoneInbox(digest: SHA256.hash(data: data).hexText)
     var seen = Set<String>()
-    for case let entry as [String: Any] in entries {
-      guard entry["id"] is NSNumber, let tabs = entry["received"] as? [Any], let removals = entry["removals"] as? [Any] else { continue }
+    for raw in entries {
+      guard let entry = raw as? [String: Any], let entryId = entry["id"] as? Int64, let tabs = entry["received"] as? [Any], let removals = entry["removals"] as? [Any] else { return nil }
       let parsedTabs = tabs.compactMap(receivedTab)
-      let parsedRemovals = removals.compactMap(removal)
-      guard parsedTabs.count == tabs.count, parsedRemovals.count == removals.count else { continue }
+      let parsedRemovals = removals.compactMap { removal($0, entryId: entryId) }
+      guard parsedTabs.count == tabs.count, parsedRemovals.count == removals.count else { return nil }
       for received in parsedTabs where !applied.contains(received.key) && seen.insert(received.key).inserted {
         inbox.received.append(received)
       }
@@ -163,7 +186,7 @@ nonisolated struct LegacyPhoneInbox: Equatable, Sendable {
     return LegacyReceivedTab(key: key, url: url, title: title, fromDevice: fromDevice, fromDeviceId: fromDeviceId, profileSyncId: profile)
   }
 
-  private static func removal(_ value: Any) -> LegacyRemoval? {
+  private static func removal(_ value: Any, entryId: Int64) -> LegacyRemoval? {
     guard let removal = value as? [String: Any], let urls = removal["urls"] as? [String] else { return nil }
     let profile: String?
     switch removal["profileSyncId"] {
@@ -171,7 +194,8 @@ nonisolated struct LegacyPhoneInbox: Equatable, Sendable {
     case nil, is NSNull: profile = nil
     default: return nil
     }
-    return LegacyRemoval(profileSyncId: profile, urls: Array(Set(urls)).sorted(), includesUnassigned: (removal["includesUnassigned"] as? Bool) ?? false)
+    if let flag = removal["includesUnassigned"], !(flag is Bool) { return nil }
+    return LegacyRemoval(entryId: entryId, profileSyncId: profile, urls: Array(Set(urls)).sorted(), includesUnassigned: (removal["includesUnassigned"] as? Bool) ?? false)
   }
 }
 

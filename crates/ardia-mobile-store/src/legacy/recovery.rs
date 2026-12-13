@@ -43,6 +43,7 @@ fn fallback_since(db: &Database, scratch: &Path) -> StoreResult<Option<Baseline>
         visit_id: i64::MAX,
         visited: floor,
         preferences: None,
+        tab_ids: None,
     }))
 }
 

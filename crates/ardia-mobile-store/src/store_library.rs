@@ -2,11 +2,20 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use crate::{
-    SettingKey, SettingValue, Store, StoreEvent, StoreResult, TabsData, bookmarks, check_id,
-    downloads, history, legacy, outbox, rows, settings,
+    SettingKey, SettingValue, Store, StoreError, StoreEvent, StoreResult, TabsData, bookmarks,
+    check_id, downloads, history, legacy, outbox, rows, settings,
 };
 
 const MOST_LISTED_CHANGES: usize = 1000;
+const LEGACY_REMOVAL_PREFIX: &str = "legacy.expo.removal.";
+const RECEIPT_LENGTH: usize = 64;
+
+fn is_removal_receipt(receipt: &str) -> bool {
+    receipt.len() == RECEIPT_LENGTH
+        && receipt
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
 
 impl Store {
     pub fn record_visit(&self, visit: &history::VisitInput) -> StoreResult<Option<history::Visit>> {
@@ -108,6 +117,40 @@ impl Store {
             history::delete_urls(tx, &urls, space.as_ref().map(Option::as_deref))
         })?;
         self.emit(StoreEvent::HistoryChanged { change });
+        Ok(removed)
+    }
+
+    pub fn apply_legacy_removal(
+        &self,
+        urls: Vec<String>,
+        profile_sync_id: Option<String>,
+        includes_unassigned: bool,
+        receipt: &str,
+    ) -> StoreResult<u64> {
+        if !is_removal_receipt(receipt) {
+            return Err(StoreError::Invalid("legacy removal receipt"));
+        }
+        let key = format!("{LEGACY_REMOVAL_PREFIX}{receipt}");
+        let change = if profile_sync_id.is_none() && urls.len() <= MOST_LISTED_CHANGES {
+            history::HistoryChange::RemovedUrls { urls: urls.clone() }
+        } else {
+            history::HistoryChange::Reset
+        };
+        let removed = self.db.write(move |tx| {
+            if settings::read_meta(tx, &key)?.is_some() {
+                return Ok(0);
+            }
+            let mut removed =
+                history::delete_urls(tx, &urls, profile_sync_id.as_deref().map(Some))?;
+            if includes_unassigned && profile_sync_id.is_some() {
+                removed = removed.saturating_add(history::delete_urls(tx, &urls, Some(None))?);
+            }
+            settings::write_meta(tx, &key, &removed.to_string())?;
+            Ok(removed)
+        })?;
+        if removed > 0 {
+            self.emit(StoreEvent::HistoryChanged { change });
+        }
         Ok(removed)
     }
 

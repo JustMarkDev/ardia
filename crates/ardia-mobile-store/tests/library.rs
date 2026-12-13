@@ -444,3 +444,65 @@ fn a_visit_cursor_is_exclusive() {
         .unwrap();
     assert!(after.days.is_empty());
 }
+
+#[test]
+fn legacy_removals_keep_later_visits_across_reopen_even_if_nothing_matched() {
+    let page = "https://later.example/";
+    let receipt = "a".repeat(64);
+    for count in [0_u64, 1] {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = watched_store(dir.path());
+        if count == 1 {
+            store.record_visit(&visit(page, 10)).unwrap();
+        }
+        let apply = |s: &Store| s.apply_legacy_removal(vec![page.into()], None, false, &receipt);
+        assert_eq!(apply(&store).unwrap(), count);
+        store.record_visit(&visit(page, 20)).unwrap();
+        store.close().unwrap();
+        drop(store);
+        let (reopened, seen) = watched_store(dir.path());
+        assert_eq!(apply(&reopened).unwrap(), 0);
+        assert!(seen.lock().is_empty());
+        assert_eq!(reopened.history_page(None, "", 10).unwrap().len(), 1);
+        reopened.close().unwrap();
+    }
+}
+
+#[test]
+fn legacy_removals_are_scoped_and_roll_back_with_their_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, seen) = watched_store(dir.path());
+    let page = "https://gone.example/";
+    for space in [None, Some("home"), Some("work")] {
+        let mut input = visit(page, 10);
+        input.space_id = space.map(str::to_owned);
+        store.record_visit(&input).unwrap();
+    }
+    seen.lock().clear();
+    let apply = |include, receipt: &str| {
+        store.apply_legacy_removal(vec![page.into()], Some("home".into()), include, receipt)
+    };
+    assert!(apply(true, "bad").is_err());
+    let receipt = "a".repeat(64);
+    let side =
+        rusqlite::Connection::open(dir.path().join(ardia_mobile_store::DATABASE_FILE)).unwrap();
+    side.execute_batch(
+        "CREATE TRIGGER refuse_receipt BEFORE INSERT ON meta
+         WHEN NEW.key GLOB 'legacy.expo.removal.*'
+         BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+    )
+    .unwrap();
+    assert!(apply(true, &receipt).is_err());
+    assert!(seen.lock().is_empty());
+    assert_eq!(store.history_page(None, "", 10).unwrap().len(), 3);
+    side.execute_batch("DROP TRIGGER refuse_receipt;").unwrap();
+    assert_eq!(apply(false, &receipt).unwrap(), 1);
+    assert_eq!(apply(true, &"b".repeat(64)).unwrap(), 1);
+    let remaining = store.history_page(None, "", 10).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].space_id.as_deref(), Some("work"));
+    assert_eq!(
+        store.delete_history_urls(vec![page.into()], None).unwrap(),
+        1
+    );
+}

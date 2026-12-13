@@ -4,7 +4,7 @@ use std::path::Path;
 use base64::Engine as _;
 use rusqlite::{Connection, OpenFlags, params};
 
-use ardia_omnibox::safety::{LONGEST_TITLE, clamp_text, is_clean_id, is_clean_url};
+use ardia_omnibox::safety::{LONGEST_ID, LONGEST_TITLE, clamp_text, is_clean_id, is_clean_url};
 
 use super::{Baseline, ImportBatches, Phase, SHARE_KEY_PREFIX};
 use crate::history::{Transition, keeps_url};
@@ -13,6 +13,9 @@ use crate::tabs::{Tab, TabOrigin};
 
 const LONGEST_STATE: usize = 8 * 1024 * 1024;
 const MOST_SETTLED_SHARES: u16 = 10_000;
+const MOST_SEEN_TABS: u16 = 10_000;
+const UNSEEN_TAB: &str = "(?3 IS NULL OR (?4 IS NULL AND created > ?3) \
+     OR (?4 IS NOT NULL AND id NOT IN (SELECT value FROM json_each(?4))))";
 
 pub(super) enum Batch {
     Tabs(Vec<Tab>),
@@ -64,6 +67,12 @@ fn after_text(after: Option<&str>) -> &str {
 
 fn after_number(after: Option<&str>) -> i64 {
     after.and_then(|a| a.parse().ok()).unwrap_or(i64::MIN)
+}
+
+fn seen_tabs(since: Option<&Baseline>) -> Option<String> {
+    since
+        .and_then(|s| s.tab_ids.as_ref())
+        .and_then(|ids| serde_json::to_string(ids).ok())
 }
 
 type TabRow = (
@@ -143,32 +152,36 @@ fn read_tabs(
     let sql = format!(
         "SELECT id, url, title, created, lastActive, archivedAt, position, profileSyncId, faviconUrl, \
          themeColorHex, snapshotFileName, origin, receivedKey, receivedFromDevice, {pinned} FROM tabs \
-         WHERE id > ?1 AND (?3 IS NULL OR created > ?3) ORDER BY id LIMIT ?2"
+         WHERE id > ?1 AND {UNSEEN_TAB} ORDER BY id LIMIT ?2"
     );
     let mut statement = conn.prepare(&sql).ok()?;
     let created = since.map(|s| s.created);
+    let seen = seen_tabs(since);
     let mapped = statement
-        .query_map(params![after_text(after), limits.rows, created], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                (
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, Option<i64>>(3)?,
-                    row.get::<_, Option<i64>>(4)?,
-                    row.get::<_, Option<i64>>(5)?,
-                    row.get::<_, Option<f64>>(6)?,
-                    row.get::<_, Option<String>>(7)?,
-                    row.get::<_, Option<String>>(8)?,
-                    row.get::<_, Option<String>>(9)?,
-                    row.get::<_, Option<String>>(10)?,
-                    row.get::<_, Option<String>>(11)?,
-                    row.get::<_, Option<String>>(12)?,
-                    row.get::<_, Option<String>>(13)?,
-                    row.get::<_, Option<String>>(14)?,
-                ),
-            ))
-        })
+        .query_map(
+            params![after_text(after), limits.rows, created, seen],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    (
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<i64>>(3)?,
+                        row.get::<_, Option<i64>>(4)?,
+                        row.get::<_, Option<i64>>(5)?,
+                        row.get::<_, Option<f64>>(6)?,
+                        row.get::<_, Option<String>>(7)?,
+                        row.get::<_, Option<String>>(8)?,
+                        row.get::<_, Option<String>>(9)?,
+                        row.get::<_, Option<String>>(10)?,
+                        row.get::<_, Option<String>>(11)?,
+                        row.get::<_, Option<String>>(12)?,
+                        row.get::<_, Option<String>>(13)?,
+                        row.get::<_, Option<String>>(14)?,
+                    ),
+                ))
+            },
+        )
         .ok()?;
     let mut read = Read {
         batch: Batch::Tabs(Vec::new()),
@@ -219,14 +232,21 @@ fn read_states(
     since: Option<&Baseline>,
 ) -> Option<Read> {
     let sql = if since.is_some() {
-        "SELECT id, data FROM tab_state WHERE id > ?1 \
-         AND id IN (SELECT id FROM tabs WHERE created > ?3) ORDER BY id LIMIT ?2"
+        format!(
+            "SELECT id, data FROM tab_state WHERE id > ?1 \
+             AND id IN (SELECT id FROM tabs WHERE {UNSEEN_TAB}) ORDER BY id LIMIT ?2"
+        )
     } else {
-        "SELECT id, data FROM tab_state WHERE id > ?1 ORDER BY id LIMIT ?2"
+        "SELECT id, data FROM tab_state WHERE id > ?1 ORDER BY id LIMIT ?2".to_owned()
     };
-    let mut statement = conn.prepare(sql).ok()?;
+    let mut statement = conn.prepare(&sql).ok()?;
     let mut rows = match since {
-        Some(since) => statement.query(params![after_text(after), limits.rows, since.created]),
+        Some(since) => statement.query(params![
+            after_text(after),
+            limits.rows,
+            since.created,
+            seen_tabs(Some(since))
+        ]),
         None => statement.query(params![after_text(after), limits.rows]),
     }
     .ok()?;
@@ -464,12 +484,34 @@ fn known_preferences(conn: &Connection) -> BTreeMap<String, String> {
     known
 }
 
+fn tab_ids(conn: &Connection) -> Option<Vec<String>> {
+    if columns(conn, "tabs").is_empty() {
+        return Some(Vec::new());
+    }
+    let mut statement = conn
+        .prepare("SELECT id FROM tabs WHERE typeof(id) = 'text' AND length(CAST(id AS BLOB)) <= ?2 ORDER BY id LIMIT ?1")
+        .ok()?;
+    let ids = statement
+        .query_map(
+            params![
+                MOST_SEEN_TABS.saturating_add(1),
+                i64::try_from(LONGEST_ID).ok()?
+            ],
+            |row| row.get::<_, String>(0),
+        )
+        .ok()?
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    (ids.len() <= usize::from(MOST_SEEN_TABS)).then_some(ids)
+}
+
 pub(super) fn baseline_of(conn: &Connection) -> Baseline {
     Baseline {
         created: largest(conn, "tabs", "created"),
         visit_id: largest(conn, "visits", "id"),
         visited: largest(conn, "visits", "visitedAt"),
         preferences: Some(known_preferences(conn)),
+        tab_ids: tab_ids(conn),
     }
 }
 

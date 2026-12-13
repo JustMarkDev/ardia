@@ -95,6 +95,8 @@ struct Baseline {
     visited: i64,
     #[serde(default)]
     preferences: Option<BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tab_ids: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -467,6 +469,7 @@ pub fn import(
             visited: i64::MAX,
             visit_id: i64::MAX,
             preferences: None,
+            tab_ids: None,
         })?;
         db.write(move |tx| {
             write_meta(tx, IMPORT_MARKER, &carried)?;

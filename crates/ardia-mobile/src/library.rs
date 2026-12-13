@@ -144,6 +144,27 @@ impl History {
             .await
     }
 
+    pub async fn apply_legacy_removal(
+        &self,
+        urls: Vec<String>,
+        profile_sync_id: Option<String>,
+        includes_unassigned: bool,
+        receipt: String,
+    ) -> CoreResult<u64> {
+        let store = Arc::clone(&self.inner.store);
+        self.inner
+            .worker
+            .run(move || {
+                Ok(store.apply_legacy_removal(
+                    urls,
+                    profile_sync_id,
+                    includes_unassigned,
+                    &receipt,
+                )?)
+            })
+            .await
+    }
+
     pub async fn delete_visits(&self, ids: Vec<i64>) -> CoreResult<u64> {
         let store = Arc::clone(&self.inner.store);
         self.inner

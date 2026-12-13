@@ -477,3 +477,46 @@ fn a_closed_received_tab_is_not_reopened_by_expo() {
     store.import_legacy(&source, 200).unwrap();
     assert!(!tab_ids(data.path()).iter().any(|id| id == "REPLAY"));
 }
+
+#[test]
+fn an_expo_tab_created_no_later_than_the_newest_seen_one_still_comes_back() {
+    let data = tempfile::tempdir().unwrap();
+    let legacy = tempfile::tempdir().unwrap();
+    let source = legacy.path().join("browser.db");
+    expo_profile(&source);
+    imported_then_closed(data.path(), &source);
+    native(data.path())
+        .execute("DELETE FROM tabs WHERE id = 'OLD-2'", [])
+        .unwrap();
+    {
+        let expo = Connection::open(&source).unwrap();
+        expo_tab(&expo, "SAME-TIME", 3, None, None);
+        expo_tab(&expo, "SKEWED", 0, None, None);
+        expo.execute("INSERT INTO tab_state VALUES ('SKEWED', x'0404')", [])
+            .unwrap();
+    }
+    let store = open_store(data.path());
+    let ImportOutcome::Imported(report) = store.import_legacy(&source, 200).unwrap() else {
+        panic!("tabs Expo made at or before the newest seen time were hidden");
+    };
+    assert_eq!((report.tabs, report.states), (2, 1));
+    assert_eq!(
+        tab_ids(data.path()),
+        ["ARCH-1", "OLD-1", "SAME-TIME", "SKEWED"]
+    );
+    assert_eq!(store.load_tab_state("SKEWED").unwrap(), Some(vec![4, 4]));
+    store.close().unwrap();
+    native(data.path())
+        .execute("DELETE FROM tabs WHERE id = 'SKEWED'", [])
+        .unwrap();
+    expo_tab(&Connection::open(&source).unwrap(), "THIRD", 1, None, None);
+    let store = open_store(data.path());
+    let ImportOutcome::Imported(report) = store.import_legacy(&source, 300).unwrap() else {
+        panic!("the third Expo tab was hidden");
+    };
+    assert_eq!(report.tabs, 1);
+    assert_eq!(
+        tab_ids(data.path()),
+        ["ARCH-1", "OLD-1", "SAME-TIME", "THIRD"]
+    );
+}
