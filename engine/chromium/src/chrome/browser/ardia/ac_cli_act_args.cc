@@ -77,6 +77,91 @@ bool ReadStrictInt(const base::DictValue& args,
   return true;
 }
 
+bool ParseActPointValues(const base::Value* xv,
+                         const base::Value* yv,
+                         double max_coordinate,
+                         gfx::PointF* out,
+                         std::string* error) {
+  if (!xv || !yv || !(xv->is_int() || xv->is_double()) ||
+      !(yv->is_int() || yv->is_double())) {
+    *error = "x and y must be numbers";
+    return false;
+  }
+  const double x = xv->GetDouble();
+  const double y = yv->GetDouble();
+  if (!std::isfinite(x) || !std::isfinite(y) || std::abs(x) > max_coordinate ||
+      std::abs(y) > max_coordinate) {
+    *error = "that point is outside the page";
+    return false;
+  }
+  *out = gfx::PointF(static_cast<float>(x), static_cast<float>(y));
+  return true;
+}
+
+bool ReadActButton(const base::DictValue& args,
+                   std::string* out,
+                   std::string* error) {
+  const base::Value* bv = args.Find("button");
+  if (!bv) {
+    return true;
+  }
+  if (!bv->is_string() ||
+      (bv->GetString() != "left" && bv->GetString() != "right" &&
+       bv->GetString() != "middle")) {
+    *error = "button must be left, right or middle";
+    return false;
+  }
+  *out = bv->GetString();
+  return true;
+}
+
+bool ReadBatchPoints(const base::DictValue& args,
+                     std::vector<gfx::PointF>* out,
+                     std::string* error) {
+  const base::ListValue* list = args.FindList("points");
+  if (!list || list->empty()) {
+    *error = "points must be a non-empty list of 1 to 256 points";
+    return false;
+  }
+  if (list->size() > kMaxActBatchPoints) {
+    *error = "points can have at most 256 entries";
+    return false;
+  }
+  out->reserve(list->size());
+  for (const base::Value& entry : *list) {
+    const base::Value* xv = nullptr;
+    const base::Value* yv = nullptr;
+    if (const base::ListValue* pair = entry.GetIfList()) {
+      if (pair->size() != 2) {
+        *error = "each point must be [x, y] or {x, y} with finite coordinates";
+        return false;
+      }
+      xv = &(*pair)[0];
+      yv = &(*pair)[1];
+    } else if (const base::DictValue* dict = entry.GetIfDict()) {
+      if (dict->size() != 2) {
+        *error = "each point must be [x, y] or {x, y} with finite coordinates";
+        return false;
+      }
+      xv = dict->Find("x");
+      yv = dict->Find("y");
+      if (!xv || !yv) {
+        *error = "each point must be [x, y] or {x, y} with finite coordinates";
+        return false;
+      }
+    } else {
+      *error = "each point must be [x, y] or {x, y} with finite coordinates";
+      return false;
+    }
+    gfx::PointF point;
+    if (!ParseActPointValues(xv, yv, kMaxActBatchCoordinate, &point, error)) {
+      return false;
+    }
+    out->push_back(point);
+  }
+  return true;
+}
+
 bool ReadOptionalTarget(const base::DictValue& args,
                         ActArgs* out,
                         bool required,
@@ -98,19 +183,11 @@ bool ReadOptionalTarget(const base::DictValue& args,
     return false;
   }
   if (xv) {
-    if (!(xv->is_int() || xv->is_double()) ||
-        !(yv->is_int() || yv->is_double())) {
-      *error = "x and y must be numbers";
+    gfx::PointF point;
+    if (!ParseActPointValues(xv, yv, 1e6, &point, error)) {
       return false;
     }
-    const double x = xv->GetDouble();
-    const double y = yv->GetDouble();
-    if (!std::isfinite(x) || !std::isfinite(y) || std::abs(x) > 1e6 ||
-        std::abs(y) > 1e6) {
-      *error = "that point is outside the page";
-      return false;
-    }
-    out->point = gfx::PointF(x, y);
+    out->point = point;
   }
   if (!out->ref.empty() && out->point.has_value()) {
     *error = "give a ref or a point (x, y), not both";
@@ -177,12 +254,24 @@ const char* ActActionName(ActAction action) {
   switch (action) {
     case ActAction::kClick:
       return "click";
+    case ActAction::kClickBatch:
+      return "clickBatch";
     case ActAction::kType:
       return "type";
     case ActAction::kPress:
       return "press";
     case ActAction::kNavigate:
       return "navigate";
+  }
+  return "click";
+}
+
+const char* ActBatchModeName(ActBatchMode mode) {
+  switch (mode) {
+    case ActBatchMode::kClick:
+      return "click";
+    case ActBatchMode::kStroke:
+      return "stroke";
   }
   return "click";
 }
@@ -247,7 +336,7 @@ std::optional<ActArgs> ActArgsFromDict(const base::DictValue& args,
                                        std::string* error) {
   const std::string* action_name = args.FindString("action");
   if (!action_name) {
-    *error = "action must be click, type, press or navigate";
+    *error = "action must be click, clickBatch, type, press or navigate";
     return std::nullopt;
   }
   ActArgs out;
@@ -271,17 +360,9 @@ std::optional<ActArgs> ActArgsFromDict(const base::DictValue& args,
   if (*action_name == "click") {
     out.action = ActAction::kClick;
     if (!ReadOptionalTarget(args, &out, true, error) ||
-        !ReadStrictBool(args, "force", false, &out.force, error)) {
+        !ReadStrictBool(args, "force", false, &out.force, error) ||
+        !ReadActButton(args, &out.button, error)) {
       return std::nullopt;
-    }
-    if (const base::Value* bv = args.Find("button")) {
-      if (!bv->is_string() ||
-          (bv->GetString() != "left" && bv->GetString() != "right" &&
-           bv->GetString() != "middle")) {
-        *error = "button must be left, right or middle";
-        return std::nullopt;
-      }
-      out.button = bv->GetString();
     }
     std::optional<int> count;
     std::optional<int> mods;
@@ -291,6 +372,54 @@ std::optional<ActArgs> ActArgsFromDict(const base::DictValue& args,
     }
     if (count) out.click_count = *count;
     if (mods) out.modifiers = *mods;
+  } else if (*action_name == "clickBatch") {
+    out.action = ActAction::kClickBatch;
+    if (args.Find("ref") || args.Find("x") || args.Find("y")) {
+      *error = "clickBatch uses points, not ref or x/y";
+      return std::nullopt;
+    }
+    if (!ReadBatchPoints(args, &out.points, error) ||
+        !ReadStrictBool(args, "force", false, &out.force, error) ||
+        !ReadActButton(args, &out.button, error)) {
+      return std::nullopt;
+    }
+    if (const base::Value* mv = args.Find("mode")) {
+      if (!mv->is_string() ||
+          (mv->GetString() != "click" && mv->GetString() != "stroke")) {
+        *error = "mode must be click or stroke";
+        return std::nullopt;
+      }
+      out.batch_mode = mv->GetString() == "stroke" ? ActBatchMode::kStroke
+                                                   : ActBatchMode::kClick;
+    }
+    if (out.batch_mode == ActBatchMode::kStroke && out.points.size() < 2) {
+      *error = "stroke mode needs at least 2 points";
+      return std::nullopt;
+    }
+    std::optional<int> count;
+    std::optional<int> mods;
+    std::optional<int> delay;
+    if (!ReadStrictInt(args, "clickCount", 1, 3, &count, error) ||
+        !ReadStrictInt(args, "modifiers", 0, 15, &mods, error) ||
+        !ReadStrictInt(args, "delayMs", 0, kMaxActBatchDelayMs, &delay, error)) {
+      return std::nullopt;
+    }
+    if (count) {
+      if (out.batch_mode == ActBatchMode::kStroke && *count != 1) {
+        *error = "clickCount must be 1 in stroke mode";
+        return std::nullopt;
+      }
+      out.click_count = *count;
+    }
+    if (mods) out.modifiers = *mods;
+    if (delay) out.delay_ms = *delay;
+    if (out.delay_ms > 0 && out.points.size() > 1 &&
+        static_cast<int64_t>(out.delay_ms) *
+                static_cast<int64_t>(out.points.size() - 1) >
+            kMaxActBatchTotalDelayMs) {
+      *error = "total batch delay must be at most 30000 ms";
+      return std::nullopt;
+    }
   } else if (*action_name == "type") {
     out.action = ActAction::kType;
     if (!ReadOptionalTarget(args, &out, false, error) ||
@@ -351,7 +480,7 @@ std::optional<ActArgs> ActArgsFromDict(const base::DictValue& args,
     }
     out.url = parsed.spec();
   } else {
-    *error = "action must be click, type, press or navigate";
+    *error = "action must be click, clickBatch, type, press or navigate";
     return std::nullopt;
   }
 

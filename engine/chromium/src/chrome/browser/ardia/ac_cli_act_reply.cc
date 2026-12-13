@@ -2,6 +2,7 @@
 
 #include "chrome/browser/ardia/ac_cli_act.h"
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,6 +22,32 @@
 
 namespace ardia {
 namespace {
+
+constexpr base::TimeDelta kActOverhead = base::Seconds(8);
+constexpr base::TimeDelta kActMaxBudget = base::Seconds(65);
+
+int MouseButtonMask(std::string_view button) {
+  if (button == "right") return 2;
+  if (button == "middle") return 4;
+  return 1;
+}
+
+base::DictValue MouseEventParams(std::string_view type,
+                                 const gfx::PointF& point,
+                                 int modifiers,
+                                 std::optional<std::string_view> button,
+                                 std::optional<int> click_count,
+                                 std::optional<int> buttons) {
+  base::DictValue params;
+  params.Set("type", std::string(type));
+  params.Set("x", static_cast<double>(point.x()));
+  params.Set("y", static_cast<double>(point.y()));
+  params.Set("modifiers", modifiers);
+  if (button) params.Set("button", std::string(*button));
+  if (click_count) params.Set("clickCount", *click_count);
+  if (buttons) params.Set("buttons", *buttons);
+  return params;
+}
 
 base::DictValue EmptyDelta(const char* kind) {
   base::DictValue out;
@@ -91,6 +118,18 @@ bool KeyNeedsCharEvent(std::string_view key, int modifiers) {
     return false;
   }
   return key == "Enter" || IsSingleUnicodeCodepoint(key);
+}
+
+std::optional<std::string> ActRefusal(content::WebContents* contents,
+                                      const ActArgs& args) {
+  if (std::optional<std::string> refused =
+          CliReadRefusal(contents, args.allow_file_pages)) {
+    return refused;
+  }
+  if (args.action == ActAction::kClickBatch && CliAnyFrameRefused(contents)) {
+    return std::string("a frame in this tab can't be used");
+  }
+  return std::nullopt;
 }
 
 std::optional<std::string> FocusedFrameRefusal(content::WebContents* contents,
@@ -239,6 +278,124 @@ std::deque<base::DictValue> BuildActPressKeys(std::string_view key,
   }
   keys.push_back(KeyEventParams("keyUp", key, code, modifiers));
   return keys;
+}
+
+bool ActInputTracker::Delivered() const {
+  return stage == Stage::kDelivered || stage == Stage::kFinalAfterDelivered ||
+         stage == Stage::kComplete;
+}
+
+void ActInputTracker::MarkDispatched(bool final_event) {
+  const bool had_delivered = Delivered();
+  if (final_event) {
+    stage = had_delivered ? Stage::kFinalAfterDelivered
+                          : Stage::kFinalOnlyDispatched;
+  } else if (!had_delivered) {
+    stage = Stage::kDispatched;
+  }
+}
+
+void ActInputTracker::MarkFailed() {
+  if (stage == Stage::kFinalAfterDelivered) {
+    stage = Stage::kDelivered;
+  } else if (stage != Stage::kDelivered) {
+    stage = Stage::kNone;
+  }
+}
+
+ActInputTracker::DialogEffect ActInputTracker::OnDialog(bool acting) {
+  if (!acting) {
+    return Delivered() ? DialogEffect::kCompleted : DialogEffect::kNotDelivered;
+  }
+  if (stage == Stage::kFinalOnlyDispatched ||
+      stage == Stage::kFinalAfterDelivered) {
+    stage = Stage::kComplete;
+    return DialogEffect::kCompleted;
+  }
+  if (stage == Stage::kDispatched || stage == Stage::kDelivered) {
+    stage = Stage::kDelivered;
+    return DialogEffect::kInterrupted;
+  }
+  return DialogEffect::kNotDelivered;
+}
+
+std::deque<ActBatchStep> BuildActClickBatchSteps(const ActArgs& args) {
+  std::deque<ActBatchStep> steps;
+  const int mask = MouseButtonMask(args.button);
+  const bool has_delay = args.delay_ms > 0;
+  if (args.batch_mode == ActBatchMode::kClick) {
+    for (size_t i = 0; i < args.points.size(); ++i) {
+      const gfx::PointF& point = args.points[i];
+      steps.push_back({MouseEventParams("mouseMoved", point, args.modifiers,
+                                        std::nullopt, std::nullopt,
+                                        std::nullopt),
+                       point, has_delay && i > 0, false, false, false});
+      for (int c = 1; c <= args.click_count; ++c) {
+        steps.push_back({MouseEventParams("mousePressed", point, args.modifiers,
+                                          args.button, c, mask),
+                         point, false, false, true, false});
+        steps.push_back({MouseEventParams("mouseReleased", point,
+                                          args.modifiers, args.button, c, 0),
+                         point, false, c == args.click_count, false, true});
+      }
+    }
+    return steps;
+  }
+  const gfx::PointF& start = args.points.front();
+  steps.push_back({MouseEventParams("mouseMoved", start, args.modifiers,
+                                    std::nullopt, std::nullopt, std::nullopt),
+                   start, false, false, false, false});
+  steps.push_back({MouseEventParams("mousePressed", start, args.modifiers,
+                                    args.button, 1, mask),
+                   start, false, true, true, false});
+  for (size_t i = 1; i < args.points.size(); ++i) {
+    const bool is_last = i + 1 == args.points.size();
+    steps.push_back({MouseEventParams("mouseMoved", args.points[i],
+                                      args.modifiers, std::nullopt,
+                                      std::nullopt, mask),
+                     args.points[i], has_delay, !is_last, false, false});
+  }
+  const gfx::PointF& end = args.points.back();
+  steps.push_back({MouseEventParams("mouseReleased", end, args.modifiers,
+                                    args.button, 1, 0),
+                   end, false, true, false, true});
+  return steps;
+}
+
+base::DictValue BuildActBatchReleaseParams(const ActArgs& args,
+                                           const gfx::PointF& point) {
+  return MouseEventParams("mouseReleased", point, args.modifiers, args.button,
+                          1, 0);
+}
+
+base::DictValue BuildActBatchDetails(const ActArgs& args, size_t completed) {
+  base::DictValue details;
+  details.Set("mode", ActBatchModeName(args.batch_mode));
+  details.Set("count", static_cast<int>(args.points.size()));
+  details.Set("completed", static_cast<int>(completed));
+  return details;
+}
+
+base::DictValue BuildActReasonDetails(const ActArgs& args,
+                                      size_t batch_completed,
+                                      const std::string& reason) {
+  base::DictValue details = args.action == ActAction::kClickBatch
+                                ? BuildActBatchDetails(args, batch_completed)
+                                : base::DictValue();
+  details.Set("reason", ClippedUtf8(reason, 200));
+  return details;
+}
+
+base::TimeDelta ComputeActBudget(const ActArgs& args) {
+  base::TimeDelta batch_delay;
+  if (args.action == ActAction::kClickBatch && args.delay_ms > 0 &&
+      args.points.size() > 1) {
+    batch_delay = base::Milliseconds(
+        static_cast<int64_t>(args.delay_ms) *
+        static_cast<int64_t>(args.points.size() - 1));
+  }
+  return std::min(args.settle_args.timeout + kActOverhead + batch_delay,
+                  kActMaxBudget);
 }
 
 base::expected<base::DictValue, std::string> BuildFinalActOutcome(

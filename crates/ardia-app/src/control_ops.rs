@@ -38,6 +38,7 @@ pub mod splits;
 pub mod stacks;
 pub mod sync;
 pub mod tab_engine;
+pub mod tab_engine_act;
 pub mod table;
 pub mod targets;
 pub mod trace;

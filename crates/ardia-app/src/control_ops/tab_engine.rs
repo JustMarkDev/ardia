@@ -6,6 +6,8 @@ use serde_json::{Map, Value, json};
 
 use super::redact::{redact_text, redact_url};
 use super::source_maps::safe_whole;
+pub use super::tab_engine_act::checked_act_params;
+use super::tab_engine_act::{ACT_KEYS, ACT_WHOLE_KEYS, act_params};
 use super::table::{Done, Run, SocketMethod};
 use super::targets::{Serving, tab_of};
 use crate::coordinator::AppCoordinator;
@@ -21,7 +23,7 @@ pub const INPUT_ACTIONS: [&str; 8] = [
 ];
 const INPUT_BUTTONS: [&str; 2] = ["left", "middle"];
 const INPUT_MODIFIERS: [&str; 4] = ["shift", "control", "alt", "meta"];
-const MAX_COORDINATE: f64 = 100_000.0;
+pub(super) const MAX_COORDINATE: f64 = 100_000.0;
 const MAX_WHEEL_DELTA: f64 = 10_000.0;
 const MAX_TEXT_LENGTH: usize = 4096;
 const MAX_KEY_LENGTH: usize = 32;
@@ -281,39 +283,7 @@ const WAIT_SETTLED: Forward = Forward {
 const ACT: Forward = Forward {
     method: "tabs.act",
     engine_call: "ac_cli_act",
-    keys: &[
-        "action",
-        "ref",
-        "x",
-        "y",
-        "force",
-        "button",
-        "clickCount",
-        "modifiers",
-        "text",
-        "clear",
-        "submit",
-        "key",
-        "code",
-        "url",
-        "settle",
-        "timeoutMs",
-        "quietMs",
-        "longRequestMs",
-        "maxInflight",
-        "idle",
-        "frame",
-        "observePage",
-        "sinceGen",
-        "maxRefs",
-        "maxTextBytes",
-        "maxDeltaBytes",
-        "interactiveOnly",
-        "wholePage",
-        "occlusion",
-        "consoleLimit",
-        "networkLimit",
-    ],
+    keys: ACT_KEYS,
 };
 
 pub fn redact_network_delta(mut value: Value) -> Value {
@@ -574,45 +544,6 @@ fn screenshot(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     );
 }
 
-pub fn checked_act_params(params: &Value) -> Result<(), ControlError> {
-    let action = params
-        .get("action")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let (has_ref, has_x, has_y) = (
-        params.get("ref").is_some(),
-        params.get("x").is_some(),
-        params.get("y").is_some(),
-    );
-    if has_x != has_y || (has_ref && has_x) {
-        return Err(bad("Give a ref, or a point as x and y, not both."));
-    }
-    match action {
-        "click" if !has_ref && !has_x => Err(bad("click needs a ref or a point as x and y.")),
-        "type" if params.get("text").and_then(Value::as_str).is_none() => {
-            Err(bad("type needs text."))
-        }
-        "press"
-            if params
-                .get("key")
-                .and_then(Value::as_str)
-                .is_none_or(str::is_empty) =>
-        {
-            Err(bad("press needs key."))
-        }
-        "navigate"
-            if params
-                .get("url")
-                .and_then(Value::as_str)
-                .is_none_or(str::is_empty) =>
-        {
-            Err(bad("navigate needs url."))
-        }
-        "click" | "type" | "press" | "navigate" => Ok(()),
-        _ => Err(bad("action must be click, type, press or navigate.")),
-    }
-}
-
 fn act_as(c: &AppCoordinator, connection: u64, mut params: Value, done: Done, reader: PageReader) {
     let state = c.store().snapshot();
     if let Err(problem) = tab_of(&state, params.get("tab")) {
@@ -630,20 +561,7 @@ fn act_as(c: &AppCoordinator, connection: u64, mut params: Value, done: Done, re
     {
         return done(Err(ControlError::new("refused", PLUGIN_LOCAL_PAGE)));
     }
-    for key in [
-        "clickCount",
-        "modifiers",
-        "timeoutMs",
-        "quietMs",
-        "longRequestMs",
-        "maxInflight",
-        "sinceGen",
-        "maxRefs",
-        "maxTextBytes",
-        "maxDeltaBytes",
-        "consoleLimit",
-        "networkLimit",
-    ] {
+    for key in ACT_WHOLE_KEYS {
         if let Some(n) = safe_whole(params.get(key)) {
             params[key] = json!(n);
         }
@@ -1329,19 +1247,19 @@ fn input(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     });
 }
 
-fn tab_param() -> Value {
+pub(super) fn tab_param() -> Value {
     json!({ "type": "string", "description": "A tab id from windows or tabs.list" })
 }
 
-fn int(description: &str, minimum: i64, maximum: i64) -> Value {
+pub(super) fn int(description: &str, minimum: i64, maximum: i64) -> Value {
     json!({ "type": "integer", "description": description, "minimum": minimum, "maximum": maximum })
 }
 
-fn flag(description: &str) -> Value {
+pub(super) fn flag(description: &str) -> Value {
     json!({ "type": "boolean", "description": description })
 }
 
-fn coord() -> Value {
+pub(super) fn coord() -> Value {
     json!({ "type": "number", "minimum": -100000, "maximum": 100000 })
 }
 
@@ -1360,7 +1278,7 @@ fn target_props(props: &mut Map<String, Value>) {
     );
 }
 
-fn object(props: Map<String, Value>, required: &[&str]) -> Value {
+pub(super) fn object(props: Map<String, Value>, required: &[&str]) -> Value {
     json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false })
 }
 
@@ -1435,147 +1353,6 @@ fn network_delta_params() -> Value {
     );
     p.insert("limit".into(), int("At most this many entries", 1, 200));
     object(p, &["tab"])
-}
-
-fn act_params() -> Value {
-    let mut p = Map::new();
-    p.insert("tab".into(), tab_param());
-    p.insert(
-        "action".into(),
-        json!({ "type": "string", "enum": ["click", "type", "press", "navigate"], "description": "Action to perform atomically before settling and observing" }),
-    );
-    p.insert(
-        "ref".into(),
-        json!({ "type": "string", "pattern": "^@?e[0-9]{1,9}$", "description": "A ref from tabs.snapshot (e12 or @e12)" }),
-    );
-    p.insert("x".into(), coord());
-    p.insert("y".into(), coord());
-    p.insert(
-        "force".into(),
-        flag("Click even when something covers the element"),
-    );
-    p.insert(
-        "button".into(),
-        json!({ "type": "string", "enum": ["left", "right", "middle"], "description": "Which button for click (default left)" }),
-    );
-    p.insert("clickCount".into(), int("1, 2 or 3 for click", 1, 3));
-    p.insert(
-        "modifiers".into(),
-        int(
-            "Alt 1, Ctrl 2, Meta/Command 4, Shift 8, added together",
-            0,
-            15,
-        ),
-    );
-    p.insert(
-        "text".into(),
-        json!({ "type": "string", "description": "Text to insert for type (at most 4096 bytes)" }),
-    );
-    p.insert(
-        "clear".into(),
-        flag("Select all and clear before typing (type only)"),
-    );
-    p.insert(
-        "submit".into(),
-        flag("Press Enter after typing (type only)"),
-    );
-    p.insert(
-        "key".into(),
-        json!({ "type": "string", "description": "Key name or character for press (Enter, Tab, Escape, a...)" }),
-    );
-    p.insert(
-        "code".into(),
-        json!({ "type": "string", "description": "Optional DOM key code for press (Enter, KeyA...)" }),
-    );
-    p.insert(
-        "url".into(),
-        json!({ "type": "string", "description": "Destination URL for navigate" }),
-    );
-    p.insert(
-        "settle".into(),
-        flag("Wait for settle quiescence after the action (default true)"),
-    );
-    p.insert(
-        "timeoutMs".into(),
-        int("Settle timeout in ms (default 5000)", 100, 60000),
-    );
-    p.insert(
-        "quietMs".into(),
-        int("Network quiet window in ms (default 250)", 0, 5000),
-    );
-    p.insert(
-        "longRequestMs".into(),
-        int(
-            "Requests longer than this don't hold settle (default 10000)",
-            500,
-            60000,
-        ),
-    );
-    p.insert(
-        "maxInflight".into(),
-        int(
-            "Requests that may still run during settle (default 0)",
-            0,
-            16,
-        ),
-    );
-    p.insert(
-        "idle".into(),
-        flag("Wait for main-thread idle during settle (default true)"),
-    );
-    p.insert(
-        "frame".into(),
-        flag("Wait for next frame commit during settle (default true)"),
-    );
-    p.insert(
-        "observePage".into(),
-        flag("Compute pageDelta after settling (default true)"),
-    );
-    p.insert(
-        "sinceGen".into(),
-        int(
-            "Baseline snapshotGen for pageDelta",
-            0,
-            9_007_199_254_740_991,
-        ),
-    );
-    p.insert(
-        "maxRefs".into(),
-        int("Max refs to read for pageDelta (default 400)", 1, 2000),
-    );
-    p.insert(
-        "maxTextBytes".into(),
-        int("Max text bytes for pageDelta (default 65536)", 1024, 524288),
-    );
-    p.insert(
-        "maxDeltaBytes".into(),
-        int(
-            "Max serialized pageDelta bytes (default 131072)",
-            4096,
-            262144,
-        ),
-    );
-    p.insert(
-        "interactiveOnly".into(),
-        flag("Only diff interactive elements in pageDelta"),
-    );
-    p.insert(
-        "wholePage".into(),
-        flag("Diff whole page even when a modal dialog is open"),
-    );
-    p.insert(
-        "occlusion".into(),
-        flag("Run occlusion checks during pageDelta (default false)"),
-    );
-    p.insert(
-        "consoleLimit".into(),
-        int("Max consoleDelta entries to return (default 50)", 1, 200),
-    );
-    p.insert(
-        "networkLimit".into(),
-        int("Max networkDelta entries to return (default 50)", 1, 200),
-    );
-    object(p, &["tab", "action"])
 }
 
 fn wait_params() -> Value {
@@ -1845,7 +1622,7 @@ pub const METHODS: &[SocketMethod] = &[
     SocketMethod {
         name: "tabs.act",
         mutates: true,
-        description: "Atomically run one action (click, type, press or navigate), wait for settle quiescence and presentation, and return consoleDelta, networkDelta, jsDialog and pageDelta captured from before-action watermarks in one round trip",
+        description: "Atomically run one action (click, clickBatch, type, press or navigate), wait for settle quiescence and presentation, and return consoleDelta, networkDelta, jsDialog and pageDelta captured from before-action watermarks in one round trip",
         params: act_params,
         result: "{tab, ok, action, inputDelivered, presented, url, title, navigated, navigatedUrl, jsDialog, details?, settle?, consoleDelta, networkDelta, pageDelta}",
         run: Run::Later(act),
@@ -2022,10 +1799,48 @@ mod tests {
             checked_act_params(&json!({ "action": "navigate", "url": "https://example.com/" }))
                 .is_ok()
         );
+        assert!(
+            checked_act_params(&json!({
+                "action": "clickBatch",
+                "points": [[10, 20], { "x": 30.5, "y": 40.5 }],
+                "mode": "click",
+                "clickCount": 2,
+                "delayMs": 25
+            }))
+            .is_ok()
+        );
+        assert!(
+            checked_act_params(&json!({
+                "action": "clickBatch",
+                "points": [[0, 0], [10, 10], [20, 20]],
+                "mode": "stroke",
+                "button": "left",
+                "delayMs": 0
+            }))
+            .is_ok()
+        );
+        let too_many_points: Vec<Value> = (0..257).map(|i| json!([i, i])).collect();
+        let over_delay_points: Vec<Value> = (0..32).map(|i| json!([i, i])).collect();
         for bad_req in [
             json!({ "action": "click" }),
             json!({ "action": "click", "ref": "e1", "x": 1, "y": 2 }),
             json!({ "action": "click", "x": 1 }),
+            json!({ "action": "clickBatch" }),
+            json!({ "action": "clickBatch", "points": [] }),
+            json!({ "action": "clickBatch", "points": too_many_points }),
+            json!({ "action": "clickBatch", "points": [[10]] }),
+            json!({ "action": "clickBatch", "points": [{ "x": 10 }] }),
+            json!({ "action": "clickBatch", "points": [{ "x": 10, "y": 20, "z": 30 }] }),
+            json!({ "action": "clickBatch", "points": [[100_001, 10]] }),
+            json!({ "action": "clickBatch", "points": [[10, 20]], "mode": "stroke" }),
+            json!({ "action": "clickBatch", "points": [[10, 20], [30, 40]], "mode": "drag" }),
+            json!({ "action": "clickBatch", "points": [[10, 20], [30, 40]], "mode": "stroke", "clickCount": 2 }),
+            json!({ "action": "clickBatch", "points": [[10, 20]], "modifiers": 16 }),
+            json!({ "action": "clickBatch", "points": [[10, 20]], "modifiers": -1 }),
+            json!({ "action": "clickBatch", "points": [[10, 20]], "delayMs": 1001 }),
+            json!({ "action": "clickBatch", "points": [[10, 20]], "delayMs": -1 }),
+            json!({ "action": "clickBatch", "points": over_delay_points, "delayMs": 1000 }),
+            json!({ "action": "clickBatch", "points": [[10, 20]], "ref": "e1" }),
             json!({ "action": "type" }),
             json!({ "action": "press", "key": "" }),
             json!({ "action": "navigate", "url": "" }),

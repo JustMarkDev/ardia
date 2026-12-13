@@ -106,7 +106,20 @@ bool CliFrameRefused(content::RenderFrameHost* frame) {
   return false;
 }
 
-bool CliAnyFrameRefused(content::WebContents*) { return false; }
+bool CliAnyFrameRefused(content::WebContents* contents) {
+  if (!contents || contents->IsBeingDestroyed()) return false;
+  content::RenderFrameHost* main = contents->GetPrimaryMainFrame();
+  if (!main) return false;
+  bool refused = false;
+  main->ForEachRenderFrameHostWithAction([&](content::RenderFrameHost* f) {
+    if (CliFrameRefused(f)) {
+      refused = true;
+      return content::RenderFrameHost::FrameIterationAction::kStop;
+    }
+    return content::RenderFrameHost::FrameIterationAction::kContinue;
+  });
+  return refused;
+}
 
 bool CliShowsLocalFile(content::WebContents* contents) {
   if (!contents || contents->IsBeingDestroyed()) return false;

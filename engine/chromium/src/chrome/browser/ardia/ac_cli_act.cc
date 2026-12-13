@@ -32,9 +32,7 @@ namespace {
 
 constexpr base::TimeDelta kActPresentationCap = base::Milliseconds(500);
 constexpr base::TimeDelta kActArmCap = base::Seconds(3);
-constexpr base::TimeDelta kActOverhead = base::Seconds(8);
 constexpr base::TimeDelta kActTailReserve = base::Seconds(2);
-constexpr base::TimeDelta kActMaxBudget = base::Seconds(65);
 
 std::set<content::WebContents*>& ActiveActTabs() {
   static std::set<content::WebContents*> active;
@@ -53,8 +51,9 @@ class ActOp : public content::WebContentsObserver {
         base::BindOnce(&ActOp::Fail, weak, std::string("cancelled")));
   }
 
-  void WebContentsDestroyed() override { Fail("the tab closed"); }
+  void WebContentsDestroyed() override { tab_gone_ = true; Fail("the tab closed"); }
   void PrimaryMainFrameRenderProcessGone(base::TerminationStatus) override {
+    tab_gone_ = true;
     Fail("the page's process went away");
   }
 
@@ -65,47 +64,50 @@ class ActOp : public content::WebContentsObserver {
 
  private:
   enum class Phase { kArming, kActing, kSettling, kPresenting, kObserving, kDone };
-  enum class InputStage {
-    kNone,
-    kDispatched,
-    kDelivered,
-    kFinalOnlyDispatched,
-    kFinalAfterDelivered,
-    kComplete,
-  };
 
   ActOp(content::WebContents* contents, ActArgs args, ActDone done)
       : content::WebContentsObserver(contents),
         args_(std::move(args)),
         done_(std::move(done)) {}
 
-  bool InputDelivered() const {
-    return input_stage_ == InputStage::kDelivered ||
-           input_stage_ == InputStage::kFinalAfterDelivered ||
-           input_stage_ == InputStage::kComplete;
+  bool Refused() {
+    auto refused = ActRefusal(web_contents(), args_);
+    if (refused) Fail(*refused);
+    return refused.has_value();
   }
 
-  void MarkDispatched(bool final_event) {
-    const bool had_delivered = InputDelivered();
-    if (final_event) {
-      input_stage_ = had_delivered ? InputStage::kFinalAfterDelivered
-                                   : InputStage::kFinalOnlyDispatched;
-    } else if (!had_delivered) {
-      input_stage_ = InputStage::kDispatched;
+  bool FocusedRefused() {
+    auto refused = FocusedFrameRefusal(web_contents(), args_.allow_file_pages);
+    if (refused) Fail(*refused);
+    return refused.has_value();
+  }
+
+  void ReleaseBatchButtonIfNeeded() {
+    if (!batch_button_down_) return;
+    batch_button_down_ = false;
+    content::WebContents* contents = web_contents();
+    if (!cdp_ || js_dialog_.has_value() || tab_gone_ || !contents ||
+        contents->IsBeingDestroyed() || ActRefusal(contents, args_).has_value()) {
+      return;
     }
+    cdp_->Send("Input.dispatchMouseEvent",
+               BuildActBatchReleaseParams(args_, batch_last_point_),
+               base::BindOnce([](CdpResult) {}));
+  }
+
+  void StopSteps() {
+    queued_keys_.clear();
+    batch_steps_.clear();
+    step_timer_.Stop();
   }
 
   void ReleaseTabLock() {
-    if (locked_tab_) {
-      ActiveActTabs().erase(locked_tab_);
-      locked_tab_ = nullptr;
-    }
+    if (!locked_tab_) return;
+    ActiveActTabs().erase(locked_tab_);
+    locked_tab_ = nullptr;
   }
 
-  void CancelChild() {
-    ++child_epoch_;
-    cancel_child_.RunAndReset();
-  }
+  void CancelChild() { ++child_epoch_; cancel_child_.RunAndReset(); }
 
   void CancelSettle() {
     ++settle_epoch_;
@@ -114,19 +116,14 @@ class ActOp : public content::WebContentsObserver {
   }
 
   void InstallChild(uint64_t epoch, base::ScopedClosureRunner runner) {
-    if (phase_ != Phase::kDone && child_epoch_ == epoch) {
-      cancel_child_ = std::move(runner);
-    } else {
-      std::ignore = runner.Release();
-    }
+    if (phase_ != Phase::kDone && child_epoch_ == epoch) cancel_child_ = std::move(runner);
+    else std::ignore = runner.Release();
   }
 
   void Begin() {
     ++CliCounts().acts;
     content::WebContents* contents = web_contents();
-    if (auto refused = CliReadRefusal(contents, args_.allow_file_pages)) {
-      return Fail(*refused);
-    }
+    if (Refused()) return;
     if (ActiveActTabs().contains(contents)) {
       return Fail("another tabs.act is already running on this tab");
     }
@@ -142,10 +139,8 @@ class ActOp : public content::WebContentsObserver {
                                       weak_factory_.GetWeakPtr()));
     drawing_ = contents->IncrementCapturerCount(gfx::Size(), true, false, false);
     settle_timeout_ = args_.settle_args.timeout;
-    const base::TimeTicks now = base::TimeTicks::Now();
-    const base::TimeDelta budget =
-        std::min(settle_timeout_ + kActOverhead, kActMaxBudget);
-    total_deadline_ = now + budget;
+    const base::TimeDelta budget = ComputeActBudget(args_);
+    total_deadline_ = base::TimeTicks::Now() + budget;
     deadline_.Start(
         FROM_HERE, budget,
         base::BindOnce(&ActOp::Fail, base::Unretained(this),
@@ -168,11 +163,8 @@ class ActOp : public content::WebContentsObserver {
       base::ScopedClosureRunner runner = StartSettleOpCallback(
           contents, std::move(settle_args),
           base::BindOnce(&ActOp::OnSettled, weak_factory_.GetWeakPtr(), epoch));
-      if (phase_ != Phase::kDone && settle_epoch_ == epoch) {
-        cancel_settle_ = std::move(runner);
-      } else {
-        std::ignore = runner.Release();
-      }
+      if (phase_ != Phase::kDone && settle_epoch_ == epoch) cancel_settle_ = std::move(runner);
+      else std::ignore = runner.Release();
       if (phase_ == Phase::kDone) return;
       if (!settle_armed_) {
         step_timer_.Start(
@@ -184,11 +176,7 @@ class ActOp : public content::WebContentsObserver {
                base::BindOnce(&ActOp::OnPageEnabled, weak_factory_.GetWeakPtr()));
   }
 
-  void PolicyChanged() {
-    if (auto refused = CliReadRefusal(web_contents(), args_.allow_file_pages)) {
-      Fail(*refused);
-    }
-  }
+  void PolicyChanged() { Refused(); }
 
   void OnPageEnabled(CdpResult) {
     if (phase_ != Phase::kArming) return;
@@ -204,61 +192,96 @@ class ActOp : public content::WebContentsObserver {
   }
 
   void MaybeDispatch() {
-    if (phase_ != Phase::kArming || !page_enabled_ ||
-        (args_.settle && !settle_armed_)) {
-      return;
-    }
+    if (phase_ != Phase::kArming || !page_enabled_ || (args_.settle && !settle_armed_)) return;
     step_timer_.Stop();
     phase_ = Phase::kActing;
+    const bool has_target = !args_.ref.empty() || args_.point.has_value();
     switch (args_.action) {
-      case ActAction::kClick:
-        return RunClick(true);
-      case ActAction::kType:
-        return (!args_.ref.empty() || args_.point.has_value()) ? RunClick(false)
-                                                               : RunTypeClear();
+      case ActAction::kClick: return RunClick(true);
+      case ActAction::kClickBatch: return RunClickBatch();
+      case ActAction::kType: return has_target ? RunClick(false) : RunTypeClear();
       case ActAction::kPress:
-        return (!args_.ref.empty() || args_.point.has_value())
-                   ? RunClick(false)
-                   : RunPressKey(args_.key, args_.code, args_.modifiers, true);
-      case ActAction::kNavigate:
-        return RunNavigate();
+        return has_target ? RunClick(false) : RunPressKey(args_.key, args_.code, args_.modifiers, true);
+      case ActAction::kNavigate: return RunNavigate();
     }
   }
 
-  void OnCdpEvent(const std::string& method,
-                  base::DictValue params,
-                  const std::string&,
-                  size_t,
-                  bool) {
-    if (phase_ == Phase::kDone || method != "Page.javascriptDialogOpening" ||
-        js_dialog_.has_value()) {
+  void OnCdpEvent(const std::string& method, base::DictValue params,
+                  const std::string&, size_t, bool) {
+    if (phase_ == Phase::kDone || method != "Page.javascriptDialogOpening" || js_dialog_.has_value()) {
       return;
     }
     js_dialog_ = ParseActDialog(web_contents(), params);
-    if (phase_ == Phase::kActing) {
-      if (input_stage_ == InputStage::kFinalOnlyDispatched ||
-          input_stage_ == InputStage::kFinalAfterDelivered) {
-        input_stage_ = InputStage::kComplete;
-      } else if (input_stage_ == InputStage::kDispatched ||
-                 input_stage_ == InputStage::kDelivered) {
-        input_stage_ = InputStage::kDelivered;
+    const bool acting = phase_ == Phase::kActing;
+    switch (input_.OnDialog(acting)) {
+      case ActInputTracker::DialogEffect::kCompleted:
+        if (acting && args_.action == ActAction::kClickBatch) {
+          action_details_ = BuildActBatchDetails(args_, args_.points.size());
+        }
+        break;
+      case ActInputTracker::DialogEffect::kInterrupted:
         action_details_ =
-            base::DictValue().Set("reason", "interrupted by dialog");
-      } else {
+            BuildActReasonDetails(args_, batch_completed_, "interrupted by dialog");
+        break;
+      case ActInputTracker::DialogEffect::kNotDelivered:
+        if (args_.action == ActAction::kClickBatch) {
+          action_details_ = BuildActBatchDetails(args_, 0);
+        }
         ++CliCounts().acts_not_delivered;
-      }
-    } else if (!InputDelivered()) {
-      ++CliCounts().acts_not_delivered;
+        break;
     }
-    queued_keys_.clear();
-    step_timer_.Stop();
+    StopSteps();
     Complete(std::nullopt);
   }
 
   void OnClickInputDispatched(bool final_action, bool final_event) {
     if (phase_ != Phase::kActing) return;
-    if (final_event) input_stage_ = InputStage::kDelivered;
-    MarkDispatched(final_action && final_event);
+    if (final_event) input_.MarkDelivered();
+    input_.MarkDispatched(final_action && final_event);
+  }
+
+  void RunClickBatch() {
+    if (Refused()) return;
+    batch_completed_ = 0;
+    batch_button_down_ = false;
+    batch_steps_ = BuildActClickBatchSteps(args_);
+    PumpClickBatch();
+  }
+
+  void PumpClickBatch() {
+    if (phase_ != Phase::kActing || Refused()) return;
+    if (batch_steps_.empty()) {
+      action_details_ = BuildActBatchDetails(args_, batch_completed_);
+      input_.MarkComplete();
+      return StartSettle();
+    }
+    if (batch_steps_.front().delay_before) {
+      batch_steps_.front().delay_before = false;
+      step_timer_.Start(
+          FROM_HERE, base::Milliseconds(args_.delay_ms),
+          base::BindOnce(&ActOp::PumpClickBatch, weak_factory_.GetWeakPtr()));
+      return;
+    }
+    ActBatchStep step = std::move(batch_steps_.front());
+    batch_steps_.pop_front();
+    batch_last_point_ = step.point;
+    if (step.presses_button) batch_button_down_ = true;
+    input_.MarkDispatched(batch_steps_.empty());
+    cdp_->Send("Input.dispatchMouseEvent", std::move(step.params),
+               base::BindOnce(&ActOp::OnBatchStepDone,
+                              weak_factory_.GetWeakPtr(),
+                              step.completes_point, step.releases_button));
+  }
+
+  void OnBatchStepDone(bool completes_point,
+                       bool releases_button,
+                       CdpResult result) {
+    if (phase_ != Phase::kActing) return;
+    if (!result.has_value()) return ActionFailed(result.error());
+    if (releases_button) batch_button_down_ = false;
+    if (completes_point) ++batch_completed_;
+    input_.MarkDelivered();
+    PumpClickBatch();
   }
 
   void RunClick(bool final_action) {
@@ -285,40 +308,30 @@ class ActOp : public content::WebContentsObserver {
       if (auto refused = CliReadRefusal(web_contents(), args_.allow_file_pages)) {
         return Fail(*refused);
       }
-      base::DictValue details;
-      details.Set("clicked", false);
-      details.Set("reason", outcome.error());
-      action_details_ = std::move(details);
-      if (input_stage_ == InputStage::kFinalAfterDelivered) {
-        input_stage_ = InputStage::kDelivered;
-      } else if (input_stage_ != InputStage::kDelivered) {
-        input_stage_ = InputStage::kNone;
-      }
-      if (!InputDelivered()) ++CliCounts().acts_not_delivered;
-      CancelSettle();
-      return StartObserve();
+      action_details_ = base::DictValue()
+                            .Set("clicked", false)
+                            .Set("reason", outcome.error());
+      return AbortAction();
     }
     const bool clicked = outcome->FindBool("clicked").value_or(false);
     action_details_ = std::move(*outcome);
     if (!clicked) {
-      input_stage_ = InputStage::kNone;
+      input_.Reset();
       ++CliCounts().acts_not_delivered;
       CancelSettle();
       return StartObserve();
     }
     if (final_action) {
-      input_stage_ = InputStage::kComplete;
+      input_.MarkComplete();
       return StartSettle();
     }
-    input_stage_ = InputStage::kDelivered;
+    input_.MarkDelivered();
     if (args_.action == ActAction::kType) return RunTypeClear();
     RunPressKey(args_.key, args_.code, args_.modifiers, true);
   }
 
   void RunTypeClear() {
-    if (auto refused = FocusedFrameRefusal(web_contents(), args_.allow_file_pages)) {
-      return Fail(*refused);
-    }
+    if (FocusedRefused()) return;
     if (!args_.clear) return RunInsertText();
     queued_keys_ = BuildActClearKeys();
     PumpQueuedKeys(base::BindOnce(&ActOp::RunInsertText, weak_factory_.GetWeakPtr()),
@@ -326,14 +339,11 @@ class ActOp : public content::WebContentsObserver {
   }
 
   void PumpQueuedKeys(base::OnceClosure then, bool final_step) {
-    if (phase_ != Phase::kActing) return;
-    if (auto refused = FocusedFrameRefusal(web_contents(), args_.allow_file_pages)) {
-      return Fail(*refused);
-    }
+    if (phase_ != Phase::kActing || FocusedRefused()) return;
     if (queued_keys_.empty()) return std::move(then).Run();
     base::DictValue next = std::move(queued_keys_.front());
     queued_keys_.pop_front();
-    MarkDispatched(final_step && queued_keys_.empty());
+    input_.MarkDispatched(final_step && queued_keys_.empty());
     cdp_->Send("Input.dispatchKeyEvent", std::move(next),
                base::BindOnce(&ActOp::OnQueuedKeyDone, weak_factory_.GetWeakPtr(),
                               std::move(then), final_step));
@@ -342,22 +352,19 @@ class ActOp : public content::WebContentsObserver {
   void OnQueuedKeyDone(base::OnceClosure then, bool final_step, CdpResult result) {
     if (phase_ != Phase::kActing) return;
     if (!result.has_value()) return ActionFailed(result.error());
-    input_stage_ = InputStage::kDelivered;
+    input_.MarkDelivered();
     PumpQueuedKeys(std::move(then), final_step);
   }
 
   void RunInsertText() {
-    if (phase_ != Phase::kActing) return;
-    if (auto refused = FocusedFrameRefusal(web_contents(), args_.allow_file_pages)) {
-      return Fail(*refused);
-    }
+    if (phase_ != Phase::kActing || FocusedRefused()) return;
     if (args_.text.empty()) {
       if (args_.submit) return RunPressKey("Enter", "Enter", 0, true);
-      if (InputDelivered()) input_stage_ = InputStage::kComplete;
+      if (input_.Delivered()) input_.MarkComplete();
       else ++CliCounts().acts_not_delivered;
       return StartSettle();
     }
-    MarkDispatched(!args_.submit);
+    input_.MarkDispatched(!args_.submit);
     cdp_->Send("Input.insertText", base::DictValue().Set("text", args_.text),
                base::BindOnce(&ActOp::OnTextInserted, weak_factory_.GetWeakPtr()));
   }
@@ -366,10 +373,10 @@ class ActOp : public content::WebContentsObserver {
     if (phase_ != Phase::kActing) return;
     if (!result.has_value()) return ActionFailed(result.error());
     if (args_.submit) {
-      input_stage_ = InputStage::kDelivered;
+      input_.MarkDelivered();
       return RunPressKey("Enter", "Enter", 0, true);
     }
-    input_stage_ = InputStage::kComplete;
+    input_.MarkComplete();
     StartSettle();
   }
 
@@ -377,9 +384,7 @@ class ActOp : public content::WebContentsObserver {
                    const std::string& code,
                    int modifiers,
                    bool final_step) {
-    if (auto refused = FocusedFrameRefusal(web_contents(), args_.allow_file_pages)) {
-      return Fail(*refused);
-    }
+    if (FocusedRefused()) return;
     queued_keys_ = BuildActPressKeys(key, code, modifiers);
     PumpQueuedKeys(base::BindOnce(&ActOp::OnKeySequenceDone,
                                   weak_factory_.GetWeakPtr(), final_step),
@@ -388,13 +393,13 @@ class ActOp : public content::WebContentsObserver {
 
   void OnKeySequenceDone(bool final_step) {
     if (phase_ == Phase::kActing && final_step) {
-      input_stage_ = InputStage::kComplete;
+      input_.MarkComplete();
       StartSettle();
     }
   }
 
   void RunNavigate() {
-    MarkDispatched(true);
+    input_.MarkDispatched(true);
     cdp_->Send("Page.navigate", base::DictValue().Set("url", args_.url),
                base::BindOnce(&ActOp::OnNavigated, weak_factory_.GetWeakPtr()));
   }
@@ -406,18 +411,20 @@ class ActOp : public content::WebContentsObserver {
         err && !err->empty()) {
       return ActionFailed(*err);
     }
-    input_stage_ = InputStage::kComplete;
+    input_.MarkComplete();
     StartSettle();
   }
 
   void ActionFailed(const std::string& reason) {
-    action_details_ = base::DictValue().Set("reason", ClippedUtf8(reason, 200));
-    if (input_stage_ == InputStage::kFinalAfterDelivered) {
-      input_stage_ = InputStage::kDelivered;
-    } else if (input_stage_ != InputStage::kDelivered) {
-      input_stage_ = InputStage::kNone;
-    }
-    if (!InputDelivered()) ++CliCounts().acts_not_delivered;
+    ReleaseBatchButtonIfNeeded();
+    action_details_ = BuildActReasonDetails(args_, batch_completed_, reason);
+    StopSteps();
+    AbortAction();
+  }
+
+  void AbortAction() {
+    input_.MarkFailed();
+    if (!input_.Delivered()) ++CliCounts().acts_not_delivered;
     CancelSettle();
     StartObserve();
   }
@@ -428,9 +435,7 @@ class ActOp : public content::WebContentsObserver {
       CancelSettle();
       return StartPresentation();
     }
-    if (auto refused = CliReadRefusal(web_contents(), args_.allow_file_pages)) {
-      return Fail(*refused);
-    }
+    if (Refused()) return;
     phase_ = Phase::kSettling;
     const base::TimeDelta budget_left =
         total_deadline_ - kActTailReserve - base::TimeTicks::Now();
@@ -447,22 +452,18 @@ class ActOp : public content::WebContentsObserver {
     release_settle_.Reset();
     if (phase_ == Phase::kSettling) {
       if (outcome.has_value()) settle_summary_ = std::move(*outcome);
-      else if (auto refused = CliReadRefusal(web_contents(), args_.allow_file_pages)) {
-        return Fail(*refused);
-      }
+      else if (Refused()) return;
       return StartPresentation();
     }
     if (!outcome.has_value()) {
       if (phase_ == Phase::kArming) return Fail(outcome.error());
-      if (auto refused = CliReadRefusal(web_contents(), args_.allow_file_pages)) {
-        return Fail(*refused);
-      }
+      Refused();
     }
   }
 
   void StartPresentation() {
     if (phase_ == Phase::kDone) return;
-    if (js_dialog_.has_value() || !InputDelivered()) {
+    if (js_dialog_.has_value() || !input_.Delivered()) {
       presented_ = false;
       return StartObserve();
     }
@@ -492,9 +493,7 @@ class ActOp : public content::WebContentsObserver {
     if (phase_ == Phase::kDone) return;
     content::WebContents* contents = web_contents();
     if (!contents || contents->IsBeingDestroyed()) return Fail("the tab closed");
-    if (auto refused = CliReadRefusal(contents, args_.allow_file_pages)) {
-      return Fail(*refused);
-    }
+    if (Refused()) return;
     if (!args_.observe_page || js_dialog_.has_value()) {
       return Complete(std::nullopt);
     }
@@ -519,8 +518,8 @@ class ActOp : public content::WebContentsObserver {
 
   void Complete(std::optional<base::DictValue> page_delta) {
     auto result = BuildFinalActOutcome(
-        web_contents(), args_, cursors_, input_stage_ == InputStage::kComplete,
-        InputDelivered(), presented_, std::move(action_details_),
+        web_contents(), args_, cursors_, input_.Complete(),
+        input_.Delivered(), presented_, std::move(action_details_),
         std::move(settle_summary_), std::move(js_dialog_), std::move(page_delta));
     if (!result.has_value()) return Fail(result.error());
     Finish(std::move(*result));
@@ -535,7 +534,8 @@ class ActOp : public content::WebContentsObserver {
     if (phase_ == Phase::kDone) return;
     phase_ = Phase::kDone;
     deadline_.Stop();
-    step_timer_.Stop();
+    StopSteps();
+    ReleaseBatchButtonIfNeeded();
     CancelSettle();
     CancelChild();
     drawing_.RunAndReset();
@@ -555,10 +555,13 @@ class ActOp : public content::WebContentsObserver {
   uint64_t child_epoch_ = 0;
   uint64_t settle_epoch_ = 0;
   Phase phase_ = Phase::kArming;
-  InputStage input_stage_ = InputStage::kNone;
+  ActInputTracker input_;
   bool page_enabled_ = false;
   bool settle_armed_ = false;
   bool presented_ = false;
+  bool tab_gone_ = false;
+  bool batch_button_down_ = false;
+  gfx::PointF batch_last_point_;
   base::TimeDelta settle_timeout_;
   base::TimeTicks total_deadline_;
   base::OnceCallback<void(base::TimeDelta)> release_settle_;
@@ -566,6 +569,8 @@ class ActOp : public content::WebContentsObserver {
   std::optional<base::DictValue> action_details_;
   std::optional<base::DictValue> settle_summary_;
   std::deque<base::DictValue> queued_keys_;
+  std::deque<ActBatchStep> batch_steps_;
+  size_t batch_completed_ = 0;
   base::ScopedClosureRunner drawing_;
   base::ScopedClosureRunner cancel_child_;
   base::ScopedClosureRunner cancel_settle_;

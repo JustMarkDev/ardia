@@ -1,6 +1,8 @@
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -459,12 +461,688 @@ void TestInputStagesDialogsAndFailures() {
   ardia::g_env = nullptr;
 }
 
+base::ListValue MakePointPair(double x, double y) {
+  base::ListValue pair;
+  pair.Append(x);
+  pair.Append(y);
+  return pair;
+}
+
+base::DictValue MakePointObj(double x, double y) {
+  return base::DictValue().Set("x", x).Set("y", y);
+}
+
+void TestClickBatchArgs() {
+  std::string err;
+
+  base::ListValue mixed;
+  mixed.Append(MakePointPair(10, 20));
+  mixed.Append(MakePointObj(30.5, 40.25));
+  auto parsed = ardia::ActArgsFromDict(
+      base::DictValue()
+          .Set("action", "clickBatch")
+          .Set("points", std::move(mixed))
+          .Set("clickCount", 2)
+          .Set("modifiers", 8)
+          .Set("delayMs", 50)
+          .Set("force", true),
+      &err);
+  CHECK(parsed.has_value());
+  CHECK(parsed->action == ardia::ActAction::kClickBatch);
+  CHECK(std::string(ardia::ActActionName(parsed->action)) == "clickBatch");
+  CHECK(parsed->batch_mode == ardia::ActBatchMode::kClick);
+  CHECK(parsed->points.size() == 2);
+  CHECK(parsed->points[0].x() == 10.0f && parsed->points[0].y() == 20.0f);
+  CHECK(parsed->points[1].x() == 30.5f && parsed->points[1].y() == 40.25f);
+  CHECK(parsed->click_count == 2);
+  CHECK(parsed->modifiers == 8);
+  CHECK(parsed->delay_ms == 50);
+  CHECK(parsed->force);
+
+  base::ListValue stroke_pts;
+  stroke_pts.Append(MakePointPair(1, 2));
+  stroke_pts.Append(MakePointPair(3, 4));
+  auto stroke = ardia::ActArgsFromDict(
+      base::DictValue()
+          .Set("action", "clickBatch")
+          .Set("points", std::move(stroke_pts))
+          .Set("mode", "stroke")
+          .Set("button", "right")
+          .Set("clickCount", 1),
+      &err);
+  CHECK(stroke.has_value());
+  CHECK(stroke->batch_mode == ardia::ActBatchMode::kStroke);
+  CHECK(stroke->button == "right");
+  CHECK(stroke->click_count == 1);
+
+  CHECK(!ardia::ActArgsFromDict(base::DictValue().Set("action", "clickBatch"), &err)
+             .has_value());
+  CHECK(!ardia::ActArgsFromDict(
+             base::DictValue()
+                 .Set("action", "clickBatch")
+                 .Set("points", base::ListValue()),
+             &err)
+             .has_value());
+
+  base::ListValue too_many;
+  for (size_t i = 0; i < ardia::kMaxActBatchPoints + 1; ++i) {
+    too_many.Append(MakePointPair(static_cast<double>(i), 1.0));
+  }
+  CHECK(!ardia::ActArgsFromDict(
+             base::DictValue()
+                 .Set("action", "clickBatch")
+                 .Set("points", std::move(too_many)),
+             &err)
+             .has_value());
+
+  base::ListValue nan_pts;
+  nan_pts.Append(MakePointPair(std::numeric_limits<double>::quiet_NaN(), 5.0));
+  CHECK(!ardia::ActArgsFromDict(
+             base::DictValue()
+                 .Set("action", "clickBatch")
+                 .Set("points", std::move(nan_pts)),
+             &err)
+             .has_value());
+
+  base::ListValue inf_pts;
+  inf_pts.Append(MakePointObj(1.0, std::numeric_limits<double>::infinity()));
+  CHECK(!ardia::ActArgsFromDict(
+             base::DictValue()
+                 .Set("action", "clickBatch")
+                 .Set("points", std::move(inf_pts)),
+             &err)
+             .has_value());
+
+  base::ListValue oob_pts;
+  oob_pts.Append(MakePointPair(ardia::kMaxActBatchCoordinate + 1.0, 0.0));
+  CHECK(!ardia::ActArgsFromDict(
+             base::DictValue()
+                 .Set("action", "clickBatch")
+                 .Set("points", std::move(oob_pts)),
+             &err)
+             .has_value());
+
+  base::ListValue extra_key_obj;
+  extra_key_obj.Append(base::DictValue().Set("x", 10).Set("y", 20).Set("z", 30));
+  CHECK(!ardia::ActArgsFromDict(
+             base::DictValue()
+                 .Set("action", "clickBatch")
+                 .Set("points", std::move(extra_key_obj)),
+             &err)
+             .has_value());
+
+  base::ListValue ok_total_delay;
+  for (int i = 0; i < 31; ++i) {
+    ok_total_delay.Append(MakePointPair(i, i));
+  }
+  CHECK(ardia::ActArgsFromDict(
+            base::DictValue()
+                .Set("action", "clickBatch")
+                .Set("points", std::move(ok_total_delay))
+                .Set("delayMs", ardia::kMaxActBatchDelayMs),
+            &err)
+            .has_value());
+
+  base::ListValue over_total_delay;
+  for (int i = 0; i < 32; ++i) {
+    over_total_delay.Append(MakePointPair(i, i));
+  }
+  CHECK(!ardia::ActArgsFromDict(
+             base::DictValue()
+                 .Set("action", "clickBatch")
+                 .Set("points", std::move(over_total_delay))
+                 .Set("delayMs", ardia::kMaxActBatchDelayMs),
+             &err)
+             .has_value());
+
+  base::ListValue bad_pair;
+  bad_pair.Append(base::ListValue().Append(10));
+  CHECK(!ardia::ActArgsFromDict(
+             base::DictValue()
+                 .Set("action", "clickBatch")
+                 .Set("points", std::move(bad_pair)),
+             &err)
+             .has_value());
+
+  base::ListValue bad_obj;
+  bad_obj.Append(base::DictValue().Set("x", 10));
+  CHECK(!ardia::ActArgsFromDict(
+             base::DictValue()
+                 .Set("action", "clickBatch")
+                 .Set("points", std::move(bad_obj)),
+             &err)
+             .has_value());
+
+  base::ListValue one_pt;
+  one_pt.Append(MakePointPair(5, 5));
+  CHECK(!ardia::ActArgsFromDict(
+             base::DictValue()
+                 .Set("action", "clickBatch")
+                 .Set("points", std::move(one_pt))
+                 .Set("mode", "stroke"),
+             &err)
+             .has_value());
+
+  base::ListValue two_pts;
+  two_pts.Append(MakePointPair(1, 2));
+  two_pts.Append(MakePointPair(3, 4));
+  CHECK(!ardia::ActArgsFromDict(
+             base::DictValue()
+                 .Set("action", "clickBatch")
+                 .Set("points", two_pts.Clone())
+                 .Set("mode", "drag"),
+             &err)
+             .has_value());
+  CHECK(!ardia::ActArgsFromDict(
+             base::DictValue()
+                 .Set("action", "clickBatch")
+                 .Set("points", two_pts.Clone())
+                 .Set("mode", "stroke")
+                 .Set("clickCount", 2),
+             &err)
+             .has_value());
+  CHECK(!ardia::ActArgsFromDict(
+             base::DictValue()
+                 .Set("action", "clickBatch")
+                 .Set("points", two_pts.Clone())
+                 .Set("delayMs", -1),
+             &err)
+             .has_value());
+  CHECK(!ardia::ActArgsFromDict(
+             base::DictValue()
+                 .Set("action", "clickBatch")
+                 .Set("points", two_pts.Clone())
+                 .Set("delayMs", ardia::kMaxActBatchDelayMs + 1),
+             &err)
+             .has_value());
+  CHECK(!ardia::ActArgsFromDict(
+             base::DictValue()
+                 .Set("action", "clickBatch")
+                 .Set("points", std::move(two_pts))
+                 .Set("ref", "e1"),
+             &err)
+             .has_value());
+}
+
+void TestClickBatchExecutionAndDialog() {
+  base::OneShotTimer::ClearAll();
+  base::TimeTicks::MockNow() = base::TimeTicks();
+  ardia::FakeActEnv env;
+  ardia::g_env = &env;
+  ardia::ActiveFakeActCdp() = &env.cdp;
+
+  content::RenderFrameHost main_rfh;
+  main_rfh.token = "MAIN-BATCH";
+  content::WebContents wc;
+  wc.main_frame = &main_rfh;
+  wc.committed_url = GURL("https://canvas.example/grid");
+  wc.title = base::UTF8ToUTF16("Grid");
+  ardia::WatchConsoleOf(&wc);
+  ardia::WatchNetworkOf(&wc);
+  ardia::RefStore::CreateForWebContents(&wc);
+
+  struct MouseRecord {
+    std::string type;
+    double x = 0;
+    double y = 0;
+    std::optional<std::string> button;
+    std::optional<int> click_count;
+    std::optional<int> buttons;
+    int modifiers = 0;
+  };
+  auto drain_mouse = [&](std::vector<MouseRecord>* out) {
+    while (!env.cdp.sent.empty()) {
+      auto call = std::move(env.cdp.sent.front());
+      env.cdp.sent.erase(env.cdp.sent.begin());
+      if (call.method == "Input.dispatchMouseEvent") {
+        MouseRecord rec;
+        rec.type = *call.params.FindString("type");
+        rec.x = call.params.FindDouble("x").value_or(-1);
+        rec.y = call.params.FindDouble("y").value_or(-1);
+        if (const std::string* b = call.params.FindString("button")) {
+          rec.button = *b;
+        }
+        rec.click_count = call.params.FindInt("clickCount");
+        rec.buttons = call.params.FindInt("buttons");
+        rec.modifiers = call.params.FindInt("modifiers").value_or(-1);
+        out->push_back(std::move(rec));
+      }
+      std::move(call.done).Run(base::DictValue());
+    }
+  };
+
+  ardia::ActArgs click_args;
+  click_args.action = ardia::ActAction::kClickBatch;
+  click_args.batch_mode = ardia::ActBatchMode::kClick;
+  click_args.points = {{10.0f, 20.0f}, {30.0f, 40.0f}};
+  click_args.button = "left";
+  click_args.click_count = 2;
+  click_args.modifiers = 8;
+  click_args.delay_ms = 50;
+  click_args.settle = false;
+  click_args.observe_page = false;
+
+  std::optional<base::DictValue> click_out;
+  auto c1 = ardia::StartActOpCallback(
+      &wc, std::move(click_args),
+      base::BindOnce([](std::optional<base::DictValue>* out,
+                        base::expected<base::DictValue, std::string> res) {
+        CHECK(res.has_value());
+        *out = std::move(*res);
+      }, &click_out));
+
+  std::vector<MouseRecord> click_events;
+  drain_mouse(&click_events);
+  CHECK(click_events.size() == 5);
+  CHECK(!click_out.has_value());
+  base::OneShotTimer::AdvanceAndRun(base::Milliseconds(50));
+  drain_mouse(&click_events);
+  CHECK(main_rfh.widget.redraw_callbacks.size() == 1);
+  auto redraw1 = std::move(main_rfh.widget.redraw_callbacks.back());
+  main_rfh.widget.redraw_callbacks.pop_back();
+  std::move(redraw1).Run(true);
+
+  CHECK(click_events.size() == 10);
+  const char* expected_click_types[10] = {
+      "mouseMoved", "mousePressed", "mouseReleased", "mousePressed", "mouseReleased",
+      "mouseMoved", "mousePressed", "mouseReleased", "mousePressed", "mouseReleased",
+  };
+  for (size_t i = 0; i < 10; ++i) {
+    CHECK(click_events[i].type == expected_click_types[i]);
+    CHECK(click_events[i].modifiers == 8);
+    CHECK(click_events[i].x == (i < 5 ? 10.0 : 30.0));
+    CHECK(click_events[i].y == (i < 5 ? 20.0 : 40.0));
+  }
+  CHECK(!click_events[0].buttons.has_value());
+  CHECK(click_events[1].button == "left" && click_events[1].click_count == 1 &&
+        click_events[1].buttons == 1);
+  CHECK(click_events[2].button == "left" && click_events[2].click_count == 1 &&
+        click_events[2].buttons == 0);
+  CHECK(click_events[3].button == "left" && click_events[3].click_count == 2 &&
+        click_events[3].buttons == 1);
+  CHECK(click_events[4].button == "left" && click_events[4].click_count == 2 &&
+        click_events[4].buttons == 0);
+  CHECK(click_out.has_value());
+  CHECK(click_out->FindBool("ok").value_or(false));
+  CHECK(*click_out->FindString("action") == "clickBatch");
+  CHECK(click_out->FindBool("inputDelivered").value_or(false));
+  CHECK(click_out->FindBool("presented").value_or(false));
+  CHECK(*click_out->FindDict("details")->FindString("mode") == "click");
+  CHECK(click_out->FindDict("details")->FindInt("count") == 2);
+  CHECK(click_out->FindDict("details")->FindInt("completed") == 2);
+  c1.Release();
+  base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+
+  ardia::ActArgs stroke_args;
+  stroke_args.action = ardia::ActAction::kClickBatch;
+  stroke_args.batch_mode = ardia::ActBatchMode::kStroke;
+  stroke_args.points = {{10.0f, 10.0f}, {50.0f, 25.0f}, {90.0f, 40.0f}};
+  stroke_args.button = "left";
+  stroke_args.delay_ms = 20;
+  stroke_args.settle = false;
+  stroke_args.observe_page = false;
+
+  std::optional<base::DictValue> stroke_out;
+  auto c2 = ardia::StartActOpCallback(
+      &wc, std::move(stroke_args),
+      base::BindOnce([](std::optional<base::DictValue>* out,
+                        base::expected<base::DictValue, std::string> res) {
+        CHECK(res.has_value());
+        *out = std::move(*res);
+      }, &stroke_out));
+
+  std::vector<MouseRecord> stroke_events;
+  drain_mouse(&stroke_events);
+  CHECK(stroke_events.size() == 2);
+  base::OneShotTimer::AdvanceAndRun(base::Milliseconds(20));
+  drain_mouse(&stroke_events);
+  CHECK(stroke_events.size() == 3);
+  base::OneShotTimer::AdvanceAndRun(base::Milliseconds(20));
+  drain_mouse(&stroke_events);
+  CHECK(main_rfh.widget.redraw_callbacks.size() == 1);
+  auto redraw2 = std::move(main_rfh.widget.redraw_callbacks.back());
+  main_rfh.widget.redraw_callbacks.pop_back();
+  std::move(redraw2).Run(true);
+
+  CHECK(stroke_events.size() == 5);
+  CHECK(stroke_events[0].type == "mouseMoved" && stroke_events[0].x == 10.0 &&
+        stroke_events[0].y == 10.0 && !stroke_events[0].buttons.has_value());
+  CHECK(stroke_events[1].type == "mousePressed" && stroke_events[1].x == 10.0 &&
+        stroke_events[1].y == 10.0 && stroke_events[1].button == "left" &&
+        stroke_events[1].click_count == 1 && stroke_events[1].buttons == 1);
+  CHECK(stroke_events[2].type == "mouseMoved" && stroke_events[2].x == 50.0 &&
+        stroke_events[2].y == 25.0 && stroke_events[2].buttons == 1);
+  CHECK(stroke_events[3].type == "mouseMoved" && stroke_events[3].x == 90.0 &&
+        stroke_events[3].y == 40.0 && stroke_events[3].buttons == 1);
+  CHECK(stroke_events[4].type == "mouseReleased" && stroke_events[4].x == 90.0 &&
+        stroke_events[4].y == 40.0 && stroke_events[4].button == "left" &&
+        stroke_events[4].click_count == 1 && stroke_events[4].buttons == 0);
+  CHECK(stroke_out.has_value());
+  CHECK(stroke_out->FindBool("ok").value_or(false));
+  CHECK(stroke_out->FindBool("inputDelivered").value_or(false));
+  CHECK(*stroke_out->FindDict("details")->FindString("mode") == "stroke");
+  CHECK(stroke_out->FindDict("details")->FindInt("count") == 3);
+  CHECK(stroke_out->FindDict("details")->FindInt("completed") == 3);
+  c2.Release();
+  base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+
+  ardia::ActArgs dialog_args;
+  dialog_args.action = ardia::ActAction::kClickBatch;
+  dialog_args.batch_mode = ardia::ActBatchMode::kClick;
+  dialog_args.points = {{1.0f, 1.0f}, {2.0f, 2.0f}, {3.0f, 3.0f}};
+  dialog_args.settle = false;
+  dialog_args.observe_page = false;
+
+  std::optional<base::DictValue> dialog_out;
+  auto c3 = ardia::StartActOpCallback(
+      &wc, std::move(dialog_args),
+      base::BindOnce([](std::optional<base::DictValue>* out,
+                        base::expected<base::DictValue, std::string> res) {
+        CHECK(res.has_value());
+        *out = std::move(*res);
+      }, &dialog_out));
+
+  auto step_once = [&]() {
+    CHECK(env.cdp.sent.size() == 1);
+    auto call = std::move(env.cdp.sent.front());
+    env.cdp.sent.clear();
+    std::move(call.done).Run(base::DictValue());
+  };
+  CHECK(env.cdp.sent.size() == 1 && env.cdp.sent[0].method == "Page.enable");
+  step_once();
+  step_once();
+  step_once();
+  step_once();
+  step_once();
+  CHECK(env.cdp.sent.size() == 1 &&
+        *env.cdp.sent[0].params.FindString("type") == "mousePressed" &&
+        env.cdp.sent[0].params.FindDouble("x") == 2.0);
+  env.cdp.event_sink.Run(
+      "Page.javascriptDialogOpening",
+      base::DictValue().Set("type", "alert").Set("message", "Mid-batch halt"),
+      "", 0, false);
+  CHECK(dialog_out.has_value());
+  CHECK(!dialog_out->FindBool("ok").value_or(true));
+  CHECK(dialog_out->FindBool("inputDelivered").value_or(false));
+  CHECK(*dialog_out->FindDict("jsDialog")->FindString("type") == "alert");
+  CHECK(*dialog_out->FindDict("jsDialog")->FindString("message") ==
+        "Mid-batch halt");
+  CHECK(*dialog_out->FindDict("details")->FindString("reason") ==
+        "interrupted by dialog");
+  CHECK(*dialog_out->FindDict("details")->FindString("mode") == "click");
+  CHECK(dialog_out->FindDict("details")->FindInt("count") == 3);
+  CHECK(dialog_out->FindDict("details")->FindInt("completed") == 1);
+  auto stale_ack = std::move(env.cdp.sent.front());
+  env.cdp.sent.clear();
+  std::move(stale_ack.done).Run(base::DictValue());
+  CHECK(env.cdp.sent.empty());
+  c3.Release();
+
+  base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+  base::OneShotTimer::ClearAll();
+  ardia::ActiveFakeActCdp() = nullptr;
+  ardia::g_env = nullptr;
+}
+
+void TestClickBatchPolicyAndCleanup() {
+  base::OneShotTimer::ClearAll();
+  base::TimeTicks::MockNow() = base::TimeTicks();
+  ardia::FakeActEnv env;
+  ardia::g_env = &env;
+  ardia::ActiveFakeActCdp() = &env.cdp;
+
+  content::RenderFrameHost main_rfh;
+  main_rfh.token = "MAIN-BATCH-2";
+  content::RenderFrameHost child_rfh;
+  child_rfh.token = "SUB-1";
+  child_rfh.parent = &main_rfh;
+  main_rfh.children.push_back(&child_rfh);
+  content::WebContents wc;
+  wc.main_frame = &main_rfh;
+  wc.committed_url = GURL("https://canvas.example/board");
+  wc.title = base::UTF8ToUTF16("Board");
+  ardia::WatchConsoleOf(&wc);
+  ardia::WatchNetworkOf(&wc);
+  ardia::RefStore::CreateForWebContents(&wc);
+
+  auto step_once = [&]() {
+    CHECK(!env.cdp.sent.empty());
+    auto call = std::move(env.cdp.sent.front());
+    env.cdp.sent.erase(env.cdp.sent.begin());
+    std::move(call.done).Run(base::DictValue());
+  };
+
+  ardia::g_shim_refused_frame = &child_rfh;
+  ardia::ActArgs blocked_args;
+  blocked_args.action = ardia::ActAction::kClickBatch;
+  blocked_args.points = {{10.0f, 10.0f}};
+  blocked_args.settle = false;
+  blocked_args.observe_page = false;
+  std::optional<std::string> blocked_err;
+  auto c_blocked = ardia::StartActOpCallback(
+      &wc, std::move(blocked_args),
+      base::BindOnce([](std::optional<std::string>* out,
+                        base::expected<base::DictValue, std::string> res) {
+        CHECK(!res.has_value());
+        *out = res.error();
+      }, &blocked_err));
+  CHECK(blocked_err.has_value());
+  CHECK(*blocked_err == "a frame in this tab can't be used");
+  CHECK(env.cdp.sent.empty());
+  c_blocked.Release();
+  ardia::g_shim_refused_frame = nullptr;
+  base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+
+  ardia::ActArgs cancel_args;
+  cancel_args.action = ardia::ActAction::kClickBatch;
+  cancel_args.batch_mode = ardia::ActBatchMode::kStroke;
+  cancel_args.points = {{10.0f, 10.0f}, {50.0f, 25.0f}, {90.0f, 40.0f}};
+  cancel_args.button = "left";
+  cancel_args.modifiers = 8;
+  cancel_args.delay_ms = 20;
+  cancel_args.settle = false;
+  cancel_args.observe_page = false;
+  std::optional<std::string> cancel_err;
+  auto c_cancel = ardia::StartActOpCallback(
+      &wc, std::move(cancel_args),
+      base::BindOnce([](std::optional<std::string>* out,
+                        base::expected<base::DictValue, std::string> res) {
+        CHECK(!res.has_value());
+        *out = res.error();
+      }, &cancel_err));
+  step_once();
+  step_once();
+  step_once();
+  base::OneShotTimer::AdvanceAndRun(base::Milliseconds(20));
+  step_once();
+  CHECK(env.cdp.sent.empty());
+  c_cancel.RunAndReset();
+  CHECK(cancel_err.has_value() && *cancel_err == "cancelled");
+  CHECK(env.cdp.sent.size() == 1);
+  CHECK(env.cdp.sent[0].method == "Input.dispatchMouseEvent");
+  CHECK(*env.cdp.sent[0].params.FindString("type") == "mouseReleased");
+  CHECK(env.cdp.sent[0].params.FindDouble("x") == 50.0);
+  CHECK(env.cdp.sent[0].params.FindDouble("y") == 25.0);
+  CHECK(*env.cdp.sent[0].params.FindString("button") == "left");
+  CHECK(env.cdp.sent[0].params.FindInt("clickCount") == 1);
+  CHECK(env.cdp.sent[0].params.FindInt("buttons") == 0);
+  CHECK(env.cdp.sent[0].params.FindInt("modifiers") == 8);
+  env.cdp.sent.clear();
+  base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+
+  ardia::ActArgs cdp_err_args;
+  cdp_err_args.action = ardia::ActAction::kClickBatch;
+  cdp_err_args.batch_mode = ardia::ActBatchMode::kStroke;
+  cdp_err_args.points = {{10.0f, 10.0f}, {50.0f, 25.0f}, {90.0f, 40.0f}};
+  cdp_err_args.button = "left";
+  cdp_err_args.settle = false;
+  cdp_err_args.observe_page = false;
+  std::optional<base::DictValue> cdp_err_out;
+  auto c_err = ardia::StartActOpCallback(
+      &wc, std::move(cdp_err_args),
+      base::BindOnce([](std::optional<base::DictValue>* out,
+                        base::expected<base::DictValue, std::string> res) {
+        CHECK(res.has_value());
+        *out = std::move(*res);
+      }, &cdp_err_out));
+  step_once();
+  step_once();
+  step_once();
+  CHECK(env.cdp.sent.size() == 1 &&
+        *env.cdp.sent[0].params.FindString("type") == "mouseMoved");
+  auto fail_move = std::move(env.cdp.sent.front());
+  env.cdp.sent.clear();
+  std::move(fail_move.done).Run(base::unexpected("target lost"));
+  CHECK(cdp_err_out.has_value());
+  CHECK(!cdp_err_out->FindBool("ok").value_or(true));
+  CHECK(cdp_err_out->FindBool("inputDelivered").value_or(false));
+  CHECK(cdp_err_out->FindDict("details")->FindInt("completed") == 1);
+  CHECK(env.cdp.sent.size() == 1);
+  CHECK(*env.cdp.sent[0].params.FindString("type") == "mouseReleased");
+  CHECK(env.cdp.sent[0].params.FindDouble("x") == 50.0);
+  CHECK(env.cdp.sent[0].params.FindDouble("y") == 25.0);
+  CHECK(env.cdp.sent[0].params.FindInt("buttons") == 0);
+  env.cdp.sent.clear();
+  c_err.Release();
+  base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+
+  ardia::ActArgs mid_policy_args;
+  mid_policy_args.action = ardia::ActAction::kClickBatch;
+  mid_policy_args.batch_mode = ardia::ActBatchMode::kStroke;
+  mid_policy_args.points = {{10.0f, 10.0f}, {50.0f, 25.0f}};
+  mid_policy_args.delay_ms = 20;
+  mid_policy_args.settle = false;
+  mid_policy_args.observe_page = false;
+  std::optional<std::string> mid_policy_err;
+  auto c_pol = ardia::StartActOpCallback(
+      &wc, std::move(mid_policy_args),
+      base::BindOnce([](std::optional<std::string>* out,
+                        base::expected<base::DictValue, std::string> res) {
+        CHECK(!res.has_value());
+        *out = res.error();
+      }, &mid_policy_err));
+  step_once();
+  step_once();
+  step_once();
+  CHECK(env.cdp.sent.empty());
+  ardia::g_shim_refused_frame = &child_rfh;
+  base::OneShotTimer::AdvanceAndRun(base::Milliseconds(20));
+  CHECK(mid_policy_err.has_value());
+  CHECK(*mid_policy_err == "a frame in this tab can't be used");
+  CHECK(env.cdp.sent.empty());
+  ardia::g_shim_refused_frame = nullptr;
+  c_pol.Release();
+  base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+
+  ardia::ActArgs stroke_dlg_args;
+  stroke_dlg_args.action = ardia::ActAction::kClickBatch;
+  stroke_dlg_args.batch_mode = ardia::ActBatchMode::kStroke;
+  stroke_dlg_args.points = {{10.0f, 10.0f}, {50.0f, 25.0f}, {90.0f, 40.0f}};
+  stroke_dlg_args.settle = false;
+  stroke_dlg_args.observe_page = false;
+  std::optional<base::DictValue> stroke_dlg_out;
+  auto c_dlg = ardia::StartActOpCallback(
+      &wc, std::move(stroke_dlg_args),
+      base::BindOnce([](std::optional<base::DictValue>* out,
+                        base::expected<base::DictValue, std::string> res) {
+        CHECK(res.has_value());
+        *out = std::move(*res);
+      }, &stroke_dlg_out));
+  step_once();
+  step_once();
+  step_once();
+  CHECK(env.cdp.sent.size() == 1 &&
+        *env.cdp.sent[0].params.FindString("type") == "mouseMoved");
+  env.cdp.sent.clear();
+  env.cdp.event_sink.Run(
+      "Page.javascriptDialogOpening",
+      base::DictValue().Set("type", "alert").Set("message", "Stroke alert"),
+      "", 0, false);
+  CHECK(stroke_dlg_out.has_value());
+  CHECK(!stroke_dlg_out->FindBool("ok").value_or(true));
+  CHECK(*stroke_dlg_out->FindDict("details")->FindString("reason") ==
+        "interrupted by dialog");
+  CHECK(env.cdp.sent.empty());
+  c_dlg.Release();
+  base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+
+  ardia::ActArgs pre_dlg_args;
+  pre_dlg_args.action = ardia::ActAction::kClickBatch;
+  pre_dlg_args.batch_mode = ardia::ActBatchMode::kClick;
+  pre_dlg_args.points = {{12.0f, 14.0f}, {22.0f, 24.0f}};
+  pre_dlg_args.settle = true;
+  pre_dlg_args.observe_page = false;
+  std::optional<base::DictValue> pre_dlg_out;
+  auto c_pre_dlg = ardia::StartActOpCallback(
+      &wc, std::move(pre_dlg_args),
+      base::BindOnce([](std::optional<base::DictValue>* out,
+                        base::expected<base::DictValue, std::string> res) {
+        CHECK(res.has_value());
+        *out = std::move(*res);
+      }, &pre_dlg_out));
+  CHECK(env.cdp.sent.size() == 1 && env.cdp.sent[0].method == "Page.enable");
+  env.cdp.sent.clear();
+  env.cdp.event_sink.Run(
+      "Page.javascriptDialogOpening",
+      base::DictValue().Set("type", "alert").Set("message", "Early alert"),
+      "", 0, false);
+  CHECK(pre_dlg_out.has_value());
+  CHECK(!pre_dlg_out->FindBool("ok").value_or(true));
+  CHECK(!pre_dlg_out->FindBool("inputDelivered").value_or(true));
+  CHECK(*pre_dlg_out->FindDict("details")->FindString("mode") == "click");
+  CHECK(pre_dlg_out->FindDict("details")->FindInt("count") == 2);
+  CHECK(pre_dlg_out->FindDict("details")->FindInt("completed") == 0);
+  c_pre_dlg.Release();
+  base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+
+  ardia::ActArgs rel_err_args;
+  rel_err_args.action = ardia::ActAction::kClickBatch;
+  rel_err_args.batch_mode = ardia::ActBatchMode::kStroke;
+  rel_err_args.points = {{10.0f, 10.0f}, {50.0f, 25.0f}};
+  rel_err_args.button = "left";
+  rel_err_args.settle = false;
+  rel_err_args.observe_page = false;
+  std::optional<base::DictValue> rel_err_out;
+  auto c_rel_err = ardia::StartActOpCallback(
+      &wc, std::move(rel_err_args),
+      base::BindOnce([](std::optional<base::DictValue>* out,
+                        base::expected<base::DictValue, std::string> res) {
+        CHECK(res.has_value());
+        *out = std::move(*res);
+      }, &rel_err_out));
+  step_once();
+  step_once();
+  step_once();
+  step_once();
+  CHECK(env.cdp.sent.size() == 1 &&
+        *env.cdp.sent[0].params.FindString("type") == "mouseReleased");
+  auto fail_release = std::move(env.cdp.sent.front());
+  env.cdp.sent.clear();
+  std::move(fail_release.done).Run(base::unexpected("transient release error"));
+  CHECK(rel_err_out.has_value());
+  CHECK(!rel_err_out->FindBool("ok").value_or(true));
+  CHECK(env.cdp.sent.size() == 1);
+  CHECK(*env.cdp.sent[0].params.FindString("type") == "mouseReleased");
+  CHECK(env.cdp.sent[0].params.FindDouble("x") == 50.0);
+  CHECK(env.cdp.sent[0].params.FindDouble("y") == 25.0);
+  env.cdp.sent.clear();
+  c_rel_err.Release();
+
+  base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+  base::OneShotTimer::ClearAll();
+  ardia::ActiveFakeActCdp() = nullptr;
+  ardia::g_env = nullptr;
+}
+
 }
 
 int main() {
   TestArgsAndMacClearKeys();
   TestArmedSettleFlowAndBudget();
   TestInputStagesDialogsAndFailures();
+  TestClickBatchArgs();
+  TestClickBatchExecutionAndDialog();
+  TestClickBatchPolicyAndCleanup();
   std::puts("track b act scenarios passed");
   return 0;
 }
