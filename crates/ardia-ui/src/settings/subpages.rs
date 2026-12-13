@@ -1,6 +1,5 @@
 use crate::scale::px;
-use ardia_state::extension_rules;
-use ardia_state::{Action, ProfileId};
+use ardia_state::{Action, ProfileId, extension_rules};
 use gpui::{
     AnyElement, ClipboardItem, Context, Entity, FontWeight, IntoElement, ParentElement,
     SharedString, Styled, Subscription, Window, div, prelude::*,

@@ -549,6 +549,195 @@ fn closing_window_with_pins_then_opening_unpinned_tab_in_other_window_recovers_o
     h.check();
 }
 
+fn session_with_parked_shared_apps() -> Value {
+    let personal = ProfileId::default_profile();
+    let mut session = json!({
+        "profiles": {
+            "default": {"id": "default", "name": "Personal", "color": "plum", "createdAt": 0, "shareTopApps": true},
+            "work": {"id": "work", "name": "Work", "color": "blue", "createdAt": 1, "dataId": "default", "shareTopApps": true}
+        },
+        "profileOrder": ["default", "work"],
+        "topAppsMerged": "default,work",
+        "windows": [win_doc("w1", "work", "active", 1)],
+        "tabs": [
+            tab_doc("active", "w1", "work", "release.test", None),
+            tab_doc("background", "w1", "default", "other.test", None)
+        ],
+        "parkedPins": {"default": {"tabs": [
+            ptab_json(&personal, tile("app", "mail.test")),
+            ptab_json(&personal, row("row", "docs.test"))
+        ], "groups": []}}
+    });
+    session["windows"][0]["tabIds"] = json!(["active", "background"]);
+    session
+}
+
+fn shared_work(session: Value) -> Harness {
+    Harness {
+        w: World::from_state(hydrate_session(session)),
+        win: WindowId::new("w1"),
+        work: ProfileId::new("work"),
+    }
+}
+
+#[test]
+fn shared_top_apps_are_visible_before_visiting_a_restored_background_space() {
+    let personal = ProfileId::default_profile();
+    let mut h = shared_work(session_with_parked_shared_apps());
+    let check = |h: &Harness| {
+        let w = &h.s().windows[&h.win];
+        assert_eq!(w.profile_id, h.work);
+        assert_eq!(w.active_tab_ids[&h.work].as_str(), "active");
+        assert_eq!(h.pinned_hosts(&h.work, None), ["mail.test"]);
+        assert!(h.has_pin(TabPin::TILE, "mail.test"));
+        h.check();
+    };
+    check(&h);
+    h.w.act(Action::SwitchProfile {
+        window: h.win.clone(),
+        profile: personal.clone(),
+    });
+    assert_eq!(h.w.active(&h.win).as_str(), "background");
+    assert_eq!(h.pinned_hosts(&personal, Some(TabPin::TILE)), ["mail.test"]);
+    assert_eq!(h.pinned_hosts(&personal, Some(TabPin::Row)), ["docs.test"]);
+    h.switch_work();
+    check(&h);
+}
+
+#[test]
+fn reopening_a_window_recovers_missing_shared_apps_alongside_a_private_row() {
+    let mut h = shared_work(session_with_parked_shared_apps());
+    h.close_this();
+    h.park_tabs(&[row("local", "local.test")]);
+    h.win = h.w.act(Action::OpenLastWindowOrNew).window.unwrap();
+    assert!(h.has_pin(TabPin::Row, "local.test"));
+    assert!(h.has_pin(TabPin::TILE, "mail.test"));
+    h.check();
+}
+
+fn sync_unpin_tile(w: &mut World, profile: &ProfileId) {
+    let is_tile = |t: &&Arc<Tab>| &t.profile_id == profile && t.pin == Some(TabPin::TILE);
+    let tab = w.state.tabs.values().find(is_tile).unwrap().id.clone();
+    ardia_state::sync_writes::from_sync(|| w.act(Action::SetPin { tab, pin: None }));
+}
+
+#[test]
+fn undo_close_preserves_a_synced_unpin_beside_a_private_row() {
+    let mut h = shared_work(session_with_parked_shared_apps());
+    let row = h.htab("local.test");
+    h.pin(&row, TabPin::Row);
+    sync_unpin_tile(&mut h.w, &h.work);
+    h.close_this();
+    let closed = h.s().clone();
+    let id = closed.closed.windows.last().unwrap().id.clone();
+    for action in [
+        Action::ReopenClosed { window: None },
+        Action::RestoreClosed { id, window: None },
+    ] {
+        h.w = World::from_state(closed.clone());
+        h.win = h.w.act(action).window.unwrap();
+        assert_eq!(h.pinned_hosts(&h.work, None), ["local.test"]);
+        assert_eq!(
+            h.pinned_hosts(&ProfileId::default_profile(), Some(TabPin::TILE)),
+            ["mail.test"]
+        );
+        h.check();
+    }
+}
+
+#[test]
+fn reopening_shared_apps_respects_a_synced_unpin_in_an_open_space() {
+    let mut session = session_with_parked_shared_apps();
+    session["profiles"]["other"] = json!({
+        "id": "other", "name": "Other", "color": "blue", "createdAt": 2,
+        "dataId": "default", "shareTopApps": true
+    });
+    session["profileOrder"] = json!(["default", "work", "other"]);
+    let initial = hydrate_session(session);
+    for name in ["other", "work"] {
+        let mut w = World::from_state(initial.clone());
+        let profile = ProfileId::new(name);
+        w.act(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: Some(profile.clone()),
+            url: None,
+            frame: None,
+        });
+        w.act(Action::CloseWindow {
+            window: WindowId::new("w1"),
+        });
+        sync_unpin_tile(&mut w, &profile);
+        w.act(Action::ReopenClosed { window: None });
+        assert_eq!(w.state.windows.len(), 2);
+        assert!(
+            w.state
+                .tabs
+                .values()
+                .all(|t| t.profile_id != profile || t.pin != Some(TabPin::TILE)),
+            "{name}"
+        );
+        check_invariants(&w.state);
+    }
+}
+
+#[test]
+fn shared_apps_prefer_a_live_destination_in_another_restored_window() {
+    let mut session = session_with_parked_shared_apps();
+    session["windowOrder"] = json!(["w1", "w2"]);
+    let mut second = win_doc("w2", "work", "second", 2);
+    second["tabIds"] = json!(["app", "second"]);
+    session["windows"].as_array_mut().unwrap().push(second);
+    session["tabs"].as_array_mut().unwrap().extend([
+        tab_doc("app", "w2", "default", "current.test", Some("tile")),
+        tab_doc("second", "w2", "work", "second.test", None),
+    ]);
+    let personal = ProfileId::default_profile();
+    session["parkedPins"]["default"]["tabs"][1] = ptab_json(&personal, tile("extra", "extra.test"));
+    let state = hydrate_session(session);
+    assert_eq!(state.windows.len(), 2);
+    assert_eq!(state.tabs["app"].pin_home(), "https://current.test/");
+    for window in state.windows.values() {
+        let mut homes: Vec<_> = window
+            .tab_ids
+            .iter()
+            .map(|id| &state.tabs[id])
+            .filter(|t| t.profile_id == personal && t.pin == Some(TabPin::TILE))
+            .map(|t| t.pin_home())
+            .collect();
+        homes.sort_unstable();
+        assert_eq!(homes, ["https://current.test/", "https://extra.test/"]);
+    }
+    check_invariants(&state);
+}
+
+#[test]
+fn a_parked_copy_does_not_replace_a_live_top_app_or_reach_an_independent_space() {
+    let mut session = session_with_parked_shared_apps();
+    let mut independent = session.clone();
+    independent["profiles"]["work"]["shareTopApps"] = json!(false);
+    let isolated = hydrate_session(independent);
+    assert_eq!(isolated.tabs.len(), 2);
+    assert!(isolated.persisted.parked_pins.contains_key("default"));
+
+    session["windows"][0]["tabIds"] = json!(["app", "active", "background"]);
+    let live = tab_doc("app", "w1", "work", "current.test", Some("tile"));
+    session["tabs"].as_array_mut().unwrap().push(live);
+    let h = shared_work(session);
+    assert_eq!(
+        h.s().tabs["app"].pinned_url.as_deref(),
+        Some("https://current.test/")
+    );
+    assert_eq!(
+        h.pinned_hosts(&h.work, Some(TabPin::TILE)),
+        ["current.test"]
+    );
+    assert_eq!(
+        h.pinned_hosts(&ProfileId::default_profile(), Some(TabPin::TILE)),
+        ["mail.test"]
+    );
+    h.check();
+}
+
 #[test]
 fn hydrate_adopts_stranded_pins_and_merges_multi_window_pins_on_fresh_launch() {
     let work = ProfileId::new("work");

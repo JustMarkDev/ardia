@@ -350,8 +350,6 @@ fn close_button(
     p: &Palette,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let fill = p.popover_fill;
-    let border = p.popover_border;
     div()
         .id(id)
         .a11y_button("Dismiss")
@@ -360,9 +358,9 @@ fn close_button(
         .top(px(CLOSE_OFFSET))
         .size(px(CLOSE_BOX))
         .rounded_full()
-        .bg(fill)
+        .bg(p.popover_fill)
         .border(px(1.))
-        .border_color(border)
+        .border_color(p.popover_border)
         .flex()
         .items_center()
         .justify_center()

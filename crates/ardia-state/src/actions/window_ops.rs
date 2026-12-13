@@ -522,7 +522,7 @@ impl Tx<'_> {
             .filter(|c| c.last_window)
             .cloned()
         {
-            Some(entry) => self.restore_window(&entry),
+            Some(entry) => self.restore_window(&entry, WindowRestore::Session),
             None => self.open_window(WindowKind::Main, None, None, None),
         }
     }

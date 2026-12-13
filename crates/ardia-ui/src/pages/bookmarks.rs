@@ -14,9 +14,8 @@ use ardia_state::omnibox::url::resolve_input;
 use ardia_state::{BookmarkId, ProfileId, TabId, WindowId};
 use ardia_theme::tokens::{radius, space};
 use gpui::{
-    AnyElement, App, ElementId, Entity, FocusHandle, FontWeight, Hsla, IntoElement, MouseButton,
-    ParentElement, Pixels, Point, Render, RenderOnce, SharedString, Styled, Window, div,
-    prelude::*,
+    AnyElement, App, ElementId, Entity, FocusHandle, FontWeight, Hsla, MouseButton, Pixels, Point,
+    SharedString, Window, div, prelude::*,
 };
 
 use self::edits::RemovedBookmarks;

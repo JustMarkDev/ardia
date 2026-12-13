@@ -61,6 +61,7 @@ pub(crate) use changes::settle_cast_popovers;
 pub use changes::{ChangeSet, Topics};
 pub use group_moves::can_move_group;
 pub use pin_homes::{away_from_home, keeps_last_page, reopens_at_pinned_url, same_address};
+use top_app_mirror::WindowRestore;
 pub(crate) use window_ops::{HistoryPageLookup, parked_tab_snapshot_with};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -115,6 +116,7 @@ pub struct Tx<'a> {
     pub(crate) ids: &'a IdGen,
     pub(crate) out: Outcome,
     sidebar_moves: HashSet<TabId>,
+    window_restore: Option<WindowRestore>,
     noted_tabs: HashSet<TabId>,
     noted_tabs_len: usize,
     noted_groups: HashSet<GroupId>,
@@ -190,6 +192,7 @@ impl<'a> Tx<'a> {
             ids,
             out: Outcome::default(),
             sidebar_moves: HashSet::new(),
+            window_restore: None,
             noted_tabs: HashSet::new(),
             noted_tabs_len: 0,
             noted_groups: HashSet::new(),
@@ -1006,10 +1009,8 @@ impl BrowserState {
                 tx.adopt_parked_pins(window, profile);
             }
         }
-        tx.settle_pin_homes(&empty);
-        let authored_pins = tx.s.clone();
-        tx.mirror_pins(&empty, &HashSet::new());
-        tx.mirror_top_apps(&empty, &authored_pins);
+        tx.window_restore = Some(WindowRestore::Session);
+        tx.settle_pins(&empty, &HashSet::new());
         match tx.s.settings.on_launch() {
             OnLaunch::KeepTabsUnloaded => tx.show_fresh_tabs_at_load(),
             OnLaunch::KeepWindowsAndTabs | OnLaunch::StartFresh => tx.activate_shown_at_load(),
@@ -1035,7 +1036,8 @@ impl BrowserState {
             return Ok((next, out));
         }
         let moved = std::mem::take(&mut tx.sidebar_moves);
-        Ok(next.settled_with(self, now, ids, out, &moved))
+        let restore = tx.window_restore;
+        Ok(next.settled_with(self, now, ids, out, &moved, restore))
     }
 
     fn is_fast_live_update(&self, action: &Action) -> bool {
@@ -1073,17 +1075,17 @@ impl BrowserState {
         let mut tx = Tx::new(&mut next, now, ids);
         let (window, blank) = tx.open_torn_off_window(&tabs, frame)?;
         let out = std::mem::take(&mut tx.out);
-        let (opened, out) = next.settled_with(self, now, ids, out, &HashSet::new());
+        let (opened, out) = next.settled_with(self, now, ids, out, &HashSet::new(), None);
         let mut next = opened.clone();
         let mut tx = Tx::new(&mut next, now, ids);
         tx.out = out;
         tx.move_torn_off(&tabs, &window, &blank)?;
         let out = std::mem::take(&mut tx.out);
-        Ok(next.settled_with(&opened, now, ids, out, &HashSet::new()))
+        Ok(next.settled_with(&opened, now, ids, out, &HashSet::new(), None))
     }
 
     pub fn settled_after(self, prev: &BrowserState, now: Millis, ids: &IdGen) -> BrowserState {
-        self.settled_with(prev, now, ids, Outcome::default(), &HashSet::new())
+        self.settled_with(prev, now, ids, Outcome::default(), &HashSet::new(), None)
             .0
     }
 
@@ -1094,15 +1096,14 @@ impl BrowserState {
         ids: &IdGen,
         before: Outcome,
         moved: &HashSet<TabId>,
+        restore: Option<WindowRestore>,
     ) -> (BrowserState, Outcome) {
         let mut tx = Tx::new(&mut self, now, ids);
         tx.out = before;
         tx.settle_groups();
         tx.settle_windows();
-        tx.settle_pin_homes(prev);
-        let authored_pins = tx.s.clone();
-        tx.mirror_pins(prev, moved);
-        tx.mirror_top_apps(prev, &authored_pins);
+        tx.window_restore = restore;
+        tx.settle_pins(prev, moved);
         tx.pages_into_splits(prev);
         tx.mirror_tabs(prev);
         tx.unshare_tabs(prev);
