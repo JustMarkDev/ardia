@@ -141,6 +141,7 @@ settings! {
     CustomTheme = "settings.customTheme", Kind::Json { longest: 16 * 1024 }, SettingValue::Unset;
     PresetThemes = "settings.presetThemes", Kind::Json { longest: 64 * 1024 }, SettingValue::Text("{}".into());
     DynamicColors = "settings.dynamicColors", Kind::OptionalFlag, SettingValue::Unset;
+    MaterialYou = "settings.materialYou", Kind::Flag, SettingValue::Bool(false);
     BarMatchesPage = "settings.barMatchesPage", Kind::Flag, SettingValue::Bool(true);
     BarTint = "settings.barTint", Kind::Choice(BAR_TINTS), SettingValue::Text("none".into());
     TintNewTabMenu = "settings.tintNewTabMenu", Kind::Flag, SettingValue::Bool(false);

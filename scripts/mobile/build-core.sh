@@ -33,7 +33,7 @@ inputs_hash() {
     printf '%s\n' "${targets[@]}"
     rustc --version
     git ls-files -s -- Cargo.toml Cargo.lock rust-toolchain.toml scripts/mobile/build-core.sh \
-      crates/ardia-mobile crates/ardia-mobile-store crates/ardia-mobile-sync crates/ardia-omnibox crates/ardia-content-rules \
+      crates/ardia-mobile crates/ardia-mobile-store crates/ardia-mobile-sync crates/ardia-omnibox crates/ardia-content-rules crates/ardia-theme \
       crates/ardia-sync-merge crates/ardia-uniffi-bindgen packages/core-rs "${omnibox_inputs[@]}"
     git diff --no-ext-diff -- Cargo.toml Cargo.lock crates packages/core-rs scripts/mobile/build-core.sh "${omnibox_inputs[@]}"
     git ls-files --others --exclude-standard -- crates packages/core-rs | while read -r file; do

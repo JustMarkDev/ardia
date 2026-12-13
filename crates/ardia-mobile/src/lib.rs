@@ -24,6 +24,7 @@
 
 uniffi::setup_scaffolding!("ardia_mobile");
 
+mod appearance;
 mod cancel;
 mod content_rules;
 mod core;
@@ -47,6 +48,10 @@ use ardia_omnibox::safety::{self, DisplayUrl, UrlSource, ValidatedUrl};
 use ardia_sync_core::phrase;
 use zeroize::Zeroizing;
 
+pub use crate::appearance::{
+    StoredStop, StoredTheme, ThemeEdit, edit_theme, own_theme, preset_theme, read_theme,
+    starting_theme, with_preset_theme,
+};
 pub use crate::cancel::CancelToken;
 pub use crate::content_rules::{
     ContentRuleChunk, ContentRules, FilterListInput, FilterListProblem, FilterListSource,

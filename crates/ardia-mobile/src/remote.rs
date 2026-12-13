@@ -178,6 +178,7 @@ pub enum SettingKey {
     CustomTheme,
     PresetThemes,
     DynamicColors,
+    MaterialYou,
     BarMatchesPage,
     BarTint,
     TintNewTabMenu,

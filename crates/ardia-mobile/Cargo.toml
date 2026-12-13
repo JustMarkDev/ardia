@@ -12,6 +12,8 @@ crate-type = ["staticlib", "lib"]
 [dependencies]
 ardia-content-rules.workspace = true
 ardia-omnibox.workspace = true
+ardia-theme.workspace = true
+serde_json.workspace = true
 ardia-mobile-store.workspace = true
 ardia-mobile-sync = { path = "../ardia-mobile-sync" }
 ardia-ffi = { path = "../../packages/core-rs/crates/ardia-ffi", default-features = false, features = ["rustcrypto"] }
@@ -25,7 +27,6 @@ parking_lot.workspace = true
 
 [dev-dependencies]
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
-serde_json.workspace = true
 tempfile = "3"
 tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "sync", "macros", "time"] }
 
