@@ -38,7 +38,7 @@ On macOS and Linux the command comes with the official **Command Line** plugin.
   <Step title="Open a new terminal window and check">
     ```bash
     ardia --version
-    ardia tabs
+    ardia skills status
     ```
   </Step>
 </Steps>
@@ -50,6 +50,22 @@ The command updates with Ardia: when a new Ardia brings a new version and it ask
 <Callout type="note">
   If your shell says `ardia: command not found`, `~/.local/bin` isn't on your PATH yet. Open a new terminal window, or add `export PATH="$HOME/.local/bin:$PATH"` to your shell's startup file.
 </Callout>
+
+## Set up a coding agent
+
+During onboarding, choose **Set up agents** with Command Line selected, or install Command Line later in Settings. Review the permissions before approving. Ardia looks for Claude Code, Codex, Cursor and OpenCode and installs the skill for each one it finds, skipping custom folders and skills you removed. If none are present it uses `~/.agents/skills/ardia`.
+
+Once the command is linked, choose **Copy Prompt** on its Settings page and paste it into a new agent session:
+
+> Use Ardia to read the title of example.com in a temporary tab, then close it.
+
+Expect **Example Domain**. To try the same read-only task from a terminal:
+
+```bash
+ardia browse script --close -e "return await withTab('https://example.com', p => p.title())"
+```
+
+If your agent doesn't see the skill, run `ardia skills status`. After adding an agent, run `ardia skills install --auto` and restart its session. See [multi-step scripts](/cli/browse#multi-step-tasks) for a comparison across pages.
 
 ## The control switch
 

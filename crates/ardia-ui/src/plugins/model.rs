@@ -20,6 +20,11 @@ pub struct PluginPrograms {
 }
 
 impl PluginPrograms {
+    pub fn links_ardia(&self) -> bool {
+        self.plugin == "cli"
+            && matches!(&self.status, ProgramsStatus::Linked { linked, .. } if linked.iter().any(|program| program == "ardia"))
+    }
+
     pub fn can_relink(&self) -> bool {
         match &self.status {
             ProgramsStatus::Failed { .. } => true,

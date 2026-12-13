@@ -1469,10 +1469,9 @@ impl OnboardingWindowView {
                 1 => "Pin 1 Tab".to_owned(),
                 n => format!("Pin {n} Tabs"),
             },
-            QuestionId::Plugins => self
-                .plugins_step
-                .primary_title(&self.official_plugins())
-                .to_owned(),
+            QuestionId::Plugins => {
+                crate::i18n::t(self.plugins_step.primary_title(&self.official_plugins())).to_owned()
+            }
             QuestionId::Outro if self.flow.redo => "Done".to_owned(),
             QuestionId::Outro => "Get Started".to_owned(),
             _ => "Continue".to_owned(),

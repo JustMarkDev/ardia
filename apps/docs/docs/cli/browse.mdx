@@ -17,6 +17,36 @@ ardia browse <command> [args] [options]
 
 Run `ardia browse --help` for the full list, and `ardia browse <command> --help` for one command. Every command, with its usage line, is also in the [reference](/cli/reference#ardia-browse).
 
+## Multi-step tasks
+
+Use `ardia browse script --close` when you need loops, conditions or several pages. Run the whole task in one call and return just the fields you need. Use `ardia repl` when you want to keep variables and tabs between calls.
+
+Compare the titles and main headings of two pages. Replace the URLs with the pages you want to check.
+
+```bash
+ardia browse script --close <<'EOF'
+const urls = ['https://example.com', 'https://example.org'];
+return await withTabs(urls, pages => Promise.all(pages.map(async p => ({
+  url: p.url(),
+  title: await p.title(),
+  headings: await p.locator('h1').allTexts()
+}))));
+EOF
+```
+
+Each page has its own handle. `withTabs` closes its tabs when the callback finishes, even on error. Add `--out report.json` before the heredoc to save the returned rows.
+
+To check the first five links on a documentation page without following them, run the DOM query inside `evaluate`:
+
+```bash
+ardia browse script --close <<'EOF'
+return await withTab('https://developer.mozilla.org/en-US/docs/Web/JavaScript', p =>
+  p.evaluate(() => Array.from(document.querySelectorAll('main a[href]'),
+    a => ({ label: a.innerText.trim(), url: a.href }))
+    .filter(link => link.label).slice(0, 5)));
+EOF
+```
+
 ## How a session works
 
 A **session** is the set of tabs, refs and captures `ardia browse` keeps between commands. It runs on your real browser, so cookies and logins are yours in every session.

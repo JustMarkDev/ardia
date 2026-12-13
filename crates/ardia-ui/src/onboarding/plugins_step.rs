@@ -136,8 +136,22 @@ impl PluginsStep {
     pub fn primary_title(&self, plugins: &[OfficialPlugin]) -> &'static str {
         match self.phase {
             Phase::Working => "Installing…",
+            Phase::Offer if plugins.iter().any(|p| p.name == "cli" && self.is_picked(p)) => {
+                "Set up agents"
+            }
             Phase::Offer if !self.picked(plugins).is_empty() => "Install",
             _ => "Continue",
+        }
+    }
+
+    fn installed_subtitle(&self, ready: bool) -> &'static str {
+        if self.installed.iter().any(|name| name == "cli") {
+            if !ready {
+                return "Finish setting up Command Line in Settings → Plugins.";
+            }
+            "Start a new agent session and ask “Use Ardia to read the title of example.com in a temporary tab, then close it.”"
+        } else {
+            "Open a new terminal to use it."
         }
     }
 
@@ -318,7 +332,7 @@ impl OnboardingWindowView {
         let title = if nothing {
             "You're already set"
         } else if phase == Phase::Installed {
-            "Open a new terminal to use the CLI"
+            "Installed"
         } else {
             "Install optional plugins?"
         };
@@ -347,8 +361,30 @@ impl OnboardingWindowView {
                 self.plugin_status_card(plugin, cx)
             })
             .collect();
+        let hint = match phase {
+            Phase::Offer
+                if plugins
+                    .iter()
+                    .any(|p| p.name == "cli" && self.plugins_step.is_picked(p)) =>
+            {
+                Some("Let programs control Ardia and install skills for detected coding agents.")
+            }
+            Phase::Installed => {
+                let ready = self
+                    .host
+                    .plugin_detail("cli")
+                    .is_some_and(|detail| detail.active && detail.official)
+                    && self
+                        .host
+                        .plugin_programs()
+                        .iter()
+                        .any(|entry| entry.links_ardia());
+                Some(self.plugins_step.installed_subtitle(ready))
+            }
+            _ => None,
+        };
         super::screens::section_layout(
-            title,
+            crate::i18n::t(title),
             None,
             vec![
                 div()
@@ -356,6 +392,14 @@ impl OnboardingWindowView {
                     .flex_col()
                     .gap(px(space::M))
                     .children(cards)
+                    .when_some(hint, |this, text| {
+                        this.child(
+                            div()
+                                .text_color(ink.subtitle)
+                                .text_size(px(crate::primitives::tokens::type_size::small()))
+                                .child(crate::i18n::t(text)),
+                        )
+                    })
                     .into_any_element(),
             ],
             &ink,
@@ -519,11 +563,34 @@ mod tests {
         ];
         let mut step = PluginsStep::default();
         assert_eq!(step.picked(&plugins), vec!["cli".to_owned()]);
-        assert_eq!(step.primary_title(&plugins), "Install");
+        assert_eq!(step.primary_title(&plugins), "Set up agents");
         step.toggle(&plugins[0]);
         assert_eq!(step.primary_title(&plugins), "Continue");
         step.phase = Phase::Working;
         assert_eq!(step.primary_title(&plugins), "Installing…");
+    }
+
+    #[test]
+    fn agent_setup_requires_the_cli_and_only_suggests_a_task_after_success() {
+        let plugins = vec![
+            plugin("cli", OfficialPluginState::Available),
+            plugin("other", OfficialPluginState::Available),
+        ];
+        let mut step = PluginsStep::default();
+        step.toggle(&plugins[0]);
+        step.toggle(&plugins[1]);
+        assert_eq!(step.primary_title(&plugins), "Install");
+        assert_eq!(step.picked(&plugins), vec!["other"]);
+        step.finished_one("other", Ok(()));
+        step.finished_one("cli", Err("Cancelled".into()));
+        step.settle();
+        assert!(!step.installed_subtitle(true).contains("example.com"));
+        step.finished_one("cli", Ok(()));
+        step.settle();
+        assert!(!step.installed_subtitle(false).contains("example.com"));
+        assert!(step.installed_subtitle(true).contains("example.com"));
+        step.reset();
+        assert!(!step.installed_subtitle(true).contains("example.com"));
     }
 
     #[test]
