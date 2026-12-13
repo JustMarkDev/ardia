@@ -6,6 +6,9 @@ import android.util.Log
 import com.ardia.android.core.CoreStore
 import com.ardia.android.filtering.AndroidBlocking
 import com.ardia.android.reading.Reading
+import com.ardia.android.telemetry.Counted
+import com.ardia.android.telemetry.CountedOutcomes
+import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.browser.DevelopmentWebViewEngine
 import com.ardia.browser.Page
 import com.ardia.browser.PageEvent
@@ -111,6 +114,53 @@ class Browser(
     private var searchSerial = 0L
     private var openedFromApp: String? = null
 
+    @Volatile
+    private var summaryCountWindow: Long? = null
+
+    @Volatile
+    private var researchCountWindow: Long? = null
+
+    init {
+        reading.report = ::countReading
+    }
+
+    private fun countReading(name: String, fields: Map<String, Any?>) {
+        val isPrivate = fields["isPrivate"] != false
+        val outcome = fields["outcome"] as? String ?: ""
+        val fellBack = fields["chatGPTFellBack"] == true
+        val missing = CountedOutcomes.geminiNanoMissing(fields["geminiNanoMissing"] as? String)
+        when (name) {
+            "page.summaryOpened" -> {
+                val opened = if (isPrivate) null else NativeTelemetry.window()
+                summaryCountWindow = opened
+                CountedOutcomes.pageSummaryOpened(fields["trigger"] as? String ?: "")?.let { NativeTelemetry.countIn(it, opened) }
+            }
+            "page.summarySettled" -> {
+                if (isPrivate) return
+                val counted = CountedOutcomes.pageSummarySettled(outcome, fellBack)
+                if (counted.isEmpty()) return
+                (counted + listOfNotNull(missing)).forEach { NativeTelemetry.countIn(it, summaryCountWindow) }
+            }
+            "browseForMe.opened" -> {
+                val opened = if (isPrivate) null else NativeTelemetry.window()
+                researchCountWindow = opened
+                NativeTelemetry.countIn(Counted.BrowseForMeOpened, opened)
+            }
+            "browseForMe.settled" -> {
+                if (isPrivate) return
+                val counted = CountedOutcomes.browseForMeSettled(outcome, fellBack)
+                if (counted.isEmpty()) return
+                (counted + listOfNotNull(missing)).forEach { NativeTelemetry.countIn(it, researchCountWindow) }
+            }
+            "talkToMe.count" -> {
+                val count = fields["count"] as? String ?: return
+                val aboutAnswer = count != "voice_downloads" && count != "download_failed"
+                if (aboutAnswer && reading.research.value?.isPrivate != false) return
+                CountedOutcomes.talkToMe(count)?.let { NativeTelemetry.countIn(it, NativeTelemetry.window()) }
+            }
+        }
+    }
+
     fun start() {
         engine.onPrivateBrowsingEnded = {
             blocking.endPrivateBrowsing()
@@ -203,6 +253,20 @@ class Browser(
         engine.show(null)
     }
 
+    private val spacesRequested = MutableStateFlow(false)
+    val syncedSpacesRequested = spacesRequested.asStateFlow()
+
+    fun showSyncedSpaces() {
+        cancelSearch()
+        setIncognito(false)
+        showStart()
+        spacesRequested.value = true
+    }
+
+    fun consumeSpacesRequest() {
+        spacesRequested.value = false
+    }
+
     fun showStart() {
         closeTransient()
         surfaceState.value = Surface.Start
@@ -279,6 +343,7 @@ class Browser(
     }
 
     fun go(url: String, origin: TabOrigin = TabOrigin.TYPED) {
+        if (origin == TabOrigin.SEARCH) NativeTelemetry.countPublic(Counted.Searches, incognitoState.value)
         val session = searchState.value
         val edits = session?.editsTabId?.let(::tab)
         searchState.value = null
@@ -312,6 +377,7 @@ class Browser(
         )
         val change = store.apply(TabAction.Open(request)) ?: return null
         val opened = change.opened ?: return null
+        NativeTelemetry.countPublic(Counted.TabsOpened, isPrivate)
         val kind = if (origin == TabOrigin.LINK) VisitKind.Link else VisitKind.Typed
         val page = engine.open(opened.id, PageSetup.fresh(url, kind, isPrivate = isPrivate))
         watch(page)
@@ -471,6 +537,7 @@ class Browser(
     }
 
     fun startFind() {
+        NativeTelemetry.countPublic(Counted.FindOpenedBar, selectedTab.value?.isPrivate != false)
         pageMenuState.value = false
         findState.value = true
     }
@@ -485,6 +552,7 @@ class Browser(
     }
 
     fun openLibrary(section: LibrarySection) {
+        if (libraryState.value == null) NativeTelemetry.countPublic(Counted.LibraryOpened, incognitoState.value)
         pageMenuState.value = false
         libraryState.value = section
     }
@@ -541,6 +609,7 @@ class Browser(
 
     suspend fun clearOnLeaving() {
         if (!store.flag(SettingKey.CLEAR_DATA_ON_EXIT)) return
+        NativeTelemetry.count(Counted.DataClearedOnLeaving)
         reading.closeResearch()
         reading.closeReader()
         reading.closeSummary()
@@ -593,15 +662,24 @@ class Browser(
                 page.events.collect { event -> handle(id, page, event) }
             }
             launch {
+                var previousIcon: String? = null
+                var icon: String? = null
                 page.state
                     .map { Triple(it.title, it.faviconUrl, it.themeColor) }
                     .distinctUntilChanged()
-                    .collect { (title, favicon, theme) -> describe(id, page, title, favicon, theme) }
+                    .collect { (title, favicon, theme) ->
+                        if (favicon != previousIcon) {
+                            previousIcon = favicon
+                            icon = storableFaviconUrl(favicon)
+                            if (favicon != null && icon == null) NativeTelemetry.countPublic(Counted.FaviconsSkipped, tab(id)?.isPrivate != false)
+                        }
+                        describe(id, page, title, icon, theme)
+                    }
             }
         }
     }
 
-    private fun describe(id: String, page: Page, title: String, favicon: String?, theme: Int?) {
+    private fun describe(id: String, page: Page, title: String, icon: String?, theme: Int?) {
         val url = committed[id]
         val navigation = navigations[id]
         if (url != null && navigation != null && title.isNotBlank() && page.state.value.url == url) {
@@ -609,15 +687,14 @@ class Browser(
         }
         val color = theme?.let { String.format("#%06X", it and 0xFFFFFF) }
         val last = patched[id]
-        if (favicon == last?.faviconUrl && color == last?.themeColor) return
-        val patch = TabPatch(url = null, title = null, faviconUrl = favicon, themeColor = color, snapshotFile = null, pinnedKey = null)
-        patched[id] = patch
-        if (favicon != null || color != null) patch(id, patch)
+        if (icon == last?.faviconUrl && color == last?.themeColor) return
+        val patch = TabPatch(url = null, title = null, faviconUrl = icon, themeColor = color, snapshotFile = null, pinnedKey = null)
+        if ((icon == null && color == null) || patch(id, patch)) patched[id] = patch
     }
 
-    private fun patch(id: String, patch: TabPatch) {
-        if (tab(id) == null) return
-        store.apply(TabAction.Update(id, patch))
+    private fun patch(id: String, patch: TabPatch): Boolean {
+        if (tab(id) == null) return false
+        return store.apply(TabAction.Update(id, patch)) != null
     }
 
     private fun handle(id: String, page: Page, event: PageEvent) {
@@ -698,6 +775,20 @@ class Browser(
         private const val TAG = "ArdiaBrowser"
     }
 }
+
+private const val LONGEST_STORED_URL_BYTES = 32 * 1024
+
+internal fun storableFaviconUrl(url: String?): String? {
+    if (url == null || url.length !in 8..LONGEST_STORED_URL_BYTES) return null
+    val prefix = url.take(8)
+    if (prefix.any { it.code > 127 }) return null
+    if (!prefix.startsWith("http://", ignoreCase = true) && !prefix.equals("https://", ignoreCase = true)) return null
+    if (url.any { it.isISOControl() || isBidiControl(it) }) return null
+    return url.takeIf { it.encodeToByteArray().size <= LONGEST_STORED_URL_BYTES }
+}
+
+private fun isBidiControl(c: Char): Boolean =
+    c == '\u061C' || c == '\u200E' || c == '\u200F' || c in '\u202A'..'\u202E' || c in '\u2066'..'\u2069'
 
 fun TabsSnapshot.selected(): Tab? = selectedId?.let { id -> open.firstOrNull { it.id == id } ?: privates.firstOrNull { it.id == id } }
 

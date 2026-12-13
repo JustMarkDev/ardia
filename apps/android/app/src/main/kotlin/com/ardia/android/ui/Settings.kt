@@ -38,9 +38,14 @@ import com.ardia.android.ArdiaRustApp
 import com.ardia.android.browse.Browser
 import com.ardia.android.sync.AndroidSync
 import com.ardia.android.sync.SyncHealth
+import com.ardia.android.sync.syncProblemTitle
 import com.ardia.android.sync.SyncSettingsPage
 import com.ardia.android.sync.SyncState
 import com.ardia.android.sync.syncStatusWords
+import com.ardia.android.telemetry.Counted
+import com.ardia.android.telemetry.NativeTelemetry
+import com.ardia.android.telemetry.TelemetryWords
+import com.ardia.android.telemetry.WhatsSentPane
 import com.ardia.design.ArdiaSymbols
 import kotlinx.coroutines.delay
 
@@ -56,9 +61,11 @@ internal enum class SettingsPane(val title: String) {
     PictureInPicture("Picture in Picture"),
     SiteSettings("Site Settings"),
     Experimental("Experimental"),
+    BrowseForMe("Browse for Me"),
     PinchToSummarize("Pinch to Summarize"),
     ClearData("Clear Browsing Data"),
     About("About Ardia"),
+    WhatsSent(TelemetryWords.whatsSent),
 }
 
 private data class ShownPane(val pane: SettingsPane, val depth: Int)
@@ -72,7 +79,10 @@ fun SettingsScreen(browser: Browser) {
     val stack = remember { mutableStateListOf(SettingsPane.Root) }
     val sync = (LocalContext.current.applicationContext as? ArdiaRustApp)?.sync?.collectAsState()?.value
     val pop: () -> Unit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) else browser.closeSettings() }
-    val push: (SettingsPane) -> Unit = { stack.add(it) }
+    val push: (SettingsPane) -> Unit = {
+        stack.add(it)
+        NativeTelemetry.countPublic(Counted.SettingsPanesOpened, browser.incognito.value)
+    }
     BackHandler { pop() }
     ProvideSettingsInk {
         AnimatedContent(
@@ -95,7 +105,7 @@ fun SettingsScreen(browser: Browser) {
                     SettingsPane.Root -> RootPane(sync, push)
                     SettingsPane.Sync -> sync?.let { Column(Modifier.fillMaxWidth()) { SyncSettingsPage(it) } }
                     SettingsPane.General -> GeneralPane(browser, push)
-                    SettingsPane.Passwords -> PasswordsPane(syncOffered = sync != null)
+                    SettingsPane.Passwords -> PasswordsPane(syncOffered = sync != null, openSync = { push(SettingsPane.Sync) })
                     SettingsPane.Tabs -> TabsPane(browser)
                     SettingsPane.Appearance -> AppearancePane(browser)
                     SettingsPane.Search -> SearchPane(browser, push)
@@ -103,9 +113,11 @@ fun SettingsScreen(browser: Browser) {
                     SettingsPane.PictureInPicture -> PictureInPicturePane(browser)
                     SettingsPane.SiteSettings -> SiteSettingsPane(browser)
                     SettingsPane.Experimental -> ExperimentalPane(browser, push)
+                    SettingsPane.BrowseForMe -> com.ardia.android.reading.BrowseForMeSettingsPane(browser.reading)
                     SettingsPane.PinchToSummarize -> PinchToSummarizePane(browser)
                     SettingsPane.ClearData -> ClearDataPane(browser, syncOffered = sync != null, done = pop)
                     SettingsPane.About -> AboutPane(browser, syncOffered = sync != null)
+                    SettingsPane.WhatsSent -> WhatsSentPane()
                 }
             }
         }
@@ -160,8 +172,8 @@ private fun RootTile(entry: RootEntry) {
 private data class SyncLine(val text: String, val isWarning: Boolean)
 
 private fun syncLine(state: SyncState, now: Long): SyncLine = when (state.health) {
-    SyncHealth.Off -> SyncLine("Every tab, anywhere.", false)
-    SyncHealth.FolderProblem -> SyncLine("Choose Your Sync Folder Again", true)
+    SyncHealth.Off -> if (state.legacySyncProblem != null) SyncLine("Sync Paused", true) else SyncLine("Every tab, anywhere.", false)
+    SyncHealth.FolderProblem -> SyncLine(syncProblemTitle(state), true)
     SyncHealth.NeedsReset -> SyncLine("Out of Sync", true)
     SyncHealth.ChainMissing -> SyncLine(syncStatusWords(state, now), true)
     else -> SyncLine(syncStatusWords(state, now), false)

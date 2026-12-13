@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -10,6 +10,12 @@ const TEAM = "U5L5T3NGVV";
 const DEPLOYMENT = "26.0";
 const TOOLS = "2720";
 const FEATURES = ["ArdiaBrowsing", "ArdiaWeb", "ArdiaSearch", "ArdiaStart", "ArdiaDeck", "ArdiaLibrary", "ArdiaPageMenu", "ArdiaSettings", "ArdiaOnboarding"];
+const IDENTITIES = {
+  isolated: { bundleRoot: "com.shivamhwp.ardiarust", appGroup: "group.com.shivamhwp.ardiarust", urlScheme: "ardiarust", displayName: "Ardia Rust" },
+  replacement: { bundleRoot: "com.ardia.browser.ios", appGroup: "group.com.ardia.browser.ios", urlScheme: "ardia", displayName: "Ardia" },
+  fixture: { bundleRoot: "com.shivamhwp.ardiaupgrade", appGroup: "group.com.shivamhwp.ardiaupgrade", urlScheme: "ardiaupgrade", displayName: "Ardia Upgrade" },
+};
+const DEFAULT_IDENTITY = "isolated";
 const TEST_TARGETS = ["ArdiaDesignTests", "ArdiaShellTests", "ArdiaPageMenuTests", "ArdiaSettingsTests", "ArdiaOnboardingTests", "ArdiaSystemTests"];
 
 const id = (...parts) => createHash("sha256").update(parts.join("/")).digest("hex").slice(0, 24).toUpperCase();
@@ -32,6 +38,7 @@ const targets = [
     packages: ["ArdiaDesign", "ArdiaShell", "ArdiaSystem", "ArdiaIntegration", ...FEATURES],
     runtimePackages: ["ArdiaRuntime"],
     checksCore: true,
+    checksIdentity: true,
     settings: {
       ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "AppIcon-midnight AppIcon-daylight AppIcon-plum AppIcon-ocean AppIcon-mono AppIcon-noir AppIcon-default-flat AppIcon-midnight-flat AppIcon-daylight-flat AppIcon-plum-flat AppIcon-ocean-flat AppIcon-mono-flat AppIcon-noir-flat",
       ASSETCATALOG_COMPILER_APPICON_NAME: "AppIcon",
@@ -42,7 +49,7 @@ const targets = [
       GENERATE_INFOPLIST_FILE: "NO",
       INFOPLIST_FILE: "Config/Ardia-Info.plist",
       LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks",
-      PRODUCT_BUNDLE_IDENTIFIER: "com.shivamhwp.ardiarust",
+      PRODUCT_BUNDLE_IDENTIFIER: "$(ARDIA_BUNDLE_ROOT)",
     },
   },
   {
@@ -57,8 +64,8 @@ const targets = [
       ...extensionSettings,
       CODE_SIGN_ENTITLEMENTS: "Config/Share.entitlements",
       INFOPLIST_FILE: "Config/Share-Info.plist",
-      INFOPLIST_KEY_CFBundleDisplayName: "Ardia Rust",
-      PRODUCT_BUNDLE_IDENTIFIER: "com.shivamhwp.ardiarust.share",
+      INFOPLIST_KEY_CFBundleDisplayName: "$(ARDIA_DISPLAY_NAME)",
+      PRODUCT_BUNDLE_IDENTIFIER: "$(ARDIA_BUNDLE_ROOT).share",
     },
   },
   {
@@ -73,8 +80,8 @@ const targets = [
       ...extensionSettings,
       CODE_SIGN_ENTITLEMENTS: "Config/Open.entitlements",
       INFOPLIST_FILE: "Config/Open-Info.plist",
-      INFOPLIST_KEY_CFBundleDisplayName: "Open in Ardia Rust",
-      PRODUCT_BUNDLE_IDENTIFIER: "com.shivamhwp.ardiarust.open",
+      INFOPLIST_KEY_CFBundleDisplayName: "Open in $(ARDIA_DISPLAY_NAME)",
+      PRODUCT_BUNDLE_IDENTIFIER: "$(ARDIA_BUNDLE_ROOT).open",
     },
   },
   {
@@ -88,18 +95,33 @@ const targets = [
       ...extensionSettings,
       CODE_SIGN_ENTITLEMENTS: "Config/Widgets.entitlements",
       INFOPLIST_FILE: "Config/Widgets-Info.plist",
-      INFOPLIST_KEY_CFBundleDisplayName: "Ardia Rust",
-      PRODUCT_BUNDLE_IDENTIFIER: "com.shivamhwp.ardiarust.widgets",
+      INFOPLIST_KEY_CFBundleDisplayName: "$(ARDIA_DISPLAY_NAME)",
+      PRODUCT_BUNDLE_IDENTIFIER: "$(ARDIA_BUNDLE_ROOT).widgets",
     },
   },
 ];
 
+const identitySettings = Object.fromEntries(
+  Object.entries(IDENTITIES).flatMap(([name, identity]) => [
+    [`ARDIA_APP_GROUP_${name}`, identity.appGroup],
+    [`ARDIA_BUNDLE_ROOT_${name}`, identity.bundleRoot],
+    [`ARDIA_DISPLAY_NAME_${name}`, identity.displayName],
+    [`ARDIA_URL_SCHEME_${name}`, identity.urlScheme],
+  ]),
+);
+
 const projectSettings = {
+  ...identitySettings,
   ALWAYS_SEARCH_USER_PATHS: "NO",
+  ARDIA_APP_GROUP: "$(ARDIA_APP_GROUP_$(ARDIA_IDENTITY))",
+  ARDIA_BUNDLE_ROOT: "$(ARDIA_BUNDLE_ROOT_$(ARDIA_IDENTITY))",
   ARDIA_DEFAULT_BROWSER: "YES",
   ARDIA_ENTITLEMENTS_NO: "",
+  ARDIA_DISPLAY_NAME: "$(ARDIA_DISPLAY_NAME_$(ARDIA_IDENTITY))",
   ARDIA_ENTITLEMENTS_YES: "-DefaultBrowser",
+  ARDIA_IDENTITY: DEFAULT_IDENTITY,
   ARDIA_RELEASE_VERSION: "",
+  ARDIA_URL_SCHEME: "$(ARDIA_URL_SCHEME_$(ARDIA_IDENTITY))",
   ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: "YES",
   CLANG_ENABLE_MODULES: "YES",
   CLANG_ENABLE_OBJC_ARC: "YES",
@@ -161,6 +183,23 @@ const dict = (entries, indent) => {
     .join("\n")}\n${pad}}`;
 };
 
+const pbxText = (text) => text.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n");
+
+const identityCheck = [
+  'case "$ARDIA_IDENTITY" in',
+  ...Object.entries(IDENTITIES).map(([name, identity]) => `  ${name}) expected="${identity.bundleRoot} ${identity.appGroup} ${identity.urlScheme}" ;;`),
+  `  *) echo "error: ARDIA_IDENTITY must be one of ${Object.keys(IDENTITIES).join(", ")}, not '$ARDIA_IDENTITY'"; exit 1 ;;`,
+  "esac",
+  'if [ "$PRODUCT_BUNDLE_IDENTIFIER $ARDIA_APP_GROUP $ARDIA_URL_SCHEME" != "$expected" ]; then',
+  '  echo "error: $ARDIA_IDENTITY builds must use $expected, got $PRODUCT_BUNDLE_IDENTIFIER $ARDIA_APP_GROUP $ARDIA_URL_SCHEME"',
+  "  exit 1",
+  "fi",
+  'if [ "$ARDIA_IDENTITY" = replacement ]; then',
+  '  echo "warning: in-place replacement build for $PRODUCT_BUNDLE_IDENTIFIER; installing it replaces the Expo app and imports its data"',
+  "fi",
+  "",
+].join("\n");
+
 const list = (ids) => `(\n${ids.map((value) => `\t\t\t\t${value},`).join("\n")}\n\t\t\t)`;
 
 const PROJECT_ID = id("project");
@@ -220,6 +259,11 @@ for (const target of targets) {
     const check = id("phase", target.name, "check-core");
     const script = 'if [ \\"${ARDIA_BUILD_CORE:-0}\\" = 1 ]; then exec \\"$SRCROOT/../../scripts/mobile/build-core.sh\\"; fi\\nexec \\"$SRCROOT/../../scripts/mobile/build-core.sh\\" --check\\n';
     add("PBXShellScriptBuildPhase", check, `alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputFileListPaths = (); inputPaths = (); name = "Check Mobile Core"; outputFileListPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "${script}"; showEnvVarsInLog = 0; `);
+    phases.unshift(check);
+  }
+  if (target.checksIdentity) {
+    const check = id("phase", target.name, "check-identity");
+    add("PBXShellScriptBuildPhase", check, `alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputFileListPaths = (); inputPaths = (); name = "Check App Identity"; outputFileListPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "${pbxText(identityCheck)}"; showEnvVarsInLog = 0; `);
     phases.unshift(check);
   }
   const dependencies = [];
@@ -329,8 +373,41 @@ const testPlan = {
   version: 1,
 };
 
-mkdirSync(join(PROJECT, "xcshareddata", "xcschemes"), { recursive: true });
-writeFileSync(join(PROJECT, "project.pbxproj"), pbxproj);
-for (const target of targets) writeFileSync(join(PROJECT, "xcshareddata", "xcschemes", `${target.name}.xcscheme`), scheme(target));
-writeFileSync(join(ROOT, "Ardia.xctestplan"), `${JSON.stringify(testPlan, null, 2)}\n`);
-console.log(`wrote ${PROJECT} with ${targets.length} targets`);
+const swiftIdentities = readFileSync(join(ROOT, "ArdiaUI", "Sources", "ArdiaDesign", "Identity", "AppIdentity.swift"), "utf8");
+const swiftKinds = Object.fromEntries([...swiftIdentities.matchAll(/^\s+case (\w+)(?: = "([\w-]+)")?$/gm)].map(([, name, raw]) => [name, raw ?? name]));
+const identityDrift = Object.entries(IDENTITIES).filter(([name, identity]) => {
+  const kind = Object.keys(swiftKinds).find((key) => swiftKinds[key] === name);
+  const declared = kind && swiftIdentities.match(new RegExp(`kind: \\.${kind}, bundleRoot: "([^"]+)", appGroup: "([^"]+)", urlScheme: "([^"]+)"`));
+  return !declared || declared[1] !== identity.bundleRoot || declared[2] !== identity.appGroup || declared[3] !== identity.urlScheme;
+});
+if (identityDrift.length || Object.keys(swiftKinds).length !== Object.keys(IDENTITIES).length) {
+  console.error(`AppIdentity.swift and IDENTITIES disagree: ${identityDrift.map(([name]) => name).join(", ") || "different kinds"}`);
+  process.exit(1);
+}
+
+const outputs = new Map([
+  [join(PROJECT, "project.pbxproj"), pbxproj],
+  ...targets.map((target) => [join(PROJECT, "xcshareddata", "xcschemes", `${target.name}.xcscheme`), scheme(target)]),
+  [join(ROOT, "Ardia.xctestplan"), `${JSON.stringify(testPlan, null, 2)}\n`],
+]);
+
+const readOrNull = (path) => {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+};
+
+if (process.argv.includes("--check")) {
+  const stale = [...outputs].filter(([path, content]) => readOrNull(path) !== content).map(([path]) => path);
+  if (stale.length) {
+    console.error(`stale generated files, run node apps/iphone/scripts/generate-project.mjs:\n${stale.join("\n")}`);
+    process.exit(1);
+  }
+  console.log(`${PROJECT} matches the generator`);
+} else {
+  mkdirSync(join(PROJECT, "xcshareddata", "xcschemes"), { recursive: true });
+  for (const [path, content] of outputs) writeFileSync(path, content);
+  console.log(`wrote ${PROJECT} with ${targets.length} targets`);
+}

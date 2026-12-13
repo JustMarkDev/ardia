@@ -1,3 +1,4 @@
+import ArdiaDesign
 import Foundation
 
 public nonisolated enum SystemLink: Hashable, Sendable {
@@ -10,7 +11,7 @@ public nonisolated enum SystemLink: Hashable, Sendable {
   case inbox
   case downloads
 
-  public static let scheme = "ardiarust"
+  public static let scheme = AppIdentity.current.urlScheme
   public static let keyName = "key"
 
   public var host: String {

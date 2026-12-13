@@ -292,6 +292,15 @@ fn a_corrupt_or_newer_or_missing_expo_database_is_left_alone() {
         ImportOutcome::Unreadable
     );
     assert!(corrupt.exists());
+    std::fs::write(&corrupt, []).unwrap();
+    Connection::open(&corrupt)
+        .unwrap()
+        .execute_batch("PRAGMA user_version = 4; CREATE TABLE preferences(key TEXT, value TEXT);")
+        .unwrap();
+    assert!(matches!(
+        store.import_legacy(&corrupt, 2).unwrap(),
+        ImportOutcome::Imported(_)
+    ));
 
     let newer = legacy.path().join("newer.db");
     Connection::open(&newer)

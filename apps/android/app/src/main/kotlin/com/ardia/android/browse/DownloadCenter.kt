@@ -5,6 +5,8 @@ import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
 import com.ardia.android.core.CoreStore
+import com.ardia.android.telemetry.Counted
+import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.browser.DownloadOutcome
 import com.ardia.browser.DownloadProgress
 import com.ardia.browser.DownloadStart
@@ -29,6 +31,7 @@ class DownloadCenter(
 ) {
     private val system = SystemDownloads(context, engine)
     private val records = ConcurrentHashMap<Long, DownloadRecord>()
+    private val countWindows = ConcurrentHashMap<Long, Long>()
     private val finishedFlow = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val finished = finishedFlow.asSharedFlow()
 
@@ -44,6 +47,8 @@ class DownloadCenter(
                     is DownloadOutcome.Failed -> record.copy(state = DownloadState.FAILED, failure = outcome.reason.name, finishedMs = System.currentTimeMillis())
                 }
                 if (!outcome.isPrivate) put(done)
+                val opened = countWindows.remove(identified.id)
+                if (!outcome.isPrivate) NativeTelemetry.countIn(if (outcome is DownloadOutcome.Finished) Counted.DownloadsSaved else Counted.DownloadsFailed, opened)
                 if (outcome is DownloadOutcome.Finished) finishedFlow.tryEmit(outcome.fileName)
             }
         }
@@ -73,11 +78,16 @@ class DownloadCenter(
             finishedMs = null,
         )
         records[started.id] = record
+        if (!download.isPrivate) NativeTelemetry.window()?.let { countWindows[started.id] = it }
         if (!download.isPrivate) put(record)
         return true
     }
 
-    fun cancel(id: Long) = system.cancel(id)
+    fun cancel(id: Long) {
+        val opened = countWindows.remove(id)
+        system.cancel(id)
+        NativeTelemetry.countIn(Counted.DownloadsCancelled, opened)
+    }
 
     private fun put(record: DownloadRecord) {
         scope.launch { runCatching { store.downloads.put(record) } }

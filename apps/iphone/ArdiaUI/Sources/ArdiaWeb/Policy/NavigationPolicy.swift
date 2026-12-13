@@ -1,3 +1,4 @@
+import ArdiaDesign
 import Foundation
 
 nonisolated public enum ExternalApp: String, Hashable, Sendable, CaseIterable {
@@ -59,7 +60,7 @@ nonisolated public enum NavigationPolicy {
   static let localSchemes: Set<String> = ["data", "blob", "file"]
   static let allowedAboutPages: Set<String> = ["about:blank", "about:srcdoc"]
   static let appStoreHosts: Set<String> = ["apps.apple.com", "itunes.apple.com"]
-  static let ownSchemes: Set<String> = ["ardiarust", "ardia"]
+  static let ownSchemes: Set<String> = AppIdentity.knownURLSchemes
 
   public static func route(_ request: NavigationRequest) -> LinkRoute {
     guard let url = request.url, let scheme = url.scheme?.lowercased() else { return .blocked }

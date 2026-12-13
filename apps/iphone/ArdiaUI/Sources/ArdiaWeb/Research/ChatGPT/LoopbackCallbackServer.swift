@@ -1,3 +1,4 @@
+import ArdiaDesign
 import Darwin
 import Foundation
 
@@ -10,7 +11,7 @@ nonisolated final class LoopbackCallbackServer: @unchecked Sendable {
     case socket(Int32)
   }
 
-  private let queue = DispatchQueue(label: "com.shivamhwp.ardiarust.chatgpt.loopback")
+  private let queue = DispatchQueue(label: AppIdentity.current.identifier("chatgpt.loopback"))
   private let listenSocket: Int32
   private let acceptSource: any DispatchSourceRead
   private var clients: [Int32: (source: any DispatchSourceRead, buffer: Data)] = [:]

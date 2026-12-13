@@ -42,6 +42,7 @@ import com.ardia.android.reading.SummaryWriterChoice
 import com.ardia.android.theme.SeededSchemes
 import com.ardia.android.theme.ThemeChoice
 import com.ardia.android.theme.usesWallpaper
+import com.ardia.android.telemetry.UsageSharingRows
 import com.ardia.browser.PageMediaSettings
 import com.ardia.browser.PageMediaSettingsStore
 import com.ardia.design.ArdiaLogoMark
@@ -130,7 +131,9 @@ internal fun GeneralPane(browser: Browser, open: (SettingsPane) -> Unit) {
             "Clear data on exit",
             clearsOnExit,
             detail = "Closes all tabs and clears history, archived tabs, cookies and cached files when you leave Ardia.",
+            divider = true,
         ) { browser.store.setFlag(SettingKey.CLEAR_DATA_ON_EXIT, it) }
+        UsageSharingRows(browser) { open(SettingsPane.WhatsSent) }
     }
     SettingsGroup(header = "About") {
         SettingsNavRow("Set up Ardia again", detail = "Shows the welcome screens again.", chevron = false, divider = true) {
@@ -290,6 +293,7 @@ internal fun SiteSettingsPane(browser: Browser) {
 @Composable
 internal fun ExperimentalPane(browser: Browser, open: (SettingsPane) -> Unit) {
     SettingsGroup {
+        SettingsNavRow("Browse for Me", value = com.ardia.android.reading.browseForMeRowValue(browser.reading), divider = true) { open(SettingsPane.BrowseForMe) }
         SettingsNavRow(PinchWords.title, value = pinchRowValue(browser)) { open(SettingsPane.PinchToSummarize) }
     }
 }

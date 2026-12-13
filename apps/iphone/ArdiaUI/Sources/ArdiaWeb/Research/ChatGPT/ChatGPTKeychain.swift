@@ -1,8 +1,9 @@
+import ArdiaDesign
 import Foundation
 import Security
 
 nonisolated enum ChatGPTKeychain {
-  static let service = "com.shivamhwp.ardiarust.chatgpt"
+  static let service = AppIdentity.current.identifier("chatgpt")
 
   private static func query(_ account: String) -> [String: Any] {
     [

@@ -344,11 +344,12 @@ internal fun SettingsNavRow(
     opensOutside: Boolean = false,
     divider: Boolean = false,
     enabled: Boolean = true,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)? = null,
 ) {
     val ink = LocalSettingsInk.current
     val source = remember { MutableInteractionSource() }
-    RowFrame(Modifier.clickable(source, null, enabled = enabled, role = Role.Button, onClick = onClick), source, divider) {
+    val row = if (onClick == null) Modifier else Modifier.clickable(source, null, enabled = enabled, role = Role.Button, onClick = onClick)
+    RowFrame(row, source, divider) {
         Box(Modifier.weight(1f)) { RowLabel(title, detail, enabled, leading = leading) }
         if (value != null) {
             Text(value, modifier = Modifier.widthIn(max = 200.dp), style = SettingsType.body, color = ink.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)

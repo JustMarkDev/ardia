@@ -35,6 +35,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -49,6 +50,7 @@ import com.ardia.android.Launch
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.Surface
 import com.ardia.android.reading.ReadingOverlays
+import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.android.theme.ArdiaRustTheme
 import com.ardia.android.theme.LocalAppDark
 import com.ardia.android.theme.MaterialType
@@ -117,6 +119,10 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
         else -> incognito
     }
     val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(browser) {
+        withFrameNanos {}
+        NativeTelemetry.reportFirstFrame()
+    }
     LaunchedEffect(browser) { browser.notices.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(browser) { browser.downloads.finished.collect { snackbar.showSnackbar("Downloaded $it") } }
     ArdiaRustTheme(choice, incognito = privateContext) {

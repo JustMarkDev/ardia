@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(ardiatalk CXX)
+add_library(ardiatalk SHARED ../../../packages/phone/android/src/main/cpp/ardia_talk.cpp)
+target_compile_features(ardiatalk PRIVATE cxx_std_20)
+target_compile_options(ardiatalk PRIVATE -Wall -Wextra -Werror -fno-exceptions)
+target_link_libraries(ardiatalk dl)

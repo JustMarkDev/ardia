@@ -154,6 +154,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 62B598E0D9F49AF4F8C3F1A0;
 			buildPhases = (
+				8CF47FB40359714D8D2783EE,
 				6125F95F0B25CC7FF317A6BD,
 				4EB25914FB53FCB0D9C536F3,
 				D3DF48737CD4A7B9646404E5,
@@ -251,6 +252,7 @@
 
 /* Begin PBXShellScriptBuildPhase section */
 		6125F95F0B25CC7FF317A6BD = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputFileListPaths = (); inputPaths = (); name = "Check Mobile Core"; outputFileListPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "if [ \"${ARDIA_BUILD_CORE:-0}\" = 1 ]; then exec \"$SRCROOT/../../scripts/mobile/build-core.sh\"; fi\nexec \"$SRCROOT/../../scripts/mobile/build-core.sh\" --check\n"; showEnvVarsInLog = 0; };
+		8CF47FB40359714D8D2783EE = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputFileListPaths = (); inputPaths = (); name = "Check App Identity"; outputFileListPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "case \"$ARDIA_IDENTITY\" in\n  isolated) expected=\"com.shivamhwp.ardiarust group.com.shivamhwp.ardiarust ardiarust\" ;;\n  replacement) expected=\"com.ardia.browser.ios group.com.ardia.browser.ios ardia\" ;;\n  fixture) expected=\"com.shivamhwp.ardiaupgrade group.com.shivamhwp.ardiaupgrade ardiaupgrade\" ;;\n  *) echo \"error: ARDIA_IDENTITY must be one of isolated, replacement, fixture, not '$ARDIA_IDENTITY'\"; exit 1 ;;\nesac\nif [ \"$PRODUCT_BUNDLE_IDENTIFIER $ARDIA_APP_GROUP $ARDIA_URL_SCHEME\" != \"$expected\" ]; then\n  echo \"error: $ARDIA_IDENTITY builds must use $expected, got $PRODUCT_BUNDLE_IDENTIFIER $ARDIA_APP_GROUP $ARDIA_URL_SCHEME\"\n  exit 1\nfi\nif [ \"$ARDIA_IDENTITY\" = replacement ]; then\n  echo \"warning: in-place replacement build for $PRODUCT_BUNDLE_IDENTIFIER; installing it replaces the Expo app and imports its data\"\nfi\n"; showEnvVarsInLog = 0; };
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -271,11 +273,28 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARDIA_APP_GROUP = "$(ARDIA_APP_GROUP_$(ARDIA_IDENTITY))";
+				ARDIA_APP_GROUP_fixture = group.com.shivamhwp.ardiaupgrade;
+				ARDIA_APP_GROUP_isolated = group.com.shivamhwp.ardiarust;
+				ARDIA_APP_GROUP_replacement = group.com.ardia.browser.ios;
+				ARDIA_BUNDLE_ROOT = "$(ARDIA_BUNDLE_ROOT_$(ARDIA_IDENTITY))";
+				ARDIA_BUNDLE_ROOT_fixture = com.shivamhwp.ardiaupgrade;
+				ARDIA_BUNDLE_ROOT_isolated = com.shivamhwp.ardiarust;
+				ARDIA_BUNDLE_ROOT_replacement = com.ardia.browser.ios;
 				ARDIA_DEFAULT_BROWSER = YES;
+				ARDIA_DISPLAY_NAME = "$(ARDIA_DISPLAY_NAME_$(ARDIA_IDENTITY))";
+				ARDIA_DISPLAY_NAME_fixture = "Ardia Upgrade";
+				ARDIA_DISPLAY_NAME_isolated = "Ardia Rust";
+				ARDIA_DISPLAY_NAME_replacement = Ardia;
 				ARDIA_ENTITLEMENTS_NO = "";
 				ARDIA_ENTITLEMENTS_YES = "-DefaultBrowser";
+				ARDIA_IDENTITY = isolated;
 				ARDIA_RELEASE_VERSION = "";
 				ARDIA_TEST_BUILD = YES;
+				ARDIA_URL_SCHEME = "$(ARDIA_URL_SCHEME_$(ARDIA_IDENTITY))";
+				ARDIA_URL_SCHEME_fixture = ardiaupgrade;
+				ARDIA_URL_SCHEME_isolated = ardiarust;
+				ARDIA_URL_SCHEME_replacement = ardia;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
@@ -319,11 +338,28 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARDIA_APP_GROUP = "$(ARDIA_APP_GROUP_$(ARDIA_IDENTITY))";
+				ARDIA_APP_GROUP_fixture = group.com.shivamhwp.ardiaupgrade;
+				ARDIA_APP_GROUP_isolated = group.com.shivamhwp.ardiarust;
+				ARDIA_APP_GROUP_replacement = group.com.ardia.browser.ios;
+				ARDIA_BUNDLE_ROOT = "$(ARDIA_BUNDLE_ROOT_$(ARDIA_IDENTITY))";
+				ARDIA_BUNDLE_ROOT_fixture = com.shivamhwp.ardiaupgrade;
+				ARDIA_BUNDLE_ROOT_isolated = com.shivamhwp.ardiarust;
+				ARDIA_BUNDLE_ROOT_replacement = com.ardia.browser.ios;
 				ARDIA_DEFAULT_BROWSER = YES;
+				ARDIA_DISPLAY_NAME = "$(ARDIA_DISPLAY_NAME_$(ARDIA_IDENTITY))";
+				ARDIA_DISPLAY_NAME_fixture = "Ardia Upgrade";
+				ARDIA_DISPLAY_NAME_isolated = "Ardia Rust";
+				ARDIA_DISPLAY_NAME_replacement = Ardia;
 				ARDIA_ENTITLEMENTS_NO = "";
 				ARDIA_ENTITLEMENTS_YES = "-DefaultBrowser";
+				ARDIA_IDENTITY = isolated;
 				ARDIA_RELEASE_VERSION = "";
 				ARDIA_TEST_BUILD = NO;
+				ARDIA_URL_SCHEME = "$(ARDIA_URL_SCHEME_$(ARDIA_IDENTITY))";
+				ARDIA_URL_SCHEME_fixture = ardiaupgrade;
+				ARDIA_URL_SCHEME_isolated = ardiarust;
+				ARDIA_URL_SCHEME_replacement = ardia;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
@@ -371,7 +407,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Config/Ardia-Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = com.shivamhwp.ardiarust;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ARDIA_BUNDLE_ROOT)";
 			};
 			name = Debug;
 		};
@@ -382,10 +418,10 @@
 				CODE_SIGN_ENTITLEMENTS = Config/Open.entitlements;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/Open-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Open in Ardia Rust";
+				INFOPLIST_KEY_CFBundleDisplayName = "Open in $(ARDIA_DISPLAY_NAME)";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = com.shivamhwp.ardiarust.open;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ARDIA_BUNDLE_ROOT).open";
 				SKIP_INSTALL = YES;
 			};
 			name = Release;
@@ -397,10 +433,10 @@
 				CODE_SIGN_ENTITLEMENTS = Config/Share.entitlements;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/Share-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Ardia Rust";
+				INFOPLIST_KEY_CFBundleDisplayName = "$(ARDIA_DISPLAY_NAME)";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = com.shivamhwp.ardiarust.share;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ARDIA_BUNDLE_ROOT).share";
 				SKIP_INSTALL = YES;
 			};
 			name = Release;
@@ -412,10 +448,10 @@
 				CODE_SIGN_ENTITLEMENTS = Config/Open.entitlements;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/Open-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Open in Ardia Rust";
+				INFOPLIST_KEY_CFBundleDisplayName = "Open in $(ARDIA_DISPLAY_NAME)";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = com.shivamhwp.ardiarust.open;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ARDIA_BUNDLE_ROOT).open";
 				SKIP_INSTALL = YES;
 			};
 			name = Debug;
@@ -432,7 +468,7 @@
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Config/Ardia-Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = com.shivamhwp.ardiarust;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ARDIA_BUNDLE_ROOT)";
 			};
 			name = Release;
 		};
@@ -443,10 +479,10 @@
 				CODE_SIGN_ENTITLEMENTS = Config/Share.entitlements;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/Share-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Ardia Rust";
+				INFOPLIST_KEY_CFBundleDisplayName = "$(ARDIA_DISPLAY_NAME)";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = com.shivamhwp.ardiarust.share;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ARDIA_BUNDLE_ROOT).share";
 				SKIP_INSTALL = YES;
 			};
 			name = Debug;
@@ -458,10 +494,10 @@
 				CODE_SIGN_ENTITLEMENTS = Config/Widgets.entitlements;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/Widgets-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Ardia Rust";
+				INFOPLIST_KEY_CFBundleDisplayName = "$(ARDIA_DISPLAY_NAME)";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = com.shivamhwp.ardiarust.widgets;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ARDIA_BUNDLE_ROOT).widgets";
 				SKIP_INSTALL = YES;
 			};
 			name = Release;
@@ -473,10 +509,10 @@
 				CODE_SIGN_ENTITLEMENTS = Config/Widgets.entitlements;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Config/Widgets-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Ardia Rust";
+				INFOPLIST_KEY_CFBundleDisplayName = "$(ARDIA_DISPLAY_NAME)";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
-				PRODUCT_BUNDLE_IDENTIFIER = com.shivamhwp.ardiarust.widgets;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(ARDIA_BUNDLE_ROOT).widgets";
 				SKIP_INSTALL = YES;
 			};
 			name = Debug;

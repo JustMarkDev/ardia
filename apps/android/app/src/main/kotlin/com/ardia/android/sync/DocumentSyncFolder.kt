@@ -10,7 +10,6 @@ import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import com.ardia.mobile.FolderEntry
-import com.ardia.mobile.SyncFolder
 import com.ardia.mobile.SyncFolderException
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
@@ -32,7 +31,7 @@ class DocumentSyncFolder(
     val place: SyncFolderPlace,
     private val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     private val now: () -> Long = System::currentTimeMillis,
-) : SyncFolder {
+) : SyncTransport {
     private val treeUri: Uri = Uri.parse(place.treeUri)
     private val treeRootId: String = DocumentsContract.getTreeDocumentId(treeUri)
     private val directories = HashMap<String, String>()
@@ -43,10 +42,11 @@ class DocumentSyncFolder(
     private var cancelled = false
 
     @Volatile
-    var accessLost = false
-        private set
+    private var lostAccess = false
 
-    fun cancelAll() {
+    override val accessLost: Boolean get() = lostAccess
+
+    override fun cancelAll() {
         cancelled = true
         for ((signal, future) in running) {
             signal.cancel()
@@ -54,11 +54,11 @@ class DocumentSyncFolder(
         }
     }
 
-    fun resume() {
+    override fun resume() {
         cancelled = false
     }
 
-    fun hasAccess(): Boolean = hasPersistedAccess(resolver, place.treeUri)
+    override fun hasAccess(): Boolean = hasPersistedAccess(resolver, place.treeUri)
 
     @Synchronized
     override fun list(path: String): List<FolderEntry> = guarded(path) {
@@ -352,7 +352,7 @@ class DocumentSyncFolder(
         } catch (refused: Refused) {
             throw SyncFolderException.Unexpected()
         } catch (lost: AccessLost) {
-            accessLost = true
+            lostAccess = true
             throw SyncFolderException.Unavailable()
         } catch (failed: IOException) {
             throw SyncFolderException.Unavailable()

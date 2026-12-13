@@ -1,16 +1,22 @@
 package com.ardia.android.reading
 
+import android.app.Activity
 import android.content.Context
+import com.ardia.android.chatgpt.ChatGPTAccount
+import com.ardia.android.chatgpt.ChatGPTCloudWriter
+import com.ardia.android.talk.TalkToMeHost
 import com.ardia.browser.BrowserUrl
 import com.ardia.browser.Page
 import com.ardia.browser.PageEngine
 import com.ardia.browsing.PageDocument
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class Reading(
     val choices: ReadingChoices,
@@ -18,6 +24,7 @@ class Reading(
     private val webFor: (isPrivate: Boolean) -> ResearchWeb,
     private val openSource: (url: String, isPrivate: Boolean) -> Unit,
     val model: OnDeviceModel = GeminiNano,
+    val chatGPT: ChatGPTAccount? = null,
 ) {
     private val summaryState = MutableStateFlow<PageSummary?>(null)
     val summary: StateFlow<PageSummary?> = summaryState.asStateFlow()
@@ -31,7 +38,14 @@ class Reading(
     private val cloudState = MutableStateFlow<CloudWriter?>(null)
     val cloud: StateFlow<CloudWriter?> = cloudState.asStateFlow()
 
+    private val talkState = MutableStateFlow<TalkToMeHost?>(null)
+    val talk: StateFlow<TalkToMeHost?> = talkState.asStateFlow()
+
     var report: (name: String, fields: Map<String, Any?>) -> Unit = { _, _ -> }
+
+    init {
+        chatGPT?.report = { name, fields -> report(name, fields) }
+    }
 
     private val documents = HashMap<String, PageDocument>()
     private var shownPageId: String? = null
@@ -181,7 +195,39 @@ class Reading(
     fun closeResearch() {
         val open = researchState.value ?: return
         researchState.value = null
+        talkState.value?.talk?.close(open.id)
         open.cancel()
+    }
+
+    fun offerTalk(host: TalkToMeHost) {
+        if (talkState.value == null) talkState.value = host
+    }
+
+    fun connectChatGPT(activity: Activity, then: (Boolean) -> Unit = {}): Job? {
+        val account = chatGPT ?: return null
+        return scope.launch(Dispatchers.Main.immediate) { then(account.signIn(activity)) }
+    }
+
+    fun disconnectChatGPT(): Job? {
+        val account = chatGPT ?: return null
+        return scope.launch(Dispatchers.Main.immediate) { account.disconnect() }
+    }
+
+    fun stepReader(larger: Boolean) {
+        if (choices.stepReader(larger)) reportReaderLook()
+    }
+
+    fun chooseReaderSerif(serif: Boolean) {
+        if (choices.chooseReaderSerif(serif)) reportReaderLook()
+    }
+
+    fun chooseReaderTheme(theme: ReaderTheme) {
+        if (choices.chooseReaderTheme(theme)) reportReaderLook()
+    }
+
+    private fun reportReaderLook() {
+        val look = choices.readerLook.value
+        report("reader.appearance", mapOf("step" to look.step, "serif" to look.serif, "theme" to (look.theme?.raw ?: "system")))
     }
 
     fun openCited(session: BrowseForMe, url: String) {
@@ -237,11 +283,22 @@ class Reading(
     }
 
     companion object {
-        fun live(context: Context, engine: PageEngine, scope: CoroutineScope, openSource: (url: String, isPrivate: Boolean) -> Unit): Reading = Reading(
-            choices = ReadingChoices(context),
-            scope = scope,
-            webFor = { isPrivate -> InertResearchWeb(context, if (isPrivate) engine.privateFilter ?: engine.filter else engine.filter) },
-            openSource = openSource,
-        )
+        fun live(context: Context, engine: PageEngine, scope: CoroutineScope, openSource: (url: String, isPrivate: Boolean) -> Unit): Reading {
+            val account = ChatGPTAccount(context)
+            val reading = Reading(
+                choices = ReadingChoices(context),
+                scope = scope,
+                webFor = { isPrivate -> InertResearchWeb(context, if (isPrivate) engine.privateFilter ?: engine.filter else engine.filter) },
+                openSource = openSource,
+                chatGPT = account,
+            )
+            reading.connectCloud(ChatGPTCloudWriter(account, scope))
+            scope.launch(Dispatchers.Main.immediate) { account.restore() }
+            scope.launch(Dispatchers.Main.immediate) {
+                val problem = withContext(Dispatchers.IO) { TalkToMeHost.engineProblem() }
+                if (problem == null) reading.offerTalk(TalkToMeHost(context) { name, fields -> reading.report(name, fields) })
+            }
+            return reading
+        }
     }
 }

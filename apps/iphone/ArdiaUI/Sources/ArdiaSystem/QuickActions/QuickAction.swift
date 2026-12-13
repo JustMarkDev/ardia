@@ -1,9 +1,12 @@
+import ArdiaDesign
 import Foundation
 
 public nonisolated enum QuickAction: String, CaseIterable, Hashable, Sendable {
-  case newTab = "com.shivamhwp.ardiarust.search"
-  case voiceSearch = "com.shivamhwp.ardiarust.voice"
-  case incognito = "com.shivamhwp.ardiarust.incognito"
+  case newTab = "search"
+  case voiceSearch = "voice"
+  case incognito = "incognito"
+
+  public var type: String { AppIdentity.current.identifier(rawValue) }
 
   public var title: LocalizedStringResource {
     switch self {
@@ -34,6 +37,8 @@ public nonisolated enum QuickAction: String, CaseIterable, Hashable, Sendable {
   }
 
   public init?(type: String) {
-    self.init(rawValue: type)
+    let prefix = AppIdentity.current.identifier("")
+    guard type.hasPrefix(prefix) else { return nil }
+    self.init(rawValue: String(type.dropFirst(prefix.count)))
   }
 }

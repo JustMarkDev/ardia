@@ -102,6 +102,13 @@ fun StartScreen(browser: Browser) {
     val searching = search != null
     val hasTabs = if (incognito) snapshot.privates.isNotEmpty() else snapshot.open.any { !it.isPrivate }
     var spacesOpen by rememberSaveable { mutableStateOf(false) }
+    val spacesRequested by browser.syncedSpacesRequested.collectAsState()
+    LaunchedEffect(spacesRequested) {
+        if (spacesRequested) {
+            spacesOpen = true
+            browser.consumeSpacesRequest()
+        }
+    }
     val shown by animateFloatAsState(
         targetValue = if (searching) 0f else 1f,
         animationSpec = if (reduceMotion) tween(StartLayout.REDUCED_MS, easing = SwiftEasing.easeOut) else tween(StartLayout.RISE_MS, easing = Emphasized),

@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import ArdiaDesign
 import Foundation
 import notify
 import UIKit
@@ -6,8 +7,8 @@ import UIKit
 @MainActor
 final class ProximityFeed {
   static let scriptKey = "ArdiaProximity"
-  static let nearNotification = "com.shivamhwp.ardiarust.proximity.near"
-  static let farNotification = "com.shivamhwp.ardiarust.proximity.far"
+  static let nearNotification = AppIdentity.current.identifier("proximity.near")
+  static let farNotification = AppIdentity.current.identifier("proximity.far")
 
   var onChange: ((Bool) -> Void)?
 

@@ -4,6 +4,8 @@
 <dict>
 	<key>ArdiaDefaultBrowser</key>
 	<string>$(ARDIA_DEFAULT_BROWSER)</string>
+	<key>ArdiaIdentity</key>
+	<string>$(ARDIA_IDENTITY)</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Ardia uses Face ID before filling a password saved on your Mac.</string>
 	<key>ArdiaReleaseVersion</key>
@@ -12,15 +14,15 @@
 	<string>$(ARDIA_TEST_BUILD)</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>com.shivamhwp.ardiarust.sync</string>
-		<string>com.shivamhwp.ardiarust.download.*</string>
+		<string>$(ARDIA_BUNDLE_ROOT).sync</string>
+		<string>$(ARDIA_BUNDLE_ROOT).download.*</string>
 	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Ardia Rust</string>
+	<string>$(ARDIA_DISPLAY_NAME)</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -37,17 +39,17 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.shivamhwp.ardiarust</string>
+			<string>$(ARDIA_BUNDLE_ROOT)</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>ardiarust</string>
+				<string>$(ARDIA_URL_SCHEME)</string>
 			</array>
 		</dict>
 		<dict>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>CFBundleURLName</key>
-			<string>com.shivamhwp.ardiarust.web</string>
+			<string>$(ARDIA_BUNDLE_ROOT).web</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>http</string>
@@ -101,7 +103,7 @@
 			<key>UIApplicationShortcutItemTitle</key>
 			<string>New Tab</string>
 			<key>UIApplicationShortcutItemType</key>
-			<string>com.shivamhwp.ardiarust.search</string>
+			<string>$(ARDIA_BUNDLE_ROOT).search</string>
 		</dict>
 		<dict>
 			<key>UIApplicationShortcutItemIconSymbolName</key>
@@ -109,7 +111,7 @@
 			<key>UIApplicationShortcutItemTitle</key>
 			<string>New Incognito Tab</string>
 			<key>UIApplicationShortcutItemType</key>
-			<string>com.shivamhwp.ardiarust.incognito</string>
+			<string>$(ARDIA_BUNDLE_ROOT).incognito</string>
 		</dict>
 	</array>
 	<key>UIApplicationSupportsIndirectInputEvents</key>

@@ -1,4 +1,5 @@
 import ArdiaCoreKit
+import ArdiaDesign
 import ArdiaShell
 import Foundation
 import Synchronization
@@ -40,7 +41,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
 
   public typealias Opener = @Sendable (CoreConfig) async throws -> CoreClient
 
-  static let signposter = OSSignposter(subsystem: "com.shivamhwp.ardiarust", category: "launch")
+  static let signposter = OSSignposter(subsystem: AppIdentity.current.bundleRoot, category: "launch")
 
   private let state = Mutex(State())
   private let flushDelay: Duration

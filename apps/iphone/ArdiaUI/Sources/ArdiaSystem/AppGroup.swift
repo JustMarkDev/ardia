@@ -1,8 +1,9 @@
+import ArdiaDesign
 import Foundation
 
 public nonisolated enum AppGroup {
-  public static let identifier = "group.com.shivamhwp.ardiarust"
-  public static let outboxNotification = "com.shivamhwp.ardiarust.share-outbox"
+  public static let identifier = AppIdentity.current.appGroup
+  public static let outboxNotification = AppIdentity.current.identifier("share-outbox")
   public static let systemFolder = "System"
 
   public static var containerURL: URL? {

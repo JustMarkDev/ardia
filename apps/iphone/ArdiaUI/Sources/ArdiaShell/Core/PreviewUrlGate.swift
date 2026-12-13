@@ -1,3 +1,4 @@
+import ArdiaDesign
 import Foundation
 
 public nonisolated enum PreviewUrlGate {
@@ -6,7 +7,7 @@ public nonisolated enum PreviewUrlGate {
 
   static let blockedTopLevel: Set<String> = ["javascript", "data", "blob", "file", "vbscript", "view-source"]
   static let externalAppSchemes: Set<String> = ["mailto", "tel", "telprompt", "sms", "facetime", "facetime-audio", "maps", "imessage"]
-  static let internalSchemes: Set<String> = ["ardiarust", "ardia", "about"]
+  static let internalSchemes: Set<String> = AppIdentity.knownURLSchemes.union(["about"])
 
   public static func validate(_ text: String, source: UrlSource) throws(CoreError) -> ValidatedUrl {
     let limit = source == .pasted ? longestPaste : longestUrl

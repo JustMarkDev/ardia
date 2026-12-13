@@ -15,6 +15,43 @@ enum class SummaryWriterChoice(val raw: String) {
     }
 }
 
+enum class ReaderTheme(val raw: String) {
+    Light("light"),
+    Sepia("sepia"),
+    Dark("dark"),
+    ;
+
+    companion object {
+        fun of(raw: String?): ReaderTheme? = entries.firstOrNull { it.raw == raw }
+    }
+}
+
+data class ReaderLook(val step: Int, val serif: Boolean, val theme: ReaderTheme?) {
+    val bodySize: Float get() = BASE_SIZE * STEPS[clamp(step)]
+
+    val isSmallest: Boolean get() = step <= 0
+
+    val isLargest: Boolean get() = step >= STEPS.lastIndex
+
+    fun shownTheme(systemDark: Boolean): ReaderTheme = theme ?: if (systemDark) ReaderTheme.Dark else ReaderTheme.Light
+
+    companion object {
+        val STEPS = listOf(0.8f, 0.9f, 1f, 1.12f, 1.25f, 1.4f, 1.6f)
+        const val DEFAULT_STEP = 2
+        const val BASE_SIZE = 19f
+        const val WORDS_PER_MINUTE = 230.0
+        const val TALLEST_LEAD = 0.75f
+
+        fun clamp(step: Int): Int = step.coerceIn(0, STEPS.lastIndex)
+
+        fun readingMinutes(wordCount: Int): Int = maxOf(1, Math.round(wordCount / WORDS_PER_MINUTE).toInt())
+
+        fun source(siteName: String, byline: String?): String? = listOf(siteName, byline.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { null }
+
+        fun leadAspect(width: Int, height: Int): Float? = if (width > 1 && height > 1) maxOf(width.toFloat() / height, TALLEST_LEAD) else null
+    }
+}
+
 interface ChoiceStore {
     fun flag(key: String, fallback: Boolean): Boolean
     fun text(key: String): String?
@@ -44,8 +81,14 @@ class ReadingChoices(private val store: ChoiceStore) {
     private val writerState = MutableStateFlow(SummaryWriterChoice.of(store.text(WRITER)))
     val writer: StateFlow<SummaryWriterChoice> = writerState.asStateFlow()
 
-    private val readerScaleState = MutableStateFlow(store.number(READER_SCALE, 1f).coerceIn(READER_SCALE_SMALLEST, READER_SCALE_LARGEST))
-    val readerScale: StateFlow<Float> = readerScaleState.asStateFlow()
+    private val readerLookState = MutableStateFlow(
+        ReaderLook(
+            step = ReaderLook.clamp(store.number(READER_STEP, ReaderLook.DEFAULT_STEP.toFloat()).toInt()),
+            serif = store.flag(READER_SERIF, true),
+            theme = ReaderTheme.of(store.text(READER_THEME)),
+        ),
+    )
+    val readerLook: StateFlow<ReaderLook> = readerLookState.asStateFlow()
 
     var revision: Long = 0L
         private set
@@ -64,20 +107,37 @@ class ReadingChoices(private val store: ChoiceStore) {
         store.putText(WRITER, choice.raw)
     }
 
-    fun stepReaderScale(larger: Boolean) {
-        val next = (readerScaleState.value + if (larger) READER_SCALE_STEP else -READER_SCALE_STEP).coerceIn(READER_SCALE_SMALLEST, READER_SCALE_LARGEST)
-        if (next == readerScaleState.value) return
-        readerScaleState.value = next
-        store.putNumber(READER_SCALE, next)
+    fun stepReader(larger: Boolean): Boolean {
+        val current = readerLookState.value
+        val next = ReaderLook.clamp(current.step + if (larger) 1 else -1)
+        if (next == current.step) return false
+        readerLookState.value = current.copy(step = next)
+        store.putNumber(READER_STEP, next.toFloat())
+        return true
+    }
+
+    fun chooseReaderSerif(serif: Boolean): Boolean {
+        val current = readerLookState.value
+        if (current.serif == serif) return false
+        readerLookState.value = current.copy(serif = serif)
+        store.putFlag(READER_SERIF, serif)
+        return true
+    }
+
+    fun chooseReaderTheme(theme: ReaderTheme): Boolean {
+        val current = readerLookState.value
+        if (current.theme == theme) return false
+        readerLookState.value = current.copy(theme = theme)
+        store.putText(READER_THEME, theme.raw)
+        return true
     }
 
     companion object {
         const val FILE = "ardia-page-summary"
         const val SUMMARIES = "enabled"
         const val WRITER = "provider"
-        const val READER_SCALE = "readerScale"
-        const val READER_SCALE_SMALLEST = 0.8f
-        const val READER_SCALE_LARGEST = 1.8f
-        const val READER_SCALE_STEP = 0.1f
+        const val READER_STEP = "readerStep"
+        const val READER_SERIF = "readerSerif"
+        const val READER_THEME = "readerTheme"
     }
 }

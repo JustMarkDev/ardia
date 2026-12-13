@@ -1,3 +1,4 @@
+import ArdiaDesign
 import Foundation
 import LocalAuthentication
 import Security
@@ -17,7 +18,7 @@ nonisolated public struct KeychainItem: Hashable, Sendable {
   }
 
   public static let syncService = "Ardia Sync Key"
-  public static let loginsService = "com.shivamhwp.ardiarust.in-app-logins"
+  public static let loginsService = AppIdentity.current.identifier("in-app-logins")
 
   public let service: String
   public let account: String

@@ -1,10 +1,11 @@
+import ArdiaDesign
 import ArdiaSystem
 import SwiftUI
 import WidgetKit
 
 struct SearchControl: ControlWidget {
   var body: some ControlWidgetConfiguration {
-    StaticControlConfiguration(kind: "com.shivamhwp.ardiarust.control.search") {
+    StaticControlConfiguration(kind: AppIdentity.current.identifier("control.search")) {
       ControlWidgetButton(action: SearchControlIntent()) {
         Label("Search", systemImage: "magnifyingglass")
       }
@@ -16,7 +17,7 @@ struct SearchControl: ControlWidget {
 
 struct VoiceSearchControl: ControlWidget {
   var body: some ControlWidgetConfiguration {
-    StaticControlConfiguration(kind: "com.shivamhwp.ardiarust.control.voice") {
+    StaticControlConfiguration(kind: AppIdentity.current.identifier("control.voice")) {
       ControlWidgetButton(action: VoiceSearchControlIntent()) {
         Label("Voice Search", systemImage: "mic.fill")
       }
@@ -28,7 +29,7 @@ struct VoiceSearchControl: ControlWidget {
 
 struct IncognitoTabControl: ControlWidget {
   var body: some ControlWidgetConfiguration {
-    StaticControlConfiguration(kind: "com.shivamhwp.ardiarust.control.incognito") {
+    StaticControlConfiguration(kind: AppIdentity.current.identifier("control.incognito")) {
       ControlWidgetButton(action: IncognitoControlIntent()) {
         Label("Incognito Tab", systemImage: "eyes")
       }
@@ -40,7 +41,7 @@ struct IncognitoTabControl: ControlWidget {
 
 struct OpenWebsiteControl: ControlWidget {
   var body: some ControlWidgetConfiguration {
-    AppIntentControlConfiguration(kind: "com.shivamhwp.ardiarust.control.website", intent: OpenWebsiteControlIntent.self) { configuration in
+    AppIntentControlConfiguration(kind: AppIdentity.current.identifier("control.website"), intent: OpenWebsiteControlIntent.self) { configuration in
       ControlWidgetButton(action: configuration) {
         Label(configuration.host ?? String(localized: "Open Website"), systemImage: "globe")
       }

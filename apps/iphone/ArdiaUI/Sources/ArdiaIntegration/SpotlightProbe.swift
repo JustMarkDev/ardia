@@ -1,3 +1,4 @@
+import ArdiaDesign
 import ArdiaSystem
 import CoreSpotlight
 import Foundation
@@ -5,7 +6,7 @@ import os
 
 public enum SpotlightProbe {
   public static let argument = "-ArdiaSpotlightProbe"
-  static let log = Logger(subsystem: "com.shivamhwp.ardiarust", category: "spotlight-probe")
+  static let log = Logger(subsystem: AppIdentity.current.bundleRoot, category: "spotlight-probe")
 
   public static func run(after delay: Duration = .seconds(8)) {
     Task {

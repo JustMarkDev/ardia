@@ -124,5 +124,10 @@ pub(super) fn written(
     kind: Kind,
     key: String,
 ) -> StoreResult<Option<Written>> {
-    Ok(row_digest(tx, kind, &key)?.map(|digest| Written { kind, key, digest }))
+    Ok(row_digest(tx, kind, &key)?.map(|digest| Written {
+        kind,
+        key,
+        digest,
+        prior: None,
+    }))
 }

@@ -35,7 +35,7 @@ let packageProducts: [Product] = (["ArdiaDesign", "ArdiaShell", "ArdiaSystem", "
 let coreTargets: [Target] = [
   .target(name: "ArdiaDesign", swiftSettings: strict),
   .target(name: "ArdiaShell", dependencies: ["ArdiaDesign"], swiftSettings: strict),
-  .target(name: "ArdiaSystem", swiftSettings: strict),
+  .target(name: "ArdiaSystem", dependencies: ["ArdiaDesign"], swiftSettings: strict),
   .target(name: "ArdiaIntegration", dependencies: ["ArdiaDesign", "ArdiaShell", "ArdiaSystem"], swiftSettings: strict),
 ]
 

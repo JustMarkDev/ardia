@@ -1,4 +1,5 @@
 import ArdiaCoreKit
+import ArdiaDesign
 import ArdiaShell
 import ArdiaSystem
 import Foundation
@@ -18,9 +19,9 @@ nonisolated public enum SyncHealth: Hashable, Sendable {
 
 @Observable
 public final class SyncCoordinator {
-  public static let refreshTaskIdentifier = "com.shivamhwp.ardiarust.sync"
+  public static let refreshTaskIdentifier = AppIdentity.current.identifier("sync")
   public static let foregroundInterval = Duration.seconds(60)
-  static let log = Logger(subsystem: "com.shivamhwp.ardiarust", category: "sync")
+  static let log = Logger(subsystem: AppIdentity.current.bundleRoot, category: "sync")
 
   public private(set) var pairing: SyncPairing?
   public private(set) var health = SyncHealth.off

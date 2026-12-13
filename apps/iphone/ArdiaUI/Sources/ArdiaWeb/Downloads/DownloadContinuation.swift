@@ -1,11 +1,12 @@
 #if canImport(BackgroundTasks) && os(iOS)
+import ArdiaDesign
 import ArdiaSystem
 import BackgroundTasks
 import Foundation
 import UIKit
 
 final class DownloadContinuation {
-  static let identifierPrefix = "com.shivamhwp.ardiarust.download."
+  static let identifierPrefix = AppIdentity.current.identifier("download.")
 
   private enum Hold {
     case requested(BGContinuedProcessingTaskRequest)

@@ -1,11 +1,12 @@
 import ArdiaCoreKit
+import ArdiaDesign
 import Foundation
 import os
 
 nonisolated public final class CoreLogBridge: CoreLogger {
   private let logger: Logger
 
-  public init(subsystem: String = "com.shivamhwp.ardiarust", category: String = "core") {
+  public init(subsystem: String = AppIdentity.current.bundleRoot, category: String = "core") {
     logger = Logger(subsystem: subsystem, category: category)
   }
 

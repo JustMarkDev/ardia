@@ -56,6 +56,13 @@ struct QuickActionTests {
   @Test func unknownTypesAreIgnored() {
     #expect(QuickAction(type: "com.shivamhwp.ardiarust.open") == nil)
     #expect(QuickAction(type: "") == nil)
+    #expect(QuickAction(type: "search") == nil)
+    #expect(QuickAction(type: "com.ardia.browser.ios.search") == nil)
+  }
+
+  @Test(arguments: QuickAction.allCases)
+  func publishedTypesRoundTrip(action: QuickAction) {
+    #expect(QuickAction(type: action.type) == action)
   }
 
   @Test func onlyVoiceSearchIsPublishedAndOnlyWhenVoiceWorks() {

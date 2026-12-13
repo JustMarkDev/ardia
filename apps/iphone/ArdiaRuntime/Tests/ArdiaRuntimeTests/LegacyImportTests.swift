@@ -16,7 +16,7 @@ struct LegacyImportTests {
     await runtime.close()
   }
 
-  @Test("A corrupt database is reported once and never retried")
+  @Test("A repaired database can be imported after an unreadable launch")
   func corrupt() async throws {
     let scratch = try Scratch()
     defer { scratch.remove() }
@@ -25,8 +25,14 @@ struct LegacyImportTests {
     #expect(report.legacy == .unreadable)
     #expect(runtime.tabsSnapshot().tabs.isEmpty)
     await runtime.close()
+    try scratch.writeLegacyBytes(Data())
+    try scratch.writeLegacy([
+      "PRAGMA user_version = 4",
+      "CREATE TABLE preferences (key TEXT PRIMARY KEY, value TEXT)",
+      "INSERT INTO preferences VALUES ('tabs.autoArchiveInterval', 'day')",
+    ])
     let (again, second) = await scratch.openRuntime()
-    #expect(second.legacy == .alreadyImported)
+    #expect(second.legacy == .imported(tabs: 0, visits: 0, settings: 1))
     await again.close()
     #expect(FileManager.default.fileExists(atPath: scratch.paths.legacyExpoDatabase.path(percentEncoded: false)))
   }

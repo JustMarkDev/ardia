@@ -2,8 +2,10 @@ package com.ardia.android
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.IntentSender
 import android.net.Uri
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import android.util.Patterns
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -15,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.ardia.android.browse.Browser
 import com.ardia.android.ui.AppRoot
+import com.ardia.phone.HostTrips
 import com.ardia.browser.PageRequest
 import com.ardia.mobile.UrlSource
 import com.ardia.mobile.validateExternalUrl
@@ -27,6 +30,13 @@ class MainActivity : ComponentActivity() {
     private var browser: Browser? = null
     private var pendingIntent: Intent? = null
     private var choosing: PageRequest? = null
+
+    private val voice = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK) {
+            val words = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!words.isNullOrBlank()) browser?.submit(words)
+        }
+    }
 
     private val chooseFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val request = choosing ?: return@registerForActivityResult
@@ -90,6 +100,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        HostTrips.forRequest(requestCode) { super.startActivityForResult(intent, requestCode, options) }
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun startIntentSenderForResult(intent: IntentSender, requestCode: Int, fillInIntent: Intent?, flagsMask: Int, flagsValues: Int, extraFlags: Int, options: Bundle?) {
+        HostTrips.forRequest(requestCode) { super.startIntentSenderForResult(intent, requestCode, fillInIntent, flagsMask, flagsValues, extraFlags, options) }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (browser == null) pendingIntent = intent else handle(intent)
@@ -97,7 +117,33 @@ class MainActivity : ComponentActivity() {
 
     private fun handle(intent: Intent) {
         val ready = browser ?: return
+        if (intent.component?.className == "com.ardia.browser.android.system.ShortcutActivity") {
+            ready.showStart()
+            when (intent.dataString) {
+                "ardia://search" -> ready.newRegularTab()
+                "ardia://incognito" -> ready.newIncognitoTab()
+                "ardia://mac-tabs" -> ready.showSyncedSpaces()
+                "ardia://voice" -> {
+                    ready.newRegularTab()
+                    try {
+                        voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        })
+                    } catch (_: ActivityNotFoundException) {
+                        ready.notice("Voice search is unavailable")
+                    }
+                }
+            }
+            return
+        }
         when (intent.action) {
+            Intent.ACTION_PROCESS_TEXT -> {
+                val query = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim().orEmpty()
+                if (query.isNotEmpty()) {
+                    ready.newRegularTab()
+                    ready.submit(query)
+                }
+            }
             Intent.ACTION_VIEW -> {
                 val text = intent.dataString ?: return
                 val checked = runCatching { validateExternalUrl(text, UrlSource.DEFAULT_BROWSER) }.getOrNull() ?: return
@@ -127,6 +173,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        HostTrips.returned()
         browser?.let {
             it.engine.enterFront()
             it.runAutoArchive()
@@ -144,7 +191,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         browser?.let { ready ->
             ready.engine.hostStopped()
-            if (!isChangingConfigurations) app.scope.launch { ready.clearOnLeaving() }
+            if (!isChangingConfigurations && !HostTrips.awaitingResult) app.scope.launch { ready.clearOnLeaving() }
         }
         super.onStop()
     }

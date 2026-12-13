@@ -1,9 +1,10 @@
+import ArdiaDesign
 import Darwin
 import Foundation
 import os
 
 nonisolated public enum LaunchTrace {
-  static let signposter = OSSignposter(subsystem: "com.shivamhwp.ardiarust", category: "launch")
+  static let signposter = OSSignposter(subsystem: AppIdentity.current.bundleRoot, category: "launch")
 
   public static let processStart: Date? = {
     var info = kinfo_proc()

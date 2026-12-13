@@ -85,6 +85,62 @@ class SyncKeyVault(private val directory: File, private val alias: String = ALIA
         return proven
     }
 
+    fun adoptExpo(deviceId: String, box: ByteArray): ExpoKeyAdoption {
+        if (!SyncPairing.isDeviceId(deviceId) || box.size != EXPO_NONCE_BYTES + ENTROPY_BYTES + TAG_BITS / 8) return ExpoKeyAdoption.GONE
+        val entropy = when (val opened = openExpo(deviceId, box)) {
+            is SyncKeyRead.Found -> opened.entropy
+            SyncKeyRead.Unavailable -> return ExpoKeyAdoption.UNAVAILABLE
+            SyncKeyRead.Missing, SyncKeyRead.Damaged -> return ExpoKeyAdoption.GONE
+        }
+        try {
+            return when (val held = read(deviceId)) {
+                is SyncKeyRead.Found -> {
+                    val same = held.entropy.contentEquals(entropy)
+                    Arrays.fill(held.entropy, 0)
+                    if (same) ExpoKeyAdoption.ADOPTED else ExpoKeyAdoption.CONFLICT
+                }
+                SyncKeyRead.Unavailable -> ExpoKeyAdoption.UNAVAILABLE
+                SyncKeyRead.Missing, SyncKeyRead.Damaged ->
+                    if (write(deviceId, entropy)) ExpoKeyAdoption.ADOPTED else ExpoKeyAdoption.UNAVAILABLE
+            }
+        } finally {
+            Arrays.fill(entropy, 0)
+        }
+    }
+
+    private fun openExpo(deviceId: String, box: ByteArray): SyncKeyRead {
+        val key: SecretKey = try {
+            existingKey() ?: return SyncKeyRead.Missing
+        } catch (gone: UnrecoverableKeyException) {
+            return SyncKeyRead.Damaged
+        } catch (error: GeneralSecurityException) {
+            return SyncKeyRead.Unavailable
+        } catch (error: java.io.IOException) {
+            return SyncKeyRead.Unavailable
+        }
+        return try {
+            val entropy = Cipher.getInstance(TRANSFORMATION).run {
+                init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, box, 0, EXPO_NONCE_BYTES))
+                updateAAD(deviceId.toByteArray(Charsets.UTF_8))
+                doFinal(box, EXPO_NONCE_BYTES, box.size - EXPO_NONCE_BYTES)
+            }
+            if (entropy.size != ENTROPY_BYTES) {
+                Arrays.fill(entropy, 0)
+                SyncKeyRead.Damaged
+            } else {
+                SyncKeyRead.Found(entropy)
+            }
+        } catch (invalidated: KeyPermanentlyInvalidatedException) {
+            SyncKeyRead.Damaged
+        } catch (tampered: AEADBadTagException) {
+            SyncKeyRead.Damaged
+        } catch (error: GeneralSecurityException) {
+            SyncKeyRead.Unavailable
+        } catch (error: RuntimeException) {
+            SyncKeyRead.Unavailable
+        }
+    }
+
     fun delete(deviceId: String): Boolean = !SyncPairing.isDeviceId(deviceId) || DurableFile.remove(file(deviceId))
 
     fun isGone(deviceId: String): Boolean = read(deviceId).let {
@@ -119,6 +175,7 @@ class SyncKeyVault(private val directory: File, private val alias: String = ALIA
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val FORMAT: Byte = 1
         private const val NONCE_BYTES = 12
+        private const val EXPO_NONCE_BYTES = 12
         private const val HEADER_BYTES = 1 + NONCE_BYTES
         private const val TAG_BITS = 128
         private const val LARGEST_BOX = 4 * 1024

@@ -1,10 +1,11 @@
+import ArdiaDesign
 import Foundation
 
 public struct LinkIntake {
   public static let longestLink = 32 * 1024
   public static let longestQuery = 2048
   public static let longestID = 128
-  public static let appScheme = "ardiarust"
+  public static let appScheme = AppIdentity.current.urlScheme
 
   let core: any CoreServices
   let signer: any LinkSigning

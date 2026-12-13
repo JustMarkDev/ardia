@@ -6,12 +6,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.ardia.mobile.Bookmarks
+import com.ardia.mobile.ArchiveCursor
 import com.ardia.mobile.Core
 import com.ardia.mobile.CoreConfig
 import com.ardia.mobile.CoreEvent
@@ -38,6 +40,7 @@ import java.io.File
 class CoreStore private constructor(
     val core: Core,
     private val scope: CoroutineScope,
+    val expoUpgrade: ExpoUpgradeReport,
 ) {
     val tabs: Tabs = core.tabs()
     val history: History = core.history()
@@ -165,10 +168,12 @@ class CoreStore private constructor(
             setLogger(LogcatCoreLogger(), LogLevel.INFO)
             val dataDir = File(context.filesDir, "core").apply { mkdirs() }
             val groupDir = File(context.filesDir, "group").apply { mkdirs() }
+            val expo = ExpoFiles.of(context)
+            val olderAppPending = expo.olderAppPending()
             val config = CoreConfig(
                 dataDir = dataDir.absolutePath,
                 appGroupDir = groupDir.absolutePath,
-                legacyExpoDb = null,
+                legacyExpoDb = if (olderAppPending) null else expo.importSource()?.absolutePath,
                 workerThreads = 2u,
                 checkIntegrity = false,
             )
@@ -177,7 +182,54 @@ class CoreStore private constructor(
             } catch (error: CoreException.Storage) {
                 if (error.code == StorageCode.CORRUPT) Core.setAsideAndReopen(config) else throw error
             }
-            CoreStore(core, scope)
+            val upgrade = try {
+                upgradeFromExpo(context, core, expo, olderAppPending, dataDir)
+            } catch (error: Throwable) {
+                withContext(NonCancellable) { runCatching { core.shutdown() } }
+                runCatching { core.close() }
+                throw error
+            }
+            CoreStore(core, scope, upgrade)
         }
+
+        private suspend fun upgradeFromExpo(context: Context, core: Core, expo: ExpoFiles, olderAppPending: Boolean, dataDir: File): ExpoUpgradeReport {
+            val app = context.applicationContext ?: context
+            val report = ExpoUpgrades.run(
+                olderAppPending = olderAppPending,
+                importLegacy = { core.importLegacy() },
+                carryBlocking = {
+                    val local = SharedExpoBlockingPreferences(app.getSharedPreferences(EXPO_BLOCKING_PREFERENCES, Context.MODE_PRIVATE))
+                    ExpoBlockingCarry(core.settings(), local, File(dataDir, ExpoBlockingCarry.RECEIPT)).run()
+                },
+                carryPictures = {
+                    val receipt = File(dataDir, ExpoPictureCarry.RECEIPT)
+                    val tabs = core.tabs()
+                    val files = tabs.snapshot().open.mapNotNullTo(mutableListOf()) { it.snapshotFile }
+                    var cursor: ArchiveCursor? = null
+                    do {
+                        val page = tabs.archivePage(cursor, "", null, 100u)
+                        page.mapNotNullTo(files) { it.snapshotFile }
+                        cursor = page.lastOrNull()?.let { ArchiveCursor(it.archivedAtMs ?: 0L, it.id) }
+                    } while (page.size == 100)
+                    ExpoPictureCarry(expo.pictureFolder, File(app.filesDir, TAB_PICTURES), receipt).run(files)
+                },
+            )
+            Log.i(TAG, "expo upgrade ${describe(report)}")
+            return report
+        }
+
+        private fun describe(report: ExpoUpgradeReport): String {
+            val database = when (val outcome = report.database) {
+                is ExpoDatabase.Imported -> with(outcome.counts) { "imported tabs=$tabs archived=$archived states=$states visits=$visits settings=$settings skipped=$skipped" }
+                ExpoDatabase.AlreadyImported -> "alreadyImported"
+                ExpoDatabase.NoExpoData -> "nothing"
+                ExpoDatabase.Unreadable -> "unreadable"
+                ExpoDatabase.OlderAppPending -> "olderAppPending"
+            }
+            return "$database blocking=${report.blockingCarried} pictures=${report.picturesCarried}"
+        }
+
+        private const val EXPO_BLOCKING_PREFERENCES = "ardia-blocking"
+        private const val TAB_PICTURES = "pictures"
     }
 }

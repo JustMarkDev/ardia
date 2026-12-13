@@ -1,8 +1,12 @@
 package com.ardia.android.sync
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.net.Uri
 import android.text.format.DateUtils
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -58,11 +63,15 @@ fun syncStatusWords(state: SyncState, now: Long = System.currentTimeMillis()): S
         now - health.syncedAtMs < DateUtils.MINUTE_IN_MILLIS -> "Synced just now"
         else -> "Synced ${DateUtils.getRelativeTimeSpanString(health.syncedAtMs, now, DateUtils.MINUTE_IN_MILLIS)}"
     }
-    SyncHealth.Offline -> "Can’t reach the sync folder right now"
-    SyncHealth.FolderProblem -> "Choose the sync folder again"
+    SyncHealth.Offline -> if (state.usesDrive) "Can’t reach Google Drive right now" else "Can’t reach the sync folder right now"
+    SyncHealth.FolderProblem -> if (state.usesDrive) "Reconnect Google Drive" else "Choose the sync folder again"
     SyncHealth.NeedsReset -> "Needs to be set up again"
     SyncHealth.ChainMissing -> "Your Mac stopped syncing to this folder"
 }
+
+fun syncProblemTitle(state: SyncState): String = if (state.usesDrive) "Reconnect Google Drive" else "Choose Your Sync Folder Again"
+
+private val SyncState.usesDrive: Boolean get() = pairing?.usesDrive == true
 
 @Composable
 fun SyncSettingsRow(sync: AndroidSync, onOpen: () -> Unit) {
@@ -78,25 +87,63 @@ fun SyncSettingsPage(sync: AndroidSync) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) scope.launch { sync.useFolder(uri) }
     }
-    LaunchedEffect(Unit) { sync.start() }
-    if (state.pairing == null) {
-        SetupSteps(sync, state, choose = { picker.launch(null) })
+    val activity = LocalActivity.current
+    val signIn = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val host = activity
+        if (result.resultCode == Activity.RESULT_OK && host != null) {
+            scope.launch { sync.finishGoogleDrive(host, result.data) }
+        } else {
+            sync.googleDriveCancelled()
+        }
+    }
+    val useDrive: (() -> Unit)? = if (sync.offersGoogleDrive && activity != null) {
+        {
+            scope.launch {
+                val pending = sync.beginGoogleDrive(activity) ?: return@launch
+                try {
+                    signIn.launch(IntentSenderRequest.Builder(pending).build())
+                } catch (error: ActivityNotFoundException) {
+                    sync.googleDriveCancelled()
+                }
+            }
+        }
     } else {
-        PairedPage(sync, state, choose = { picker.launch(null) })
+        null
+    }
+    LaunchedEffect(Unit) { sync.start() }
+    val legacySyncProblem = state.legacySyncProblem
+    if (state.pairing == null && legacySyncProblem != null) {
+        Explain(legacySyncProblem)
+    } else if (state.pairing == null) {
+        SetupSteps(sync, state, choose = { picker.launch(null) }, useDrive = useDrive)
+    } else {
+        PairedPage(sync, state, choose = { picker.launch(null) }, useDrive = useDrive)
     }
 }
 
 @Composable
-private fun SetupSteps(sync: AndroidSync, state: SyncState, choose: () -> Unit) {
+private fun SetupSteps(sync: AndroidSync, state: SyncState, choose: () -> Unit, useDrive: (() -> Unit)?) {
+    val context = LocalContext.current
     var phrase by remember { mutableStateOf("") }
+    var scanning by remember { mutableStateOf(false) }
+    val canScan = remember(context) { offersSyncCodeScan(context) }
     val check = remember(phrase) { if (phrase.isBlank()) null else sync.checkPhrase(phrase) }
-    Explain("Type the 24 words of your recovery phrase. Your Mac shows them under Connect Another Device. Then choose the folder your Mac syncs to.")
+    Explain(
+        if (useDrive != null) {
+            "Scan the code your Mac shows under Connect Another Device, or type its 24 words. Then choose where your Mac syncs: Google Drive or a folder."
+        } else {
+            "Scan the code your Mac shows under Connect Another Device, or type its 24 words. Then choose the folder your Mac syncs to."
+        },
+    )
     SyncGroup("1. Recovery phrase") {
         if (state.phraseAdded) {
             SyncRow("Recovery phrase added", "Ardia keeps it in this phone’s secure storage.", ArdiaSymbols.checkmarkShieldFill) {
                 TextButton(onClick = { sync.forgetPhrase() }) { Text("Change") }
             }
         } else {
+            if (canScan) {
+                SyncRow("Scan the code on your Mac", "Settings › General › Sync › Connect Another Device", ArdiaSymbols.qrcodeViewfinder, onClick = { scanning = true })
+            }
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = phrase,
@@ -119,10 +166,19 @@ private fun SetupSteps(sync: AndroidSync, state: SyncState, choose: () -> Unit) 
             }
         }
     }
-    SyncGroup("2. Sync folder") {
+    SyncGroup(if (useDrive != null) "2. Where your Mac syncs" else "2. Sync folder") {
+        if (useDrive != null) {
+            SyncRow(
+                SyncLocation.Drive.NAME,
+                "If your Mac syncs with Google Drive, choose the same Google account.",
+                ArdiaSymbols.checkmarkIcloudFill,
+                enabled = state.phraseAdded && !state.connecting,
+                onClick = useDrive,
+            )
+        }
         SyncRow(
             "Choose the sync folder",
-            "The folder your Mac syncs to, for example in Google Drive, Dropbox or on this phone.",
+            "The folder your Mac syncs to, for example in Dropbox or on this phone.",
             ArdiaSymbols.folderFill,
             enabled = state.phraseAdded && !state.connecting,
             onClick = choose,
@@ -131,10 +187,11 @@ private fun SetupSteps(sync: AndroidSync, state: SyncState, choose: () -> Unit) 
         }
     }
     Problem(state.problem)
+    if (scanning) SyncCodeScanner(sync, onDone = { scanning = false })
 }
 
 @Composable
-private fun PairedPage(sync: AndroidSync, state: SyncState, choose: () -> Unit) {
+private fun PairedPage(sync: AndroidSync, state: SyncState, choose: () -> Unit, useDrive: (() -> Unit)?) {
     val scope = rememberCoroutineScope()
     val now by rememberMinuteClock()
     var confirmStop by remember { mutableStateOf(false) }
@@ -150,9 +207,30 @@ private fun PairedPage(sync: AndroidSync, state: SyncState, choose: () -> Unit) 
         }
         if (state.pending > 0u) SyncRow("Waiting to send", "${state.pending} change${if (state.pending == 1uL) "" else "s"}")
     }
-    healthAdvice(state.health)?.let { Explain(it) }
-    SyncGroup("Folder") {
-        SyncRow(pairing.folderName.ifEmpty { "Sync folder" }, "Change folder", ArdiaSymbols.folderFill, enabled = !state.connecting, onClick = choose)
+    healthAdvice(state.health, pairing.usesDrive)?.let { Explain(it) }
+    if (pairing.usesDrive) {
+        SyncGroup("Syncs through") {
+            val reconnect = state.health == SyncHealth.FolderProblem
+            SyncRow(
+                SyncLocation.Drive.NAME,
+                if (reconnect) "Reconnect your Google account" else "Signed in to your Mac’s Google account",
+                ArdiaSymbols.checkmarkIcloudFill,
+                enabled = !state.connecting && useDrive != null,
+                onClick = useDrive,
+            ) {
+                if (state.connecting) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+            }
+            SyncRow("Use a folder instead", null, ArdiaSymbols.folderFill, enabled = !state.connecting, onClick = choose)
+        }
+    } else {
+        SyncGroup("Folder") {
+            SyncRow(pairing.folderName.ifEmpty { "Sync folder" }, "Change folder", ArdiaSymbols.folderFill, enabled = !state.connecting, onClick = choose) {
+                if (state.connecting) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+            }
+            if (useDrive != null) {
+                SyncRow("Use Google Drive instead", null, ArdiaSymbols.checkmarkIcloudFill, enabled = !state.connecting, onClick = useDrive)
+            }
+        }
     }
     SyncGroup("This phone") {
         SyncRow(pairing.deviceName.ifEmpty { sync.deviceName }, "Name your Mac sees", ArdiaSymbols.iphone, onClick = { naming = true })
@@ -171,7 +249,7 @@ private fun PairedPage(sync: AndroidSync, state: SyncState, choose: () -> Unit) 
         AlertDialog(
             onDismissRequest = { confirmStop = false },
             title = { Text("Stop syncing?") },
-            text = { Text("This phone leaves sync and forgets its recovery phrase. To sync again, you’ll need your recovery phrase. Tabs already here stay.") },
+            text = { Text(if (pairing.usesDrive) "This phone leaves sync, forgets its recovery phrase and signs out of Google Drive. To sync again, you’ll need your recovery phrase. Tabs already here stay." else "This phone leaves sync and forgets its recovery phrase. To sync again, you’ll need your recovery phrase. Tabs already here stay.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmStop = false
@@ -212,10 +290,10 @@ private fun DeviceRow(device: ViewDevice, now: Long) {
     SyncRow(device.name.ifEmpty { if (device.kind == DeviceKind.MAC) "Mac" else "Phone" }, seen, vector)
 }
 
-private fun healthAdvice(health: SyncHealth): String? = when (health) {
-    SyncHealth.FolderProblem -> "Ardia can’t open the sync folder. Choose it again below."
+private fun healthAdvice(health: SyncHealth, drive: Boolean): String? = when (health) {
+    SyncHealth.FolderProblem -> if (drive) "Ardia can’t open Google Drive. Tap Google Drive below and choose your Mac’s Google account." else "Ardia can’t open the sync folder. Choose it again below."
     SyncHealth.NeedsReset -> "This phone’s sync data can’t be read. Stop syncing, then connect again with your recovery phrase."
-    SyncHealth.ChainMissing -> "Your Mac’s sync data is gone from this folder. Turn sync back on on your Mac, or choose the folder it uses now."
+    SyncHealth.ChainMissing -> if (drive) "Your Mac’s sync data is gone from Google Drive. Turn sync back on on your Mac, or choose where it syncs now." else "Your Mac’s sync data is gone from this folder. Turn sync back on on your Mac, or choose the folder it uses now."
     SyncHealth.Offline -> "Ardia will try again in a minute."
     else -> null
 }

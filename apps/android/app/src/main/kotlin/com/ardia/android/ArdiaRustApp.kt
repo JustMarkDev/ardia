@@ -12,6 +12,7 @@ import com.ardia.android.core.CoreStore
 import com.ardia.android.sync.AndroidSync
 import com.ardia.android.sync.SyncOwner
 import com.ardia.android.sync.SyncProcessWatch
+import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.browser.DevelopmentWebViewEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +43,7 @@ class ArdiaRustApp : Application(), SyncOwner {
 
     override fun onCreate() {
         super.onCreate()
+        com.ardia.logins.NativeLogins.install(this)
         open()
     }
 
@@ -56,6 +58,10 @@ class ArdiaRustApp : Application(), SyncOwner {
                 val browser = Browser(this@ArdiaRustApp, store, engine, downloads, TabPictures(this@ArdiaRustApp), scope)
                 engine.warmUp()
                 browser.start()
+                NativeTelemetry.start(this@ArdiaRustApp, store, scope)
+                if (store.expoUpgrade.expoDataLeftBehind) {
+                    browser.notice("Ardia couldn’t import your previous browser data. The original files are still on this phone.")
+                }
                 val deviceName = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
                 val sync = AndroidSync(this@ArdiaRustApp, store, scope, deviceName)
                 syncState.value = sync

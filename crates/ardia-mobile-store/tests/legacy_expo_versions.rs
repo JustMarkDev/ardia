@@ -384,6 +384,12 @@ fn an_interrupted_import_resumes_against_an_unchanged_expo_profile_without_dupli
     import_interrupted_after_the_first_history_batch(data.path(), &source);
     let before = family(legacy.path());
     let store = store(data.path());
+    let saved = legacy.path().join("saved.db");
+    std::fs::rename(&source, &saved).unwrap();
+    assert!(store.import_legacy(&source, 150).is_err());
+    std::fs::write(&source, b"temporarily unreadable").unwrap();
+    assert!(store.import_legacy(&source, 160).is_err());
+    std::fs::rename(&saved, &source).unwrap();
     let ImportOutcome::Imported(report) = store.import_legacy(&source, 200).unwrap() else {
         panic!("expected the import to finish");
     };

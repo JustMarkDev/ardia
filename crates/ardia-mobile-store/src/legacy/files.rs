@@ -1,8 +1,9 @@
 use std::fs;
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::{SETTLED_SHARES, STAGING_PREFIX};
+use super::{EXPO_SCHEMA_VERSION, SETTLED_SHARES, STAGING_PREFIX};
 use crate::error::{StoreError, StoreResult};
 
 pub(super) enum Entry {
@@ -91,4 +92,59 @@ pub(super) fn read_receipt(receipt: &Path) -> String {
 pub(super) fn write_settled_shares(scratch: &Path, ids: &[String]) -> StoreResult<()> {
     let json = serde_json::to_vec(ids).map_err(|_| StoreError::Invalid("settled shares"))?;
     write_durably(&scratch.join(SETTLED_SHARES), &json)
+}
+
+pub(super) fn read_settled_shares(scratch: &Path) -> Vec<String> {
+    let file = scratch.join(SETTLED_SHARES);
+    if !matches!(entry(&file), Ok(Entry::File)) {
+        return Vec::new();
+    }
+    fs::read(&file)
+        .ok()
+        .filter(|bytes| bytes.len() <= 1024 * 1024)
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn since_epoch(time: SystemTime) -> Option<u128> {
+    time.duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|since| since.as_nanos())
+}
+
+pub(super) fn modified_ms(path: &Path) -> Option<i64> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    let nanos = since_epoch(meta.modified().ok()?)?;
+    i64::try_from(nanos / 1_000_000).ok()
+}
+
+#[cfg(unix)]
+fn identity(meta: &fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    meta.ino()
+}
+
+#[cfg(not(unix))]
+fn identity(_meta: &fs::Metadata) -> u64 {
+    0
+}
+
+pub(super) fn family_stamp(source: &Path) -> Option<String> {
+    let mut parts = vec![
+        format!("v{EXPO_SCHEMA_VERSION}"),
+        source.to_string_lossy().into_owned(),
+    ];
+    for suffix in ["", "-wal", "-journal"] {
+        match fs::symlink_metadata(sibling(source, suffix)) {
+            Ok(meta) if meta.file_type().is_file() => parts.push(format!(
+                "{suffix}:{}:{}:{}",
+                meta.len(),
+                since_epoch(meta.modified().ok()?)?,
+                identity(&meta)
+            )),
+            Err(error) if error.kind() == ErrorKind::NotFound => parts.push(format!("{suffix}:-")),
+            Ok(_) | Err(_) => return None,
+        }
+    }
+    Some(parts.join("|"))
 }

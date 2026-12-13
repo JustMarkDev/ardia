@@ -1,10 +1,11 @@
+import ArdiaDesign
 import ArdiaRuntime
 import ArdiaShell
 import Foundation
 import os
 
 enum CoreBootstrap {
-  static let log = Logger(subsystem: "com.shivamhwp.ardiarust", category: "launch")
+  static let log = Logger(subsystem: AppIdentity.current.bundleRoot, category: "launch")
 
   static func runtime(tracing: Bool) -> (CoreRuntime, CorePaths)? {
     guard let paths = try? CorePaths.standard() else {

@@ -6,7 +6,7 @@
     public static func publish(voiceAvailable: Bool) {
       UIApplication.shared.shortcutItems = QuickAction.dynamic(voiceAvailable: voiceAvailable).map { action in
         UIApplicationShortcutItem(
-          type: action.rawValue,
+          type: action.type,
           localizedTitle: String(localized: action.title),
           localizedSubtitle: nil,
           icon: UIApplicationShortcutIcon(systemImageName: action.symbol)
