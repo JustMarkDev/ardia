@@ -1,21 +1,52 @@
 import SwiftUI
 
-public enum GlassClarity: String, CaseIterable, Sendable, Codable {
-  case frosted
-  case clear
+nonisolated public struct GlassClarity: Hashable, Sendable {
+  public static let standard = GlassClarity(0.5)
+  public static let frosted = GlassClarity(0)
+  public static let clear = GlassClarity(1)
+  public static let accessibilityStep = 0.1
+  static let steps = 100.0
+  static let frostedVeil = 0.42
+  static let clearSideVeil = 0.16
 
-  public var title: String {
+  public let value: Double
+
+  public init(_ value: Double) {
+    guard value.isFinite else {
+      self.value = 0.5
+      return
+    }
+    self.value = (min(max(value, 0), 1) * Self.steps).rounded() / Self.steps
+  }
+
+  public var isStandard: Bool { self == .standard }
+
+  public func title(locale: Locale = .autoupdatingCurrent) -> String {
     switch self {
     case .frosted: String(localized: "Frosted")
     case .clear: String(localized: "Clear")
+    case .standard: String(localized: "Standard")
+    default: value.formatted(.percent.precision(.fractionLength(0)).locale(locale))
     }
   }
 
+  public func stepped(_ increment: Bool) -> GlassClarity {
+    GlassClarity(value + (increment ? Self.accessibilityStep : -Self.accessibilityStep))
+  }
+
   public var glass: Glass {
-    switch self {
-    case .frosted: .regular
-    case .clear: .clear
-    }
+    value > Self.standard.value ? .clear : .regular
+  }
+
+  public var veil: Double {
+    let standard = Self.standard.value
+    if value < standard { return (standard - value) / standard * Self.frostedVeil }
+    if value > standard { return (1 - value) / standard * Self.clearSideVeil }
+    return 0
+  }
+
+  public func veilColor(dark: Bool) -> Color {
+    (dark ? Color.black : Color.white).opacity(veil)
   }
 }
 
@@ -24,7 +55,7 @@ public enum GlassTokens {
   public static let deckHeaderSpacing: CGFloat = 8
 
   public static func glass(
-    clarity: GlassClarity = .frosted,
+    clarity: GlassClarity = .standard,
     interactive: Bool,
     tint: RGBA?,
     incognito: Bool

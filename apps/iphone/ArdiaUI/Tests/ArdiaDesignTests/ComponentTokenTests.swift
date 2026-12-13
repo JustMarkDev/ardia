@@ -66,7 +66,52 @@ struct ComponentTokenTests {
     #expect(SearchAnchorID.deckPlus.faceID == "searchStageDeckPlusFace")
   }
 
-  @Test func `glass clarity maps to two choices`() {
-    #expect(GlassClarity.allCases.map(\.title) == ["Frosted", "Clear"])
+  @Test func `glass clarity is a continuous value in hundredths`() {
+    #expect(GlassClarity(0.333).value == 0.33)
+    #expect(GlassClarity(0.37).value == 0.37)
+    #expect(GlassClarity(-2).value == 0)
+    #expect(GlassClarity(7).value == 1)
+    #expect(GlassClarity(.nan) == .standard)
+    #expect(GlassClarity(.infinity) == .standard)
+    #expect(GlassClarity(0.5).isStandard)
+    #expect(!GlassClarity(0.49).isStandard)
+  }
+
+  @Test func `glass clarity names its ends and standard and shows percent between`() {
+    let english = Locale(identifier: "en_US")
+    #expect(GlassClarity(0).title(locale: english) == "Frosted")
+    #expect(GlassClarity(0.5).title(locale: english) == "Standard")
+    #expect(GlassClarity(1).title(locale: english) == "Clear")
+    #expect(GlassClarity(0.37).title(locale: english) == "37%")
+    #expect(GlassClarity(0.004).title(locale: english) == "Frosted")
+    #expect(GlassClarity(0.996).title(locale: english) == "Clear")
+  }
+
+  @Test func `glass clarity steps by a tenth for VoiceOver and stops at the ends`() {
+    #expect(GlassClarity(0.5).stepped(true).value == 0.6)
+    #expect(GlassClarity(0.5).stepped(false).value == 0.4)
+    #expect(GlassClarity(0.95).stepped(true) == .clear)
+    #expect(GlassClarity(0.05).stepped(false) == .frosted)
+  }
+
+  @Test func `standard clarity is the system's regular glass with no veil`() {
+    #expect(GlassClarity.standard.glass == .regular)
+    #expect(GlassClarity.standard.veil == 0)
+    #expect(GlassClarity.frosted.glass == .regular)
+    #expect(GlassClarity.clear.glass == .clear)
+    #expect(GlassClarity.clear.veil == 0)
+    #expect(GlassClarity(0.51).glass == .clear)
+  }
+
+  @Test func `frost thins steadily from Frosted to Standard and from just past Standard to Clear`() {
+    let frostedSide = (0...50).map { GlassClarity(Double($0) / 100).veil }
+    let clearSide = (51...100).map { GlassClarity(Double($0) / 100).veil }
+    #expect(zip(frostedSide, frostedSide.dropFirst()).allSatisfy { $0 > $1 })
+    #expect(zip(clearSide, clearSide.dropFirst()).allSatisfy { $0 > $1 })
+    #expect(GlassClarity.frosted.veil > GlassClarity(0.51).veil)
+  }
+
+  @Test func `default glass tokens keep the system's regular glass`() {
+    #expect(GlassTokens.glass(interactive: false, tint: nil, incognito: false) == GlassTokens.glass(clarity: .standard, interactive: false, tint: nil, incognito: false))
   }
 }

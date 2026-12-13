@@ -29,9 +29,15 @@ import Testing
     #expect(SettingsKey.autoArchiveInterval.rawValue == "tabs.autoArchiveInterval")
   }
 
-  @Test(arguments: [(0.0, ClarityChoice.frosted), (0.5, .frosted), (0.51, .clear), (1.0, .clear)])
-  func clarityIsATwoWayChoice(stored: Double, expected: ClarityChoice) {
-    #expect(ClarityChoice(stored: stored) == expected)
+  @Test(arguments: [(0.0, "Frosted"), (0.37, "37%"), (0.5, "Standard"), (0.51, "51%"), (1.0, "Clear")])
+  func clarityReadsTheStoredValueAsIs(stored: Double, expected: String) {
+    let storage = InMemorySettingsStorage([.glassClarity: .number(stored)])
+    #expect(SettingsCopy.clarityValue(storage.number(.glassClarity), locale: Locale(identifier: "en_US")) == expected)
+    #expect(storage.writes.isEmpty)
+  }
+
+  @Test func unsetClarityReadsStandard() {
+    #expect(SettingsCopy.clarityValue(InMemorySettingsStorage().number(.glassClarity), locale: Locale(identifier: "en_US")) == "Standard")
   }
 
   @Test func nonFiniteNumbersReadTheDefault() {

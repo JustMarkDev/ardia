@@ -164,7 +164,10 @@ UI
   snapshot.
 - The search morph is the system Liquid Glass morph (`glassEffectID` in a `GlassEffectContainer`). The UIKit
   SearchStage animation was not ported.
-- Glass Clarity is Frosted or Clear (`Glass.regular`, `Glass.clear`). There is no slider.
+- Glass Clarity is a slider from Frosted (0) to Clear (1) in hundredths, like Expo, and the stored value is kept as is.
+  Standard (0.5) is the system's `Glass.regular` with nothing over it. Below it `Glass.regular` gets a frost veil, and
+  above it `Glass.clear` gets a veil that thins to nothing at Clear (`GlassClarity` in `ArdiaDesign`). Reduce
+  Transparency disables the slider and drops the veil.
 - The paste row detects clipboard patterns without reading them and reads only on tap, so no paste banner appears.
 - Archive Inactive Tabs defaults to Never.
 

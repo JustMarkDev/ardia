@@ -103,28 +103,6 @@ nonisolated public enum SchemeChoice: String, SettingsChoice {
   }
 }
 
-nonisolated public enum ClarityChoice: String, SettingsChoice {
-  case frosted, clear
-
-  public var title: String {
-    switch self {
-    case .frosted: String(localized: "Frosted")
-    case .clear: String(localized: "Clear")
-    }
-  }
-
-  public init(stored: Double) {
-    self = stored > 0.5 ? .clear : .frosted
-  }
-
-  public var stored: Double {
-    switch self {
-    case .frosted: 0
-    case .clear: 1
-    }
-  }
-}
-
 nonisolated public enum SkipLength: Int, CaseIterable, Hashable, Sendable, Identifiable {
   case ten = 10
   case fifteen = 15

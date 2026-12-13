@@ -1,3 +1,4 @@
+import ArdiaDesign
 import Foundation
 
 nonisolated public struct StatusLine: Hashable, Sendable {
@@ -82,8 +83,8 @@ nonisolated public enum SettingsCopy {
     return StatusLine(macHint)
   }
 
-  public static func clarityValue(_ choice: ClarityChoice) -> String {
-    choice.title
+  public static func clarityValue(_ stored: Double, locale: Locale = .autoupdatingCurrent) -> String {
+    GlassClarity(stored).title(locale: locale)
   }
 
   public static func searchEngineName(_ id: String, engines: [SearchEngineRow]) -> String {
