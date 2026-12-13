@@ -3,6 +3,7 @@ pub use groups::matching_groups;
 mod history;
 mod indexed_url;
 use indexed_url::{IndexedUrl, clip, words_of};
+use memchr::memmem::Finder;
 
 use crate::ids::TabId;
 use crate::model::Millis;
@@ -465,13 +466,21 @@ struct QueryToken {
 }
 
 struct Query {
-    q: String,
-    spaced_q: String,
+    q_finder: Finder<'static>,
+    spaced_q: Finder<'static>,
     q_at_least_2_chars: bool,
     tokens: Vec<QueryToken>,
-    needle: String,
+    needle: Finder<'static>,
     word: bool,
-    segment_starts: Option<[String; 2]>,
+    segment_starts: Option<[Finder<'static>; 2]>,
+}
+
+fn finder(needle: &str) -> Finder<'static> {
+    Finder::new(needle).into_owned()
+}
+
+fn has(haystack: &str, needle: &Finder<'_>) -> bool {
+    needle.find(haystack.as_bytes()).is_some()
 }
 
 fn is_word(text: &str) -> bool {
@@ -495,39 +504,42 @@ impl Query {
         let needle = tokens
             .iter()
             .max_by_key(|t| t.raw.len())
-            .map(|t| t.raw.clone())
-            .unwrap_or_default();
+            .map(|t| finder(&t.raw))
+            .unwrap_or_else(|| finder(""));
         Query {
-            segment_starts: (!q.contains(['.', '/'])).then(|| [format!(".{q}"), format!("/{q}")]),
+            segment_starts: (!q.contains(['.', '/']))
+                .then(|| [finder(&format!(".{q}")), finder(&format!("/{q}"))]),
             word: is_word(q),
             q_at_least_2_chars: q.chars().count() >= 2,
-            spaced_q: format!(" {q}"),
+            spaced_q: finder(&format!(" {q}")),
             needle,
             tokens,
-            q: q.to_owned(),
+            q_finder: finder(q),
         }
     }
 
+    fn at_segment_start(&self, shown: &str) -> bool {
+        self.segment_starts
+            .as_ref()
+            .is_some_and(|[a, b]| has(shown, a) || has(shown, b))
+    }
+
     fn score_words(&self, c: &Candidate) -> f64 {
-        let (shown, title) = (&c.shown.lower, &c.title_lower);
-        if !shown.contains(&self.needle) && !title.contains(&self.needle) {
+        let (shown, title) = (c.shown.lower.as_str(), c.title_lower.as_str());
+        if !has(shown, &self.needle) && !has(title, &self.needle) {
             return 0.0;
         }
         let mut s = 0.0;
         if c.shown.has_space {
-            if shown.starts_with(&self.q) {
+            if shown.as_bytes().starts_with(self.q_finder.needle()) {
                 s = 100.0;
-            } else if self
-                .segment_starts
-                .as_ref()
-                .is_some_and(|[a, b]| shown.contains(a.as_str()) || shown.contains(b.as_str()))
-            {
+            } else if self.at_segment_start(shown) {
                 s = 60.0;
-            } else if shown.contains(&self.q) {
+            } else if has(shown, &self.q_finder) {
                 s = 30.0;
             }
         }
-        match title.find(&self.q) {
+        match self.q_finder.find(title.as_bytes()) {
             Some(0) => s += 40.0,
             Some(_) => s += 20.0,
             None => {}
@@ -552,10 +564,9 @@ impl Query {
     }
 
     fn score_word(&self, c: &Candidate) -> f64 {
-        let q = &self.q;
         let (si, ti) = (
-            c.shown.lower.find(q.as_str()),
-            c.title_lower.find(q.as_str()),
+            self.q_finder.find(c.shown.lower.as_bytes()),
+            self.q_finder.find(c.title_lower.as_bytes()),
         );
         if si.is_none() && ti.is_none() {
             return 0.0;
@@ -563,20 +574,14 @@ impl Query {
         let long = self.q_at_least_2_chars;
         let mut s = match si {
             Some(0) => 100.0,
-            Some(_)
-                if self.segment_starts.as_ref().is_some_and(|[a, b]| {
-                    c.shown.lower.contains(a.as_str()) || c.shown.lower.contains(b.as_str())
-                }) =>
-            {
-                60.0
-            }
+            Some(_) if self.at_segment_start(&c.shown.lower) => 60.0,
             Some(_) if long => 30.0,
             _ => 0.0,
         };
         match ti {
             Some(0) => s += 40.0,
             Some(_) if long => s += 20.0,
-            _ if !long && self.word && c.title_words.contains(&self.spaced_q) => s += 20.0,
+            _ if !long && self.word && has(&c.title_words, &self.spaced_q) => s += 20.0,
             _ => {}
         }
         s

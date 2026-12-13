@@ -16,6 +16,7 @@ thiserror.workspace = true
 zeroize.workspace = true
 url.workspace = true
 percent-encoding = "2"
+memchr = "2"
 idna = "1"
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 icu_properties = { version = "2.4", default-features = false, features = ["compiled_data"] }

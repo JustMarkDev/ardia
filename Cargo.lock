@@ -520,6 +520,7 @@ dependencies = [
  "idna",
  "indexmap",
  "libc",
+ "memchr",
  "parking_lot",
  "percent-encoding",
  "proptest",
