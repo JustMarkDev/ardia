@@ -354,15 +354,11 @@ impl Tx<'_> {
         if from != *window {
             self.settle_peeks(&HashSet::from([id.clone()]));
             let gone = HashSet::from([id.clone()]);
-            if let Some(split) = self.s.split_of(id.as_str()).cloned() {
-                let rest = split.without_panes(&gone);
-                let splits = self.splits_mut();
-                if rest.pane_count() >= 2 {
-                    splits.insert(split.id.clone(), Arc::new(rest))
-                } else {
-                    splits.shift_remove(&split.id)
-                };
+            let (mut carried, dissolved) = self.detach_from_splits(&gone);
+            if let Some(origin) = carried.shift_remove(id) {
+                self.restore_origin_pin(id, &origin);
             }
+            self.restore_dissolved_origins(dissolved);
             let left = groups::leave_groups(&self.s.groups, &gone);
             self.set_groups(left);
             let source = self.require_window(&from)?;

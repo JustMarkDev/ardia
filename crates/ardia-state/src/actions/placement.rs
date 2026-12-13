@@ -214,11 +214,14 @@ impl Tx<'_> {
                 let _ = self.set_pin(id, None);
             }
             if self.s.group_of(id.as_str()).map(|g| g.id.clone()) != group {
-                let left = groups::leave_groups(&self.s.groups, &HashSet::from([id.clone()]));
-                self.set_groups(left);
-                if let Some(g) = group.as_ref().and_then(|g| self.group_mut(g)) {
-                    g.tab_ids.push(id.clone());
+                let mut next = groups::leave_groups(&self.s.groups, &HashSet::from([id.clone()]));
+                if let Some(target) = group.as_ref()
+                    && let Some(g) = next.get_mut(target)
+                {
+                    Arc::make_mut(g).tab_ids.push(id.clone());
+                    groups::hold_in_ancestors(&mut next, target, std::slice::from_ref(id));
                 }
+                self.set_groups(next);
             }
         }
     }
