@@ -54,12 +54,16 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -79,9 +83,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.material3.ButtonDefaults
 import com.ardia.android.R
-import com.ardia.android.theme.LocalAppDark
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -95,7 +97,10 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -152,9 +157,6 @@ private object OnboardingLayout {
     val minPage = 560.dp
     val minWidth = 320.dp
     val maxWidth = 640.dp
-    val primaryAction = (190f / 3f).dp
-    val secondaryAction = 50.dp
-    val listRow = 56.dp
     val browserSheetRadius = 38.dp
     val browserSheetTop = 16.dp
     val browserSheetBottom = 12.dp
@@ -211,7 +213,7 @@ private data class DefaultBrowserStatus(val isDefault: Boolean, val canAsk: Bool
 @Composable
 fun NativeOnboarding(browser: Browser, visible: Boolean) {
     AnimatedVisibility(visible = visible, enter = EnterTransition.None, exit = fadeOut(tween(OnboardingMotion.closeMs))) {
-        ProvideSettingsInk { OnboardingFlow(browser) }
+        OnboardingFlow(browser)
     }
 }
 
@@ -279,7 +281,7 @@ private fun OnboardingFlow(browser: Browser) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(if (LocalAppDark.current) scheme.surface else if (step == OnboardingStep.Welcome) Color.White else Color(0xFFF2F2F7))
+            .background(scheme.surface)
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
     ) {
         AnimatedContent(
@@ -353,7 +355,7 @@ private fun Heading(text: AnnotatedString, style: TextStyle, modifier: Modifier 
 
 @Composable
 private fun accented(before: String, accent: String, after: String): AnnotatedString {
-    val ink = if (LocalAppDark.current) Color(0xFFF1A4B6) else Color(0xFF9F4457)
+    val ink = MaterialTheme.colorScheme.primary
     return buildAnnotatedString {
         append(before)
         withStyle(SpanStyle(color = ink)) { append(accent) }
@@ -361,22 +363,26 @@ private fun accented(before: String, accent: String, after: String): AnnotatedSt
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PrimaryAction(title: String, onClick: () -> Unit) {
+    val size = ButtonDefaults.MediumContainerHeight
     Button(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().heightIn(min = OnboardingLayout.primaryAction),
-        shape = RoundedCornerShape(16.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB55769), contentColor = Color.White),
+        modifier = Modifier.fillMaxWidth().heightIn(min = size),
+        contentPadding = ButtonDefaults.contentPaddingFor(size),
     ) {
-        Text(title, style = MaterialType.titleMedium, textAlign = TextAlign.Center)
+        Text(title, style = ButtonDefaults.textStyleFor(size), textAlign = TextAlign.Center)
     }
 }
 
 @Composable
 private fun SecondaryAction(title: String, onClick: () -> Unit) {
-    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = OnboardingLayout.secondaryAction)) {
-        Text(title, style = MaterialType.labelLarge, textAlign = TextAlign.Center)
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(title, textAlign = TextAlign.Center)
     }
 }
 
@@ -389,29 +395,35 @@ private fun Actions(top: Dp = OnboardingLayout.actionsTop, modifier: Modifier = 
     )
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun OnboardingList(rows: List<ListRow>) {
-    val ink = LocalSettingsInk.current
-    val shape = RoundedCornerShape(16.dp)
+    val colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
     Column(
-        Modifier.fillMaxWidth()
-            .dropShadow(shape, Shadow(radius = 16.dp, color = Color.Black.copy(alpha = 0.10f), offset = DpOffset(0.dp, 4.dp)))
-            .clip(shape)
-            .background(ink.cell)
-            .padding(vertical = 4.dp),
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
     ) {
         rows.forEachIndexed { index, row ->
-            if (index != 0) SettingsDivider()
+            val shapes = ListItemDefaults.segmentedShapes(index = index, count = rows.size)
             val toggle = row.toggle
-            Row(
-                Modifier.fillMaxWidth()
-                    .then(if (toggle != null) Modifier.toggleable(value = toggle.checked, role = Role.Switch, onValueChange = toggle.onChange) else Modifier)
-                    .heightIn(min = OnboardingLayout.listRow)
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(row.title, modifier = Modifier.weight(1f), color = ink.label, style = MaterialType.bodyLarge)
-                if (toggle != null) SettingsSwitch(toggle.checked, true)
+            if (toggle != null) {
+                SegmentedListItem(
+                    onClick = { toggle.onChange(!toggle.checked) },
+                    shapes = shapes,
+                    colors = colors,
+                    modifier = Modifier.semantics {
+                        role = Role.Switch
+                        toggleableState = ToggleableState(toggle.checked)
+                    },
+                    trailingContent = { Switch(checked = toggle.checked, onCheckedChange = null) },
+                    content = { Text(row.title) },
+                )
+            } else {
+                SegmentedListItem(
+                    shapes = shapes,
+                    colors = colors,
+                    content = { Text(row.title) },
+                )
             }
         }
     }
@@ -450,16 +462,17 @@ private fun ColumnScope.Page(
 
 @Composable
 private fun HeroTile(symbol: ImageVector) {
+    val primary = MaterialTheme.colorScheme.primary
     Box(
         Modifier
             .padding(bottom = OnboardingLayout.heroGap)
             .size(OnboardingLayout.heroTile)
             .clip(RoundedCornerShape(OnboardingLayout.heroRadius))
-            .background(Color(0x1AB55769))
+            .background(primary.copy(alpha = 0.12f))
             .clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
     ) {
-        Symbol(symbol, size = OnboardingLayout.heroGlyph, tint = Color(0xFFB55769))
+        Symbol(symbol, size = OnboardingLayout.heroGlyph, tint = primary)
     }
 }
 
@@ -631,7 +644,7 @@ private fun LinkBubble() {
                 .width(210.dp)
                 .dropShadow(cardShape, Shadow(radius = 16.dp, color = Color.Black.copy(alpha = 0.10f), offset = DpOffset(0.dp, 4.dp)))
                 .clip(cardShape)
-                .background(scheme.surfaceContainerLowest),
+                .background(scheme.surfaceContainer),
         ) {
             Box(Modifier.fillMaxWidth().height(64.dp).background(Brush.verticalGradient(listOf(OnboardingInk.plumTop, OnboardingInk.plumBottom))))
             Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
