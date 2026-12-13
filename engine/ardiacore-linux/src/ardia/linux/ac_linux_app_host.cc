@@ -904,6 +904,7 @@ class AppTabObserver
   void NavigationListPruned(const content::PrunedDetails& details) override;
   void NavigationEntriesDeleted() override;
   void DidUpdateAudioMutingState(bool muted) override;
+  void MediaPictureInPictureChanged(bool active) override;
   void OnWebContentsFocused(content::RenderWidgetHost* host) override;
   void PrimaryMainFrameRenderProcessGone(base::TerminationStatus status) override;
   void WasDiscarded() override;
@@ -4517,6 +4518,23 @@ void AppTabObserver::NavigationEntriesDeleted() {
 
 void AppTabObserver::DidUpdateAudioMutingState(bool) {
   Send("media", MediaStateFor(web_contents()));
+}
+
+void AppTabObserver::MediaPictureInPictureChanged(bool active) {
+  if (key_.empty()) {
+    return;
+  }
+  base::DictValue state;
+  state.Set("active", active);
+  if (active) {
+    const bool document = web_contents()->HasPictureInPictureDocument();
+    state.Set("kind", document ? "document" : "video");
+  }
+  base::DictValue event;
+  event.Set("event", "pip");
+  event.Set("key", key_);
+  event.Set("state", std::move(state));
+  TheHost().Emit("bridge", std::move(event));
 }
 
 void AppTabObserver::OnWebContentsFocused(content::RenderWidgetHost*) {

@@ -3688,10 +3688,17 @@ impl BrowserWindowView {
     }
 
     fn page_keeps_keys_after_commit(&self, tab: &TabId, window: &Window, cx: &App) -> bool {
-        let holds_focus = self
-            .natives
-            .focus_handle(tab, cx)
-            .is_some_and(|handle| handle.is_focused(window));
+        let holds_focus = match self.natives.focus_handle(tab, cx) {
+            Some(handle) => handle.is_focused(window) && self.shows_current_page(tab),
+            None => {
+                self.host.tracks_page_slots()
+                    && self.focus.is_focused(window)
+                    && self.current_page_view(tab).is_none()
+                    && self
+                        .page_focus_target()
+                        .is_some_and(|target| target.id == *tab && !is_new_tab_page(Some(&target)))
+            }
+        };
         if self.removed
             || !window.is_window_active()
             || !holds_focus
@@ -3701,7 +3708,6 @@ impl BrowserWindowView {
             || self.overlay_state.occludes_page
             || self.field_holds_focus(window, cx)
             || crate::sidebar::tab_switcher::is_open(self.window_id.as_str())
-            || !self.shows_current_page(tab)
         {
             return false;
         }

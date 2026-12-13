@@ -93,6 +93,21 @@ fn asks_after_commit_while(
 }
 
 #[gpui::test]
+fn hosted_page_without_a_native_view_only_regains_keys_while_active(cx: &mut TestAppContext) {
+    let browser = Browser::open_with(cx, |host| host.enable_page_slots());
+    activate(cx, browser.handle.into());
+    let first = browser.new_tab(cx, "https://first.example/");
+    let second = browser.new_tab(cx, "https://second.example/");
+    frames(&browser, cx, 4);
+    assert!(asks_after_commit(&browser, cx, &first).is_empty());
+    assert_eq!(
+        asks_after_commit(&browser, cx, &second),
+        vec![second.clone()]
+    );
+    assert!(asks_after_commit_while(&browser, cx, &second, deactivate).is_empty());
+}
+
+#[gpui::test]
 fn a_committed_document_hands_the_engine_page_focus_again(cx: &mut TestAppContext) {
     let (browser, tab) = shown_page(cx);
     let asks = asks_after_commit(&browser, cx, &tab);

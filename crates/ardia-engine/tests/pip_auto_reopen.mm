@@ -62,6 +62,9 @@ static void FakeAppKitState() {
   Swap(NSApplication.class, @selector(keyWindow), ^NSWindow *(NSApplication *) {
     return gAppActive ? gKeyWindow : nil;
   });
+  Swap(NSWindow.class, @selector(makeKeyWindow), ^(NSWindow *window) {
+    gKeyWindow = window;
+  });
   Swap(NSWindow.class, @selector(isVisible), ^BOOL(NSWindow *window) {
     return [gShownWindows containsObject:window];
   });
@@ -191,6 +194,37 @@ static void ClosedWhileAwayStaysClosedUntilBack(NSString *kind) {
   ardia_pip::NoteHostShown(tab, NO);
   [gShownWindows removeObject:meet];
   [gShownWindows removeObject:other];
+  TakeCalls();
+}
+
+static void SwitchingTabsKeepsTheBrowserKey(NSString *kind, BOOL pressed) {
+  NSWindow *browser = Window(NSWindow.class, NSMakeRect(0, 0, 800, 600));
+  gMeetWindow = browser;
+  ArdiaCoreTab *tab = MeetTabIn(browser);
+  UserIn(YES, browser, YES);
+  ardia_pip::NoteHostShown(tab, YES);
+  TakeCalls();
+  ardia_pip::NoteHostShown(tab, NO);
+  Expect([TakeCalls() isEqual:@[ @"hidden" ]], "switching away hides the playing tab");
+  NSWindow *pip = DocumentWindow();
+  if ([kind isEqual:@"video"]) {
+    [pip.contentView.subviews.firstObject removeFromSuperview];
+    pip.hasShadow = YES;
+  }
+  if (pressed) gPressedWindow = pip;
+  Focus(YES, pip, NSWindowDidBecomeKeyNotification, pip);
+  ardia_pip::TabChangedPictureInPicture(tab, @{@"active" : @YES, @"kind" : kind});
+  printf("%-8s entry=%-9s key=%s\n", kind.UTF8String, pressed ? "press" : "automatic",
+         NSApp.keyWindow == browser ? "browser" : NSApp.keyWindow == pip ? "PiP" : "other");
+  Expect(NSApp.keyWindow == (pressed ? pip : browser),
+         pressed ? "an intentional press keeps the PiP key" : "automatic PiP leaves the browser key after a tab switch");
+  gPressedWindow = nil;
+  Focus(YES, pip, NSWindowDidBecomeKeyNotification, pip);
+  Expect(NSApp.keyWindow == pip && !TakeCalls().count, "a later click can give PiP the keyboard without closing it");
+  ardia_pip::TabChangedPictureInPicture(tab, @{@"active" : @NO, @"kind" : kind, @"closedBy" : @"app"});
+  [[ArdiaPiPController forWindow:pip] detach];
+  [gShownWindows removeObject:browser];
+  [gShownWindows removeObject:pip];
   TakeCalls();
 }
 
@@ -367,6 +401,10 @@ int main() {
     FocusPassingThroughNoKeyWindowNeverClosesThePip();
     MinimizingTheLastWindowWithNoPipStillHidesTheTab();
 
+    for (NSString *kind in @[ @"video", @"document" ]) {
+      SwitchingTabsKeepsTheBrowserKey(kind, NO);
+      SwitchingTabsKeepsTheBrowserKey(kind, YES);
+    }
     VideoControlsDuringHide();
     printf("%d failed\n", gFailures);
     return gFailures ? 1 : 0;

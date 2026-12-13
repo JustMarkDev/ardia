@@ -73,6 +73,7 @@ class TabState : public content::WebContentsObserver,
   void NavigationEntriesDeleted() override;
   void OnAudioStateChanged(bool audible) override;
   void DidUpdateAudioMutingState(bool muted) override;
+  void MediaPictureInPictureChanged(bool active) override;
   void OnWebContentsFocused(
       content::RenderWidgetHost* render_widget_host) override;
   void PrimaryMainFrameRenderProcessGone(
