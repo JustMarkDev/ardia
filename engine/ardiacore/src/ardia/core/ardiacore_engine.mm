@@ -232,6 +232,7 @@ extern "C" __attribute__((visibility("default"))) int ArdiaCoreMain(
   g_engine = [[ArdiaCoreEngine alloc] init];
   AppShortcutManager::SuppressShortcutsForTesting();
 
+  WarmICloudKeychainAnswerForPrefDefaults();
   int rv = ChromeMain(argc, argv);
   g_delegate = nil;
   return rv;
