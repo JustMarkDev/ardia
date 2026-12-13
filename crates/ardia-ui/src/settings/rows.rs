@@ -1081,7 +1081,7 @@ pub const ROWS: &[Row] = &[
         .explains("Show on hover hides them until you point at the address bar.")
         .keys("hover always show always visible site controls split view bookmark copy url buttons icons extensions pinned extensions clean arc url bar location bar"),
     row("appearance.minimalismMode", Appearance, "Toolbar", "Minimalism mode", Toggle("minimalismMode"))
-        .explains("Just tabs and the page, no toolbar. ⌃⌘M toggles it.")
+        .explains("Just tabs and the page, no toolbar.")
         .keys("minimal minimalism minimalist clean compact zen simple distraction free no toolbar hide toolbar search browser quiet focus"),
     row("appearance.minimalismPinnedIcons", Appearance, "Toolbar", "Minimalism tiles", Popup("minimalismPinnedIcons", MINIMALISM_PINNED_ICONS))
         .explains("Letters or each site’s logo on Top Apps. With Letters, right-click a tile to change its letters.")
@@ -1312,6 +1312,7 @@ pub fn keys_for(text: &str, platform: ardia_state::shortcuts::Platform) -> Strin
     }
     let text = text
         .replace("⌃Tab", "Ctrl+Tab")
+        .replace("⌃1–⌃9", "⌥1–⌥9")
         .replace("⌘Q", "Ctrl+Shift+Q");
     ardia_state::shortcuts::key_text(&text, platform).into_owned()
 }
@@ -2135,7 +2136,7 @@ mod tests {
         );
         assert_eq!(
             keys_for(row("profiles.profiles").description, Windows),
-            "Pick one to edit it; drag to reorder. Win+1–Win+9 switch."
+            "Pick one to edit it; drag to reorder. Alt+1–Alt+9 switch."
         );
         assert_eq!(
             keys_for(row("advanced.commandScrollZoom").title, Linux),

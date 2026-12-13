@@ -419,12 +419,16 @@ fn parsed(keys: &[&str]) -> Vec<Shortcut> {
 }
 
 fn platform_keys(id: &str, mac: &'static [&'static str], platform: Platform) -> Vec<Shortcut> {
-    if !platform.is_mac()
-        && let Some((_, keys)) = DESKTOP_KEYS.iter().find(|(desktop, _)| *desktop == id)
-    {
+    if platform.is_mac() {
+        return parsed(mac);
+    }
+    if let Some((_, keys)) = DESKTOP_KEYS.iter().find(|(desktop, _)| *desktop == id) {
         return parsed(keys);
     }
     parsed(mac)
+        .into_iter()
+        .filter(|key| !key.modifiers.control)
+        .collect()
 }
 
 pub const PROFILE_SHORTCUTS: usize = 9;
@@ -1104,6 +1108,29 @@ mod tests {
             Some("Alt+1")
         );
         assert!(map.bindings("std:hide:").is_empty());
+    }
+
+    #[test]
+    fn desktop_defaults_never_borrow_the_mac_control_key() {
+        for platform in [Platform::Linux, Platform::Windows] {
+            let held: Vec<String> = default_sources(platform, &[ProfileId::new("default")])
+                .into_iter()
+                .flat_map(|source| {
+                    source
+                        .keys
+                        .into_iter()
+                        .filter(|key| key.modifiers.control)
+                        .map(move |key| format!("{} {}", source.id, key.format(platform)))
+                })
+                .collect();
+            assert!(held.is_empty(), "{platform:?}: {held:?}");
+        }
+        let mac = default_sources(Platform::Mac, &[]);
+        let minimalism = mac
+            .iter()
+            .find(|source| source.id == "toggleMinimalism")
+            .expect("minimalism");
+        assert_eq!(minimalism.keys, parsed(&["⌃⌘M"]));
     }
 
     #[test]

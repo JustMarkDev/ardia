@@ -220,6 +220,21 @@ impl Browser {
         cx.run_until_parked();
     }
 
+    pub fn run(&self, cx: &mut TestAppContext, command: &'static str) {
+        self.handle
+            .update(cx, |_, window, cx| {
+                window.dispatch_action(
+                    Box::new(crate::keybindings::RunCommand {
+                        id: command.into(),
+                        shortcut_modifiers: None,
+                    }),
+                    cx,
+                )
+            })
+            .expect("the window is open");
+        cx.run_until_parked();
+    }
+
     pub fn typed(&self, cx: &mut TestAppContext, text: &str) {
         cx.simulate_input(self.handle.into(), text);
         cx.run_until_parked();

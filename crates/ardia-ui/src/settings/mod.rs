@@ -54,6 +54,8 @@ use crate::window::backdrop::BackdropDriver;
 
 pub const TITLEBAR: f32 = 52.0;
 pub const NAV_WIDTH: f32 = 214.0;
+pub const SEARCH_HEIGHT: f32 = 28.0;
+pub const SEARCH_IN_TOOLBAR_ROW: f32 = (TITLEBAR - SEARCH_HEIGHT) / 2.0;
 pub const PANE_ROW_HEIGHT: f32 = 30.0;
 pub const PANE_TILE: f32 = 20.0;
 pub const PANE_SYMBOL: f32 = 11.0;
@@ -2560,7 +2562,11 @@ impl SettingsWindowView {
             .flex_none()
             .w(px(NAV_WIDTH))
             .h_full()
-            .pt(px(TITLEBAR))
+            .pt(px(if search_in_toolbar_row(window) {
+                SEARCH_IN_TOOLBAR_ROW
+            } else {
+                TITLEBAR
+            }))
             .flex()
             .flex_col()
             .child(
@@ -2774,6 +2780,18 @@ impl SettingsWindowView {
             .child(self.people.clone())
             .map(|root| crate::window::client_frame::decorate(root, window))
     }
+}
+
+fn search_in_toolbar_row(window: &Window) -> bool {
+    use crate::window::caption_buttons::{WindowFrame, captions, platform};
+    let platform = platform();
+    platform != ardia_state::shortcuts::Platform::Mac
+        && captions(
+            platform,
+            window.is_maximized(),
+            WindowFrame::of(window, window.is_fullscreen()),
+        )
+        .is_empty()
 }
 
 pub fn mouse_stored(button: gpui::MouseButton, modifiers: gpui::Modifiers) -> Option<Vec<String>> {

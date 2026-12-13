@@ -92,7 +92,9 @@ impl SettingsWindowView {
                     .child("/")
             });
         field_box(&p)
+            .h(px(super::SEARCH_HEIGHT))
             .id("settings-search")
+            .occlude()
             .debug_selector(|| "settings-search".into())
             .gap(px(6.))
             .child(icon(Icon::Search, 11., p.text_tertiary))
