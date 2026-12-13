@@ -1,0 +1,70 @@
+--- a/chrome/browser/ui/navigator/browser_navigator.cc
++++ b/chrome/browser/ui/navigator/browser_navigator.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/navigator/browser_navigator.h"
++#include "ardia/core/ac_hooks.h"  // nogncheck
+ 
+ #include <algorithm>
+ #include <memory>
+@@ -120,6 +121,9 @@
+ #include "components/captive_portal/content/captive_portal_tab_helper.h"
+ #endif
+ 
++bool (*g_ardia_allows_hidden_navigate)(
++    const BrowserWindowInterface* browser) = nullptr;
++
+ using content::GlobalRequestID;
+ using content::NavigationController;
+ using content::WebContents;
+@@ -177,10 +181,30 @@
+ BrowserWindowInterface* GetOrCreateBrowser(
+     Profile* profile,
+     bool user_gesture,
+     bool should_trigger_session_restore) {
+-  BrowserWindowInterface* browser =
+-      ProfileBrowserCollection::GetForProfile(profile)->FindTabbedBrowser();
++  ProfileBrowserCollection* collection =
++      ProfileBrowserCollection::GetForProfile(profile);
++  BrowserWindowInterface* browser = collection->FindTabbedBrowser();
++  if (browser && g_ardia_hidden_from_extensions &&
++      g_ardia_hidden_from_extensions(browser)) {
++    browser = nullptr;
++    collection->ForEach(
++        [&browser](BrowserWindowInterface* candidate) {
++          if (candidate->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
++              candidate->IsDeleteScheduled() ||
++              g_ardia_hidden_from_extensions(candidate)) {
++            return true;
++          }
++          BrowserWindow* browser_window = BrowserWindow::FromBrowser(candidate);
++          if (!browser_window || !browser_window->IsOnCurrentWorkspace()) {
++            return true;
++          }
++          browser = candidate;
++          return false;
++        },
++        BrowserCollection::Order::kActivation);
++  }
+   return browser ? browser
+                  : CreateNormalBrowserForNavigation(
+                        profile, user_gesture, should_trigger_session_restore);
+ }
+@@ -774,6 +798,16 @@
+     params->initiating_profile = source_browser->GetProfile();
+   }
+   DCHECK(params->initiating_profile);
++  if (params->browser && g_ardia_hidden_from_extensions &&
++      g_ardia_hidden_from_extensions(params->browser) &&
++      !(g_ardia_allows_hidden_navigate &&
++        g_ardia_allows_hidden_navigate(params->browser)) &&
++      !params->source_contents &&
++      params->disposition !=
++          ui::mojom::WindowOpenDisposition::kCurrentTab) {
++    params->browser = nullptr;
++    source_browser = nullptr;
++  }
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+   if (params->disposition != ui::mojom::WindowOpenDisposition::kNewPopup &&
