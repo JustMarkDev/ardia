@@ -775,7 +775,6 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .ml(px(-2.0))
                     .h(px(18.0))
                     .flex()
                     .when(!trail.is_empty(), |this| {
