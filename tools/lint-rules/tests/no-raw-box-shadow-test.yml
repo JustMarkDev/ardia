@@ -1,0 +1,5 @@
+id: no-raw-box-shadow
+valid:
+  - "fn panel(p: &Palette) -> Div { div().shadow(shadows(&shadow::POPOVER, p.dark)) }"
+invalid:
+  - "fn panel() -> Div { div().shadow(vec![BoxShadow { color: black(), offset: point(px(0.), px(4.)), blur_radius: px(8.), spread_radius: px(0.), inset: false }]) }"

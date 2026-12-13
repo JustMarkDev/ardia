@@ -1656,7 +1656,7 @@ fn progress_body(
                 .mb(px(space::L))
                 .text_size(px(TypeSize::Small.points()))
                 .text_color(p.text_secondary)
-                .child(crate::i18n::t("Hold on while we fetch your data...")),
+                .child(crate::i18n::t("Hold on while we fetch your data…")),
         )
         .child(
             div()
@@ -1949,7 +1949,7 @@ impl Render for ImportWindowView {
                 footer_button(
                     "import-unlock",
                     if self.unlocking {
-                        "Waiting for password..."
+                        "Waiting for password…"
                     } else {
                         "Continue"
                     },

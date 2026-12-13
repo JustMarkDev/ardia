@@ -1,0 +1,6 @@
+id: descriptive-link-text
+valid:
+  - "fn label() -> &'static str { \"Privacy settings\" }"
+invalid:
+  - "fn label() -> &'static str { \"Click here\" }"
+  - "fn label() -> &'static str { \"Learn more\" }"

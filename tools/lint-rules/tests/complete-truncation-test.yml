@@ -1,0 +1,8 @@
+id: complete-truncation
+valid:
+  - "fn row() -> Div { div().overflow_hidden().text_ellipsis().child(\"Hello\") }"
+  - "fn row() -> Div { div().overflow_x_hidden().text_ellipsis().child(\"Hello\") }"
+  - "fn row() -> Div { div().truncate().child(\"Hello\") }"
+invalid:
+  - "fn row() -> Div { div().line_clamp(2).text_ellipsis().child(\"Hello\") }"
+  - "fn row() -> Div { div().text_ellipsis().child(\"Hello\") }"

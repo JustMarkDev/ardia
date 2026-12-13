@@ -443,7 +443,7 @@ impl OnboardingWindowView {
             .gap(px(space::ML))
             .child(
                 div()
-                    .text_size(px(22.))
+                    .text_size(px(crate::primitives::tokens::type_size::display()))
                     .font_weight(FontWeight::LIGHT)
                     .italic()
                     .text_color(ink.title)
@@ -485,7 +485,7 @@ impl OnboardingWindowView {
             .child(img(mark_image()).size(px(28.)))
             .child(
                 div()
-                    .text_size(px(8.))
+                    .text_size(px(crate::primitives::tokens::type_size::badge()))
                     .font_weight(FontWeight::BOLD)
                     .text_color(ink.progress_track)
                     .child(crate::i18n::t("WELCOME")),

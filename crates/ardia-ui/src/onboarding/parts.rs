@@ -851,15 +851,7 @@ pub fn choice_card(radius: f32, selected: bool, hovered: bool, ink: &Ink) -> gpu
 }
 
 pub fn glass_fill(radius: f32, tint: Option<Hsla>) -> AnyElement {
-    let glass = gpui::liquid_glass()
-        .absolute()
-        .inset_0()
-        .rounded(px(radius))
-        .style(gpui::LiquidGlassStyle::Regular);
-    match tint {
-        Some(color) => glass.tint(gpui::Rgba::from(color)).into_any_element(),
-        None => glass.into_any_element(),
-    }
+    crate::primitives::glass::regular_glass_fill(radius, tint)
 }
 
 pub fn card_glass(radius: f32, tint: Hsla) -> AnyElement {
@@ -867,15 +859,12 @@ pub fn card_glass(radius: f32, tint: Hsla) -> AnyElement {
         .absolute()
         .inset_0()
         .rounded(px(radius))
-        .child(
-            gpui::liquid_glass()
-                .alpha(crate::primitives::glass::CONTROL_GLASS_STRENGTH)
-                .absolute()
-                .inset_0()
-                .corner_radius(px(radius))
-                .style(gpui::LiquidGlassStyle::Clear)
-                .tint(gpui::Rgba::from(tint)),
-        )
+        .child(crate::primitives::glass::clear_glass_plate(
+            None,
+            radius,
+            crate::primitives::glass::CONTROL_GLASS_STRENGTH,
+            gpui::Rgba::from(tint),
+        ))
         .into_any_element()
 }
 

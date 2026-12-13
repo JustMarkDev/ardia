@@ -1,0 +1,18 @@
+id: smart-punctuation
+language: rust
+severity: error
+message: "UI copy uses three ASCII dots ('...') instead of the typographic ellipsis ('…')"
+note: "Replace '...' with '…' in user-facing copy strings."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - kind: string_literal
+    - regex: ^"[^"]*[A-Za-z]\.\.\."$
+    - not:
+        matches: in-test-code

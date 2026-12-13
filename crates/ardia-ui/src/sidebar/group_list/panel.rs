@@ -12,9 +12,6 @@ use crate::host_data::ago;
 use crate::look::{Look, Palette};
 use crate::msg::{Emit, Msg};
 use crate::primitives::favicon::{Favicon, render_favicon};
-use crate::primitives::glass_states::{
-    GLASS_CONTROL_GROUP, GlassBacking, GlassStates, stateful_glass,
-};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::scale::{points, px};
@@ -105,7 +102,6 @@ pub struct GroupPanel {
     scroll: ScrollHandle,
     emit: Emit,
     p: Palette,
-    glass: Option<Look>,
     now: i64,
     window_key: String,
     key: TabId,
@@ -125,7 +121,7 @@ impl GroupPanel {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyView {
-        let (p, glass) = look;
+        let (p, _glass) = look;
         let (window_key, key) = card;
         cx.new(|cx| {
             let input = cx.new(|cx| {
@@ -152,7 +148,6 @@ impl GroupPanel {
                 scroll: ScrollHandle::new(),
                 emit,
                 p,
-                glass,
                 now: now_millis(),
                 window_key,
                 key,
@@ -181,11 +176,10 @@ impl GroupPanel {
         look: (Palette, Option<Look>),
         cx: &mut Context<Self>,
     ) {
-        let (p, glass) = look;
+        let (p, _glass) = look;
         self.all = rows;
         self.favicons = favicons;
         self.p = p;
-        self.glass = glass;
         self.input
             .update(cx, |input, cx| input.set_style(search_style(&p), cx));
         self.selected = self.selected.min(self.shown().len().saturating_sub(1));
@@ -504,19 +498,7 @@ impl Render for GroupPanel {
                             .items_center()
                             .gap(px(panel::ICON_GAP))
                             .when(selected, |this| this.bg(p.row_selected))
-                            .map(|this| match &self.glass {
-                                Some(look) => this
-                                    .relative()
-                                    .group(GLASS_CONTROL_GROUP)
-                                    .hover(|style| style.bg(gpui::transparent_black()))
-                                    .child(stateful_glass(
-                                        look,
-                                        panel::ROW_RADIUS,
-                                        GlassStates::ROW,
-                                        GlassBacking::Surface,
-                                    )),
-                                None => this.hover(move |style| style.bg(p.menu_hover)),
-                            })
+                            .hover(move |style| style.bg(p.menu_hover))
                             .on_hover(cx.listener(move |panel, hovered: &bool, _, cx| {
                                 if *hovered && panel.selected != i {
                                     panel.selected = i;

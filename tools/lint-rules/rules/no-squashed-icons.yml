@@ -1,0 +1,21 @@
+id: no-squashed-icons
+language: rust
+severity: error
+message: "raw svg() without flex_none() or flex_shrink_0() can be squashed beside growing text in a flex row"
+note: "Add .flex_none() to svg() or use the shared primitives::icons::icon() helper."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/ardia-ui/src/primitives/**
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - matches: chain-top
+    - matches: spine-svg
+    - not:
+        matches: spine-flex-none
+    - not:
+        matches: in-test-code

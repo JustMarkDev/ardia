@@ -4,9 +4,8 @@ use ardia_state::TabId;
 use ardia_state::tabs::Tab;
 use ardia_theme::RgbaColor;
 use gpui::{
-    AnyElement, BoxShadow, FontWeight, Hsla, IntoElement, LiquidGlassStyle, MouseButton,
-    ParentElement, RenderImage, Rgba, SharedString, Styled, div, linear_color_stop,
-    linear_gradient, liquid_glass, point, prelude::*, rgba,
+    AnyElement, BoxShadow, FontWeight, Hsla, IntoElement, MouseButton, ParentElement, RenderImage,
+    Rgba, SharedString, Styled, div, linear_color_stop, linear_gradient, prelude::*, rgba,
 };
 
 use crate::primitives::a11y::Accessible;
@@ -231,32 +230,18 @@ fn active_shadows(dark: bool) -> Vec<BoxShadow> {
     let primary = if dark { 0.32 } else { 0.18 };
     let contact = if dark { 0.22 } else { 0.11 };
     vec![
-        BoxShadow {
-            color: gpui::black().opacity(primary),
-            offset: point(gpui::px(0.0), px(10.0)),
-            blur_radius: px(24.0),
-            spread_radius: gpui::px(0.0),
-            inset: false,
-        },
-        BoxShadow {
-            color: gpui::black().opacity(contact),
-            offset: point(gpui::px(0.0), px(3.0)),
-            blur_radius: px(8.0),
-            spread_radius: gpui::px(0.0),
-            inset: false,
-        },
+        crate::primitives::controls::shadow(gpui::black().opacity(primary), 10.0, 24.0),
+        crate::primitives::controls::shadow(gpui::black().opacity(contact), 3.0, 8.0),
     ]
 }
 
 fn receded_shadows(dark: bool, weight: f32) -> Vec<BoxShadow> {
     let alpha = (if dark { 0.24 } else { 0.11 }) * lerp(0.65, 1.0, weight);
-    vec![BoxShadow {
-        color: gpui::black().opacity(alpha),
-        offset: point(gpui::px(0.0), px(6.0)),
-        blur_radius: px(16.0),
-        spread_radius: gpui::px(0.0),
-        inset: false,
-    }]
+    vec![crate::primitives::controls::shadow(
+        gpui::black().opacity(alpha),
+        6.0,
+        16.0,
+    )]
 }
 
 fn render_deck_card(
@@ -573,7 +558,7 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
             div()
                 .w(px(dot_w))
                 .h(px(dot_h))
-                .rounded(px(999.0))
+                .rounded_full()
                 .bg(if is_active {
                     c.p.accent
                 } else {
@@ -627,24 +612,20 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
 
     if c.p.glass {
         let tint = glass::control_glass_tint(&c.look.theme, GlassState::Rest, c.look.glass_tint);
-        shell = shell.child(
-            liquid_glass()
-                .id(SharedString::from(format!(
-                    "deck-pill-glass:{}",
-                    args.window_key
-                )))
-                .absolute()
-                .inset_0()
-                .corner_radius(px(PILL_RADIUS))
-                .style(LiquidGlassStyle::Clear)
-                .alpha(0.32)
-                .tint(Rgba {
-                    r: tint.r,
-                    g: tint.g,
-                    b: tint.b,
-                    a: tint.a.max(0.14),
-                }),
-        );
+        shell = shell.child(glass::clear_glass_plate(
+            Some(SharedString::from(format!(
+                "deck-pill-glass:{}",
+                args.window_key
+            ))),
+            PILL_RADIUS,
+            0.32,
+            Rgba {
+                r: tint.r,
+                g: tint.g,
+                b: tint.b,
+                a: tint.a.max(0.14),
+            },
+        ));
     } else {
         shell = shell.child(glass::surface_glass(pill_fill, dark, PILL_RADIUS));
     }
@@ -690,7 +671,7 @@ fn render_capsule_pill(args: &DeckRenderArgs<'_>, viewport_width: f32) -> Option
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(10.5))
+                            .text_size(px(crate::primitives::tokens::type_size::tiny()))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgba(args.colors.on_panel))
                             .child(counter_text),

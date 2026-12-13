@@ -1,0 +1,7 @@
+id: no-raw-text-size
+valid:
+  - "fn label() -> Div { div().text_size(px(type_size::body())) }"
+  - "fn label(sz: f32) -> Div { div().text_size(px(sz)) }"
+invalid:
+  - "fn label() -> Div { div().text_size(px(14.)) }"
+  - "fn label() -> Div { div().text_size(px(11.0)) }"

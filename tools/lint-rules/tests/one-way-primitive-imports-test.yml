@@ -1,0 +1,7 @@
+id: one-way-primitive-imports
+valid:
+  - "use crate::look::Palette;"
+  - "use crate::primitives::icons::Icon;"
+invalid:
+  - "use crate::settings::panes::Pane;"
+  - "fn bad() { crate::popovers::downloads::open(); }"

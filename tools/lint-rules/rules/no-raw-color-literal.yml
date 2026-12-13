@@ -1,0 +1,31 @@
+id: no-raw-color-literal
+language: rust
+severity: warning
+message: "raw color literal (rgb/rgba/hsla) outside ardia-theme and primitives bypasses semantic Palette tokens"
+note: "Use semantic roles from Palette (p.text, p.panel, p.control, p.accent, etc.) so light/dark, High Contrast, and custom profile themes stay consistent."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/ardia-ui/src/primitives/**
+  - crates/ardia-ui/src/look.rs
+  - crates/ardia-ui/src/onboarding/mock.rs
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - any:
+        - pattern: gpui::rgb($X)
+        - pattern: gpui::rgba($X)
+        - pattern: gpui::hsla($$$)
+        - pattern: rgb($X)
+        - pattern: rgba($X)
+    - has:
+        field: arguments
+        has:
+          any:
+            - kind: integer_literal
+            - kind: float_literal
+    - not:
+        matches: in-test-code

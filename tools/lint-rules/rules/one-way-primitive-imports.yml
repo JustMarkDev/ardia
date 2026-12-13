@@ -1,0 +1,27 @@
+id: one-way-primitive-imports
+language: rust
+severity: error
+message: "primitives/ must not depend upward on feature modules"
+note: "Keep primitives self-contained so every feature can compose them without circular coupling; inject callbacks or move shared helpers down into primitives/."
+files:
+  - crates/ardia-ui/src/primitives/**
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - any:
+        - kind: use_declaration
+        - all:
+            - kind: scoped_identifier
+            - not:
+                inside:
+                  kind: scoped_identifier
+            - not:
+                inside:
+                  kind: use_declaration
+    - regex: "crate::(settings|popovers|site|omnibox|pages|plugins|onboarding|bookmarks_bar|ntp|live|media|profiles|report|import)::"
+    - not:
+        matches: in-test-code

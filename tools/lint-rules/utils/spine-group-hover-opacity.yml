@@ -1,0 +1,23 @@
+id: spine-group-hover-opacity
+language: rust
+rule:
+  kind: call_expression
+  any:
+    - all:
+        - has:
+            field: function
+            kind: field_expression
+            has:
+              field: field
+              regex: ^group_hover$
+        - has:
+            field: arguments
+            has:
+              stopBy: end
+              regex: opacity\(1(\.0?)?\)
+    - has:
+        field: function
+        kind: field_expression
+        has:
+          field: value
+          matches: spine-group-hover-opacity

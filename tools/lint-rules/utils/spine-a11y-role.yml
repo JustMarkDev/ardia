@@ -1,0 +1,17 @@
+id: spine-a11y-role
+language: rust
+rule:
+  kind: call_expression
+  any:
+    - has:
+        field: function
+        kind: field_expression
+        has:
+          field: field
+          regex: ^(role|a11y|a11y_button|a11y_maybe)$
+    - has:
+        field: function
+        kind: field_expression
+        has:
+          field: value
+          matches: spine-a11y-role

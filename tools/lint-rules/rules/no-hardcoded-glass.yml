@@ -1,0 +1,21 @@
+id: no-hardcoded-glass
+language: rust
+severity: error
+message: "hardcoding glass = true leaks Liquid Glass when the user disabled it"
+note: "Pass p.glass or look.glass into glass_panel() and popover() so Glass OFF and Reduce Transparency are always respected."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - any:
+        - pattern: glass_panel($ID, true, $$$)
+        - pattern: crate::primitives::controls::glass_panel($ID, true, $$$)
+        - pattern: popover($ID, true, $$$)
+        - pattern: crate::primitives::controls::popover($ID, true, $$$)
+    - not:
+        matches: in-test-code

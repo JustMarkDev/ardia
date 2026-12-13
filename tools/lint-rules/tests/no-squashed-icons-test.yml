@@ -1,0 +1,6 @@
+id: no-squashed-icons
+valid:
+  - "fn mark() -> Svg { svg().flex_none().size(px(16.)) }"
+  - "fn mark() -> Svg { svg().flex_shrink_0().size(px(16.)) }"
+invalid:
+  - "fn mark() -> Svg { svg().size(px(16.)) }"

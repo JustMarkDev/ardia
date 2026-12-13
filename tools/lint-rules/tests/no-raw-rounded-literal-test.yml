@@ -1,0 +1,7 @@
+id: no-raw-rounded-literal
+valid:
+  - "fn box_view() -> Div { div().rounded(px(radius::panel())) }"
+  - "fn box_view() -> Div { div().rounded(px(2.)) }"
+invalid:
+  - "fn box_view() -> Div { div().rounded(px(8.)) }"
+  - "fn box_view() -> Div { div().rounded(px(12)) }"

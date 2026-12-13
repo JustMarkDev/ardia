@@ -1,0 +1,17 @@
+id: spine-text-ellipsis
+language: rust
+rule:
+  kind: call_expression
+  any:
+    - has:
+        field: function
+        kind: field_expression
+        has:
+          field: field
+          regex: ^text_ellipsis(_start|_middle)?$
+    - has:
+        field: function
+        kind: field_expression
+        has:
+          field: value
+          matches: spine-text-ellipsis

@@ -2,7 +2,7 @@ use ardia_theme::WindowTreatment;
 use gpui::{
     App, BackdropAppearance, BackdropGradient, BackdropGradients, Bounds, BoxShadow, Div,
     GrainLayer, IntoElement, Pixels, RenderOnce, Styled, VisualEffectLayers, VisualEffectMaterial,
-    VisualEffectState, Window, div, prelude::*,
+    Window, div, prelude::*,
 };
 
 use crate::look::Look;
@@ -62,22 +62,16 @@ impl RenderOnce for SidebarBackdrop {
         let fallback = themed_fill(&self.treatment, self.window, vibrancy_under(self.dark));
         let id = self.id;
         let radius = self.radius;
-        gpui::visual_effect(backdrop.material)
-            .id(id)
-            .debug_selector(move || id.to_owned())
-            .absolute()
-            .inset_0()
-            .rounded(px(radius))
-            .state(if self.keep_active {
-                VisualEffectState::Active
-            } else {
-                VisualEffectState::FollowsWindowActiveState
-            })
-            .emphasized(true)
-            .appearance(backdrop.appearance)
-            .layers(backdrop.layers)
-            .bg(fallback.under)
-            .children(self.painted.map(|painted| panel_element(painted, radius)))
+        crate::primitives::glass::vibrancy_backdrop(
+            backdrop.material,
+            id,
+            radius,
+            self.keep_active,
+            backdrop.appearance,
+            backdrop.layers,
+            fallback.under,
+        )
+        .children(self.painted.map(|painted| panel_element(painted, radius)))
     }
 }
 

@@ -367,6 +367,7 @@ fn close_button(
         .items_center()
         .justify_center()
         .opacity(0.)
+        .focus_visible(|style| style.opacity(1.))
         .group_hover(group, |style| style.opacity(1.))
         .tooltip(tooltip("Dismiss".into(), p))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -771,6 +772,7 @@ fn postcard(
                     .flex()
                     .justify_center()
                     .opacity(0.)
+                    .focus_visible(|style| style.opacity(1.))
                     .group_hover(group, |style| style.opacity(1.))
                     .child(
                         div()
@@ -893,7 +895,7 @@ fn notes_page(
         .child(
             div()
                 .mr(px(PAGE_GUTTER))
-                .text_size(px(26.))
+                .text_size(px(crate::primitives::tokens::type_size::hero()))
                 .font_weight(FontWeight::LIGHT)
                 .text_color(paper_ink)
                 .child(notes.title),

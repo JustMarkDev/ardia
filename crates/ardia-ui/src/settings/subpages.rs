@@ -4172,6 +4172,7 @@ fn install_dialog(
                 .mt(px(space::ML))
                 .text_size(px(TypeSize::Caption.points()))
                 .text_color(p.text_tertiary)
+                .overflow_hidden()
                 .line_clamp(2)
                 .text_ellipsis()
                 .child(format!("Loaded from {path}")),

@@ -1,0 +1,17 @@
+id: spine-aria-label
+language: rust
+rule:
+  kind: call_expression
+  any:
+    - has:
+        field: function
+        kind: field_expression
+        has:
+          field: field
+          regex: ^aria_label$
+    - has:
+        field: function
+        kind: field_expression
+        has:
+          field: value
+          matches: spine-aria-label

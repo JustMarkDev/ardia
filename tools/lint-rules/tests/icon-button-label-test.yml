@@ -1,0 +1,7 @@
+id: icon-button-label
+valid:
+  - "fn view(p: &Palette) -> IconButton { IconButton::new(\"x\", Icon::XMark, p).tooltip(\"Close\", p) }"
+  - "fn view(p: &Palette) -> impl IntoElement { IconButton::new(\"x\", Icon::XMark, p).label(\"Close\") }"
+  - "fn helper(id: &'static str, p: &Palette) -> IconButton { IconButton::new(id, Icon::XMark, p).size(icon_button::S) }"
+invalid:
+  - "fn view(p: &Palette) -> impl IntoElement { IconButton::new(\"x\", Icon::XMark, p).on_click(|_, _, _| {}) }"

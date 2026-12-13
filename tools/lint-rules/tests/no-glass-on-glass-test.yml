@@ -1,0 +1,6 @@
+id: no-glass-on-glass
+valid:
+  - "fn row(p: &Palette) -> Div { div().hover(move |s| s.bg(p.menu_hover)) }"
+invalid:
+  - "fn row(look: &Look) -> Div { div().child(stateful_glass(look, 8., GlassStates::ROW, GlassBacking::Native)) }"
+  - "fn row(row: MenuRow, g: Div) -> MenuRow { row.glass_fill(g) }"

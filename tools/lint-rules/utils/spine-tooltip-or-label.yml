@@ -1,0 +1,17 @@
+id: spine-tooltip-or-label
+language: rust
+rule:
+  kind: call_expression
+  any:
+    - has:
+        field: function
+        kind: field_expression
+        has:
+          field: field
+          regex: ^(tooltip|label|a11y|a11y_button|aria_label)$
+    - has:
+        field: function
+        kind: field_expression
+        has:
+          field: value
+          matches: spine-tooltip-or-label

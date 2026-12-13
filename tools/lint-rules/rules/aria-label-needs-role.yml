@@ -1,0 +1,25 @@
+id: aria-label-needs-role
+language: rust
+severity: error
+message: "aria_label() without a role is ignored by AccessKit"
+note: "Use .a11y(Role::..., label) or .a11y_button(label), or pair .aria_label(...) with .role(Role::...)."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/ardia-ui/src/primitives/a11y.rs
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - matches: chain-top
+    - matches: spine-aria-label
+    - not:
+        matches: spine-a11y-role
+    - not:
+        inside:
+          stopBy: end
+          matches: spine-a11y-role
+    - not:
+        matches: in-test-code

@@ -1,0 +1,24 @@
+id: no-raw-glass-outside-primitives
+language: rust
+severity: error
+message: "raw liquid_glass() or visual_effect() outside primitives bypasses glass-on/off fallbacks and page_hole"
+note: "Use primitives::controls::glass_panel, popover, primitives::sheets::panel_surface, or primitives::glass helpers."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/ardia-ui/src/primitives/**
+  - crates/ardia-ui/src/sidebar/mod.rs
+  - crates/ardia-ui/src/window/backdrop.rs
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - any:
+        - pattern: liquid_glass()
+        - pattern: gpui::liquid_glass()
+        - pattern: visual_effect($$$)
+        - pattern: gpui::visual_effect($$$)
+    - not:
+        matches: in-test-code

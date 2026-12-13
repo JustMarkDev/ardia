@@ -22,7 +22,6 @@ use crate::primitives::controls::{
     IconButton, panel_triangle_glass, popover, popover_tint, popover_triangle_material,
     progress_bar, separator,
 };
-use crate::primitives::glass_states::{GlassBacking, GlassStates, stateful_glass_in};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::virtual_list::{self, VirtualItem, virtual_list};
 use crate::window::chrome::Chrome;
@@ -260,25 +259,9 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(panel::ICON_GAP))
-        .map(|this| {
-            if c.look.glass {
-                this.relative().child(stateful_glass_in(
-                    group.clone(),
-                    c.look,
-                    panel::ROW_RADIUS,
-                    if done {
-                        GlassStates::ROW
-                    } else {
-                        GlassStates::LIT_ROW
-                    },
-                    GlassBacking::Native,
-                ))
-            } else {
-                this.hover(move |style| style.bg(p.menu_hover))
-                    .when(done, |this| {
-                        this.active(move |style| style.bg(p.popover_row_pressed))
-                    })
-            }
+        .hover(move |style| style.bg(p.menu_hover))
+        .when(done, |this| {
+            this.active(move |style| style.bg(p.popover_row_pressed))
         })
         .when(done, |this| {
             this.on_click(c.emit.click(Msg::OpenDownload(download.path.clone())))
@@ -1042,20 +1025,8 @@ fn view_all(c: &Chrome) -> AnyElement {
                 .flex()
                 .items_center()
                 .cursor_pointer()
-                .map(|this| {
-                    if c.look.glass {
-                        this.relative().child(stateful_glass_in(
-                            SharedString::new_static("downloads-view-all"),
-                            c.look,
-                            panel::ROW_RADIUS,
-                            GlassStates::ROW,
-                            GlassBacking::Native,
-                        ))
-                    } else {
-                        this.hover(move |style| style.bg(p.menu_hover))
-                            .active(move |style| style.bg(p.popover_row_pressed))
-                    }
-                })
+                .hover(move |style| style.bg(p.menu_hover))
+                .active(move |style| style.bg(p.popover_row_pressed))
                 .on_click(move |_, window, cx| {
                     emit.send(Msg::TogglePopover(Popover::Downloads), window, cx);
                     emit.send(open.clone(), window, cx);

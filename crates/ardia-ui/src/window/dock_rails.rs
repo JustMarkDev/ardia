@@ -199,7 +199,7 @@ fn header(plan: &RailPlan, host: &Arc<dyn UiHost>, window: &WindowId, p: &Palett
                 .px(px(8.0))
                 .py(px(3.0))
                 .rounded(px(6.0))
-                .text_size(px(12.0))
+                .text_size(px(crate::primitives::tokens::type_size::small()))
                 .font_weight(if selected {
                     FontWeight::SEMIBOLD
                 } else {

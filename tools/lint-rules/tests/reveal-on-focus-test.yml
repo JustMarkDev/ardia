@@ -1,0 +1,8 @@
+id: reveal-on-focus
+valid:
+  - "fn btn(selected: bool) -> Stateful<Div> { div().id(\"x\").opacity(0.).when(selected, |s| s.opacity(1.)).group_hover(\"row\", |s| s.opacity(1.)).on_click(|_, _, _| {}) }"
+  - "fn badge() -> Div { div().opacity(0.).group_hover(\"row\", |s| s.opacity(1.)).child(\"tip\") }"
+invalid:
+  - "fn btn() -> Stateful<Div> { div().id(\"x\").opacity(0.).group_hover(\"row\", |s| s.opacity(1.)).on_click(|_, _, _| {}) }"
+  - "fn wrap(p: &Palette) -> Div { div().opacity(0.).group_hover(\"row\", |s| s.opacity(1.)).child(IconButton::new(\"m\", Icon::Ellipsis, p)) }"
+  - "fn wrap_selected_arg(p: &Palette, selected: bool) -> Div { div().opacity(0.).group_hover(\"row\", |s| s.opacity(1.)).child(IconButton::new(\"m\", Icon::Ellipsis, p).on_click(move |_, _, _| open(selected))) }"

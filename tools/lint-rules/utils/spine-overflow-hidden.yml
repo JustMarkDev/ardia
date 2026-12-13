@@ -1,0 +1,17 @@
+id: spine-overflow-hidden
+language: rust
+rule:
+  kind: call_expression
+  any:
+    - has:
+        field: function
+        kind: field_expression
+        has:
+          field: field
+          regex: ^(overflow_hidden|overflow_x_hidden|truncate)$
+    - has:
+        field: function
+        kind: field_expression
+        has:
+          field: value
+          matches: spine-overflow-hidden

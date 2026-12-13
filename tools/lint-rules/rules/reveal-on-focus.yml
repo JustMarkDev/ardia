@@ -1,0 +1,31 @@
+id: reveal-on-focus
+language: rust
+severity: error
+message: "interactive control hidden with opacity(0.) until group_hover is unreachable by keyboard"
+note: "Keep the control visible when selected or focused (for example .when(selected || focused, |s| s.opacity(1.))) rather than hover-only opacity(0.)."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/ardia-ui/src/primitives/**
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - matches: chain-top
+    - matches: spine-opacity-zero
+    - matches: spine-group-hover-opacity
+    - any:
+        - matches: spine-pointer-listener
+        - has:
+            stopBy: end
+            any:
+              - pattern: IconButton::new($$$)
+              - pattern: PushButton::new($$$)
+              - pattern: CloseButton::new($$$)
+              - pattern: $E.on_click($$$)
+    - not:
+        matches: spine-reveal-guard
+    - not:
+        matches: in-test-code

@@ -1,0 +1,17 @@
+id: spine-flex-none
+language: rust
+rule:
+  kind: call_expression
+  any:
+    - has:
+        field: function
+        kind: field_expression
+        has:
+          field: field
+          regex: ^(flex_none|flex_shrink_0)$
+    - has:
+        field: function
+        kind: field_expression
+        has:
+          field: value
+          matches: spine-flex-none

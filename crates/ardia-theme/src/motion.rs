@@ -145,6 +145,8 @@ impl Spring {
     pub const ARC_PEEK: Self = Self::new(0.18, 0.8);
     pub const NEW_TAB_ENTRANCE: Self = Self::new(0.7, 1.0);
     pub const SNAPPY: Self = Self::new(0.18, 1.0);
+    pub const SMOOTH: Self = Self::new(0.4, 0.85);
+    pub const PILL: Self = Self::new(0.27, 0.9);
 
     pub const fn new(response: f64, damping_ratio: f64) -> Self {
         Self {

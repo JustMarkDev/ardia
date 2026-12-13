@@ -199,7 +199,7 @@ pub fn geometry_with_heading(page: Rect, heading: bool, under: f32) -> NtpGeomet
 }
 
 pub const SUN_DRIFT: f32 = 6.0;
-pub const INTRO_SPRING: Spring = Spring::new(0.4, 0.85);
+pub const INTRO_SPRING: Spring = Spring::SMOOTH;
 pub const INTRO_LENGTH: f64 = 1.6;
 
 pub fn intro_layer(layer: MarkLayer) -> (f32, f64) {

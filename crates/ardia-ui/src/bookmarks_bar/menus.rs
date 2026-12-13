@@ -494,35 +494,7 @@ fn menu_row(
 }
 
 fn menu_material(p: &crate::look::Palette) -> [AnyElement; 2] {
-    let material = if p.dark {
-        ardia_theme::tokens::POPOVER_MENU_MATERIAL_DARK
-    } else {
-        ardia_theme::tokens::POPOVER_MENU_MATERIAL_LIGHT
-    };
-    let tint = if p.dark {
-        ardia_theme::RgbaColor::new(38.0 / 255.0, 38.0 / 255.0, 38.0 / 255.0, 0.72)
-    } else {
-        ardia_theme::RgbaColor::new(1.0, 1.0, 1.0, 0.7)
-    };
-    let radius = px(ardia_theme::layout::panel::RADIUS);
-    [
-        gpui::visual_effect(gpui::VisualEffectMaterial::Menu)
-            .blending(gpui::VisualEffectBlending::WithinWindow)
-            .appearance(crate::primitives::theme_bridge::backdrop_appearance(
-                p.surface_dark,
-            ))
-            .absolute()
-            .inset_0()
-            .rounded(radius)
-            .bg(crate::primitives::theme_bridge::hsla(material))
-            .into_any_element(),
-        div()
-            .absolute()
-            .inset_0()
-            .rounded(radius)
-            .bg(crate::primitives::theme_bridge::hsla(tint))
-            .into_any_element(),
-    ]
+    crate::primitives::controls::popover_material(ardia_theme::layout::panel::RADIUS, p)
 }
 
 pub const MENU_SCALE_FROM: f32 = crate::primitives::appear::SHRUNK;

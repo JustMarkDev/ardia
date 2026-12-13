@@ -1,0 +1,31 @@
+id: no-raw-rounded-literal
+language: rust
+severity: warning
+message: "raw numeric rounded(px(>=4)) bypasses Ardia's role-named radius tokens"
+note: "Use ardia_theme::tokens::radius::{control,toolbar,tile,chrome,pinned,panel,sheet}(), capsule(h), or concentric(outer, inset)."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/ardia-ui/src/primitives/**
+  - crates/ardia-ui/src/onboarding/mock.rs
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - pattern: $E.rounded(px($N))
+    - has:
+        field: arguments
+        has:
+          kind: call_expression
+          has:
+            field: arguments
+            has:
+              any:
+                - kind: float_literal
+                  regex: ^([4-9]|[1-9][0-9]+)(\.[0-9]*)?$
+                - kind: integer_literal
+                  regex: ^([4-9]|[1-9][0-9]+)$
+    - not:
+        matches: in-test-code

@@ -129,7 +129,7 @@ fn button(
         .border_1()
         .border_color(p.divider)
         .text_color(color)
-        .text_size(px(11.0))
+        .text_size(px(crate::primitives::tokens::type_size::caption()))
         .cursor_pointer()
         .hover({
             let fill = p.divider;
@@ -144,7 +144,7 @@ fn heading(text: impl Into<SharedString>, p: &Palette) -> AnyElement {
     div()
         .pt(px(8.0))
         .pb(px(2.0))
-        .text_size(px(11.0))
+        .text_size(px(crate::primitives::tokens::type_size::caption()))
         .text_color(p.text_secondary)
         .child(text.into())
         .into_any_element()
@@ -152,7 +152,7 @@ fn heading(text: impl Into<SharedString>, p: &Palette) -> AnyElement {
 
 fn line(text: impl Into<SharedString>, color: Hsla) -> AnyElement {
     div()
-        .text_size(px(11.0))
+        .text_size(px(crate::primitives::tokens::type_size::caption()))
         .text_color(color)
         .truncate()
         .child(text.into())
@@ -437,7 +437,7 @@ impl Render for PluginInspectorView {
             .child(
                 div()
                     .flex_1()
-                    .text_size(px(15.0))
+                    .text_size(px(crate::primitives::tokens::type_size::title()))
                     .text_color(p.text)
                     .child(crate::i18n::t("Plugin Inspector")),
             )
@@ -487,7 +487,7 @@ impl Render for PluginInspectorView {
                     .rounded(px(8.0))
                     .bg(p.warning.opacity(0.15))
                     .text_color(p.text)
-                    .text_size(px(12.0))
+                    .text_size(px(crate::primitives::tokens::type_size::small()))
                     .child(banner)
             }))
             .children(empty.then(|| line("No Plugins v3 plugins are installed.", p.text_secondary)))

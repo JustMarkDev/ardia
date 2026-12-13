@@ -1022,7 +1022,7 @@ fn stack_row(
                                 .flex_shrink(1.0)
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(12.0))
+                                .text_size(px(crate::primitives::tokens::type_size::small()))
                                 .line_height(px(TITLE_HEIGHT))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(c.p.text)
@@ -1034,7 +1034,7 @@ fn stack_row(
                                     .flex_shrink(1.0)
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(11.0))
+                                    .text_size(px(crate::primitives::tokens::type_size::caption()))
                                     .line_height(px(ARTIST_HEIGHT))
                                     .text_color(c.p.text_secondary)
                                     .child(artist),

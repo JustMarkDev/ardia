@@ -176,7 +176,7 @@ fn icon_glyph(view: &SettingsWindowView, icon: Option<&str>) -> AnyElement {
         ),
         (None, Some(text)) => div()
             .flex_none()
-            .text_size(px(13.))
+            .text_size(px(crate::primitives::tokens::type_size::body()))
             .child(SharedString::from(text.to_owned()))
             .into_any_element(),
         (None, None) => div().flex_none().w(px(18.)).into_any_element(),

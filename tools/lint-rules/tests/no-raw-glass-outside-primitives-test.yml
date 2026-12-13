@@ -1,0 +1,6 @@
+id: no-raw-glass-outside-primitives
+valid:
+  - "fn panel(p: &Palette) -> Stateful<Div> { glass_panel(\"p\", p.glass, radius::panel(), p) }"
+invalid:
+  - "fn panel() -> Div { div().child(liquid_glass()) }"
+  - "fn panel() -> Div { div().child(gpui::visual_effect(VisualEffectMaterial::Menu)) }"

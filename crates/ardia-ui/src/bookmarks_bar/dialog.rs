@@ -721,7 +721,7 @@ pub fn render_prompt(
         ),
     ];
     let panel = if p.glass {
-        crate::primitives::controls::glass_panel("bookmark-prompt", true, PROMPT_RADIUS, &p)
+        crate::primitives::controls::glass_panel("bookmark-prompt", p.glass, PROMPT_RADIUS, &p)
             .debug_selector(|| "bookmark-prompt".into())
             .occlude()
             .w(px(PROMPT_WIDTH))
@@ -730,11 +730,7 @@ pub fn render_prompt(
             .children(contents)
             .into_any_element()
     } else {
-        gpui::visual_effect(gpui::VisualEffectMaterial::Sheet)
-            .blending(gpui::VisualEffectBlending::WithinWindow)
-            .appearance(crate::primitives::theme_bridge::backdrop_appearance(
-                p.surface_dark,
-            ))
+        crate::primitives::controls::sheet_effect(p.surface_dark)
             .id("bookmark-prompt")
             .debug_selector(|| "bookmark-prompt".into())
             .occlude()

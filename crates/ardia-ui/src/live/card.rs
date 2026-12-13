@@ -689,7 +689,7 @@ fn doc_preview(ctx: &CardContext, item: &LiveItem) -> AnyElement {
     let p = ctx.p;
     let icon = match item.icon.as_deref() {
         Some(emoji) if !emoji.starts_with("http") => div()
-            .text_size(px(14.))
+            .text_size(px(crate::primitives::tokens::type_size::title()))
             .child(SharedString::from(emoji.to_owned()))
             .into_any_element(),
         _ => crate::primitives::favicon::render_favicon(&doc_favicon(ctx, item), 16., p),

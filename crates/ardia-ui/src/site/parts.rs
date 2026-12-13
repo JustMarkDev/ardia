@@ -14,10 +14,6 @@ use crate::primitives::appear::{OriginX, Rise, rise};
 use crate::primitives::controls::{
     Checkbox, CloseButton, CloseLook, PillButton, glass_panel, tooltip,
 };
-use crate::primitives::glass::GlassState;
-use crate::primitives::glass_states::{
-    GLASS_CONTROL_GROUP, GlassBacking, GlassStates, stateful_glass,
-};
 use crate::primitives::shapes::IconTile;
 use crate::primitives::tokens::{line_height, type_size};
 use crate::scale::px;
@@ -403,7 +399,6 @@ pub struct PanelRow {
     pub selected: Option<bool>,
     pub tooltip: Option<SharedString>,
     pub double_click: Option<Click>,
-    pub glass_backing: GlassBacking,
 }
 
 impl PanelRow {
@@ -423,13 +418,7 @@ impl PanelRow {
             selected: None,
             tooltip: None,
             double_click: None,
-            glass_backing: GlassBacking::Native,
         }
-    }
-
-    pub fn on_surface(mut self) -> Self {
-        self.glass_backing = GlassBacking::Surface;
-        self
     }
 
     pub fn icon(mut self, icon: &'static str) -> Self {
@@ -543,19 +532,7 @@ impl PanelRow {
             .gap(px(panel::ICON_GAP))
             .when(self.disabled, |this| this.opacity(UNAVAILABLE_OPACITY))
             .when(self.selected == Some(true), |this| this.bg(p.row_selected))
-            .when(pressable && c.look.glass, |this| {
-                this.cursor_pointer()
-                    .relative()
-                    .group(GLASS_CONTROL_GROUP)
-                    .hover(|s| s.bg(gpui::transparent_black()))
-                    .child(stateful_glass(
-                        c.look,
-                        panel::ROW_RADIUS,
-                        GlassStates::ROW,
-                        self.glass_backing,
-                    ))
-            })
-            .when(pressable && !c.look.glass, |this| {
+            .when(pressable, |this| {
                 this.cursor_pointer()
                     .hover(move |s| s.bg(p.row_hover))
                     .active(move |s| s.bg(p.popover_row_pressed))
@@ -763,47 +740,24 @@ pub fn tile(
     } else {
         t.tile_pressed
     };
-    let glass = c.look.glass;
-    let glass_states = tile_glass_states(open, quiet, on_click.is_some());
     div()
         .id(ElementId::Name(id))
         .debug_selector(move || selector)
         .h(px(height))
         .rounded(px(corner))
-        .when(glass, |this| {
-            this.relative()
-                .group(GLASS_CONTROL_GROUP)
-                .when_some(glass_states, |this, states| {
-                    this.child(stateful_glass(c.look, corner, states, GlassBacking::Native))
-                })
-        })
-        .when(!glass, |this| {
-            this.when_some(tile_fill(t, open, quiet), |this, fill| this.bg(fill))
-                .when(stroke, |this| {
-                    this.border(px(0.5)).border_color(t.tile_stroke)
-                })
+        .when_some(tile_fill(t, open, quiet), |this, fill| this.bg(fill))
+        .when(stroke, |this| {
+            this.border(px(0.5)).border_color(t.tile_stroke)
         })
         .when_some(on_click, |this, click| {
             this.cursor_pointer()
-                .when(!glass, |this| {
-                    this.hover(move |s| s.bg(hover))
-                        .active(move |s| s.bg(pressed))
-                })
+                .hover(move |s| s.bg(hover))
+                .active(move |s| s.bg(pressed))
                 .on_click(move |event, window, cx| {
                     cx.stop_propagation();
                     click(event, window, cx)
                 })
         })
-}
-
-pub fn tile_glass_states(open: bool, quiet: bool, pressable: bool) -> Option<GlassStates> {
-    match (open, quiet, pressable) {
-        (true, _, _) => Some(GlassStates::held(GlassState::Pressed)),
-        (false, false, true) => Some(GlassStates::TILE),
-        (false, false, false) => Some(GlassStates::held(GlassState::Rest)),
-        (false, true, true) => Some(GlassStates::ROW),
-        (false, true, false) => None,
-    }
 }
 
 pub fn action_tile(
@@ -964,21 +918,8 @@ pub fn setting_row(
         .gap(px(panel::ICON_GAP))
         .when_some(on_click, |this, click| {
             this.cursor_pointer()
-                .map(|this| {
-                    if c.look.glass {
-                        this.relative()
-                            .group(GLASS_CONTROL_GROUP)
-                            .child(stateful_glass(
-                                c.look,
-                                panel::ROW_RADIUS,
-                                GlassStates::ROW,
-                                GlassBacking::Native,
-                            ))
-                    } else {
-                        this.hover(move |s| s.bg(p.row_hover))
-                            .active(move |s| s.bg(p.popover_row_pressed))
-                    }
-                })
+                .hover(move |s| s.bg(p.row_hover))
+                .active(move |s| s.bg(p.popover_row_pressed))
                 .on_click(move |event, window, cx| {
                     cx.stop_propagation();
                     click(event, window, cx)

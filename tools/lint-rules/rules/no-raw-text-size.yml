@@ -1,0 +1,29 @@
+id: no-raw-text-size
+language: rust
+severity: error
+message: "raw numeric text_size(px(...)) bypasses Ardia's typography scale"
+note: "Use primitives::tokens::type_size::{badge,tiny,caption,small,body,title,large}() (or TypeSize::*.points()) so custom font sizing and themes stay consistent."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/ardia-ui/src/primitives/**
+  - crates/ardia-ui/src/onboarding/mock.rs
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - pattern: $E.text_size(px($N))
+    - has:
+        field: arguments
+        has:
+          kind: call_expression
+          has:
+            field: arguments
+            has:
+              any:
+                - kind: float_literal
+                - kind: integer_literal
+    - not:
+        matches: in-test-code

@@ -1,0 +1,20 @@
+id: spring-tokens
+language: rust
+severity: error
+message: "inline Spring::new(...) duplicates motion constants across views"
+note: "Use named spring tokens from ardia_theme::motion::Spring (SPLIT_SIZE, SNAPPY, SMOOTH, PILL, ...) or primitives::tokens::SNAPPY."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/ardia-ui/src/primitives/**
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - any:
+        - pattern: Spring::new($$$)
+        - pattern: ardia_theme::motion::Spring::new($$$)
+    - not:
+        matches: in-test-code

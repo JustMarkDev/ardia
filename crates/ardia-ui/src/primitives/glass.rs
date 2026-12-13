@@ -148,6 +148,63 @@ pub fn liquid_glass_shell(corner: f32, tint: gpui::Hsla) -> Div {
         )
 }
 
+pub fn regular_glass_fill(radius: f32, tint: Option<gpui::Hsla>) -> gpui::AnyElement {
+    let glass = liquid_glass()
+        .absolute()
+        .inset_0()
+        .rounded(px(radius))
+        .style(LiquidGlassStyle::Regular);
+    match tint {
+        Some(color) => glass.tint(Rgba::from(color)).into_any_element(),
+        None => glass.into_any_element(),
+    }
+}
+
+pub fn clear_glass_plate(
+    id: Option<SharedString>,
+    radius: f32,
+    alpha: f32,
+    tint: Rgba,
+) -> gpui::AnyElement {
+    let glass = liquid_glass()
+        .alpha(alpha)
+        .absolute()
+        .inset_0()
+        .corner_radius(px(radius))
+        .style(LiquidGlassStyle::Clear)
+        .tint(tint);
+    match id {
+        Some(name) => glass.id(name).into_any_element(),
+        None => glass.into_any_element(),
+    }
+}
+
+pub fn vibrancy_backdrop(
+    material: gpui::VisualEffectMaterial,
+    id: &'static str,
+    radius: f32,
+    keep_active: bool,
+    appearance: gpui::BackdropAppearance,
+    layers: gpui::VisualEffectLayers,
+    under: Rgba,
+) -> gpui::Stateful<gpui::VisualEffect> {
+    gpui::visual_effect(material)
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .absolute()
+        .inset_0()
+        .rounded(px(radius))
+        .state(if keep_active {
+            gpui::VisualEffectState::Active
+        } else {
+            gpui::VisualEffectState::FollowsWindowActiveState
+        })
+        .emphasized(true)
+        .appearance(appearance)
+        .layers(layers)
+        .bg(under)
+}
+
 pub fn pinned_grid_glass_group(profile: &str) -> u64 {
     let mut hash = PINNED_GRID_GLASS_GROUP;
     for byte in profile.as_bytes() {

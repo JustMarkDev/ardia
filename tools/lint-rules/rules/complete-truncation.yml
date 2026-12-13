@@ -1,0 +1,21 @@
+id: complete-truncation
+language: rust
+severity: error
+message: "text_ellipsis() without overflow_hidden() lets overflowing text spill past its box"
+note: "Add .overflow_hidden() (or use .truncate() for single-line truncation) so GPUI clips text at the ellipsis."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/**/test_support.rs
+  - third_party/**
+rule:
+  all:
+    - matches: chain-top
+    - matches: spine-text-ellipsis
+    - not:
+        matches: spine-overflow-hidden
+    - not:
+        matches: in-test-code

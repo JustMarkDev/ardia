@@ -1,0 +1,23 @@
+id: no-glass-on-glass
+language: rust
+severity: error
+message: "stacking Liquid Glass or faux surface glass inside a glass popover destroys contrast and refraction"
+note: "Rows and tiles inside a glass_panel / popover must use plain semantic washes (p.menu_hover, p.popover_row_pressed, p.row_selected) instead of stateful_glass or glass_fill."
+files:
+  - crates/ardia-ui/src/popovers/**
+  - crates/ardia-ui/src/site/**
+  - crates/ardia-ui/src/sidebar/group_list/panel.rs
+  - crates/ardia-ui/src/window/page_overlays.rs
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - any:
+        - pattern: stateful_glass($$$)
+        - pattern: stateful_glass_in($$$)
+        - pattern: $E.glass_fill($$$)
+    - not:
+        matches: in-test-code

@@ -202,7 +202,6 @@ pub fn password_prompt(
                             name.clone()
                         },
                     )
-                    .on_surface()
                     .leading(if selected {
                         sym_weight(c, "checkmark", 10., 14., SymbolWeight::Semibold, p.text)
                     } else {
@@ -712,7 +711,6 @@ pub fn blocked_popups_prompt(
         .iter()
         .map(|item| {
             PanelRow::new(format!("popup:{}", item.id), model::popup_title(&item.url))
-                .on_surface()
                 .icon("arrow.up.forward.app")
                 .on_click(parts::emit_click(
                     c,
@@ -874,7 +872,6 @@ pub fn device_chooser(
                     None
                 };
                 let mut row = PanelRow::new(format!("device:{index}"), option.name.clone())
-                    .on_surface()
                     .selected(is_selected)
                     .on_click(parts::emit_click(
                         c,

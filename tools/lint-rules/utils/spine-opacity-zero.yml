@@ -1,0 +1,14 @@
+id: spine-opacity-zero
+language: rust
+rule:
+  kind: call_expression
+  any:
+    - pattern: $E.opacity(0.)
+    - pattern: $E.opacity(0.0)
+    - pattern: $E.opacity(0)
+    - has:
+        field: function
+        kind: field_expression
+        has:
+          field: value
+          matches: spine-opacity-zero

@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 
 use ardia_theme::RgbaColor;
 use gpui::{
-    Div, Hsla, LiquidGlassStyle, ParentElement, Rgba, SharedString, Styled, div, linear_color_stop,
-    linear_gradient, liquid_glass, prelude::*,
+    Div, Hsla, ParentElement, Rgba, SharedString, Styled, div, linear_color_stop, linear_gradient,
+    prelude::*,
 };
 
 use crate::primitives::glass::{self, GlassState};
@@ -44,7 +44,7 @@ impl Spring {
         }
     }
 
-    pub const fn new(value: f64, target: f64) -> Self {
+    pub const fn from_to(value: f64, target: f64) -> Self {
         Self {
             value,
             velocity: 0.0,
@@ -116,7 +116,7 @@ impl MotionTrack {
         let open = if reduced_motion {
             Spring::settled(1.0)
         } else {
-            Spring::new(0.0, 1.0)
+            Spring::from_to(0.0, 1.0)
         };
         Self {
             open,
@@ -365,21 +365,17 @@ pub fn liquid_lens(
     if glass_enabled {
         let tint = glass::control_glass_tint(&look.theme, GlassState::Lit, look.glass_tint);
         layer = layer
-            .child(
-                liquid_glass()
-                    .id(id_str)
-                    .absolute()
-                    .inset_0()
-                    .corner_radius(px(radius))
-                    .style(LiquidGlassStyle::Clear)
-                    .alpha(0.32)
-                    .tint(Rgba {
-                        r: tint.r,
-                        g: tint.g,
-                        b: tint.b,
-                        a: tint.a.max(0.14),
-                    }),
-            )
+            .child(glass::clear_glass_plate(
+                Some(id_str),
+                radius,
+                0.32,
+                Rgba {
+                    r: tint.r,
+                    g: tint.g,
+                    b: tint.b,
+                    a: tint.a.max(0.14),
+                },
+            ))
             .child(gradient_rim(
                 px(radius),
                 gpui::px(0.75),
@@ -424,7 +420,7 @@ mod tests {
 
     #[test]
     fn critically_damped_spring_reaches_target_without_overshoot() {
-        let mut spring = Spring::new(0.0, 1.0);
+        let mut spring = Spring::from_to(0.0, 1.0);
         let mut max_seen = 0.0f64;
         for _ in 0..120 {
             spring.step(1.0 / 60.0, FOCUS_RESPONSE, 1.0);
@@ -437,7 +433,7 @@ mod tests {
 
     #[test]
     fn large_list_scroll_offset_settles_without_precision_stall() {
-        let mut spring = Spring::new(15640.0, 15680.0);
+        let mut spring = Spring::from_to(15640.0, 15680.0);
         let mut animating = true;
         for _ in 0..120 {
             animating = spring.step(1.0 / 60.0, SCROLL_RESPONSE, 1.0);

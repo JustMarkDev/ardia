@@ -1,0 +1,18 @@
+id: descriptive-link-text
+language: rust
+severity: warning
+message: "generic button/link copy like 'Click here', 'Learn more', or 'Read more' loses context out of line"
+note: "Name the destination or action directly (for example 'Privacy settings' or 'More options')."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - kind: string_literal
+    - regex: ^"(Click here|Learn more|Read more)"$
+    - not:
+        matches: in-test-code

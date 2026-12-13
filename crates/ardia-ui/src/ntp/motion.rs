@@ -4,8 +4,8 @@ use ardia_theme::motion::Spring;
 
 use crate::sidebar::motion_clock;
 
-pub const SNAPPY: Spring = Spring::new(0.2, 0.9);
-pub const SMOOTH: Spring = Spring::new(0.4, 0.85);
+pub const SNAPPY: Spring = Spring::SPLIT_SIZE;
+pub const SMOOTH: Spring = Spring::SMOOTH;
 pub const SETTLE_EPSILON: f64 = 0.001;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -1,0 +1,7 @@
+id: smart-punctuation
+valid:
+  - "fn msg() -> &'static str { \"Loading…\" }"
+  - "fn path() -> &'static str { \"../foo\" }"
+invalid:
+  - "fn msg() -> &'static str { \"Loading...\" }"
+  - "fn msg() -> &'static str { \"Waiting for password...\" }"

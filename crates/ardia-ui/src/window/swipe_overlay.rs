@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use ardia_state::{BrowserState, TabId, WindowId};
 use ardia_theme::motion::Spring;
 use ardia_theme::tokens::{radius, space};
-use gpui::{AnyElement, BoxShadow, FontWeight, Hsla, Rgba, SharedString, div, point, prelude::*};
+use gpui::{AnyElement, FontWeight, Hsla, Rgba, SharedString, div, prelude::*};
 
 use crate::content::nav_buttons::{back_msgs, history_of};
 use crate::host::UiHost;
@@ -31,8 +31,8 @@ pub const LIST_PAD: f32 = space::M;
 pub const LIST_IDLE: Duration = Duration::from_millis(300);
 pub const SWIPE_DISMISS_DELAY: Duration = Duration::from_millis(120);
 pub const LIST_MAX: usize = 15;
-pub const SNAPPY: Spring = Spring::new(0.2, 0.9);
-pub const PILL_SPRING: Spring = Spring::new(0.27, 0.9);
+pub const SNAPPY: Spring = Spring::SPLIT_SIZE;
+pub const PILL_SPRING: Spring = Spring::PILL;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SwipePhase {
@@ -616,13 +616,11 @@ impl SwipeOverlay {
             .opacity(fade)
             .rounded(corner)
             .bg(p.popover_fill)
-            .shadow(vec![BoxShadow {
-                color: colors.shadow,
-                offset: point(px(0.0), px(SHADOW_OFFSET_Y)),
-                blur_radius: px(SHADOW_BLUR),
-                spread_radius: px(0.0),
-                inset: false,
-            }])
+            .shadow(vec![crate::primitives::controls::shadow(
+                colors.shadow,
+                SHADOW_OFFSET_Y,
+                SHADOW_BLUR,
+            )])
             .overflow_hidden()
             .when(!c.look.dark && confirm > 0.0, |this| {
                 this.child(

@@ -605,7 +605,7 @@ pub fn toast_card_lines(
                         .font_weight(FontWeight::SEMIBOLD)
                         .line_height(px(line_height::body()))
                         .when_some(title_lines, |this, lines| {
-                            this.line_clamp(lines).text_ellipsis()
+                            this.overflow_hidden().line_clamp(lines).text_ellipsis()
                         })
                         .child(title),
                 )

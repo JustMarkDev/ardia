@@ -1,0 +1,6 @@
+id: aria-label-needs-role
+valid:
+  - "fn btn() -> Stateful<Div> { div().id(\"x\").role(Role::Button).aria_label(\"Close\") }"
+  - "fn btn() -> Stateful<Div> { div().id(\"x\").a11y(Role::Button, \"Close\") }"
+invalid:
+  - "fn btn() -> Stateful<Div> { div().id(\"x\").aria_label(\"Close\") }"

@@ -240,6 +240,12 @@ pub fn material_layer(
         .rounded(px(concentric(radius, border)))
 }
 
+pub fn sheet_effect(dark: bool) -> VisualEffect {
+    visual_effect(VisualEffectMaterial::Sheet)
+        .blending(VisualEffectBlending::WithinWindow)
+        .appearance(crate::primitives::theme_bridge::backdrop_appearance(dark))
+}
+
 pub fn popover_tint(dark: bool) -> Hsla {
     crate::primitives::theme_bridge::hsla(ardia_theme::theme_file::base_roles(dark).popover_tint)
 }

@@ -1290,7 +1290,7 @@ fn action_button(
                     .px(px(2.5))
                     .rounded_full()
                     .bg(action.badge_fill.unwrap_or(c.p.badge_fill))
-                    .text_size(px(8.5))
+                    .text_size(px(crate::primitives::tokens::type_size::badge()))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(action.badge_ink.unwrap_or(gpui::white()))
                     .flex()

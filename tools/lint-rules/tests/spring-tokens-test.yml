@@ -1,0 +1,6 @@
+id: spring-tokens
+valid:
+  - "const S: Spring = Spring::SNAPPY;"
+  - "const S: Spring = ardia_theme::motion::Spring::SPLIT_SIZE;"
+invalid:
+  - "const S: Spring = Spring::new(0.2, 0.9);"

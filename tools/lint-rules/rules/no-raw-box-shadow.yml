@@ -1,0 +1,23 @@
+id: no-raw-box-shadow
+language: rust
+severity: error
+message: "inline BoxShadow struct literal bypasses Ardia's shadow tokens"
+note: "Use primitives::tokens::shadows(&shadow::*, dark), primitives::controls::shadow(color, y, blur), or primitives::glass::glass_shadow(...)."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/ardia-ui/src/primitives/**
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - any:
+        - pattern: BoxShadow { $$$ }
+        - pattern: gpui::BoxShadow { $$$ }
+        - all:
+            - kind: macro_invocation
+            - regex: "BoxShadow\\s*\\{"
+    - not:
+        matches: in-test-code

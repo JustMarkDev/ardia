@@ -39,6 +39,14 @@ pub mod type_size {
     pub fn large() -> f32 {
         TypeSize::Large.points()
     }
+
+    pub fn display() -> f32 {
+        22.0
+    }
+
+    pub fn hero() -> f32 {
+        26.0
+    }
 }
 
 pub mod line_height {

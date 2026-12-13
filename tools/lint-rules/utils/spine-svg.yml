@@ -1,0 +1,13 @@
+id: spine-svg
+language: rust
+rule:
+  kind: call_expression
+  any:
+    - pattern: svg()
+    - pattern: gpui::svg()
+    - has:
+        field: function
+        kind: field_expression
+        has:
+          field: value
+          matches: spine-svg

@@ -1,0 +1,28 @@
+id: icon-button-label
+language: rust
+severity: error
+message: "IconButton::new() without .tooltip() or .label() exposes an unnamed button to VoiceOver"
+note: "Attach .tooltip(...) or .label(...) to every IconButton so keyboard and screen-reader users get an accessible name."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/ardia-ui/src/primitives/**
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - matches: chain-top
+    - matches: spine-icon-button-new
+    - not:
+        matches: spine-tooltip-or-label
+    - not:
+        inside:
+          stopBy: end
+          kind: function_item
+          has:
+            field: return_type
+            regex: \bIconButton\b
+    - not:
+        matches: in-test-code

@@ -4,7 +4,7 @@ use ardia_theme::motion::Spring;
 
 pub const OVERLAY_IN: Duration = Duration::from_millis(250);
 pub const OVERLAY_OUT: Duration = Duration::from_millis(400);
-pub const CARD_SPRING: Spring = Spring::new(0.4, 0.85);
+pub const CARD_SPRING: Spring = Spring::SMOOTH;
 pub const CARD_RISE: f32 = 24.0;
 pub const CARD_FROM_SCALE: f32 = 0.97;
 pub const CARD_AWAY_SCALE: f32 = 1.03;
