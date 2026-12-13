@@ -114,6 +114,7 @@ mod windows_host {
 
     const PAGE: [f32; 4] = [100., 80., 400., 300.];
     const LEFT_BUTTON_HELD: usize = 1;
+    const RIGHT_BUTTON_HELD: usize = 2;
     const OVERLAY: [f32; 4] = [100., 80., 100., 40.];
 
     pub fn run() {
@@ -427,6 +428,24 @@ mod windows_host {
         assert!(!focused_page(&handle), "the page loses focus to the chrome");
         assert_eq!(unsafe { GetFocus() }, hwnd, "and keys go back to GPUI");
 
+        page_messages();
+        for (message, buttons) in [(WM_RBUTTONDOWN, RIGHT_BUTTON_HELD), (WM_RBUTTONUP, 0)] {
+            let event = page_message(
+                page,
+                message,
+                buttons,
+                inside[..2].try_into().unwrap(),
+                hwnd,
+            );
+            assert!(!deliver(&event), "the page keeps its context click");
+        }
+        assert_eq!(
+            page_messages(),
+            [WM_SETFOCUS, WM_RBUTTONDOWN, WM_RBUTTONUP],
+            "the page has focus before its menu starts and keeps the release"
+        );
+        assert_eq!(unsafe { GetFocus() }, page);
+
         handle.update(|cx| {
             window
                 .update(cx, |_, window, _| window.remove_window())
@@ -552,7 +571,10 @@ mod windows_host {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
-        if matches!(msg, WM_LBUTTONDOWN | WM_KEYDOWN | WM_SETFOCUS) {
+        if matches!(
+            msg,
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_KEYDOWN | WM_SETFOCUS
+        ) {
             PAGE_MESSAGES.with(|messages| messages.borrow_mut().push(msg));
         }
         unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }

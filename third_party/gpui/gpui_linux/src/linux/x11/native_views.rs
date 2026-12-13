@@ -540,8 +540,20 @@ impl X11NativeViews {
                     xproto::EventMask::FOCUS_CHANGE | xproto::EventMask::STRUCTURE_NOTIFY,
                 ),
             )?;
+            let context_button = self.xcb.grab_button(
+                false,
+                container,
+                xproto::EventMask::BUTTON_PRESS,
+                xproto::GrabMode::SYNC,
+                xproto::GrabMode::ASYNC,
+                x11rb::NONE,
+                x11rb::NONE,
+                xproto::ButtonIndex::M3,
+                xproto::ModMask::ANY,
+            )?;
             self.xcb.unmap_window(view)?;
             self.xcb.reparent_window(view, container, 0, 0)?.check()?;
+            context_button.check().log_err();
             self.xcb.map_window(view)?;
             self.xcb.flush()?;
             Ok(())
@@ -1134,6 +1146,27 @@ impl X11NativeViews {
             .iter()
             .find(|attached| attached.id == id)
             .map(|attached| attached.container)
+    }
+
+    pub(crate) fn focus_for_context_press(&self, press: &xproto::ButtonPressEvent) {
+        if !self.views.borrow().iter().any(|attached| {
+            attached.container == press.event
+                && attached.view == press.child
+                && attached.view_alive
+                && attached.placement.is_some()
+        }) {
+            return;
+        }
+        let Ok(Ok(focus)) = self.xcb.get_input_focus().map(|cookie| cookie.reply()) else {
+            return;
+        };
+        if focus.focus == self.window
+            || (focus.focus != press.child && self.id_for_view(focus.focus).is_some())
+        {
+            self.xcb
+                .set_input_focus(xproto::InputFocus::PARENT, press.child, press.time)
+                .log_err();
+        }
     }
 
     fn focus_view(&self, id: NativeViewId) {

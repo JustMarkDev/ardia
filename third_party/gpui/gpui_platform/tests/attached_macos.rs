@@ -1107,11 +1107,15 @@ mod macos {
     }
 
     fn mouse_down(window: &AnyObject, x: f64, y: f64) -> Retained<AnyObject> {
+        mouse_event(window, 1, x, y)
+    }
+
+    fn mouse_event(window: &AnyObject, kind: usize, x: f64, y: f64) -> Retained<AnyObject> {
         unsafe {
             let window_number: isize = msg_send![window, windowNumber];
             let event: *mut AnyObject = msg_send![
                 class!(NSEvent),
-                mouseEventWithType: 1usize,
+                mouseEventWithType: kind,
                 location: Point { x, y },
                 modifierFlags: 0usize,
                 timestamp: 0f64,
@@ -1209,6 +1213,22 @@ mod macos {
             ptr::eq(first_responder(), &*page),
             "GPUI's focus gives the page keyboard input through the host window"
         );
+
+        const RIGHT_MOUSE_DOWN: usize = 3;
+        const RIGHT_MOUSE_UP: usize = 4;
+        let mut delivered = Vec::new();
+        for kind in [RIGHT_MOUSE_DOWN, RIGHT_MOUSE_UP] {
+            let event = mouse_event(&host_window, kind, 130., 510.);
+            unsafe {
+                macos_hosted_window::send_event(
+                    window_pointer(&host_window),
+                    NonNull::from(&*event).cast(),
+                    || delivered.push(kind),
+                );
+            }
+            assert!(ptr::eq(first_responder(), &*page));
+        }
+        assert_eq!(delivered, [RIGHT_MOUSE_DOWN, RIGHT_MOUSE_UP]);
 
         unsafe {
             let _: () =

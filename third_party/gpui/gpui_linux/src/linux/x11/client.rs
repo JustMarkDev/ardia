@@ -715,6 +715,18 @@ impl X11Client {
                 match xcb_connection.poll_for_event() {
                     Ok(Some(event)) => {
                         match event {
+                            Event::ButtonPress(press)
+                                if press.detail == u8::from(xproto::ButtonIndex::M3)
+                                    && press.response_type == xproto::BUTTON_PRESS_EVENT =>
+                            {
+                                if let Some((window, _)) = self.native_view_owner(press.child) {
+                                    window.native_views.focus_for_context_press(&press);
+                                }
+                                xcb_connection
+                                    .allow_events(xproto::Allow::REPLAY_POINTER, press.time)
+                                    .log_err();
+                                xcb_flush(xcb_connection);
+                            }
                             Event::Expose(expose_event) => {
                                 windows_to_refresh.insert(expose_event.window);
                             }

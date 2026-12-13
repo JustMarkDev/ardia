@@ -576,6 +576,7 @@ mod linux_host {
                     .background_pixel(screen.white_pixel)
                     .event_mask(
                         xproto::EventMask::BUTTON_PRESS
+                            | xproto::EventMask::BUTTON_RELEASE
                             | xproto::EventMask::KEY_PRESS
                             | xproto::EventMask::FOCUS_CHANGE,
                     ),
@@ -663,6 +664,16 @@ mod linux_host {
     }
 
     fn click_at(engine: &RustConnection, window: xproto::Window, x: i16, y: i16) {
+        click_button_at(engine, window, x, y, 1);
+    }
+
+    fn click_button_at(
+        engine: &RustConnection,
+        window: xproto::Window,
+        x: i16,
+        y: i16,
+        button: u8,
+    ) {
         let screen_root = engine.setup().roots[0].root;
         let at = engine
             .translate_coordinates(window, screen_root, x, y)
@@ -683,7 +694,7 @@ mod linux_host {
         engine
             .xtest_fake_input(
                 xproto::BUTTON_PRESS_EVENT,
-                1,
+                button,
                 x11rb::CURRENT_TIME,
                 x11rb::NONE,
                 0,
@@ -694,7 +705,7 @@ mod linux_host {
         engine
             .xtest_fake_input(
                 xproto::BUTTON_RELEASE_EVENT,
-                1,
+                button,
                 x11rb::CURRENT_TIME,
                 x11rb::NONE,
                 0,
@@ -867,10 +878,48 @@ mod linux_host {
         assert_eq!(focus, xid, "unfocusing the view gives keys back to GPUI");
         focused.borrow_mut().clear();
         active_changes.borrow_mut().clear();
-        engine
-            .set_input_focus(xproto::InputFocus::PARENT, page, x11rb::CURRENT_TIME)
-            .unwrap();
-        engine.sync().unwrap();
+        engine_events(engine);
+        inputs.borrow_mut().clear();
+        click_button_at(engine, xid, inside[0] as i16, inside[1] as i16, 3);
+        let mut buttons = Vec::new();
+        host.pump_until(
+            || {
+                for event in engine_events(engine) {
+                    match event {
+                        Event::FocusIn(focus)
+                            if focus.event == page
+                                && focus.detail == xproto::NotifyDetail::ANCESTOR =>
+                        {
+                            buttons.push("focus")
+                        }
+                        Event::ButtonPress(press) if press.event == page && press.detail == 3 => {
+                            buttons.push("press")
+                        }
+                        Event::ButtonRelease(release)
+                            if release.event == page && release.detail == 3 =>
+                        {
+                            buttons.push("release")
+                        }
+                        _ => {}
+                    }
+                }
+                buttons.contains(&"release")
+            },
+            "the page to receive the context click",
+        );
+        assert_eq!(
+            buttons,
+            ["focus", "press", "release"],
+            "the page needs keyboard focus before its menu takes the pointer"
+        );
+        assert_eq!(
+            engine.get_input_focus().unwrap().reply().unwrap().focus,
+            page
+        );
+        assert!(!inputs.borrow().iter().any(|event| matches!(
+            event,
+            PlatformInput::MouseDown(_) | PlatformInput::MouseUp(_)
+        )));
         host.pump_until(
             || !focused.borrow().is_empty(),
             "GPUI to hear the page took keyboard input",
