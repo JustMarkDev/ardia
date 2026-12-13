@@ -35,6 +35,16 @@
   },
   "rows": [
     {
+      "id": "native-crash:layout-exception",
+      "source": "native",
+      "guard": "Mac browser crash reports and the saved layout note yield bounded integer counts and fixed writer, view and exception categories. The saved note requires a matching consent period, process ID and crash time within five seconds. Neither the note nor raw exception text is uploaded.",
+      "checks": [
+        "crates/ardia-telemetry/src/native_crash.rs#only_a_matching_browser_exception_gets_the_saved_layout_note",
+        "crates/ardia-telemetry/src/native_crash.rs#the_layout_write_note_ignores_unknown_keys_and_anything_but_small_integers"
+      ],
+      "detected": false
+    },
+    {
       "id": "chromium-page-message:appBadge",
       "source": "frame",
       "guard": "Main frame only, browser-verified origin; sets the badge for that origin's installed app",

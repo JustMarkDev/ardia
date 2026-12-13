@@ -1,3 +1,6 @@
+mod layout;
+
+pub use layout::{LayoutWrites, layout_writes_note, save_layout_exception};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -40,6 +43,7 @@ pub const THIRD_PARTY_IMAGE: &str = "third party";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Report {
+    pub pid: Option<u64>,
     pub time: f64,
     pub file_time: f64,
     pub process: String,
@@ -127,8 +131,6 @@ pattern!(
 
 const FATAL_PREFIX: &str = "ardia-fatal ";
 const TASK_TRACE_PREFIX: &str = "ardia-task-trace";
-const LAYOUT_WRITES_PREFIX: &str = "ardia-layout-writes ";
-const MAX_LAYOUT_WRITE_DIGITS: usize = 6;
 
 fn percent_decoded(encoded: &str) -> Option<String> {
     let bytes = encoded.as_bytes();
@@ -205,123 +207,6 @@ pub fn engine_fatal_note(body: &Value) -> EngineFatalNote {
     }
     note.posted_frames.truncate(MAX_POSTED_FRAMES);
     note
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LayoutWrites {
-    pub traffic: Option<i64>,
-    pub glass: Option<i64>,
-    pub effect: Option<i64>,
-    pub page: Option<i64>,
-    pub appearance: Option<i64>,
-    pub appearance_changes: Option<i64>,
-    pub callbacks: Option<i64>,
-    pub reentrant: Option<i64>,
-    pub exception_kind: Option<&'static str>,
-    pub dirty_view: Option<&'static str>,
-}
-
-fn layout_write_count(digits: &str) -> Option<i64> {
-    if digits.is_empty()
-        || digits.len() > MAX_LAYOUT_WRITE_DIGITS
-        || !digits.bytes().all(|b| b.is_ascii_digit())
-    {
-        return None;
-    }
-    digits.parse().ok()
-}
-
-const LAYOUT_EXCEPTIONS: [&str; 3] = ["layout_loop", "constraints_loop", "reentrant_layout"];
-
-const LAYOUT_DIRTY_VIEWS: [&str; 15] = [
-    "liquid_glass",
-    "glass_group",
-    "visual_effect",
-    "backdrop",
-    "gpui_view",
-    "titlebar",
-    "traffic_light",
-    "page_container",
-    "render_widget",
-    "bridged_content",
-    "pip",
-    "webkit",
-    "appkit_other",
-    "other",
-    "none",
-];
-
-fn allowlisted(value: &str, allowed: &[&'static str]) -> Option<&'static str> {
-    allowed.iter().copied().find(|token| *token == value)
-}
-
-fn classify_asi_layout_exception(line: &str) -> Option<&'static str> {
-    if line.contains("needing another Layout Window pass")
-        || line.contains("_postWindowNeedsLayout")
-    {
-        Some("layout_loop")
-    } else if line.contains("needing another Update Constraints")
-        || line.contains("_postWindowNeedsUpdateConstraints")
-    {
-        Some("constraints_loop")
-    } else if line.contains("layoutSubtreeIfNeeded on a view which is already being laid out") {
-        Some("reentrant_layout")
-    } else {
-        None
-    }
-}
-
-pub fn layout_writes_note(body: &Value) -> LayoutWrites {
-    let mut writes = LayoutWrites::default();
-    let Some(asi) = body["asi"].as_object() else {
-        return writes;
-    };
-    let all_lines = asi
-        .values()
-        .filter_map(Value::as_array)
-        .flatten()
-        .filter_map(Value::as_str)
-        .flat_map(|message| message.split(['\n', '\r']));
-    for raw in all_lines {
-        if let Some(line) = raw.strip_prefix(LAYOUT_WRITES_PREFIX) {
-            for pair in line.split_whitespace() {
-                let Some((key, value)) = pair.split_once('=') else {
-                    continue;
-                };
-                match key {
-                    "exc" => {
-                        writes.exception_kind =
-                            allowlisted(value, &LAYOUT_EXCEPTIONS).or(writes.exception_kind);
-                    }
-                    "dirty" => {
-                        writes.dirty_view =
-                            allowlisted(value, &LAYOUT_DIRTY_VIEWS).or(writes.dirty_view);
-                    }
-                    _ => {
-                        let slot = match key {
-                            "traffic" => &mut writes.traffic,
-                            "glass" => &mut writes.glass,
-                            "effect" => &mut writes.effect,
-                            "page" => &mut writes.page,
-                            "appearance" => &mut writes.appearance,
-                            "appearance_changes" => &mut writes.appearance_changes,
-                            "callbacks" => &mut writes.callbacks,
-                            "reentrant" => &mut writes.reentrant,
-                            _ => continue,
-                        };
-                        if let Some(count) = layout_write_count(value) {
-                            *slot = Some(count);
-                        }
-                    }
-                }
-            }
-        } else if writes.exception_kind.is_none()
-            && let Some(kind) = classify_asi_layout_exception(raw)
-        {
-            writes.exception_kind = Some(kind);
-        }
-    }
-    writes
 }
 
 fn frame_file(name: &str) -> String {
@@ -659,6 +544,10 @@ pub fn crash_details(report: &Report) -> Map<String, Value> {
             json!(report.layout_writes.exception_kind),
         ),
         (
+            "crash_layout_last_writer".to_owned(),
+            json!(report.layout_writes.last_writer),
+        ),
+        (
             "crash_layout_dirty_view".to_owned(),
             json!(report.layout_writes.dirty_view),
         ),
@@ -979,19 +868,21 @@ pub fn parse(contents: &[u8], owner: &Owner, modified_ms: f64) -> Option<Report>
     } else {
         EngineFatalNote::default()
     };
+    let exception_frames = simplified(body.get("lastExceptionBacktrace"), &images);
     let layout_writes = if browser {
-        layout_writes_note(&body)
+        layout::from_report(&body, &exception_frames)
     } else {
         LayoutWrites::default()
     };
     let launched = report_time(body.get("procLaunch"));
     let captured = report_time(body.get("captureTime"));
     Some(Report {
+        pid: body["pid"].as_u64(),
         time: report_time_exact(body.get("captureTime")).unwrap_or(modified_ms),
         file_time: modified_ms,
         process: process.to_owned(),
         frames,
-        exception_frames: simplified(body.get("lastExceptionBacktrace"), &images),
+        exception_frames,
         images: bundled_images(&used, proc_path),
         exception_name: thrown_exception_name(&body),
         exception_subtype: exception["subtype"]
@@ -1177,7 +1068,8 @@ pub fn report_new(
     context: &dyn Fn(&Report) -> Map<String, Value>,
 ) -> usize {
     let since = client.saved_number("crashCursor").unwrap_or(0) as f64;
-    let reports = read_since(dir, since, owner);
+    let mut reports = read_since(dir, since, owner);
+    layout::restore(client, &mut reports, consent);
     let now = now_ms();
     let mut latest = since;
     let mut sent = 0;
@@ -1470,6 +1362,7 @@ mod tests {
                 reentrant: Some(1),
                 exception_kind: Some("layout_loop"),
                 dirty_view: Some("titlebar"),
+                last_writer: None,
             }
         );
         let (props, _) = properties(&report, 0);
@@ -1508,6 +1401,61 @@ mod tests {
     }
 
     #[test]
+    fn appkit_layout_throw_survives_missing_application_specific_information() {
+        let header = json!({"bundleID": "dev.ardia"});
+        let body = json!({
+            "procPath": "/Applications/Ardia.app/Contents/MacOS/Ardia",
+            "exception": {"type": "EXC_BREAKPOINT", "signal": "SIGTRAP"},
+            "usedImages": [{"name":"AppKit","path":"/System/Library/Frameworks/AppKit.framework/AppKit"}],
+            "lastExceptionBacktrace": [
+                {"imageIndex":0, "symbol":"-[NSWindow(NSDisplayCycle) _postWindowNeedsLayout]"},
+                {"imageIndex":0, "symbol":"-[NSWindow(NSConstraintBasedLayoutInternal) _layoutViewTree]"}
+            ]
+        });
+        let report = parse(format!("{header}\n{body}").as_bytes(), &owner(), 1.).unwrap();
+        let (props, _) = properties(&report, 2);
+        let props = crate::sanitize::clean_properties(&props);
+        assert_eq!(props["crash_layout_exception"], "layout_loop");
+        assert_eq!(props["crash_layout_dirty_view"], Value::Null);
+    }
+
+    #[test]
+    fn only_a_matching_browser_exception_gets_the_saved_layout_note() {
+        let mut report = browser_crash_with_note("");
+        report.pid = Some(42);
+        report.exception_frames.push(frame("AppKit", 1));
+        let consent = Consent::from_epoch("current").unwrap();
+        let note = json!({
+            "pid": 42, "at": 1, "epoch": "current",
+            "line": "ardia-layout-writes page=2 callbacks=4 exc=layout_loop dirty=page_container writer=page"
+        });
+        for (field, value) in [
+            ("pid", json!(43)),
+            ("at", json!(6000)),
+            ("epoch", json!("previous")),
+        ] {
+            let mut stale = note.clone();
+            stale[field] = value;
+            assert!(!layout::restore_layout_exception(
+                &mut report,
+                &stale,
+                &consent
+            ));
+        }
+        assert!(layout::restore_layout_exception(
+            &mut report,
+            &note,
+            &consent
+        ));
+        let (props, _) = properties(&report, 2);
+        let props = crate::sanitize::clean_properties(&props);
+        assert_eq!(props["crash_layout_exception"], "layout_loop");
+        assert_eq!(props["crash_layout_writes_page"], 2);
+        assert_eq!(props["crash_layout_dirty_view"], "page_container");
+        assert_eq!(props["crash_layout_last_writer"], "page");
+    }
+
+    #[test]
     fn a_crash_without_the_note_sends_no_layout_write_counts() {
         let report = browser_crash_with_note("some other note");
         assert_eq!(report.layout_writes, LayoutWrites::default());
@@ -1523,6 +1471,7 @@ mod tests {
             "crash_layout_writes_reentrant",
             "crash_layout_exception",
             "crash_layout_dirty_view",
+            "crash_layout_last_writer",
         ] {
             assert_eq!(details[key], Value::Null, "{key}");
         }
@@ -1539,10 +1488,11 @@ mod tests {
             [Some(3), Some(40), Some(0), Some(1)]
         );
         let untrusted = layout_note_of(&[
-            "ardia-layout-writes exc=https://secret.example dirty=PrivateUserWindow",
+            "ardia-layout-writes exc=https://secret.example dirty=PrivateUserWindow writer=PrivateWriter",
         ]);
         assert_eq!(untrusted.exception_kind, None);
         assert_eq!(untrusted.dirty_view, None);
+        assert_eq!(untrusted.last_writer, None);
         assert_eq!(
             counts(&["ardia-layout-writes traffic=-3 glass=4.5 effect=1e3 page=0x10"]),
             [None; 4]

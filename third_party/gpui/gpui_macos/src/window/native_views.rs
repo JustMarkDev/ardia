@@ -592,6 +592,7 @@ impl Drop for Attachment {
             let attached = lock.native_views.views.remove(index);
             (attached, lock.native_window, lock.native_view.as_ptr())
         };
+        layout_writes::record_in_view(Writer::PageView, &attached.container);
         note_native_view_hiding(&attached.view);
         unsafe {
             give_up_first_responder(native_window, gpui_view, &attached.view);
@@ -616,6 +617,7 @@ pub(super) unsafe fn attach(
     let placeholders = take_held_placeholders(&view);
     let held_elsewhere = !placeholders.is_empty() && unsafe { view.superview() }.is_some();
     let gpui_view = window_state.lock().native_view.as_ptr();
+    layout_writes::record_in_window(Writer::PageView, window_state.lock().native_window());
     // SAFETY: The GPUI view is live and in the window's content view, and this
     // runs on the main thread. The window state is unlocked because AppKit calls
     // back into the window as its view hierarchy changes.
