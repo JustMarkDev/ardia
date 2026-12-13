@@ -7,24 +7,32 @@
       "title": "Command Line",
       "blurb": "Drive Ardia from your terminal or an agent.",
       "icon": "terminal.fill",
-      "version": "0.9.0",
-      "release": "https://github.com/ardia-browser/plugins/releases/download/cli-v0.9.0",
+      "version": "0.11.0",
+      "release": "https://github.com/ardia-browser/plugins/releases/download/cli-v0.11.0",
       "artifacts": {
         "macos-arm64": {
-          "file": "cli-plugin-0.9.0-macos-arm64.tar.gz",
-          "sha256": "7128c3a0b29a2d4171636ef99dd342a317301b7fd6ad949b7a95b3c02fe3beee"
+          "file": "cli-plugin-0.11.0-macos-arm64.tar.gz",
+          "sha256": "8d9a15df77539fc7eb9d76d266f27c5472f2c057622872f11d6d94c2e5f87124"
         },
         "linux-x64": {
-          "file": "cli-plugin-0.9.0-linux-x64.tar.gz",
-          "sha256": "fafc2f9d3430a539963936c0358e26b03dfdfdbf4442523fa872139d81cdb75d"
+          "file": "cli-plugin-0.11.0-linux-x64.tar.gz",
+          "sha256": "30690396e9e660b433b2144565a7807dfc64ecc450f86d36fd2c7927cdd13ca8"
         },
         "linux-x64-standalone": {
-          "file": "ardia-cli-0.9.0-linux-x64.tar.gz",
-          "sha256": "085d5aa96d6c28b7fa84b1115f77cd56b50e28da87350349aa8cde0d635df6ef"
+          "file": "ardia-cli-0.11.0-linux-x64.tar.gz",
+          "sha256": "2b1d92816ee2f6fe50765cc98eaa9713c27f70975ca14d627efc3d62905a54bb"
         },
         "installer": {
           "file": "install.sh",
-          "sha256": "7e865385ba438f1623a14e7278b7d84e30b837855e0370e3c0d81727e60cb54d"
+          "sha256": "ee4455696daa5344c2e6f2888c7be89bd5f73cef97bcbc4f0b41fe5dbda88815"
+        },
+        "linux-arm64": {
+          "file": "cli-plugin-0.11.0-linux-arm64.tar.gz",
+          "sha256": "eb581a862885812537a64176d19fe53faa819213fd416e301c529e337342d3df"
+        },
+        "linux-arm64-standalone": {
+          "file": "ardia-cli-0.11.0-linux-arm64.tar.gz",
+          "sha256": "bd41d4f3f56a2050e3d48415212fd269410498e916a44b6df96e97b00d98c3e7"
         }
       },
       "preselected": true,
