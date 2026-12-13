@@ -360,8 +360,8 @@ jobs:
           engine_pid=$!
           pull_pids=()
           if [ "$RELEASE_MODE" != true ] && [ "$FULL" = true ]; then
-            for img in debian:13 ubuntu:24.04 fedora:43 almalinux:9 opensuse/tumbleweed python:3.13-alpine; do
-              docker pull -q "$img" >/dev/null 2>&1 &
+            for img in debian:13 ubuntu:24.04 fedora:43 almalinux:9 opensuse/tumbleweed python:3.13-alpine ghcr.io/flathub/flatpak-builder-lint@sha256:3b30c3271880f14c9ba2a057795861c9dcfcc3322ab6e45d4d491311b232d9e7; do
+              timeout -k 30s 240 docker pull -q "$img" >/dev/null 2>&1 &
               pull_pids+=("$!:$img")
             done
           fi
@@ -667,25 +667,33 @@ jobs:
             args+=(--flatpak-repo "$out/flatpak-repo")
           fi
           timeout -k 1m 25m python3 scripts/linux/package.py --cpu "$CPU" "${args[@]}"
-      - name: Smoke test GPUI on X11, then on native Wayland
+      - name: Smoke, lint and install tests in parallel
         id: smoke
         if: ${{ !cancelled() && steps.ci-package.outcome == 'success' }}
-        timeout-minutes: 25
+        timeout-minutes: 45
         env:
-          CI_PACKAGED: ${{ steps.ci-package.outcome == 'success' }}
           HAS_LOADER: ${{ steps.build.outputs.has_loader }}
           ENGINE_EXACT: ${{ steps.build.outputs.engine_exact }}
           ENGINE_DIR: ${{ steps.build.outputs.engine_dir }}
           HAS_WAYLAND: ${{ steps.build.outputs.has_wayland }}
           HAS_WAYLAND_LIB: ${{ steps.build.outputs.has_wayland_lib }}
           HAS_WAYLAND_SWITCH: ${{ steps.build.outputs.has_wayland_switch }}
+          FLATHUB_LINT: ghcr.io/flathub/flatpak-builder-lint@sha256:3b30c3271880f14c9ba2a057795861c9dcfcc3322ab6e45d4d491311b232d9e7
         run: |
           set -euo pipefail
-          package="$RUNNER_TEMP/linux/Ardia-$VERSION-linux-$CPU.tar.xz"
+          out="$RUNNER_TEMP/linux"
+          package="$out/Ardia-$VERSION-linux-$CPU.tar.xz"
           logs="$RUNNER_TEMP/smoke-logs"
           mkdir -p "$logs"
+          timed() {
+            local kind=$1 started=$SECONDS rc=0
+            shift
+            "$@" >"$logs/$kind.log" 2>&1 || rc=$?
+            echo "$((SECONDS - started)) $rc" >"$logs/$kind.time"
+            return "$rc"
+          }
           smoke_x11() {
-            smoke_args=(--package "$package" --out "$RUNNER_TEMP/smoke-gpui" --expected-version "$VERSION" --require-ubo)
+            local smoke_args=(--package "$package" --out "$RUNNER_TEMP/smoke-gpui" --expected-version "$VERSION" --require-ubo)
             if [ "$HAS_LOADER" != true ]; then
               echo "::notice::the nearest published Linux engine lacks ArdiaAppStart (#6205); running layout-only smoke verification, and no Flatpak build or install test, until the #6205 engine is published"
               smoke_args+=(--layout-only)
@@ -700,52 +708,89 @@ jobs:
           }
           smoke_wayland() {
             if [ "$HAS_WAYLAND" != true ]; then
-              missing=()
+              local missing=()
               if [ "$HAS_WAYLAND_LIB" != true ]; then
                 missing+=("the shared libwayland-client.so.0")
               fi
               if [ "$HAS_WAYLAND_SWITCH" != true ]; then
                 missing+=("the ardia-shared-wayland-display switch in chrome")
               fi
+              local missing_text
               missing_text=$(printf '%s and ' "${missing[@]}")
               missing_text=${missing_text% and }
-              if [ "$RELEASE_MODE" = true ]; then
-                echo "::error::the Linux engine at $ENGINE_DIR lacks $missing_text, so a release can't run pages natively on Wayland (#6716)"
-                return 1
-              fi
               echo "::notice::the nearest published Linux engine lacks $missing_text (#6716); skipping the native Wayland smoke until the #6716 engine is published"
-              touch "$logs/wayland.skipped"
+              touch "$logs/wayland.skipped" || return 1
               return 0
             fi
-            wayland_args=(--wayland --record --package "$package" --out "$RUNNER_TEMP/smoke-gpui-wayland" --expected-version "$VERSION" --require-ubo)
+            local wayland_args=(--wayland --record --package "$package" --out "$RUNNER_TEMP/smoke-gpui-wayland" --expected-version "$VERSION" --require-ubo)
             if [ "$ENGINE_EXACT" != true ]; then
               echo "::notice::the Linux engine is the nearest published one, not this commit's own, so Ardia ignoring input while no web page is open (#7284) is a warning here; it fails the smoke once this commit's engine is published and on every release"
               wayland_args+=(--allow-chrome-input-gap)
             fi
             timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs "${wayland_args[@]}"
           }
-          x11_rc="" wayland_rc=""
-          if [ "$CI_PACKAGED" = true ]; then
-            smoke_x11 >"$logs/x11.log" 2>&1 &
-            x11_rc=0
-            wait "$!" || x11_rc=$?
-          fi
+          run_flathub_lint() {
+            local sha manifest_rc=0 appstream_rc=0
+            sha=$(sha256sum "$package" | cut -d" " -f1) || return 1
+            python3 -I scripts/linux/linux_formats.py flathub --cpu "$CPU" --version "$VERSION" --sha256 "$sha" --out "$RUNNER_TEMP/flathub" --screenshots-ref "$GITHUB_SHA" || return 1
+            for attempt in 1 2 3; do
+              docker image inspect "$FLATHUB_LINT" >/dev/null 2>&1 && break
+              timeout 240 docker pull -q "$FLATHUB_LINT" >/dev/null && break
+              [ "$attempt" = 3 ] && { echo "::error::could not pull $FLATHUB_LINT"; return 1; }
+              sleep $((attempt * 10))
+            done
+            timeout -k 30s 15m docker run --rm -v "$RUNNER_TEMP/flathub:/flathub:ro" "$FLATHUB_LINT" manifest /flathub/dev.ardia.Ardia.json || manifest_rc=$?
+            timeout -k 30s 15m docker run --rm -v "$RUNNER_TEMP/flathub:/flathub:ro" --entrypoint appstreamcli "$FLATHUB_LINT" validate --no-net --explain /flathub/dev.ardia.Ardia.metainfo.xml || appstream_rc=$?
+            [ "$manifest_rc" = 0 ] && [ "$appstream_rc" = 0 ]
+          }
+          timed x11 smoke_x11 &
+          x11_pid=$!
+          wayland_pid=""
           if [ "$HAS_LOADER" = true ]; then
-            smoke_wayland >"$logs/wayland.log" 2>&1 &
-            wayland_rc=0
-            wait "$!" || wayland_rc=$?
+            timed wayland smoke_wayland &
+            wayland_pid=$!
           fi
-          x11=skipped wayland=skipped
-          if [ -n "$x11_rc" ]; then
-            if [ "$x11_rc" = 0 ]; then x11=success; else x11=failure; fi
-            echo "x11=$x11" >> "$GITHUB_OUTPUT"
-            echo "::group::X11 smoke"
-            cat "$logs/x11.log"
-            echo "::endgroup::"
-            if [ -f "$RUNNER_TEMP/smoke-gpui/smoke-gpui.md" ]; then
-              cat "$RUNNER_TEMP/smoke-gpui/smoke-gpui.md" >> "$GITHUB_STEP_SUMMARY"
+          drm_pid=""
+          if [ "$DRM_CHECK" = true ]; then
+            timed drm timeout -k 30s 20m node scripts/linux/drm-check.mjs --package "$package" --out "$RUNNER_TEMP/drm" &
+            drm_pid=$!
+          fi
+          flathub_pid="" deb_pid="" rpm_pid="" flatpak_pid="" flatpak_missing=0
+          if [ "$FULL" = true ]; then
+            timed flathub-lint run_flathub_lint &
+            flathub_pid=$!
+            timed deb timeout -k 1m 15m scripts/linux/deb-install-test.sh "$out/Ardia-$VERSION-linux-$CPU.deb" &
+            deb_pid=$!
+            if [ -f "$out/Ardia-$VERSION-linux-$CPU.rpm" ]; then
+              timed rpm timeout -k 1m 25m scripts/linux/rpm-install-test.sh "$out/Ardia-$VERSION-linux-$CPU.rpm" &
+              rpm_pid=$!
+            fi
+            if [ "$HAS_LOADER" = true ]; then
+              if [ -d "$out/flatpak-repo" ]; then
+                flatpak_args=(--cpu "$CPU" "$out/flatpak-repo")
+                flatpak_limit=15m
+                if [ "$DRM_CHECK" = true ]; then
+                  flatpak_args=(--drm "${flatpak_args[@]}")
+                  flatpak_limit=30m
+                fi
+                timed flatpak timeout -k 1m "$flatpak_limit" scripts/linux/flatpak-install-test.sh "${flatpak_args[@]}" &
+                flatpak_pid=$!
+              else
+                flatpak_missing=1
+                echo "::error::package.py --flatpak-repo left no Flatpak repository at $out/flatpak-repo, so the Flatpak can't be install-tested"
+              fi
             fi
           fi
+          x11_rc=0; wait "$x11_pid" || x11_rc=$?
+          wayland_rc=""; [ -z "$wayland_pid" ] || { wayland_rc=0; wait "$wayland_pid" || wayland_rc=$?; }
+          drm_rc=0; [ -z "$drm_pid" ] || wait "$drm_pid" || drm_rc=$?
+          flathub_rc=0; [ -z "$flathub_pid" ] || wait "$flathub_pid" || flathub_rc=$?
+          deb_rc=0; [ -z "$deb_pid" ] || wait "$deb_pid" || deb_rc=$?
+          rpm_rc=0; [ -z "$rpm_pid" ] || wait "$rpm_pid" || rpm_rc=$?
+          flatpak_rc=0; [ -z "$flatpak_pid" ] || wait "$flatpak_pid" || flatpak_rc=$?
+          x11=failure; [ "$x11_rc" != 0 ] || x11=success
+          echo "x11=$x11" >> "$GITHUB_OUTPUT"
+          wayland=skipped
           if [ -n "$wayland_rc" ]; then
             if [ "$wayland_rc" != 0 ]; then
               wayland=failure
@@ -753,151 +798,42 @@ jobs:
               wayland=success
             fi
             echo "wayland=$wayland" >> "$GITHUB_OUTPUT"
-            echo "::group::native Wayland smoke"
-            cat "$logs/wayland.log"
-            echo "::endgroup::"
-            if [ -f "$RUNNER_TEMP/smoke-gpui-wayland/smoke-gpui.md" ]; then
-              sed 's/^### Linux GPUI smoke$/### Linux GPUI smoke (native Wayland)/' "$RUNNER_TEMP/smoke-gpui-wayland/smoke-gpui.md" >> "$GITHUB_STEP_SUMMARY"
-            fi
           fi
-          [ "$x11" != failure ] && [ "$wayland" != failure ]
-      - name: Flathub manifest lints
-        if: ${{ !cancelled() && steps.ci-package.outcome == 'success' && env.FULL == 'true' }}
-        continue-on-error: ${{ inputs.version != '' }}
-        timeout-minutes: 15
-        env:
-          FLATHUB_LINT: ghcr.io/flathub/flatpak-builder-lint@sha256:3b30c3271880f14c9ba2a057795861c9dcfcc3322ab6e45d4d491311b232d9e7
-        run: |
-          set -euo pipefail
-          sha=$(sha256sum "$RUNNER_TEMP/linux/Ardia-$VERSION-linux-$CPU.tar.xz" | cut -d' ' -f1)
-          python3 -I scripts/linux/linux_formats.py flathub --cpu "$CPU" --version "$VERSION" --sha256 "$sha" --out "$RUNNER_TEMP/flathub" --screenshots-ref "$GITHUB_SHA"
-          for attempt in 1 2 3; do
-            timeout 240 docker pull -q "$FLATHUB_LINT" >/dev/null && break
-            [ "$attempt" = 3 ] && { echo "::error::could not pull $FLATHUB_LINT"; exit 1; }
-            sleep $((attempt * 10))
-          done
-          docker run --rm -v "$RUNNER_TEMP/flathub:/flathub:ro" "$FLATHUB_LINT" manifest /flathub/dev.ardia.Ardia.json
-          docker run --rm -v "$RUNNER_TEMP/flathub:/flathub:ro" --entrypoint appstreamcli "$FLATHUB_LINT" validate --no-net --explain /flathub/dev.ardia.Ardia.metainfo.xml
-      - name: Widevine DRM check (tarball)
-        id: drm
-        if: ${{ !cancelled() && env.DRM_CHECK == 'true' && steps.smoke.outputs.x11 == 'success' }}
-        timeout-minutes: 20
-        run: |
-          set -euo pipefail
-          status=0
-          node scripts/linux/drm-check.mjs --package "$RUNNER_TEMP/linux/Ardia-$VERSION-linux-$CPU.tar.xz" --out "$RUNNER_TEMP/drm" || status=$?
-          if [ -f "$RUNNER_TEMP/drm/drm-check.md" ]; then
-            cat "$RUNNER_TEMP/drm/drm-check.md" >> "$GITHUB_STEP_SUMMARY"
-          fi
-          if [ "$status" != 0 ]; then
-            echo "::error::Widevine video doesn't play in Ardia-$VERSION-linux-$CPU.tar.xz (drm-check.md above), and every Linux package shares its engine"
-          fi
-          exit "$status"
-      - name: Install tests (.deb, .rpm and Flatpak in parallel)
-        id: install-tests
-        if: ${{ !cancelled() && steps.ci-package.outcome == 'success' && env.FULL == 'true' }}
-        timeout-minutes: 40
-        env:
-          TARBALL_DRM: ${{ steps.drm.outcome }}
-          HAS_LOADER: ${{ steps.build.outputs.has_loader }}
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/linux"
-          logs="$RUNNER_TEMP/install-logs"
-          mkdir -p "$logs"
-          timed() {
-            local kind=$1 started=$SECONDS rc=0
-            shift
-            "$@" >"$logs/$kind.log" 2>&1 || rc=$?
-            echo "$((SECONDS - started)) $rc" >"$logs/$kind.time"
-            return "$rc"
-          }
-          deb_pid="" rpm_pid="" flatpak_pid=""
-          timed deb timeout -k 1m 15m scripts/linux/deb-install-test.sh "$out/Ardia-$VERSION-linux-$CPU.deb" &
-          deb_pid=$!
-          if [ -f "$out/Ardia-$VERSION-linux-$CPU.rpm" ]; then
-            timed rpm timeout -k 1m 25m scripts/linux/rpm-install-test.sh "$out/Ardia-$VERSION-linux-$CPU.rpm" &
-            rpm_pid=$!
-          fi
-          flatpak_package="" flatpak_missing=0
-          if [ "$RELEASE_MODE" = true ]; then
-            [ ! -f "$out/Ardia-$VERSION-linux-$CPU.flatpak" ] || flatpak_package="$out/Ardia-$VERSION-linux-$CPU.flatpak"
-          elif [ "$HAS_LOADER" = true ]; then
-            if [ -d "$out/flatpak-repo" ]; then
-              flatpak_package="$out/flatpak-repo"
-            else
-              flatpak_missing=1
-              echo "::error::package.py --flatpak-repo left no Flatpak repository at $out/flatpak-repo, so the Flatpak can't be install-tested"
-            fi
-          fi
-          deb_rc=0 rpm_rc=0 flatpak_rc=0
-          if [ "$CPU" = arm64 ]; then
-            wait "$deb_pid" || deb_rc=$?
-            [ -z "$rpm_pid" ] || wait "$rpm_pid" || rpm_rc=$?
-            deb_pid="" rpm_pid=""
-          fi
-          if [ -n "$flatpak_package" ]; then
-            flatpak_args=(--cpu "$CPU" "$flatpak_package")
-            flatpak_limit=15m
-            if [ "$DRM_CHECK" = true ] && [ "$TARBALL_DRM" = success ]; then
-              flatpak_args=(--drm "${flatpak_args[@]}")
-              flatpak_limit=30m
-            fi
-            timed flatpak timeout -k 1m "$flatpak_limit" scripts/linux/flatpak-install-test.sh "${flatpak_args[@]}" &
-            flatpak_pid=$!
-          elif [ "$RELEASE_MODE" = true ]; then
-            echo "::error::release.sh couldn't build the Flatpak ($(grep -m1 '^flatpak dropped' "$out/provenance.txt" || echo 'see its log')), so the release ships without it"
-            echo "- Linux: the Flatpak didn't build and is left out" >> "$GITHUB_STEP_SUMMARY"
-          fi
-          [ -z "$deb_pid" ] || wait "$deb_pid" || deb_rc=$?
-          [ -z "$rpm_pid" ] || wait "$rpm_pid" || rpm_rc=$?
-          [ -z "$flatpak_pid" ] || wait "$flatpak_pid" || flatpak_rc=$?
-          printf '\n| Install test | Seconds | Exit |\n| --- | --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
-          for kind in deb rpm flatpak; do
+          printf '\n| Linux check | Seconds | Exit |\n| --- | --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
+          for kind in x11 wayland drm flathub-lint deb rpm flatpak; do
             if [ -f "$logs/$kind.log" ]; then
-              echo "::group::$kind install test"
+              echo "::group::$kind"
               cat "$logs/$kind.log"
               echo "::endgroup::"
             fi
             if [ -f "$logs/$kind.time" ]; then
               read -r elapsed rc <"$logs/$kind.time"
-              echo "$kind install test: $elapsed s (exit $rc)"
+              echo "$kind: $elapsed s (exit $rc)"
               echo "| $kind | $elapsed | $rc |" >> "$GITHUB_STEP_SUMMARY"
             elif [ "$kind" = flatpak ] && [ "$flatpak_missing" = 1 ]; then
               echo "| $kind | not run: no Flatpak repository | 1 |" >> "$GITHUB_STEP_SUMMARY"
             fi
           done
+          if [ -f "$RUNNER_TEMP/smoke-gpui/smoke-gpui.md" ]; then
+            cat "$RUNNER_TEMP/smoke-gpui/smoke-gpui.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f "$RUNNER_TEMP/smoke-gpui-wayland/smoke-gpui.md" ]; then
+            sed 's/^### Linux GPUI smoke$/### Linux GPUI smoke (native Wayland)/' "$RUNNER_TEMP/smoke-gpui-wayland/smoke-gpui.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f "$RUNNER_TEMP/drm/drm-check.md" ]; then
+            cat "$RUNNER_TEMP/drm/drm-check.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
           failed=$flatpak_missing
-          if [ "$deb_rc" != 0 ]; then
-            if [ "$RELEASE_MODE" = true ]; then
-              rm -f "$out/Ardia-$VERSION-linux-$CPU.deb" "$out/Ardia-$VERSION-linux-$CPU.deb.sha256"
-              echo "deb dropped: it failed scripts/linux/deb-install-test.sh in run $GITHUB_RUN_ID" >> "$out/provenance.txt"
-              echo "::error::Ardia-$VERSION-linux-$CPU.deb failed its install test (above), so the release ships without it"
-              echo "- Linux: the .deb failed its install test and is left out" >> "$GITHUB_STEP_SUMMARY"
-            else
-              failed=1
-            fi
+          [ "$x11_rc" = 0 ] || failed=1
+          [ -z "$wayland_rc" ] || [ "$wayland_rc" = 0 ] || failed=1
+          if [ -n "$drm_pid" ] && [ "$drm_rc" != 0 ]; then
+            echo "::error::Widevine video doesn't play in Ardia-$VERSION-linux-$CPU.tar.xz (drm-check.md above), and every Linux package shares its engine"
+            failed=1
           fi
-          if [ "$rpm_rc" != 0 ]; then
-            if [ "$RELEASE_MODE" = true ]; then
-              rm -f "$out/Ardia-$VERSION-linux-$CPU.rpm" "$out/Ardia-$VERSION-linux-$CPU.rpm.sha256"
-              echo "rpm dropped: it failed scripts/linux/rpm-install-test.sh in run $GITHUB_RUN_ID" >> "$out/provenance.txt"
-              echo "::error::Ardia-$VERSION-linux-$CPU.rpm failed its install test (above), so the release ships without it"
-              echo "- Linux: the .rpm failed its install test and is left out" >> "$GITHUB_STEP_SUMMARY"
-            else
-              failed=1
-            fi
-          fi
-          if [ "$flatpak_rc" != 0 ]; then
-            if [ "$RELEASE_MODE" = true ]; then
-              rm -f "$out/Ardia-$VERSION-linux-$CPU.flatpak" "$out/Ardia-$VERSION-linux-$CPU.flatpak.sha256"
-              echo "flatpak dropped: it failed scripts/linux/flatpak-install-test.sh in run $GITHUB_RUN_ID" >> "$out/provenance.txt"
-              echo "::error::Ardia-$VERSION-linux-$CPU.flatpak failed its install test (above), so the release ships without it"
-              echo "- Linux: the Flatpak failed its install test and is left out" >> "$GITHUB_STEP_SUMMARY"
-            else
-              failed=1
-            fi
-          fi
+          [ "$flathub_rc" = 0 ] || failed=1
+          [ "$deb_rc" = 0 ] || failed=1
+          [ "$rpm_rc" = 0 ] || failed=1
+          [ "$flatpak_rc" = 0 ] || failed=1
           exit "$failed"
       - uses: ./.github/actions/rust-cache-save
         if: env.PACKAGE_BUILD == 'true'

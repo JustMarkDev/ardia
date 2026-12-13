@@ -1527,7 +1527,7 @@ class ScopeTest(unittest.TestCase):
                     self.assertEqual({flag for flag in flags if scope[f"run_{flag}"]}, expected)
                     self.assertFalse(scope["full"])
                     self.assertEqual(scope["windows_tests"], "all" if "windows_tests" in expected and "linux_portable" not in expected else "focused" if "windows_tests" in expected else "none")
-                    self.assertEqual(scope["windows_shards"], [1])
+                    self.assertEqual(scope["windows_shards"], [1, 2, 3, 4] if scope["windows_tests"] == "all" else [1])
                     self.assertEqual(scope["macos_all_tests"] and scope["run_macos"], "macos" in expected)
                     for platform in ("linux", "windows"):
                         self.assertEqual(self.planner.package_depth(platform, [path])["build"], f"{platform}_os" in expected or f"{platform}_tests" in expected)
@@ -1563,6 +1563,20 @@ class ScopeTest(unittest.TestCase):
         scope = self.plan("crates/ardia-state/src/lib.rs", "crates/ardia-app/src/probe_windows.rs")
         self.assertEqual(scope["windows_test_crates_csv"], "ardia-app")
         self.assertFalse(scope["run_macos_bundle"])
+
+    def test_mobile_only_crates_are_excluded_from_desktop_gpui_plans(self):
+        self.packages["crates/ardia-mobile"] = {"name": "ardia-mobile", "dependencies": []}
+        self.packages["crates/ardia-mobile-store"] = {"name": "ardia-mobile-store", "dependencies": []}
+        self.packages["crates/ardia-uniffi-bindgen"] = {"name": "ardia-uniffi-bindgen", "dependencies": []}
+        full = self.plan(full=True)
+        for key in ("linux_crates_csv", "macos_crates_csv", "windows_test_crates_csv", "crates_csv"):
+            for crate in ("ardia-mobile", "ardia-mobile-store", "ardia-uniffi-bindgen"):
+                self.assertNotIn(crate, full[key].split(","))
+        mobile_only = self.plan("crates/ardia-mobile/src/lib.rs", "crates/ardia-mobile-store/src/lib.rs")
+        for flag in ("run_linux_portable", "run_linux_os", "run_macos", "run_macos_bundle", "run_windows_lint", "run_windows_tests", "macos_all_tests"):
+            self.assertFalse(mobile_only[flag], flag)
+        self.assertEqual(mobile_only["windows_tests"], "none")
+        self.assertEqual(mobile_only["crates"], [])
 
     def test_only_edited_cfg_items_on_either_side_of_the_git_diff_schedule_their_platform(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(self.planner, "ROOT", Path(directory)):
@@ -1611,7 +1625,7 @@ class ScopeTest(unittest.TestCase):
                 self.assertEqual(changes.get(path, set()), platforms, path)
                 scope = self.planner.plan(self.packages, [path], changes={path: platforms})
                 self.assertEqual(scope["windows_tests"], "all" if "windows" in platforms else "none")
-                self.assertEqual(scope["windows_shards"], [1])
+                self.assertEqual(scope["windows_shards"], [1, 2, 3, 4] if "windows" in platforms else [1])
                 self.assertEqual(scope["run_macos"], "macos" in platforms)
                 self.assertEqual(scope["run_linux_os"], "linux" in platforms)
 

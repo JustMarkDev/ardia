@@ -59,16 +59,16 @@ jobs:
           --drop-prefix windows-app-x64-
           --drop-prefix windows-app-arm64-
           --newest-only core-rs-Windows-
-          --main-only gpui-windows-v3-
-          --newest-only gpui-windows-v3-
-          --main-only gpui-lint-windows-v1-
-          --newest-only gpui-lint-windows-v1-
-          --main-only gpui-win-app-v3-x64-
-          --newest-only gpui-win-app-v3-x64-
-          --main-only gpui-win-app-v3-arm64-
-          --newest-only gpui-win-app-v3-arm64-
+          --drop-prefix gpui-windows-v3-
+          --drop-prefix gpui-lint-windows-v1-
+          --drop-prefix gpui-win-app-v3-x64-
+          --drop-prefix gpui-win-app-v3-arm64-
           --newest-only gpui-win-verify-v1-x64-
           --newest-only gpui-win-verify-v1-arm64-
+          --main-only mobile-core-macos-v1-
+          --newest-only mobile-core-macos-v1-
+          --main-only boringssl-build-v1-
+          --newest-only boringssl-build-v1-
           --drop-prefix gpui-lint-linux-v1-
           --drop-prefix gpui-linux-v3-
           --main-only gpui-macos-v2-

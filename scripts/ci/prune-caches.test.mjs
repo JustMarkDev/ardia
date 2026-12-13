@@ -81,7 +81,7 @@ test("each branch keeps its own newest cache, since main cannot restore a branch
   assert.deepEqual(doomed.map((item) => item.id), [1]);
 });
 
-test("the Caches workflow keeps main's newest x64 and arm64 Windows caches side by side", () => {
+test("the Caches workflow keeps main's newest GitHub-hosted Windows verify caches and drops Blacksmith-hosted Windows prefixes", () => {
   const args = readFileSync(fileURLToPath(new URL("../../.github/workflows/caches.yml", import.meta.url)), "utf8")
     .split("\n")
     .map((line) => line.trim())
@@ -89,21 +89,23 @@ test("the Caches workflow keeps main's newest x64 and arm64 Windows caches side 
     .flatMap((line) => line.split(" | ")[0].split(/\s+/));
   const options = parse(args, {});
   const lock = "e85089d94ed403d59d03aef6a553777d4adaee6d6176a533d25326d2f5e36f68";
-  const keys = [
+  const keptKeys = [
     "gpui-win-verify-v1-x64-6b1ba116",
     "gpui-win-verify-v1-arm64-6b1ba116",
+  ];
+  const droppedKeys = [
     `gpui-win-app-v3-x64-rust-1.100.0-main-${lock}-20261207`,
     `gpui-win-app-v3-arm64-rust-1.100.0-main-${lock}-20261207`,
     `gpui-windows-v3-rust-1.100.0-main-${lock}-20261207`,
     `gpui-lint-windows-v1-rust-1.100.0-main-${lock}-20261207`,
   ];
-  const caches = keys.map((key, index) => cache(index + 1, key, MAIN, `2026-12-07T0${index}:00:00Z`));
-  const doomed = plan({ caches, openPulls: [], newestOnly: options.newestOnly, mainOnly: options.mainOnly, dropPrefixes: options.dropPrefixes });
-  assert.deepEqual(doomed.map((item) => item.key), []);
-  const older = caches.map((item) => ({ ...item, id: item.id + 100, createdAt: item.createdAt.replace("2026-12-07", "2026-12-06") }));
-  const prOnly = caches.map((item) => ({ ...item, id: item.id + 200, key: item.key.replace("-main-", "-pr-7433-"), ref: "refs/pull/7433/merge" })).filter((item) => item.key.includes("-pr-"));
-  const second = plan({ caches: [...caches, ...older, ...prOnly], openPulls: [7433], newestOnly: options.newestOnly, mainOnly: options.mainOnly, dropPrefixes: options.dropPrefixes });
-  assert.deepEqual(second.map((item) => item.id).sort((one, other) => one - other), [...older.map((item) => item.id), ...prOnly.map((item) => item.id)]);
+  const kept = keptKeys.map((key, index) => cache(index + 1, key, MAIN, `2026-12-07T0${index}:00:00Z`));
+  const dropped = droppedKeys.map((key, index) => cache(index + 10, key, MAIN, `2026-12-07T0${index}:00:00Z`));
+  const doomed = plan({ caches: [...kept, ...dropped], openPulls: [], newestOnly: options.newestOnly, mainOnly: options.mainOnly, dropPrefixes: options.dropPrefixes });
+  assert.deepEqual(doomed.map((item) => item.key).sort(), [...droppedKeys].sort());
+  const older = kept.map((item) => ({ ...item, id: item.id + 100, createdAt: item.createdAt.replace("2026-12-07", "2026-12-06") }));
+  const second = plan({ caches: [...kept, ...older], openPulls: [], newestOnly: options.newestOnly, mainOnly: options.mainOnly, dropPrefixes: options.dropPrefixes });
+  assert.deepEqual(second.map((item) => item.id).sort((one, other) => one - other), older.map((item) => item.id));
 });
 
 test("a main-only prefix deletes its caches outside main, open pull requests included, and leaves main's to newest-only", () => {
@@ -218,7 +220,9 @@ test("the Caches workflow prunes far enough under GitHub's free 10 GB that the l
     ["apt-v1-ubuntu-24.04-x86_64-checks-17c55de58b90b140-2026-50", MAIN, 63786843, "2026-12-10T22:21:22Z", "2026-12-11T08:00:50Z"],
     ["robolectric-android-all-2ee15665e07d", MAIN, 867718144, "2026-12-10T22:20:58Z", "2026-12-11T07:55:41Z"],
     ["gpui-win-verify-v1-arm64-6b1ba116bd2f", MAIN, 12079998, "2026-12-07T10:12:06Z", "2026-12-11T07:55:34Z"],
-    ["gradle-phone-ab70c4b32c24-main-af9365f69036", MAIN, 1995760958, "2026-12-10T22:20:53Z", "2026-12-11T07:55:14Z"],
+    ["gradle-phone-ab70c4b32c24-main-af9365f69036", MAIN, 2794970083, "2026-12-10T22:20:53Z", "2026-12-11T07:55:14Z"],
+    ["gpui-macos-v2-27A9275-rust-1.100.0-main-8f2d61033fed-20261210", MAIN, 2250506017, "2026-12-10T22:20:53Z", "2026-12-11T07:55:10Z"],
+    ["xcode-cas-ios-27A9275-2026-12-11", MAIN, 1400000000, "2026-12-10T22:20:53Z", "2026-12-11T07:55:08Z"],
     ["node-cache-Linux-x64-pnpm-210233af1215", MAIN, 205176194, "2026-12-10T22:12:10Z", "2026-12-11T07:55:06Z"],
     ["gpui-win-app-v3-arm64-rust-1.100.0-main-8f2d61033fed-20261210", MAIN, 1061860238, "2026-12-10T00:34:22Z", "2026-12-11T07:54:59Z"],
     ["gpui-win-verify-v1-x64-6b1ba116bd2f", MAIN, 14220337, "2026-12-06T08:53:46Z", "2026-12-11T07:54:55Z"],

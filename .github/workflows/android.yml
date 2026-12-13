@@ -159,9 +159,8 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ steps.gradle-key.outputs.key }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('main-{0}', steps.gradle-key.outputs.day) }}
+          key: ${{ steps.gradle-key.outputs.key }}-main-${{ steps.gradle-key.outputs.day }}
           restore-keys: |
-            ${{ steps.gradle-key.outputs.key }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'main' }}-
             ${{ steps.gradle-key.outputs.key }}-main-
             ${{ steps.gradle-key.outputs.key }}-
             gradle-phone-
@@ -193,13 +192,16 @@ jobs:
           EXPO_PUBLIC_ARDIA_LAB: "true"
           JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2 -Drobolectric.dependency.repo.id=google-maven-central-mirror
         run: ./gradlew -PardiaLab=true --no-daemon --build-cache --parallel :ardia-phone-native:testDebugUnitTest :app:testDebugUnitTest :ardia-design:testDebugUnitTest --continue --console=plain
-      - if: ${{ success() && steps.gradle.outputs.cache-hit != 'true' && (github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(steps.gradle.outputs.cache-matched-key, format('{0}-', steps.gradle-key.outputs.key)))) }}
+      - name: Trim volatile Gradle files before cache save
+        if: ${{ success() && steps.gradle.outputs.cache-hit != 'true' && github.event_name == 'push' }}
+        run: rm -rf ~/.gradle/caches/*/fileHashes ~/.gradle/caches/*/file-access.bin ~/.gradle/caches/journal-1 ~/.gradle/caches/modules-2/modules-2.lock ~/.gradle/caches/modules-2/gc.properties
+      - if: ${{ success() && steps.gradle.outputs.cache-hit != 'true' && github.event_name == 'push' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ steps.gradle-key.outputs.key }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('main-{0}', steps.gradle-key.outputs.day) }}
+          key: ${{ steps.gradle-key.outputs.key }}-main-${{ steps.gradle-key.outputs.day }}
       - if: ${{ !cancelled() && steps.robolectric.outputs.cache-hit != 'true' && github.event_name == 'push' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

@@ -216,6 +216,17 @@ jobs:
           else
             echo "::notice::Windows GPUI skips the release build, smoke test and installer: this pull request changes no Windows packaging, platform, engine or dependency file. Main and the full-ci label run the full Windows build."
           fi
+      - name: Exclude the workspace from Windows Defender
+        if: env.PACKAGE_BUILD == 'true'
+        shell: pwsh
+        run: |
+          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:CARGO_HOME, $env:RUSTUP_HOME, $env:CARGO_TARGET_DIR, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
+          $processes = @("git.exe", "tar.exe", "zstd.exe", "cargo.exe", "rustc.exe", "rustup.exe", "rustdoc.exe", "clippy-driver.exe", "build-script-build.exe", "lld-link.exe", "link.exe", "cl.exe")
+          try {
+            Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
+          } catch {
+            Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
+          }
       - name: Line endings as committed
         if: env.PACKAGE_BUILD == 'true'
         shell: bash
@@ -471,6 +482,17 @@ jobs:
         shell: bash
         run: |
           echo "::notice::Windows GPUI (arm64) skips pull requests without the full-ci label. Main, releases and the full-ci label build Windows Arm64."
+      - name: Exclude the workspace from Windows Defender
+        if: env.PACKAGE_BUILD == 'true'
+        shell: pwsh
+        run: |
+          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:CARGO_HOME, $env:RUSTUP_HOME, $env:CARGO_TARGET_DIR, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
+          $processes = @("git.exe", "tar.exe", "zstd.exe", "cargo.exe", "rustc.exe", "rustup.exe", "rustdoc.exe", "clippy-driver.exe", "build-script-build.exe", "lld-link.exe", "link.exe", "cl.exe")
+          try {
+            Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
+          } catch {
+            Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
+          }
       - name: Line endings as committed
         if: env.PACKAGE_BUILD == 'true'
         shell: bash

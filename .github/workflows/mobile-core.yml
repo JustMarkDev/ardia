@@ -15,6 +15,7 @@ on:
       - "crates/ardia-content-rules/**"
       - "crates/ardia-sync-merge/**"
       - "crates/ardia-uniffi-bindgen/**"
+      - "packages/core-rs/Cargo.toml"
       - "packages/core-rs/crates/ardia-ffi/**"
       - "packages/core-rs/crates/ardia-import-ffi/**"
       - "packages/core-rs/crates/ardia-import-core/**"
@@ -68,35 +69,141 @@ jobs:
             const vouch = require(`${process.env.GITHUB_WORKSPACE}/.github/vouch/vouch.cjs`);
             await vouch.gate({ github, context, core });
 
-  rust:
+  changes:
+    name: Mobile core check scope
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    name: Format, lint, test and deny
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      rust: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.rust == 'true' }}
+      xcframework: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.xcframework == 'true' }}
+      android: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.android == 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: github.event_name == 'push'
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - id: filter
+        if: github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || github.event.pull_request.changed_files < 3000)
+        continue-on-error: true
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d
+        with:
+          filters: |
+            rust:
+              - "packages/core/src/tlds.ts"
+              - "packages/core/src/bangList.json"
+              - "crates/ardia-mobile/**"
+              - "crates/ardia-mobile-store/**"
+              - "crates/ardia-mobile-sync/**"
+              - "crates/ardia-omnibox/**"
+              - "crates/ardia-content-rules/**"
+              - "crates/ardia-sync-merge/**"
+              - "crates/ardia-uniffi-bindgen/**"
+              - "packages/core-rs/Cargo.toml"
+              - "packages/core-rs/crates/ardia-ffi/**"
+              - "packages/core-rs/crates/ardia-import-ffi/**"
+              - "packages/core-rs/crates/ardia-import-core/**"
+              - "packages/core-rs/crates/ardia-sync-core/**"
+              - "packages/core-rs/crates/ardia-crypto/**"
+              - "scripts/security/hostile-inputs.mjs"
+              - "Cargo.toml"
+              - "Cargo.lock"
+              - "deny.toml"
+              - "rust-toolchain.toml"
+              - ".github/workflows/mobile-core.yml"
+            xcframework:
+              - "apps/iphone/**"
+              - "packages/mobile-core/Package.swift"
+              - "packages/mobile-core/Package.resolved"
+              - "packages/mobile-core/Sources/**"
+              - "packages/mobile-core/Tests/**"
+              - "scripts/mobile/build-core.sh"
+              - "packages/core/src/tlds.ts"
+              - "packages/core/src/bangList.json"
+              - "crates/ardia-mobile/**"
+              - "crates/ardia-mobile-store/**"
+              - "crates/ardia-mobile-sync/**"
+              - "crates/ardia-omnibox/**"
+              - "crates/ardia-content-rules/**"
+              - "crates/ardia-sync-merge/**"
+              - "crates/ardia-uniffi-bindgen/**"
+              - "packages/core-rs/Cargo.toml"
+              - "packages/core-rs/crates/ardia-ffi/**"
+              - "packages/core-rs/crates/ardia-import-ffi/**"
+              - "packages/core-rs/crates/ardia-import-core/**"
+              - "packages/core-rs/crates/ardia-sync-core/**"
+              - "packages/core-rs/crates/ardia-crypto/**"
+              - "scripts/security/hostile-inputs.mjs"
+              - "Cargo.toml"
+              - "Cargo.lock"
+              - "rust-toolchain.toml"
+              - ".github/workflows/mobile-core.yml"
+            android:
+              - "apps/android/**"
+              - "packages/mobile-core/android/**"
+              - "scripts/mobile/build-android-core.sh"
+              - "packages/core/src/tlds.ts"
+              - "packages/core/src/bangList.json"
+              - "crates/ardia-mobile/**"
+              - "crates/ardia-mobile-store/**"
+              - "crates/ardia-mobile-sync/**"
+              - "crates/ardia-omnibox/**"
+              - "crates/ardia-content-rules/**"
+              - "crates/ardia-sync-merge/**"
+              - "crates/ardia-uniffi-bindgen/**"
+              - "packages/core-rs/Cargo.toml"
+              - "packages/core-rs/crates/ardia-ffi/**"
+              - "packages/core-rs/crates/ardia-import-ffi/**"
+              - "packages/core-rs/crates/ardia-import-core/**"
+              - "packages/core-rs/crates/ardia-sync-core/**"
+              - "packages/core-rs/crates/ardia-crypto/**"
+              - "scripts/security/hostile-inputs.mjs"
+              - "Cargo.toml"
+              - "Cargo.lock"
+              - "rust-toolchain.toml"
+              - ".github/workflows/mobile-core.yml"
+
+  rust:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.rust == 'true' }}
+    name: Format, lint, test and deny
+    runs-on: blacksmith-16vcpu-ubuntu-2404
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     defaults:
       run:
         shell: bash
     steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - uses: ./.github/actions/tune-runner
+      - id: env
+        uses: ./.github/actions/rust-env
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            target
-          key: mobile-core-linux-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: mobile-core-linux-
-      - name: Toolchain
-        run: scripts/ci/rustup.sh toolchain install && rustc --version && cargo --version
+          cache_prefix: mobile-core-linux-v1
+          lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          components: clippy rustfmt
+          nextest: "true"
+          use_lld: "true"
       - name: Format
         run: cargo fmt --check $MOBILE_CRATES
       - name: Clippy
         run: cargo clippy --locked --all-targets $MOBILE_CRATES -- -D warnings
       - name: Test
-        run: cargo test --locked $MOBILE_CRATES
+        run: |
+          cargo nextest run --locked $MOBILE_CRATES
+          cargo test --locked --doc $MOBILE_CRATES
       - name: Install cargo-deny
         env:
           DENY_VERSION: 0.22.2
@@ -115,10 +222,16 @@ jobs:
           for manifest in crates/ardia-mobile/Cargo.toml crates/ardia-uniffi-bindgen/Cargo.toml; do
             cargo deny --manifest-path "$manifest" --exclude-dev check advisories bans licenses sources
           done
+      - uses: ./.github/actions/rust-cache-save
+        with:
+          key_prefix: ${{ steps.env.outputs.key_prefix }}
+          lock: ${{ steps.env.outputs.lock }}
+          save: ${{ steps.env.outputs.save }}
+          main_scope: ${{ steps.env.outputs.main_scope }}
 
   xcframework:
-    needs: gate
-    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.xcframework == 'true' }}
     name: XCFramework and Swift package
     runs-on: blacksmith-6vcpu-macos-27
     env:
@@ -128,19 +241,19 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - id: env
+        uses: ./.github/actions/rust-env
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            target
-          key: mobile-core-macos-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: mobile-core-macos-
-      - name: Toolchain
-        run: scripts/ci/rustup.sh toolchain install && scripts/ci/rustup.sh target add aarch64-apple-ios aarch64-apple-ios-sim && rustc --version
+          cache_prefix: mobile-core-macos-v1
+          lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          target: aarch64-apple-ios
+      - name: Simulator Rust target
+        run: scripts/ci/rustup.sh target add aarch64-apple-ios-sim
       - name: Build the XCFramework
         run: scripts/mobile/build-core.sh --force
       - name: The build leaves tracked files unchanged
@@ -158,26 +271,78 @@ jobs:
         run: |
           swift test --package-path apps/iphone/ArdiaUI
           xcodebuild build -project apps/iphone/Ardia.xcodeproj -scheme Ardia SWIFT_SUPPRESS_WARNINGS=NO -configuration Release -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO -derivedDataPath "$RUNNER_TEMP/iphone" -quiet
+      - uses: ./.github/actions/rust-cache-save
+        with:
+          key_prefix: ${{ steps.env.outputs.key_prefix }}
+          lock: ${{ steps.env.outputs.lock }}
+          save: ${{ steps.env.outputs.save }}
+          main_scope: ${{ steps.env.outputs.main_scope }}
 
   android:
-    needs: gate
-    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.android == 'true' }}
     name: Android app and Rust bindings
-    runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    runs-on: blacksmith-16vcpu-ubuntu-2404
+    timeout-minutes: 40
     steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/tune-runner
+        with:
+          eatmydata: "true"
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
         with:
           distribution: temurin
           java-version: 17
-      - name: Install the Android SDK and Rust toolchain
+      - id: env
+        uses: ./.github/actions/rust-env
+        with:
+          cache_prefix: mobile-core-android-v1
+          lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          target: aarch64-linux-android
+      - id: gradle
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: mobile-core-gradle-v1-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/**/*.gradle*', 'packages/mobile-core/android/**/*.gradle*', 'packages/mobile-core/android/core.properties') }}-${{ github.sha }}
+          restore-keys: |
+            mobile-core-gradle-v1-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/**/*.gradle*', 'packages/mobile-core/android/**/*.gradle*', 'packages/mobile-core/android/core.properties') }}-
+            mobile-core-gradle-v1-
+      - name: Install the Android SDK and Rust Android targets
         run: |
+          set -euo pipefail
           ndk="$(sed -n 's/^ndkVersion=//p' packages/mobile-core/android/core.properties)"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platforms;android-37.0" "build-tools;37.0.0" "ndk;$ndk"
-          scripts/ci/rustup.sh toolchain install
+          scripts/ci/rustup.sh target add x86_64-linux-android &
+          rust_pid=$!
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          missing=()
+          for pkg in "platforms;android-36" "platforms;android-37.0" "build-tools;37.0.0" "ndk;$ndk"; do
+            dir="$sdk/${pkg//;//}"
+            [ -f "$dir/package.xml" ] || missing+=("$pkg")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            { yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true; }
+            "$sdk/cmdline-tools/latest/bin/sdkmanager" "${missing[@]}" >/dev/null
+          fi
+          wait "$rust_pid"
       - name: Build the app and test the bindings
         working-directory: apps/android
-        run: ./gradlew --no-daemon --max-workers=2 -PardiaBuildRoot="$RUNNER_TEMP/android" :app:assembleDebug :app:testDebugUnitTest :ardia-mobile:testDebugUnitTest
+        run: ./gradlew --no-daemon --build-cache --parallel -PardiaBuildRoot="$RUNNER_TEMP/android" :app:assembleDebug :app:testDebugUnitTest :ardia-mobile:testDebugUnitTest
+      - if: ${{ !cancelled() && steps.gradle.outputs.cache-hit != 'true' && github.event_name == 'push' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: mobile-core-gradle-v1-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/**/*.gradle*', 'packages/mobile-core/android/**/*.gradle*', 'packages/mobile-core/android/core.properties') }}-${{ github.sha }}
+      - uses: ./.github/actions/rust-cache-save
+        with:
+          key_prefix: ${{ steps.env.outputs.key_prefix }}
+          lock: ${{ steps.env.outputs.lock }}
+          save: ${{ steps.env.outputs.save }}
+          main_scope: ${{ steps.env.outputs.main_scope }}
