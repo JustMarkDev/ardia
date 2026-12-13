@@ -89,6 +89,10 @@ pub fn profile_scope(sync_id: &str) -> String {
     format!("p:{sync_id}")
 }
 
+pub fn history_scope(sync_id: &str) -> String {
+    format!("p:{sync_id}:h")
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EngineStatus {
     pub state: SyncState,
@@ -1736,6 +1740,7 @@ impl SyncEngine {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+        let split_history = vault.is_relay();
         for (profile_id, link) in links_now {
             let profile = ProfileId::new(profile_id.as_str());
             let exists = view.member(&profile);
@@ -1759,7 +1764,13 @@ impl SyncEngine {
             if let Some(touched) = prepared {
                 inner.writer.owe(&scope, touched);
             }
-            let mut list = adapters::profile_adapters(&cx, &profile, retire, force_passwords);
+            let mut list = adapters::profile_adapters_with_history(
+                &cx,
+                &profile,
+                retire,
+                force_passwords,
+                !split_history,
+            );
             self.sync_one(&mut inner, &scope, vault, device, &mut list, Some(&view))?;
             drop(list);
             pending += inner.scopes.get(&scope).map_or(0, |s| s.pending);
@@ -1775,6 +1786,30 @@ impl SyncEngine {
                 adapters::extensions::reconcile(&cx, &profile, &visible);
                 view.refresh();
             }
+            if split_history
+                && !retire
+                && !self.quitting.load(Ordering::Acquire)
+                && cx.type_synced("history", &profile)
+            {
+                let h_scope = history_scope(&link.sync_id);
+                inner
+                    .scopes
+                    .entry(h_scope.clone())
+                    .or_insert_with(|| links::scope_for_link(&link));
+                let h_cx = self.context(&inner, device, Some(&view));
+                let mut h_list = adapters::history_adapters(&h_cx, &profile);
+                if !h_list.is_empty() {
+                    self.sync_one(
+                        &mut inner,
+                        &h_scope,
+                        vault,
+                        device,
+                        &mut h_list,
+                        Some(&view),
+                    )?;
+                    pending += inner.scopes.get(&h_scope).map_or(0, |s| s.pending);
+                }
+            }
             if retire {
                 let mut doc = inner.doc.lock();
                 if let Some(link) = doc.profiles.get_mut(&profile_id) {
@@ -1787,6 +1822,7 @@ impl SyncEngine {
                     }
                     drop(doc);
                     inner.scopes.shift_remove(&scope);
+                    inner.scopes.shift_remove(&history_scope(&link.sync_id));
                 }
             }
         }

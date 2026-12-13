@@ -1638,6 +1638,131 @@ fn an_edit_made_while_a_cycle_runs_gets_its_own_follow_up() {
 
 #[cfg(unix)]
 #[test]
+fn folder_chain_keeps_history_in_profile_scope() {
+    let dir = TempDir::new().unwrap();
+    let folder = dir.path().to_string_lossy().into_owned();
+    let a = mac("Folder Mac");
+    a.engine.turn_on(&folder).expect("turn_on");
+    let now = ardia_state::store::now_ms();
+    a.store
+        .dispatch(Action::ReplaceHistory {
+            profile: ProfileId::new("default"),
+            entries: vec![ardia_state::history::HistoryEntry {
+                url: "https://ardia.dev/folder-history".into(),
+                title: "Folder History".into(),
+                favicon: None,
+                visits: 1,
+                last_visit: now,
+                visit_times: vec![now],
+            }],
+        })
+        .unwrap();
+    a.cycles(2);
+
+    let sync_id = a.engine.doc.lock().profiles["default"].sync_id.clone();
+    let prof_scope = super::profile_scope(&sync_id);
+    let hist_scope = super::history_scope(&sync_id);
+    let inner = a.engine.inner.lock();
+    let prof = inner.scopes.get(&prof_scope).expect("profile scope");
+    assert!(
+        prof.records
+            .contains_key("h:https://ardia.dev/folder-history"),
+        "folder chains must keep history inside p:<id>"
+    );
+    assert!(
+        !inner.scopes.contains_key(&hist_scope),
+        "folder chains must not create p:<id>:h"
+    );
+    drop(inner);
+    a.engine.stop(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn relay_chain_splits_history_into_dedicated_history_scope() {
+    let Ok(url) = std::env::var("ARDIA_TEST_RELAY_URL") else {
+        return;
+    };
+    let loc = ardia_state::sync_api::relay_location(&url);
+    let a = mac("Relay Mac A");
+    let b = mac("Relay Mac B");
+
+    a.engine.turn_on(&loc).expect("turn_on");
+    let _tab = add_tab(&a, "https://ardia.dev/live-tab");
+    let now = ardia_state::store::now_ms();
+    a.store
+        .dispatch(Action::ReplaceHistory {
+            profile: ProfileId::new("default"),
+            entries: vec![ardia_state::history::HistoryEntry {
+                url: "https://ardia.dev/relay-history".into(),
+                title: "Relay History".into(),
+                favicon: None,
+                visits: 1,
+                last_visit: now,
+                visit_times: vec![now],
+            }],
+        })
+        .unwrap();
+    a.cycles(2);
+
+    let sync_id = a.engine.doc.lock().profiles["default"].sync_id.clone();
+    let prof_scope = super::profile_scope(&sync_id);
+    let hist_scope = super::history_scope(&sync_id);
+    {
+        let inner = a.engine.inner.lock();
+        let prof = inner.scopes.get(&prof_scope).expect("profile scope");
+        assert!(
+            !prof.records.keys().any(|k| k.starts_with("h:")),
+            "relay chain p:<id> must not carry history records"
+        );
+        let hist = inner.scopes.get(&hist_scope).expect("history scope");
+        assert!(
+            hist.records
+                .contains_key("h:https://ardia.dev/relay-history"),
+            "relay chain must store history in p:<id>:h"
+        );
+    }
+
+    b.store
+        .dispatch(Action::ReplaceHistory {
+            profile: ProfileId::new("default"),
+            entries: Vec::new(),
+        })
+        .unwrap();
+    b.engine
+        .enter_phrase(&loc, &a.words())
+        .expect("enter_phrase");
+    b.cycles(3);
+
+    {
+        let b_sync_id = b.engine.doc.lock().profiles["default"].sync_id.clone();
+        let inner = b.engine.inner.lock();
+        let b_prof = inner
+            .scopes
+            .get(&super::profile_scope(&b_sync_id))
+            .expect("B profile scope");
+        assert!(
+            !b_prof.records.keys().any(|k| k.starts_with("h:")),
+            "Device B p:<id> must stay free of history records"
+        );
+        let b_hist = inner
+            .scopes
+            .get(&super::history_scope(&b_sync_id))
+            .expect("B history scope");
+        assert!(
+            b_hist
+                .records
+                .contains_key("h:https://ardia.dev/relay-history"),
+            "Device B must sync history from p:<id>:h"
+        );
+    }
+
+    b.engine.stop(false);
+    a.engine.stop(false);
+}
+
+#[cfg(unix)]
+#[test]
 fn relay_two_devices_sync_instantly_over_live_relay() {
     let Ok(url) = std::env::var("ARDIA_TEST_RELAY_URL") else {
         return;

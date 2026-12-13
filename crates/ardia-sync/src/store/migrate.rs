@@ -11,6 +11,7 @@ use ardia_telemetry::{Consent, counts};
 use base64::Engine;
 use serde_json::{Map, Value, json};
 
+use super::super::{APP_SCOPE, history_scope, profile_scope};
 use super::durable::{Barrier, Durable, MAX_READ, flush_dir_barrier, write_atomic};
 use super::model::{
     CommitError, Effect, Generation, HeadId, OpenError, Scopes, Txn, new_setup, new_sgen,
@@ -26,7 +27,6 @@ pub const MIGRATIONS: &str = "sync_store_migrations";
 pub const MIGRATION_FAILURES: &str = "sync_store_migration_failures";
 pub const MIGRATION_OVERSIZED: &str = "sync_store_migration_oversized";
 pub const MAX_LEGACY_JOURNAL: u64 = 1_000_000_000;
-const APP_SCOPE: &str = "app";
 const LOCAL_FILE_ID: &str = "state";
 const CHECKPOINT_VERSION: u64 = 1;
 const PART_VERSION: u64 = 1;
@@ -521,13 +521,13 @@ fn each_part(
     Ok(decrypted)
 }
 
-fn profile_scope(sync_id: &str) -> String {
-    format!("p:{sync_id}")
-}
-
 fn live_scopes(doc: &SyncDoc) -> HashSet<String> {
     std::iter::once(APP_SCOPE.to_owned())
-        .chain(doc.profiles.values().map(|l| profile_scope(&l.sync_id)))
+        .chain(
+            doc.profiles
+                .values()
+                .flat_map(|l| [profile_scope(&l.sync_id), history_scope(&l.sync_id)]),
+        )
         .collect()
 }
 
@@ -774,10 +774,9 @@ pub fn enabled_generation(
     let mut sgens = BTreeMap::new();
     let names: Vec<String> = scopes.keys().cloned().collect();
     for name in &names {
-        let link = doc
-            .profiles
-            .values_mut()
-            .find(|link| profile_scope(&link.sync_id) == *name);
+        let link = doc.profiles.values_mut().find(|link| {
+            profile_scope(&link.sync_id) == *name || history_scope(&link.sync_id) == *name
+        });
         let sgen = match link {
             Some(link) => {
                 let named = link

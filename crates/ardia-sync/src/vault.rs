@@ -306,6 +306,10 @@ impl Vault {
         }
     }
 
+    pub(super) fn is_relay(&self) -> bool {
+        self.relay.is_some()
+    }
+
     fn relay_link(&self) -> Result<Option<&Arc<Relay>>, RelayError> {
         match &self.relay {
             None => Ok(None),

@@ -43,14 +43,16 @@ pub fn links_are_whole(head: &Head) -> Result<(), Broken> {
         .doc
         .profiles
         .values()
-        .map(|link| {
-            (
-                format!("p:{}", link.sync_id),
-                link.extra
-                    .get("scopeGen")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_owned),
-            )
+        .flat_map(|link| {
+            let sgen = link
+                .extra
+                .get("scopeGen")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned);
+            [
+                (format!("p:{}", link.sync_id), sgen.clone()),
+                (format!("p:{}:h", link.sync_id), sgen),
+            ]
         })
         .collect();
     for (scope, sgen) in &wanted {

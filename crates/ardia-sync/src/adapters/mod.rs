@@ -489,20 +489,38 @@ pub fn profile_adapters(
     retiring: bool,
     force_passwords: bool,
 ) -> Vec<Box<dyn Adapter>> {
+    profile_adapters_with_history(cx, profile, retiring, force_passwords, true)
+}
+
+pub fn profile_adapters_with_history(
+    cx: &CycleContext,
+    profile: &ProfileId,
+    retiring: bool,
+    force_passwords: bool,
+    include_history: bool,
+) -> Vec<Box<dyn Adapter>> {
     if retiring {
         return vec![Box::new(tabs::DeviceTabsAdapter::new(cx, profile, true))];
     }
     refreshing(
         cx,
         Some(profile),
-        profile_adapter_list(cx, profile, force_passwords),
+        profile_adapter_list(cx, profile, force_passwords, include_history),
     )
+}
+
+pub fn history_adapters(cx: &CycleContext, profile: &ProfileId) -> Vec<Box<dyn Adapter>> {
+    if !cx.type_synced("history", profile) {
+        return Vec::new();
+    }
+    refreshing(cx, Some(profile), vec![history::adapter(cx, profile)])
 }
 
 fn profile_adapter_list(
     cx: &CycleContext,
     profile: &ProfileId,
     force_passwords: bool,
+    include_history: bool,
 ) -> Vec<Box<dyn Adapter>> {
     let mut list: Vec<Box<dyn Adapter>> = Vec::new();
     list.extend(pinned::adapters(
@@ -513,7 +531,7 @@ fn profile_adapter_list(
     if cx.type_synced("bookmarks", profile) {
         list.push(bookmarks::adapter(cx, profile));
     }
-    if cx.type_synced("history", profile) {
+    if include_history && cx.type_synced("history", profile) {
         list.push(history::adapter(cx, profile));
     }
     list.push(Box::new(InTodaysNames(tabs::DeviceTabsAdapter::new(
