@@ -19,13 +19,16 @@ GH_TOKEN (actions: read) and GITHUB_REPOSITORY come from the job. Downloads foll
 
 import argparse
 import concurrent.futures
+import errno
+import http.client
 import json
 import os
 import pathlib
-import shutil
+import random
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -40,8 +43,97 @@ MAX_CANDIDATES = 100
 CHUNK = 64 << 20
 STREAMS_PER_FILE = 6
 PARALLEL_PARTS = 4
+API_ATTEMPTS = 5
+BLOB_SIZE_ATTEMPTS = 5
+RANGE_ATTEMPTS = 8
+UNRANGED_ATTEMPTS = 6
+BACKOFF_BASE = 0.5
+BACKOFF_CAP = 30.0
+URL_REFRESH_AFTER_ERRORS = 2
+RETRYABLE_HTTP_CODES = {408, 429}
+LOCAL_FS_ERRNOS = {errno.ENOSPC, errno.EBADF, errno.EROFS, errno.EACCES, errno.EPERM}
+TRANSIENT_ERRORS = (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError)
+SLEEP = time.sleep
+UNIFORM = random.uniform
 _runs = {}
 PART_DIRS = {"overlay": "overlay", "out": "out", "listing": "listing"}
+
+
+def is_retryable_http(code):
+    return (500 <= code < 600) or code in RETRYABLE_HTTP_CODES
+
+
+def is_local_fs_error(error):
+    return isinstance(error, OSError) and error.errno in LOCAL_FS_ERRNOS
+
+
+def close_quietly(response):
+    close = getattr(response, "close", None)
+    if close is not None:
+        try:
+            close()
+        except Exception:
+            pass
+
+
+def retry_after_seconds(headers):
+    if not headers:
+        return None
+    raw = headers.get("Retry-After")
+    if raw is None:
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return min(value, BACKOFF_CAP) if value >= 0 else None
+
+
+def backoff_delay(attempt, retry_after=None, uniform=None):
+    capped = min(BACKOFF_CAP, BACKOFF_BASE * (2 ** attempt))
+    sampler = UNIFORM if uniform is None else uniform
+    jittered = sampler(capped * 0.5, capped)
+    if retry_after is not None:
+        return max(jittered, min(retry_after, BACKOFF_CAP))
+    return jittered
+
+
+def log_retry(label, attempt, max_attempts, reason, delay):
+    print(f"artifact_store: retry {attempt + 1}/{max_attempts - 1} for {label} after {reason} (sleep {delay:.2f}s)",
+          file=sys.stderr)
+
+
+def classify_api_error(error, attempt, max_attempts):
+    if isinstance(error, urllib.error.HTTPError):
+        headers = error.headers
+        code = error.code
+        close_quietly(error)
+        if not is_retryable_http(code) or attempt == max_attempts - 1:
+            return None
+        return f"HTTP {code}", retry_after_seconds(headers)
+    if is_local_fs_error(error) or attempt == max_attempts - 1:
+        return None
+    return type(error).__name__, None
+
+
+def classify_signed_url_error(url, generation, error, attempt, max_attempts):
+    if isinstance(error, urllib.error.HTTPError):
+        headers = error.headers
+        code = error.code
+        close_quietly(error)
+        if code in (401, 403):
+            url.expire(generation)
+            if attempt == max_attempts - 1:
+                return None
+            return f"HTTP {code}", None
+        if is_retryable_http(code) and attempt < max_attempts - 1:
+            url.note_failure(generation)
+            return f"HTTP {code}", retry_after_seconds(headers)
+        return None
+    if is_local_fs_error(error) or attempt == max_attempts - 1:
+        return None
+    url.note_failure(generation)
+    return type(error).__name__, None
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -56,20 +148,23 @@ def token():
     return value
 
 
-def api(path):
+def api(path, sleep=None, uniform=None):
+    wait = SLEEP if sleep is None else sleep
     request = urllib.request.Request(f"{API}{path}", headers={
         "Authorization": f"Bearer {token()}", "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28"})
-    for attempt in range(4):
+    for attempt in range(API_ATTEMPTS):
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
                 return json.load(response)
-        except urllib.error.HTTPError as error:
-            if error.code < 500 or attempt == 3:
+        except TRANSIENT_ERRORS as error:
+            outcome = classify_api_error(error, attempt, API_ATTEMPTS)
+            if outcome is None:
                 raise
-        except urllib.error.URLError:
-            if attempt == 3:
-                raise
+            reason, retry_after = outcome
+        delay = backoff_delay(attempt, retry_after=retry_after, uniform=uniform)
+        log_retry(f"api {path}", attempt, API_ATTEMPTS, reason, delay)
+        wait(delay)
 
 
 def trusted(run, branch):
@@ -105,88 +200,161 @@ class SignedUrl:
         self.lock = threading.Lock()
         self.value = None
         self.generation = 0
+        self.failures = 0
 
     def get(self):
         with self.lock:
             if self.value is None:
                 self.value = redirect_location(self.artifact)
                 self.generation += 1
+                self.failures = 0
             return self.value, self.generation
 
     def expire(self, generation):
         with self.lock:
             if generation == self.generation:
                 self.value = None
+                self.failures = 0
+
+    def note_failure(self, generation):
+        with self.lock:
+            if generation == self.generation and self.value is not None:
+                self.failures += 1
+                if self.failures >= URL_REFRESH_AFTER_ERRORS:
+                    self.value = None
+                    self.failures = 0
+                    return True
+            return False
 
 
-def redirect_location(artifact):
+def redirect_location(artifact, sleep=None, uniform=None):
+    wait = SLEEP if sleep is None else sleep
     opener = urllib.request.build_opener(NoRedirect)
     request = urllib.request.Request(f"{API}/repos/{REPO}/actions/artifacts/{artifact['id']}/zip", headers={
         "Authorization": f"Bearer {token()}", "Accept": "application/vnd.github+json"})
-    try:
-        opener.open(request, timeout=60)
-        sys.exit(f"artifact_store: {artifact['name']} answered without a redirect")
-    except urllib.error.HTTPError as error:
-        if error.code not in (301, 302, 303, 307, 308):
-            raise
-        return error.headers["Location"]
+    for attempt in range(API_ATTEMPTS):
+        try:
+            response = opener.open(request, timeout=60)
+            close_quietly(response)
+            sys.exit(f"artifact_store: {artifact['name']} answered without a redirect")
+        except TRANSIENT_ERRORS as error:
+            if isinstance(error, urllib.error.HTTPError) and error.code in (301, 302, 303, 307, 308):
+                location = error.headers.get("Location") if error.headers else None
+                close_quietly(error)
+                if not location:
+                    sys.exit(f"artifact_store: {artifact['name']} redirected without a Location header")
+                return location
+            outcome = classify_api_error(error, attempt, API_ATTEMPTS)
+            if outcome is None:
+                raise
+            reason, retry_after = outcome
+        delay = backoff_delay(attempt, retry_after=retry_after, uniform=uniform)
+        log_retry(f"redirect {artifact['name']}", attempt, API_ATTEMPTS, reason, delay)
+        wait(delay)
 
 
-def blob_size(url):
-    for attempt in range(4):
+def blob_size(url, sleep=None, uniform=None):
+    wait = SLEEP if sleep is None else sleep
+    for attempt in range(BLOB_SIZE_ATTEMPTS):
         location, generation = url.get()
         request = urllib.request.Request(location, headers={"Range": "bytes=0-0"})
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
                 total = (response.headers.get("Content-Range") or "").rpartition("/")[2]
                 return int(total) if response.status == 206 and total.isdigit() else None
-        except urllib.error.HTTPError as error:
-            if error.code not in (401, 403) or attempt == 3:
+        except TRANSIENT_ERRORS as error:
+            outcome = classify_signed_url_error(url, generation, error, attempt, BLOB_SIZE_ATTEMPTS)
+            if outcome is None:
                 raise
-            url.expire(generation)
+            reason, retry_after = outcome
+        delay = backoff_delay(attempt, retry_after=retry_after, uniform=uniform)
+        log_retry("blob_size", attempt, BLOB_SIZE_ATTEMPTS, reason, delay)
+        wait(delay)
 
 
-def fetch_range(url, fd, start, end):
-    for attempt in range(6):
+def fetch_range(url, fd, start, end, sleep=None, uniform=None):
+    wait = SLEEP if sleep is None else sleep
+    offset = start
+    for attempt in range(RANGE_ATTEMPTS):
         location, generation = url.get()
         try:
-            request = urllib.request.Request(location, headers={"Range": f"bytes={start}-{end}"})
+            request = urllib.request.Request(location, headers={"Range": f"bytes={offset}-{end}"})
             with urllib.request.urlopen(request, timeout=120) as response:
-                offset = start
+                status = getattr(response, "status", 206)
+                if status != 206:
+                    raise IOError(f"unexpected status {status} for range {offset}-{end}")
+                headers = getattr(response, "headers", None)
+                content_range = headers.get("Content-Range") if headers else None
+                if content_range and not content_range.startswith(f"bytes {offset}-{end}/"):
+                    raise IOError(f"unexpected Content-Range {content_range!r} for range {offset}-{end}")
                 while True:
                     block = response.read(1 << 22)
                     if not block:
                         break
-                    os.pwrite(fd, block, offset)
-                    offset += len(block)
+                    remaining = end + 1 - offset
+                    if len(block) > remaining:
+                        raise IOError(f"overlong read for range {start}-{end}")
+                    view = memoryview(block)
+                    while view:
+                        written = os.pwrite(fd, view, offset)
+                        if written <= 0:
+                            raise IOError("short pwrite")
+                        offset += written
+                        view = view[written:]
             if offset != end + 1:
                 raise IOError(f"short read: {offset - start} of {end + 1 - start} bytes")
             return
-        except urllib.error.HTTPError as error:
-            if error.code in (401, 403):
-                url.expire(generation)
-            elif error.code < 500 or attempt == 5:
+        except TRANSIENT_ERRORS as error:
+            outcome = classify_signed_url_error(url, generation, error, attempt, RANGE_ATTEMPTS)
+            if outcome is None:
                 raise
-            if attempt == 5:
-                raise
-        except (urllib.error.URLError, IOError, TimeoutError):
-            if attempt == 5:
-                raise
+            reason, retry_after = outcome
+        delay = backoff_delay(attempt, retry_after=retry_after, uniform=uniform)
+        log_retry(f"range {start}-{end} (at {offset})", attempt, RANGE_ATTEMPTS, reason, delay)
+        wait(delay)
 
 
-def ranged_download(url, tmp):
-    size = blob_size(url)
+def download_unranged(url, tmp, sleep=None, uniform=None):
+    wait = SLEEP if sleep is None else sleep
+    for attempt in range(UNRANGED_ATTEMPTS):
+        location, generation = url.get()
+        tmp.seek(0)
+        tmp.truncate(0)
+        try:
+            with urllib.request.urlopen(location, timeout=120) as response:
+                expected_header = response.headers.get("Content-Length") if response.headers else None
+                expected = int(expected_header) if expected_header and expected_header.isdigit() else None
+                written = 0
+                while True:
+                    block = response.read(1 << 22)
+                    if not block:
+                        break
+                    tmp.write(block)
+                    written += len(block)
+            if expected is not None and written != expected:
+                raise IOError(f"short read: {written} of {expected} bytes")
+            tmp.flush()
+            return
+        except TRANSIENT_ERRORS as error:
+            outcome = classify_signed_url_error(url, generation, error, attempt, UNRANGED_ATTEMPTS)
+            if outcome is None:
+                raise
+            reason, retry_after = outcome
+        delay = backoff_delay(attempt, retry_after=retry_after, uniform=uniform)
+        log_retry("download_unranged", attempt, UNRANGED_ATTEMPTS, reason, delay)
+        wait(delay)
+
+
+def ranged_download(url, tmp, sleep=None, uniform=None):
+    size = blob_size(url, sleep=sleep, uniform=uniform)
     if size is None:
-        location, _ = url.get()
-        with urllib.request.urlopen(location, timeout=120) as response:
-            shutil.copyfileobj(response, tmp, 1 << 22)
-        tmp.flush()
+        download_unranged(url, tmp, sleep=sleep, uniform=uniform)
         return
     tmp.truncate(size)
     tmp.flush()
     spans = [(start, min(start + CHUNK, size) - 1) for start in range(0, size, CHUNK)]
     with concurrent.futures.ThreadPoolExecutor(max_workers=STREAMS_PER_FILE) as pool:
-        for future in [pool.submit(fetch_range, url, tmp.fileno(), a, b) for a, b in spans]:
+        for future in [pool.submit(fetch_range, url, tmp.fileno(), a, b, sleep, uniform) for a, b in spans]:
             future.result()
 
 
