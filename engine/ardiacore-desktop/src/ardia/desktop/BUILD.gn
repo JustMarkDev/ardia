@@ -57,9 +57,69 @@ source_set("platform") {
   deps = [ "//base" ]
 }
 
+source_set("host") {
+  sources = [
+    "ac_desktop_engine_api.cc",
+    "ac_desktop_engine_api.h",
+    "ac_desktop_host_core.cc",
+    "ac_desktop_host_core.h",
+    "ac_desktop_profile_ops.cc",
+    "ac_desktop_profile_ops.h",
+    "ac_desktop_sleep_core.cc",
+    "ac_desktop_sleep_core.h",
+    "ac_desktop_tab_calls.cc",
+    "ac_desktop_tab_calls.h",
+    "ac_desktop_tab_observer.cc",
+    "ac_desktop_tab_observer.h",
+  ]
+  public_deps = [ "//base" ]
+  deps = [
+    ":policies",
+    "//base",
+    "//chrome/browser",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/ardia",
+    "//chrome/browser/devtools",
+    "//chrome/browser/devtools:devtools_toggle_action",
+    "//chrome/browser/extensions",
+    "//chrome/browser/lifetime",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/resource_coordinator",
+    "//chrome/browser/ui:recently_audible_helper",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/browser_window:create_browser_window",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//components/blocked_content",
+    "//components/crx_file",
+    "//components/favicon/content",
+    "//components/favicon/core",
+    "//components/find_in_page",
+    "//components/performance_manager",
+    "//components/sessions",
+    "//components/tabs:public",
+    "//components/version_info",
+    "//components/zoom",
+    "//content/public/browser",
+    "//content/public/common",
+    "//extensions/browser",
+    "//extensions/common",
+    "//net",
+    "//skia",
+    "//third_party/blink/public/common",
+    "//third_party/blink/public/mojom:mojom_core",
+    "//ui/base",
+    "//ui/base/mojom",
+    "//ui/base/mojom:ui_base_types",
+    "//ui/events",
+    "//ui/gfx",
+    "//url",
+  ]
+}
+
 group("desktop") {
   public_deps = [
     ":cores",
+    ":host",
     ":layout_sync",
     ":platform",
     ":policies",

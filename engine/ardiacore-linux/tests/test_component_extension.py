@@ -30,45 +30,53 @@ class ComponentExtensionTests(unittest.TestCase):
 
     def test_the_host_checks_the_folder_off_the_ui_thread_and_never_loads_into_a_private_profile(self):
         host = HOST.read_text()
-        dispatch = between(host, 'void DispatchProfileOp(', 'void LoadIntoProfile(')
+        profile_ops = (REPO / 'engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc').read_text()
+        host_dispatch = between(host, 'void DispatchProfileOp(', 'void CreateHiddenParent(')
+        self.assertIn('&BundledExtensionsFolder', host_dispatch)
+        self.assertIn('&CanonicalPath', host_dispatch)
+        self.assertIn('linux_app::component_extension::InsideFolder', host_dispatch)
+        self.assertIn('linux_app::component_extension::IsManifestOf', host_dispatch)
+        self.assertIn('DispatchDesktopProfileOp(', host_dispatch)
+        dispatch = between(profile_ops, 'void DispatchDesktopProfileOp(', 'class DesktopPrivateSessions::Session')
         self.assertIn('op == "loadComponentExtension"', dispatch)
         self.assertIn('base::ThreadPool::PostTaskAndReplyWithResult(', dispatch)
         self.assertIn('base::MayBlock()', dispatch)
         self.assertIn('&BundledComponentExtension', dispatch)
-        bundled = between(host, 'std::optional<CheckedComponentExtension> BundledComponentExtension(', 'class LinuxAppHost;')
-        for check in ('path.ReferencesParent()', 'policy::InsideFolder(folder->value(), root->value())',
-                      'policy::IsManifestOf(root->value(), manifest_path->value())',
-                      'ManifestWithUsableKey(*manifest_path)',
-                      'CheckedComponentExtension{std::move(*root), std::move(*manifest)}'):
+        bundled = between(profile_ops, 'std::optional<CheckedDesktopComponentExtension> BundledComponentExtension(', 'void LoadDesktopComponentExtension(')
+        for check in ('path.ReferencesParent()', 'inside_folder.Run(*folder, *root)',
+                      'is_manifest_of.Run(*root, *manifest)',
+                      'ManifestWithUsableKey(*manifest)',
+                      'CheckedDesktopComponentExtension{std::move(*root),'):
             self.assertIn(check, bundled)
         canonical = between(host, 'std::optional<base::FilePath> CanonicalPath(', 'std::optional<base::FilePath> BundledExtensionsFolder(')
         self.assertIn('base::MakeAbsoluteFilePath(path)', canonical)
-        key = between(host, 'std::optional<base::DictValue> ManifestWithUsableKey(', 'struct CheckedComponentExtension {')
-        for check in ('component_extension::kManifestLimit', 'ParsePEMKeyBytes', 'crx_file::id_util::IdIsValid'):
+        key = between(profile_ops, 'std::optional<base::DictValue> ManifestWithUsableKey(', 'void FinishLoadDesktopComponentExtension(')
+        for check in ('kManifestLimit', 'ParsePEMKeyBytes', 'crx_file::id_util::IdIsValid'):
             self.assertIn(check, key)
-        load = between(host, 'void LoadComponentExtension(', 'void CreateHiddenParent(')
+        load = between(profile_ops, 'void LoadDesktopComponentExtension(', 'namespace {')
         refusal = 'if (!profile || profile->IsOffTheRecord() || profile->ShutdownStarted()) {'
-        added = 'loader->AddOrReplace(std::move(checked.manifest), checked.root)'
         self.assertIn(refusal, load)
-        self.assertIn(added, load)
-        self.assertLess(load.index(refusal), load.index('ExtensionRegistry::Get(profile)'))
-        self.assertLess(load.index(refusal), load.index(added))
+        self.assertLess(load.index(refusal), load.index('extensions::ExtensionSystem::Get(profile)'))
+        add = between(profile_ops, 'void FinishLoadDesktopComponentExtension(', 'bool SafeProfileDirectoryComponent(')
         for blocking in ('base::ReadFile', 'base::PathExists', 'base::DirectoryExists', 'MakeAbsoluteFilePath',
                          'CanonicalPath(', 'ManifestWithUsableKey(', 'AddOrReplace(checked.root)'):
             self.assertNotIn(blocking, load)
-        self.assertLess(load.index('extensions_ready.Post('), load.index('void AddCheckedComponent('))
-        add = between(host, 'void AddCheckedComponent(', 'void CreateHiddenParent(')
-        self.assertIn('if (!profile || profile->ShutdownStarted()) {', add)
-        validated = 'extensions::Extension::Create(\n            checked.root, extensions::mojom::ManifestLocation::kComponent,'
+            self.assertNotIn(blocking, add)
+        self.assertIn('extension_system->ready().Post(', load)
+        added = 'loader->AddOrReplace(std::move(checked.manifest), checked.root)'
+        shutdown_guard = 'if (!profile || profile->ShutdownStarted()) {'
+        self.assertIn(shutdown_guard, add)
+        self.assertLess(add.index(shutdown_guard), add.index(added))
+        validated = 'extensions::Extension::Create(\n          checked.root, extensions::mojom::ManifestLocation::kComponent,'
         self.assertIn(validated, add)
         self.assertLess(add.index(validated), add.index(added))
-        confirmed = 'if (id != candidate->id() || !enabled || enabled->path() != checked.root) {'
+        confirmed = 'if (id != candidate->id() || !enabled ||\n      !SameExtensionPath(enabled->path(), checked.root, same_path)) {'
         self.assertIn('registry->enabled_extensions().GetByID(id)', add)
         self.assertIn(confirmed, add)
         self.assertLess(add.index(added), add.index(confirmed))
         self.assertLess(add.index(confirmed), add.index('loader->Remove(id);'))
-        self.assertLess(add.index('loader->Remove(id);'), add.index('reply.SendError("the extension did not load");'))
-        self.assertIn('"//components/crx_file"', (LINUX / 'BUILD.gn').read_text())
+        self.assertLess(add.index('loader->Remove(id);'), add.index('std::move(done).Run(ErrorDict("the extension did not load"));'))
+        self.assertIn('"//components/crx_file"', (REPO / 'engine/ardiacore-desktop/src/ardia/desktop/BUILD.gn').read_text())
 
     def test_the_component_loader_takes_the_manifest_the_host_checked(self):
         patch = (REPO / 'engine/patches/chromium-component-loader-parsed-manifest.patch').read_text()
@@ -78,9 +86,9 @@ class ComponentExtensionTests(unittest.TestCase):
         added = [line for line in patch.splitlines() if line.startswith('+') and not line.startswith('+++')]
         self.assertFalse([line for line in added if 'File' in line.replace('FilePath', '') or 'Read' in line])
         series = (REPO / 'engine/patches/series').read_text().splitlines()
-        self.assertIn('chromium chromium-component-loader-parsed-manifest.patch linux', series)
+        self.assertIn('chromium chromium-component-loader-parsed-manifest.patch linux,win', series)
         self.assertLess(series.index('chromium chromium-helium-ublock-off.patch'),
-                        series.index('chromium chromium-component-loader-parsed-manifest.patch linux'))
+                        series.index('chromium chromium-component-loader-parsed-manifest.patch linux,win'))
 
     def test_a_hidden_parent_is_a_host_handle_that_tab_create_accepts_and_window_op_releases(self):
         host = HOST.read_text()
@@ -93,14 +101,17 @@ class ComponentExtensionTests(unittest.TestCase):
         self.assertIn('DetachWindow(window_handle)', window_op)
         self.assertLess(window_op.index('CloseHiddenParentPages(window_handle);'),
                         window_op.index('DetachWindow(window_handle);'))
-        close_pages = between(host, 'void CloseHiddenParentPages(', 'void ReleaseProfile(')
+        close_pages = between(host, 'void CloseHiddenParentPages(', 'void DispatchProfileOp(')
         self.assertIn('linux_app::PagesOfHiddenParent(hosted_, parent)', close_pages)
         self.assertIn('ForceCloseBrowser(', close_pages)
         force = between(host, 'void ForceCloseBrowser(', 'void CloseHiddenParentPages(')
         self.assertIn('hosted_.erase(hosted);', force)
-        self.assertIn('tabs_.erase(tab);', force)
-        self.assertLess(force.index('set_force_skip_warning_user_on_close(\n        true);'),
-                        force.index('browser->GetWindow()->Close();'))
+        self.assertIn('core_.ForceCloseBrowser(browser);', force)
+        host_core = (REPO / 'engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_host_core.cc').read_text()
+        shared_force = between(host_core, 'void DesktopHostCore::ForceCloseBrowser(', 'DesktopOpenedTab DesktopHostCore::BuildOpenedTab(')
+        self.assertIn('tabs_.erase(tab);', shared_force)
+        self.assertLess(shared_force.index('set_force_skip_warning_user_on_close(true);'),
+                        shared_force.index('browser->GetWindow()->Close();'))
         self.assertIn('linux_app::IsHiddenParent(window_handle)', window_op)
         tab_create = between(host, 'void CreateTab(', 'void FinishCreateTab(')
         self.assertIn('attached_windows_.Contains(parent)', tab_create)

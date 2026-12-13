@@ -367,7 +367,7 @@ a Windows build needs.
 | `chromium-component-extension-restricted-urls.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-component-extension-disk-messages.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-helium-ublock-off.patch` | applies | OS-neutral | Shared; nothing more |
-| `chromium-component-loader-parsed-manifest.patch` | left out (`linux`) | OS-neutral | Linux only; `profile_ops.cc` calls the path overload |
+| `chromium-component-loader-parsed-manifest.patch` | applies (`linux,win`) | OS-neutral | Shared by `//ardia/desktop:host` (`ac_desktop_profile_ops.cc`) so Linux and Windows both load bundled component extensions from parsed manifests off the UI thread |
 | `chromium-helium-onboarding-off.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-helium-services-page-off.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-helium-behavior-switches-off.patch` | applies | OS-neutral | OS-neutral; applies as on the Mac |

@@ -219,7 +219,7 @@ class LinuxAppHostTests(unittest.TestCase):
     def test_a_tab_an_extension_opens_stays_in_the_window_it_was_opened_in(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         adopt = host[host.index('content::WebContents* offered = FindOffered(adopt);'):]
-        adopt = adopt[:adopt.index('offers_.erase(*adopt_id);')]
+        adopt = adopt[:adopt.index('core_.EraseOffer(*adopt_id);')]
         stays = adopt.index('!StaysWhereOpened(offered, parent) &&')
         self.assertLess(stays, adopt.index('!PlaceTabInParent(offered, parent, key)'))
         rule = host[host.index('bool StaysWhereOpened(content::WebContents* contents, uint64_t parent) {'):]
@@ -355,10 +355,10 @@ Log("stop_fn_(now)", 'x', 1'000);
         self.assertEqual(direct_app_calls(source), [])
 
     def test_the_tab_scoped_popup_blocker_is_only_reached_through_a_live_lookup(self):
-        host = (LINUX / 'ac_linux_app_host.cc').read_text()
-        self.assertIn('popups_ != blocked_content::PopupBlockerTabHelper::FromWebContents(', host)
-        self.assertIn('if (auto* popups = LivePopups()) {', host)
-        self.assertNotIn('popups_->', host)
+        desktop = (REPO / 'engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_observer.cc').read_text()
+        self.assertIn('popups_ != blocked_content::PopupBlockerTabHelper::FromWebContents(', desktop)
+        self.assertIn('if (auto* popups = LivePopups()) {', desktop)
+        self.assertNotIn('popups_->', desktop)
 
     def test_the_app_library_stops_once_and_keeps_no_browser_it_stopped_watching(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
@@ -377,8 +377,10 @@ Log("stop_fn_(now)", 'x', 1'000);
         for stop in ('  void StopLibrary() {', '  void FailStart('):
             in_order(body(stop), ('DetachAllWindows();', 'StopWatchingBrowsers();', 'weak_factory_.InvalidateWeakPtrs();'), stop)
         watching = body('  void StopWatchingBrowsers() {')
-        for cleared in ('hosted_.clear();', 'foreign_.clear();', 'popup_browsers_.clear();', 'browser_observation_.Reset();'):
+        for cleared in ('hosted_.clear();', 'core_.ClearBrowsers();', 'browser_observation_.Reset();'):
             in_order(watching, ('TabStripModelObserver::StopObservingAll(this);', cleared), 'StopWatchingBrowsers()')
+        host_core = (REPO / 'engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_host_core.cc').read_text()
+        self.assertIn('void DesktopHostCore::ClearBrowsers() {\n  foreign_.clear();\n  popup_browsers_.clear();\n}', host_core)
         create = body('  void FinishCreateTab(')
         guard = create.index('if (library_stopped_ || quit_committed_) {')
         guard_open = create.index('{', guard)
@@ -395,14 +397,17 @@ Log("stop_fn_(now)", 'x', 1'000);
     def test_container_profile_ops_reach_the_container_engine_services(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         dispatch = host[host.index('void DispatchProfileOp('):host.index('void DispatchWindowOp(')]
-        flat = re.sub(r'\s+', ' ', dispatch)
+        self.assertIn('DispatchDesktopProfileOp(', dispatch)
+        profile_ops = (REPO / 'engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc').read_text()
+        shared = profile_ops[profile_ops.index('void DispatchDesktopProfileOp('):]
+        flat = re.sub(r'\s+', ' ', shared)
         self.assertIn('op == "clearBrowsingData" || op == "container_clear" || op == "container_delete"', flat)
         self.assertIn(
             'op == "clearBrowsingData" ? "ac_browsing_data_clear" '
             ': op == "container_clear" ? "ac_container_clear" : "ac_container_delete"',
             flat,
         )
-        self.assertIn('RunEngineServiceCall', dispatch)
+        self.assertIn('RunEngineServiceCall', profile_ops)
 
     def test_a_shown_page_is_shown_to_chromium_without_taking_focus_whoever_placed_it(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
@@ -448,13 +453,15 @@ Log("stop_fn_(now)", 'x', 1'000);
         self.assertIn('if (content::WebContents* shown = FindTab(hosted.shown)) {\n      NoteShownTabLeft(browser, shown);', hide)
         self.assertNotIn('->Hide()', hide)
         self.assertNotIn('->Hide()', left)
-        rehide = host[host.index('void AppTabObserver::OnVisibilityChanged('):host.index('void AppTabObserver::OnRecentlyAudibleChanged(')]
+        observer_src = (REPO / 'engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_observer.cc').read_text()
+        rehide = observer_src[observer_src.index('void DesktopTabObserver::OnVisibilityChanged('):observer_src.index('void DesktopTabObserver::OnRecentlyAudibleChanged(')]
         self.assertIn('ShownByHost(web_contents()) != false) {\n    return;', rehide)
         self.assertIn('PostTask(', rehide)
         self.assertIn('ShownByHost(contents.get()) == false', rehide)
         self.assertIn('contents->UpdateWebContentsVisibility(\n                  content::Visibility::HIDDEN);', rehide)
         replace = host[host.index('void ReplaceTabContents('):host.index('void OnTabStripModelChanged(')]
-        self.assertIn('} else if (ShownByHost(old_contents) == false) {\n      NoteTabShownByHost(new_contents, false);\n    }', replace)
+        self.assertIn('const bool was_hidden =\n        !shown_in_browser && old_contents && ShownByHost(old_contents) == false;', replace)
+        self.assertIn('} else if (hidden) {\n                NoteTabShownByHost(contents, false);\n              }', replace)
 
     def test_a_hosted_page_draws_no_contents_separator_above_its_page(self):
         patch = (REPO / 'engine/patches/chromium-linux-hosted-browser-windows.patch').read_text()
@@ -516,8 +523,10 @@ Log("stop_fn_(now)", 'x', 1'000);
         ):
             self.assertIn(slot, host)
         self.assertIn('CallIntoApp(stop_fn_)', host)
-        self.assertIn('blocked_content::UrlListManager::Observer', host)
+        observer_h = (REPO / 'engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_observer.h').read_text()
+        self.assertIn('blocked_content::UrlListManager::Observer', observer_h)
         self.assertNotIn('PopupBlockerTabHelper::Observer', host)
+        self.assertNotIn('PopupBlockerTabHelper::Observer', observer_h)
         self.assertIn('#include "chrome/browser/lifetime/application_lifetime.h"', host)
         self.assertIn('#include "components/find_in_page/find_types.h"', host)
         self.assertIn('TabStripModelChange::kReplaced', host)
@@ -526,7 +535,7 @@ Log("stop_fn_(now)", 'x', 1'000);
         self.assertIn('g_ardia_linux_before_shutdown = &StopLinuxAppHost;', host)
         self.assertIn('g_ardia_linux_defer_quit =', host)
         self.assertIn('SendSecretJson(ardia::Secret(', host)
-        self.assertIn('ReleaseProfile(', host)
+        self.assertIn('DesktopPrivateSessions::Get()->Release(', host)
         self.assertIn('ResolveDesktopProfile(\n        profile_name, false,', host)
 
         x11_host = (LINUX / 'ac_linux_x11_host.cc').read_text()

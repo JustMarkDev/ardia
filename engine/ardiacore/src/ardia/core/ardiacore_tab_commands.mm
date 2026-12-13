@@ -25,6 +25,7 @@
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tab_contents/core_tab_helper.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ardia/ac_page_commands.h"
 #include "chrome/common/content_restriction.h"
 #include "chrome/common/pref_names.h"
 #include "components/blocked_content/popup_blocker_tab_helper.h"
@@ -56,96 +57,6 @@
 #import "ardia/core/ardiacore_internal.h"
 #import "ardia/core/ardiacore_tab_internal.h"
 
-namespace {
-
-std::optional<bool> RunPageCommand(content::WebContents* contents, int command) {
-  Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
-  PrefService* prefs = profile->GetPrefs();
-  CoreTabHelper* core = CoreTabHelper::FromWebContents(contents);
-  const int restrictions = core ? core->content_restrictions() : 0;
-  switch (command) {
-    case IDC_VIEW_SOURCE:
-      if (!contents->GetController().CanViewSource() ||
-          !DevToolsWindow::AllowDevToolsFor(profile, contents)) {
-        return false;
-      }
-      contents->GetPrimaryMainFrame()->ViewSource();
-      return true;
-#if BUILDFLAG(ENABLE_PRINTING)
-    case IDC_PRINT:
-    case IDC_BASIC_PRINT: {
-      auto* dialogs = web_modal::WebContentsModalDialogManager::FromWebContents(contents);
-      const bool can_print = prefs->GetBoolean(prefs::kPrintingEnabled) && !contents->IsCrashed() &&
-                             !(dialogs && dialogs->IsDialogActive()) &&
-                             !(restrictions & CONTENT_RESTRICTION_PRINT);
-      bool preview = false;
-#if BUILDFLAG(ENABLE_PRINT_PREVIEW)
-      auto* previews = printing::PrintPreviewDialogController::GetInstance();
-      preview = previews && (previews->GetPrintPreviewForContents(contents) ||
-                             previews->is_creating_print_preview_dialog());
-#endif
-      if (!can_print && !(command == IDC_BASIC_PRINT && preview &&
-                          prefs->GetBoolean(prefs::kPrintingEnabled))) {
-        return false;
-      }
-      if (command == IDC_PRINT) {
-        printing::StartPrint(contents, prefs->GetBoolean(prefs::kPrintPreviewDisabled),
-                             false);
-      } else {
-        printing::StartBasicPrint(contents);
-      }
-      return true;
-    }
-#endif
-    case IDC_SAVE_PAGE: {
-      PrefService* local_state = g_browser_process->local_state();
-      content::NavigationEntry* entry = contents->GetController().GetLastCommittedEntry();
-      if ((local_state && !local_state->GetBoolean(prefs::kAllowFileSelectionDialogs)) ||
-          static_cast<policy::DownloadRestriction>(
-              prefs->GetInteger(policy::policy_prefs::kDownloadRestrictions)) ==
-              policy::DownloadRestriction::ALL_FILES ||
-          (restrictions & CONTENT_RESTRICTION_SAVE) ||
-          (entry && !content::IsSavableURL(entry->GetURL()))) {
-        return false;
-      }
-      base::RecordAction(base::UserMetricsAction("SavePage"));
-#if BUILDFLAG(ENABLE_PDF)
-      if (contents->GetContentsMimeType() == "application/pdf" &&
-          chrome_pdf::features::IsOopifPdfEnabled() &&
-          pdf_extension_util::MaybeDispatchSaveEvent(contents->GetPrimaryMainFrame())) {
-        return true;
-      }
-#endif
-      contents->OnSavePage();
-      return true;
-    }
-    case IDC_DEV_TOOLS_CONSOLE:
-    case IDC_DEV_TOOLS_INSPECT:
-      DevToolsWindow::OpenDevToolsWindow(
-          contents,
-          command == IDC_DEV_TOOLS_CONSOLE ? DevToolsToggleAction::ShowConsolePanel()
-                                           : DevToolsToggleAction::Inspect(),
-          DevToolsOpenedByAction::kMainMenuOrMainShortcut);
-      return true;
-    case IDC_DEV_TOOLS_TOGGLE: {
-      DevToolsWindow* tools = DevToolsWindow::GetInstanceForInspectedWebContents(contents);
-      if (tools && tools->IsDocked()) {
-        if (content::WebContents* docked = DevToolsWindow::GetInTabWebContents(contents, nullptr)) {
-          docked->DispatchBeforeUnload(false);
-        }
-      } else {
-        DevToolsWindow::OpenDevToolsWindow(contents, DevToolsToggleAction::Show(),
-                                           DevToolsOpenedByAction::kMainMenuOrMainShortcut);
-      }
-      return true;
-    }
-    default:
-      return std::nullopt;
-  }
-}
-
-}
-
 @implementation ArdiaCoreTab (Commands)
 
 - (void)openBlockedPopup:(NSString*)popupId always:(BOOL)always {
@@ -157,25 +68,23 @@ std::optional<bool> RunPageCommand(content::WebContents* contents, int command) 
   if (!_contents) {
     return;
   }
-  auto* popups = blocked_content::PopupBlockerTabHelper::FromWebContents(_contents);
   int id_number = 0;
-  if (!popups || !base::StringToInt(base::SysNSStringToUTF8(popupId), &id_number) ||
-      !popups->GetBlockedPopupRequests().contains(id_number)) {
+  if (!base::StringToInt(base::SysNSStringToUTF8(popupId), &id_number)) {
     return;
   }
-  if (always) {
-    HostContentSettingsMapFactory::GetForProfile(_contents->GetBrowserContext())
-        ->SetContentSettingDefaultScope(_contents->GetLastCommittedURL(), GURL(),
-                                        ContentSettingsType::POPUPS,
-                                        CONTENT_SETTING_ALLOW);
-  }
-  ardiacore::WindowHost* host = ardiacore::WindowHost::ForContents(_contents);
-  std::optional<base::AutoReset<ardiacore::OpenOrigin>> pending;
-  if (host) {
-    pending.emplace(host->ScopedPendingOpen(
-        {WindowOpenDisposition::kNewForegroundTab, _contents->GetWeakPtr()}));
-  }
-  popups->ShowBlockedPopup(id_number, WindowOpenDisposition::kNewForegroundTab);
+  ardia::OpenBlockedPopup(
+      _contents, id_number, always,
+      base::BindOnce([](content::WebContents* contents, base::OnceClosure show) {
+        ardiacore::WindowHost* host =
+            ardiacore::WindowHost::ForContents(contents);
+        std::optional<base::AutoReset<ardiacore::OpenOrigin>> pending;
+        if (host) {
+          pending.emplace(host->ScopedPendingOpen(
+              {WindowOpenDisposition::kNewForegroundTab,
+               contents->GetWeakPtr()}));
+        }
+        std::move(show).Run();
+      }, base::Unretained(_contents.get())));
 }
 
 - (BOOL)executeChromeCommand:(int)command {
@@ -199,17 +108,17 @@ std::optional<bool> RunPageCommand(content::WebContents* contents, int command) 
     return NO;
   }
   if (index == active) {
-    return chrome::ExecuteCommand(browser, command);
+    return ardia::ExecuteChromeCommand(browser, command);
   }
   if (command == IDC_INSTALL_PWA) {
     model->ActivateTabAt(index);
-    return chrome::ExecuteCommand(browser, command);
+    return ardia::ExecuteChromeCommand(browser, command);
   }
-  if (std::optional<bool> ran = RunPageCommand(_contents, command)) {
+  if (std::optional<bool> ran = ardia::RunPageCommand(_contents, command)) {
     return *ran;
   }
   if (command == IDC_CARET_BROWSING_TOGGLE) {
-    return chrome::ExecuteCommand(browser, command);
+    return ardia::ExecuteChromeCommand(browser, command);
   }
   return NO;
 }
@@ -258,10 +167,7 @@ std::optional<bool> RunPageCommand(content::WebContents* contents, int command) 
 }
 
 - (void)showDevTools {
-  if (_contents) {
-    DevToolsWindow::OpenDevToolsWindow(_contents, DevToolsToggleAction::Show(),
-                                       DevToolsOpenedByAction::kUnknown);
-  }
+  ardia::ShowDevTools(_contents, {});
 }
 
 - (void)showDevToolsPanel:(NSString*)panel {
@@ -283,18 +189,11 @@ std::optional<bool> RunPageCommand(content::WebContents* contents, int command) 
                  : nullptr) {
     bindings->CallClientMethod("DevToolsAPI", "showPanel", base::Value(name));
   }
-  DevToolsWindow::OpenDevToolsWindow(_contents, DevToolsToggleAction::Show(),
-                                     DevToolsOpenedByAction::kUnknown);
+  ardia::ShowDevTools(_contents, {});
 }
 
 - (void)closeDevTools {
-  if (!_contents) {
-    return;
-  }
-  if (content::WebContents* devtools =
-          DevToolsWindow::GetInTabWebContents(_contents, nullptr)) {
-    devtools->ClosePage();
-  }
+  ardia::CloseDevTools(_contents);
 }
 
 - (NSView*)devToolsView {

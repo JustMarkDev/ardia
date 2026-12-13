@@ -1,0 +1,69 @@
+#ifndef ARDIA_DESKTOP_AC_DESKTOP_TAB_CALLS_H_
+#define ARDIA_DESKTOP_AC_DESKTOP_TAB_CALLS_H_
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "ardia/desktop/ac_desktop_sleep_core.h"
+#include "base/functional/callback.h"
+#include "base/values.h"
+
+namespace content {
+class WebContents;
+}
+
+namespace ardia::desktop {
+
+using DesktopTabCallReply = base::OnceCallback<void(base::Value)>;
+using DesktopScriptEvaluator = base::RepeatingCallback<void(
+    content::WebContents*,
+    std::string,
+    bool,
+    base::OnceCallback<void(std::optional<std::string>)>)>;
+using DesktopTabPlatformOp = base::RepeatingCallback<void(
+    content::WebContents*,
+    const base::DictValue&,
+    DesktopTabCallReply)>;
+
+struct DesktopTabCallHooks {
+  base::RepeatingCallback<void(content::WebContents*)> focus;
+  DesktopScriptEvaluator evaluate;
+  DesktopTabPlatformOp execute_javascript;
+  DesktopTabPlatformOp set_frozen;
+  DesktopTabPlatformOp discard;
+  DesktopTabPlatformOp native_view;
+  DesktopTabPlatformOp execute_extension_action;
+  DesktopTabPlatformOp action_states;
+  DesktopTabPlatformOp side_panel_url;
+  base::RepeatingCallback<std::vector<int>(content::WebContents*)> kept_awake;
+  bool stop_finding_clear_selection = true;
+  bool navigation_entries_display_urls = true;
+  bool notify_zoom_without_change = false;
+  bool short_circuit_kept_awake = false;
+  bool evaluate_requires_live_frame = true;
+};
+
+bool DispatchDesktopTabCall(content::WebContents* contents,
+                            std::string_view method,
+                            const base::DictValue& args,
+                            DesktopTabCallReply& reply,
+                            const DesktopTabCallHooks& hooks);
+bool DispatchDesktopTabOp(content::WebContents* contents,
+                          std::string_view op,
+                          const base::DictValue& args,
+                          DesktopTabCallReply& reply,
+                          const DesktopTabCallHooks& hooks);
+void EvaluateDesktopTabScript(content::WebContents* contents,
+                              std::string code,
+                              bool v2_shape,
+                              bool user_gesture,
+                              DesktopTabCallReply& reply,
+                              const DesktopScriptEvaluator& evaluator,
+                              bool require_live_frame = true);
+bool WakeDesktopTabIfSleeping(content::WebContents* contents);
+
+}
+
+#endif

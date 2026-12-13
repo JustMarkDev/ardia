@@ -8,7 +8,9 @@
 #include <set>
 #include <string>
 
+#include "ardia/desktop/ac_desktop_host_core.h"
 #include "ardia/win/api.h"
+#include "ardia/win/tab_state.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
@@ -35,8 +37,6 @@ class WebContents;
 }
 
 namespace ardia_win {
-
-class TabState;
 
 class Host : public TabStripModelObserver,
              public BrowserCollectionObserver,
@@ -89,6 +89,7 @@ class Host : public TabStripModelObserver,
   struct Hosted {
     HWND parent = nullptr;
     raw_ptr<Profile> profile = nullptr;
+    std::string profile_name;
     std::string shown;
     gfx::Rect place;
   };
@@ -135,9 +136,7 @@ class Host : public TabStripModelObserver,
   void ApplyWantedKeyboard(HWND parent);
   std::string KeyboardPage() const;
   void CloseSparePages();
-  void NoteOffer(content::WebContents* contents, HWND parent);
-  void ExpireOffer(int id);
-  void CloseOffered(content::WebContents* contents);
+  void CloseBrowser(Browser* browser);
   void Place(HWND window, const Hosted& hosted);
   void WatchParent(HWND parent);
   void FocusFor(ui::Event* event);
@@ -151,27 +150,15 @@ class Host : public TabStripModelObserver,
                   content::WebContents* contents,
                   int index,
                   bool foreground);
-  std::string NameOf(Profile* profile) const;
+  std::string NameOf(Browser* browser,
+                     TabStripModel* model,
+                     int index) const;
   HWND ShownParentOf(HWND window);
   void PutBack(HWND window);
   void FullscreenLeft(HWND window);
 
   std::map<Browser*, Hosted> hosted_;
-  std::set<Browser*> popup_browsers_;
-  struct Opening {
-    raw_ptr<Browser> browser = nullptr;
-    bool popup = false;
-    base::DictValue bounds;
-  };
-  struct Offer {
-    base::WeakPtr<content::WebContents> contents;
-    HWND parent = nullptr;
-    bool heard = false;
-  };
-  Opening opening_;
-  std::map<int, Offer> offers_;
-  std::set<Browser*> foreign_;
-  std::map<std::string, raw_ptr<content::WebContents>> tabs_;
+  ardia::desktop::DesktopHostCore core_;
   std::map<Profile*, std::string> profile_names_;
   std::set<HWND> parents_;
   std::map<HWND, std::string> keyboard_wanted_;
@@ -179,9 +166,6 @@ class Host : public TabStripModelObserver,
   std::set<HWND> leaving_fullscreen_;
   std::set<HWND> put_back_pending_;
   bool placing_ = false;
-  bool creating_browser_ = false;
-  bool creating_tab_ = false;
-  bool moving_tab_ = false;
   bool started_ = false;
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
       browsers_observation_{this};

@@ -2,12 +2,12 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
-#include "ardia/win/private_sessions.h"
-#include "base/files/file_path.h"
+#include "ardia/desktop/ac_desktop_profile_ops.h"
 #include "base/functional/bind.h"
-#include "base/strings/utf_string_conversions.h"
+#include "ardia/win/private_sessions.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -17,7 +17,6 @@ namespace ardia_win {
 namespace {
 
 constexpr char kDirectoryPrefix[] = "Ardia ";
-
 constexpr char kEscape = '_';
 constexpr char kHexDigits[] = "0123456789abcdef";
 
@@ -33,6 +32,24 @@ int HexValue(char c) {
     return c - 'a' + 10;
   }
   return -1;
+}
+
+std::optional<std::string> ProfileDirectory(std::string_view name) {
+  if (name.empty()) {
+    return std::string();
+  }
+  std::string directory(kDirectoryPrefix);
+  for (char c : name) {
+    if (KeptAsIs(c)) {
+      directory.push_back(c);
+    } else {
+      const unsigned char byte = static_cast<unsigned char>(c);
+      directory.push_back(kEscape);
+      directory.push_back(kHexDigits[byte >> 4]);
+      directory.push_back(kHexDigits[byte & 0xf]);
+    }
+  }
+  return directory;
 }
 
 std::optional<std::string> UnescapedDirectory(std::string_view directory) {
@@ -57,94 +74,69 @@ std::optional<std::string> UnescapedDirectory(std::string_view directory) {
   return name;
 }
 
-void Deliver(std::string name,
-             bool off_the_record,
-             base::OnceCallback<void(Profile*)> callback,
-             Profile* profile) {
-  if (profile && off_the_record) {
-    PrivateSessions::Get()->Open(name, profile, std::move(callback));
-    return;
+std::string DecodedProfileDirectory(std::string_view directory) {
+  if (!directory.starts_with(kDirectoryPrefix)) {
+    return std::string();
   }
-  std::move(callback).Run(profile);
+  const std::string_view escaped = directory.substr(sizeof(kDirectoryPrefix) - 1);
+  return UnescapedDirectory(escaped).value_or(std::string(escaped));
+}
+
+std::string NormalizedName(std::string_view name,
+                           std::string_view empty_original) {
+  const size_t at = name.find('@');
+  const std::string_view original =
+      at == std::string_view::npos ? name : name.substr(at + 1);
+  if (!original.empty() || empty_original.empty()) {
+    return std::string(name);
+  }
+  std::string normalized;
+  if (at != std::string_view::npos) {
+    normalized.push_back('@');
+  }
+  normalized.append(empty_original);
+  return normalized;
 }
 
 }
 
 ProfileName ParseProfileName(std::string_view name,
                              std::string_view empty_original) {
-  ProfileName parsed;
-  size_t at = name.find('@');
-  std::string_view original = name;
-  if (at != std::string_view::npos) {
-    parsed.off_the_record = true;
-    original = name.substr(at + 1);
-  }
-  if (original.empty()) {
-    original = empty_original;
-  }
-  if (original.empty()) {
-    return parsed;
-  }
-  parsed.directory = kDirectoryPrefix;
-  for (char c : original) {
-    if (KeptAsIs(c)) {
-      parsed.directory.push_back(c);
-    } else {
-      const unsigned char byte = static_cast<unsigned char>(c);
-      parsed.directory.push_back(kEscape);
-      parsed.directory.push_back(kHexDigits[byte >> 4]);
-      parsed.directory.push_back(kHexDigits[byte & 0xf]);
-    }
-  }
-  return parsed;
+  const std::string normalized = NormalizedName(name, empty_original);
+  const auto parsed = ardia::desktop::ParseDesktopProfile(
+      normalized, base::BindRepeating(&ProfileDirectory));
+  return parsed ? ProfileName{parsed->directory, parsed->off_the_record}
+                : ProfileName();
 }
 
 base::FilePath ProfilePath(const ProfileName& name) {
   ProfileManager* manager = g_browser_process->profile_manager();
-  if (name.directory.empty()) {
-    return manager->user_data_dir().Append(
-        ProfileManager::GetInitialProfileDir());
-  }
-  return manager->user_data_dir().Append(base::UTF8ToWide(name.directory));
+  return ardia::desktop::DesktopProfilePath(
+      manager, {name.directory, name.off_the_record});
 }
 
 void WithProfile(std::string_view name,
                  base::OnceCallback<void(Profile*)> callback,
                  std::string_view empty_original) {
-  ProfileName parsed = ParseProfileName(name, empty_original);
-  ProfileManager* manager = g_browser_process->profile_manager();
-  base::FilePath path = ProfilePath(parsed);
-  if (Profile* loaded = manager->GetProfileByPath(path)) {
-    Deliver(std::string(name), parsed.off_the_record, std::move(callback),
-            loaded);
-    return;
-  }
-  manager->CreateProfileAsync(
-      path,
-      base::BindOnce(&Deliver, std::string(name), parsed.off_the_record,
-                     std::move(callback)));
-}
-
-std::string NameOfProfilePath(const base::FilePath& path) {
-  std::string directory = base::WideToUTF8(path.BaseName().value());
-  std::string_view prefix = kDirectoryPrefix;
-  if (!directory.starts_with(prefix)) {
-    return std::string();
-  }
-  std::string_view escaped = std::string_view(directory).substr(prefix.size());
-  return UnescapedDirectory(escaped).value_or(std::string(escaped));
+  const std::string normalized = NormalizedName(name, empty_original);
+  PrivateSessions::Get();
+  ardia::desktop::WithDesktopProfile(
+      normalized, std::move(callback),
+      base::BindRepeating(&ProfileDirectory), std::string(name));
 }
 
 std::string NameOfProfile(Profile* profile) {
-  if (!profile) {
-    return std::string();
-  }
-  std::string original =
-      NameOfProfilePath(profile->GetOriginalProfile()->GetPath());
-  if (profile->IsOffTheRecord()) {
-    return "private@" + original;
-  }
-  return original;
+  return ardia::desktop::DesktopNameOfProfile(
+      profile, base::BindRepeating(&DecodedProfileDirectory), "private@");
+}
+
+std::string NameOfProfilePath(const base::FilePath& path) {
+  return ardia::desktop::DesktopNameOfProfilePath(
+      path, base::BindRepeating(&DecodedProfileDirectory));
+}
+
+ardia::desktop::ProfileDirectoryFn ProfileDirectoryMapping() {
+  return base::BindRepeating(&ProfileDirectory);
 }
 
 }

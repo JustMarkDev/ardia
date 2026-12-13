@@ -3,7 +3,9 @@ import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+REPO = ROOT.parents[1]
 LINUX = ROOT / 'src/ardia/linux'
+DESKTOP = REPO / 'engine/ardiacore-desktop/src/ardia/desktop'
 
 
 def body(source, signature):
@@ -11,29 +13,47 @@ def body(source, signature):
     return source[start:source.index('\n  }\n', start)]
 
 
+def top_body(source, signature):
+    start = source.index(signature)
+    return source[start:source.index('\n}\n', start)]
+
+
 class AppExtensionViewTests(unittest.TestCase):
     def setUp(self):
         self.host = (LINUX / 'ac_linux_app_host.cc').read_text()
         self.view = (LINUX / 'ac_linux_app_extension_view.cc').read_text()
+        self.tab_calls = (DESKTOP / 'ac_desktop_tab_calls.cc').read_text()
+        self.host_core = (DESKTOP / 'ac_desktop_host_core.cc').read_text()
 
     def test_a_toolbar_click_runs_reads_and_opens_through_the_app_host(self):
         tab_op = body(self.host, 'void DispatchTabOp(')
-        for op, helper in (('executeExtensionAction', 'ardia::LinuxExecuteExtensionAction('),
-                           ('actionStates', 'ardia::LinuxExtensionActionStates('),
-                           ('sidePanelUrl', 'ardia::LinuxExtensionSidePanelUrl(')):
-            self.assertIn(f'op == "{op}"', tab_op)
-            self.assertLess(tab_op.index(f'op == "{op}"'), tab_op.index(helper))
+        self.assertRegex(tab_op, r'\bDispatchDesktopTabOp\(\s*contents,\s*StringArg\(args, "op"\),'
+                                 r'\s*args,\s*done,\s*TabCallHooks\(\)\s*\)')
+        shared_op = top_body(self.tab_calls, 'bool DispatchDesktopTabOp(')
+        hooks = body(self.host, 'DesktopTabCallHooks TabCallHooks(')
+        for op, hook_field, helper in (
+            ('executeExtensionAction', 'hooks.execute_extension_action', 'ardia::LinuxExecuteExtensionAction('),
+            ('actionStates', 'hooks.action_states', 'ardia::LinuxExtensionActionStates('),
+            ('sidePanelUrl', 'hooks.side_panel_url', 'ardia::LinuxExtensionSidePanelUrl('),
+        ):
+            branch_start = shared_op.index(f'if (op == "{op}"')
+            branch = shared_op[branch_start:shared_op.index('\n  }\n', branch_start)]
+            self.assertIn(f'{hook_field}.Run(', branch)
+            self.assertIn(hook_field, hooks)
+            self.assertLess(hooks.index(hook_field), hooks.index(helper))
         window_op = body(self.host, 'void DispatchWindowOp(')
         self.assertIn('op == "openExtensionView"', window_op)
         self.assertLess(window_op.index('op == "openExtensionView"'), window_op.index('reply.SendError("unsupported")'))
 
     def test_the_view_belongs_to_the_page_that_asked_for_it_in_a_split_window(self):
-        tab_op = body(self.host, 'void DispatchTabOp(')
-        self.assertLess(tab_op.index('ardia::LinuxExecuteExtensionAction('),
-                        tab_op.index('NoteExtensionViewBrowser(BrowserOf(contents))'))
-        side_panel = tab_op[tab_op.index('op == "sidePanelUrl"'):]
-        self.assertLess(side_panel.index('ardia::LinuxExtensionSidePanelUrl('),
-                        side_panel.index('NoteExtensionViewBrowser(BrowserOf(contents))'))
+        hooks = body(self.host, 'DesktopTabCallHooks TabCallHooks(')
+        for field, helper in (('execute_extension_action', 'LinuxExecuteExtensionAction'),
+                              ('side_panel_url', 'LinuxExtensionSidePanelUrl')):
+            with self.subTest(field=field):
+                start = hooks.index(f'hooks.{field} =')
+                hook = re.split(r'\n    (?:hooks\.|return hooks;)', hooks[start:], maxsplit=1)[0]
+                self.assertLess(hook.index(f'ardia::{helper}('),
+                                hook.index('host->NoteExtensionViewBrowser(host->BrowserOf(contents))'))
         shown = body(self.host, 'Browser* ShownBrowserIn(')
         self.assertLess(shown.index('extension_view_browsers_.find(window_handle)'),
                         shown.index('for (const auto& [browser, hosted] : hosted_)'))
@@ -71,7 +91,9 @@ class AppExtensionViewTests(unittest.TestCase):
         detach = body(self.host, 'void DetachWindow(')
         self.assertLess(detach.index('CloseExtensionViewsOf(window_handle)'), detach.index('for (auto& [browser, hosted] : hosted_)'))
         close = body(self.host, 'base::DictValue CloseTab(')
-        self.assertLess(close.index('extension_views_.erase(key)'), close.index('FindTab(key)'))
+        self.assertLess(close.index('extension_views_.erase(key)'), close.index('core_.CloseTab('))
+        shared_close = top_body(self.host_core, 'base::DictValue DesktopHostCore::CloseTab(')
+        self.assertIn('FindTab(key)', shared_close)
         closed = body(self.host, 'void ExtensionViewClosed(')
         self.assertLess(closed.index('"windowClose"'), closed.index('extension_views_.erase(found)'))
         resized = body(self.host, 'void ExtensionViewResized(')

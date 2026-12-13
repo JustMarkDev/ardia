@@ -58,7 +58,7 @@ chromium chromium-tpm-metrics-off.patch
 chromium chromium-component-extension-restricted-urls.patch
 chromium chromium-component-extension-disk-messages.patch
 chromium chromium-helium-ublock-off.patch
-chromium chromium-component-loader-parsed-manifest.patch linux
+chromium chromium-component-loader-parsed-manifest.patch linux,win
 chromium chromium-helium-onboarding-off.patch
 chromium chromium-helium-services-page-off.patch
 chromium chromium-helium-behavior-switches-off.patch

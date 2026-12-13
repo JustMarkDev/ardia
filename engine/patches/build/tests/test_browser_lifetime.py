@@ -6,6 +6,7 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[4]
 CORE = REPO / 'engine/ardiacore/src/ardia/core'
+DESKTOP = REPO / 'engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc'
 WINDOWS = REPO / 'scripts/windows/engine/src/ardia/win/private_sessions.cc'
 PATCH = REPO / 'engine/patches/chromium-private-profile-browser-lifetime.patch'
 
@@ -184,6 +185,14 @@ struct Host {
   int close_calls = 0;
   void CloseBrowsersOf(Profile*) { ++close_calls; }
 };
+struct DesktopPrivateSessions {
+  struct Hooks {
+    struct Close {
+      explicit operator bool() const { return true; }
+      void Run(Profile* p) const { Host::Get()->CloseBrowsersOf(p); }
+    } close_browsers;
+  } hooks_;
+};
 """
 
 
@@ -193,15 +202,17 @@ class BrowserLifetime(unittest.TestCase):
         host = (CORE / 'ac_window_host.mm').read_text()
         closing = (CORE / 'ac_window_host_close.mm').read_text()
         mac = (CORE / 'ardiacore_engine.mm').read_text()
+        desktop = DESKTOP.read_text()
         windows = WINDOWS.read_text()
         patch = after_patch()
+        self.assertIn('Host::Get()->CloseBrowsersOf(profile)', windows)
         self.assertIn('return admission == TabAdmission::kBusy ||',
                       (CORE / 'ardiacore_window.mm').read_text())
         self.assertIn('widget_->CloseNow()', section(
             closing, 'void WindowHost::FinishWidgetClose', 'void WindowHost::CloseBrowserlessWindows'))
         self.assertIn('PostNonNestableTask', section(
             mac, '- (void)releaseProfile:', '+ (void)allowDesktopCapture:'))
-        windows_end = section(windows, 'void PrivateSessions::End(', 'void PrivateSessions::Resume(')
+        windows_end = section(desktop, 'void DesktopPrivateSessions::End(', 'void DesktopPrivateSessions::Resume(')
         self.assertIn('PostNonNestableTask', windows_end)
         source = FIXTURE + '\n' + '\n'.join([
             section(patch, 'namespace {', 'BrowserManagerService::BrowserManagerService'),
@@ -210,7 +221,9 @@ class BrowserLifetime(unittest.TestCase):
             section(closing, 'void WindowHost::BrowserWindowDestroyed', 'void ConfirmQuitWithDownloads'),
             section(closing, 'void WindowHost::CloseBrowserlessWindows', 'int WindowHost::DownloadsCancelledByClose'),
             section(mac, 'void ReleaseOffTheRecordProfile', 'void ApplyAutoPictureInPicture'),
-            'auto release_windows = ' + section(windows_end, '[](base::WeakPtr<Profile>', ',\n          weak));') + ';',
+            'auto release_windows_impl = ' + section(windows_end, '[](base::WeakPtr<DesktopPrivateSessions>', ',\n          weak_factory_.GetWeakPtr(), weak));') + ';',
+            'DesktopPrivateSessions desktop_sessions;',
+            'auto release_windows = [](base::WeakPtr<Profile> p) { release_windows_impl(base::WeakPtr<DesktopPrivateSessions>{&desktop_sessions}, p); };',
             'void record_browser(Profile* profile) {\n'
             '  ProfileRef profile_{profile};\n'
             + section(patch, '  if (profile_->IsPrimaryOTRProfileWithRegularParent()', '  BrowserWindowInterface* const browser_ptr')

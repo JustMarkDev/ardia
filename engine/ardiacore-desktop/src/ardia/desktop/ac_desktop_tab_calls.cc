@@ -1,0 +1,361 @@
+#include "ardia/desktop/ac_desktop_tab_calls.h"
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "ardia/desktop/ac_desktop_engine_api.h"
+#include "ardia/desktop/ac_desktop_host_core.h"
+#include "ardia/desktop/ac_desktop_sleep_core.h"
+#include "ardia/desktop/ac_desktop_tab_observer.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/memory/weak_ptr.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/time/time.h"
+#include "chrome/browser/ardia/ac_engine.h"
+#include "chrome/browser/ardia/ac_page_commands.h"
+#include "chrome/browser/ardia/ac_tab_info_shared.h"
+#include "chrome/browser/devtools/devtools_toggle_action.h"
+#include "chrome/browser/devtools/devtools_window.h"
+#include "chrome/browser/resource_coordinator/lifecycle_unit_state.mojom.h"
+#include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
+#include "chrome/browser/ui/browser.h"
+#include "components/zoom/zoom_controller.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "third_party/blink/public/common/page/page_zoom.h"
+#include "ui/base/page_transition_types.h"
+#include "url/gurl.h"
+
+namespace ardia::desktop {
+
+namespace {
+
+void ReplyDict(DesktopTabCallReply& reply, base::DictValue result) {
+  std::move(reply).Run(base::Value(std::move(result)));
+}
+
+void ReplyOk(DesktopTabCallReply& reply) {
+  ReplyDict(reply, OkDict());
+}
+
+}
+
+bool WakeDesktopTabIfSleeping(content::WebContents* contents) {
+  if (!contents || !contents->WasDiscarded()) {
+    return false;
+  }
+  contents->GetController().LoadIfNecessary();
+  return true;
+}
+
+void EvaluateDesktopTabScript(
+    content::WebContents* contents,
+    std::string code,
+    bool v2_shape,
+    bool user_gesture,
+    DesktopTabCallReply& reply,
+    const DesktopScriptEvaluator& evaluator,
+    bool require_live_frame) {
+  content::RenderFrameHost* frame =
+      contents ? contents->GetPrimaryMainFrame() : nullptr;
+  const std::string key = v2_shape ? "json" : "result";
+  if (require_live_frame && (!frame || !frame->IsRenderFrameLive())) {
+    base::DictValue result;
+    result.Set(key, base::Value());
+    ReplyDict(reply, std::move(result));
+    return;
+  }
+  evaluator.Run(
+      contents, std::move(code), user_gesture,
+      base::BindOnce([](std::string result_key,
+                        DesktopTabCallReply done,
+                        std::optional<std::string> json) {
+        base::DictValue result;
+        result.Set(result_key, json ? base::Value(std::move(*json))
+                                    : base::Value());
+        std::move(done).Run(base::Value(std::move(result)));
+      },
+                     key, std::move(reply)));
+}
+
+bool DispatchDesktopTabCall(content::WebContents* contents,
+                            std::string_view method,
+                            const base::DictValue& args,
+                            DesktopTabCallReply& reply,
+                            const DesktopTabCallHooks& hooks) {
+  if (!contents) {
+    return false;
+  }
+  content::NavigationController& controller = contents->GetController();
+  if (method == "loadUrl") {
+    const bool user_initiated = args.FindBool("userInitiated").value_or(false);
+    content::NavigationController::LoadURLParams params(GURL(StringArg(args, "url")));
+    params.transition_type = user_initiated
+        ? ui::PageTransitionFromInt(ui::PAGE_TRANSITION_TYPED |
+                                    ui::PAGE_TRANSITION_FROM_ADDRESS_BAR)
+        : ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+    params.has_user_gesture = user_initiated;
+    DesktopTabObserver* observer = DesktopTabObserver::FromWebContents(contents);
+    if (observer && observer->OnlyShowedOpeningBlank()) {
+      params.should_replace_current_entry = true;
+    }
+    controller.LoadURLWithParams(params);
+    ReplyOk(reply);
+    return true;
+  }
+  if (method == "goBack") {
+    if (controller.CanGoBack()) {
+      controller.GoBack();
+    }
+    ReplyOk(reply);
+    return true;
+  }
+  if (method == "goForward") {
+    if (controller.CanGoForward()) {
+      controller.GoForward();
+    }
+    ReplyOk(reply);
+    return true;
+  }
+  if (method == "goToOffset") {
+    if (auto offset = OptionalIntArg(args, "offset");
+        offset && controller.CanGoToOffset(*offset)) {
+      controller.GoToOffset(*offset);
+    }
+    ReplyOk(reply);
+    return true;
+  }
+  if (method == "reload" || method == "forceReload") {
+    controller.Reload(method == "forceReload" ? content::ReloadType::BYPASSING_CACHE
+                                               : content::ReloadType::NORMAL,
+                      true);
+    ReplyOk(reply);
+    return true;
+  }
+  if (method == "stopLoading") {
+    contents->Stop();
+    ReplyOk(reply);
+    return true;
+  }
+  if (method == "setMuted") {
+    contents->SetAudioMuted(args.FindBool("muted").value_or(false));
+    ReplyOk(reply);
+    return true;
+  }
+  if (method == "focus") {
+    if (!hooks.focus) {
+      return false;
+    }
+    hooks.focus.Run(contents);
+    contents->Focus();
+    ReplyOk(reply);
+    return true;
+  }
+  if (method == "find") {
+    ardia::FindInPage(contents, StringArg(args, "text"),
+                      args.FindBool("forward").value_or(true));
+    ReplyOk(reply);
+    return true;
+  }
+  if (method == "stopFinding") {
+    ardia::StopFindingInPage(contents, hooks.stop_finding_clear_selection);
+    ReplyOk(reply);
+    return true;
+  }
+  if (method == "zoomStep") {
+    std::optional<int> parsed = OptionalIntArg(args, "direction");
+    int direction = parsed.value_or(0);
+    if (!parsed) {
+      const std::string name = StringArg(args, "direction");
+      direction = name == "in" ? 1 : name == "out" ? -1 : 0;
+    }
+    const double before = zoom::ZoomController::GetZoomLevelForWebContents(contents);
+    ardia::ZoomStepInPage(contents, direction);
+    const double after = zoom::ZoomController::GetZoomLevelForWebContents(contents);
+    DesktopTabObserver* observer = DesktopTabObserver::FromWebContents(contents);
+    if (observer && (hooks.notify_zoom_without_change || before != after)) {
+      observer->SendZoom(true);
+    }
+    ReplyOk(reply);
+    return true;
+  }
+  if (method == "navigationEntries") {
+    base::DictValue result;
+    result.Set("entries", ardia::NavigationEntriesFor(
+                               contents,
+                               hooks.navigation_entries_display_urls));
+    ReplyDict(reply, std::move(result));
+    return true;
+  }
+  if (method == "getSecurityInfo") {
+    ReplyDict(reply, ardia::SecurityInfoFor(contents));
+    return true;
+  }
+  if (method == "showDevTools") {
+    ardia::ShowDevTools(contents, StringArg(args, "panel"));
+    ReplyOk(reply);
+    return true;
+  }
+  if (method == "openBlockedPopup") {
+    int popup_id = 0;
+    if (base::StringToInt(StringArg(args, "id"), &popup_id)) {
+      ardia::OpenBlockedPopup(contents, popup_id,
+                              args.FindBool("always").value_or(false));
+    }
+    ReplyOk(reply);
+    return true;
+  }
+  if (method == "discard") {
+    if (hooks.discard) {
+      hooks.discard.Run(contents, args, std::move(reply));
+      return true;
+    }
+    auto* unit = resource_coordinator::TabLifecycleUnitExternal::FromWebContents(
+        contents);
+    const bool discarded =
+        unit && unit->DiscardTab(::mojom::LifecycleUnitDiscardReason::EXTERNAL);
+    base::DictValue result;
+    result.Set("outcome", discarded ? "discarded" : "kept");
+    ReplyDict(reply, std::move(result));
+    return true;
+  }
+  if (method == "sleepIfHidden") {
+    base::DictValue result;
+    result.Set("keptBy", SleepDesktopTabIfHidden(
+                             contents, args.FindDouble("seconds").value_or(0.0),
+                             hooks.kept_awake
+                                 ? hooks.kept_awake.Run(contents)
+                                 : std::vector<int>(),
+                             hooks.short_circuit_kept_awake));
+    ReplyDict(reply, std::move(result));
+    return true;
+  }
+  if (method == "setFrozen") {
+    if (hooks.set_frozen) {
+      hooks.set_frozen.Run(contents, args, std::move(reply));
+      return true;
+    }
+    contents->SetPageFrozen(args.FindBool("frozen").value_or(false));
+    ReplyOk(reply);
+    return true;
+  }
+  if (method == "executeJavaScript") {
+    if (hooks.execute_javascript) {
+      hooks.execute_javascript.Run(contents, args, std::move(reply));
+      return true;
+    }
+    if (content::RenderFrameHost* frame = contents->GetPrimaryMainFrame()) {
+      frame->ExecuteJavaScriptInIsolatedWorld(
+          base::UTF8ToUTF16(StringArg(args, "code")), base::NullCallback(), 1);
+    }
+    ReplyOk(reply);
+    return true;
+  }
+  if (method == "evaluate" && hooks.evaluate) {
+    EvaluateDesktopTabScript(contents, StringArg(args, "code"), false,
+                             args.FindBool("userGesture").value_or(false),
+                             reply, hooks.evaluate,
+                             hooks.evaluate_requires_live_frame);
+    return true;
+  }
+  return false;
+}
+
+bool DispatchDesktopTabOp(content::WebContents* contents,
+                          std::string_view op,
+                          const base::DictValue& args,
+                          DesktopTabCallReply& reply,
+                          const DesktopTabCallHooks& hooks) {
+  if (!contents) {
+    return false;
+  }
+  if (op == "executeExtensionAction" && hooks.execute_extension_action) {
+    hooks.execute_extension_action.Run(contents, args, std::move(reply));
+    return true;
+  }
+  if (op == "actionStates" && hooks.action_states) {
+    hooks.action_states.Run(contents, args, std::move(reply));
+    return true;
+  }
+  if (op == "sidePanelUrl" && hooks.side_panel_url) {
+    hooks.side_panel_url.Run(contents, args, std::move(reply));
+    return true;
+  }
+  if (op == "nativeView" && hooks.native_view) {
+    hooks.native_view.Run(contents, args, std::move(reply));
+    return true;
+  }
+  if (op == "setZoom") {
+    if (auto factor = args.FindDouble("zoom"); factor && *factor > 0.0) {
+      ardia::SetZoomInPage(contents, blink::ZoomFactorToZoomLevel(*factor));
+    }
+    ReplyOk(reply);
+    return true;
+  }
+  if (op == "loadIfNeeded") {
+    contents->GetController().LoadIfNecessary();
+    ReplyOk(reply);
+    return true;
+  }
+  if (op == "closeDevTools") {
+    if (Browser* browser = DesktopHostCore::BrowserOf(contents);
+        browser &&
+        DevToolsWindow::GetInstanceForInspectedWebContents(contents)) {
+      DevToolsWindow::ToggleDevToolsWindow(browser,
+                                           DevToolsToggleAction::Toggle());
+    }
+    ReplyOk(reply);
+    return true;
+  }
+  if (op == "exitFullscreen") {
+    if (contents->IsFullscreen()) {
+      contents->ExitFullscreen(false);
+    }
+    ReplyOk(reply);
+    return true;
+  }
+  if (op == "hasLiveFrame") {
+    content::RenderFrameHost* frame = contents->GetPrimaryMainFrame();
+    std::move(reply).Run(base::Value(frame && frame->IsRenderFrameLive()));
+    return true;
+  }
+  if (op == "discard" || op == "unloadKeepingHistory") {
+    auto* unit = resource_coordinator::TabLifecycleUnitExternal::FromWebContents(
+        contents);
+    const bool discarded =
+        unit && unit->DiscardTab(::mojom::LifecycleUnitDiscardReason::EXTERNAL);
+    std::move(reply).Run(base::Value(discarded));
+    return true;
+  }
+  if (op == "evaluate" && hooks.evaluate) {
+    EvaluateDesktopTabScript(contents, StringArg(args, "code"), true,
+                             args.FindBool("userGesture").value_or(false),
+                             reply, hooks.evaluate,
+                             hooks.evaluate_requires_live_frame);
+    return true;
+  }
+  if (op == "sleepIfUnused") {
+    base::DictValue result;
+    result.Set("keptBy", SleepDesktopTabIfUnused(
+                             contents, args.FindDouble("seconds").value_or(0.0),
+                             hooks.kept_awake
+                                 ? hooks.kept_awake.Run(contents)
+                                 : std::vector<int>()));
+    ReplyDict(reply, std::move(result));
+    return true;
+  }
+  if (op == "wakeIfSleeping") {
+    std::move(reply).Run(base::Value(WakeDesktopTabIfSleeping(contents)));
+    return true;
+  }
+  return false;
+}
+
+}

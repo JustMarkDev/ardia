@@ -6,6 +6,7 @@
 
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
+#include "ardia/desktop/ac_desktop_profile_ops.h"
 
 class Profile;
 
@@ -28,6 +29,8 @@ void WithProfile(std::string_view name,
 std::string NameOfProfile(Profile* profile);
 
 std::string NameOfProfilePath(const base::FilePath& path);
+
+ardia::desktop::ProfileDirectoryFn ProfileDirectoryMapping();
 
 }
 

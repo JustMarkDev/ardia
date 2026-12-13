@@ -308,7 +308,12 @@ void PageLinks::Heard(int context, const std::string& payload) {
                                data->FindString("source"), cleared);
     TabState* tab = TabState::FromWebContents(&GetWebContents());
     if (report && tab) {
-      tab->SetSampledTheme(std::move(*report), frame->GetWeakDocumentPtr());
+      std::optional<ardia::desktop::DesktopTabThemeSample> sample;
+      if (*report) {
+        sample = ardia::desktop::DesktopTabThemeSample{
+            (*report)->color, (*report)->source};
+      }
+      tab->SetSampledTheme(std::move(sample), frame->GetWeakDocumentPtr());
     }
   }
 }

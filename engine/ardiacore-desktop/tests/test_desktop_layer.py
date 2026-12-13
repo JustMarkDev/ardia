@@ -12,7 +12,11 @@ SOURCE = ROOT / 'src'
 DESKTOP = SOURCE / 'ardia' / 'desktop'
 LINUX = REPO / 'engine/ardiacore-linux/src/ardia/linux'
 WIN = REPO / 'scripts/windows/engine/src/ardia/win'
-CHROMIUM_HEADERS = ('ac_desktop_document_reducer.h', 'ac_desktop_platform.h', 'ac_desktop_tab_policy.h')
+CHROMIUM_HEADERS = ('ac_desktop_document_reducer.h', 'ac_desktop_engine_api.h',
+                    'ac_desktop_host_core.h',
+                    'ac_desktop_platform.h', 'ac_desktop_profile_ops.h',
+                    'ac_desktop_sleep_core.h', 'ac_desktop_tab_observer.h',
+                    'ac_desktop_tab_calls.h', 'ac_desktop_tab_policy.h')
 FORBIDDEN_INCLUDE = re.compile(r'#include [<"](unistd\.h|fcntl\.h|sys/|windows\.h|dwmapi\.h|gtk|gio/|glib|dbus/|ui/ozone|ui/gtk|'
                                r'wayland|X11/|ardia/linux/|ardia/win/|libsecret|base/posix/|base/win/)')
 
@@ -1025,6 +1029,217 @@ class WebUIProcessPolicyTests(unittest.TestCase):
         for host in HOSTS:
             with self.subTest(host=host.name):
                 self.compile_and_run(HOST_HARNESS.replace('@HOST@', host_recovery_source(host)), '-Wno-unused-parameter')
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_private_release_cancels_pending_opens_and_retires_only_the_issued_name(self):
+        header = (DESKTOP / 'ac_desktop_profile_ops.h').read_text()
+        source = (DESKTOP / 'ac_desktop_profile_ops.cc').read_text()
+        fields = header[header.index('  uint64_t next_token_'):header.index('  DesktopPrivateSessionHooks hooks_')]
+        parser = source[source.index('std::optional<uint64_t> IssuedPrivateToken'):]
+        parser = parser[:parser.index('\n}') + 2]
+        issue = source[source.index('std::string DesktopPrivateSessions::IssueName'):
+                       source.index('bool DesktopPrivateSessions::IsEnding')]
+        release = source[source.index('void DesktopPrivateSessions::Release'):]
+        release = release[:release.index(' else if (close_unowned_bare && at == 0 && !matched)')]
+        resume = source[source.index('void DesktopPrivateSessions::Resume()'):
+                        source.index('void DesktopPrivateSessions::Overdue(')]
+        refuse = source[source.index('void DesktopPrivateSessions::Refuse('):]
+        refuse = refuse[:refuse.index('\n}') + 2]
+        self.compile_and_run(r"""
+#include <cassert>
+#include <charconv>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+namespace base {
+std::string NumberToString(uint64_t value) { return std::to_string(value); }
+bool StringToUint64(std::string_view text, uint64_t* value) {
+  auto end = text.data() + text.size();
+  auto result = std::from_chars(text.data(), end, *value);
+  return result.ec == std::errc() && result.ptr == end;
+}
+}
+using ProfileDirectoryFn = int;
+struct Session;
+struct Profile { Session* session; };
+struct Original {
+  Profile* profile;
+  Profile* get() const { return profile; }
+};
+struct Opened {
+  std::function<void(Profile*)> callback;
+  void Run(Profile* profile) { callback(profile); }
+};
+struct Waiting { std::string name; Original original; Opened opened; };
+struct Session {
+  static Session* Of(Profile* profile) { return profile->session; }
+  std::set<std::string> names;
+  std::vector<Waiting> waiting;
+  bool ending = false;
+};
+struct DesktopPrivateSessions {
+  std::string IssueName(std::string_view);
+  bool IsReleased(std::string_view) const;
+  std::optional<std::string> NameForOffer(Profile*, std::string) const;
+  void Release(const std::string&, bool, ProfileDirectoryFn);
+  void Resume();
+  static void Refuse(std::vector<Waiting>);
+  void Open(const std::string& name, Profile* profile, Opened opened) {
+    opened.Run(IsReleased(name) ? nullptr : profile);
+  }
+  void End(Session* session) { session->ending = true; }
+""" + fields + '};\n' + parser + issue + release + r"""
+  (void)matched;
+  (void)directory;
+  Refuse(std::move(refused));
+}
+""" + resume + refuse + r"""
+int main() {
+  {
+    DesktopPrivateSessions profiles;
+    Profile profile{nullptr};
+    std::vector<int> events;
+    profiles.resuming_.push_back({"@", {&profile}, {[&](Profile* first) {
+      assert(first == &profile);
+      events.push_back(1);
+      profiles.Release("@", true, 0);
+      profiles.Open("@", &profile, {[&](Profile* later) {
+        assert(later == &profile);
+        events.push_back(3);
+      }});
+    }}});
+    profiles.resuming_.push_back({"@", {&profile}, {[&](Profile* pending) {
+      assert(!pending);
+      events.push_back(2);
+    }}});
+    profiles.resuming_.push_back({"@Work", {&profile}, {[&](Profile* other) {
+      assert(other == &profile);
+      events.push_back(4);
+    }}});
+    profiles.Resume();
+    assert((events == std::vector<int>{1, 2, 3, 4}));
+  }
+  {
+    DesktopPrivateSessions profiles;
+    Session session;
+    profiles.sessions_.insert(&session);
+    Profile private_profile{&session};
+    Profile regular{nullptr};
+    auto latest = profiles.IssueName("");
+    auto opener = profiles.IssueName("");
+    session.names = {latest, opener};
+    assert(profiles.NameForOffer(&regular, "Work") == "Work");
+    assert(profiles.NameForOffer(&private_profile, opener) == opener);
+    profiles.Release(latest, true, 0);
+    assert(profiles.NameForOffer(&private_profile, latest) == opener);
+    profiles.Release(opener, true, 0);
+    assert(!profiles.NameForOffer(&private_profile, opener));
+  }
+  for (bool bare : {false, true}) {
+    DesktopPrivateSessions profiles;
+    Session session;
+    profiles.sessions_.insert(&session);
+    auto name = profiles.IssueName("");
+    auto other = profiles.IssueName("Work");
+    session.names.insert(name);
+    profiles.Release(name + "Work", bare, 0);
+    assert(!profiles.IsReleased(name));
+    assert(profiles.IsReleased(name + "Work"));
+    assert(!session.ending && session.names.contains(name));
+    profiles.Release(name, bare, 0);
+    assert(profiles.IsReleased(name));
+    assert(session.ending && session.names.empty());
+    assert(!profiles.IsReleased(other));
+  }
+}
+""")
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_tab_offer_omits_an_opener_with_a_different_profile(self):
+        core = (DESKTOP / 'ac_desktop_host_core.cc').read_text()
+        build = core[core.index('DesktopOpenedTab DesktopHostCore::BuildOpenedTab('):]
+        select = build[build.index('  if (opener) {'):build.index('  opened.payload.Set("opener"')]
+        self.compile_and_run(r"""
+#include <cassert>
+#include <string>
+struct DesktopTabObserver {
+  std::string name;
+  const std::string& profile_name() const { return name; }
+  std::string key() const { return "source"; }
+  static DesktopTabObserver* FromWebContents(DesktopTabObserver* tab) { return tab; }
+};
+std::string Select(DesktopTabObserver* opener, [[maybe_unused]] const std::string& profile_name) {
+  struct { std::string opener_key; } opened;
+""" + select + r"""
+  return opened.opener_key;
+}
+int main() {
+  DesktopTabObserver tab{"private-1@"};
+  assert(Select(&tab, "private-1@") == "source");
+  assert(Select(&tab, "private-2@").empty());
+  assert(Select(nullptr, "private-1@").empty());
+  tab.name.clear();
+  assert(Select(&tab, "") == "source");
+}
+""")
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_delayed_offer_rechecks_the_original_tab_and_profile_before_click_attribution(self):
+        host = (WIN / 'host.cc').read_text()
+        emit = host[host.index('void Host::EmitOpened('):]
+        checks = emit[emit.index('  if (!contents)'):emit.index('  OpenRequest* request')]
+        self.compile_and_run(r"""
+#include <cassert>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+struct Profile {
+  static Profile* FromBrowserContext(Profile* profile) { return profile; }
+};
+struct TabState {
+  Profile profile;
+  Profile* GetBrowserContext() { return &profile; }
+  static int TabIdOf(TabState*) { return 7; }
+};
+struct PrivateSessions {
+  std::optional<std::string> live;
+  static PrivateSessions* Get() { static PrivateSessions sessions; return &sessions; }
+  std::optional<std::string> NameForOffer(Profile*, std::string) { return live; }
+};
+struct Core {
+  TabState* offered;
+  bool expired = false;
+  TabState* FindOfferedInOffers(std::string id) { assert(id == "offer"); return offered; }
+  void ExpireOffer(int id) { assert(id == 7); expired = true; }
+};
+std::string Text(std::string name, std::string_view key) { return key == "profile" ? name : "offer"; }
+int main() {
+  auto contents = std::make_unique<TabState>();
+  Core core_{contents.get()};
+  bool delivered = false;
+  auto retry = [&]([[maybe_unused]] int tries, [[maybe_unused]] std::string payload) {
+""" + checks + r"""
+    delivered = true;
+  };
+  PrivateSessions::Get()->live = "private-2@";
+  retry(1, "private-1@");
+  assert(!delivered && core_.expired);
+  core_.expired = false;
+  core_.offered = nullptr;
+  retry(2, "private-2@");
+  assert(!delivered && !core_.expired);
+  core_.offered = contents.get();
+  retry(3, "private-2@");
+  assert(delivered && !core_.expired);
+}
+""")
 
     def compile_and_run(self, program, *flags):
         compiler = os.environ.get('CXX', 'c++')

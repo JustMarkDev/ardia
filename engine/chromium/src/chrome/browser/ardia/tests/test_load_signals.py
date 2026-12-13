@@ -113,6 +113,9 @@ class LinuxTabBindingWiringTests(unittest.TestCase):
     def setUp(self):
         self.host = (LINUX / "ac_linux_host.cc").read_text()
         self.app_host = (LINUX / "ac_linux_app_host.cc").read_text()
+        self.desktop_observer = (
+            LINUX.parents[3] / "ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_observer.cc"
+        ).read_text()
 
     def test_navigation_reports_chrome_throbber_loading(self):
         navigation = body(self.host, "base::DictValue TabBinding::Navigation() const {")
@@ -136,16 +139,17 @@ class LinuxTabBindingWiringTests(unittest.TestCase):
         progress = body(self.host, "void TabBinding::LoadProgressChanged(")
         self.assertIn("reported_.NoteProgressTick(progress, contents_->ShouldShowLoadingUI());", progress)
         self.assertIn("if (step.loading_changed) ReportNavigation();", progress)
-        app_progress = body(self.app_host, "void AppTabObserver::LoadProgressChanged(")
+        self.assertIn("using AppTabObserver = ardia::desktop::DesktopTabObserver;", self.app_host)
+        app_progress = body(self.desktop_observer, "void DesktopTabObserver::LoadProgressChanged(")
         self.assertIn("load_signals_.NoteProgressTick(\n      progress, web_contents()->ShouldShowLoadingUI());", app_progress)
         self.assertRegex(app_progress, r"if \(step\.loading_changed\) \{\s*SendNavigation\(\);\s*\}")
-        for signature in ("void AppTabObserver::DidStartLoading() {", "void AppTabObserver::DidStopLoading() {"):
-            self.assertIn("NoteLoadingChange();", body(self.app_host, signature))
+        for signature in ("void DesktopTabObserver::DidStartLoading() {", "void DesktopTabObserver::DidStopLoading() {"):
+            self.assertIn("NoteLoadingChange();", body(self.desktop_observer, signature))
 
     def test_subframes_never_report_urls_and_only_report_changed_history(self):
         finished = body(self.host, "void TabBinding::DidFinishNavigation(")
         self.assertRegex(finished, r"^\{\s*if \(!handle->IsInPrimaryMainFrame\(\)\) \{\s*if \(handle->HasCommitted\(\)\) ReportLoadingChange\(\);\s*return;\s*\}")
-        app_finished = body(self.app_host, "void AppTabObserver::DidFinishNavigation(")
+        app_finished = body(self.desktop_observer, "void DesktopTabObserver::DidFinishNavigation(")
         self.assertRegex(app_finished, r"if \(!handle->IsInPrimaryMainFrame\(\)\) \{\s*if \(handle->HasCommitted\(\)\) \{\s*NoteHistoryChange\(\);\s*\}\s*return;\s*\}")
 
 

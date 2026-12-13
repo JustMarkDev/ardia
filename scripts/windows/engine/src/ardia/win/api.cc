@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 
+#include "ardia/desktop/ac_desktop_engine_api.h"
 #include "ardia/win/ac_calls.h"
 #include "ardia/win/host.h"
 #include "ardia/win/main.h"
@@ -13,8 +14,6 @@
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
-#include "base/json/json_writer.h"
-#include "base/strings/utf_string_conversions.h"
 #include "chrome/browser/ardia/ac_sensitive_args.h"
 #include "chrome/browser/profiles/profile.h"
 
@@ -27,13 +26,10 @@ namespace {
 ArdiaEngineEventSink g_sink = nullptr;
 void* g_sink_context = nullptr;
 
-std::string Json(const base::DictValue& dict) {
-  return base::WriteJson(dict).value_or("{}");
-}
-
 void Deliver(ArdiaEngineReply reply, uintptr_t context, base::DictValue result) {
   if (reply) {
-    reply(reinterpret_cast<void*>(context), Json(result).c_str());
+    reply(reinterpret_cast<void*>(context),
+          ardia::desktop::SerializeJson(result).c_str());
   }
 }
 
@@ -60,57 +56,46 @@ void HostCall(const char* verb,
                     std::move(done));
 }
 
-void RunEngineCall(ac_engine_call_t call,
-                   bool off_the_record,
-                   ardia::Secret args,
-                   ArdiaEngineReply reply,
-                   uintptr_t context,
-                   Profile* profile) {
-  if (!profile) {
-    Deliver(reply, context, Error("profile not loaded"));
-    return;
-  }
-  std::string directory =
-      base::WideToUTF8(profile->GetOriginalProfile()->GetPath().value());
-  if (!off_the_record) {
-    call(directory.c_str(), args.value().c_str(), reply,
-         reinterpret_cast<void*>(context));
-    return;
-  }
-  std::optional<base::Value> parsed =
-      base::JSONReader::Read(args.value(), base::JSON_PARSE_RFC);
-  if (!parsed || !parsed->is_dict()) {
-    if (parsed) {
-      ardia::Cleanse(*parsed);
-    }
-    Deliver(reply, context, Error("bad arguments"));
-    return;
-  }
-  parsed->GetDict().Set("offTheRecord", true);
-  std::string marked = Json(parsed->GetDict());
-  ardia::Cleanse(*parsed);
-  call(directory.c_str(), marked.c_str(), reply,
-       reinterpret_cast<void*>(context));
-  ardia::Cleanse(marked);
-}
-
 void EngineCall(const char* name,
                 const char* profile_name,
                 const char* args_json,
                 ArdiaEngineReply reply,
                 void* context) {
-  ac_engine_call_t call = FindEngineCall(name ? name : "");
+  const std::string service = name ? name : "";
+  ac_engine_call_t call = FindEngineCall(service);
+  const uintptr_t reply_context = reinterpret_cast<uintptr_t>(context);
   if (!call) {
-    Deliver(reply, reinterpret_cast<uintptr_t>(context), Error("unknown call"));
+    Deliver(reply, reply_context, Error("unknown call"));
     return;
   }
   std::string profile = profile_name ? profile_name : "";
-  WithProfile(profile,
-              base::BindOnce(
-                  &RunEngineCall, call, ParseProfileName(profile).off_the_record,
-                  ardia::Secret(
-                      std::string(args_json && *args_json ? args_json : "{}")),
-                  reply, reinterpret_cast<uintptr_t>(context)));
+  WithProfile(
+      profile,
+      base::BindOnce(
+          [](ac_engine_call_t call, std::string service,
+             bool off_the_record, ardia::Secret args, ArdiaEngineReply reply,
+             uintptr_t context, Profile* profile) {
+            ardia::desktop::RunEngineServiceCall(
+                service, off_the_record, std::move(args), profile,
+                base::BindOnce(
+                    [](ac_engine_call_t call, ArdiaEngineReply reply,
+                       uintptr_t context, std::string_view,
+                       const std::string& directory,
+                       const std::string& arguments) {
+                      call(directory.c_str(), arguments.c_str(), reply,
+                           reinterpret_cast<void*>(context));
+                    },
+                    call, reply, context),
+                base::BindOnce(
+                    [](ArdiaEngineReply reply, uintptr_t context,
+                       std::string_view message) {
+                      Deliver(reply, context, Error(message));
+                    },
+                    reply, context));
+          },
+          call, service, ParseProfileName(profile).off_the_record,
+          ardia::Secret(std::string(args_json && *args_json ? args_json : "{}")),
+          reply, reply_context));
 }
 
 void OnEngineEvent(void* context, const char* topic, const char* json) {
@@ -120,8 +105,8 @@ void OnEngineEvent(void* context, const char* topic, const char* json) {
     return;
   }
   if (const std::string* directory = payload->FindString("profile")) {
-    payload->Set("profile", NameOfProfilePath(base::FilePath(
-                                base::UTF8ToWide(*directory))));
+    payload->Set("profile", NameOfProfilePath(
+                                base::FilePath::FromUTF8Unsafe(*directory)));
   }
   base::DictValue event;
   event.Set("topic", topic ? topic : "");
@@ -148,13 +133,12 @@ void Emit(std::string_view topic, base::DictValue payload) {
     return;
   }
   std::string name(topic);
-  g_sink(g_sink_context, name.c_str(), Json(payload).c_str());
+  g_sink(g_sink_context, name.c_str(),
+         ardia::desktop::SerializeJson(payload).c_str());
 }
 
 base::DictValue Error(std::string_view message) {
-  base::DictValue result;
-  result.Set("error", message);
-  return result;
+  return ardia::desktop::ErrorDict(message);
 }
 
 }

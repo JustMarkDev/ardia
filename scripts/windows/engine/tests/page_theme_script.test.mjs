@@ -10,6 +10,7 @@ const macScript = read("../../../../crates/ardia-engine/src/page_script.js");
 const linkSession = read("../src/ardia/win/page_links_session.cc");
 const linkHeard = read("../src/ardia/win/page_links.cc");
 const tabState = read("../src/ardia/win/tab_state.cc");
+const desktopObserver = read("../../../../engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_observer.cc");
 
 function element(tag, style = {}, parent = null) {
   const attributes = {};
@@ -322,7 +323,8 @@ test("the link session installs the sampler, caps messages and hands samples to 
   assert.match(linkHeard, /\*kind == "theme" && frame->IsInPrimaryMainFrame\(\)/);
   assert.match(linkHeard, /page_theme::ReadReport\(/);
   assert.match(linkHeard, /if \(report && tab\)/);
-  assert.match(tabState, /IsSameDocument\(\)\) \{\n\s+if \(PageLinks\* links = PageLinks::FromWebContents\(web_contents\(\)\)\) \{\n\s+links->ResampleTheme\(\);/);
+  assert.match(desktopObserver, /if \(handle->HasCommitted\(\) && delegate_\.page_links\) \{\n\s+delegate_\.page_links\.Run\(handle\);/);
+  assert.match(tabState, /if \(!handle->IsSameDocument\(\)\)[\s\S]*else\n\s+links->ResampleTheme\(\);/);
 });
 
 const SHARED = ["parse", "hex", "backgroundOf", "pageBackground", "blend", "LINEAR_SRGB_FROM"];

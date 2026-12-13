@@ -76,7 +76,6 @@ namespace ardia_win {
 namespace {
 
 constexpr int kParkedAt = -32000;
-constexpr char kOfferedPrefix[] = "ardiacore:";
 constexpr int kOpenRequestTries = 20;
 constexpr base::TimeDelta kOpenRequestWait = base::Milliseconds(25);
 constexpr base::TimeDelta kOfferDeadline = base::Seconds(30);
@@ -84,6 +83,10 @@ constexpr base::TimeDelta kTestOfferDeadline = base::Seconds(4);
 constexpr UINT_PTR kParentSubclass = 0xA2D1A;
 constexpr UINT_PTR kPageSubclass = 0xA2D1B;
 constexpr int kRoundedWindowCorner = 8;
+
+uint64_t ParentId(HWND parent) {
+  return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(parent));
+}
 
 base::DictValue Ok() {
   base::DictValue result;
@@ -408,6 +411,7 @@ void Host::Start() {
     return;
   }
   started_ = true;
+  PrivateSessions::Get();
   g_ardia_win_prompt_window = &PromptWindow;
   g_ardia_win_open_as_offer = &HostOpensAsOffer;
   g_ardia_win_offer_inserted = &HostNotesOfferInserted;
@@ -461,12 +465,7 @@ void Host::Call(const std::string& verb,
   } else if (verb == "tab.discard") {
     result = DiscardOffered(args);
   } else if (verb == "tab.offerHeard") {
-    if (content::WebContents* offered = FindOffered(Text(args, "adopt"))) {
-      auto found = offers_.find(TabState::IdOf(offered));
-      if (found != offers_.end()) {
-        found->second.heard = true;
-      }
-    }
+    core_.MarkOfferHeard(FindOffered(Text(args, "adopt")));
     result = Ok();
   } else if (verb == "tab.hitTest") {
     result = HitTest(args);
@@ -526,43 +525,18 @@ bool Host::Keeps(const BrowserWindowInterface* browser) const {
   return false;
 }
 
-void Host::CloseBrowsersOf(Profile* profile) {
-  std::vector<base::WeakPtr<BrowserWindowInterface>> found;
-  GlobalBrowserCollection::GetInstance()->ForEach(
-      [&](BrowserWindowInterface* browser) {
-        if (browser->GetProfile() == profile) {
-          found.push_back(browser->GetWeakPtr());
-        }
-        return true;
-      });
-  for (const base::WeakPtr<BrowserWindowInterface>& weak : found) {
-    if (!weak) {
-      continue;
-    }
-    Browser* browser = static_cast<Browser*>(weak.get());
-    auto hosted = hosted_.find(browser);
-    if (hosted != hosted_.end()) {
-      Hide(browser, hosted->second);
-      hosted_.erase(hosted);
-    }
-    foreign_.erase(browser);
-    TabStripModel* model = browser->GetTabStripModel();
-    for (int index = 0; model && index < model->count(); ++index) {
-      content::WebContents* contents = model->GetWebContentsAt(index);
-      TabState* state = TabState::FromWebContents(contents);
-      if (!state) {
-        continue;
-      }
-      state->set_closed_by_host();
-      auto tab = tabs_.find(state->key());
-      if (tab != tabs_.end() && tab->second == contents) {
-        tabs_.erase(tab);
-      }
-    }
-    UnloadController::From(browser)->set_force_skip_warning_user_on_close(
-        true);
-    browser->GetWindow()->Close();
+void Host::CloseBrowser(Browser* browser) {
+  if (auto hosted = hosted_.find(browser); hosted != hosted_.end()) {
+    Hide(browser, hosted->second);
+    hosted_.erase(hosted);
   }
+  core_.ForceCloseBrowser(browser);
+}
+
+void Host::CloseBrowsersOf(Profile* profile) {
+  core_.CloseBrowsersOfProfile(
+      profile,
+      base::BindRepeating(&Host::CloseBrowser, base::Unretained(this)));
 }
 
 void Host::ForgetProfile(Profile* profile) {
@@ -570,10 +544,7 @@ void Host::ForgetProfile(Profile* profile) {
 }
 
 void Host::TabDestroyed(TabState* state) {
-  auto found = tabs_.find(state->key());
-  if (found != tabs_.end() && found->second == state->web_contents()) {
-    tabs_.erase(found);
-  }
+  core_.TabDestroyed(state);
 }
 
 void Host::ParentDestroying(HWND parent) {
@@ -590,15 +561,10 @@ void Host::ParentDestroying(HWND parent) {
     hosted.parent = nullptr;
   }
   keyboard_wanted_.erase(parent);
-  std::vector<base::WeakPtr<content::WebContents>> orphaned;
-  for (const auto& [id, offer] : offers_) {
-    if (offer.parent == parent) {
-      orphaned.push_back(offer.contents);
-    }
-  }
-  for (const base::WeakPtr<content::WebContents>& contents : orphaned) {
+  for (const base::WeakPtr<content::WebContents>& contents :
+       core_.OffersForParent(ParentId(parent))) {
     if (contents) {
-      CloseOffered(contents.get());
+      core_.CloseOffered(contents.get());
     }
   }
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
@@ -639,9 +605,15 @@ void Host::CreateTab(base::DictValue args, HWND parent, Reply reply) {
       std::move(reply).Run(Error("the offered tab is gone"));
       return;
     }
-    tabs_[key] = existing;
-    offers_.erase(TabState::IdOf(existing));
-    TabState::Bind(existing, key)->NoteNavigation();
+    const int tab_id = TabState::TabIdOf(existing);
+    const std::string offered_profile = core_.OfferProfileName(tab_id);
+    core_.SetTab(key, existing);
+    core_.EraseOffer(tab_id);
+    TabState* state = BindTab(existing, key);
+    if (!offered_profile.empty()) {
+      state->set_profile_name(offered_profile);
+    }
+    state->NoteNavigation();
     TabEvents::Attach(existing);
   }
   if (existing) {
@@ -649,8 +621,17 @@ void Host::CreateTab(base::DictValue args, HWND parent, Reply reply) {
       std::move(reply).Run(Error("the tab could not move to this window"));
       return;
     }
+    if (TabState* state = TabState::FromWebContents(existing);
+        state && !state->profile_name().empty()) {
+      if (Browser* browser = BrowserOf(existing)) {
+        if (auto found = hosted_.find(browser);
+            found != hosted_.end() && found->second.profile_name.empty()) {
+          found->second.profile_name = state->profile_name();
+        }
+      }
+    }
     base::DictValue result;
-    result.Set("tab", TabState::IdOf(existing));
+    result.Set("tab", TabState::TabIdOf(existing));
     std::move(reply).Run(std::move(result));
     return;
   }
@@ -680,7 +661,7 @@ void Host::CreateTabInProfile(std::string key,
   if (content::WebContents* existing = Find(key)) {
     PlaceTab(existing, parent);
     base::DictValue result;
-    result.Set("tab", TabState::IdOf(existing));
+    result.Set("tab", TabState::TabIdOf(existing));
     std::move(reply).Run(std::move(result));
     return;
   }
@@ -689,33 +670,22 @@ void Host::CreateTabInProfile(std::string key,
     std::move(reply).Run(Error("no browser for this profile"));
     return;
   }
-  content::WebContents* contents = nullptr;
-  int64_t opening_navigation_id = 0;
-  {
-    base::AutoReset<bool> creating(&creating_tab_, true);
-    NavigateParams params(browser, GURL(url.empty() ? "about:blank" : url),
-                          ui::PAGE_TRANSITION_TYPED);
-    params.disposition = WindowOpenDisposition::kNewBackgroundTab;
-    params.window_action = NavigateParams::WindowAction::kNoAction;
-    base::WeakPtr<content::NavigationHandle> opening = Navigate(&params);
-    if (opening) {
-      opening_navigation_id = opening->GetNavigationId();
-    }
-    contents = params.navigated_or_inserted_contents;
+  if (hosted_[browser].profile_name.empty()) {
+    hosted_[browser].profile_name = profile_name;
   }
+  std::string error;
+  content::WebContents* contents = core_.OpenNewTab(
+      browser, key, url, std::string(), base::BindOnce(&BindTab), &error);
   if (!contents) {
-    std::move(reply).Run(Error("the tab did not open"));
+    std::move(reply).Run(Error(error.empty() ? "the tab did not open" : error));
     return;
   }
-  tabs_[key] = contents;
-  TabState* state = TabState::Bind(contents, key);
-  if (url.empty()) {
-    state->WatchOpeningBlank(opening_navigation_id);
+  if (TabState* state = TabState::FromWebContents(contents)) {
+    state->set_profile_name(profile_name);
   }
-  state->NoteNavigation();
   TabEvents::Attach(contents);
   base::DictValue result;
-  result.Set("tab", TabState::IdOf(contents));
+  result.Set("tab", TabState::TabIdOf(contents));
   std::move(reply).Run(std::move(result));
 }
 
@@ -796,69 +766,22 @@ base::DictValue Host::ShowTab(const base::DictValue& args, HWND parent) {
 }
 
 base::DictValue Host::CloseTab(const base::DictValue& args) {
-  std::string key = Text(args, "key");
-  content::WebContents* contents = Find(key);
-  if (!contents) {
-    return Ok();
-  }
-  if (TabState* state = TabState::FromWebContents(contents)) {
-    state->set_closed_by_host();
-  }
-  Browser* browser = BrowserOf(contents);
-  auto found = browser ? hosted_.find(browser) : hosted_.end();
-  if (found != hosted_.end() && found->second.shown == key) {
-    Hide(browser, found->second);
-  }
-  tabs_.erase(key);
-  TabState* state = TabState::FromWebContents(contents);
-  if (state) {
-    state->ReleaseKey();
-  }
-  if (!browser) {
-    return Ok();
-  }
-  TabStripModel* model = browser->GetTabStripModel();
-  int index = model->GetIndexOfWebContents(contents);
-  if (index == TabStripModel::kNoTab) {
-    return Ok();
-  }
-  if (state && state->closing_after_unload()) {
-    return Ok();
-  }
-  if (state && !browser_shutdown::HasShutdownStarted() &&
-      contents->NeedToFireBeforeUnloadOrUnloadEvents()) {
-    state->CloseAfterUnloadHandlers(
-        browser_shutdown::IsTryingToQuit() ||
-        UnloadController::From(browser)->is_attempting_to_close_browser());
-    return Ok();
-  }
-  const bool kept_for_reopen = !(state && state->OnlyShowedOpeningBlank());
-  model->CloseWebContentsAt(
-      index, TabCloseTypes::CLOSE_USER_GESTURE |
-                 (kept_for_reopen ? TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB
-                                  : TabCloseTypes::CLOSE_NONE));
-  return Ok();
+  const std::string key = Text(args, "key");
+  return core_.CloseTab(
+      key, true,
+      base::BindOnce(
+          [](Host* host, const std::string& tab_key, Browser* browser) {
+            if (auto found = host->hosted_.find(browser);
+                found != host->hosted_.end() &&
+                found->second.shown == tab_key) {
+              host->Hide(browser, found->second);
+            }
+          },
+          base::Unretained(this), key));
 }
 
 void Host::DeleteClosedTab(content::WebContents* contents) {
-  Browser* browser = contents ? BrowserOf(contents) : nullptr;
-  if (!browser) {
-    return;
-  }
-  TabStripModel* model = browser->GetTabStripModel();
-  const int index = model->GetIndexOfWebContents(contents);
-  if (index == TabStripModel::kNoTab) {
-    return;
-  }
-  content::NavigationEntry* committed =
-      contents->GetController().GetLastCommittedEntry();
-  TabState* state = TabState::FromWebContents(contents);
-  if (!contents->GetBrowserContext()->IsOffTheRecord() && committed &&
-      !committed->IsInitialEntry() &&
-      !(state && state->OnlyShowedOpeningBlank())) {
-    model->delegate()->CreateHistoricalTab(contents);
-  }
-  model->DetachAndDeleteWebContentsAt(index);
+  core_.DeleteClosedTab(contents);
 }
 
 base::DictValue Host::HitTest(const base::DictValue& args) {
@@ -919,164 +842,80 @@ base::DictValue Host::MoveWindowForTest(content::WebContents* contents,
 }
 
 base::DictValue Host::DiscardOffered(const base::DictValue& args) {
-  content::WebContents* contents = FindOffered(Text(args, "adopt"));
-  if (!contents) {
-    return Ok();
-  }
-  TabState* state = TabState::FromWebContents(contents);
-  if (state && !state->key().empty()) {
-    return Error("the tab is in use");
-  }
-  CloseOffered(contents);
-  return Ok();
+  return core_.DiscardOffered(FindOffered(Text(args, "adopt")));
 }
 
 std::optional<base::DictValue> Host::CallTab(content::WebContents* contents,
                                              const base::DictValue& args) {
   std::string method = Text(args, "method");
-  content::NavigationController& controller = contents->GetController();
   if (method == "moveWindowForTest") {
     return MoveWindowForTest(contents, args);
   }
-  if (method == "loadUrl") {
-    bool user_initiated = args.FindBool("userInitiated").value_or(false);
-    content::NavigationController::LoadURLParams params(
-        GURL(Text(args, "url")));
-    params.transition_type =
-        user_initiated
-            ? ui::PageTransitionFromInt(ui::PAGE_TRANSITION_TYPED |
-                                        ui::PAGE_TRANSITION_FROM_ADDRESS_BAR)
-            : ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
-    params.has_user_gesture = user_initiated;
-    TabState* state = TabState::FromWebContents(contents);
-    if (state && state->OnlyShowedOpeningBlank()) {
-      params.should_replace_current_entry = true;
-    }
-    controller.LoadURLWithParams(params);
-  } else if (method == "goBack") {
-    if (controller.CanGoBack()) {
-      controller.GoBack();
-    }
-  } else if (method == "goForward") {
-    if (controller.CanGoForward()) {
-      controller.GoForward();
-    }
-  } else if (method == "goToOffset") {
-    int offset = Integer(args, "offset");
-    if (controller.CanGoToOffset(offset)) {
-      controller.GoToOffset(offset);
-    }
-  } else if (method == "reload") {
-    controller.Reload(content::ReloadType::NORMAL, true);
-  } else if (method == "forceReload") {
-    controller.Reload(content::ReloadType::BYPASSING_CACHE, true);
-  } else if (method == "stopLoading") {
-    contents->Stop();
-  } else if (method == "setMuted") {
-    contents->SetAudioMuted(args.FindBool("muted").value_or(false));
-  } else if (method == "focus") {
+  if (method == "focus") {
     Browser* browser = BrowserOf(contents);
     HWND window = browser ? WindowOf(browser) : nullptr;
     if (browser && window && ::IsWindowVisible(window)) {
       GiveKeyboard(browser, contents, args.FindBool("follow").value_or(false),
                    SimulatesBackground(args));
     }
-  } else {
-    return std::nullopt;
+    return Ok();
   }
-  return Ok();
+  return std::nullopt;
 }
 
 base::DictValue Host::Info() {
-  base::DictValue result;
-  result.Set("chromium", version_info::GetVersionNumber());
-  result.Set("userDataDir",
-             base::WideToUTF8(g_browser_process->profile_manager()
-                                  ->user_data_dir()
-                                  .value()));
-  result.Set("privateSessions", PrivateSessions::Get()->LiveSessions());
-  result.Set("pageWindows", static_cast<int>(hosted_.size()));
-  result.Set("popupBrowsers", static_cast<int>(popup_browsers_.size()));
-  result.Set("offers", static_cast<int>(offers_.size()));
-  result.Set("testInstance", ardiacore::TestInstance());
-  result.Set("keyboardPage", KeyboardPage());
-  result.Set("keyboardMayMove", KeyboardMayMove());
-  base::ListValue wanted;
+  ardia::desktop::DesktopHostInfoParams params;
+  params.private_sessions = PrivateSessions::Get()->LiveSessions();
+  params.page_windows = static_cast<int>(hosted_.size());
+  params.test_instance = ardiacore::TestInstance();
+  params.keyboard_page = KeyboardPage();
+  params.keyboard_may_move = KeyboardMayMove();
   for (const auto& entry : keyboard_wanted_) {
-    wanted.Append(entry.second);
+    params.keyboard_wanted.push_back(entry.second);
   }
-  result.Set("keyboardWanted", std::move(wanted));
+  base::DictValue result = core_.BuildHostInfo(params);
   result.Set("reportsQuitCancelled", true);
   return result;
 }
 
 base::DictValue Host::ListTabs() {
-  base::ListValue tabs;
-  for (const auto& entry : tabs_) {
-    content::WebContents* contents = entry.second;
-    base::DictValue tab;
-    tab.Set("key", entry.first);
-    tab.Set("tab", TabState::IdOf(contents));
-    tab.Set("url", contents->GetVisibleURL().spec());
-    tab.Set("title", base::UTF16ToUTF8(contents->GetTitle()));
-    tab.Set("loading", contents->IsLoading());
-    tab.Set("discarded", contents->WasDiscarded());
-    tab.Set("visible",
-            contents->GetVisibility() == content::Visibility::VISIBLE);
-    tab.Set("session",
-            PrivateSessions::Get()->SessionNumber(Profile::FromBrowserContext(
-                contents->GetBrowserContext())));
-    Browser* browser = BrowserOf(contents);
-    auto found = hosted_.find(browser);
-    tab.Set("shown", found != hosted_.end() && found->second.shown == entry.first);
-    HWND window = browser ? WindowOf(browser) : nullptr;
-    RECT bounds = {};
-    if (window) {
-      ::GetWindowRect(window, &bounds);
-    }
-    tab.Set("windowVisible", window && ::IsWindowVisible(window));
-    tab.Set("left", static_cast<int>(bounds.left));
-    tab.Set("top", static_cast<int>(bounds.top));
-    tab.Set("width", static_cast<int>(bounds.right - bounds.left));
-    tab.Set("height", static_cast<int>(bounds.bottom - bounds.top));
-    tabs.Append(std::move(tab));
-  }
-  base::DictValue result;
-  result.Set("tabs", std::move(tabs));
-  return result;
+  return core_.BuildListTabs(
+      base::BindRepeating([](Profile* profile) {
+        return PrivateSessions::Get()->SessionNumber(profile);
+      }),
+      base::BindRepeating(
+          [](const Host* host, Browser* browser, const std::string& key) {
+            auto found = host->hosted_.find(browser);
+            return found != host->hosted_.end() && found->second.shown == key;
+          },
+          base::Unretained(this)),
+      base::BindRepeating([](Browser* browser) {
+        ardia::desktop::DesktopTabGeometry geom;
+        HWND window = browser ? WindowOf(browser) : nullptr;
+        RECT bounds = {};
+        if (window) {
+          ::GetWindowRect(window, &bounds);
+          geom.window_visible = ::IsWindowVisible(window) != FALSE;
+          geom.left = static_cast<int>(bounds.left);
+          geom.top = static_cast<int>(bounds.top);
+          geom.width = static_cast<int>(bounds.right - bounds.left);
+          geom.height = static_cast<int>(bounds.bottom - bounds.top);
+        }
+        return geom;
+      }));
 }
 
 content::WebContents* Host::Find(const std::string& key) const {
-  auto found = tabs_.find(key);
-  return found == tabs_.end() ? nullptr : found->second.get();
+  return core_.FindTab(key);
 }
 
 content::WebContents* Host::FindOffered(const std::string& adopt) const {
-  std::string_view prefix = kOfferedPrefix;
-  if (!adopt.starts_with(prefix)) {
-    return nullptr;
-  }
-  int id = 0;
-  if (!base::StringToInt(adopt.substr(prefix.size()), &id)) {
-    return nullptr;
-  }
   std::vector<Browser*> browsers;
+  browsers.reserve(hosted_.size());
   for (const auto& entry : hosted_) {
     browsers.push_back(entry.first);
   }
-  browsers.insert(browsers.end(), foreign_.begin(), foreign_.end());
-  for (Browser* browser : browsers) {
-    TabStripModel* model = browser->GetTabStripModel();
-    for (int index = 0; index < model->count(); ++index) {
-      content::WebContents* contents = model->GetWebContentsAt(index);
-      const TabState* state = TabState::FromWebContents(contents);
-      if (TabState::IdOf(contents) == id &&
-          !(state && state->closed_by_host())) {
-        return contents;
-      }
-    }
-  }
-  return nullptr;
+  return core_.FindOfferedInBrowsers(adopt, browsers);
 }
 
 Browser* Host::BrowserFor(HWND parent, Profile* profile) {
@@ -1112,17 +951,7 @@ bool Host::Fits(const Hosted& hosted, HWND parent,
 }
 
 Browser* Host::NewPage(HWND parent, Profile* profile) {
-  Browser* browser = nullptr;
-  {
-    base::AutoReset<bool> creating(&creating_browser_, true);
-    BrowserWindowCreateParams params(BrowserWindowInterface::TYPE_NORMAL,
-                                     *profile, true);
-    params.omit_from_session_restore = true;
-    params.should_trigger_session_restore = false;
-    params.initial_bounds = gfx::Rect(0, 0, 1280, 800);
-    params.initial_show_state = ui::mojom::WindowShowState::kNormal;
-    browser = static_cast<Browser*>(CreateBrowserWindow(std::move(params)));
-  }
+  Browser* browser = core_.CreateHostedBrowser(profile, nullptr);
   if (!browser) {
     return nullptr;
   }
@@ -1136,8 +965,7 @@ Browser* Host::NewPage(HWND parent, Profile* profile) {
 }
 
 Browser* Host::BrowserOf(content::WebContents* contents) const {
-  return static_cast<Browser*>(
-      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents));
+  return ardia::desktop::DesktopHostCore::BrowserOf(contents);
 }
 
 Browser* Host::OwnerOf(const TabStripModel* model) const {
@@ -1146,12 +974,7 @@ Browser* Host::OwnerOf(const TabStripModel* model) const {
       return entry.first;
     }
   }
-  for (Browser* browser : foreign_) {
-    if (browser->GetTabStripModel() == model) {
-      return browser;
-    }
-  }
-  return nullptr;
+  return core_.ForeignOwnerOf(model);
 }
 
 bool Host::PlaceTab(content::WebContents* contents, HWND parent) {
@@ -1166,6 +989,12 @@ bool Host::PlaceTab(content::WebContents* contents, HWND parent) {
       current->second.profile == profile) {
     return true;
   }
+  TabState* state = TabState::FromWebContents(contents);
+  const std::string source_profile_name =
+      state && !state->profile_name().empty()
+          ? state->profile_name()
+          : (current != hosted_.end() ? current->second.profile_name
+                                      : std::string());
   Browser* target = BrowserFor(parent, profile);
   if (!target) {
     return false;
@@ -1173,32 +1002,31 @@ bool Host::PlaceTab(content::WebContents* contents, HWND parent) {
   if (from == target) {
     return true;
   }
-  return MoveTab(contents, from, target);
+  if (!MoveTab(contents, from, target)) {
+    return false;
+  }
+  if (!source_profile_name.empty() && hosted_[target].profile_name.empty()) {
+    hosted_[target].profile_name = source_profile_name;
+  }
+  return true;
 }
 
 bool Host::MoveTab(content::WebContents* contents,
                    Browser* from,
                    Browser* target) {
-  TabStripModel* source = from->GetTabStripModel();
-  int index = source->GetIndexOfWebContents(contents);
-  if (index == TabStripModel::kNoTab) {
-    return false;
-  }
-  auto found = hosted_.find(from);
-  TabState* state = TabState::FromWebContents(contents);
-  if (found != hosted_.end() && state && found->second.shown == state->key()) {
-    Hide(from, found->second);
-  }
-  base::AutoReset<bool> moving(&moving_tab_, true);
-  std::unique_ptr<tabs::TabModel> moved =
-      source->DetachTabAtForInsertion(index);
-  if (!moved) {
-    return false;
-  }
-  TabStripModel* model = target->GetTabStripModel();
-  model->InsertDetachedTabAt(model->count(), std::move(moved),
-                             AddTabTypes::ADD_NONE);
-  return true;
+  return core_.MoveTab(
+      contents, from, target,
+      base::BindOnce(
+          [](Host* host, Browser* source, content::WebContents* tab) {
+            auto found = host->hosted_.find(source);
+            TabState* state = TabState::FromWebContents(tab);
+            if (found != host->hosted_.end() && state &&
+                found->second.shown == state->key()) {
+              host->Hide(source, found->second);
+            }
+          },
+          base::Unretained(this), base::Unretained(from),
+          base::Unretained(contents)));
 }
 
 void Host::Adopt(Browser* browser) {
@@ -1225,7 +1053,7 @@ void Host::ParkForeign(base::WeakPtr<BrowserWindowInterface> browser) {
     return;
   }
   Browser* foreign = static_cast<Browser*>(browser.get());
-  if (foreign_.contains(foreign)) {
+  if (core_.IsForeignBrowser(foreign)) {
     Park(foreign);
   }
 }
@@ -1493,24 +1321,7 @@ HWND Host::VisibleParent() const {
 }
 
 bool Host::OpensLivePage(const content::WebContents* contents) const {
-  for (const auto& entry : tabs_) {
-    content::WebContents* other = entry.second;
-    if (!other || other == contents) {
-      continue;
-    }
-    content::RenderFrameHost* opener = other->GetOpener();
-    if (opener && content::WebContents::FromRenderFrameHost(opener) == contents) {
-      return true;
-    }
-  }
-  for (const auto& [id, offer] : offers_) {
-    content::WebContents* offered = offer.contents.get();
-    content::RenderFrameHost* opener = offered ? offered->GetOpener() : nullptr;
-    if (opener && content::WebContents::FromRenderFrameHost(opener) == contents) {
-      return true;
-    }
-  }
-  return false;
+  return core_.OpensLivePage(contents);
 }
 
 bool Host::Shows(const std::string& key) const {
@@ -1544,68 +1355,12 @@ bool Host::OpenAsOffer(BrowserWindowInterface* browser,
                        WindowOpenDisposition disposition,
                        const blink::mojom::WindowFeatures& features) {
   Browser* opener = static_cast<Browser*>(browser);
-  if (creating_tab_ || moving_tab_ || !opener ||
-      (!hosted_.contains(opener) && !foreign_.contains(opener))) {
-    return false;
-  }
-  opening_ = Opening();
-  opening_.browser = opener;
-  opening_.popup = disposition == WindowOpenDisposition::kNewPopup;
-  if (opening_.popup && features.has_x) {
-    opening_.bounds.Set("x", features.bounds.x());
-  }
-  if (opening_.popup && features.has_y) {
-    opening_.bounds.Set("y", features.bounds.y());
-  }
-  if (opening_.popup && features.has_width) {
-    opening_.bounds.Set("width", features.bounds.width());
-  }
-  if (opening_.popup && features.has_height) {
-    opening_.bounds.Set("height", features.bounds.height());
-  }
-  return true;
+  return core_.OpenAsOffer(browser, disposition, features,
+                           opener && hosted_.contains(opener));
 }
 
 void Host::OfferInserted() {
-  opening_ = Opening();
-}
-
-void Host::NoteOffer(content::WebContents* contents, HWND parent) {
-  const int id = TabState::IdOf(contents);
-  offers_[id] = {contents->GetWeakPtr(), parent};
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-      FROM_HERE,
-      base::BindOnce(&Host::ExpireOffer, weak_factory_.GetWeakPtr(), id),
-      ardiacore::TestInstance() ? kTestOfferDeadline : kOfferDeadline);
-}
-
-void Host::ExpireOffer(int id) {
-  auto found = offers_.find(id);
-  if (found == offers_.end() || found->second.heard) {
-    return;
-  }
-  base::WeakPtr<content::WebContents> contents = found->second.contents;
-  offers_.erase(found);
-  if (contents) {
-    CloseOffered(contents.get());
-  }
-}
-
-void Host::CloseOffered(content::WebContents* contents) {
-  offers_.erase(TabState::IdOf(contents));
-  TabState* state = TabState::FromWebContents(contents);
-  if (state && !state->key().empty()) {
-    return;
-  }
-  Browser* browser = BrowserOf(contents);
-  if (!browser) {
-    return;
-  }
-  TabStripModel* model = browser->GetTabStripModel();
-  int index = model->GetIndexOfWebContents(contents);
-  if (index != TabStripModel::kNoTab) {
-    model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
-  }
+  core_.OfferInserted();
 }
 
 void Host::NoteOpened(Browser* browser,
@@ -1613,51 +1368,30 @@ void Host::NoteOpened(Browser* browser,
                       content::WebContents* contents,
                       int index,
                       bool foreground) {
-  base::DictValue payload;
-  payload.Set("adopt", kOfferedPrefix + base::NumberToString(TabState::IdOf(contents)));
-  payload.Set("url", contents->GetVisibleURL().spec());
-  payload.Set("foreground", foreground);
-  bool foreign = foreign_.contains(browser);
-  const bool offered = opening_.browser == browser;
-  const bool popup = offered && opening_.popup;
-  if (popup) {
-    payload.Set("popup", opening_.bounds.Clone());
-  }
-  if (offered) {
-    foreground = true;
-    payload.Set("foreground", true);
-    opening_ = Opening();
-  }
-  payload.Set("window", foreign || popup);
-  payload.Set("profile", NameOf(browser->GetProfile()));
-  std::string opener_key;
-  content::WebContents* opener = nullptr;
-  if (tabs::TabInterface* opener_tab = model->GetOpenerOfTabAt(index)) {
-    opener = opener_tab->GetContents();
-  }
-  if (!opener) {
-    opener = contents->GetFirstWebContentsInLiveOriginalOpenerChain();
-  }
-  if (opener) {
-    if (TabState* state = TabState::FromWebContents(opener)) {
-      opener_key = state->key();
-    }
-  }
-  payload.Set("opener", opener_key);
   HWND parent = nullptr;
-  auto found = hosted_.find(browser);
-  if (found != hosted_.end()) {
+  if (auto found = hosted_.find(browser); found != hosted_.end()) {
     parent = found->second.parent;
   }
-  payload.Set("parent", base::NumberToString(reinterpret_cast<uintptr_t>(parent)));
-  NoteOffer(contents, parent);
-  payload.Set("fromClick", false);
-  if (popup || !foreground || foreign || opener_key.empty() ||
-      !OpenRequest::FromWebContents(contents)) {
-    Emit("tab.opened", std::move(payload));
+  const auto offered_profile = PrivateSessions::Get()->NameForOffer(
+      Profile::FromBrowserContext(contents->GetBrowserContext()),
+      NameOf(browser, model, index));
+  if (!offered_profile) {
     return;
   }
-  EmitOpened(std::move(payload), contents->GetWeakPtr(), opener_key, 0);
+  ardia::desktop::DesktopOpenedTab opened = core_.BuildOpenedTab(
+      browser, model, contents, index, foreground, ParentId(parent),
+      *offered_profile);
+  core_.NoteOffer(
+      contents, ParentId(parent),
+      ardiacore::TestInstance() ? kTestOfferDeadline : kOfferDeadline,
+      base::SingleThreadTaskRunner::GetCurrentDefault(), *offered_profile);
+  if (opened.popup || !opened.foreground || opened.foreign ||
+      opened.opener_key.empty() || !OpenRequest::FromWebContents(contents)) {
+    Emit("tab.opened", std::move(opened.payload));
+    return;
+  }
+  EmitOpened(std::move(opened.payload), contents->GetWeakPtr(),
+             std::move(opened.opener_key), 0);
 }
 
 void Host::EmitOpened(base::DictValue payload,
@@ -1666,6 +1400,17 @@ void Host::EmitOpened(base::DictValue payload,
                       int tries) {
   if (!contents) {
     return;
+  }
+  if (tries > 0) {
+    if (core_.FindOfferedInOffers(Text(payload, "adopt")) != contents.get()) {
+      return;
+    }
+    const std::string name = Text(payload, "profile");
+    Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (PrivateSessions::Get()->NameForOffer(profile, name) != name) {
+      core_.ExpireOffer(TabState::TabIdOf(contents.get()));
+      return;
+    }
   }
   OpenRequest* request = OpenRequest::FromWebContents(contents.get());
   content::WebContents* opener = Find(opener_key);
@@ -1697,7 +1442,44 @@ void Host::EmitOpened(base::DictValue payload,
   Emit("tab.opened", std::move(payload));
 }
 
-std::string Host::NameOf(Profile* profile) const {
+std::string Host::NameOf(Browser* browser,
+                         TabStripModel* model,
+                         int index) const {
+  Profile* profile = browser ? browser->GetProfile() : nullptr;
+  if (model && index >= 0 && index < model->count()) {
+    content::WebContents* opener = nullptr;
+    if (tabs::TabInterface* opener_tab = model->GetOpenerOfTabAt(index)) {
+      opener = opener_tab->GetContents();
+    }
+    if (!opener) {
+      if (content::WebContents* tab = model->GetWebContentsAt(index)) {
+        opener = tab->GetFirstWebContentsInLiveOriginalOpenerChain();
+      }
+    }
+    if (opener &&
+        Profile::FromBrowserContext(opener->GetBrowserContext()) == profile) {
+      if (TabState* state = TabState::FromWebContents(opener);
+          state && !state->profile_name().empty()) {
+        return state->profile_name();
+      }
+      if (std::string offered =
+              core_.OfferProfileName(TabState::TabIdOf(opener));
+          !offered.empty()) {
+        return offered;
+      }
+      Browser* opener_browser = BrowserOf(opener);
+      auto found =
+          opener_browser ? hosted_.find(opener_browser) : hosted_.end();
+      if (found != hosted_.end() && found->second.profile == profile &&
+          !found->second.profile_name.empty()) {
+        return found->second.profile_name;
+      }
+    }
+  }
+  if (auto found = hosted_.find(browser);
+      found != hosted_.end() && !found->second.profile_name.empty()) {
+    return found->second.profile_name;
+  }
   auto found = profile_names_.find(profile);
   return found == profile_names_.end() ? NameOfProfile(profile)
                                        : found->second;
@@ -1714,7 +1496,7 @@ void Host::OnTabStripModelChanged(TabStripModel* tab_strip_model,
     for (const auto& inserted : change.GetInsert()->contents) {
       WatchAutoplay(inserted.contents);
     }
-    if (creating_tab_ || moving_tab_) {
+    if (core_.creating_tab() || core_.moving_tab()) {
       return;
     }
     for (const auto& inserted : change.GetInsert()->contents) {
@@ -1737,38 +1519,24 @@ void Host::OnTabStripModelChanged(TabStripModel* tab_strip_model,
           FROM_HERE,
           base::BindOnce(&Host::CloseSparePages, weak_factory_.GetWeakPtr()));
     }
-    for (const auto& removed : change.GetRemove()->contents) {
-      if (removed.remove_reason != TabRemovedReason::kDeleted) {
-        continue;
-      }
-      offers_.erase(TabState::IdOf(removed.contents));
-      TabState* state = TabState::FromWebContents(removed.contents);
-      if (!state || state->key().empty()) {
-        continue;
-      }
-      auto found = hosted_.find(browser);
-      if (found != hosted_.end() && found->second.shown == state->key()) {
-        Hide(browser, found->second);
-      }
-      if (!state->closed_by_host()) {
-        state->Send("windowClose", base::DictValue());
-      }
-      tabs_.erase(state->key());
-    }
+    core_.HandleTabRemoved(
+        browser, *change.GetRemove(),
+        base::BindRepeating(
+            [](Host* host, Browser* target, const std::string& key) {
+              auto found = host->hosted_.find(target);
+              if (found != host->hosted_.end() && found->second.shown == key) {
+                host->Hide(target, found->second);
+              }
+            },
+            base::Unretained(this)));
   }
 }
 
 void Host::OnBrowserCreated(BrowserWindowInterface* browser) {
-  if (browser->GetType() == BrowserWindowInterface::TYPE_POPUP) {
-    popup_browsers_.insert(static_cast<Browser*>(browser));
-  }
-  if (creating_browser_ ||
-      browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
+  if (!core_.HandleBrowserCreated(browser, this)) {
     return;
   }
   Browser* foreign = static_cast<Browser*>(browser);
-  foreign_.insert(foreign);
-  foreign->GetTabStripModel()->AddObserver(this);
   if (WindowOf(browser)) {
     Park(foreign);
     return;
@@ -1779,10 +1547,8 @@ void Host::OnBrowserCreated(BrowserWindowInterface* browser) {
 }
 
 void Host::OnBrowserClosed(BrowserWindowInterface* browser) {
-  Browser* closed = static_cast<Browser*>(browser);
-  hosted_.erase(closed);
-  foreign_.erase(closed);
-  popup_browsers_.erase(closed);
+  hosted_.erase(static_cast<Browser*>(browser));
+  core_.HandleBrowserClosed(browser);
 }
 
 void Host::OnMouseEvent(ui::MouseEvent* event) {

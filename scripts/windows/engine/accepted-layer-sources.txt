@@ -49,6 +49,8 @@ ac_container_partition_ops.cc
 ac_container_partitions.cc
 ac_container_partitions.h
 ac_cookies.cc
+ac_devtools_call_shared.cc
+ac_devtools_call_shared.h
 ac_downloads.cc
 ac_engine.cc
 ac_engine.h
@@ -70,6 +72,8 @@ ac_history.cc
 ac_load_signals.h
 ac_memory.cc
 ac_memory_saver.cc
+ac_page_commands.cc
+ac_page_commands.h
 ac_passwords.cc
 ac_passwords_entries.cc
 ac_passwords_internal.h
@@ -87,6 +91,8 @@ ac_sensitive_args.h
 ac_site_data_clear.cc
 ac_site_settings.cc
 ac_storage_clears.h
+ac_tab_info_shared.cc
+ac_tab_info_shared.h
 ac_tab_restore.cc
 ac_tab_restore.h
 ac_tab_restore_history.cc
