@@ -23,10 +23,12 @@ pub const MENU_WIDTH: f32 = 240.0;
 const SUBMENU_OVERLAP: f32 = 4.0;
 const HEADER_HEIGHT: f32 = 24.0;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct MenuItem {
     pub key: SharedString,
     pub title: SharedString,
+    pub image: Option<Arc<gpui::Image>>,
+    pub trailing_icon: Option<Icon>,
     pub icon: Option<Icon>,
     pub symbol: Option<SharedString>,
     pub shortcut: Option<String>,
@@ -44,16 +46,8 @@ impl MenuItem {
         MenuItem {
             key: key.into(),
             title: title.into(),
-            icon: None,
-            symbol: None,
-            shortcut: None,
             enabled: true,
-            checked: false,
-            destructive: false,
-            swatch: None,
-            verbatim: false,
-            msgs: Vec::new(),
-            alternate: None,
+            ..Self::default()
         }
     }
 
@@ -593,6 +587,8 @@ impl NativeBuilder {
         let mut native = NativeMenuItem::new(&id, title, symbol.as_deref().unwrap_or(""))
             .enabled(enabled)
             .checked(item.checked);
+        native.image = item.image.clone();
+        native.state_symbol = item.trailing_icon.map(Icon::symbol_name);
         if symbol.is_none()
             && let Some(color) = item.swatch
         {
@@ -1884,7 +1880,7 @@ impl MenuColumns {
                     for form in std::iter::once(item).chain(item.alternate.as_deref()) {
                         checked |= form.checked;
                         swatch |= form.swatch.is_some();
-                        icon |= form.icon.is_some();
+                        icon |= form.icon.is_some() || form.image.is_some();
                     }
                 }
                 MenuEntry::Submenu(sub) => icon |= sub.icon.is_some(),
@@ -2054,10 +2050,13 @@ fn item_row(
     .icon_column(columns.icon)
     .check_column(columns.check)
     .swatch(item.swatch)
+    .trailing_icon(item.trailing_icon)
     .checked(item.checked)
     .destructive(item.destructive)
     .disabled(!pickable);
-    if let Some(glyph) = item.icon {
+    if let Some(image) = &item.image {
+        row = row.image(image.clone());
+    } else if let Some(glyph) = item.icon {
         row = row.icon(glyph);
     }
     if let Some(shortcut) = &item.shortcut {

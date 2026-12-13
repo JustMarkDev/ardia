@@ -14,13 +14,15 @@ mod mac {
     use ardia_ui::NativeMenuItem;
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, NSObject};
-    use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+    use objc2::{
+        AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel,
+    };
     use objc2_app_kit::{
         NSBitmapImageFileType, NSBitmapImageRep, NSControlStateValueOff, NSControlStateValueOn,
         NSEvent, NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSWindow, NSWindowButton,
         NSWorkspace,
     };
-    use objc2_foundation::{NSDictionary, NSFileManager, NSSize, NSString, NSURL};
+    use objc2_foundation::{NSData, NSDictionary, NSFileManager, NSSize, NSString, NSURL};
     use objc2_uniform_type_identifiers::UTType;
 
     use crate::AppCoordinator;
@@ -112,6 +114,39 @@ mod mac {
         })
     }
 
+    fn symbol(name: &str) -> Option<Retained<NSImage>> {
+        NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)
+    }
+
+    fn menu_image(item: &NativeMenuItem) -> Option<Retained<NSImage>> {
+        if let Some(icon) = &item.image
+            && let Some(image) =
+                NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&icon.bytes))
+        {
+            let size = image.size();
+            let side = size.width.max(size.height);
+            if side > 0.0 {
+                let scale = f64::from(ardia_theme::layout::toolbar::EXTENSION_ICON) / side;
+                image.setSize(NSSize::new(size.width * scale, size.height * scale));
+                return Some(image);
+            }
+        }
+        match item.symbol.as_deref() {
+            Some(name) => symbol(name),
+            None => item.swatch.and_then(crate::menu_swatch::image),
+        }
+    }
+
+    #[test]
+    fn the_menu_fits_a_logo_without_stretching_it() {
+        let mut item = NativeMenuItem::new("extension:reader", "Reader", "puzzlepiece.extension");
+        item.image = ardia_ui::primitives::favicon::decode_data_uri(
+            "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='32' height='16'><rect width='32' height='16' fill='blue'/></svg>",
+        );
+        let image = menu_image(&item).expect("menu image");
+        assert_eq!(image.size(), NSSize::new(16., 8.));
+    }
+
     fn build(
         items: &[NativeMenuItem],
         ids: &mut Vec<String>,
@@ -153,20 +188,17 @@ mod mac {
             }
             entry.setAlternate(item.alternate);
             entry.setEnabled(item.enabled);
-            entry.setState(if item.checked {
+            if let Some(name) = item.state_symbol
+                && let Some(state_image) = symbol(name)
+            {
+                unsafe { entry.setOnStateImage(Some(&state_image)) };
+            }
+            entry.setState(if item.checked || item.state_symbol.is_some() {
                 NSControlStateValueOn
             } else {
                 NSControlStateValueOff
             });
-            let image = match (item.symbol.as_deref(), item.swatch) {
-                (Some(symbol), _) => NSImage::imageWithSystemSymbolName_accessibilityDescription(
-                    &NSString::from_str(symbol),
-                    None,
-                ),
-                (None, Some(rgb)) => crate::menu_swatch::image(rgb),
-                (None, None) => None,
-            };
-            if let Some(image) = image.as_deref() {
+            if let Some(image) = menu_image(item).as_deref() {
                 entry.setImage(Some(image));
                 keep_image_visible(&entry);
             }

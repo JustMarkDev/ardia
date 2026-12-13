@@ -76,14 +76,28 @@ fn sink(id: &str, modes: i32) -> CastDevice {
 }
 
 #[gpui::test]
-fn the_extensions_menu_matches_the_old_overflow_menu(cx: &mut TestAppContext) {
+fn the_extensions_menu_shows_logos_and_keeps_extension_order(cx: &mut TestAppContext) {
+    let logo = |color: &str| {
+        crate::primitives::favicon::decode_data_uri(&format!(
+            "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><circle cx='4' cy='4' r='4' fill='{color}'/></svg>"
+        )).expect("extension icon")
+    };
+    let blue = logo("blue");
+    let red = logo("red");
     let browser = Browser::open_with(cx, |host| {
-        host.set_extensions(vec![
-            extension("b", "Bravo", false),
-            extension("a", "Alpha", true),
-        ])
+        let mut bravo = extension("b", "Bravo", false);
+        bravo.icon = Some(blue.clone());
+        let mut alpha = extension("a", "Alpha", true);
+        alpha.icon = Some(red.clone());
+        host.set_extensions(vec![bravo, alpha, extension("c", "Charlie", true)]);
+        host.dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new()
+                .set("addressBar", "sidebar")
+                .set("addressBarButtons", "always"),
+            from_sync: false,
+        });
     });
-    menu(&browser, cx, MenuTarget::Extensions);
+    browser.click(cx, "toolbar-extensions");
     let bravo = browser
         .bounds(cx, "menu-extension:b")
         .expect("bravo is listed");
@@ -94,6 +108,28 @@ fn the_extensions_menu_matches_the_old_overflow_menu(cx: &mut TestAppContext) {
         bravo.origin.y < alpha.origin.y,
         "the menu keeps the extension order"
     );
+    let unpinned = browser
+        .bounds(cx, "menu-extension:b:image")
+        .expect("unpinned logo");
+    let pinned = browser
+        .bounds(cx, "menu-extension:a:image")
+        .expect("pinned logo");
+    assert_eq!(unpinned.origin.x, pinned.origin.x);
+    assert!(browser.bounds(cx, "menu-extension:c:image").is_none());
+    let [bravo, alpha, charlie] = [
+        "menu-extension:b:title",
+        "menu-extension:a:title",
+        "menu-extension:c:title",
+    ]
+    .map(|key| browser.bounds(cx, key).expect("name"));
+    assert!(alpha.left() > pinned.right());
+    assert_eq!(bravo.left(), alpha.left());
+    assert_eq!(charlie.left(), alpha.left());
+    assert!(
+        alpha.right() < bravo.right(),
+        "only pinned rows reserve space for a trailing pin"
+    );
+    assert_eq!(alpha.right(), charlie.right());
     assert!(browser.bounds(cx, "menu-manage").is_some());
     assert!(browser.bounds(cx, "menu-add").is_some());
     let tab = browser.active();
@@ -106,6 +142,23 @@ fn the_extensions_menu_matches_the_old_overflow_menu(cx: &mut TestAppContext) {
         browser.view(cx, |view| view.ui().menu.is_none()),
         "choosing closes the menu"
     );
+    browser.host.set_menu_pick(Some(None));
+    browser.click(cx, "toolbar-extensions");
+    let items = browser
+        .host
+        .calls()
+        .into_iter()
+        .find_map(|call| match call {
+            HostCall::ShowMenu(items) => Some(items),
+            _ => None,
+        })
+        .expect("native extensions menu");
+    assert_eq!(items[0].image.as_ref(), Some(&blue));
+    assert!(items[0].state_symbol.is_none());
+    assert_eq!(items[1].image.as_ref(), Some(&red));
+    assert_eq!(items[1].state_symbol, Some("pin.fill"));
+    assert!(items[2].image.is_none());
+    assert_eq!(items[2].symbol.as_deref(), Some("puzzlepiece.extension"));
 }
 
 #[gpui::test]

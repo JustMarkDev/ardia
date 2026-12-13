@@ -1,9 +1,10 @@
 use crate::scale::px;
-use ardia_theme::layout::panel;
+use ardia_theme::layout::{panel, toolbar};
 use gpui::{
     App, ClickEvent, ElementId, Hsla, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
     Window, div, prelude::*,
 };
+use std::sync::Arc;
 
 use crate::look::Palette;
 use crate::primitives::a11y::{Accessible, Role};
@@ -11,10 +12,16 @@ use crate::primitives::icons::{Icon, icon};
 
 use super::*;
 
+enum MenuIcon {
+    Glyph(Icon),
+    Image(Arc<gpui::Image>),
+}
+
 #[derive(IntoElement)]
 pub struct MenuRow {
     id: ElementId,
-    glyph: Option<Icon>,
+    glyph: Option<MenuIcon>,
+    trailing_icon: Option<Icon>,
     swatch: Option<Hsla>,
     icon_column: bool,
     check_column: bool,
@@ -57,6 +64,7 @@ impl MenuRow {
         MenuRow {
             id: id.into(),
             glyph: None,
+            trailing_icon: None,
             swatch: None,
             icon_column: false,
             check_column: false,
@@ -79,7 +87,17 @@ impl MenuRow {
     }
 
     pub fn icon(mut self, glyph: Icon) -> Self {
-        self.glyph = Some(glyph);
+        self.glyph = Some(MenuIcon::Glyph(glyph));
+        self
+    }
+
+    pub fn image(mut self, image: Arc<gpui::Image>) -> Self {
+        self.glyph = Some(MenuIcon::Image(image));
+        self
+    }
+
+    pub fn trailing_icon(mut self, glyph: Option<Icon>) -> Self {
+        self.trailing_icon = glyph;
         self
     }
 
@@ -152,16 +170,16 @@ impl RenderOnce for MenuRow {
         let title_selector = selector.clone();
         let swatch_selector = selector.clone();
         let check_selector = selector.clone();
+        let image_selector = selector.clone();
+        let has_glyph = self.glyph.is_some();
         let check_in_slot = self.checked && !self.check_column;
         let slot = menu_row_reserves_icon_slot(
             self.icon_column,
-            self.glyph.is_some(),
+            has_glyph,
             check_in_slot,
             self.swatch.is_some(),
         );
-        let swatch = self
-            .swatch
-            .filter(|_| self.glyph.is_none() && !check_in_slot);
+        let swatch = self.swatch.filter(|_| !has_glyph && !check_in_slot);
         let title = self.title.clone();
         div().px(px(panel::ROW_INSET)).child(
             keyboard_only(div().id(self.id), &focus)
@@ -236,8 +254,8 @@ impl RenderOnce for MenuRow {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .when_some(self.glyph, |this, glyph| {
-                                            this.child(icon(
+                                        .when_some(self.glyph, |this, glyph| match glyph {
+                                            MenuIcon::Glyph(glyph) => this.child(icon(
                                                 glyph,
                                                 panel::ICON_SIZE,
                                                 if self.destructive {
@@ -245,9 +263,17 @@ impl RenderOnce for MenuRow {
                                                 } else {
                                                     p.icon
                                                 },
-                                            ))
+                                            )),
+                                            MenuIcon::Image(image) => this.child(
+                                                gpui::img(image)
+                                                    .debug_selector(move || {
+                                                        format!("{image_selector}:image")
+                                                    })
+                                                    .size(px(toolbar::EXTENSION_ICON))
+                                                    .object_fit(gpui::ObjectFit::Contain),
+                                            ),
                                         })
-                                        .when(check_in_slot && self.glyph.is_none(), |this| {
+                                        .when(check_in_slot && !has_glyph, |this| {
                                             this.child(icon(Icon::Check, panel::ICON_SIZE, p.text))
                                         })
                                         .when_some(swatch, |this, swatch| {
@@ -290,8 +316,11 @@ impl RenderOnce for MenuRow {
                             )
                         }),
                 )
-                .when(check_in_slot && self.glyph.is_some(), |this| {
+                .when(check_in_slot && has_glyph, |this| {
                     this.child(icon(Icon::Check, panel::ICON_SIZE, p.text))
+                })
+                .when_some(self.trailing_icon, |this, glyph| {
+                    this.child(icon(glyph, panel::ICON_SIZE, p.icon))
                 })
                 .when_some(self.trailing, |this, text| {
                     this.child(

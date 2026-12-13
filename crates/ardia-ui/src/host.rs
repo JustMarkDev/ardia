@@ -1568,6 +1568,8 @@ pub struct TextPrompt {
 pub struct NativeMenuItem {
     pub id: String,
     pub title: String,
+    pub image: Option<Arc<Image>>,
+    pub state_symbol: Option<&'static str>,
     pub symbol: Option<String>,
     pub swatch: Option<u32>,
     pub enabled: bool,
