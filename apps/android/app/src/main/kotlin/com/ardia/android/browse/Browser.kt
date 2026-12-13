@@ -5,6 +5,9 @@ import android.graphics.Color
 import android.util.Log
 import com.ardia.android.core.CoreStore
 import com.ardia.android.filtering.AndroidBlocking
+import com.ardia.android.media.NowPlaying
+import com.ardia.android.media.carryEngineMediaSettings
+import com.ardia.android.media.mediaSettingsOf
 import com.ardia.android.reading.Reading
 import com.ardia.android.telemetry.Counted
 import com.ardia.android.telemetry.CountedOutcomes
@@ -12,6 +15,7 @@ import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.browser.DevelopmentWebViewEngine
 import com.ardia.browser.Page
 import com.ardia.browser.PageEvent
+import com.ardia.browser.PageMediaSettingsStore
 import com.ardia.browser.PageSetup
 import com.ardia.browser.PopupRequest
 import com.ardia.browser.PressTarget
@@ -100,6 +104,15 @@ class Browser(
 
     val blocking: AndroidBlocking = AndroidBlocking(context, store, scope).also { it.attach(engine) }
 
+    val nowPlaying: NowPlaying = NowPlaying(engine, scope, ::showTab)
+
+    private val barCollapsedState = MutableStateFlow(false)
+    val barCollapsed: StateFlow<Boolean> = barCollapsedState.asStateFlow()
+
+    fun noteBarCollapsed(collapsed: Boolean) {
+        barCollapsedState.value = collapsed
+    }
+
     val snapshot: StateFlow<TabsSnapshot> get() = store.snapshot
 
     val selectedTab: StateFlow<Tab?> = store.snapshot
@@ -167,6 +180,9 @@ class Browser(
             reading.privateBrowsingEnded()
             scope.launch { store.apply(TabAction.CloseAllPrivate) }
         }
+        engine.onPageMedia = nowPlaying::take
+        carryEngineMediaSettings(store, PageMediaSettingsStore(context).current)
+        scope.launch { store.settingValues.map(::mediaSettingsOf).distinctUntilChanged().collect(engine::setMediaSettings) }
         runAutoArchive()
         val selected = store.snapshot.value.selected()
         if (selected != null) {
@@ -647,6 +663,7 @@ class Browser(
 
     private fun forgetPage(id: String) {
         reading.pageClosed(id)
+        nowPlaying.forget(id)
         watches.remove(id)?.cancel()
         navigations.remove(id)
         committed.remove(id)

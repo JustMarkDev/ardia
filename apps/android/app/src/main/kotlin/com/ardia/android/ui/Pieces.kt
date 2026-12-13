@@ -93,7 +93,7 @@ object FaviconCache {
 
     fun cached(url: String): ImageBitmap? = memory.get(url)
 
-    suspend fun load(url: String): ImageBitmap? {
+    suspend fun load(url: String, longestSide: Int = 0): ImageBitmap? {
         memory.get(url)?.let { return it }
         if (synchronized(missing) { url in missing }) return null
         val loaded = withContext(Dispatchers.IO) {
@@ -102,12 +102,21 @@ object FaviconCache {
                     if (!response.isSuccessful) return@use null
                     val bytes = response.body?.bytes() ?: return@use null
                     if (bytes.size > MOST_BYTES) return@use null
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, sampledFor(bytes, longestSide))?.asImageBitmap()
                 }
             }.getOrNull()
         }
         if (loaded == null) synchronized(missing) { missing.add(url) } else memory.put(url, loaded)
         return loaded
+    }
+
+    private fun sampledFor(bytes: ByteArray, longestSide: Int): BitmapFactory.Options? {
+        if (longestSide <= 0) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= longestSide) sample *= 2
+        return BitmapFactory.Options().apply { inSampleSize = sample }
     }
 
     private const val MOST_BYTES = 512 * 1024

@@ -110,10 +110,15 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
     val settingsOpen by browser.settingsOpen.collectAsState()
     val pageMenu by browser.pageMenuOpen.collectAsState()
     val linkMenu by browser.linkMenu.collectAsState()
+    val reader by browser.reading.reader.collectAsState()
+    val research by browser.reading.research.collectAsState()
+    val summary by browser.reading.summary.collectAsState()
+    val barCollapsed by browser.barCollapsed.collectAsState()
     val values by browser.store.settingValues.collectAsState()
     val onboarded = (values[SettingKey.FINISHED_ONBOARDING] as? SettingValue.Bool)?.v1 ?: false
     val request = page?.request?.collectAsState()?.value
     val pageTone = page?.state?.collectAsState()?.value?.let { it.themeColor ?: it.backgroundColor }
+    val fullscreen = page?.fullscreen?.collectAsState()?.value
     val privateContext = when (surface) {
         Surface.Browsing -> selected?.isPrivate == true
         else -> incognito
@@ -129,6 +134,10 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
         val scheme = MaterialTheme.colorScheme
         val dark = LocalAppDark.current
         val covered = settingsOpen || library != null || archive || !onboarded
+        val browsing = surface == Surface.Browsing
+        val readingCovers = research != null || (browsing && page != null && (reader?.pageId == page?.id || summary?.pageId == page?.id))
+        val pageCovers = browsing && (pageMenu || fullscreen != null || request != null)
+        val miniPlayer = rememberMiniPlayer(browser, covered || search != null || linkMenu != null || readingCovers || pageCovers)
         val under = when {
             covered -> null
             surface == Surface.Browsing -> pageTone?.let { Color(it) } ?: scheme.surface
@@ -144,12 +153,13 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
                 when (shown) {
                     Surface.Browsing -> Box(Modifier.fillMaxSize()) {
                         PageLayer(browser, page)
-                        BrowsingBar(browser, page)
+                        BrowsingBar(browser, page, miniPlayer)
                     }
                     Surface.Deck -> TabDeck(browser)
                     Surface.Start -> StartScreen(browser)
                 }
             }
+            MiniPlayerHost(browser, miniPlayer, surface)
             search?.let { SearchSheet(browser, it) }
             val tab = selected
             if (pageMenu && tab != null && surface == Surface.Browsing) PageMenuSheet(browser, tab, page)
@@ -158,7 +168,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
             ReadingOverlays(browser.reading, page, browsing = surface == Surface.Browsing)
             SnackbarHost(
                 snackbar,
-                modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = Bar.height + Bar.inset * 2),
+                modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = Bar.height + Bar.inset * 2 + miniPlayerRoom(miniPlayer, surface, barCollapsed)),
             ) { Snackbar(it) }
         }
     }

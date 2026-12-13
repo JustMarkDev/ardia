@@ -79,6 +79,10 @@ object TelemetryWords {
                     "In the same daily counts: how many pages you sent to another device, and how often you opened Ardia from its Search, Voice Search and Incognito Tab tiles in Quick Settings. Counts only, never which page or device",
                     listOf("tabs_sent", "search_tile_taps", "voice_tile_taps", "incognito_tile_taps"),
                 ),
+                SentItem(
+                    "In the same daily counts: how often the mini player appeared for a tab playing off screen (once each time something starts playing), and how often you tapped it to go back to the tab, closed it or used its buttons. Counts only, never which video, song or page, and never while browsing privately",
+                    listOf("mini_player_shown", "mini_player_returned", "mini_player_closed", "mini_player_controls_used"),
+                ),
             ),
         ),
         SentSection(

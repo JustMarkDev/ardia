@@ -321,6 +321,7 @@ fun FoldingPageBar(
     bar: @Composable (Modifier) -> Unit,
     onExpand: () -> Unit,
     onMenu: () -> Unit,
+    beside: @Composable () -> Unit = {},
 ) {
     val fold by animateFloatAsState(if (collapsed) 1f else 0f, tween(300, easing = Emphasized), label = "fold")
     Box(contentAlignment = Alignment.BottomCenter) {
@@ -336,18 +337,19 @@ fun FoldingPageBar(
             )
         }
         if (fold > 0f) {
-            BarPill(
-                model,
-                onExpand,
-                onMenu,
-                Modifier.graphicsLayer {
+            Row(
+                modifier = Modifier.graphicsLayer {
                     val scale = 1f / Bar.PILL_SCALE + (1f - 1f / Bar.PILL_SCALE) * fold
                     scaleX = scale
                     scaleY = scale
                     alpha = fold
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
                 },
-            )
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BarPill(model, onExpand, onMenu, Modifier.weight(1f, fill = false))
+                beside()
+            }
         }
     }
 }

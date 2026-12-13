@@ -130,7 +130,7 @@ fun barModel(browser: Browser, state: PageState, tabUrl: String, tabFavicon: Str
 }
 
 @Composable
-fun BrowsingBar(browser: Browser, page: Page?) {
+fun BrowsingBar(browser: Browser, page: Page?, miniPlayer: MiniPlayerView) {
     val selected by browser.selectedTab.collectAsState()
     val tab = selected ?: return
     val snapshot by browser.snapshot.collectAsState()
@@ -145,6 +145,7 @@ fun BrowsingBar(browser: Browser, page: Page?) {
     val scrolled = page?.scrollRevision?.collectAsState()?.value ?: 0L
     var expandedAt by remember(tab.id) { mutableStateOf(-1L) }
     val collapsed = collapses && !finding && state.scrollDirection == ScrollDirection.Down && !state.isScrolledToTop && expandedAt != scrolled
+    ReportBarCollapsed(browser, collapsed)
     val recent = line.filter { it.id != tab.id }.sortedByDescending { it.lastActiveMs }.take(5).map { it.id to it.title.ifBlank { shownHost(it.url) } }
     Box(Modifier.fillMaxSize()) {
         BarPlace {
@@ -173,6 +174,7 @@ fun BrowsingBar(browser: Browser, page: Page?) {
                     },
                     onExpand = { expandedAt = scrolled },
                     onMenu = browser::openPageMenu,
+                    beside = { MiniPlayerBeside(browser, miniPlayer, visible = collapsed) },
                 )
             }
         }

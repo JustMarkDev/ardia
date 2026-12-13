@@ -44,8 +44,7 @@ import com.ardia.android.theme.SeededSchemes
 import com.ardia.android.theme.ThemeChoice
 import com.ardia.android.theme.usesWallpaper
 import com.ardia.android.telemetry.UsageSharingRows
-import com.ardia.browser.PageMediaSettings
-import com.ardia.browser.PageMediaSettingsStore
+import com.ardia.android.media.isSplit
 import com.ardia.design.ArdiaLogoMark
 import com.ardia.design.ArdiaSymbols
 import com.ardia.mobile.SettingKey
@@ -76,7 +75,7 @@ private val swipeChoices = listOf(
     "disabled" to "Off",
 )
 
-private val skipChoices = listOf(10, 15, 30).map { it to "$it seconds" }
+private val skipChoices = listOf("10", "15", "30").map { it to "$it seconds" }
 
 private val colorNames = listOf("plum", "blue", "purple", "pink", "red", "orange", "yellow", "green", "neutral")
 
@@ -85,6 +84,10 @@ private val schemeChoices = listOf("system" to "System", "light" to "Light", "da
 private object PictureInPictureWords {
     const val keepsPlaying = "Keep playing in the background"
     const val keepsPlayingFooter = "Videos and music keep playing when you switch tabs or leave Ardia."
+    const val miniPlayer = "Mini player"
+    const val miniPlayerFooter = "Shows what’s playing on other tabs. Tap it to go back."
+    const val everySpace = "Show in every space"
+    const val everySpaceFooter = "Not only in the space that’s playing."
     const val skipLength = "Skip length"
     const val skipLengthFooter = "How far the skip buttons move."
 }
@@ -187,17 +190,24 @@ private fun exportOpenTabs(context: Context, browser: Browser) {
 
 @Composable
 internal fun PictureInPicturePane(browser: Browser) {
-    val context = LocalContext.current
-    var media by remember { mutableStateOf(PageMediaSettingsStore(context.applicationContext).current) }
-    val apply: (PageMediaSettings) -> Unit = { next ->
-        browser.engine.setMediaSettings(next)
-        media = next
-    }
+    val keepsPlaying = settingFlag(browser, SettingKey.KEEPS_PLAYING, true)
+    val miniPlayer = settingFlag(browser, SettingKey.MINI_PLAYER, true)
+    val everySpace = settingFlag(browser, SettingKey.MINI_PLAYER_EVERY_SPACE, false)
+    val skip = settingText(browser, SettingKey.MEDIA_SKIP_SECONDS, "15")
+    val split = browser.snapshot.collectAsState().value.spaces.isSplit()
     SettingsGroup(footer = PictureInPictureWords.keepsPlayingFooter) {
-        SettingsToggleRow(PictureInPictureWords.keepsPlaying, media.keepsPlaying) { apply(media.copy(keepsPlaying = it)) }
+        SettingsToggleRow(PictureInPictureWords.keepsPlaying, keepsPlaying) { browser.store.setFlag(SettingKey.KEEPS_PLAYING, it) }
+    }
+    SettingsGroup(footer = PictureInPictureWords.miniPlayerFooter) {
+        SettingsToggleRow(PictureInPictureWords.miniPlayer, miniPlayer) { browser.store.setFlag(SettingKey.MINI_PLAYER, it) }
+    }
+    if (split && miniPlayer) {
+        SettingsGroup(footer = PictureInPictureWords.everySpaceFooter) {
+            SettingsToggleRow(PictureInPictureWords.everySpace, everySpace) { browser.store.setFlag(SettingKey.MINI_PLAYER_EVERY_SPACE, it) }
+        }
     }
     SettingsGroup(footer = PictureInPictureWords.skipLengthFooter) {
-        SettingsPickerRow(PictureInPictureWords.skipLength, skipChoices, media.skipSeconds) { apply(media.copy(skipSeconds = it)) }
+        SettingsPickerRow(PictureInPictureWords.skipLength, skipChoices, skip) { browser.store.setText(SettingKey.MEDIA_SKIP_SECONDS, it) }
     }
 }
 
