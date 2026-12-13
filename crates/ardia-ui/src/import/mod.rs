@@ -986,13 +986,7 @@ fn browser_row(view: &ImportWindowView, browser: &ImportBrowser) -> gpui::AnyEle
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(match view.host.browser_icon(&browser.id, 32.) {
-                    Some(image) => gpui::img(image)
-                        .size(px(32.))
-                        .object_fit(gpui::ObjectFit::Contain)
-                        .into_any_element(),
-                    None => icon(Icon::Globe, 22., p.icon).into_any_element(),
-                }),
+                .child(steps::app_icon(view, &browser.id, 32.)),
         )
         .child(
             div()

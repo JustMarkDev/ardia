@@ -75,7 +75,7 @@ mod macos {
         std::rc::Rc::new(|_, _, _| {})
     }
 
-    fn coordinator() -> Arc<AppCoordinator> {
+    fn unstarted_coordinator() -> Arc<AppCoordinator> {
         let store = Arc::new(BrowserStore::in_memory(
             BrowserState::from_session(
                 SessionData::fresh(LoadOptions::default()),
@@ -84,7 +84,11 @@ mod macos {
             IdGen::with_launch("native-windows"),
         ));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
-        let app = AppCoordinator::new(store, engine, CoordinatorConfig::default());
+        AppCoordinator::new(store, engine, CoordinatorConfig::default())
+    }
+
+    fn coordinator() -> Arc<AppCoordinator> {
+        let app = unstarted_coordinator();
         app.set_waker(|| {});
         app.start();
         app.pump();
@@ -813,19 +817,8 @@ mod macos {
         let drop_host = view();
         let drop_native = window(60.0, 60.0, 500.0, 400.0, TITLED);
         let dropped_with_shelf = autoreleasepool(|_| {
-            let app = coordinator();
-            let opened = app
-                .dispatch_action(Action::OpenWindow {
-                    kind: WindowKind::Main,
-                    profile: None,
-                    url: Some("https://drop-shelf.example/".into()),
-                    frame: None,
-                })
-                .expect("window")
-                .window
-                .expect("window id");
-            app.pump();
-            let engine_window = app.engine_window(&opened).expect("engine window");
+            let app = unstarted_coordinator();
+            let engine_window = ardia_engine::EngineWindowId::from_raw(43).unwrap();
             let page = view();
             app.host_engine_window(
                 engine_window,
@@ -839,8 +832,10 @@ mod macos {
                 false,
             );
             let weak = Weak::from_retained(&page);
+            assert_eq!(mac::shelf_count(), 1);
+            assert_eq!(mac::parked_count(), 1);
             app.begin_shutdown();
-            drop(app);
+            drop(Arc::try_unwrap(app).expect("the shelf fixture owns the coordinator"));
             weak
         });
         run.check(

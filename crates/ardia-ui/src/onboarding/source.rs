@@ -319,6 +319,18 @@ bundled! {
     Aside => "aside.png",
 }
 
+pub(crate) fn bundled_browser_icon(id: &str) -> Option<Arc<Image>> {
+    let source = match id {
+        "safari-export" => Source::Safari,
+        "chromeBeta" | "chromeDev" | "chromeCanary" => Source::Chrome,
+        "edgeBeta" | "edgeDev" | "edgeCanary" => Source::Edge,
+        "braveBeta" | "braveNightly" | "braveDev" | "braveOrigin" | "braveOriginBeta"
+        | "braveOriginNightly" => Source::Brave,
+        _ => Source::from_key(id)?,
+    };
+    bundled_image(source)
+}
+
 fn bundled_image(source: Source) -> Option<Arc<Image>> {
     static CACHE: OnceLock<Vec<(Source, Arc<Image>)>> = OnceLock::new();
     CACHE
@@ -1077,6 +1089,25 @@ impl OnboardingWindowView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_icons_use_the_matching_browser_when_no_app_is_installed() {
+        for (id, source) in [
+            ("chrome", Source::Chrome),
+            ("chromeCanary", Source::Chrome),
+            ("edgeDev", Source::Edge),
+            ("braveBeta", Source::Brave),
+            ("firefox", Source::Firefox),
+            ("safari", Source::Safari),
+        ] {
+            assert!(Arc::ptr_eq(
+                &bundled_browser_icon(id).unwrap(),
+                &bundled_image(source).unwrap()
+            ));
+        }
+        assert!(bundled_browser_icon("chromium").is_none());
+        assert!(bundled_browser_icon("unknown").is_none());
+    }
 
     #[test]
     fn safari_is_offered_only_on_macos() {

@@ -224,8 +224,12 @@ fn error_text(error: Option<&str>, p: &crate::look::Palette) -> Option<gpui::Any
     })
 }
 
-fn app_icon(view: &ImportWindowView, browser_id: &str, side: f32) -> gpui::AnyElement {
-    match view.host.browser_icon(browser_id, side) {
+pub(super) fn app_icon(view: &ImportWindowView, browser_id: &str, side: f32) -> gpui::AnyElement {
+    match view
+        .host
+        .browser_icon(browser_id, side)
+        .or_else(|| crate::onboarding::source::bundled_browser_icon(browser_id))
+    {
         Some(image) => gpui::img(image)
             .size(px(side))
             .object_fit(gpui::ObjectFit::Contain)

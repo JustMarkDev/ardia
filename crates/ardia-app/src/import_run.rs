@@ -17,7 +17,8 @@ use crate::import_readers::chromium_search_engine::{EngineMatch, ImportedSearchE
 use crate::import_readers::dia_tabs::DiaTabsResult;
 use crate::import_readers::extensions::{self, ExtensionGroup, ImportedExtension};
 use crate::import_readers::{
-    Credential, HistoryEntry, ImportedFavicon, ImportedTab, PinNode, SpaceSuggestion,
+    Credential, HistoryEntry, ImportedFavicon, ImportedTab, ImportedTabGroup, PinNode,
+    SpaceSuggestion,
 };
 use ardia_ui::host_data::ImportBrowserProfile;
 
@@ -49,6 +50,7 @@ pub struct ReadProfile {
     pub cookies: Option<Result<Vec<Cookie>, String>>,
     pub cards: Option<Result<Vec<crate::import_readers::ImportedCard>, String>>,
     pub tabs: Option<Result<Vec<ImportedTab>, String>>,
+    pub tab_groups: Vec<ImportedTabGroup>,
     pub spaces: Option<Result<Vec<SpaceSuggestion>, String>>,
     pub favorites: Option<Result<Vec<ImportedTab>, String>>,
     pub extensions: Option<Vec<ImportedExtension>>,
@@ -520,8 +522,10 @@ fn read_chromium(
         read.tabs = if_present(
             || has("tabs"),
             || {
-                crate::import_readers::chromium_sessions::load(&path, tabs_key)
-                    .map(|session| session.tabs)
+                crate::import_readers::chromium_sessions::load(&path, tabs_key).map(|session| {
+                    read.tab_groups = session.groups;
+                    session.tabs
+                })
             },
         );
     }
@@ -1680,19 +1684,6 @@ impl AppCoordinator {
         }))
     }
 
-    fn import_window(&self, profile: &ProfileId) -> Option<ardia_state::WindowId> {
-        let state = self.store.snapshot();
-        main_window_for(&state, profile).or_else(|| {
-            self.dispatch_quietly(ardia_state::Action::OpenWindow {
-                kind: ardia_state::windows::WindowKind::Main,
-                profile: Some(profile.clone()),
-                url: None,
-                frame: None,
-            })
-            .and_then(|outcome| outcome.window)
-        })
-    }
-
     pub(crate) fn import_tab_list(
         &self,
         profile: &ProfileId,
@@ -1774,6 +1765,9 @@ impl AppCoordinator {
             return Vec::new();
         };
         self.insert_import_tabs(profile, window, usable, group, pinned_group, after)
+            .into_iter()
+            .map(|(_, id)| id)
+            .collect()
     }
 
     fn insert_import_tabs(
@@ -1784,12 +1778,12 @@ impl AppCoordinator {
         group: Option<&str>,
         pinned_group: bool,
         after: Option<&ardia_state::TabId>,
-    ) -> Vec<ardia_state::TabId> {
+    ) -> Vec<(usize, ardia_state::TabId)> {
         let mut made = Vec::new();
         let mut loose = Vec::new();
         let mut panes: Vec<(String, Vec<ardia_state::TabId>)> = Vec::new();
         let mut after_tab = after.cloned();
-        for (tab, in_split) in usable {
+        for (index, (tab, in_split)) in usable.into_iter().enumerate() {
             let Ok(snapshot) = serde_json::from_value::<ardia_state::tabs::TabSnapshot>(json!({
                 "url": tab.url,
                 "title": tab.title,
@@ -1843,10 +1837,12 @@ impl AppCoordinator {
                     None => panes.push((split.clone(), vec![id.clone()])),
                 }
             }
-            made.push(id);
+            made.push((index, id));
         }
         if !made.is_empty() {
-            let _ = self.dispatch_quietly(ardia_state::Action::SleepTabs { tabs: made.clone() });
+            let _ = self.dispatch_quietly(ardia_state::Action::SleepTabs {
+                tabs: made.iter().map(|(_, id)| id.clone()).collect(),
+            });
         }
         if let Some(name) = group
             && !loose.is_empty()
@@ -2544,7 +2540,8 @@ impl AppCoordinator {
                 let tally = tallies.entry("tabs").or_default();
                 match tabs {
                     Ok(tabs) if family(&plan) == Family::Chromium && !profile.dia.source => {
-                        tally.done += self.import_chromium_windows(&destination, &tabs);
+                        tally.done +=
+                            self.import_chromium_windows(&destination, &tabs, &profile.tab_groups);
                     }
                     Ok(tabs) => tally.done += self.import_tabs(&destination, &tabs),
                     Err(problem) => tally.problems.push(problem),
@@ -3297,7 +3294,110 @@ mod tests {
             .cloned()
             .unwrap();
         assert_eq!(stage.state, StageState::Done);
-        assert!(stage.done > 0);
+        assert_eq!(stage.done, 5);
+        let state = app.store().snapshot();
+        assert_eq!(state.window_order.len(), 2);
+        assert_eq!(state.groups.len(), 1);
+        let group = state.groups.values().next().unwrap();
+        assert_eq!(group.name, "Research");
+        assert_eq!(group.color, Some(ardia_state::groups::GroupColor::Green));
+        assert!(group.collapsed);
+        assert_eq!(group.window_id, state.window_order[0]);
+        assert_eq!(group.tab_ids.len(), 1);
+        assert_eq!(
+            state.tabs[&group.tab_ids[0]].url,
+            "https://docs.example.com/"
+        );
+    }
+
+    #[test]
+    fn chrome_reimport_extends_the_same_group_in_its_original_window() {
+        let app = coordinator(|_| {});
+        let read = |count| ReadProfile {
+            tabs: Some(Ok((0..count)
+                .map(|index| ImportedTab {
+                    url: format!("https://example.com/{index}"),
+                    group_id: Some(if index == 0 { "a" } else { "b" }.into()),
+                    window_index: if index == 0 { 0 } else { 1 },
+                    ..ImportedTab::default()
+                })
+                .collect())),
+            tab_groups: ["a", "b"]
+                .map(|id| ImportedTabGroup {
+                    id: id.into(),
+                    title: "Work".into(),
+                    color: "blue".into(),
+                    collapsed: false,
+                })
+                .into(),
+            ..ReadProfile::default()
+        };
+        apply(&app, chrome_plan(&["tabs"]), vec![read(2)]);
+        let before = app.store().snapshot();
+        let original = before
+            .groups
+            .values()
+            .find(|g| before.tabs[&g.tab_ids[0]].url.ends_with("/1"))
+            .unwrap();
+        for _ in 0..2 {
+            apply(&app, chrome_plan(&["tabs"]), vec![read(3)]);
+            let state = app.store().snapshot();
+            assert_eq!(state.groups.len(), 2);
+            assert_eq!(state.window_order.len(), 2);
+            let group = &state.groups[&original.id];
+            assert_eq!(group.window_id, original.window_id);
+            assert_eq!(group.tab_ids.len(), 2);
+            assert_eq!(group.tab_ids[0], original.tab_ids[0]);
+            assert_eq!(state.tabs[&group.tab_ids[1]].url, "https://example.com/2");
+        }
+    }
+
+    #[test]
+    fn chrome_groups_keep_loose_tabs_in_place_and_do_not_merge_by_name() {
+        let app = coordinator(|_| {});
+        let tabs = [None, Some("a"), Some("a"), None, Some("b"), None]
+            .into_iter()
+            .enumerate()
+            .map(|(index, group)| ImportedTab {
+                url: format!("https://example.com/{index}"),
+                group_id: group.map(str::to_owned),
+                ..ImportedTab::default()
+            })
+            .collect::<Vec<_>>();
+        let read = || ReadProfile {
+            tabs: Some(Ok(tabs.clone())),
+            tab_groups: ["a", "b"]
+                .map(|id| ImportedTabGroup {
+                    id: id.to_owned(),
+                    title: "Work".into(),
+                    color: "blue".into(),
+                    collapsed: false,
+                })
+                .into(),
+            ..ReadProfile::default()
+        };
+        for _ in 0..2 {
+            apply(&app, chrome_plan(&["tabs"]), vec![read()]);
+            let state = app.store().snapshot();
+            assert_eq!(state.window_order.len(), 1);
+            let window = &state.windows[&state.window_order[0]];
+            let ids = window
+                .tab_ids
+                .iter()
+                .filter(|id| !state.tabs[*id].url.is_empty())
+                .cloned()
+                .collect::<Vec<_>>();
+            assert_eq!(ids.len(), tabs.len());
+            for (id, tab) in ids.iter().zip(&tabs) {
+                assert_eq!(state.tabs[id].url, tab.url);
+            }
+            assert_eq!(state.groups.len(), 2);
+            for members in [&ids[1..3], &ids[4..5]] {
+                assert!(state.groups.values().any(|group| group.name == "Work"
+                    && group.tab_ids == members
+                    && !group.collapsed));
+            }
+        }
     }
 
     #[cfg(target_os = "macos")]

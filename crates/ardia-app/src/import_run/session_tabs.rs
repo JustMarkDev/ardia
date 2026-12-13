@@ -1,22 +1,63 @@
 use super::*;
 
 impl AppCoordinator {
+    pub(super) fn import_window(&self, profile: &ProfileId) -> Option<ardia_state::WindowId> {
+        let state = self.store.snapshot();
+        main_window_for(&state, profile).or_else(|| {
+            self.dispatch_quietly(ardia_state::Action::OpenWindow {
+                kind: ardia_state::windows::WindowKind::Main,
+                profile: Some(profile.clone()),
+                url: None,
+                frame: None,
+            })
+            .and_then(|outcome| outcome.window)
+        })
+    }
+
     pub(super) fn import_chromium_windows(
         &self,
         profile: &ProfileId,
         tabs: &[ImportedTab],
+        groups: &[ImportedTabGroup],
     ) -> usize {
         use ardia_state::{Action, model::TabPin, windows::WindowKind};
 
         let state = self.store.snapshot();
-        if state.settings.share_tabs_across_windows
-            || tabs
-                .windows(2)
-                .all(|pair| pair[0].window_index == pair[1].window_index)
+        let shared = state.settings.share_tabs_across_windows;
+        if groups.is_empty()
+            && (shared
+                || tabs
+                    .windows(2)
+                    .all(|pair| pair[0].window_index == pair[1].window_index))
         {
             return self.import_tabs(profile, tabs);
         }
+        let metadata: std::collections::HashMap<_, _> = groups
+            .iter()
+            .map(|group| (group.id.as_str(), group))
+            .collect();
 
+        let imported = state
+            .groups
+            .values()
+            .filter(|group| {
+                &group.profile_id == profile
+                    && !group.pinned
+                    && state.windows.contains_key(&group.window_id)
+            })
+            .filter_map(|group| Some((group.chromium_group_id()?, group)))
+            .collect::<std::collections::HashMap<_, _>>();
+        let source_window = |tab: &ImportedTab| if shared { 0 } else { tab.window_index };
+        let destination = |tab: &ImportedTab| {
+            let group = imported.get(tab.group_id.as_deref()?)?;
+            (!tab.pinned).then_some(&group.window_id)
+        };
+        let mut targets = std::collections::HashMap::new();
+        for tab in tabs {
+            if let Some(window) = destination(tab) {
+                targets.entry(source_window(tab)).or_insert(window);
+            }
+        }
         let mut existing = std::collections::HashMap::<_, usize>::new();
         let mut pins = HashSet::new();
         let pinned = ardia_state::groups::pinned_group_members(&state.groups);
@@ -46,13 +87,16 @@ impl AppCoordinator {
                 *count -= 1;
                 continue;
             }
-            windows.entry(tab.window_index).or_default().push(tab);
+            let index = source_window(tab);
+            let target = destination(tab).or_else(|| targets.get(&index).copied());
+            windows.entry((index, target)).or_default().push(tab);
         }
 
         let mut total = 0;
-        let mut first = main_window_for(&state, profile);
-        for (index, source) in windows {
-            let (window, blank) = if let Some(window) = first.take() {
+        let mut first = main_window_for(&state, profile)
+            .filter(|window| !windows.keys().any(|(_, target)| *target == Some(window)));
+        for ((index, target), source) in windows {
+            let (window, blank) = if let Some(window) = target.cloned().or_else(|| first.take()) {
                 (window, None)
             } else {
                 let Some(outcome) = self.dispatch_quietly(Action::OpenWindow {
@@ -90,17 +134,38 @@ impl AppCoordinator {
                 profile,
                 window,
                 incoming.iter().map(|tab| (tab, false)).collect(),
-                Some("Imported"),
+                groups.is_empty().then_some("Imported"),
                 false,
                 None,
             );
             total += made.len();
+            let mut members = std::collections::BTreeMap::<_, Vec<_>>::new();
+            for (index, tab) in &made {
+                let original = source[*index];
+                if !original.pinned
+                    && let Some(id) = original.group_id.as_deref()
+                {
+                    members
+                        .entry((original.window_index, id))
+                        .or_default()
+                        .push(tab.clone());
+                }
+            }
+            for ((_, id), tabs) in members {
+                if let Some(group) = imported.get(id) {
+                    self.dispatch_quietly(Action::AddToGroup {
+                        group: group.id.clone(),
+                        tabs,
+                    });
+                } else if let Some(group) = metadata.get(id) {
+                    self.restore_chromium_group(group, tabs);
+                }
+            }
             if let Some(blank) = blank {
-                let selected = source.iter().position(|t| t.active).unwrap_or(0);
+                let selected = made.iter().find(|(index, _)| source[*index].active);
                 if let Some(tab) = mirrored_pin
                     .as_ref()
-                    .or_else(|| made.get(selected))
-                    .or_else(|| made.first())
+                    .or_else(|| selected.or_else(|| made.first()).map(|(_, tab)| tab))
                 {
                     self.dispatch_quietly(Action::ActivateTab { tab: tab.clone() });
                     self.dispatch_quietly(Action::ForgetTabs { tabs: vec![blank] });
@@ -108,6 +173,27 @@ impl AppCoordinator {
             }
         }
         total
+    }
+
+    fn restore_chromium_group(&self, source: &ImportedTabGroup, tabs: Vec<ardia_state::TabId>) {
+        if let Some(group) = self
+            .dispatch_quietly(ardia_state::Action::GroupTabs {
+                tabs,
+                name: source.title.clone(),
+                pinned: false,
+            })
+            .and_then(|outcome| outcome.group)
+        {
+            self.dispatch_quietly(ardia_state::Action::UpdateGroup {
+                group,
+                patch: ardia_state::GroupPatch {
+                    chromium_group_id: Some(source.id.clone()),
+                    color: ardia_state::groups::GroupColor::from_key(&source.color).map(Some),
+                    collapsed: Some(source.collapsed),
+                    ..ardia_state::GroupPatch::default()
+                },
+            });
+        }
     }
 
     pub(super) fn import_tabs(&self, profile: &ProfileId, tabs: &[ImportedTab]) -> usize {
