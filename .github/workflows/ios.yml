@@ -11,7 +11,7 @@ on:
       - "apps/phone/pnpm-lock.yaml"
       - "apps/phone/app.json"
       - "apps/phone/scripts/bundle-shared.mjs"
-      - "apps/phone/scripts/check-privacy-keys"
+      - "apps/iphone/scripts/check-privacy-keys"
       - "apps/phone/patches/**"
       - "apps/phone/pnpm-workspace.yaml"
       - "packages/sync/**"
@@ -162,7 +162,7 @@ jobs:
           ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO
           COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" -quiet build
       - name: Every API the app calls has its purpose string, and none Apple refuses in a default browser
-        run: apps/phone/scripts/check-privacy-keys "$SCRATCH/dd/Build/Products/Debug-iphonesimulator/Ardia.app" --default-browser
+        run: apps/iphone/scripts/check-privacy-keys "$SCRATCH/dd/Build/Products/Debug-iphonesimulator/Ardia.app" --default-browser
       - if: github.event_name == 'push' && steps.cas.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Fail before App Store Connect does on a missing or refused privacy key (ITMS-90683).
 #
-#   apps/phone/scripts/check-privacy-keys <Ardia.app> [--default-browser]
-#   apps/phone/scripts/check-privacy-keys -h | --help
+#   apps/iphone/scripts/check-privacy-keys <Ardia.app> [--default-browser]
+#   apps/iphone/scripts/check-privacy-keys -h | --help
 #
 # App Store Connect reads the symbols each binary imports. When one calls an API that needs a purpose string
 # (PHAsset, CNContactStore, CLLocationManager, AVCaptureDevice, ...) the bundle's Info.plist must carry the key,
@@ -13,8 +13,8 @@
 # (the full photo library, always-on location, HomeKit, Bluetooth, Health): such a build can't ship at all,
 # so the dependency's code has to go.
 #
-# Runs on any simulator or device build: CI's iOS workflow runs it on the Debug simulator build of every PR,
-# and release-ios on the archive.
+# Runs on any simulator or device build: CI's iOS workflow runs it on the Expo app's Debug simulator build of
+# every PR, and both release-ios scripts (apps/phone and apps/iphone) on the archive.
 set -euo pipefail
 
 case "${1:-}" in -h | --help | "") sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;; esac

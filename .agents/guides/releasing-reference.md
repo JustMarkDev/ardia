@@ -129,7 +129,7 @@ phones a build that isn't a release says Dev.
   app's defaults, so a Debug build ignores the picked app icon variant and keeps its own in the Dock
   (`IconStyle.shown`); Settings still previews the variants. Release builds, which every release is, keep
   `AppIcon.icon`. A Debug build still shows the committed version in About and Settings, nightly or not.
-- **iPhone.** TestFlight and the App Store use the version pinned in `apps/phone/ios/Config/release-version` (`1.0.1`
+- **iPhone.** TestFlight and the App Store use the version pinned in `apps/iphone/Config/release-version` (`1.0.1`
   now; after it reaches the App Store, TestFlight needs `1.0.2` or later), changed in a commit on the owner's word.
   App Store Connect supplies the next build number. Upload only when the owner asks for TestFlight. When it is part of a desktop release,
   `iphone=true` opts in to the same TestFlight version. The dry run signs the iPhone archive and the real run uploads
@@ -138,7 +138,7 @@ phones a build that isn't a release says Dev.
   same commit. For a direct install on the owner's iPhone, use a local Xcode development build or the `device` IPA
   over USB or Xcode's paired wireless connection. See [iPhone release and direct installs](../../apps/phone/ARCHITECTURE.md#testflight-the-workflow-its-certificate-and-its-testers).
   The App Store is separate runs on the owner's word, once a TestFlight build has processed: `mode=listing` pushes
-  the listing from `apps/phone/store/` (the version's copyright, which Apple requires, is `copyright` in its
+  the listing from `apps/iphone/store/` (the version's copyright, which Apple requires, is `copyright` in its
   `listing.json`, the holder in `NOTICE`), App Privacy is answered by hand in App Store Connect, then
   `gh workflow run ios-release.yml -f mode=app-store -f build=<number> -f notes=<file in the repo>`, with its own App
   Manager key (`ASC_APP_MANAGER_*`; the notary key stays Developer). It finds or

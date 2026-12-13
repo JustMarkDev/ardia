@@ -13,9 +13,9 @@
 #
 # The version scheme is Expo's: the release version is --version (a stable 0.2.47 or a nightly 0.2.47-nightly.2),
 # without it the Mac app's MARKETING_VERSION. An upload takes the iPhone's pinned version,
-# apps/phone/ios/Config/release-version, refuses any other --version, and refuses a build below
-# apps/phone/ios/Config/first-iphone-only-build. The build number must be above the highest App Store Connect holds
-# (apps/phone/scripts/asc.mjs next-build), because the native app uploads to the same record.
+# apps/iphone/Config/release-version, refuses any other --version, and refuses a build below
+# apps/iphone/Config/first-iphone-only-build. The build number must be above the highest App Store Connect holds
+# (apps/iphone/scripts/asc.mjs next-build), because the native app uploads to the same record.
 #
 # Everything is native, so the archive builds the checkout. --commit is accepted for the Expo script's sake and must
 # name HEAD. The tree must be clean, untracked files included, because the synchronized groups compile them. The
@@ -26,7 +26,7 @@
 # target's version and build, the release version, the display names, three extensions and their extension
 # points, the URL scheme, the background task ids, the alternate icons, the privacy manifests, the stamp, the lab
 # off, stripped executables, a dSYM matching each executable, the default browser flag, every privacy API having
-# its purpose string (apps/phone/scripts/check-privacy-keys) and, when signed, the app group in every signature
+# its purpose string (apps/iphone/scripts/check-privacy-keys) and, when signed, the app group in every signature
 # and the web-browser entitlement unless --no-default-browser.
 #
 # --unsigned archives without signing and stops after the checks: proof without the Apple account.
@@ -43,8 +43,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 root="$(cd "$here/../../.." && pwd -P)"
 iphone="$root/apps/iphone"
 contractFile="$iphone/Config/release-contract.json"
-asc="$root/apps/phone/scripts/asc.mjs"
-privacyKeys="$root/apps/phone/scripts/check-privacy-keys"
+asc="$here/asc.mjs"
+privacyKeys="$here/check-privacy-keys"
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -94,8 +94,8 @@ if [ "$upload" = 1 ]; then
   pinned="$(node "$asc" version)" || die "the iPhone's pinned version can't be read (above)"
   firstBuild="$(node "$asc" version --first-build)" || die "the first iPhone-only build can't be read (above)"
   [ -n "$release_version" ] || release_version="$pinned"
-  [ "$release_version" = "$pinned" ] || die "an upload takes the pinned iPhone version $pinned (apps/phone/ios/Config/release-version), not $release_version: change the pin in a commit"
-  [ "$build" -ge "$firstBuild" ] || die "build $build is below $firstBuild, the first iPhone-only build (apps/phone/ios/Config/first-iphone-only-build)"
+  [ "$release_version" = "$pinned" ] || die "an upload takes the pinned iPhone version $pinned (apps/iphone/Config/release-version), not $release_version: change the pin in a commit"
+  [ "$build" -ge "$firstBuild" ] || die "build $build is below $firstBuild, the first iPhone-only build (apps/iphone/Config/first-iphone-only-build)"
 fi
 
 if [ -z "$release_version" ]; then

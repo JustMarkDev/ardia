@@ -5116,12 +5116,12 @@ Expo app builds from and what comparisons need. `main` keeps it until this branc
 | `Share`, `Action`, `Widgets` | the Expo project's three extension targets, compiled in place as synchronized folders | keep | `apps/phone/ios/{Share,Action,Widgets}` |
 | `Config`: `Share`, `Open` and `Widgets` Info.plists and entitlements, `Ardia.entitlements`, `Ardia-DefaultBrowser.entitlements` | the Expo project's build settings; `defaultBrowserSwitch.test.ts` | keep | `apps/phone/ios/Config` |
 | `Config/ExportOptions-TestFlight.plist` | `release-ios` | keep | `apps/phone/ios/Config` |
-| `Config/TestFlight-WhatToTest.txt` | `ios-release.yml`'s public link step | keep | `apps/phone/ios/Config` |
+| `Config/TestFlight-WhatToTest.txt` | `ios-release.yml`'s public link step | keep | `apps/iphone/Config` |
 | `Config/Ardia-Info.plist` | the SwiftUI app only (the Expo app has `apps/phone/ios/Ardia/Info.plist`) | delete | |
 | `App/AppIcon.icon`, `App/Assets.xcassets` | the Expo app's icon and asset catalog | keep | `apps/phone/ios/App` |
 | The rest of `App` (screens, app model, intents, its PrivacyInfo) | the SwiftUI app only; the Expo app has its own intents and `PrivacyInfo.xcprivacy` | delete | |
 | `Ardia.xcodeproj`, `project.yml` | the SwiftUI app only | delete | |
-| `scripts/asc.mjs` | `ios-release.yml` (status, next build, wait, public link, testers, certificates), `release-ios` | keep | `apps/phone/scripts/asc.mjs` |
+| `scripts/asc.mjs` | `ios-release.yml` (status, next build, wait, public link, testers, certificates), `release-ios` | keep | `apps/iphone/scripts/asc.mjs` |
 | `scripts/bundle-shared.mjs` | the `packages/core` and `packages/sync` test scripts; `ios.yml` | keep | `apps/phone/scripts/bundle-shared.mjs` |
 | `scripts/update-filter-catalog.mjs` | refreshes ArdiaBrowser's `FilterListCatalog.json`, which the iPhone ships | keep | `apps/phone/scripts/update-filter-catalog.mjs` |
 
@@ -6830,7 +6830,7 @@ d5fbaabc1). After a hand edit to the project, run `pod install` and commit what 
   ids and the same entitlement files, now in `apps/phone/ios/Config`: the app group `group.com.ardia.browser.ios`, and the default
   browser off (`ARDIA_DEFAULT_BROWSER = NO`).
 - **Version and build number:**
-  - The Apple version is the iPhone's pin, `apps/phone/ios/Config/release-version` (`1.0.1` for now), which TestFlight
+  - The Apple version is the iPhone's pin, `apps/iphone/Config/release-version` (`1.0.1` for now), which TestFlight
     and the App Store share ("TestFlight: the workflow, its certificate and its testers" below). Until 2026-11-19 it
     was the Mac's release version.
   - The build number goes above the highest one App Store Connect holds. On 15 Nov that is 0.2.47 (9), uploaded that
@@ -6879,7 +6879,7 @@ d5fbaabc1). After a hand edit to the project, run `pod install` and commit what 
   3. **The upload, the owner's moment:** `gh workflow run ios-release.yml --ref t3/unify-expo-architecture -f
      mode=upload -f public_testers=false`.
      - The build number is taken above App Store Connect's highest, from 10 on, unless `-f build=` sets it.
-     - The version is the pin in `apps/phone/ios/Config/release-version`; the run refuses any other.
+     - The version is the pin in `apps/iphone/Config/release-version`; the run refuses any other.
   4. **On the owner's phone:** install it from TestFlight over the SwiftUI app. Settings' footer should read "Ardia
      <version> Nightly (<build>)".
 - **Who uploads, and how 0.2.47 (9) went up:**
@@ -7072,7 +7072,7 @@ core has its own). Not applicable: the default-browser status (no entitlement in
 
 This was `docs/ios.md`'s, for main's SwiftUI app; since the clean-up the workflow builds only the Expo app.
 - **The owner's rule** (2026-11-19). The owner asks for TestFlight before the dry run and upload.
-  - **Version:** one committed file, `apps/phone/ios/Config/release-version` (`1.0.1` for now, one line, nothing else),
+  - **Version:** one committed file, `apps/iphone/Config/release-version` (`1.0.1` for now, one line, nothing else),
     is the iPhone's version (`CFBundleShortVersionString`) for TestFlight and the App Store alike. `mode=dry-run` and `mode=upload`
     read it with `version` left empty and stop on any other version, such as an old `0.2.47`; `release-ios` refuses
     to upload anything else; `asc.mjs listing` and `app-store` work on that version and refuse a `--version` that
@@ -7138,7 +7138,7 @@ This was `docs/ios.md`'s, for main's SwiftUI app; since the clean-up the workflo
   - The build number is one more than the highest App Store Connect has recorded, builds and upload records alike,
     unless `build` is set. With (10) and (11) held by empty records, the next upload then was 0.2.47 (12). An upload goes to the
   Internal group only. Use `public-link` for Public Testers after the upload processes. On a Mac, `apps/phone/scripts/release-ios` does the same with the account Xcode is
-  signed in to, or with `ASC_KEY`, `ASC_KEY_ID` and `ASC_ISSUER`; `node apps/phone/scripts/asc.mjs --help` lists the
+  signed in to, or with `ASC_KEY`, `ASC_KEY_ID` and `ASC_ISSUER`; `node apps/iphone/scripts/asc.mjs --help` lists the
   App Store Connect client's commands.
 - **CI's certificate.** The archive signs with one development certificate kept in `IOS_DEVELOPMENT_P12` and
   `IOS_DEVELOPMENT_P12_PASSWORD` ("Apple Development: Created via API", expires 12 Nov 2027), so a run makes and
@@ -7148,7 +7148,7 @@ This was `docs/ios.md`'s, for main's SwiftUI app; since the clean-up the workflo
   artifact, pack it with the key into a .p12 with macOS's `/usr/bin/openssl`, and set both secrets. Distribution
   signing is Apple's cloud-managed certificate.
 - **Public testers, once the owner says so.** `mode=public-link -f build=<number>` puts a build in the Public Testers
-  group (kept off Apple silicon Macs, where the iPhone-only build crashes on open), sets its What to Test text from `apps/phone/ios/Config/TestFlight-WhatToTest.txt`, submits it for Beta App
+  group (kept off Apple silicon Macs, where the iPhone-only build crashes on open), sets its What to Test text from `apps/iphone/Config/TestFlight-WhatToTest.txt`, submits it for Beta App
   Review and prints the link, which stays the same for every build. Only one build of a version can wait in review.
   `mode=expire -f build=<number>` ends testing of an older build for good (never the newest), and `mode=add-tester -f
   email=<address>` invites someone to Public Testers.
@@ -7183,17 +7183,17 @@ submissions, beside the TestFlight builds. The first release (the owner, 2026-11
 App Review gets no ChatGPT account: Browse for Me and Pinch to Summarize answer on the device without one.
 
 In order, each on the owner's word:
-1. **A TestFlight build** of the pinned version (`apps/phone/ios/Config/release-version`): `mode=dry-run`, then
+1. **A TestFlight build** of the pinned version (`apps/iphone/Config/release-version`): `mode=dry-run`, then
    `mode=upload` ("TestFlight: the workflow, its certificate and its testers" above). Note its build number.
 2. **The listing from the repo:** `gh workflow run ios-release.yml -f mode=listing`. It makes or takes the App Store
-   version for the pin and writes everything in `apps/phone/store/` (below). Run it again after any change there.
+   version for the pin and writes everything in `apps/iphone/store/` (below). Run it again after any change there.
 3. **App Privacy by hand.** The data collection questions (the App Store's privacy "nutrition label") aren't in
    Apple's App Store Connect API: its OpenAPI description (4.6.1, November 2026) has no resource for them, so answer
    them in App Store Connect › App Privacy and publish them. `mode=listing` ends with this reminder, beside anything
    else left to do by hand.
 4. **The submission:** `gh workflow run ios-release.yml -f mode=app-store -f build=<number> -f notes=<file in the repo>`.
 
-**The listing** (`asc.mjs listing`, the App Manager key below). It reads `apps/phone/store/`:
+**The listing** (`asc.mjs listing`, the App Manager key below). It reads `apps/iphone/store/`:
 - `<locale>/description.txt` (at most 4,000 characters), `keywords.txt` (100 bytes of UTF-8, as Apple counts it),
   and, when present, `promotional-text.txt` (170 characters) and `subtitle.txt` (30 characters; a blank or missing
   file clears what App Store Connect holds, as does dropping `marketingUrl`);
@@ -7252,12 +7252,12 @@ territories once it was turned off.
   ```
 
   A 403 from Apple during the run means the key lacks that role, and the run says so.
-- **On a Mac**, `node apps/phone/scripts/asc.mjs listing` and `node apps/phone/scripts/asc.mjs app-store --build
+- **On a Mac**, `node apps/iphone/scripts/asc.mjs listing` and `node apps/iphone/scripts/asc.mjs app-store --build
   <number> [--notes <file>]` do the same with that key in `ASC_KEY`, `ASC_KEY_ID` and `ASC_ISSUER`. Each request carries a token minted for
   15 minutes and made again a minute before it runs out, so a long wait for processing keeps working.
 
 `mode=app-store`, in order:
-- **The build floor.** `apps/phone/ios/Config/first-iphone-only-build` (`22`) is the first build of the iPhone-only
+- **The build floor.** `apps/iphone/Config/first-iphone-only-build` (`22`) is the first build of the iPhone-only
   project: builds 1 to 21 were uploaded for 1.0.1 while the project targeted iPhone and iPad. App Store Connect's
   API says nothing about a build's device families (its `builds` and `buildBundles` resources in OpenAPI 4.6.1 carry
   no such field), so the committed number is the check: `app-store` refuses a lower build before any request, and

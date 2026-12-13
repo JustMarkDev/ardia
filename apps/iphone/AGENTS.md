@@ -205,12 +205,17 @@ always the replacement identity.
   background tasks, alternate icons, privacy manifests, per-extension dSYMs and the app group in every signature. It
   rebuilds the Rust core, requires a clean tree and the generator's project, and stamps `ArdiaBuildCommit`,
   `ArdiaBuildDirty` and `ArdiaBuildSource`. `--unsigned` needs no Apple account and sends nothing.
-- `ios-release.yml` takes `app: expo | native` (default `expo`) for `dry-run`, `upload` and `device`. `release.yml`
-  passes nothing, so the nightly and stable pipeline keeps archiving Expo until the default changes.
-- Still in `apps/phone` and still read from `apps/phone/ios`: `scripts/asc.mjs` (version pin, first build, next build,
-  preflight, listing, App Review), `scripts/check-privacy-keys`, `Config/release-version`,
-  `Config/first-iphone-only-build`, `Config/TestFlight-WhatToTest.txt` and `store/`. `asc.mjs preflight` checks
-  Expo's Info.plist and privacy manifest. They move here when Expo is deleted.
+- `ios-release.yml` takes `app: expo | native` (default `expo`) for `dry-run`, `upload`, `device`, `listing` and
+  `app-store`. `release.yml` passes nothing, so the nightly and stable pipeline keeps archiving Expo until the
+  default changes.
+- Both apps ship under one App Store record, so their release inputs live here and both `release-ios` scripts read
+  them: `scripts/asc.mjs` (App Store Connect: next build, wait, public link, testers, certificates, preflight, listing,
+  App Review) and its test, `scripts/check-privacy-keys`, `Config/release-version`, `Config/first-iphone-only-build`,
+  `Config/TestFlight-WhatToTest.txt` and `store/`.
+- `asc.mjs preflight`, `listing` and `app-store` take `--app expo | native` (default `expo`, the shipping app).
+  `native` reads `Config/Ardia-Info.plist`, `App/PrivacyInfo.xcprivacy`, `Config/Ardia-DefaultBrowser.entitlements`
+  and the app target's resolved `TARGETED_DEVICE_FAMILY`, and never an Expo file. The pins come from `Config/` for
+  both apps. Change `SHIPPING_APP` in `asc.mjs` with the workflow's `app` default when the native app ships.
 
 ## Contracts between modules
 

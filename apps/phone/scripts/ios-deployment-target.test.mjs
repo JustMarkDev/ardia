@@ -39,5 +39,5 @@ test("the voice models compile for the supported iOS", () => {
 });
 
 test("the TestFlight notes name the supported iOS", () => {
-  assert.match(read("apps/phone/ios/Config/TestFlight-WhatToTest.txt"), new RegExp(`iOS ${supportedIOS.split(".")[0]} or later`));
+  assert.match(read("apps/iphone/Config/TestFlight-WhatToTest.txt"), new RegExp(`iOS ${supportedIOS.split(".")[0]} or later`));
 });

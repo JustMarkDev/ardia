@@ -65,6 +65,7 @@ jobs:
           scripts/release/update-tap.test.mjs
           scripts/release/gpui-premain-dylibs.test.mjs
           apps/iphone/scripts/release-parity.test.mjs
+          apps/iphone/scripts/asc.test.mjs
           scripts/benchmarks/desktop/premain.test.mjs
           scripts/benchmarks/desktop/quick-verdict.test.mjs
           scripts/benchmarks/desktop/speedometer.test.mjs
