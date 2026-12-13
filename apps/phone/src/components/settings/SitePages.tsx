@@ -136,8 +136,6 @@ function AllowedSite({ grant, divider }: { grant: SitePermissionGrant; divider: 
 
 const SITE_FAVICON = 22;
 
-export const ALL_SITE_SETTINGS = { title: "All Site Settings", footer: "Content blocking, filter lists, trusted sites and defaults for every site." } as const;
-
 export function SiteSettingsGroups({ openRoute }: { openRoute: (route: SettingsRoute) => void }) {
   const design = useDesign();
   const state = useBlocking((s) => s.state);

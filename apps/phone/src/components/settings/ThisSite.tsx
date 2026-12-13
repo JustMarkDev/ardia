@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { liveTab } from "../../state/tabs/tabIndex";
-import { openSiteSettingsPage, resetSiteZoom, setDesktopSite, setNightShadeOn, siteSettingsInMenu, siteSettingsZoomContext, zoomIn, zoomOut } from "../../state/page/actions";
+import { resetSiteZoom, setBlockersOn, setDesktopSite, setNightShadeOn, siteSettingsInMenu, siteSettingsZoomContext, zoomIn, zoomOut } from "../../state/page/actions";
 import { useMenuModel } from "../../state/page/hooks";
 import type { MenuModel } from "../../state/page/pageMenu";
 import { usePageUi } from "../../state/page/store";
@@ -12,9 +12,10 @@ import { font, MaterialIconButton, settingsLayout, settingsTint, smoothCorners, 
 import { useMaterialTheme } from "../ui/materialTheme";
 import { materialShape, materialSize, materialType } from "../ui/materialTokens";
 import { MaterialSettingsLeading } from "./MaterialSettingsKit";
-import { Divider, Group, IconTile, NavRow, ToggleRow } from "./SettingsKit";
-import { ALL_SITE_SETTINGS, AllowedSites } from "./SitePages";
+import { Divider, Group, IconTile, ToggleRow } from "./SettingsKit";
+import { AllowedSites } from "./SitePages";
 import { siteOrigin } from "../../lib/siteOrigin";
+import { blockingWords } from "../../lib/sharedWords";
 
 export const THIS_SITE_FALLBACK = "This Site";
 
@@ -35,6 +36,7 @@ export function ThisSiteGroup() {
   const { host, model, tabId } = site;
   return (
     <Group header={host}>
+      <ToggleRow title={blockingWords.contentBlockers} icon={model.blockersEnabled ? "handRaised" : "handRaisedSlash"} tint={settingsTint.ads} value={model.blockersEnabled} detail={model.blockedCount ? `${model.blockedCount} blocked` : undefined} disabled={!model.siteSwitches} divider onChange={setBlockersOn} />
       <ToggleRow title="Night Shade" icon="moonFill" tint={settingsTint.nightShade} value={model.nightShadeOn} disabled={!model.siteSwitches} divider onChange={setNightShadeOn} />
       <ZoomRow model={model} tabId={tabId} />
       <ToggleRow title="Desktop Site" icon="desktop" tint={settingsTint.neutral} value={model.desktopSite} onChange={setDesktopSite} />
@@ -50,9 +52,6 @@ export function ThisSiteSections() {
     <>
       <ThisSiteGroup />
       {isPrivate || !site.origin ? null : <AllowedSites origin={site.origin} />}
-      <Group footer={ALL_SITE_SETTINGS.footer}>
-        <NavRow title={ALL_SITE_SETTINGS.title} icon="gearshape" tint={settingsTint.neutral} onPress={openSiteSettingsPage} />
-      </Group>
     </>
   );
 }

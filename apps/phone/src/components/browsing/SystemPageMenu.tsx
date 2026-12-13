@@ -122,7 +122,7 @@ function SystemPageMenuContent({ tabId, scroll, token }: { tabId: string; token:
   };
   const site = (
     <Toolbar>
-      <SystemSitePage token={token} />
+      <SystemSitePage />
       <Toolbar.Content>
         <ToolbarItem placement="topBarLeading">
           <Button label={SITE_BACK.label} systemImage={SITE_BACK.systemImage} onPress={() => closeMenuSubpageFromNative(token)} />

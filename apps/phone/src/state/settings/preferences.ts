@@ -1,6 +1,7 @@
 import { sanitizeTheme, type ProfileTheme } from "@ardia/core/src/theme.ts";
 import { BAR_TINTS, type BarTint, type InterfaceStyleChoice, type SchemeChoice } from "../../lib/appearance.ts";
 import { isAutoArchiveInterval, STANDARD_AUTO_ARCHIVE, type AutoArchiveInterval } from "../tabs/tabModels.ts";
+import { MENU_ACTION_USES_PATTERN } from "../page/menuActionOrder.ts";
 
 export type NightShadeMode = "disabled" | "automatic" | "always";
 export type SwipeNavigationMode = "anywhere" | "screenEdges" | "disabled";
@@ -35,6 +36,7 @@ export type Preferences = {
   schemeChoice: SchemeChoice;
   readerStep: number;
   keyboardHeights: string;
+  pageMenuActionUses: string;
   readerSerif: boolean;
   readerTheme: "light" | "sepia" | "dark" | null;
   pageBorder: boolean;
@@ -87,6 +89,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   schemeChoice: "matchMac",
   readerStep: 2,
   keyboardHeights: "",
+  pageMenuActionUses: "",
   readerSerif: true,
   readerTheme: null,
   pageBorder: true,
@@ -124,6 +127,7 @@ export const PREFERENCE_KEYS: Record<keyof Preferences, string> = {
   schemeChoice: "settings.schemeChoice",
   readerStep: "reader.sizeStep",
   keyboardHeights: "search.keyboardHeights",
+  pageMenuActionUses: "pageMenu.actionUses",
   readerSerif: "reader.serif",
   readerTheme: "reader.theme",
   pageBorder: "browsing.pageBorder",
@@ -196,6 +200,7 @@ const PARSERS: { [K in keyof Preferences]: (raw: string) => Preferences[K] | und
   schemeChoice: oneOf<SchemeChoice>(["matchMac", "system", "light", "dark"]),
   readerStep: (raw) => (/^\d$/.test(raw) && Number(raw) <= 6 ? Number(raw) : undefined),
   keyboardHeights: (raw) => (/^(\d{1,4}x\d{1,4}=\d{1,4})?(;\d{1,4}x\d{1,4}=\d{1,4}){0,3}$/.test(raw) ? raw : undefined),
+  pageMenuActionUses: (raw) => (MENU_ACTION_USES_PATTERN.test(raw) ? raw : undefined),
   readerSerif: flag,
   readerTheme: oneOf<"light" | "sepia" | "dark">(["light", "sepia", "dark"]),
   pageBorder: flag,

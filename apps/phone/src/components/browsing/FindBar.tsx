@@ -6,8 +6,8 @@ import { closeFind, findNext, findPrevious, typeFind } from "../../state/page/ac
 import { useFindQuery, useFindResult } from "../../state/page/hooks";
 import { findCount, findHasMatches } from "../../state/page/pagePrompts";
 import { useKeyboardHeight } from "../search/useKeyboardHeight";
-import { browseLayout, font, pageInk, space, Symbol, useReduceMotion, useTheme, type SymbolName, Tappable, slopToReach, controlRadius, smoothCorners } from "../ui";
-import { dismissWords } from "../../lib/sharedWords";
+import { browseLayout, FieldAccessory, font, iconRoles, pageInk, space, Symbol, useReduceMotion, useTheme, type SymbolName, Tappable, slopToReach, controlRadius, smoothCorners } from "../ui";
+import { actionWords, dismissWords } from "../../lib/sharedWords";
 
 const FIELD_HEIGHT = 40;
 
@@ -64,6 +64,10 @@ export function FindBar({ tabId }: { tabId: string }) {
   }, []);
   const count = findCount(result, query);
   const matches = findHasMatches(result, query);
+  const clear = () => {
+    typeFind("");
+    input.current?.focus();
+  };
   return (
     <Animated.View style={[styles.bar, { bottom: 0 }, ride]}>
       <Animated.View entering={reduced ? FadeIn.duration(findBarEntrance.ms) : riseIn} style={{ paddingBottom: bottomInset, backgroundColor: theme.canvas }}>
@@ -96,6 +100,7 @@ export function FindBar({ tabId }: { tabId: string }) {
                 {count.label}
               </Text>
             ) : null}
+            {query ? <FieldAccessory testID="findClear" icon={iconRoles.clearText} label={actionWords.clearText} color={theme.foregroundTertiary} layout="slop" onPress={clear} /> : null}
           </View>
           <FindButton icon="chevronUp" label="Previous Match" enabled={matches} onPress={findPrevious} />
           <FindButton icon="chevronDown" label="Next Match" enabled={matches} onPress={findNext} />

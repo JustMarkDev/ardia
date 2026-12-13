@@ -12,7 +12,7 @@ import { copyLink, openExternal, preferredLanguage, shareLink, sharePageWithPrin
 import { cancelSearch, closeArchive, closeTabBackToOpeningApp, deckPullCommitted, openTab, showDeck, takeSheetFromSettings, useBrowse } from "../browse/store";
 import { display } from "../search/omnibox";
 import { prepareSearch, presentSearch, searchState } from "../search/store";
-import { setPreference } from "../settings/store";
+import { currentPreferences, setPreference } from "../settings/store";
 import { Platform } from "react-native";
 import { listenToPages, openPageInBackground, pageHandle, pageIsFullscreen, pageRequest, settled, storeFind, storeFullscreen, storeRequest, usePages } from "../pages/store";
 import { closeTabById, currentTabs, openNewTab, useTabs } from "../tabs/store";
@@ -25,10 +25,11 @@ import { onboardingBack } from "../onboarding/store";
 import { refreshSitePermissions } from "../settings/sitePermissions";
 import { refreshSettings } from "../settings/actions";
 import { notePageDark } from "../settings/appearance";
-import { openSettings, openSettingsPage, popSettings } from "../settings/nav";
+import { openSettings, popSettings } from "../settings/nav";
 import { pinToMac, sendTab } from "../sync/actions";
 import type { SyncedDevice } from "../../platform/sync";
 import { linkToCopy } from "./linkCopy";
+import { countMenuActionUse, MENU_ACTIONS, menuActionOrder, type MenuActionId } from "./menuActionOrder.ts";
 import { pageUi, usePageUi, type MenuSite, type MenuTranslation, type Press, type TranslationAsk } from "./store";
 import { endMenuTiming, markMenuPhase, markMenuPressed } from "./menuTiming";
 import { markFindPhase, markFindPressed } from "./findTiming";
@@ -60,7 +61,7 @@ const hostOf = (url: string | null) => (url ? display(url).host || null : null);
 
 type MenuOpening = { id: number; tabId: string; host: string | null; url: string; isPrivate: boolean };
 type MenuDocument = { opening: number; tabId: string; url: string };
-type AfterMenu = MenuDocument & { run: () => void; sameDocument: boolean; waitForDismissal: boolean };
+type AfterMenu = MenuDocument & { run: () => void };
 
 let openings = 0;
 let opening: MenuOpening | null = null;
@@ -201,7 +202,8 @@ async function showPageMenu(menuDocked: boolean) {
   const known = tab.isPrivate || !host ? null : (knownSites.get(host) ?? null);
   const startSite = known && sameSite(shown, known) ? shown : known;
   const startOpenInApp = pageUi().menuOpenInAppUrl === url ? url : null;
-  usePageUi.setState({ menuOpen: true, menuOpening: thisOpening.id, menuPage: "main", menuMoreShown: false, menuDocked, titleFeedback: null, menuSite: startSite, menuOpenInAppUrl: startOpenInApp, translationAsk: null });
+  const startOrder = tab.isPrivate ? MENU_ACTIONS : menuActionOrder(currentPreferences().pageMenuActionUses);
+  usePageUi.setState({ menuOpen: true, menuOpening: thisOpening.id, menuPage: "main", menuActionOrder: startOrder, menuDocked, titleFeedback: null, menuSite: startSite, menuOpenInAppUrl: startOpenInApp, translationAsk: null });
   markMenuPhase("open");
   if (menuDocked && !tab.isPrivate) countUsage("site_settings_sheet_opened");
   const [, , capabilities, translation] = await Promise.all([
@@ -236,20 +238,20 @@ export function pageMenuHidden(token: number | null = null) {
   const pending = afterMenu;
   if (!pending || pageUi().menuOpen || (token !== null && token !== pending.opening)) return;
   afterMenu = null;
-  if (opening?.id !== pending.opening || (pending.sameDocument ? !showsDocument(pending) : selectedId() !== pending.tabId)) return;
+  if (opening?.id !== pending.opening || !showsDocument(pending)) return;
   pending.run();
 }
 
 export const pageMenuHostGone = (token: number | null) => pageMenuHidden(token ?? opening?.id ?? null);
 
-export function afterPageMenu(run: () => void, { sameDocument = true, waitForDismissal = false }: { sameDocument?: boolean; waitForDismissal?: boolean } = {}) {
+export function afterPageMenu(run: () => void) {
   if (afterMenu) return;
   const document = currentDocument();
   if (!pageUi().menuOpen || !document) {
     run();
     return;
   }
-  afterMenu = { ...document, run, sameDocument, waitForDismissal };
+  afterMenu = { ...document, run };
   closePageMenu();
 }
 
@@ -271,7 +273,7 @@ export function pageMenuPresentation({ phase, token }: MenuPresentation) {
   }
   if (phase === "disappear") {
     if (isCurrentShowing(token)) markFindPhase("menuGone");
-    if (!afterMenu?.waitForDismissal) pageMenuHidden(token);
+    pageMenuHidden(token);
     return;
   }
   pageMenuHidden(token);
@@ -432,24 +434,17 @@ export const openDockedSiteSettings = () => showPageMenu(true);
 
 export const closeMenuSubpage = () => usePageUi.setState({ menuPage: "main" });
 
-export const toggleMenuMore = () => usePageUi.setState((ui) => ({ menuMoreShown: !ui.menuMoreShown }));
+export function chooseMenuAction(action: MenuActionId, run: () => void) {
+  const remember = pageUi().menuOpen && selectedTab()?.isPrivate === false;
+  run();
+  if (remember) quietly(async () => setPreference("pageMenuActionUses", countMenuActionUse(currentPreferences().pageMenuActionUses, action)));
+}
 
 export function closeMenuSubpageFromNative(token: number) {
   if (isCurrentShowing(token) && siteSettingsInMenu()) closeMenuSubpage();
 }
 
 export const siteSettingsInMenu = (ui: { menuOpen: boolean; menuPage: string } = pageUi()) => ui.menuOpen && ui.menuPage === "siteSettings";
-
-export function openAllSiteSettings(token: number, siteOpening: number) {
-  const ui = pageUi();
-  if (opening?.id !== token || !siteSettingsInMenu(ui) || ui.siteSettingsOpening !== siteOpening) return;
-  afterPageMenu(() => openSettingsPage({ page: "siteSettings" }), { sameDocument: false, waitForDismissal: true });
-}
-
-export function openSiteSettingsPage() {
-  closePageMenu();
-  openSettingsPage({ page: "siteSettings" });
-}
 
 type SiteChange = "site_settings_zoom_changed" | "site_settings_night_shade_changed" | "site_settings_desktop_site_changed";
 

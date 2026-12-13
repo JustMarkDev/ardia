@@ -2875,7 +2875,7 @@ and appears over it. The phone reads the text from the live tab and processes it
   revision that a session and the Android watcher's delayed checks compare, so work from before an off and on again
   stays dead. The writer choice on Android is stored separately and survives the switch.
 
-- **Where it starts.** Pinch in on a web page at its minimum zoom or choose More Actions › Summarize Page in the page menu.
+- **Where it starts.** Pinch in on a web page at its minimum zoom or choose Summarize Page in the page menu.
   Both wait for the page to finish loading. `PagePinchWatcher` in `packages/phone/ios/PageSummary.swift` watches beside
   WebKit's own pinch. The decision is `PagePinch` in ArdiaKit's `ArdiaBrowser/Web` (`PagePinchTests`): it starts only
   when the scroll view's `zoomScale` sits at its `minimumZoomScale`, on a visible, loaded http(s) page. Once the fingers
@@ -3566,7 +3566,6 @@ The search tray and Start page share a 280 ms rise. The deck entrance, docked se
 critically damped springs with a 0.28 s response and overshoot clamping. Drawn menus close in 180 ms.
 Sheets use a 0.34 or 0.36 s response to open and 0.28 s to close. Press release uses 0.22 s.
 With Reduce Motion the browsing bar fades in place and the compact pill changes position without sliding.
-More Actions keeps the row container mounted while its height and opacity animate independently.
 
 Kept per platform on purpose: Remove animations snaps on Android (`reducedMotionMs`); Android opens a card in the
 column layout through the deck card in Reanimated (`cardOpen`), because iPhone's opening card is a Core Animation
@@ -3574,6 +3573,24 @@ growth and the Android equivalent (`coveringCard`) is still behind the `ArdiaOpe
 open through the pulled card in the redesign; and the host pill stays mounted with its glass shown at once on Android,
 which the bar's fold needs. No new telemetry: `deck_pulls_hitched` keeps watching the swipe into the deck, and
 `card_opens_waited` the card opens.
+
+### Page menu order
+
+Reader, Find on Page, Copy Link and Share start in that order. After three uses, an action can move ahead of
+less-used actions the next time the menu opens. Ties follow the original order. Material You keeps Find on Page
+in its own row.
+
+The page menu shows Summarize Page, Send to Device and Translate directly when available.
+Android also shows Print and Add to Home screen here. On iPhone, those actions live in the Share sheet.
+Site Settings stays last.
+
+Below the quick action tiles, every row (Fill Password or Find on Page, Content Blockers, Open in App, Open in Default
+Browser, Summarize Page, Send to Device, Translate, Print, Add to Home screen, Site Settings) sits in one continuous
+rounded card with no gaps, divider lines or inner corners between rows (owner, 2026-12-13). The tiles stay their own
+shapes above it. This holds for the iPhone's sheets, Android's default design and Material You.
+
+The local preference `pageMenu.actionUses` stores four counts in the order defined by `MENU_ACTIONS`.
+Incognito tabs always use the default order and never update the counts.
 
 ### Android's default design is the iPhone's (the owner, 2026-11-30, #4985)
 
@@ -6286,18 +6303,15 @@ docked Material menu, Duo):
   full address. Elsewhere addresses wrap without ellipsis and scroll inside the header when they exceed its line limit. Tapping still
   opens address editing; temporary feedback such as Copied takes priority. Switching from Glass to Material
   resets the search tray's prefill policy so editing keeps the address without restarting the app.
-- Site Settings in the page menu (owner, 2026-11-28) starts with the site: its host, Night Shade, Page Zoom, Desktop
-  Site and, outside private tabs, a switch for each of camera, microphone and location the site holds (off revokes it). A grant belongs to the
+- Site Settings in the page menu (owner, 2026-11-28) starts with the site: its host, Content Blockers (the page
+  menu's own switch, `setBlockersOn`), Night Shade, Page Zoom, Desktop Site and, outside private tabs, a switch for each of camera, microphone and location the site holds (off revokes it). A grant belongs to the
   page when their origins match (`siteOrigin` in `lib/siteOrigin.ts`: scheme, host and non-default port, so
   `www.` and ports count, two ports on one host stay apart, and Android's `https://host/` form matches).
-  Below them, on both phones, one All Site Settings row, with a footer naming what it holds (`ALL_SITE_SETTINGS` in
-  `SitePages.tsx`), opens Settings › Site settings, where the every-site settings stay: Content blocking with Filter
-  Lists and Trusted Sites, the Night Shade default, Swipe to Navigate, Collapse Bottom Bar and every site's
-  permissions (2026-12-12, later the same day: the page holds one Night Shade, the site's; this replaces the
-  every-site sections listed under the site's rows, which put a second Night Shade on the page). On iPhone the row
-  waits for the menu sheet to dismiss before opening Settings (`openAllSiteSettings`); Android's drawn menu closes
-  and opens it at once (`openSiteSettingsPage`). It is offered only on a web page (`menuPage: "siteSettings"`,
-  `openSiteSettings`).
+  The page holds only that site's settings, with no other site's data and no All Site Settings row (owner,
+  2026-12-13; this replaces 2026-12-12's All Site Settings row). The every-site settings stay in Settings › Site
+  settings, reached through Settings as usual: Content blocking with Filter Lists and Trusted Sites, the Night Shade
+  default, Swipe to Navigate, Collapse Bottom Bar and every site's permissions. It is offered only on a web page
+  (`menuPage: "siteSettings"`, `openSiteSettings`).
   On iPhone the page replaces the menu's content in the same sheet, with no sideways push (owner, 2026-12-12: no
   slide from the right; this replaces 2026-12-07's push inside the sheet's `NavigationStack`). The sheet's pathless
   `NavigationStack` shows either the menu's rows, with its navigation bar hidden (`navigationBarHidden`, an `ardia.`
@@ -6318,7 +6332,7 @@ docked Material menu, Duo):
   returns to the menu, so a reopen never swaps the page and the card's height in the commit that starts its spring.
 - The menu's own rows follow the concentric rule on iPhone (owner, 2026-11-30 and 2026-12-07: every corner concentric
   with the sheet's, every gap equal to the 12 pt inset). The capsule's top corners are the sheet's 38 pt less the 12 pt
-  inset, and the last group's bottom corners are the floating sheet's (the screen's corner radius less the sheet's 8 pt
+  inset, and the row card's bottom corners are the floating sheet's (the screen's corner radius less the sheet's 8 pt
   float) less the inset (`SYSTEM_MENU_EDGES` in `SystemPageMenu.tsx`, passed to `PageMenuWords` as `edges`). The
   sheet's height detent is the rows' height less the bottom safe-area inset (`menuDetents`), because the system sheet
   adds that inset below a height detent; the rows now end one 12 pt inset above the sheet's bottom, as the card does,
@@ -6328,7 +6342,7 @@ docked Material menu, Duo):
   side insets with the rows padded by the larger of them, so no band of the sheet's own background shows beside the
   rows. The four action tiles are a fixed 56 pt tall (`pageMenuCards.tileHeight`) with a 26 pt glyph and 12 pt corners
   in portrait and landscape, so a wide sheet gets wide, short tiles instead of tiles as tall as they are wide, on every
-  page menu look; tiles that wrap at large text keep growing with their captions. The gap between groups and between tiles is the same 12 pt as the inset
+  page menu look; tiles that wrap at large text keep growing with their captions. The gap between the capsule, the tiles and the row card, and between tiles, is the same 12 pt as the inset
   (`pageMenuCards.sectionGap`, `tileGap`). Content Blockers (the site's ads, trackers and cookie banners together) is a system SwiftUI `Toggle` hosted in the row
   (`Host` with `labelsHidden`, the row's words hidden from VoiceOver so the switch reads as one element). It and
   Desktop Site close the menu because they reload the page, as Safari's Request Desktop Website does; Night Shade,
@@ -6713,8 +6727,8 @@ Custom theme (the Mac's custom profile theme on the phone, 2026-11-22):
   the editor.
 
 Site Settings:
-- Settings › Site settings and the page menu's All Site Settings row both open the browser-wide settings.
-  The page menu first shows the controls for the current site. See "Page menu, Site Settings and the deck menu".
+- Settings › Site settings opens the browser-wide settings. The page menu's Site Settings shows only the current
+  site's controls. See "Page menu, Site Settings and the deck menu".
 - Night Shade and Page Zoom are stored per site. Desktop Site applies to the tab. The browser-wide Night Shade
   setting supplies the default. Watch `site_permissions_revoked`, `page_menu_site_settings_opened` and the three
   `site_settings_*_changed` counts.

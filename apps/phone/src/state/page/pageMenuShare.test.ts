@@ -59,7 +59,6 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
 
   const sharePageCalls: Array<{ pageId: string; url: string; title: string }> = [];
   const shareLinkCalls: Array<{ url: string; title: string }> = [];
-  const settingsCalls: unknown[] = [];
   const zoomCalls: Array<{ pageId: string; zoom: number; url: string | undefined; generation: number | undefined }> = [];
   const zoomByUrl = new Map<string, number>();
   let nativeGeneration = 1;
@@ -121,7 +120,7 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
     },
     "../search/omnibox": { display: (url: string) => ({ host: new URL(url).host }) },
     "../search/store": { prepareSearch: () => undefined, presentSearch: () => undefined, searchState: () => ({}) },
-    "../settings/store": { setPreference: () => undefined },
+    "../settings/store": { currentPreferences: () => ({ pageMenuActionUses: "" }), setPreference: () => undefined },
     "../pages/store": {
       listenToPages: (listener: (event: PageEngineEvent) => void) => {
         pageListener = listener;
@@ -166,7 +165,7 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
     "../settings/sitePermissions": { refreshSitePermissions: () => undefined },
     "../settings/actions": { refreshSettings: () => undefined },
     "../settings/appearance": { notePageDark: () => undefined },
-    "../settings/nav": { openSettings: () => undefined, openSettingsPage: (route: unknown) => settingsCalls.push(route), popSettings: () => undefined, pushSettings: () => undefined },
+    "../settings/nav": { openSettings: () => undefined, openSettingsPage: () => undefined, popSettings: () => undefined, pushSettings: () => undefined },
     "../sync/actions": { pinToMac: async () => "failed", sendTab: async () => false },
     "./linkCopy": { linkToCopy: (u: string) => u },
     "./store": { pageUi: () => pageUiStore.getState(), usePageUi: pageUiStore },
@@ -204,7 +203,6 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
       openSiteSettings: () => void;
       closeMenuSubpageFromNative: (token: number) => void;
       closePageMenu: () => void;
-      openAllSiteSettings: typeof import("./actions.ts").openAllSiteSettings;
       resetSiteZoom: typeof import("./actions.ts").resetSiteZoom;
       stepSiteZoom: typeof import("./actions.ts").stepSiteZoom;
       zoomIn: () => void;
@@ -216,7 +214,6 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
     pageUiStore,
     sharePageCalls,
     shareLinkCalls,
-    settingsCalls,
     zoomCalls,
     zoomByUrl,
     navigate: (url: string, isLoading = false) => {
@@ -224,7 +221,6 @@ function loadActions({ os, sharesWithPrint, holdZoom }: { os: "ios" | "android";
       pagesStore.setState({ navigation: { [tab.id]: { url, isLoading, pageZoom: zoomByUrl.get(url) ?? 1, navigationGeneration: nativeGeneration } } });
     },
     startUnreportedReload: () => { nativeGeneration++; },
-    switchTab: () => tabsStore.setState({ selectedId: "tab-2" }),
     currentZoomContext: () => {
       const actions = moduleObj.exports as typeof import("./actions.ts");
       const navigation = pagesStore.getState().navigation[tab.id];
@@ -421,76 +417,6 @@ test("a native pop from the previous presentation leaves reopened Site Settings 
   assert.equal(pageUiStore.getState().menuPage, "siteSettings");
   actions.closeMenuSubpageFromNative(pageUiStore.getState().menuOpening);
   assert.equal(pageUiStore.getState().menuPage, "main");
-});
-
-test("two All Site Settings taps open Settings once the current menu has dismissed", async () => {
-  const { actions, pageUiStore, settingsCalls } = loadActions({ os: "ios", sharesWithPrint: true });
-  await actions.openPageMenu();
-  const previous = pageUiStore.getState().menuOpening;
-  actions.closePageMenu();
-  await actions.openPageMenu();
-  actions.openSiteSettings();
-  const { menuOpening: token, siteSettingsOpening: site } = pageUiStore.getState();
-
-  actions.openAllSiteSettings(previous, site);
-  assert.equal(pageUiStore.getState().menuOpen, true);
-  actions.openAllSiteSettings(token, site);
-  actions.openAllSiteSettings(token, site);
-  assert.equal(pageUiStore.getState().menuOpen, false);
-  actions.pageMenuPresentation({ phase: "dismiss", token: previous });
-  actions.pageMenuPresentation({ phase: "disappear", token });
-  assert.deepEqual(settingsCalls, []);
-  actions.pageMenuPresentation({ phase: "dismiss", token });
-  actions.pageMenuPresentation({ phase: "disappear", token });
-  assert.deepEqual(settingsCalls, [{ page: "siteSettings" }]);
-});
-
-test("a delayed All Site Settings tap leaves reopened Site Settings in the same sheet", async () => {
-  const { actions, navigate, pageUiStore, settingsCalls } = loadActions({ os: "ios", sharesWithPrint: true });
-  await actions.openPageMenu();
-  actions.openSiteSettings();
-  const { menuOpening: token, siteSettingsOpening: previousSite } = pageUiStore.getState();
-
-  navigate("https://other.example/");
-  assert.equal(pageUiStore.getState().menuPage, "main");
-  actions.openSiteSettings();
-  assert.equal(pageUiStore.getState().menuOpening, token);
-
-  actions.openAllSiteSettings(token, previousSite);
-
-  assert.equal(pageUiStore.getState().menuOpen, true);
-  assert.equal(pageUiStore.getState().menuPage, "siteSettings");
-  actions.pageMenuPresentation({ phase: "dismiss", token });
-  assert.deepEqual(settingsCalls, []);
-});
-
-test("All Site Settings still opens after the same tab navigates during dismissal", async () => {
-  const { actions, navigate, pageUiStore, settingsCalls } = loadActions({ os: "ios", sharesWithPrint: true });
-  await actions.openPageMenu();
-  actions.openSiteSettings();
-  const { menuOpening: token, siteSettingsOpening: site } = pageUiStore.getState();
-
-  actions.openAllSiteSettings(token, site);
-  navigate("https://other.example/");
-  actions.pageMenuPresentation({ phase: "disappear", token });
-  assert.deepEqual(settingsCalls, []);
-  actions.pageMenuPresentation({ phase: "dismiss", token });
-  assert.deepEqual(settingsCalls, [{ page: "siteSettings" }]);
-});
-
-test("a delayed All Site Settings tap cannot reopen Settings after a tab switch cancels it", async () => {
-  const { actions, pageUiStore, settingsCalls, switchTab } = loadActions({ os: "ios", sharesWithPrint: true });
-  await actions.openPageMenu();
-  actions.openSiteSettings();
-  const { menuOpening: token, siteSettingsOpening: site } = pageUiStore.getState();
-
-  actions.openAllSiteSettings(token, site);
-  assert.equal(pageUiStore.getState().menuOpen, false);
-  switchTab();
-  actions.openAllSiteSettings(token, site);
-  actions.pageMenuPresentation({ phase: "dismiss", token });
-
-  assert.deepEqual(settingsCalls, []);
 });
 
 test("Content Blockers adds the count to the switch label and preserves its native value", () => {

@@ -99,7 +99,7 @@ function loadActions({
     "../settings/sitePermissions": { refreshSitePermissions: async () => undefined },
     "../settings/appearance": { notePageDark: () => undefined },
     "../settings/nav": { openSettings: () => undefined, openSettingsPage: () => undefined, popSettings: () => undefined, pushSettings: () => undefined },
-    "../settings/store": { setPreference: () => undefined, useSettings: { getState: () => ({}) } },
+    "../settings/store": { currentPreferences: () => ({ pageMenuActionUses: "" }), setPreference: () => undefined, useSettings: { getState: () => ({}) } },
     "../onboarding/store": { onboardingBack: () => false },
     "../voice/store": { closeVoiceSearch: () => undefined, useVoice: { getState: () => ({ open: false }) } },
     "../pageSummary/enabled": { pageSummariesEnabled: () => false, pageSummariesRevision: () => 0, refreshPageSummariesEnabled: () => undefined },

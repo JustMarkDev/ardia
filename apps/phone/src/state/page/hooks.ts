@@ -17,7 +17,7 @@ export const useMenuOpen = () => usePageUi((s) => s.menuOpen);
 
 export const useMenuOpening = () => usePageUi((s) => s.menuOpening);
 
-export const useMenuMoreShown = () => usePageUi((s) => s.menuMoreShown);
+export const useMenuActionOrder = () => usePageUi((s) => s.menuActionOrder);
 
 export const useDrawnMenuOpen = (systemSheet: boolean) => usePageUi((s) => !systemSheet && s.menuOpen);
 

@@ -67,6 +67,7 @@ function renderFindBar({
   let animatedStyleEvaluator: (() => Record<string, unknown>) | undefined;
   let keyboardConfig: unknown;
   let keyboardHookListening: boolean | undefined;
+  const FieldAccessory = Symbol("FieldAccessory");
 
   const mod = loadTsx(FIND_BAR_PATH, {
     react,
@@ -131,7 +132,9 @@ function renderFindBar({
     "../ui": {
       browseLayout: { findButton: 32, findGlyph: 16, hitTarget: 44 },
       controlRadius: (h: number) => h / 2,
+      FieldAccessory,
       font: { body: {}, subheadline: {} },
+      iconRoles: { clearText: "xmarkCircleFill" },
       pageInk: { findError: "#ff0000" },
       slopToReach: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
       smoothCorners: {},
@@ -151,7 +154,7 @@ function renderFindBar({
         tertiaryLabel: "#bbbbbb",
       }),
     },
-    "../../lib/sharedWords": { dismissWords: { done: "Done" } },
+    "../../lib/sharedWords": { actionWords: { clearText: "Clear Text" }, dismissWords: { done: "Done" } },
   });
 
   const FindBar = mod.FindBar as (props: { tabId: string }) => ElementNode;

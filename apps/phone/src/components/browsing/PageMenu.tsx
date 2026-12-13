@@ -41,10 +41,9 @@ import {
   askTranslation,
   cancelTranslationAsk,
   confirmTranslation,
-  toggleMenuMore,
 } from "../../state/page/actions";
 import { menuSwitchHint, type MenuModel, type MenuSwitch } from "../../state/page/pageMenu";
-import { useMenuDocked, useMenuModel, useMenuMoreShown, useMenuOpen, useMenuOpening, useMenuPage, usePageQuiet, useTitleFeedback, useTranslationAsk } from "../../state/page/hooks";
+import { useMenuDocked, useMenuModel, useMenuOpen, useMenuOpening, useMenuPage, usePageQuiet, useTitleFeedback, useTranslationAsk } from "../../state/page/hooks";
 import { endMenuTiming, markMenuPhase } from "../../state/page/menuTiming";
 import { pageUi, type MenuPage } from "../../state/page/store";
 import { ThisSiteSections } from "../settings/ThisSite";
@@ -157,7 +156,7 @@ function DrawnPageMenu({ tabId, model, open, onHidden, onToneCoverage }: PageMen
       if (!pageUi().menuOpen && pageUi().menuOpening === opening && pageUi().menuPage !== "main") closeMenuSubpage();
     };
     return (
-      <Sheet open={open} onDismiss={closePageMenu} onHidden={hiddenOnMain} onShown={menuArrived} fill={ink.solid} onTapAway={tappedAway} grabber floating={FLOATING_MENU} catchUpPingMs={MENU_CATCH_UP_PING_MS} contentHeight={fittedHeight ?? undefined}>
+      <Sheet open={open} onDismiss={closePageMenu} onHidden={hiddenOnMain} onShown={menuArrived} fill={ink.solid} onTapAway={tappedAway} grabber floating={FLOATING_MENU} halfOpen={FLOATING_MENU && page === "siteSettings"} catchUpPingMs={MENU_CATCH_UP_PING_MS} contentHeight={fittedHeight ?? undefined}>
         {confirmation}
         <LayoutAnimationConfig skipEntering>
           <Animated.View key={page} entering={FadeIn.duration(tabsMotion.surfaceFade).reduceMotion(ReduceMotion.Never)} exiting={FadeOut.duration(tabsMotion.surfaceFade).reduceMotion(ReduceMotion.Never)} style={styles.subpageSwap}>
@@ -216,7 +215,7 @@ function DockedPageMenu({ tabId, tab, model, page, open, onHidden, onTranslate, 
   });
   const listHeight = Math.max(0, (height - top - bottom) * PAGE_MENU_LIST_HEIGHT_RATIO);
   const addressHeight = tab ? materialBottomBar.field + materialBottomBar.inset : 0;
-  const compactMaxHeight = listHeight + materialSize.touchTarget + addressHeight + bottom;
+  const compactMaxHeight = !searching && page === "main" ? height : listHeight + materialSize.touchTarget + addressHeight + bottom;
   const [mainItemsHeight, setMainItemsHeight] = useState<number | null>(null);
   const fitHeight = !searching && page !== "siteSettings" && mainItemsHeight !== null ? mainItemsHeight + materialSize.touchTarget + addressHeight + bottom : undefined;
   return (
@@ -319,8 +318,7 @@ function MenuMain({ tabId, model, onTranslate }: { tabId: string; model: MenuMod
   const isPrivate = useTab(tabId)?.isPrivate ?? false;
   const addsToHomeScreen = model.isWebPage && !isPrivate && canAddPagesToHomeScreen();
   const offersPasswords = usePasswordFillOffered(tabId);
-  const moreShown = useMenuMoreShown();
-  const more = offersSummary || model.pageRows || addsToHomeScreen;
+  const tools = offersSummary || model.pageRows || addsToHomeScreen;
   return (
     <ScrollView contentContainerStyle={styles.column} bounces={false}>
       <NavigationCapsule tabId={tabId} />
@@ -351,9 +349,9 @@ function MenuMain({ tabId, model, onTranslate }: { tabId: string; model: MenuMod
               value={model.blockersEnabled}
               enabled={model.siteSwitches}
               detail={model.blockedCount}
+              divider={model.offersOpenInApp || model.offersDefaultBrowser}
               onChange={setBlockersOn}
             />
-            {model.isWebPage ? <Row icon="gearshape" title="Site Settings" enabled divider={model.offersOpenInApp || model.offersDefaultBrowser} onPress={openSiteSettings} /> : null}
             {model.offersOpenInApp ? (
               <Row icon="arrowUpForwardAppFill" title="Open in App" enabled divider={model.offersDefaultBrowser} onPress={openCurrentInApp} />
             ) : null}
@@ -363,14 +361,18 @@ function MenuMain({ tabId, model, onTranslate }: { tabId: string; model: MenuMod
           </Group>
         </>
       ) : null}
-      {more ? (
+      {tools ? (
         <Group>
-          <MoreRow shown={moreShown} />
-          {moreShown && offersSummary ? <Row icon="sparkles" title="Summarize Page" enabled={model.summarize} divider={model.pageRows || addsToHomeScreen} onPress={summarizeCurrentPage} /> : null}
-          {moreShown && model.pageRows ? <SendRow tabId={tabId} enabled={model.isWebPage} /> : null}
-          {moreShown && model.pageRows ? <Row icon="translate" title={model.translateTitle} enabled={model.translate} divider={canPrintPages() || addsToHomeScreen} onPress={onTranslate} /> : null}
-          {moreShown && model.pageRows && canPrintPages() ? <Row icon="printer" title="Print" enabled={model.print} divider={addsToHomeScreen} onPress={printCurrentPage} /> : null}
-          {moreShown && addsToHomeScreen ? <Row icon="addToHomeScreen" title="Add to Home screen" enabled={model.addToHomeScreen} divider={false} onPress={addCurrentToHomeScreen} /> : null}
+          {offersSummary ? <Row icon="sparkles" title="Summarize Page" enabled={model.summarize} divider={model.pageRows || addsToHomeScreen} onPress={summarizeCurrentPage} /> : null}
+          {model.pageRows ? <SendRow tabId={tabId} enabled={model.isWebPage} /> : null}
+          {model.pageRows ? <Row icon="translate" title={model.translateTitle} enabled={model.translate} divider={canPrintPages() || addsToHomeScreen} onPress={onTranslate} /> : null}
+          {model.pageRows && canPrintPages() ? <Row icon="printer" title="Print" enabled={model.print} divider={addsToHomeScreen} onPress={printCurrentPage} /> : null}
+          {addsToHomeScreen ? <Row icon="addToHomeScreen" title="Add to Home screen" enabled={model.addToHomeScreen} divider={false} onPress={addCurrentToHomeScreen} /> : null}
+        </Group>
+      ) : null}
+      {model.isWebPage ? (
+        <Group>
+          <Row icon="gearshape" title="Site Settings" enabled divider={false} onPress={openSiteSettings} />
         </Group>
       ) : null}
     </ScrollView>
@@ -462,23 +464,6 @@ function SendRow({ tabId, enabled }: { tabId: string; enabled: boolean }) {
         />
       ) : null}
     </>
-  );
-}
-
-function MoreRow({ shown }: { shown: boolean }) {
-  const theme = useTheme();
-  const rowStyle = usePressStyle("row", { style: styles.row });
-  return (
-    <View>
-      <Pressable testID={`pageMenuRow:${actionWords.moreActions}`} accessibilityRole="button" accessibilityState={{ expanded: shown }} onPress={toggleMenuMore} style={rowStyle}>
-        <View style={styles.icon}>
-          <Symbol name="ellipsis" size={classicPageMenu.rowGlyph} color={theme.secondaryLabel} />
-        </View>
-        <Text style={[font.body, styles.rowTitle, { color: theme.label }]}>{actionWords.moreActions}</Text>
-        <Symbol name={shown ? "chevronUp" : "chevronDown"} size={14} color={theme.tertiaryLabel} />
-      </Pressable>
-      {shown ? <Divider /> : null}
-    </View>
   );
 }
 

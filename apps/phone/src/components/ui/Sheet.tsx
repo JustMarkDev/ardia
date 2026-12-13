@@ -146,14 +146,14 @@ export function Sheet(props: Props) {
   return useDesign() === "material" ? <MaterialSheet open={props.open} onDismiss={props.onDismiss} onTapAway={props.onTapAway} onBack={props.onBack} onHidden={props.onHidden} adaptOnWideWindows={props.adaptOnWideWindows}>{props.children}</MaterialSheet> : <ClassicSheet {...props} />;
 }
 
-function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wantsHalf = false, grabber: wantsGrabber = false, floating = false, adaptOnWideWindows = true, onExpand, onShown, catchUpPingMs, contentHeight, children }: Props) {
+function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wantsHalf, grabber: wantsGrabber = false, floating = false, adaptOnWideWindows = true, onExpand, onShown, catchUpPingMs, contentHeight, children }: Props) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { height, width } = useWindowDimensions();
   const { docked, compactFrame } = androidSheetLayout(width, insets.left, insets.right, floatingPanelLayout.inset);
   const bounded = Platform.OS === "android" && adaptOnWideWindows && docked;
   const sideInsets = bounded ? sheetSideInsets(width, compactFrame) : { left: insets.left, right: insets.right };
-  const halfOpen = wantsHalf || floating;
+  const halfOpen = wantsHalf ?? floating;
   const floatScale = bounded ? 1 : floatingSheetScale(width - insets.left - insets.right, floatingSheetLayout.inset);
   const shown = useSharedValue(0);
   const panel = useRef<ViewInstance>(null);
@@ -169,7 +169,7 @@ function ClassicSheet({ open, onDismiss, onHidden, fill, onTapAway, halfOpen: wa
   const grabber = menuLayout.sheetGrabber ?? (halfOpen || wantsGrabber ? menuLayout.halfSheetGrabber : null);
   const grabberRoom = menuLayout.sheetGrabber ? 0 : grabber ? grabber.top + grabber.height : 0;
   const tallest = bounded ? Math.max(height - insets.top - GLASS_SHEET_TOP_GAP, 0) : floating ? floatingSheetMaxHeight(height, insets.top) : sheetMaxHeight(height, insets.top);
-  const settled = contentHeight === undefined || !halfOpen ? tallest : Math.min(tallest, contentHeight + insets.bottom + (floating ? 0 : grabberRoom));
+  const settled = contentHeight === undefined || (!halfOpen && !floating) ? tallest : Math.min(tallest, contentHeight + insets.bottom + (floating ? 0 : grabberRoom));
   const halfRestNow = !halfOpen || screenReader ? 0 : floating ? floatingSheetHalfRest(settled, height, floatingSheetLayout.halfShare, floatScale) : sheetHalfRest(settled, height);
   const halfRest = useSharedValue(halfRestNow);
   const rest = useSharedValue(halfRestNow);

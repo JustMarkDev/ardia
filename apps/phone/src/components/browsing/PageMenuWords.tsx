@@ -1,6 +1,6 @@
-import { Children, useEffect, useState, type ReactNode, type RefObject } from "react";
+import { Children, useState, type ReactNode, type RefObject } from "react";
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance, type ScrollViewProps } from "react-native";
-import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, { FadeIn, FadeOut, LayoutAnimationConfig, ReduceMotion } from "react-native-reanimated";
 import { addressParts } from "../../lib/addressParts";
 import { copy } from "../../lib/platformCopy";
 import { actionWords, blockingWords } from "../../lib/sharedWords";
@@ -9,6 +9,7 @@ import {
   canAddPagesToHomeScreen,
   canPrintPages,
   canSummarizePages,
+  chooseMenuAction,
   summarizeCurrentPage,
   copyCurrentLink,
   editPageQuery,
@@ -27,16 +28,16 @@ import {
   shareOffersPrint,
   showFind,
   showReader,
-  toggleMenuMore,
 } from "../../state/page/actions";
 import { actionColumns } from "../../state/page/menuActionColumns";
+import { orderedMenuActions, type MenuActionId } from "../../state/page/menuActionOrder";
 import { menuSwitchHint, type MenuModel, type MenuSwitch } from "../../state/page/pageMenu";
-import { useMenuMoreShown, useTitleFeedback } from "../../state/page/hooks";
+import { useMenuActionOrder, useTitleFeedback } from "../../state/page/hooks";
 import { useIsPinned, useSendTargets } from "../../state/sync/hooks";
 import { useTab } from "../../state/tabs/hooks";
 import { Host, Toggle } from "@expo/ui/swift-ui";
 import { accessibilityHint, disabled, labelsHidden } from "@expo/ui/swift-ui/modifiers";
-import { font, iconRoles, modifierList, pageMenuLayout, pageMenuMotion, Press, PressInPlace, settingsSwitchStyle, SheetScrollView, smoothCorners, space, Symbol, ToggleRow as SharedToggleRow, useReduceMotion, useTheme, type MenuItem, type SymbolName } from "../ui";
+import { font, iconRoles, modifierList, pageMenuLayout, pageMenuMotion, Press, PressInPlace, settingsSwitchStyle, SheetScrollView, smoothCorners, space, Symbol, ToggleRow as SharedToggleRow, useTheme, type MenuItem, type SymbolName } from "../ui";
 import { useHeldSwitch } from "./heldSwitch";
 import { MenuTrigger } from "../ui/MenuTrigger";
 import { syncOffered } from "../../state/sync/offer";
@@ -49,7 +50,7 @@ export const usePageMenuInk = () => pageMenuInkFrom(useTheme());
 
 const useAccessibilityText = () => useWindowDimensions().fontScale >= copy().menuLargeTextScale;
 
-type Action = { icon: SymbolName; label: string; enabled: boolean; onPress: () => void };
+type Action = { id: MenuActionId; icon: SymbolName; label: string; enabled: boolean; onPress: () => void };
 
 function inRows<T>(items: T[], perRow: number): T[][] {
   const rows: T[][] = [];
@@ -80,12 +81,15 @@ export function PageMenuWords({ tabId, model, onTranslate, nativeControls = fals
   const offersSummary = usePageSummariesEnabled() && canSummarizePages();
   const isPrivate = useTab(tabId)?.isPrivate ?? false;
   const offersPasswords = usePasswordFillOffered(tabId);
-  const actions: Action[] = [
-    { icon: "docPlaintext", label: "Reader", enabled: model.tiles, onPress: showReader },
-    { icon: "textMagnifyingglass", label: "Find on Page", enabled: model.find, onPress: showFind },
-    { icon: iconRoles.copyLink, label: actionWords.copyLink, enabled: model.tiles, onPress: copyCurrentLink },
-    { icon: iconRoles.share, label: actionWords.share, enabled: model.tiles, onPress: shareCurrentPage },
-  ];
+  const actions = orderedMenuActions<Action>(
+    [
+      { id: "reader", icon: "docPlaintext", label: "Reader", enabled: model.tiles, onPress: () => chooseMenuAction("reader", showReader) },
+      { id: "find", icon: "textMagnifyingglass", label: "Find on Page", enabled: model.find, onPress: () => chooseMenuAction("find", showFind) },
+      { id: "copyLink", icon: iconRoles.copyLink, label: actionWords.copyLink, enabled: model.tiles, onPress: () => chooseMenuAction("copyLink", copyCurrentLink) },
+      { id: "share", icon: iconRoles.share, label: actionWords.share, enabled: model.tiles, onPress: () => chooseMenuAction("share", shareCurrentPage) },
+    ],
+    useMenuActionOrder(),
+  );
   const { columns, measure } = useActionColumns(actions.map((action) => action.label));
   const compact = columns === actions.length;
   const summarizes = offersSummary;
@@ -97,11 +101,6 @@ export function PageMenuWords({ tabId, model, onTranslate, nativeControls = fals
   const siteSettings = model.isWebPage;
   const openInApp = model.pageRows && model.offersOpenInApp;
   const defaultBrowser = model.pageRows && model.offersDefaultBrowser;
-  const moreShown = useMenuMoreShown();
-  const more = summarizes || sends || translates || prints || addsToHomeScreen;
-  const external = openInApp || defaultBrowser;
-  const lastGroup = more ? "more" : external ? "external" : "page";
-  const lastBottom = (group: typeof lastGroup) => (group === lastGroup ? edges?.bottom : undefined);
   return (
     <MenuScroll scrollRef={scrollRef} showing={showing} testID="pageMenuWords" style={styles.scroll} contentContainerStyle={[styles.column, large ? styles.largeBottom : null]} bounces={false} onContentSizeChange={onContentHeight ? (width, height) => (width > pageMenuCards.padding * 2 + 1 ? onContentHeight(height) : undefined) : undefined}>
       <NavigationBar tabId={tabId} model={model} large={large} topRadius={edges?.top} />
@@ -114,35 +113,20 @@ export function PageMenuWords({ tabId, model, onTranslate, nativeControls = fals
           </View>
         ))}
       </View>
-      <Group bottomRadius={lastBottom("page")}>
+      <Group bottomRadius={edges?.bottom}>
         {offersPasswords ? <Row icon="lockFill" title="Fill Password" enabled onPress={fillCurrentPassword} /> : null}
         {blocks ? (
           <ToggleRow which="blockers" icon={model.blockersEnabled ? "handRaised" : "handRaisedSlash"} title={blockingWords.contentBlockers} value={model.blockersEnabled} enabled={model.siteSwitches} detail={model.blockedCount} systemSwitch={nativeControls} onChange={setBlockersOn} />
         ) : null}
+        {openInApp ? <Row icon="arrowUpForwardAppFill" title="Open in App" enabled onPress={openCurrentInApp} /> : null}
+        {defaultBrowser ? <Row icon="arrowUpForwardAppFill" title="Open in Default Browser" enabled onPress={openInDefaultBrowser} /> : null}
+        {summarizes ? <Row icon="sparkles" title="Summarize Page" enabled={model.summarize} onPress={summarizeCurrentPage} /> : null}
+        {sends ? <SendRow devices={devices} /> : null}
+        {translates ? <Row icon="translate" title={model.translateTitle} enabled={model.translate} onPress={onTranslate} /> : null}
+        {prints ? <Row icon="printer" title="Print" enabled={model.print} onPress={printCurrentPage} /> : null}
+        {addsToHomeScreen ? <Row icon="addToHomeScreen" title="Add to Home screen" enabled={model.addToHomeScreen} onPress={addCurrentToHomeScreen} /> : null}
         {siteSettings ? <Row icon="gearshape" title="Site Settings" enabled pushes={nativeControls} onPress={openSiteSettings} /> : null}
       </Group>
-      {external ? (
-        <Group bottomRadius={lastBottom("external")}>
-          {openInApp ? <Row icon="arrowUpForwardAppFill" title="Open in App" enabled onPress={openCurrentInApp} /> : null}
-          {defaultBrowser ? <Row icon="arrowUpForwardAppFill" title="Open in Default Browser" enabled onPress={openInDefaultBrowser} /> : null}
-        </Group>
-      ) : null}
-      {more ? (
-        <Group
-          bottomRadius={lastBottom("more")}
-          after={
-            <MoreRows shown={moreShown}>
-              {summarizes ? <Row icon="sparkles" title="Summarize Page" enabled={model.summarize} onPress={summarizeCurrentPage} /> : null}
-              {sends ? <SendRow devices={devices} /> : null}
-              {translates ? <Row icon="translate" title={model.translateTitle} enabled={model.translate} onPress={onTranslate} /> : null}
-              {prints ? <Row icon="printer" title="Print" enabled={model.print} onPress={printCurrentPage} /> : null}
-              {addsToHomeScreen ? <Row icon="addToHomeScreen" title="Add to Home screen" enabled={model.addToHomeScreen} onPress={addCurrentToHomeScreen} /> : null}
-            </MoreRows>
-          }
-        >
-          <MoreRow shown={moreShown} />
-        </Group>
-      ) : null}
     </MenuScroll>
   );
 }
@@ -233,45 +217,14 @@ function ActionTile({ icon, label, enabled, compact, large, onPress }: Action & 
   );
 }
 
-function Group({ children, bottomRadius, after }: { children: ReactNode; bottomRadius?: number; after?: ReactNode }) {
+function Group({ children, bottomRadius }: { children: ReactNode; bottomRadius?: number }) {
   const ink = usePageMenuInk();
   const rows = Children.toArray(children);
   if (!rows.length) return null;
   return (
     <View testID="pageMenuGroup" style={[styles.group, { backgroundColor: ink.cell }, bottomRadius === undefined ? null : { borderBottomLeftRadius: bottomRadius, borderBottomRightRadius: bottomRadius }]}>
-      <DividedRows rows={rows} />
-      {after}
+      {rows}
     </View>
-  );
-}
-
-function DividedRows({ rows, leadingDivider = false }: { rows: ReactNode[]; leadingDivider?: boolean }) {
-  const ink = usePageMenuInk();
-  return rows.map((row, index) => (
-    <View key={index}>
-      {index > 0 || leadingDivider ? <View style={[styles.divider, { backgroundColor: ink.separator }]} /> : null}
-      {row}
-    </View>
-  ));
-}
-
-function MoreRows({ shown, children }: { shown: boolean; children: ReactNode }) {
-  const reduceMotion = useReduceMotion();
-  const height = useSharedValue(0);
-  const reveal = useSharedValue(shown ? 1 : 0);
-  useEffect(() => {
-    reveal.value = withTiming(shown ? 1 : 0, shown ? pageMenuMotion.rowsIn : pageMenuMotion.rowsOut);
-  }, [shown, reveal]);
-  const clip = useAnimatedStyle(() => ({
-    height: height.value * (reduceMotion ? Number(shown) : reveal.value),
-  }), [shown, reduceMotion]);
-  const fade = useAnimatedStyle(() => ({ opacity: reveal.value }));
-  return (
-    <Animated.View testID="pageMenuMoreRows" collapsable={false} pointerEvents={shown ? "auto" : "none"} accessibilityElementsHidden={!shown} importantForAccessibility={shown ? "auto" : "no-hide-descendants"} style={[styles.moreClip, clip, fade]}>
-      <View style={styles.moreContent} onLayout={(event) => { height.value = event.nativeEvent.layout.height; }}>
-        <DividedRows rows={Children.toArray(children)} leadingDivider />
-      </View>
-    </Animated.View>
   );
 }
 
@@ -292,32 +245,6 @@ function Row({ icon, title, enabled, pushes = false, onPress }: { icon: SymbolNa
       <Text style={[font.body, styles.rowTitle, { color: enabled ? theme.label : theme.tertiaryLabel }]}>{title}</Text>
       {pushes ? <Symbol name="chevronRight" size={pageMenuCards.sendChevron} color={theme.tertiaryLabel} /> : null}
     </Press>
-  );
-}
-
-function MoreRow({ shown }: { shown: boolean }) {
-  const theme = useTheme();
-  return (
-    <Press kind="row" testID={`pageMenuRow:${actionWords.moreActions}`} accessibilityRole="button" accessibilityState={{ expanded: shown }} onPress={toggleMenuMore} style={styles.row}>
-      <RowIcon name="ellipsis" enabled />
-      <Text style={[font.body, styles.rowTitle, { color: theme.label }]}>{actionWords.moreActions}</Text>
-      <MoreChevron shown={shown} />
-    </Press>
-  );
-}
-
-function MoreChevron({ shown }: { shown: boolean }) {
-  const theme = useTheme();
-  const reduceMotion = useReduceMotion();
-  const turn = useSharedValue(shown ? 1 : 0);
-  useEffect(() => {
-    turn.value = reduceMotion ? (shown ? 1 : 0) : withTiming(shown ? 1 : 0, pageMenuMotion.chevron);
-  }, [shown, reduceMotion, turn]);
-  const turned = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.value * 180}deg` }] }));
-  return (
-    <Animated.View testID="pageMenuMoreChevron" style={turned}>
-      <Symbol name="chevronDown" size={pageMenuCards.sendChevron} color={theme.tertiaryLabel} />
-    </Animated.View>
   );
 }
 
@@ -384,7 +311,6 @@ function SystemSwitch({ title, detail, hint, value, enabled, onChange }: { title
 
 const TITLE_IN = FadeIn.duration(pageMenuMotion.titleFade).reduceMotion(ReduceMotion.Never);
 const TITLE_OUT = FadeOut.duration(pageMenuMotion.titleFade).reduceMotion(ReduceMotion.Never);
-const LABEL_START = pageMenuCards.rowInset + pageMenuCards.iconSlot + pageMenuCards.iconGap;
 
 const styles = StyleSheet.create({
   scroll: { flexGrow: 0, flexShrink: 1 },
@@ -409,10 +335,7 @@ const styles = StyleSheet.create({
   tileCompact: { height: pageMenuCards.tileHeight },
   tileLarge: { minHeight: pageMenuCards.largeTextTileHeight },
   medium: { fontWeight: "500" },
-  moreClip: { overflow: "hidden" },
-  moreContent: { position: "absolute", top: 0, left: 0, right: 0 },
   group: { borderRadius: pageMenuCards.groupRadius, ...smoothCorners, overflow: "hidden" },
-  divider: { height: pageMenuCards.divider, marginLeft: LABEL_START },
   row: { flexDirection: "row", alignItems: "center", minHeight: pageMenuCards.rowHeight, paddingHorizontal: pageMenuCards.rowInset, gap: pageMenuCards.iconGap },
   toggleRow: { minHeight: pageMenuCards.rowHeight, paddingHorizontal: pageMenuCards.rowInset, paddingVertical: space.none, gap: pageMenuCards.iconGap },
   toggleWords: { flexDirection: "row", alignItems: "center", gap: pageMenuCards.iconGap },
