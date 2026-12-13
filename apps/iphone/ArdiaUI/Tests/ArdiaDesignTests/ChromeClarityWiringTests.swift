@@ -7,6 +7,8 @@ nonisolated struct ChromeClarityWiringTests {
     "ArdiaDeck/Views/DeckBottomBar.swift",
     "ArdiaDeck/Views/DeckGlassCircle.swift",
     "ArdiaDeck/Views/DeckHeaderRow.swift",
+    "ArdiaStart/StartBar.swift",
+    "ArdiaBrowsing/Overlays/MiniPlayer.swift",
   ]
 
   static func source(_ path: String) throws -> String {
@@ -19,7 +21,7 @@ nonisolated struct ChromeClarityWiringTests {
   }
 
   @Test(arguments: chromeFiles)
-  func `page bar and deck chrome read the stored clarity`(path: String) throws {
+  func `chrome reads the stored clarity`(path: String) throws {
     let text = try Self.source(path)
     #expect(text.contains("@Environment(\\.glassClarity)"))
     #expect(!text.contains("GlassTokens.glass(interactive:"))

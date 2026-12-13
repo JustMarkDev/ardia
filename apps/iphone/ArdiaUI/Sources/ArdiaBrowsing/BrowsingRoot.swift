@@ -130,7 +130,7 @@ public struct BrowsingRoot: View {
         },
         onEvent: { event in barEvent(event, core: core, line: line, index: index, geometry: geometry) }
       ))
-      miniPlayer(geometry: geometry, presentation: presentation)
+      miniPlayer(geometry: geometry, presentation: presentation, barPage: shown.state)
         .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: miniPlayerState(presentation: presentation))
       if let offer = page.saveOffer {
         PasswordSaveBanner(offer: offer) { choice in
@@ -215,16 +215,19 @@ public struct BrowsingRoot: View {
   }
 
   @ViewBuilder
-  private func miniPlayer(geometry: BarGeometry, presentation: BarPresentation) -> some View {
+  private func miniPlayer(geometry: BarGeometry, presentation: BarPresentation, barPage: PageState) -> some View {
     if let playing = session.mediaTab, let media = playing.state.media, presentation != .hidden, model.shell.search == nil {
+      let scheme = playing.isPrivate ? .dark : barScheme(barPage)
       let fold = presentation == .folded ? 1.0 : 0.0
       let goTo = { if playing.id != model.selectedTab?.id { model.selectTab(id: playing.id) } else { playing.expandBar() } }
       MiniPlayer(tab: playing, media: media, geometry: geometry, fold: fold, goToTab: goTo)
+        .environment(\.colorScheme, scheme)
         .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: fold)
         .transition(reduceMotion ? .opacity : .asymmetric(insertion: .offset(y: 20).combined(with: .opacity), removal: .opacity))
       if presentation == .folded {
         let pill = geometry.pill(width: 0)
         MiniPlayerBeside(tab: playing, media: media)
+          .environment(\.colorScheme, scheme)
           .position(x: geometry.row.maxX - 32, y: pill.midY)
           .transition(.opacity)
       }
