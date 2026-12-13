@@ -5,12 +5,18 @@ import { tmpdir } from "node:os";
 import { dirname, join, posix, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import YAML from "yaml";
 import { citations, DOC } from "./parity-tests.mjs";
 import { LOCK, parseLock } from "./promises.mjs";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const repoFile = (path) => readFileSync(join(REPO, path), "utf8").replace(/\r\n/g, "\n");
 const workflow = (name) => readFileSync(join(REPO, ".github/workflows", name), "utf8").replace(/\r\n/g, "\n");
+
+test("nightly publications wait behind pending stable updates to the shared Arch repository", () => {
+  const { publish } = YAML.parse(workflow("arch.yml")).jobs;
+  assert.deepEqual(publish.concurrency, { group: "arch-repo", queue: "max" });
+});
 
 test("GPUI release smoke records failed extraction and returns its failure status", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "gpui-ux-setup-"));

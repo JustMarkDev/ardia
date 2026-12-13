@@ -692,9 +692,51 @@ a `.sha256` file beside it (`sha256sum -c <asset>.sha256` checks a download):
   ([flathub.md](flathub.md)), and once it is live, `flatpak install flathub dev.ardia.Ardia` installs it and `flatpak update`
   keeps it current. `flatpak uninstall --delete-data dev.ardia.Ardia` removes it and its data. What works differently
   in the sandbox is under Packaging and installing › Flatpak.
-- **Arch: `ardia-bin`.** Build it from the release's Arch source package; `ardia-bin` isn't on the AUR yet. The
-  package holds the PKGBUILD and `.SRCINFO` pinned to that release's tarball, which makepkg downloads and checks
-  against its sha256:
+- **Arch Linux (x86_64)**. The stable and nightly repositories both provide `ardia-bin`. An existing
+  installation from a release's PKGBUILD upgrades in place. Choose one repository. Nightly also receives
+  newer stable builds. Pacman uses this choice independently of the browser's update setting.
+
+  Download the signing key and check the full primary fingerprint against this guide from a trusted checkout.
+  Stop if you see more than one primary key or if the fingerprint differs from
+  `A7B4 D285 1BB4 4561 DD10 C03B 4847 42F0 A39B 0332`. Trusting a key in pacman applies system-wide.
+
+  ```bash
+  curl -fLSs https://ardia.dev/arch/ardia.asc -o ardia.asc
+  gpg --show-keys --fingerprint ardia.asc
+  ```
+
+  After verifying the fingerprint, add and locally sign that key.
+
+  ```bash
+  sudo pacman-key --add ardia.asc
+  sudo pacman-key --lsign-key A7B4D2851BB44561DD10C03B484742F0A39B0332
+  ```
+
+  Append one of these sections to `/etc/pacman.conf`, after the distribution repositories.
+  For stable use
+
+  ```ini
+  [ardia]
+  SigLevel = Required TrustedOnly
+  Server = https://ardia.dev/arch/stable/$arch
+  ```
+
+  For nightly use
+
+  ```ini
+  [ardia-nightly]
+  SigLevel = Required TrustedOnly
+  Server = https://ardia.dev/arch/nightly/$arch
+  ```
+
+  On Arch run `sudo pacman -Syu --needed ardia-bin`. On Omarchy run `omarchy update`, then
+  `sudo pacman -S --needed ardia-bin` for a fresh install. Check the selected repository with
+  `pacman -Si ardia-bin`. Future system upgrades pick up new versions. Restart Ardia after an upgrade.
+  To leave the repository, remove its section, then remove the key with
+  `sudo pacman-key --delete A7B4D2851BB44561DD10C03B484742F0A39B0332` if no other channel uses it.
+
+  To install a specific release manually, download its Arch source package. The PKGBUILD pins the tarball's
+  SHA-256 digest.
 
   ```bash
   tar xf ardia-bin-<version>.src.tar.gz
@@ -724,8 +766,8 @@ a `.sha256` file beside it (`sha256sum -c <asset>.sha256` checks a download):
   `/usr/share/polkit-1/actions/dev.ardia.linux.policy` and, on Ubuntu, `/etc/apparmor.d/ardia`.
 
 The `.deb`, a tarball installed with `install.sh` and the AppImage update themselves from each release's signed
-self-update manifest (`lib/ardia/ardia-update`, under Packaging and installing). `ardia-bin` updates by building the
-new release's Arch source package, the `.rpm` through dnf or zypper from Ardia's repository (`dnf upgrade`,
+self-update manifest (`lib/ardia/ardia-update`, under Packaging and installing). `ardia-bin` updates through pacman after
+repository enrollment or by building the next Arch source package, the `.rpm` through dnf or zypper from Ardia's repository (`dnf upgrade`,
 `zypper update`) and the Flatpak by installing the new `.flatpak`: Ardia tells you about a new release and leaves
 installing it to you.
 

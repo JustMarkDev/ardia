@@ -1,0 +1,127 @@
+name: Arch repository
+run-name: ${{ inputs.version && format('Publish ardia-bin {0}', inputs.version) || 'Test the Arch repository' }}
+
+on:
+  pull_request:
+    paths:
+      - "scripts/linux/arch/**"
+      - ".github/workflows/arch.yml"
+      - "apps/site/public/arch/**"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published Linux version, without the v prefix
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  ARCH_IMAGE: archlinux@sha256:0324bd70c1c4b19f8fbaf4e3e288445ca85fda2b511567e8696e6c395e6c6917
+
+jobs:
+  gate:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.vouch.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github
+      - id: vouch
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          retries: 3
+          script: |
+            const vouch = require(`${process.env.GITHUB_WORKSPACE}/.github/vouch/vouch.cjs`);
+            await vouch.gate({ github, context, core });
+
+  test:
+    needs: gate
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          docker run --rm -v "$PWD/scripts/linux/arch:/arch:ro" "$ARCH_IMAGE" \
+            bash -ec 'pacman -Syu --needed --noconfirm base-devel && /arch/test-repo.sh'
+
+  publish:
+    permissions:
+      contents: write
+    concurrency:
+      group: arch-repo
+      queue: max
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'ardia-browser/ardia'
+    environment: engine-publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fetch the published release and previous channel databases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]+)?$ ]]
+          mkdir "$RUNNER_TEMP/release"
+          git init -b arch-repo "$RUNNER_TEMP/metadata"
+          git -C "$RUNNER_TEMP/metadata" remote add origin "https://github.com/$GH_REPO.git"
+          previous=$(git ls-remote --heads origin refs/heads/arch-repo)
+          if [[ -n $previous ]]; then
+            git -C "$RUNNER_TEMP/metadata" fetch --depth=1 origin refs/heads/arch-repo
+            git -C "$RUNNER_TEMP/metadata" checkout --detach FETCH_HEAD
+            [[ -z $(find "$RUNNER_TEMP/metadata" -type l -print -quit) ]]
+          fi
+          cd "$RUNNER_TEMP/release"
+          package=ardia-bin-${VERSION/-nightly/nightly}-1-x86_64.pkg.tar.zst
+          base="https://github.com/$GH_REPO/releases/download/v$VERSION"
+          assets=$(gh api "repos/{owner}/{repo}/releases/tags/v$VERSION" --jq 'select(.draft == false) | .assets[].name')
+          [[ -n $assets ]]
+          if grep -Fxq "$package" <<<"$assets" && grep -Fxq "$package.sig" <<<"$assets"; then
+            curl -fsSL --retry 3 -O "$base/$package" -O "$base/$package.sig"
+            touch existing
+          elif grep -Fxq -e "$package" -e "$package.sig" <<<"$assets"; then
+            echo "::error::Incomplete $package upload. See scripts/linux/linux-ci.md for recovery."
+            exit 1
+          else
+            for suffix in linux-update.txt linux-update.txt.sig linux-x64.tar.xz; do
+              curl -fsSL --retry 3 -O "$base/Ardia-$VERSION-$suffix"
+            done
+          fi
+      - name: Build from the verified Linux tarball
+        run: |
+          docker pull "$ARCH_IMAGE"
+          if [[ ! -f "$RUNNER_TEMP/release/existing" ]]; then
+            docker run --rm -v "$PWD/scripts/linux:/linux:ro" -v "$RUNNER_TEMP/release:/release" "$ARCH_IMAGE" \
+              bash -ec 'pacman -Syu --needed --noconfirm base-devel && /linux/arch/build-package.sh "$1" /release' _ "$VERSION"
+          fi
+      - name: Sign with the Arch subkey offline
+        env:
+          ARCH_SIGNING_SUBKEY: ${{ secrets.ARCH_SIGNING_SUBKEY }}
+          ARCH_SIGNING_PASSPHRASE: ${{ secrets.ARCH_SIGNING_PASSPHRASE }}
+        run: |
+          docker run --rm --network none --user "$(id -u):$(id -g)" -e ARCH_SIGNING_SUBKEY -e ARCH_SIGNING_PASSPHRASE \
+            -v "$PWD/scripts/linux/arch:/arch:ro" -v "$PWD/apps/site/public/arch/ardia.asc:/key.asc:ro" \
+            -v "$RUNNER_TEMP/release:/release" -v "$RUNNER_TEMP/metadata:/metadata" "$ARCH_IMAGE" \
+            /arch/sign-repo.sh "$VERSION" /release /metadata /key.asc
+      - name: Verify uploaded assets before advancing either channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/linux/arch/publish-repo.sh "$VERSION" "$RUNNER_TEMP/release" "$RUNNER_TEMP/metadata"

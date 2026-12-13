@@ -110,6 +110,33 @@ class DebDependsTests(unittest.TestCase):
 
 
 class PkgbuildTests(unittest.TestCase):
+    def test_nginx_serves_signed_arch_databases_and_versioned_packages(self):
+        nginx = (REPO / 'infra/site/nginx.conf').read_text()
+        routes = re.findall(r'location ~ "\^/arch/(.+?)\$" \{(.*?)\n  \}', nginx, re.S)
+
+        def redirect(path):
+            for pattern, block in routes:
+                match = re.fullmatch(pattern.replace('(?<', '(?P<'), path)
+                if match:
+                    self.assertIn('add_header Cache-Control "no-store" always;', block)
+                    target = re.search(r'return 302 (\S+);', block)[1]
+                    return re.sub(r'\$(\w+)', lambda m: match[m[1]], target)
+
+        for channel, repo in [('stable', 'ardia'), ('nightly', 'ardia-nightly')]:
+            for suffix in ('', '.sig'):
+                for kind in ('db', 'files'):
+                    path = f'{channel}/x86_64/{repo}.{kind}{suffix}'
+                    self.assertEqual(redirect(path), f'https://raw.githubusercontent.com/ardia-browser/ardia/arch-repo/{path}')
+                for version in ('0.2.51', '0.2.51-nightly.12'):
+                    package = f'ardia-bin-{version.replace("-nightly", "nightly")}-1-x86_64.pkg.tar.zst{suffix}'
+                    target = f'https://github.com/ardia-browser/ardia/releases/download/v{version}/{package}'
+                    if channel == 'stable' and 'nightly' in version:
+                        target = None
+                    self.assertEqual(redirect(f'{channel}/x86_64/{package}'), target)
+        for path in ('nightly/x86_64/ardia.db', 'stable/x86_64/ardia-nightly.files', 'stable/aarch64/ardia.db',
+                     'stable/x86_64/ardia.db.extra', 'nightly/x86_64/ardia-bin-0.2.51nightly-1-x86_64.pkg.tar.zst'):
+            self.assertIsNone(redirect(path), path)
+
     def test_committed_srcinfo_matches_the_pkgbuild(self):
         result = run(ARCH / 'update-pkgbuild.sh', '--check')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

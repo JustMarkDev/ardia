@@ -1260,6 +1260,22 @@ jobs:
           echo "- Intel Mac: Ardia-$VERSION-x86_64.dmg, appcast-x86_64.xml$(case "$VERSION" in *-nightly.*) echo " and Ardia-Nightly-x86_64.dmg (ardia.dev/nightly-intel)" ;; esac) $([ "$DRY_RUN" = true ] && echo "checked, not published" || echo "published")" >> "$GITHUB_STEP_SUMMARY"
 
 
+  arch:
+    needs: [linux, linux-sign, publish]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.linux.result == 'success' && needs.linux-sign.result == 'success' && needs.publish.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Publish the signed Arch repository from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh workflow run arch.yml --ref main -f version="$VERSION"
+          echo "Arch publication runs separately. [Check the repository workflow](https://github.com/$GH_REPO/actions/workflows/arch.yml) before announcing availability." >> "$GITHUB_STEP_SUMMARY"
+
   aur:
     needs: [preflight, linux, publish]
     continue-on-error: true
