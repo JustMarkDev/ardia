@@ -268,7 +268,6 @@ extern "C" __attribute__((visibility("default"))) int ArdiaCoreMain(
     completion(nil);
     return;
   }
-  ScopedICloudKeychainAnswerForPrefDefaults cached_passkey_default;
   manager->CreateProfileAsync(
       path, base::BindOnce(
                 [](void (^completion)(ArdiaCoreProfile*), Profile* profile) {

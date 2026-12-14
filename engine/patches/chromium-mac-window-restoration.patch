@@ -1,0 +1,38 @@
+Honor the NSWindow restoration opt-out in Chromium's independent archive path (#9478).
+Recheck on delivery because a save can be queued before ArdiaCore takes ownership.
+
+--- a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
++++ b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
+@@ -1015,6 +1015,10 @@
+ }
+
+ - (void)saveRestorableState {
++  if (!self.restorable) {
++    _willUpdateRestorableState = NO;
++    return;
++  }
+   if (!_bridge || ![self _isConsideredOpenForPersistentState]) {
+     return;
+   }
+@@ -1050,6 +1054,10 @@
+
+ - (void)reallySaveRestorableState {
+   _willSaveRestorableStateAfterDelay = NO;
++  if (!self.restorable) {
++    _willUpdateRestorableState = NO;
++    return;
++  }
+
+   if (!_bridge) {
+     return;
+@@ -1084,6 +1092,10 @@
+ // affects its restorable state changes.
+ - (void)invalidateRestorableState {
+   [super invalidateRestorableState];
++  if (!self.restorable) {
++    _willUpdateRestorableState = NO;
++    return;
++  }
+   if ([self _isConsideredOpenForPersistentState]) {
+     if (_willUpdateRestorableState)
+       return;

@@ -68,6 +68,7 @@
   if ((self = [super init])) {
     _host = std::make_unique<ardiacore::WindowHost>(self,
                                                  gfx::ScreenRectFromNSRect(rect));
+    _host->ns_window().restorable = NO;
   }
   return self;
 }

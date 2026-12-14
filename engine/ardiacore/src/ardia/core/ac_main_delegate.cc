@@ -32,7 +32,6 @@
 #include "chrome/browser/ardia/ac_cli_network_ring.h"
 #include "chrome/browser/ardia/ac_scripts_policy.h"
 #include "chrome/browser/chrome_content_browser_client.h"
-#include "chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.h"
 #include "chrome/common/chrome_paths.h"
 #include "chrome/common/chrome_paths_internal.h"
 #include "chrome/common/chrome_switches.h"
@@ -201,7 +200,6 @@ class ACBrowserMainParts : public content::BrowserMainParts {
   int PreCreateThreads() override { return chrome_->PreCreateThreads(); }
   int PostCreateThreads() override { return chrome_->PostCreateThreads(); }
   int PreMainMessageLoopRun() override {
-    ScopedICloudKeychainAnswerForPrefDefaults cached_passkey_default;
     result_ = chrome_->PreMainMessageLoopRun();
     return result_;
   }

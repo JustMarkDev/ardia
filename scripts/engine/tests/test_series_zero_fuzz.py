@@ -1153,8 +1153,9 @@ class Extend(unittest.TestCase):
 
     def test_the_tag_commit_is_the_peeled_commit_the_remote_lists(self):
         listed = subprocess.CompletedProcess([], 0, stdout="aaa\trefs/tags/1.2.3.4\nbbb\trefs/tags/1.2.3.4^{}\n", stderr="")
-        with mock.patch.object(packer.subprocess, "run", return_value=listed):
+        with mock.patch.object(packer.subprocess, "run", return_value=listed) as run:
             self.assertEqual(packer.tag_commit("1.2.3.4"), "bbb")
+            self.assertIn("--tags", run.call_args.args[0])
         with mock.patch.object(packer.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout="", stderr="")):
             with self.assertRaises(series_base.Problem):
                 packer.tag_commit("1.2.3.4")

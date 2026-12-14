@@ -282,7 +282,7 @@ def step3_named_files():
 
 
 def tag_commit(version, remote=CHROMIUM_REMOTE):
-    listed = subprocess.run(["git", "ls-remote", remote, f"refs/tags/{version}", f"refs/tags/{version}^{{}}"],
+    listed = subprocess.run(["git", "ls-remote", "--tags", remote, f"refs/tags/{version}", f"refs/tags/{version}^{{}}"],
                             capture_output=True, text=True, timeout=120)
     refs = dict(reversed(line.split("\t", 1)) for line in listed.stdout.splitlines() if "\t" in line)
     commit = refs.get(f"refs/tags/{version}^{{}}") or refs.get(f"refs/tags/{version}")
