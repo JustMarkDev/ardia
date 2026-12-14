@@ -1877,7 +1877,7 @@ mod mac {
                 unsafe {
                     let _: () = msg_send![super(self), viewDidMoveToWindow];
                 }
-                if self.window().is_some() && !self.isHiddenOrHasHiddenAncestor() {
+                if web_shown_in_window(self) {
                     self.mark_next_presentation(showing);
                 }
             }
@@ -2058,14 +2058,17 @@ mod mac {
         }
     }
 
+    fn web_shown_in_window(web: &WKWebView) -> bool {
+        web.window().is_some() && !web.isHiddenOrHasHiddenAncestor()
+    }
+
     pub fn page_frame(tab: &TabId) -> Option<ardia_engine::PageFrame> {
         with_page(tab, |page| {
             let web = page.web.downcast_ref::<ArdiaWKWebView>()?;
             if !responds(web, sel!(_doAfterNextPresentationUpdate:)) {
                 return None;
             }
-            let hidden = web.window().is_none() || web.isHiddenOrHasHiddenAncestor();
-            Some(web.ivars().get().frame(hidden))
+            Some(web.ivars().get().frame(!web_shown_in_window(web)))
         })
         .flatten()
     }
@@ -2232,7 +2235,7 @@ mod mac {
                     })
                 })
                 .collect();
-            matching.sort_by_key(|(_, page)| page.web.isHidden());
+            matching.sort_by_key(|(_, page)| !web_shown_in_window(&page.web));
             matching.into_iter().find_map(|(tab, page)| {
                 let sink = page.delegate.ivars().sink.borrow().clone()?;
                 Some((tab.clone(), sink))
@@ -2875,12 +2878,7 @@ mod mac {
     }
 
     pub fn shown_in_window(tab: &TabId) -> bool {
-        with_page(tab, |page| unsafe {
-            let window: *mut AnyObject = msg_send![&*page.web, window];
-            let hidden: bool = msg_send![&*page.web, isHiddenOrHasHiddenAncestor];
-            !window.is_null() && !hidden
-        })
-        .unwrap_or(false)
+        with_page(tab, |page| web_shown_in_window(&page.web)).unwrap_or(false)
     }
 
     pub fn has(tab: &TabId) -> bool {

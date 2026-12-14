@@ -525,6 +525,52 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
         Some((web, window, container))
     }
 
+    fn worker_opener_follows_native_visibility(run: &mut Run, base: &str) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let [a, b] = ["worker-a", "worker-b"].map(|id| {
+            let tab = TabId::new(id);
+            page::open(spec(&tab, format!("{base}/strict"), &seen));
+            let (web, window, container) =
+                host_in_hidden_container(&tab).expect("mount worker opener");
+            (tab, web, window, container)
+        });
+        run.check(
+            "both worker openers commit the same origin",
+            wait(10, || {
+                [&a.0, &b.0].into_iter().all(|tab| {
+                    page::committed_document(tab).is_some_and(|(_, origin)| origin == base)
+                })
+            }),
+        );
+        let opener = || page::live_tab_for("native-test", Some(base)).map(|(tab, _)| tab);
+        for ((shown, _, _, front), (_, web, _, back)) in [(&a, &b), (&b, &a)] {
+            front.setHidden(false);
+            back.setHidden(true);
+            run.check(
+                "a worker prefers the shown tab over a tab hidden by its container",
+                web.window().is_some()
+                    && !web.isHidden()
+                    && web.isHiddenOrHasHiddenAncestor()
+                    && opener().as_ref() == Some(shown),
+            );
+            web.removeFromSuperview();
+            run.check(
+                "a worker prefers the shown tab over a detached tab",
+                web.window().is_none()
+                    && !web.isHiddenOrHasHiddenAncestor()
+                    && opener().as_ref() == Some(shown),
+            );
+            back.addSubview(web);
+        }
+        for (tab, web, window, _) in [a, b] {
+            page::close(&tab);
+            web.removeFromSuperview();
+            unsafe {
+                let _: () = msg_send![&*window, close];
+            }
+        }
+    }
+
     struct PromptField {
         value: String,
         width: f64,
@@ -2466,6 +2512,7 @@ true"#,
         theme_removals_resample_the_page(&mut run, &base);
         a_peek_page_waits_for_its_first_paint_on_ardias_backdrop(&mut run, &base, &server);
         webkit_switch_frame_follows_native_visibility(&mut run, &base);
+        worker_opener_follows_native_visibility(&mut run, &base);
         let _ = std::fs::remove_dir_all(&scratch);
         eprintln!("{} passed, {} failed", run.passed, run.failures.len());
         if run.failures.is_empty() { 0 } else { 1 }
