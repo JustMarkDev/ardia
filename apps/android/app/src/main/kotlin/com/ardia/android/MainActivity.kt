@@ -38,7 +38,6 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val app get() = application as ArdiaRustApp
     private var browser: Browser? = null
-    private var pendingIntent: Intent? = null
     private var choosing: PageRequest? = null
 
     @Volatile
@@ -60,7 +59,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) pendingIntent = intent
+        if (savedInstanceState == null) app.pendingIntent.value = intent
         NativePictureInPicture.created(this)
         AppUpdates.noteLaunchIntent(this, intent)
         setContent { AppRoot(app, ::chooseFor) }
@@ -82,11 +81,16 @@ class MainActivity : ComponentActivity() {
         ready.attachActivity(this)
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) ready.engine.hostStarted()
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) ready.engine.enterFront()
-        pendingIntent?.let(::handle)
-        pendingIntent = null
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                ready.externalLinks.collect(::openOutside)
+                launch { ready.externalLinks.collect(::openOutside) }
+                app.settled.first { it }
+                app.pendingIntent.collect { next ->
+                    if (next != null) {
+                        app.pendingIntent.value = null
+                        handle(next)
+                    }
+                }
             }
         }
     }
@@ -129,7 +133,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         AppUpdates.noteLaunchIntent(this, intent)
-        if (browser == null) pendingIntent = intent else handle(intent)
+        app.pendingIntent.value = intent
     }
 
     private fun handle(intent: Intent) {

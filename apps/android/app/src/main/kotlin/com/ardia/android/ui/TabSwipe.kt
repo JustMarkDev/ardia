@@ -51,12 +51,10 @@ import com.ardia.android.browse.Browser
 import com.ardia.android.browse.parseTone
 import com.ardia.browser.Page
 import com.ardia.mobile.BarGestureKind
+import com.ardia.mobile.PagerConfig
+import com.ardia.mobile.PagerLanding
 import com.ardia.mobile.Tab
 import com.ardia.mobile.barGestureIntent
-import com.ardia.mobile.pagerDefaultConfig
-import com.ardia.mobile.pagerDrag
-import com.ardia.mobile.pagerEnd
-import com.ardia.mobile.pagerRubberBand
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -65,12 +63,81 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.sign
+import kotlin.math.truncate
 
 data class OutgoingPose(val x: Float, val scale: Float, val dim: Float)
 
 data class IncomingPose(val x: Float, val alpha: Float, val shadow: Float)
+
+object PagerPhysics {
+    val DEFAULT_CONFIG = PagerConfig(
+        maximumVelocity = 4000.0,
+        projection = 0.15,
+        opposingTolerance = 240.0,
+        rubberReach = 60.0,
+        gap = 12.0,
+        maximumSteps = 3,
+    )
+
+    fun rubberBand(distance: Double, rubberReach: Double): Double {
+        if (!distance.isFinite() || !rubberReach.isFinite() || rubberReach <= 0.0) return 0.0
+        val magnitude = rubberReach * (1.0 - 1.0 / (abs(distance) / rubberReach + 1.0))
+        return if (distance < 0.0) -magnitude else magnitude
+    }
+
+    fun drag(base: Double, translation: Double, stride: Double, before: Int, after: Int, config: PagerConfig): Double {
+        if (!base.isFinite() || !translation.isFinite() || !stride.isFinite() || stride <= 0.0) return 0.0
+        val offset = base + translation
+        val upper = before.coerceAtLeast(0).toDouble() * stride
+        val lower = -after.coerceAtLeast(0).toDouble() * stride
+        if (offset > upper) return upper + rubberBand(offset - upper, config.rubberReach)
+        if (offset < lower) return lower + rubberBand(offset - lower, config.rubberReach)
+        return offset
+    }
+
+    fun end(offset: Double, velocity: Double, stride: Double, before: Int, after: Int, config: PagerConfig): PagerLanding {
+        val cleanBefore = before.coerceAtLeast(0)
+        val cleanAfter = after.coerceAtLeast(0)
+        if (!offset.isFinite() || !stride.isFinite() || stride <= 0.0) return PagerLanding(0, 0.0, cleanBefore, cleanAfter)
+        val maxVelocity = if (config.maximumVelocity.isFinite() && config.maximumVelocity > 0.0) config.maximumVelocity else DEFAULT_CONFIG.maximumVelocity
+        val projection = if (config.projection.isFinite()) config.projection.coerceAtLeast(0.0) else DEFAULT_CONFIG.projection
+        val opposing = if (config.opposingTolerance.isFinite()) config.opposingTolerance.coerceAtLeast(0.0) else DEFAULT_CONFIG.opposingTolerance
+        val maximumSteps = config.maximumSteps.coerceAtLeast(0)
+        val speed = if (velocity.isFinite()) velocity.coerceIn(-maxVelocity, maxVelocity) else 0.0
+        val position = -offset / stride
+        var steps = saturatedInt(roundHalfAwayFromZero(-(offset + speed * projection) / stride))
+        if (speed > opposing) {
+            steps = min(steps, saturatedInt(floor(position)))
+            if (position > 0.0) steps = steps.coerceAtLeast(0)
+        }
+        if (speed < -opposing) {
+            steps = maxOf(steps, saturatedInt(ceil(position)))
+            if (position < 0.0) steps = steps.coerceAtMost(0)
+        }
+        val clamped = steps.coerceIn(-maximumSteps, maximumSteps).coerceIn(-cleanBefore, cleanAfter)
+        return PagerLanding(
+            steps = clamped,
+            rebasedOffset = offset + clamped.toDouble() * stride,
+            before = saturatingAdd(cleanBefore, clamped),
+            after = saturatingAdd(cleanAfter, -clamped),
+        )
+    }
+
+    fun roundHalfAwayFromZero(value: Double): Double {
+        val whole = truncate(value)
+        return if (abs(value - whole) >= 0.5) whole + sign(value) else whole
+    }
+
+    private fun saturatedInt(value: Double): Int =
+        if (value.isFinite()) value.coerceIn(Int.MIN_VALUE.toDouble(), Int.MAX_VALUE.toDouble()).toInt() else 0
+
+    private fun saturatingAdd(a: Int, b: Int): Int = (a.toLong() + b.toLong()).coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+}
 
 object TabSwipePhysics {
     const val RUBBER_LIMIT_DP = 60f
@@ -78,19 +145,15 @@ object TabSwipePhysics {
     const val RECEDED_SCALE = 0.92f
     const val RECEDED_DIM = 0.32f
     const val EDGE_SCALE = 0.03f
-    const val PROJECTION_TIME = 0.12f
     const val COMMIT_FRACTION = 0.5f
     const val OPPOSING_VELOCITY_DP = 240f
     const val MAX_VELOCITY_DP = 4000f
     const val LANDED_WITHIN_DP = 4f
 
-    fun rubberBand(distance: Float, limit: Float): Float =
-        pagerRubberBand(distance.toDouble(), limit.toDouble()).toFloat()
-
     fun resolvedOffset(raw: Float, hasLeft: Boolean, hasRight: Boolean, width: Float, rubberLimit: Float): Float {
         if (width <= 0f) return 0f
-        val config = pagerDefaultConfig().copy(rubberReach = rubberLimit.toDouble(), maximumSteps = 1)
-        val dragged = pagerDrag(
+        val config = PagerPhysics.DEFAULT_CONFIG.copy(rubberReach = rubberLimit.toDouble(), maximumSteps = 1)
+        val dragged = PagerPhysics.drag(
             base = 0.0,
             translation = raw.toDouble(),
             stride = width.toDouble(),
@@ -117,13 +180,13 @@ object TabSwipePhysics {
     ): Int {
         if (width <= 0f) return 0
         val stride = if (commitAt > 0f) (commitAt * 2f).toDouble() else width.toDouble()
-        val defaults = pagerDefaultConfig()
+        val defaults = PagerPhysics.DEFAULT_CONFIG
         val config = defaults.copy(
             maximumVelocity = if (maxVelocity.isFinite() && maxVelocity > 0f) maxVelocity.toDouble() else defaults.maximumVelocity,
             opposingTolerance = opposingVelocity.toDouble(),
             maximumSteps = 1,
         )
-        val landing = pagerEnd(
+        val landing = PagerPhysics.end(
             offset = offset.toDouble(),
             velocity = velocity.toDouble(),
             stride = stride,
@@ -431,7 +494,7 @@ fun TabSwipeCard(
     pictureRevision: Long,
     modifier: Modifier = Modifier,
     edgeShadowSide: Int = 0,
-    edgeShadowAlpha: Float = 0f,
+    edgeShadowAlpha: () -> Float = { 0f },
 ) {
     val scheme = MaterialTheme.colorScheme
     var picture by remember(tab.id) { mutableStateOf<ImageBitmap?>(browser.pictures.cached(tab.id)) }
@@ -441,7 +504,7 @@ fun TabSwipeCard(
     val title = tab.title.ifBlank { shownHost(tab.url).ifBlank { "Untitled Tab" } }
     val tone = parseTone(tab.themeColor)?.let { Color(it) }
     Box(modifier.fillMaxSize()) {
-        if (edgeShadowSide != 0 && edgeShadowAlpha > 0.005f) {
+        if (edgeShadowSide != 0) {
             val colors = if (edgeShadowSide > 0) {
                 listOf(Color.Transparent, Color.Black.copy(alpha = 0.08f), Color.Black.copy(alpha = 0.24f))
             } else {
@@ -454,7 +517,7 @@ fun TabSwipeCard(
                     .width(18.dp)
                     .graphicsLayer {
                         translationX = if (edgeShadowSide > 0) -size.width else size.width
-                        alpha = edgeShadowAlpha
+                        alpha = edgeShadowAlpha().let { if (it > 0.005f) it else 0f }
                     }
                     .background(Brush.horizontalGradient(colors)),
             )
