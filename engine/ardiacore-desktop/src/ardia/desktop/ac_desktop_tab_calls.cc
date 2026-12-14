@@ -15,25 +15,39 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_writer.h"
+#include "base/location.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
+#include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/ardia/ac_devtools_call_shared.h"
 #include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/ardia/ac_page_commands.h"
 #include "chrome/browser/ardia/ac_tab_info_shared.h"
 #include "chrome/browser/devtools/devtools_toggle_action.h"
 #include "chrome/browser/devtools/devtools_window.h"
+#include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/resource_coordinator/lifecycle_unit_state.mojom.h"
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
 #include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
+#include "components/autofill/content/browser/content_autofill_client.h"
+#include "components/autofill/content/browser/content_autofill_driver.h"
+#include "components/autofill/core/browser/foundations/autofill_driver.h"
+#include "components/autofill/core/browser/foundations/autofill_manager.h"
+#include "components/autofill/core/browser/foundations/scoped_autofill_managers_observation.h"
+#include "components/autofill/core/common/aliases.h"
+#include "components/autofill/core/common/unique_ids.h"
 #include "components/zoom/zoom_controller.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/page.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_user_data.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
@@ -80,6 +94,112 @@ void CallTabDevTools(content::WebContents* contents,
           std::move(reply)));
 }
 
+class DesktopFocusedField
+    : public content::WebContentsUserData<DesktopFocusedField>,
+      public autofill::AutofillManager::Observer {
+ public:
+  DesktopFocusedField(const DesktopFocusedField&) = delete;
+  DesktopFocusedField& operator=(const DesktopFocusedField&) = delete;
+  ~DesktopFocusedField() override = default;
+
+  bool Trigger(autofill::AutofillSuggestionTriggerSource source) {
+    autofill::AutofillManager* manager = manager_.get();
+    content::RenderFrameHost* frame = GetWebContents().GetFocusedFrame();
+    auto* driver =
+        frame ? autofill::ContentAutofillDriver::GetForRenderFrameHost(frame)
+              : nullptr;
+    if (!manager || !driver || !driver->IsActive() ||
+        driver->GetFrameToken() != field_.frame_token) {
+      return false;
+    }
+    static_cast<autofill::AutofillDriver*>(driver)
+        ->RendererShouldTriggerSuggestions(field_, source);
+    return true;
+  }
+
+ private:
+  friend class content::WebContentsUserData<DesktopFocusedField>;
+
+  DesktopFocusedField(content::WebContents* web_contents,
+                      autofill::ContentAutofillClient* client)
+      : content::WebContentsUserData<DesktopFocusedField>(*web_contents) {
+    observation_.Observe(
+        client, autofill::ScopedAutofillManagersObservation::
+                    InitializationPolicy::kObservePreexistingManagers);
+  }
+
+  void OnAutofillManagerStateChanged(
+      autofill::AutofillManager& manager,
+      autofill::AutofillManager::LifecycleState,
+      autofill::AutofillManager::LifecycleState new_state) override {
+    if (manager_ &&
+        (new_state ==
+             autofill::AutofillManager::LifecycleState::kPendingReset ||
+         new_state ==
+             autofill::AutofillManager::LifecycleState::kPendingDeletion) &&
+        (manager_.get() == &manager ||
+         manager.driver().GetFrameToken() == field_.frame_token)) {
+      manager_.reset();
+    }
+  }
+  void OnBeforeFocusOnFormField(autofill::AutofillManager& manager,
+                                autofill::FormGlobalId,
+                                autofill::FieldGlobalId field) override {
+    Focused(manager, field);
+  }
+  void OnBeforeAskForValuesToFill(autofill::AutofillManager& manager,
+                                  autofill::FormGlobalId,
+                                  autofill::FieldGlobalId field,
+                                  const autofill::FormData&) override {
+    Focused(manager, field);
+  }
+  void OnBeforeFocusOnNonFormField(
+      autofill::AutofillManager& manager) override {
+    if (manager_.get() == &manager) {
+      manager_.reset();
+    }
+  }
+
+  void Focused(autofill::AutofillManager& manager,
+               autofill::FieldGlobalId field) {
+    manager_ = manager.GetWeakPtr();
+    field_ = field;
+  }
+
+  base::WeakPtr<autofill::AutofillManager> manager_;
+  autofill::FieldGlobalId field_;
+  autofill::ScopedAutofillManagersObservation observation_{this};
+
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(DesktopFocusedField);
+
+}
+
+void TrackDesktopAutofillFocus(content::WebContents* contents) {
+  auto* client =
+      contents ? autofill::ContentAutofillClient::FromWebContents(contents)
+               : nullptr;
+  if (client && !DesktopFocusedField::FromWebContents(contents)) {
+    DesktopFocusedField::CreateForWebContents(contents, client);
+  }
+}
+
+bool ShowDesktopAutofillSuggestions(content::WebContents* contents,
+                                    bool passwords) {
+  if (!contents) {
+    return false;
+  }
+  TrackDesktopAutofillFocus(contents);
+  auto* focused = DesktopFocusedField::FromWebContents(contents);
+  return focused &&
+         focused->Trigger(
+             passwords
+                 ? autofill::AutofillSuggestionTriggerSource::
+                       kManualFallbackPasswords
+                 : autofill::AutofillSuggestionTriggerSource::
+                       kFormControlElementClicked);
 }
 
 bool WakeDesktopTabIfSleeping(content::WebContents* contents) {
@@ -402,6 +522,56 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
   }
   if (op == "devToolsCall") {
     CallTabDevTools(contents, args, reply);
+    return true;
+  }
+  if (op == "exitPictureInPicture") {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(
+            [](base::WeakPtr<content::WebContents> tab) {
+              PictureInPictureWindowManager* manager =
+                  PictureInPictureWindowManager::GetInstance();
+              if (tab && manager && manager->GetWebContents() == tab.get()) {
+                manager->ExitPictureInPicture();
+              }
+            },
+            contents->GetWeakPtr()));
+    ReplyOk(reply);
+    return true;
+  }
+  if (op == "exitExclusiveAccess") {
+    Browser* browser = DesktopHostCore::BrowserOf(contents);
+    ExclusiveAccessManager* manager =
+        browser ? ExclusiveAccessManager::From(browser) : nullptr;
+    if (manager) {
+      manager->OnTabDeactivated(contents);
+    }
+    ReplyOk(reply);
+    return true;
+  }
+  if (op == "executeChromeCommand") {
+    const std::optional<int> command = OptionalIntArg(args, "command");
+    bool ran = false;
+    if (command) {
+      if (*command == IDC_INSTALL_PWA) {
+        if (Browser* browser = DesktopHostCore::BrowserOf(contents)) {
+          TabStripModel* model = browser->GetTabStripModel();
+          const int index = model->GetIndexOfWebContents(contents);
+          if (index != TabStripModel::kNoTab &&
+              index != model->active_index()) {
+            model->ActivateTabAt(index);
+          }
+        }
+      }
+      ran = ardia::ExecuteChromeCommand(contents, *command);
+    }
+    std::move(reply).Run(base::Value(ran));
+    return true;
+  }
+  if (op == "showAutofillSuggestions") {
+    const bool shown = ShowDesktopAutofillSuggestions(
+        contents, args.FindBool("passwords").value_or(false));
+    std::move(reply).Run(base::Value(shown));
     return true;
   }
   return false;

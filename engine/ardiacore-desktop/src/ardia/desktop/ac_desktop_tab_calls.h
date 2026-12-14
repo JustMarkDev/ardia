@@ -67,6 +67,9 @@ bool WakeDesktopTabIfSleeping(content::WebContents* contents);
 void RunDesktopMediaCommand(content::WebContents* contents,
                             std::string_view action,
                             std::optional<double> seconds);
+void TrackDesktopAutofillFocus(content::WebContents* contents);
+bool ShowDesktopAutofillSuggestions(content::WebContents* contents,
+                                    bool passwords);
 
 }
 

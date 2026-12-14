@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "ardia/desktop/ac_desktop_tab_observer.h"
+#include "base/auto_reset.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
@@ -173,6 +174,7 @@ class DesktopHostCore {
       const TabStripModelChange::Remove& remove,
       base::RepeatingCallback<void(Browser*, const std::string&)> hide_if_shown);
 
+  base::AutoReset<bool> ScopedCreatingTab();
   bool creating_tab() const { return creating_tab_; }
   bool moving_tab() const { return moving_tab_; }
   const std::set<Browser*>& foreign_browsers() const { return foreign_; }

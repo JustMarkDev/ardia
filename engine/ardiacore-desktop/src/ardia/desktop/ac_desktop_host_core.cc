@@ -47,6 +47,10 @@ namespace ardia::desktop {
 DesktopHostCore::DesktopHostCore() = default;
 DesktopHostCore::~DesktopHostCore() = default;
 
+base::AutoReset<bool> DesktopHostCore::ScopedCreatingTab() {
+  return base::AutoReset<bool>(&creating_tab_, true);
+}
+
 Browser* DesktopHostCore::BrowserOf(content::WebContents* contents) {
   return contents
              ? static_cast<Browser*>(

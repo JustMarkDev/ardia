@@ -6,6 +6,7 @@
 
 #include "ardia/core/ac_host_visibility.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
+#include "ardia/desktop/ac_desktop_tab_calls.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/process/kill.h"
@@ -82,6 +83,7 @@ DesktopTabObserver* DesktopTabObserver::Attach(
   }
   if (observer) {
     observer->ObserveHelpers();
+    TrackDesktopAutofillFocus(contents);
     if (observer->delegate_.watch_escape_shortcut) {
       observer->WatchKeys();
     } else {
