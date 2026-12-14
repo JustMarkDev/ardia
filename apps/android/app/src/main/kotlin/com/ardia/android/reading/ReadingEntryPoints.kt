@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ardia.android.theme.MaterialType
+import com.ardia.android.ui.MenuGroupScope
 import com.ardia.android.ui.MenuRow
 import com.ardia.android.ui.Symbol
 import com.ardia.browser.BrowserUrl
@@ -65,15 +66,23 @@ fun ReadingOverlays(reading: Reading, page: Page?, browsing: Boolean) {
     }
 }
 
+data class ReadingMenuState(val readable: Boolean, val summariesOn: Boolean, val isLoading: Boolean)
+
 @Composable
-fun ReadingMenuRows(reading: Reading, page: Page?, dismiss: (() -> Unit) -> Unit) {
+fun rememberReadingMenuState(reading: Reading, page: Page?): ReadingMenuState {
     val summariesOn by reading.choices.summariesOn.collectAsState()
     val state = page?.state?.collectAsState()?.value
     val readable = page != null && state != null && BrowserUrl.isWeb(state.url) && state.failure == null
-    MenuRow(ArdiaSymbols.docPlaintext, "Reader", enabled = readable) { dismiss { page?.let(reading::openReader) } }
-    if (summariesOn) {
-        MenuRow(ArdiaSymbols.sparkles, "Summarize Page", enabled = readable && state?.isLoading == false) {
-            dismiss { page?.let { reading.summarize(it, PageSummary.Trigger.Menu) } }
+    return ReadingMenuState(readable = readable, summariesOn = summariesOn, isLoading = state?.isLoading == true)
+}
+
+fun MenuGroupScope.readingMenuRows(reading: Reading, page: Page?, state: ReadingMenuState, dismiss: (() -> Unit) -> Unit) {
+    item { MenuRow(ArdiaSymbols.docPlaintext, "Reader", enabled = state.readable) { dismiss { page?.let(reading::openReader) } } }
+    if (state.summariesOn) {
+        item {
+            MenuRow(ArdiaSymbols.sparkles, "Summarize Page", enabled = state.readable && !state.isLoading) {
+                dismiss { page?.let { reading.summarize(it, PageSummary.Trigger.Menu) } }
+            }
         }
     }
 }

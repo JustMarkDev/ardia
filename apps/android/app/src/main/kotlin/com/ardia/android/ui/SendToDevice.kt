@@ -54,34 +54,43 @@ object SendToDevice {
     }
 }
 
+data class SendTargets(val app: ArdiaRustApp, val sync: AndroidSync, val devices: List<ViewDevice>)
+
 @Composable
-fun SendToDeviceRows(browser: Browser, tab: Tab, url: String, title: String, dismiss: (() -> Unit) -> Unit) {
+fun rememberSendToDeviceTargets(browser: Browser, tab: Tab, url: String): SendTargets? {
     val context = LocalContext.current
-    val app = context.applicationContext as? ArdiaRustApp ?: return
-    val sync = app.sync.collectAsState().value ?: return
+    val app = context.applicationContext as? ArdiaRustApp ?: return null
+    val sync = app.sync.collectAsState().value ?: return null
     val state by sync.state.collectAsState()
     val snapshot by browser.store.snapshot.collectAsState()
     val view = state.view?.takeIf { state.isEnabled }
     val devices = SendToDevice.targets(view, tab, url, snapshot.spaces)
-    if (devices.isEmpty()) return
-    val send = { device: ViewDevice -> dismiss { SendToDevice.send(browser, sync, app.scope, tab, url, title, device) } }
-    if (devices.size == 1) {
-        MenuRow(ArdiaSymbols.paperplaneFill, "Send to ${devices[0].name}") { send(devices[0]) }
+    if (devices.isEmpty()) return null
+    return SendTargets(app, sync, devices)
+}
+
+fun MenuGroupScope.sendToDeviceRows(browser: Browser, tab: Tab, url: String, title: String, targets: SendTargets?, dismiss: (() -> Unit) -> Unit) {
+    if (targets == null) return
+    val send = { device: ViewDevice -> dismiss { SendToDevice.send(browser, targets.sync, targets.app.scope, tab, url, title, device) } }
+    if (targets.devices.size == 1) {
+        item { MenuRow(ArdiaSymbols.paperplaneFill, "Send to ${targets.devices[0].name}") { send(targets.devices[0]) } }
         return
     }
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        MenuRow(ArdiaSymbols.paperplaneFill, "Send to Device") { expanded = true }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            devices.forEach { device ->
-                DropdownMenuItem(
-                    text = { Text(device.name) },
-                    leadingIcon = { Symbol(if (device.kind == DeviceKind.MAC) ArdiaSymbols.laptopcomputer else ArdiaSymbols.iphone) },
-                    onClick = {
-                        expanded = false
-                        send(device)
-                    },
-                )
+    item {
+        var expanded by remember { mutableStateOf(false) }
+        Box {
+            MenuRow(ArdiaSymbols.paperplaneFill, "Send to Device") { expanded = true }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                targets.devices.forEach { device ->
+                    DropdownMenuItem(
+                        text = { Text(device.name) },
+                        leadingIcon = { Symbol(if (device.kind == DeviceKind.MAC) ArdiaSymbols.laptopcomputer else ArdiaSymbols.iphone) },
+                        onClick = {
+                            expanded = false
+                            send(device)
+                        },
+                    )
+                }
             }
         }
     }

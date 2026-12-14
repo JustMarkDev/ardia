@@ -7,13 +7,17 @@ import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -22,6 +26,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,12 +45,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.expand
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.LinkMenu
-import com.ardia.android.reading.ReadingMenuRows
+import com.ardia.android.reading.readingMenuRows
+import com.ardia.android.reading.rememberReadingMenuState
 import com.ardia.android.theme.MaterialType
 import com.ardia.browser.Page
 import com.ardia.browser.PageRequest
@@ -75,11 +85,13 @@ fun shareLink(context: Context, url: String, title: String?) {
 fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     val scope = rememberCoroutineScope()
     val state = page?.state?.collectAsState()?.value ?: PageState(url = tab.url, title = tab.title)
     val url = state.url ?: tab.url
     val blocking by browser.blocking.overview.collectAsState()
+    val sendTargets = rememberSendToDeviceTargets(browser, tab, url)
+    val readingMenu = rememberReadingMenuState(browser.reading, page)
     val dismiss: (() -> Unit) -> Unit = { then ->
         scope.launch { sheet.hide() }.invokeOnCompletion {
             browser.closePageMenu()
@@ -91,37 +103,63 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
         onDismissRequest = browser::closePageMenu,
         sheetState = sheet,
         containerColor = scheme.surfaceContainerLow,
+        dragHandle = null,
     ) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, bottom = 8.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .semantics {
+                        if (sheet.currentValue == SheetValue.PartiallyExpanded) {
+                            expand("Expand") {
+                                scope.launch { sheet.expand() }
+                                true
+                            }
+                        } else if (sheet.currentValue == SheetValue.Expanded && sheet.hasPartiallyExpandedState) {
+                            collapse("Collapse") {
+                                scope.launch { sheet.partialExpand() }
+                                true
+                            }
+                        }
+                    }
+                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
+                    .height(Bar.field)
+                    .clip(CircleShape)
+                    .background(scheme.surfaceContainerHigh)
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Column(Modifier.weight(1f)) {
+                BarIconButton(ArdiaSymbols.chevronLeft, "Back", { page?.goBack() }, enabled = state.canGoBack, width = 40.dp)
+                BarIconButton(ArdiaSymbols.chevronRight, "Forward", { page?.goForward() }, enabled = state.canGoForward, width = 40.dp)
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable { dismiss(browser::editAddress) }
+                        .padding(horizontal = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Text(
-                        feedback ?: (state.title.ifBlank { tab.title }.ifBlank { shownHost(url) }),
-                        style = if (feedback != null) MaterialType.titleMedium else MaterialType.bodyMedium,
+                        feedback ?: shownHost(url),
+                        style = MaterialType.bodyLarge,
                         color = if (feedback != null) scheme.primary else scheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
                     )
-                    Text(shownHost(url), style = MaterialType.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1)
-                }
-                BarIconButton(ArdiaSymbols.chevronLeft, "Back", { page?.goBack() }, enabled = state.canGoBack)
-                BarIconButton(ArdiaSymbols.chevronRight, "Forward", { page?.goForward() }, enabled = state.canGoForward)
-                if (state.isLoading) {
-                    BarIconButton(ArdiaSymbols.xmark, "Stop Loading", { page?.stop() })
-                } else {
-                    BarIconButton(ArdiaSymbols.arrowClockwise, "Reload", { dismiss { page?.reload() } })
                 }
                 BarIconButton(ArdiaSymbols.star, "Add to Bookmarks", {
                     browser.addBookmark(tab)
                     feedback = "Bookmark Saved"
-                }, enabled = !tab.isPrivate)
+                }, enabled = !tab.isPrivate, width = 40.dp)
+                if (state.isLoading) {
+                    BarIconButton(ArdiaSymbols.xmark, "Stop Loading", { page?.stop() }, width = 40.dp)
+                } else {
+                    BarIconButton(ArdiaSymbols.arrowClockwise, "Reload", { dismiss { page?.reload() } }, width = 40.dp)
+                }
             }
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 TonalAction(ArdiaSymbols.docOnDoc, "Copy Link", Modifier.weight(1f)) {
@@ -136,27 +174,29 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
                 }
             }
             MenuGroup {
-                MenuRow(ArdiaSymbols.plus, if (tab.isPrivate) "New Incognito Tab" else "New Tab") { dismiss(browser::newTab) }
-                if (!tab.isPrivate) MenuRow(ArdiaSymbols.eyes, "New Incognito Tab") { dismiss(browser::newIncognitoTab) }
+                item { MenuRow(ArdiaSymbols.plus, if (tab.isPrivate) "New Incognito Tab" else "New Tab") { dismiss(browser::newTab) } }
+                if (!tab.isPrivate) item { MenuRow(ArdiaSymbols.eyes, "New Incognito Tab") { dismiss(browser::newIncognitoTab) } }
                 if (blocking.isEnabled && page != null && com.ardia.browser.BrowserUrl.isWeb(url)) {
-                    MenuSwitchRow(ArdiaSymbols.handRaisedFill, "Content Blockers", browser.blocking.blockersEnabled(url, tab.isPrivate)) { enabled ->
-                        browser.blocking.setBlockersEnabled(url, enabled, tab.isPrivate)?.let { message ->
-                            feedback = message
-                            page.reload()
+                    item {
+                        MenuSwitchRow(ArdiaSymbols.handRaisedFill, "Content Blockers", browser.blocking.blockersEnabled(url, tab.isPrivate)) { enabled ->
+                            browser.blocking.setBlockersEnabled(url, enabled, tab.isPrivate)?.let { message ->
+                                feedback = message
+                                page.reload()
+                            }
                         }
                     }
                 }
-                MenuSwitchRow(ArdiaSymbols.laptopcomputer, "Desktop Site", state.isDesktopSite) { page?.setDesktopSite(it) }
-                ZoomRow(state.pageZoom, onOut = { page?.zoomOut() }, onIn = { page?.zoomIn() }, onReset = { page?.setPageZoom(1.0) })
-                MenuRow(ArdiaSymbols.arrowUpForwardAppFill, "Open in App") { dismiss { browser.openExternally(url) } }
-                SendToDeviceRows(browser, tab, url, state.title.ifBlank { tab.title }, dismiss)
-                ReadingMenuRows(browser.reading, page, dismiss)
+                item { MenuSwitchRow(ArdiaSymbols.laptopcomputer, "Desktop Site", state.isDesktopSite) { page?.setDesktopSite(it) } }
+                item { ZoomRow(state.pageZoom, onOut = { page?.zoomOut() }, onIn = { page?.zoomIn() }, onReset = { page?.setPageZoom(1.0) }) }
+                item { MenuRow(ArdiaSymbols.arrowUpForwardAppFill, "Open in App") { dismiss { browser.openExternally(url) } } }
+                sendToDeviceRows(browser, tab, url, state.title.ifBlank { tab.title }, sendTargets, dismiss)
+                readingMenuRows(browser.reading, page, readingMenu, dismiss)
             }
             MenuGroup {
-                MenuRow(ArdiaSymbols.clockArrowCirclepath, "History") { dismiss { browser.openLibrary(com.ardia.android.browse.LibrarySection.History) } }
-                MenuRow(ArdiaSymbols.folderFill, "Bookmarks") { dismiss { browser.openLibrary(com.ardia.android.browse.LibrarySection.Bookmarks) } }
-                MenuRow(ArdiaSymbols.arrowDownCircleFill, "Downloads") { dismiss { browser.openLibrary(com.ardia.android.browse.LibrarySection.Downloads) } }
-                MenuRow(ArdiaSymbols.gearshape, "Settings") { dismiss(browser::openSettings) }
+                item { MenuRow(ArdiaSymbols.clockArrowCirclepath, "History") { dismiss { browser.openLibrary(com.ardia.android.browse.LibrarySection.History) } } }
+                item { MenuRow(ArdiaSymbols.folderFill, "Bookmarks") { dismiss { browser.openLibrary(com.ardia.android.browse.LibrarySection.Bookmarks) } } }
+                item { MenuRow(ArdiaSymbols.arrowDownCircleFill, "Downloads") { dismiss { browser.openLibrary(com.ardia.android.browse.LibrarySection.Downloads) } } }
+                item { MenuRow(ArdiaSymbols.gearshape, "Settings") { dismiss(browser::openSettings) } }
             }
         }
     }
@@ -172,15 +212,35 @@ private fun TonalAction(vector: ImageVector, label: String, modifier: Modifier, 
     }
 }
 
+class MenuGroupScope {
+    val items = mutableListOf<@Composable () -> Unit>()
+    fun item(content: @Composable () -> Unit) {
+        items.add(content)
+    }
+}
+
 @Composable
-fun MenuGroup(content: @Composable () -> Unit) {
+fun MenuGroup(content: MenuGroupScope.() -> Unit) {
+    val items = MenuGroupScope().apply(content).items
+    if (items.isEmpty()) return
+    val fill = MaterialTheme.colorScheme.surfaceContainerHighest
     Column(
         Modifier
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainer),
-    ) { content() }
+            .fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        items.forEachIndexed { index, row ->
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(segmentShape(index, items.size))
+                    .background(fill),
+            ) {
+                row()
+            }
+        }
+    }
 }
 
 @Composable
@@ -254,26 +314,34 @@ fun LinkMenuSheet(browser: Browser, menu: LinkMenu) {
             )
             MenuGroup {
                 if (link != null) {
-                    MenuRow(ArdiaSymbols.plus, if (privately) "Open in New Incognito Tab" else "Open in New Tab") { browser.openLink(link, privately, background = true) }
-                    if (!privately) MenuRow(ArdiaSymbols.eyes, "Open in Incognito Tab") { browser.openLink(link, true, background = false) }
-                    MenuRow(ArdiaSymbols.docOnDoc, "Copy Link") {
-                        copyLink(context, link)
-                        browser.dismissLinkMenu()
+                    item { MenuRow(ArdiaSymbols.plus, if (privately) "Open in New Incognito Tab" else "Open in New Tab") { browser.openLink(link, privately, background = true) } }
+                    if (!privately) item { MenuRow(ArdiaSymbols.eyes, "Open in Incognito Tab") { browser.openLink(link, true, background = false) } }
+                    item {
+                        MenuRow(ArdiaSymbols.docOnDoc, "Copy Link") {
+                            copyLink(context, link)
+                            browser.dismissLinkMenu()
+                        }
                     }
-                    MenuRow(ArdiaSymbols.squareAndArrowUp, "Share Link") {
-                        browser.dismissLinkMenu()
-                        shareLink(context, link, null)
+                    item {
+                        MenuRow(ArdiaSymbols.squareAndArrowUp, "Share Link") {
+                            browser.dismissLinkMenu()
+                            shareLink(context, link, null)
+                        }
                     }
                 }
                 if (target is PressTarget.Image) {
-                    MenuRow(ArdiaSymbols.globe, "Open Image in New Tab") { browser.openLink(target.url, privately, background = true) }
-                    MenuRow(ArdiaSymbols.arrowDownCircleFill, "Download Image") {
-                        browser.dismissLinkMenu()
-                        browser.pageOf(menu.tabId)?.download(target.url)
+                    item { MenuRow(ArdiaSymbols.globe, "Open Image in New Tab") { browser.openLink(target.url, privately, background = true) } }
+                    item {
+                        MenuRow(ArdiaSymbols.arrowDownCircleFill, "Download Image") {
+                            browser.dismissLinkMenu()
+                            browser.pageOf(menu.tabId)?.download(target.url)
+                        }
                     }
-                    MenuRow(ArdiaSymbols.docOnDoc, "Copy Image Link") {
-                        copyLink(context, target.url)
-                        browser.dismissLinkMenu()
+                    item {
+                        MenuRow(ArdiaSymbols.docOnDoc, "Copy Image Link") {
+                            copyLink(context, target.url)
+                            browser.dismissLinkMenu()
+                        }
                     }
                 }
             }
