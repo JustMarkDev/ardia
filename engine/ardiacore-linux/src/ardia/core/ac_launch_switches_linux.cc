@@ -36,6 +36,7 @@ constexpr char kV8HighPriorityFeatures[] =
     "V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
     "V8ConcurrentMaglevHighPriorityThreads,"
     "V8ConcurrentMarkingHighPriorityThreads";
+constexpr char kProfileDiskCacheBytes[] = "536870912";
 constexpr size_t kVersionLimit = 64;
 
 LinuxPackageInfo& PackageStorage() {
@@ -425,6 +426,10 @@ void InitializeLinuxLaunchConfig() {
   }
   MergeLinuxFeatures(command, kEnableFeaturesSwitch, kV8HighPriorityFeatures);
   MergeLinuxFeatures(command, kDisableFeaturesSwitch, kApprovalDebuggingFeature);
+  if (!command->HasSwitch(switches::kDiskCacheSize)) {
+    command->AppendSwitchASCII(switches::kDiskCacheSize,
+                               kProfileDiskCacheBytes);
+  }
   const bool isolated = command->HasSwitch(switches::kUserDataDir);
   ReadPackage(*environment, isolated);
   ReadCliEnvironment(*environment, isolated);

@@ -129,6 +129,15 @@ void AddFeatures(base::CommandLine* command_line,
   command_line->AppendSwitchASCII(switch_name, all);
 }
 
+constexpr char kProfileDiskCacheBytes[] = "536870912";
+
+void AddDiskCacheSizeSwitch(base::CommandLine* command_line) {
+  if (!command_line->HasSwitch(switches::kDiskCacheSize)) {
+    command_line->AppendSwitchASCII(switches::kDiskCacheSize,
+                                    kProfileDiskCacheBytes);
+  }
+}
+
 constexpr const char* kSwitchesThatOpenTheProfile[] = {
     "allow-insecure-localhost",
     "auto-open-devtools-for-tabs",
@@ -260,6 +269,7 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
   AddFeatures(command_line, switches::kDisableFeatures,
               "CalculateNativeWinOcclusion,SettingsGlowupJourneys");
   AddFeatures(command_line, switches::kEnableFeatures, "WebContentsDiscard");
+  AddDiskCacheSizeSwitch(command_line);
   std::wstring data_dir = Environment(L"ARDIA_DATA_DIR");
   while (!data_dir.empty() &&
          (data_dir.back() == L'\\' || data_dir.back() == L'/')) {
@@ -758,6 +768,7 @@ void BeforeWebUIChromeMain(base::CommandLine* command_line) {
   command_line->AppendSwitch(switches::kHideCrashRestoreBubble);
   AddFeatures(command_line, switches::kDisableFeatures,
               "CalculateNativeWinOcclusion");
+  AddDiskCacheSizeSwitch(command_line);
   if (IsBackgroundLaunch()) {
     command_line->AppendSwitch(ardiacore::kBackgroundSwitch);
     command_line->AppendSwitch(switches::kMuteAudio);
