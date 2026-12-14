@@ -389,8 +389,9 @@ mod tests {
             *all.count_mut(writer) = u32::MAX;
         }
         all.reentrant = u32::MAX;
-        let line =
-            all.line_with_exception("constraints_loop", "bridged_content") + " writer=appearance";
-        assert!(line.len() < crash_note::NOTE_CAPACITY, "{}", line.len());
+        for dirty in ["theme_widget_hosting", "glass_content_holder"] {
+            let line = all.line_with_exception("constraints_loop", dirty) + " writer=appearance";
+            assert!(line.len() < crash_note::NOTE_CAPACITY, "{}", line.len());
+        }
     }
 }

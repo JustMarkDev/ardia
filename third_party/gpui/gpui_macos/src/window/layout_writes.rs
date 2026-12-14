@@ -43,6 +43,7 @@ const MAX_VIEWS_PER_WINDOW: usize = 512;
 thread_local! {
     static ACTIVE_WINDOW: Cell<Option<usize>> = const { Cell::new(None) };
     static LAYOUT_WINDOW: Cell<Option<usize>> = const { Cell::new(None) };
+    static LAST_NOTED_EXCEPTION: Cell<usize> = const { Cell::new(0) };
     static EXCEPTION_OBSERVER: Cell<Option<fn(&str)>> = const { Cell::new(None) };
     static LEDGER: RefCell<Ledger> = RefCell::new(Ledger::default());
     static BURST_OBSERVER: Cell<Option<BurstObserver>> = const { Cell::new(None) };
@@ -202,6 +203,7 @@ extern "C" fn begin_turn(
     if !in_layout_or_display_callback() {
         TURN.fetch_add(1, Ordering::AcqRel);
         LAYOUT_WINDOW.set(None);
+        LAST_NOTED_EXCEPTION.set(0);
         crash_note::clear();
     }
 }
@@ -251,6 +253,7 @@ pub(crate) fn classify_exception_reason(reason: &str) -> Option<&'static str> {
 }
 
 pub(crate) fn classify_view_class(name: &str) -> &'static str {
+    let name = name.strip_prefix("NSKVONotifying_").unwrap_or(name);
     match name {
         "GPUILiquidGlassView" | "GPUILiquidGlassVibrancyView" | "NSGlassEffectView" => {
             "liquid_glass"
@@ -265,9 +268,27 @@ pub(crate) fn classify_view_class(name: &str) -> &'static str {
         "GPUIBackdropBlurView"
         | "GPUIBackdropHostView"
         | "GPUIBlurredView"
+        | "BlurredView"
         | "NSVisualEffectView" => "backdrop",
         "GPUIView" | "GPUIOverlayView" | "GPUIBeyondWindowView" => "gpui_view",
         "GPUINativeViewContainer" => "page_container",
+        "WebContentsViewCocoa" => "web_contents",
+        "ACPageCover" => "page_cover",
+        "ABPopupOriginStrip" => "popup_origin_strip",
+        "ArdiaGpuiGestureTrailView" => "gesture_trail",
+        _ if name.contains("NSGlassEffectView") && name.contains("ContentHolderView") => {
+            "glass_content_holder"
+        }
+        _ if name.contains("NSGlassEffectContainerView") && name.contains("_NSCoreHostingView") => {
+            "glass_group_hosting"
+        }
+        _ if name.contains("NSGlassEffectView") && name.contains("_NSCoreHostingView") => {
+            "glass_hosting"
+        }
+        _ if name.contains("ThemeWidgetView") && name.contains("_NSCoreHostingView") => {
+            "theme_widget_hosting"
+        }
+        _ if name.contains("NSScrollPocket") => "scroll_pocket",
         _ if name.contains("Titlebar")
             || name.contains("ThemeFrame")
             || name.contains("TitledFrame") =>
@@ -288,6 +309,11 @@ pub(crate) fn classify_view_class(name: &str) -> &'static str {
             || name.starts_with("ArdiaGpuiAutofill") =>
         {
             "webkit"
+        }
+        _ if (name.starts_with("_Tt") && name.contains("AppKit"))
+            || name.starts_with("AppKit.") =>
+        {
+            "appkit_swift"
         }
         _ if name.starts_with("NS") || name.starts_with("_NS") => "appkit_other",
         _ => "other",
@@ -378,7 +404,7 @@ fn scan_subtree_for_dirty_view(
 }
 
 pub(crate) fn note_exception_object(exception: *mut AnyObject) {
-    if exception.is_null() {
+    if exception.is_null() || LAST_NOTED_EXCEPTION.get() == exception as usize {
         return;
     }
     let reason: Option<Retained<NSString>> = unsafe { msg_send![exception, reason] };
@@ -395,6 +421,7 @@ pub(crate) fn note_exception_object(exception: *mut AnyObject) {
     let Some(kind) = kind else {
         return;
     };
+    LAST_NOTED_EXCEPTION.set(exception as usize);
     let target = LAYOUT_WINDOW.get();
     let dirty = if main_thread_marker().is_some() {
         find_dirty_view_category(target, kind == "constraints_loop")
@@ -421,12 +448,16 @@ enum NextReport {
 }
 
 fn install_exception_hook() {
-    let app: *mut AnyObject = unsafe { msg_send![class!(NSApplication), sharedApplication] };
-    if app.is_null() {
-        return;
+    let application = class!(NSApplication);
+    hook_exception_method(application.metaclass(), sel!(_crashOnException:));
+    let app: *mut AnyObject = unsafe { msg_send![application, sharedApplication] };
+    if !app.is_null() {
+        let class: &'static AnyClass = unsafe { msg_send![app, class] };
+        hook_exception_method(class, sel!(reportException:));
     }
-    let class: &'static AnyClass = unsafe { msg_send![app, class] };
-    let selector = sel!(reportException:);
+}
+
+fn hook_exception_method(class: &'static AnyClass, selector: Sel) {
     let Some(method) = class.instance_method(selector) else {
         return;
     };
@@ -454,7 +485,11 @@ fn install_exception_hook() {
                 mem::transmute::<Imp, ReportException>(original)(this, selector, exception);
             },
             NextReport::Superclass(superclass) => unsafe {
-                let _: () = msg_send![super(this, superclass), reportException: exception];
+                if selector == sel!(_crashOnException:) {
+                    let _: () = msg_send![super(this, superclass), _crashOnException: exception];
+                } else {
+                    let _: () = msg_send![super(this, superclass), reportException: exception];
+                }
             },
         }
     });
@@ -572,6 +607,40 @@ mod tests {
         assert_eq!(classify_view_class("ArdiaPiPHandle"), "pip");
         assert_eq!(classify_view_class("WKWebView"), "webkit");
         assert_eq!(classify_view_class("ArdiaWKWebView"), "webkit");
+        for (name, category) in [
+            ("BlurredView", "backdrop"),
+            (
+                "_TtCV6AppKit17NSGlassEffectView17ContentHolderView",
+                "glass_content_holder",
+            ),
+            (
+                "_TtGC6AppKit18_NSCoreHostingViewNSGlassEffectContainerViewRootView_",
+                "glass_group_hosting",
+            ),
+            (
+                "_TtGC6AppKit18_NSCoreHostingViewNSGlassEffectViewRootView_",
+                "glass_hosting",
+            ),
+            (
+                "_TtGC6AppKit18_NSCoreHostingViewThemeWidgetViewRootView_",
+                "theme_widget_hosting",
+            ),
+            ("_NSScrollPocketView", "scroll_pocket"),
+            ("WebContentsViewCocoa", "web_contents"),
+            ("ACPageCover", "page_cover"),
+            ("ABPopupOriginStrip", "popup_origin_strip"),
+            ("ArdiaGpuiGestureTrailView", "gesture_trail"),
+            ("_TtC6AppKit10CustomView", "appkit_swift"),
+            ("AppKit.CustomView", "appkit_swift"),
+            ("_TtC7Private10CustomView", "other"),
+        ] {
+            assert_eq!(classify_view_class(name), category, "{name}");
+            assert_eq!(
+                classify_view_class(&format!("NSKVONotifying_{name}")),
+                category,
+                "{name}"
+            );
+        }
         assert_eq!(classify_view_class("NSView"), "appkit_other");
         assert_eq!(classify_view_class("SomeCustomClass"), "other");
     }
@@ -599,10 +668,18 @@ mod tests {
             static OBSERVED: RefCell<Option<String>> = const { RefCell::new(None) };
         }
         observe_layout_exceptions(Some(|line| OBSERVED.set(Some(line.to_owned()))));
-        note_exception_object(Retained::as_ptr(&exception).cast_mut());
-        observe_layout_exceptions(None);
+        let exception = Retained::as_ptr(&exception).cast_mut();
+        begin_turn(ptr::null_mut(), 0, ptr::null_mut());
+        note_exception_object(exception);
         let note = crash_note::published().expect("layout exception publishes crash note");
         assert_eq!(OBSERVED.take().as_ref(), Some(&note));
+        note_exception_object(exception);
+        assert!(OBSERVED.take().is_none());
+        begin_turn(ptr::null_mut(), 0, ptr::null_mut());
+        note_exception_object(exception);
+        assert_eq!(OBSERVED.take().as_ref(), Some(&note));
+        observe_layout_exceptions(None);
+        begin_turn(ptr::null_mut(), 0, ptr::null_mut());
         assert!(note.starts_with("ardia-layout-writes "), "{note}");
         assert!(note.contains(" exc=layout_loop "), "{note}");
         assert!(note.contains(" dirty="), "{note}");

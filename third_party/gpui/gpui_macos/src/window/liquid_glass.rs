@@ -82,6 +82,16 @@ extern "C" fn ignore_hit_test(_: &AnyObject, _: Sel, _: NSPoint) -> *mut AnyObje
     ptr::null_mut()
 }
 
+const ADAPTIVE_APPEARANCE_OFF: isize = 1;
+
+fn disable_adaptive_appearance(view: &NSView) {
+    let supported: Bool =
+        unsafe { msg_send![view, respondsToSelector: sel!(set_adaptiveAppearance:)] };
+    if supported.as_bool() {
+        let _: () = unsafe { msg_send![view, set_adaptiveAppearance: ADAPTIVE_APPEARANCE_OFF] };
+    }
+}
+
 fn glass_class() -> &'static AnyClass {
     static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| match AnyClass::get(c"NSGlassEffectView") {
@@ -1145,14 +1155,39 @@ impl<'a> GlassOps<'a> {
     }
 }
 
+fn pin_appearance(
+    host: &NSView,
+    view: &NSView,
+    requested: BackdropAppearance,
+    call: &'static str,
+) -> bool {
+    let side = pinned_side(Some(requested), || window_side(host));
+    let target = appearance(Some(side));
+    if same_appearance(view.appearance().as_deref(), target.as_deref()) {
+        return false;
+    }
+    note(call);
+    if let Some(window) = view.window() {
+        layout_writes::record_in_window(Writer::Appearance, &window);
+    } else {
+        layout_writes::record_in_view(Writer::Appearance, host);
+    }
+    view.setAppearance(target.as_deref());
+    true
+}
+
 impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
     fn create(&mut self) -> Retained<NSView> {
         let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.));
         let view: Retained<NSView> =
             unsafe { msg_send![msg_send![glass_class(), alloc], initWithFrame: frame] };
+        let vibrancy = view.downcast_ref::<NSVisualEffectView>();
+        if vibrancy.is_none() {
+            disable_adaptive_appearance(&view);
+        }
         view.setWantsLayer(true);
         view.setHidden(true);
-        if let Some(vibrancy) = view.downcast_ref::<NSVisualEffectView>() {
+        if let Some(vibrancy) = vibrancy {
             vibrancy.setMaterial(NSVisualEffectMaterial::Sidebar);
             vibrancy.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
             vibrancy.setState(NSVisualEffectState::FollowsWindowActiveState);
@@ -1173,7 +1208,9 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
         placement: &GlassPlacement,
         previous: Option<&GlassPlacement>,
     ) {
-        let mut mutated = false;
+        let mut mutated = previous
+            .is_none_or(|previous| previous.appearance != placement.appearance)
+            && pin_appearance(self.host, view, placement.appearance, "appearance");
         let slot = self.slot(placement);
         let placed = match slot {
             Some(slot) => is_subview(slot, view),
@@ -1206,16 +1243,6 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
                 mutated = true;
                 layout_writes::record_in_view(Writer::LiquidGlass, view);
                 view.setFrame(target);
-            }
-        }
-        if previous.is_none_or(|previous| previous.appearance != placement.appearance) {
-            let side = pinned_side(Some(placement.appearance), || window_side(self.host));
-            let target = appearance(Some(side));
-            if !same_appearance(view.appearance().as_deref(), target.as_deref()) {
-                note("appearance");
-                mutated = true;
-                layout_writes::record_in_view(Writer::Appearance, view);
-                view.setAppearance(target.as_deref());
             }
         }
         if previous.is_none_or(|previous| {
@@ -1327,7 +1354,14 @@ impl PoolOps<GroupView, GroupPlacement> for GroupOps<'_> {
         placement: &GroupPlacement,
         previous: Option<&GroupPlacement>,
     ) {
-        let mut mutated = false;
+        let mut mutated = previous
+            .is_none_or(|previous| previous.appearance != placement.appearance)
+            && pin_appearance(
+                self.host,
+                &group.container,
+                placement.appearance,
+                "group appearance",
+            );
         if !is_below(self.host, &group.clip, self.gpui_view) {
             note("group add");
             mutated = true;
@@ -1377,16 +1411,6 @@ impl PoolOps<GroupView, GroupPlacement> for GroupOps<'_> {
                     layout_writes::record_in_view(Writer::LiquidGlass, &group.slot);
                     group.slot.setFrame(bounds);
                 }
-            }
-        }
-        if previous.is_none_or(|previous| previous.appearance != placement.appearance) {
-            let side = pinned_side(Some(placement.appearance), || window_side(self.host));
-            let target = appearance(Some(side));
-            if !same_appearance(group.container.appearance().as_deref(), target.as_deref()) {
-                note("group appearance");
-                mutated = true;
-                layout_writes::record_in_view(Writer::Appearance, &group.container);
-                group.container.setAppearance(target.as_deref());
             }
         }
         if previous.is_none_or(|previous| previous.alpha != placement.alpha) {
@@ -3161,6 +3185,28 @@ mod tests {
 
         fixture.host.setAppearance(dark_aqua.as_deref());
         assert_eq!(window_side(&fixture.host), BackdropAppearance::Dark);
+    }
+
+    #[test]
+    fn glass_and_groups_pin_appearance_before_attachment_and_sizing() {
+        let mut fixture = GlassFixture::new();
+        let regions = [region(1, 1, 0., Some(9)), region(2, 2, 120., Some(9))];
+        let layout = GlassLayout::with_groups(&regions, [], 2., [0., 0., 400., 300.], DARK, true);
+        with_disabled_actions(|| {
+            fixture
+                .glass
+                .sync(&layout, &fixture.host, &fixture.gpui_view)
+        });
+        let calls = NATIVE_CALLS.take();
+        let index = |call| calls.iter().position(|&entry| entry == call).unwrap();
+        assert!(index("appearance") < index("add"), "{calls:?}");
+        assert!(index("appearance") < index("frame"), "{calls:?}");
+        assert!(index("group appearance") < index("group add"), "{calls:?}");
+        assert!(
+            index("group appearance") < index("group frame"),
+            "{calls:?}"
+        );
+        fixture.glass.remove();
     }
 
     #[test]

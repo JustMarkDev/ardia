@@ -1478,6 +1478,16 @@ mod tests {
     }
 
     #[test]
+    fn layout_notes_preserve_glass_content_and_hosting_categories() {
+        for dirty in ["glass_content_holder", "glass_hosting"] {
+            let report = browser_crash_with_note(&format!(
+                "ardia-layout-writes exc=layout_loop dirty={dirty}"
+            ));
+            assert_eq!(report.layout_writes.dirty_view, Some(dirty));
+        }
+    }
+
+    #[test]
     fn the_layout_write_note_ignores_unknown_keys_and_anything_but_small_integers() {
         let counts = |lines: &[&str]| {
             let writes = layout_note_of(lines);

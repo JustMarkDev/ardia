@@ -142,6 +142,7 @@ mod macos {
             }
             return;
         }
+        layout_observation_hooks_appkits_crash_handler();
         attached_launch_leaves_the_host_application_alone(app, &host_delegate);
         a11y_window_teardown_preserves_kvo_observers();
         layout_cycle::run();
@@ -3881,6 +3882,29 @@ mod macos {
         }
     }
 
+    fn layout_observation_hooks_appkits_crash_handler() {
+        if let Some(method) = class!(NSApplication).class_method(sel!(_crashOnException:)) {
+            let original = method.implementation();
+            gpui_macos::observe_layout_exceptions(Some(|_| {}));
+            gpui_macos::observe_layout_exceptions(None);
+            assert!(!std::ptr::fn_addr_eq(original, method.implementation()));
+        }
+    }
+
+    fn assert_glass_content_inherits_appearance(view: *mut AnyObject) {
+        let adaptive: isize = unsafe { msg_send![view, _adaptiveAppearance] };
+        assert_eq!(adaptive, 1);
+        let mut descendants = subviews(view);
+        while let Some(child) = descendants.pop() {
+            if class_name(child).contains("ContentHolderView") {
+                assert_eq!(pinned_appearance(child), None);
+                return;
+            }
+            descendants.extend(subviews(child));
+        }
+        panic!("missing glass content holder");
+    }
+
     fn classic_window_glass_pins_its_window_side_until_the_next_frame() {
         let platform = MacPlatform::new_attached();
         let handle = WindowHandle::<Blank>::new(WindowId::from(95)).into();
@@ -3912,19 +3936,29 @@ mod macos {
                 run_main_queue(0.02);
             }
             assert_eq!(pending(), 0, "the frame and its layout are presented");
+            if window.liquid_glass_available() {
+                let _: () = unsafe { msg_send![ns_window, layoutIfNeeded] };
+                let glass = subviews(content_view)
+                    .into_iter()
+                    .find(|view| class_name(*view) == "GPUILiquidGlassView")
+                    .unwrap();
+                assert_glass_content_inherits_appearance(glass);
+            }
             pinned()
         };
-        let dark = Some("NSAppearanceNameDarkAqua".to_string());
-        let light = Some("NSAppearanceNameAqua".to_string());
+        let dark = [Some("NSAppearanceNameDarkAqua".to_string())];
+        let light = [Some("NSAppearanceNameAqua".to_string())];
 
-        assert_eq!(draw(), [dark.clone()], "glass in a dark window pins dark");
+        assert_eq!(draw(), dark, "glass in a dark window pins dark");
         set_window_appearance(ns_window, c"NSAppearanceNameAqua");
         assert_eq!(
             pinned(),
-            [dark],
+            dark,
             "AppKit's switch leaves pinned glass alone until GPUI draws"
         );
-        assert_eq!(draw(), [light], "the next frame pins the new side");
+        assert_eq!(draw(), light, "the next frame pins the new side");
+        set_window_appearance(ns_window, c"NSAppearanceNameDarkAqua");
+        assert_eq!(draw(), dark, "glass pins dark again");
         drop(window);
         run_main_queue(0.2);
     }
