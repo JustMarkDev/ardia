@@ -42,7 +42,10 @@ import com.ardia.android.reading.SummaryWriterChoice
 import com.ardia.android.system.AppLinks
 import com.ardia.android.theme.SeededSchemes
 import com.ardia.android.theme.ThemeChoice
+import com.ardia.android.theme.materialYouOn
 import com.ardia.android.theme.usesWallpaper
+import com.ardia.android.telemetry.Counted
+import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.android.telemetry.UsageSharingRows
 import com.ardia.android.media.isSplit
 import com.ardia.design.ArdiaLogoMark
@@ -166,6 +169,20 @@ internal fun GeneralPane(browser: Browser, open: (SettingsPane) -> Unit) {
 internal fun TabsPane(browser: Browser) {
     val context = LocalContext.current
     val interval = settingText(browser, SettingKey.AUTO_ARCHIVE_INTERVAL, "day")
+    val values by browser.store.settingValues.collectAsState()
+    val material = materialYouOn(values)
+    val chosen = (values[SettingKey.DECK_GRID] as? SettingValue.Bool)?.v1 == true
+    val grid = chosen && !material
+    val showGrid: (Boolean) -> Unit = { next ->
+        if (next != chosen) {
+            browser.store.setFlag(SettingKey.DECK_GRID, next)
+            if (next) NativeTelemetry.countPublic(Counted.DeckGridShown, browser.incognito.value)
+        }
+    }
+    SettingsGroup(header = "Tab view", footer = if (material) "Grid is available with Material You off." else "How your open tabs are laid out. Swipe up on the bottom bar to see them.") {
+        SettingsCheckRow("Stack", !grid, enabled = !material, divider = true) { showGrid(false) }
+        SettingsCheckRow("Grid", grid, enabled = !material) { showGrid(true) }
+    }
     SettingsGroup(header = "Clean up", footer = "Moves tabs you haven't used in this long to the Archive.") {
         SettingsPickerRow("Archive inactive tabs", archiveChoices, interval) {
             browser.store.setText(SettingKey.AUTO_ARCHIVE_INTERVAL, it)
@@ -416,6 +433,7 @@ internal fun AppearancePane(browser: Browser) {
             SettingsCheckRow(title, scheme == id, divider = index < schemeChoices.lastIndex) { browser.store.setText(SettingKey.SCHEME_CHOICE, id) }
         }
     }
+    AppIconGroup()
 }
 
 private enum class ClearRange(val title: String, val phrase: String) {

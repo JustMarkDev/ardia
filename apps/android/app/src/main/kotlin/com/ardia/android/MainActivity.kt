@@ -40,6 +40,9 @@ class MainActivity : ComponentActivity() {
     private var pendingIntent: Intent? = null
     private var choosing: PageRequest? = null
 
+    @Volatile
+    private var away = false
+
     private val voice = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) {
             val words = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -59,6 +62,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) pendingIntent = intent
         NativePictureInPicture.created(this)
         setContent { AppRoot(app, ::chooseFor) }
+        AppIcons.markTask(this)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val handled = browser?.back() ?: false
@@ -249,6 +253,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStart() {
+        away = false
         super.onStart()
         browser?.engine?.hostStarted()
     }
@@ -278,6 +283,9 @@ class MainActivity : ComponentActivity() {
             if (!isChangingConfigurations && !isInPictureInPictureMode && !HostTrips.awaitingResult) app.scope.launch { ready.clearOnLeaving() }
         }
         super.onStop()
+        if (isChangingConfigurations) return
+        away = true
+        AppIcons.applyWanted(this) { away }
     }
 
     override fun onDestroy() {

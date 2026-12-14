@@ -3,7 +3,10 @@ package com.ardia.android.ui
 import com.ardia.android.theme.SeededSchemes
 import com.ardia.android.theme.ThemeChoice
 import com.ardia.android.theme.isDark
+import com.ardia.android.theme.materialYouOn
 import com.ardia.android.theme.usesWallpaper
+import com.ardia.mobile.SettingKey
+import com.ardia.mobile.SettingValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -35,6 +38,43 @@ class DeckGeometryTest {
         assertTrue(phone.cardTop >= 300f)
         assertTrue(phone.cardTop + phone.cardHeight <= 2100f + 0.5f)
         assertTrue(phone.cardWidth <= 1080f * 306f / 440f + 0.01f)
+    }
+
+    @Test
+    fun gridMatchesExposColumnsAndTileShape() {
+        val portrait = TabGridGeometry.of(width = 411f, height = 914f)
+        assertEquals(2, portrait.columns)
+        assertEquals((411f - 48f - 24f) / 2f, portrait.columnWidth, 0.01f)
+        assertEquals(914f / 411f, portrait.faceHeight / portrait.columnWidth, 0.001f)
+        assertEquals(15f, portrait.corner, 0.01f)
+        assertEquals(48f + portrait.faceHeight, portrait.rowHeight, 0.01f)
+        assertEquals(-6f, portrait.closeInset, 0.01f)
+        assertEquals(9f, TabGridGeometry.ROW_SPACING, 0.01f)
+        assertEquals(5f, TabGridGeometry.TOP_PADDING, 0.01f)
+        assertEquals(4, portrait.rowStart(5))
+        assertEquals(5, TabGridGeometry.of(width = 914f, height = 411f).columns)
+        assertEquals(1, TabGridGeometry.of(width = 300f, height = 640f).columns)
+    }
+
+    @Test
+    fun gridSwipeClosesPastHalfOrOnAFlick() {
+        assertFalse(TabGridGeometry.swipeCloses(0f, 900f, 160f))
+        assertTrue(TabGridGeometry.swipeCloses(-80f, 0f, 160f))
+        assertFalse(TabGridGeometry.swipeCloses(79f, 0f, 160f))
+        assertTrue(TabGridGeometry.swipeCloses(20f, 500f, 160f))
+        assertFalse(TabGridGeometry.swipeCloses(120f, -250f, 160f))
+        assertEquals(1f, TabGridGeometry.swipeFade(0f, 160f), 0.001f)
+        assertEquals(0.35f, TabGridGeometry.swipeFade(-400f, 160f), 0.001f)
+    }
+
+    @Test
+    fun gridWaitsForClassicLikeExposAndroidRule() {
+        val classic = SettingValue.Text("classic")
+        assertTrue(materialYouOn(emptyMap()))
+        assertTrue(materialYouOn(mapOf(SettingKey.INTERFACE_STYLE to SettingValue.Text("glass"))))
+        assertFalse(materialYouOn(mapOf(SettingKey.INTERFACE_STYLE to classic)))
+        assertFalse(materialYouOn(mapOf(SettingKey.INTERFACE_STYLE to classic, SettingKey.MATERIAL_YOU to SettingValue.Bool(false))))
+        assertTrue(materialYouOn(mapOf(SettingKey.INTERFACE_STYLE to classic, SettingKey.MATERIAL_YOU to SettingValue.Bool(true))))
     }
 
     @Test

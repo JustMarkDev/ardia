@@ -101,6 +101,9 @@ enum class Counted(val wire: String) {
     VideoAssistantOpened("video_assistant_opened"),
     VideoAssistantGestures("video_assistant_gestures"),
     VideoAssistantControls("video_assistant_controls"),
+    DeckGridShown("deck_grid_shown"),
+    AppIconsChanged("app_icons_changed"),
+    AppIconChangesFailed("app_icon_changes_failed"),
     ;
 
     companion object {

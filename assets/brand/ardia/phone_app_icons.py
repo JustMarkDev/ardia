@@ -10,7 +10,7 @@ the colour map that turns the default painting into the Mac's render of that cho
 A minimal choice is the Mac flat render's three shapes, traced at 1024 px, in that render's colours.
 
 Writes, for each id: the iPhone alternate icon and its Settings picture (apps/phone/ios/App/Assets.xcassets), the
-Android adaptive icon (apps/phone/android/app/src/main/res; the minimal ones share one themed-icon layer, and each
+Android adaptive icon (packages/phone/android/res-launcher; the minimal ones share one themed-icon layer, and each
 takes its painted twin's plate, which the Mac's renders put within 2 of 255 of its own; Default has none to share) and
 the Settings picture React Native shows (apps/phone/assets/appIcons)."""
 import json
@@ -26,7 +26,7 @@ MAC_CHOICES = ROOT / "crates/ardia-app/resources/app-icons"
 MAC_DEFAULT = ROOT / "apps/browser/assets/app-icon.png"
 LAYERS = ROOT / "apps/phone/ios/App/AppIcon.icon/Assets"
 IOS_SETS = ROOT / "apps/phone/ios/App/Assets.xcassets"
-ANDROID_RES = ROOT / "apps/phone/android/app/src/main/res"
+ANDROID_RES = ROOT / "packages/phone/android/res-launcher"
 PICTURES = ROOT / "apps/phone/assets/appIcons"
 
 COLOURS = ["default", "midnight", "daylight", "plum", "ocean", "mono", "noir"]

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -69,6 +70,7 @@ internal enum class SettingsPane(val title: String) {
     ClearData("Clear Browsing Data"),
     About("About Ardia"),
     WhatsSent(TelemetryWords.whatsSent),
+    AppIcon(AppIconWords.title),
 }
 
 private data class ShownPane(val pane: SettingsPane, val depth: Int)
@@ -110,7 +112,7 @@ fun SettingsScreen(browser: Browser) {
                     SettingsPane.General -> GeneralPane(browser, push)
                     SettingsPane.Passwords -> PasswordsPane(syncOffered = sync != null, openSync = { push(SettingsPane.Sync) })
                     SettingsPane.Tabs -> TabsPane(browser)
-                    SettingsPane.Appearance -> AppearancePane(browser)
+                    SettingsPane.Appearance -> CompositionLocalProvider(LocalSettingsPush provides push) { AppearancePane(browser) }
                     SettingsPane.Search -> SearchPane(browser, push)
                     SettingsPane.SearchEngine -> SearchEnginePane(browser)
                     SettingsPane.PictureInPicture -> PictureInPicturePane(browser)
@@ -131,6 +133,7 @@ fun SettingsScreen(browser: Browser) {
                     SettingsPane.ClearData -> ClearDataPane(browser, syncOffered = sync != null, done = pop)
                     SettingsPane.About -> AboutPane(browser, syncOffered = sync != null)
                     SettingsPane.WhatsSent -> WhatsSentPane()
+                    SettingsPane.AppIcon -> AppIconPane(browser)
                 }
             }
         }

@@ -80,10 +80,9 @@ abstract class ShareLauncherIcon : DefaultTask() {
         files.sync {
             from(source) {
                 include(
-                    "mipmap-anydpi-v26/ic_launcher.xml",
-                    "mipmap-anydpi-v26/ic_launcher_round.xml",
-                    "drawable/ic_launcher_foreground.xml",
-                    "drawable/ic_launcher_monochrome.xml",
+                    "mipmap-anydpi-v26/ic_launcher*.xml",
+                    "drawable/ic_launcher_*.xml",
+                    "drawable-xxxhdpi/ic_launcher_*.webp",
                     "values/colors.xml",
                     "values-night/colors.xml",
                 )
@@ -181,6 +180,7 @@ val sharePhoneSources = tasks.register<SharePhoneSources>("sharePhoneSources") {
             "phone/LinkKey.kt",
             "appmodel/SystemLink.kt",
             "design/FaviconPixels.kt",
+            "phone/AppIconChoices.kt",
         ),
     )
     destination.set(layout.buildDirectory.dir("generated/phone"))

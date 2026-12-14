@@ -95,6 +95,10 @@ object TelemetryWords {
                     "In the same daily counts: how often full-screen video gestures became available, how many brightness, volume, seek or double-tap skip gestures you completed, and how often you used Ardia’s full-screen video controls. Counts only, never which video or page, playback positions, brightness or volume levels, and never while browsing privately",
                     listOf("video_assistant_opened", "video_assistant_gestures", "video_assistant_controls"),
                 ),
+                SentItem(
+                    "In the same daily counts: how often you chose Grid for your tabs, how often you chose a new app icon in Settings › Appearance › App Icon, and how often the phone refused the change. Counts only, never which icon",
+                    listOf("deck_grid_shown", "app_icons_changed", "app_icon_changes_failed"),
+                ),
             ),
         ),
         SentSection(

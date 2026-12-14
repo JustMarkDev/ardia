@@ -194,5 +194,70 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/shared_files" />
         </provider>
+        <activity-alias android:name="com.ardia.browser.android.icon.Midnight" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_midnight" android:roundIcon="@mipmap/ic_launcher_midnight" android:targetActivity=".MainActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="midnight" />
+        </activity-alias>
+        <activity-alias android:name="com.ardia.browser.android.icon.Daylight" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_daylight" android:roundIcon="@mipmap/ic_launcher_daylight" android:targetActivity=".MainActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="daylight" />
+        </activity-alias>
+        <activity-alias android:name="com.ardia.browser.android.icon.Plum" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_plum" android:roundIcon="@mipmap/ic_launcher_plum" android:targetActivity=".MainActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="plum" />
+        </activity-alias>
+        <activity-alias android:name="com.ardia.browser.android.icon.Ocean" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_ocean" android:roundIcon="@mipmap/ic_launcher_ocean" android:targetActivity=".MainActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="ocean" />
+        </activity-alias>
+        <activity-alias android:name="com.ardia.browser.android.icon.Mono" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_mono" android:roundIcon="@mipmap/ic_launcher_mono" android:targetActivity=".MainActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="mono" />
+        </activity-alias>
+        <activity-alias android:name="com.ardia.browser.android.icon.Noir" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_noir" android:roundIcon="@mipmap/ic_launcher_noir" android:targetActivity=".MainActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="noir" />
+        </activity-alias>
+        <activity-alias android:name="com.ardia.browser.android.icon.DefaultFlat" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_default_flat" android:roundIcon="@mipmap/ic_launcher_default_flat" android:targetActivity=".MainActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="default-flat" />
+        </activity-alias>
+        <activity-alias android:name="com.ardia.browser.android.icon.MidnightFlat" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_midnight_flat" android:roundIcon="@mipmap/ic_launcher_midnight_flat" android:targetActivity=".MainActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="midnight-flat" />
+        </activity-alias>
+        <activity-alias android:name="com.ardia.browser.android.icon.DaylightFlat" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_daylight_flat" android:roundIcon="@mipmap/ic_launcher_daylight_flat" android:targetActivity=".MainActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="daylight-flat" />
+        </activity-alias>
+        <activity-alias android:name="com.ardia.browser.android.icon.PlumFlat" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_plum_flat" android:roundIcon="@mipmap/ic_launcher_plum_flat" android:targetActivity=".MainActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="plum-flat" />
+        </activity-alias>
+        <activity-alias android:name="com.ardia.browser.android.icon.OceanFlat" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_ocean_flat" android:roundIcon="@mipmap/ic_launcher_ocean_flat" android:targetActivity=".MainActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="ocean-flat" />
+        </activity-alias>
+        <activity-alias android:name="com.ardia.browser.android.icon.MonoFlat" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_mono_flat" android:roundIcon="@mipmap/ic_launcher_mono_flat" android:targetActivity=".MainActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="mono-flat" />
+        </activity-alias>
+        <activity-alias android:name="com.ardia.browser.android.icon.NoirFlat" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_noir_flat" android:roundIcon="@mipmap/ic_launcher_noir_flat" android:targetActivity=".MainActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="noir-flat" />
+        </activity-alias>
     </application>
 </manifest>

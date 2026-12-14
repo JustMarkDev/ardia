@@ -6,13 +6,17 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -27,6 +31,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -45,11 +53,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -60,6 +73,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,9 +85,14 @@ import com.ardia.android.browse.Browser
 import com.ardia.android.browse.LibrarySection
 import com.ardia.android.browse.parseTone
 import com.ardia.android.theme.MaterialType
+import com.ardia.android.theme.materialYouOn
 import com.ardia.design.ArdiaSymbols
+import com.ardia.mobile.SettingKey
+import com.ardia.mobile.SettingValue
 import com.ardia.mobile.Tab
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
@@ -125,11 +144,65 @@ data class DeckGeometry(
     }
 }
 
+data class TabGridGeometry(val columns: Int, val columnWidth: Float, val faceHeight: Float, val corner: Float) {
+    val rowHeight: Float get() = HEADER + CELL_SPACING + faceHeight
+    val closeInset: Float get() = max(corner, CLOSE_PLATE / 2f + CLOSE_INSET_LEAST) - HEADER / 2f
+
+    fun rowStart(index: Int): Int = (index - index % columns).coerceAtLeast(0)
+
+    companion object {
+        const val SIDE = 24f
+        const val SPACING = 24f
+        const val HEADER = 48f
+        const val HEADER_SPACING = 6f
+        const val TOP_FADE = 14f
+        const val BELOW_HEADER = 8f
+        const val CLOSE_PLATE = 24f
+        const val CLOSE_GLYPH = 13.2f
+        const val SELECTED_EDGE = 2.5f
+        const val NEW_TAB_GLYPH = 28f
+        private const val COLUMN_MIN = 150f
+        private const val COLUMN_MAX = 260f
+        private const val CLOSE_HIT_HEIGHT = 30f
+        private const val CLOSE_INSET_LEAST = 6f
+        private const val DISPLAY_CORNER = 39f
+        private const val REACH = (HEADER - CLOSE_HIT_HEIGHT) / 2f
+        val CELL_SPACING = max(0f, 8f - REACH)
+        val ROW_SPACING = max(0f, 18f - REACH)
+        val TOP_PADDING = max(0f, TOP_FADE - REACH)
+        private const val FLICK = 500f
+        private const val AGAINST = 250f
+        private const val CLOSE_SHARE = 0.5f
+        private const val FADE_TO = 0.35f
+
+        fun of(width: Float, height: Float): TabGridGeometry {
+            val available = width - SIDE * 2f
+            val columns = max(1, ((available + SPACING) / (COLUMN_MIN + SPACING)).toInt())
+            val columnWidth = min(COLUMN_MAX, max(0f, (available - SPACING * (columns - 1)) / columns))
+            val faceHeight = columnWidth * height / max(width, 1f)
+            val corner = min(max(DISPLAY_CORNER - SIDE, 0f), max(min(columnWidth, faceHeight) / 2f, 0f))
+            return TabGridGeometry(columns, columnWidth, faceHeight, corner)
+        }
+
+        fun swipeCloses(dx: Float, vx: Float, width: Float): Boolean {
+            if (dx == 0f) return false
+            val along = if (dx > 0f) vx else -vx
+            if (along >= FLICK) return true
+            if (along <= -AGAINST) return false
+            return abs(dx) >= width * CLOSE_SHARE
+        }
+
+        fun swipeFade(dx: Float, width: Float): Float = 1f - min(abs(dx) / max(width, 1f), 1f) * (1f - FADE_TO)
+    }
+}
+
 @Composable
 fun TabDeck(browser: Browser) {
     val scheme = MaterialTheme.colorScheme
     val incognito by browser.incognito.collectAsState()
     val snapshot by browser.snapshot.collectAsState()
+    val values by browser.store.settingValues.collectAsState()
+    val grid = (values[SettingKey.DECK_GRID] as? SettingValue.Bool)?.v1 == true && !materialYouOn(values)
     val pictureRevision by browser.pictures.revision.collectAsState()
     var query by remember(incognito) { mutableStateOf("") }
     val all = remember(snapshot, incognito) { browser.visibleTabs(incognito) }
@@ -153,6 +226,17 @@ fun TabDeck(browser: Browser) {
                     incognito = incognito,
                     onArchive = browser::openArchive,
                     modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+                )
+            } else if (grid) {
+                TabGrid(
+                    browser = browser,
+                    tabs = remember(tabs) { tabs.sortedBy { it.position } },
+                    g = remember(maxWidth, maxHeight) { TabGridGeometry.of(maxWidth.value, maxHeight.value) },
+                    selectedId = snapshot.selectedId,
+                    pictureRevision = pictureRevision,
+                    incognito = incognito,
+                    top = status + Bar.topAppBar + (TabGridGeometry.BELOW_HEADER - TabGridGeometry.TOP_FADE).dp,
+                    bottom = navigation + Bar.inset + Bar.height + 16.dp,
                 )
             } else {
                 DeckCards(browser, tabs, geometry, snapshot.selectedId, pictureRevision)
@@ -238,6 +322,181 @@ private fun DeckCards(browser: Browser, tabs: List<Tab>, g: DeckGeometry, select
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun TabGrid(browser: Browser, tabs: List<Tab>, g: TabGridGeometry, selectedId: String?, pictureRevision: Long, incognito: Boolean, top: Dp, bottom: Dp) {
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val focus = tabs.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: tabs.lastIndex
+    val state = rememberLazyGridState(initialFirstVisibleItemIndex = g.rowStart(focus))
+    LaunchedEffect(state) {
+        val viewport = snapshotFlow { state.layoutInfo.viewportSize.height }.first { it > 0 }
+        val placed = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == focus } ?: return@LaunchedEffect
+        state.scrollBy(placed.offset.y - (viewport - with(density) { g.rowHeight.dp.toPx() }) / 2f)
+    }
+    val fade = with(density) { TabGridGeometry.TOP_FADE.dp.toPx() }
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(g.columns),
+        state = state,
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = top)
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(Brush.verticalGradient(0f to Color.Transparent, fade / size.height to Color.Black), blendMode = BlendMode.DstIn)
+            },
+        contentPadding = PaddingValues(start = TabGridGeometry.SIDE.dp, end = TabGridGeometry.SIDE.dp, top = TabGridGeometry.TOP_PADDING.dp, bottom = bottom),
+        horizontalArrangement = Arrangement.spacedBy(TabGridGeometry.SPACING.dp),
+        verticalArrangement = Arrangement.spacedBy(TabGridGeometry.ROW_SPACING.dp),
+    ) {
+        items(tabs, key = { it.id }) { tab ->
+            GridTile(browser, tab, g, tab.id == selectedId, pictureRevision, Modifier.animateItem()) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                browser.closeTab(tab.id)
+            }
+        }
+        item(key = GRID_NEW_TAB) {
+            GridNewTab(g, incognito, Modifier.animateItem()) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                if (incognito) browser.newIncognitoTab() else browser.newTab()
+            }
+        }
+    }
+}
+
+private const val GRID_NEW_TAB = "grid-new-tab"
+
+@Composable
+private fun GridTile(browser: Browser, tab: Tab, g: TabGridGeometry, selected: Boolean, pictureRevision: Long, modifier: Modifier, onClose: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val swipe = remember(tab.id) { Animatable(0f) }
+    var picture by remember(tab.id) { mutableStateOf<ImageBitmap?>(browser.pictures.cached(tab.id)) }
+    LaunchedEffect(tab.snapshotFile, pictureRevision) {
+        picture = browser.pictures.load(tab.id, tab.snapshotFile) ?: picture
+    }
+    val title = tab.title.ifBlank { shownHost(tab.url).ifBlank { "Untitled Tab" } }
+    val tone = parseTone(tab.themeColor)?.let { Color(it) }
+    val corner = RoundedCornerShape(g.corner.dp)
+    Column(
+        modifier
+            .width(g.columnWidth.dp)
+            .graphicsLayer {
+                translationX = swipe.value
+                alpha = TabGridGeometry.swipeFade(swipe.value / density, g.columnWidth)
+            }
+            .pointerInput(tab.id, g) {
+                val tracker = VelocityTracker()
+                var travelled = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        tracker.resetTracking()
+                        travelled = swipe.value
+                    },
+                    onDragEnd = {
+                        val velocity = tracker.calculateVelocity().x
+                        scope.launch {
+                            if (TabGridGeometry.swipeCloses(swipe.value / density, velocity / density, g.columnWidth)) {
+                                val away = (if (swipe.value > 0f) 1f else -1f) * (g.columnWidth.dp.toPx() * 2f + abs(swipe.value))
+                                swipe.animateTo(away, tween(180, easing = EmphasizedAccelerate))
+                                onClose()
+                            } else {
+                                swipe.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow))
+                            }
+                        }
+                    },
+                    onDragCancel = { scope.launch { swipe.animateTo(0f) } },
+                    onHorizontalDrag = { change, amount ->
+                        change.consume()
+                        travelled += amount
+                        tracker.addPosition(change.uptimeMillis, Offset(travelled, 0f))
+                        scope.launch { swipe.snapTo(travelled) }
+                    },
+                )
+            },
+        verticalArrangement = Arrangement.spacedBy(TabGridGeometry.CELL_SPACING.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().height(TabGridGeometry.HEADER.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(TabGridGeometry.HEADER_SPACING.dp),
+        ) {
+            if (tab.isPrivate) {
+                Box(Modifier.size(16.dp).clip(CircleShape).background(scheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+                    Symbol(ArdiaSymbols.eyes, size = 12.dp, tint = scheme.onSurface)
+                }
+            } else {
+                Favicon(tab.faviconUrl, tab.url, 16.dp)
+            }
+            Text(title, modifier = Modifier.weight(1f), style = MaterialType.labelLarge, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Box {
+            Box(
+                Modifier
+                    .size(g.columnWidth.dp, g.faceHeight.dp)
+                    .graphicsLayer {
+                        shadowElevation = 6.dp.toPx()
+                        shape = corner
+                        clip = true
+                    }
+                    .background(tone ?: scheme.surfaceContainerLow)
+                    .semantics {
+                        contentDescription = "$title, ${shownHost(tab.url)}"
+                        this.selected = selected
+                    }
+                    .clickable(onClickLabel = "Open") { browser.showTab(tab.id) },
+            ) {
+                val shown = picture
+                if (shown != null) {
+                    Image(bitmap = shown, contentDescription = null, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize())
+                } else {
+                    TabFace(tab, title, tone)
+                }
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .border(if (selected) TabGridGeometry.SELECTED_EDGE.dp else 1.dp, if (selected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.5f), corner),
+                )
+            }
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = (-g.closeInset).dp, y = g.closeInset.dp)
+                    .size(TabGridGeometry.HEADER.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onClose)
+                    .semantics { contentDescription = "Close Tab" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(TabGridGeometry.CLOSE_PLATE.dp).clip(CircleShape).background(scheme.surfaceContainerHighest.copy(alpha = 0.92f)), contentAlignment = Alignment.Center) {
+                    Symbol(ArdiaSymbols.xmark, size = TabGridGeometry.CLOSE_GLYPH.dp, tint = scheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GridNewTab(g: TabGridGeometry, incognito: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val corner = RoundedCornerShape(g.corner.dp)
+    Column(modifier.width(g.columnWidth.dp), verticalArrangement = Arrangement.spacedBy(TabGridGeometry.CELL_SPACING.dp)) {
+        Spacer(Modifier.height(TabGridGeometry.HEADER.dp))
+        Box(
+            Modifier
+                .size(g.columnWidth.dp, g.faceHeight.dp)
+                .clip(corner)
+                .background(scheme.surfaceContainerHigh)
+                .border(1.dp, scheme.outlineVariant.copy(alpha = 0.5f), corner)
+                .clickable(onClick = onClick)
+                .semantics { contentDescription = if (incognito) "New Incognito Tab" else "New Tab" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Symbol(ArdiaSymbols.plus, size = TabGridGeometry.NEW_TAB_GLYPH.dp, tint = scheme.onSurface)
         }
     }
 }
