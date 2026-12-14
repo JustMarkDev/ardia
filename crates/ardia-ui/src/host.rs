@@ -1484,7 +1484,7 @@ pub struct OnboardingSystem {
 pub struct OnboardingSystemChoice {
     pub set_default: bool,
     pub trial: bool,
-    pub login: bool,
+    pub login: Option<bool>,
     pub dock: bool,
 }
 

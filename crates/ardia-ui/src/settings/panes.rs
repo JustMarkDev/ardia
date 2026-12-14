@@ -637,7 +637,11 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
         ),
         "general.engineMode" => Some(crate::settings::engines::mode_footer(view)),
         "general.openAtLogin" if view.login.is_some_and(|login| login.needs_approval) => Some(
-            "Allow it in System Settings › General › Login Items.".to_owned(),
+            if cfg!(windows) {
+                "Allow it in Windows Settings › Apps › Startup.".to_owned()
+            } else {
+                "Allow it in System Settings › General › Login Items.".to_owned()
+            },
         ),
         "profiles.icon"
         | "profiles.syncThisProfile"

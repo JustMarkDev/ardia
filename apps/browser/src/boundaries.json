@@ -3931,6 +3931,20 @@
         "packages/phone/ios/PageWatcher.swift#let now = state == .enteringFullscreen || state == .inFullscreen"
       ],
       "detected": false
+    },
+    {
+      "id": "native:open-at-login",
+      "source": "native",
+      "guard": "Open Ardia at login isolates scratch and ARDIA_DATA_DIR instances via login_item_isolated so test instances return NotRegistered and never touch the user's login item. On Linux, linux_autostart_dir requires an absolute XDG_CONFIG_HOME or HOME, linux_escape_exec rejects non-absolute paths and control characters before applying Desktop Entry Exec and string escaping, linux_set_open_at_login_in writes to a uniquely named O_CREAT|O_EXCL|O_NOFOLLOW staging file in the autostart folder and atomically renames it into ardia.desktop, and linux_login_item_in bounds reads at 64 KiB and honors Hidden=true and X-GNOME-Autostart-enabled=false. On Windows, windows_run_command accepts only absolute executable paths free of quotes, trailing slashes and control characters for HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run value Ardia, and windows_run_value_matches verifies the stored command against the current executable.",
+      "checks": [
+        "crates/ardia-app/src/system_probe/mod.rs#login_item_isolated",
+        "crates/ardia-app/src/system_probe/linux_login.rs#linux_autostart_dir",
+        "crates/ardia-app/src/system_probe/linux_login.rs#linux_escape_exec",
+        "crates/ardia-app/src/system_probe/linux_login.rs#linux_set_open_at_login_in",
+        "crates/ardia-app/src/system_probe/windows_login.rs#windows_run_command",
+        "crates/ardia-app/src/system_probe/windows_login.rs#windows_run_value_matches"
+      ],
+      "detected": false
     }
   ]
 }

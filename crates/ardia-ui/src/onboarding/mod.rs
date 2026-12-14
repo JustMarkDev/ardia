@@ -885,12 +885,11 @@ impl OnboardingWindowView {
         let set_default = extras.set_default.unwrap_or(true);
         let trial = !self.flow.redo && extras.trial.unwrap_or(false);
         let dock = extras.dock.unwrap_or(true);
-        let login = extras.login.unwrap_or(self.system.login_enabled);
         let wants_default = !self.system.is_default && (set_default || trial);
         self.host.apply_onboarding_system(OnboardingSystemChoice {
             set_default: wants_default,
             trial: wants_default && !set_default,
-            login,
+            login: extras.login,
             dock: dock && self.system.dock_available && !self.system.in_dock,
         });
         if !wants_default {

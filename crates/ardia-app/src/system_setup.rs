@@ -54,8 +54,11 @@ pub fn apply(
     if choice.set_default && !before.is_default {
         applied.became_default = calls.set_default_browser();
     }
-    if choice.login != before.login_enabled && calls.set_login(choice.login) {
-        applied.login = Some(choice.login);
+    if let Some(on) = choice.login
+        && on != before.login_enabled
+        && calls.set_login(on)
+    {
+        applied.login = Some(on);
     }
     if choice.dock && before.dock_available && !before.in_dock {
         applied.added_to_dock = calls.add_to_dock();
@@ -233,11 +236,11 @@ pub mod desktop {
         }
 
         fn login_status(&self) -> LoginStatus {
-            LoginStatus::NotRegistered
+            super::login_status_from_probe()
         }
 
-        fn set_login(&self, _enabled: bool) -> bool {
-            false
+        fn set_login(&self, enabled: bool) -> bool {
+            crate::system_probe::set_open_at_login_now(enabled)
         }
     }
 }
@@ -352,12 +355,21 @@ pub mod desktop {
         }
 
         fn login_status(&self) -> LoginStatus {
-            LoginStatus::NotRegistered
+            super::login_status_from_probe()
         }
 
-        fn set_login(&self, _enabled: bool) -> bool {
-            false
+        fn set_login(&self, enabled: bool) -> bool {
+            crate::system_probe::set_open_at_login_now(enabled)
         }
+    }
+}
+
+fn login_status_from_probe() -> LoginStatus {
+    match crate::system_probe::login_item() {
+        crate::system_probe::LoginItem::Enabled => LoginStatus::Enabled,
+        crate::system_probe::LoginItem::RequiresApproval => LoginStatus::RequiresApproval,
+        crate::system_probe::LoginItem::NotFound => LoginStatus::NotFound,
+        crate::system_probe::LoginItem::NotRegistered => LoginStatus::NotRegistered,
     }
 }
 
@@ -559,9 +571,6 @@ pub mod mac {
         fn LSSetDefaultHandlerForURLScheme(scheme: CFTypeRef, bundle: CFTypeRef) -> i32;
     }
 
-    #[link(name = "ServiceManagement", kind = "framework")]
-    unsafe extern "C" {}
-
     fn cf(text: &NSString) -> CFTypeRef {
         (text as *const NSString).cast()
     }
@@ -588,19 +597,10 @@ pub mod mac {
     }
 
     fn url_path(url: &NSURL) -> Option<String> {
-        let standard: Option<Retained<NSURL>> = unsafe { msg_send![url, standardizedURL] };
-        standard
+        let resolved: Option<Retained<NSURL>> = unsafe { msg_send![url, standardizedURL] };
+        resolved
             .and_then(|u| u.path())
-            .map(|p| standard_path(&p.to_string()))
-    }
-
-    fn standard_path(path: &str) -> String {
-        standard(path)
-    }
-
-    fn main_app_service() -> Option<Retained<AnyObject>> {
-        let class = AnyClass::get(c"SMAppService")?;
-        unsafe { msg_send![class, mainAppService] }
+            .map(|p| standard(&p.to_string()))
     }
 
     fn dock_tiles() -> Option<Retained<AnyObject>> {
@@ -764,29 +764,11 @@ pub mod mac {
         }
 
         fn login_status(&self) -> LoginStatus {
-            let Some(service) = main_app_service() else {
-                return LoginStatus::NotRegistered;
-            };
-            let status: isize = unsafe { msg_send![&*service, status] };
-            match status {
-                1 => LoginStatus::Enabled,
-                2 => LoginStatus::RequiresApproval,
-                3 => LoginStatus::NotFound,
-                _ => LoginStatus::NotRegistered,
-            }
+            super::login_status_from_probe()
         }
 
         fn set_login(&self, enabled: bool) -> bool {
-            let Some(service) = main_app_service() else {
-                return false;
-            };
-            let mut error: *mut AnyObject = std::ptr::null_mut();
-            let error_out: *mut *mut AnyObject = &mut error;
-            if enabled {
-                unsafe { msg_send![&*service, registerAndReturnError: error_out] }
-            } else {
-                unsafe { msg_send![&*service, unregisterAndReturnError: error_out] }
-            }
+            crate::system_probe::set_open_at_login_now(enabled)
         }
     }
 }
@@ -941,13 +923,16 @@ mod tests {
 
     #[cfg(any(target_os = "linux", windows))]
     #[test]
-    fn the_desktop_probe_answers_without_a_dock_or_login_item() {
+    fn the_desktop_probe_answers_without_a_dock_and_matches_system_probe_login() {
         let calls = PlatformSystem;
         assert_eq!(calls.in_dock(), None);
-        assert_eq!(calls.login_status(), LoginStatus::NotRegistered);
+        assert_eq!(calls.login_status(), login_status_from_probe());
         let probed = probe(&calls);
         assert!(!probed.dock_available);
-        assert!(!probed.login_enabled);
+        assert_eq!(
+            probed.login_enabled,
+            login_status_from_probe() == LoginStatus::Enabled
+        );
     }
 
     #[test]
@@ -981,7 +966,7 @@ mod tests {
         let choice = OnboardingSystemChoice {
             set_default: true,
             trial: false,
-            login: true,
+            login: Some(true),
             dock: true,
         };
         let applied = apply(&fake, choice, before, true);
@@ -1006,6 +991,36 @@ mod tests {
     }
 
     #[test]
+    fn untouched_onboarding_login_choice_never_disables_an_existing_login_item() {
+        let fake = Fake {
+            login: true,
+            ..Fake::default()
+        };
+        let before = probe(&fake);
+        let untouched = OnboardingSystemChoice {
+            set_default: false,
+            trial: false,
+            login: None,
+            dock: false,
+        };
+        assert_eq!(apply(&fake, untouched, before, true), Applied::default());
+        assert!(fake.calls.borrow().is_empty());
+
+        let turn_off = OnboardingSystemChoice {
+            login: Some(false),
+            ..untouched
+        };
+        assert_eq!(
+            apply(&fake, turn_off, before, true),
+            Applied {
+                login: Some(false),
+                ..Applied::default()
+            }
+        );
+        assert_eq!(*fake.calls.borrow(), vec!["login off"]);
+    }
+
+    #[test]
     fn background_and_scratch_instances_never_touch_the_system() {
         let fake = Fake {
             dock: Some(false),
@@ -1014,7 +1029,7 @@ mod tests {
         let choice = OnboardingSystemChoice {
             set_default: true,
             trial: true,
-            login: true,
+            login: Some(true),
             dock: true,
         };
         assert_eq!(
