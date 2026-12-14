@@ -254,12 +254,19 @@ struct DeckOpeningCard: View {
   let progress: CGFloat
   let thumbnails: TabThumbnails
 
+  @Environment(\.displayScale) private var displayScale
+
   var body: some View {
     let frame = pose.frame(at: progress)
-    DeckCardFace(tab: tab, thumbnails: thumbnails, pixelWidth: Int(pose.pageFrame.width * 3))
+    let corner = pose.corner(at: progress)
+    DeckCardFace(tab: tab, thumbnails: thumbnails, pixelWidth: Int(pose.pageFrame.width * displayScale))
       .frame(width: frame.width, height: frame.height)
-      .clipShape(RoundedRectangle(cornerRadius: pose.corner(at: progress), style: .continuous))
-      .shadow(color: .black.opacity(0.16 * Double(progress)), radius: 18, x: -2, y: 4)
+      .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+      .background {
+        DeckCardShadow(corner: corner, opacity: DeckCardShadow.opacity * Float(progress))
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+      }
       .position(x: frame.midX, y: frame.midY)
       .allowsHitTesting(false)
       .accessibilityHidden(true)

@@ -8,6 +8,9 @@ struct DeckCardShadow: UIViewRepresentable {
   static let offset = CGSize(width: -2, height: 4)
 
   let corner: CGFloat
+  var opacity: Float = DeckCardShadow.opacity
+  var radius: CGFloat = DeckCardShadow.radius
+  var offset: CGSize = DeckCardShadow.offset
 
   func makeUIView(context: Context) -> DeckCardShadowView {
     DeckCardShadowView()
@@ -15,6 +18,7 @@ struct DeckCardShadow: UIViewRepresentable {
 
   func updateUIView(_ view: DeckCardShadowView, context: Context) {
     view.corner = corner
+    view.updateShadow(opacity: opacity, radius: radius, offset: offset)
   }
 }
 
@@ -41,6 +45,13 @@ final class DeckCardShadowView: UIView {
 
   required init?(coder: NSCoder) {
     return nil
+  }
+
+  func updateShadow(opacity: Float, radius: CGFloat, offset: CGSize) {
+    let clamped = min(max(opacity, 0), 1)
+    if layer.shadowOpacity != clamped { layer.shadowOpacity = clamped }
+    if layer.shadowRadius != radius { layer.shadowRadius = radius }
+    if layer.shadowOffset != offset { layer.shadowOffset = offset }
   }
 
   override func layoutSubviews() {
