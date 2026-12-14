@@ -384,6 +384,35 @@ fn origins_survive_session_reload_before_unsplit() {
 }
 
 #[test]
+fn unpinning_a_group_only_pane_preserves_its_original_folder_and_home() {
+    let mut w = World::new();
+    let win = window_at(&mut w, "https://home.test/");
+    let a = open_bg(&mut w, &win, "https://a.test/");
+    let b = open_bg(&mut w, &win, "https://b.test/");
+    make_folder(&mut w, &[&a], "Work", true, None, None);
+    let reading = make_folder(&mut w, &[&b], "Reading", true, None, None);
+    w.act(Action::DropIntoSplit {
+        tab: b.clone(),
+        anchor: a.clone(),
+        side: SplitSide::Right,
+    });
+    let split = split_id_of(&w, &b);
+    assert_eq!(group_id_of(&w, &b), group_id_of(&w, &a));
+    assert_eq!(w.state.tabs[&b].pin, None);
+    w.act(Action::SetPin {
+        tab: b.clone(),
+        pin: None,
+    });
+    w.act(Action::Unsplit { split });
+    assert_eq!(group_id_of(&w, &b), Some(reading));
+    assert_eq!(
+        w.state.tabs[&b].pinned_url.as_deref(),
+        Some("https://b.test/")
+    );
+    check_invariants(&w.state);
+}
+
+#[test]
 fn explicit_unpin_while_split_overrides_saved_origin() {
     let mut w = World::new();
     let win = window_at(&mut w, "https://home.test/");

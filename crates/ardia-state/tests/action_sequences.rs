@@ -654,60 +654,79 @@ proptest! {
 
     #[test]
     fn any_window_s_layout_restores_into_a_new_window_unchanged(ops in proptest::collection::vec(op(), 1..60)) {
-        let mut w = World::new();
-        w.open();
-        for op in ops.iter().filter(|op| !matches!(op, Op::RestoreCrafted(..))) {
-            if let Some(action) = action(&w.state, op) {
-                let _ = w.try_act(action);
-            }
+        restores_each_window_unchanged(&ops)?;
+    }
+}
+
+fn restores_each_window_unchanged(ops: &[Op]) -> Result<(), TestCaseError> {
+    let mut w = World::new();
+    w.open();
+    for op in ops
+        .iter()
+        .filter(|op| !matches!(op, Op::RestoreCrafted(..)))
+    {
+        if let Some(action) = action(&w.state, op) {
+            let _ = w.try_act(action);
         }
-        let windows: Vec<WindowId> = w
-            .state
-            .window_order
-            .iter()
-            .filter(|id| w.state.windows[*id].kind == WindowKind::Main)
-            .cloned()
-            .collect();
-        for from in windows {
-            let Some(profile) = w.state.windows.get(&from).map(|win| win.profile_id.clone()) else { continue };
-            let to = w.act(Action::OpenWindow {
+    }
+    let windows: Vec<WindowId> = w
+        .state
+        .window_order
+        .iter()
+        .filter(|id| w.state.windows[*id].kind == WindowKind::Main)
+        .cloned()
+        .collect();
+    for from in windows {
+        let Some(profile) = w.state.windows.get(&from).map(|win| win.profile_id.clone()) else {
+            continue;
+        };
+        let to = w
+            .act(Action::OpenWindow {
                 kind: WindowKind::Main,
                 profile: Some(profile),
                 url: None,
                 frame: None,
-            }).window.expect("a window");
-            let Some(saved) = SavedLayout::of(&w.state, &from, None) else { continue };
-            let split_unpinned_group = has_split_unpinned_group(&w.state, &from);
-            if saved.tabs.is_empty() {
-                continue;
-            }
-            let shown = format!("{saved:?}");
-            let restored = w.try_act(Action::RestoreLayout {
-                window: to.clone(),
-                layout: Box::new(saved.clone()),
-                close_others: true,
+            })
+            .window
+            .expect("a window");
+        let Some(saved) = SavedLayout::of(&w.state, &from, None) else {
+            continue;
+        };
+        let split_unpinned_group = has_split_unpinned_group(&w.state, &from);
+        if saved.tabs.is_empty() {
+            continue;
+        }
+        let shown = format!("{saved:?}");
+        let restored = w.try_act(Action::RestoreLayout {
+            window: to.clone(),
+            layout: Box::new(saved.clone()),
+            close_others: true,
+        });
+        prop_assert!(restored.is_ok(), "{:?} refused {}", restored, shown);
+        check_invariants(&w.state);
+        let mut read =
+            SavedLayout::of(&w.state, &to, saved.profile.as_ref()).expect("the new window");
+        for (now, was) in read.tabs.iter_mut().zip(&saved.tabs) {
+            let live = now.id.as_ref().is_some_and(|id| {
+                !matches!(
+                    w.state.tabs[id].page.kind,
+                    PageKind::Idle | PageKind::Asleep
+                )
             });
-            prop_assert!(restored.is_ok(), "{:?} refused {}", restored, shown);
-            check_invariants(&w.state);
-            let mut read = SavedLayout::of(&w.state, &to, saved.profile.as_ref()).expect("the new window");
-            for (now, was) in read.tabs.iter_mut().zip(&saved.tabs) {
-                let live = now.id.as_ref().is_some_and(|id| {
-                    !matches!(w.state.tabs[id].page.kind, PageKind::Idle | PageKind::Asleep)
-                });
-                if live {
-                    now.url = was.url.clone();
-                    now.title = was.title.clone();
-                    now.favicon = was.favicon.clone();
-                }
-                if was.url.is_empty() {
-                    now.pinned_url = was.pinned_url.clone();
-                }
+            if live {
+                now.url = was.url.clone();
+                now.title = was.title.clone();
+                now.favicon = was.favicon.clone();
             }
-            if !split_unpinned_group {
-                prop_assert_eq!(layout_shape(read), layout_shape(saved));
+            if was.url.is_empty() {
+                now.pinned_url = was.pinned_url.clone();
             }
         }
+        if !split_unpinned_group {
+            prop_assert_eq!(layout_shape(read), layout_shape(saved));
+        }
     }
+    Ok(())
 }
 
 fn has_split_unpinned_group(state: &BrowserState, window: &WindowId) -> bool {
@@ -741,6 +760,23 @@ fn replay(ops: &[Op]) {
             check_invariants(&w.state);
         }
     }
+}
+
+#[test]
+fn a_pinned_group_tab_keeps_its_pinned_url_when_its_window_s_layout_is_restored() {
+    use Op::*;
+    restores_each_window_unchanged(&[
+        Pin(0, 2),
+        Group(vec![0]),
+        Close(vec![0], false),
+        OpenWindow(0, false),
+        Navigate(28),
+        SplitPane(0, 0),
+        NewTab(0, false, None, false),
+        NewTab(0, false, None, false),
+        Pin(241, 0),
+    ])
+    .unwrap();
 }
 
 #[test]

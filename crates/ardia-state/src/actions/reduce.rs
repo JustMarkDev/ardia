@@ -1,6 +1,18 @@
 use super::*;
 
 impl Tx<'_> {
+    fn run_with_split_origins(&mut self, action: Action) -> Result<(), ActionError> {
+        if let Action::SetPin { tab, pin: None } = &action
+            && self.require_listed_tab(tab)?.pin.is_none()
+        {
+            return Ok(());
+        }
+        let clear_origins = self.affected_origin_tabs(&action);
+        self.run(action)?;
+        self.clear_split_origins_for(&clear_origins);
+        Ok(())
+    }
+
     pub fn run_batch_action(&mut self, action: Action) -> Result<&Outcome, ActionError> {
         if matches!(action, Action::TearOffTabs { .. }) {
             return Err(ActionError::Invalid(
@@ -16,13 +28,11 @@ impl Tx<'_> {
         if inserted.is_none() {
             self.batch_tail = None;
         }
-        let clear_origins = self.affected_origin_tabs(&action);
         let changes = &mut self.out.changes;
         let first = changes.is_empty();
         let progress_only = std::mem::take(&mut changes.progress_only);
         let page_details_only = std::mem::take(&mut changes.page_details_only);
-        self.run(action)?;
-        self.clear_split_origins_for(&clear_origins);
+        self.run_with_split_origins(action)?;
         self.out.changes.progress_only &= first || progress_only;
         self.out.changes.page_details_only &= first || page_details_only;
         if let Some(window) = inserted
@@ -53,9 +63,7 @@ impl BrowserState {
             let out = tx.run_live_update(action)?;
             return Ok((next, out));
         }
-        let clear_origins = tx.affected_origin_tabs(&action);
-        tx.run(action)?;
-        tx.clear_split_origins_for(&clear_origins);
+        tx.run_with_split_origins(action)?;
         let out = std::mem::take(&mut tx.out);
         if activation && out.changes.tabs.len() == 1 && out.changes.cosmetic_only {
             let out = next.finish_settling(self, now, out, true);
