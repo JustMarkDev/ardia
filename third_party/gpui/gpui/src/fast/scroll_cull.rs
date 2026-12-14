@@ -990,11 +990,11 @@ fn definite_horizontal_outer_px(
         );
     }
     if tid == std::any::TypeId::of::<crate::Img>() {
-        let s = &inner
-            .downcast_mut::<crate::Img>()
-            .unwrap()
-            .interactivity()
-            .base_style;
+        let img = inner.downcast_ref::<crate::Img>().unwrap();
+        if let Some(sz) = img.fast_size_only() {
+            return resolve_len_opt_px(sz.width, parent_width, text_ctx)?;
+        }
+        let s = img.existing_base_style()?;
         if s.flex_basis.is_some() && !matches!(s.flex_basis, Some(Length::Auto)) {
             return None;
         }
@@ -1159,11 +1159,20 @@ fn any_element_extent(
         );
     }
     if tid == std::any::TypeId::of::<crate::Img>() {
-        let s = &inner
-            .downcast_mut::<crate::Img>()
-            .unwrap()
-            .interactivity()
-            .base_style;
+        let img = inner.downcast_ref::<crate::Img>().unwrap();
+        if let Some(sz) = img.fast_size_only() {
+            let len = match axis {
+                ScrollAxis::Vertical => sz.height,
+                ScrollAxis::Horizontal => sz.width,
+            };
+            let size_px = resolve_len_opt_px(len, basis_px, text_ctx)??;
+            return if size_px <= budget_px {
+                Some(size_px)
+            } else {
+                None
+            };
+        }
+        let s = img.existing_base_style()?;
         return leaf_styled_extent(s, axis, basis_px, budget_px, text_ctx);
     }
     if tid == std::any::TypeId::of::<crate::Svg>() {
@@ -1708,11 +1717,33 @@ fn is_pure_any_element(elem: &mut AnyElement) -> bool {
         return is_pure_div_subtree(inner.downcast_mut::<Div>().unwrap());
     }
     if tid == std::any::TypeId::of::<crate::Img>() {
-        let img = inner.downcast_mut::<crate::Img>().unwrap();
+        let img = inner.downcast_ref::<crate::Img>().unwrap();
         if !img.is_pure_render_source() {
             return false;
         }
-        return is_pure_interactivity(img.interactivity());
+        if let Some(interactivity) = img.existing_interactivity() {
+            return is_pure_interactivity(interactivity);
+        }
+        if let Some(s) = img.existing_base_style() {
+            if s.position == Some(Position::Absolute)
+                || !inset_is_empty(&s.inset)
+                || s.overflow.x == Some(Overflow::Scroll)
+                || s.overflow.y == Some(Overflow::Scroll)
+                || s.box_shadow.as_ref().is_some_and(|v| !v.is_empty())
+                || s.scale.is_some()
+                || s.scale_xy.is_some()
+                || s.rotation.is_some()
+                || s.mouse_cursor.is_some()
+                || !margins_are_nonneg_or_unset(&s.margin)
+            {
+                return false;
+            }
+            #[cfg(debug_assertions)]
+            if s.debug == Some(true) || s.debug_below == Some(true) {
+                return false;
+            }
+        }
+        return true;
     }
     if tid == std::any::TypeId::of::<SharedString>()
         || tid == std::any::TypeId::of::<&'static str>()

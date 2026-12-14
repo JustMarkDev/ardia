@@ -43,6 +43,16 @@ name = "turbo"
 harness = false
 required-features = ["bench-support", "font-kit"]
 
+[[bench]]
+name = "coffee_gauntlet"
+harness = false
+required-features = ["bench-support", "font-kit"]
+
+[[bench]]
+name = "awagy_gauntlet"
+harness = false
+required-features = ["bench-support", "font-kit"]
+
 [dependencies]
 anyhow = "1.0.86"
 gpui = { path = "../gpui", default-features = false }

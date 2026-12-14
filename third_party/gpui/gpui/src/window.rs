@@ -1330,6 +1330,7 @@ pub(crate) struct Frame {
     pub(crate) tab_stops: TabStopMap,
     pub(crate) viewport_size: Size<Pixels>,
     pub(crate) retained: crate::fast::retained::RetainedSubtrees,
+    pub(crate) direct_ascii_layouts: Vec<crate::DirectAsciiLayout>,
     caught_prepaints: Vec<CaughtPrepaint>,
     next_caught_prepaint: usize,
     hit_cache: HitCacheFast,
@@ -1939,6 +1940,7 @@ impl Frame {
             tab_stops: TabStopMap::default(),
             viewport_size: Size::default(),
             retained: crate::fast::retained::RetainedSubtrees::default(),
+            direct_ascii_layouts: Vec::new(),
             caught_prepaints: Vec::new(),
             next_caught_prepaint: 0,
             hit_cache: HitCacheFast::new(),
@@ -1972,6 +1974,7 @@ impl Frame {
         self.deferred_draws.clear();
         self.tab_stops.clear();
         crate::fast::retained::RetainedSubtrees::clear(&mut self.retained);
+        self.direct_ascii_layouts.clear();
         self.caught_prepaints.clear();
         self.next_caught_prepaint = 0;
         self.focus = None;
@@ -2498,7 +2501,7 @@ pub struct Window {
     pub(crate) sprite_atlas: Arc<dyn PlatformAtlas>,
     pub(crate) atlas_instance_id: u64,
     uploaded_images: FxHashMap<crate::ImageId, UploadedAtlasEntry>,
-    pending_atlas_sweep: bool,
+    pub(crate) pending_atlas_sweep: bool,
     pub(crate) has_deferred_atlas_drops: bool,
     atlas_sweep: AtlasSweep,
     #[cfg(test)]
@@ -2614,7 +2617,7 @@ pub struct Window {
     pub(crate) pending_input_observers: SingleSubscriberSet<AnyObserver>,
     prompt: Option<RenderablePromptHandle>,
     pub(crate) client_inset: Option<Pixels>,
-    client_corner_radii: Corners<Pixels>,
+    pub(crate) client_corner_radii: Corners<Pixels>,
     /// The hitbox that has captured the pointer, if any.
     /// While captured, mouse events route to this hitbox regardless of hit testing.
     pub(crate) captured_hitbox: Option<HitboxId>,
@@ -5686,6 +5689,19 @@ impl Window {
         if self.platform_window.prepare_frame() {
             self.refresh();
         }
+        if !cx.mode.skip_drawing() && crate::fast::layers::direct::present(self, cx) {
+            self.clean_frame = None;
+            self.rendered_frame.invalidate_hit_index();
+            self.mouse_hit_test = self.pointer_hit_test(&self.rendered_frame);
+            self.reset_cursor_style(cx);
+            self.finish_draw(
+                cx,
+                draw_start,
+                #[cfg(feature = "profiler")]
+                frame_dirty,
+            );
+            return ArenaClearNeeded::noop(&cx.element_arena);
+        }
         if !cx.mode.skip_drawing() && self.try_reuse_clean_frame(cx) {
             self.reset_cursor_style(cx);
             self.finish_draw(
@@ -5698,6 +5714,7 @@ impl Window {
         }
         self.clean_frame = None;
         let arena_scope = ElementArenaScope::enter(&cx.element_arena);
+        self.fast_layers.direct.clear();
         self.invalidate_entities();
         self.view_cache_hits.clear();
         self.view_cache_hit_log.clear();
@@ -5791,6 +5808,7 @@ impl Window {
         self.scene_animation_interval
             .set(self.rendered_frame.scene.animation_frame_interval());
         self.next_frame.clear();
+        crate::fast::layers::direct::prepare(self, cx);
         cx.sweep_unused_images(Some(self));
         let current_focus_path = self.rendered_frame.focus_path();
         let current_window_active = self.rendered_frame.window_active;
@@ -6144,6 +6162,7 @@ impl Window {
         }
         crate::fast::layers::finish_frame(self);
         if self.fast_layers.layers.len() != layers_before {
+            self.fast_layers.direct.clear();
             self.clean_frame = None;
         }
         cx.sweep_unused_images(Some(self));
@@ -7393,10 +7412,7 @@ impl Window {
     {
         self.invalidator.debug_assert_paint_or_prepaint();
         if let Some(font_size) = font_size {
-            self.text_style_stack.push(TextStyleRefinement {
-                font_size: Some(font_size),
-                ..Default::default()
-            });
+            self.text_style_stack.push_font_size(font_size);
             let result = f(self);
             self.text_style_stack.pop();
             result

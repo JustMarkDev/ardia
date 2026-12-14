@@ -6,6 +6,7 @@
 //! work stream of the plan (docs/superpowers/plans/2026-09-30-scroll-layers.md).
 
 pub(crate) mod background;
+pub(crate) mod direct;
 pub(crate) mod hover_freeze;
 pub(crate) mod input;
 pub(crate) mod invalidate;
@@ -15,6 +16,7 @@ pub(crate) mod paint;
 pub(crate) mod policy;
 pub(crate) mod record;
 pub(crate) mod reuse;
+pub(crate) mod row_paint;
 pub mod scene;
 pub(crate) mod scroll_to_bottom;
 pub mod tile_cache;
@@ -63,6 +65,8 @@ pub(crate) struct WindowLayers {
     pub(crate) window_size: Option<(crate::Size<crate::Pixels>, f32)>,
     /// The wheel event being dispatched, if any.
     pub(crate) wheel: wheel::WheelDispatch,
+    pub(crate) direct: direct::DirectScroll,
+    pub(crate) row_paint: row_paint::RowPaintCache,
     /// When the last wheel event came, for hover to be held still a while.
     pub(crate) hover_freeze: hover_freeze::HoverFreeze,
 }
@@ -84,6 +88,7 @@ impl WindowLayers {
             }
             layer.rows.collect_live_atlas_tiles(live, visited);
         }
+        self.row_paint.collect_live_atlas_tiles(live);
     }
 }
 
@@ -102,6 +107,8 @@ impl Default for WindowLayers {
             frame: 0,
             window_size: None,
             wheel: wheel::WheelDispatch::default(),
+            direct: Default::default(),
+            row_paint: Default::default(),
             hover_freeze: hover_freeze::HoverFreeze::default(),
         }
     }
@@ -164,6 +171,7 @@ pub(crate) fn finish_frame(window: &mut Window) {
     policy::drop_layers_on_resize(window);
     let layers = &mut window.fast_layers;
     let frame = layers.frame;
+    layers.row_paint.sweep(frame);
     policy::finish_frame(layers);
     layers.layers.retain(|_, layer| policy::keep(layer, frame));
     let live = &layers.layers;

@@ -2257,7 +2257,7 @@ impl Drop for PooledDivExtra {
 pub(crate) struct TextLeaf {
     pub(crate) text: SharedString,
     layout_id: LayoutId,
-    layout: Option<crate::elements::text::TextLayout>,
+    layout: crate::elements::text::TextLeafLayout,
 }
 
 impl TextLeaf {
@@ -2266,7 +2266,7 @@ impl TextLeaf {
         Self {
             text,
             layout_id: LayoutId::from(taffy::NodeId::new(0)),
-            layout: None,
+            layout: crate::elements::text::TextLeafLayout::NONE,
         }
     }
 }
@@ -2836,41 +2836,33 @@ impl Div {
     ) -> LayoutId {
         let _key = crate::fast::layout_key::push_layout_key(window, None);
         let (layout_id, text_layout) =
-            <SharedString as Element>::request_layout(&mut leaf.text, None, None, window, cx);
+            crate::elements::text::layout_text_leaf(&leaf.text, window, cx);
         crate::fast::layout_key::pop_layout_key(window);
         leaf.layout_id = layout_id;
-        leaf.layout = Some(text_layout);
+        leaf.layout = text_layout;
         layout_id
     }
 
     #[inline(always)]
     fn prepaint_text_leaf(leaf: &mut TextLeaf, window: &mut Window, cx: &mut App) {
         let bounds = window.layout_bounds(leaf.layout_id);
-        let layout = leaf
-            .layout
-            .as_mut()
-            .expect("text leaf laid out before prepaint");
         if window.is_inspector_picking(cx) {
             let _node_id = window.next_frame.dispatch_tree.push_node();
             let _hitbox_owner = window.hitbox_owners.push(None);
-            <SharedString as Element>::prepaint(
-                &mut leaf.text,
-                None,
-                None,
+            crate::elements::text::prepaint_text_leaf(
+                &leaf.text,
                 bounds,
-                layout,
+                &mut leaf.layout,
                 window,
                 cx,
             );
             drop(_hitbox_owner);
             window.next_frame.dispatch_tree.pop_node();
         } else {
-            <SharedString as Element>::prepaint(
-                &mut leaf.text,
-                None,
-                None,
+            crate::elements::text::prepaint_text_leaf(
+                &leaf.text,
                 bounds,
-                layout,
+                &mut leaf.layout,
                 window,
                 cx,
             );
@@ -2879,18 +2871,7 @@ impl Div {
 
     #[inline(always)]
     fn paint_text_leaf(leaf: &mut TextLeaf, window: &mut Window, cx: &mut App) {
-        if let Some(layout) = leaf.layout.as_mut() {
-            <SharedString as Element>::paint(
-                &mut leaf.text,
-                None,
-                None,
-                Bounds::default(),
-                layout,
-                &mut (),
-                window,
-                cx,
-            );
-        }
+        crate::elements::text::paint_text_leaf(&leaf.text, &mut leaf.layout, window, cx);
     }
 
     #[cfg_attr(feature = "stacker", stacksafe::stacksafe)]
@@ -5746,6 +5727,28 @@ impl Interactivity {
                     window.push_transform(bounds.center(), scale.unwrap_or((1., 1.)), rotation);
                 window.with_opacity(style.opacity, style.opacity_group, |window| {
                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
+                        if window.fast_layers.painting.is_some()
+                            && let Some(hitbox) = hitbox
+                            && let Some(hover) = self.hover_style.as_ref()
+                            && let Some(state) = element_state
+                                .as_ref()
+                                .and_then(|state| state.hover_state.as_ref())
+                            && self.can_cache_style(None)
+                            && style.box_shadow.is_empty()
+                            && window.element_opacity() == 1.
+                            && let Some(normal) = self
+                                .base_style
+                                .background
+                                .as_ref()
+                                .and_then(crate::Fill::color)
+                            && let Some(highlight) =
+                                hover.background.as_ref().and_then(crate::Fill::color)
+                            && **hover == StyleRefinement::default().bg(highlight)
+                        {
+                            crate::fast::layers::lists::note_hover_fill(
+                                window, hitbox, normal, highlight, state,
+                            );
+                        }
                         window.with_text_style(style.text_style().cloned(), |window| {
                             window.with_content_mask(
                                 style.overflow_mask(bounds, window.current_rem_size()),
@@ -6678,7 +6681,12 @@ impl Interactivity {
                     scroll_offset.x += delta_x;
                     if *scroll_offset != old_scroll_offset {
                         crate::fast::retained::invalidate_retained_subtrees(window, &subtrees);
-                        crate::fast::layers::invalidate::note_scrolled(window, &fast_container);
+                        crate::fast::layers::invalidate::note_scrolled(
+                            window,
+                            &fast_container,
+                            *scroll_offset,
+                            scroll_max,
+                        );
                         cx.notify(current_view);
                     }
                 }
@@ -6946,6 +6954,28 @@ pub struct InteractiveElementState {
     pub(crate) active_tooltip: Option<Rc<RefCell<Option<ActiveTooltip>>>>,
     long_press_tooltip_active: Option<Rc<Cell<bool>>>,
     drag_over_state: Option<Rc<Cell<DragOverState>>>,
+}
+
+impl InteractiveElementState {
+    pub(crate) fn only_hover(&self, state: &Rc<RefCell<ElementHoverState>>) -> bool {
+        self.hover_state
+            .as_ref()
+            .is_some_and(|held| Rc::ptr_eq(held, state))
+            && self.focus_handle.is_none()
+            && self
+                .clicked_state
+                .as_ref()
+                .is_none_or(|state| !state.borrow().is_clicked())
+            && self.hover_listener_state.is_none()
+            && self.pending_mouse_down.is_none()
+            && self.pending_keyboard_down.is_none()
+            && self.scroll_offset.is_none()
+            && self.last_scroll_viewport.is_none()
+            && self.ongoing_scroll.is_none()
+            && self.active_tooltip.is_none()
+            && self.long_press_tooltip_active.is_none()
+            && self.drag_over_state.is_none()
+    }
 }
 
 /// Whether the drag in progress was over the element, and over which of its

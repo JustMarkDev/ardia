@@ -28,6 +28,15 @@ pub(crate) fn bake(
     bake_operations(&scene.paint_operations, viewport)
 }
 
+pub(crate) fn has_primitive_in_viewport(scene: &Scene, viewport: Bounds<ScaledPixels>) -> bool {
+    scene.paint_operations.iter().any(|operation| {
+        let PaintOperation::Primitive(primitive) = operation else {
+            return false;
+        };
+        visible_bounds(primitive).intersects(&viewport)
+    })
+}
+
 /// [`bake`] over `operations`, the ones painted under the viewport.
 pub(crate) fn bake_operations(
     operations: &[PaintOperation],

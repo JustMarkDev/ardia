@@ -14,6 +14,7 @@ use std::{
     cell::{Cell, RefCell},
     hash::Hasher as _,
     mem,
+    num::NonZeroU16,
     rc::Rc,
 };
 
@@ -156,6 +157,7 @@ impl RetainedTable {
                 slot.active = false;
                 slot.node.measurement = None;
                 slot.node.measure_log = None;
+                slot.node.direct_ascii_slot = None;
                 free.push(idx);
                 false
             }
@@ -493,6 +495,7 @@ struct RetainedNode {
     /// moved is laid out again as the list prepaints the row, outside the
     /// row's own layout, and its nodes are still the row's.
     lingers: bool,
+    direct_ascii_slot: Option<NonZeroU16>,
 }
 
 /// The measurements Taffy took of one measured node since the node was last
@@ -634,6 +637,379 @@ const FAST_FINGERPRINT_SALT: u64 = 0x517C_C1B7_2722_0A95;
 struct CarriedMeasureCell<S, M> {
     inner: RefCell<(S, M)>,
     log: MeasureLog,
+}
+
+const DIRECT_ASCII_SLOT_CAPACITY: usize = 1024;
+const DIRECT_ASCII_SLOT_INIT_CAPACITY: usize = 256;
+
+struct DirectAsciiSlotEntry {
+    inputs: crate::DirectAsciiMeasureInputs,
+    log: MeasureLog,
+}
+
+#[derive(Default)]
+struct DirectAsciiSlotSlab {
+    entries: Vec<Option<DirectAsciiSlotEntry>>,
+    free: Vec<u16>,
+}
+
+thread_local! {
+    static DIRECT_ASCII_SLOTS: RefCell<DirectAsciiSlotSlab> =
+        RefCell::new(DirectAsciiSlotSlab::default());
+}
+
+struct DirectAsciiSlotGuard<const SLOT: usize>;
+
+impl<const SLOT: usize> DirectAsciiSlotGuard<SLOT> {
+    #[inline(always)]
+    fn touch(&self) {}
+}
+
+impl<const SLOT: usize> Drop for DirectAsciiSlotGuard<SLOT> {
+    #[inline]
+    fn drop(&mut self) {
+        release_direct_ascii_slot(SLOT as u16);
+    }
+}
+
+const _: () = assert!(mem::size_of::<DirectAsciiSlotGuard<0>>() == 0);
+
+fn alloc_direct_ascii_slot(
+    inputs: crate::DirectAsciiMeasureInputs,
+) -> Result<u16, crate::DirectAsciiMeasureInputs> {
+    DIRECT_ASCII_SLOTS.with(|cell| {
+        let mut slab = cell.borrow_mut();
+        if let Some(slot) = slab.free.pop() {
+            slab.entries[slot as usize] = Some(DirectAsciiSlotEntry {
+                inputs,
+                log: MeasureLog::default(),
+            });
+            return Ok(slot);
+        }
+        if slab.entries.len() >= DIRECT_ASCII_SLOT_CAPACITY {
+            return Err(inputs);
+        }
+        if slab.entries.is_empty() {
+            slab.entries.reserve(DIRECT_ASCII_SLOT_INIT_CAPACITY);
+            slab.free.reserve(DIRECT_ASCII_SLOT_CAPACITY);
+        }
+        let slot = slab.entries.len() as u16;
+        slab.entries.push(Some(DirectAsciiSlotEntry {
+            inputs,
+            log: MeasureLog::default(),
+        }));
+        Ok(slot)
+    })
+}
+
+fn release_direct_ascii_slot(slot: u16) {
+    let dropped = DIRECT_ASCII_SLOTS
+        .try_with(|cell| {
+            let mut slab = cell.borrow_mut();
+            let entry = slab.entries.get_mut(slot as usize).and_then(Option::take);
+            if entry.is_some() {
+                slab.free.push(slot);
+            }
+            entry
+        })
+        .ok()
+        .flatten();
+    drop(dropped);
+}
+
+#[inline]
+fn direct_ascii_slot_matches_fields(
+    slot: usize,
+    text: &crate::SharedString,
+    white_space: crate::WhiteSpace,
+    font_id: crate::FontId,
+    font_size: Pixels,
+    line_height: Pixels,
+    font_generation: usize,
+) -> bool {
+    DIRECT_ASCII_SLOTS.with(|cell| {
+        cell.borrow()
+            .entries
+            .get(slot)
+            .and_then(Option::as_ref)
+            .is_some_and(|entry| {
+                crate::direct_ascii_fields_match(
+                    text,
+                    white_space,
+                    font_id,
+                    font_size,
+                    line_height,
+                    font_generation,
+                    &entry.inputs,
+                )
+            })
+    })
+}
+
+#[inline]
+fn direct_ascii_slot_matches(slot: usize, inputs: &crate::DirectAsciiMeasureInputs) -> bool {
+    DIRECT_ASCII_SLOTS.with(|cell| {
+        cell.borrow()
+            .entries
+            .get(slot)
+            .and_then(Option::as_ref)
+            .is_some_and(|entry| crate::direct_ascii_inputs_match(inputs, &entry.inputs))
+    })
+}
+
+fn update_direct_ascii_slot(slot: usize, inputs: crate::DirectAsciiMeasureInputs, clear_log: bool) {
+    let old = DIRECT_ASCII_SLOTS.with(|cell| {
+        let mut slab = cell.borrow_mut();
+        let entry = slab.entries[slot]
+            .as_mut()
+            .expect("live direct ascii measure slot");
+        if clear_log {
+            entry.log.clear();
+        }
+        mem::replace(&mut entry.inputs, inputs)
+    });
+    drop(old);
+}
+
+fn replays_direct_ascii_slot(
+    slot: usize,
+    inputs: &crate::DirectAsciiMeasureInputs,
+    stats: &mut LayoutStats,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let entries: SmallVec<[MeasureLogEntry; 4]> = DIRECT_ASCII_SLOTS.with(|cell| {
+        let slab = cell.borrow();
+        let Some(entry) = slab.entries.get(slot).and_then(Option::as_ref) else {
+            return SmallVec::new();
+        };
+        if entry.log.overflowed.get() {
+            return SmallVec::new();
+        }
+        entry.log.entries.borrow().clone()
+    });
+    !entries.is_empty()
+        && entries.iter().all(|&(known, available, size)| {
+            stats.measure_calls += 1;
+            crate::measure_direct_ascii(inputs, known, available, window, cx) == size
+        })
+}
+
+fn measure_direct_ascii_slot(
+    slot: usize,
+    known: Size<Option<Pixels>>,
+    available: Size<AvailableSpace>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Size<Pixels> {
+    let inputs = DIRECT_ASCII_SLOTS.with(|cell| {
+        cell.borrow().entries[slot]
+            .as_ref()
+            .expect("live direct ascii measure slot")
+            .inputs
+            .clone()
+    });
+    let size = crate::measure_direct_ascii(&inputs, known, available, window, cx);
+    DIRECT_ASCII_SLOTS.with(|cell| {
+        if let Some(entry) = cell.borrow().entries.get(slot).and_then(Option::as_ref) {
+            entry.log.record(known, available, size);
+        }
+    });
+    size
+}
+
+fn make_direct_ascii_slot_fn<const SLOT: usize>() -> Box<MeasureFn> {
+    let guard = DirectAsciiSlotGuard::<SLOT>;
+    let closure = move |known, available, window: &mut Window, cx: &mut App| {
+        guard.touch();
+        measure_direct_ascii_slot(SLOT, known, available, window, cx)
+    };
+    debug_assert_eq!(mem::size_of_val(&closure), 0);
+    Box::new(closure)
+}
+
+macro_rules! direct_ascii_slot_row {
+    ($base:expr) => {
+        [
+            make_direct_ascii_slot_fn::<{ $base }>,
+            make_direct_ascii_slot_fn::<{ $base + 1 }>,
+            make_direct_ascii_slot_fn::<{ $base + 2 }>,
+            make_direct_ascii_slot_fn::<{ $base + 3 }>,
+            make_direct_ascii_slot_fn::<{ $base + 4 }>,
+            make_direct_ascii_slot_fn::<{ $base + 5 }>,
+            make_direct_ascii_slot_fn::<{ $base + 6 }>,
+            make_direct_ascii_slot_fn::<{ $base + 7 }>,
+            make_direct_ascii_slot_fn::<{ $base + 8 }>,
+            make_direct_ascii_slot_fn::<{ $base + 9 }>,
+            make_direct_ascii_slot_fn::<{ $base + 10 }>,
+            make_direct_ascii_slot_fn::<{ $base + 11 }>,
+            make_direct_ascii_slot_fn::<{ $base + 12 }>,
+            make_direct_ascii_slot_fn::<{ $base + 13 }>,
+            make_direct_ascii_slot_fn::<{ $base + 14 }>,
+            make_direct_ascii_slot_fn::<{ $base + 15 }>,
+        ]
+    };
+}
+
+macro_rules! direct_ascii_slot_table {
+    ($($row:expr),* $(,)?) => {
+        [$(direct_ascii_slot_row!($row * 16)),*]
+    };
+}
+
+static DIRECT_ASCII_SLOT_MAKERS: [[fn() -> Box<MeasureFn>; 16]; 64] = direct_ascii_slot_table!(
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+    26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
+    50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
+);
+
+#[inline]
+fn make_direct_ascii_slot_context(slot: u16) -> crate::taffy::NodeContext {
+    let idx = slot as usize;
+    let boxed = DIRECT_ASCII_SLOT_MAKERS[idx >> 4][idx & 15]();
+    #[cfg(feature = "stacker")]
+    let boxed = crate::taffy::StackSafe::new(boxed);
+    boxed
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn request_direct_ascii_layout(
+    window: &mut Window,
+    text: &crate::SharedString,
+    text_style: &Rc<crate::TextStyle>,
+    font_id: crate::FontId,
+    font_size: Pixels,
+    line_height: Pixels,
+    font_generation: usize,
+    cx: &mut App,
+) -> LayoutId {
+    window.invalidator.debug_assert_prepaint();
+    let rem_size = window.current_rem_size();
+    let scale_factor = window.scale_factor();
+    let key = crate::fast::layout_key::layout_key(window);
+    let engine = window.layout_engine.as_mut().unwrap();
+    engine.requested_this_frame += 1;
+    let style_fingerprint = match engine.retention.default_fingerprint {
+        Some((rem, scale, fingerprint)) if rem == rem_size && scale == scale_factor => fingerprint,
+        _ => {
+            let fingerprint = layout_fingerprint(&Style::default(), rem_size, scale_factor);
+            engine.retention.default_fingerprint = Some((rem_size, scale_factor, fingerprint));
+            fingerprint
+        }
+    };
+    let mut slow_reuse = None;
+    if let Some(k) = key {
+        let frame = engine.retention.frame;
+        if let Some(node) = engine.retention.retained.get_mut(&k)
+            && node.claimed_in_frame != frame
+            && node.measured
+            && node.style_fingerprint == style_fingerprint
+        {
+            if let Some(slot_nz) = node.direct_ascii_slot {
+                let slot = (slot_nz.get() - 1) as usize;
+                if direct_ascii_slot_matches_fields(
+                    slot,
+                    text,
+                    text_style.white_space,
+                    font_id,
+                    font_size,
+                    line_height,
+                    font_generation,
+                ) && engine.taffy.has_context(node.id.into())
+                {
+                    let last_claimed = node.claimed_in_frame;
+                    let id = node.id;
+                    node.claimed_in_frame = frame;
+                    node.lingers |= engine.retention.list_rows > 0;
+                    engine.retention.claimed_this_frame += 1;
+                    engine.retention.stats.nodes_reused += 1;
+                    engine.retention.stats.measurements_kept += 1;
+                    if engine.retention.open_key_recordings > 0 {
+                        engine.retention.claimed_key_log.push(k);
+                    }
+                    if last_claimed.saturating_add(1) < frame {
+                        engine.retention.carried_leaves.push(id.into());
+                    }
+                    return id;
+                }
+                slow_reuse = Some((k, slot, node.claimed_in_frame));
+            } else if node.measurement.is_some() {
+                engine.requested_this_frame -= 1;
+                let inputs = crate::DirectAsciiMeasureInputs {
+                    text: text.clone(),
+                    text_style: text_style.clone(),
+                    font_id,
+                    font_size,
+                    line_height,
+                    font_generation,
+                };
+                return window.request_carried_measured_layout(
+                    inputs,
+                    crate::adopt_direct_ascii,
+                    crate::forget_direct_ascii,
+                    crate::measure_direct_ascii,
+                    cx,
+                );
+            }
+        }
+    }
+    request_direct_ascii_layout_slow(
+        window,
+        key,
+        slow_reuse,
+        style_fingerprint,
+        rem_size,
+        scale_factor,
+        text,
+        text_style,
+        font_id,
+        font_size,
+        line_height,
+        font_generation,
+        cx,
+    )
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn request_direct_ascii_layout_slow(
+    window: &mut Window,
+    key: Option<u64>,
+    slow_reuse: Option<(u64, usize, u64)>,
+    style_fingerprint: u64,
+    rem_size: Pixels,
+    scale_factor: f32,
+    text: &crate::SharedString,
+    text_style: &Rc<crate::TextStyle>,
+    font_id: crate::FontId,
+    font_size: Pixels,
+    line_height: Pixels,
+    font_generation: usize,
+    cx: &mut App,
+) -> LayoutId {
+    let inputs = crate::DirectAsciiMeasureInputs {
+        text: text.clone(),
+        text_style: text_style.clone(),
+        font_id,
+        font_size,
+        line_height,
+        font_generation,
+    };
+    let mut layout_engine = window.layout_engine.take().unwrap();
+    let id = layout_engine.request_retained_direct_ascii_layout_slow(
+        key,
+        slow_reuse,
+        style_fingerprint,
+        rem_size,
+        scale_factor,
+        inputs,
+        window,
+        cx,
+    );
+    window.layout_engine = Some(layout_engine);
+    id
 }
 
 impl TaffyLayoutEngine {
@@ -892,6 +1268,7 @@ impl TaffyLayoutEngine {
                 measurement: None,
                 measure_log,
                 lingers: retention.list_rows > 0,
+                direct_ascii_slot: None,
             },
         );
         retention.claimed_this_frame += 1;
@@ -1311,6 +1688,7 @@ impl TaffyLayoutEngine {
                 node.measured = true;
                 node.measurement = Some(memo);
                 node.measure_log = None;
+                node.direct_ascii_slot = None;
                 let change = TaffyLayoutEngine::requested_style_change(
                     node,
                     &default_style,
@@ -1320,6 +1698,7 @@ impl TaffyLayoutEngine {
                 self.apply_requested_style(change, id, &default_style, rem_size, scale_factor);
                 self.apply_children(id, &[]);
                 self.retention.remeasures += 1;
+                self.retention.layout_changes += 1;
                 if let Some(context) = self.taffy.get_node_context_mut(id.into()) {
                     *context = boxed;
                 } else {
@@ -1348,6 +1727,178 @@ impl TaffyLayoutEngine {
                 {
                     node.measured = true;
                     node.measurement = Some(memo);
+                }
+                id
+            }
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn request_retained_direct_ascii_layout_slow(
+        &mut self,
+        key: Option<u64>,
+        mut slow_reuse: Option<(u64, usize, u64)>,
+        style_fingerprint: u64,
+        rem_size: Pixels,
+        scale_factor: f32,
+        inputs: crate::DirectAsciiMeasureInputs,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> LayoutId {
+        let frame = self.retention.frame;
+        let mut resolved_key = key;
+        if let Some(k) = key {
+            if slow_reuse.is_none()
+                && let Some(node) = self.retention.retained.get(&k)
+                && node.claimed_in_frame == frame
+            {
+                let alt = k ^ DUPLICATE_KEY_SALT;
+                if let Some(alt_node) = self.retention.retained.get_mut(&alt) {
+                    if alt_node.claimed_in_frame != frame {
+                        resolved_key = Some(alt);
+                        if alt_node.measured && alt_node.style_fingerprint == style_fingerprint {
+                            if let Some(slot_nz) = alt_node.direct_ascii_slot {
+                                let slot = (slot_nz.get() - 1) as usize;
+                                if direct_ascii_slot_matches(slot, &inputs)
+                                    && self.taffy.has_context(alt_node.id.into())
+                                {
+                                    let last_claimed = alt_node.claimed_in_frame;
+                                    let id = alt_node.id;
+                                    alt_node.claimed_in_frame = frame;
+                                    alt_node.lingers |= self.retention.list_rows > 0;
+                                    self.retention.claimed_this_frame += 1;
+                                    self.retention.stats.nodes_reused += 1;
+                                    self.retention.stats.measurements_kept += 1;
+                                    if self.retention.open_key_recordings > 0 {
+                                        self.retention.claimed_key_log.push(alt);
+                                    }
+                                    if last_claimed.saturating_add(1) < frame {
+                                        self.retention.carried_leaves.push(id.into());
+                                    }
+                                    return id;
+                                }
+                                slow_reuse = Some((alt, slot, alt_node.claimed_in_frame));
+                            } else if alt_node.measurement.is_some() {
+                                return self.request_retained_carried_measured_layout_slow(
+                                    key,
+                                    None,
+                                    style_fingerprint,
+                                    rem_size,
+                                    scale_factor,
+                                    inputs,
+                                    Some(crate::adopt_direct_ascii),
+                                    crate::forget_direct_ascii,
+                                    crate::measure_direct_ascii,
+                                    window,
+                                    cx,
+                                );
+                            }
+                        }
+                    } else {
+                        resolved_key = None;
+                    }
+                } else {
+                    resolved_key = Some(alt);
+                }
+            }
+            if let Some((k, slot, last_claimed)) = slow_reuse {
+                let kept =
+                    replays_direct_ascii_slot(slot, &inputs, &mut self.retention.stats, window, cx);
+                if kept {
+                    self.retention.stats.measurements_replayed += 1;
+                }
+                if let Claim::Reused(_, node) = self.claim(Some(k))
+                    && let id = node.id
+                    && self.taffy.has_context(id.into())
+                {
+                    if kept {
+                        if last_claimed.saturating_add(1) < frame {
+                            self.retention.carried_leaves.push(id.into());
+                        }
+                        update_direct_ascii_slot(slot, inputs, false);
+                        return id;
+                    }
+                    update_direct_ascii_slot(slot, inputs, true);
+                    self.apply_children(id, &[]);
+                    self.retention.stats.measure_rebinds += 1;
+                    self.retention.remeasures += 1;
+                    self.retention.layout_changes += 1;
+                    self.taffy.mark_dirty(id.into()).expect(EXPECT_MESSAGE);
+                    return id;
+                }
+            }
+        }
+
+        let slot = match alloc_direct_ascii_slot(inputs) {
+            Ok(slot) => slot,
+            Err(inputs) => {
+                return self.request_retained_carried_measured_layout_slow(
+                    key,
+                    None,
+                    style_fingerprint,
+                    rem_size,
+                    scale_factor,
+                    inputs,
+                    Some(crate::adopt_direct_ascii),
+                    crate::forget_direct_ascii,
+                    crate::measure_direct_ascii,
+                    window,
+                    cx,
+                );
+            }
+        };
+        let boxed = make_direct_ascii_slot_context(slot);
+        let slot_nz = NonZeroU16::new(slot + 1);
+
+        self.retention.stats.measure_rebinds += 1;
+        let default_style = Style::default();
+        match self.claim(resolved_key) {
+            Claim::Reused(claimed_key, node) => {
+                let id = node.id;
+                node.measured = true;
+                node.measurement = None;
+                node.measure_log = None;
+                node.direct_ascii_slot = slot_nz;
+                let change = TaffyLayoutEngine::requested_style_change(
+                    node,
+                    &default_style,
+                    rem_size,
+                    scale_factor,
+                );
+                self.apply_requested_style(change, id, &default_style, rem_size, scale_factor);
+                self.apply_children(id, &[]);
+                self.retention.remeasures += 1;
+                self.retention.layout_changes += 1;
+                if let Some(context) = self.taffy.get_node_context_mut(id.into()) {
+                    *context = boxed;
+                } else {
+                    self.taffy
+                        .set_node_context(id.into(), Some(boxed))
+                        .expect(EXPECT_MESSAGE);
+                }
+                self.taffy.mark_dirty(id.into()).expect(EXPECT_MESSAGE);
+                let _ = claimed_key;
+                id
+            }
+            claim => {
+                let retain_key = match claim {
+                    Claim::Vacant(k) => Some(k),
+                    _ => None,
+                };
+                let (taffy_style, uses_rems) =
+                    converted_to_taffy(&default_style, rem_size, scale_factor);
+                self.retention.stats.nodes_created += 1;
+                self.retention.layout_changes += 1;
+                let id: LayoutId = self.taffy.new_leaf(taffy_style, Some(boxed)).into();
+                self.retain(retain_key, id, None, style_fingerprint, uses_rems);
+                if let Some(node) =
+                    retain_key.and_then(|k| self.retention.retained.get_mut_by_key(&k))
+                    && node.id == id
+                {
+                    node.measured = true;
+                    node.direct_ascii_slot = slot_nz;
                 }
                 id
             }
@@ -1610,6 +2161,7 @@ fn request_retained_fast_layout_slow(
                     node.measured = false;
                     node.measurement = None;
                     node.measure_log = None;
+                    node.direct_ascii_slot = None;
                 }
                 if node.style_fingerprint == fingerprint {
                     if node.uses_rems {
@@ -1644,6 +2196,7 @@ fn request_retained_fast_layout_slow(
                         alt_node.measured = false;
                         alt_node.measurement = None;
                         alt_node.measure_log = None;
+                        alt_node.direct_ascii_slot = None;
                     }
                     if alt_node.style_fingerprint == fingerprint {
                         if alt_node.uses_rems {
@@ -1746,6 +2299,7 @@ pub(crate) fn request_retained_layout(
                 node.measured = false;
                 node.measurement = None;
                 node.measure_log = None;
+                node.direct_ascii_slot = None;
             }
             engine.apply_requested_style(change, id, style, rem_size, scale_factor);
             engine.apply_children(id, children);
@@ -1889,6 +2443,7 @@ where
             node.measured = true;
             node.measurement = Some(memo);
             node.measure_log = Some(log);
+            node.direct_ascii_slot = None;
             TaffyLayoutEngine::requested_style_change(node, style, rem_size, scale_factor)
         };
         engine.apply_requested_style(change, id, style, rem_size, scale_factor);
@@ -1998,6 +2553,7 @@ fn request_measured_node(
             node.measured = true;
             node.measurement = None;
             node.measure_log = Some(log);
+            node.direct_ascii_slot = None;
             (
                 node.id,
                 TaffyLayoutEngine::requested_style_change(node, style, rem_size, scale_factor),
@@ -2437,5 +2993,58 @@ mod tests {
             layout_fingerprint(&in_rems, rem_size, scale_factor),
             layout_fingerprint(&in_rems, rem_size, 1.)
         );
+    }
+
+    #[test]
+    fn direct_ascii_slot_slab_recycles_on_drop_and_handles_capacity() {
+        use super::{
+            DIRECT_ASCII_SLOT_CAPACITY, alloc_direct_ascii_slot, direct_ascii_slot_matches_fields,
+            make_direct_ascii_slot_context,
+        };
+        use std::rc::Rc;
+
+        let style = Rc::new(crate::TextStyle::default());
+        let make_inputs = |n: usize| crate::DirectAsciiMeasureInputs {
+            text: crate::SharedString::from(format!("row-{n}")),
+            text_style: style.clone(),
+            font_id: crate::FontId(1),
+            font_size: px(14.),
+            line_height: px(20.),
+            font_generation: 1,
+        };
+        let mut contexts = Vec::with_capacity(DIRECT_ASCII_SLOT_CAPACITY);
+        let mut slots = Vec::with_capacity(DIRECT_ASCII_SLOT_CAPACITY);
+        for i in 0..DIRECT_ASCII_SLOT_CAPACITY {
+            let slot = alloc_direct_ascii_slot(make_inputs(i))
+                .ok()
+                .expect("slot within capacity");
+            assert!(direct_ascii_slot_matches_fields(
+                slot as usize,
+                &crate::SharedString::from(format!("row-{i}")),
+                style.white_space,
+                crate::FontId(1),
+                px(14.),
+                px(20.),
+                1,
+            ));
+            contexts.push(make_direct_ascii_slot_context(slot));
+            slots.push(slot);
+        }
+        assert!(alloc_direct_ascii_slot(make_inputs(DIRECT_ASCII_SLOT_CAPACITY)).is_err());
+
+        let released_slot = slots.pop().unwrap();
+        contexts.pop();
+        let reused_slot = alloc_direct_ascii_slot(make_inputs(9999))
+            .ok()
+            .expect("released slot is reusable");
+        assert_eq!(reused_slot, released_slot);
+        contexts.push(make_direct_ascii_slot_context(reused_slot));
+        drop(contexts);
+
+        let after_drop_all = alloc_direct_ascii_slot(make_inputs(0))
+            .ok()
+            .expect("all slots freed");
+        let guard = make_direct_ascii_slot_context(after_drop_all);
+        drop(guard);
     }
 }

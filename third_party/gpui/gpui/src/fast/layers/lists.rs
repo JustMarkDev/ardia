@@ -88,6 +88,13 @@ fn list_layers_active(window: &Window, cx: &App) -> bool {
 /// them.
 #[derive(Default)]
 pub(crate) struct LayerRows {
+    pub(crate) uniform: Option<(Pixels, usize)>,
+    pub(crate) tracked: bool,
+    pub(super) overscan_primed: bool,
+    has_row_hitboxes_or_hovers: bool,
+    paint_scene: Option<Box<Scene>>,
+    carried: Vec<usize>,
+    paint_reads: FxHashMap<usize, Rc<[EntityId]>>,
     /// Whether the layer is a list's, which a scroll extends by the rows it
     /// uncovers instead of painting it again.
     pub(crate) list: bool,
@@ -152,6 +159,8 @@ impl LayerRows {
         self.rows.clear();
         self.added_since_repaint = 0;
         self.last_translation = None;
+        self.overscan_primed = false;
+        self.has_row_hitboxes_or_hovers = false;
     }
 
     /// Whether the rows the layer holds, `needed` of them from now on, are
@@ -271,6 +280,7 @@ struct Row {
     hitboxes: Vec<Hitbox>,
     /// The hovers the row was painted by.
     hovers: Vec<(HitboxId, bool)>,
+    hover_fill: Option<HoverFill>,
     /// What prepainting the row added to the frame last drawn.
     prepaint: Range<PrepaintStateIndex>,
     /// What painting the row added to the frame last drawn, the scene aside.
@@ -456,7 +466,7 @@ struct PaintState {
     /// then swapped out for.
     swapped: bool,
     /// The frame's scene, swapped out for the layer's.
-    scene: Scene,
+    scene: Option<Box<Scene>>,
     /// Where the rows' paint records begin in the frame, those carried
     /// included.
     records_start: PaintIndex,
@@ -467,11 +477,13 @@ struct PaintState {
     current: Option<usize>,
     /// What each row painted into the layer's scene.
     spans: Vec<RowPaint>,
+    hover_fill: Option<HoverFill>,
 }
 
 /// What painting a row into the layer drew and added to the frame.
 struct RowPaint {
     row: usize,
+    hover_fill: Option<HoverFill>,
     /// The row's operations in the layer's scene.
     operations: Range<usize>,
     paint: Range<PaintIndex>,
@@ -486,6 +498,13 @@ struct RowPaint {
 /// What a `uniform_list` does with its rows this frame: nothing new, or
 /// render the plan's rows into its layer.
 pub(crate) struct Rows(Option<RowPlan>);
+
+impl Rows {
+    #[inline]
+    pub(crate) fn is_active(&self) -> bool {
+        self.0.is_some()
+    }
+}
 
 /// The rows `visible` and `overscan` rows on each side, of `item_count`.
 fn needed_rows(visible: &Range<usize>, overscan: usize, item_count: usize) -> Range<usize> {
@@ -644,7 +663,14 @@ fn sort_rows(
         Some((_, before)) => before
             .clone()
             .filter(|ix| !visible.contains(ix))
-            .filter(|ix| rows.rows.get(ix).is_none_or(|row| row.has_states))
+            .filter(|ix| {
+                rows.rows.get(ix).is_none_or(|row| {
+                    row.has_states
+                        && !row.trivial_states(&window.rendered_frame)
+                        && !(window.rendered_frame.scene.fast_rounded_clip.compiled
+                            && row.only_hover_state(&window.rendered_frame))
+                })
+            })
             .collect(),
         None => BTreeSet::new(),
     };
@@ -780,12 +806,12 @@ fn foretold_hit_test(
     }
     for row in rows.values().rev() {
         let delta = row.delta(translation, scale_factor);
-        for hitbox in input::LayerInput::hitboxes_at(&row.hitboxes, delta, viewport)
-            .collect::<SmallVec<[Hitbox; 4]>>()
-            .iter()
-            .rev()
-        {
-            hit.visit(hitbox, position);
+        for source in row.hitboxes.iter().rev() {
+            for hitbox in
+                input::LayerInput::hitboxes_at(std::slice::from_ref(source), delta, viewport)
+            {
+                hit.visit(&hitbox, position);
+            }
         }
     }
     for hitbox in hitboxes[..rows_at.start].iter().rev() {
@@ -892,9 +918,10 @@ pub(crate) fn begin_uniform_list(
     let decision = policy::decide(window, cx, id, padded_bounds, content_size, scroll_offset);
     let decision = input::decide(window, id, decision);
     if decision == Decision::Bypass {
-        let frame = window.fast_layers.frame;
-        if let Some(layer) = window.fast_layers.layers.get_mut(id) {
-            layer.rows.visible = Some((frame, visible.clone()));
+        if !window.fast_layers.layers.is_empty()
+            && let Some(layer) = window.fast_layers.layers.get_mut(id)
+        {
+            layer.rows.visible = Some((window.fast_layers.frame, visible.clone()));
         }
         return Rows(None);
     }
@@ -903,6 +930,8 @@ pub(crate) fn begin_uniform_list(
         .max(1.) as usize;
     let needed = needed_rows(visible, overscan, item_count);
     let layer = paint::layer_mut(window, id);
+    layer.rows.uniform = None;
+    layer.rows.tracked = false;
     let extends = decision == Decision::Composite
         && layer.rows.list
         && !layer.rows.due_for_repaint(&needed)
@@ -950,7 +979,8 @@ pub(crate) fn begin_uniform_list(
     let (retain, carried) = match mode {
         Mode::Extend => {
             let retain = retained_rows(&unrendered, &needed);
-            let carried = unrendered.range(retain.clone()).copied().collect();
+            let mut carried = mem::take(&mut paint::layer_mut(window, id).rows.carried);
+            carried.extend(unrendered.range(retain.clone()).copied());
             (retain, carried)
         }
         Mode::Repaint => (needed.clone(), Vec::new()),
@@ -1158,11 +1188,11 @@ fn carry_prepaint_rows(window: &mut Window, id: &GlobalElementId) {
     let Some(layer) = window.fast_layers.layers.get_mut(id) else {
         return;
     };
-    let Some(frame) = layer.rows.frame.as_ref() else {
+    let Some(frame) = layer.rows.frame.as_mut() else {
         return;
     };
-    let carried = frame.carried.clone();
-    let leaving = frame.leaving.clone();
+    let carried = mem::take(&mut frame.carried);
+    let leaving = mem::take(&mut frame.leaving);
     let (translation, viewport) = (frame.translation, frame.viewport);
     // A tooltip shows where its element was when it was requested; a scroll
     // hides tooltips (spec §7, rule 5).
@@ -1201,6 +1231,10 @@ fn carry_prepaint_rows(window: &mut Window, id: &GlobalElementId) {
     window.finish_recording_claimed_layout_keys(log_end);
     if let Some(layer) = window.fast_layers.layers.get_mut(id) {
         layer.rows.rows = rows;
+        if let Some(frame) = layer.rows.frame.as_mut() {
+            frame.carried = carried;
+            frame.leaving = leaving;
+        }
         if let Some((_, mark)) = layer
             .rows
             .frame
@@ -1219,14 +1253,14 @@ fn carry_paint_rows(window: &mut Window, id: &GlobalElementId) {
     let Some(layer) = window.fast_layers.layers.get_mut(id) else {
         return;
     };
-    let Some(frame) = layer.rows.frame.as_ref() else {
+    let Some(frame) = layer.rows.frame.as_mut() else {
         return;
     };
     if frame.carried.is_empty() {
         return;
     }
-    let carried = frame.carried.clone();
-    let leaving = frame.leaving.clone();
+    let carried = mem::take(&mut frame.carried);
+    let leaving = mem::take(&mut frame.leaving);
     let (translation, viewport) = (frame.translation, frame.viewport);
     let last_translation = layer.rows.last_translation;
     let mut rows = mem::take(&mut layer.rows.rows);
@@ -1249,6 +1283,10 @@ fn carry_paint_rows(window: &mut Window, id: &GlobalElementId) {
     }
     if let Some(layer) = window.fast_layers.layers.get_mut(id) {
         layer.rows.rows = rows;
+        if let Some(frame) = layer.rows.frame.as_mut() {
+            frame.carried = carried;
+            frame.leaving = leaving;
+        }
     }
 }
 
@@ -1256,10 +1294,10 @@ fn carry_paint_rows(window: &mut Window, id: &GlobalElementId) {
 /// nested views and scroll containers to tell.
 fn marker(id: &GlobalElementId, frame: &RowsFrame) -> Painting {
     Painting {
+        rounded: false,
         id: id.clone(),
         viewport: frame.viewport,
         painted_region: frame.painted_region,
-        scene: Scene::default(),
         scroll_offset: frame.scroll_offset,
         translation: frame.translation,
         prepaint_range: frame.prepaint_start.clone()..frame.prepaint_start.clone(),
@@ -1277,39 +1315,42 @@ fn marker(id: &GlobalElementId, frame: &RowsFrame) -> Painting {
 /// Renders the rows a uniform list renders this frame with `render`: those
 /// it shows, `visible`, on today's path, and the rows its layer lacks
 /// otherwise, in order.
-pub(crate) fn render_rows(
+pub(crate) fn render_rows_into<O>(
     rows: &Rows,
     visible: Range<usize>,
-    mut render: impl FnMut(Range<usize>) -> SmallVec<[AnyElement; 64]>,
-) -> SmallVec<[AnyElement; 64]> {
+    out: &mut O,
+    mut render: impl FnMut(Range<usize>, &mut O),
+) {
     let Some(plan) = &rows.0 else {
-        return render(visible);
+        render(visible, out);
+        return;
     };
-    let mut items = SmallVec::new();
     for run in &plan.render {
-        items.extend(render(run.clone()));
+        render(run.clone(), out);
     }
-    items
 }
 
-/// The indices of the rows [`render_rows`] rendered, in order.
 pub(crate) fn row_indices(rows: &Rows, visible: Range<usize>) -> RowIndices {
     match &rows.0 {
         None => RowIndices::Visible(visible),
-        Some(plan) => RowIndices::Planned(
-            plan.render
-                .iter()
-                .flat_map(|run| run.clone())
-                .collect::<Vec<_>>()
-                .into_iter(),
-        ),
+        Some(plan) => {
+            let mut ranges: SmallVec<[Range<usize>; 2]> = SmallVec::new();
+            for run in &plan.render {
+                if !run.is_empty() {
+                    ranges.push(run.clone());
+                }
+            }
+            RowIndices::Planned { ranges, index: 0 }
+        }
     }
 }
 
-/// See [`row_indices`].
 pub(crate) enum RowIndices {
     Visible(Range<usize>),
-    Planned(std::vec::IntoIter<usize>),
+    Planned {
+        ranges: SmallVec<[Range<usize>; 2]>,
+        index: usize,
+    },
 }
 
 impl Iterator for RowIndices {
@@ -1318,7 +1359,15 @@ impl Iterator for RowIndices {
     fn next(&mut self) -> Option<usize> {
         match self {
             RowIndices::Visible(range) => range.next(),
-            RowIndices::Planned(rows) => rows.next(),
+            RowIndices::Planned { ranges, index } => {
+                while *index < ranges.len() {
+                    if let Some(next) = ranges[*index].next() {
+                        return Some(next);
+                    }
+                    *index += 1;
+                }
+                None
+            }
         }
     }
 }
@@ -1726,13 +1775,14 @@ fn frame_mut<'a>(window: &'a mut Window, id: &GlobalElementId) -> Option<&'a mut
 
 /// The id a `list` whose state `version` counts changes of has: the id of
 /// the elements around it, and its state.
-fn list_id(window: &Window, version: &StateVersion) -> GlobalElementId {
-    let mut path: Vec<ElementId> = window.element_id_stack.to_vec();
-    path.push(ElementId::NamedInteger(
+fn list_id(window: &mut Window, version: &StateVersion) -> GlobalElementId {
+    window.element_id_stack.push(ElementId::NamedInteger(
         LIST_ID_NAME.into(),
         version.id() as u64,
     ));
-    GlobalElementId::new(&path)
+    let id = crate::fast::global_id::current(window);
+    window.element_id_stack.pop();
+    id
 }
 
 /// What the ids of the elements and views inside the scroll container `id`
@@ -2536,18 +2586,28 @@ pub(crate) fn begin_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Gl
     let mut state = PaintState {
         background,
         swapped: background.is_some(),
-        scene: Scene::default(),
+        scene: has_rows.then(|| {
+            paint::layer_mut(window, id)
+                .rows
+                .paint_scene
+                .take()
+                .unwrap_or_default()
+        }),
         records_start: window.paint_index(),
         recording: None,
         reads_start: 0,
         current: None,
         spans: Vec::new(),
+        hover_fill: None,
     };
     if state.swapped {
         window
             .content_mask_stack
             .push(ContentMask { bounds: region });
-        mem::swap(&mut window.next_frame.scene, &mut state.scene);
+        mem::swap(
+            &mut window.next_frame.scene,
+            state.scene.as_deref_mut().expect("painting rows"),
+        );
         state.recording = Some(cx.begin_recording_dependencies());
         state.reads_start = reads_len();
     }
@@ -2666,6 +2726,7 @@ pub(crate) fn paint_row(
     if let Some(paint) = frame_mut(window, &id).and_then(|frame| frame.paint.as_mut()) {
         paint.spans.push(RowPaint {
             row,
+            hover_fill: paint.hover_fill.take(),
             operations: start..end,
             paint: paint_start..paint_end,
             hovers,
@@ -2688,7 +2749,10 @@ fn swap_scenes(window: &mut Window, id: &GlobalElementId) {
         .as_mut()
         .and_then(|frame| frame.paint.as_mut())
     {
-        mem::swap(&mut window.next_frame.scene, &mut paint.scene);
+        mem::swap(
+            &mut window.next_frame.scene,
+            paint.scene.as_deref_mut().expect("painting rows"),
+        );
     }
 }
 
@@ -2726,9 +2790,20 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
             Mode::Extend => {
                 let layer = window.fast_layers.layers.get_mut(id).unwrap();
                 if layer.rows.rows.len() == frame.carried.len() {
-                    // Nothing new: the layer's content stands.
+                    if let Some((height, count)) = layer.rows.uniform
+                        && height > Pixels::ZERO
+                    {
+                        let overscan = (frame.viewport.size.height * paint::OVERSCAN_VIEWPORTS
+                            / height)
+                            .ceil()
+                            .max(1.) as usize;
+                        let full = needed_rows(&frame.visible, overscan, count);
+                        if layer.rows.rows.range(full.clone()).count() == full.len() {
+                            layer.rows.overscan_primed = true;
+                        }
+                    }
                     count_extended_frame(0);
-                    finish_records(window, id, &frame, records);
+                    finish_records(window, id, &mut frame, records);
                     paint::composite_at(window, id, frame.translation);
                     return;
                 }
@@ -2751,12 +2826,11 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
         if let Some(record) = layer.record.take()
             && frame.mode == Mode::Extend
         {
-            let carried: BTreeSet<usize> = frame.carried.iter().copied().collect();
             let kept: Vec<Rc<Scene>> = layer
                 .rows
                 .rows
                 .iter()
-                .filter(|(ix, _)| carried.contains(ix))
+                .filter(|(ix, _)| frame.carried.binary_search(ix).is_ok())
                 .map(|(_, row)| Row::whole_part(row).scene)
                 .collect();
             drop(record);
@@ -2772,7 +2846,7 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
     // What painting each row read is the row's, as what prepainting it read
     // is (see [`finish_prepaint`]).
     let owner = invalidate::owner_view(window);
-    let mut row_paint_reads: FxHashMap<usize, Rc<[EntityId]>> = FxHashMap::default();
+    let mut row_paint_reads = mem::take(&mut paint::layer_mut(window, id).rows.paint_reads);
     let paint_dependencies = match paint.recording.take() {
         Some(recording) => {
             let spans: Vec<Range<usize>> =
@@ -2789,12 +2863,19 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
         None => RenderDependencies::default(),
     };
     if paint.swapped {
-        mem::swap(&mut window.next_frame.scene, &mut paint.scene);
+        mem::swap(
+            &mut window.next_frame.scene,
+            paint.scene.as_deref_mut().expect("painting rows"),
+        );
         window.content_mask_stack.pop();
     }
     let rendered_rows: Vec<usize> = paint.spans.iter().map(|span| span.row).collect();
-    let rendered_operations = paint.scene.paint_operations.len();
-    let painted = paint.scene;
+    let mut operations = paint
+        .scene
+        .as_mut()
+        .map(|scene| mem::take(&mut scene.paint_operations))
+        .unwrap_or_default();
+    let rendered_operations = operations.len();
 
     let scale_factor = window.scale_factor();
     let translation = frame.translation;
@@ -2833,8 +2914,8 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
                 .iter()
                 .filter(|span| !rows.rows.contains_key(&span.row))
                 .count();
-            let carried: BTreeSet<usize> = frame.carried.iter().copied().collect();
-            rows.rows.retain(|row, _| carried.contains(row));
+            rows.rows
+                .retain(|row, _| frame.carried.binary_search(row).is_ok());
             if rows.rerendered {
                 for row in rows.rows.values_mut() {
                     row.suspect = true;
@@ -2843,7 +2924,6 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
             count_extended_frame(for_hover);
         }
     }
-    let mut operations = painted.paint_operations;
     for span in paint.spans {
         let Some(slot) = frame.slots.get(&span.row) else {
             continue;
@@ -2958,6 +3038,7 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
                 translation,
                 hitboxes,
                 hovers: span.hovers,
+                hover_fill: span.hover_fill,
                 has_states,
                 layout_keys,
                 layout_states,
@@ -2970,8 +3051,30 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
             },
         );
     }
+    if let Some(mut scene) = paint.scene {
+        scene.paint_operations = operations;
+        scene.clear();
+        rows.paint_scene = Some(scene);
+    }
+    row_paint_reads.clear();
+    rows.paint_reads = row_paint_reads;
     rows.list = true;
     rows.repaints_shown_rows = frame.list.is_some();
+    rows.has_row_hitboxes_or_hovers = rows
+        .rows
+        .values()
+        .any(|row| !row.hitboxes.is_empty() || row.hover_fill.is_some());
+    if let Some((height, count)) = rows.uniform
+        && height > Pixels::ZERO
+    {
+        let overscan = (frame.viewport.size.height * paint::OVERSCAN_VIEWPORTS / height)
+            .ceil()
+            .max(1.) as usize;
+        let full = needed_rows(&frame.visible, overscan, count);
+        if rows.rows.range(full.clone()).count() == full.len() {
+            rows.overscan_primed = true;
+        }
+    }
     // A repaint for a change of the content that left every row it painted
     // again as the layer held it — the view holding the list notified for
     // something else, say — changed nothing.
@@ -3080,7 +3183,7 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
         view_layouts: Rc::default(),
         a11y: None,
     });
-    finish_records(window, id, &frame, records);
+    finish_records(window, id, &mut frame, records);
     if frame.mode == Mode::Repaint {
         window
             .layout_engine
@@ -3107,7 +3210,7 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
 fn finish_records(
     window: &mut Window,
     id: &GlobalElementId,
-    frame: &RowsFrame,
+    frame: &mut RowsFrame,
     records: Range<PaintIndex>,
 ) {
     let frame_number = window.fast_layers.frame;
@@ -3131,6 +3234,10 @@ fn finish_records(
     input.viewport = frame.viewport;
     input.stale = stale;
     let rows = &mut layer.rows;
+    if frame.carried.capacity() > 0 {
+        frame.carried.clear();
+        rows.carried = mem::take(&mut frame.carried);
+    }
     rows.last_translation = Some(translation);
     rows.visible = Some((frame_number, frame.visible.clone()));
     for ix in &frame.leaving {
@@ -3162,4 +3269,332 @@ fn replayed_background(window: &Window) -> Rgba {
         b: 0.,
         a: 0.,
     })
+}
+
+struct HoverFill {
+    hitbox: HitboxId,
+    normal: crate::Background,
+    highlight: crate::Background,
+    state: Rc<std::cell::RefCell<crate::ElementHoverState>>,
+}
+
+pub(crate) fn note_hover_fill(
+    window: &mut Window,
+    hitbox: &Hitbox,
+    normal: crate::Background,
+    highlight: crate::Background,
+    state: &Rc<std::cell::RefCell<crate::ElementHoverState>>,
+) {
+    if normal.tag != crate::color::BackgroundTag::Solid
+        || highlight.tag != crate::color::BackgroundTag::Solid
+        || normal.is_transparent()
+        || highlight.is_transparent()
+    {
+        return;
+    }
+    let Some(painting) = &window.fast_layers.painting else {
+        return;
+    };
+    let Some(paint) = window
+        .fast_layers
+        .layers
+        .get_mut(&painting.id)
+        .and_then(|layer| layer.rows.frame.as_mut())
+        .filter(|frame| frame.list.is_none())
+        .and_then(|frame| frame.paint.as_mut())
+    else {
+        return;
+    };
+    if paint.current.is_some() {
+        paint.hover_fill = Some(HoverFill {
+            hitbox: hitbox.id,
+            normal,
+            highlight,
+            state: state.clone(),
+        });
+    }
+}
+
+pub(super) struct ShownRows {
+    pub(super) visible: Range<usize>,
+    hovered: Option<HitboxId>,
+}
+
+impl LayerRows {
+    pub(super) fn can_shift(&self, frame: &crate::Frame, isolated: bool) -> bool {
+        self.rows.values().all(|row| {
+            row.views.is_empty()
+                && (row.hovers.is_empty()
+                    || (isolated
+                        && row.simple_hover()
+                        && (row.dropped || !row.has_states || row.only_hover_state(frame))))
+        })
+    }
+
+    pub(super) fn direct_range(
+        &self,
+        window: &Window,
+        cx: &App,
+        record: &LayerRecord,
+        offset: Point<Pixels>,
+        translation: Point<ScaledPixels>,
+    ) -> Option<ShownRows> {
+        let (height, count) = self.uniform?;
+        if offset.x != record.scroll_offset.x
+            || (translation.y.0 - self.last_translation?.y.0).abs()
+                >= height.0 * window.scale_factor()
+            || self.repaints_shown_rows
+            || self.rerendered
+        {
+            return None;
+        }
+        let top = -offset.y.to_f64();
+        let visible = (top / height.to_f64()).floor() as usize
+            ..count.min(
+                ((top + record.viewport.size.height.to_f64()) / height.to_f64()).ceil() as usize,
+            );
+        if !window.rendered_frame.scene.fast_rounded_clip.compiled
+            && !(self.tracked && self.overscan_primed)
+        {
+            let overscan =
+                (record.viewport.size.height * paint::OVERSCAN_VIEWPORTS / height).ceil() as usize;
+            let needed = needed_rows(&visible, overscan, count);
+            if self.rows.range(needed.clone()).count() != needed.len() {
+                return None;
+            }
+        }
+        let before = &self.visible.as_ref()?.1;
+        let range = &record.prepaint_range;
+        let mut hit: Option<ForetoldHitTest> = None;
+        let mut hovered = None;
+        let mut expected = visible.start;
+        for (&ix, row) in self.rows.range(visible.clone()) {
+            if ix != expected {
+                return None;
+            }
+            expected += 1;
+            if row.suspect
+                || row.dropped
+                || !row.views.is_empty()
+                || cx.dependencies_changed(&row.dependencies, true)
+                || invalidate::offset_read_changed(window, &row.dependencies)
+            {
+                return None;
+            }
+            if !row.hovers.is_empty() {
+                let hit = hit.get_or_insert_with(|| {
+                    foretold_hit_test(
+                        window,
+                        &self.rows,
+                        range.start.hitboxes_index..range.end.hitboxes_index,
+                        translation,
+                        record.viewport,
+                    )
+                });
+                for &(id, was) in &row.hovers {
+                    let now = !window.last_input_was_keyboard()
+                        && !window.last_input_was_touch()
+                        && hit.hovers(id);
+                    if now != was && !row.simple_hover() {
+                        return None;
+                    }
+                    if now && row.simple_hover() && hovered.replace(id).is_some_and(|old| old != id)
+                    {
+                        return None;
+                    }
+                }
+            }
+        }
+        if expected != visible.end {
+            return None;
+        }
+        for ix in before.clone().filter(|ix| !visible.contains(ix)) {
+            let row = self.rows.get(&ix)?;
+            if row.has_states
+                && !row.trivial_states(&window.rendered_frame)
+                && !row.only_hover_state(&window.rendered_frame)
+            {
+                return None;
+            }
+        }
+        Some(ShownRows { visible, hovered })
+    }
+
+    pub(super) fn apply_hover(
+        &self,
+        dest: &mut Scene,
+        shown: &ShownRows,
+        translation: Point<ScaledPixels>,
+    ) {
+        for (_, row) in self.rows.range(shown.visible.clone()) {
+            let Some(fill) = &row.hover_fill else {
+                continue;
+            };
+            if !row.simple_hover() {
+                continue;
+            }
+            let now = shown.hovered == Some(fill.hitbox);
+            fill.state.borrow_mut().element = now;
+            let PaintOperation::Primitive(Primitive::Quad(base)) =
+                &row.part.scene.paint_operations[0]
+            else {
+                unreachable!()
+            };
+            let color = if now { fill.highlight } else { fill.normal };
+            if color == base.background {
+                continue;
+            }
+            if let Some(quad) = dest.quads.iter_mut().find(|q| {
+                q.bounds.origin == base.bounds.origin + translation
+                    && q.bounds.size == base.bounds.size
+                    && q.background == base.background
+            }) {
+                quad.background = color;
+                quad.border_color = color.solid;
+                quad.border_color.a = 0.;
+            }
+        }
+    }
+
+    pub(super) fn shift(
+        &mut self,
+        frame: &mut crate::Frame,
+        translation: Point<ScaledPixels>,
+        scale: f32,
+        viewport: Bounds<Pixels>,
+        number: u64,
+        visible: Range<usize>,
+    ) -> Point<Pixels> {
+        if !self.has_row_hitboxes_or_hovers {
+            let stale = self
+                .rows
+                .values()
+                .next()
+                .map_or(Point::default(), |row| row.delta(translation, scale));
+            self.visible = Some((number, visible));
+            self.last_translation = Some(translation);
+            count_extended_frame(0);
+            return stale;
+        }
+        let mut stale = Point::default();
+        for (ix, row) in &self.rows {
+            if !row.hitboxes.is_empty() {
+                let delta = row.delta(translation, scale);
+                super::direct::shift_hitboxes(frame, &row.prepaint, &row.hitboxes, delta, viewport);
+                if stale == Point::default() {
+                    stale = delta;
+                }
+            } else if stale == Point::default() {
+                stale = row.delta(translation, scale);
+            }
+            if !visible.contains(ix)
+                && let Some(fill) = &row.hover_fill
+            {
+                fill.state.borrow_mut().element = false;
+            }
+        }
+        self.visible = Some((number, visible));
+        self.last_translation = Some(translation);
+        count_extended_frame(0);
+        stale
+    }
+}
+
+impl Row {
+    fn simple_hover(&self) -> bool {
+        let Some(fill) = &self.hover_fill else {
+            return false;
+        };
+        matches!(&*self.hitboxes, [hitbox] if hitbox.id == fill.hitbox && hitbox.behavior == crate::HitboxBehavior::Normal)
+            && self.hovers.iter().all(|(id, _)| *id == fill.hitbox)
+            && matches!(self.part.scene.paint_operations.first(), Some(PaintOperation::Primitive(Primitive::Quad(q)))
+                if q.bounds == self.slot && q.border_widths == crate::Edges::default()
+                    && (q.background == fill.normal || q.background == fill.highlight)
+                    && q.content_mask.bounds.intersect(&q.bounds) == q.bounds)
+    }
+
+    fn trivial_states(&self, frame: &crate::Frame) -> bool {
+        if !self.hitboxes.is_empty()
+            || self.paint.start.mouse_listeners_index != self.paint.end.mouse_listeners_index
+            || self.prepaint.start.tooltips_index != self.prepaint.end.tooltips_index
+        {
+            return false;
+        }
+        let keys = &frame.accessed_element_states;
+        let Some(prepaint_keys) = keys.get(
+            self.prepaint.start.accessed_element_states_index
+                ..self.prepaint.end.accessed_element_states_index,
+        ) else {
+            return false;
+        };
+        let Some(paint_keys) = keys.get(
+            self.paint.start.accessed_element_states_index
+                ..self.paint.end.accessed_element_states_index,
+        ) else {
+            return false;
+        };
+        self.layout_states
+            .iter()
+            .chain(prepaint_keys)
+            .chain(paint_keys)
+            .all(|key| {
+                frame
+                    .element_states
+                    .get(key)
+                    .and_then(|s| {
+                        s.inner
+                            .downcast_ref::<Option<crate::InteractiveElementState>>()
+                    })
+                    .is_some_and(|opt| {
+                        opt.as_ref().is_none_or(|state| {
+                            state.focus_handle.is_none()
+                                && state.clicked_state.as_ref().is_none_or(|clicked| {
+                                    let c = clicked.borrow();
+                                    !c.group && !c.element
+                                })
+                                && state.hover_state.is_none()
+                                && state.hover_listener_state.is_none()
+                                && state.pending_mouse_down.is_none()
+                                && state.pending_keyboard_down.is_none()
+                                && state.scroll_offset.is_none()
+                                && state.active_tooltip.is_none()
+                        })
+                    })
+            })
+    }
+
+    fn only_hover_state(&self, frame: &crate::Frame) -> bool {
+        if !self.simple_hover() {
+            return false;
+        }
+        let fill = self.hover_fill.as_ref().unwrap();
+        let keys = &frame.accessed_element_states;
+        let Some(prepaint_keys) = keys.get(
+            self.prepaint.start.accessed_element_states_index
+                ..self.prepaint.end.accessed_element_states_index,
+        ) else {
+            return false;
+        };
+        let Some(paint_keys) = keys.get(
+            self.paint.start.accessed_element_states_index
+                ..self.paint.end.accessed_element_states_index,
+        ) else {
+            return false;
+        };
+        self.layout_states
+            .iter()
+            .chain(prepaint_keys)
+            .chain(paint_keys)
+            .all(|key| {
+                frame
+                    .element_states
+                    .get(key)
+                    .and_then(|s| {
+                        s.inner
+                            .downcast_ref::<Option<crate::InteractiveElementState>>()
+                    })
+                    .and_then(Option::as_ref)
+                    .is_some_and(|state| state.only_hover(&fill.state))
+            })
+    }
 }

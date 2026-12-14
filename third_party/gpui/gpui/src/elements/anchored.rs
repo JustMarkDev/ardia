@@ -134,13 +134,16 @@ impl Element for Anchored {
             .map(|child| child.request_layout(window, cx))
             .collect::<SmallVec<_>>();
 
-        let anchored_style = Style {
-            position: Position::Absolute,
-            display: Display::Flex,
-            ..Style::default()
-        };
+        thread_local! {
+            static ANCHORED_STYLE: Style = Style {
+                position: Position::Absolute,
+                display: Display::Flex,
+                ..Style::default()
+            };
+        }
 
-        let layout_id = window.request_layout(anchored_style, child_layout_ids.iter().copied(), cx);
+        let layout_id = ANCHORED_STYLE
+            .with(|style| crate::fast::layout::request_layout(window, style, &child_layout_ids));
 
         (layout_id, AnchoredState { child_layout_ids })
     }
