@@ -95,13 +95,13 @@ public struct RootView: View {
       model.protectedDataWillBecomeUnavailable()
     }
     #endif
-    .task {
-      if !restored {
-        model.restore(ShellRestoration.decode(storedShell))
-        restored = true
-      }
-      await model.listen()
+    .onAppear {
+      guard !restored else { return }
+      model.restore(ShellRestoration.decode(storedShell))
+      restored = true
+      model.handle(.resync)
     }
+    .task { await model.listen() }
   }
 
   private var isDeckMoving: Bool {
