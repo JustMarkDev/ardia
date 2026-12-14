@@ -179,6 +179,10 @@ void ClearContainerDomains(base::WeakPtr<Profile> profile,
   }
 }
 
+bool IsBareAboutBlank(const GURL& url) {
+  return url.IsAboutBlank() && !url.has_query() && !url.has_ref();
+}
+
 }
 
 std::string ContainerPartitionDomain(std::string_view container) {
@@ -223,8 +227,10 @@ scoped_refptr<content::SiteInstance> ContainerSiteInstance(
   if (!config) {
     return nullptr;
   }
-  return content::SiteInstance::CreateForFixedStoragePartition(profile, url,
-                                                               *config);
+  return content::SiteInstance::CreateForFixedStoragePartition(
+      profile,
+      content::SiteInstance::ShouldAssignSiteForURL(url) ? url : GURL(),
+      *config);
 }
 
 std::unique_ptr<content::WebContents> NewContainerContents(
@@ -238,6 +244,9 @@ std::unique_ptr<content::WebContents> NewContainerContents(
   }
   std::unique_ptr<content::WebContents> contents = content::WebContents::Create(
       content::WebContents::CreateParams(profile, site_instance.get()));
+  if (IsBareAboutBlank(url)) {
+    return contents;
+  }
   content::NavigationController::LoadURLParams load(url);
   load.transition_type = ui::PAGE_TRANSITION_TYPED;
   contents->GetController().LoadURLWithParams(load);
