@@ -7,7 +7,7 @@ This file holds universal rules and pointers. Read the domain guide in `.agents/
 ## Knowledge & Anti-Scatter Rule
 
 - **Everything that helps any contributor or agent belongs in this repo**, never in private scratch files or local agent memory:
-  - Ardia-specific maintainer workflows -> `.agents/skills/<name>/SKILL.md` (`.claude/skills` symlinks here so every agent harness shares one copy). It holds only Ardia-specific skills (`release`, `stats`) so a repo skill never overrides a contributor's personal one; personal workflow skills and generic design, motion, or language skills belong in each contributor's own user skills directory.
+  - Ardia-specific maintainer workflows -> `.agents/skills/<name>/SKILL.md` (`.claude/skills` symlinks here so every agent harness shares one copy). It holds only Ardia-specific skills (`release`, `stats`, `optimize-ci`, `ardia-design-system`) so a repo skill never overrides a contributor's personal one; personal workflow skills and generic design, motion, or language skills belong in each contributor's own user skills directory.
   - Engineering rules & gotchas -> `.agents/guides/` (or the nearest subsystem `AGENTS.md` / `README.md`).
   - Local machine memory holds *only* personal hostnames, credentials, and individual preferences.
 - **Local multi-agent guards are opt-in.** `scripts/agent/guard-git`, `scripts/agent/guard-kill`, and the pre-push hook do nothing until a clone opts in with `scripts/agent/guard-launch --enable` (or `git config --global ardia.agentGuards true` for every clone); `--disable` opts out. They are off by default for contributors.
@@ -56,7 +56,7 @@ Load the relevant guide or skill on demand before starting work in that area:
 | Nightly/stable releases, perf gate, site deploys, symbolication | `.agents/guides/releasing.md` |
 | Phone (iOS + Android) rules & known gaps | `apps/phone/AGENTS.md` |
 | Native iPhone app (SwiftUI + Rust core via UniFFI): layout, build, decisions, gaps | `apps/iphone/AGENTS.md` |
-| Ardia maintainer skills (`release`, `stats`) | `.agents/skills/<name>/SKILL.md` |
+| Ardia maintainer skills (`release`, `stats`, `optimize-ci`, `ardia-design-system`) | `.agents/skills/<name>/SKILL.md` |
 | Personal workflow and generic design, motion, or language skills | Each contributor's own user skills directory, never this repo (repo rules win on any conflict) |
 | CLI & native GUI skills (`ardia`, `cua-driver`) | Installed/updated via `ardia skills install --auto` |
 
