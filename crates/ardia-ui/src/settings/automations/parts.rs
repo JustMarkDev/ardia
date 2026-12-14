@@ -4,11 +4,12 @@ use gpui::{
 
 use crate::look::Palette;
 use crate::msg::Msg;
-use crate::primitives::controls::{MenuRow, PopUp, popover, separator};
+use crate::primitives::controls::PopUp;
 use crate::scale::px;
 use crate::settings::SettingsWindowView;
 use crate::settings::panes::{
-    GROUP_RADIUS, POPUP_HEIGHT, ROW_MIN_HEIGHT, ROW_PAD_X, ROW_PAD_Y, SECTION_TOP, menu_command,
+    FittedItem, GROUP_RADIUS, ItemState, ROW_MIN_HEIGHT, ROW_PAD_X, ROW_PAD_Y, SECTION_TOP,
+    fitted_menu, fitted_menu_command, menu_trigger,
 };
 
 use super::COMMAND;
@@ -254,40 +255,28 @@ pub fn menu_list(
     width: f32,
     items: Vec<Choice>,
 ) -> AnyElement {
-    let p = view.look.p;
-    let menu_id = SharedString::from(format!("popup-menu:{id}"));
-    let selector = menu_id.clone();
-    popover(menu_id, p.glass, width, &p)
-        .debug_selector(move || selector.to_string())
-        .children(items.into_iter().enumerate().flat_map(|(index, item)| {
-            let emit = view.emit.clone();
-            let msg = item.msg;
-            let mut out: Vec<AnyElement> = Vec::new();
-            if item.separator_before && index > 0 {
-                out.push(separator(&p).into_any_element());
-            }
-            let row_id = SharedString::from(format!("popup-item:{id}:{index}"));
-            let mut row = if item.verbatim {
-                MenuRow::raw(row_id, item.label, &p)
-            } else {
-                MenuRow::new(row_id, item.label, &p)
-            };
-            if let Some(glyph) = item.icon {
-                row = row.icon(glyph);
-            }
-            out.push(
-                row.checked(item.checked)
-                    .disabled(!item.enabled)
-                    .destructive(item.destructive)
-                    .on_click(move |_, window, cx| {
-                        emit.send(Msg::CloseOverlays, window, cx);
-                        emit.send(msg.clone(), window, cx);
-                    })
-                    .into_any_element(),
-            );
-            out
-        }))
-        .into_any_element()
+    let items = items
+        .into_iter()
+        .enumerate()
+        .map(|(index, item)| FittedItem {
+            id: SharedString::from(format!("popup-item:{id}:{index}")),
+            label: item.label,
+            checked: item.checked,
+            verbatim: item.verbatim,
+            msgs: vec![item.msg],
+            icon: item.icon,
+            separated: item.separator_before,
+            state: ItemState {
+                disabled: !item.enabled,
+                destructive: item.destructive,
+            },
+        })
+        .collect();
+    fitted_menu(view, menu_id(id), width, items)
+}
+
+fn menu_id(id: &str) -> SharedString {
+    SharedString::from(format!("popup-menu:{id}"))
 }
 
 pub fn popup(
@@ -368,21 +357,13 @@ pub fn popup_styled(
                                     .enabled(item.enabled)
                             })
                             .collect(),
-                        Msg::Command(menu_command(id)),
+                        Msg::Command(fitted_menu_command(id)),
                     )),
             ),
         )
+        .child(menu_trigger(view, menu_id(id), open))
         .when(open, |this| {
-            this.child(
-                gpui::deferred(
-                    div()
-                        .absolute()
-                        .top(px(POPUP_HEIGHT + 2.))
-                        .right_0()
-                        .child(menu_list(view, id, min_width.max(160.), items)),
-                )
-                .with_priority(2),
-            )
+            this.child(menu_list(view, id, min_width.max(160.), items))
         })
         .into_any_element()
 }
@@ -398,18 +379,8 @@ pub fn anchored_menu(
     div()
         .relative()
         .child(trigger)
-        .when(open, |this| {
-            this.child(
-                gpui::deferred(
-                    div()
-                        .absolute()
-                        .top(px(26.))
-                        .right_0()
-                        .child(menu_list(view, id, width, items)),
-                )
-                .with_priority(2),
-            )
-        })
+        .child(menu_trigger(view, menu_id(id), open))
+        .when(open, |this| this.child(menu_list(view, id, width, items)))
         .into_any_element()
 }
 

@@ -8,9 +8,7 @@ use serde_json::Value;
 
 use crate::look::Palette;
 use crate::msg::Msg;
-use crate::primitives::controls::{
-    ButtonKind, IconButton, MenuRow, PushButton, Toggle, field_box, popover,
-};
+use crate::primitives::controls::{ButtonKind, IconButton, PushButton, Toggle, field_box};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::list::{Row, group};
 use crate::primitives::text_input::{InputEvent, TextInput, focus_input, text_field_style};
@@ -491,73 +489,17 @@ pub fn menu_popup(
     min_width: f32,
     items: Vec<MenuItem>,
 ) -> AnyElement {
-    let p = view.look.p;
-    let open = view.menu.as_deref() == Some(id.as_str());
-    let selector = id.clone();
-    div()
-        .relative()
-        .child(
-            div()
-                .debug_selector(move || format!("popup:{selector}"))
-                .child(
-                    crate::primitives::controls::PopUp::new(
-                        SharedString::from(format!("popup:{id}")),
-                        label,
-                        &p,
-                    )
-                    .min_width(min_width)
-                    .native(true)
-                    .on_click(crate::primitives::pop_up_menu::opener(
-                        &view.host,
-                        &view.emit,
-                        items
-                            .iter()
-                            .map(|item| {
-                                crate::primitives::pop_up_menu::PopUpChoice::new(
-                                    item.label.clone(),
-                                    item.checked,
-                                    vec![cmd(item.command.clone())],
-                                )
-                            })
-                            .collect(),
-                        Msg::Command(panes::menu_command(&id)),
-                    )),
-                ),
-        )
-        .when(open, |this| {
-            let width = min_width.max(160.);
-            let menu_id = id.clone();
-            this.child(
-                gpui::deferred(
-                    popover(
-                        SharedString::from(format!("popup-menu:{id}")),
-                        p.glass,
-                        width,
-                        &p,
-                    )
-                    .debug_selector(move || format!("popup-menu:{menu_id}"))
-                    .absolute()
-                    .top(px(panes::POPUP_HEIGHT + 2.))
-                    .right_0()
-                    .children(items.into_iter().enumerate().map(|(index, item)| {
-                        let emit = view.emit.clone();
-                        let command = item.command;
-                        MenuRow::new(
-                            SharedString::from(format!("popup-item:{id}:{index}")),
-                            item.label,
-                            &p,
-                        )
-                        .checked(item.checked)
-                        .on_click(move |_, window, cx| {
-                            emit.send(Msg::CloseOverlays, window, cx);
-                            emit.send(cmd(command.clone()), window, cx);
-                        })
-                    })),
-                )
-                .with_priority(2),
-            )
+    let items = items
+        .into_iter()
+        .map(|item| panes::PopupItem {
+            value: None,
+            label: item.label,
+            checked: item.checked,
+            verbatim: false,
+            msgs: vec![cmd(item.command)],
         })
-        .into_any_element()
+        .collect();
+    panes::popup(view, &id, label, min_width, false, items)
 }
 
 fn unlocked(view: &SettingsWindowView, profile: &ProfileId) -> bool {

@@ -434,7 +434,7 @@ pub fn rule_row(view: &SettingsWindowView, rule: &Rule, index: usize, last: bool
                 &view.host,
                 &view.emit,
                 rule_menu_choices(&id, index, last),
-                Msg::Command(crate::settings::panes::menu_command(&menu)),
+                Msg::Command(crate::settings::panes::fitted_menu_command(&menu)),
             )),
         )
         .into_any_element();

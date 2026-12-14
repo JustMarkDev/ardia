@@ -826,6 +826,118 @@ fn a_click_outside_the_fallback_menu_closes_it_without_acting(cx: &mut TestAppCo
     assert_eq!(browser.state().settings.interface_scale, 1.0);
 }
 
+fn selector(name: String) -> &'static str {
+    Box::leak(name.into_boxed_str())
+}
+
+fn assert_fallback_menu_fits(cx: &mut TestAppContext, row: &'static str, id: &str) {
+    let shared: Arc<dyn UiHost> = Browser::open(cx).host;
+    let settings = cx
+        .update(|cx| open_settings_window(shared, cx))
+        .expect("settings open")
+        .downcast::<SettingsWindowView>()
+        .expect("a settings window");
+    VisualTestContext::from_window(settings.into(), cx)
+        .simulate_resize(gpui::size(gpui::px(720.0), gpui::px(480.0)));
+    settings
+        .update(cx, |view, _, cx| view.reveal(row, cx))
+        .expect("open");
+    let mut visual = VisualTestContext::from_window(settings.into(), cx);
+    visual.run_until_parked();
+    let trigger_selector = selector(format!("popup:{id}"));
+    let revealed = visual
+        .debug_bounds(trigger_selector)
+        .unwrap_or_else(|| panic!("the {id} pop-up shows"));
+    visual.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(gpui::px(360.), gpui::px(240.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(
+            gpui::px(0.),
+            gpui::px(420.) - revealed.bottom(),
+        )),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..gpui::ScrollEvent::default()
+    });
+    visual.run_until_parked();
+    let trigger = visual
+        .debug_bounds(trigger_selector)
+        .unwrap_or_else(|| panic!("the {id} pop-up shows"));
+    visual.simulate_click(trigger.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+    let menu_id = format!("popup-menu:{id}");
+    let menu_selector = selector(menu_id.clone());
+    let menu = visual
+        .debug_bounds(menu_selector)
+        .unwrap_or_else(|| panic!("with no native menu the {id} click opens Ardia's own"));
+    let viewport = settings
+        .update(cx, |_, window, _| window.viewport_size())
+        .expect("open");
+    assert!(
+        menu.origin.y >= gpui::px(0.) && menu.origin.y + menu.size.height <= viewport.height,
+        "the {id} menu {menu:?} stays inside the {viewport:?} window"
+    );
+    assert!(
+        visual
+            .debug_bounds(selector(format!("{menu_id}-dismiss")))
+            .is_some(),
+        "the {id} menu closes on a click outside"
+    );
+    assert!(
+        settings
+            .update(cx, |view, window, _| view.menu_focus.is_focused(window))
+            .expect("open"),
+        "the {id} menu takes the keyboard"
+    );
+    assert!(
+        menu.origin.y >= trigger.origin.y + trigger.size.height
+            || menu.origin.y + menu.size.height <= trigger.origin.y,
+        "the {id} menu {menu:?} leaves its trigger {trigger:?} uncovered"
+    );
+    visual.simulate_resize(gpui::size(gpui::px(860.), viewport.height));
+    visual.run_until_parked();
+    visual.update(|window, cx| window.simulate_next_frame(cx));
+    visual.run_until_parked();
+    let resized = visual
+        .debug_bounds(trigger_selector)
+        .expect("the trigger stays visible");
+    let menu = visual
+        .debug_bounds(menu_selector)
+        .expect("the menu stays open");
+    assert_ne!(trigger.right(), resized.right());
+    assert_eq!(
+        menu.right(),
+        resized.right(),
+        "the {id} menu follows its trigger"
+    );
+    let last = (0..)
+        .map_while(|index| visual.debug_bounds(selector(format!("popup-item:{id}:{index}"))))
+        .last()
+        .unwrap_or_else(|| panic!("the {id} menu has rows"));
+    assert!(
+        menu.contains(&last.center()),
+        "the {id} menu's last row {last:?} is inside the menu {menu:?}"
+    );
+    visual.simulate_click(last.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(
+        settings
+            .read_with(cx, |view, _| view.menu.clone())
+            .expect("open"),
+        None,
+        "picking the {id} menu's last row closes it"
+    );
+}
+
+#[gpui::test]
+fn the_password_manager_fallback_menu_fits_a_short_settings_window(cx: &mut TestAppContext) {
+    assert_fallback_menu_fits(cx, "profiles.passwordManager", "passwordManager");
+}
+
+#[gpui::test]
+fn the_automations_fallback_menu_fits_a_short_settings_window(cx: &mut TestAppContext) {
+    assert_fallback_menu_fits(cx, "automations.linkFallback", "auto:fallback");
+}
+
 #[gpui::test]
 fn little_ardia_fits_its_window_when_scaled(cx: &mut TestAppContext) {
     cx.update(bind_global_keybindings);

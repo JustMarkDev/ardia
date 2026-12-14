@@ -207,6 +207,42 @@ fn a_rule_menu_is_native_with_moves_off_at_the_ends(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_rule_fallback_menu_keyboard_skips_moves_that_cannot_happen(cx: &mut TestAppContext) {
+    let (host, handle) = settings(cx);
+    for site in ["github.com", "gitlab.com"] {
+        click(cx, handle, "add-rule");
+        run(cx, handle, "automations:ruleKind:site");
+        type_into(cx, handle, Field::RuleText, site);
+        click(cx, handle, "rule-save");
+    }
+    let first = air(&host).rules[0].id.as_str().to_owned();
+    let selector: &'static str = Box::leak(format!("rule-more:{first}").into_boxed_str());
+    handle
+        .update(cx, |view, _, cx| view.reveal("automations.linkRules", cx))
+        .expect("open");
+    click(cx, handle, selector);
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    let mut press = |key: &str| {
+        visual.simulate_keystrokes(key);
+        visual.run_until_parked();
+        handle
+            .read_with(&visual, |view, _| view.menu_active)
+            .expect("open")
+    };
+    assert_eq!(press("down"), Some(2), "Down from Edit skips Move Up");
+    assert_eq!(press("up"), Some(0), "Up from Move Down skips Move Up");
+    assert_eq!(press("end"), Some(3), "End lands on Delete");
+    assert_eq!(press("home"), Some(0), "Home lands on Edit");
+    press("down");
+    press("enter");
+    assert_eq!(
+        air(&host).rules[1].id.as_str(),
+        first,
+        "Return on Move Down moves the rule"
+    );
+}
+
+#[gpui::test]
 fn the_fallback_row_saves_and_offers_a_group_for_tabs(cx: &mut TestAppContext) {
     let (host, handle) = settings(cx);
     let profile = host.store().snapshot().profile_order[0].clone();

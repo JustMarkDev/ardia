@@ -17,8 +17,7 @@ use crate::msg::Msg;
 use crate::onboarding::setup_code::{self, SetupChoices};
 use crate::plugins::model::{PluginPrograms, ProgramsStatus};
 use crate::primitives::controls::{
-    ButtonKind, MenuRow, PopUp, PushButton, TextButton, TextLook, Toggle, field_box, popover,
-    separator, spinner,
+    ButtonKind, PopUp, PushButton, TextButton, TextLook, Toggle, field_box, spinner,
 };
 use crate::primitives::icons::{Icon, symbol_icon};
 use crate::primitives::list::{Row, group};
@@ -27,7 +26,7 @@ use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::scale::px;
 use crate::settings::SettingsWindowView;
 use crate::settings::data::{InstalledExtension, SettingsQuery};
-use crate::settings::panes::{POPUP_HEIGHT, menu_command};
+use crate::settings::panes;
 use crate::settings::rows::Pane;
 use crate::settings::subpages::{self, Detail};
 use crate::sidebar::motion_clock;
@@ -45,6 +44,7 @@ pub const MANAGER_POPUP_WIDTH: f32 = 210.0;
 pub const PLUGIN_ICON: f32 = 14.0;
 pub const PLUGIN_ICON_BOX: f32 = 18.0;
 const PASSWORD_MANAGER_MENU: &str = "passwordManager";
+const PASSWORD_MANAGER_MENU_ID: &str = "popup-menu:passwordManager";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemovalNote {
@@ -1505,49 +1505,34 @@ pub fn password_manager_popup(view: &SettingsWindowView, profile: &ProfileId) ->
                                     .value(choice.to_string())
                                 })
                                 .collect(),
-                            Msg::Command(menu_command(PASSWORD_MANAGER_MENU)),
+                            Msg::Command(panes::fitted_menu_command(PASSWORD_MANAGER_MENU)),
                         )),
                 ),
         )
+        .child(panes::menu_trigger(
+            view,
+            SharedString::new_static(PASSWORD_MANAGER_MENU_ID),
+            open,
+        ))
         .when(open, |this| {
-            this.child(
-                gpui::deferred(
-                    popover(
-                        "popup-menu:passwordManager",
-                        p.glass,
-                        MANAGER_POPUP_WIDTH,
-                        &p,
-                    )
-                    .debug_selector(|| "popup-menu:passwordManager".into())
-                    .absolute()
-                    .top(px(POPUP_HEIGHT + 2.))
-                    .right_0()
-                    .children(options.into_iter().enumerate().flat_map(
-                        |(index, (choice, title, split))| {
-                            let emit = view.emit.clone();
-                            let msg = cmd(format!("manager:{}:{choice}", id.as_str()));
-                            let item = MenuRow::new(
-                                SharedString::from(format!("popup-item:passwordManager:{index}")),
-                                title,
-                                &p,
-                            )
-                            .checked(choice == value)
-                            .on_click(move |_, window, cx| {
-                                emit.send(Msg::CloseOverlays, window, cx);
-                                emit.send(msg.clone(), window, cx);
-                            })
-                            .into_any_element();
-                            let mut out: Vec<AnyElement> = Vec::new();
-                            if split {
-                                out.push(separator(&p).into_any_element());
-                            }
-                            out.push(item);
-                            out
-                        },
-                    )),
-                )
-                .with_priority(2),
-            )
+            let items = options
+                .into_iter()
+                .enumerate()
+                .map(|(index, (choice, title, split))| panes::FittedItem {
+                    id: SharedString::from(format!("popup-item:passwordManager:{index}")),
+                    label: title.into(),
+                    checked: choice == value,
+                    msgs: vec![cmd(format!("manager:{}:{choice}", id.as_str()))],
+                    separated: split,
+                    ..panes::FittedItem::default()
+                })
+                .collect();
+            this.child(panes::fitted_menu(
+                view,
+                SharedString::new_static(PASSWORD_MANAGER_MENU_ID),
+                MANAGER_POPUP_WIDTH,
+                items,
+            ))
         })
         .into_any_element()
 }

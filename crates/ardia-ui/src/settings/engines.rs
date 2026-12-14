@@ -12,14 +12,12 @@ use gpui::{
 };
 
 use crate::msg::Msg;
-use crate::primitives::controls::{
-    ButtonKind, IconButton, MenuRow, PushButton, Segmented, popover,
-};
+use crate::primitives::controls::{ButtonKind, IconButton, PushButton, Segmented};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::list::{Row, group};
 use crate::primitives::tokens::{line_height, space, type_size};
 use crate::settings::SettingsWindowView;
-use crate::settings::panes::{self, POPUP_HEIGHT, PopupItem};
+use crate::settings::panes::{self, PopupItem};
 use crate::settings::subpages::{self, COMMAND, Sheet};
 
 pub const PREFIX: &str = "engines:";
@@ -269,7 +267,6 @@ fn engine_popup(
     min_width: f32,
     pick: impl Fn(PageEngine) -> Msg,
 ) -> AnyElement {
-    let p = view.look.p;
     let label = options
         .iter()
         .find(|(engine, _)| *engine == current)
@@ -285,65 +282,7 @@ fn engine_popup(
             msgs: vec![pick(*engine)],
         })
         .collect();
-    let open = view.menu.as_ref() == Some(&id);
-    let selector = id.clone();
-    let menu_selector = id.clone();
-    div()
-        .relative()
-        .child(
-            div()
-                .debug_selector(move || format!("popup:{selector}"))
-                .child(
-                    crate::primitives::controls::PopUp::new(
-                        SharedString::from(format!("popup:{id}")),
-                        label,
-                        &p,
-                    )
-                    .min_width(min_width)
-                    .native(true)
-                    .on_click(crate::primitives::pop_up_menu::opener(
-                        &view.host,
-                        &view.emit,
-                        panes::pop_up_choices(&items),
-                        Msg::Command(panes::menu_command(&id)),
-                    )),
-                ),
-        )
-        .when(open, |this| {
-            let width = min_width.max(160.);
-            this.child(
-                gpui::deferred(
-                    popover(
-                        SharedString::from(format!("popup-menu:{id}")),
-                        p.glass,
-                        width,
-                        &p,
-                    )
-                    .debug_selector(move || format!("popup-menu:{menu_selector}"))
-                    .absolute()
-                    .top(px(POPUP_HEIGHT + 2.))
-                    .right_0()
-                    .children(items.into_iter().enumerate().map(|(index, item)| {
-                        let emit = view.emit.clone();
-                        let msgs = item.msgs;
-                        MenuRow::new(
-                            SharedString::from(format!("popup-item:{id}:{index}")),
-                            item.label,
-                            &p,
-                        )
-                        .checked(item.checked)
-                        .on_click(move |_, window, cx| {
-                            emit.send(Msg::CloseOverlays, window, cx);
-                            for msg in &msgs {
-                                emit.send(msg.clone(), window, cx);
-                            }
-                        })
-                    })),
-                )
-                .with_priority(2),
-            )
-        })
-        .into_any_element()
+    panes::popup(view, &id, label, min_width, false, items)
 }
 
 fn controls(children: Vec<AnyElement>) -> AnyElement {

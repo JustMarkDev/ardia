@@ -19,7 +19,7 @@ use serde_json::Value;
 use crate::look::Palette;
 use crate::msg::Msg;
 use crate::primitives::controls::{
-    ButtonKind, Checkbox, IconButton, MenuRow, PushButton, Segmented, Slider, Toggle, popover,
+    ButtonKind, Checkbox, IconButton, PushButton, Segmented, Slider, Toggle,
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::pop_up_menu::{self, PopUpChoice};
@@ -48,9 +48,7 @@ pub const PICTURE_LARGE: f32 = 104.0;
 pub const PICTURE_MEDIUM: f32 = 84.0;
 pub const PICTURE_PRESS_SCALE: f32 = 0.985;
 pub const PILL_HEIGHT: f32 = 28.0;
-pub const POPUP_HEIGHT: f32 = 22.0;
 pub const TAB_CORNERS_DEFAULT: f64 = 10.0;
-const MENU_COMMAND: &str = "settings:menu:";
 
 pub fn bool_value(settings: &Settings, key: &str) -> bool {
     settings.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
@@ -136,14 +134,6 @@ pub fn snap(value: f64, min: f64, max: f64, step: f64) -> f64 {
         value
     };
     (stepped.clamp(min, max) * 1000.0).round() / 1000.0
-}
-
-pub fn menu_command(id: &str) -> SharedString {
-    SharedString::from(format!("{MENU_COMMAND}{id}"))
-}
-
-pub fn menu_of(command: &str) -> Option<&str> {
-    command.strip_prefix(MENU_COMMAND)
 }
 
 fn search_flash(p: &Palette) -> Hsla {
@@ -859,7 +849,7 @@ pub fn pop_up_choices(items: &[PopupItem]) -> Vec<PopUpChoice> {
 
 pub fn popup(
     view: &SettingsWindowView,
-    id: &'static str,
+    id: &str,
     label: impl Into<SharedString>,
     min_width: f32,
     disabled: bool,
@@ -870,7 +860,7 @@ pub fn popup(
 
 fn popup_sized(
     view: &SettingsWindowView,
-    id: &'static str,
+    id: &str,
     label: impl Into<SharedString>,
     min_width: f32,
     disabled: bool,
@@ -884,6 +874,7 @@ fn popup_sized(
         .find(|item| item.checked)
         .is_some_and(|item| item.verbatim);
     let popup_id = SharedString::from(format!("popup:{id}"));
+    let selector = popup_id.clone();
     let trigger = if verbatim {
         crate::primitives::controls::PopUp::raw(popup_id, label, &p)
     } else {
@@ -908,7 +899,7 @@ fn popup_sized(
     div()
         .relative()
         .child(
-            div().debug_selector(move || format!("popup:{id}")).child(
+            div().debug_selector(move || selector.to_string()).child(
                 trigger
                     .label(rows::find(id).map_or("", |row| row.title))
                     .min_width(min_width)
@@ -922,7 +913,7 @@ fn popup_sized(
                     )),
             ),
         )
-        .child(menu_trigger(view, popup_menu_id(id)))
+        .child(menu_trigger(view, popup_menu_id(id), open))
         .when(open, |this| {
             let items = items
                 .into_iter()
@@ -933,6 +924,7 @@ fn popup_sized(
                     checked: item.checked,
                     verbatim: item.verbatim,
                     msgs: item.msgs,
+                    ..FittedItem::default()
                 })
                 .collect();
             this.child(fitted_menu(
@@ -949,26 +941,10 @@ fn popup_menu_id(id: &str) -> SharedString {
     SharedString::from(format!("popup-menu:{id}"))
 }
 
-pub const MENU_MARGIN: f32 = 8.0;
-pub const MENU_GAP: f32 = 2.0;
-const FITTED_MENU_COMMAND: &str = "settings:fittedMenu:";
-pub const MENU_ACTIVE_COMMAND: &str = "settings:menuActive:";
-
-pub fn fitted_menu_command(id: &str) -> SharedString {
-    SharedString::from(format!("{FITTED_MENU_COMMAND}{id}"))
-}
-
-pub fn fitted_menu_of(command: &str) -> Option<&str> {
-    command.strip_prefix(FITTED_MENU_COMMAND)
-}
-
-pub struct FittedItem {
-    pub id: SharedString,
-    pub label: SharedString,
-    pub checked: bool,
-    pub verbatim: bool,
-    pub msgs: Vec<Msg>,
-}
+pub use crate::settings::fitted_menu::{
+    FittedItem, ItemState, MENU_ACTIVE_COMMAND, MENU_GAP, MENU_MARGIN, fitted_menu,
+    fitted_menu_command, fitted_menu_of,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MenuPlace {
@@ -1013,11 +989,14 @@ pub fn place_menu(
     }
 }
 
-fn menu_trigger(view: &SettingsWindowView, menu: SharedString) -> AnyElement {
+pub fn menu_trigger(view: &SettingsWindowView, menu: SharedString, open: bool) -> AnyElement {
     let anchors = Rc::clone(&view.menu_anchors);
     gpui::canvas(
-        move |bounds, _, _| {
-            anchors.borrow_mut().insert(menu, bounds);
+        move |bounds, window, _| {
+            let previous = anchors.borrow_mut().insert(menu, bounds);
+            if open && previous != Some(bounds) {
+                window.request_animation_frame();
+            }
         },
         |_, _, _, _| {},
     )
@@ -1025,154 +1004,6 @@ fn menu_trigger(view: &SettingsWindowView, menu: SharedString) -> AnyElement {
     .top_0()
     .left_0()
     .size_full()
-    .into_any_element()
-}
-
-fn pick_menu_item(
-    emit: &crate::msg::Emit,
-    msgs: &[Msg],
-    window: &mut gpui::Window,
-    cx: &mut gpui::App,
-) {
-    emit.send(Msg::CloseOverlays, window, cx);
-    for msg in msgs {
-        emit.send(msg.clone(), window, cx);
-    }
-}
-
-fn fitted_menu(
-    view: &SettingsWindowView,
-    id: SharedString,
-    width: f32,
-    items: Vec<FittedItem>,
-) -> AnyElement {
-    let p = view.look.p;
-    let viewport = view.menu_viewport;
-    let trigger = view
-        .menu_anchors
-        .borrow()
-        .get(&id)
-        .copied()
-        .unwrap_or_else(|| {
-            gpui::Bounds::new(
-                gpui::point(viewport.width, gpui::Pixels::ZERO),
-                gpui::Size::default(),
-            )
-        });
-    let rows_height = items.len() as f32 * ardia_theme::layout::panel::ROW_HEIGHT
-        + 2.0 * ardia_theme::layout::panel::LIST_PADDING;
-    let place = place_menu(
-        trigger,
-        viewport,
-        f32::from(px(width)),
-        f32::from(px(rows_height)),
-        f32::from(px(MENU_GAP)),
-        f32::from(px(MENU_MARGIN)),
-    );
-    let count = items.len();
-    let checked = items.iter().position(|item| item.checked).unwrap_or(0);
-    let active = view
-        .menu_active
-        .unwrap_or(checked)
-        .min(count.saturating_sub(1));
-    let picks: Vec<Vec<Msg>> = items.iter().map(|item| item.msgs.clone()).collect();
-    let rows: Vec<AnyElement> = items
-        .into_iter()
-        .enumerate()
-        .map(|(index, item)| {
-            let emit = view.emit.clone();
-            let msgs = item.msgs;
-            let row = if item.verbatim {
-                MenuRow::raw(item.id, item.label, &p)
-            } else {
-                MenuRow::new(item.id, item.label, &p)
-            };
-            row.checked(item.checked)
-                .selected(index == active)
-                .on_click(move |_, window, cx| pick_menu_item(&emit, &msgs, window, cx))
-                .into_any_element()
-        })
-        .collect();
-    let keys = view.emit.clone();
-    let dismiss = view.emit.clone();
-    let selector = id.clone();
-    let dismiss_id = SharedString::from(format!("{id}-dismiss"));
-    let rows_id = SharedString::from(format!("{id}-rows"));
-    let rows_room =
-        (place.max_height - 2.0 * f32::from(px(ardia_theme::layout::panel::LIST_PADDING))).max(0.0);
-    let dismiss_selector = dismiss_id.clone();
-    gpui::deferred(
-        div()
-            .absolute()
-            .child(
-                gpui::anchored()
-                    .position(gpui::point(gpui::Pixels::ZERO, gpui::Pixels::ZERO))
-                    .child(
-                        div()
-                            .id(dismiss_id)
-                            .debug_selector(move || dismiss_selector.to_string())
-                            .occlude()
-                            .w(viewport.width)
-                            .h(viewport.height)
-                            .on_any_mouse_down(move |_, window, cx| {
-                                cx.stop_propagation();
-                                dismiss.send(Msg::CloseOverlays, window, cx);
-                            }),
-                    ),
-            )
-            .child(
-                gpui::anchored()
-                    .position(gpui::point(gpui::px(place.left), gpui::px(place.top)))
-                    .child(
-                        popover(id, p.glass, width, &p)
-                            .debug_selector(move || selector.to_string())
-                            .occlude()
-                            .w(gpui::px(place.width))
-                            .track_focus(&view.menu_focus)
-                            .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
-                                let last = count.saturating_sub(1);
-                                let go = match event.keystroke.key.as_str() {
-                                    "down" => Some((active + 1).min(last)),
-                                    "up" => Some(active.saturating_sub(1)),
-                                    "home" | "pageup" => Some(0),
-                                    "end" | "pagedown" => Some(last),
-                                    "enter" | "space" => {
-                                        if let Some(msgs) = picks.get(active) {
-                                            pick_menu_item(&keys, msgs, window, cx);
-                                        }
-                                        None
-                                    }
-                                    "escape" => {
-                                        keys.send(Msg::CloseOverlays, window, cx);
-                                        None
-                                    }
-                                    _ => return,
-                                };
-                                cx.stop_propagation();
-                                if let Some(index) = go {
-                                    keys.send(
-                                        Msg::Command(SharedString::from(format!(
-                                            "{MENU_ACTIVE_COMMAND}{index}"
-                                        ))),
-                                        window,
-                                        cx,
-                                    );
-                                }
-                            })
-                            .child(
-                                div()
-                                    .id(rows_id)
-                                    .flex()
-                                    .flex_col()
-                                    .max_h(gpui::px(rows_room))
-                                    .overflow_y_scroll()
-                                    .track_scroll(&view.menu_scroll)
-                                    .children(rows),
-                            ),
-                    ),
-            ),
-    )
-    .with_priority(2)
     .into_any_element()
 }
 
@@ -4178,6 +4009,7 @@ fn interface_size(view: &SettingsWindowView) -> AnyElement {
         .child(menu_trigger(
             view,
             SharedString::new_static("interface-size-menu"),
+            open,
         ))
         .when(open, |this| {
             let items = INTERFACE_STEPS
@@ -4186,8 +4018,8 @@ fn interface_size(view: &SettingsWindowView) -> AnyElement {
                     id: SharedString::from(format!("interface-size:{step}")),
                     label: SharedString::from(format!("{step}%")),
                     checked: *step == percent,
-                    verbatim: false,
                     msgs: vec![set("interfaceScale", f64::from(*step) / 100.0)],
+                    ..FittedItem::default()
                 })
                 .collect();
             this.child(fitted_menu(
