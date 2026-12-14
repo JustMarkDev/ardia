@@ -34,6 +34,18 @@ impl Entry {
         }
     }
 
+    pub fn most_recent_tab(&self, active: Option<&TabId>) -> Option<&Tab> {
+        let rank = |tab: &&Tab| (Some(&tab.id) == active, tab.last_active_at);
+        match self {
+            Entry::Tab { tab, .. } => Some(tab),
+            Entry::Split { tabs, .. } => tabs.iter().map(Arc::as_ref).max_by_key(rank),
+            Entry::Group { children, .. } => children
+                .iter()
+                .filter_map(|child| child.most_recent_tab(active))
+                .max_by_key(rank),
+        }
+    }
+
     pub fn tab_count(&self) -> usize {
         match self {
             Entry::Tab { .. } => 1,
@@ -364,12 +376,35 @@ pub fn entry_holds(entry: &Entry, tab: &TabId) -> bool {
     }
 }
 
+thread_local! {
+    static FOLDED_PIN_KEPT: std::cell::RefCell<Option<TabId>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn with_folded_pin_kept<R>(tab: Option<&TabId>, run: impl FnOnce() -> R) -> R {
+    if tab.is_none() {
+        return run();
+    }
+    struct Restore(Option<TabId>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FOLDED_PIN_KEPT.with(|kept| kept.replace(self.0.take()));
+        }
+    }
+    let _restore = Restore(FOLDED_PIN_KEPT.with(|kept| kept.replace(tab.cloned())));
+    run()
+}
+
 fn page_active(state: &BrowserState, window: &str, group: &TabGroup) -> Option<TabId> {
-    state
-        .window(window)?
-        .active_tab_ids
-        .get(&group.profile_id)
-        .cloned()
+    FOLDED_PIN_KEPT
+        .with(|kept| kept.borrow().clone())
+        .filter(|tab| group.tab_ids.contains(tab))
+        .or_else(|| {
+            state
+                .window(window)?
+                .active_tab_ids
+                .get(&group.profile_id)
+                .cloned()
+        })
 }
 
 pub fn kept_children(
