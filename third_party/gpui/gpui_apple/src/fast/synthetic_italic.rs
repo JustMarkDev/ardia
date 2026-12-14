@@ -1,12 +1,11 @@
-use collections::{HashMap, HashSet};
 use core_foundation::base::TCFType;
 use core_graphics::geometry::CGAffineTransform;
 use core_text::{
     font::{CTFont, CTFontRef},
     font_descriptor::CTFontDescriptorRef,
 };
-use font_kit::{font::Font, properties::Style};
-use gpui::{FontId, FontStyle};
+use font_kit::font::Font;
+use gpui::FontStyle;
 use pathfinder_geometry::transform2d::Transform2F;
 
 unsafe extern "C" {
@@ -16,29 +15,6 @@ unsafe extern "C" {
         matrix: *const CGAffineTransform,
         attributes: CTFontDescriptorRef,
     ) -> CTFontRef;
-}
-
-#[derive(Default)]
-pub(crate) struct Italics {
-    variants: HashMap<FontId, FontId>,
-    synthetic: HashSet<FontId>,
-}
-
-impl Italics {
-    pub(crate) fn select(&mut self, fonts: &mut Vec<Font>, base: FontId, italic: bool) -> FontId {
-        if !italic || crate::fast::font_traits::properties(&fonts[base.0]).style != Style::Normal {
-            return base;
-        }
-        *self.variants.entry(base).or_insert_with(|| {
-            let id = FontId(fonts.len());
-            fonts.push(fonts[base.0].clone());
-            self.synthetic.insert(id);
-            id
-        })
-    }
-    pub(crate) fn contains(&self, id: FontId) -> bool {
-        self.synthetic.contains(&id)
-    }
 }
 
 pub(crate) fn requested(style: FontStyle) -> bool {
@@ -66,17 +42,6 @@ pub(crate) fn raster_transform(scale: f32, italic: bool) -> Transform2F {
         Transform2F::row_major(scale, -scale * 12_f32.to_radians().tan(), 0., scale, 0., 0.)
     } else {
         Transform2F::from_scale(scale)
-    }
-}
-
-pub(crate) fn record_range(
-    ranges: &mut Vec<std::ops::Range<isize>>,
-    range: std::ops::Range<isize>,
-    font: &Font,
-    synthetic: bool,
-) {
-    if synthetic || crate::fast::font_traits::properties(font).style != Style::Normal {
-        ranges.push(range);
     }
 }
 

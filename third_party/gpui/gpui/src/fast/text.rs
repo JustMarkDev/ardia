@@ -5,19 +5,17 @@ use crate::fast::layout::Adopted;
 use crate::fast::truncation::{self, Room};
 use crate::{
     App, AvailableSpace, Bounds, DecorationRun, FontRun, FrameCache, Hsla, LayoutId, LineLayout,
-    LineLayoutCache, LineLayoutIndex, Pixels, PlatformTextSystem, SharedString, Size,
-    StrikethroughStyle, TextLayout, TextLayoutInner, TextOverflow, TextRun, TextStyle,
-    TruncateFrom, UnderlineStyle, WhiteSpace, Window, WindowTextSystem, WrappedLine,
+    LineLayoutIndex, Pixels, PlatformTextSystem, SharedString, Size, StrikethroughStyle,
+    TextLayout, TextLayoutInner, TextOverflow, TextRun, TextStyle, TruncateFrom, UnderlineStyle,
+    WhiteSpace, Window, WindowTextSystem, WrappedLine,
 };
 use collections::{FxHashMap, FxHasher};
 use gpui_util::ResultExt as _;
-use parking_lot::Mutex;
 use scheduler::Instant;
 use smallvec::SmallVec;
 use std::{
     any::Any,
-    borrow::Cow,
-    cell::RefCell,
+    cell::{Cell, RefCell},
     cmp,
     hash::{Hash, Hasher},
     mem,
@@ -109,11 +107,11 @@ impl TextMeasureInputs {
     }
 
     /// The runs the text is shaped and painted with.
-    fn runs(&self) -> Cow<'_, [TextRun]> {
+    fn runs<'a>(&'a self, plain: &'a mut Option<TextRun>) -> &'a [TextRun] {
         if self.plain() {
-            Cow::Owned(vec![self.text_style.to_run(self.text.len())])
+            std::slice::from_ref(plain.insert(self.text_style.to_run(self.text.len())))
         } else {
-            Cow::Borrowed(&self.runs)
+            &self.runs
         }
     }
 
@@ -135,38 +133,45 @@ impl TextMeasureInputs {
                     .is_some_and(|previous| previous == decoration_of(run))
             })
         }
-        let (style, other_style) = (&*self.text_style, &*other.text_style);
-        if !(self.text == other.text
-            && self.font_generation == other.font_generation
+        if !(self.font_generation == other.font_generation
             && self.font_size == other.font_size
             && self.line_height == other.line_height
-            && style.white_space == other_style.white_space
-            && style.line_clamp == other_style.line_clamp
-            && style.text_overflow == other_style.text_overflow
-            // Only truncation reads the style's own font.
-            && (!self.truncates() || same_font(style, other_style)))
+            && self.text.len() == other.text.len()
+            && (self.text.as_ptr() == other.text.as_ptr() || self.text == other.text))
+        {
+            return false;
+        }
+        let same_style_rc = Rc::ptr_eq(&self.text_style, &other.text_style);
+        let (style, other_style) = (&*self.text_style, &*other.text_style);
+        if !same_style_rc
+            && !(style.white_space == other_style.white_space
+                && style.line_clamp == other_style.line_clamp
+                && style.text_overflow == other_style.text_overflow
+                && (!self.truncates() || same_font(style, other_style)))
         {
             return false;
         }
         if self.plain() && other.plain() {
-            // One run each, as long as the text, unless there is no text.
-            return self.text.is_empty() || same_font(style, other_style);
+            return same_style_rc || self.text.is_empty() || same_font(style, other_style);
         }
-        let (self_runs, other_runs) = (self.runs(), other.runs());
-        runs(&self_runs).count() == runs(&other_runs).count()
-            && runs(&self_runs)
-                .zip(runs(&other_runs))
+        let (mut left, mut right) = (None, None);
+        let (self_runs, other_runs) = (self.runs(&mut left), other.runs(&mut right));
+        runs(self_runs).count() == runs(other_runs).count()
+            && runs(self_runs)
+                .zip(runs(other_runs))
                 .all(|(run, other)| run.len == other.len && run.font == other.font)
-            && joins_previous(runs(&self_runs)).eq(joins_previous(runs(&other_runs)))
+            && joins_previous(runs(self_runs)).eq(joins_previous(runs(other_runs)))
     }
 
     /// Whether `self` is painted with what `other` is.
     fn decorated_as(&self, other: &Self) -> bool {
         if self.plain() && other.plain() {
-            return self.text.is_empty()
+            return Rc::ptr_eq(&self.text_style, &other.text_style)
+                || self.text.is_empty()
                 || style_decoration(&self.text_style) == style_decoration(&other.text_style);
         }
-        let (self_runs, other_runs) = (self.runs(), other.runs());
+        let (mut left, mut right) = (None, None);
+        let (self_runs, other_runs) = (self.runs(&mut left), other.runs(&mut right));
         self_runs
             .iter()
             .filter(|run| run.len > 0)
@@ -320,6 +325,15 @@ fn report_unmeasured(what: &str, text: &str) {
     }
 }
 
+thread_local! {
+    static EMPTY_LAYOUT: Cell<Option<TextLayout>> = const { Cell::new(None) };
+}
+
+#[allow(dead_code)]
+pub(crate) fn plain_text_layout() -> TextLayout {
+    EMPTY_LAYOUT.take().unwrap_or_default()
+}
+
 /// Takes over the measurement `previous` left, if it stands for `inputs`. See
 /// [`layout_text`].
 fn adopt_measurement(inputs: &TextMeasureInputs, previous: &dyn Any) -> Adopted {
@@ -338,14 +352,17 @@ fn adopt_measurement(inputs: &TextMeasureInputs, previous: &dyn Any) -> Adopted 
     };
     let layout = inputs.layout.borrow();
     if recolored {
-        update_decoration_runs(&mut inner.lines, &inputs.runs());
+        update_decoration_runs(&mut inner.lines, inputs.runs(&mut None));
         *layout.0.borrow_mut() = Some(inner);
         Adopted::Measurement
     } else {
         *layout.0.borrow_mut() = Some(inner);
         // The node keeps `previous`, which now keeps its measurement where
         // this element looks for it.
-        *previous.layout.borrow_mut() = layout.clone();
+        let emptied = previous.layout.replace(layout.clone());
+        if Rc::strong_count(&emptied.0) == 1 && emptied.0.borrow().is_none() {
+            EMPTY_LAYOUT.set(Some(emptied));
+        }
         Adopted::Node
     }
 }
@@ -431,83 +448,48 @@ fn measure_text(
         return size;
     }
 
-    let runs = inputs.runs();
-    let runs = &*runs;
-    let (text, runs) = if let Some(truncate_width) = truncate_width {
-        let (truncation_affix, truncate_from) = match text_style.text_overflow.clone() {
-            Some(TextOverflow::Truncate(affix)) => (affix, TruncateFrom::End),
-            Some(TextOverflow::TruncateStart(affix)) => (affix, TruncateFrom::Start),
-            Some(TextOverflow::TruncateMiddle(affix)) => (affix, TruncateFrom::Middle),
-            None => (SharedString::default(), TruncateFrom::End),
-        };
-        let mut line_wrapper = cx.text_system().line_wrapper(text_style.font(), font_size);
-        if let Some(max_lines) = text_style.line_clamp
-            && let Some(wrap_width) = wrap_width
-        {
-            let truncated = line_wrapper.truncate_wrapped_line(
-                text.clone(),
-                wrap_width,
-                max_lines,
-                &truncation_affix,
-                runs,
-                truncate_from,
-            );
-            let room = Room::Lines {
-                wrap_width,
-                max_lines: max_lines.max(1),
-            };
-            truncation::fit(
-                text,
-                runs,
-                truncated,
-                &truncation_affix,
-                truncate_from,
-                room,
-                font_size,
-                window,
-            )
-        } else if let Some(unclipped) = window
+    let mut plain = None;
+    let runs = inputs.runs(&mut plain);
+    let shape = |text, runs: &[TextRun]| {
+        window
             .text_system()
-            .shape_text(text.clone(), font_size, runs, None, None)
+            .shape_text(text, font_size, runs, wrap_width, text_style.line_clamp)
             .log_err()
-            && unclipped
-                .iter()
-                .all(|line| line.size(line_height).width <= truncate_width)
-        {
-            // Truncation sums per-character advances, which can be more than
-            // the shaped width, so text that fits once shaped is not truncated.
-            (text.clone(), Cow::Borrowed(runs))
-        } else {
-            // The sum can also be less than the shaped width, so what it cuts
-            // is fitted to the shaped width.
-            let truncated = line_wrapper.truncate_line(
-                text.clone(),
-                truncate_width,
-                &truncation_affix,
-                runs,
-                truncate_from,
-            );
-            truncation::fit(
-                text,
-                runs,
-                truncated,
-                &truncation_affix,
-                truncate_from,
-                Room::Line(truncate_width),
-                font_size,
-                window,
-            )
-        }
-    } else {
-        (text.clone(), Cow::Borrowed(runs))
     };
-    let len = text.len();
-
-    let Some(lines) = window
-        .text_system()
-        .shape_text(text, font_size, &runs, wrap_width, text_style.line_clamp)
-        .log_err()
-    else {
+    let measured =
+        if let (Some(width), Some(overflow)) = (truncate_width, &text_style.text_overflow) {
+            let (affix, from) = match overflow {
+                TextOverflow::Truncate(affix) => (affix, TruncateFrom::End),
+                TextOverflow::TruncateStart(affix) => (affix, TruncateFrom::Start),
+                TextOverflow::TruncateMiddle(affix) => (affix, TruncateFrom::Middle),
+            };
+            if let (Some(max_lines), Some(wrap_width)) = (text_style.line_clamp, wrap_width) {
+                let truncated = cx
+                    .text_system()
+                    .line_wrapper(text_style.font(), font_size)
+                    .truncate_wrapped_line(text.clone(), wrap_width, max_lines, affix, runs, from);
+                let room = Room::Lines {
+                    wrap_width,
+                    max_lines: max_lines.max(1),
+                };
+                truncation::fit(text, runs, truncated, affix, from, room, shape)
+            } else if let Some(lines) = shape(text.clone(), runs)
+                && lines
+                    .iter()
+                    .all(|line| line.unwrapped_layout.width <= width)
+            {
+                Some((text.len(), lines))
+            } else {
+                let truncated = cx
+                    .text_system()
+                    .line_wrapper(text_style.font(), font_size)
+                    .truncate_line(text.clone(), width, affix, runs, from);
+                truncation::fit(text, runs, truncated, affix, from, Room::Line(width), shape)
+            }
+        } else {
+            shape(text.clone(), runs).map(|lines| (text.len(), lines))
+        };
+    let Some((len, lines)) = measured else {
         layout.0.borrow_mut().replace(TextLayoutInner {
             lines: Default::default(),
             len: 0,
@@ -545,17 +527,21 @@ fn measure_text(
 /// lengths, the same fonts, and decoration changing in the same places; see
 /// [`TextMeasureInputs::shapes_as`].
 pub(crate) fn update_decoration_runs(lines: &mut [WrappedLine], runs: &[TextRun]) {
-    let mut runs = runs.iter().filter(|run| run.len > 0).cloned().peekable();
+    let mut runs = runs
+        .iter()
+        .filter(|run| run.len > 0)
+        .map(|run| (run, run.len))
+        .peekable();
     for line in lines.iter_mut() {
         let line_len = line.text.len();
         line.decoration_runs.clear();
         let mut offset = 0;
         while offset < line_len {
-            let Some(run) = runs.peek_mut() else {
+            let Some((run, remaining)) = runs.peek_mut() else {
                 log::warn!("`TextRun`s do not cover the entire shaped text");
                 break;
             };
-            let len_within_line = cmp::min(line_len - offset, run.len);
+            let len_within_line = cmp::min(line_len - offset, *remaining);
             if let Some(last_run) = line.decoration_runs.last_mut()
                 && last_run.color == run.color
                 && last_run.underline == run.underline
@@ -572,16 +558,16 @@ pub(crate) fn update_decoration_runs(lines: &mut [WrappedLine], runs: &[TextRun]
                     strikethrough: run.strikethrough,
                 });
             }
-            run.len -= len_within_line;
-            if run.len == 0 {
+            *remaining -= len_within_line;
+            if *remaining == 0 {
                 runs.next();
             }
             offset += len_within_line;
         }
         // Skip the `\n` that separated this line from the next.
-        if let Some(run) = runs.peek_mut() {
-            run.len -= 1;
-            if run.len == 0 {
+        if let Some((_, remaining)) = runs.peek_mut() {
+            *remaining -= 1;
+            if *remaining == 0 {
                 runs.next();
             }
         }
@@ -671,37 +657,31 @@ impl Window {
     }
 }
 
-/// Leaves in `previous` everything the next frame may ask for: what this
-/// frame asked for, which is in `current`, and what it did not but something
-/// still holds. `current` is left empty.
-///
-/// Whichever of the two is larger is kept and the other moved into it, so a
-/// frame that asked for little costs little, and so does one that asked for
-/// everything.
-fn carry_over<K: Eq + Hash, V>(
-    previous: &mut FxHashMap<Arc<K>, Arc<V>>,
-    current: &mut FxHashMap<Arc<K>, Arc<V>>,
+pub(crate) fn carry_over_line_layouts(
+    previous: &mut FrameCache,
+    current: &mut FrameCache,
+    shaping: &LineShaping,
 ) {
-    previous.retain(|_, layout| Arc::strong_count(layout) > 1);
-    if previous.len() < current.len() {
-        mem::swap(previous, current);
-    }
-    previous.extend(current.drain());
-}
-
-/// Ends a frame of the line layout cache: what it laid out, in `current`,
-/// becomes what the next frame can reuse, in `previous`.
-///
-/// Upstream drops every line the frame did not ask for. A text node that
-/// takes over last frame's measurement answers from the lines it holds
-/// without asking the cache for them, so its lines would be dropped, and its
-/// text, sliding onto another node with the rows around it, shaped again
-/// there. A line something still holds is kept.
-pub(crate) fn carry_over_line_layouts(previous: &mut FrameCache, current: &mut FrameCache) {
-    // Wrapped lines hold the lines they were wrapped from, so they are swept
-    // first, letting a line they were the last to hold go with them.
-    carry_over(&mut previous.wrapped_lines, &mut current.wrapped_lines);
-    carry_over(&mut previous.lines, &mut current.lines);
+    let generation = current.generation;
+    current.wrapped_lines.retain(|_, bucket| {
+        bucket.retain(|(key, line)| {
+            key.last_used.load(Ordering::Relaxed) == generation || Arc::strong_count(line) > 1
+        });
+        !bucket.is_empty()
+    });
+    let recent = shaping.recent.borrow();
+    current.lines.retain(|hash, bucket| {
+        bucket.retain(|(key, line)| {
+            key.last_used.load(Ordering::Relaxed) == generation
+                || match Arc::strong_count(line) {
+                    1 => false,
+                    2 => !recent.holds(*hash, line),
+                    _ => true,
+                }
+        });
+        !bucket.is_empty()
+    });
+    current.generation = generation.wrapping_add(1);
 
     // The used lists index what this frame laid out, which is what a view
     // reused next frame looks its lines up by.
@@ -738,10 +718,10 @@ impl LineLayoutIndex {
 #[derive(Default)]
 pub(crate) struct LineShaping {
     /// Lines shaped lately, answered without asking the platform again.
-    recent: Mutex<RecentShapes>,
+    pub(crate) recent: RefCell<RecentShapes>,
     /// Numbers put together from their glyphs rather than shaped by the
     /// platform.
-    numbers: Mutex<crate::fast::number_shaping::NumberShaping>,
+    numbers: RefCell<crate::fast::number_shaping::NumberShaping>,
     /// Lines handed to the platform to be shaped. See [`LineShaping::stats`].
     lines_shaped: AtomicU64,
     /// Time spent in those calls, in nanoseconds.
@@ -776,18 +756,18 @@ impl LineShaping {
     pub(crate) fn shape_line(
         &self,
         platform_text_system: &dyn PlatformTextSystem,
-        text: &str,
+        hash: u64,
+        text: &SharedString,
         font_size: Pixels,
         runs: &[FontRun],
-    ) -> LineLayout {
-        let hash = RecentShapes::hash(text, font_size, runs);
-        if let Some(layout) = self.recent.lock().get(hash, text, font_size, runs) {
+    ) -> Arc<LineLayout> {
+        let mut recent = self.recent.borrow_mut();
+        if let Some(layout) = recent.get_shared(hash, text, font_size, runs) {
             return layout;
         }
-        let layout = self.shape_line_uncached(platform_text_system, text, font_size, runs);
-        self.recent
-            .lock()
-            .insert(hash, text, font_size, runs, copy_layout(&layout));
+        let layout =
+            Arc::new(self.shape_line_uncached(platform_text_system, text, font_size, runs));
+        recent.insert_shared(hash, text.clone(), font_size, runs, layout.clone());
         layout
     }
 
@@ -801,7 +781,7 @@ impl LineShaping {
         let started_at = self.shape_timed.load(Ordering::Relaxed).then(Instant::now);
         let layout = self
             .numbers
-            .lock()
+            .borrow_mut()
             .shape(platform_text_system, text, font_size, runs)
             .unwrap_or_else(|| platform_text_system.layout_line(text, font_size, runs));
         self.lines_shaped.fetch_add(1, Ordering::Relaxed);
@@ -838,10 +818,10 @@ pub(crate) const RECENT_GLYPHS_PER_GENERATION: usize = 16 * 1024;
 
 /// A line shaped lately: what it was shaped from, and what that gave.
 struct RecentShape {
-    text: Box<str>,
+    text: SharedString,
     font_size: Pixels,
     runs: SmallVec<[FontRun; 1]>,
-    layout: LineLayout,
+    layout: Arc<LineLayout>,
 }
 
 /// The lines shaped lately, in two generations: lines are added to the
@@ -863,19 +843,70 @@ impl crate::Window {
     #[cfg(test)]
     pub(crate) fn forget_recent_shapes(&self) {
         let shaping = &self.text_system().line_layout_cache.shaping;
-        *shaping.recent.lock() = RecentShapes::default();
+        *shaping.recent.borrow_mut() = RecentShapes::default();
     }
 }
 
 impl RecentShapes {
+    #[inline]
     pub(crate) fn hash(text: &str, font_size: Pixels, runs: &[FontRun]) -> u64 {
+        const K: u64 = 0x517c_c1b7_2722_0a95;
+        let bytes = text.as_bytes();
+        let mut ptr = bytes.as_ptr();
+        let mut rem = bytes.len();
+        let mut h0 = rem as u64;
+        if rem >= 32 {
+            let mut h1 = K;
+            let mut h2 = 0x9e37_79b9_7f4a_7c15u64;
+            let mut h3 = 0xbf58_476d_1ce4_e5b9u64;
+            while rem >= 32 {
+                unsafe {
+                    let w0 = (ptr as *const u64).read_unaligned();
+                    let w1 = (ptr.add(8) as *const u64).read_unaligned();
+                    let w2 = (ptr.add(16) as *const u64).read_unaligned();
+                    let w3 = (ptr.add(24) as *const u64).read_unaligned();
+                    h0 = (h0.rotate_left(5) ^ w0).wrapping_mul(K);
+                    h1 = (h1.rotate_left(5) ^ w1).wrapping_mul(K);
+                    h2 = (h2.rotate_left(5) ^ w2).wrapping_mul(K);
+                    h3 = (h3.rotate_left(5) ^ w3).wrapping_mul(K);
+                    ptr = ptr.add(32);
+                }
+                rem -= 32;
+            }
+            h0 = (h0.rotate_left(5) ^ h1).wrapping_mul(K);
+            h2 = (h2.rotate_left(5) ^ h3).wrapping_mul(K);
+            h0 = (h0.rotate_left(5) ^ h2).wrapping_mul(K);
+        }
+        while rem >= 8 {
+            let w = unsafe { (ptr as *const u64).read_unaligned() };
+            h0 = (h0.rotate_left(5) ^ w).wrapping_mul(K);
+            ptr = unsafe { ptr.add(8) };
+            rem -= 8;
+        }
+        if rem >= 4 {
+            let w = unsafe { (ptr as *const u32).read_unaligned() } as u64;
+            h0 = (h0.rotate_left(5) ^ w).wrapping_mul(K);
+            ptr = unsafe { ptr.add(4) };
+            rem -= 4;
+        }
+        if rem >= 2 {
+            let w = unsafe { (ptr as *const u16).read_unaligned() } as u64;
+            h0 = (h0.rotate_left(5) ^ w).wrapping_mul(K);
+            ptr = unsafe { ptr.add(2) };
+            rem -= 2;
+        }
+        if rem >= 1 {
+            let w = unsafe { *ptr } as u64;
+            h0 = (h0.rotate_left(5) ^ w).wrapping_mul(K);
+        }
         let mut hasher = FxHasher::default();
-        text.hash(&mut hasher);
-        font_size.0.to_bits().hash(&mut hasher);
+        hasher.write_u64(h0);
+        font_size.hash(&mut hasher);
         runs.hash(&mut hasher);
         hasher.finish()
     }
 
+    #[cfg(test)]
     pub(crate) fn get(
         &mut self,
         hash: u64,
@@ -883,6 +914,27 @@ impl RecentShapes {
         font_size: Pixels,
         runs: &[FontRun],
     ) -> Option<LineLayout> {
+        self.get_shared(hash, text, font_size, runs)
+            .map(|layout| (*layout).clone())
+    }
+
+    fn holds(&self, hash: u64, layout: &Arc<LineLayout>) -> bool {
+        [&self.current, &self.old].iter().any(|map| {
+            map.get(&hash).is_some_and(|bucket| {
+                bucket
+                    .iter()
+                    .any(|entry| Arc::ptr_eq(&entry.layout, layout))
+            })
+        })
+    }
+
+    fn get_shared(
+        &mut self,
+        hash: u64,
+        text: &str,
+        font_size: Pixels,
+        runs: &[FontRun],
+    ) -> Option<Arc<LineLayout>> {
         let fonts_generation = FONTS_GENERATION.load(Ordering::Relaxed);
         if fonts_generation != self.fonts_generation {
             self.current.clear();
@@ -901,7 +953,7 @@ impl RecentShapes {
             .get(&hash)
             .and_then(|shapes| shapes.iter().find(|shape| matches(shape)))
         {
-            return Some(copy_layout(&shape.layout));
+            return Some(shape.layout.clone());
         }
         let shapes = self.old.get_mut(&hash)?;
         let ix = shapes.iter().position(matches)?;
@@ -909,11 +961,12 @@ impl RecentShapes {
         if shapes.is_empty() {
             self.old.remove(&hash);
         }
-        let layout = copy_layout(&shape.layout);
+        let layout = shape.layout.clone();
         self.push(hash, shape);
         Some(layout)
     }
 
+    #[cfg(test)]
     pub(crate) fn insert(
         &mut self,
         hash: u64,
@@ -922,13 +975,30 @@ impl RecentShapes {
         runs: &[FontRun],
         layout: LineLayout,
     ) {
+        self.insert_shared(
+            hash,
+            SharedString::new(text),
+            font_size,
+            runs,
+            Arc::new(layout),
+        )
+    }
+
+    fn insert_shared(
+        &mut self,
+        hash: u64,
+        text: SharedString,
+        font_size: Pixels,
+        runs: &[FontRun],
+        layout: Arc<LineLayout>,
+    ) {
         if self.fonts_generation != FONTS_GENERATION.load(Ordering::Relaxed) {
             return;
         }
         self.push(
             hash,
             RecentShape {
-                text: text.into(),
+                text,
                 font_size,
                 runs: SmallVec::from(runs),
                 layout,
@@ -952,48 +1022,13 @@ impl RecentShapes {
     }
 }
 
-/// A copy of a shaped line. (`LineLayout` is public, and cloning it isn't
-/// part of upstream's API.)
-fn copy_layout(layout: &LineLayout) -> LineLayout {
-    // Destructured, so that a field upstream adds can't be missed here.
-    let LineLayout {
-        font_size,
-        width,
-        ascent,
-        descent,
-        runs,
-        len,
-    } = layout;
-    LineLayout {
-        font_size: *font_size,
-        width: *width,
-        ascent: *ascent,
-        descent: *descent,
-        runs: runs.clone(),
-        len: *len,
-    }
-}
-
-/// Shapes a line `cache` does not have, counting it. See [`LineShaping`].
-#[inline(always)]
-pub(crate) fn shape_line(
-    cache: &LineLayoutCache,
-    text: &str,
-    font_size: Pixels,
-    runs: &[FontRun],
-) -> LineLayout {
-    cache
-        .shaping
-        .shape_line(&*cache.platform_text_system, text, font_size, runs)
-}
-
 /// The decoration runs of a line about to be measured. Most lines carry one
 /// decoration run, and highlighted ones a handful; reserving for the worst
 /// case, as upstream does, allocated two kilobytes on every measurement, which
 /// is much of what a short line costs.
 #[inline(always)]
-pub(crate) fn decoration_runs() -> Vec<DecorationRun> {
-    Vec::with_capacity(4)
+pub(crate) fn decoration_runs() -> SmallVec<[DecorationRun; 1]> {
+    SmallVec::new()
 }
 
 /// Whether two decoration runs decorate alike, so a line measured with one
@@ -1061,21 +1096,20 @@ impl WindowTextSystem {
     }
 }
 
-/// How many fonts [`resolve_font`] remembers, most recently resolved last.
 const RESOLVED_FONTS: usize = 16;
 
 /// A font resolved lately: the text system that resolved it, the fonts
 /// generation it was resolved in, the font asked for and what it resolved to.
 struct ResolvedFont {
-    text_system: std::sync::Weak<dyn PlatformTextSystem>,
+    text_system: u64,
     generation: u64,
     font: crate::Font,
     font_id: crate::FontId,
 }
 
 thread_local! {
-    static RESOLVED: std::cell::RefCell<SmallVec<[ResolvedFont; RESOLVED_FONTS]>> =
-        const { std::cell::RefCell::new(SmallVec::new_const()) };
+    static RESOLVED: RefCell<(SmallVec<[ResolvedFont; RESOLVED_FONTS]>, usize)> =
+        const { RefCell::new((SmallVec::new_const(), 0)) };
 }
 
 /// Resolves `font` as [`TextSystem::resolve_font`] does, remembering the few
@@ -1085,12 +1119,10 @@ thread_local! {
 #[inline]
 pub(crate) fn resolve_font(text_system: &crate::TextSystem, font: &crate::Font) -> crate::FontId {
     let generation = FONTS_GENERATION.load(Ordering::Relaxed);
-    let platform = &text_system.platform_text_system;
-    let remembered = RESOLVED.with_borrow(|resolved| {
+    let remembered = RESOLVED.with_borrow(|(resolved, _)| {
         resolved.iter().rev().find_map(|entry| {
             (entry.generation == generation
-                && entry.text_system.strong_count() > 0
-                && std::ptr::addr_eq(entry.text_system.as_ptr(), Arc::as_ptr(platform))
+                && entry.text_system == text_system.id
                 && entry.font == *font)
                 .then_some(entry.font_id)
         })
@@ -1099,16 +1131,19 @@ pub(crate) fn resolve_font(text_system: &crate::TextSystem, font: &crate::Font) 
         return font_id;
     }
     let font_id = resolve_font_uncached(text_system, font);
-    RESOLVED.with_borrow_mut(|resolved| {
-        if resolved.len() == RESOLVED_FONTS {
-            resolved.remove(0);
-        }
-        resolved.push(ResolvedFont {
-            text_system: Arc::downgrade(platform),
+    RESOLVED.with_borrow_mut(|(resolved, next)| {
+        let entry = ResolvedFont {
+            text_system: text_system.id,
             generation,
             font: font.clone(),
             font_id,
-        });
+        };
+        if resolved.len() < RESOLVED_FONTS {
+            resolved.push(entry);
+        } else {
+            resolved[*next] = entry;
+            *next = (*next + 1) % RESOLVED_FONTS;
+        }
     });
     font_id
 }

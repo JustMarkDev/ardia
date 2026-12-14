@@ -19,16 +19,13 @@ pub(crate) fn em_width(
     font_id: FontId,
     font_size: Pixels,
 ) -> Result<Pixels> {
-    if let Some((fallback_id, glyph_id)) = fallback_m(text_system, font_id, font_size) {
-        let bounds = text_system
-            .platform_text_system
-            .typographic_bounds(fallback_id, glyph_id)?;
-        return Ok(font_size * bounds.size.width / text_system.units_per_em(fallback_id) as f32);
-    }
-    Ok(text_system
-        .typographic_bounds(font_id, font_size, 'm')?
+    let (id, glyph) = resolve_m(text_system, font_id, font_size)?;
+    let width = text_system
+        .platform_text_system
+        .typographic_bounds(id, glyph)?
         .size
-        .width)
+        .width;
+    Ok(scale_m(text_system, font_id, id, font_size, width))
 }
 
 /// [`TextSystem::em_advance`]: the advance of the font's `m`, or of the `m`
@@ -38,26 +35,34 @@ pub(crate) fn em_advance(
     font_id: FontId,
     font_size: Pixels,
 ) -> Result<Pixels> {
-    if let Some((fallback_id, glyph_id)) = fallback_m(text_system, font_id, font_size) {
-        let advance = text_system
-            .platform_text_system
-            .advance(fallback_id, glyph_id)?;
-        return Ok(font_size * advance.width / text_system.units_per_em(fallback_id) as f32);
-    }
-    Ok(text_system.advance(font_id, font_size, 'm')?.width)
+    let (id, glyph) = resolve_m(text_system, font_id, font_size)?;
+    let advance = text_system.platform_text_system.advance(id, glyph)?.width;
+    Ok(scale_m(text_system, font_id, id, font_size, advance))
 }
 
-/// When `font_id` has no `m`, the font and glyph platform shaping draws an
-/// `m` in that font with. `None` when the font has an `m`, or when shaping
-/// finds no other font for it either, leaving upstream's error to report.
-fn fallback_m(
+fn scale_m(
+    text_system: &TextSystem,
+    requested: FontId,
+    actual: FontId,
+    size: Pixels,
+    width: f32,
+) -> Pixels {
+    let units = text_system.units_per_em(actual) as f32;
+    if requested == actual {
+        size * (width / units)
+    } else {
+        size * width / units
+    }
+}
+
+fn resolve_m(
     text_system: &TextSystem,
     font_id: FontId,
     font_size: Pixels,
-) -> Option<(FontId, GlyphId)> {
+) -> Result<(FontId, GlyphId)> {
     let platform = &text_system.platform_text_system;
-    if platform.glyph_for_char(font_id, 'm').is_some() {
-        return None;
+    if let Some(glyph) = platform.glyph_for_char(font_id, 'm') {
+        return Ok((font_id, glyph));
     }
     let layout = platform.layout_line("m", font_size, &[FontRun { len: 1, font_id }]);
     layout
@@ -65,4 +70,5 @@ fn fallback_m(
         .iter()
         .filter(|run| run.font_id != font_id)
         .find_map(|run| Some((run.font_id, run.glyphs.first()?.id)))
+        .ok_or_else(|| anyhow::anyhow!("glyph not found for character 'm'"))
 }

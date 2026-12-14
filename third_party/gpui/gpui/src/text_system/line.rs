@@ -5,7 +5,7 @@ use crate::{
 };
 use derive_more::{Deref, DerefMut};
 use smallvec::SmallVec;
-use std::{ops::Range, sync::Arc};
+use std::{mem::ManuallyDrop, ops::Range, sync::Arc};
 
 /// Pre-computed glyph data for efficient painting without per-glyph cache lookups.
 ///
@@ -38,6 +38,137 @@ pub struct DecorationRun {
     pub strikethrough: Option<StrikethroughStyle>,
 }
 
+#[derive(Default, Debug)]
+pub(crate) enum DecorationRuns {
+    #[default]
+    Empty,
+    Plain {
+        len: u32,
+        color: Hsla,
+    },
+    Rich(ManuallyDrop<Box<SmallVec<[DecorationRun; 1]>>>),
+}
+
+impl Clone for DecorationRuns {
+    #[inline]
+    fn clone(&self) -> Self {
+        match self {
+            Self::Empty => Self::Empty,
+            Self::Plain { len, color } => Self::Plain {
+                len: *len,
+                color: *color,
+            },
+            Self::Rich(runs) => Self::clone_rich(runs),
+        }
+    }
+}
+
+impl Drop for DecorationRuns {
+    #[inline(always)]
+    fn drop(&mut self) {
+        if let Self::Rich(runs) = self {
+            Self::drop_rich(runs);
+        }
+    }
+}
+
+impl DecorationRuns {
+    #[cold]
+    #[inline(never)]
+    fn clone_rich(runs: &ManuallyDrop<Box<SmallVec<[DecorationRun; 1]>>>) -> Self {
+        Self::Rich(ManuallyDrop::new((**runs).clone()))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn drop_rich(runs: &mut ManuallyDrop<Box<SmallVec<[DecorationRun; 1]>>>) {
+        unsafe { ManuallyDrop::drop(runs) };
+    }
+
+    #[inline(always)]
+    pub(crate) fn from_single_run(run: &crate::TextRun) -> Self {
+        if run.background_color.is_none() && run.underline.is_none() && run.strikethrough.is_none()
+        {
+            Self::Plain {
+                len: run.len as u32,
+                color: run.color,
+            }
+        } else {
+            Self::rich_single(run)
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn rich_single(run: &crate::TextRun) -> Self {
+        Self::Rich(ManuallyDrop::new(Box::new(SmallVec::from_buf([
+            DecorationRun {
+                len: run.len as u32,
+                color: run.color,
+                background_color: run.background_color,
+                underline: run.underline,
+                strikethrough: run.strikethrough,
+            },
+        ]))))
+    }
+
+    pub(crate) fn from_smallvec(runs: SmallVec<[DecorationRun; 1]>) -> Self {
+        if runs.is_empty() {
+            Self::Empty
+        } else if runs.len() == 1
+            && runs[0].background_color.is_none()
+            && runs[0].underline.is_none()
+            && runs[0].strikethrough.is_none()
+        {
+            Self::Plain {
+                len: runs[0].len,
+                color: runs[0].color,
+            }
+        } else {
+            Self::Rich(ManuallyDrop::new(Box::new(runs)))
+        }
+    }
+
+    fn has_background(&self) -> bool {
+        match self {
+            Self::Empty | Self::Plain { .. } => false,
+            Self::Rich(runs) => has_background(runs),
+        }
+    }
+
+    fn as_slice<'a>(&'a self, single: &'a mut Option<DecorationRun>) -> &'a [DecorationRun] {
+        match self {
+            Self::Empty => &[],
+            Self::Plain { len, color } => {
+                let run = single.insert(DecorationRun {
+                    len: *len,
+                    color: *color,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                });
+                std::slice::from_ref(run)
+            }
+            Self::Rich(runs) => runs.as_slice(),
+        }
+    }
+
+    #[cfg(test)]
+    fn to_smallvec(&self) -> SmallVec<[DecorationRun; 1]> {
+        match self {
+            Self::Empty => SmallVec::new(),
+            Self::Plain { len, color } => SmallVec::from_buf([DecorationRun {
+                len: *len,
+                color: *color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            }]),
+            Self::Rich(runs) => (***runs).clone(),
+        }
+    }
+}
+
 /// A line of text that has been shaped and decorated.
 #[derive(Clone, Default, Debug, Deref, DerefMut)]
 pub struct ShapedLine {
@@ -46,7 +177,7 @@ pub struct ShapedLine {
     pub(crate) layout: Arc<LineLayout>,
     /// The text that was shaped for this line.
     pub text: SharedString,
-    pub(crate) decoration_runs: SmallVec<[DecorationRun; 32]>,
+    pub(crate) decoration_runs: DecorationRuns,
 }
 
 impl ShapedLine {
@@ -141,13 +272,14 @@ impl ShapedLine {
             &mut Window,
         ),
     ) -> Result<()> {
+        let mut single = None;
         paint_line(
             origin,
             &self.layout,
             line_height,
             align,
             align_width,
-            &self.decoration_runs,
+            self.decoration_runs.as_slice(&mut single),
             &[],
             window,
             cx,
@@ -165,16 +297,17 @@ impl ShapedLine {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<()> {
-        if !has_background(&self.decoration_runs) {
+        if !self.decoration_runs.has_background() {
             return Ok(());
         }
+        let mut single = None;
         paint_line_background(
             origin,
             &self.layout,
             line_height,
             align,
             align_width,
-            &self.decoration_runs,
+            self.decoration_runs.as_slice(&mut single),
             &[],
             window,
             cx,
@@ -195,40 +328,75 @@ impl ShapedLine {
     pub fn split_at(&self, byte_index: usize) -> (ShapedLine, ShapedLine) {
         let (left_layout, right_layout) = self.layout.split_at(byte_index);
 
-        // Partition decoration runs. A run straddling the boundary is split into two.
-        let mut left_decorations = SmallVec::new();
-        let mut right_decorations = SmallVec::new();
-        let mut decoration_offset = 0u32;
         let split_point = byte_index as u32;
-
-        for decoration in &self.decoration_runs {
-            let run_end = decoration_offset + decoration.len;
-
-            if run_end <= split_point {
-                left_decorations.push(decoration.clone());
-            } else if decoration_offset >= split_point {
-                right_decorations.push(decoration.clone());
-            } else {
-                let left_len = split_point - decoration_offset;
-                let right_len = run_end - split_point;
-                left_decorations.push(DecorationRun {
-                    len: left_len,
-                    color: decoration.color,
-                    background_color: decoration.background_color,
-                    underline: decoration.underline,
-                    strikethrough: decoration.strikethrough,
-                });
-                right_decorations.push(DecorationRun {
-                    len: right_len,
-                    color: decoration.color,
-                    background_color: decoration.background_color,
-                    underline: decoration.underline,
-                    strikethrough: decoration.strikethrough,
-                });
+        let (left_decorations, right_decorations) = match &self.decoration_runs {
+            DecorationRuns::Empty => (DecorationRuns::Empty, DecorationRuns::Empty),
+            DecorationRuns::Plain { len, color } => {
+                if *len <= split_point {
+                    (
+                        DecorationRuns::Plain {
+                            len: *len,
+                            color: *color,
+                        },
+                        DecorationRuns::Empty,
+                    )
+                } else if split_point == 0 {
+                    (
+                        DecorationRuns::Empty,
+                        DecorationRuns::Plain {
+                            len: *len,
+                            color: *color,
+                        },
+                    )
+                } else {
+                    (
+                        DecorationRuns::Plain {
+                            len: split_point,
+                            color: *color,
+                        },
+                        DecorationRuns::Plain {
+                            len: *len - split_point,
+                            color: *color,
+                        },
+                    )
+                }
             }
-
-            decoration_offset = run_end;
-        }
+            DecorationRuns::Rich(runs) => {
+                let mut left = SmallVec::new();
+                let mut right = SmallVec::new();
+                let mut decoration_offset = 0u32;
+                for decoration in runs.iter() {
+                    let run_end = decoration_offset + decoration.len;
+                    if run_end <= split_point {
+                        left.push(decoration.clone());
+                    } else if decoration_offset >= split_point {
+                        right.push(decoration.clone());
+                    } else {
+                        let left_len = split_point - decoration_offset;
+                        let right_len = run_end - split_point;
+                        left.push(DecorationRun {
+                            len: left_len,
+                            color: decoration.color,
+                            background_color: decoration.background_color,
+                            underline: decoration.underline,
+                            strikethrough: decoration.strikethrough,
+                        });
+                        right.push(DecorationRun {
+                            len: right_len,
+                            color: decoration.color,
+                            background_color: decoration.background_color,
+                            underline: decoration.underline,
+                            strikethrough: decoration.strikethrough,
+                        });
+                    }
+                    decoration_offset = run_end;
+                }
+                (
+                    DecorationRuns::from_smallvec(left),
+                    DecorationRuns::from_smallvec(right),
+                )
+            }
+        };
 
         // Split text
         let left_text = if byte_index == self.text.len() {
@@ -335,8 +503,10 @@ impl<'a> ShapedLineCursor<'a> {
             self.run_index += 1;
             self.glyph_index = 0;
         }
+        let mut single = None;
+        let line_decorations = self.line.decoration_runs.as_slice(&mut single);
         let mut decorations = SmallVec::new();
-        while let Some(decoration) = self.line.decoration_runs.get(self.decoration_index)
+        while let Some(decoration) = line_decorations.get(self.decoration_index)
             && (self.decoration_offset < byte_index as u32
                 || (decoration.len == 0 && self.decoration_offset == byte_index as u32))
         {
@@ -371,7 +541,7 @@ impl<'a> ShapedLineCursor<'a> {
                 len: byte_index - previous_index,
             }),
             text: SharedString::new(&self.line.text[previous_index..byte_index]),
-            decoration_runs: decorations,
+            decoration_runs: DecorationRuns::from_smallvec(decorations),
         }
     }
 
@@ -451,7 +621,7 @@ pub struct WrappedLine {
     pub(crate) layout: Arc<WrappedLineLayout>,
     /// The text that was shaped for this line.
     pub text: SharedString,
-    pub(crate) decoration_runs: Vec<DecorationRun>,
+    pub(crate) decoration_runs: SmallVec<[DecorationRun; 1]>,
 }
 
 impl WrappedLine {
@@ -578,11 +748,19 @@ fn paint_line(
         for (run_ix, run) in layout.runs.iter().enumerate() {
             max_glyph_size =
                 crate::fast::glyphs::bounding_box(window, cx, run.font_id, layout.font_size).size;
+            let mut next_wrap_glyph = wraps
+                .peek()
+                .filter(|b| b.run_ix == run_ix)
+                .map_or(usize::MAX, |b| b.glyph_ix);
 
             for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
                 glyph_origin.x += glyph.position.x - prev_glyph_position.x;
-                if wraps.peek() == Some(&&WrapBoundary { run_ix, glyph_ix }) {
+                if glyph_ix == next_wrap_glyph {
                     wraps.next();
+                    next_wrap_glyph = wraps
+                        .peek()
+                        .filter(|b| b.run_ix == run_ix)
+                        .map_or(usize::MAX, |b| b.glyph_ix);
                     // Where the next line starts under the current alignment; a
                     // decoration that continues onto it must resume there, not
                     // at the line box's left edge.
@@ -735,12 +913,10 @@ fn paint_line(
                     size: max_glyph_size,
                 };
 
-                let content_mask = window.content_mask();
                 if crate::fast::glyphs::LineGlyphPainter::may_reach(
                     &mut glyph_painter,
                     max_glyph_bounds,
                     baseline_offset.y + glyph.position.y,
-                    &content_mask.bounds,
                 ) {
                     let vertical_offset = point(px(0.0), glyph.position.y);
                     if glyph.is_emoji {
@@ -1038,7 +1214,7 @@ mod tests {
                 len: text.len(),
             }),
             text: SharedString::new(text),
-            decoration_runs: SmallVec::from(decorations.to_vec()),
+            decoration_runs: DecorationRuns::from_smallvec(SmallVec::from(decorations.to_vec())),
         }
     }
 
@@ -1114,13 +1290,14 @@ mod tests {
                         .unwrap();
                     let original = window.next_frame.scene.underlines.clone();
                     window.next_frame.scene.clear();
+                    let line_decs = line.decoration_runs.to_smallvec();
                     line.layout
                         .paint(
                             origin,
                             line_height,
                             align,
                             align_width,
-                            &line.decoration_runs,
+                            &line_decs,
                             window,
                             cx,
                         )
@@ -1309,7 +1486,7 @@ mod tests {
                         wrap_width: Some(px(16.)),
                     }),
                     text: line.text,
-                    decoration_runs: line.decoration_runs.into_vec(),
+                    decoration_runs: line.decoration_runs.to_smallvec(),
                 };
                 window.next_frame.scene.clear();
                 wrapped
@@ -1390,7 +1567,7 @@ mod tests {
                     wrap_width: Some(align_width),
                 }),
                 text: line.text,
-                decoration_runs: line.decoration_runs.into_vec(),
+                decoration_runs: line.decoration_runs.to_smallvec(),
             };
             // Either the decoration spans the wrap, or it sits entirely on the last line.
             let decorations =
@@ -1619,7 +1796,7 @@ mod tests {
                 len: 6,
             }),
             text: "abcdef".into(),
-            decoration_runs: SmallVec::new(),
+            decoration_runs: DecorationRuns::Empty,
         };
 
         // First split at byte 2 — mid-run in run A
@@ -1714,19 +1891,19 @@ mod tests {
 
         let (left, right) = line.split_at(3);
 
-        // Left: red(2) + green(1) — green straddled, left portion has len 1
-        assert_eq!(left.decoration_runs.len(), 2);
-        assert_eq!(left.decoration_runs[0].len, 2);
-        assert_eq!(left.decoration_runs[0].color, red);
-        assert_eq!(left.decoration_runs[1].len, 1);
-        assert_eq!(left.decoration_runs[1].color, green);
+        let left_decs = left.decoration_runs.to_smallvec();
+        assert_eq!(left_decs.len(), 2);
+        assert_eq!(left_decs[0].len, 2);
+        assert_eq!(left_decs[0].color, red);
+        assert_eq!(left_decs[1].len, 1);
+        assert_eq!(left_decs[1].color, green);
 
-        // Right: green(2) + blue(1) — green straddled, right portion has len 2
-        assert_eq!(right.decoration_runs.len(), 2);
-        assert_eq!(right.decoration_runs[0].len, 2);
-        assert_eq!(right.decoration_runs[0].color, green);
-        assert_eq!(right.decoration_runs[1].len, 1);
-        assert_eq!(right.decoration_runs[1].color, blue);
+        let right_decs = right.decoration_runs.to_smallvec();
+        assert_eq!(right_decs.len(), 2);
+        assert_eq!(right_decs[0].len, 2);
+        assert_eq!(right_decs[0].color, green);
+        assert_eq!(right_decs[1].len, 1);
+        assert_eq!(right_decs[1].color, blue);
     }
 
     struct UnderlineHandlerTestView(Rc<dyn Fn(&mut Window, &mut App)>);
@@ -1773,7 +1950,7 @@ mod tests {
             }],
             None,
         );
-        line.decoration_runs = SmallVec::from(decorations.to_vec());
+        line.decoration_runs = DecorationRuns::from_smallvec(SmallVec::from(decorations.to_vec()));
         let layout = &line.layout;
         let mut runs = layout.runs.clone();
         let advance = if zero_advance { px(0.) } else { px(8.) };
@@ -1859,7 +2036,7 @@ mod tests {
                 len: 10,
             }),
             text: "a😀bcdef".into(),
-            decoration_runs: SmallVec::new(),
+            decoration_runs: DecorationRuns::Empty,
         };
         let mut cursor = line.cursor();
         let first = cursor.take_until(5);
@@ -1947,9 +2124,9 @@ mod tests {
             }],
         );
         let mut cursor = line.cursor();
-        assert_eq!(cursor.take_until(2).decoration_runs[0].len, 2);
-        assert_eq!(cursor.take_until(4).decoration_runs[0].len, 2);
-        assert_eq!(cursor.take_until(6).decoration_runs[0].len, 2);
+        assert_eq!(cursor.take_until(2).decoration_runs.to_smallvec()[0].len, 2);
+        assert_eq!(cursor.take_until(4).decoration_runs.to_smallvec()[0].len, 2);
+        assert_eq!(cursor.take_until(6).decoration_runs.to_smallvec()[0].len, 2);
     }
 
     #[test]
@@ -1998,10 +2175,10 @@ mod tests {
                             assert_eq!(actual.position, expected.position);
                         }
                     }
-                    assert_eq!(actual.decoration_runs.len(), expected.decoration_runs.len());
-                    for (actual, expected) in
-                        actual.decoration_runs.iter().zip(&expected.decoration_runs)
-                    {
+                    let actual_decs = actual.decoration_runs.to_smallvec();
+                    let expected_decs = expected.decoration_runs.to_smallvec();
+                    assert_eq!(actual_decs.len(), expected_decs.len());
+                    for (actual, expected) in actual_decs.iter().zip(&expected_decs) {
                         assert_eq!(actual.len, expected.len);
                         assert_eq!(actual.color, expected.color);
                         assert_eq!(actual.background_color, expected.background_color);

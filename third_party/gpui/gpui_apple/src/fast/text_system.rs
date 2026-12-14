@@ -1,6 +1,6 @@
 //! Native fonts made once per size and kept, so CoreText's shaping caches survive from line to line.
 
-use collections::HashMap;
+use collections::FxHashMap;
 use core_text::font::CTFont;
 use font_kit::font::Font as FontKitFont;
 use gpui::{FontId, Pixels};
@@ -10,7 +10,7 @@ use gpui::{FontId, Pixels};
 /// them — on the font object, so a font made afresh for every line built
 /// them again for every line.
 #[derive(Default)]
-pub(crate) struct SizedFonts(HashMap<(FontId, u32), CTFont>);
+pub(crate) struct SizedFonts(FxHashMap<(FontId, u32), CTFont>);
 
 impl SizedFonts {
     /// The native font for `font`, whose id is `font_id`, at `font_size`, made
@@ -21,20 +21,17 @@ impl SizedFonts {
         font: &FontKitFont,
         font_size: Pixels,
         italic: bool,
-    ) -> CTFont {
+    ) -> &CTFont {
         // Sizes can animate, and every size a font is drawn at would otherwise
         // be kept for good.
         const MAX_SIZED_FONTS: usize = 1024;
         let key = (font_id, f32::from(font_size).to_bits());
-        if let Some(font) = self.0.get(&key) {
-            return font.clone();
-        }
-        if self.0.len() >= MAX_SIZED_FONTS {
+        if self.0.len() >= MAX_SIZED_FONTS && !self.0.contains_key(&key) {
             self.0.clear();
         }
-        let font = super::synthetic_italic::sized(font, f32::from(font_size).into(), italic);
-        self.0.insert(key, font.clone());
-        font
+        self.0.entry(key).or_insert_with(|| {
+            super::synthetic_italic::sized(font, f32::from(font_size).into(), italic)
+        })
     }
 }
 

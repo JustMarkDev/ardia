@@ -1,5 +1,5 @@
 use crate::{FontId, Pixels, SharedString, TextRun, TextSystem, px};
-use collections::HashMap;
+use collections::FxHashMap;
 use std::{borrow::Cow, iter, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -38,14 +38,16 @@ pub struct LineWrapper {
 /// Cached character widths for one font and size.
 pub(crate) struct CharWidthCache {
     ascii: [Option<Pixels>; 128],
-    other: HashMap<char, Pixels>,
+    other: FxHashMap<char, Pixels>,
+    text_buffer: String,
 }
 
 impl Default for CharWidthCache {
     fn default() -> Self {
         Self {
             ascii: [None; 128],
-            other: HashMap::default(),
+            other: FxHashMap::default(),
+            text_buffer: String::new(),
         }
     }
 }
@@ -58,18 +60,20 @@ impl LineWrapper {
         font_id: FontId,
         font_size: Pixels,
         text_system: Arc<TextSystem>,
-        char_widths: CharWidthCache,
+        mut char_widths: CharWidthCache,
     ) -> Self {
         Self {
             text_system,
             font_id,
             font_size,
+            text_buffer: std::mem::take(&mut char_widths.text_buffer),
             char_widths,
-            text_buffer: String::new(),
         }
     }
 
-    pub(crate) fn into_char_widths(self) -> CharWidthCache {
+    pub(crate) fn into_char_widths(mut self) -> CharWidthCache {
+        self.text_buffer.clear();
+        self.char_widths.text_buffer = self.text_buffer;
         self.char_widths
     }
 
@@ -361,10 +365,9 @@ impl LineWrapper {
                     &line[..front_end_ix],
                     &line[back_start_ix..]
                 ));
-                let mut runs = runs.to_vec();
-                update_runs_after_middle_truncation(
+                let runs = runs_after_middle_truncation(
                     truncation_affix,
-                    &mut runs,
+                    runs,
                     front_end_ix,
                     back_start_ix,
                 );
@@ -574,12 +577,11 @@ fn width_for_char(
             char_widths.ascii[c as usize] = Some(width);
             width
         }
-    } else if let Some(cached_width) = char_widths.other.get(&c) {
-        *cached_width
     } else {
-        let width = text_system.layout_width(font_id, font_size, c);
-        char_widths.other.insert(c, width);
-        width
+        *char_widths
+            .other
+            .entry(c)
+            .or_insert_with(|| text_system.layout_width(font_id, font_size, c))
     }
 }
 
@@ -619,13 +621,12 @@ pub(crate) fn update_runs_after_truncation(
     }
 }
 
-pub(crate) fn update_runs_after_middle_truncation(
+pub(crate) fn runs_after_middle_truncation(
     ellipsis: &str,
-    runs: &mut Vec<TextRun>,
+    original_runs: &[TextRun],
     front_end_ix: usize,
     back_start_ix: usize,
-) {
-    let original_runs = std::mem::take(runs);
+) -> Vec<TextRun> {
     let mut result_runs: Vec<TextRun> = Vec::with_capacity(original_runs.len());
 
     // Front segment [0, front_end_ix) + ellipsis: walk forward until the run
@@ -633,7 +634,7 @@ pub(crate) fn update_runs_after_middle_truncation(
     // to include the ellipsis.
     let mut front_remaining = front_end_ix;
     let mut front_done = false;
-    for run in &original_runs {
+    for run in original_runs {
         if front_done {
             break;
         }
@@ -662,7 +663,7 @@ pub(crate) fn update_runs_after_middle_truncation(
     // Back segment [back_start_ix, original.len()): skip runs entirely in the
     // removed middle, keep the rest.
     let mut byte_pos = 0usize;
-    for run in &original_runs {
+    for run in original_runs {
         let run_end = byte_pos + run.len;
         if run_end > back_start_ix {
             if byte_pos < back_start_ix {
@@ -677,7 +678,7 @@ pub(crate) fn update_runs_after_middle_truncation(
         byte_pos = run_end;
     }
 
-    *runs = result_runs;
+    result_runs
 }
 
 /// A fragment of a line that can be wrapped.

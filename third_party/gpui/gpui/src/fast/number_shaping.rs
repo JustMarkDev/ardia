@@ -64,12 +64,8 @@ struct Glyph {
 
 /// What a font and size shapes numbers into, measured as it is needed.
 struct Font {
-    /// Each character's glyph, `Some(None)` where the platform does not
-    /// shape it as one glyph of this font.
-    glyphs: [Option<Option<Glyph>>; COUNT],
-    /// The kerning between each pair, `Some(None)` where the pair is not two
-    /// glyphs moved apart.
-    kerning: Box<[Option<Option<f32>>; COUNT * COUNT]>,
+    glyphs: [Glyph; COUNT],
+    kerning: Box<[f32; COUNT * COUNT]>,
     ascent: Pixels,
     descent: Pixels,
     is_emoji: bool,
@@ -85,8 +81,11 @@ struct Font {
 impl Font {
     fn new() -> Self {
         Font {
-            glyphs: [None; COUNT],
-            kerning: Box::new([None; COUNT * COUNT]),
+            glyphs: [Glyph {
+                id: GlyphId(0),
+                advance: f32::NAN,
+            }; COUNT],
+            kerning: Box::new([f32::NAN; COUNT * COUNT]),
             ascent: px(0.),
             descent: px(0.),
             is_emoji: false,
@@ -208,8 +207,9 @@ fn glyph(
     font_id: FontId,
     font_size: Pixels,
 ) -> Option<Glyph> {
-    if let Some(glyph) = font.glyphs[slot] {
-        return glyph;
+    let cached = font.glyphs[slot];
+    if !cached.advance.is_nan() {
+        return cached.advance.is_finite().then_some(cached);
     }
     let text = &CHARACTERS[slot..slot + 1];
     let layout = platform.layout_line(
@@ -232,7 +232,11 @@ fn glyph(
         },
         _ => None,
     };
-    font.glyphs[slot] = Some(glyph);
+    let glyph = glyph.filter(|glyph| glyph.advance.is_finite());
+    font.glyphs[slot] = glyph.unwrap_or(Glyph {
+        id: GlyphId(0),
+        advance: f32::INFINITY,
+    });
     glyph
 }
 
@@ -247,8 +251,9 @@ fn kerning(
     font_size: Pixels,
 ) -> Option<f32> {
     let pair = left * COUNT + right;
-    if let Some(kerning) = font.kerning[pair] {
-        return kerning;
+    let cached = font.kerning[pair];
+    if !cached.is_nan() {
+        return cached.is_finite().then_some(cached);
     }
     let left_glyph = glyph(font, platform, left, font_id, font_size)?;
     let right_glyph = glyph(font, platform, right, font_id, font_size)?;
@@ -276,7 +281,8 @@ fn kerning(
         },
         _ => None,
     };
-    font.kerning[pair] = Some(kerning);
+    let kerning = kerning.filter(|value| value.is_finite());
+    font.kerning[pair] = kerning.unwrap_or(f32::INFINITY);
     kerning
 }
 
