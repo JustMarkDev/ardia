@@ -11,6 +11,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.ardia.design.BrandPalette
+import com.ardia.design.IncognitoPalette
 import com.ardia.design.LookRgb
 import com.ardia.design.ProfileLook
 import kotlin.math.abs
@@ -38,7 +40,7 @@ object StartLayout {
     const val CONTENT_SCALE = 0.96f
     const val RISE_MS = 280
     const val REDUCED_MS = 200
-    val logoFill = Color(0xFFF8F3E1)
+    val logoFill = BrandPalette.iconCream
     private val restingGap = 21.5.dp
     private val buttonNavigationInset = 32.dp
     private val buttonNavigationGap = 8.dp
@@ -65,7 +67,7 @@ private const val PLATE_LIGHT_LIGHTNESS = 0.77
 private const val PLATE_DARK_WHITE = 0.12f
 private const val PLATE_UNDER_SHARE = 0.7f
 
-private val incognitoStops = listOf(Color(0xFF232327), Color(0xFF141416), Color(0xFF202024))
+private val incognitoStops = IncognitoPalette.startStops
 
 private fun hslOf(color: Color) = LookRgb(color.red.toDouble(), color.green.toDouble(), color.blue.toDouble()).hsl
 

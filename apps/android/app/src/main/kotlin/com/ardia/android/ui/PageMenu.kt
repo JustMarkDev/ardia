@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,6 +62,7 @@ import com.ardia.browser.PageState
 import com.ardia.browser.PageZoom
 import com.ardia.browser.PressTarget
 import com.ardia.design.ArdiaSymbols
+import com.ardia.design.Corners
 import com.ardia.mobile.Tab
 import kotlinx.coroutines.launch
 
@@ -203,8 +203,8 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
 }
 
 @Composable
-private fun TonalAction(vector: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
-    FilledTonalButton(onClick = onClick, modifier = modifier.heightIn(min = 72.dp), shape = RoundedCornerShape(20.dp)) {
+internal fun TonalAction(vector: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+    FilledTonalButton(onClick = onClick, modifier = modifier.heightIn(min = 72.dp), shape = Corners.card) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Symbol(vector, size = 22.dp)
             Text(label, style = MaterialType.labelMedium, maxLines = 1)
@@ -260,7 +260,7 @@ fun MenuRow(vector: ImageVector, title: String, tint: Color = MaterialTheme.colo
 }
 
 @Composable
-private fun MenuSwitchRow(vector: ImageVector, title: String, on: Boolean, onChange: (Boolean) -> Unit) {
+internal fun MenuSwitchRow(vector: ImageVector, title: String, on: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -277,7 +277,7 @@ private fun MenuSwitchRow(vector: ImageVector, title: String, on: Boolean, onCha
 }
 
 @Composable
-private fun ZoomRow(zoom: Double, onOut: () -> Unit, onIn: () -> Unit, onReset: () -> Unit) {
+internal fun ZoomRow(zoom: Double, onOut: () -> Unit, onIn: () -> Unit, onReset: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

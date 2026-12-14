@@ -55,7 +55,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -124,6 +123,11 @@ import com.ardia.design.ArdiaSymbols
 import com.ardia.mobile.SettingKey
 import com.ardia.mobile.SettingValue
 import kotlinx.coroutines.delay
+import com.ardia.design.BrandPalette
+import com.ardia.design.IllustrationPalette
+import com.ardia.design.Corners
+import com.ardia.design.Radius
+import com.ardia.design.MenuLayout
 
 private enum class OnboardingStep(val key: String) {
     Welcome("welcome"),
@@ -144,7 +148,8 @@ private object OnboardingLayout {
     val welcomeActionsTop = 24.dp
     val heroTile = 104.dp
     val heroGlyph = 50.dp
-    val heroRadius = 28.dp
+    val heroRadius = Radius.panel
+    val sketchIcon = 60.dp
     val heroGap = 24.dp
     val illustrationInset = 16.dp
     val wordsTop = 20.dp
@@ -157,7 +162,7 @@ private object OnboardingLayout {
     val minPage = 560.dp
     val minWidth = 320.dp
     val maxWidth = 640.dp
-    val browserSheetRadius = 38.dp
+    val browserSheetRadius = MenuLayout.sheetRadius
     val browserSheetTop = 16.dp
     val browserSheetBottom = 12.dp
     val browserColumnGap = 24.dp
@@ -169,10 +174,10 @@ private object OnboardingLayout {
 }
 
 private object OnboardingInk {
-    val iconFrame = Color(0xFFF8F3E1)
-    val plumTop = Color(0xFFC687A2)
-    val plumBottom = Color(0xFFB67490)
-    val scrim = Color(0x40000000)
+    val iconFrame = BrandPalette.iconCream
+    val plumTop = BrandPalette.plumTop
+    val plumBottom = BrandPalette.plumBottom
+    val scrim = BrandPalette.scrim
 }
 
 private object OnboardingMotion {
@@ -338,7 +343,7 @@ private fun AppIconImage(side: Dp, modifier: Modifier = Modifier) {
     Image(
         painter = painterResource(R.drawable.start_app_icon),
         contentDescription = null,
-        modifier = modifier.size(side).clip(RoundedCornerShape(side * OnboardingLayout.iconCorner)),
+        modifier = modifier.size(side).clip(Corners.of(side * OnboardingLayout.iconCorner)),
     )
 }
 
@@ -467,7 +472,7 @@ private fun HeroTile(symbol: ImageVector) {
         Modifier
             .padding(bottom = OnboardingLayout.heroGap)
             .size(OnboardingLayout.heroTile)
-            .clip(RoundedCornerShape(OnboardingLayout.heroRadius))
+            .clip(Corners.of(OnboardingLayout.heroRadius))
             .background(primary.copy(alpha = 0.12f))
             .clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
@@ -489,7 +494,7 @@ private fun ColumnScope.Welcome(reduced: Boolean, advance: () -> Unit) {
         }
     }
     val rise = with(LocalDensity.current) { OnboardingMotion.wordsRise.toPx() }
-    val frameShape = RoundedCornerShape(OnboardingLayout.welcomeIcon * OnboardingLayout.iconCorner + OnboardingLayout.welcomeFrame)
+    val frameShape = Corners.of(OnboardingLayout.welcomeIcon * OnboardingLayout.iconCorner + OnboardingLayout.welcomeFrame)
     Spacer(Modifier.weight(1f))
     Box(
         Modifier
@@ -593,7 +598,7 @@ private fun ColumnScope.DefaultBrowser(advance: () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = OnboardingLayout.browserSheetRadius, topEnd = OnboardingLayout.browserSheetRadius))
+            .clip(Corners.top(OnboardingLayout.browserSheetRadius))
             .background(scheme.surfaceContainerLow)
             .padding(top = OnboardingLayout.browserSheetTop, bottom = OnboardingLayout.browserSheetBottom),
     ) {
@@ -633,7 +638,7 @@ private fun ColumnScope.DefaultBrowser(advance: () -> Unit) {
 @Composable
 private fun LinkBubble() {
     val scheme = MaterialTheme.colorScheme
-    val cardShape = RoundedCornerShape(16.dp)
+    val cardShape = Corners.field
     Row(
         Modifier.clearAndSetSemantics {},
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -661,13 +666,13 @@ private fun LinkBubble() {
         Box(Modifier.padding(bottom = 26.dp)) {
             Symbol(ArdiaSymbols.arrowRight, size = 22.dp, tint = scheme.primary)
         }
-        val iconShape = RoundedCornerShape(60.dp * OnboardingLayout.iconCorner)
+        val iconShape = Corners.of(OnboardingLayout.sketchIcon * OnboardingLayout.iconCorner)
         Box(
             Modifier
                 .padding(bottom = 8.dp)
                 .dropShadow(iconShape, Shadow(radius = 12.dp, color = Color.Black.copy(alpha = 0.16f), offset = DpOffset(0.dp, 4.dp))),
         ) {
-            AppIconImage(60.dp)
+            AppIconImage(OnboardingLayout.sketchIcon)
         }
     }
 }
@@ -699,7 +704,7 @@ private object SyncSketchSize {
     val macHeight = 168.dp
     val macTrailing = 46.dp
     val macBottom = 40.dp
-    val macRadius = 12.dp
+    val macRadius = Radius.tile
     val sidebarWidth = 84.dp
     val sidebarPadding = 10.dp
     val sidebarGap = 7.dp
@@ -726,16 +731,10 @@ private object SyncSketchSize {
     val finderQr = 40.dp
     const val finderQrOpacity = 0.85f
     val check = 30.dp
-    val phoneBody = Color(0xFF141414)
-    val phoneScreen = Color(0xFF383838)
-    val trafficLights = listOf(Color(0xFFFF5F57), Color(0xFFFEBC2E), Color(0xFF28C840))
-    val tabs = listOf(
-        Color(0xFF4691C3) to 44.dp,
-        Color(0xFFD37B8B) to 36.dp,
-        Color(0xFFD87249) to 48.dp,
-        Color(0xFF3EB489) to 30.dp,
-        Color(0xFF7873AF) to 40.dp,
-    )
+    val phoneBody = IllustrationPalette.phoneBody
+    val phoneScreen = IllustrationPalette.phoneScreen
+    val trafficLights = IllustrationPalette.trafficLights
+    val tabs = IllustrationPalette.tabSwatches.zip(listOf(44.dp, 36.dp, 48.dp, 30.dp, 40.dp))
 }
 
 private val sketchQrRows = listOf(
@@ -770,7 +769,7 @@ private val sketchQrRows = listOf(
 private fun SyncSketch(connected: Boolean) {
     val scheme = MaterialTheme.colorScheme
     val label = scheme.onSurface
-    val macShape = RoundedCornerShape(SyncSketchSize.macRadius)
+    val macShape = Corners.of(SyncSketchSize.macRadius)
     Box(Modifier.clearAndSetSemantics {}, contentAlignment = Alignment.BottomEnd) {
         Row(
             Modifier
@@ -793,7 +792,7 @@ private fun SyncSketch(connected: Boolean) {
                 }
                 SyncSketchSize.tabs.forEach { (swatch, width) ->
                     Row(horizontalArrangement = Arrangement.spacedBy(SyncSketchSize.tabGap), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(SyncSketchSize.tabSwatch).background(swatch, RoundedCornerShape(SyncSketchSize.tabSwatchRadius)))
+                        Box(Modifier.size(SyncSketchSize.tabSwatch).background(swatch, Corners.of(SyncSketchSize.tabSwatchRadius)))
                         Box(Modifier.size(width, SyncSketchSize.tabBar).background(label.copy(alpha = 0.18f), CircleShape))
                     }
                 }
@@ -814,8 +813,8 @@ private fun SyncSketch(connected: Boolean) {
 
 @Composable
 private fun PhoneSketch(connected: Boolean) {
-    val phoneShape = RoundedCornerShape(SyncSketchSize.phoneRadius)
-    val screenShape = RoundedCornerShape(SyncSketchSize.phoneRadius - SyncSketchSize.phoneScreenInset)
+    val phoneShape = Corners.of(SyncSketchSize.phoneRadius)
+    val screenShape = Corners.of(Radius.concentric(SyncSketchSize.phoneRadius, SyncSketchSize.phoneScreenInset))
     val reduced = rememberReducedMotion()
     Box(
         Modifier
@@ -921,7 +920,7 @@ private fun ConnectSheet(sync: AndroidSync, visible: Boolean, reduced: Boolean, 
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.systemBars)
                     .padding(top = 10.dp)
-                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .clip(Corners.top(Radius.panel))
                     .background(scheme.surfaceContainer)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
             ) {

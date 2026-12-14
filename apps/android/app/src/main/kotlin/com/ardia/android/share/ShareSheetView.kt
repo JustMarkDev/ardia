@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -65,17 +64,18 @@ import com.ardia.design.ArdiaSymbols
 import com.ardia.design.ArdiaThemeState
 import com.ardia.design.ArdiaType
 import com.ardia.design.BrowsePalette
+import com.ardia.design.Corners
 import com.ardia.design.LocalReduceMotion
 import com.ardia.design.Motion
 import com.ardia.design.Palette
 import com.ardia.design.Radius
 import com.ardia.design.Spacing
+import com.ardia.design.SystemPalette
 import com.ardia.design.adaptive
-import com.ardia.design.ardiaColor
 import com.ardia.design.semibold
 
 object SharePalette {
-    val group = adaptive(Color.White, ardiaColor(0x2C2C2E))
+    val group = SystemPalette.tertiaryGroupedBackground
     val scrim = Color.Black.copy(alpha = 0.32f)
     val rowPressed = adaptive(Color.Black.copy(alpha = 0.05f), Color.White.copy(alpha = 0.08f))
 }
@@ -115,7 +115,7 @@ fun ShareSheetView(model: ShareSheetModel) {
                     .fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.statusBars)
                     .padding(top = Spacing.section * 2)
-                    .clip(RoundedCornerShape(topStart = Radius.sheet, topEnd = Radius.sheet))
+                    .clip(Corners.top(Radius.sheet))
                     .background(ArdiaThemeState.look.surface.current)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                     .verticalScroll(rememberScrollState())
@@ -247,7 +247,7 @@ object ShareRowLayout {
 
 @Composable
 private fun ShareGroup(content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.card)).background(SharePalette.group.current)) { content() }
+    Column(Modifier.fillMaxWidth().clip(Corners.card).background(SharePalette.group.current)) { content() }
 }
 
 @Composable
@@ -261,7 +261,7 @@ private fun ShareRow(title: String, icon: ImageVector, modifier: Modifier = Modi
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(ShareRowLayout.tile).clip(RoundedCornerShape(Radius.concentric(Radius.card, Spacing.page))).background(Palette.formAccent.current),
+            Modifier.size(ShareRowLayout.tile).clip(Corners.of(Radius.concentric(Radius.card, Spacing.page))).background(Palette.formAccent.current),
             contentAlignment = Alignment.Center,
         ) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp), tint = Color.White)

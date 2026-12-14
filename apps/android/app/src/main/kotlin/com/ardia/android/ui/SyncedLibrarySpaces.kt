@@ -29,7 +29,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -78,6 +77,7 @@ import com.ardia.design.ArdiaSymbols
 import com.ardia.mobile.ViewPinnedTile
 import com.ardia.mobile.ViewProfile
 import kotlinx.coroutines.launch
+import com.ardia.design.Corners
 
 private val spaceOpenMemory = mutableStateMapOf<String, SpaceOpen>()
 
@@ -152,7 +152,7 @@ fun SyncedSpacesScreen(browser: Browser, onClose: () -> Unit) {
             }
             syncBanner(state)?.let { (text, needsAction) ->
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(scheme.surfaceContainerHigh).padding(12.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(Corners.field).background(scheme.surfaceContainerHigh).padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -299,7 +299,7 @@ private class LinkActions(
 
 @Composable
 private fun LinkMenu(expanded: Boolean, url: String, title: String, pinnedKey: String?, actions: LinkActions, onDismiss: () -> Unit) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, shape = RoundedCornerShape(16.dp)) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, shape = Corners.field) {
         DropdownMenuItem(text = { Text("Open") }, leadingIcon = { Symbol(ArdiaSymbols.arrowUpForward) }, onClick = { onDismiss(); actions.open(url, title, pinnedKey) })
         DropdownMenuItem(text = { Text("Open in New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { onDismiss(); actions.openInBackground(url, title, pinnedKey) })
         if (isWebUrl(url)) {
@@ -404,7 +404,7 @@ private fun PinnedTile(tile: ViewPinnedTile, modifier: Modifier, menu: String?, 
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(Corners.field)
                 .combinedClickable(
                     onClick = { if (folder != null) onMenu(key) else actions.open(tab.url, title, tab.key) },
                     onLongClick = { onMenu(key) },
@@ -413,13 +413,13 @@ private fun PinnedTile(tile: ViewPinnedTile, modifier: Modifier, menu: String?, 
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Box(Modifier.fillMaxWidth().height(tileFaceHeight).clip(RoundedCornerShape(16.dp)).background(scheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().height(tileFaceHeight).clip(Corners.field).background(scheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
                 if (folder != null) Symbol(ArdiaSymbols.folderFill, size = 24.dp, tint = scheme.onSurfaceVariant) else TileIcon(tab.icon, tab.url, 24.dp)
             }
             Text(title, style = MaterialType.labelSmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (folder != null) {
-            DropdownMenu(expanded = menu == key, onDismissRequest = { onMenu(null) }, shape = RoundedCornerShape(16.dp)) {
+            DropdownMenu(expanded = menu == key, onDismissRequest = { onMenu(null) }, shape = Corners.field) {
                 folder.forEach { inner ->
                     val innerTitle = remoteTitle(inner.title, inner.url)
                     DropdownMenuItem(

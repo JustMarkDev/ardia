@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -73,6 +72,9 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
+import com.ardia.design.Corners
+import com.ardia.design.Radius
+import androidx.compose.ui.graphics.Shape
 
 private val suggestClient by lazy { OkHttpClient.Builder().callTimeout(3, TimeUnit.SECONDS).build() }
 
@@ -152,7 +154,7 @@ fun SearchSheet(browser: Browser, session: SearchSession) {
                     .widthIn(max = 720.dp)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
                     .windowInsetsPadding(WindowInsets.statusBars),
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                shape = Corners.top(Radius.panel),
                 color = scheme.surfaceContainerLow,
             ) {
                 Column(Modifier.windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))) {
@@ -269,14 +271,14 @@ fun Suggestion.rowKey(): String = when (this) {
     is Suggestion.Calc -> key
 }
 
-fun segmentShape(index: Int, count: Int): RoundedCornerShape {
-    val top = if (index == 0) 20.dp else 4.dp
-    val bottom = if (index == count - 1) 20.dp else 4.dp
-    return RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+fun segmentShape(index: Int, count: Int): Shape {
+    val top = if (index == 0) Radius.card else Radius.control
+    val bottom = if (index == count - 1) Radius.card else Radius.control
+    return Corners.segment(top, bottom)
 }
 
 @Composable
-fun SuggestionRow(row: Suggestion, shape: RoundedCornerShape, onActivate: () -> Unit, onRefine: (String) -> Unit) {
+fun SuggestionRow(row: Suggestion, shape: Shape, onActivate: () -> Unit, onRefine: (String) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Row(
         modifier = Modifier

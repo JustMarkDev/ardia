@@ -36,7 +36,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -101,6 +100,7 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import com.ardia.design.Corners
 
 data class DeckGeometry(
     val width: Float,
@@ -386,7 +386,7 @@ private fun GridTile(browser: Browser, tab: Tab, g: TabGridGeometry, selected: B
     }
     val title = tab.title.ifBlank { shownHost(tab.url).ifBlank { "Untitled Tab" } }
     val tone = parseTone(tab.themeColor)?.let { Color(it) }
-    val corner = RoundedCornerShape(g.corner.dp)
+    val corner = Corners.of(g.corner.dp)
     Column(
         modifier
             .width(g.columnWidth.dp)
@@ -488,7 +488,7 @@ private fun GridTile(browser: Browser, tab: Tab, g: TabGridGeometry, selected: B
 @Composable
 private fun GridNewTab(g: TabGridGeometry, incognito: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val corner = RoundedCornerShape(g.corner.dp)
+    val corner = Corners.of(g.corner.dp)
     Column(modifier.width(g.columnWidth.dp), verticalArrangement = Arrangement.spacedBy(TabGridGeometry.CELL_SPACING.dp)) {
         Spacer(Modifier.height(TabGridGeometry.HEADER.dp))
         Box(
@@ -558,7 +558,7 @@ private fun DeckCard(
                     .size(cardWidth, cardHeight)
                     .graphicsLayer {
                         shadowElevation = with(density) { 10.dp.toPx() }
-                        shape = RoundedCornerShape(16.dp)
+                        shape = Corners.field
                         clip = true
                     }
                     .background(tone ?: scheme.surfaceContainerLow)
@@ -683,7 +683,7 @@ private fun DeckTopBar(browser: Browser, incognito: Boolean) {
         )
         Box {
             BarIconButton(ArdiaSymbols.ellipsis, "More", { menu = true }, modifier = Modifier.graphicsLayer { rotationZ = 90f })
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = RoundedCornerShape(16.dp)) {
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = Corners.field) {
                 DropdownMenuItem(text = { Text("Archive") }, leadingIcon = { Symbol(ArdiaSymbols.archivebox) }, onClick = { menu = false; browser.openArchive() })
                 HorizontalDivider()
                 DropdownMenuItem(text = { Text("History") }, leadingIcon = { Symbol(ArdiaSymbols.clockArrowCirclepath) }, onClick = { menu = false; browser.openLibrary(LibrarySection.History) })

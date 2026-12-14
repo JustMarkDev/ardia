@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.ardia.android.ArdiaRustApp
+import com.ardia.android.BuildConfig
 import com.ardia.android.browse.Browser
 import com.ardia.android.sync.AndroidSync
 import com.ardia.android.sync.SyncHealth
@@ -62,6 +63,8 @@ internal enum class SettingsPane(val title: String) {
     About("About Ardia"),
     WhatsSent(TelemetryWords.whatsSent),
     AppIcon(AppIconWords.title),
+    Debug(DesignGalleryWords.debug),
+    DesignSystem(DesignGalleryWords.title),
 }
 
 private data class ShownPane(val pane: SettingsPane, val depth: Int)
@@ -102,6 +105,10 @@ fun SettingsScreen(browser: Browser) {
     ) { shown ->
         val pane = shown.pane
         val isRoot = pane == SettingsPane.Root
+        if (pane == SettingsPane.DesignSystem) {
+            DesignSystemGallery(back = pop)
+            return@AnimatedContent
+        }
         SettingsFrame(
             title = pane.title,
             back = if (isRoot) null else pop,
@@ -137,6 +144,8 @@ fun SettingsScreen(browser: Browser) {
                 SettingsPane.About -> AboutPane(browser, syncOffered = sync != null)
                 SettingsPane.WhatsSent -> WhatsSentPane()
                 SettingsPane.AppIcon -> AppIconPane(browser)
+                SettingsPane.Debug -> DebugPane(push)
+                SettingsPane.DesignSystem -> Unit
             }
         }
     }
@@ -179,6 +188,18 @@ private fun RootPane(sync: AndroidSync?, open: (SettingsPane) -> Unit) {
                 }
             }
         }
+    }
+    if (BuildConfig.DEBUG) {
+        SettingsGroup {
+            item { SettingsNavRow(SettingsPane.Debug.title, leading = { SettingsIconBadge(ArdiaSymbols.gear, SettingsBadgeTints.purple) }) { open(SettingsPane.Debug) } }
+        }
+    }
+}
+
+@Composable
+private fun DebugPane(open: (SettingsPane) -> Unit) {
+    SettingsGroup(header = "Design") {
+        item { SettingsNavRow(SettingsPane.DesignSystem.title, detail = "Foundations, components and patterns") { open(SettingsPane.DesignSystem) } }
     }
 }
 

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
@@ -41,6 +40,7 @@ import com.ardia.android.ui.Symbol
 import com.ardia.browser.BrowserUrl
 import com.ardia.browser.Page
 import com.ardia.design.ArdiaSymbols
+import com.ardia.design.Corners
 
 @Composable
 fun ReadingOverlays(reading: Reading, page: Page?, browsing: Boolean) {
@@ -95,7 +95,7 @@ fun BrowseForMeRow(query: String, isPrivate: Boolean, onBrowse: () -> Unit, modi
     Row(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(Corners.card)
             .background(scheme.secondaryContainer)
             .clickable(onClick = onBrowse)
             .heightIn(min = 56.dp)
@@ -167,7 +167,7 @@ private fun SettingsCard(content: @Composable () -> Unit) {
         Modifier
             .padding(horizontal = 16.dp, vertical = 4.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(Corners.card)
             .background(MaterialTheme.colorScheme.surfaceContainerLowest),
     ) { content() }
 }

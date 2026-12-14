@@ -17,6 +17,8 @@ object Palette {
 }
 
 object Spacing {
+    val none = 0.dp
+    val micro = 2.dp
     val hairline = 4.dp
     val tight = 8.dp
     val small = 12.dp
@@ -24,12 +26,20 @@ object Spacing {
     val medium = 20.dp
     val large = 24.dp
     val section = 32.dp
+
+    val scale: List<Dp> = listOf(none, micro, hairline, tight, small, page, medium, large, section)
 }
 
 object Radius {
+    val none = 0.dp
+    val control = 4.dp
+    val tile = 12.dp
     val field = 16.dp
     val card = 20.dp
+    val panel = 28.dp
     val sheet = 32.dp
+
+    val tiers: List<Pair<String, Dp>> = listOf("control" to control, "tile" to tile, "field" to field, "card" to card, "panel" to panel)
 
     fun concentric(outer: Dp, inset: Dp): Dp = (outer - inset).coerceAtLeast(0.dp)
 }
@@ -50,6 +60,7 @@ object SystemPalette {
     val secondaryBackground = adaptive(ardiaColor(0xF2F2F7), ardiaColor(0x1C1C1E))
     val groupedBackground = adaptive(ardiaColor(0xF2F2F7), ardiaColor(0x000000))
     val secondaryGroupedBackground = adaptive(ardiaColor(0xFFFFFF), ardiaColor(0x1C1C1E))
+    val tertiaryGroupedBackground = adaptive(ardiaColor(0xFFFFFF), ardiaColor(0x2C2C2E))
     val green = adaptive(ardiaColor(0x34C759), ardiaColor(0x30D158))
     val red = adaptive(ardiaColor(0xFF3B30), ardiaColor(0xFF453A))
 }

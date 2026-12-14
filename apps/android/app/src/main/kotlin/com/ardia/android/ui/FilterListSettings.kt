@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,6 +49,7 @@ import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.text.NumberFormat
 import java.util.Date
+import com.ardia.design.Corners
 
 internal data class ListFacts(val text: String, val isWarning: Boolean)
 
@@ -363,7 +363,7 @@ internal fun MyFiltersPane(browser: Browser) {
         OutlinedTextField(
             value = text,
             onValueChange = { FilterListsNav.myFiltersDraft = it },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp).clip(RoundedCornerShape(16.dp)).background(scheme.surfaceBright),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp).clip(Corners.field).background(scheme.surfaceBright),
             placeholder = { Text(FilterListWords.myFiltersPlaceholder, fontFamily = FontFamily.Monospace) },
             textStyle = MaterialType.bodyMedium.copy(fontFamily = FontFamily.Monospace, color = scheme.onSurface),
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii),

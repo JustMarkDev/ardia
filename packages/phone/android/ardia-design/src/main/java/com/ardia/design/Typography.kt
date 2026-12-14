@@ -29,6 +29,19 @@ object ArdiaType {
     )
 }
 
+enum class TextRole(val style: TextStyle) {
+    Hero(ArdiaType.largeTitle.bold),
+    Display(ArdiaType.title.semibold),
+    Heading(ArdiaType.title3.semibold),
+    Title(ArdiaType.headline),
+    Label(ArdiaType.body.semibold),
+    Body(ArdiaType.body),
+    Supporting(ArdiaType.subheadline),
+    Caption(ArdiaType.footnote),
+    Tiny(ArdiaType.caption.medium),
+    Badge(ArdiaType.caption2.semibold),
+}
+
 fun TextStyle.weight(weight: FontWeight): TextStyle = copy(fontWeight = weight)
 
 val TextStyle.semibold: TextStyle get() = weight(FontWeight.SemiBold)

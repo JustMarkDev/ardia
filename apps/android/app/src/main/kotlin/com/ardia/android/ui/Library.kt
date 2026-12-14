@@ -27,7 +27,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -80,6 +79,8 @@ import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 import java.util.TimeZone
+import com.ardia.design.Corners
+import com.ardia.design.Radius
 
 private val sectionNames = mapOf(
     LibrarySection.History to "History",
@@ -143,7 +144,7 @@ fun LibraryScreen(browser: Browser, section: LibrarySection) {
                     Box {
                         var menu by remember { mutableStateOf(false) }
                         BarIconButton(ArdiaSymbols.ellipsis, "More", { menu = true })
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = RoundedCornerShape(16.dp)) {
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = Corners.field) {
                             DropdownMenuItem(text = { Text("Delete All", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.trash, tint = scheme.error) }, onClick = { menu = false; confirmDeleteAll = true })
                         }
                     }
@@ -178,7 +179,7 @@ private fun LibraryTabs(section: LibrarySection, onPick: (LibrarySection) -> Uni
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(sectionNames.getValue(item), style = MaterialType.titleSmall, color = if (active) scheme.primary else scheme.onSurfaceVariant)
-                    if (active) Box(Modifier.align(Alignment.BottomCenter).width(48.dp).height(3.dp).clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)).background(scheme.primary))
+                    if (active) Box(Modifier.align(Alignment.BottomCenter).width(48.dp).height(3.dp).clip(Corners.top(Radius.control)).background(scheme.primary))
                 }
             }
         }
@@ -383,7 +384,7 @@ private fun HistoryList(browser: Browser, query: String) {
                         },
                         onLongClick = { menu = entry.key },
                     )
-                    DropdownMenu(expanded = menu == entry.key, onDismissRequest = { menu = null }, shape = RoundedCornerShape(16.dp)) {
+                    DropdownMenu(expanded = menu == entry.key, onDismissRequest = { menu = null }, shape = Corners.field) {
                         DropdownMenuItem(text = { Text("Open in New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = {
                             menu = null
                             if (isSynced) openSyncedLink(browser, profile, entry.url, entry.title, select = false) else {
@@ -670,7 +671,7 @@ fun ArchiveScreen(browser: Browser) {
                 Box {
                     var menu by remember { mutableStateOf(false) }
                     BarIconButton(ArdiaSymbols.ellipsis, "More", { menu = true })
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = RoundedCornerShape(16.dp)) {
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = Corners.field) {
                         DropdownMenuItem(text = { Text("Clear Archive", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.trash, tint = scheme.error) }, onClick = { menu = false; confirmClear = true })
                     }
                 }

@@ -36,7 +36,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -88,6 +87,7 @@ import com.ardia.mobile.TabSpaces
 import com.ardia.mobile.ViewProfile
 import com.ardia.mobile.spaceTheme
 import kotlinx.coroutines.launch
+import com.ardia.design.Corners
 
 private data class StartLeading(val glyph: ImageVector, val label: String, val onPress: () -> Unit)
 
@@ -323,7 +323,7 @@ private fun StartButtons(
             ) {
                 Symbol(StartGlyphs.add, size = StartLayout.plusGlyph, tint = ink, modifier = Modifier.graphicsLayer { alpha = if (pressed) StartLayout.GLYPH_PRESSED_ALPHA else 1f })
             }
-            DropdownMenu(expanded = menu && !searching, onDismissRequest = { menu = false }, shape = RoundedCornerShape(16.dp), containerColor = plusMenuFill()) {
+            DropdownMenu(expanded = menu && !searching, onDismissRequest = { menu = false }, shape = Corners.field, containerColor = plusMenuFill()) {
                 if (incognito) {
                     DropdownMenuItem(text = { Text("New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { menu = false; browser.newRegularTab() })
                     DropdownMenuItem(text = { Text("New Incognito Tab") }, leadingIcon = { Symbol(ArdiaSymbols.eyes) }, onClick = { menu = false; browser.newTab() })
