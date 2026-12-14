@@ -706,7 +706,6 @@ mod macos {
         let attachment =
             unsafe { window.attach_native_view(page_id, NonNull::from(&*page).cast::<c_void>()) }
                 .expect("native views attach to hosted windows");
-        window.set_native_view_corner_radius(page_id, px(40.).into());
         window.on_hit_test_native_view(Box::new(move |_| Some(page_id)));
 
         let groups = window.liquid_glass_available();
@@ -727,29 +726,41 @@ mod macos {
             window.draw(&scene);
         };
 
-        draw(true);
-        let expected = if groups {
-            vec![
-                "GPUIBackdropBlurView",
+        let mut bare = Scene::default();
+        bare.insert_primitive(page_view(0, points(0., 0., 800., 600.)));
+        bare.finish();
+        window.set_native_view_corner_radius(page_id, px(0.).into());
+        window.draw(&bare);
+        assert_eq!(
+            shown_classes(content_view),
+            [
                 "GPUIBackdropHostView",
+                "GPUIView",
+                "GPUINativeViewContainer"
+            ]
+        );
+        window.set_native_view_corner_radius(page_id, px(40.).into());
+        draw(true);
+        let mut expected = vec!["GPUIBackdropBlurView"; 4];
+        expected.push("GPUIBackdropHostView");
+        if groups {
+            expected.extend([
                 "GPUILiquidGlassView",
                 "GPUINativeViewContainer",
                 "GPUILiquidGlassView",
                 "GPUILiquidGlassGroupView",
                 "GPUIView",
-            ]
+            ]);
         } else {
-            vec![
-                "GPUIBackdropBlurView",
-                "GPUIBackdropHostView",
+            expected.extend([
                 "GPUILiquidGlassVibrancyView",
                 "GPUINativeViewContainer",
                 "GPUILiquidGlassVibrancyView",
                 "GPUILiquidGlassVibrancyView",
                 "GPUILiquidGlassVibrancyView",
                 "GPUIView",
-            ]
-        };
+            ]);
+        }
         assert_eq!(shown_classes(content_view), expected);
 
         let glass_views = subviews(content_view)

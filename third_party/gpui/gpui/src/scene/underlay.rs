@@ -453,50 +453,70 @@ impl Scene {
     }
 
     pub(super) fn paints_within(&self, visible: Bounds<ScaledPixels>) -> bool {
-        let shows = |bounds: Bounds<ScaledPixels>, mask: Bounds<ScaledPixels>| {
-            clipped(bounds, mask).intersects(&visible)
-        };
-        self.quads
-            .iter()
-            .any(|quad| !is_invisible(quad) && shows(quad.bounds, quad.content_mask.bounds))
-            || self
-                .shadows
-                .iter()
-                .any(|shadow| shows(shadow.bounds, shadow.content_mask.bounds))
-            || self
-                .paths
-                .iter()
-                .any(|path| shows(path.bounds, path.paint.content_mask.bounds))
-            || self
-                .underlines
-                .iter()
-                .any(|underline| shows(underline.bounds, underline.content_mask.bounds))
-            || self.monochrome_sprites.iter().any(|sprite| {
-                let drawn = if sprite.animation == super::SpriteAnimationId::NONE {
-                    sprite.transformation.transform_bounds(sprite.bounds)
-                } else {
-                    sprite.content_mask.bounds
-                };
-                shows(drawn, sprite.content_mask.bounds)
-            })
-            || self.subpixel_sprites.iter().any(|sprite| {
-                shows(
-                    sprite.transformation.transform_bounds(sprite.bounds),
-                    sprite.content_mask.bounds,
-                )
-            })
-            || self
-                .polychrome_sprites
-                .iter()
-                .any(|sprite| shows(sprite.bounds, sprite.content_mask.bounds))
-            || self
-                .surfaces
-                .iter()
-                .any(|surface| shows(surface.bounds, surface.content_mask.bounds))
+        self.primitive_paint_within(visible, |_| true)
             || self
                 .groups
                 .iter()
                 .any(|group| group.alpha > 0. && group.content.borrow().paints_within(visible))
+    }
+
+    #[allow(missing_docs)]
+    pub fn paints_above(&self, order: DrawOrder, visible: Bounds<ScaledPixels>) -> bool {
+        self.primitive_paint_within(visible, |other| other > order)
+            || self.groups.iter().any(|group| {
+                group.order > order
+                    && group
+                        .bounds
+                        .intersect(&group.content_mask.bounds)
+                        .intersects(&visible)
+            })
+    }
+
+    fn primitive_paint_within(
+        &self,
+        visible: Bounds<ScaledPixels>,
+        accepts: impl Fn(DrawOrder) -> bool,
+    ) -> bool {
+        let shows = |bounds: Bounds<ScaledPixels>, mask: Bounds<ScaledPixels>| {
+            clipped(bounds, mask).intersects(&visible)
+        };
+        self.quads.iter().any(|quad| {
+            accepts(quad.order)
+                && !is_invisible(quad)
+                && shows(quad.bounds, quad.content_mask.bounds)
+        }) || self
+            .shadows
+            .iter()
+            .any(|shadow| accepts(shadow.order) && shows(shadow.bounds, shadow.content_mask.bounds))
+            || self.paths.iter().any(|path| {
+                accepts(path.order) && shows(path.bounds, path.paint.content_mask.bounds)
+            })
+            || self.underlines.iter().any(|underline| {
+                accepts(underline.order) && shows(underline.bounds, underline.content_mask.bounds)
+            })
+            || self.monochrome_sprites.iter().any(|sprite| {
+                accepts(sprite.order) && {
+                    let drawn = if sprite.animation == super::SpriteAnimationId::NONE {
+                        sprite.transformation.transform_bounds(sprite.bounds)
+                    } else {
+                        sprite.content_mask.bounds
+                    };
+                    shows(drawn, sprite.content_mask.bounds)
+                }
+            })
+            || self.subpixel_sprites.iter().any(|sprite| {
+                accepts(sprite.order)
+                    && shows(
+                        sprite.transformation.transform_bounds(sprite.bounds),
+                        sprite.content_mask.bounds,
+                    )
+            })
+            || self.polychrome_sprites.iter().any(|sprite| {
+                accepts(sprite.order) && shows(sprite.bounds, sprite.content_mask.bounds)
+            })
+            || self.surfaces.iter().any(|surface| {
+                accepts(surface.order) && shows(surface.bounds, surface.content_mask.bounds)
+            })
     }
 }
 

@@ -1340,12 +1340,16 @@ fn row(
 }
 
 fn sidebar_tick_ms(
+    visible: bool,
     position: f64,
     duration: f64,
     playback_rate: f64,
     looping: bool,
     show_elapsed: bool,
 ) -> Option<u64> {
+    if !visible {
+        return None;
+    }
     let remaining = (duration.is_finite() && duration > 0.0)
         .then(|| next_remaining_tick_ms(duration - position, playback_rate, looping))
         .flatten();
@@ -1603,6 +1607,7 @@ fn card(
         .then(|| {
             let duration = session.now.duration.unwrap_or(0.0);
             sidebar_tick_ms(
+                visible && c.layout.shown_sidebar().is_some(),
                 session.now.position_at(now_ms()),
                 duration,
                 session.now.rate,
@@ -2204,17 +2209,39 @@ mod tests {
     }
 
     #[test]
+    fn hidden_sidebar_player_skips_elapsed_and_remaining_ticks() {
+        for expanded in [false, true] {
+            assert_eq!(
+                sidebar_tick_ms(false, 12.92, 60.9, 1.0, false, expanded),
+                None
+            );
+        }
+    }
+
+    #[test]
     fn expanded_sidebar_player_ticks_on_elapsed_and_remaining_boundaries() {
-        assert_eq!(sidebar_tick_ms(12.92, 60.9, 1.0, false, false), Some(995));
-        assert_eq!(sidebar_tick_ms(12.92, 60.9, 1.0, false, true), Some(100));
-        assert_eq!(sidebar_tick_ms(12.1, 60.9, 1.0, false, false), Some(815));
-        assert_eq!(sidebar_tick_ms(12.1, 60.9, 1.0, false, true), Some(815));
         assert_eq!(
-            sidebar_tick_ms(5.5, 0.0, 1.0, false, true),
+            sidebar_tick_ms(true, 12.92, 60.9, 1.0, false, false),
+            Some(995)
+        );
+        assert_eq!(
+            sidebar_tick_ms(true, 12.92, 60.9, 1.0, false, true),
+            Some(100)
+        );
+        assert_eq!(
+            sidebar_tick_ms(true, 12.1, 60.9, 1.0, false, false),
+            Some(815)
+        );
+        assert_eq!(
+            sidebar_tick_ms(true, 12.1, 60.9, 1.0, false, true),
+            Some(815)
+        );
+        assert_eq!(
+            sidebar_tick_ms(true, 5.5, 0.0, 1.0, false, true),
             Some(515),
             "position_at never clamps a zero duration, so the expanded elapsed label keeps ticking"
         );
-        assert_eq!(sidebar_tick_ms(5.5, 0.0, 1.0, false, false), None);
+        assert_eq!(sidebar_tick_ms(true, 5.5, 0.0, 1.0, false, false), None);
     }
 
     #[test]

@@ -1862,14 +1862,6 @@ impl MacWindow {
         let drawable = frame_drawable::next_drawable(&self.0);
         let composited = self.prepare_composited(scene, &drawable);
         let mut this = self.0.lock();
-        if this.backdrop.is_some() {
-            let size = this.host_view().map(|host| host.bounds().size);
-            let scale_factor = f64::from(this.scale_factor());
-            let is_key = backdrop_looks_key_window(this.native_window());
-            if let (Some(size), Some(backdrop)) = (size, &mut this.backdrop) {
-                backdrop.relayout(size, scale_factor, is_key);
-            }
-        }
         native_view_layout.apply_composited(&this, scene, &composited.groups);
         native_view_layout.set_traffic_light(this.traffic_light_requests.for_frame());
         if this.in_frame_callback

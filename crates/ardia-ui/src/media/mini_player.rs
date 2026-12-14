@@ -151,10 +151,13 @@ fn register_tick(
     redraw: crate::window::panes::Redraw,
     every: u64,
     now: Instant,
+    visible: bool,
 ) -> Option<u64> {
+    if !visible {
+        return None;
+    }
     let deadline = now + Duration::from_millis(every);
-    TICKS.with(|t| {
-        let mut ticks = t.borrow_mut();
+    TICKS.with_borrow_mut(|ticks| {
         if let Some(existing) = ticks.get_mut(key) {
             existing.redraw = redraw;
             if existing.deadline <= deadline {
@@ -179,16 +182,9 @@ fn register_tick(
 }
 
 fn finish_tick(key: &str, generation: u64) -> Option<crate::window::panes::Redraw> {
-    TICKS.with(|t| {
-        let mut ticks = t.borrow_mut();
-        if ticks
-            .get(key)
-            .is_some_and(|pending| pending.generation == generation)
-        {
-            ticks.remove(key).map(|pending| pending.redraw)
-        } else {
-            None
-        }
+    TICKS.with_borrow_mut(|ticks| {
+        ticks.get(key).filter(|p| p.generation == generation)?;
+        ticks.remove(key).map(|pending| pending.redraw)
     })
 }
 
@@ -197,7 +193,9 @@ pub fn ticker(key: String, every: u64) -> AnyElement {
     canvas(
         |_, _, _| {},
         move |_, _, window, cx| {
-            let Some(generation) = register_tick(&key, redraw, every, motion_clock::now()) else {
+            let now = motion_clock::now();
+            let Some(generation) = register_tick(&key, redraw, every, now, window.is_visible())
+            else {
                 return;
             };
             let key = key.clone();
@@ -206,10 +204,11 @@ pub fn ticker(key: String, every: u64) -> AnyElement {
                     cx.background_executor()
                         .timer(Duration::from_millis(every))
                         .await;
-                    let Some(target) = finish_tick(&key, generation) else {
-                        return;
-                    };
-                    let _ = cx.update(|window, cx| target.run(window, cx));
+                    if let Some(target) = finish_tick(&key, generation) {
+                        let _ = cx.update(|window, cx| {
+                            window.is_visible().then(|| target.run(window, cx))
+                        });
+                    }
                 })
                 .detach();
         },
@@ -1148,9 +1147,11 @@ mod tests {
         let floating = crate::window::panes::redraw_here();
         assert_ne!(docked, floating);
         let t0 = motion_clock::now();
-        let g1 = register_tick(key, docked, 815, t0).expect("first tick arms");
-        assert_eq!(register_tick(key, floating, 900, t0), None);
-        let g2 = register_tick(key, floating, 295, t0).expect("earlier deadline replaces pending");
+        assert_eq!(register_tick(key, docked, 815, t0, false), None);
+        let g1 = register_tick(key, docked, 815, t0, true).expect("first tick arms");
+        assert_eq!(register_tick(key, floating, 900, t0, true), None);
+        let g2 =
+            register_tick(key, floating, 295, t0, true).expect("earlier deadline replaces pending");
         assert_ne!(g1, g2);
         assert_eq!(finish_tick(key, g1), None);
         assert_eq!(finish_tick(key, g2), Some(floating));
