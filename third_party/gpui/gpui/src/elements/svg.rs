@@ -39,6 +39,10 @@ pub fn svg() -> Svg {
 }
 
 impl Svg {
+    pub(crate) fn is_pure_inline_svg(&self) -> bool {
+        self.external_path.is_none() && self.transformation.is_none()
+    }
+
     /// Set the path to the SVG file for this element.
     pub fn path(mut self, path: impl Into<SharedString>) -> Self {
         self.path = Some(path.into());

@@ -29,11 +29,6 @@ use refineable::Refineable;
 use smallvec::SmallVec;
 use std::{any::TypeId, cell::RefCell, mem, ops::Range, rc::Rc};
 
-fn end_recording_claimed_keys(engine: &mut crate::taffy::TaffyLayoutEngine) {
-    let end = engine.claimed_keys_since(0).len();
-    let _ = engine.finish_recording_claimed_keys(end);
-}
-
 /// Starts drawing a window's roots: its phase timing, and the views marked
 /// dirty for what they read. See [`Window::mark_changed_retained_views_dirty`].
 #[inline(always)]
@@ -878,7 +873,10 @@ impl Window {
         let mut dependencies = cx.finish_recording_dependencies(recording.dependencies);
         dependencies.render = recording.render;
         if self.layout_engine.as_ref().unwrap().transient_count() != recording.transient {
-            end_recording_claimed_keys(self.layout_engine.as_mut().unwrap());
+            self.layout_engine
+                .as_mut()
+                .unwrap()
+                .end_recording_claimed_keys();
             return (None, dependencies);
         }
         let keys_slice = self
@@ -932,7 +930,10 @@ impl Window {
                 parent_layout_key: recording.parent_layout_key,
             })
         };
-        end_recording_claimed_keys(self.layout_engine.as_mut().unwrap());
+        self.layout_engine
+            .as_mut()
+            .unwrap()
+            .end_recording_claimed_keys();
         (Some(layout_rc), dependencies)
     }
 
@@ -1208,7 +1209,10 @@ impl Window {
         crate::geometry::restore_rems_read(recording.rems_outside || rem_dependent);
         let id = self.retained_state.subtree_stack.pop();
         let Some(index) = recording.index else {
-            end_recording_claimed_keys(self.layout_engine.as_mut().unwrap());
+            self.layout_engine
+                .as_mut()
+                .unwrap()
+                .end_recording_claimed_keys();
             if let (Some(id), Some(layout), Some(layout_dependencies)) =
                 (id, layout, layout_dependencies)
                 && crate::fast::layers::paint::inside_layer(self)
@@ -1266,7 +1270,10 @@ impl Window {
                 .cloned();
             Some(prev.unwrap_or_else(|| self.next_frame.retained.alloc_layout_keys(keys_slice)))
         };
-        end_recording_claimed_keys(self.layout_engine.as_mut().unwrap());
+        self.layout_engine
+            .as_mut()
+            .unwrap()
+            .end_recording_claimed_keys();
         let retained = &mut self.next_frame.retained;
         debug_assert_eq!(retained.open.last(), Some(&index));
         retained.open.pop();

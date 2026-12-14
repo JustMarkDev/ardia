@@ -7382,6 +7382,29 @@ impl Window {
         }
     }
 
+    #[inline]
+    pub(crate) fn with_fast_font_size<F, R>(
+        &mut self,
+        font_size: Option<crate::AbsoluteLength>,
+        f: F,
+    ) -> R
+    where
+        F: FnOnce(&mut Self) -> R,
+    {
+        self.invalidator.debug_assert_paint_or_prepaint();
+        if let Some(font_size) = font_size {
+            self.text_style_stack.push(TextStyleRefinement {
+                font_size: Some(font_size),
+                ..Default::default()
+            });
+            let result = f(self);
+            self.text_style_stack.pop();
+            result
+        } else {
+            f(self)
+        }
+    }
+
     /// Updates the cursor style at the platform level. This method should only be called
     /// during the paint phase of element drawing.
     pub fn set_cursor_style(&mut self, style: CursorStyle, hitbox: &Hitbox) {

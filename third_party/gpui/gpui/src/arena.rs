@@ -174,6 +174,7 @@ impl Arena {
             .checked_add(1)
             .expect("arena generation exhausted");
         self.generation.set(self.current_generation);
+        crate::element::advance_global_id_epoch();
         let elements_used = self.elements.len();
         self.elements.clear();
         for chunk in self.chunks.iter_mut().take(self.used_chunks) {

@@ -234,6 +234,7 @@ impl SplicedPrepaint {
 #[derive(Default)]
 pub(crate) struct SpliceScratch {
     gaps: Vec<Gap>,
+    held: Vec<(LayoutId, taffy::Layout)>,
     text: Option<TextStyleStack>,
     dispatch: OpenDispatchCopy,
     copied: Vec<(usize, usize)>,
@@ -532,14 +533,14 @@ impl Window {
             .accessed_element_states
             .extend(kept_states_slice.iter().cloned());
         cx.replay_dependencies(&self.rendered_frame.retained.records[previous].dependencies);
-        let held = if unchanged {
-            Vec::new()
-        } else {
+        let mut held = Vec::new();
+        if !unchanged {
+            held = mem::take(&mut self.splice_scratch.held);
             self.layout_engine
                 .as_ref()
                 .unwrap()
-                .retained_layouts(kept_slice)
-        };
+                .retained_layouts(kept_slice, &mut held);
+        }
 
         let transient_unchanged =
             self.layout_engine.as_ref().unwrap().transient_count() == transient_before;
@@ -899,8 +900,12 @@ impl Window {
             layout,
             entity_updates,
             writes_at_layout,
-            held: _,
+            mut held,
         } = splice;
+        if held.capacity() > self.splice_scratch.held.capacity() {
+            held.clear();
+            self.splice_scratch.held = held;
+        }
         let source = &self.rendered_frame.retained;
         let record = &source.records[previous];
         let prepaint_range = record.prepaint_range.clone();
