@@ -3,6 +3,7 @@ use super::*;
 thread_local! {
     static HOST_LAYOUTS: Cell<usize> = const { Cell::new(0) };
     static ON_LAYOUT: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    static ON_CONSTRAINTS: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
 }
 
 extern "C" fn layout(this: &AnyObject, _: Sel) {
@@ -12,11 +13,24 @@ extern "C" fn layout(this: &AnyObject, _: Sel) {
     }
 }
 
+extern "C" fn update_constraints(this: &AnyObject, _: Sel) {
+    let _: () = unsafe { msg_send![super(this, class!(NSView)), updateConstraints] };
+    if let Some(run) = ON_CONSTRAINTS.take() {
+        run();
+    }
+}
+
 fn layout_probe() -> Retained<AnyObject> {
     static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
     let class = CLASS.get_or_init(|| {
         let mut builder = ClassBuilder::new(c"GPUILayoutProbe", class!(NSView)).unwrap();
-        unsafe { builder.add_method(sel!(layout), layout as extern "C" fn(_, Sel)) };
+        unsafe {
+            builder.add_method(sel!(layout), layout as extern "C" fn(_, Sel));
+            builder.add_method(
+                sel!(updateConstraints),
+                update_constraints as extern "C" fn(_, Sel),
+            );
+        }
         builder.register()
     });
     unsafe { msg_send![*class, new] }
@@ -24,11 +38,344 @@ fn layout_probe() -> Retained<AnyObject> {
 
 pub(super) fn run() {
     check_host_resize();
+    check_deferred_mutations_in_layout_and_constraints();
+    check_hosted_chrome_replacement_in_layout();
+    check_setter_order_across_callback_boundary();
     check_layout(window_params(None));
     let host = offscreen_host_window();
     check_layout(hosted_params(&host, None));
     let _: () = unsafe { msg_send![&*host, close] };
     check_observed_host();
+}
+
+fn check_deferred_mutations_in_layout_and_constraints() {
+    let platform = MacPlatform::new_attached();
+    let host = offscreen_host_window();
+    let content: *mut AnyObject = unsafe { msg_send![&*host, contentView] };
+    let bounds: Rect = unsafe { msg_send![content, bounds] };
+    let slot: Retained<AnyObject> =
+        unsafe { msg_send![msg_send![class!(NSView), alloc], initWithFrame: bounds] };
+    let probe = layout_probe();
+    unsafe {
+        let _: () = msg_send![content, addSubview: &*slot];
+        let _: () = msg_send![content, addSubview: &*probe];
+    }
+    let (mut window, _) = open_hosted(&platform, 96, &host, Some(&slot));
+    window.set_title("Before");
+    window.set_background_appearance(gpui::WindowBackgroundAppearance::Transparent);
+    let _: () = unsafe { msg_send![&*host, layoutIfNeeded] };
+
+    let page_a: Retained<AnyObject> = unsafe { msg_send![class!(NSView), new] };
+    let attachment_a = unsafe {
+        window
+            .attach_native_view(NativeViewId::for_test(961), NonNull::from(&*page_a).cast())
+            .unwrap()
+    };
+    let page_b: Retained<AnyObject> = unsafe { msg_send![class!(NSView), new] };
+    let window_slot: Rc<RefCell<Option<Box<dyn PlatformWindow>>>> =
+        Rc::new(RefCell::new(Some(window)));
+    let mut attachment_a = Some(attachment_a);
+    let attachment_b: Rc<RefCell<Option<Box<dyn std::any::Any>>>> = Rc::new(RefCell::new(None));
+    let during = Rc::new(Cell::new(None));
+    ON_CONSTRAINTS.set(Some(Box::new({
+        let window_slot = window_slot.clone();
+        let page_a = page_a.clone();
+        let page_b = page_b.clone();
+        let attachment_b = attachment_b.clone();
+        let during = during.clone();
+        let host = host.clone();
+        move || unsafe {
+            let mut borrow = window_slot.borrow_mut();
+            let window = borrow.as_mut().unwrap();
+            window.set_title("After");
+            window.set_background_appearance(gpui::WindowBackgroundAppearance::Opaque);
+            drop(attachment_a.take());
+            *attachment_b.borrow_mut() = window
+                .attach_native_view(NativeViewId::for_test(962), NonNull::from(&*page_b).cast());
+            let title_now = window.get_title();
+            let opaque_now: Bool = msg_send![&*host, isOpaque];
+            let a_window: *mut AnyObject = msg_send![&*page_a, window];
+            let b_window: *mut AnyObject = msg_send![&*page_b, window];
+            during.set(Some((
+                title_now == "Before",
+                !opaque_now.as_bool(),
+                ptr::eq(a_window, &*host),
+                b_window.is_null(),
+            )));
+        }
+    })));
+    unsafe {
+        let _: () = msg_send![&*probe, setNeedsUpdateConstraints: Bool::YES];
+        let _: () = msg_send![&*host, updateConstraintsIfNeeded];
+    }
+    assert_eq!(
+        during.get(),
+        Some((true, true, true, true)),
+        "title, background appearance, native view detach and attach must wait until updateConstraintsIfNeeded finishes"
+    );
+    assert!(run_main_queue_until(|| unsafe {
+        let opaque: Bool = msg_send![&*host, isOpaque];
+        let a_window: *mut AnyObject = msg_send![&*page_a, window];
+        let b_window: *mut AnyObject = msg_send![&*page_b, window];
+        window_slot.borrow().as_ref().unwrap().get_title() == "After"
+            && opaque.as_bool()
+            && a_window.is_null()
+            && ptr::eq(b_window, &*host)
+    }));
+    window_slot
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .set_background_appearance(gpui::WindowBackgroundAppearance::Transparent);
+    let chrome_during = Rc::new(Cell::new(None));
+    ON_LAYOUT.set(Some(Box::new({
+        let window_slot = window_slot.clone();
+        let host = host.clone();
+        let chrome_during = chrome_during.clone();
+        move || unsafe {
+            drop(window_slot.borrow_mut().take());
+            let opaque: Bool = msg_send![&*host, isOpaque];
+            chrome_during.set(Some(opaque.as_bool()));
+        }
+    })));
+    unsafe {
+        let _: () = msg_send![&*probe, setNeedsLayout: Bool::YES];
+        let _: () = msg_send![&*host, layoutIfNeeded];
+    }
+    assert_eq!(
+        chrome_during.get(),
+        Some(false),
+        "hosted window chrome restore must wait until layoutIfNeeded finishes"
+    );
+    assert!(run_main_queue_until(|| unsafe {
+        let opaque: Bool = msg_send![&*host, isOpaque];
+        opaque.as_bool()
+    }));
+    drop(attachment_b);
+    let _: () = unsafe { msg_send![&*host, close] };
+}
+
+fn check_hosted_chrome_replacement_in_layout() {
+    let platform = MacPlatform::new_attached();
+    let host = offscreen_host_window();
+    let red: Retained<AnyObject> = unsafe {
+        msg_send![class!(NSColor), colorWithSRGBRed: 1f64, green: 0f64, blue: 0f64, alpha: 1f64]
+    };
+    let content: *mut AnyObject = unsafe {
+        let _: () = msg_send![&*host, setOpaque: Bool::YES];
+        let _: () = msg_send![&*host, setBackgroundColor: &*red];
+        msg_send![&*host, contentView]
+    };
+    let bounds: Rect = unsafe { msg_send![content, bounds] };
+    let slot: Retained<AnyObject> =
+        unsafe { msg_send![msg_send![class!(NSView), alloc], initWithFrame: bounds] };
+    let probe = layout_probe();
+    unsafe {
+        let _: () = msg_send![content, addSubview: &*slot];
+        let _: () = msg_send![content, addSubview: &*probe];
+    }
+
+    let (first, _) = open_hosted(&platform, 94, &host, Some(&slot));
+    first.set_background_appearance(WindowBackgroundAppearance::Transparent);
+    assert!(!is_opaque(&host));
+    let _: () = unsafe { msg_send![&*host, layoutIfNeeded] };
+
+    let first_slot: Rc<RefCell<Option<Box<dyn PlatformWindow>>>> =
+        Rc::new(RefCell::new(Some(first)));
+    let during = Rc::new(Cell::new(None));
+    ON_LAYOUT.set(Some(Box::new({
+        let first_slot = first_slot.clone();
+        let host = host.clone();
+        let during = during.clone();
+        move || {
+            drop(first_slot.borrow_mut().take());
+            during.set(Some(is_opaque(&host)));
+        }
+    })));
+    unsafe {
+        let _: () = msg_send![&*probe, setNeedsLayout: Bool::YES];
+        let _: () = msg_send![&*host, layoutIfNeeded];
+    }
+    assert_eq!(during.get(), Some(false));
+
+    let (second, _) = open_hosted(&platform, 95, &host, Some(&slot));
+    second.set_background_appearance(WindowBackgroundAppearance::Transparent);
+    run_main_queue(0.2);
+    assert!(
+        !is_opaque(&host),
+        "first owner's deferred chrome restore must not overwrite replacement owner"
+    );
+
+    drop(second);
+    run_main_queue(0.2);
+    assert!(
+        is_opaque(&host),
+        "replacement owner must restore original opaque host chrome"
+    );
+    let background: *mut AnyObject = unsafe { msg_send![&*host, backgroundColor] };
+    let restored: Bool = unsafe { msg_send![background, isEqual: &*red] };
+    assert!(
+        restored.as_bool(),
+        "replacement owner must restore original host background color"
+    );
+
+    let (third, _) = open_hosted(&platform, 93, &host, Some(&slot));
+    third.set_background_appearance(WindowBackgroundAppearance::Transparent);
+    assert!(!is_opaque(&host));
+    let _: () = unsafe { msg_send![&*host, layoutIfNeeded] };
+
+    let third_slot: Rc<RefCell<Option<Box<dyn PlatformWindow>>>> =
+        Rc::new(RefCell::new(Some(third)));
+    let fourth_slot: Rc<RefCell<Option<Box<dyn PlatformWindow>>>> = Rc::new(RefCell::new(None));
+    ON_CONSTRAINTS.set(Some(Box::new({
+        let third_slot = third_slot.clone();
+        let fourth_slot = fourth_slot.clone();
+        let host = host.clone();
+        let slot = slot.clone();
+        let platform = platform.clone();
+        move || {
+            drop(third_slot.borrow_mut().take());
+            let (fourth, _) = open_hosted(&platform, 92, &host, Some(&slot));
+            fourth.set_background_appearance(WindowBackgroundAppearance::Transparent);
+            *fourth_slot.borrow_mut() = Some(fourth);
+        }
+    })));
+    unsafe {
+        let _: () = msg_send![&*probe, setNeedsUpdateConstraints: Bool::YES];
+        let _: () = msg_send![&*host, updateConstraintsIfNeeded];
+    }
+    run_main_queue(0.2);
+    assert!(
+        !is_opaque(&host),
+        "in-callback replacement owner must keep its transparent chrome"
+    );
+
+    drop(fourth_slot.borrow_mut().take());
+    run_main_queue(0.2);
+    assert!(is_opaque(&host));
+    let background: *mut AnyObject = unsafe { msg_send![&*host, backgroundColor] };
+    let restored: Bool = unsafe { msg_send![background, isEqual: &*red] };
+    assert!(restored.as_bool());
+
+    let _: () = unsafe { msg_send![&*host, close] };
+}
+
+fn check_setter_order_across_callback_boundary() {
+    let platform = MacPlatform::new_attached();
+    let host = offscreen_host_window();
+    let content: *mut AnyObject = unsafe { msg_send![&*host, contentView] };
+    let bounds: Rect = unsafe { msg_send![content, bounds] };
+    let slot: Retained<AnyObject> =
+        unsafe { msg_send![msg_send![class!(NSView), alloc], initWithFrame: bounds] };
+    let probe = layout_probe();
+    unsafe {
+        let _: () = msg_send![content, addSubview: &*slot];
+        let _: () = msg_send![content, addSubview: &*probe];
+    }
+    let (mut window, _) = open_hosted(&platform, 91, &host, Some(&slot));
+    let initial_path = std::path::Path::new("/ardia-layout-test/initial.txt");
+    let stale_path = std::path::Path::new("/ardia-layout-test/stale.txt");
+    let final_path = std::path::Path::new("/ardia-layout-test/final.txt");
+    let queued_path = std::path::Path::new("/ardia-layout-test/queued.txt");
+
+    window.set_title("Initial");
+    window.set_edited(false);
+    window.set_document_path(Some(initial_path));
+    let _: () = unsafe { msg_send![&*host, layoutIfNeeded] };
+
+    let window_slot: Rc<RefCell<Option<Box<dyn PlatformWindow>>>> =
+        Rc::new(RefCell::new(Some(window)));
+    let during = Rc::new(Cell::new(None));
+    ON_CONSTRAINTS.set(Some(Box::new({
+        let window_slot = window_slot.clone();
+        let host = host.clone();
+        let during = during.clone();
+        move || unsafe {
+            let mut borrow = window_slot.borrow_mut();
+            let window = borrow.as_mut().unwrap();
+            window.set_title("Stale");
+            window.set_edited(true);
+            window.set_document_path(Some(stale_path));
+            let edited: Bool = msg_send![&*host, isDocumentEdited];
+            let filename: *mut AnyObject = msg_send![&*host, representedFilename];
+            let path_unchanged: Bool =
+                msg_send![filename, isEqualToString: &*ns_string(c"/ardia-layout-test/initial.txt")];
+            during.set(Some((
+                window.get_title() == "Initial",
+                !edited.as_bool(),
+                path_unchanged.as_bool(),
+            )));
+        }
+    })));
+    unsafe {
+        let _: () = msg_send![&*probe, setNeedsUpdateConstraints: Bool::YES];
+        let _: () = msg_send![&*host, updateConstraintsIfNeeded];
+    }
+    assert_eq!(
+        during.get(),
+        Some((true, true, true)),
+        "title, edited, and document path writes must wait until updateConstraintsIfNeeded finishes"
+    );
+
+    {
+        let mut borrow = window_slot.borrow_mut();
+        let window = borrow.as_mut().unwrap();
+        window.set_title("Final");
+        window.set_edited(false);
+        window.set_document_path(Some(final_path));
+    }
+
+    run_main_queue(0.2);
+
+    unsafe {
+        let borrow = window_slot.borrow();
+        let window = borrow.as_ref().unwrap();
+        assert_eq!(
+            window.get_title(),
+            "Final",
+            "queued title must not overwrite newer synchronous title"
+        );
+        let edited: Bool = msg_send![&*host, isDocumentEdited];
+        assert!(
+            !edited.as_bool(),
+            "queued edited state must not overwrite newer synchronous edited state"
+        );
+        let filename: *mut AnyObject = msg_send![&*host, representedFilename];
+        let matches: Bool =
+            msg_send![filename, isEqualToString: &*ns_string(c"/ardia-layout-test/final.txt")];
+        assert!(
+            matches.as_bool(),
+            "queued document path must not overwrite newer synchronous document path"
+        );
+    }
+
+    ON_LAYOUT.set(Some(Box::new({
+        let window_slot = window_slot.clone();
+        move || {
+            let mut borrow = window_slot.borrow_mut();
+            let window = borrow.as_mut().unwrap();
+            window.set_title("QueuedFirst");
+            window.set_title("QueuedLatest");
+            window.set_edited(true);
+            window.set_document_path(Some(queued_path));
+        }
+    })));
+    unsafe {
+        let _: () = msg_send![&*probe, setNeedsLayout: Bool::YES];
+        let _: () = msg_send![&*host, layoutIfNeeded];
+    }
+    assert!(run_main_queue_until(|| unsafe {
+        let borrow = window_slot.borrow();
+        let window = borrow.as_ref().unwrap();
+        let edited: Bool = msg_send![&*host, isDocumentEdited];
+        let filename: *mut AnyObject = msg_send![&*host, representedFilename];
+        let matches: Bool =
+            msg_send![filename, isEqualToString: &*ns_string(c"/ardia-layout-test/queued.txt")];
+        window.get_title() == "QueuedLatest" && edited.as_bool() && matches.as_bool()
+    }));
+
+    drop(window_slot.borrow_mut().take());
+    let _: () = unsafe { msg_send![&*host, close] };
 }
 
 fn check_host_resize() {

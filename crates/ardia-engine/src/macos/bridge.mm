@@ -1891,7 +1891,7 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   _origin.lineBreakMode = NSLineBreakByTruncatingHead;
   [self addSubview:_glyph];
   [self addSubview:_origin];
-  [self setFrameSize:frame.size];
+  self.needsLayout = YES;
   return self;
 }
 
@@ -1903,8 +1903,14 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   return YES;
 }
 
-- (void)setFrameSize:(NSSize)size {
-  [super setFrameSize:size];
+- (void)setFrameSize:(NSSize)newSize {
+  [super setFrameSize:newSize];
+  [self setNeedsLayout:YES];
+}
+
+- (void)layout {
+  [super layout];
+  const NSSize size = self.bounds.size;
   const CGFloat inset = 10, glyph = 16, gap = 5;
   const CGFloat text = ceil(_origin.intrinsicContentSize.height);
   NSRect glyphTarget = NSMakeRect(inset, floor((size.height - glyph) / 2), glyph, glyph);
@@ -1943,6 +1949,7 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   }
   _glyph.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:description];
   _glyph.contentTintColor = tint;
+  self.needsLayout = YES;
 }
 
 @end

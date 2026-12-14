@@ -94,11 +94,11 @@ pub(super) fn enter_display_callback() -> CallbackGuard {
     CallbackGuard::enter(&DISPLAY_CALLBACK_DEPTH)
 }
 
-pub(super) fn in_layout_or_display_callback() -> bool {
+pub(crate) fn in_layout_or_display_callback() -> bool {
     LAYOUT_CALLBACK_DEPTH.get() > 0 || DISPLAY_CALLBACK_DEPTH.get() > 0
 }
 
-pub(super) async fn after_callbacks() {
+pub(crate) async fn after_callbacks() {
     while in_layout_or_display_callback() {
         let (tx, rx) = oneshot::channel();
         WAITING_FOR_CALLBACKS.with_borrow_mut(|waiters| waiters.push(tx));
@@ -143,9 +143,21 @@ pub(super) extern "C-unwind" fn window_layout(this: &AnyObject, _: Sel) {
     });
 }
 
-pub(super) extern "C-unwind" fn panel_layout(this: &AnyObject, _: Sel) {
+pub(crate) extern "C-unwind" fn panel_layout(this: &AnyObject, _: Sel) {
     with_window_layout(ptr::from_ref(this) as usize, || unsafe {
         msg_send![super(this, class!(NSPanel)), layoutIfNeeded]
+    });
+}
+
+pub(super) extern "C-unwind" fn window_update_constraints(this: &AnyObject, _: Sel) {
+    with_window_layout(ptr::from_ref(this) as usize, || unsafe {
+        msg_send![super(this, class!(NSWindow)), updateConstraintsIfNeeded]
+    });
+}
+
+pub(crate) extern "C-unwind" fn panel_update_constraints(this: &AnyObject, _: Sel) {
+    with_window_layout(ptr::from_ref(this) as usize, || unsafe {
+        msg_send![super(this, class!(NSPanel)), updateConstraintsIfNeeded]
     });
 }
 
@@ -786,6 +798,7 @@ mod tests {
                 "ardia-layout-writes traffic=2 glass=1 effect=0 page=0 appearance=1 appearance_changes=2 callbacks=4 reentrant=5"
             )
         );
+        LEDGER.take();
         crash_note::clear();
     }
 }

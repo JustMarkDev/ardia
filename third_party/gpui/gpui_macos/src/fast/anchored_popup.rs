@@ -117,6 +117,8 @@ pub(crate) fn attach(window: MacWindow, request: Option<PopupRequest>) -> Result
                     options,
                     size: size(px_f64(frame.size.width), px_f64(frame.size.height)),
                     placing: false,
+                    pending_place: false,
+                    executor: executor.clone(),
                     shadow_size: None,
                     observers: Vec::new(),
                     grab: None,
@@ -193,6 +195,8 @@ struct Popup {
     size: Size<Pixels>,
     /// Set while the popup's own frame is being changed here.
     placing: bool,
+    pending_place: bool,
+    executor: ForegroundExecutor,
     shadow_size: Option<Size<Pixels>>,
     observers: Vec<Observer>,
     grab: Option<Grab>,
@@ -216,6 +220,35 @@ unsafe fn content_size(window: *mut AnyObject) -> Size<Pixels> {
 
 /// Places a popup for its parent's current frame and its own requested size.
 unsafe fn place_panel(panel: *mut AnyObject) {
+    if crate::window::layout_writes::in_layout_or_display_callback() {
+        let executor = POPUPS.with_borrow_mut(|popups| {
+            let popup = popups.get_mut(&(panel as usize))?;
+            if popup.pending_place {
+                return None;
+            }
+            popup.pending_place = true;
+            Some(popup.executor.clone())
+        });
+        if let Some(executor) = executor
+            && let Some(retained) = unsafe { Retained::retain(panel) }
+        {
+            executor
+                .spawn(async move {
+                    crate::window::layout_writes::after_callbacks().await;
+                    let panel = Retained::as_ptr(&retained).cast_mut();
+                    let run = POPUPS.with_borrow_mut(|popups| {
+                        let popup = popups.get_mut(&(panel as usize))?;
+                        popup.pending_place = false;
+                        Some(())
+                    });
+                    if run.is_some() {
+                        unsafe { place_panel(panel) };
+                    }
+                })
+                .detach();
+        }
+        return;
+    }
     let Some((parent, options, popup_size)) = POPUPS.with_borrow(|popups| {
         let popup = popups.get(&(panel as usize))?;
         Some((popup.parent, popup.options.clone(), popup.size))

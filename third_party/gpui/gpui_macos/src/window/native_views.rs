@@ -576,7 +576,7 @@ impl Drop for Attachment {
         let Some(window_state) = self.window_state.upgrade() else {
             return;
         };
-        let (attached, native_window, gpui_view) = {
+        let (attached, native_window, gpui_view, foreground_executor, closed) = {
             let mut lock = window_state.lock();
             let Some(index) = lock
                 .native_views
@@ -591,10 +591,40 @@ impl Drop for Attachment {
             }
             lock.native_views.promoted.retain(|id| *id != self.id);
             let attached = lock.native_views.views.remove(index);
-            (attached, lock.native_window, lock.native_view.as_ptr())
+            (
+                attached,
+                lock.native_window,
+                lock.native_view.as_ptr(),
+                lock.foreground_executor.clone(),
+                lock.closed.clone(),
+            )
         };
-        layout_writes::record_in_view(Writer::PageView, &attached.container);
         note_native_view_hiding(&attached.view);
+        if layout_writes::in_layout_or_display_callback() {
+            let window = unsafe { Retained::retain(native_window.cast::<NSWindow>()) };
+            let gpui_view = unsafe { Retained::retain(gpui_view.cast::<NSView>()) };
+            foreground_executor
+                .spawn(async move {
+                    layout_writes::after_callbacks().await;
+                    layout_writes::record_in_view(Writer::PageView, &attached.container);
+                    unsafe {
+                        if !closed.load(std::sync::atomic::Ordering::Acquire)
+                            && is_in_container(&attached.view, &attached.container)
+                            && let (Some(window), Some(gpui_view)) = (window, gpui_view)
+                        {
+                            give_up_first_responder(
+                                Retained::as_ptr(&window).cast_mut().cast(),
+                                Retained::as_ptr(&gpui_view).cast_mut().cast(),
+                                &attached.view,
+                            );
+                        }
+                        detach_view(&attached.container, &attached.view);
+                    }
+                })
+                .detach();
+            return;
+        }
+        layout_writes::record_in_view(Writer::PageView, &attached.container);
         unsafe {
             give_up_first_responder(native_window, gpui_view, &attached.view);
             detach_view(&attached.container, &attached.view);
@@ -602,26 +632,70 @@ impl Drop for Attachment {
     }
 }
 
-/// Adds `view` beneath the window's GPUI view, hidden until a scene shows it.
-///
-/// # Safety
-///
-/// `view` must point to a live `NSView` that is not in another view hierarchy,
-/// and this must be called on the main thread.
+fn mount_container(
+    container: &NSView,
+    gpui_view: *mut AnyObject,
+    placeholders: &[Retained<NSView>],
+    held_elsewhere: bool,
+) {
+    unsafe {
+        if container.superview().is_some() {
+            return;
+        }
+        let content_view: *mut AnyObject = msg_send![gpui_view, superview];
+        if content_view.is_null() {
+            return;
+        }
+        let _: () = msg_send![
+            content_view,
+            addSubview: container,
+            positioned: NSWindowOrderingMode::Below,
+            relativeTo: gpui_view
+        ];
+        if held_elsewhere {
+            register_placeholders(placeholders, container.window().as_deref());
+        }
+    }
+}
+
+fn mount_attached_container(
+    window_state: &Rc<Mutex<MacWindowState>>,
+    id: NativeViewId,
+    placeholders: Vec<Retained<NSView>>,
+    held_elsewhere: bool,
+) {
+    let (container, gpui_view) = {
+        let lock = window_state.lock();
+        let Some(attached) = lock
+            .native_views
+            .views
+            .iter()
+            .find(|attached| attached.id == id)
+        else {
+            return;
+        };
+        layout_writes::record_in_window(Writer::PageView, lock.native_window());
+        (attached.container.clone(), lock.native_view.as_ptr())
+    };
+    mount_container(&container, gpui_view, &placeholders, held_elsewhere);
+}
+
 pub(super) unsafe fn attach(
     window_state: &Rc<Mutex<MacWindowState>>,
     id: NativeViewId,
     view: NonNull<c_void>,
 ) -> Option<Box<dyn Any>> {
-    // SAFETY: The caller guarantees `view` is a live `NSView`.
     let view = unsafe { Retained::retain(view.as_ptr().cast::<NSView>()) }?;
     let placeholders = take_held_placeholders(&view);
     let held_elsewhere = !placeholders.is_empty() && unsafe { view.superview() }.is_some();
-    let gpui_view = window_state.lock().native_view.as_ptr();
-    layout_writes::record_in_window(Writer::PageView, window_state.lock().native_window());
-    // SAFETY: The GPUI view is live and in the window's content view, and this
-    // runs on the main thread. The window state is unlocked because AppKit calls
-    // back into the window as its view hierarchy changes.
+    let defer_mount = layout_writes::in_layout_or_display_callback();
+    let gpui_view = {
+        let lock = window_state.lock();
+        if !defer_mount {
+            layout_writes::record_in_window(Writer::PageView, lock.native_window());
+        }
+        lock.native_view.as_ptr()
+    };
     let container = unsafe {
         let container: Retained<NSView> = msg_send![container_class(), new];
         let _: () = msg_send![&*container, setClipsToBounds: true];
@@ -636,15 +710,8 @@ pub(super) unsafe fn attach(
             container.addSubview(&view);
             fit_render_widget_layers(&view);
         }
-        let content_view: *mut AnyObject = msg_send![gpui_view, superview];
-        let _: () = msg_send![
-            content_view,
-            addSubview: &*container,
-            positioned: NSWindowOrderingMode::Below,
-            relativeTo: gpui_view
-        ];
-        if held_elsewhere {
-            register_placeholders(&placeholders, container.window().as_deref());
+        if !defer_mount {
+            mount_container(&container, gpui_view, &placeholders, held_elsewhere);
         }
         container
     };
@@ -660,6 +727,11 @@ pub(super) unsafe fn attach(
         responder: None,
         _gesture_monitor: GestureMonitor::acquire(),
     });
+    if defer_mount {
+        super::after_window_callbacks(window_state, move |state| {
+            mount_attached_container(state, id, placeholders, held_elsewhere);
+        });
+    }
     Some(Box::new(Attachment {
         window_state: Rc::downgrade(window_state),
         id,
@@ -1152,6 +1224,10 @@ fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layo
     if layout.idle {
         return;
     }
+    if layout_writes::in_layout_or_display_callback() {
+        super::after_window_callbacks(window_state, move |state| apply_layout(state, layout));
+        return;
+    }
     if let Some(request) = layout.traffic_light {
         window_state.lock().apply_traffic_light_request(request);
     }
@@ -1213,6 +1289,9 @@ fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layo
         }
         match placement {
             Some(placement) => {
+                if unsafe { container.superview() }.is_none() {
+                    mount_container(&container, gpui_view, &[], false);
+                }
                 place_view(&view, &container, &placement);
                 if let Some(corners) = corners {
                     with_disabled_actions(|| corners.apply(&container));

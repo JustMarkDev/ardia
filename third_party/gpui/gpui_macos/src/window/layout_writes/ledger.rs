@@ -123,6 +123,8 @@ struct Tally {
 pub(super) struct Ledger {
     turn: u64,
     windows: HashMap<usize, Tally>,
+    previous_writers: HashMap<usize, Writer>,
+    previous_published_window: Option<usize>,
     published_window: Option<usize>,
     published_total: u32,
 }
@@ -130,6 +132,17 @@ pub(super) struct Ledger {
 impl Ledger {
     fn reset_if_new_turn(&mut self, turn: u64) {
         if self.turn != turn {
+            if turn == self.turn.saturating_add(1) {
+                self.previous_writers = self
+                    .windows
+                    .iter()
+                    .filter_map(|(&id, tally)| tally.last_writer.map(|writer| (id, writer)))
+                    .collect();
+                self.previous_published_window = self.published_window;
+            } else {
+                self.previous_writers.clear();
+                self.previous_published_window = None;
+            }
             self.turn = turn;
             self.windows.clear();
             self.published_window = None;
@@ -167,7 +180,12 @@ impl Ledger {
             .and_then(|id| self.windows.get(&id));
         let writes = tally.map_or_default(|tally| tally.writes);
         let mut line = writes.line_with_exception(exception, dirty);
-        if let Some(writer) = tally.and_then(|tally| tally.last_writer) {
+        let last_writer = tally.and_then(|tally| tally.last_writer).or_else(|| {
+            target
+                .or(self.previous_published_window)
+                .and_then(|id| self.previous_writers.get(&id).copied())
+        });
+        if let Some(writer) = last_writer {
             line.push_str(" writer=");
             line.push_str(writer.name());
         }
@@ -366,6 +384,20 @@ mod tests {
         assert_eq!(
             ledger.record(2, 7, Writer::LiquidGlass, false).burst,
             Some(Writer::LiquidGlass)
+        );
+    }
+
+    #[test]
+    fn exception_on_the_following_turn_keeps_the_preceding_turns_last_writer() {
+        let mut ledger = Ledger::default();
+        ledger.record(10, 7, Writer::LiquidGlass, false);
+        assert_eq!(
+            ledger.exception_line(11, Some(7), "layout_loop", "glass_hosting"),
+            "ardia-layout-writes traffic=0 glass=0 effect=0 page=0 appearance=0 appearance_changes=0 callbacks=0 reentrant=0 exc=layout_loop dirty=glass_hosting writer=glass"
+        );
+        assert_eq!(
+            ledger.exception_line(13, Some(7), "layout_loop", "glass_hosting"),
+            "ardia-layout-writes traffic=0 glass=0 effect=0 page=0 appearance=0 appearance_changes=0 callbacks=0 reentrant=0 exc=layout_loop dirty=glass_hosting"
         );
     }
 
