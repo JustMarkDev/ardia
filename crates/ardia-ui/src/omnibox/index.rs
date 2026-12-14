@@ -1,5 +1,5 @@
 use super::PanelKey;
-use super::{CommandPanel, HostsCache, IndexCache, IndexKey, IndexedState, sorted_index_hosts};
+use super::{CommandPanel, HostsCache, IndexCache, IndexKey, IndexedState};
 use ardia_state::history::History;
 use ardia_state::{BrowserState, WindowId};
 use std::sync::{Arc, OnceLock};
@@ -15,11 +15,11 @@ pub(super) struct PendingIndex {
     pub keyword: Option<ardia_state::omnibox::site_search::KeywordBySpace>,
 }
 
-const BACKGROUND_ROWS: usize = 2048;
+const BACKGROUND_ROWS: usize = 256;
 
 impl IndexCache {
     fn refresh_history(&mut self, current: &Arc<History>) -> bool {
-        let Some(changed) = self
+        let Some(delta) = self
             .key
             .history
             .as_ref()
@@ -30,9 +30,27 @@ impl IndexCache {
         let Some(data) = Arc::get_mut(&mut self.data).and_then(OnceLock::get_mut) else {
             return false;
         };
-        let rows: Vec<_> = changed.into_iter().map(|entry| entry.row()).collect();
-        if !Arc::get_mut(&mut data.index).is_some_and(|index| index.refresh_history_rows(&rows)) {
+        let Some(index) = Arc::get_mut(&mut data.index) else {
             return false;
+        };
+        for url in delta.removed {
+            let Some(removed) = index.evict_history_row(url) else {
+                return false;
+            };
+            if let Some(host) = removed
+                && let Ok(at) = data.hosts.binary_search(&host)
+            {
+                Arc::make_mut(&mut data.hosts).remove(at);
+            }
+        }
+        let rows: Vec<_> = delta.changed.into_iter().map(|entry| entry.row()).collect();
+        let Some(new_hosts) = index.refresh_history_rows(&rows) else {
+            return false;
+        };
+        for host in new_hosts {
+            if let Err(at) = data.hosts.binary_search(&host) {
+                Arc::make_mut(&mut data.hosts).insert(at, host);
+            }
         }
         self.key.history = Some(Arc::clone(current));
         true
@@ -42,8 +60,12 @@ impl IndexCache {
 impl IndexedState {
     fn build(state: &BrowserState, profile: &ardia_state::ProfileId) -> Self {
         let index = Arc::new(state.suggestion_index(profile));
-        let hosts = sorted_index_hosts(&index);
-        Self { index, hosts }
+        let mut hosts: Vec<_> = index.unique_hosts().map(str::to_owned).collect();
+        hosts.sort_unstable();
+        Self {
+            index,
+            hosts: Arc::new(hosts),
+        }
     }
 }
 
@@ -60,7 +82,7 @@ impl CommandPanel {
         state: &BrowserState,
         window: &WindowId,
         indexed: &IndexedState,
-    ) -> Arc<[String]> {
+    ) -> Arc<Vec<String>> {
         let profile = Self::profile_of(state, window);
         if let Some(cached) = &self.hosts
             && cached.profile == profile
@@ -78,7 +100,7 @@ impl CommandPanel {
                 }
             }
         }
-        let hosts: Arc<[String]> = if extra.is_empty() {
+        let hosts: Arc<Vec<String>> = if extra.is_empty() {
             Arc::clone(&indexed.hosts)
         } else {
             let mut merged = Vec::with_capacity(indexed.hosts.len() + extra.len());
@@ -86,7 +108,7 @@ impl CommandPanel {
             merged.extend(extra);
             merged.sort_unstable();
             merged.dedup();
-            Arc::from(merged)
+            Arc::new(merged)
         };
         self.hosts = Some(HostsCache {
             index: Arc::downgrade(&indexed.index),
@@ -136,26 +158,27 @@ impl CommandPanel {
         window: &WindowId,
         cx: &gpui::App,
     ) {
-        if self.open
-            || (state.focus_order.first() == Some(window)
-                && self.index.as_ref().is_none_or(|cache| {
-                    cache.data.get().is_none()
-                        || cache.key.profile != Self::profile_of(state, window)
-                }))
-        {
+        if self.open || state.focus_order.first() == Some(window) {
             self.warm_index(state, window, cx);
         }
     }
 
     pub(crate) fn warm_index(&mut self, state: &BrowserState, window: &WindowId, cx: &gpui::App) {
-        self.prepare_suggestions(state, window, false, cx);
+        static PREWARM: std::sync::Once = std::sync::Once::new();
+        PREWARM.call_once(|| {
+            cx.background_executor()
+                .spawn(async {
+                    let _ = super::Bangs::bundled();
+                })
+                .detach();
+        });
+        self.prepare_suggestions(state, window, cx);
     }
 
     pub(super) fn prepare_suggestions(
         &mut self,
         state: &BrowserState,
         window: &WindowId,
-        query: bool,
         cx: &gpui::App,
     ) -> Option<IndexedState> {
         let input = self.input.downgrade();
@@ -175,12 +198,12 @@ impl CommandPanel {
         let rows = cache.key.history.as_ref().map_or(0, |h| h.len())
             + state.suggestion_bookmarks(&profile).map_or(0, |b| b.len());
         if rows < BACKGROUND_ROWS {
-            return query.then(|| {
+            return Some(
                 cache
                     .data
                     .get_or_init(|| IndexedState::build(state, &profile))
-                    .clone()
-            });
+                    .clone(),
+            );
         }
         if let Some(data) = cache.data.get() {
             return Some(data.clone());
@@ -228,7 +251,7 @@ impl CommandPanel {
         if !self.open || self.pending_index.is_none() {
             return None;
         }
-        self.prepare_suggestions(state, window, true, cx)?;
+        self.prepare_suggestions(state, window, cx)?;
         let pending = self.pending_index.as_mut()?;
         let keys = std::mem::take(&mut pending.keys);
         let selection = pending.selection;

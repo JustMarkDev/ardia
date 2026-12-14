@@ -1,5 +1,5 @@
-use super::HistoryEntry;
-use crate::omnibox::suggest::{document_key, route_of};
+use super::{HistoryDelta, HistoryEntry};
+use crate::omnibox::suggest::{document_key, route_of, with_root_slash};
 use hashbrown::HashTable;
 use std::cmp::Reverse;
 use std::hash::{BuildHasher, RandomState};
@@ -64,12 +64,12 @@ impl Rows {
         self.blocks.iter().flat_map(|b| b.iter().flatten())
     }
 
-    pub fn changed_since<'a>(&'a self, old: &Rows) -> Option<Vec<&'a HistoryEntry>> {
+    pub fn changed_since<'a>(&'a self, old: &'a Rows) -> Option<HistoryDelta<'a>> {
         let appended = self.slots.checked_sub(old.slots)?;
-        if appended > 64 || self.len.checked_sub(old.len)? != appended {
+        if appended > 64 || self.len < old.len {
             return None;
         }
-        let mut changed = Vec::new();
+        let mut delta = HistoryDelta::default();
         let mut dirty_blocks = self.blocks.len().checked_sub(old.blocks.len())?;
         for (block, seen) in self.blocks.iter().zip(&old.blocks) {
             if Arc::ptr_eq(block, seen) {
@@ -82,9 +82,13 @@ impl Rows {
             for (row, was) in block.iter().zip(seen.iter()) {
                 match (row, was) {
                     (None, None) => {}
-                    (Some(row), Some(was)) if row.url == was.url => {
+                    (None, Some(was)) => delta.removed.push(&was.url),
+                    (Some(row), Some(was))
+                        if row.url == was.url
+                            || with_root_slash(&row.url) == with_root_slash(&was.url) =>
+                    {
                         if row != was {
-                            changed.push(row);
+                            delta.changed.push(row);
                         }
                     }
                     _ => return None,
@@ -92,9 +96,11 @@ impl Rows {
             }
         }
         for at in old.slots..self.slots {
-            changed.push(self.blocks[at / BLOCK][at % BLOCK].as_ref()?);
+            delta
+                .changed
+                .push(self.blocks[at / BLOCK][at % BLOCK].as_ref()?);
         }
-        Some(changed)
+        (self.len + delta.removed.len() == old.len + appended).then_some(delta)
     }
 
     fn position(&self, url: &str) -> Option<usize> {
@@ -227,15 +233,29 @@ mod tests {
     use super::super::History;
 
     #[test]
+    fn append_delta_reports_the_displaced_row() {
+        let mut history = History::default();
+        history.record_visit("https://old.test/", "Old", None, 1);
+        history.record_visit("https://keep.test/", "Keep", None, 2);
+        let before = history.clone();
+        history.record_visit("https://fresh.test/", "Fresh", None, 3);
+        history.entries.remove_oldest();
+        let delta = history.changed_since(&before).unwrap();
+        assert_eq!(delta.removed, ["https://old.test/"]);
+        assert_eq!(delta.changed.len(), 1);
+        assert_eq!(delta.changed[0].title, "Fresh");
+    }
+
+    #[test]
     fn append_delta_includes_modified_prefix_and_stops_after_one_block() {
         let mut history = History::default();
         history.record_visit("https://example.org/", "First", None, 1);
         let before = history.clone();
-        history.record_visit("https://example.org/", "Updated", None, 2);
+        history.record_visit("https://example.org", "Updated", None, 2);
         for i in 0..64 {
             history.record_visit(&format!("https://example.org/{i}"), "", None, 3);
         }
-        let changed = history.changed_since(&before).unwrap();
+        let changed = history.changed_since(&before).unwrap().changed;
         assert_eq!(changed.len(), 65);
         assert_eq!(changed[0].title, "Updated");
         assert_eq!(changed[64].url, "https://example.org/63");

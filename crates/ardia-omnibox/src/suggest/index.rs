@@ -38,16 +38,21 @@ impl SavedRow {
 }
 
 impl SuggestionIndex {
-    pub(super) fn push(&mut self, c: Candidate) {
-        let at = self.pages.len();
+    pub(super) fn push(&mut self, c: Candidate) -> usize {
+        let at = self.vacant.pop().unwrap_or(self.pages.len());
         self.by_key.insert(c.key.clone(), at);
         if let Some(count) = self.hosts.get_mut(c.host_lower.as_str()) {
             *count += 1;
         } else {
             self.hosts.insert(Arc::from(c.host_lower.as_str()), 1);
         }
-        self.filters.set(at, &c, true);
-        self.pages.push(c);
+        self.filters.set(at, &c, at == self.pages.len());
+        if at == self.pages.len() {
+            self.pages.push(c);
+        } else {
+            self.pages[at] = c;
+        }
+        at
     }
 
     pub fn build<'a>(
@@ -75,7 +80,20 @@ impl SuggestionIndex {
                 c
             })
             .collect();
-        let marked: HashMap<_, _> = marks.iter().map(|c| (&c.key, c)).collect();
+        let mut marked = HashMap::with_capacity(marks.len());
+        for mark in &marks {
+            if marked.insert(&mark.key, mark).is_some() {
+                index.duplicate_marks.insert(
+                    mark.key.clone(),
+                    SavedRow {
+                        url: mark.url.clone(),
+                        title: mark.title.clone(),
+                        favicon: mark.favicon.clone(),
+                        visits: 0,
+                    },
+                );
+            }
+        }
         let add = |index: &mut Self, h: PageRow<'_>| {
             let row = SavedRow::of(&h);
             let key = row.key();
@@ -92,8 +110,10 @@ impl SuggestionIndex {
         for h in history {
             add(&mut index, h);
         }
-        index.suffix.start = index.len();
+        let history_end = index.len();
+        index.history.push(0..history_end);
         for h in redirects {
+            index.redirect_keys.insert(page_key(h.url).into());
             add(&mut index, h);
         }
         for c in marks {
@@ -101,16 +121,18 @@ impl SuggestionIndex {
                 index.push(c);
             }
         }
-        index.suffix.end = index.pages.len();
+        if history_end < index.len() {
+            index.suffix.push(history_end..index.len());
+        }
         index
     }
 
-    pub(super) fn ranges(&self) -> [Range<usize>; 3] {
-        [
-            0..self.suffix.start,
-            self.suffix.end..self.len(),
-            self.suffix.clone(),
-        ]
+    pub(super) fn ranges(&self) -> impl Iterator<Item = Range<usize>> + '_ {
+        self.history
+            .iter()
+            .chain(&self.suffix)
+            .cloned()
+            .chain(self.order.is_some().then_some(0..self.len()))
     }
 
     pub(super) fn ordered<'a, T: 'a>(
@@ -127,8 +149,15 @@ impl SuggestionIndex {
     }
 
     pub(super) fn ordered_pages(&self) -> impl Iterator<Item = &Candidate> {
-        self.ordered(self.ranges().into_iter().flatten().map(|i| (i, ())))
+        self.ordered(self.ranges().flatten().map(|i| (i, ())))
             .map(|(i, ())| &self.pages[i])
+    }
+
+    pub fn unique_hosts(&self) -> impl Iterator<Item = &str> {
+        self.hosts
+            .keys()
+            .map(AsRef::as_ref)
+            .filter(|h: &&str| !h.is_empty())
     }
 
     pub fn hosts(&self) -> impl Iterator<Item = &str> {
@@ -138,10 +167,10 @@ impl SuggestionIndex {
     }
 
     pub fn len(&self) -> usize {
-        self.pages.len()
+        self.by_key.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.pages.is_empty()
+        self.by_key.is_empty()
     }
 }

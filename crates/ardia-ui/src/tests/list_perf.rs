@@ -327,7 +327,7 @@ fn list_perf_settings(cx: &mut TestAppContext) {
     report("whats-sent", 239, cost);
 }
 
-fn omnibox_browser(cx: &mut TestAppContext, n: usize) -> Browser {
+fn omnibox_browser(cx: &mut TestAppContext, n: usize, bookmarks: usize) -> Browser {
     let browser = Browser::open(cx);
     let profile = profile(&browser);
     super::support::setting(&browser, cx, "newTabOpens", "commandBar");
@@ -342,7 +342,7 @@ fn omnibox_browser(cx: &mut TestAppContext, n: usize) -> Browser {
             },
         });
     }
-    for i in 0..1000 {
+    for i in 0..bookmarks {
         browser.host.dispatch(Action::AddBookmark {
             profile: profile.clone(),
             parent: None,
@@ -368,7 +368,7 @@ fn omnibox_browser(cx: &mut TestAppContext, n: usize) -> Browser {
 #[ignore = "@mantrakp04 until 2027-02-28: opt-in omnibox timing measurement, #9248"]
 fn list_perf_omnibox(cx: &mut TestAppContext) {
     let n = 100_000;
-    let browser = omnibox_browser(cx, n);
+    let browser = omnibox_browser(cx, n, 1000);
     let window = browser.handle.into();
     let press = |cx: &mut TestAppContext, name, key| {
         let os = cx.read(|cx| cx.platform_info().os);
@@ -406,6 +406,52 @@ fn list_perf_omnibox(cx: &mut TestAppContext) {
         browser.view(cx, |v| v.panel().typed().to_owned()),
         "site420"
     );
+    for (name, url, key) in [
+        ("new-host", "https://fresh.example.net/page", "1"),
+        ("bookmark", "https://docs.example.org/book/25", "2"),
+        ("revisit-bookmark", "https://docs.example.org/book/25", "3"),
+    ] {
+        let at = Instant::now();
+        browser.act(
+            cx,
+            Action::RecordVisit {
+                profile: profile(&browser),
+                url: url.into(),
+                title: "Visited guide".into(),
+                favicon: None,
+            },
+        );
+        press_without_workers(&browser, cx, key);
+        cx.run_until_parked();
+        report(name, n, at.elapsed());
+        assert!(browser.view(cx, |v| v.panel().typed().ends_with(key)));
+    }
+    for (prefix, key, query) in [("c", "o", "co"), ("a ", "b", "a b")] {
+        browser.keys(cx, "cmd-a");
+        browser.typed(cx, prefix);
+        press(cx, query, key);
+        cx.run_until_parked();
+        assert_eq!(browser.view(cx, |v| v.panel().typed().to_owned()), query);
+    }
+}
+
+#[gpui::test]
+#[ignore = "@mantrakp04 until 2027-02-28: opt-in cold omnibox timing measurement, #9469"]
+fn list_perf_omnibox_first(cx: &mut TestAppContext) {
+    let browser = omnibox_browser(cx, 1800, 0);
+    browser.keys(cx, "cmd-t");
+    let at = Instant::now();
+    press_without_workers(&browser, cx, "s");
+    report("cold-first", 1800, at.elapsed());
+    cx.run_until_parked();
+    assert!(browser.view(cx, |v| !v.panel().shown_completion().is_empty()));
+    browser.keys(cx, "cmd-a");
+    let at = Instant::now();
+    for ch in ["!", "g", "h"] {
+        browser.typed(cx, ch);
+    }
+    report("first-bang", 1800, at.elapsed());
+    assert_eq!(browser.view(cx, |v| v.panel().typed().to_owned()), "!gh");
 }
 
 fn cold_omnibox(cx: &mut TestAppContext) -> Browser {

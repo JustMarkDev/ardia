@@ -893,13 +893,13 @@ fn page_command_on(
 }
 
 pub fn hint(state: &BrowserState, id: &str) -> Option<String> {
-    with_hint_map(state, |map, platform| {
+    with_hint_map(state, |map, platform, _| {
         map.primary(id).map(|shortcut| shortcut.format(platform))
     })
 }
 
 pub fn profile_window_hint(state: &BrowserState, profile: &str) -> Option<Option<String>> {
-    with_hint_map(state, |map, platform| {
+    with_hint_map(state, |map, platform, _| {
         profile_window_alternate(map, profile)
             .map(|alternate| alternate.map(|shortcut| shortcut.format(platform)))
     })
@@ -954,19 +954,17 @@ fn profile_window_bindings(
         .collect()
 }
 
-fn with_hint_map<R>(state: &BrowserState, read: impl FnOnce(&ShortcutMap, Platform) -> R) -> R {
+pub(crate) fn with_hint_map<R>(
+    state: &BrowserState,
+    read: impl FnOnce(&ShortcutMap, Platform, u64) -> R,
+) -> R {
     thread_local! {
         static RESOLVED: std::cell::RefCell<Option<(u64, ShortcutMap)>> =
             const { std::cell::RefCell::new(None) };
     }
     let platform = Platform::current();
     let layer = hint_layer(platform);
-    let key = {
-        let mut hasher = DefaultHasher::new();
-        hint_key(state, platform).hash(&mut hasher);
-        layer.hash(&mut hasher);
-        hasher.finish()
-    };
+    let key = hint_key(state, platform, &layer);
     let resolve = || {
         let sources = default_sources(platform, &state.profile_order);
         resolve_bindings_on(&sources, &state.settings.shortcuts, &layer)
@@ -976,15 +974,16 @@ fn with_hint_map<R>(state: &BrowserState, read: impl FnOnce(&ShortcutMap, Platfo
             *resolved = Some((key, resolve()));
         }
         match resolved.as_ref() {
-            Some((_, map)) => read(map, platform),
-            None => read(&resolve(), platform),
+            Some((_, map)) => read(map, platform, key),
+            None => read(&resolve(), platform, key),
         }
     })
 }
 
-fn hint_key(state: &BrowserState, platform: Platform) -> u64 {
+fn hint_key(state: &BrowserState, platform: Platform, layer: &ShiftLayer) -> u64 {
     let mut hasher = DefaultHasher::new();
     platform.hash(&mut hasher);
+    layer.hash(&mut hasher);
     for (command, keys) in &state.settings.shortcuts {
         command.hash(&mut hasher);
         keys.hash(&mut hasher);

@@ -32,8 +32,8 @@ use ardia_state::omnibox::site_search::{
     site_search_key,
 };
 use ardia_state::omnibox::suggest::{
-    CommandAction, OpenTabRow, SuggestOptions, Suggestion, SuggestionIndex, SuggestionResult,
-    build_suggestions,
+    CommandAction, OpenTabRow, PreparedAction, SuggestOptions, Suggestion, SuggestionIndex,
+    SuggestionResult, build_suggestions,
 };
 use ardia_state::omnibox::typed_redirects::TypedRedirects;
 use ardia_state::omnibox::url::{preserve_chrome_scheme, resolve_input};
@@ -208,7 +208,7 @@ pub enum Outcome {
 #[derive(Clone)]
 struct IndexedState {
     index: Arc<SuggestionIndex>,
-    hosts: Arc<[String]>,
+    hosts: Arc<Vec<String>>,
 }
 
 struct IndexCache {
@@ -220,14 +220,7 @@ struct HostsCache {
     index: Weak<SuggestionIndex>,
     tabs: Weak<ardia_state::state::TabMap>,
     profile: ardia_state::ProfileId,
-    hosts: Arc<[String]>,
-}
-
-fn sorted_index_hosts(index: &SuggestionIndex) -> Arc<[String]> {
-    let mut refs: Vec<&str> = index.hosts().collect();
-    refs.sort_unstable();
-    refs.dedup();
-    refs.into_iter().map(str::to_owned).collect()
+    hosts: Arc<Vec<String>>,
 }
 
 pub struct CommandPanel {
@@ -266,7 +259,8 @@ pub struct CommandPanel {
     pending_index: Option<index::PendingIndex>,
     hosts: Option<HostsCache>,
     action_window: Option<WindowId>,
-    actions: Arc<Vec<CommandAction>>,
+    base_actions: Option<(u64, bool, Vec<Arc<PreparedAction>>)>,
+    actions: Vec<Arc<PreparedAction>>,
     open: bool,
     shown_rows_key: Option<String>,
     waiting_rows: Option<WaitingRows>,
@@ -287,7 +281,7 @@ fn window_actions(state: &BrowserState, window: Option<&str>) -> Vec<CommandActi
             id: id.to_owned(),
             title: Command::CloseDuplicateTabs.spec().command_bar_title(None),
             keywords: keyword_strings(id),
-            hint: keybindings::hint(state, id),
+            hint: None,
             icon: spec_symbol(Command::CloseDuplicateTabs, None),
         });
     }
@@ -297,7 +291,7 @@ fn window_actions(state: &BrowserState, window: Option<&str>) -> Vec<CommandActi
             id: id.to_owned(),
             title: Command::TidyPins.spec().command_bar_title(None),
             keywords: keyword_strings(id),
-            hint: keybindings::hint(state, id),
+            hint: None,
             icon: spec_symbol(Command::TidyPins, None),
         });
     }
@@ -308,7 +302,7 @@ fn window_actions(state: &BrowserState, window: Option<&str>) -> Vec<CommandActi
             let id = format!("{}:{}", Command::SortTabs.id(), variant.arg);
             rows.push(CommandAction {
                 title: spec.command_bar_title(Some(variant.arg)),
-                hint: keybindings::hint(state, &id),
+                hint: None,
                 icon: spec_symbol(Command::SortTabs, Some(variant.arg)),
                 keywords: keyword_strings(&id),
                 id,
@@ -332,13 +326,13 @@ fn mute_actions(state: &BrowserState, window: &str) -> Vec<CommandAction> {
             id: id.to_owned(),
             title: ardia_state::mute::mute_title(mute).to_owned(),
             keywords: keyword_strings(id),
-            hint: keybindings::hint(state, id),
+            hint: None,
             icon: spec_symbol(Command::ToggleMute, None),
         },
         CommandAction {
             title: ardia_state::mute::site_mute_title(mute).to_owned(),
             keywords: keyword_strings(&site_id),
-            hint: keybindings::hint(state, &site_id),
+            hint: None,
             icon: spec_symbol(Command::ToggleMute, Some("site")),
             id: site_id,
         },
@@ -360,12 +354,8 @@ fn needs_a_window(command: Command) -> bool {
     )
 }
 
-fn command_actions(
-    state: &BrowserState,
-    window: Option<&str>,
-    incognito: bool,
-) -> Vec<CommandAction> {
-    let mut actions: Vec<CommandAction> = COMMANDS
+fn base_actions(incognito: bool) -> Vec<CommandAction> {
+    COMMANDS
         .iter()
         .filter(|spec| !spec.command.id().starts_with("std:"))
         .filter(|spec| !needs_a_window(spec.command))
@@ -381,7 +371,7 @@ fn command_actions(
                     keywords.extend(keyword_strings(&id));
                     rows.push(CommandAction {
                         title: spec.command_bar_title(Some(variant.arg)),
-                        hint: keybindings::hint(state, &id),
+                        hint: None,
                         icon: variant.symbol.or(spec.symbol).map(str::to_owned),
                         id,
                         keywords,
@@ -392,35 +382,63 @@ fn command_actions(
                     id: base.to_owned(),
                     title: spec.command_bar_title(None),
                     keywords: keyword_strings(base),
-                    hint: keybindings::hint(state, base),
+                    hint: None,
                     icon: spec.symbol.map(str::to_owned),
                 });
             }
             rows
         })
-        .collect();
-    actions.extend(window_actions(state, window));
-    actions.extend(organize::organize_actions(state, window));
-    actions
+        .collect()
 }
 
 impl CommandPanel {
     fn refresh_actions(&mut self, state: &BrowserState, cx: &gpui::App) {
         if self.actions.is_empty() {
-            self.actions = Arc::new(command_actions(
-                state,
-                self.action_window.as_ref().map(|id| id.as_str()),
-                self.incognito,
-            ));
+            let window = self.action_window.as_ref().map(|id| id.as_str());
+            keybindings::with_hint_map(state, |map, platform, key| {
+                let prepare = |mut action: CommandAction| {
+                    action.hint = map
+                        .primary(&action.id)
+                        .map(|shortcut| shortcut.format(platform));
+                    PreparedAction::new(action)
+                };
+                if self
+                    .base_actions
+                    .as_ref()
+                    .is_none_or(|(seen, private, _)| *seen != key || *private != self.incognito)
+                {
+                    let actions = base_actions(self.incognito)
+                        .into_iter()
+                        .map(prepare)
+                        .collect();
+                    self.base_actions = Some((key, self.incognito, actions));
+                }
+                if let Some((_, _, base)) = &self.base_actions {
+                    self.actions.extend_from_slice(base);
+                }
+                self.actions
+                    .extend(window_actions(state, window).into_iter().map(prepare));
+            });
+            self.actions.extend(
+                organize::organize_actions(state, window)
+                    .into_iter()
+                    .map(PreparedAction::new),
+            );
         }
         let fresh = crate::plugins::commands::actions(self.incognito, cx);
         let is_plugin = |action: &&CommandAction| crate::plugins::commands::is_action(&action.id);
-        if self.actions.iter().filter(is_plugin).eq(fresh.iter()) {
+        if self
+            .actions
+            .iter()
+            .map(|p| p.action())
+            .filter(is_plugin)
+            .eq(fresh.iter())
+        {
             return;
         }
-        let actions = Arc::make_mut(&mut self.actions);
-        actions.retain(|action| !is_plugin(&action));
-        actions.extend(fresh);
+        self.actions.retain(|p| !is_plugin(&p.action()));
+        self.actions
+            .extend(fresh.into_iter().map(PreparedAction::new));
     }
 }
 
@@ -500,7 +518,8 @@ impl CommandPanel {
             pending_index: None,
             hosts: None,
             action_window: None,
-            actions: Arc::default(),
+            base_actions: None,
+            actions: Vec::new(),
             open: false,
             shown_rows_key: None,
             waiting_rows: None,
@@ -672,7 +691,7 @@ impl CommandPanel {
         self.typed = text.to_owned();
         self.hero_tab = None;
         self.action_window = state.focus_order.first().cloned();
-        self.actions = Arc::default();
+        self.actions.clear();
         let incognito = self.incognito;
         self.input.update(cx, |input, cx| {
             input.set_style(style, cx);
@@ -702,7 +721,7 @@ impl CommandPanel {
         self.edited = !saved.is_empty();
         self.hero_tab = Some(tab.clone());
         self.action_window = state.tab(tab.as_str()).map(|t| t.window_id.clone());
-        self.actions = Arc::default();
+        self.actions.clear();
         self.input.update(cx, |input, cx| {
             input.set_style(style, cx);
             input.set_placeholder(placeholder(None, incognito), cx);
@@ -786,7 +805,7 @@ impl CommandPanel {
             && self.keyword_scopes
             && let Some(by_space) = keyword
         {
-            let Some(indexed) = self.prepare_suggestions(state, window, true, cx) else {
+            let Some(indexed) = self.prepare_suggestions(state, window, cx) else {
                 self.prevent_inline = deleting || inserted_many(&before, &next);
                 self.typed = next;
                 self.edited = true;
@@ -836,7 +855,7 @@ impl CommandPanel {
             return;
         }
         let indexed = if self.queries_index() {
-            let Some(indexed) = self.prepare_suggestions(state, window, true, cx) else {
+            let Some(indexed) = self.prepare_suggestions(state, window, cx) else {
                 self.defer_rows();
                 return;
             };
@@ -1020,7 +1039,7 @@ impl CommandPanel {
         let current_tab: Option<&TabId> = active.map(|t| &t.id).filter(|_| self.new_tab.is_none());
         let mut options = SuggestOptions::new(&default_engine, now);
         options.limit = SUGGESTION_LIMIT;
-        options.actions = &self.actions;
+        options.prepared_actions = &self.actions;
         let groups = organize::groups::actions(state, window.as_str(), &self.typed);
         options.group_actions = &groups;
         options.current_tab = current_tab;
@@ -2178,10 +2197,12 @@ mod tests {
         )));
     }
 
-    #[test]
-    fn the_command_bar_offers_commands_with_their_shortcuts() {
+    #[gpui::test]
+    fn the_command_bar_offers_commands_with_their_shortcuts(cx: &mut gpui::TestAppContext) {
         let state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0);
-        let actions = command_actions(&state, None, false);
+        let mut panel = cx.update(CommandPanel::new);
+        cx.update(|cx| panel.refresh_actions(&state, cx));
+        let actions: Vec<_> = panel.actions.iter().map(|p| p.action()).collect();
         let new_tab = actions.iter().find(|a| a.id == "newTab").expect("new tab");
         assert_eq!(new_tab.title, "New Tab");
         assert!(new_tab.hint.is_some());
@@ -2190,17 +2211,12 @@ mod tests {
         assert!(!actions.iter().any(|a| a.id == "selectTab"));
         let site_command = Command::ToggleAdaptiveDarkModeForSite.id();
         assert!(actions.iter().any(|a| a.id == site_command));
-        assert!(
-            !command_actions(&state, None, true)
-                .iter()
-                .any(|a| a.id == site_command)
-        );
+        assert!(!base_actions(true).iter().any(|a| a.id == site_command));
     }
 
     #[test]
     fn the_command_bar_finds_commands_by_the_old_bars_keywords() {
-        let state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0);
-        let actions = command_actions(&state, None, false);
+        let actions = base_actions(false);
         for query in ["hide sidebar", "focus mode", "hotkeys", "dark mode"] {
             let found = ardia_state::omnibox::suggest::match_actions(query, &actions, 3);
             let ids: Vec<&str> = found.iter().map(|(a, _, _)| a.id.as_str()).collect();
@@ -2387,13 +2403,13 @@ mod tests {
             .unwrap();
         let mut panel = cx.update(CommandPanel::new);
         panel.open = true;
-        panel.actions = Arc::new(vec![CommandAction {
+        panel.actions = vec![PreparedAction::new(CommandAction {
             id: "maps".into(),
             title: "Maps".into(),
             keywords: vec!["link".into()],
             hint: None,
             icon: None,
-        }]);
+        })];
         let type_text = |panel: &mut CommandPanel, text: &str, cx: &mut gpui::App| {
             for end in 1..=text.len() {
                 panel.input.update(cx, |input, cx| {
@@ -2428,6 +2444,64 @@ mod tests {
         cx.update(|cx| panel.select(0, cx));
         cx.update(|cx| panel.tab_key(&state, &win, false, 20_000, cx));
         assert_eq!(panel.scope.unwrap().name, "LinkedIn");
+    }
+
+    #[gpui::test]
+    fn warm_index_populates_before_typing_and_keeps_the_index_for_new_hosts(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use ardia_state::Action;
+        use ardia_state::history::HistoryEntry;
+        let (mut state, ids, window, _) = start_world();
+        let profile = CommandPanel::profile_of(&state, &window);
+        let mut panel = cx.update(CommandPanel::new);
+        for count in [1, 1800] {
+            state
+                .apply(
+                    Action::ReplaceHistory {
+                        profile: profile.clone(),
+                        entries: (0..count)
+                            .map(|i| HistoryEntry {
+                                url: format!("https://site.test/{i}"),
+                                title: String::new(),
+                                favicon: None,
+                                visits: 1,
+                                last_visit: 1,
+                                visit_times: vec![],
+                            })
+                            .collect(),
+                    },
+                    10,
+                    &ids,
+                )
+                .unwrap();
+            cx.update(|cx| panel.warm_index(&state, &window, cx));
+            assert_eq!(
+                panel.index.as_ref().unwrap().data.get().is_some(),
+                count < 256
+            );
+            cx.run_until_parked();
+            let ready = panel.index.as_ref().unwrap().data.get().unwrap();
+            let address = Arc::as_ptr(&ready.index);
+            assert_eq!(ready.index.len(), count);
+            state
+                .apply(
+                    Action::RecordVisit {
+                        profile: profile.clone(),
+                        url: "https://fresh.test/".into(),
+                        title: "Fresh".into(),
+                        favicon: None,
+                    },
+                    20,
+                    &ids,
+                )
+                .unwrap();
+            cx.update(|cx| panel.warm_index(&state, &window, cx));
+            let updated = panel.index.as_ref().unwrap().data.get().unwrap();
+            assert_eq!(Arc::as_ptr(&updated.index), address);
+            assert_eq!(updated.hosts.as_slice(), ["fresh.test", "site.test"]);
+            assert_eq!(*updated.index, state.suggestion_index(&profile));
+        }
     }
 
     #[gpui::test]
@@ -2855,7 +2929,7 @@ mod tests {
         .unwrap();
 
         let mut panel = cx.update(CommandPanel::new);
-        let indexed = cx.update(|cx| panel.prepare_suggestions(&s, &win_p1, true, cx).unwrap());
+        let indexed = cx.update(|cx| panel.prepare_suggestions(&s, &win_p1, cx).unwrap());
         let h1 = panel.known_hosts(&s, &win_p1, &indexed);
         let h1_hit = panel.known_hosts(&s, &win_p1, &indexed);
         assert!(Arc::ptr_eq(&h1, &h1_hit));

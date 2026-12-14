@@ -185,6 +185,12 @@ pub struct History {
     entries: Rows,
 }
 
+#[derive(Default)]
+pub struct HistoryDelta<'a> {
+    pub changed: Vec<&'a HistoryEntry>,
+    pub removed: Vec<&'a str>,
+}
+
 impl History {
     pub fn from_entries(entries: impl IntoIterator<Item = HistoryEntry>) -> Self {
         let entries = entries.into_iter();
@@ -210,7 +216,7 @@ impl History {
         self.entries.get(url)
     }
 
-    pub fn changed_since<'a>(&'a self, old: &History) -> Option<Vec<&'a HistoryEntry>> {
+    pub fn changed_since<'a>(&'a self, old: &'a History) -> Option<HistoryDelta<'a>> {
         self.entries.changed_since(&old.entries)
     }
 

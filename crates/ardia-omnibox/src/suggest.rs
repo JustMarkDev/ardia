@@ -1,3 +1,6 @@
+mod actions;
+use actions::match_command_actions;
+pub use actions::{PreparedAction, match_actions};
 mod groups;
 pub use groups::matching_groups;
 mod history;
@@ -360,7 +363,11 @@ pub struct SuggestionIndex {
     visits_at: HashMap<Arc<str>, SavedRow>,
     marks_at: HashMap<Arc<str>, SavedRow>,
     hosts: HashMap<Arc<str>, usize>,
-    suffix: Range<usize>,
+    history: Vec<Range<usize>>,
+    vacant: Vec<usize>,
+    redirect_keys: HashSet<Arc<str>>,
+    suffix: Vec<Range<usize>>,
+    duplicate_marks: HashMap<Arc<str>, SavedRow>,
     order: Option<Vec<incremental::Rank>>,
 }
 
@@ -383,6 +390,7 @@ pub struct SuggestOptions<'a> {
     pub remote: &'a [String],
     pub remote_sites: &'a [(String, String)],
     pub actions: &'a [CommandAction],
+    pub prepared_actions: &'a [Arc<PreparedAction>],
     pub group_actions: &'a [CommandAction],
     pub current_tab: Option<&'a TabId>,
     pub current_url: Option<&'a str>,
@@ -404,6 +412,7 @@ impl<'a> SuggestOptions<'a> {
             remote: &[],
             remote_sites: &[],
             actions: &[],
+            prepared_actions: &[],
             group_actions: &[],
             current_tab: None,
             current_url: None,
@@ -692,72 +701,9 @@ fn dedupe_remote<'r>(remote: &'r [String], query: &str) -> Vec<&'r str> {
         .collect()
 }
 
-fn fuzzy_score(q: &str, tokens: &[&str], text: &str) -> f64 {
-    let t = text.to_lowercase();
-    if t == q {
-        return 1000.0;
-    }
-    let words: Vec<&str> = t
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
-    let mut score = if t.starts_with(q) { 200.0 } else { 0.0 };
-    let plain: String = t.chars().filter(char::is_ascii_alphanumeric).collect();
-    for token in tokens {
-        if let Some(i) = words.iter().position(|w| w.starts_with(token)) {
-            score += 60.0 + token.len() as f64 * 4.0 - i as f64 * 2.0;
-        } else if token.len() >= 3 && t.contains(token) {
-            score += 25.0 + token.len() as f64;
-        } else if token.len() >= 2 && is_subsequence(token, &plain) {
-            score += 8.0;
-        } else {
-            return 0.0;
-        }
-    }
-    score - words.len() as f64
-}
-
 fn is_subsequence(needle: &str, haystack: &str) -> bool {
     let mut rest = haystack.chars();
     needle.chars().all(|n| rest.any(|h| h == n))
-}
-
-pub fn match_actions<'a>(
-    query: &str,
-    actions: &'a [CommandAction],
-    limit: usize,
-) -> Vec<(&'a CommandAction, f64, bool)> {
-    let q = query
-        .trim()
-        .to_lowercase()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    if q.chars().count() < 2 {
-        return Vec::new();
-    }
-    let tokens: Vec<&str> = q
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
-    let mut hits: Vec<(&CommandAction, f64, bool)> = actions
-        .iter()
-        .filter_map(|action| {
-            let names = std::iter::once(&action.title).chain(&action.keywords);
-            let mut exact = false;
-            let score = names
-                .enumerate()
-                .map(|(i, name)| {
-                    exact |= name.to_lowercase() == q;
-                    fuzzy_score(&q, &tokens, name) - if i > 0 { 5.0 } else { 0.0 }
-                })
-                .fold(f64::NEG_INFINITY, f64::max);
-            (score > 0.0).then_some((action, score, exact))
-        })
-        .collect();
-    hits.sort_by(|a, b| b.1.total_cmp(&a.1));
-    hits.truncate(limit);
-    hits
 }
 
 fn action_row(action: &CommandAction) -> Suggestion {
@@ -906,11 +852,11 @@ pub fn build_suggestions(
     let mut segments: HashMap<&str, Segment<'_>> = HashMap::new();
     let mut segment_counted_pages: HashSet<&str> = HashSet::new();
     let mut order = 0usize;
+    let mut score_floor = f64::NEG_INFINITY;
     let has_renamed = !renamed_keys.is_empty();
     let filter = QueryFilter::new(&parsed);
     let hits = index
         .ranges()
-        .into_iter()
         .flat_map(|range| index.filters.scores(&filter, &parsed, &index.pages, range));
     for (page_idx, listed, c, m) in index
         .ordered(hits)
@@ -921,6 +867,9 @@ pub fn build_suggestions(
                 .map(|c| (usize::MAX, false, c, parsed.score(c))),
         )
     {
+        if listed && m + f64::from(index.filters.max_boost[page_idx]) < score_floor {
+            continue;
+        }
         if listed && has_renamed && renamed_keys.contains(c.key.as_ref()) {
             continue;
         }
@@ -1028,6 +977,19 @@ pub fn build_suggestions(
                     order,
                 };
             }
+            if !by_segment
+                && page_tabs.is_empty()
+                && ranked_heap.len() == keep
+                && let Some(worst) = ranked_heap.peek()
+            {
+                score_floor = if completes {
+                    inline
+                        .as_ref()
+                        .map_or(f64::NEG_INFINITY, |i| i.s.min(worst.ranked.s))
+                } else {
+                    worst.ranked.s
+                };
+            }
         } else {
             ranked_all.push(TopRanked {
                 ranked: Ranked {
@@ -1090,10 +1052,15 @@ pub fn build_suggestions(
     };
     let calc = calculate(query);
     let action_limit = if query.chars().count() >= 4 { 4 } else { 2 };
-    let mut action_hits = match_actions(query, options.actions, action_limit)
-        .into_iter()
-        .filter(|(_, score, exact)| *exact || *score >= 50.0)
-        .peekable();
+    let mut action_hits = match_command_actions(
+        query,
+        options.actions,
+        options.prepared_actions,
+        action_limit,
+    )
+    .into_iter()
+    .filter(|(_, score, exact)| *exact || *score >= 50.0)
+    .peekable();
     let exact_action = action_hits.next_if(|(_, _, exact)| *exact);
     let target = inline.as_ref().map(|i| {
         let (text, url) = inline_target(&q, i.c);
@@ -1507,6 +1474,7 @@ fn scoped_suggestions(
         remote: &[],
         remote_sites: &[],
         actions: &[],
+        prepared_actions: &[],
         group_actions: &[],
         prevent_inline: true,
         limit: SCOPED_SEARCH_POOL,
@@ -1572,6 +1540,7 @@ fn bang_suggestions(
         remote: &[],
         remote_sites: &[],
         actions: &[],
+        prepared_actions: &[],
         group_actions: &[],
         ..*options
     };
@@ -2502,6 +2471,23 @@ mod tests {
                 icon: None,
             },
         ];
+        let prepared: Vec<_> = actions.iter().cloned().map(PreparedAction::new).collect();
+        for query in [
+            "N",
+            "new tab",
+            "NEW    TAB",
+            "undo close",
+            "clos",
+            "nt",
+            "re cl",
+            "tab!",
+            "!!",
+        ] {
+            assert_eq!(
+                match_command_actions(query, &[], &prepared, 3),
+                match_actions(query, &actions, 3)
+            );
+        }
         let hits = match_actions("new tab", &actions, 3);
         assert_eq!(hits[0].0.id, "newTab");
         assert!(hits[0].2);

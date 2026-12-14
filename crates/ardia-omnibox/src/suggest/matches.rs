@@ -1,4 +1,4 @@
-use super::{Candidate, Query, has};
+use super::{BOOKMARK_BONUS, Candidate, Query, has};
 
 impl Query {
     pub(super) fn score_word(&self, c: &Candidate, url: bool, title: bool) -> f64 {
@@ -36,13 +36,15 @@ impl Query {
 
 #[derive(Clone, Debug)]
 pub(super) struct Planes {
-    url: Box<[Vec<u64>; 128]>,
-    title: Box<[Vec<u64>; 128]>,
-    initials: Box<[Vec<u64>; 36]>,
-    url_segments: Box<[Vec<u64>; 36]>,
-    title_words: Box<[Vec<u64>; 36]>,
+    url: Box<[Vec<u64>; 256]>,
+    title: Box<[Vec<u64>; 256]>,
+    characters: Box<[Vec<u64>; 128]>,
+    initials: Box<[Vec<u64>; 68]>,
+    url_segments: Box<[Vec<u64>; 68]>,
+    title_words: Box<[Vec<u64>; 68]>,
     first_url: Vec<u8>,
     first_title: Vec<u8>,
+    pub(super) max_boost: Vec<u16>,
 }
 
 impl Default for Planes {
@@ -50,38 +52,28 @@ impl Default for Planes {
         Self {
             url: Box::new(std::array::from_fn(|_| Vec::new())),
             title: Box::new(std::array::from_fn(|_| Vec::new())),
+            characters: Box::new(std::array::from_fn(|_| Vec::new())),
             initials: Box::new(std::array::from_fn(|_| Vec::new())),
             url_segments: Box::new(std::array::from_fn(|_| Vec::new())),
             title_words: Box::new(std::array::from_fn(|_| Vec::new())),
             first_url: Vec::new(),
             first_title: Vec::new(),
+            max_boost: Vec::new(),
         }
     }
 }
 
 fn initial(byte: u8) -> Option<usize> {
     match byte {
-        b'0'..=b'9' => Some(usize::from(byte - b'0')),
-        b'a'..=b'z' => Some(usize::from(byte - b'a') + 10),
+        b'!'..=b'@' => Some(usize::from(byte - b'!')),
+        b'['..=b'~' => Some(usize::from(byte - b'!' - 26)),
         _ => None,
     }
 }
 
-fn pairs(text: &[u8]) -> u128 {
-    text.windows(2).fold(0, |mask, p| {
-        mask | (1 << (p[0].wrapping_mul(31).wrapping_add(p[1]) & 127))
-    })
-}
-
-fn buckets(mut mask: u128) -> impl Iterator<Item = usize> {
-    std::iter::from_fn(move || {
-        if mask == 0 {
-            return None;
-        }
-        let at = mask.trailing_zeros() as usize;
-        mask &= mask - 1;
-        Some(at)
-    })
+fn pairs(text: &[u8]) -> impl Iterator<Item = usize> + '_ {
+    text.windows(2)
+        .map(|pair| usize::from(pair[0].wrapping_mul(37).wrapping_add(pair[1])))
 }
 
 impl Planes {
@@ -89,6 +81,7 @@ impl Planes {
         self.url
             .iter_mut()
             .chain(self.title.iter_mut())
+            .chain(self.characters.iter_mut())
             .chain(self.initials.iter_mut())
             .chain(self.url_segments.iter_mut())
             .chain(self.title_words.iter_mut())
@@ -97,13 +90,23 @@ impl Planes {
     pub(super) fn set(&mut self, at: usize, c: &Candidate, append: bool) {
         let word = at / 64;
         let bit = 1u64 << (at % 64);
+        let boost = c.visit_score.ceil() as u16
+            + if c.bookmarked {
+                BOOKMARK_BONUS as u16
+            } else {
+                0
+            };
         if !append {
+            self.max_boost[at] = boost;
             for plane in self.all() {
                 plane[word] &= !bit;
             }
-        } else if at.is_multiple_of(64) {
-            for plane in self.all() {
-                plane.push(0);
+        } else {
+            self.max_boost.push(boost);
+            if at.is_multiple_of(64) {
+                for plane in self.all() {
+                    plane.push(0);
+                }
             }
         }
         let url = c.shown.lower.as_bytes();
@@ -120,10 +123,20 @@ impl Planes {
                 first[at] = value;
             }
         }
-        for bucket in buckets(pairs(url)) {
+        let mut characters = 0u128;
+        for &byte in url.iter().chain(title) {
+            if byte.is_ascii() {
+                characters |= 1u128 << byte;
+            }
+        }
+        while characters != 0 {
+            self.characters[characters.trailing_zeros() as usize][word] |= bit;
+            characters &= characters - 1;
+        }
+        for bucket in pairs(url) {
             self.url[bucket][word] |= bit;
         }
-        for bucket in buckets(pairs(title)) {
+        for bucket in pairs(title) {
             self.title[bucket][word] |= bit;
         }
         let segments = url
@@ -136,7 +149,10 @@ impl Planes {
             .windows(2)
             .filter(|p| p[0] == b' ')
             .map(|p| p[1]);
-        for bucket in segments.filter_map(initial) {
+        for bucket in segments
+            .filter(|b| !matches!(b, b'.' | b'/'))
+            .filter_map(initial)
+        {
             self.url_segments[bucket][word] |= bit;
             self.initials[bucket][word] |= bit;
         }
@@ -149,6 +165,7 @@ impl Planes {
     pub(super) fn pop(&mut self, at: usize) {
         self.first_url.pop();
         self.first_title.pop();
+        self.max_boost.pop();
         for plane in self.all() {
             if at.is_multiple_of(64) {
                 plane.pop();
@@ -193,8 +210,10 @@ impl Planes {
             let (mut url, mut title) = (u64::MAX, u64::MAX);
             let mut mask = match filter {
                 QueryFilter::Initial(i) => self.initials[*i][word],
-                QueryFilter::Pairs(tokens) => {
-                    let mut remaining = u64::MAX;
+                QueryFilter::Pairs { tokens, singles } => {
+                    let mut remaining = singles
+                        .iter()
+                        .fold(u64::MAX, |mask, &byte| mask & self.characters[byte][word]);
                     for token in tokens {
                         (url, title) = (remaining, remaining);
                         for &i in token {
@@ -223,10 +242,12 @@ impl Planes {
                 mask &= mask - 1;
                 let score = match filter {
                     QueryFilter::Initial(i) => self.initial_score(*i, at, bit),
-                    QueryFilter::Pairs(tokens) if tokens.len() == 1 && query.tokens.len() == 1 => {
+                    QueryFilter::Pairs { tokens, .. }
+                        if tokens.len() == 1 && query.tokens.len() == 1 =>
+                    {
                         query.score_word(&pages[at], url & bit != 0, title & bit != 0)
                     }
-                    QueryFilter::Pairs(_) => query.score(&pages[at]),
+                    QueryFilter::Pairs { .. } => query.score(&pages[at]),
                 };
                 Some((at, score))
             })
@@ -237,25 +258,32 @@ impl Planes {
 
 pub(super) enum QueryFilter {
     Initial(usize),
-    Pairs(Vec<Vec<usize>>),
+    Pairs {
+        tokens: Vec<Vec<usize>>,
+        singles: Vec<usize>,
+    },
 }
 
 impl QueryFilter {
     pub(super) fn new(query: &Query) -> Self {
         if let [byte] = query.q_finder.needle()
-            && query.word
             && let Some(i) = initial(*byte)
         {
             return Self::Initial(i);
         }
-        Self::Pairs(
-            query
-                .tokens
-                .iter()
-                .filter(|t| t.raw.len() >= 2)
-                .map(|t| buckets(pairs(t.raw.as_bytes())).collect())
-                .collect(),
-        )
+        let mut singles = Vec::new();
+        let mut tokens = Vec::new();
+        for token in &query.tokens {
+            if let [byte] = token.raw.as_bytes() {
+                singles.push(usize::from(*byte));
+            } else {
+                let mut buckets: Vec<_> = pairs(token.raw.as_bytes()).collect();
+                buckets.sort_unstable();
+                buckets.dedup();
+                tokens.push(buckets);
+            }
+        }
+        Self::Pairs { tokens, singles }
     }
 }
 
@@ -273,6 +301,8 @@ mod tests {
             ("https://xn--mnchen-3ya.de/Ö/3", "Kelvin İSTANBUL"),
             ("https://example.net/9.abc/", "π abc/123-foo"),
             ("about:blank", ""),
+            ("https://a.test/-name/..", "/a b"),
+            ("https://c.test/a+b", ".Punctuated"),
             ("https://🦀.example/hi there", "Case\nwith spaces"),
         ] {
             let old = Candidate::new("https://z.test/g", "Green Zebra", None);
@@ -292,7 +322,7 @@ mod tests {
                 [
                     "", "abc", "ü", "9.", "a9 path", "rust 01", "12 foo", "?", "/", " ",
                     "hi there", "🦀", "rust", "example", "0123", "k", "3", "www", "foo", "a rust",
-                    "9 a",
+                    "9 a", "a b", "/", ".", "-", ":", "a +", "c .", "a / b",
                 ]
                 .map(str::to_owned),
             ) {
