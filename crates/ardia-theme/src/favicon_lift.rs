@@ -5,8 +5,10 @@ pub const TONE_ALPHA: f32 = 0.5;
 pub const TONE_SHARE: usize = 10;
 pub const CHIP_BELOW_CONTRAST: f32 = 2.0;
 pub const DISTINCT_CHROMA: f32 = 0.12;
+const COLOURFUL_INK_CHROMA: f32 = 0.10;
 pub const CHIP_CONTRAST: f32 = 3.0;
 pub const CHIP_MAX_ALPHA: f32 = 0.85;
+const DARK_CHIP_MAX_ALPHA: f32 = 0.60;
 pub const CHIP_ALPHA_STEP: f32 = 0.01;
 pub const FADED_FAVICON_CONTRAST: f32 = 2.0;
 
@@ -92,8 +94,13 @@ pub fn favicon_chroma_distance(tone: FaviconTone, surfaces: &[RgbaColor]) -> f32
 }
 
 fn chip_toward(tone: FaviconTone, surfaces: &[RgbaColor], pole: RgbaColor) -> (f32, f32) {
-    let steps = (CHIP_MAX_ALPHA / CHIP_ALPHA_STEP).round() as u32;
-    let mut best = (CHIP_MAX_ALPHA, 0.0);
+    let max_alpha = if pole == RgbaColor::BLACK {
+        DARK_CHIP_MAX_ALPHA
+    } else {
+        CHIP_MAX_ALPHA
+    };
+    let steps = (max_alpha / CHIP_ALPHA_STEP).round() as u32;
+    let mut best = (max_alpha, 0.0);
     for step in 1..=steps {
         let alpha = step as f32 * CHIP_ALPHA_STEP;
         let contrast = shown_favicon_contrast(tone, surfaces, Some(pole.with_alpha(alpha)), 1.0);
@@ -151,7 +158,15 @@ pub fn favicon_lift(tone: FaviconTone, surfaces: &[RgbaColor], fade: f32) -> Fav
         return FaviconLift::faded(fade);
     }
     let bare = shown_favicon_contrast(tone, surfaces, None, 1.0);
-    if bare >= CHIP_BELOW_CONTRAST || favicon_chroma_distance(tone, surfaces) >= DISTINCT_CHROMA {
+    let colourful = |ink: RgbaColor| {
+        let lab = ink.to_oklab();
+        lab.a.hypot(lab.b) >= COLOURFUL_INK_CHROMA
+    };
+    if bare >= CHIP_BELOW_CONTRAST
+        || colourful(tone.deep)
+        || colourful(tone.bright)
+        || favicon_chroma_distance(tone, surfaces) >= DISTINCT_CHROMA
+    {
         return FaviconLift::faded(fade);
     }
     let chip = contrast_chip(tone, surfaces, bare);
