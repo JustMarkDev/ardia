@@ -52,11 +52,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-object SettingsChrome {
-    val topBarColor: Color
-        @Composable get() = LocalProfileLook.current.surface.current
-}
-
 object SettingsLayout {
     val groupRadius = 26.dp
     val rowMinHeight = 52.dp

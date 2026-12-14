@@ -75,13 +75,6 @@ fun syncProblemTitle(state: SyncState): String = if (state.usesDrive) "Reconnect
 private val SyncState.usesDrive: Boolean get() = pairing?.usesDrive == true
 
 @Composable
-fun SyncSettingsRow(sync: AndroidSync, onOpen: () -> Unit) {
-    val state by sync.state.collectAsState()
-    val now by rememberMinuteClock()
-    SyncRow("Sync with your Mac", syncStatusWords(state, now), ArdiaSymbols.macbookAndIphone, onClick = onOpen)
-}
-
-@Composable
 fun SyncSettingsPage(sync: AndroidSync) {
     val state by sync.state.collectAsState()
     val scope = rememberCoroutineScope()

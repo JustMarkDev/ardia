@@ -1,9 +1,6 @@
 package com.ardia.android.ui
 
-import android.content.Context
-import com.ardia.android.ArdiaRustApp
 import com.ardia.android.browse.Browser
-import com.ardia.android.sync.AndroidSync
 import com.ardia.android.sync.SyncState
 import com.ardia.mobile.Bookmark
 import com.ardia.mobile.BookmarkKind
@@ -31,8 +28,6 @@ private const val MOST_SEARCH_CHARS = 256
 
 private val whitespace = Regex("\\s+")
 private val hostPattern = Regex("^[a-z]+://(?:www\\.)?([^/?#:]+)", RegexOption.IGNORE_CASE)
-
-fun syncOf(context: Context): AndroidSync? = (context.applicationContext as? ArdiaRustApp)?.sync?.value
 
 fun searchWords(query: String): List<String> = query.trim().lowercase().split(whitespace).filter { it.isNotEmpty() }
 

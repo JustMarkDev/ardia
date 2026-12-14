@@ -159,10 +159,6 @@ object NativeTelemetry {
         if (field != null && !isPrivate) count(field)
     }
 
-    fun countAll(fields: List<Counted>, isPrivate: Boolean) {
-        if (!isPrivate) fields.forEach { count(it) }
-    }
-
     fun countingWindow(excluded: () -> Boolean = { false }): (Counted) -> Unit = gate?.countingWindow(excluded) ?: { _: Counted -> }
 
     fun window(): Long? = gate?.window()

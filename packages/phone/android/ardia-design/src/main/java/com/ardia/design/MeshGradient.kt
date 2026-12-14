@@ -2,8 +2,6 @@ package com.ardia.design
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import kotlin.math.abs
 import kotlin.math.floor
@@ -167,20 +165,4 @@ object DeckMesh {
     const val HEIGHT = 160
 
     fun pixels(look: ProfileLook, dark: Boolean): IntArray = MeshRaster.render(MeshGrid.uniform(3, 2, look.deckBase(dark)), WIDTH, HEIGHT)
-}
-
-internal object MeshImageCache {
-    private const val WIDTH = DeckMesh.WIDTH
-    private const val HEIGHT = DeckMesh.HEIGHT
-    private const val LIMIT = 12
-    private val images = object : LinkedHashMap<MeshGrid, ImageBitmap>(LIMIT, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<MeshGrid, ImageBitmap>?): Boolean = size > LIMIT
-    }
-
-    fun image(mesh: MeshGrid): ImageBitmap = synchronized(images) {
-        images.getOrPut(mesh) {
-            val pixels = MeshRaster.render(mesh, WIDTH, HEIGHT)
-            android.graphics.Bitmap.createBitmap(pixels, WIDTH, HEIGHT, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
-        }
-    }
 }

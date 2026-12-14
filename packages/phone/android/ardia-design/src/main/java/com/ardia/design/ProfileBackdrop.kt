@@ -12,13 +12,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 
 fun Modifier.profileBackdrop(look: ProfileLook, dark: Boolean, themed: Boolean = false, softened: Boolean = false): Modifier {
     val colors = look.backdropColors(dark, themed)
@@ -56,17 +51,6 @@ fun Modifier.filmGrain(opacity: Float): Modifier = drawWithCache {
         drawContent()
         drawRect(grain, alpha = opacity, blendMode = BlendMode.Overlay)
     }
-}
-
-internal fun DrawScope.drawMeshImage(image: ImageBitmap) {
-    drawImage(
-        image = image,
-        srcOffset = IntOffset.Zero,
-        srcSize = IntSize(image.width, image.height),
-        dstOffset = IntOffset.Zero,
-        dstSize = IntSize(size.width.toInt() + 1, size.height.toInt() + 1),
-        filterQuality = FilterQuality.Low,
-    )
 }
 
 internal object FilmGrainBrush {

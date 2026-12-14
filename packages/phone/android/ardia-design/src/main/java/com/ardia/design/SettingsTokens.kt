@@ -36,14 +36,4 @@ object SettingsTint {
 
 object MenuLayout {
     val sheetRadius = 38.dp
-    val inset = 16.dp
-    val innerRadius = sheetRadius - inset
-    val capsuleHeight = innerRadius * 2
-    val tileHeight = 68.dp
-    val rowHeight = 50.dp
-}
-
-object ArdiaColors {
-    val accentText = Palette.formAccent
-    val title = SystemPalette.label
 }
