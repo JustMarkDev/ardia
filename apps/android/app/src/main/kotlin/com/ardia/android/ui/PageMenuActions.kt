@@ -116,7 +116,10 @@ class ReadingListFacts(private val browser: Browser, private val scope: Coroutin
             val done = runCatching {
                 if (wasSaved) list.remove(listOf(url)) else list.add(url, title)
             }.isSuccess
-            if (done) saved = !wasSaved
+            if (done) {
+                saved = !wasSaved
+                browser.store.noteReadingListChanged()
+            }
             feedback(
                 when {
                     !done -> PageMenuWords.READING_FAILED

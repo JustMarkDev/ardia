@@ -85,9 +85,9 @@ import com.ardia.design.Radius
 private val sectionNames = mapOf(
     LibrarySection.History to "History",
     LibrarySection.Bookmarks to "Bookmarks",
+    LibrarySection.ReadingList to "Reading List",
     LibrarySection.Downloads to "Downloads",
 )
-
 
 fun dayTitle(dayStartMs: Long, now: Long = System.currentTimeMillis()): String {
     val today = localDayStart(now)
@@ -127,7 +127,7 @@ fun LibraryScreen(browser: Browser, section: LibrarySection) {
             Row(Modifier.fillMaxWidth().height(Bar.topAppBar).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 BarIconButton(ArdiaSymbols.arrowRight, "Close Search", { searching = false; query = "" }, flipped = true, tint = scheme.onSurface)
                 Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
-                    if (query.isEmpty()) Text(if (section == LibrarySection.Bookmarks) "Search Bookmarks" else "Search History", style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant)
+                    if (query.isEmpty()) Text("Search ${sectionNames.getValue(section)}", style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant)
                     BasicTextField(query, { query = it }, singleLine = true, textStyle = MaterialType.bodyLarge.copy(color = scheme.onSurface), cursorBrush = SolidColor(scheme.primary), modifier = Modifier.fillMaxWidth().focusRequester(focus))
                 }
                 if (query.isNotEmpty()) BarIconButton(ArdiaSymbols.xmark, "Clear Text", { query = "" })
@@ -161,6 +161,7 @@ fun LibraryScreen(browser: Browser, section: LibrarySection) {
             when (section) {
                 LibrarySection.History -> HistoryList(browser, query)
                 LibrarySection.Bookmarks -> BookmarkList(browser, query, folders.lastOrNull()) { folders = folders + it }
+                LibrarySection.ReadingList -> ReadingListPane(browser, query)
                 LibrarySection.Downloads -> DownloadList(browser, confirmDeleteAll) { confirmDeleteAll = false }
             }
         }
@@ -449,10 +450,7 @@ private fun BookmarkList(browser: Browser, query: String, folder: BookmarkFolder
             failed = false
         }.onFailure { failed = true }
     }
-    val retry: () -> Unit = {
-        failed = false
-        attempt++
-    }
+    val retry: () -> Unit = { failed = false; attempt++ }
     val rows = remember(query, folder, syncedRoots, local) {
         val syncedUrls = syncedBookmarkUrls(syncedRoots)
         fun withoutSynced(items: List<Bookmark>) = items.filter { it.kind == BookmarkKind.FOLDER || it.url?.let(syncedUrls::contains) != true }

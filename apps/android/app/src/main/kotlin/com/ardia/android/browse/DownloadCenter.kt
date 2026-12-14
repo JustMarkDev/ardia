@@ -17,8 +17,10 @@ import com.ardia.mobile.DownloadRecord
 import com.ardia.mobile.DownloadState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -36,6 +38,19 @@ class DownloadCenter(
     val finished = finishedFlow.asSharedFlow()
 
     val active: StateFlow<List<DownloadProgress>> = system.active
+
+    private val asking = PendingDownloads()
+    val pending: StateFlow<PageDownload?> = asking.head
+
+    fun ask(download: PageDownload): Boolean = asking.offer(download)
+
+    fun confirm(download: PageDownload): Boolean = asking.takeIfHead(download)?.let(::start) ?: false
+
+    fun decline(download: PageDownload): Boolean = asking.takeIfHead(download) != null
+
+    fun forgetPrivate() {
+        asking.dropWhere { it.isPrivate }
+    }
 
     init {
         scope.launch {
@@ -104,5 +119,44 @@ class DownloadCenter(
                 "${MediaStore.MediaColumns.DATE_ADDED} DESC",
             )?.use { cursor -> if (cursor.moveToFirst()) ContentUris.withAppendedId(collection, cursor.getLong(0)) else null }
         }.getOrNull()
+    }
+}
+
+class PendingDownloads(private val most: Int = MOST_WAITING) {
+    private val waiting = ArrayDeque<PageDownload>()
+    private val headState = MutableStateFlow<PageDownload?>(null)
+    val head: StateFlow<PageDownload?> = headState.asStateFlow()
+
+    val size: Int @Synchronized get() = waiting.size
+
+    @Synchronized
+    fun offer(download: PageDownload): Boolean {
+        if (waiting.size >= most || waiting.any { it.url == download.url && it.isPrivate == download.isPrivate }) return false
+        waiting.addLast(download)
+        headState.value = waiting.first()
+        return true
+    }
+
+    @Synchronized
+    fun take(): PageDownload? {
+        val first = waiting.removeFirstOrNull()
+        headState.value = waiting.firstOrNull()
+        return first
+    }
+
+    @Synchronized
+    fun takeIfHead(download: PageDownload): PageDownload? {
+        if (waiting.firstOrNull() !== download) return null
+        return take()
+    }
+
+    @Synchronized
+    fun dropWhere(drop: (PageDownload) -> Boolean) {
+        waiting.removeAll(drop)
+        headState.value = waiting.firstOrNull()
+    }
+
+    companion object {
+        const val MOST_WAITING = 8
     }
 }
