@@ -1,7 +1,7 @@
 pub mod automations;
 pub mod containers;
 pub mod data;
-pub(crate) mod delete_profile;
+mod delete_profile;
 pub mod destination;
 pub mod engines;
 pub mod extras;

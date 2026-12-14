@@ -6,7 +6,8 @@ use gpui::{
     Pixels, Point, TestAppContext, point, px,
 };
 
-use super::support::{Browser, order, tab_row};
+use super::support::{Browser, SteppedClock, order, tab_row};
+use crate::sidebar::motion_clock;
 
 struct Split {
     browser: Browser,
@@ -133,7 +134,7 @@ fn hover_from(
         window.draw(cx).clear(cx);
     })
     .expect("open");
-    std::thread::sleep(crate::content::split_view::DROP_PREVIEW_FADE * 2);
+    motion_clock::advance(crate::content::split_view::DROP_PREVIEW_FADE * 2);
     cx.update_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(drag(over), cx);
         window.draw(cx).clear(cx);
@@ -169,6 +170,7 @@ fn listed(browser: &Browser, tab: &TabId) -> bool {
 
 #[gpui::test]
 fn a_sidebar_tab_dropped_on_the_first_pane_takes_that_pane(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let Split {
         browser,
         left,
@@ -202,6 +204,7 @@ fn a_sidebar_tab_dropped_on_the_first_pane_takes_that_pane(cx: &mut TestAppConte
 
 #[gpui::test]
 fn a_sidebar_tab_dropped_on_the_second_pane_takes_that_pane(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let Split {
         browser,
         left,
@@ -223,6 +226,7 @@ fn a_sidebar_tab_dropped_on_the_second_pane_takes_that_pane(cx: &mut TestAppCont
 
 #[gpui::test]
 fn a_full_split_takes_a_sidebar_tab_on_a_pane_and_still_rejects_new_panes(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let Split {
         browser,
         left,
@@ -250,6 +254,7 @@ fn a_full_split_takes_a_sidebar_tab_on_a_pane_and_still_rejects_new_panes(cx: &m
 
 #[gpui::test]
 fn a_pane_chip_dropped_on_its_own_pane_changes_nothing(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let Split {
         browser,
         left,
@@ -271,6 +276,7 @@ fn a_pane_chip_dropped_on_its_own_pane_changes_nothing(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn a_pane_chip_dropped_on_the_other_pane_swaps_them(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let Split {
         browser,
         left,
@@ -289,6 +295,7 @@ fn a_pane_chip_dropped_on_the_other_pane_swaps_them(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_pinned_tab_dropped_on_a_pane_takes_it_and_stays_pinned(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let Split {
         browser,
         left,
@@ -491,6 +498,7 @@ fn two_splits(cx: &mut TestAppContext, source: usize) -> (Browser, Vec<TabId>, V
 }
 
 fn a_pane_from_another_split_takes_a_pane(cx: &mut TestAppContext, source: usize) {
+    let _clock = SteppedClock::start();
     let (browser, shown, other) = two_splits(cx, source);
     let windows_before = windows(&browser);
     let target = pane_middle(&browser, cx, 1, 2);
@@ -529,6 +537,7 @@ fn a_pane_from_another_three_pane_split_takes_a_pane(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_release_on_a_full_split_divider_neither_replaces_nor_tears_off(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let Split {
         browser,
         left,
@@ -647,6 +656,7 @@ fn strip_chip(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> Bounds
 fn a_strip_tab_clicked_beside_a_split_counts_its_pick_and_guards_its_close(
     cx: &mut TestAppContext,
 ) {
+    let _clock = SteppedClock::start();
     let sharing = crate::tests::sharing::on("split-replace-strip-pick");
     let Split {
         browser,
@@ -668,11 +678,11 @@ fn a_strip_tab_clicked_beside_a_split_counts_its_pick_and_guards_its_close(
             from_sync: false,
         },
     );
-    browser.redraw(cx);
+    browser.settle_strip(cx);
     let _ = picks(&sharing);
     let dragged = browser.new_tab(cx, "https://dragged.test/");
     browser.act(cx, Action::ActivateTab { tab: left.clone() });
-    browser.redraw(cx);
+    browser.settle_strip(cx);
     let target = pane_middle(&browser, cx, 1, 2);
     let start = strip_chip(&browser, cx, &dragged).center();
     hover_from(&browser, cx, start, &dragged, target).expect("the replace highlight");
@@ -680,7 +690,7 @@ fn a_strip_tab_clicked_beside_a_split_counts_its_pick_and_guards_its_close(
     assert_eq!(panes(&browser, &left), vec![left.clone(), dragged.clone()]);
     assert!(listed(&browser, &right));
     assert_eq!(picks(&sharing), 0, "a drag is not a pick");
-    browser.redraw(cx);
+    browser.settle_strip(cx);
     let chip = strip_chip(&browser, cx, &loose).center();
     let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_click(chip, Modifiers::none());

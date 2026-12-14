@@ -40,10 +40,6 @@ pub fn panel_surface(p: &Palette, corner: f32, level: ShadowLevel) -> PageHoleSh
     )
 }
 
-struct DialogMotion {
-    appear: Tween,
-}
-
 enum SheetEscape {
     FromSheet(DismissHandler),
     WhenUnfocused(DismissHandler),
@@ -207,7 +203,7 @@ pub(crate) type DismissHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 #[derive(IntoElement)]
 pub struct Dialog {
     id: ElementId,
-    width: SheetSize,
+    width: f32,
     pad: f32,
     animated: bool,
     max_height: Option<gpui::Length>,
@@ -222,7 +218,7 @@ impl Dialog {
     pub fn new(id: impl Into<ElementId>, width: SheetSize, p: &Palette) -> Self {
         Dialog {
             id: id.into(),
-            width,
+            width: width.width(),
             pad: spacing(space::XXL),
             animated: false,
             max_height: None,
@@ -240,6 +236,11 @@ impl Dialog {
 
     pub fn pad(mut self, pad: f32) -> Self {
         self.pad = pad;
+        self
+    }
+
+    pub fn max_width(mut self, width: f32) -> Self {
+        self.width = self.width.min(width);
         self
     }
 
@@ -289,11 +290,9 @@ impl RenderOnce for Dialog {
             if animated {
                 appear.retarget(1.0, duration::BASE, Curve::Enter, now);
             }
-            DialogMotion { appear }
+            appear
         });
-        let (appear, running) = state.update(cx, |motion, _| {
-            (motion.appear.value(now), motion.appear.running(now))
-        });
+        let (appear, running) = state.update(cx, |tween, _| (tween.value(now), tween.running(now)));
         if running {
             window.request_animation_frame();
         }
@@ -315,7 +314,7 @@ impl RenderOnce for Dialog {
                 "surface".into(),
             ))
             .occlude()
-            .w(px(self.width.width()))
+            .w(px(self.width))
             .when_some(self.max_height, |this, max| this.max_h(max))
             .p(px(self.pad))
             .flex()

@@ -326,12 +326,17 @@ fn reimporting_a_profile_whose_name_is_taken_asks_before_making_another() {
     });
     let before = h.state().profile_order.len();
 
-    answer_next_dialog(dir.path(), "cancel");
+    let (replace, new) = if cfg!(target_os = "linux") {
+        ("confirm", "cancel")
+    } else {
+        ("cancel", "confirm")
+    };
+    answer_next_dialog(dir.path(), replace);
     import_two(&h, " work ");
     let shown = asked(dir.path());
     assert_eq!(shown["title"], "Import as new profile?");
-    assert_eq!(shown["confirmTitle"], "Import as new profile");
-    assert_eq!(shown["cancelTitle"], "Replace this profile");
+    assert_eq!(shown[format!("{new}Title")], "Import as new profile");
+    assert_eq!(shown[format!("{replace}Title")], "Replace this profile");
     assert_eq!(
         h.state().profile_order.len(),
         before,
@@ -340,7 +345,7 @@ fn reimporting_a_profile_whose_name_is_taken_asks_before_making_another() {
     assert_eq!(profiles_named(&h, "Work"), 1);
 
     std::fs::remove_file(dir.path().join("dialog.json")).expect("asked once");
-    answer_next_dialog(dir.path(), "confirm");
+    answer_next_dialog(dir.path(), new);
     import_two(&h, "Work");
     assert!(dir.path().join("dialog.json").exists(), "it asks again");
     assert_eq!(

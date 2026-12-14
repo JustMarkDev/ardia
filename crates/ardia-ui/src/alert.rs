@@ -1,3 +1,8 @@
+#[cfg(target_os = "linux")]
+mod prompt;
+#[cfg(target_os = "linux")]
+pub use prompt::install_prompt_builder;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

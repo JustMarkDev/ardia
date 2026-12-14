@@ -3694,7 +3694,7 @@ mod tests {
             if app.held_confirmations() > 0 {
                 asked += app.held_confirmations();
                 while_asked(app);
-                app.answer_held_confirmations(false);
+                app.answer_held_confirmations(cfg!(target_os = "linux"));
                 app.hold_confirmations();
             }
             app.pump();

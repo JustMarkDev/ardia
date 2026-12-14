@@ -162,6 +162,7 @@ fn settings_follow_the_app_appearance_whatever_the_profile_theme(cx: &mut TestAp
 fn delete_profile_wraps_inside_the_settings_palette_and_keeps_both_actions_visible(
     cx: &mut TestAppContext,
 ) {
+    cx.update(crate::alert::install_prompt_builder);
     for (appearance, profile) in [("dark", "light"), ("light", "dark")] {
         let handle = settings_window(cx, appearance, profile);
         let question = crate::settings::delete_profile_question(&"W".repeat(600));
@@ -175,12 +176,10 @@ fn delete_profile_wraps_inside_the_settings_palette_and_keeps_both_actions_visib
             .expect("settings open");
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
         visual.run_until_parked();
-        let title = visual.debug_bounds("delete-profile-title").expect("title");
-        let warning = visual
-            .debug_bounds("delete-profile-warning")
-            .expect("warning");
-        let cancel = visual.debug_bounds("profile-cancel").expect("cancel");
-        let delete = visual.debug_bounds("profile-delete").expect("delete");
+        let title = visual.debug_bounds("prompt-title").expect("title");
+        let warning = visual.debug_bounds("prompt-detail").expect("warning");
+        let cancel = visual.debug_bounds("prompt-action-1").expect("cancel");
+        let delete = visual.debug_bounds("prompt-action-0").expect("delete");
         assert!(title.size.height > gpui::px(30.) && title.bottom() < warning.top());
         assert!(warning.size.height > gpui::px(20.) && warning.bottom() < delete.top());
         for text in [title, warning] {
@@ -583,4 +582,45 @@ fn settings_and_people_inputs_restyle_when_appearance_changes(cx: &mut TestAppCo
             && light_again.3.l < 0.2,
         "Returning to Light restores dark input text: {light_again:?}"
     );
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn close_tabs_wraps_the_warning_in_the_browser_palette(cx: &mut TestAppContext) {
+    cx.update(crate::alert::install_prompt_builder);
+    for mode in ["dark", "light"] {
+        let browser = Browser::open_with(cx, |host| seed(host, mode, mode));
+        let (panel, mut answer) = browser
+            .handle
+            .update(cx, |view, window, cx| {
+                let prompt = crate::host::confirmation_prompt(
+                    false,
+                    "This window has 27 tabs open in your Private Browsing profile.",
+                    "Close All Tabs",
+                    "Cancel",
+                );
+                (view.look.p.panel, prompt.show(window, cx, "Close 27 tabs?"))
+            })
+            .expect("browser open");
+        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        visual.run_until_parked();
+        let detail = visual.debug_bounds("prompt-detail").expect("warning");
+        let cancel = visual.debug_bounds("prompt-action-1").expect("Cancel");
+        let close = visual
+            .debug_bounds("prompt-action-0")
+            .expect("Close All Tabs");
+        assert!(detail.size.height > gpui::px(20.) && detail.bottom() < close.top());
+        assert!(detail.left() >= cancel.left() && detail.right() <= close.right());
+        visual.update(|window, _| {
+            assert!(window.painted_quads().iter().any(|quad| {
+                let width = quad.bounds.size.width.0 / window.scale_factor();
+                quad.background.as_solid() == Some(panel)
+                    && width > f32::from(detail.size.width)
+                    && width < f32::from(window.viewport_size().width)
+            }));
+        });
+        visual.simulate_click(close.center(), Modifiers::none());
+        visual.run_until_parked();
+        assert_eq!(answer.try_recv(), Ok(Some(0)));
+    }
 }

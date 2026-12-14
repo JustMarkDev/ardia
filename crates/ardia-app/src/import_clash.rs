@@ -123,18 +123,25 @@ fn applying_with<R>(chosen: HashMap<String, ProfileId>, run: impl FnOnce() -> R)
     out
 }
 
+const CONFIRM_REPLACES: bool = cfg!(target_os = "linux");
+
 impl AppCoordinator {
-    fn ask_import_as_new(&self) -> oneshot::Receiver<bool> {
+    fn ask_import_destination(&self) -> oneshot::Receiver<bool> {
+        let (confirm, cancel) = if CONFIRM_REPLACES {
+            (CLASH_REPLACE, CLASH_NEW)
+        } else {
+            (CLASH_NEW, CLASH_REPLACE)
+        };
         self.ask_in_window_unless_unshown(
             &WindowId::new(ardia_ui::host::SETTINGS_WINDOW_ID),
             ardia_ui::Confirmation {
                 title: CLASH_TITLE.into(),
                 message: CLASH_MESSAGE.into(),
-                confirm: CLASH_NEW.into(),
-                destructive: false,
+                confirm: confirm.into(),
+                destructive: CONFIRM_REPLACES,
             },
-            CLASH_REPLACE,
-            true,
+            cancel,
+            !CONFIRM_REPLACES,
         )
     }
 
@@ -168,15 +175,15 @@ impl AppCoordinator {
                 let Some(app) = me.upgrade() else {
                     return;
                 };
-                let reply = app.ask_import_as_new();
+                let reply = app.ask_import_destination();
                 drop(app);
-                let as_new = reply.await.unwrap_or(true);
+                let replace = reply.await == Ok(CONFIRM_REPLACES);
                 ardia_telemetry::counts::add_for(
                     consent.as_ref(),
                     "import_profile_clashes_asked",
                     1,
                 );
-                if !as_new {
+                if replace {
                     ardia_telemetry::counts::add_for(
                         consent.as_ref(),
                         "import_profiles_replaced",

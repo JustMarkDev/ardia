@@ -407,3 +407,72 @@ fn every_page_prompt_and_its_buttons_fit_a_little_ardia_at_the_largest_interface
         );
     }
 }
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn window_prompt_actions_fit_a_narrow_window_at_maximum_scale(cx: &mut TestAppContext) {
+    cx.update(crate::alert::install_prompt_builder);
+    let little = Little::open(cx);
+    little.host.dispatch(ardia_state::Action::UpdateSettings {
+        patch: ardia_state::settings::SettingsPatch::new()
+            .set("interfaceScale", ardia_state::settings::INTERFACE_SCALE_MAX),
+        from_sync: false,
+    });
+    let [width, height] = ardia_theme::layout::LITTLE_ARDIA_MIN_SIZE;
+    let mut visual = VisualTestContext::from_window(little.handle.into(), cx);
+    visual.simulate_resize(size(px(width), px(height)));
+    visual.run_until_parked();
+    let mut reply = visual.update(|window, cx| {
+        crate::host::confirmation_prompt(
+            false,
+            "A download is still in progress. Closing the window cancels it.",
+            "Close",
+            "Keep Downloading",
+        )
+        .show(window, cx, "Close and cancel downloads?")
+    });
+    visual.run_until_parked();
+    let cancel = visual.debug_bounds("prompt-action-1").expect("keep");
+    let close = visual.debug_bounds("prompt-action-0").expect("close");
+    let detail = visual.debug_bounds("prompt-detail").expect("detail");
+    assert!(
+        cancel.left() > px(0.) && close.right() < px(width),
+        "{cancel:?} {close:?}"
+    );
+    assert!(
+        detail.size.height > px(0.)
+            && detail.bottom() < cancel.top()
+            && close.bottom() < px(height),
+        "{detail:?} {cancel:?} {close:?}"
+    );
+    assert!(cancel.bottom() < close.top(), "{cancel:?} {close:?}");
+    visual.simulate_click(gpui::point(px(5.), px(5.)), gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(reply.try_recv(), Ok(Some(1)));
+
+    let _control = visual.update(|window, cx| {
+        use gpui::PromptButton;
+        window.prompt(
+            gpui::PromptLevel::Warning,
+            "A program wants to control Ardia",
+            Some(&"Application details.\n".repeat(20)),
+            &[
+                PromptButton::new("Allow Once"),
+                PromptButton::new("Allow for 30 Minutes"),
+                PromptButton::new("Always Allow"),
+                PromptButton::cancel("Don't Allow"),
+            ],
+            cx,
+        )
+    });
+    visual.run_until_parked();
+    let message = visual.debug_bounds("prompt-detail").expect("app details");
+    let last = visual
+        .debug_bounds("prompt-action-2")
+        .expect("Always Allow");
+    let line = crate::scale::px(crate::primitives::tokens::line_height::PROSE_BODY);
+    assert!(
+        message.size.height >= line && last.bottom() < px(height),
+        "{message:?} {last:?}"
+    );
+}

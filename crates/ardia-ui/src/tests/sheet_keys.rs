@@ -340,6 +340,7 @@ fn closing_a_profile_sheet_gives_the_keyboard_back_to_the_window(cx: &mut TestAp
 #[cfg(target_os = "linux")]
 #[gpui::test]
 fn delete_profile_starts_on_cancel_and_escape_cancels_even_after_tab(cx: &mut TestAppContext) {
+    cx.update(crate::alert::install_prompt_builder);
     let handle = open_settings(cx, &MockUiHost::fresh());
     let window = handle.into();
     for (tab, key, deleted) in [
@@ -369,6 +370,7 @@ fn delete_profile_starts_on_cancel_and_escape_cancels_even_after_tab(cx: &mut Te
 #[cfg(target_os = "linux")]
 #[gpui::test]
 fn cancelling_delete_profile_does_not_click_the_settings_behind_it(cx: &mut TestAppContext) {
+    cx.update(crate::alert::install_prompt_builder);
     let handle = open_settings(cx, &MockUiHost::fresh());
     let mut answer = handle
         .update(cx, |_, window, cx| {
@@ -396,6 +398,7 @@ fn cancelling_delete_profile_does_not_click_the_settings_behind_it(cx: &mut Test
 #[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_browser_delete_profile_prompt_preserves_the_cancel_index(cx: &mut TestAppContext) {
+    cx.update(crate::alert::install_prompt_builder);
     let browser = Browser::open(cx);
     let mut answer = browser
         .handle
@@ -411,7 +414,7 @@ fn the_browser_delete_profile_prompt_preserves_the_cancel_index(cx: &mut TestApp
         })
         .expect("browser open");
     cx.run_until_parked();
-    assert!(browser.bounds(cx, "delete-profile-warning").is_some());
+    assert!(browser.bounds(cx, "prompt-detail").is_some());
     press(cx, browser.handle.into(), "escape");
     assert_eq!(answer.try_recv(), Ok(Some(1)));
 }
@@ -419,6 +422,7 @@ fn the_browser_delete_profile_prompt_preserves_the_cancel_index(cx: &mut TestApp
 #[cfg(target_os = "linux")]
 #[gpui::test]
 fn delete_profile_translates_the_question_around_the_profile_name(cx: &mut TestAppContext) {
+    cx.update(crate::alert::install_prompt_builder);
     use crate::i18n::{Locale, with_locale};
 
     let handle = open_settings(cx, &MockUiHost::fresh());
@@ -432,8 +436,91 @@ fn delete_profile_translates_the_question_around_the_profile_name(cx: &mut TestA
             .expect("settings open");
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
         visual.run_until_parked();
-        assert!(visual.debug_bounds("delete-profile-warning").is_some());
+        assert!(visual.debug_bounds("prompt-detail").is_some());
         press(cx, handle.into(), "enter");
         assert_eq!(answer.try_recv(), Ok(Some(false)));
     });
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn linux_prompts_keep_the_callers_indices_and_actions_above_long_text(cx: &mut TestAppContext) {
+    use gpui::{PromptButton, PromptLevel};
+
+    cx.update(crate::alert::install_prompt_builder);
+    let browser = Browser::open(cx);
+    let window = browser.handle.into();
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let mut answer = visual.update(|window, cx| {
+        window.prompt(
+            PromptLevel::Warning,
+            "Allow this app to control Ardia?",
+            Some(&"A long description of the application.\n".repeat(80)),
+            &[
+                PromptButton::new("Allow Once"),
+                PromptButton::new("Allow for 30 Minutes"),
+                PromptButton::new("Always Allow"),
+                PromptButton::cancel("Don't Allow"),
+            ],
+            cx,
+        )
+    });
+    visual.run_until_parked();
+    let title = visual.debug_bounds("prompt-title").expect("title");
+    let detail = visual
+        .debug_bounds("prompt-detail")
+        .expect("scrolling detail");
+    let first = visual.debug_bounds("prompt-action-3").expect("Don't Allow");
+    let last = visual
+        .debug_bounds("prompt-action-2")
+        .expect("Always Allow");
+    let line = crate::scale::px(crate::primitives::tokens::line_height::title());
+    assert!(
+        title.size.height >= line && title.bottom() < detail.top(),
+        "{title:?} {line:?}"
+    );
+    assert!(detail.bottom() < first.top() && first.bottom() < last.top());
+    visual.update(|window, _| assert!(last.bottom() < window.viewport_size().height));
+    press(cx, window, "enter");
+    assert_eq!(answer.try_recv(), Ok(Some(3)));
+
+    let mut answer = browser
+        .handle
+        .update(cx, |_, window, cx| {
+            window.prompt(
+                PromptLevel::Critical,
+                "Couldn’t clear data",
+                None,
+                &["OK"],
+                cx,
+            )
+        })
+        .expect("browser open");
+    cx.run_until_parked();
+    press(cx, window, "escape");
+    assert_eq!(answer.try_recv(), Ok(Some(0)));
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn enter_keeps_both_profiles_on_an_import_conflict(cx: &mut TestAppContext) {
+    cx.update(crate::alert::install_prompt_builder);
+    let browser = Browser::open(cx);
+    let window = browser.handle.into();
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let mut reply = visual.update(|window, cx| {
+        crate::host::confirmation_prompt(
+            true,
+            "Import this data as a new profile to avoid data loss.",
+            "Replace this profile",
+            "Import as new profile",
+        )
+        .show(window, cx, "Import as new profile?")
+    });
+    visual.run_until_parked();
+    let new = visual.debug_bounds("prompt-action-1").expect("new");
+    let replace = visual.debug_bounds("prompt-action-0").expect("replace");
+    assert!(new.right() < replace.left() && new.top() == replace.top());
+    press(cx, window, "enter");
+    assert_eq!(reply.try_recv(), Ok(Some(1)));
 }

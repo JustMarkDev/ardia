@@ -162,7 +162,10 @@ pub struct Shell {
     interface_scale: f32,
 }
 
+mod downloads;
 mod utility;
+
+pub use downloads::DownloadsQuestion;
 
 impl Shell {
     pub fn new(coordinator: Arc<AppCoordinator>, mode: ShellMode) -> Self {
@@ -764,15 +767,7 @@ impl Shell {
             .or_else(|| cx.active_window());
         let prompt = shown.and_then(|handle| {
             handle
-                .update(cx, |_, window, cx| {
-                    window.prompt(
-                        gpui::PromptLevel::Warning,
-                        &question.title,
-                        Some(&question.detail),
-                        &[question.leave.as_str(), question.keep.as_str()],
-                        cx,
-                    )
-                })
+                .update(cx, |_, window, cx| question.show(window, cx))
                 .ok()
         });
         let carried = crate::counted::carried();
@@ -1696,6 +1691,8 @@ pub fn install(
     if mode == ShellMode::Standalone {
         bind_menu_keys(cx);
     }
+    #[cfg(target_os = "linux")]
+    ardia_ui::alert::install_prompt_builder(cx);
     ardia_ui::bind_global_keybindings(cx);
     crate::text_services::install(cx, coordinator.clone());
     #[cfg(target_os = "macos")]
@@ -1808,56 +1805,6 @@ fn follow_platform_focus(coordinator: &AppCoordinator, cx: &App) {
     }
     let browser = active.and_then(|handle| coordinator.state_window_for_gpui(handle.window_id()));
     coordinator.follow_platform_focus(browser.as_ref());
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DownloadsQuestion {
-    pub title: String,
-    pub detail: String,
-    pub leave: String,
-    pub keep: String,
-}
-
-impl DownloadsQuestion {
-    pub fn new(count: u32, quitting: bool) -> Self {
-        if quitting {
-            return Self::quitting(count);
-        }
-        let detail = if count == 1 {
-            "A download is still in progress. Closing the window cancels it.".to_owned()
-        } else {
-            format!("{count} downloads are still in progress. Closing the window cancels them.")
-        };
-        Self {
-            title: "Close and cancel downloads?".to_owned(),
-            detail,
-            leave: "Close".to_owned(),
-            keep: "Keep Downloading".to_owned(),
-        }
-    }
-
-    fn quitting(count: u32) -> Self {
-        let (leave, verb) = if cfg!(target_os = "windows") {
-            ("Exit", "exit")
-        } else {
-            ("Quit", "quit")
-        };
-        let detail = if count == 1 {
-            format!(
-                "You have 1 download in progress. If you {verb} now, this download will be cancelled."
-            )
-        } else {
-            format!(
-                "You have {count} downloads in progress. If you {verb} now, these downloads will be cancelled."
-            )
-        };
-        Self {
-            title: format!("Are you sure you want to {verb} Ardia?"),
-            detail,
-            leave: leave.to_owned(),
-            keep: "Cancel".to_owned(),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug)]

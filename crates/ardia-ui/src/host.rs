@@ -1504,10 +1504,6 @@ pub struct ConfirmationPrompt<'a> {
 
 impl ConfirmationPrompt<'_> {
     pub fn show(&self, window: &mut Window, cx: &mut App, title: &str) -> oneshot::Receiver<usize> {
-        #[cfg(target_os = "linux")]
-        if let Some(reply) = crate::settings::delete_profile::try_show(self, window, cx, title) {
-            return reply;
-        }
         window.prompt(self.level, title, self.detail, &self.buttons, cx)
     }
 }
