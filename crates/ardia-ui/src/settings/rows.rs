@@ -2,6 +2,7 @@ use crate::host::ProfileFlagKind as Flag;
 use crate::host::UtilityWindowKind;
 use crate::primitives::icons::Icon;
 use ardia_state::settings::{OnLaunch, Settings};
+use ardia_state::shortcuts::{Platform, key_text};
 #[cfg(test)]
 use std::collections::HashSet;
 
@@ -1306,7 +1307,7 @@ pub fn custom_new_tab_url(typed: &str) -> Option<String> {
     ardia_state::new_tab_home::home_address(typed)
 }
 
-pub fn keys_for(text: &str, platform: ardia_state::shortcuts::Platform) -> String {
+pub fn keys_for(text: &str, platform: Platform) -> String {
     if platform.is_mac() {
         return text.to_owned();
     }
@@ -1314,15 +1315,11 @@ pub fn keys_for(text: &str, platform: ardia_state::shortcuts::Platform) -> Strin
         .replace("⌃Tab", "Ctrl+Tab")
         .replace("⌃1–⌃9", "⌥1–⌥9")
         .replace("⌘Q", "Ctrl+Shift+Q");
-    ardia_state::shortcuts::key_text(&text, platform).into_owned()
+    key_text(&text, platform).into_owned()
 }
 
 pub fn shown_keys(text: &str) -> gpui::SharedString {
-    keys_for(
-        crate::i18n::tr(text),
-        ardia_state::shortcuts::Platform::current(),
-    )
-    .into()
+    keys_for(crate::i18n::tr(text), Platform::current()).into()
 }
 
 pub fn rows_for(pane: Pane) -> impl Iterator<Item = &'static Row> {

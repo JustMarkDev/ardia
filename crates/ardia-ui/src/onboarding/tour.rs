@@ -66,21 +66,17 @@ const LINUX_DONE: &str = "Everything else is in the menu button's menus and in S
 
 const DESKTOP_SPLIT: &str = "Drag a tab onto the page to split the window, or press ⌘\\.";
 
-fn for_platform(mut stop: TourStop, platform: Platform) -> TourStop {
-    if platform == Platform::Linux && stop.id == "done" {
-        stop.body = LINUX_DONE.to_owned();
-    } else if !platform.is_mac() && stop.id == "split" {
-        stop.body = key_text(DESKTOP_SPLIT, platform).into_owned();
-    } else {
-        stop.body = key_text(&stop.body, platform).into_owned();
-    }
-    stop
-}
-
 pub fn stops(sidebar_keys: Option<&str>, platform: Platform) -> Vec<TourStop> {
     mac_stops(sidebar_keys)
         .into_iter()
-        .map(|stop| for_platform(stop, platform))
+        .map(|mut stop| {
+            stop.body = match stop.id {
+                "done" if platform == Platform::Linux => LINUX_DONE.to_owned(),
+                "split" if !platform.is_mac() => key_text(DESKTOP_SPLIT, platform).into_owned(),
+                _ => key_text(&stop.body, platform).into_owned(),
+            };
+            stop
+        })
         .collect()
 }
 

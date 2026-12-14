@@ -419,16 +419,12 @@ fn parsed(keys: &[&str]) -> Vec<Shortcut> {
 }
 
 fn platform_keys(id: &str, mac: &'static [&'static str], platform: Platform) -> Vec<Shortcut> {
-    if platform.is_mac() {
-        return parsed(mac);
-    }
-    if let Some((_, keys)) = DESKTOP_KEYS.iter().find(|(desktop, _)| *desktop == id) {
-        return parsed(keys);
-    }
-    parsed(mac)
-        .into_iter()
-        .filter(|key| !key.modifiers.control)
-        .collect()
+    let mut keys = match DESKTOP_KEYS.iter().find(|(desktop, _)| *desktop == id) {
+        Some((_, keys)) if !platform.is_mac() => return parsed(keys),
+        _ => parsed(mac),
+    };
+    keys.retain(|key| platform.is_mac() || !key.modifiers.control);
+    keys
 }
 
 pub const PROFILE_SHORTCUTS: usize = 9;
@@ -444,10 +440,9 @@ pub fn default_sources(platform: Platform, profiles: &[ProfileId]) -> Vec<Shortc
         });
         for variant in spec.variants {
             let id = format!("{}:{}", spec.command.id(), variant.arg);
-            let keys = platform_keys(&id, variant.keys, platform);
             sources.push(ShortcutSource {
+                keys: platform_keys(&id, variant.keys, platform),
                 id,
-                keys,
                 fixed: false,
             });
         }
