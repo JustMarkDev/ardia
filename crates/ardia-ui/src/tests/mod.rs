@@ -185,6 +185,7 @@ mod under_pinned_group;
 mod update_button;
 mod usage_counts;
 pub(crate) mod usage_sharing;
+mod viewport_page_focus;
 mod visual_invariants;
 mod vlist_staleness;
 mod webkit_focus_restores;
