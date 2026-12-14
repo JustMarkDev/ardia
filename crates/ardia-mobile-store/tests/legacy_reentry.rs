@@ -520,3 +520,32 @@ fn an_expo_tab_created_no_later_than_the_newest_seen_one_still_comes_back() {
         ["ARCH-1", "OLD-1", "SAME-TIME", "THIRD"]
     );
 }
+
+#[test]
+fn same_tick_expo_write_with_unchanged_mtime_and_size_is_still_recovered() {
+    let data = tempfile::tempdir().unwrap();
+    let legacy = tempfile::tempdir().unwrap();
+    let source = legacy.path().join("browser.db");
+    expo_profile(&source);
+    let initial_meta = fs::symlink_metadata(&source).unwrap();
+    let initial_mtime = initial_meta.modified().unwrap();
+    let initial_len = initial_meta.len();
+    imported_then_closed(data.path(), &source);
+    {
+        let expo = Connection::open(&source).unwrap();
+        expo_tab(&expo, "SAME-TICK", LATER, None, None);
+    }
+    fs::File::options()
+        .write(true)
+        .open(&source)
+        .unwrap()
+        .set_modified(initial_mtime)
+        .unwrap();
+    assert_eq!(fs::symlink_metadata(&source).unwrap().len(), initial_len);
+    let store = open_store(data.path());
+    let ImportOutcome::Imported(report) = store.import_legacy(&source, 200).unwrap() else {
+        panic!("same-tick Expo write was skipped as already imported");
+    };
+    assert_eq!(report.tabs, 1);
+    assert!(tab_ids(data.path()).iter().any(|id| id == "SAME-TICK"));
+}
