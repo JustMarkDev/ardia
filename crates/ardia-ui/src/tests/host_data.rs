@@ -115,10 +115,17 @@ fn the_extensions_menu_shows_logos_and_keeps_extension_order(cx: &mut TestAppCon
         bravo.icon = Some(blue.clone());
         let mut alpha = extension("a", "Alpha", true);
         alpha.icon = Some(red.clone());
-        host.set_extensions(vec![bravo, alpha, extension("c", "Charlie", true)]);
+        host.set_extensions(vec![
+            bravo,
+            alpha,
+            extension("c", "Charlie", true),
+            extension("d", "Delta", true),
+            extension("e", "Echo", true),
+        ]);
         host.dispatch(Action::UpdateSettings {
             patch: SettingsPatch::new()
                 .set("addressBar", "sidebar")
+                .set("sidebarWidth", 188)
                 .set("addressBarButtons", "always"),
             from_sync: false,
         });

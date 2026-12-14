@@ -1390,7 +1390,7 @@ pub fn sidebar_field_has_accessories(c: &Chrome, menu: bool) -> bool {
 pub fn sidebar_field_accessories(
     c: &Chrome,
     shown: bool,
-    room: f32,
+    room: impl FnOnce(f32) -> f32,
     pressed: Option<&'static str>,
     menu: bool,
 ) -> Option<AnyElement> {
@@ -1410,6 +1410,7 @@ pub fn sidebar_field_accessories(
         .zip(tab)
         .is_some_and(|(feed, tab)| feed.casting.contains(&tab.id));
     let row = &sidebar_field_row();
+    let room = room(items_width(row, actions.len() + usize::from(casting)));
     let items = sidebar_field_items(row, room, casting, actions.len(), menu);
     tab.filter(|_| items.count() > 0).map(|tab| {
         let bar = Bar {

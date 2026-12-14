@@ -126,11 +126,57 @@ fn narrow_sidebar_keeps_pinned_extensions_reachable(cx: &mut TestAppContext) {
     setting(&browser, cx, "addressBarButtons", "always");
     browser
         .host
-        .set_extensions(vec![pinned("fixture"), pinned("second")]);
+        .set_extensions(vec![pinned("fixture"), pinned("second"), pinned("third")]);
     browser.redraw(cx);
     browser.click(cx, "toolbar-extensions");
     assert!(browser.bounds(cx, "menu-extension:fixture").is_some());
     assert!(browser.bounds(cx, "menu-extension:second").is_some());
+    assert!(browser.bounds(cx, "menu-extension:third").is_some());
+}
+
+#[gpui::test]
+fn sidebar_pins_fit_beside_the_address_at_regular_widths(cx: &mut TestAppContext) {
+    use super::support::setting;
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://github.com/ardia-browser/ardia");
+    setting(&browser, cx, "addressBar", "sidebar");
+    for mode in ["always", "hover"] {
+        setting(&browser, cx, "addressBarButtons", mode);
+        for width in [188, 200, 250] {
+            setting(&browser, cx, "sidebarWidth", width);
+            for count in 1..=3 {
+                browser.host.set_extensions(
+                    ["a", "b", "c"]
+                        .into_iter()
+                        .take(count)
+                        .map(pinned)
+                        .collect(),
+                );
+                browser.redraw(cx);
+                if mode == "hover" {
+                    point_at(&browser, cx, "arc-address-text");
+                    assert!(browser.bounds(cx, "sidebar-field-extensions").is_none());
+                    point_at(&browser, cx, "arc-address-actions");
+                }
+                let field = browser.bounds(cx, "arc-address").expect("field");
+                let url = browser.bounds(cx, "arc-address-text").expect("URL");
+                assert!(url.size.width >= gpui::px(26.0));
+                assert!(
+                    browser.bounds(cx, "toolbar-extensions").is_none(),
+                    "{mode} {width} {count}"
+                );
+                let mut end = url.right();
+                for id in ["toolbar-action:a", "toolbar-action:b", "toolbar-action:c"]
+                    .into_iter()
+                    .take(count)
+                {
+                    let pin = browser.bounds(cx, id).expect(id);
+                    assert!(pin.left() >= end && pin.right() <= field.right());
+                    end = pin.right();
+                }
+            }
+        }
+    }
 }
 
 fn reader_and_zoom(browser: &Browser, cx: &mut TestAppContext) {

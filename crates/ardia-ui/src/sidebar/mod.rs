@@ -98,13 +98,9 @@ pub const FIELD_TEXT_GAP: f32 = 6.0;
 pub const FIELD_TEXT_ALONE: f32 = 10.0;
 pub const FIELD_TRAIL_FADE: f32 = 14.0;
 const FIELD_EMPTY_LEFT: f32 = 12.0;
-const FIELD_ADDRESS_MIN: f32 = 82.0;
-const FIELD_ADDRESS_SHARE: f32 = 0.48;
+const FIELD_INCOGNITO_ICON: f32 = 16.0;
+const FIELD_INCOGNITO_MARGIN: f32 = FIELD_CONTROL_INSET + 2.0;
 pub const FIELD_ACTIONS_TRIGGER_WIDTH: f32 = FIELD_CONTROL_BOX + FIELD_CONTROL_INSET;
-
-pub(crate) fn field_address_reserve(field_width: f32) -> f32 {
-    (field_width * FIELD_ADDRESS_SHARE).max(FIELD_ADDRESS_MIN)
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FieldButtons {
@@ -447,8 +443,8 @@ fn address_field(c: &Chrome) -> AnyElement {
                         .a11y(crate::primitives::a11y::Role::Group, "Incognito")
                         .debug_selector(|| "arc-address-incognito".into())
                         .flex_none()
-                        .ml(px(FIELD_CONTROL_INSET + 2.0))
-                        .w(px(16.0))
+                        .ml(px(FIELD_INCOGNITO_MARGIN))
+                        .w(px(FIELD_INCOGNITO_ICON))
                         .h_full()
                         .flex()
                         .items_center()
@@ -483,6 +479,7 @@ fn address_field(c: &Chrome) -> AnyElement {
                     shown_row.extend(field_accessories(
                         c,
                         actions_hovered,
+                        show_incognito,
                         None,
                         (!extension_new_tab).then_some("empty_tab_sidebar_extension_presses"),
                         extras,
@@ -552,17 +549,21 @@ pub fn field_load_width(sidebar_width: f32) -> f32 {
 fn field_accessories(
     c: &Chrome,
     hovered: bool,
+    show_incognito: bool,
     buttons: Option<FieldButtons>,
     pressed: Option<&'static str>,
     empty: EmptyFieldButtons,
 ) -> Option<AnyElement> {
     let shown = sidebar_field_extensions_shown(c, hovered);
-    let bookmarks = if empty.bookmarks {
-        FIELD_CONTROL_BOX
-    } else {
-        0.0
+    let room = |requested| {
+        header_room::field_accessory_room(
+            c.layout.sidebar_width,
+            buttons,
+            show_incognito,
+            empty.bookmarks,
+            requested,
+        )
     };
-    let room = (field_accessory_room(c.layout.sidebar_width, buttons) - bookmarks).max(0.0);
     let extensions = sidebar_field_accessories(c, shown, room, pressed, empty.extensions)?;
     Some(
         div()
@@ -573,26 +574,6 @@ fn field_accessories(
             .child(extensions)
             .into_any_element(),
     )
-}
-
-pub(crate) fn field_accessory_room(sidebar_width: f32, buttons: Option<FieldButtons>) -> f32 {
-    let chrome = match buttons {
-        None => FIELD_EMPTY_LEFT + FIELD_CONTROL_INSET,
-        Some(buttons) => {
-            let text = if buttons.leading {
-                FIELD_CONTROL_INSET + FIELD_TEXT_GAP
-            } else {
-                FIELD_TEXT_ALONE
-            };
-            let controls = [buttons.leading, buttons.page, buttons.site_controls]
-                .into_iter()
-                .filter(|shown| *shown)
-                .count();
-            FIELD_CONTROL_INSET + text + controls as f32 * FIELD_CONTROL_BOX
-        }
-    };
-    let field_width = field_load_width(sidebar_width);
-    (field_width - 2.0 * FIELD_BORDER - chrome - field_address_reserve(field_width)).max(0.0)
 }
 
 fn field_actions_container(
@@ -888,6 +869,7 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
     if let Some(row) = field_accessories(
         c,
         actions_hovered,
+        show_incognito,
         Some(shown),
         None,
         EmptyFieldButtons::default(),
@@ -2256,33 +2238,5 @@ mod tests {
         assert_eq!(visible_slots(1.0, 4), vec![1]);
         assert_eq!(visible_slots(1.5, 4), vec![1, 2]);
         assert_eq!(visible_slots(-0.2, 4), vec![0]);
-
-        let shown = field_buttons(false, true, false);
-        let row = crate::content::toolbar::sidebar_field_row();
-        let fit = |width: f32, buttons: Option<FieldButtons>| {
-            let room = field_accessory_room(width, buttons);
-            crate::content::toolbar::sidebar_field_items(&row, room, false, 10, false).count()
-        };
-        for width in ardia_theme::layout::SIDEBAR_MIN_WIDTH as usize
-            ..=ardia_theme::layout::SIDEBAR_MAX_WIDTH as usize
-        {
-            for buttons in [None, Some(shown), Some(field_buttons(true, false, false))] {
-                let room = field_accessory_room(width as f32, buttons);
-                for casting in [false, true] {
-                    let items = |count| {
-                        crate::content::toolbar::sidebar_field_items(
-                            &row, room, casting, count, false,
-                        )
-                    };
-                    assert_eq!(items(1).actions, 1, "{width} pt, {buttons:?}");
-                    assert!(items(20).overflow, "{width} pt, {buttons:?}");
-                    assert_eq!(items(20).cast, casting);
-                }
-            }
-        }
-        assert_eq!(fit(190.0, Some(shown)), 1);
-        assert_eq!(fit(250.0, Some(shown)), 2);
-        assert_eq!(fit(300.0, Some(shown)), 3);
-        assert_eq!(fit(190.0, None), 2);
     }
 }
