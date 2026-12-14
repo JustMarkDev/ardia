@@ -44,6 +44,18 @@ import Testing
     #expect(geometry.pill(width: 120, shift: 12).minX == 153)
   }
 
+  @Test func `the folded pill and the mini player beside it center together as one group`() {
+    #expect(BarGeometry.pillShift(besideShowing: false) == 0)
+    for width in [CGFloat(10), 120, 900] {
+      let pill = geometry.pill(width: width, shift: BarGeometry.pillShift(besideShowing: true))
+      let beside = geometry.beside(pillWidth: width)
+      #expect(beside.minX - pill.maxX == BarGeometry.besideGap)
+      #expect(beside.width == BarGeometry.besideWidth)
+      #expect(beside.midY == pill.midY)
+      #expect(abs((pill.minX + beside.maxX) / 2 - geometry.screen.width / 2) < 0.001)
+    }
+  }
+
   @Test func `landscape safe areas push the row inward`() {
     let wide = BarGeometry(screen: CGSize(width: 874, height: 402), safeLeading: 62, safeTrailing: 62)
     #expect(wide.row.minX == 62 + wide.insets.edge)

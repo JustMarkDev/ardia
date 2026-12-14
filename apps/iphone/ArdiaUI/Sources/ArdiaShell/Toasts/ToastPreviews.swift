@@ -42,7 +42,7 @@ private struct ToastPreview: View {
 }
 
 #Preview("Toast Action") {
-  ToastPreview(toast: Toast(key: "closed", title: "Closed 3 Tabs", systemImage: "square.on.square", action: Toast.Action(title: "Undo") {}))
+  ToastPreview(toast: Toast(key: "moved", title: "Moved to Work", systemImage: "square.on.square", action: Toast.Action(title: "Undo") {}))
 }
 
 #Preview("Toast Keyboard Up") {

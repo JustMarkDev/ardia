@@ -63,11 +63,11 @@ struct BrowserKeyCommandsTests {
     #expect(!keys.isEnabled(.reload))
   }
 
-  @Test func `closing a tab can be undone with Reopen Closed Tab, which shows it again`() {
+  @Test func `closing a tab shows no toast and Reopen Closed Tab shows it again`() {
     #expect(!keys.isEnabled(.reopenClosedTab))
     keys.perform(.closeTab)
     #expect(!app.tabs.tabs.contains { $0.id == "t2" })
-    #expect(app.toasts.current?.action != nil)
+    #expect(app.toasts.current == nil)
     #expect(keys.isEnabled(.reopenClosedTab))
     keys.perform(.reopenClosedTab)
     #expect(app.tabs.tabs.contains { $0.url == "https://example.com/2" })

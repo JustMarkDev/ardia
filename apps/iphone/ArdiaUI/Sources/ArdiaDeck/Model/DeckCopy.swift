@@ -11,10 +11,6 @@ nonisolated public enum DeckCopy {
   public static let pinnedToMac = "Pinned to Mac"
   public static let unpinnedFromMac = "Unpinned from Mac"
 
-  public static func closedTabs(_ count: Int) -> String {
-    count == 1 ? "Closed 1 Tab" : "Closed \(count) Tabs"
-  }
-
   public static func movedToSpace(_ name: String) -> String { "Moved to \(name)" }
 
   public static func noResultsMessage(_ query: String) -> String {

@@ -32,6 +32,7 @@ struct PageBar: View {
   let geometry: BarGeometry
   let page: PageState
   let presentation: BarPresentation
+  let pillShift: CGFloat
   let tabCount: Int
   let recentTabs: [RecentTab]
   let tint: RGBA?
@@ -39,12 +40,12 @@ struct PageBar: View {
   let hiddenAnchor: SearchAnchorID?
   let downloads: DownloadCenter
   let actions: BarActions
+  @Binding var pillWidth: CGFloat
 
   @Environment(\.searchMorphNamespace) private var morph
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.glassClarity) private var clarity
-  @State private var pillWidth: CGFloat = 120
   @State private var labelWidth: CGFloat = 100
   @State private var labelSlot: CGFloat = 200
 
@@ -75,6 +76,7 @@ struct PageBar: View {
     .accessibilityHidden(hidden)
     .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: presentation)
     .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: showsForward)
+    .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: pillShift)
     .incognitoGlassScheme(incognito)
   }
 
@@ -177,7 +179,7 @@ struct PageBar: View {
   }
 
   private var addressShape: some View {
-    let pillFrame = geometry.pill(width: pillWidth)
+    let pillFrame = geometry.pill(width: pillWidth, shift: pillShift)
     let address = geometry.address(forward: showsForward)
     let frame = fold == 1 ? pillFrame : address
     let height = fold == 1 ? BarGeometry.pillHeight : geometry.control

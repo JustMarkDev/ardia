@@ -56,8 +56,6 @@ public final class ShellDeckSource: DeckSource {
     )
   }
 
-  public func lastClosedCount() -> Int { closedGroups.last?.count ?? 0 }
-
   public func currentID(for id: String) -> String {
     var current = id
     var hops = 0

@@ -182,7 +182,7 @@ struct MiniPlayerBeside: View {
       .accessibilityLabel(playing ? String(localized: "Pause") : String(localized: "Play"))
     }
     .padding(.leading, 6)
-    .frame(width: 64, height: 30)
+    .frame(width: BarGeometry.besideWidth, height: BarGeometry.pillHeight)
     .clarityGlass(GlassTokens.glass(clarity: clarity, interactive: false, tint: nil, incognito: tab.isPrivate), clarity: clarity, in: .capsule)
   }
 }

@@ -256,14 +256,11 @@ public final class DeckModel {
   }
 
   private func close(_ id: String, settling: Bool) {
-    let wasFocused = focusedTab?.id
     let wasIDs = tabs.map(\.id)
     let wasScroll = CGFloat(scroll.value)
-    let isPrivate = snapshot.tabs.first { $0.id == id }?.isPrivate ?? false
     guard source.perform(.close(ids: [id])) else { return }
     refresh()
     if settling { settleAfterRemoval(was: wasIDs, wasScroll: wasScroll) }
-    if !isPrivate { offerUndo(count: 1, refocus: wasFocused) }
   }
 
   public func requestCloseAll() {
@@ -295,23 +292,8 @@ public final class DeckModel {
   }
 
   private func closeAll() {
-    let wasFocused = focusedTab?.id
-    let normal = snapshot.tabs(on: .normal).count
     guard source.perform(.closeAll) else { return }
     refresh()
-    if normal > 0, snapshot.canReopen {
-      offerUndo(count: source.lastClosedCount(), refocus: wasFocused)
-    }
-  }
-
-  private func offerUndo(count: Int, refocus: String?) {
-    let toast = Toast(
-      key: "deckClosed",
-      title: DeckCopy.closedTabs(count),
-      systemImage: "checkmark",
-      action: Toast.Action(title: DeckCopy.undo) { [weak self] in self?.undoClose(refocus: refocus) }
-    )
-    app.toasts.show(toast)
   }
 
   public func undoClose(refocus: String?) {

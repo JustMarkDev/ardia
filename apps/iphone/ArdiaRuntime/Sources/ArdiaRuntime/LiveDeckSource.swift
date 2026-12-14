@@ -10,7 +10,6 @@ public final class LiveDeckSource: DeckSource {
   @ObservationIgnored private let runtime: CoreRuntime
   @ObservationIgnored private weak var model: AppModel?
   @ObservationIgnored private let wallClockMs: () -> Int64
-  @ObservationIgnored private var closedCounts: [Int] = []
   @ObservationIgnored private var cached: (key: SnapshotKey, snapshot: DeckSnapshot)?
   @ObservationIgnored private var hosts: [String: String] = [:]
   public private(set) var currentSpaceId: String?
@@ -98,8 +97,6 @@ public final class LiveDeckSource: DeckSource {
     )
   }
 
-  public func lastClosedCount() -> Int { closedCounts.last ?? 0 }
-
   public func currentID(for id: String) -> String { id }
 
   @discardableResult
@@ -121,22 +118,16 @@ public final class LiveDeckSource: DeckSource {
       } else if !normal.isEmpty {
         changed = run(.archive(ids: normal, undoable: true)) || changed
       }
-      if !normal.isEmpty { closedCounts.append(normal.count) }
       return finish(changed)
     case .closeAll:
       let count = model.tabs.tabs.filter { !$0.isPrivate }.count
       var changed = run(.closeAllPrivate)
-      if count > 0 {
-        changed = run(.closeAll) || changed
-        closedCounts.append(count)
-      }
+      if count > 0 { changed = run(.closeAll) || changed }
       return finish(changed)
     case .closeAllPrivate:
       return finish(run(.closeAllPrivate))
     case .reopenLastClosed:
-      let changed = run(.reopenLastClosed)
-      if changed, !closedCounts.isEmpty { closedCounts.removeLast() }
-      return finish(changed)
+      return finish(run(.reopenLastClosed))
     case .moveToSpace(let id, let spaceId):
       return finish(run(.moveToSpace(id: id, spaceId: spaceId)))
     case .move(let id, let before):

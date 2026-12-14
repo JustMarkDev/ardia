@@ -55,7 +55,7 @@ struct DeckModelTests {
     #expect(flight.tab.id == "a")
     #expect(flight.offset.velocity < -1_000)
     #expect(deck.lifted == nil)
-    #expect(app.toasts.current?.action?.title == "Undo")
+    #expect(app.toasts.current == nil)
     #expect(deck.scroll.target == 0)
     #expect(abs(deck.scroll.value - -1) < 0.001)
 
@@ -80,7 +80,7 @@ struct DeckModelTests {
     driver.handle(DeckPanEvent(phase: .changed, start: start, translation: CGSize(width: 0, height: -260), velocity: CGSize(width: 0, height: -1_400)), deck: deck, geometry: geometry, reduceMotion: true)
     driver.handle(DeckPanEvent(phase: .ended, start: start, translation: CGSize(width: 0, height: -380), velocity: CGSize(width: 0, height: -1_400)), deck: deck, geometry: geometry, reduceMotion: true)
     #expect(!deck.tabs.contains { $0.id == focused.id })
-    #expect(app.toasts.current?.action?.title == "Undo")
+    #expect(app.toasts.current == nil)
     #expect(app.haptics.played.filter { $0 == .thresholdArm || $0 == .commit } == [.thresholdArm])
   }
 
@@ -148,20 +148,19 @@ struct DeckModelTests {
     #expect(deck.tabs.map(\.id) == ["p1"])
   }
 
-  @Test func `closing a tab keeps focus and offers undo that restores it in place`() throws {
+  @Test func `closing a tab keeps focus without a toast and Reopen Closed Tab restores it in place`() {
     deck.close("t2")
     #expect(deck.tabs.map(\.id) == ["t1", "t3", "t4", "t5"])
     #expect(deck.focusedTab?.id == "t3")
-    let toast = try #require(app.toasts.current)
-    #expect(toast.title == "Closed 1 Tab")
-    #expect(toast.action?.title == "Undo")
-    app.toasts.runAction()
+    #expect(app.toasts.current == nil)
+    #expect(deck.snapshot.canReopen)
+    deck.undoClose(refocus: nil)
     #expect(deck.tabs.count == 5)
     #expect(deck.tabs[1].title == "Tab 2")
     #expect(deck.tabs[1].url == "https://example.com/2")
   }
 
-  @Test func `close all without incognito tabs confirms with an impact and undoes as one group`() throws {
+  @Test func `close all without incognito tabs confirms with an impact, shows no toast and reopens as one group`() {
     _ = source.perform(.closeAllPrivate)
     deck.refresh()
     deck.requestCloseAll()
@@ -171,10 +170,9 @@ struct DeckModelTests {
     deck.confirm(.closeAll(count: 5, includesIncognito: false))
     #expect(app.haptics.played == [.impact])
     #expect(deck.tabs.isEmpty)
-    #expect(app.toasts.current?.title == "Closed 5 Tabs")
-    app.toasts.runAction()
+    #expect(app.toasts.current == nil)
+    deck.undoClose(refocus: nil)
     #expect(deck.tabs.map(\.title) == ["Tab 1", "Tab 2", "Tab 3", "Tab 4", "Tab 5"])
-    #expect(deck.focusedTab?.title == "Tab 3")
   }
 
   @Test func `close all with incognito tabs asks first and counts both sides`() {
