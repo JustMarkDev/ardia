@@ -609,6 +609,19 @@ test("both apps in the repo pass preflight and share one version pin and first b
   assert.equal(expo.stdout.replace("expo", "native"), native.stdout);
 });
 
+test("the committed store passes listing --check for both apps without a key or a request", () => {
+  const offline = `globalThis.fetch = () => { throw new Error("listing --check sent a request"); };`;
+  const blank = { ASC_KEY: "", ASC_KEY_ID: "", ASC_ISSUER: "", ASC_REVIEW_CONTACT_FIRST_NAME: "", ASC_REVIEW_CONTACT_LAST_NAME: "", ASC_REVIEW_CONTACT_PHONE: "", ASC_REVIEW_CONTACT_EMAIL: "" };
+  for (const app of ["expo", "native"]) {
+    const run = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(offline)}`, script, "listing", "--check", "--app", app], {
+      encoding: "utf8",
+      env: { ...process.env, ...blank },
+    });
+    assert.equal(run.status, 0, `${app}: ${run.stderr}`);
+    assert.match(run.stdout, /^listing checked: version \S+, en-US, screenshots /);
+  }
+});
+
 test("status lists the App Store versions with their state and the newest review submission first", () => {
   const dir = mkdtempSync(join(tmpdir(), "asc-"));
   const key = join(dir, "AuthKey.p8");
