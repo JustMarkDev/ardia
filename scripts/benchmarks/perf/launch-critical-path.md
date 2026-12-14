@@ -412,7 +412,22 @@ lab release build run hidden, `main_ms` should be a few tens of ms and `engine_m
 `premain_ms` with a large `premain_offcpu_ms` on a `cold` launch is the OS paging in and signature-checking the
 executable and what it loads before `main()`. On mini2 (#8222, a 155 MB dev-profile executable) a first launch from a
 new path took 1.7 to 2.1 s, nearly all off-CPU, with or without `-weak_library` Chromium Framework; that load added
-about 10 ms of CPU warm. Two checks stop that shipping: `scripts/release/gpui-premain-dylibs.mjs`
+about 10 ms of CPU warm.
+
+That stall is Gatekeeper, not dyld (#8235, M4 mini). The first `exec` of any binary in a bundle macOS hasn't seen
+(a new path or inodes: an install, a Sparkle update, a `--fresh-copy` clone) makes `syspolicyd` run `GK performScan`
+over the whole bundle before the process reaches `main()`, even for a binary that links none of it. Its cost grows
+with the bundle's bytes, Mach-O or not: a 33 KB probe stalls ~90 ms alone and ~2.4 s beside the 323 MB Chromium
+Framework, and a lone executable costs ~8.5 ms per MB. How far the scan goes depends on the signature. The notarized
+release (stapled ticket) passes in ~1.1 s (`GK evaluateScanResult: 3` in `log show --predicate 'process ==
+"syspolicyd"'`). An ad hoc or re-signed copy, which is what `native-bench --fresh-copy` launches, matches no policy
+(-67018) and is also handed to XProtect's `AnalysisService`, for 2.9 to 3.3 s. So `--fresh-copy` overstates what
+people see after an update by about 2 s; compare its cold rows only with each other. What we control is the bundle's
+size. The Apple Silicon release executable carried 8.8 MB of DWARF `__eh_frame`, because rustc asks for asynchronous
+unwind tables and LLVM gives a function with Rust's personality no compact unwind entry; `build-gpui-macos.sh
+--release` now asks for both, which took the stripped executable from 88.8 to 79.4 MB and the median cold
+`--fresh-copy` pre-main from 2800 to 2689 ms (10 interleaved rounds, warm unchanged), and `gpui-archive.sh` refuses
+an arm64 archive whose `__eh_frame` grows past 1 MiB again. The 323 MB Chromium Framework is most of what is left. Two checks stop that shipping: `scripts/release/gpui-premain-dylibs.mjs`
 (run by `build-gpui-macos.sh` and `launch-check.sh`) refuses an executable that makes dyld load anything outside the OS
 before `main()`, and the quick nightly gate judges `launch → before main()`, acmark's process start → libraries loaded
 (`native-bench --fresh-copy` measures it cold).

@@ -161,22 +161,32 @@ codesign --force --sign - "$app/MacOS/ardia"
   );
   chmodSync(join(tree, "scripts/build-gpui-macos.sh"), 0o755);
 
-  const result = spawnSync(
-    "bash",
-    [archive, dist, "/nonexistent/Chromium Framework.framework", target, "0.2.50-nightly.5", "146", "nightly", "14.0"],
-    {
-      cwd: root,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        GPUI_TREE: tree,
-        SPARKLE_TARBALL: sparkleTar,
-        PATH: `${fakeBin}:${process.env.PATH}`,
-        ARDIA_ARCH: "arm64",
-        ARDIA_HOST_ARCH: "arm64",
+  const archiveWith = (path) =>
+    spawnSync(
+      "bash",
+      [archive, dist, "/nonexistent/Chromium Framework.framework", target, "0.2.50-nightly.5", "146", "nightly", "14.0"],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GPUI_TREE: tree,
+          SPARKLE_TARBALL: sparkleTar,
+          PATH: `${path}:${process.env.PATH}`,
+          ARDIA_ARCH: "arm64",
+          ARDIA_HOST_ARCH: "arm64",
+        },
       },
-    },
-  );
+    );
+  const bloatedBin = join(work, "bloated-bin");
+  mkdirSync(bloatedBin, { recursive: true });
+  writeFileSync(join(bloatedBin, "size"), `#!/usr/bin/env bash\nprintf 'Segment __TEXT: 76398592\\n\\tSection __eh_frame: 8817908\\n'\n`);
+  chmodSync(join(bloatedBin, "size"), 0o755);
+  const bloated = archiveWith(`${bloatedBin}:${fakeBin}`);
+  assert.notEqual(bloated.status, 0, "an arm64 archive whose executable kept DWARF __eh_frame per function is refused (#8235)");
+  assert.match(bloated.stderr, /carries 8817908 bytes of DWARF __eh_frame/);
+
+  const result = archiveWith(fakeBin);
   assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
 
   const archivedApp = join(dist, "Ardia.xcarchive/Products/Applications/Ardia.app");
