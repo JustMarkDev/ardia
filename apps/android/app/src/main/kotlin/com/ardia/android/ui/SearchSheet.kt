@@ -117,7 +117,7 @@ fun SearchSheet(browser: Browser, session: SearchSession) {
         delay(40)
         val token = CancelToken()
         try {
-            val local = browser.store.omnibox.suggest(query, options(browser, selected?.id, selected?.url, preventInline, RemoteSuggestions(emptyList(), emptyList())), token)
+            val local = browser.store.suggest(query, options(browser, selected?.id, selected?.url, preventInline, RemoteSuggestions(emptyList(), emptyList())), token)
             rows = local.items
             applyCompletion(query, local.completion, preventInline) { c ->
                 completion = c
@@ -126,7 +126,7 @@ fun SearchSheet(browser: Browser, session: SearchSession) {
             if (!incognito) {
                 val remote = remoteSuggestions(browser, query)
                 if (remote.queries.isNotEmpty() || remote.sites.isNotEmpty()) {
-                    val merged = browser.store.omnibox.suggest(query, options(browser, selected?.id, selected?.url, preventInline, remote), token)
+                    val merged = browser.store.suggest(query, options(browser, selected?.id, selected?.url, preventInline, remote), token)
                     rows = merged.items
                 }
             }

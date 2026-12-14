@@ -38,9 +38,8 @@ public nonisolated final class LiveOmnibox: OmniboxServices {
     return CoreMapping.remote(client.omnibox.parseRemote(body: body))
   }
 
-  public func suggest(_ query: String, options: OmniboxSuggestOptions) async throws(ArdiaShell.CoreError) -> OmniboxResult {
-    guard let client = await runtime.openedClient() else { throw .closed }
-    let mobile = SuggestOptions(
+  private func mobileOptions(_ options: OmniboxSuggestOptions) -> SuggestOptions {
+    SuggestOptions(
       limit: min(options.limit, 32),
       nowMs: options.nowMs,
       currentTabId: options.currentTabId,
@@ -48,6 +47,21 @@ public nonisolated final class LiveOmnibox: OmniboxServices {
       preventInline: options.preventInline,
       remote: CoreMapping.remote(options.remote)
     )
+  }
+
+  public func suggestWarm(_ query: String, options: OmniboxSuggestOptions) -> OmniboxResult? {
+    guard let client = runtime.client else { return nil }
+    guard let result = client.suggestWarm(query, options: mobileOptions(options)) else { return nil }
+    return OmniboxResult(items: result.items.map(CoreMapping.suggestion), completion: result.completion)
+  }
+
+  public func suggest(_ query: String, options: OmniboxSuggestOptions) async throws(ArdiaShell.CoreError) -> OmniboxResult {
+    if Task.isCancelled { throw .cancelled }
+    let mobile = mobileOptions(options)
+    if let client = runtime.client, let result = client.suggestWarm(query, options: mobile) {
+      return OmniboxResult(items: result.items.map(CoreMapping.suggestion), completion: result.completion)
+    }
+    guard let client = await runtime.openedClient() else { throw .closed }
     do {
       let result = try await client.suggest(query, options: mobile)
       return OmniboxResult(items: result.items.map(CoreMapping.suggestion), completion: result.completion)

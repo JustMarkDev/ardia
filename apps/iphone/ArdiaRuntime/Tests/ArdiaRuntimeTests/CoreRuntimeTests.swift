@@ -139,21 +139,25 @@ struct CoreRuntimeTests {
     let scratch = try Scratch()
     defer { scratch.remove() }
     let (runtime, _) = await scratch.openRuntime()
-    let omnibox = try #require(runtime.omnibox)
+    let omnibox = LiveOmnibox(runtime: runtime)
+    let now = Date().unixMilliseconds
     let tabId = try #require(try runtime.apply(.open(url: "https://swift.org/", isPrivate: false, fromAnotherApp: false), nowMs: 1).selectedId)
     _ = try await runtime.commitNavigation(
       CoreNavigationCommit(
         tabId: tabId, navigationId: 1, url: "https://swift.org/", title: "Swift", faviconUrl: nil, transition: .typed, canGoBack: false,
-        canGoForward: false, committedMs: Date().unixMilliseconds))
+        canGoForward: false, committedMs: now))
     #expect(omnibox.classify("swift.org") == .url("https://swift.org/") || omnibox.classify("swift.org").isURL)
-    let result = try await omnibox.suggest("swif", options: OmniboxSuggestOptions(limit: 8, nowMs: Date().unixMilliseconds))
+    let options = OmniboxSuggestOptions(limit: 8, nowMs: now)
+    let result = try await omnibox.suggest("swif", options: options)
     #expect(result.items.contains { if case .page(_, let url, _, _, _) = $0 { url == "https://swift.org/" } else { false } })
+    #expect(omnibox.suggestWarm("swif", options: options) == result)
     let cancelled = Task {
       withUnsafeCurrentTask { $0?.cancel() }
       return try await omnibox.suggest("swift", options: OmniboxSuggestOptions(limit: 8, nowMs: 1))
     }
     await #expect(throws: ArdiaShell.CoreError.cancelled) { try await cancelled.value }
     await runtime.close()
+    #expect(omnibox.suggestWarm("swif", options: options) == nil)
   }
 
   @Test("Typed tab deltas keep the cached snapshot identical to the store across mutations")

@@ -94,6 +94,50 @@ struct CoreClientTests {
         #expect(client.tabs.snapshot().open.count == 1)
         try await client.close()
     }
+
+    @Test("Omnibox suggestWarm returns the same suggestions as suggest once warm")
+    func omniboxSuggestWarm() async throws {
+        let (client, directory) = try await openClient()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now = Date.now.unixMilliseconds
+        let opened = try #require(try client.apply(.open(request: OpenRequest(
+            url: "https://swift.org/",
+            title: "Swift",
+            origin: .typed,
+            isPrivate: false,
+            after: nil,
+            selecting: true,
+            spaceId: nil,
+            received: nil,
+            pinnedKey: nil
+        ))).opened)
+        _ = try await client.tabs.commitNavigation(commit: NavigationCommit(
+            tabId: opened.id,
+            navigationId: 1,
+            url: "https://swift.org/",
+            title: "Swift",
+            faviconUrl: nil,
+            transition: .typed,
+            canGoBack: false,
+            canGoForward: false,
+            committedMs: now
+        ))
+        let options = SuggestOptions(
+            limit: 8,
+            nowMs: now,
+            currentTabId: nil,
+            currentUrl: nil,
+            preventInline: false,
+            remote: RemoteSuggestions(queries: [], sites: [])
+        )
+        let result = try await client.suggest("swif", options: options)
+        #expect(result.items.contains { if case .page(_, let url, _, _, _, _, _) = $0 { url == "https://swift.org/" } else { false } })
+        let warm = try #require(client.suggestWarm("swif", options: options))
+        #expect(warm == result)
+        #expect(try await client.suggest("swif", options: options) == result)
+        try await client.close()
+        #expect(client.suggestWarm("swif", options: options) == nil)
+    }
 }
 
 @Suite("Free functions")

@@ -38,7 +38,17 @@ public final class CoreClient: Sendable {
         try coreCall { try tabs.apply(action: action, nowMs: date.unixMilliseconds) }
     }
 
+    public func suggestWarm(_ query: String, options: SuggestOptions) -> SuggestResult? {
+        omnibox.suggestWarm(query: query, options: options)
+    }
+
     public func suggest(_ query: String, options: SuggestOptions) async throws(CoreError) -> SuggestResult {
+        if Task.isCancelled {
+            throw CoreError.Cancelled
+        }
+        if let warm = omnibox.suggestWarm(query: query, options: options) {
+            return warm
+        }
         let omnibox = omnibox
         return try await withCoreCancellation { token in
             try await omnibox.suggest(query: query, options: options, cancel: token)

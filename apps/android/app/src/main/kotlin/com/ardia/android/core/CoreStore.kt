@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.ardia.mobile.Bookmarks
 import com.ardia.mobile.ArchiveCursor
+import com.ardia.mobile.CancelToken
 import com.ardia.mobile.Core
 import com.ardia.mobile.CoreConfig
 import com.ardia.mobile.CoreEvent
@@ -29,6 +32,8 @@ import com.ardia.mobile.SettingValue
 import com.ardia.mobile.Settings
 import com.ardia.mobile.Space
 import com.ardia.mobile.StorageCode
+import com.ardia.mobile.SuggestOptions
+import com.ardia.mobile.SuggestResult
 import com.ardia.mobile.TabAction
 import com.ardia.mobile.Tabs
 import com.ardia.mobile.TabsChange
@@ -174,6 +179,14 @@ class CoreStore private constructor(
         } catch (error: CoreException) {
             runCatching { omnibox.configure(config.copy(engineId = "google")) }
         }
+    }
+
+    suspend fun suggest(query: String, options: SuggestOptions, cancel: CancelToken? = null): SuggestResult {
+        currentCoroutineContext().ensureActive()
+        if (cancel?.isCancelled() != true) {
+            omnibox.suggestWarm(query, options)?.let { return it }
+        }
+        return omnibox.suggest(query, options, cancel)
     }
 
     suspend fun maintain() {
