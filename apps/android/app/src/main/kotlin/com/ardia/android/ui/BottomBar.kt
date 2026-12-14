@@ -218,7 +218,7 @@ fun PageBar(
                 .background(scheme.surfaceContainerHigh)
                 .then(
                     if (pager != null) {
-                        Modifier.tabSwipeGesture(pager, onStep)
+                        Modifier.tabSwipeGesture(pager, onStep, onSwipeUp)
                     } else {
                         Modifier.pointerInput(Unit) {
                             var travelled = 0f

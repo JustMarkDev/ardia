@@ -1,7 +1,9 @@
 package com.ardia.android.ui
 
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -53,10 +55,25 @@ import com.ardia.browser.ScrollDirection
 import com.ardia.phone.PageFrame
 import com.ardia.design.ArdiaSymbols
 import com.ardia.design.LocalReduceMotion
+import com.ardia.mobile.BarFoldInput
+import com.ardia.mobile.BarFoldPolicy
+import com.ardia.mobile.BarPresentation
+import com.ardia.mobile.BarSurfaceState
+import com.ardia.mobile.ScrollDirection as MobileScrollDirection
+import com.ardia.mobile.ScrollOfferInput
+import com.ardia.mobile.ScrollTrackerState
 import com.ardia.mobile.SettingKey
 import com.ardia.mobile.SettingValue
+import com.ardia.mobile.barPresentation
 import com.ardia.mobile.displayUrl
+import com.ardia.mobile.scrollTrackerInitial
+import com.ardia.mobile.scrollTrackerMoveAnchor
+import com.ardia.mobile.scrollTrackerOffer
+import com.ardia.mobile.scrollTrackerReset
+import com.ardia.mobile.scrollTrackerResized
+import com.ardia.mobile.scrollTrackerSnapTo
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 @Composable
 fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView) {
@@ -245,6 +262,126 @@ fun barModel(browser: Browser, state: PageState, tabUrl: String, tabFavicon: Str
     )
 }
 
+class ScrollFoldTracker(thresholdDp: Double = 24.0, resizeSettleMs: Long = 1_000L) {
+    private var state: ScrollTrackerState = scrollTrackerInitial(thresholdDp, resizeSettleMs)
+    private var lastOffset = Double.NaN
+    private var lastTimeMs = Long.MIN_VALUE
+    private var lastViewportHeight: Double? = null
+    private var awaitingPostNavigationScroll = false
+
+    val direction: MobileScrollDirection
+        get() = state.direction
+
+    fun noteViewportHeight(viewportHeightDp: Double, nowMs: Long) {
+        if (viewportHeightDp <= 0.0) return
+        val prev = lastViewportHeight
+        if (prev != null && abs(viewportHeightDp - prev) > 0.5) {
+            state = scrollTrackerResized(state, nowMs)
+        }
+        lastViewportHeight = viewportHeightDp
+    }
+
+    fun offer(
+        offsetDp: Double,
+        atEnd: Boolean,
+        nowMs: Long,
+        contentHeightDp: Double = 0.0,
+        viewportHeightDp: Double = 0.0,
+    ): MobileScrollDirection {
+        noteViewportHeight(viewportHeightDp, nowMs)
+        val velocity = if (lastOffset.isFinite() && lastTimeMs != Long.MIN_VALUE) {
+            val dtMs = nowMs - lastTimeMs
+            if (dtMs in 1..250) (offsetDp - lastOffset) * 1000.0 / dtMs.toDouble() else 0.0
+        } else {
+            0.0
+        }
+        lastOffset = offsetDp
+        lastTimeMs = nowMs
+        state = scrollTrackerOffer(
+            state,
+            ScrollOfferInput(
+                offset = offsetDp,
+                contentHeight = contentHeightDp,
+                viewportHeight = if (contentHeightDp > 0.0) viewportHeightDp else 0.0,
+                velocity = velocity,
+                atEnd = atEnd,
+                unfoldAtEnd = true,
+                nowMs = nowMs,
+            ),
+        ).state
+        return state.direction
+    }
+
+    fun sample(
+        offsetDp: Double,
+        atEnd: Boolean,
+        engineDirection: MobileScrollDirection,
+        nowMs: Long,
+        viewportHeightDp: Double = 0.0,
+    ): MobileScrollDirection {
+        noteViewportHeight(viewportHeightDp, nowMs)
+        if (awaitingPostNavigationScroll && offsetDp > state.threshold && engineDirection == MobileScrollDirection.UP) {
+            snapTo(offsetDp)
+            return MobileScrollDirection.UP
+        }
+        if (lastOffset.isFinite() && abs(offsetDp - lastOffset) < 0.01) {
+            if (atEnd || engineDirection == MobileScrollDirection.UP) {
+                snapTo(offsetDp)
+                return MobileScrollDirection.UP
+            }
+            state = state.copy(direction = MobileScrollDirection.DOWN, anchor = offsetDp)
+            lastOffset = offsetDp
+            lastTimeMs = Long.MIN_VALUE
+            return MobileScrollDirection.DOWN
+        }
+        awaitingPostNavigationScroll = false
+        return offer(offsetDp = offsetDp, atEnd = atEnd, nowMs = nowMs)
+    }
+
+    fun snapTo(offsetDp: Double) {
+        state = scrollTrackerSnapTo(state, offsetDp)
+        lastOffset = offsetDp
+        lastTimeMs = Long.MIN_VALUE
+    }
+
+    fun moveAnchor(offsetDp: Double) {
+        state = scrollTrackerMoveAnchor(state, offsetDp)
+        lastOffset = offsetDp
+        lastTimeMs = Long.MIN_VALUE
+    }
+
+    fun reset() {
+        state = scrollTrackerReset(state)
+        lastOffset = Double.NaN
+        lastTimeMs = Long.MIN_VALUE
+        lastViewportHeight = null
+        awaitingPostNavigationScroll = true
+    }
+}
+
+fun browsingBarPresentation(
+    collapses: Boolean,
+    scrollDirection: MobileScrollDirection,
+    fullscreen: Boolean,
+    finding: Boolean,
+    failed: Boolean,
+    pillTapped: Boolean,
+    atTop: Boolean,
+): BarPresentation = barPresentation(
+    BarFoldInput(
+        policy = if (collapses) BarFoldPolicy.ENABLED else BarFoldPolicy.DISABLED,
+        scrollDirection = scrollDirection,
+        surface = when {
+            fullscreen -> BarSurfaceState.FULLSCREEN
+            finding -> BarSurfaceState.FIND_OPEN
+            failed -> BarSurfaceState.FAILED
+            else -> BarSurfaceState.NORMAL
+        },
+        pillTapped = pillTapped,
+        atTop = atTop,
+    ),
+)
+
 @Composable
 fun BrowsingBar(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, pager: TabSwipeController? = null) {
     val selected by browser.selectedTab.collectAsState()
@@ -254,13 +391,55 @@ fun BrowsingBar(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, pager
     val finding by browser.finding.collectAsState()
     val state = page?.state?.collectAsState()?.value ?: PageState(url = tab.url, title = tab.title)
     val fullscreen = page?.fullscreen?.collectAsState()?.value
-    if (fullscreen != null) return
+    val webView = page?.view?.collectAsState()?.value as? WebView
+    val density = LocalDensity.current.density
     val line = if (tab.isPrivate) snapshot.privates else snapshot.open.filter { !it.isPrivate }
     val model = barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, line.size)
     val collapses = (settings[SettingKey.COLLAPSE_BOTTOM_BAR] as? SettingValue.Bool)?.v1 ?: true
     val scrolled = page?.scrollRevision?.collectAsState()?.value ?: 0L
     var expandedAt by remember(tab.id) { mutableStateOf(-1L) }
-    val collapsed = collapses && !finding && state.scrollDirection == ScrollDirection.Down && !state.isScrolledToTop && expandedAt != scrolled
+    val scrollTracker = remember(tab.id) { ScrollFoldTracker() }
+    var observedScroll by remember(tab.id) { mutableStateOf(scrolled) }
+    val engineDirection = if (state.scrollDirection == ScrollDirection.Down) MobileScrollDirection.DOWN else MobileScrollDirection.UP
+    var trackedDirection by remember(tab.id) { mutableStateOf(engineDirection) }
+    var trackingRoot by remember(tab.id) { mutableStateOf(false) }
+    LaunchedEffect(tab.id, state.navigationGeneration) {
+        scrollTracker.reset()
+        trackedDirection = MobileScrollDirection.UP
+        trackingRoot = false
+    }
+    LaunchedEffect(tab.id, scrolled, webView) {
+        val web = webView ?: return@LaunchedEffect
+        val offsetDp = web.scrollY.toDouble() / density.toDouble()
+        val viewportHeightDp = web.height.toDouble() / density.toDouble()
+        val nowMs = SystemClock.uptimeMillis()
+        if (scrolled == observedScroll) {
+            scrollTracker.noteViewportHeight(viewportHeightDp, nowMs)
+            scrollTracker.moveAnchor(offsetDp)
+            return@LaunchedEffect
+        }
+        observedScroll = scrolled
+        trackingRoot = true
+        trackedDirection = scrollTracker.sample(
+            offsetDp = offsetDp,
+            atEnd = !web.canScrollVertically(1),
+            engineDirection = engineDirection,
+            nowMs = nowMs,
+            viewportHeightDp = viewportHeightDp,
+        )
+    }
+    val scrollDirection = if (trackingRoot) trackedDirection else engineDirection
+    val presentation = browsingBarPresentation(
+        collapses = collapses,
+        scrollDirection = scrollDirection,
+        fullscreen = fullscreen != null,
+        finding = finding,
+        failed = state.failure != null,
+        pillTapped = expandedAt == scrolled,
+        atTop = state.isScrolledToTop,
+    )
+    if (presentation == BarPresentation.HIDDEN && !finding) return
+    val collapsed = presentation == BarPresentation.FOLDED
     ReportBarCollapsed(browser, collapsed)
     val recent = line.filter { it.id != tab.id }.sortedByDescending { it.lastActiveMs }.take(5).map { it.id to it.title.ifBlank { shownHost(it.url) } }
     MaterialTheme(colorScheme = LocalBarLook.current.scheme ?: MaterialTheme.colorScheme) {
