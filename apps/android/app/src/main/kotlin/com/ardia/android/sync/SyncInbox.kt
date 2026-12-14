@@ -66,7 +66,7 @@ object LocalBrowsingBuilder {
     private val PAGE_LIMIT: UInt = 1_000u
 
     suspend fun build(store: CoreStore, deviceName: String, fetchedDue: List<String>, now: Long = System.currentTimeMillis()): LocalBrowsing {
-        val tabs = store.tabs.snapshot().open
+        val tabs = store.currentTabsSnapshot().open
             .asSequence()
             .filter { !it.isPrivate && (it.url.startsWith("https://") || it.url.startsWith("http://")) }
             .sortedByDescending { it.lastActiveMs }

@@ -705,7 +705,7 @@ class AndroidSync(
     private suspend fun openReceived(received: List<ReceivedTab>, current: SyncSession): List<ReceivedTabNotice> {
         if (received.isEmpty()) return emptyList()
         val ledger = io { SyncInboxLedger.load(ledgerFile) }
-        val held = store.tabs.snapshot().open.mapNotNullTo(HashSet()) { it.receivedKey }
+        val held = store.currentTabsSnapshot().open.mapNotNullTo(HashSet()) { it.receivedKey }
         val handled = ArrayList<ReceivedTab>()
         val opened = ArrayList<String>()
         val notices = ArrayList<ReceivedTabNotice>()

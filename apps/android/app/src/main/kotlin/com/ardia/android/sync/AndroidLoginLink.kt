@@ -49,7 +49,7 @@ internal class AndroidLoginLink(
 
     override fun tabProfile(tabId: String): TabProfile? {
         if (!current) return null
-        val tab = store.tabs.snapshot().open.firstOrNull { it.id == tabId } ?: return null
+        val tab = store.currentTabsSnapshot().open.firstOrNull { it.id == tabId } ?: return null
         if (tab.isPrivate) return null
         return TabProfile(tab.spaceId)
     }
