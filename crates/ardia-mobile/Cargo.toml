@@ -10,6 +10,7 @@ name = "ardia_mobile"
 crate-type = ["staticlib", "lib"]
 
 [dependencies]
+ardia-browsing-core.workspace = true
 ardia-content-rules.workspace = true
 ardia-omnibox.workspace = true
 ardia-theme.workspace = true

@@ -1,3 +1,7 @@
+pub use ardia_browsing_core::adaptive_dark::{
+    MAX_HOST_BYTES, MAX_SITES, SITES_KEY, SiteChoice, ToggleSiteError, covers_url,
+    darkened_background, site_of, valid_site,
+};
 use ardia_theme::RgbaColor;
 use indexmap::IndexMap;
 
@@ -6,72 +10,25 @@ use crate::settings::SettingsPatch;
 use crate::state::BrowserState;
 use crate::tabs::Tab;
 
-pub const MAX_SITES: usize = 4096;
-pub const MAX_HOST_BYTES: usize = 253;
-pub const SITES_KEY: &str = "adaptiveDarkModeSites";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SiteChoice {
-    Default,
-    On,
-    Off,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ToggleSiteError {
-    InvalidSite,
-    LimitReached,
-}
-
-pub fn site_of(url: &str) -> Option<String> {
-    let lower = url.trim().to_ascii_lowercase();
-    let rest = lower
-        .strip_prefix("https://")
-        .or_else(|| lower.strip_prefix("http://"))?;
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..end];
-    let host = authority.rsplit('@').next().unwrap_or(authority);
-    let host = if host.starts_with('[') {
-        format!("{}]", host.split(']').next()?)
-    } else {
-        host.split(':').next()?.to_owned()
-    };
-    valid_site(&host).then_some(host)
-}
-
-pub fn valid_site(host: &str) -> bool {
-    !host.is_empty()
-        && host.len() <= MAX_HOST_BYTES
-        && host.bytes().all(|b| {
-            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':' | b'[' | b']')
-        })
-}
-
-pub fn covers_url(url: &str) -> bool {
-    ardia_browsing_core::url::is_web_url(url)
-}
-
 pub fn site_choice(state: &BrowserState, url: &str) -> SiteChoice {
-    let Some(site) = site_of(url) else {
-        return SiteChoice::Default;
-    };
-    match state.settings.adaptive_dark_mode_sites.get(&site) {
-        Some(true) => SiteChoice::On,
-        Some(false) => SiteChoice::Off,
-        None => SiteChoice::Default,
-    }
+    ardia_browsing_core::adaptive_dark::site_choice_for(url, |site| {
+        state.settings.adaptive_dark_mode_sites.get(site).copied()
+    })
 }
 
 pub fn chosen_for(state: &BrowserState, url: &str) -> bool {
-    match site_choice(state, url) {
-        SiteChoice::On => true,
-        SiteChoice::Off => false,
-        SiteChoice::Default => state.settings.adaptive_dark_mode,
-    }
+    ardia_browsing_core::adaptive_dark::chosen_for(url, state.settings.adaptive_dark_mode, |site| {
+        state.settings.adaptive_dark_mode_sites.get(site).copied()
+    })
 }
 
 pub fn adapts(state: &BrowserState, url: &str, app_dark: bool) -> bool {
-    app_dark && covers_url(url) && chosen_for(state, url)
+    ardia_browsing_core::adaptive_dark::adapts(
+        url,
+        app_dark,
+        state.settings.adaptive_dark_mode,
+        |site| state.settings.adaptive_dark_mode_sites.get(site).copied(),
+    )
 }
 
 pub fn darkens_tab(state: &BrowserState, tab: &Tab, app_dark: bool) -> bool {
@@ -86,133 +43,6 @@ pub fn page_tint(state: &BrowserState, tab: &Tab, app_dark: bool) -> Option<Rgba
     } else {
         color
     })
-}
-
-const BACKGROUND_BRIGHTNESS_THRESHOLD: u32 = 205;
-const NEAR_BLACK_GRAY: f32 = 32.0 / 255.0;
-const SURFACE_GRAY: f32 = 18.0 / 255.0;
-const LAB_SIGMA: f32 = 6.0 / 29.0;
-const LAB_SIGMA2: f32 = 36.0 / 841.0;
-const LAB_SIGMA3: f32 = 216.0 / 24389.0;
-const LAB_OFFSET: f32 = 4.0 / 29.0;
-const D50: [f32; 3] = [0.964212, 1.0, 0.825188];
-const D65: [f32; 3] = [0.950_428_55, 1.0, 1.088_900_4];
-const BRADFORD: Matrix = [
-    [0.8951, 0.2664, -0.1614],
-    [-0.7502, 1.7135, 0.0367],
-    [0.0389, 0.0685, 1.0296],
-];
-const SRGB_TO_XYZ_D65: Matrix = [
-    [0.412_386_42, 0.357_591_5, 0.180_450_56],
-    [0.212_636_77, 0.715_183, 0.072_180_22],
-    [0.019_330_615, 0.119_197_12, 0.950_372_93],
-];
-
-type Matrix = [[f32; 3]; 3];
-
-pub fn darkened_background(color: RgbaColor) -> RgbaColor {
-    let rgb = [color.r, color.g, color.b].map(|c| c.clamp(0.0, 1.0));
-    let [r8, g8, b8] = rgb.map(|c| (c * 255.0).round() as u32);
-    if (r8 * 299 + g8 * 587 + b8 * 114) / 1000 <= BACKGROUND_BRIGHTNESS_THRESHOLD {
-        return color;
-    }
-    let to_xyz = srgb_to_xyz_d50();
-    let mut lab = xyz_to_lab(mul(&to_xyz, rgb.map(to_linear)));
-    lab[0] = (110.0 - lab[0]).min(100.0);
-    let [r, g, b] = mul(&invert(&to_xyz), lab_to_xyz(lab)).map(from_linear);
-    let even = |x: f32, y: f32| (x - y).abs() < f32::EPSILON;
-    if even(r, g) && even(r, b) && r < NEAR_BLACK_GRAY && r > SURFACE_GRAY {
-        RgbaColor::new(SURFACE_GRAY, SURFACE_GRAY, SURFACE_GRAY, color.a)
-    } else {
-        RgbaColor::new(r, g, b, color.a)
-    }
-}
-
-fn to_linear(u: f32) -> f32 {
-    if u < 0.04045 {
-        u / 12.92
-    } else {
-        ((u + 0.055) / 1.055).powf(2.4)
-    }
-    .clamp(0.0, 1.0)
-}
-
-fn from_linear(u: f32) -> f32 {
-    if u < 0.003_130_8 {
-        12.92 * u
-    } else {
-        1.055 * u.powf(1.0 / 2.4) - 0.055
-    }
-    .clamp(0.0, 1.0)
-}
-
-fn srgb_to_xyz_d50() -> Matrix {
-    let src = mul(&BRADFORD, D65);
-    let dst = mul(&BRADFORD, D50);
-    let scale = [
-        [dst[0] / src[0], 0.0, 0.0],
-        [0.0, dst[1] / src[1], 0.0],
-        [0.0, 0.0, dst[2] / src[2]],
-    ];
-    compose(
-        &compose(&invert(&BRADFORD), &compose(&scale, &BRADFORD)),
-        &SRGB_TO_XYZ_D65,
-    )
-}
-
-fn xyz_to_lab(xyz: [f32; 3]) -> [f32; 3] {
-    let f = |x: f32| {
-        if x > LAB_SIGMA3 {
-            x.cbrt()
-        } else {
-            x / (3.0 * LAB_SIGMA2) + LAB_OFFSET
-        }
-    };
-    let [fx, fy, fz] = [f(xyz[0] / D50[0]), f(xyz[1] / D50[1]), f(xyz[2] / D50[2])];
-    [
-        (116.0 * fy - 16.0).clamp(0.0, 100.0),
-        (500.0 * (fx - fy)).clamp(-128.0, 128.0),
-        (200.0 * (fy - fz)).clamp(-128.0, 128.0),
-    ]
-}
-
-fn lab_to_xyz(lab: [f32; 3]) -> [f32; 3] {
-    let inv = |x: f32| {
-        if x > LAB_SIGMA {
-            x * x * x
-        } else {
-            3.0 * LAB_SIGMA2 * (x - LAB_OFFSET)
-        }
-    };
-    let l = (lab[0].clamp(0.0, 100.0) + 16.0) / 116.0;
-    let a = lab[1].clamp(-128.0, 128.0);
-    let b = lab[2].clamp(-128.0, 128.0);
-    [
-        inv(l + a * 0.002) * D50[0],
-        inv(l) * D50[1],
-        inv(l - b * 0.005) * D50[2],
-    ]
-}
-
-fn mul(m: &Matrix, v: [f32; 3]) -> [f32; 3] {
-    m.map(|row| row[0] * v[0] + (row[1] * v[1] + row[2] * v[2]))
-}
-
-fn compose(a: &Matrix, b: &Matrix) -> Matrix {
-    std::array::from_fn(|i| {
-        std::array::from_fn(|j| a[i][0] * b[0][j] + (a[i][1] * b[1][j] + a[i][2] * b[2][j]))
-    })
-}
-
-fn invert(m: &Matrix) -> Matrix {
-    let at = |r: usize, c: usize| f64::from(m[r][c]);
-    let cofactor = |r: usize, c: usize| {
-        let (r0, r1) = ((r + 1) % 3, (r + 2) % 3);
-        let (c0, c1) = ((c + 1) % 3, (c + 2) % 3);
-        at(r0, c0) * at(r1, c1) - at(r0, c1) * at(r1, c0)
-    };
-    let det = (0..3).map(|c| at(0, c) * cofactor(0, c)).sum::<f64>();
-    std::array::from_fn(|i| std::array::from_fn(|j| (cofactor(j, i) / det) as f32))
 }
 
 pub fn sites_with(
@@ -254,11 +84,10 @@ pub fn toggle_site_patch(
 
 pub(crate) fn normalize_sites(sites: IndexMap<String, bool>) -> IndexMap<String, bool> {
     let mut normalized = IndexMap::new();
-    for (mut site, on) in sites {
-        if !valid_site(&site) {
+    for (site, on) in sites {
+        let Some(site) = ardia_browsing_core::adaptive_dark::normalize_site(&site) else {
             continue;
-        }
-        site.make_ascii_lowercase();
+        };
         if normalized.len() < MAX_SITES || normalized.contains_key(&site) {
             normalized.insert(site, on);
         }

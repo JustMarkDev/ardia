@@ -376,8 +376,10 @@ dependencies = [
 name = "ardia-browsing-core"
 version = "0.3.0"
 dependencies = [
+ "ardia-theme",
  "icu_normalizer",
  "icu_properties",
+ "serde_json",
 ]
 
 [[package]]
@@ -506,6 +508,7 @@ dependencies = [
 name = "ardia-mobile"
 version = "0.3.0"
 dependencies = [
+ "ardia-browsing-core",
  "ardia-content-rules",
  "ardia-ffi",
  "ardia-import-ffi",
