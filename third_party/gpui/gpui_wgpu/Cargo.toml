@@ -23,7 +23,7 @@ collections = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03a
 cosmic-text = "0.19.0"
 etagere = "0.2"
 itertools = "0.14.0"
-image = { version = "0.25.1", default-features = false, features = [ "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "rayon", "tga", "tiff", "webp", ], optional = true }
+image = { version = "0.25.1", default-features = false, optional = true }
 log = { version = "0.4", default-features = false, features = ["std"] }
 parking_lot = "0.12.1"
 profiling = "1"
@@ -50,5 +50,5 @@ wgpu = { git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767
 
 [dev-dependencies]
 gpui = { path = "../gpui", default-features = false, features = ["bench-support"] }
-image = { version = "0.25.1", default-features = false, features = [ "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "rayon", "tga", "tiff", "webp", ] }
+image = { version = "0.25.1", default-features = false }
 naga = { git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007", features = ["wgsl-in"] }

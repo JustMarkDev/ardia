@@ -672,10 +672,8 @@ impl CapturedAt {
         Self(timestamp)
     }
 
-    /// RFC 3339 in local time with milliseconds and a `+hh:mm` offset:
-    /// `2025-07-01T23:59:58.123+05:30`.
     pub(crate) fn to_rfc3339(&self) -> String {
-        self.to_rfc3339_in(jiff::tz::TimeZone::system())
+        self.to_rfc3339_in(jiff::tz::TimeZone::UTC)
     }
 
     pub(crate) fn to_rfc3339_in(&self, time_zone: jiff::tz::TimeZone) -> String {

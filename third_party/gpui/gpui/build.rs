@@ -1,6 +1,6 @@
 #![allow(clippy::disallowed_methods, reason = "build scripts are exempt")]
 
-#[cfg(feature = "windows-manifest")]
+#[cfg(all(target_os = "windows", feature = "windows-manifest"))]
 #[path = "src/fast/windows_manifest.rs"]
 mod fast_manifest;
 
@@ -32,8 +32,8 @@ fn main() {
         println!("cargo::rustc-cfg=gpui_hot_reload");
     }
 
+    #[cfg(all(target_os = "windows", feature = "windows-manifest"))]
     if target_os == "windows" {
-        #[cfg(feature = "windows-manifest")]
         fast_manifest::embed_resource_unless_host_provides_it();
     }
 }
