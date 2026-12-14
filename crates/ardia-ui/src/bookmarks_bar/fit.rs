@@ -1,5 +1,8 @@
-use ardia_state::BookmarkId;
 use ardia_state::bookmarks::{BookmarkNode, BookmarkTree};
+use ardia_state::windows::{BrowserWindow, WindowKind};
+use ardia_state::{BookmarkId, BrowserState};
+
+use crate::window::layout::ChromeLayout;
 
 pub const HEIGHT: f32 = 30.0;
 pub const ITEM: f32 = 24.0;
@@ -42,6 +45,25 @@ pub const ICON_GAP: f32 = 10.0;
 pub const PANEL_ICON: f32 = 13.0;
 pub const FAVICON_LEFT: f32 = ROW_INSET + ROW_PADDING;
 pub const FOOTER_ROWS: usize = 4;
+
+pub fn bar_height(state: &BrowserState, window: &BrowserWindow, page_full_screen: bool) -> f32 {
+    let active = state.active_tab(window.id.as_str());
+    let in_split = active.is_some_and(|t| state.split_of(t.id.as_str()).is_some());
+    let shown = active.is_some()
+        && super::shown_in(state, window)
+        && !page_full_screen
+        && !in_split
+        && window.kind != WindowKind::LittleArdia;
+    if shown { HEIGHT } else { 0.0 }
+}
+
+pub fn top_radius(layout: &ChromeLayout) -> f32 {
+    if layout.toolbar_row > 0.0 {
+        0.0
+    } else {
+        layout.frame.radius
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fit {

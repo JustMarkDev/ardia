@@ -15,7 +15,7 @@ use crate::scale::px;
 use crate::sidebar::motion_clock;
 use ardia_state::bookmarks::{BookmarkNode, BookmarkTree};
 use ardia_state::settings::{BookmarksBar as BarMode, SettingsPatch};
-use ardia_state::windows::{BrowserWindow, Popover, WindowKind};
+use ardia_state::windows::{BrowserWindow, Popover};
 use ardia_state::{Action, BookmarkId, BrowserState, ProfileId, TabId, WindowId};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, ClickEvent, Entity, Global, Hsla,
@@ -23,6 +23,7 @@ use gpui::{
     Styled, Window, canvas, div, prelude::*,
 };
 
+pub use self::fit::bar_height;
 use self::fit::{ItemHit, Spot, ZoneItem};
 use crate::content::toolbar::{ToolbarInk, ink};
 use crate::host::{HostCommand, NativeMenuItem, UiHost, UtilityWindowKind};
@@ -338,17 +339,6 @@ pub fn shown_in(state: &BrowserState, window: &BrowserWindow) -> bool {
             .active_tab(window.id.as_str())
             .is_none_or(|t| t.url.is_empty()),
     }
-}
-
-pub fn bar_height(state: &BrowserState, window: &BrowserWindow, page_full_screen: bool) -> f32 {
-    let active = state.active_tab(window.id.as_str());
-    let in_split = active.is_some_and(|t| state.split_of(t.id.as_str()).is_some());
-    let shown = active.is_some()
-        && shown_in(state, window)
-        && !page_full_screen
-        && !in_split
-        && window.kind != WindowKind::LittleArdia;
-    if shown { fit::HEIGHT } else { 0.0 }
 }
 
 pub fn open_mode_for(modifiers: Modifiers, middle: bool) -> OpenMode {
@@ -969,6 +959,7 @@ pub struct BarView {
     tree: Option<Arc<BookmarkTree>>,
     width: f32,
     ink: ToolbarInk,
+    top_radius: f32,
     import_dismissed: bool,
     window_handle: AnyWindowHandle,
 }
@@ -981,6 +972,7 @@ pub fn bookmarks_bar(c: &Chrome, width: f32, window: &Window, cx: &mut App) -> A
         tree: c.state.bookmarks_of(&ctx.profile).cloned(),
         import_dismissed: c.state.settings.bookmarks_import_dismissed,
         ink: ink(c),
+        top_radius: fit::top_radius(c.layout),
         width,
         window_handle: window.window_handle(),
         ctx,
@@ -1297,6 +1289,7 @@ impl RenderOnce for BarView {
             .debug_selector(|| "bookmarks-bar".into())
             .relative()
             .size_full()
+            .rounded_t(px(self.top_radius))
             .when_some(ink.fill, |this, fill| this.bg(fill))
             .flex()
             .items_center()
