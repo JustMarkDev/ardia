@@ -13,7 +13,8 @@ void StartVideoUpscaling();
 
 void SetVideoUpscalingEnabled(bool enabled);
 
-void SetVideoUpscalingTestConditions(std::optional<bool> low_power,
+void SetVideoUpscalingTestConditions(std::optional<bool> on_battery,
+                                     std::optional<bool> low_power,
                                      std::optional<bool> thermal_pressure,
                                      std::optional<bool> capturing);
 

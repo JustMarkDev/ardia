@@ -260,6 +260,7 @@ source_set("core") {
     "CoreMedia.framework",
     "CoreVideo.framework",
     "Foundation.framework",
+    "IOKit.framework",
     "IOSurface.framework",
     "Metal.framework",
     "VideoToolbox.framework",
