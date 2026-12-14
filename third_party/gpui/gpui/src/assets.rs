@@ -72,15 +72,55 @@ fn half_to_f32(bits: u16) -> f32 {
     }
 }
 
-static RENDER_IMAGE_DROPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const DROP_HISTORY: usize = 4096;
 
-pub(crate) fn render_image_drop_count() -> u64 {
-    RENDER_IMAGE_DROPS.load(std::sync::atomic::Ordering::Acquire)
+pub(crate) struct ImageDrops<T> {
+    count: AtomicUsize,
+    entries: parking_lot::Mutex<[T; DROP_HISTORY]>,
 }
+
+impl<T: Copy> ImageDrops<T> {
+    const fn new(empty: T) -> Self {
+        Self {
+            count: AtomicUsize::new(0),
+            entries: parking_lot::Mutex::new([empty; DROP_HISTORY]),
+        }
+    }
+
+    pub(crate) fn count(&self) -> usize {
+        self.count.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn push(&self, id: T) {
+        let mut entries = self.entries.lock();
+        let count = self.count();
+        entries[count % DROP_HISTORY] = id;
+        self.count
+            .store(count.wrapping_add(1), std::sync::atomic::Ordering::Release);
+    }
+
+    pub(crate) fn since(&self, cursor: &mut usize) -> Option<SmallVec<[T; 16]>> {
+        if *cursor == self.count() {
+            return Some(SmallVec::new());
+        }
+        let entries = self.entries.lock();
+        let count = self.count();
+        let start = std::mem::replace(cursor, count);
+        let len = count.wrapping_sub(start);
+        (len <= DROP_HISTORY).then(|| {
+            (0..len)
+                .map(|i| entries[start.wrapping_add(i) % DROP_HISTORY])
+                .collect()
+        })
+    }
+}
+
+pub(crate) static IMAGE_DROPS: ImageDrops<u64> = ImageDrops::new(0);
+pub(crate) static RENDER_IMAGE_DROPS: ImageDrops<ImageId> = ImageDrops::new(ImageId(0));
 
 impl Drop for RenderImage {
     fn drop(&mut self) {
-        RENDER_IMAGE_DROPS.fetch_add(1, std::sync::atomic::Ordering::Release);
+        RENDER_IMAGE_DROPS.push(self.id);
     }
 }
 
@@ -258,4 +298,20 @@ mod tests {
         assert!(RenderImage::from_rgba_half_floats(2, 2, &pixels).is_err());
         assert!(RenderImage::from_rgba_half_floats(0, 1, &[]).is_err());
     }
+}
+
+#[test]
+fn retired_image_history_is_independent_per_app_and_reports_overflow() {
+    let drops = ImageDrops::new(0);
+    let (mut a, mut b) = (0, 0);
+    drops.push(42);
+    assert_eq!(&drops.since(&mut a).unwrap()[..], &[42]);
+    assert!(drops.since(&mut a).unwrap().is_empty());
+    assert_eq!(&drops.since(&mut b).unwrap()[..], &[42]);
+    for id in 0..=DROP_HISTORY {
+        drops.push(id);
+    }
+    assert!(drops.since(&mut a).is_none());
+    drops.push(7);
+    assert_eq!(&drops.since(&mut a).unwrap()[..], &[7]);
 }

@@ -1706,7 +1706,13 @@ fn anchored_top_apps(c: &Chrome, slots: &[Option<usize>], page_height: f32) -> O
     })
 }
 
-fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> AnyElement {
+fn pages(
+    c: &Chrome,
+    window: &Window,
+    position: f32,
+    index: Option<usize>,
+    page_height: f32,
+) -> AnyElement {
     let width = c.layout.sidebar_width;
     let current = c.window.profile_id.clone();
     let order = &c.state.profile_order;
@@ -1817,7 +1823,7 @@ fn pages(c: &Chrome, position: f32, index: Option<usize>, page_height: f32) -> A
                 m.borrow().get(&slot_key).and_then(|entry| {
                     let valid = entry.key == snap_key
                         && entry.scale == c.ui.scale_bits
-                        && entry.epoch == c.ui.snapshot_epoch;
+                        && entry.epoch == window.scene_snapshot_epoch();
                     valid.then(|| {
                         (
                             entry.scale,
@@ -2129,7 +2135,7 @@ fn stray_gestures(window_key: String, swipe: SwipeHandler) -> AnyElement {
         .into_any_element()
 }
 
-pub fn docked_sidebar(c: &Chrome, rect: Rect) -> AnyElement {
+pub fn docked_sidebar(c: &Chrome, window: &Window, rect: Rect) -> AnyElement {
     drag::note_sidebar(c.window.id.as_str(), Some((rect.x, rect.w)));
     div()
         .id("sidebar")
@@ -2140,12 +2146,13 @@ pub fn docked_sidebar(c: &Chrome, rect: Rect) -> AnyElement {
         .w(px(rect.w))
         .h(px(rect.h))
         .on_drop(drag::sidebar_link_drop(c))
-        .child(sidebar_body(c))
+        .child(sidebar_body(c, window))
         .into_any_element()
 }
 
 pub fn floating_sidebar(
     c: &Chrome,
+    window: &Window,
     rect: Rect,
     keep_vibrancy_active: bool,
     window_controls: Vec<AnyElement>,
@@ -2169,7 +2176,7 @@ pub fn floating_sidebar(
             keep_active: keep_vibrancy_active,
             painted: painted_backdrop,
         },
-        sidebar_body(c),
+        sidebar_body(c, window),
     )
     .when(fades, |this| this.opacity(shown).opacity_group())
     .on_hover(move |hovered, window, cx| emit.send(Msg::PeekHover(*hovered), window, cx))

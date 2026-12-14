@@ -53,6 +53,15 @@ thread_local! {
 const ACTIVE_FOR: Duration = Duration::from_millis(1000);
 
 impl PaneParts {
+    #[cfg(test)]
+    pub(super) fn renders(&self, cx: &App) -> u64 {
+        self.slots
+            .borrow()
+            .values()
+            .map(|slot| slot.entity.read(cx).renders)
+            .sum()
+    }
+
     pub(super) fn note_activity(&self) {
         self.active.set(Some(crate::sidebar::motion_clock::now()));
     }

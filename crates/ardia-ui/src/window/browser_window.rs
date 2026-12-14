@@ -55,7 +55,7 @@ use crate::window::motion::{Curve, DOCK_SLIDE_MS, DockMove, Motion, dock_move};
 use crate::window::native_views::NativeViews;
 use crate::window::page_full_screen::entry_kind;
 use crate::window::page_overlays::{OverlayInput, PaneOverlayMsg, PaneOverlays, shows_empty_card};
-use crate::window::panes::{CardSpec, PaneSlot, SidebarSpec};
+use crate::window::panes::{CardSpec, PaneSlot, SidebarSpec, TabStripSpec};
 use crate::window::profile_pager::{PagerOutcome, ProfilePager, neighbour_backdrop};
 use crate::window::retiring_page::{RETIRING_SUFFIX, retiring_slot, retiring_swap, shows_retiring};
 
@@ -212,6 +212,7 @@ pub struct BrowserWindowView {
     cover_turns: crate::window::page_full_screen::CoverTurns,
     uncover_tick: Option<Task<()>>,
     sidebar_pane: PaneSlot<SidebarSpec>,
+    strip_pane: PaneSlot<TabStripSpec>,
     card_pane: PaneSlot<CardSpec>,
     overlay_state: OverlayState,
     pub(crate) pointer_exited: bool,
@@ -355,6 +356,15 @@ fn backdrop_frame(window: &Window, layout: Option<&ChromeLayout>) -> [f32; 4] {
 }
 
 impl BrowserWindowView {
+    #[cfg(test)]
+    pub(crate) fn pane_render_counts(&self, cx: &gpui::App) -> [(u64, u64); 3] {
+        [
+            self.sidebar_pane.render_counts(cx),
+            self.card_pane.render_counts(cx),
+            self.strip_pane.render_counts(cx),
+        ]
+    }
+
     pub fn new(
         host: Arc<dyn UiHost>,
         window_id: WindowId,
@@ -408,11 +418,13 @@ impl BrowserWindowView {
             cx.on_release(|this, cx| this.release(cx)),
             cx.observe_self(|this, cx| {
                 this.sidebar_pane.invalidate(cx);
+                this.strip_pane.invalidate(cx);
                 this.card_pane.invalidate(cx);
             }),
             cx.observe_global::<crate::chrome_slots::SlotsChanged>(|this, cx| {
                 this.sidebar_state = None;
                 this.sidebar_pane.invalidate(cx);
+                this.strip_pane.invalidate(cx);
                 this.card_pane.invalidate(cx);
                 cx.notify();
             }),
@@ -603,6 +615,7 @@ impl BrowserWindowView {
             cover_turns: Default::default(),
             uncover_tick: None,
             sidebar_pane: PaneSlot::new(crate::window::panes::draw_sidebar, cx),
+            strip_pane: PaneSlot::new(crate::window::panes::draw_tab_strip, cx),
             card_pane: PaneSlot::new(crate::window::panes::draw_card, cx),
             overlay_state: OverlayState::default(),
             pointer_exited: false,
@@ -1251,11 +1264,13 @@ impl BrowserWindowView {
             ardia_telemetry::counts::count("window_library_updates_kept_parts");
             self.sidebar_state = None;
             self.sidebar_pane.redraw_keeping_parts(cx);
+            self.strip_pane.redraw_keeping_parts(cx);
             self.card_pane.redraw_keeping_parts(cx);
         } else if tab_details_only {
             ardia_telemetry::counts::count("window_tab_updates_kept_rows");
             self.sidebar_state = None;
             self.sidebar_pane.redraw_keeping_parts(cx);
+            self.strip_pane.redraw_keeping_parts(cx);
             self.card_pane.invalidate(cx);
         } else {
             self.sidebar_state = None;
@@ -5872,7 +5887,7 @@ impl BrowserWindowView {
         }
         let mut ui = self.ui.clone().with_scale(window);
         ui.zoom_bubble = self.site.zoom_bubble;
-        ui.snapshot_epoch = window.scene_snapshot_epoch();
+        ui.snapshot_epoch = window.view_cache_epoch();
         ui.a11y_active = window.is_a11y_active();
         let kept = self.sidebar_state.clone().filter(|_| !layout.sidebar_field);
         let sections = match &kept {
@@ -6096,13 +6111,17 @@ impl BrowserWindowView {
             }
             view => view,
         };
-        let strip_rect = layout.strip.filter(|_| !root_replaced);
-        if root_replaced && let Some(rect) = layout.strip {
-            root_portal.push((
-                SlotId::TabStripRoot.as_str().into(),
-                tab_strip::tab_strip(&chrome.ink(), rect),
-            ));
-        }
+        let strip_view = layout.strip.and_then(|rect| {
+            self.strip_pane
+                .set_live(rect.contains(pointer.0, pointer.1));
+            let view = self.strip_pane.place(&chrome, &TabStripSpec { rect }, cx);
+            if root_replaced {
+                root_portal.push((SlotId::TabStripRoot.as_str().into(), view));
+                None
+            } else {
+                Some(view)
+            }
+        });
         self.publish_viewport_drawn_pages(&chrome, page, &natives);
         let dock_elements: Vec<AnyElement> = dock_plans
             .iter()
@@ -6179,9 +6198,7 @@ impl BrowserWindowView {
             .inset_0()
             .children(sidebar_view)
             .children(embedded)
-            .when_some(strip_rect, |this, rect| {
-                this.child(tab_strip::tab_strip(&chrome.ink(), rect))
-            })
+            .children(strip_view)
             .when(stock_shown, |this| {
                 this.children(docked_resize.map(&resize_handle))
                     .child(card_view)
@@ -6516,6 +6533,7 @@ impl BrowserWindowView {
             .when_some(layout.peek.filter(|_| !root_replaced), |this, rect| {
                 this.child(floating_sidebar(
                     &chrome,
+                    window,
                     rect,
                     self.holds_key_appearance(cx),
                     peek_controls,

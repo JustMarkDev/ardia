@@ -1,9 +1,9 @@
 use super::*;
 use crate::chrome_slots::{SlotId, compose, shown_for, shown_in};
 
-pub fn sidebar_body(c: &Chrome) -> AnyElement {
+pub fn sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
     compose(SlotId::SidebarRoot, c.window.id.as_str(), None, || {
-        native_sidebar_body(c)
+        native_sidebar_body(c, window)
     })
 }
 
@@ -82,6 +82,7 @@ pub(super) fn rows(
 
 pub(super) fn layout(
     c: &Chrome,
+    gpui_window: &Window,
     position: f32,
     index: Option<usize>,
     page_height: f32,
@@ -110,7 +111,10 @@ pub(super) fn layout(
     };
     let mut portal = Portal::new(compose(SlotId::SidebarLayout, window, None, stock))
         .named("sidebar.header", header(c))
-        .named("sidebar.pages", pages(c, position, index, page_height));
+        .named(
+            "sidebar.pages",
+            pages(c, gpui_window, position, index, page_height),
+        );
     if arc {
         portal = portal.named("sidebar.field", address_field(c));
     }
@@ -120,7 +124,7 @@ pub(super) fn layout(
     portal.into_any_element()
 }
 
-fn native_sidebar_body(c: &Chrome) -> AnyElement {
+fn native_sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
     let now = crate::sidebar::motion_clock::now();
     let arc = c.layout.sidebar_field;
     let index = paging_index(c);
@@ -166,11 +170,11 @@ fn native_sidebar_body(c: &Chrome) -> AnyElement {
             if shown_in(SlotId::SidebarLayout, c.window.id.as_str())
                 || crate::chrome_slots::inspection::inspecting(SlotId::SidebarLayout)
             {
-                this.child(slots::layout(c, position, index, page_height, arc))
+                this.child(slots::layout(c, window, position, index, page_height, arc))
             } else {
                 this.child(header(c))
                     .when(arc, |this| this.child(address_field(c)))
-                    .child(pages(c, position, index, page_height))
+                    .child(pages(c, window, position, index, page_height))
                     .children(footer(c, position))
             }
         })

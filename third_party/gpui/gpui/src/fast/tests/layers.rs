@@ -4613,7 +4613,7 @@ mod integration {
     }
 
     #[crate::test]
-    fn scroll_layer_preserves_dropped_render_image_atlas_tile_until_layer_unmounts(
+    fn retired_image_stays_in_cached_layer_without_repeated_scene_scans(
         cx: &mut crate::TestAppContext,
     ) {
         use crate::{
@@ -4730,6 +4730,13 @@ mod integration {
         );
 
         cx.update_window(handle, |_, window, cx| {
+            assert!(window.has_deferred_atlas_drops);
+            let scans = window.atlas_scene_scans;
+            for _ in 0..4 {
+                window.draw(cx).clear(cx);
+                assert!(window.has_image_atlas_entry(&probe));
+            }
+            assert_eq!(window.atlas_scene_scans, scans);
             entity.update(cx, |host, cx| {
                 host.show_scroll = false;
                 cx.notify();

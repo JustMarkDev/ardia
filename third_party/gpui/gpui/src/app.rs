@@ -1152,8 +1152,8 @@ pub struct App {
     pub(crate) loading_assets: FxHashMap<(TypeId, u64), Box<dyn Any>>,
     pub(crate) tracked_images: FxHashMap<u64, TrackedImage>,
     pub(crate) orphaned_images: FxHashMap<u64, SmallVec<[WindowId; 2]>>,
-    pub(crate) last_image_drops: u64,
-    pub(crate) last_render_image_drops: u64,
+    pub(crate) last_image_drops: usize,
+    pub(crate) last_render_image_drops: usize,
     asset_source: Arc<dyn AssetSource>,
     pub(crate) svg_renderer: SvgRenderer,
     http_client: Arc<dyn HttpClient>,
@@ -1307,8 +1307,8 @@ impl App {
                 loading_assets: Default::default(),
                 tracked_images: Default::default(),
                 orphaned_images: Default::default(),
-                last_image_drops: crate::platform::image_drop_count(),
-                last_render_image_drops: crate::assets::render_image_drop_count(),
+                last_image_drops: crate::assets::IMAGE_DROPS.count(),
+                last_render_image_drops: crate::assets::RENDER_IMAGE_DROPS.count(),
                 asset_source,
                 http_client,
                 globals_by_type: Default::default(),
@@ -3650,12 +3650,7 @@ impl App {
     }
 
     pub(crate) fn note_dropped_images(&mut self) {
-        let image_drops = crate::platform::image_drop_count();
-        if image_drops == self.last_image_drops {
-            return;
-        }
-        self.last_image_drops = image_drops;
-        for (&asset_hash, entry) in &mut self.tracked_images {
+        let mut check = |asset_hash, entry: &mut TrackedImage| {
             entry.owners.retain(|weak| weak.strong_count() > 0);
             if entry.owners.is_empty() && !self.orphaned_images.contains_key(&asset_hash) {
                 entry
@@ -3663,6 +3658,20 @@ impl App {
                     .retain(|window| self.windows.contains_key(*window));
                 self.orphaned_images
                     .insert(asset_hash, entry.windows.clone());
+            }
+        };
+        match crate::assets::IMAGE_DROPS.since(&mut self.last_image_drops) {
+            Some(hashes) => {
+                for hash in hashes {
+                    if let Some(entry) = self.tracked_images.get_mut(&hash) {
+                        check(hash, entry);
+                    }
+                }
+            }
+            None => {
+                for (&hash, entry) in &mut self.tracked_images {
+                    check(hash, entry);
+                }
             }
         }
     }
@@ -3685,20 +3694,15 @@ impl App {
                 }
             });
         }
-        let render_drops = crate::assets::render_image_drop_count();
-        let sweep_all = render_drops != self.last_render_image_drops;
-        if sweep_all {
-            self.last_render_image_drops = render_drops;
-        }
-        for window in self.windows.values_mut().flatten() {
-            if sweep_all {
-                window.sweep_unused_atlas_images();
+        let dropped = crate::assets::RENDER_IMAGE_DROPS.since(&mut self.last_render_image_drops);
+        if !dropped.as_ref().is_some_and(|ids| ids.is_empty()) {
+            for window in self.windows.values_mut().flatten() {
+                window.note_atlas_drops(dropped.as_deref());
             }
         }
-        if let Some(window) = current_window
-            && (sweep_all || window.has_deferred_atlas_drops)
-        {
-            window.sweep_unused_atlas_images();
+        if let Some(window) = current_window {
+            window.note_atlas_drops(dropped.as_deref());
+            window.sweep_pending_atlas_images();
         }
     }
 

@@ -1596,6 +1596,14 @@ enum InputModality {
     Touch,
 }
 
+#[derive(Default)]
+struct AtlasSweep {
+    live_tiles: FxHashSet<(crate::AtlasTextureId, u32)>,
+    visited_scenes: FxHashSet<*const crate::Scene>,
+    layer_count: usize,
+    skipped_draws: u8,
+}
+
 struct UploadedAtlasEntry {
     image: std::sync::Weak<RenderImage>,
     tiles: SmallVec<[(crate::AtlasKey, crate::AtlasTextureId, crate::TileId); 2]>,
@@ -1632,7 +1640,11 @@ pub struct Window {
     last_window_bounds: WindowBounds,
     pub(crate) sprite_atlas: Arc<dyn PlatformAtlas>,
     uploaded_images: FxHashMap<crate::ImageId, UploadedAtlasEntry>,
+    pending_atlas_sweep: bool,
     pub(crate) has_deferred_atlas_drops: bool,
+    atlas_sweep: AtlasSweep,
+    #[cfg(test)]
+    pub(crate) atlas_scene_scans: usize,
     pub(crate) text_system: Rc<WindowTextSystem>,
     text_rendering_mode: Rc<Cell<TextRenderingMode>>,
     rem_size: Pixels,
@@ -2963,7 +2975,11 @@ impl Window {
             last_window_bounds: window_bounds,
             sprite_atlas,
             uploaded_images: FxHashMap::default(),
+            pending_atlas_sweep: false,
             has_deferred_atlas_drops: false,
+            atlas_sweep: AtlasSweep::default(),
+            #[cfg(test)]
+            atlas_scene_scans: 0,
             text_system,
             text_rendering_mode: cx.text_rendering_mode.clone(),
             rem_size: px(16.),
@@ -6449,6 +6465,14 @@ impl Window {
     }
 
     #[allow(missing_docs)]
+    pub fn view_cache_epoch(&self) -> (u64, u64) {
+        (
+            self.force_render_epoch,
+            self.sprite_atlas.full_clear_generation(),
+        )
+    }
+
+    #[allow(missing_docs)]
     pub fn scene_snapshot_epoch(&self) -> (u64, u64) {
         (
             self.force_render_epoch,
@@ -8006,7 +8030,32 @@ impl Window {
         }
     }
 
+    pub(crate) fn note_atlas_drops(&mut self, dropped: Option<&[crate::ImageId]>) {
+        if !self.pending_atlas_sweep && !self.uploaded_images.is_empty() {
+            self.pending_atlas_sweep = dropped
+                .is_none_or(|ids| ids.iter().any(|id| self.uploaded_images.contains_key(id)));
+        }
+    }
+
+    pub(crate) fn sweep_pending_atlas_images(&mut self) {
+        if !self.pending_atlas_sweep {
+            if !self.has_deferred_atlas_drops {
+                return;
+            }
+            if self.atlas_sweep.layer_count == self.fast_layers.layers.len()
+                && self.atlas_sweep.skipped_draws < 15
+            {
+                self.atlas_sweep.skipped_draws += 1;
+                return;
+            }
+        }
+        self.sweep_unused_atlas_images();
+    }
+
     pub(crate) fn sweep_unused_atlas_images(&mut self) {
+        self.pending_atlas_sweep = false;
+        self.atlas_sweep.skipped_draws = 0;
+        self.atlas_sweep.layer_count = self.fast_layers.layers.len();
         if self.uploaded_images.is_empty() {
             self.has_deferred_atlas_drops = false;
             return;
@@ -8019,13 +8068,19 @@ impl Window {
             self.has_deferred_atlas_drops = false;
             return;
         }
-        let mut live_tiles: FxHashSet<(crate::AtlasTextureId, u32)> = FxHashSet::default();
-        let mut visited_scenes: FxHashSet<*const crate::Scene> = FxHashSet::default();
+        #[cfg(test)]
+        {
+            self.atlas_scene_scans += 1;
+        }
+        let live_tiles = &mut self.atlas_sweep.live_tiles;
+        let visited_scenes = &mut self.atlas_sweep.visited_scenes;
+        live_tiles.clear();
+        visited_scenes.clear();
         self.rendered_frame
             .scene
-            .collect_live_atlas_tiles(&mut live_tiles, &mut visited_scenes);
+            .collect_live_atlas_tiles(live_tiles, visited_scenes);
         self.fast_layers
-            .collect_live_atlas_tiles(&mut live_tiles, &mut visited_scenes);
+            .collect_live_atlas_tiles(live_tiles, visited_scenes);
         let mut deferred = false;
         self.uploaded_images.retain(|_, entry| {
             if entry.image.strong_count() > 0 {
@@ -8049,7 +8104,9 @@ impl Window {
 
     /// Removes an image from the sprite atlas.
     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
-        self.uploaded_images.remove(&data.id);
+        if self.uploaded_images.remove(&data.id).is_some() {
+            self.force_render_epoch = self.force_render_epoch.wrapping_add(1);
+        }
         let accepts_half_floats = self.sprite_atlas.accepts_half_float_images();
         for frame_index in 0..data.frame_count() {
             let params = image_atlas_params(&data, frame_index, accepts_half_floats);

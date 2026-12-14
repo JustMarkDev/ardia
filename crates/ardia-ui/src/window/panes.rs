@@ -178,7 +178,7 @@ impl ChromeProps {
     ) -> R {
         let mut ui = self.source.ui.clone();
         ui.scale_bits = window.scale_factor().to_bits();
-        ui.snapshot_epoch = window.scene_snapshot_epoch();
+        ui.snapshot_epoch = window.view_cache_epoch();
         ui.a11y_active = window.is_a11y_active();
         let chrome = Chrome {
             drag_source: std::cell::OnceCell::from(Rc::clone(&self.source)),
@@ -330,6 +330,11 @@ pub struct PaneSlot<S: PaneSpec> {
 }
 
 impl<S: PaneSpec> PaneSlot<S> {
+    #[cfg(test)]
+    pub(super) fn render_counts(&self, cx: &App) -> (u64, u64) {
+        (self.entity.read(cx).renders, self.parts.renders(cx))
+    }
+
     pub fn new<V: 'static>(
         draw: fn(&Chrome, &S, &mut Window, &mut App) -> AnyElement,
         cx: &mut Context<V>,
@@ -485,8 +490,22 @@ pub struct SidebarSpec {
     pub rect: Rect,
 }
 
-pub fn draw_sidebar(c: &Chrome, spec: &SidebarSpec, _: &mut Window, _: &mut App) -> AnyElement {
-    crate::sidebar::docked_sidebar(c, spec.rect)
+pub fn draw_sidebar(
+    c: &Chrome,
+    spec: &SidebarSpec,
+    window: &mut Window,
+    _: &mut App,
+) -> AnyElement {
+    crate::sidebar::docked_sidebar(c, window, spec.rect)
+}
+
+#[derive(Clone, PartialEq)]
+pub struct TabStripSpec {
+    pub rect: Rect,
+}
+
+pub fn draw_tab_strip(c: &Chrome, spec: &TabStripSpec, _: &mut Window, _: &mut App) -> AnyElement {
+    crate::sidebar::tab_strip::tab_strip(&c.ink(), spec.rect)
 }
 
 #[derive(Clone, PartialEq)]

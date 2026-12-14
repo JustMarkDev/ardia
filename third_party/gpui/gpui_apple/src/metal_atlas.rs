@@ -247,6 +247,10 @@ impl PlatformAtlas for MetalAtlas {
     fn eviction_generation(&self) -> u64 {
         self.0.lock().eviction_generation()
     }
+
+    fn full_clear_generation(&self) -> u64 {
+        self.0.lock().full_clear_generation()
+    }
 }
 
 impl MetalAtlasTextures {

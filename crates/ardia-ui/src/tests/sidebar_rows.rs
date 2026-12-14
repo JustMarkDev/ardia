@@ -438,6 +438,59 @@ fn tile_letters_save_cleaned_from_sidebar_and_top_strip(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn retired_image_evicts_only_its_tile_and_keeps_panes_and_parts(cx: &mut TestAppContext) {
+    use gpui::{AppContext, Styled};
+
+    for horizontal in [false, true] {
+        let (b, _) = H::open_hosts(cx, ["first", "second", "third"]);
+        if horizontal {
+            b.keys(cx, "shift-cmd-s");
+            assert!(b.shown(cx, "tab-strip"));
+        }
+        b.settle_rows(cx);
+        let raster = || RenderImage::new([image::Frame::new(image::RgbaImage::new(2, 2))]);
+        let image = Arc::new(raster());
+        let mut probe = raster();
+        probe.id = image.id;
+        b.visual(cx).draw(
+            Point::default(),
+            gpui::size(px(16.), px(16.)).map(gpui::AvailableSpace::Definite),
+            |_, _| gpui::img(Arc::clone(&image)).size(px(16.)),
+        );
+        let root = b.handle.entity(cx).unwrap();
+        let draw = |cx: &mut TestAppContext| {
+            cx.update_window(b.handle.into(), |_, window, cx| {
+                window.invalidate_view_cache(root.entity_id());
+                window.draw(cx).clear(cx);
+                (
+                    root.read(cx).pane_render_counts(cx),
+                    window.scene_snapshot_epoch(),
+                    window.has_image_atlas_entry(&probe),
+                )
+            })
+            .unwrap()
+        };
+        for _ in 0..4 {
+            draw(cx);
+        }
+        let (warm, epoch, present) = draw(cx);
+        assert!(present);
+        assert!(warm[1].0 > 0);
+        if horizontal {
+            assert!(warm[2].0 > 0);
+        } else {
+            assert!(warm[0].0 > 0 && warm[0].1 > 0);
+        }
+        drop(image);
+        let (evicting, changed, present) = draw(cx);
+        assert!(!present);
+        assert_ne!(epoch, changed);
+        assert_eq!(warm, evicting);
+        assert_eq!(draw(cx).0, warm);
+    }
+}
+
+#[gpui::test]
 fn colourful_tile_asks_for_backdrop_and_retired_backdrop_leaves_atlas(cx: &mut TestAppContext) {
     let (b, [colourful, plain]) =
         H::open_tabs(cx, ["https://www.google.com/", "https://github.com/"]);
