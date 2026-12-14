@@ -2,7 +2,7 @@ import ArdiaCoreKit
 import ArdiaShell
 import Foundation
 
-public nonisolated final class LiveOmnibox: OmniboxServices {
+public nonisolated final class LiveOmnibox: OmniboxServices, SpaceIdleSource {
   private let runtime: CoreRuntime
 
   public init(runtime: CoreRuntime) {
@@ -73,7 +73,11 @@ public nonisolated final class LiveOmnibox: OmniboxServices {
   static let searchedRows: UInt32 = 400
 
   public func idle(limit: Int) async -> OmniboxIdle {
-    var idle = runtime.syncView.map { Self.idle(from: $0, limit: limit) } ?? .empty
+    await idle(limit: limit, space: nil)
+  }
+
+  public func idle(limit: Int, space: String?) async -> OmniboxIdle {
+    var idle = runtime.syncView.map { Self.idle(from: $0, limit: limit, space: space) } ?? .empty
     idle.recentSearches = await recentSearches()
     return idle
   }
@@ -87,9 +91,9 @@ public nonisolated final class LiveOmnibox: OmniboxServices {
     SearchHistoryQuery.recent(await searchedVisits())
   }
 
-  nonisolated static func idle(from view: SyncView, limit: Int) -> OmniboxIdle {
+  nonisolated static func idle(from view: SyncView, limit: Int, space: String? = nil) -> OmniboxIdle {
     let limit = max(0, min(limit, 64))
-    let profile = view.profiles.first(where: \.isDefault) ?? view.profiles.first
+    let profile = space.flatMap { space in view.profiles.first { $0.syncId == space } } ?? view.profiles.first(where: \.isDefault) ?? view.profiles.first
     let macTabs =
       profile?.deviceTabs
       .filter { $0.kind == .mac }

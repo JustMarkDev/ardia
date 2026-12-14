@@ -40,6 +40,10 @@ extension SpaceDirectory {
   }
 }
 
+public nonisolated protocol SpaceIdleSource: AnyObject, Sendable {
+  func idle(limit: Int, space: String?) async -> OmniboxIdle
+}
+
 nonisolated extension EnvironmentValues {
   @Entry public var spaceDirectory: (any SpaceDirectory)?
 }

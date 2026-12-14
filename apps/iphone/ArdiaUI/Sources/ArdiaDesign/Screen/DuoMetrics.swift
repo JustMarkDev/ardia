@@ -107,7 +107,12 @@ nonisolated public enum DuoMetrics {
 
   public static func splitCardFrame(width: CGFloat, insets: EdgeInsets, fold: ScreenLayout.Fold) -> CGRect {
     let y = cardTop(safeTop: insets.top)
-    return CGRect(x: cardInset, y: y, width: width - cardInset * 2, height: max(fold.top - y - cardInset, cardMinHeight))
+    return CGRect(
+      x: cardInset + insets.leading,
+      y: y,
+      width: max(width - cardInset * 2 - insets.leading - insets.trailing, 0),
+      height: max(fold.top - y - cardInset, cardMinHeight)
+    )
   }
 
   public static func toolbarFrame(card: CGRect) -> CGRect {

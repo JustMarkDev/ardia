@@ -17,6 +17,8 @@ struct DuoSidebar: View {
   @Environment(\.colorScheme) private var scheme
   @Environment(\.glassClarity) private var clarity
   @State private var pins: [OmniboxPin] = []
+  @State private var loadedPinsSpaceID: String?
+  @State private var chosenIncognito: Bool?
   @State private var sidebar = DuoSidebarState.shared
 
   private let session = WebSession.shared
@@ -28,7 +30,7 @@ struct DuoSidebar: View {
         .padding(.horizontal, DuoMetrics.sidebarPadding)
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
-          if variant == .overlay, !incognito, !pins.isEmpty {
+          if variant == .overlay, !incognito, !visiblePins.isEmpty {
             tiles
           }
           Text("Today")
@@ -59,6 +61,17 @@ struct DuoSidebar: View {
     .accessibilityElement(children: .contain)
     .accessibilityLabel(variant == .overlay ? "Sidebar" : "Tabs")
     .task(id: PinsLoad(spaceID: spaces?.currentSpaceID, opening: sidebar.openings)) { await loadPins() }
+    .onChange(of: sidebar.openings) { resetIncognito() }
+    .onChange(of: model.selectedTab?.id) { resetIncognito() }
+  }
+
+  private var visiblePins: [OmniboxPin] {
+    loadedPinsSpaceID == spaces?.currentSpaceID ? pins : []
+  }
+
+  private func resetIncognito() {
+    chosenIncognito = nil
+    model.isIncognito = incognito
   }
 
   private struct PinsLoad: Hashable {
@@ -66,7 +79,9 @@ struct DuoSidebar: View {
     var opening: Int
   }
 
-  private var incognito: Bool { model.selectedTab?.isPrivate ?? model.isIncognito }
+  private var incognito: Bool {
+    DuoSidebarList.incognito(chosen: chosenIncognito, selected: model.selectedTab, fallback: model.isIncognito)
+  }
 
   private var selectedPage: PageState? {
     guard let selected = model.selectedTab, selected.hasPage else { return nil }
@@ -82,6 +97,7 @@ struct DuoSidebar: View {
     HStack(spacing: DuoMetrics.sidebarHeaderGap) {
       spaceTitle
         .frame(maxWidth: .infinity, alignment: .leading)
+      incognitoSwitch
       moreMenu
       if variant == .overlay {
         Button("Hide Sidebar", systemImage: "sidebar.left", action: close)
@@ -153,6 +169,24 @@ struct DuoSidebar: View {
     .foregroundStyle(.primary)
   }
 
+  private var incognitoSwitch: some View {
+    let on = incognito
+    return Button {
+      model.haptics.play(.selection)
+      chosenIncognito = !on
+      model.isIncognito = !on
+    } label: {
+      IncognitoEyes(isOpen: on, size: DuoMetrics.sidebarRowIcon)
+        .foregroundStyle(.primary)
+        .frame(width: DuoMetrics.hitTarget, height: DuoMetrics.hitTarget)
+        .contentShape(.rect)
+    }
+    .buttonStyle(.ardiaGlyphOnGlass)
+    .accessibilityLabel("Incognito")
+    .accessibilityHint(on ? "Shows your tabs." : "Shows your Incognito tabs.")
+    .accessibilityAddTraits(on ? [.isToggle, .isSelected] : .isToggle)
+  }
+
   private var moreMenu: some View {
     Menu {
       Button("History", systemImage: "clock") { present(.library(.history)) }
@@ -172,8 +206,9 @@ struct DuoSidebar: View {
   }
 
   private var tiles: some View {
-    let rows = stride(from: 0, to: pins.count, by: DuoMetrics.sidebarTilesPerRow).map {
-      Array(pins[$0..<min($0 + DuoMetrics.sidebarTilesPerRow, pins.count)])
+    let shown = visiblePins
+    let rows = stride(from: 0, to: shown.count, by: DuoMetrics.sidebarTilesPerRow).map {
+      Array(shown[$0..<min($0 + DuoMetrics.sidebarTilesPerRow, shown.count)])
     }
     return VStack(spacing: DuoMetrics.sidebarTileGap) {
       ForEach(rows, id: \.first?.id) { row in
@@ -322,10 +357,15 @@ struct DuoSidebar: View {
   }
 
   private func loadPins() async {
+    let targetSpaceID = spaces?.currentSpaceID
+    if loadedPinsSpaceID != targetSpaceID {
+      pins = []
+    }
     guard let omnibox = model.core.omnibox else { return }
-    let idle = await omnibox.idle(limit: DuoMetrics.sidebarPinLimit)
+    let idle = await DuoSidebarList.idle(from: omnibox, space: targetSpaceID, limit: DuoMetrics.sidebarPinLimit)
     guard !Task.isCancelled else { return }
     pins = idle.pins
+    loadedPinsSpaceID = targetSpaceID
   }
 }
 #endif

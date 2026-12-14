@@ -26,6 +26,17 @@ public final class DuoSidebarState {
   }
 }
 
+nonisolated public enum DuoSidebarList {
+  public static func incognito(chosen: Bool?, selected: CoreTab?, fallback: Bool) -> Bool {
+    chosen ?? selected?.isPrivate ?? fallback
+  }
+
+  public static func idle(from omnibox: any OmniboxServices, space: String?, limit: Int) async -> OmniboxIdle {
+    if let scoped = omnibox as? any SpaceIdleSource { return await scoped.idle(limit: limit, space: space) }
+    return await omnibox.idle(limit: limit)
+  }
+}
+
 nonisolated public enum DuoTabTitle {
   public static let newTab = "New Tab"
 

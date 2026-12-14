@@ -20,9 +20,34 @@ struct PinnedTabsTests {
 
   @Test func `a pinned tile falls back to an open tab at its address`() {
     let pinned = PinnedTabs()
-    let mail = PinnedLink(key: "mail", url: "https://WWW.icloud.com/mail#inbox")
+    let mail = PinnedLink(key: "mail", url: "https://WWW.icloud.com/mail")
     #expect(pinned.tab(for: mail, in: snapshot([tab("t1", "https://www.icloud.com/mail")])) == "t1")
+    #expect(pinned.tab(for: mail, in: snapshot([tab("t1", "https://www.icloud.com/mail#inbox")])) == "t1")
     #expect(pinned.tab(for: mail, in: snapshot([tab("t1", "https://www.icloud.com/calendar")])) == nil)
+  }
+
+  @Test func `hash routed pins only fall back to a tab on the same route`() {
+    let pinned = PinnedTabs()
+    let inbox = PinnedLink(key: "inbox", url: "https://mail.example.com/#/inbox")
+    let calendar = PinnedLink(key: "calendar", url: "https://mail.example.com/#/calendar")
+    let open = snapshot([tab("t1", "https://mail.example.com/#/calendar"), tab("t2", "https://mail.example.com/#/inbox")])
+    #expect(pinned.tab(for: inbox, in: open) == "t2")
+    #expect(pinned.tab(for: calendar, in: open) == "t1")
+    #expect(pinned.tab(for: inbox, in: snapshot([tab("t1", "https://mail.example.com/")])) == nil)
+  }
+
+  @Test func `a pin moved to a new address drops the tab it opened at the old one`() {
+    var pinned = PinnedTabs()
+    let before = PinnedLink(key: "p", url: "https://a.example.com/")
+    pinned.remember(before, tab: "t1")
+    let open = snapshot([tab("t1", "https://a.example.com/home"), tab("t2", "https://b.example.com/")])
+    #expect(pinned.tab(for: before, in: open) == "t1")
+    let after = PinnedLink(key: "p", url: "https://b.example.com/")
+    #expect(pinned.tab(for: after, in: open) == "t2")
+    #expect(pinned.tab(for: after, in: snapshot([tab("t1", "https://a.example.com/home")])) == nil)
+    let routed = PinnedLink(key: "p", url: "https://b.example.com/#/next")
+    pinned.remember(after, tab: "t2")
+    #expect(pinned.tab(for: routed, in: snapshot([tab("t2", "https://b.example.com/")])) == nil)
   }
 
   @Test func `a closed tab is not reused and incognito tabs are never matched`() {
@@ -44,9 +69,11 @@ struct PinnedTabsTests {
     #expect(pinned.tab(for: second, in: open) == nil)
   }
 
-  @Test func `addresses compare without case, fragment or a missing path`() {
+  @Test func `addresses compare without case or a missing path and keep their fragment unless asked`() {
     #expect(PinnedTabs.addressKey("HTTPS://Example.COM") == "https://example.com/")
-    #expect(PinnedTabs.addressKey("https://example.com/a#b") == "https://example.com/a")
+    #expect(PinnedTabs.addressKey("https://example.com/a#b") == "https://example.com/a#b")
+    #expect(PinnedTabs.addressKey("https://example.com/a#b", keepingFragment: false) == "https://example.com/a")
+    #expect(PinnedTabs.addressKey("https://example.com/a#") == "https://example.com/a")
     #expect(PinnedTabs.addressKey("https://example.com/a?b=1") == "https://example.com/a?b=1")
   }
 

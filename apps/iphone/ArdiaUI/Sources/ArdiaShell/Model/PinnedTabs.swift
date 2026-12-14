@@ -15,24 +15,35 @@ nonisolated public struct PinnedLink: Hashable, Sendable {
 }
 
 nonisolated public struct PinnedTabs: Hashable, Sendable {
-  private var opened: [String: String] = [:]
+  private struct Opened: Hashable, Sendable {
+    var address: String
+    var tab: String
+  }
+
+  private var opened: [String: Opened] = [:]
 
   public init() {}
 
   public func tab(for link: PinnedLink, in snapshot: CoreTabsSnapshot) -> String? {
     let open = snapshot.tabs.filter { !$0.isPrivate }
-    if let id = opened[link.key], open.contains(where: { $0.id == id }) { return id }
-    let wanted = Self.addressKey(link.url)
-    return open.first { Self.addressKey($0.url) == wanted }?.id
+    if let remembered = opened[link.key], remembered.address == Self.addressKey(link.url), open.contains(where: { $0.id == remembered.tab }) {
+      return remembered.tab
+    }
+    return open.first { Self.matches(pin: link.url, tab: $0.url) }?.id
   }
 
   public mutating func remember(_ link: PinnedLink, tab id: String) {
-    opened[link.key] = id
+    opened[link.key] = Opened(address: Self.addressKey(link.url), tab: id)
   }
 
-  public static func addressKey(_ url: String) -> String {
+  public static func matches(pin: String, tab: String) -> Bool {
+    let routed = URLComponents(string: pin)?.fragment.map { !$0.isEmpty } ?? false
+    return addressKey(tab, keepingFragment: routed) == addressKey(pin, keepingFragment: routed)
+  }
+
+  public static func addressKey(_ url: String, keepingFragment: Bool = true) -> String {
     guard var components = URLComponents(string: url) else { return url }
-    components.fragment = nil
+    if !keepingFragment || components.fragment?.isEmpty == true { components.fragment = nil }
     components.scheme = components.scheme?.lowercased()
     components.host = components.host?.lowercased()
     if components.path.isEmpty { components.path = "/" }

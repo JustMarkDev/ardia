@@ -96,6 +96,18 @@ struct DuoMetricsTests {
     #expect(DuoMetrics.splitPanelFrame(screen: screen, fold: .init(top: 990, bottom: 1000)).height == 0)
   }
 
+  @Test func `half open with side insets, the card keeps the toolbar clear of the status bar icons on both sides`() {
+    let fold = ScreenLayout.Fold(top: 465.5, bottom: 485.5)
+    let lopsided = EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 84)
+    let card = DuoMetrics.splitCardFrame(width: 669, insets: lopsided, fold: fold)
+    #expect(card == CGRect(x: 11, y: 63, width: 563, height: 391.5))
+    #expect(card.maxX == 669 - lopsided.trailing - DuoMetrics.cardInset)
+    #expect(DuoMetrics.toolbarFrame(card: card).maxX == card.maxX)
+    let even = EdgeInsets(top: 0, leading: 59, bottom: 21, trailing: 59)
+    #expect(DuoMetrics.splitCardFrame(width: 951, insets: even, fold: fold) == CGRect(x: 70, y: 33, width: 811, height: 421.5))
+    #expect(DuoMetrics.splitCardFrame(width: 100, insets: even, fold: fold).width == 0)
+  }
+
   @Test func `with Page Border on, an 11 inch iPad Pro on its side gets today's card`() {
     let (screen, insets) = Self.iPadPro11
     let card = DuoMetrics.wideCardFrame(screen: screen, insets: insets, bordered: true)

@@ -14,6 +14,7 @@ struct DuoBrowsing: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var sidebar = DuoSidebarState.shared
+  @State private var liveOwner = UUID()
   private let session = WebSession.shared
 
   var body: some View {
@@ -47,6 +48,9 @@ struct DuoBrowsing: View {
           overlay(frame: DuoMetrics.sidebarFrame(screen: screen, insets: insets), screen: screen)
         }
         summary(screen: screen, insets: insets)
+        if let shownTab {
+          DuoHandoff(core: shownTab, session: session)
+        }
       }
       .animation(.smooth(duration: 0.5), value: shownPage?.state.summary == nil)
       .frame(width: screen.width, height: screen.height, alignment: .topLeading)
@@ -60,7 +64,7 @@ struct DuoBrowsing: View {
     }
     .onChange(of: model.tabs, initial: true) { _, tabs in session.sync(with: tabs) }
     .onChange(of: model.selectedTab?.id, initial: true) { _, _ in
-      if let selected = model.selectedTab, selected.hasPage { _ = session.show(selected) }
+      if let selected = model.selectedTab, selected.hasPage { _ = session.show(selected, owner: liveOwner) }
     }
     .onChange(of: model.shell.search != nil) { _, searching in
       if searching { show(false) }
@@ -69,6 +73,10 @@ struct DuoBrowsing: View {
     .onChange(of: scenePhase) { _, phase in
       if phase == .background { session.sceneDidEnterBackground() }
     }
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+      session.didReceiveMemoryWarning()
+    }
+    .onDisappear { session.parkLive(owner: liveOwner) }
   }
 
   private var incognito: Bool { model.selectedTab?.isPrivate ?? model.isIncognito }
@@ -132,6 +140,29 @@ struct DuoBrowsing: View {
       .opacity(shown ? 1 : 0)
       .allowsHitTesting(shown)
       .accessibilityHidden(!shown)
+  }
+}
+
+private struct DuoHandoff: View {
+  let core: CoreTab
+  let session: WebSession
+
+  var body: some View {
+    let page = session.existingTab(core.id)?.state
+    let webpage = page.flatMap { HandoffRules.webpage($0.shareableURL, isPrivate: $0.isPrivate) }
+    Color.clear
+      .frame(width: 0, height: 0)
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
+      .userActivity(NSUserActivityTypeBrowsingWeb, isActive: webpage != nil) { activity in
+        activity.webpageURL = webpage
+        activity.title = page?.title
+        activity.targetContentIdentifier = core.id
+        activity.isEligibleForHandoff = true
+        activity.isEligibleForSearch = false
+        activity.isEligibleForPrediction = false
+        activity.isEligibleForPublicIndexing = false
+      }
   }
 }
 
