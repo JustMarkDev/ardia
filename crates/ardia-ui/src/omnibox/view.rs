@@ -98,6 +98,8 @@ pub const ROW_GAP_Y: f32 = 2.0;
 const ROW_PITCH: f32 = ROW_HEIGHT + 2.0 * ROW_GAP_Y;
 pub const ROW_RADIUS: f32 = 8.0;
 pub const ROW_PAD_X: f32 = 13.0;
+const SELECTION_WIDTH: f32 = 3.0;
+const SELECTION_HEIGHT: f32 = 18.0;
 pub const ROW_GAP: f32 = 11.0;
 pub const ROW_ICON: f32 = 13.0;
 pub const ROW_CALC_ICON: f32 = 14.0;
@@ -173,10 +175,6 @@ pub fn field_row_height(variant: Variant, compact: bool) -> f32 {
         Variant::Floating => PANEL_ROW,
         Variant::Panel => PANEL_ROW - 2.0 * toolbar::compact_lift(toolbar::row(compact)),
     }
-}
-
-fn selected_fill(c: &Chrome) -> Hsla {
-    hsla(c.look.theme.command_bar_selected())
 }
 
 fn incognito(c: &Chrome) -> bool {
@@ -582,7 +580,23 @@ fn suggestion_row(
         .gap(px(ROW_GAP))
         .flex()
         .items_center()
-        .when(selected, |this| this.bg(selected_fill(c)))
+        .when(selected, |this| {
+            let theme = &c.look.theme;
+            let fill = theme.command_bar_selected();
+            let row = fill.over(theme.roles.ntp_bar_solid);
+            let ink = ardia_theme::ink_on(&[row], theme.dark());
+            this.bg(hsla(fill)).child(
+                div()
+                    .debug_selector(|| "suggestion-selection".into())
+                    .absolute()
+                    .left(px((ROW_PAD_X - SELECTION_WIDTH) / 2.))
+                    .top(px((ROW_HEIGHT - SELECTION_HEIGHT) / 2.))
+                    .w(px(SELECTION_WIDTH))
+                    .h(px(SELECTION_HEIGHT))
+                    .rounded_full()
+                    .bg(hsla(ink)),
+            )
+        })
         .when(!selected, |this| {
             this.hover(move |style| style.bg(hover_fill))
         })

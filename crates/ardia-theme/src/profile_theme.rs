@@ -1326,17 +1326,17 @@ impl Theme {
         if given != tokens::roles(self.roles.dark).command_bar_selected {
             return given;
         }
-        match self.power_up_color {
-            Some(color) => color.with_alpha(
-                color.a
-                    * if self.roles.dark {
-                        tokens::COMMAND_BAR_POWER_UP_ALPHA_DARK
-                    } else {
-                        tokens::COMMAND_BAR_POWER_UP_ALPHA_LIGHT
-                    },
-            ),
-            None => given,
-        }
+        let Some(color) = self.power_up_color else {
+            return given;
+        };
+        let alpha = if self.roles.dark {
+            tokens::COMMAND_BAR_POWER_UP_ALPHA_DARK
+        } else {
+            tokens::COMMAND_BAR_POWER_UP_ALPHA_LIGHT
+        };
+        let tint = color.with_alpha(color.a * alpha);
+        let panel = [self.roles.ntp_bar_solid];
+        visible_selection(tint, ink_on(&panel, self.roles.dark), &panel)
     }
 
     pub fn treatment(&self) -> WindowTreatment {

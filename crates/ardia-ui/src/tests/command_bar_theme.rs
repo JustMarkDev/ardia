@@ -98,15 +98,19 @@ fn cases() -> Vec<Case> {
 
 fn open_with_results(case: Case, cx: &mut TestAppContext) -> Browser {
     let browser = Browser::open_with(cx, |host| seed(host, case));
+    show_results(&browser, "ardia", cx);
+    browser
+}
+
+fn show_results(browser: &Browser, query: &str, cx: &mut TestAppContext) {
     browser.redraw(cx);
     browser.keys(cx, "cmd-t");
-    browser.typed(cx, "ardia");
+    browser.typed(cx, query);
     for _ in 0..20 {
         cx.executor().advance_clock(FRAME);
         cx.run_until_parked();
         browser.redraw(cx);
     }
-    browser
 }
 
 fn close(browser: &Browser, cx: &mut TestAppContext) {
@@ -216,4 +220,58 @@ fn without_a_theme_file_the_command_bar_keeps_its_stock_panel(cx: &mut TestAppCo
         );
         close(&browser, cx);
     }
+}
+
+#[gpui::test]
+fn marker_contrasts_with_the_composited_selection(cx: &mut TestAppContext) {
+    let rgba = |color: Hsla| {
+        let c = color.to_rgb();
+        RgbaColor::new(c.r, c.g, c.b, c.a)
+    };
+    for (light, dark) in [("#FFFFFF", "#000000"), ("#00000020", "#FFFFFFE0")] {
+        let text = serde_json::json!({
+            "light": {"commandBarSelected": light, "ntpBarSolid": "#FFFFFF"},
+            "dark": {"commandBarSelected": dark, "ntpBarSolid": "#000000"}
+        });
+        let file = parse_theme_file("selection.json", &text.to_string());
+        assert!(file.problems.is_empty(), "{:?}", file.problems);
+        let _theme = base_theme_here(file.roles);
+        for case in cases() {
+            let browser = open_with_results(case, cx);
+            let panel = rgba(fill_of(&browser, cx, "command-panel"));
+            let fill = rgba(fill_of(&browser, cx, "suggestion-0"));
+            let (expected, background) = match case.appearance {
+                "dark" => (dark, "#000000"),
+                _ => (light, "#FFFFFF"),
+            };
+            assert_eq!(fill.to_hex(), expected, "{case:?}");
+            assert_eq!(panel.to_hex(), background, "{case:?}");
+            let row = fill.over(panel);
+            let marker = rgba(fill_of(&browser, cx, "suggestion-selection"));
+            assert!(
+                marker.over(row).contrast_ratio(row) >= 3.0,
+                "{case:?} {expected}"
+            );
+            close(&browser, cx);
+        }
+    }
+}
+
+#[gpui::test]
+fn the_selection_marker_follows_the_keyboard_without_moving_results(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    show_results(&browser, "example.com", cx);
+    let first = browser.bounds(cx, "suggestion-0").unwrap();
+    let next = browser.bounds(cx, "suggestion-1").unwrap();
+    let marker = |cx: &mut TestAppContext| browser.bounds(cx, "suggestion-selection").unwrap();
+    let start = marker(cx);
+    assert!(start.is_contained_within(&first));
+    browser.keys(cx, "down");
+    browser.redraw(cx);
+    assert!(marker(cx).is_contained_within(&next));
+    assert_eq!(browser.bounds(cx, "suggestion-0"), Some(first));
+    assert_eq!(browser.bounds(cx, "suggestion-1"), Some(next));
+    browser.keys(cx, "up");
+    browser.redraw(cx);
+    assert_eq!(marker(cx), start);
 }

@@ -155,7 +155,7 @@ fn a_full_theme_file_with_the_stock_ntp_bar_solid_still_paints_the_command_bar_w
 }
 
 #[test]
-fn without_a_theme_file_the_command_bar_keeps_the_stock_panel_and_the_profile_tint() {
+fn the_command_bar_keeps_the_stock_panel_and_visible_profile_tints() {
     let _here = base_theme_here(None);
     for (kind, theme) in every_theme_kind() {
         let stock = tokens::roles(theme.roles.dark);
@@ -171,7 +171,29 @@ fn without_a_theme_file_the_command_bar_keeps_the_stock_panel_and_the_profile_ti
             ),
             None => stock.command_bar_selected,
         };
-        assert_eq!(theme.command_bar_selected(), want, "{kind}");
+        let panel = [stock.ntp_bar_solid];
+        let selected = theme.command_bar_selected();
+        assert!(
+            selection_lightness_delta(selected, &panel) >= MIN_SELECTION_LIGHTNESS,
+            "{kind}"
+        );
+        if selection_lightness_delta(want, &panel) >= MIN_SELECTION_LIGHTNESS {
+            assert_eq!(selected, want, "{kind}");
+        }
+    }
+}
+
+#[test]
+fn a_profile_tint_that_matches_the_command_panel_still_shows_the_selected_row() {
+    let _here = base_theme_here(None);
+    for dark in [true, false] {
+        let mut theme = Theme::preset(ThemeFamily::Preset(ProfileColor::Plum), dark);
+        let panel = theme.roles.ntp_bar_solid;
+        theme.power_up_color = Some(panel);
+        assert!(
+            selection_lightness_delta(theme.command_bar_selected(), &[panel])
+                >= MIN_SELECTION_LIGHTNESS
+        );
     }
 }
 
