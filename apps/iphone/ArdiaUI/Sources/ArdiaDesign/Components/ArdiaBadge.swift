@@ -9,14 +9,31 @@ nonisolated public enum BadgeTone: String, CaseIterable, Sendable {
   public var fill: SchemeColor {
     switch self {
     case .neutral: SemanticColor.rest.scheme
-    case .accent: SemanticColor.accent.scheme
-    case .success: SemanticColor.success.scheme
-    case .destructive: SemanticColor.destructive.scheme
+    case .accent:
+      SchemeColor(
+        light: RGBA(ColorRoles.formAccent.light.rgb, alpha: 0.14),
+        dark: RGBA(ColorRoles.formAccent.dark.rgb, alpha: 0.22)
+      )
+    case .success:
+      SchemeColor(
+        light: RGBA(SemanticPalette.success.light.rgb, alpha: 0.14),
+        dark: RGBA(SemanticPalette.success.dark.rgb, alpha: 0.22)
+      )
+    case .destructive:
+      SchemeColor(
+        light: RGBA(ColorRoles.notSecure.light.rgb, alpha: 0.14),
+        dark: RGBA(ColorRoles.notSecure.dark.rgb, alpha: 0.22)
+      )
     }
   }
 
   public var ink: SchemeColor {
-    self == .neutral ? SemanticColor.text.scheme : SemanticPalette.onAccent
+    switch self {
+    case .neutral: SemanticColor.text.scheme
+    case .accent: SchemeColor(light: RGBA(hex: 0x0055CC), dark: RGBA(hex: 0x64B5FF))
+    case .success: SchemeColor(light: RGBA(hex: 0x146C2E), dark: RGBA(hex: 0x52E076))
+    case .destructive: SchemeColor(light: RGBA(hex: 0xBA1C1C), dark: RGBA(hex: 0xFF847E))
+    }
   }
 
   public var title: String {

@@ -41,7 +41,15 @@ nonisolated struct SemanticTokenTests {
 
   @Test func `body text pairs need full AA`() {
     let text = SemanticPair.all.filter { $0.floor == .text }.map(\.id)
-    #expect(text == ["primaryText", "secondaryText", "fieldText"])
+    #expect(text == ["primaryText", "secondaryText", "fieldText", "neutralBadge", "accentBadge", "successBadge", "destructiveBadge"])
+  }
+
+  @Test(arguments: [ColorScheme.light, .dark])
+  func `badge tones meet AA text contrast`(scheme: ColorScheme) {
+    for tone in BadgeTone.allCases {
+      let ratio = ContrastCheck.ratio(ink: tone.ink, on: tone.fill, over: SemanticColor.panel.scheme, scheme: scheme)
+      #expect(ratio >= ContrastFloor.text.rawValue, "\(tone.rawValue) badge is \(ratio) in \(scheme)")
+    }
   }
 
   @Test func `text roles step down and map to Dynamic Type styles`() {

@@ -110,5 +110,9 @@ nonisolated public struct SemanticPair: Hashable, Sendable, Identifiable {
     SemanticPair(id: "primaryAction", title: String(localized: "Primary action"), sample: String(localized: "Continue"), ink: SemanticPalette.onAccent, fill: SemanticColor.accent.scheme, floor: .largeText),
     SemanticPair(id: "destructiveAction", title: String(localized: "Destructive action"), sample: String(localized: "Delete"), ink: SemanticPalette.onAccent, fill: SemanticColor.destructive.scheme, floor: .largeText),
     SemanticPair(id: "link", title: String(localized: "Link"), sample: String(localized: "View details"), ink: SemanticColor.accent.scheme, fill: SemanticColor.panel.scheme, floor: .largeText),
+    SemanticPair(id: "neutralBadge", title: String(localized: "Neutral badge"), sample: BadgeTone.neutral.title, ink: BadgeTone.neutral.ink, fill: BadgeTone.neutral.fill, floor: .text),
+    SemanticPair(id: "accentBadge", title: String(localized: "Accent badge"), sample: BadgeTone.accent.title, ink: BadgeTone.accent.ink, fill: BadgeTone.accent.fill, floor: .text),
+    SemanticPair(id: "successBadge", title: String(localized: "Success badge"), sample: BadgeTone.success.title, ink: BadgeTone.success.ink, fill: BadgeTone.success.fill, floor: .text),
+    SemanticPair(id: "destructiveBadge", title: String(localized: "Destructive badge"), sample: BadgeTone.destructive.title, ink: BadgeTone.destructive.ink, fill: BadgeTone.destructive.fill, floor: .text),
   ]
 }
