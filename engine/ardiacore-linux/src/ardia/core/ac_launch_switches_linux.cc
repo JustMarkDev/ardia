@@ -29,8 +29,13 @@ namespace ardiacore {
 namespace {
 
 constexpr size_t kVersionFileLimit = 256;
+constexpr char kEnableFeaturesSwitch[] = "enable-features";
 constexpr char kDisableFeaturesSwitch[] = "disable-features";
 constexpr char kApprovalDebuggingFeature[] = "DevToolsAcceptDebuggingConnections";
+constexpr char kV8HighPriorityFeatures[] =
+    "V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
+    "V8ConcurrentMaglevHighPriorityThreads,"
+    "V8ConcurrentMarkingHighPriorityThreads";
 constexpr size_t kVersionLimit = 64;
 
 LinuxPackageInfo& PackageStorage() {
@@ -302,6 +307,17 @@ void CaptureLinuxLaunchArgs() {
   }
 }
 
+std::string_view FeatureName(std::string_view list, std::string_view entry) {
+  const std::string_view delimiters = list == kEnableFeaturesSwitch
+                                          ? ":<"
+                                          : (list == kDisableFeaturesSwitch ? "<" : "");
+  if (delimiters.empty()) {
+    return entry;
+  }
+  const size_t cut = entry.find_first_of(delimiters);
+  return cut == std::string_view::npos ? entry : entry.substr(0, cut);
+}
+
 void MergeLinuxFeatures(base::CommandLine* command_line,
                         std::string_view list,
                         std::string_view features) {
@@ -310,7 +326,11 @@ void MergeLinuxFeatures(base::CommandLine* command_line,
                         base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
   for (std::string& feature : base::SplitString(
            features, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
-    if (std::find(merged.begin(), merged.end(), feature) == merged.end()) {
+    const std::string_view name = FeatureName(list, feature);
+    const bool present = std::any_of(
+        merged.begin(), merged.end(),
+        [list, name](const std::string& existing) { return FeatureName(list, existing) == name; });
+    if (!present) {
       merged.push_back(std::move(feature));
     }
   }
@@ -403,6 +423,7 @@ void InitializeLinuxLaunchConfig() {
       command->AppendSwitchNative("ardia-hyprland-runtime-dir", *runtime);
     }
   }
+  MergeLinuxFeatures(command, kEnableFeaturesSwitch, kV8HighPriorityFeatures);
   MergeLinuxFeatures(command, kDisableFeaturesSwitch, kApprovalDebuggingFeature);
   const bool isolated = command->HasSwitch(switches::kUserDataDir);
   ReadPackage(*environment, isolated);

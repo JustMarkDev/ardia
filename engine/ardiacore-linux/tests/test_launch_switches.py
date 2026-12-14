@@ -324,8 +324,13 @@ int main(int argc, char** argv) {
     assert(config.At("instance").dict->At("downloadsDir").text == "/tmp/cli");
     assert(!config.At("isolated").boolean);
   } else if (scenario == "approval") {
-    assert(command->GetSwitchValueASCII("disable-features") == "Example,DevToolsAcceptDebuggingConnections");
+    assert(command->GetSwitchValueASCII("disable-features") ==
+           "DevToolsAcceptDebuggingConnections:x,DevToolsAcceptDebuggingConnections");
     assert(command->SwitchCount("disable-features") == 1);
+    assert(command->GetSwitchValueASCII("enable-features") ==
+           "V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
+           "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads");
+    assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "user-features") {
     assert(command->GetSwitchValueASCII("disable-features") ==
            "HardwareMediaKeyHandling,DevToolsAcceptDebuggingConnections");
@@ -334,7 +339,9 @@ int main(int argc, char** argv) {
                                   "BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard");
     ardiacore::MergeLinuxFeatures(command, "enable-features", "WebContentsDiscard, WebUICodeCache");
     assert(command->GetSwitchValueASCII("enable-features") ==
-           "Example,BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,WebUICodeCache");
+           "Example,V8ConcurrentSparkplug<Trial,V8ConcurrentSparkplugHighPriorityThreads,"
+           "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
+           "BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,WebUICodeCache");
     assert(command->SwitchCount("enable-features") == 1);
     ardiacore::MergeLinuxFeatures(command, "disable-features", "HardwareMediaKeyHandling");
     assert(command->GetSwitchValueASCII("disable-features") ==
@@ -344,6 +351,7 @@ int main(int argc, char** argv) {
     assert(!command->HasSwitch("force-fieldtrials") && command->SwitchCount("force-fieldtrials") == 0);
   } else if (scenario == "child") {
     assert(!command->HasSwitch("disable-features"));
+    assert(!command->HasSwitch("enable-features"));
     assert(!ardiacore::BackgroundInstance());
     assert(!ardiacore::SwitchOverride(example_experiment).value_or(false));
     assert(config.At("instance").dict->values.empty());
@@ -555,10 +563,10 @@ class LaunchSwitchTests(unittest.TestCase):
         self.run_case('package', f'user-data-dir={self.user}', environment={'FIXTURE_EXE_DIR': str(real), 'ARDIA_PACKAGE_DIR': 'relative/dir', 'FIXTURE_PACKAGE_DIR': str(real), 'FIXTURE_VERSION': '1.0.0'})
 
     def test_chrome_inspect_approval_mode_never_replaces_the_control_server(self):
-        self.run_case('approval', 'disable-features=Example')
+        self.run_case('approval', 'disable-features=DevToolsAcceptDebuggingConnections:x')
 
     def test_a_user_disabled_feature_survives_ardias_feature_switches_in_one_switch_each(self):
-        self.run_case('user-features', 'disable-features=HardwareMediaKeyHandling', 'enable-features=Example',
+        self.run_case('user-features', 'disable-features=HardwareMediaKeyHandling', 'enable-features=Example,V8ConcurrentSparkplug<Trial',
                       'disable-features=HardwareMediaKeyHandling,DevToolsAcceptDebuggingConnections')
 
     def test_chromes_startup_features_stay_one_switch_without_repeats_across_relaunches(self):
