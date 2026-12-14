@@ -496,7 +496,7 @@ pub fn cookie_from_devtools(value: &Value) -> Option<PageCookie> {
     })
 }
 
-pub fn export_wire(cookie: &PageCookie) -> Value {
+pub fn export_wire(cookie: &PageCookie, created_ms: Option<f64>) -> Value {
     let same_site = cookie
         .same_site
         .as_deref()
@@ -514,6 +514,9 @@ pub fn export_wire(cookie: &PageCookie) -> Value {
     });
     if !cookie.session && cookie.expires > 0.0 {
         entry["expires"] = json!(cookie.expires * 1000.0);
+    }
+    if let Some(created) = created_ms.filter(|ms| ms.is_finite() && *ms > 0.0) {
+        entry["created"] = json!(created);
     }
     entry
 }

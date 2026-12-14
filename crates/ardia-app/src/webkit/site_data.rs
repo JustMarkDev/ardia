@@ -1227,11 +1227,28 @@ impl AppCoordinator {
         &self,
         profile: &str,
         cookies: Vec<PageCookie>,
+        visit: Option<(String, f64)>,
     ) -> LocalBoxFuture<'static, u64> {
         let (Some(engine), Some(dir)) = (self.engine(), self.profile_dir_of(profile)) else {
             return futures::future::ready(0).boxed_local();
         };
-        let wire: Vec<Value> = cookies.iter().take(MAX_EXPORTED).map(export_wire).collect();
+        let wire: Vec<Value> = cookies
+            .iter()
+            .take(MAX_EXPORTED)
+            .map(|cookie| {
+                let created = visit
+                    .as_ref()
+                    .filter(|(site, _)| {
+                        if knows_host(&cookie.domain) {
+                            site_of_host(&cookie.domain) == *site
+                        } else {
+                            covered_by(&cookie.domain, std::slice::from_ref(site))
+                        }
+                    })
+                    .map(|(_, at)| *at);
+                export_wire(cookie, created)
+            })
+            .collect();
         if wire.is_empty() {
             return futures::future::ready(0).boxed_local();
         }
@@ -1510,6 +1527,7 @@ impl AppCoordinator {
             let export_app = self.clone();
             let export_profile = profile.to_owned();
             let can_export = wanted.clone();
+            let visit = entry.at.webkit.map(|at| (site.to_owned(), at));
             let write = CarryMutation::new(profile, domains, origins);
             let exported = self.spawn_carry_write(turn, carrying, write.clone(), async move {
                 let _claim = claim;
@@ -1519,7 +1537,7 @@ impl AppCoordinator {
                 }
                 write.submitted.set(true);
                 export_app
-                    .export_webkit_cookies(&export_profile, changed)
+                    .export_webkit_cookies(&export_profile, changed, visit)
                     .await
             });
             let cookies = exported.await.unwrap_or(0);
@@ -2701,7 +2719,10 @@ mod tests {
             Ok(json!({ "imported": sent, "replaced": 0 }))
         });
         let cs = vec![cookie("sid", "hunter2-cookie")];
-        assert_eq!(block_on(h.app.export_webkit_cookies(&h.profile, cs)), 1);
+        assert_eq!(
+            block_on(h.app.export_webkit_cookies(&h.profile, cs, None)),
+            1
+        );
         let calls = h.mock.calls();
         let is_imp = |c: &&MockCall| matches!(c, MockCall::Service { name, .. } if name == "ac_cookies_import");
         let imports: Vec<&MockCall> = calls.iter().filter(is_imp).collect();
@@ -2719,7 +2740,10 @@ mod tests {
         let resp = json!({ "imported": 1, "replaced": 2, "sameSiteKept": 3 });
         h.mock_svc("ac_cookies_import", resp);
         let cs = vec![cookie("a", "1"), cookie("b", "2"), cookie("c", "3")];
-        assert_eq!(block_on(h.app.export_webkit_cookies(&h.profile, cs)), 3);
+        assert_eq!(
+            block_on(h.app.export_webkit_cookies(&h.profile, cs, None)),
+            3
+        );
         let c = guard.take();
         assert_eq!(c["webkit_cookies_replaced"], 2);
         assert_eq!(c["webkit_cookies_same_site_kept"], 2);
@@ -2731,9 +2755,9 @@ mod tests {
         h.mock_svc("ac_cookies_import", resp);
         let take = || ardia_telemetry::counts::take(consent_now().as_ref());
         let _ = take();
-        let fut = h
-            .app
-            .export_webkit_cookies(&h.profile, vec![cookie("a", "1"), cookie("b", "2")]);
+        let fut =
+            h.app
+                .export_webkit_cookies(&h.profile, vec![cookie("a", "1"), cookie("b", "2")], None);
         let got = block_on(ardia_telemetry::counts::counting_in(consent_now(), fut));
         assert_eq!(
             (
@@ -2788,6 +2812,52 @@ mod tests {
         assert!(scheduled(&h.profile, site, Webkit));
         assert!(!scheduled(&h.profile, site, Chromium));
         assert!(webkit_time_recorded(None, &h.profile, site));
+    }
+
+    #[test]
+    fn cookie_only_fallback_dates_only_the_settled_webkit_site() {
+        let _scope = ardia_state::control_scope::ControlScope::isolated();
+        let host = "www.settle-fallback.test";
+        let subdomain = "auth.settle-fallback.test";
+        let site = "settle-fallback.test";
+        let hop = "redirect-fallback.test";
+        let origin = format!("https://{host}");
+        let h = Harness::at("settle-fallback", &origin);
+        h.mock_svc("ac_registrable_domains", json!({ "domains": [site] }));
+        h.app
+            .note_webkit_page_settled(&h.tab, &origin, &origin, false);
+        let recorded = h.poll_until("settled WebKit visit", || {
+            h.ledger(|p| p.sites.get(site)?.at.webkit)
+        });
+        assert!(recorded > 0.0);
+        assert!(!knows_host(subdomain));
+        h.ledger(|p| {
+            let entry = p.sites.get_mut(site).unwrap();
+            assert!(entry.origins.contains(&origin));
+            entry.hops.push(hop.into());
+        });
+        h.app.bridge.lock().tabs.clear();
+        assert!(h.app.live_chromium_pages(&h.profile).is_empty());
+        let mut read = test_cookie_read(host);
+        read.cookies
+            .push(domain_cookie(subdomain, "session", "fresh"));
+        read.cookies.push(domain_cookie(hop, "theme", "blue"));
+        read_ok(read);
+        h.mock
+            .set_service_handler("ac_cookies_import", move |_, args| {
+                assert_eq!(args["replaceOlder"], true);
+                let cookies = args["cookies"].as_array().unwrap();
+                assert_eq!(cookies.len(), 3);
+                let find = |domain| cookies.iter().find(|c| c["domain"] == domain).unwrap();
+                assert!(find(hop).get("created").is_none());
+                assert_eq!(find(host)["created"].as_f64(), Some(recorded));
+                assert_eq!(find(subdomain)["created"].as_f64(), Some(recorded));
+                Ok(json!({ "replaced": 2 }))
+            });
+        let mut carry = h.carry(site, Chromium, Some(origin));
+        let result = h.poll_until("fallback carry", || (&mut carry).now_or_never());
+        assert_eq!(result.cookies, 2);
+        assert_eq!(h.devtools_calls("Network.getAllCookies"), 0);
     }
 
     #[test]
@@ -4305,6 +4375,15 @@ mod tests {
         assert_eq!(fingerprint_of("h\u{e9}llo\u{1f600}"), "sgty4o.1w0v1v6.7");
         assert_ne!(fingerprint_of("abc"), fingerprint_of("abd"));
         let mut c = cookie("sid", "1");
+        for created in [
+            None,
+            Some(0.0),
+            Some(-1.0),
+            Some(f64::NAN),
+            Some(f64::INFINITY),
+        ] {
+            assert!(export_wire(&c, created).get("created").is_none());
+        }
         assert_eq!(cookie_key(&c), "sid\u{1}.a.com\u{1}/");
         assert!(cookie_fingerprint(&c).ends_with("|s"));
         c.domain = "a.com".into();
