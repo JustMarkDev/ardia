@@ -51,6 +51,7 @@ internal enum class SettingsPane(val title: String) {
     Theme("Theme"),
     Search("Search"),
     SearchEngine("Search Engine"),
+    CustomSiteSearches(SiteSearchWords.title),
     PictureInPicture("Picture in Picture"),
     SiteSettings("Site Settings"),
     FilterLists(FilterListWords.title),
@@ -125,6 +126,7 @@ fun SettingsScreen(browser: Browser) {
                 SettingsPane.Theme -> ThemeSettingsPane(browser, sync)
                 SettingsPane.Search -> SearchPane(browser, push)
                 SettingsPane.SearchEngine -> SearchEnginePane(browser)
+                SettingsPane.CustomSiteSearches -> CustomSiteSearchesPane(browser)
                 SettingsPane.PictureInPicture -> PictureInPicturePane(browser)
                 SettingsPane.SiteSettings -> SiteSettingsPane(browser, push)
                 SettingsPane.FilterLists -> FilterListsPane(

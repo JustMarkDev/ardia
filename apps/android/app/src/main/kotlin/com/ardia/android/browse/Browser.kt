@@ -756,7 +756,7 @@ class Browser(
         }
     }
 
-    private fun forgetPage(id: String) {
+    internal fun forgetPage(id: String) {
         reading.pageClosed(id)
         nowPlaying.forget(id)
         engine.existing(id)?.let { NativePictureInPicture.endFullscreen(it.fullscreen.value, "its page closed") }

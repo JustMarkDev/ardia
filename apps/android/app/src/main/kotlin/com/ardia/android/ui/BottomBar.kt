@@ -61,6 +61,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.ardia.android.browse.SearchOrigin
 import com.ardia.design.ArdiaSymbols
 import com.ardia.android.theme.LocalBarLook
 import com.ardia.android.theme.MaterialType
@@ -214,6 +215,7 @@ fun PageBar(
             modifier = Modifier
                 .weight(1f)
                 .height(Bar.field)
+                .searchAnchor(SearchOrigin.Page)
                 .clip(CircleShape)
                 .background(scheme.surfaceContainerHigh)
                 .then(
@@ -445,6 +447,7 @@ fun DeckBar(
             Box(
                 Modifier
                     .size(Bar.touchTarget)
+                    .searchAnchor(SearchOrigin.Deck)
                     .clip(CircleShape)
                     .then(barLook.plusTint?.let { Modifier.background(it) } ?: Modifier)
                     .combinedClickable(onClick = onNewTab, onLongClick = {

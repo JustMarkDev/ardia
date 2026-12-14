@@ -287,6 +287,18 @@ private fun legible(color: LookRgb, behind: LookRgb, toward: LookRgb): LookRgb {
 
 private fun Color.lookRgb() = LookRgb(red.toDouble(), green.toDouble(), blue.toDouble())
 
+fun inverseActionOn(action: Color, inverseSurface: Color): Color {
+    val behind = inverseSurface.lookRgb()
+    val toward = readableOn(behind)
+    val shown = legible(action.lookRgb(), behind, toward).snapped
+    return (if (shown.contrast(behind) >= TEXT_CONTRAST) shown else toward).color
+}
+
+fun ColorScheme.withLegibleInverse(): ColorScheme = copy(
+    inversePrimary = inverseActionOn(inversePrimary, inverseSurface),
+    inverseOnSurface = inverseActionOn(inverseOnSurface, inverseSurface),
+)
+
 fun accentOf(own: StoredTheme?, look: ProfileLook, dark: Boolean): String = (if (dark) own?.darkAccent else null) ?: own?.accent ?: look.swatchColor.lookRgb().hexString
 
 private fun readableOn(fill: LookRgb): LookRgb = if (fill.contrast(LookRgb.white) >= fill.contrast(LookRgb.black)) LookRgb.white else LookRgb.black
@@ -375,7 +387,7 @@ fun ArdiaRustTheme(choice: ThemeChoice, synced: SyncedLook? = null, incognito: B
     val dark = incognito || applied
     val look = remember(choice, own, synced) { lookOf(choice, own, synced) }
     val base = if (choice.material) schemeFor(context, choice, dark) else classicScheme(accentOf(own, look, dark), look, dark)
-    val scheme = if (incognito) base.incognito() else base
+    val scheme = (if (incognito) base.incognito() else base).withLegibleInverse()
     val bar = barLookOf(choice, own, look, dark, incognito, pageTone)
     CompositionLocalProvider(
         LocalAppDark provides dark,
