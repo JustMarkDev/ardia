@@ -60,14 +60,19 @@ async function main() {
 
   const seed = phase === "create" ? seedSession(origin) : undefined;
   const tabs = seed ? seed.tabs.map((tab) => tab.url) : before.tabs;
+  const logPath = path.join(path.dirname(path.resolve(out)), `gpui-${phase}.app.log`);
   let instance;
   try {
     instance = await launch(app, {
-      data: docs, port, js: "none", ready: false, session: seed, log: path.join(path.dirname(path.resolve(out)), `gpui-${phase}.app.log`),
+      data: docs, port, js: "none", ready: false, session: seed, log: logPath,
       env: { HOME: home, CFFIXED_USER_HOME: home, ARDIA_DATA_DIR: null }, switches: "--disable-backgrounding-occluded-windows",
     });
   } catch (e) {
     line(false, `${who} starts on the installed copy's folder, without ARDIA_DATA_DIR`, e.message);
+    try {
+      const tail = fs.readFileSync(logPath, "utf8").trim().split("\n").slice(-40).join("\n");
+      if (tail) console.error(`--- gpui-${phase}.app.log (tail) ---\n${tail}\n--- end gpui-${phase}.app.log ---`);
+    } catch {}
     process.exit(1);
   }
   line(true, `${who} starts on the installed copy's folder, without ARDIA_DATA_DIR`, `pid ${instance.pid}`);

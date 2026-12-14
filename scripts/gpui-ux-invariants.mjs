@@ -33,6 +33,10 @@ function isSettingsWindow(window) {
   return window.title === "Settings" || window.nodes?.some((node) => node.role === "AXWindow" && named(node, "Settings"));
 }
 
+export function sidebarHeaderButtons(nodes, width, tileY) {
+  return nodes.filter((node) => node.role === "AXButton" && node.x >= 0 && node.x < width && node.y < tileY && node.w > 0);
+}
+
 export function mainWindow(windows, expectedFrame = null) {
   const candidates = windows.filter((window) =>
     window.role !== "AXApplication" &&
@@ -339,7 +343,7 @@ async function checkWidth(instance, probe, width, fixture, data, runFull, failur
   const row = await until("pinned row accessibility bounds", () => mainNode("Fixture pin"));
   assert.ok(tile.x >= 0 && tile.x + tile.w <= width + 2, `Top App exceeds the ${width}pt sidebar: ${JSON.stringify(tile)}`);
   assert.ok(row.x >= 0 && row.x + row.w <= width + 2, `pinned row exceeds the ${width}pt sidebar: ${JSON.stringify(row)}`);
-  const sidebarButtons = main().nodes.filter((node) => node.role === "AXButton" && node.x >= 0 && node.x < width && node.y < 80 && node.w > 0);
+  const sidebarButtons = sidebarHeaderButtons(main().nodes, width, tile.y);
   assert.ok(sidebarButtons.length >= 3, "the accessibility tree must expose the sidebar header buttons");
   for (const button of sidebarButtons) assert.ok(button.x + button.w <= width + 2, `sidebar header exceeds ${width}pt: ${JSON.stringify(button)}`);
   const site = sidebarButtons.find((node) => /^(Connection|Site Controls)/.test(node.title));

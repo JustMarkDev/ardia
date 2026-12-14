@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { blankFrame, isGpuiBundle, mainWindow, runScenario, steady, transition } from "./gpui-ux-invariants.mjs";
+import { blankFrame, isGpuiBundle, mainWindow, runScenario, sidebarHeaderButtons, steady, transition } from "./gpui-ux-invariants.mjs";
 
 const onMac = { skip: process.platform !== "darwin" && "macOS only" };
 
@@ -159,4 +159,16 @@ test("steady waits for a drag's source and target to rest in the same snapshot",
   assert.deepEqual(from, source);
   assert.deepEqual(onto, targets.at(-1));
   assert.ok(clock.now() >= 160 + 250);
+});
+
+test("sidebarHeaderButtons keeps narrow-sidebar address controls below a traffic-light caption row and excludes Top Apps", () => {
+  const nodes = [
+    { role: "AXButton", title: "Toggle Sidebar", x: 10, y: 38, w: 30, h: 30 },
+    { role: "AXButton", title: "Site Controls", x: 14, y: 84, w: 22, h: 22 },
+    { role: "AXButton", title: "Bookmark This Page", x: 126, y: 84, w: 22, h: 22 },
+    { role: "AXButton", title: "Fixture tile", x: 10, y: 122, w: 72, h: 40 },
+    { role: "AXButton", title: "Toolbar Action", x: 240, y: 18, w: 28, h: 28 },
+  ];
+  const titles = sidebarHeaderButtons(nodes, 160, 122).map((node) => node.title);
+  assert.deepEqual(titles, ["Toggle Sidebar", "Site Controls", "Bookmark This Page"]);
 });

@@ -393,15 +393,16 @@ fn waking_past_the_launch_deadline_skips_a_queued_read() {
     let launch = SlowLaunch::start(usize::MAX);
     launch.wait_for_failed_read(1);
     assert!(launch.wait_for_next_launch_read().is_some());
-    launch.advance(Duration::from_secs(30));
+    launch.advance(LAUNCH_READ_FOR + Duration::from_secs(14));
     launch.wait_for_launch_read_to_end();
     assert_eq!(launch.reads(), 1);
 }
 
 #[test]
 fn settings_recovers_a_slow_blocker_after_background_reads_have_stopped() {
+    let wake_after = LAUNCH_READ_FOR + Duration::from_secs(44);
     let launch = SlowLaunch::start(0);
-    launch.wakes_after(Duration::from_secs(60));
+    launch.wakes_after(wake_after);
     let timeline = launch.run_launch_read();
     assert!(
         timeline
@@ -409,7 +410,7 @@ fn settings_recovers_a_slow_blocker_after_background_reads_have_stopped() {
             .all(|(at, ready)| *at < LAUNCH_READ_FOR && !ready)
     );
     launch.wait_for_launch_read_to_end();
-    launch.advance(Duration::from_secs(60));
+    launch.advance(wake_after);
     assert_eq!(launch.reads(), timeline.len());
     launch.app.refresh_content_blocker();
     launch.wait_until_ready();
@@ -436,7 +437,8 @@ fn the_launch_read_stops_asking_a_blocker_that_never_answers() {
     launch.wait_for_launch_read_to_end();
     let reads = launch.reads();
     assert_eq!(reads, timeline.len());
-    assert!(reads <= 5, "{reads} reads in {}s", last.as_secs());
+    let max_reads = (LAUNCH_READ_FOR.as_secs() / LAUNCH_READ_LONGEST_WAIT.as_secs() + 4) as usize;
+    assert!(reads <= max_reads, "{reads} reads in {}s", last.as_secs());
     assert_eq!(
         launch.features_status()["adBlocker"]["error"],
         "unavailable"
@@ -449,6 +451,42 @@ fn the_launch_read_stops_asking_a_blocker_that_never_answers() {
     launch.app.refresh_content_blocker();
     launch.wait_until_ready();
     assert_eq!(launch.reads(), reads + 1);
+}
+
+#[test]
+fn a_launch_deadline_spent_warming_still_marks_the_blocker_unavailable() {
+    let engine = Arc::new(MockBrowserEngine::started());
+    let started = Instant::now();
+    let now = Arc::new(parking_lot::Mutex::new(started));
+    let clock = Arc::clone(&now);
+    engine.set_evaluator(move |_, code| {
+        if !code.contains("chrome-extension://") {
+            return Ok(None);
+        }
+        *clock.lock() = started + LAUNCH_READ_FOR;
+        Ok(Some(json!({"value": Value::Null})))
+    });
+    let shared: Arc<dyn BrowserEngine> = engine;
+    let app = AppCoordinator::new(
+        Arc::new(fresh_store("blocker-warm-timeout")),
+        shared,
+        CoordinatorConfig::default(),
+    );
+    let reading = Arc::clone(&now);
+    app.set_clock(move || *reading.lock());
+    let extension = scratch_extension();
+    app.set_content_blocker_extension(Some(extension_path(&extension)));
+    app.start();
+    pump_until(&app, |app| {
+        app.poll_parked();
+        app.content_blocker()
+            .is_some_and(|view| view.stats.error.as_deref() == Some("the launch read timed out"))
+    });
+    let method = ardia_app::control_ops::table::find("features.status").expect("listed");
+    let status = ardia_app::control_ops::table::answer_now(&app, 0, method, &json!({}))
+        .expect("features.status answers");
+    assert_eq!(status["adBlocker"]["loaded"], true);
+    assert_eq!(status["adBlocker"]["error"], "unavailable");
 }
 
 #[test]
