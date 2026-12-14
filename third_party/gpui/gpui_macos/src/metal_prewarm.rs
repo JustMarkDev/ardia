@@ -1,7 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use objc2::rc::autoreleasepool;
-use objc2_quartz_core::CATransaction;
 
 use crate::renderer;
 
@@ -31,14 +30,9 @@ pub fn start() {
 
 fn warm() {
     autoreleasepool(|_| {
-        CATransaction::begin();
-        CATransaction::setDisableActions(true);
-        let renderer = renderer::new_renderer(renderer::Context::default(), false, true, false);
-        if let Err(problem) = &renderer {
+        if let Err(problem) = renderer::prewarm() {
             log::warn!("Metal prewarm failed: {problem:#}");
         }
-        drop(renderer);
-        CATransaction::commit();
     });
 }
 

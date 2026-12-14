@@ -44,9 +44,7 @@ use std::{
     mem,
     mem::MaybeUninit,
     ops::Range,
-    ptr,
-    rc::Rc,
-    slice,
+    ptr, slice,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -74,6 +72,14 @@ pub fn new_renderer(
     deep_color: bool,
 ) -> Result<Renderer> {
     MetalRenderer::new_with_deep_color(context, transparent, use_display_p3, deep_color)
+}
+
+pub fn prewarm() -> Result<()> {
+    let device = MetalRenderer::cached_device()?;
+    let _ = crate::fast::dynamic_textures::command_queue(&device)?;
+    let shared = SharedDeviceResources::for_device(&device)?;
+    let _ = shared.pipelines(&device, drawable_pixel_format(false))?;
+    Ok(())
 }
 
 #[allow(missing_docs)]
@@ -396,10 +402,131 @@ impl Drop for DrawableLease {
 }
 
 struct PipelineSet {
-    pipelines: Rc<Pipelines>,
-    mask: Option<Rc<Pipelines>>,
-    group: Option<Rc<GroupPipelines>>,
-    mask_group: Option<Rc<GroupPipelines>>,
+    pipelines: Arc<Pipelines>,
+    mask: Option<Arc<Pipelines>>,
+    group: Option<Arc<GroupPipelines>>,
+    mask_group: Option<Arc<GroupPipelines>>,
+}
+
+#[derive(Default)]
+struct FormatPipelines {
+    pipelines: Mutex<Option<Arc<Pipelines>>>,
+    mask: Mutex<Option<Arc<Pipelines>>>,
+    group: Mutex<Option<Arc<GroupPipelines>>>,
+    mask_group: Mutex<Option<Arc<GroupPipelines>>>,
+}
+
+struct SharedDeviceResources {
+    registry_id: u64,
+    library: Retained<ProtocolObject<dyn MTLLibrary>>,
+    depth_write_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+    depth_test_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+    formats: Mutex<Vec<(MTLPixelFormat, Arc<FormatPipelines>)>>,
+}
+
+impl SharedDeviceResources {
+    fn for_device(device: &ProtocolObject<dyn MTLDevice>) -> Result<Arc<Self>> {
+        static SHARED: Mutex<Vec<Arc<SharedDeviceResources>>> = Mutex::new(Vec::new());
+        let registry_id = device.registryID();
+        let mut shared = SHARED.lock();
+        if let Some(existing) = shared.iter().find(|entry| entry.registry_id == registry_id) {
+            return Ok(existing.clone());
+        }
+        let library = build_shader_library(device)?;
+        let depth_write_state = build_depth_stencil_state(device, true)?;
+        let depth_test_state = build_depth_stencil_state(device, false)?;
+        let resources = Arc::new(Self {
+            registry_id,
+            library,
+            depth_write_state,
+            depth_test_state,
+            formats: Mutex::new(Vec::new()),
+        });
+        shared.push(resources.clone());
+        Ok(resources)
+    }
+
+    fn format_entry(&self, format: MTLPixelFormat) -> Arc<FormatPipelines> {
+        let mut formats = self.formats.lock();
+        if let Some((_, entry)) = formats.iter().find(|(cached, _)| *cached == format) {
+            return entry.clone();
+        }
+        let entry = Arc::new(FormatPipelines::default());
+        formats.push((format, entry.clone()));
+        entry
+    }
+
+    fn pipelines(
+        &self,
+        device: &ProtocolObject<dyn MTLDevice>,
+        format: MTLPixelFormat,
+    ) -> Result<Arc<Pipelines>> {
+        let entry = self.format_entry(format);
+        let mut slot = entry.pipelines.lock();
+        if let Some(pipelines) = slot.as_ref() {
+            return Ok(pipelines.clone());
+        }
+        let pipelines = Arc::new(Pipelines::new(device, &self.library, format)?);
+        *slot = Some(pipelines.clone());
+        Ok(pipelines)
+    }
+
+    fn mask_pipelines(
+        &self,
+        device: &ProtocolObject<dyn MTLDevice>,
+        format: MTLPixelFormat,
+    ) -> Result<Arc<Pipelines>> {
+        let entry = self.format_entry(format);
+        let mut slot = entry.mask.lock();
+        if let Some(pipelines) = slot.as_ref() {
+            return Ok(pipelines.clone());
+        }
+        let pipelines = Arc::new(Pipelines::new_mask(device, &self.library, format)?);
+        *slot = Some(pipelines.clone());
+        Ok(pipelines)
+    }
+
+    fn group_pipelines(
+        &self,
+        device: &ProtocolObject<dyn MTLDevice>,
+        format: MTLPixelFormat,
+        mask: bool,
+    ) -> Result<Arc<GroupPipelines>> {
+        let entry = self.format_entry(format);
+        let mut slot = if mask {
+            entry.mask_group.lock()
+        } else {
+            entry.group.lock()
+        };
+        if let Some(pipelines) = slot.as_ref() {
+            return Ok(pipelines.clone());
+        }
+        let pipelines = Arc::new(GroupPipelines::new(device, &self.library, format, mask)?);
+        *slot = Some(pipelines.clone());
+        Ok(pipelines)
+    }
+}
+
+fn build_shader_library(
+    device: &ProtocolObject<dyn MTLDevice>,
+) -> Result<Retained<ProtocolObject<dyn MTLLibrary>>> {
+    #[cfg(feature = "runtime_shaders")]
+    {
+        device
+            .newLibraryWithSource_options_error(
+                &NSString::from_str(SHADERS_SOURCE_FILE),
+                Some(&objc2_metal::MTLCompileOptions::new()),
+            )
+            .context("building Metal library")
+    }
+    #[cfg(not(feature = "runtime_shaders"))]
+    {
+        device
+            .newLibraryWithData_error(&dispatch2::DispatchData::from_static_bytes(
+                SHADERS_METALLIB,
+            ))
+            .context("loading Metal library")
+    }
 }
 
 #[allow(missing_docs)]
@@ -478,7 +605,7 @@ pub struct MetalRenderer {
     pub(crate) fast_layers: crate::fast::layers::TileCache,
     fast_clip_groups: fast_frame::ClipGroups,
     pub(crate) command_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
-    library: Retained<ProtocolObject<dyn MTLLibrary>>,
+    shared: Arc<SharedDeviceResources>,
     pub(crate) use_display_p3: bool,
     drawable_format: MTLPixelFormat,
     format_generation: Arc<AtomicU64>,
@@ -486,10 +613,10 @@ pub struct MetalRenderer {
     pipelines_for_other_formats: Vec<(MTLPixelFormat, PipelineSet)>,
     pipeline_builds: u64,
     presented_stale_format: bool,
-    pipelines: Rc<Pipelines>,
-    mask_pipelines: Option<Rc<Pipelines>>,
-    group_pipelines: Option<Rc<GroupPipelines>>,
-    mask_group_pipelines: Option<Rc<GroupPipelines>>,
+    pipelines: Arc<Pipelines>,
+    mask_pipelines: Option<Arc<Pipelines>>,
+    group_pipelines: Option<Arc<GroupPipelines>>,
+    mask_group_pipelines: Option<Arc<GroupPipelines>>,
     depth_write_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
     depth_test_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
     depth_texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
@@ -498,8 +625,8 @@ pub struct MetalRenderer {
     group_masks: Vec<Option<Retained<ProtocolObject<dyn MTLTexture>>>>,
     pub(crate) instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
     pub(crate) sprite_atlas: Arc<MetalAtlas>,
-    _atlas_reclaimer: AtlasReclaimer,
-    core_video_texture_cache: CFRetained<CVMetalTextureCache>,
+    _atlas_reclaimer: Option<AtlasReclaimer>,
+    core_video_texture_cache: Option<CFRetained<CVMetalTextureCache>>,
     /// Offscreen render target reused across `render_scene` calls when
     /// rendering headlessly without reading pixels back.
     #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
@@ -537,7 +664,7 @@ impl MetalRenderer {
         use_display_p3: bool,
         deep_color: bool,
     ) -> Result<Self> {
-        let device = Self::create_device()?;
+        let device = Self::cached_device()?;
         let layer = CAMetalLayer::new();
         Self::configure_layer(&layer, &device, transparent, use_display_p3, deep_color);
         Self::new_internal(
@@ -547,6 +674,7 @@ impl MetalRenderer {
             use_display_p3,
             drawable_pixel_format(deep_color),
             instance_buffer_pool,
+            None,
         )
     }
 
@@ -555,7 +683,7 @@ impl MetalRenderer {
         layer: &CAMetalLayer,
         transparent: bool,
     ) -> Result<Self> {
-        let device = Self::create_device()?;
+        let device = Self::cached_device()?;
         let layer = layer.retain();
         Self::configure_layer(&layer, &device, transparent, false, false);
         Self::new_internal(
@@ -565,6 +693,7 @@ impl MetalRenderer {
             false,
             drawable_pixel_format(false),
             instance_buffer_pool,
+            None,
         )
     }
 
@@ -613,7 +742,7 @@ impl MetalRenderer {
     /// window, or AppKit. Use `render_scene_to_image()` to render scenes.
     #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
     pub fn new_headless(instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>) -> Result<Self> {
-        let device = Self::create_device()?;
+        let device = Self::cached_device()?;
         Self::new_internal(
             device,
             None,
@@ -621,6 +750,7 @@ impl MetalRenderer {
             false,
             drawable_pixel_format(false),
             instance_buffer_pool,
+            None,
         )
     }
 
@@ -648,7 +778,7 @@ impl MetalRenderer {
         {
             Some(index) => self.pipelines_for_other_formats.swap_remove(index).1,
             None => {
-                let pipelines = Rc::new(Pipelines::new(&self.device, &self.library, format)?);
+                let pipelines = self.shared.pipelines(&self.device, format)?;
                 self.pipeline_builds += 1;
                 PipelineSet {
                     pipelines,
@@ -755,6 +885,18 @@ impl MetalRenderer {
         MTLCreateSystemDefaultDevice().context("accessing a compatible Metal device")
     }
 
+    fn cached_device() -> Result<Retained<ProtocolObject<dyn MTLDevice>>> {
+        static SHARED_DEVICE: Mutex<Option<Retained<ProtocolObject<dyn MTLDevice>>>> =
+            Mutex::new(None);
+        let mut cached = SHARED_DEVICE.lock();
+        if let Some(device) = cached.as_ref() {
+            return Ok(device.clone());
+        }
+        let device = Self::create_device()?;
+        *cached = Some(device.clone());
+        Ok(device)
+    }
+
     pub(crate) fn new_internal(
         device: Retained<ProtocolObject<dyn MTLDevice>>,
         layer: Option<Retained<CAMetalLayer>>,
@@ -762,56 +904,31 @@ impl MetalRenderer {
         use_display_p3: bool,
         drawable_format: MTLPixelFormat,
         instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
+        shared_atlas: Option<Arc<MetalAtlas>>,
     ) -> Result<Self> {
-        #[cfg(feature = "runtime_shaders")]
-        let library = device
-            .newLibraryWithSource_options_error(
-                &NSString::from_str(SHADERS_SOURCE_FILE),
-                Some(&objc2_metal::MTLCompileOptions::new()),
-            )
-            .context("building Metal library")?;
-        #[cfg(not(feature = "runtime_shaders"))]
-        let library = device
-            .newLibraryWithData_error(&dispatch2::DispatchData::from_static_bytes(
-                SHADERS_METALLIB,
-            ))
-            .context("loading Metal library")?;
-
-        // Shared memory can be used only if CPU and GPU share the same memory space.
-        // https://developer.apple.com/documentation/metal/setting-resource-storage-modes
-        // iOS does not support managed resources. Its simulator may report a
-        // non-unified host GPU even though resources must still use shared storage.
+        let shared = SharedDeviceResources::for_device(&device)?;
         let is_unified_memory = cfg!(target_os = "ios") || device.hasUnifiedMemory();
-        // Only Apple GPUs can create shared-storage textures on macOS.
-        // https://developer.apple.com/documentation/metal/mtlgpufamily
         let is_apple_gpu = device.supportsFamily(MTLGPUFamily::Apple1);
 
-        let pipelines = Rc::new(Pipelines::new(&device, &library, drawable_format)?);
-
-        let depth_write_state = build_depth_stencil_state(&device, true)?;
-        let depth_test_state = build_depth_stencil_state(&device, false)?;
+        let pipelines = shared.pipelines(&device, drawable_format)?;
+        let depth_write_state = shared.depth_write_state.clone();
+        let depth_test_state = shared.depth_test_state.clone();
 
         let command_queue = crate::fast::dynamic_textures::command_queue(&device)?;
         let supports_shared_storage = cfg!(target_os = "ios") || is_apple_gpu;
-        #[expect(
-            clippy::arc_with_non_send_sync,
-            reason = "PlatformWindow::sprite_atlas requires Arc, not Send or Sync"
-        )]
-        let sprite_atlas = Arc::new(MetalAtlas::new(device.clone(), supports_shared_storage));
-        let atlas_reclaimer = AtlasReclaimer::new(&sprite_atlas);
-        crate::fast::dynamic_textures::init(device.clone(), supports_shared_storage);
-        let mut cache = ptr::null_mut();
-        // SAFETY: The output pointer is writable and both optional attribute dictionaries are absent.
-        let status = unsafe {
-            CVMetalTextureCache::create(None, None, &device, None, ptr::NonNull::from(&mut cache))
+        let (sprite_atlas, atlas_reclaimer) = match shared_atlas {
+            Some(atlas) => (atlas, None),
+            None => {
+                #[expect(
+                    clippy::arc_with_non_send_sync,
+                    reason = "PlatformWindow::sprite_atlas requires Arc, not Send or Sync"
+                )]
+                let atlas = Arc::new(MetalAtlas::new(device.clone(), supports_shared_storage));
+                let reclaimer = AtlasReclaimer::new(&atlas);
+                (atlas, Some(reclaimer))
+            }
         };
-        anyhow::ensure!(
-            status == kCVReturnSuccess,
-            "creating CoreVideo Metal texture cache: status {status}"
-        );
-        let cache = ptr::NonNull::new(cache).context("retrieving CoreVideo Metal texture cache")?;
-        // SAFETY: The successful create call transfers ownership of this non-null cache.
-        let core_video_texture_cache = unsafe { CFRetained::from_raw(cache) };
+        crate::fast::dynamic_textures::init(device.clone(), supports_shared_storage);
 
         let frame_tap = layer
             .as_ref()
@@ -835,7 +952,7 @@ impl MetalRenderer {
             fast_layers: Default::default(),
             fast_clip_groups: Vec::new(),
             command_queue,
-            library,
+            shared,
             use_display_p3,
             drawable_format,
             format_generation: Arc::default(),
@@ -856,7 +973,7 @@ impl MetalRenderer {
             instance_buffer_pool,
             sprite_atlas,
             _atlas_reclaimer: atlas_reclaimer,
-            core_video_texture_cache,
+            core_video_texture_cache: None,
             #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
             headless_render_target: None,
             frame_tap,
@@ -1763,11 +1880,11 @@ impl MetalRenderer {
         }
     }
 
-    fn mask_pipelines(&mut self, format: MTLPixelFormat) -> Result<Rc<Pipelines>> {
+    fn mask_pipelines(&mut self, format: MTLPixelFormat) -> Result<Arc<Pipelines>> {
         if let Some(pipelines) = &self.mask_pipelines {
             return Ok(pipelines.clone());
         }
-        let pipelines = Rc::new(Pipelines::new_mask(&self.device, &self.library, format)?);
+        let pipelines = self.shared.mask_pipelines(&self.device, format)?;
         self.mask_pipelines = Some(pipelines.clone());
         Ok(pipelines)
     }
@@ -1776,7 +1893,7 @@ impl MetalRenderer {
         &mut self,
         format: MTLPixelFormat,
         mask: bool,
-    ) -> Result<Rc<GroupPipelines>> {
+    ) -> Result<Arc<GroupPipelines>> {
         let cached = if mask {
             &mut self.mask_group_pipelines
         } else {
@@ -1785,12 +1902,7 @@ impl MetalRenderer {
         if let Some(pipelines) = cached {
             return Ok(pipelines.clone());
         }
-        let pipelines = Rc::new(GroupPipelines::new(
-            &self.device,
-            &self.library,
-            format,
-            mask,
-        )?);
+        let pipelines = self.shared.group_pipelines(&self.device, format, mask)?;
         *cached = Some(pipelines.clone());
         Ok(pipelines)
     }
@@ -2199,6 +2311,30 @@ impl MetalRenderer {
         }
     }
 
+    fn core_video_texture_cache(&mut self) -> Result<CFRetained<CVMetalTextureCache>> {
+        if let Some(cache) = &self.core_video_texture_cache {
+            return Ok(cache.clone());
+        }
+        let mut cache = ptr::null_mut();
+        let status = unsafe {
+            CVMetalTextureCache::create(
+                None,
+                None,
+                &self.device,
+                None,
+                ptr::NonNull::from(&mut cache),
+            )
+        };
+        anyhow::ensure!(
+            status == kCVReturnSuccess,
+            "creating CoreVideo Metal texture cache: status {status}"
+        );
+        let cache = ptr::NonNull::new(cache).context("retrieving CoreVideo Metal texture cache")?;
+        let cache = unsafe { CFRetained::from_raw(cache) };
+        self.core_video_texture_cache = Some(cache.clone());
+        Ok(cache)
+    }
+
     fn draw_surfaces(
         &mut self,
         pipelines: &Pipelines,
@@ -2211,10 +2347,9 @@ impl MetalRenderer {
         if surfaces.is_empty() {
             return Ok(());
         }
+        let texture_cache = self.core_video_texture_cache()?;
 
         command_encoder.setRenderPipelineState(&pipelines.surfaces);
-        // SAFETY: The SurfaceBounds instances match the shader layout and slot.
-        // Metal retains the buffers, and writer.finish publishes CPU writes before submission.
         unsafe {
             command_encoder.setVertexBuffer_offset_atIndex(
                 Some(&instance_bindings.surfaces.buffer),
@@ -2240,11 +2375,10 @@ impl MetalRenderer {
                 let width = CVPixelBufferGetWidthOfPlane(image_buffer, plane);
                 let height = CVPixelBufferGetHeightOfPlane(image_buffer, plane);
                 let mut texture = ptr::null_mut();
-                // SAFETY: The buffer has two planes matching these formats and dimensions, and the output pointer is writable.
                 let status = unsafe {
                     CVMetalTextureCache::create_texture_from_image(
                         None,
-                        &self.core_video_texture_cache,
+                        &texture_cache,
                         image_buffer,
                         None,
                         format,
@@ -4790,6 +4924,42 @@ mod tests {
             knocked.get_pixel(25, 21).0[0] < bare.get_pixel(25, 21).0[0],
             "the rounded corner outside its arc keeps the shadow"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn separate_renderers_share_device_library_and_pipelines_across_windows() -> Result<()> {
+        prewarm()?;
+        let pool = Arc::new(Mutex::new(InstanceBufferPool::default()));
+        let mut first = MetalRenderer::new_headless(pool.clone())?;
+        let mut second = MetalRenderer::new_headless(pool.clone())?;
+        assert!(Arc::ptr_eq(&first.shared, &second.shared));
+        assert!(Arc::ptr_eq(&first.pipelines, &second.pipelines));
+        assert!(first.core_video_texture_cache.is_none());
+        assert!(second.core_video_texture_cache.is_none());
+
+        let format = drawable_pixel_format(false);
+        assert!(Arc::ptr_eq(
+            &first.mask_pipelines(format)?,
+            &second.mask_pipelines(format)?
+        ));
+        assert!(Arc::ptr_eq(
+            &first.group_pipelines(format, false)?,
+            &second.group_pipelines(format, false)?
+        ));
+        assert!(Arc::ptr_eq(
+            &first.group_pipelines(format, true)?,
+            &second.group_pipelines(format, true)?
+        ));
+
+        let base = MetalRenderer::new(pool.clone(), false, false)?;
+        let overlay = new_overlay_renderer(pool, &base)?;
+        assert!(Arc::ptr_eq(&base.shared, &overlay.shared));
+        assert!(Arc::ptr_eq(&base.pipelines, &overlay.pipelines));
+        assert!(Arc::ptr_eq(base.sprite_atlas(), overlay.sprite_atlas()));
+        assert!(base._atlas_reclaimer.is_some());
+        assert!(overlay._atlas_reclaimer.is_none());
+        assert!(overlay.core_video_texture_cache.is_none());
         Ok(())
     }
 }

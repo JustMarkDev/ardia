@@ -40,16 +40,15 @@ fn new_sharing_atlas(
         deep_color,
     );
     copy_colorspace(base, &layer);
-    let mut renderer = MetalRenderer::new_internal(
+    MetalRenderer::new_internal(
         device,
         Some(layer),
         !transparent,
         base.use_display_p3,
         drawable_format,
         instance_buffer_pool,
-    )?;
-    renderer.sprite_atlas = base.sprite_atlas().clone();
-    Ok(renderer)
+        Some(base.sprite_atlas().clone()),
+    )
 }
 
 /// Gives `layer` the colorspace of `base`'s layer, so that overlays above a

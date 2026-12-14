@@ -3322,16 +3322,11 @@ impl AppCoordinator {
     }
 
     pub fn present_window(&self, window: &WindowId) -> Presentation {
-        let focused = self.store.snapshot().focus_order.first() == Some(window);
-        if focused && !self.config.background {
-            return Presentation::Activate;
+        let presentation = self.window_presentation(window);
+        if presentation == Presentation::ShowInactive {
+            self.show_window_inactive(window);
         }
-        if let (Some(engine_window), Some(engine)) = (self.engine_window(window), self.engine())
-            && let Err(problem) = engine.show_inactive(engine_window)
-        {
-            log::warn!("{window} didn't come on screen: {problem}");
-        }
-        Presentation::ShowInactive
+        presentation
     }
 
     pub fn host_alive(&self, window: &WindowId, host: HostedWindow) -> bool {

@@ -242,5 +242,6 @@ pub mod webui_import;
 pub mod window_corner;
 pub mod window_frames;
 pub mod window_occlusion;
+mod window_present;
 pub mod window_roles;
 pub mod windows_updates;

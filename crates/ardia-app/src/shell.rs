@@ -15,7 +15,7 @@ use gpui::{
 };
 use http_client::{AsyncBody, Request, Response};
 
-use crate::coordinator::{AppCoordinator, HostedWindow, Presentation, ShellEffect};
+use crate::coordinator::{AppCoordinator, HostedWindow, ShellEffect};
 
 const FIRST_FRAME_TURN: std::time::Duration = std::time::Duration::from_millis(1);
 
@@ -943,13 +943,14 @@ impl Shell {
         opening: Option<&crate::little_handoff::Opening>,
         cx: &mut App,
     ) {
-        if self.coordinator.present_window(window) != Presentation::Activate {
-            return;
-        }
-        let _ = handle.update(cx, |_, window, _| window.activate_window());
-        if let Some(opening) = opening.filter(|o| o.from_link || o.summoned) {
-            crate::link_activation::little_opened(&self.coordinator, window, opening.summoned);
-        }
+        crate::window_present::present_browser(
+            &self.coordinator,
+            window,
+            handle,
+            self.presented_browser,
+            opening,
+            cx,
+        );
     }
 
     fn show_utility(&mut self, kind: UtilityWindowKind, cx: &mut App) {

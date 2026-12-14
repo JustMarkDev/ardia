@@ -2,10 +2,11 @@ use super::{
     AtlasTextureId, CFRetained, CVMetalTexture, DevicePixels, GlobalInputIndex, GroupPipelines,
     GroupTarget, InstanceBindings, InstanceBufferWriter, MTLClearColor, MTLCommandBuffer,
     MTLPixelFormat, MTLRenderCommandEncoder, MTLTexture, MTLViewport, MetalRenderer, PaintedPath,
-    Pipelines, PrimitiveBatch, ProtocolObject, Range, Rc, Result, Scene, SceneBatch, Size, mem,
-    ptr, quad_depth, quad_depth_scale, size, write_instances,
+    Pipelines, PrimitiveBatch, ProtocolObject, Range, Result, Scene, SceneBatch, Size, mem, ptr,
+    quad_depth, quad_depth_scale, size, write_instances,
 };
 use anyhow::Context as _;
+use std::rc::Rc;
 
 pub(super) type ClipGroups = Vec<(usize, Rc<Vec<Option<GroupTarget>>>)>;
 
