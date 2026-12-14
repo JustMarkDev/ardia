@@ -446,11 +446,13 @@ impl EngineChoice {
     pub fn of(state: &ardia_state::BrowserState, tab: &Tab) -> Self {
         use ardia_state::engines;
         let settings = &state.settings;
+        let rules = engines::site_rules(settings, &tab.url);
         EngineChoice {
             page_engine: engines::tab_engine(state, tab.id.as_str()),
-            rule: engines::rule_for(settings, &tab.url),
-            recommended: engines::recommended_engine_for(settings, &tab.url),
-            streaming: engines::built_in_engine(settings, &tab.url).is_some(),
+            rule: rules.exact,
+            recommended: rules.recommended(settings, &tab.url),
+            streaming: rules.inherited.is_none()
+                && engines::built_in_engine(settings, &tab.url).is_some(),
             private: tab.profile_id.is_incognito(),
         }
     }

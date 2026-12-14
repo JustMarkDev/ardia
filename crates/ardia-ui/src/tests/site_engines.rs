@@ -113,6 +113,36 @@ fn streaming_sites_say_recommended_and_webkit_hides_site_settings(cx: &mut TestA
 }
 
 #[gpui::test]
+fn site_controls_reset_to_the_parent_rule_before_the_streaming_list(cx: &mut TestAppContext) {
+    let browser = webkit_browser(cx);
+    let tab = browser.new_tab(cx, "https://www.netflix.com/browse");
+    let choices = |cx: &mut TestAppContext| {
+        browser.view(cx, |view| {
+            let state = view.host.store().snapshot();
+            crate::site::menus::engine_titles(&state, state.tab(tab.as_str()).unwrap())
+        })
+    };
+    rules(&browser, cx, "https://netflix.com", "chromium");
+    assert_eq!(choices(cx)[0], ("Default (Chromium)".to_owned(), true));
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set(
+                "websiteEngines",
+                serde_json::json!({
+                    "https://netflix.com": "chromium",
+                    "https://www.netflix.com": "webkit",
+                }),
+            ),
+            from_sync: false,
+        },
+    );
+    let titles = choices(cx);
+    assert_eq!(titles[0], ("Default (Chromium)".to_owned(), false));
+    assert_eq!(titles[2], ("WebKit".to_owned(), true));
+}
+
+#[gpui::test]
 fn no_engine_rows_without_webkit(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.new_tab(cx, "https://news.example/story");

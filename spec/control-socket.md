@@ -350,7 +350,7 @@ Five keys `config.json` can't take are set here with the checks their Settings r
 | Key | What the socket checks, as Settings does |
 | --- | --- |
 | `pageEngine` | `chromium` or `webkit`; `webkit` only where WebKit ships (macOS). The same write the pop-up in Settings › Advanced makes |
-| `websiteEngines` | `{site: engine}`, each site typed as the Add Rule sheet takes it (`netflix.com` or a full address) and stored as its scheme, host and port; a value that isn't a website address is `bad_request`. The whole map is replaced, as each sheet edit replaces one rule |
+| `websiteEngines` | `{site: engine}`, each site typed as the Add Rule sheet takes it (`netflix.com` or a full address) and stored as its scheme, host and port. Rules cover subdomains with the same scheme and port. The most specific host wins before the streaming list. A value that isn't a website address is `bad_request`. The whole map is replaced, as each sheet edit replaces one rule |
 | `protectedVideoInWebKit` | A boolean, the Streaming sites row; macOS only |
 | `newTabUrl` | Empty (Ardia's New Tab), or an `http(s)` address, `about:blank` or an Ardia page: the address Settings marks invalid is refused here, not saved. Stored trimmed |
 | `customSearchUrl` | The legacy one-URL engine that `search.engines` lists as `custom`: empty clears it (and if it was the default, the default goes back to Ardia's, as removing an engine does, unless the same call chooses `searchEngine`); otherwise an `http(s)` URL with `%s`, and only while no other engine uses the keyword `custom` |

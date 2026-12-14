@@ -29,7 +29,7 @@ pub const PASSKEYS_WAITING: &str = "WebKit pages can't use passkeys until Apple 
 pub const PASSKEYS_AUTHORIZED: &str =
     "Websites can use the passkeys saved on this Mac, in WebKit and Chromium pages.";
 pub const RULE_ERROR: &str = "Enter a website address, like netflix.com.";
-pub const RULE_SUBTITLE: &str = "A rule matches the site's address exactly: its scheme, host and port. Subdomains need their own rule.";
+pub const RULE_SUBTITLE: &str = "Rules cover the site and its subdomains on the same scheme and port. The most specific rule wins.";
 pub const SHOWN_STREAMING_SITES: usize = 5;
 pub const LIMIT_LABEL_WIDTH: f32 = 176.0;
 pub const PAGE_ENGINE_MIN_WIDTH: f32 = 190.0;
