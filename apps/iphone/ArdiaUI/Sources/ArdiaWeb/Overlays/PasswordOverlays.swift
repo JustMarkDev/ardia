@@ -1,11 +1,15 @@
 #if canImport(UIKit)
 import ArdiaDesign
-import ArdiaWeb
 import SwiftUI
 
-struct PasswordSaveBanner: View {
+public struct PasswordSaveBanner: View {
   let offer: SaveOffer
   let answer: (Bool?) -> Void
+
+  public init(offer: SaveOffer, answer: @escaping (Bool?) -> Void) {
+    self.offer = offer
+    self.answer = answer
+  }
 
   @State private var offset = SpringAnimator(0, scale: 100)
   @State private var dragBase: Double?
@@ -14,7 +18,7 @@ struct PasswordSaveBanner: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @ScaledMetric(relativeTo: .headline) private var keySide: CGFloat = 36
 
-  var body: some View {
+  public var body: some View {
     VStack(alignment: .leading, spacing: OverlayMetrics.padding) {
       HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center, spacing: Spacing.small) {
         if !dynamicTypeSize.isAccessibilitySize {
@@ -112,16 +116,22 @@ struct PasswordSaveBanner: View {
   }
 }
 
-struct PasswordFillPill: View {
+public struct PasswordFillPill: View {
   let offer: LoginOffer
   let fill: (SavedLogin) -> Void
   let dismiss: () -> Void
+
+  public init(offer: LoginOffer, fill: @escaping (SavedLogin) -> Void, dismiss: @escaping () -> Void) {
+    self.offer = offer
+    self.fill = fill
+    self.dismiss = dismiss
+  }
 
   @State private var offset = SpringAnimator(0, scale: 100)
   @State private var dragBase: Double?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  var body: some View {
+  public var body: some View {
     Group {
       if offer.logins.count == 1, let only = offer.logins.first {
         Button { fill(only) } label: { label }

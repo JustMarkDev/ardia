@@ -9,7 +9,7 @@ const PROJECT = join(ROOT, "Ardia.xcodeproj");
 const TEAM = "U5L5T3NGVV";
 const DEPLOYMENT = "26.0";
 const TOOLS = "2720";
-const FEATURES = ["ArdiaBrowsing", "ArdiaWeb", "ArdiaSearch", "ArdiaStart", "ArdiaDeck", "ArdiaLibrary", "ArdiaPageMenu", "ArdiaSettings", "ArdiaOnboarding"];
+const FEATURES = ["ArdiaBrowsing", "ArdiaDuo", "ArdiaWeb", "ArdiaSearch", "ArdiaStart", "ArdiaDeck", "ArdiaLibrary", "ArdiaPageMenu", "ArdiaSettings", "ArdiaOnboarding"];
 const IDENTITIES = {
   isolated: { bundleRoot: "com.shivamhwp.ardiarust", appGroup: "group.com.shivamhwp.ardiarust", urlScheme: "ardiarust", displayName: "Ardia Rust" },
   replacement: { bundleRoot: "com.ardia.browser.ios", appGroup: "group.com.ardia.browser.ios", urlScheme: "ardia", displayName: "Ardia" },

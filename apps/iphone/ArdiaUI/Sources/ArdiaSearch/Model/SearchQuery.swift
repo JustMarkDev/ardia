@@ -126,9 +126,10 @@ public final class SearchQuery {
     generation += 1
   }
 
-  public func moveHighlight(up: Bool) {
+  public func moveHighlight(up: Bool, rowsBelowField: Bool = false) {
     guard !rows.isEmpty else { return }
-    switch (highlighted, up) {
+    let away = rowsBelowField ? !up : up
+    switch (highlighted, away) {
     case (nil, true): highlighted = 0
     case (nil, false): break
     case (let index?, true): highlighted = min(index + 1, rows.count - 1)

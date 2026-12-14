@@ -293,12 +293,19 @@ public final class WebTab: NSObject {
     apply(wanted, to: webView, previousTop: previousTop)
   }
 
+  func safeAreaChanged() {
+    guard let webView else { return }
+    apply(insets, to: webView, previousTop: insets.top)
+  }
+
   private func apply(_ wanted: UIEdgeInsets, to webView: WKWebView, previousTop: CGFloat) {
     if webView.obscuredContentInsets != wanted { webView.obscuredContentInsets = wanted }
     let viewportInset = UIEdgeInsets(top: 0, left: 0, bottom: wanted.bottom, right: 0)
     if webView.minimumViewportInset != viewportInset { webView.setMinimumViewportInset(viewportInset, maximumViewportInset: viewportInset) }
     let scroll = webView.scrollView
-    let contentInset = UIEdgeInsets(top: wanted.top, left: 0, bottom: 0, right: 0)
+    let sides = PageSideInsets(safeArea: webView.safeAreaInsets)
+    if scroll.contentInsetAdjustmentBehavior != sides.adjustment { scroll.contentInsetAdjustmentBehavior = sides.adjustment }
+    let contentInset = sides.contentInset(top: wanted.top)
     let wasAtTop = scroll.contentOffset.y <= -previousTop + 1
     if scroll.contentInset != contentInset {
       scroll.contentInset = contentInset

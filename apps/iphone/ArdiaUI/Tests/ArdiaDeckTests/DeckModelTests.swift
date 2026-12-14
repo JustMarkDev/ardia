@@ -344,6 +344,18 @@ struct DeckModelTests {
     #expect(app.toasts.current?.title == "No Open Tabs")
   }
 
+  @Test func `a tab with no Space is scoped to the default Space the source gave it, not the first one synced`() {
+    let loose = CoreTab(id: "loose", url: "https://loose.example", title: "", isPrivate: false, lastActiveMs: 1)
+    let snapshot = DeckSnapshot(
+      tabs: [DeckTab(id: "loose", url: loose.url, title: "", host: "loose.example", isPrivate: false, spaceId: "home")],
+      spaces: [Self.work, Self.home],
+      currentSpaceId: "home"
+    )
+    let scope = snapshot.spaceScope(core: [loose])
+    #expect(scope.contains(loose))
+    #expect(!DeckSnapshot(tabs: snapshot.tabs, spaces: snapshot.spaces, currentSpaceId: "work").spaceScope(core: [loose]).contains(loose))
+  }
+
   @Test func `the deck shares its current Space so bar swipes and the mini player stay in it`() {
     #expect(app.spaceScope.current == "home")
     #expect(app.spaceScope.known == ["home", "work"])

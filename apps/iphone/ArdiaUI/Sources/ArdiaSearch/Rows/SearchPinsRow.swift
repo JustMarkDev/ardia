@@ -19,7 +19,7 @@ struct SearchPinsRow: View {
   let width: CGFloat
   let showsTitles: Bool
   let menusLive: Bool
-  let open: (String) -> Void
+  let open: (PinnedLink) -> Void
   let copyLink: (String) -> Void
   let share: (String) -> Void
 
@@ -40,11 +40,11 @@ struct SearchPinsRow: View {
   private func tile(_ pin: OmniboxPin) -> some View {
     switch pin.kind {
     case .link(let url):
-      Button { open(url) } label: { face(pin) }
+      Button { open(PinnedLink(key: pin.id, url: url)) } label: { face(pin) }
         .buttonStyle(.ardiaFilled)
         .draggableLink(url)
         .contextMenu {
-          Button("Open", systemImage: "arrow.up.forward") { open(url) }
+          Button("Open", systemImage: "arrow.up.forward") { open(PinnedLink(key: pin.id, url: url)) }
           Button("Copy Link", systemImage: "link") { copyLink(url) }
           Button("Share", systemImage: "square.and.arrow.up") { share(url) }
         }
@@ -55,7 +55,7 @@ struct SearchPinsRow: View {
           if menusLive {
             Menu {
               ForEach(links, id: \.url) { link in
-                Button(link.title) { open(link.url) }
+                Button(link.title) { open(PinnedLink(key: PinnedLink.folderKey(pin: pin.id, url: link.url), url: link.url)) }
               }
             } label: {
               Color.clear.contentShape(.rect)

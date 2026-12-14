@@ -38,6 +38,7 @@ public final class AppModel {
   @ObservationIgnored private let now: () -> ContinuousClock.Instant
   @ObservationIgnored private let wallClockMs: () -> Int64
   @ObservationIgnored private var recentOpens = RecentOpens()
+  @ObservationIgnored var pinnedTabs = PinnedTabs()
   @ObservationIgnored private var awaitingHydration = true
   @ObservationIgnored private var linkEpoch = 0
   @ObservationIgnored private var restoredSurface: Surface?
@@ -106,12 +107,15 @@ public final class AppModel {
     }
   }
 
-  public func selectTab(id: String?) {
+  @discardableResult
+  public func selectTab(id: String?) -> Bool {
     do {
       tabs = try core.apply(.select(id: id), nowMs: wallClockMs())
       send(.showSelectedTab(hasPage: tabs.selected?.hasPage == true))
+      return true
     } catch {
       reportStorage(error)
+      return false
     }
   }
 
@@ -124,12 +128,15 @@ public final class AppModel {
     }
   }
 
-  public func openPage(_ url: ValidatedUrl, isPrivate: Bool = false) {
+  @discardableResult
+  public func openPage(_ url: ValidatedUrl, isPrivate: Bool = false) -> Bool {
     do {
       tabs = try core.apply(.open(url: url.url, isPrivate: isPrivate, fromAnotherApp: url.fromAnotherApp), nowMs: wallClockMs())
       send(.showSelectedTab(hasPage: true))
+      return true
     } catch {
       reportStorage(error)
+      return false
     }
   }
 

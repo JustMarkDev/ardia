@@ -399,6 +399,29 @@ struct SearchQueryTests {
     #expect(url.url.hasSuffix("q=alpha"))
   }
 
+  @Test func `under the command bar the rows hang below the field, so Down walks into them and Up walks back out`() async {
+    let query = makeQuery(omnibox: FakeOmnibox(remote: true))
+    query.update("swift")
+    await settle { sleeper.pending == 1 }
+    sleeper.advance()
+    await settle { sleeper.pending == 1 }
+    sleeper.advance()
+    await settle { query.rows.count == 3 }
+    query.moveHighlight(up: true, rowsBelowField: true)
+    #expect(query.highlighted == nil)
+    query.moveHighlight(up: false, rowsBelowField: true)
+    #expect(query.highlighted == 0)
+    query.moveHighlight(up: false, rowsBelowField: true)
+    query.moveHighlight(up: false, rowsBelowField: true)
+    query.moveHighlight(up: false, rowsBelowField: true)
+    #expect(query.highlighted == 2)
+    query.moveHighlight(up: true, rowsBelowField: true)
+    #expect(query.highlighted == 1)
+    query.moveHighlight(up: true, rowsBelowField: true)
+    query.moveHighlight(up: true, rowsBelowField: true)
+    #expect(query.highlighted == nil)
+  }
+
   @Test func `a calculator row copies its value`() {
     let row = SearchRow(id: "calc", kind: .calculator(expression: "2+2", value: "4"))
     #expect(makeQuery().commit(row) == .copy("4"))

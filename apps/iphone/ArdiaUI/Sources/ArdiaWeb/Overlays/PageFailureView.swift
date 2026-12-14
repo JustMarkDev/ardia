@@ -1,19 +1,25 @@
 #if canImport(UIKit)
 import ArdiaDesign
-import ArdiaWeb
 import SwiftUI
 
-struct PageFailureView: View {
+public struct PageFailureView: View {
   let failure: PageFailure
   let isRetrying: Bool
   let retry: () -> Void
   let visitAnyway: () -> Void
 
+  public init(failure: PageFailure, isRetrying: Bool, retry: @escaping () -> Void, visitAnyway: @escaping () -> Void) {
+    self.failure = failure
+    self.isRetrying = isRetrying
+    self.retry = retry
+    self.visitAnyway = visitAnyway
+  }
+
   @State private var showsDetails = false
   @State private var confirmsVisit = false
   @State private var failedRetries = 0
 
-  var body: some View {
+  public var body: some View {
     ContentUnavailableView {
       Label(failure.title, systemImage: failure.symbol)
         .symbolEffect(.pulse, options: .repeating, isActive: isRetrying)

@@ -80,6 +80,12 @@ public final class PageContainerView: UIView {
     guard let hosted, hosted.superview === self else { return }
     tab?.movedToWindow(window != nil)
   }
+
+  override public func safeAreaInsetsDidChange() {
+    super.safeAreaInsetsDidChange()
+    guard let hosted, hosted.superview === self else { return }
+    tab?.safeAreaChanged()
+  }
 }
 
 public struct ScrollEdgeAnchor: UIViewRepresentable {

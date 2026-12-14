@@ -41,12 +41,16 @@ errors, iOS 26 minimum, iPhone only.
   - `ArdiaSystem`: App Group paths, outbox, share sheet views, widgets data, Spotlight, quick actions and debug screens.
   - `ArdiaIntegration`: the intent router, app link signer, Spotlight tab indexer and quick actions wiring.
   - `ArdiaWeb`: `WebTab` (one WKWebView per tab), navigation policy, page scripts, downloads, passwords, reader,
-    summaries and tab snapshot storage.
+    summaries and tab snapshot storage. `Overlays/` holds the page views every browsing surface shows: the failure
+    view, the request alerts, the password save banner and fill pill, and the summary stage.
   - `ArdiaBrowsing`: the browsing screen, its bar, gestures, overlays and reader root.
+  - `ArdiaDuo`: the iPhone Duo surfaces. The wide and half-folded layouts (page card, toolbar, sidebar and its
+    panel) and the open Duo's tab rail in the status strip. `ScreenSpace`, `ScreenLayout`, `DuoCanvas`, the hinge and
+    division probes and `DuoMetrics` live in `ArdiaDesign/Screen` because search and the app read them too.
   - `ArdiaSearch`: the search stage, field, rows and voice.
   - `ArdiaStart`, `ArdiaDeck`, `ArdiaLibrary`, `ArdiaPageMenu`, `ArdiaSettings`, `ArdiaOnboarding`: one screen each.
-  - Feature modules depend only on `ArdiaDesign` and `ArdiaShell`. Only two more edges exist: `ArdiaBrowsing` to
-    `ArdiaWeb`, and `ArdiaWeb` to `ArdiaSystem`. `ArdiaSystem` depends on `ArdiaDesign` for `AppIdentity`. Anything
+  - Feature modules depend only on `ArdiaDesign` and `ArdiaShell`. Only three more edges exist: `ArdiaBrowsing` and
+    `ArdiaDuo` to `ArdiaWeb`, and `ArdiaWeb` to `ArdiaSystem`. `ArdiaSystem` depends on `ArdiaDesign` for `AppIdentity`. Anything
     else goes through a contract.
 - `ArdiaRuntime/`: an iOS-only package that implements the `ArdiaUI` protocols on top of the Rust core
   (`Live*Source`, `LiveServices`, `CoreRuntime`, `SyncCoordinator`, `KeychainItem`, `CorePaths`, the legacy import
@@ -166,6 +170,10 @@ Sync
 UI
 - WKWebView, one per tab, hosted through UIKit in `ArdiaWeb/Host`. Unloaded tabs keep their interaction state and a
   snapshot.
+- On any screen with a side safe area (the closed Duo's strip, and every iPhone on its side beside the camera) the
+  page lays out inside the safe area and draws its background and overflow into the margin, as Safari does (#4640).
+  `PageSideInsets` switches the scroll view to `.always` only there and takes the safe top and bottom back out of
+  `contentInset`, so the top and bottom stay where they were. Upright iPhones keep `.never`.
 - The search morph is the system Liquid Glass morph (`glassEffectID` in a `GlassEffectContainer`). The UIKit
   SearchStage animation was not ported.
 - Glass Clarity is a slider from Frosted (0) to Clear (1) in hundredths, like Expo, and the stored value is kept as is.
@@ -259,6 +267,8 @@ These are read only when `ArdiaTestBuild` is YES (the Debug configuration). Rele
   full list.
 - `-ArdiaPageURL <url>`, `-ArdiaFind <query>`, `-ArdiaPageOverlay <name>`, `-ArdiaBrowseDelay <0-60 s>` stage the
   browsing screen (`BrowsingLaunch.swift`).
+- `-ArdiaDuoCanvas wide|split` forces the iPhone Duo's wide or half-folded layout. It draws in a 669 by 951 canvas
+  when that fits the screen, and in the whole screen otherwise (the open Duo's 951 by 669 window).
 - `-ArdiaSystemScreen share|share-many|share-mac|share-not-paired|share-offline|share-links|share-refused|action|widgets|lock-screen|design-system`
   shows the extension and widget screens inside the app. `design-system` opens the Design System gallery, which test
   builds also show under Settings → About → Debug.

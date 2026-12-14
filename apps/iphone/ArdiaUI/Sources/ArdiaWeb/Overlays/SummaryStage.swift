@@ -1,10 +1,9 @@
 #if canImport(UIKit)
 import ArdiaDesign
-import ArdiaWeb
 import SwiftUI
 import UIKit
 
-struct SummaryStage: View {
+public struct SummaryStage: View {
   let phase: SummaryPhase
   let title: String
   let host: String
@@ -12,8 +11,16 @@ struct SummaryStage: View {
   let share: (String) -> Void
   let close: () -> Void
 
+  public init(phase: SummaryPhase, title: String, host: String, isPrivate: Bool, share: @escaping (String) -> Void, close: @escaping () -> Void) {
+    self.phase = phase
+    self.title = title
+    self.host = host
+    self.isPrivate = isPrivate
+    self.share = share
+    self.close = close
+  }
 
-  var body: some View {
+  public var body: some View {
     ZStack(alignment: .bottom) {
       backdrop
       ScrollView {

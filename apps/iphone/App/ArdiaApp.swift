@@ -1,6 +1,7 @@
 import ArdiaBrowsing
 import ArdiaDeck
 import ArdiaDesign
+import ArdiaDuo
 import ArdiaIntegration
 import ArdiaLibrary
 import ArdiaOnboarding
@@ -21,6 +22,7 @@ struct ArdiaApp: App {
   @State private var model: AppModel
   @State private var deck: DeckController
   @State private var library: LibraryStore
+  @State private var spaces: DeckSpaceDirectory
   @Environment(\.scenePhase) private var scenePhase
   private let launch: LaunchOptions
   private let systemScreen: AnyView?
@@ -93,6 +95,7 @@ struct ArdiaApp: App {
     _model = State(initialValue: model)
     _deck = State(initialValue: deck)
     _library = State(initialValue: library)
+    _spaces = State(initialValue: DeckSpaceDirectory(deck: deck))
   }
 
   private var mediaPreferences: MediaPreferences {
@@ -102,6 +105,11 @@ struct ArdiaApp: App {
       miniPlayer: settings.bool(.miniPlayer),
       skipSeconds: settings.number(.mediaSkipSeconds)
     )
+  }
+
+  private var duoPageEdge: DuoMetrics.CardEdge {
+    guard let settings = live?.settings else { return DuoMetrics.wideCardEdge(pageBorder: true, cornerRadius: Double(DuoMetrics.cardRadius)) }
+    return DuoMetrics.wideCardEdge(pageBorder: settings.bool(.pageBorder), cornerRadius: settings.number(.pageCornerRadius))
   }
 
   var body: some Scene {
@@ -121,6 +129,9 @@ struct ArdiaApp: App {
             .environment(\.onboardingSettings, live?.onboarding)
             .environment(\.pageMenuSource, live?.pageMenu)
             .environment(\.designSystemGallery, BuildFlags.isTestBuild ? .designSystemGallery : nil)
+            .environment(\.spaceDirectory, spaces)
+            .environment(\.duoPageEdge, duoPageEdge)
+            .readsScreenLayout(forced: BuildFlags.isTestBuild ? DuoCanvas.mode(defaults: .standard) : nil)
             .modifier(VisibleTabEntity(model: model))
         }
       }
@@ -157,8 +168,8 @@ private struct LiveStart: View {
 extension ShellFeatures {
   static let ardia = ShellFeatures(
     start: { AnyView(LiveStart()) },
-    browsing: { AnyView(BrowsingRoot()) },
-    deck: { AnyView(DeckRoot()) },
+    browsing: { AnyView(DuoSurface(.browsing) { BrowsingRoot() }) },
+    deck: { AnyView(DuoSurface(.deck) { DeckRoot() }) },
     search: { AnyView(SearchRoot()) },
     sheet: { route in
       switch route {

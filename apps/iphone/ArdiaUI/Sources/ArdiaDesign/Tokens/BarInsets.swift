@@ -44,4 +44,8 @@ nonisolated public struct BarInsets: Hashable, Sendable {
   public var barTopFromBottom: CGFloat { bottom + Self.control }
 
   public func sideInset(safeSide: CGFloat) -> CGFloat { safeSide + edge }
+
+  public func sideInsets(safeLeading: CGFloat, safeTrailing: CGFloat) -> (leading: CGFloat, trailing: CGFloat) {
+    (sideInset(safeSide: safeLeading), sideInset(safeSide: safeTrailing))
+  }
 }

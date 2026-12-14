@@ -9,7 +9,6 @@ nonisolated struct DesignTokenGuardTests {
 
   static let legacyRawTypography: [String: Int] = [
     "ArdiaBrowsing/Overlays/MiniPlayer.swift": 1,
-    "ArdiaBrowsing/Overlays/SummaryStage.swift": 1,
     "ArdiaBrowsing/Reader/ReaderView.swift": 1,
     "ArdiaDeck/Views/DeckBottomBar.swift": 3,
     "ArdiaDeck/Views/DeckCardHeader.swift": 2,
@@ -32,11 +31,11 @@ nonisolated struct DesignTokenGuardTests {
     "ArdiaSystem/Widgets/LockScreenViews.swift": 2,
     "ArdiaSystem/Widgets/MacTabRow.swift": 1,
     "ArdiaSystem/Widgets/SearchWidgetContent.swift": 3,
+    "ArdiaWeb/Overlays/SummaryStage.swift": 1,
   ]
 
   static let legacyHandBuiltControls: [String: Int] = [
     "ArdiaBrowsing/Bar/PageBar.swift": 2,
-    "ArdiaBrowsing/Page/PageFailureView.swift": 2,
     "ArdiaDeck/Views/DeckSurface.swift": 1,
     "ArdiaLibrary/Views/DownloadsList.swift": 2,
     "ArdiaPageMenu/Views/NavCapsule.swift": 1,
@@ -51,6 +50,7 @@ nonisolated struct DesignTokenGuardTests {
     "ArdiaSystem/Widgets/MacTabsWidgetContent.swift": 2,
     "ArdiaSystem/Widgets/PinnedSitesWidgetContent.swift": 1,
     "ArdiaSystem/Widgets/RecentTabsWidgetContent.swift": 1,
+    "ArdiaWeb/Overlays/PageFailureView.swift": 2,
   ]
 
   static func sourceFiles() throws -> [(relativePath: String, text: String)] {

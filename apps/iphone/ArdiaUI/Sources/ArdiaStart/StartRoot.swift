@@ -26,7 +26,7 @@ public struct StartRoot: View {
         height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
       )
       let insets = BarInsets(screen: screen, safeBottom: proxy.safeAreaInsets.bottom)
-      let side = insets.sideInset(safeSide: max(proxy.safeAreaInsets.leading, proxy.safeAreaInsets.trailing))
+      let sides = insets.sideInsets(safeLeading: proxy.safeAreaInsets.leading, safeTrailing: proxy.safeAreaInsets.trailing)
       ZStack(alignment: .bottom) {
         SpaceGradient(look: model.spaceLook, incognito: incognito, dark: scheme == .dark)
         StartAppIcon(incognito: incognito) { openSearch(anchor: nil) }
@@ -34,6 +34,8 @@ public struct StartRoot: View {
           .animation(Motion.snap.animation(reduceMotion: reduceMotion), value: dropTargeted)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .padding(.bottom, insets.barTopFromBottom)
+          .padding(.leading, proxy.safeAreaInsets.leading)
+          .padding(.trailing, proxy.safeAreaInsets.trailing)
           .opacity(searching ? 0 : 1)
           .scaleEffect(searching && !reduceMotion ? 0.96 : 1)
           .animation(reduceMotion ? Motion.fade : Motion.contentHide.animation, value: searching)
@@ -41,7 +43,7 @@ public struct StartRoot: View {
           .accessibilityHidden(searching)
         StartBar(
           leading: StartLeading.choose(hasTabs: hasTabs, syncEnabled: syncEnabled),
-          plusWidth: StartPlusWidth.width(span: screen.width - 2 * side, control: BarInsets.control, gap: insets.gap),
+          plusWidth: StartPlusWidth.width(span: screen.width - sides.leading - sides.trailing, control: BarInsets.control, gap: insets.gap),
           gap: insets.gap,
           incognito: incognito,
           canReopen: reopenClosedTab != nil,
@@ -54,7 +56,8 @@ public struct StartRoot: View {
             settings: { model.present(.settings(page: nil), from: .settings) }
           )
         )
-        .padding(.horizontal, side)
+        .padding(.leading, sides.leading)
+        .padding(.trailing, sides.trailing)
         .padding(.bottom, insets.bottom)
       }
       .ignoresSafeArea()

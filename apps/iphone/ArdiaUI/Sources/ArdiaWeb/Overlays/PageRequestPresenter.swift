@@ -1,15 +1,18 @@
 #if canImport(UIKit)
-import ArdiaWeb
 import SwiftUI
 
-struct PageRequestPresenter: ViewModifier {
+public struct PageRequestPresenter: ViewModifier {
   let page: PageState
+
+  public init(page: PageState) {
+    self.page = page
+  }
 
   @State private var text = ""
   @State private var user = ""
   @State private var password = ""
 
-  func body(content: Content) -> some View {
+  public func body(content: Content) -> some View {
     let request = page.request
     content
       .alert(
