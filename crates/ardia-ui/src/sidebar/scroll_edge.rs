@@ -175,6 +175,22 @@ impl RenderOnce for ScrollEdgeLine {
     }
 }
 
+pub(super) fn edge_slot(line: Option<AnyElement>, top: f32) -> AnyElement {
+    div()
+        .flex_none()
+        .h_0()
+        .relative()
+        .children(line.map(|line| {
+            div()
+                .absolute()
+                .left(px(-sidebar::INSET))
+                .right(px(-sidebar::INSET))
+                .top(px(top))
+                .child(line)
+        }))
+        .into_any_element()
+}
+
 pub fn edge_line(c: &Chrome, key: String, shown: bool) -> Option<AnyElement> {
     if !has_edge(&key, shown) {
         return None;

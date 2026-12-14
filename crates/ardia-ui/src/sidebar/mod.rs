@@ -70,7 +70,7 @@ use crate::primitives::icons::Icon;
 use crate::sidebar::footer::{footer, footer_height, footer_moving};
 use crate::sidebar::pager::{Phase, with_pager};
 use crate::sidebar::scroll_edge::{
-    EDGE_INSET, edge_line, hidden_below, list_edge_lift, scrolled_past_top, span_of,
+    EDGE_INSET, edge_line, edge_slot, hidden_below, list_edge_lift, scrolled_past_top, span_of,
 };
 use crate::window::chrome::Chrome;
 use crate::window::layout::{ARC_FIELD_GAP, ARC_FIELD_ROW, Rect};
@@ -1149,22 +1149,6 @@ pub fn list_glow_room(scrolled: bool, lift: f32) -> f32 {
 
 pub fn list_side_room(paging: bool) -> f32 {
     if paging { GLOW_ROOM } else { 0.0 }
-}
-
-fn edge_slot(line: Option<AnyElement>, top: f32) -> AnyElement {
-    div()
-        .flex_none()
-        .h_0()
-        .relative()
-        .children(line.map(|line| {
-            div()
-                .absolute()
-                .left(px(-sidebar::INSET))
-                .right(px(-sidebar::INSET))
-                .top(px(top))
-                .child(line)
-        }))
-        .into_any_element()
 }
 
 fn sidebar_top_gap(c: &Chrome) -> f32 {
