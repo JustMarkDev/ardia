@@ -27,9 +27,12 @@ pub use bar::{
     bar_presentation,
 };
 pub use deck::{
-    DECK_DOWN_VETO, DECK_HYSTERESIS, DECK_LAND_TRAVEL, DECK_MAX_SPEED, DECK_MIN_REACH,
-    DECK_OVERSHOOT, DECK_PROJECTION, DECK_TRAVEL_SHARE, DeckPullSample, deck_pull_lands,
-    deck_pull_speed, deck_pull_travel_for_shrink, deck_pull_update,
+    DECK_BAR_CLEARANCE, DECK_BAR_RETURN_SLACK, DECK_DOWN_VETO, DECK_FLICK_SPEED, DECK_FLICK_TRAVEL,
+    DECK_FOLLOW_RESPONSE, DECK_GHOSTS_FROM, DECK_GHOSTS_WHOLE_AT, DECK_GLYPHS_FADE_FROM,
+    DECK_GLYPHS_GONE_AT, DECK_LAND_TRAVEL, DECK_MAX_SPEED, DECK_MIN_REACH, DECK_OVERSHOOT,
+    DECK_TRAVEL_SHARE, DECK_TUCK_SCALE, DeckPullSample, DeckTuckPose, deck_pull_bar_ghosts,
+    deck_pull_bar_glyphs, deck_pull_bar_shift, deck_pull_clears_bar, deck_pull_lands,
+    deck_pull_speed, deck_pull_travel_for_shrink, deck_pull_tuck, deck_pull_update,
 };
 pub use pager::{
     BarGestureKind, PagerConfig, PagerLanding, PagerSample, bar_gesture_intent,

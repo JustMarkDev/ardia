@@ -1,7 +1,7 @@
 pub use ardia_mobile_ux::{
     BarFoldInput, BarFoldPolicy, BarGestureKind, BarPresentation, BarSurfaceState, DeckPullSample,
-    PagerConfig, PagerLanding, PagerSample, ScrollDirection, ScrollOfferInput, ScrollOfferResult,
-    ScrollTrackerState,
+    DeckTuckPose, PagerConfig, PagerLanding, PagerSample, ScrollDirection, ScrollOfferInput,
+    ScrollOfferResult, ScrollTrackerState,
 };
 
 #[uniffi::remote(Enum)]
@@ -108,6 +108,13 @@ pub struct DeckPullSample {
     pub progress: f64,
     pub rise: f64,
     pub is_armed: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct DeckTuckPose {
+    pub x: f64,
+    pub y: f64,
+    pub scale: f64,
 }
 
 #[uniffi::export]
@@ -236,14 +243,14 @@ pub fn pager_end(
 
 #[uniffi::export]
 #[must_use]
-pub fn deck_pull_update(travel: f64, pull: f64, reach: f64, was_armed: bool) -> DeckPullSample {
-    ardia_mobile_ux::deck_pull_update(travel, pull, reach, was_armed)
+pub fn deck_pull_update(travel: f64, pull: f64, reach: f64) -> DeckPullSample {
+    ardia_mobile_ux::deck_pull_update(travel, pull, reach)
 }
 
 #[uniffi::export]
 #[must_use]
-pub fn deck_pull_lands(travel: f64, velocity_y: f64, was_armed: bool) -> bool {
-    ardia_mobile_ux::deck_pull_lands(travel, velocity_y, was_armed)
+pub fn deck_pull_lands(travel: f64, velocity_y: f64) -> bool {
+    ardia_mobile_ux::deck_pull_lands(travel, velocity_y)
 }
 
 #[uniffi::export]
@@ -256,4 +263,41 @@ pub fn deck_pull_travel_for_shrink(shrink: f64, pull: f64) -> f64 {
 #[must_use]
 pub fn deck_pull_speed(velocity_y: f64, pull: f64) -> f64 {
     ardia_mobile_ux::deck_pull_speed(velocity_y, pull)
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn deck_pull_bar_glyphs(rise: f64) -> f64 {
+    ardia_mobile_ux::deck_pull_bar_glyphs(rise)
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn deck_pull_bar_ghosts(rise: f64) -> f64 {
+    ardia_mobile_ux::deck_pull_bar_ghosts(rise)
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn deck_pull_clears_bar(rise: f64, bar_top: f64, cleared: bool) -> bool {
+    ardia_mobile_ux::deck_pull_clears_bar(rise, bar_top, cleared)
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn deck_pull_bar_shift(rise: f64, bar_top: f64, drop: f64) -> f64 {
+    ardia_mobile_ux::deck_pull_bar_shift(rise, bar_top, drop)
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn deck_pull_tuck(
+    behind_x: f64,
+    behind_y: f64,
+    slot_x: f64,
+    slot_y: f64,
+    slot_scale: f64,
+    reveal: f64,
+) -> DeckTuckPose {
+    ardia_mobile_ux::deck_pull_tuck(behind_x, behind_y, slot_x, slot_y, slot_scale, reveal)
 }
