@@ -25,7 +25,7 @@ use crate::onboarding::flow::Source;
 use crate::onboarding::plugins_step::Phase;
 use crate::onboarding::{OnboardingWindowView, Step};
 use crate::settings::panes::{
-    ShortcutEntry, description, key_hits, shortcut_entries, shown_tab_layout,
+    ShortcutEntry, conflict_names, description, key_hits, shortcut_entries, shown_tab_layout,
 };
 use crate::settings::rows::{self, Pane};
 use crate::settings::{SettingsWindowView, request_pane};
@@ -468,7 +468,11 @@ fn shortcuts_list_and_conflicts_follow_the_active_keyboard_layout(cx: &mut TestA
     s.shift_layer(ShiftLayer::us());
     s.bind("downloads", "⌘{");
     s.bind("searchTabs", "⇧⌘[");
-    let (search_tabs, downloads) = (entry(&s, "searchTabs").title, entry(&s, "downloads").title);
+    let named = |s: &Win<'_, SettingsWindowView>, id: &str| {
+        let found = entry(s, id);
+        (found.id, found.title)
+    };
+    let (search_tabs, downloads) = (named(&s, "searchTabs"), named(&s, "downloads"));
     assert_eq!(
         entry(&s, "downloads").conflicts,
         std::slice::from_ref(&search_tabs)
@@ -479,6 +483,25 @@ fn shortcuts_list_and_conflicts_follow_the_active_keyboard_layout(cx: &mut TestA
     assert!(entry(&s, "downloads").conflicts.is_empty());
     s.shift_layer(norwegian());
     assert_eq!(entry(&s, "downloads").conflicts, [search_tabs]);
+}
+
+#[gpui::test]
+fn shortcut_conflict_notes_keep_profile_names_verbatim_in_simplified_chinese(
+    cx: &mut TestAppContext,
+) {
+    let mut s = Win::settings_on(cx, "settings-pane:Shortcuts");
+    s.rename_externally("Default");
+    let profile_row = format!("switchProfile:{}", s.state().profile_order[0]);
+    s.bind("downloads", "⌃⌥⌘J");
+    s.bind(&profile_row, "⌃⌥⌘J");
+    let note = |s: &Win<'_, SettingsWindowView>, id: &str| {
+        let entry = s.shortcut(id).expect("listed");
+        crate::i18n::with_locale(crate::i18n::Locale::SimplifiedChinese, || {
+            conflict_names(&entry.conflicts)
+        })
+    };
+    assert_eq!(note(&s, "downloads"), "Default");
+    assert_eq!(note(&s, &profile_row), "下载");
 }
 
 #[gpui::test]

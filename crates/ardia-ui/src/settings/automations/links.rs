@@ -156,10 +156,10 @@ fn rules_group(view: &SettingsWindowView) -> AnyElement {
     let hooks = view.host.automation_rules().link_hooks;
     let mut header = RowSpec::new("setting:automations.linkRules")
         .anchor("automations.linkRules")
-        .title("Rules")
-        .description(Some(
+        .title(crate::i18n::t("Rules"))
+        .description(Some(crate::i18n::t(
             "The first rule that matches a link decides where it opens.",
-        ));
+        )));
     if !hooks.is_empty() {
         header = header.control(
             div().debug_selector(|| "automation-pane".into()).child(
@@ -195,10 +195,10 @@ fn rules_group(view: &SettingsWindowView) -> AnyElement {
     if rules.is_empty() {
         rows.push(
             RowSpec::new("rules-none")
-                .title("No rules yet")
-                .description(Some(
+                .title(crate::i18n::t("No rules yet"))
+                .description(Some(crate::i18n::t(
                     "Add one to send links from an app, or links to a site, to a profile.",
-                ))
+                )))
                 .render(view),
         );
     } else {
@@ -240,8 +240,8 @@ fn test_group(view: &SettingsWindowView) -> AnyElement {
     let result = preview.clone().flatten();
     let title = match (&result, &preview) {
         (Some(result), _) => result.title.clone(),
-        (None, Some(_)) => "That isn't a link Ardia can open.".into(),
-        (None, None) => "Type a link to see where it lands.".into(),
+        (None, Some(_)) => crate::i18n::t("That isn't a link Ardia can open.").into(),
+        (None, None) => crate::i18n::t("Type a link to see where it lands.").into(),
     };
     let icon = if result.is_some() {
         symbol_icon("airplane", Icon::ArrowUpRight, 13., p.icon)
@@ -251,8 +251,10 @@ fn test_group(view: &SettingsWindowView) -> AnyElement {
     let rows = vec![
         RowSpec::new("setting:automations.testLink")
             .anchor("automations.testLink")
-            .title("Test a link")
-            .description(Some("See where a link would open, without opening it."))
+            .title(crate::i18n::t("Test a link"))
+            .description(Some(crate::i18n::t(
+                "See where a link would open, without opening it.",
+            )))
             .control(popup(view, "auto:testApp", 180., false, items))
             .render(view),
         RowSpec::new("test-link-row")
@@ -308,11 +310,11 @@ fn fallback_group(view: &SettingsWindowView) -> AnyElement {
     items.extend(profiles);
     let mut fallback_row = RowSpec::new("setting:automations.linkFallback")
         .anchor("automations.linkFallback")
-        .title("Links no rule catches")
+        .title(crate::i18n::t("Links no rule catches"))
         .description(Some(if fallback.is_some() {
-            "Where links open when no rule decides."
+            crate::i18n::t("Where links open when no rule decides.")
         } else {
-            NO_FALLBACK
+            crate::i18n::t(NO_FALLBACK)
         }))
         .control(popup(view, "auto:fallback", 180., false, items));
     if let Some(current) = &fallback {
@@ -343,8 +345,8 @@ fn fallback_group(view: &SettingsWindowView) -> AnyElement {
         rows.push(
             RowSpec::new("setting:automations.linkFallbackGroup")
                 .anchor("automations.linkFallbackGroup")
-                .title("Tab group")
-                .description(gone.then_some(FALLBACK_GROUP_CLOSED))
+                .title(crate::i18n::t("Tab group"))
+                .description(gone.then(|| crate::i18n::t(FALLBACK_GROUP_CLOSED)))
                 .control(popup(
                     view,
                     "auto:fallbackGroup",
@@ -393,10 +395,10 @@ fn app_links(view: &SettingsWindowView) -> AnyElement {
         None => vec![RowSpec::new("app-links-loading").title(" ").description(Some(" ")).render(view)],
         Some(links) if links.is_empty() => vec![
             RowSpec::new("app-links-none")
-                .title("No apps yet")
-                .description(Some(
+                .title(crate::i18n::t("No apps yet"))
+                .description(Some(crate::i18n::t(
                     "Check \u{201c}Always allow\u{201d} when a site opens an app, and it shows up here.",
-                ))
+                )))
                 .render(view),
         ],
         Some(links) => links
@@ -424,11 +426,17 @@ fn app_links(view: &SettingsWindowView) -> AnyElement {
                 RowSpec::new(SharedString::from(format!("app-link:{key}")))
                     .icon(icon)
                     .title(shown)
-                    .description(Some(format!(
-                        "Opens {}: links in {}",
-                        link.scheme,
-                        link.app
-                            .unwrap_or_else(|| "an app that's no longer installed".into())
+                    .description(Some(crate::i18n::tf(
+                        "Opens {scheme}: links in {app}",
+                        &[
+                            ("scheme", &link.scheme),
+                            (
+                                "app",
+                                &link.app.unwrap_or_else(|| {
+                                    crate::i18n::t("an app that's no longer installed").into()
+                                }),
+                            ),
+                        ],
                     )))
                     .control(
                         PushButton::new(SharedString::from(format!("app-link-remove:{key}")), "Remove", &p)

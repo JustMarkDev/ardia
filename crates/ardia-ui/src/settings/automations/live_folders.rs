@@ -49,7 +49,7 @@ pub fn folder_line(view: &SettingsWindowView, folder: &LiveFolder) -> String {
     let profile = view
         .state
         .profile(&folder.profile_id)
-        .map_or_else(|| "Profile".to_owned(), |p| p.name.clone());
+        .map_or_else(|| crate::i18n::t("Profile").to_owned(), |p| p.name.clone());
     let sources: Vec<&str> = folder.sources.iter().map(|s| s.name()).collect();
     format!(
         "{profile} \u{b7} {} \u{b7} {}",
@@ -239,8 +239,8 @@ fn folder_group(view: &SettingsWindowView, folder: &LiveFolder) -> AnyElement {
             let folder_id = id.clone();
             rows.push(
                 RowSpec::new(SharedString::from(format!("live-option:{id}:{key}")))
-                    .title(title)
-                    .description(Some(description))
+                    .title(crate::i18n::t(title))
+                    .description(Some(crate::i18n::t(description)))
                     .control(
                         div()
                             .debug_selector({
@@ -341,7 +341,10 @@ fn github_session_row(view: &SettingsWindowView) -> AnyElement {
                 .anchor("automations.github")
                 .icon(source_icon(view, LiveSourceId::Github, 18.))
                 .title(LiveSourceId::Github.name())
-                .description(Some(format!("Signed in on github.com as {login}")))
+                .description(Some(crate::i18n::tf(
+                    "Signed in on github.com as {login}",
+                    &[("login", &login)],
+                )))
                 .control(github_controls(view, session_off, toggle))
                 .render(view)
         }
@@ -357,13 +360,15 @@ fn github_session_row(view: &SettingsWindowView) -> AnyElement {
                 .anchor("automations.github")
                 .icon(source_icon(view, LiveSourceId::Github, 18.))
                 .title(LiveSourceId::Github.name())
-                .description(Some("Sign in on github.com to see your pull requests."))
+                .description(Some(crate::i18n::t(
+                    "Sign in on github.com to see your pull requests.",
+                )))
                 .control(github_controls(view, session_off, sign_in))
                 .render(view)
         }
         Some(ardia_state::live::GithubSessionStatus::CheckFailed { message }) => {
             let description = if message.is_empty() {
-                "Couldn't check github.com sign-in.".to_owned()
+                crate::i18n::t("Couldn't check github.com sign-in.").to_owned()
             } else {
                 message
             };
@@ -387,7 +392,7 @@ fn github_session_row(view: &SettingsWindowView) -> AnyElement {
                 .anchor("automations.github")
                 .icon(source_icon(view, LiveSourceId::Github, 18.))
                 .title(LiveSourceId::Github.name())
-                .description(Some("Checking github.com\u{2026}"));
+                .description(Some(crate::i18n::t("Checking github.com\u{2026}")));
             if session_off {
                 row.control(github_token_button(view)).render(view)
             } else {
@@ -432,7 +437,12 @@ fn account_row(
         .anchor(anchor)
         .icon(source_icon(view, source, 18.))
         .title(source.name())
-        .description(account.map(|a| format!("Connected as {}", connected_as(source, a))))
+        .description(account.map(|a| {
+            crate::i18n::tf(
+                "Connected as {account}",
+                &[("account", &connected_as(source, a))],
+            )
+        }))
         .control(
             div()
                 .debug_selector(move || format!("account:{key}"))
@@ -458,7 +468,7 @@ pub fn blocks(view: &SettingsWindowView) -> Vec<Block> {
             &p,
             vec![
                 RowSpec::new("live-folders-none")
-                    .title("No live folders yet")
+                    .title(crate::i18n::t("No live folders yet"))
                     .render(view),
             ],
         )

@@ -28,23 +28,24 @@ pub const DEFAULT_DENIED: &str = "Ardia isn't allowed to read your calendars. Al
 pub fn access_line(calendar: &CalendarView) -> String {
     let count = calendar.calendars.len();
     match calendar.access {
-        CalendarAccess::Fixture => "Development build: using calendar-fixture.json".into(),
-        access if access.connected() => format!(
-            "Connected \u{b7} {}",
-            if count == 1 {
-                "1 calendar".to_owned()
-            } else {
-                format!("{count} calendars")
-            }
+        CalendarAccess::Fixture => {
+            crate::i18n::t("Development build: using calendar-fixture.json").into()
+        }
+        access if access.connected() && count == 1 => {
+            crate::i18n::t("Connected \u{b7} 1 calendar").into()
+        }
+        access if access.connected() => crate::i18n::tf(
+            "Connected \u{b7} {count} calendars",
+            &[("count", &count.to_string())],
         ),
         access if access.blocked() => calendar
             .request_error
             .clone()
-            .unwrap_or_else(|| DEFAULT_DENIED.into()),
+            .unwrap_or_else(|| crate::i18n::t(DEFAULT_DENIED).into()),
         _ => calendar
             .request_error
             .clone()
-            .unwrap_or_else(|| "Not connected".into()),
+            .unwrap_or_else(|| crate::i18n::t("Not connected").into()),
     }
 }
 
@@ -131,7 +132,7 @@ fn access_row(view: &SettingsWindowView, calendar: &CalendarView) -> AnyElement 
     let p = view.look.p;
     let mut row = RowSpec::new("setting:automations.calendarAccess")
         .anchor("automations.calendarAccess")
-        .title("Calendar access")
+        .title(crate::i18n::t("Calendar access"))
         .description(Some(access_line(calendar)));
     if calendar.access.blocked() {
         row = row.control(privacy_button(view));
@@ -205,7 +206,7 @@ fn calendar_rows(view: &SettingsWindowView, calendar: &CalendarView) -> Vec<AnyE
     rows.push(
         RowSpec::new("setting:automations.meetingAlert")
             .anchor("automations.meetingAlert")
-            .title("Meeting alert")
+            .title(crate::i18n::t("Meeting alert"))
             .control(popup(view, "auto:meetingAlert", 170., false, alert_items))
             .render(view),
     );
@@ -213,10 +214,10 @@ fn calendar_rows(view: &SettingsWindowView, calendar: &CalendarView) -> Vec<AnyE
     rows.push(
         RowSpec::new("setting:automations.meetingAlertCondition")
             .anchor("automations.meetingAlertCondition")
-            .title("Show alerts")
-            .description(Some(
+            .title(crate::i18n::t("Show alerts"))
+            .description(Some(crate::i18n::t(
                 "With Always, alerts also show while you're in another app.",
-            ))
+            )))
             .control(popup(
                 view,
                 "auto:meetingAlertCondition",
@@ -236,7 +237,7 @@ fn calendar_rows(view: &SettingsWindowView, calendar: &CalendarView) -> Vec<AnyE
     rows.push(
         RowSpec::new("setting:automations.calendarPreview")
             .anchor("automations.calendarPreview")
-            .title("Show calendar preview")
+            .title(crate::i18n::t("Show calendar preview"))
             .control(toggle(view, "calendarPreview", live.show_preview, |on| {
                 patch_msg("showPreview", if on { "true" } else { "false" })
             }))
@@ -261,7 +262,7 @@ fn calendar_rows(view: &SettingsWindowView, calendar: &CalendarView) -> Vec<AnyE
     rows.push(
         RowSpec::new("setting:automations.countdown")
             .anchor("automations.countdown")
-            .title("Countdown to next meeting")
+            .title(crate::i18n::t("Countdown to next meeting"))
             .control(popup(view, "auto:countdown", 170., false, countdown_items))
             .render(view),
     );
@@ -273,7 +274,7 @@ fn group_meeting_tabs_row(view: &SettingsWindowView) -> AnyElement {
     let grouped = view.state.settings.auto_group_meeting_tabs;
     RowSpec::new("setting:automations.groupMeetingTabs")
         .anchor("automations.groupMeetingTabs")
-        .title("Group tabs for meetings")
+        .title(crate::i18n::t("Group tabs for meetings"))
         .control(toggle(view, "groupMeetingTabs", grouped, |on| {
             Msg::Store(Action::UpdateSettings {
                 patch: SettingsPatch::new().set("autoGroupMeetingTabs", on),
@@ -300,7 +301,7 @@ fn calendar_list(
                 .line_height(px(crate::primitives::tokens::line_height::caption()))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(p.text_secondary)
-                .child(title),
+                .child(crate::i18n::t(title)),
         )
         .children(calendars.iter().map(|calendar| {
             let shown = !hidden.contains(&calendar.id);

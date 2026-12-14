@@ -29,6 +29,14 @@ use crate::settings::SettingsWindowView;
 use crate::settings::memo::{Listed, Memos, Same, SameArc, group_piece, wrapped};
 use crate::settings::rows::{self, Act, Control, Custom, Pane, Row, rows_for};
 
+mod shortcut_names;
+
+pub(crate) use shortcut_names::conflict_names;
+use shortcut_names::{
+    PROFILE_ROW_KEYWORDS, fallback_path, menu_path_id, mouse_title, profile_shortcut_rows,
+    shortcut_title, shown_submenu,
+};
+
 pub const ROW_MIN_HEIGHT: f32 = 34.0;
 pub const ROW_PAD_X: f32 = 12.0;
 pub const ROW_PAD_Y: f32 = 6.0;
@@ -399,16 +407,23 @@ pub const CUSTOM_CLEAN_UP: &str = "custom";
 
 pub fn ctrl_tab_summary(settings: &Settings) -> String {
     use ardia_state::settings::{TabSwitcherOrder, TabSwitcherView};
-    let order = match settings.tab_switcher_order {
-        TabSwitcherOrder::Recent => "Goes to your recent tabs",
-        TabSwitcherOrder::InOrder => "Steps through your tabs in order",
-    };
-    let view = match settings.tab_switcher_view {
-        TabSwitcherView::Thumbnails => ", with page previews.",
-        TabSwitcherView::CompactList => ", with a compact list.",
-        TabSwitcherView::None => ".",
-    };
-    format!("{order}{view}")
+    match (settings.tab_switcher_order, settings.tab_switcher_view) {
+        (TabSwitcherOrder::Recent, TabSwitcherView::Thumbnails) => {
+            "Goes to your recent tabs, with page previews."
+        }
+        (TabSwitcherOrder::Recent, TabSwitcherView::CompactList) => {
+            "Goes to your recent tabs, with a compact list."
+        }
+        (TabSwitcherOrder::Recent, TabSwitcherView::None) => "Goes to your recent tabs.",
+        (TabSwitcherOrder::InOrder, TabSwitcherView::Thumbnails) => {
+            "Steps through your tabs in order, with page previews."
+        }
+        (TabSwitcherOrder::InOrder, TabSwitcherView::CompactList) => {
+            "Steps through your tabs in order, with a compact list."
+        }
+        (TabSwitcherOrder::InOrder, TabSwitcherView::None) => "Steps through your tabs in order.",
+    }
+    .to_owned()
 }
 
 pub const SWITCH_TABS_KEY: &str = "\u{2303}Tab";
@@ -2117,80 +2132,8 @@ pub struct ShortcutEntry {
     pub shown: String,
     pub also: Vec<String>,
     pub changed: bool,
-    pub conflicts: Vec<SharedString>,
+    pub conflicts: Vec<(SharedString, SharedString)>,
     pub mouse: Option<String>,
-}
-
-pub(crate) fn profile_shortcut_rows(
-    state: &ardia_state::BrowserState,
-) -> Vec<(SharedString, SharedString)> {
-    state
-        .profile_order
-        .iter()
-        .filter_map(|profile| {
-            let name = &state.profiles.get(profile)?.name;
-            Some((
-                SharedString::from(format!("{}:{profile}", Command::SwitchProfile.id())),
-                SharedString::from(name.clone()),
-            ))
-        })
-        .collect()
-}
-
-fn conflict_names(conflicts: &[SharedString]) -> String {
-    conflicts
-        .iter()
-        .map(SharedString::as_ref)
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-const PROFILE_ROW_KEYWORDS: &str = "switch to profile";
-
-fn fallback_path(id: &str) -> Vec<String> {
-    if menu_path_id(id) == id {
-        Vec::new()
-    } else {
-        vec!["Profiles".to_owned()]
-    }
-}
-
-fn menu_path_id(id: &str) -> &str {
-    match id.split_once(':') {
-        Some((base, _)) if base == Command::SwitchProfile.id() => Command::NextProfile.id(),
-        _ => id,
-    }
-}
-
-pub const MOUSE_BUTTONS: [(&str, &str); 3] = [
-    ("mouse:middle", "Middle Click"),
-    ("mouse:4", "Mouse Button 4"),
-    ("mouse:5", "Mouse Button 5"),
-];
-
-pub fn mouse_title(stored: &[String], platform: Platform) -> Option<String> {
-    let button = stored.first()?;
-    let (_, title) = MOUSE_BUTTONS.iter().find(|(key, _)| key == button)?;
-    let mut mods = ardia_state::shortcuts::Modifiers::NONE;
-    for name in &stored[1..] {
-        match name.as_str() {
-            "command" => mods.command = true,
-            "option" => mods.option = true,
-            "shift" => mods.shift = true,
-            "control" => mods.control = true,
-            _ => {}
-        }
-    }
-    let text = ardia_state::shortcuts::Shortcut::new(ardia_state::shortcuts::Key::Char('x'), mods)
-        .format(platform);
-    let modifiers = text.trim_end_matches(['x', 'X']);
-    Some(if modifiers.is_empty() {
-        (*title).to_owned()
-    } else if modifiers.ends_with('+') {
-        format!("{modifiers}{title}")
-    } else {
-        format!("{modifiers} {title}")
-    })
 }
 
 pub(crate) struct ResolvedShortcut {
@@ -2449,7 +2392,7 @@ fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
                             .zip(*primary)
                             .is_some_and(|(theirs, ours)| map.layer().same_press(theirs, ours))
                 })
-                .map(|(_, _, title, _, _)| title.clone())
+                .map(|(_, other, title, _, _)| (other.clone(), title.clone()))
                 .collect();
             ShortcutEntry {
                 id: id.clone(),
@@ -2528,14 +2471,19 @@ fn shortcut_row(view: &SettingsWindowView, entry: &ShortcutEntry) -> AnyElement 
     let p = view.look.p;
     let id: &str = &entry.id;
     let detail = if entry.conflicts.is_empty() {
-        let also = (!entry.also.is_empty()).then(|| format!("Also {}", entry.also.join(", ")));
+        let also = (!entry.also.is_empty())
+            .then(|| crate::i18n::tf("Also {keys}", &[("keys", &entry.also.join(", "))]));
+        let submenu = shown_submenu(&entry.submenu);
         match (entry.submenu.is_empty(), also) {
             (true, also) => also,
-            (false, None) => Some(entry.submenu.clone()),
-            (false, Some(also)) => Some(format!("{} \u{b7} {also}", entry.submenu)),
+            (false, None) => Some(submenu),
+            (false, Some(also)) => Some(format!("{submenu} \u{b7} {also}")),
         }
     } else {
-        Some(format!("Also used by {}", conflict_names(&entry.conflicts)))
+        Some(crate::i18n::tf(
+            "Also used by {names}",
+            &[("names", &conflict_names(&entry.conflicts))],
+        ))
     };
     let warn = !entry.conflicts.is_empty();
     div()
@@ -2555,7 +2503,7 @@ fn shortcut_row(view: &SettingsWindowView, entry: &ShortcutEntry) -> AnyElement 
                     div()
                         .text_size(px(crate::primitives::tokens::type_size::body()))
                         .truncate()
-                        .child(entry.title.clone()),
+                        .child(shortcut_title(&entry.id, &entry.title)),
                 )
                 .when_some(detail, |this, detail| {
                     this.child(
@@ -2604,9 +2552,9 @@ fn shortcut_key_fields(
         div()
             .id(SharedString::from(format!("{prefix}:{id}")))
             .a11y_button(if entry.shown.is_empty() {
-                "No shortcut".to_owned()
+                crate::i18n::t("No shortcut").to_owned()
             } else {
-                format!("Shortcut {}", entry.shown)
+                crate::i18n::tf("Shortcut {keys}", &[("keys", &entry.shown)])
             })
             .debug_selector(move || format!("{prefix}:{id}"))
             .min_w(px(110.))
@@ -2632,9 +2580,9 @@ fn shortcut_key_fields(
             .child({
                 let empty = !recording && entry.shown.is_empty();
                 let text = if recording {
-                    SharedString::new_static("Type Shortcut")
+                    crate::i18n::text("Type Shortcut")
                 } else if empty {
-                    SharedString::new_static("None")
+                    crate::i18n::text("None")
                 } else {
                     SharedString::from(entry.shown.clone())
                 };
@@ -4580,6 +4528,13 @@ mod tests {
             mouse_title(&with, platform).as_deref(),
             Some("⌘ Mouse Button 4")
         );
+        crate::i18n::with_locale(crate::i18n::Locale::SimplifiedChinese, || {
+            assert_eq!(mouse_title(&plain, platform).as_deref(), Some("鼠标中键"));
+            assert_eq!(
+                mouse_title(&with, platform).as_deref(),
+                Some("⌘ 鼠标按钮 4")
+            );
+        });
         assert!(mouse_title(&["t".to_owned()], platform).is_none());
     }
 

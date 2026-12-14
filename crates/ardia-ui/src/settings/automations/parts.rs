@@ -70,7 +70,7 @@ pub fn section_header_with(
                         .text_size(px(crate::primitives::tokens::type_size::body()))
                         .line_height(px(crate::primitives::tokens::line_height::body()))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
+                        .child(crate::i18n::t(title)),
                 )
                 .when_some(description, |this, detail| {
                     this.child(
@@ -79,7 +79,7 @@ pub fn section_header_with(
                             .text_size(px(crate::primitives::tokens::type_size::small()))
                             .line_height(px(crate::primitives::tokens::line_height::body()))
                             .text_color(p.text_secondary)
-                            .child(detail),
+                            .child(crate::i18n::t(detail)),
                     )
                 }),
         )
