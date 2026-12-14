@@ -1,5 +1,6 @@
 package com.ardia.android.ui
 
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -22,7 +23,7 @@ internal fun rememberUpdateDot(): Boolean {
 
 @Composable
 internal fun AppUpdateGroup() {
-    val ink = LocalSettingsInk.current
+    val scheme = MaterialTheme.colorScheme
     val state by AppUpdates.state.collectAsState()
     val row = ReleaseCheck.updateRow(state.status, state.offer, state.handoff, state.progress)
     DisposableEffect(Unit) {
@@ -41,13 +42,14 @@ internal fun AppUpdateGroup() {
         }
     }
     SettingsGroup {
-        SettingsNavRow(
-            row.title,
-            detail = row.detail,
-            value = row.actionLabel,
-            leading = { Symbol(ArdiaSymbols.arrowDownCircleFill, size = 22.dp, tint = ink.accent) },
-            chevron = false,
-            onClick = AppUpdates::tapUpdateRow,
-        )
+        item {
+            SettingsNavRow(
+                row.title,
+                detail = row.detail,
+                value = row.actionLabel,
+                leading = { Symbol(ArdiaSymbols.arrowDownCircleFill, size = 22.dp, tint = scheme.primary) },
+                onClick = AppUpdates::tapUpdateRow,
+            )
+        }
     }
 }

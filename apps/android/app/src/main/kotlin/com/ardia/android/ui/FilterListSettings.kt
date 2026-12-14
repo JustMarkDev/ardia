@@ -3,7 +3,6 @@ package com.ardia.android.ui
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,9 +35,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
 import com.ardia.android.filtering.AndroidBlocking
+import com.ardia.android.theme.MaterialType
 import com.ardia.blocking.FilterListAddress
 import com.ardia.blocking.FilterListInfo
 import com.ardia.blocking.FilterListState
@@ -158,9 +160,9 @@ private fun openLink(browser: Browser, url: String) {
 }
 
 @Composable
-internal fun FilterListsRow(blocking: AndroidBlocking, divider: Boolean = false, open: () -> Unit) {
+internal fun FilterListsRow(blocking: AndroidBlocking, open: () -> Unit) {
     val state by blocking.lists.state.collectAsState()
-    SettingsNavRow(FilterListWords.title, value = NumberFormat.getIntegerInstance().format(state.enabledLists.size), divider = divider, onClick = open)
+    SettingsNavRow(FilterListWords.title, value = NumberFormat.getIntegerInstance().format(state.enabledLists.size), onClick = open)
 }
 
 @Composable
@@ -172,42 +174,46 @@ internal fun FilterListsPane(blocking: AndroidBlocking, openList: (String) -> Un
     var restoring by remember { mutableStateOf(false) }
     val updating = refreshing || state.isUpdating
     val now = remember(state) { System.currentTimeMillis() }
+    val scheme = MaterialTheme.colorScheme
     SettingsHero(FilterListWords.title, "${FilterListWords.lists(state.enabledLists.size)} · ${FilterListWords.rules(state.enabledRuleCount)}") {
-        SymbolTile(ArdiaSymbols.shieldLefthalfFilled, SettingsTint.blue, side = SettingsLayout.heroTile)
+        SettingsAvatarTile(ArdiaSymbols.shieldLefthalfFilled, side = SettingsLayout.heroTile)
     }
-    val ink = LocalSettingsInk.current
     Text(
         FilterListWords.listsStatus(state, updating, now, relativeTime),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-        style = SettingsType.footnote,
-        color = if (state.isOffline) ink.destructive else ink.secondary,
-        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        style = MaterialType.bodySmall,
+        color = if (state.isOffline) scheme.error else scheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
     )
     SettingsGroup(footer = FilterListWords.checkedWeekly) {
-        SettingsButtonRow(if (updating) FilterListWords.updatingLists else FilterListWords.updateNow, enabled = !updating, busy = updating) {
-            refreshing = true
-            scope.launch {
-                try {
-                    blocking.updateNow()
-                } finally {
-                    refreshing = false
+        item {
+            SettingsButtonRow(if (updating) FilterListWords.updatingLists else FilterListWords.updateNow, enabled = !updating, busy = updating) {
+                refreshing = true
+                scope.launch {
+                    try {
+                        blocking.updateNow()
+                    } finally {
+                        refreshing = false
+                    }
                 }
             }
         }
     }
     state.lists.groupBy { it.group }.forEach { (group, items) ->
         SettingsGroup(header = group.title) {
-            items.forEachIndexed { index, list ->
-                FilterListRow(list, now, divider = index < items.lastIndex, open = { openList(list.id) }) { on -> blocking.lists.setEnabled(list.id, on) }
+            items.forEach { list ->
+                custom {
+                    FilterListRow(list, now, open = { openList(list.id) }) { on -> blocking.lists.setEnabled(list.id, on) }
+                }
             }
         }
     }
     SettingsGroup {
-        SettingsButtonRow(FilterListWords.addList, divider = true) { adding = true }
-        SettingsNavRow(FilterListWords.myFilters, value = FilterListWords.myFiltersValue(state.myFiltersResult.ruleCount), onClick = openMyFilters)
+        item { SettingsButtonRow(FilterListWords.addList) { adding = true } }
+        item { SettingsNavRow(FilterListWords.myFilters, value = FilterListWords.myFiltersValue(state.myFiltersResult.ruleCount), onClick = openMyFilters) }
     }
     SettingsGroup {
-        SettingsButtonRow(FilterListWords.restore, destructive = true) { restoring = true }
+        item { SettingsButtonRow(FilterListWords.restore, destructive = true) { restoring = true } }
     }
     if (adding) AddFilterListDialog(blocking) { adding = false }
     if (restoring) {
@@ -218,24 +224,20 @@ internal fun FilterListsPane(blocking: AndroidBlocking, openList: (String) -> Un
 }
 
 @Composable
-private fun FilterListRow(list: FilterListInfo, now: Long, divider: Boolean, open: () -> Unit, toggle: (Boolean) -> Unit) {
-    val ink = LocalSettingsInk.current
+private fun FilterListRow(list: FilterListInfo, now: Long, open: () -> Unit, toggle: (Boolean) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
     val facts = FilterListWords.facts(list, now, relativeTime)
-    val switchSource = remember { MutableInteractionSource() }
-    Column {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = SettingsLayout.rowMinHeight).padding(horizontal = SettingsLayout.rowInset, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(Modifier.weight(1f).clickable(role = Role.Button, onClick = open), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(list.title, style = SettingsType.body, color = ink.label, maxLines = 2)
-                Text(facts.text, style = SettingsType.footnote, color = if (facts.isWarning) ink.warning else ink.secondary)
-            }
-            if (FilterListWords.isBusy(list)) CircularProgressIndicator(Modifier.size(18.dp), color = ink.secondary, strokeWidth = 2.dp)
-            Box(Modifier.toggleable(list.isEnabled, switchSource, null, role = Role.Switch, onValueChange = toggle)) { SettingsSwitch(list.isEnabled, enabled = true) }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = SettingsLayout.rowInset, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f).clickable(role = Role.Button, onClick = open), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(list.title, style = MaterialType.bodyLarge, color = scheme.onSurface, maxLines = 2)
+            Text(facts.text, style = MaterialType.bodyMedium, color = if (facts.isWarning) scheme.error else scheme.onSurfaceVariant)
         }
-        if (divider) SettingsDivider()
+        if (FilterListWords.isBusy(list)) CircularProgressIndicator(Modifier.size(18.dp), color = scheme.onSurfaceVariant, strokeWidth = 2.dp)
+        Box(Modifier.toggleable(list.isEnabled, role = Role.Switch, onValueChange = toggle)) { SettingsSwitch(list.isEnabled, enabled = true) }
     }
 }
 
@@ -246,47 +248,48 @@ internal fun FilterListPane(browser: Browser, id: String?, done: () -> Unit) {
     val list = id?.let(state::list)
     val scope = rememberCoroutineScope()
     var removing by remember { mutableStateOf(false) }
+    val scheme = MaterialTheme.colorScheme
     if (list == null) {
-        SettingsGroup { SettingsNavRow(FilterListWords.removed, chevron = false) }
+        SettingsGroup { item { SettingsNavRow(FilterListWords.removed) } }
         return
     }
     SettingsGroup(footer = if (list.isDefault) FilterListWords.onByDefault else null) {
-        SettingsToggleRow(FilterListWords.useList, list.isEnabled) { blocking.lists.setEnabled(list.id, it) }
+        item { SettingsToggleRow(FilterListWords.useList, list.isEnabled) { blocking.lists.setEnabled(list.id, it) } }
     }
     val failure = list.state as? FilterListState.Failed
     if (failure != null) {
         SettingsGroup {
-            SettingsNavRow(
-                failure.message.ifBlank { FilterListWords.couldNotUpdate },
-                leading = { Symbol(ArdiaSymbols.exclamationmarkTriangleFill, size = 22.dp, tint = LocalSettingsInk.current.destructive) },
-                chevron = false,
-                divider = true,
-            )
-            SettingsButtonRow(FilterListWords.tryAgain, enabled = !state.isUpdating) { scope.launch { blocking.updateNow() } }
+            item {
+                SettingsNavRow(
+                    failure.message.ifBlank { FilterListWords.couldNotUpdate },
+                    leading = { Symbol(ArdiaSymbols.exclamationmarkTriangleFill, size = 22.dp, tint = scheme.error) },
+                )
+            }
+            item { SettingsButtonRow(FilterListWords.tryAgain, enabled = !state.isUpdating) { scope.launch { blocking.updateNow() } } }
         }
     }
     SettingsGroup(footer = if (list.skippedCount > 0) FilterListWords.unsupported else null) {
         val numbers = NumberFormat.getIntegerInstance()
-        SettingsNavRow("Status", value = FilterListWords.status(list), chevron = false, divider = true)
-        SettingsNavRow(
-            "Last Updated",
-            value = list.updatedAt?.let { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) } ?: "Never",
-            chevron = false,
-            divider = true,
-        )
-        SettingsNavRow("Rules", value = numbers.format(list.ruleCount), chevron = false, divider = true)
-        SettingsNavRow("Skipped", value = numbers.format(list.skippedCount), chevron = false)
+        item { SettingsNavRow("Status", value = FilterListWords.status(list)) }
+        item {
+            SettingsNavRow(
+                "Last Updated",
+                value = list.updatedAt?.let { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) } ?: "Never",
+            )
+        }
+        item { SettingsNavRow("Rules", value = numbers.format(list.ruleCount)) }
+        item { SettingsNavRow("Skipped", value = numbers.format(list.skippedCount)) }
     }
     val sourceUrl = list.sourceUrl
     val supportUrl = list.supportUrl
     if (sourceUrl != null || supportUrl != null) {
         SettingsGroup(header = FilterListWords.source) {
-            if (sourceUrl != null) SettingsNavRow(sourceUrl, chevron = false, opensOutside = true, divider = supportUrl != null) { openLink(browser, sourceUrl) }
-            if (supportUrl != null) SettingsNavRow(FilterListWords.visitWebsite, chevron = false, opensOutside = true) { openLink(browser, supportUrl) }
+            if (sourceUrl != null) item { SettingsNavRow(sourceUrl, opensOutside = true) { openLink(browser, sourceUrl) } }
+            if (supportUrl != null) item { SettingsNavRow(FilterListWords.visitWebsite, opensOutside = true) { openLink(browser, supportUrl) } }
         }
     }
     if (list.isCustom) {
-        SettingsGroup { SettingsButtonRow(FilterListWords.remove, destructive = true) { removing = true } }
+        SettingsGroup { item { SettingsButtonRow(FilterListWords.remove, destructive = true) { removing = true } } }
     }
     if (removing) {
         ConfirmDialog(FilterListWords.removeTitle, FilterListWords.removeMessage, FilterListWords.removeAction, close = { removing = false }) {
@@ -304,7 +307,7 @@ private fun AddFilterListDialog(blocking: AndroidBlocking, close: () -> Unit) {
     var adding by remember { mutableStateOf(false) }
     val check = FilterListAddress.validate(address)
     val url = check.url
-    val ink = LocalSettingsInk.current
+    val scheme = MaterialTheme.colorScheme
     val footer = failure ?: (check as? FilterListAddress.Validation.Invalid)?.message?.takeIf { address.isNotEmpty() } ?: FilterListWords.addressFooter
     val add = {
         if (url != null && !adding) {
@@ -333,12 +336,12 @@ private fun AddFilterListDialog(blocking: AndroidBlocking, close: () -> Unit) {
                     enabled = !adding,
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
                 )
-                Text(footer, style = SettingsType.footnote, color = if (failure != null) ink.destructive else ink.secondary)
+                Text(footer, style = MaterialType.bodySmall, color = if (failure != null) scheme.error else scheme.onSurfaceVariant)
             }
         },
         confirmButton = {
             if (adding) {
-                CircularProgressIndicator(Modifier.size(24.dp), color = ink.secondary, strokeWidth = 2.dp)
+                CircularProgressIndicator(Modifier.size(24.dp), color = scheme.onSurfaceVariant, strokeWidth = 2.dp)
             } else {
                 TextButton(onClick = add, enabled = url != null) { Text(FilterListWords.add) }
             }
@@ -355,43 +358,45 @@ internal fun MyFiltersPane(browser: Browser) {
     val saved = state.myFilters
     val text = FilterListsNav.myFiltersDraft ?: saved
     val changed = FilterListsNav.myFiltersDraft != null && FilterListsNav.myFiltersDraft != saved
-    val ink = LocalSettingsInk.current
+    val scheme = MaterialTheme.colorScheme
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = text,
             onValueChange = { FilterListsNav.myFiltersDraft = it },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp).clip(RoundedCornerShape(SettingsLayout.groupRadius)).background(ink.cell),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp).clip(RoundedCornerShape(16.dp)).background(scheme.surfaceBright),
             placeholder = { Text(FilterListWords.myFiltersPlaceholder, fontFamily = FontFamily.Monospace) },
-            textStyle = SettingsType.subheadline.copy(fontFamily = FontFamily.Monospace, color = ink.label),
+            textStyle = MaterialType.bodyMedium.copy(fontFamily = FontFamily.Monospace, color = scheme.onSurface),
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii),
             enabled = !applying,
             colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, disabledContainerColor = Color.Transparent),
         )
         Text(
             FilterListWords.myFiltersSummary(state.myFiltersResult.ruleCount, state.myFiltersResult.skippedCount, state.myFiltersResult.isTooLarge, changed),
-            style = SettingsType.footnote,
-            color = if (changed) ink.accent else ink.secondary,
+            style = MaterialType.bodySmall,
+            color = if (changed) scheme.primary else scheme.onSurfaceVariant,
         )
-        Text(FilterListWords.myFiltersHelp, style = SettingsType.footnote, color = ink.secondary)
+        Text(FilterListWords.myFiltersHelp, style = MaterialType.bodySmall, color = scheme.onSurfaceVariant)
     }
     SettingsGroup {
-        SettingsButtonRow(FilterListWords.apply, enabled = changed, busy = applying, divider = true) {
-            FilterListsNav.applying = true
-            blocking.applyMyFilters(text) { applied ->
-                if (applied && FilterListsNav.myFiltersDraft == text) FilterListsNav.myFiltersDraft = null
-                FilterListsNav.applying = false
+        item {
+            SettingsButtonRow(FilterListWords.apply, enabled = changed, busy = applying) {
+                FilterListsNav.applying = true
+                blocking.applyMyFilters(text) { applied ->
+                    if (applied && FilterListsNav.myFiltersDraft == text) FilterListsNav.myFiltersDraft = null
+                    FilterListsNav.applying = false
+                }
             }
         }
-        SettingsButtonRow(FilterListWords.revert, enabled = changed && !applying) { FilterListsNav.myFiltersDraft = null }
+        item { SettingsButtonRow(FilterListWords.revert, enabled = changed && !applying) { FilterListsNav.myFiltersDraft = null } }
     }
     SettingsGroup {
-        SettingsNavRow(FilterListWords.filterSyntax, chevron = false, opensOutside = true) { openLink(browser, FilterListWords.filterSyntaxUrl) }
+        item { SettingsNavRow(FilterListWords.filterSyntax, opensOutside = true) { openLink(browser, FilterListWords.filterSyntaxUrl) } }
     }
 }
 
 @Composable
 private fun ConfirmDialog(title: String, message: String, action: String, close: () -> Unit, run: () -> Unit) {
-    val ink = LocalSettingsInk.current
+    val scheme = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = close,
         title = { Text(title) },
@@ -400,7 +405,7 @@ private fun ConfirmDialog(title: String, message: String, action: String, close:
             TextButton(onClick = {
                 close()
                 run()
-            }) { Text(action, color = ink.destructive) }
+            }) { Text(action, color = scheme.error) }
         },
         dismissButton = { TextButton(onClick = close) { Text(FilterListWords.cancel) } },
     )

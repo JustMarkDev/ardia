@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,7 +45,7 @@ import com.ardia.android.AppIcons
 import com.ardia.android.browse.Browser
 import com.ardia.android.telemetry.Counted
 import com.ardia.android.telemetry.NativeTelemetry
-import com.ardia.android.theme.LocalAppDark
+import com.ardia.android.theme.MaterialType
 import com.ardia.phone.AppIconAlias
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -115,7 +116,7 @@ internal fun AppIconGroup() {
     val shown = choices ?: return
     if (shown.offered.none { it.id != "default" }) return
     SettingsGroup {
-        SettingsNavRow(AppIconWords.title, value = summaryOf(shown.current)) { push(SettingsPane.AppIcon) }
+        item { SettingsNavRow(AppIconWords.title, value = summaryOf(shown.current)) { push(SettingsPane.AppIcon) } }
     }
 }
 
@@ -146,16 +147,20 @@ internal fun AppIconPane(browser: Browser) {
         }
     }
     SettingsGroup(footer = AppIconWords.androidFooter) {
-        if (styles.size > 1) StyleSwitch(minimal) { picked = it }
-        Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            shown.offered.filter { isMinimal(it.id) == minimal }.chunked(perRow).forEach { row ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-                    row.forEach { alias ->
-                        Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
-                            IconChoice(alias, alias.id == shown.current) { choose(alias.id) }
+        custom {
+            Column(Modifier.fillMaxWidth()) {
+                if (styles.size > 1) StyleSwitch(minimal) { picked = it }
+                Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    shown.offered.filter { isMinimal(it.id) == minimal }.chunked(perRow).forEach { row ->
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                            row.forEach { alias ->
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
+                                    IconChoice(alias, alias.id == shown.current) { choose(alias.id) }
+                                }
+                            }
+                            repeat(perRow - row.size) { Box(Modifier.weight(1f)) }
                         }
                     }
-                    repeat(perRow - row.size) { Box(Modifier.weight(1f)) }
                 }
             }
         }
@@ -164,8 +169,7 @@ internal fun AppIconPane(browser: Browser) {
 
 @Composable
 private fun StyleSwitch(minimal: Boolean, onShow: (Boolean) -> Unit) {
-    val ink = LocalSettingsInk.current
-    val dark = LocalAppDark.current
+    val scheme = MaterialTheme.colorScheme
     val track = RoundedCornerShape((SEGMENT_HEIGHT / 2).dp)
     val thumb = RoundedCornerShape(((SEGMENT_HEIGHT - SEGMENT_INSET * 2) / 2).dp)
     Row(
@@ -173,7 +177,7 @@ private fun StyleSwitch(minimal: Boolean, onShow: (Boolean) -> Unit) {
             .fillMaxWidth()
             .padding(start = SettingsLayout.rowInset, end = SettingsLayout.rowInset, top = 12.dp)
             .clip(track)
-            .background(ink.switchOff)
+            .background(scheme.surfaceContainerHighest)
             .padding(SEGMENT_INSET.dp),
     ) {
         listOf(false to AppIconWords.paint, true to AppIconWords.minimal).forEach { (style, title) ->
@@ -183,11 +187,11 @@ private fun StyleSwitch(minimal: Boolean, onShow: (Boolean) -> Unit) {
                     .weight(1f)
                     .heightIn(min = (SEGMENT_HEIGHT - SEGMENT_INSET * 2).dp)
                     .clip(thumb)
-                    .background(if (selected) (if (dark) Color(0xFF636366) else ink.cell) else Color.Transparent)
+                    .background(if (selected) scheme.surfaceBright else Color.Transparent)
                     .selectable(selected, role = Role.Tab) { onShow(style) },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(title, style = if (selected) SettingsType.subheadline.copy(fontWeight = FontWeight.SemiBold) else SettingsType.subheadline, color = if (selected) ink.label else ink.secondary, maxLines = 1)
+                Text(title, style = if (selected) MaterialType.labelLarge.copy(fontWeight = FontWeight.SemiBold) else MaterialType.labelLarge, color = if (selected) scheme.onSurface else scheme.onSurfaceVariant, maxLines = 1)
             }
         }
     }
@@ -195,12 +199,12 @@ private fun StyleSwitch(minimal: Boolean, onShow: (Boolean) -> Unit) {
 
 @Composable
 private fun IconChoice(alias: AppIconAlias, selected: Boolean, onClick: () -> Unit) {
-    val ink = LocalSettingsInk.current
+    val scheme = MaterialTheme.colorScheme
     val ringInset = RING_GAP + RING_STROKE
     val corner = TILE * CORNER
     Column(
         Modifier
-            .heightIn(min = SettingsLayout.rowMinHeight)
+            .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(12.dp))
             .selectable(selected, role = Role.RadioButton, onClick = onClick)
             .semantics { contentDescription = spokenNameOf(alias.id) }
@@ -211,7 +215,7 @@ private fun IconChoice(alias: AppIconAlias, selected: Boolean, onClick: () -> Un
         Box(
             Modifier
                 .size((TILE + ringInset * 2).dp)
-                .then(if (selected) Modifier.border(RING_STROKE.dp, ink.accent, RoundedCornerShape((corner + ringInset).dp)) else Modifier),
+                .then(if (selected) Modifier.border(RING_STROKE.dp, scheme.primary, RoundedCornerShape((corner + ringInset).dp)) else Modifier),
             contentAlignment = Alignment.Center,
         ) {
             IconPicture(alias.iconResource)
@@ -219,8 +223,8 @@ private fun IconChoice(alias: AppIconAlias, selected: Boolean, onClick: () -> Un
         Text(
             nameOf(alias.id),
             modifier = Modifier.padding(horizontal = 4.dp),
-            style = if (selected) SettingsType.footnote.copy(fontWeight = FontWeight.SemiBold) else SettingsType.footnote,
-            color = ink.label,
+            style = if (selected) MaterialType.bodySmall.copy(fontWeight = FontWeight.SemiBold) else MaterialType.bodySmall,
+            color = scheme.onSurface,
             textAlign = TextAlign.Center,
             maxLines = 2,
         )

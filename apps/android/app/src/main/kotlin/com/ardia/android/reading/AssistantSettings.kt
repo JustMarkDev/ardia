@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,17 +39,16 @@ import androidx.compose.ui.unit.dp
 import com.ardia.android.chatgpt.ChatGPTAccount
 import com.ardia.android.chatgpt.ChatGPTAccountState
 import com.ardia.android.talk.TalkToMeHost
-import com.ardia.android.ui.LocalSettingsInk
+import com.ardia.android.theme.MaterialType
+import com.ardia.android.ui.SettingsAvatarTile
 import com.ardia.android.ui.SettingsButtonRow
 import com.ardia.android.ui.SettingsGroup
+import com.ardia.android.ui.SettingsGroupScope
 import com.ardia.android.ui.SettingsHero
 import com.ardia.android.ui.SettingsLayout
 import com.ardia.android.ui.SettingsNavRow
 import com.ardia.android.ui.SettingsPickerRow
-import com.ardia.android.ui.SettingsTint
 import com.ardia.android.ui.SettingsToggleRow
-import com.ardia.android.ui.SettingsType
-import com.ardia.android.ui.SymbolTile
 import com.ardia.design.ArdiaSymbols
 import com.ardia.talk.TalkToMe
 import com.ardia.talk.TalkToMeVoice
@@ -114,7 +114,7 @@ internal fun BrowseForMeSettingsPane(reading: Reading) {
     val connected = state?.isConnected == true
     LaunchedEffect(account) { account?.refreshModels() }
     DisposableEffect(account) { onDispose { account?.clearProblem() } }
-    SettingsHero(ChatGPTCopy.TITLE, ChatGPTCopy.subtitle(connected)) { SymbolTile(ArdiaSymbols.sparkles, SettingsTint.nightShade, SettingsLayout.heroTile) }
+    SettingsHero(ChatGPTCopy.TITLE, ChatGPTCopy.subtitle(connected)) { SettingsAvatarTile(ArdiaSymbols.sparkles, SettingsLayout.heroTile) }
     if (account != null && state != null) ChatGPTGroup(reading, account, state)
     talk?.let { TalkToMeGroups(it) }
 }
@@ -122,37 +122,41 @@ internal fun BrowseForMeSettingsPane(reading: Reading) {
 @Composable
 private fun ChatGPTGroup(reading: Reading, account: ChatGPTAccount, state: ChatGPTAccountState) {
     val context = LocalContext.current
-    val ink = LocalSettingsInk.current
+    val scheme = MaterialTheme.colorScheme
     var confirmsDisconnect by remember { mutableStateOf(false) }
     val connection = state.connection
     if (state.isConnected && connection != null) {
         val model = connection.model
         SettingsGroup(footer = ChatGPTCopy.PRIVACY) {
-            SettingsNavRow("ChatGPT", value = state.accountLabel, chevron = false, divider = true)
+            item { SettingsNavRow("ChatGPT", value = state.accountLabel) }
             if (connection.models.size > 1 && model != null) {
-                SettingsPickerRow("Model", connection.models.map { it.slug to it.displayName }, model.slug, divider = true) { account.choose(it) }
+                item { SettingsPickerRow("Model", connection.models.map { it.slug to it.displayName }, model.slug) { account.choose(it) } }
             } else if (model != null) {
-                SettingsNavRow("Model", value = model.displayName, chevron = false, divider = true)
+                item { SettingsNavRow("Model", value = model.displayName) }
             }
             if (model != null && model.efforts.isNotEmpty()) {
                 val automatic = model.defaultEffort?.let { "Automatic (${ChatGPTCopy.effortName(it)})" } ?: "Automatic"
                 val options = listOf("" to automatic) + model.efforts.map { it to ChatGPTCopy.effortName(it) }
-                SettingsPickerRow("Thinking", options, connection.effort.orEmpty(), divider = true) { account.chooseEffort(it.ifEmpty { null }) }
+                item { SettingsPickerRow("Thinking", options, connection.effort.orEmpty()) { account.chooseEffort(it.ifEmpty { null }) } }
             }
-            SettingsNavRow("Check Usage", opensOutside = true, divider = true) {
-                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ChatGPTAccount.USAGE_URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            item {
+                SettingsNavRow("Check Usage", opensOutside = true) {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ChatGPTAccount.USAGE_URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
             }
-            SettingsButtonRow("Disconnect ChatGPT", destructive = true, busy = state.isDisconnecting) { confirmsDisconnect = true }
+            item { SettingsButtonRow("Disconnect ChatGPT", destructive = true, busy = state.isDisconnecting) { confirmsDisconnect = true } }
         }
     } else {
         SettingsGroup(footer = ChatGPTCopy.NEEDS_PLAN) {
-            SettingsButtonRow(if (state.isSigningIn) ChatGPTCopy.WAITING else ChatGPTCopy.CONNECT, busy = state.isSigningIn || state.isDisconnecting) {
-                context.findActivity()?.let { reading.connectChatGPT(it) }
+            item {
+                SettingsButtonRow(if (state.isSigningIn) ChatGPTCopy.WAITING else ChatGPTCopy.CONNECT, busy = state.isSigningIn || state.isDisconnecting) {
+                    context.findActivity()?.let { reading.connectChatGPT(it) }
+                }
             }
         }
     }
     state.problem?.let {
-        Text(it, modifier = Modifier.padding(horizontal = 32.dp).padding(bottom = 12.dp).semantics { liveRegion = LiveRegionMode.Polite }, style = SettingsType.footnote, color = ink.destructive)
+        Text(it, modifier = Modifier.padding(horizontal = 32.dp).padding(bottom = 12.dp).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialType.bodySmall, color = scheme.error)
     }
     if (confirmsDisconnect) {
         AlertDialog(
@@ -163,7 +167,7 @@ private fun ChatGPTGroup(reading: Reading, account: ChatGPTAccount, state: ChatG
                 TextButton(onClick = {
                     confirmsDisconnect = false
                     reading.disconnectChatGPT()
-                }) { Text("Disconnect", color = ink.destructive) }
+                }) { Text("Disconnect", color = scheme.error) }
             },
             dismissButton = { TextButton(onClick = { confirmsDisconnect = false }) { Text("Cancel") } },
         )
@@ -177,32 +181,31 @@ private fun TalkToMeGroups(host: TalkToMeHost) {
     var confirmsRemoval by remember { mutableStateOf(false) }
     LaunchedEffect(host) { talk.refresh() }
     val download = settings.download
-    val ready = download is TalkToMeVoice.State.Ready
     SettingsGroup(footer = TalkToMeCopy.footer(settings.on, download)) {
-        SettingsToggleRow(TalkToMeCopy.TITLE, settings.on, divider = settings.on && !ready) { host.setOn(it) }
-        if (settings.on) DownloadRows(talk, download)
+        item { SettingsToggleRow(TalkToMeCopy.TITLE, settings.on) { host.setOn(it) } }
+        if (settings.on) downloadRows(talk, download)
     }
     if (settings.on && download is TalkToMeVoice.State.Ready) {
         SettingsGroup {
-            SettingsPickerRow("Speed", TalkToMe.SPEEDS.map { it to TalkToMeCopy.speed(it) }, settings.speed) { talk.setSpeed(it) }
+            item { SettingsPickerRow("Speed", TalkToMe.SPEEDS.map { it to TalkToMeCopy.speed(it) }, settings.speed) { talk.setSpeed(it) } }
         }
         SettingsGroup(header = "Voice", footer = "Tap a voice to hear it.") {
-            TalkVoiceFolder.VOICES.forEachIndexed { index, name ->
+            TalkVoiceFolder.VOICES.forEach { name ->
                 val value = when (name) {
                     settings.sampling -> "Playing"
                     settings.voice -> "Chosen"
                     else -> null
                 }
-                SettingsNavRow(name, detail = TalkToMe.ACCENTS[name], value = value, chevron = false, divider = index < TalkVoiceFolder.VOICES.lastIndex) { talk.sample(name) }
+                item { SettingsNavRow(name, detail = TalkToMe.ACCENTS[name], value = value) { talk.sample(name) } }
             }
         }
         SettingsGroup {
-            SettingsNavRow("Voice Download", value = TalkToMeCopy.size(download.bytes), chevron = false, divider = true)
-            SettingsButtonRow("Remove Voice Download", destructive = true) { confirmsRemoval = true }
+            item { SettingsNavRow("Voice Download", value = TalkToMeCopy.size(download.bytes)) }
+            item { SettingsButtonRow("Remove Voice Download", destructive = true) { confirmsRemoval = true } }
         }
     }
     if (confirmsRemoval) {
-        val ink = LocalSettingsInk.current
+        val scheme = MaterialTheme.colorScheme
         AlertDialog(
             onDismissRequest = { confirmsRemoval = false },
             title = { Text("Remove the Voice Download?") },
@@ -211,50 +214,57 @@ private fun TalkToMeGroups(host: TalkToMeHost) {
                 TextButton(onClick = {
                     confirmsRemoval = false
                     talk.removeDownload()
-                }) { Text("Remove", color = ink.destructive) }
+                }) { Text("Remove", color = scheme.error) }
             },
             dismissButton = { TextButton(onClick = { confirmsRemoval = false }) { Text("Cancel") } },
         )
     }
 }
 
-@Composable
-private fun DownloadRows(talk: TalkToMe, download: TalkToMeVoice.State) {
-    val ink = LocalSettingsInk.current
+private fun SettingsGroupScope.downloadRows(talk: TalkToMe, download: TalkToMeVoice.State) {
     when (download) {
-        TalkToMeVoice.State.Checking -> Row(
-            Modifier.fillMaxWidth().heightIn(min = SettingsLayout.rowMinHeight).padding(horizontal = SettingsLayout.rowInset).semantics { contentDescription = "Checking for the voice" },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            CircularProgressIndicator(Modifier.size(18.dp), color = ink.secondary, strokeWidth = 2.dp)
-            Text("Checking for the voice", style = SettingsType.body, color = ink.secondary)
-        }
-        is TalkToMeVoice.State.Absent -> SettingsButtonRow("Download Voice (${TalkToMeCopy.size(download.bytes)})") { talk.startDownload() }
-        is TalkToMeVoice.State.Downloading -> {
-            val percent = "${Math.round(download.fraction * 100)}%"
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = SettingsLayout.rowInset, vertical = 12.dp).semantics { stateDescription = percent },
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+        TalkToMeVoice.State.Checking -> custom {
+            val scheme = MaterialTheme.colorScheme
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = SettingsLayout.rowInset).semantics { contentDescription = "Checking for the voice" },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Downloading Voice", modifier = Modifier.weight(1f), style = SettingsType.body, color = ink.label)
-                    Text(percent, style = SettingsType.body, color = ink.secondary)
-                }
-                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))) {
-                    LinearProgressIndicator(progress = { download.fraction.toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(4.dp), color = ink.accent, trackColor = ink.tertiary)
+                CircularProgressIndicator(Modifier.size(18.dp), color = scheme.onSurfaceVariant, strokeWidth = 2.dp)
+                Text("Checking for the voice", style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant)
+            }
+        }
+        is TalkToMeVoice.State.Absent -> item { SettingsButtonRow("Download Voice (${TalkToMeCopy.size(download.bytes)})") { talk.startDownload() } }
+        is TalkToMeVoice.State.Downloading -> {
+            custom {
+                val scheme = MaterialTheme.colorScheme
+                val percent = "${Math.round(download.fraction * 100)}%"
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = SettingsLayout.rowInset, vertical = 12.dp).semantics { stateDescription = percent },
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Downloading Voice", modifier = Modifier.weight(1f), style = MaterialType.bodyLarge, color = scheme.onSurface)
+                        Text(percent, style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant)
+                    }
+                    Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))) {
+                        LinearProgressIndicator(progress = { download.fraction.toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(4.dp))
+                    }
                 }
             }
-            SettingsButtonRow("Cancel Download", divider = false) { talk.cancelDownload() }
+            item { SettingsButtonRow("Cancel Download") { talk.cancelDownload() } }
         }
         is TalkToMeVoice.State.Failed -> {
-            Text(
-                download.message,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = SettingsLayout.rowInset, vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                style = SettingsType.body,
-                color = ink.destructive,
-            )
-            SettingsButtonRow("Try Again") { talk.startDownload() }
+            custom {
+                val scheme = MaterialTheme.colorScheme
+                Text(
+                    download.message,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = SettingsLayout.rowInset, vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialType.bodyLarge,
+                    color = scheme.error,
+                )
+            }
+            item { SettingsButtonRow("Try Again") { talk.startDownload() } }
         }
         is TalkToMeVoice.State.Ready -> Unit
     }

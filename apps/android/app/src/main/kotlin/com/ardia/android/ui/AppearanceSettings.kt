@@ -20,6 +20,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -49,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
 import com.ardia.android.theme.LocalAppDark
+import com.ardia.android.theme.MaterialType
 import com.ardia.android.theme.ThemeChoice
 import com.ardia.android.theme.accentOf
 import com.ardia.android.theme.classicScheme
@@ -158,15 +160,17 @@ private val rainbow = listOf(0.0, 0.17, 0.33, 0.5, 0.67, 0.83).map { LookRgb.fro
 internal fun InterfaceStyleGroup(browser: Browser, choice: ThemeChoice, interfaceStyle: String) {
     val selected = if (choice.material) "material" else "classic"
     SettingsGroup(header = AppearanceWords.interfaceStyle) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp).selectableGroup().semantics { contentDescription = AppearanceWords.interfaceStyle },
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            interfaceStyles.forEach { (id, label) ->
-                InterfaceSpecimen(id, label, choice, selected == id, Modifier.weight(1f)) {
-                    val next = androidInterfaceStyleChange(choice.material, interfaceStyle, id) ?: return@InterfaceSpecimen
-                    next.interfaceStyle?.let { browser.store.setText(SettingKey.INTERFACE_STYLE, it) }
-                    next.materialYou?.let { browser.store.setFlag(SettingKey.MATERIAL_YOU, it) }
+        custom {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp).selectableGroup().semantics { contentDescription = AppearanceWords.interfaceStyle },
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                interfaceStyles.forEach { (id, label) ->
+                    InterfaceSpecimen(id, label, choice, selected == id, Modifier.weight(1f)) {
+                        val next = androidInterfaceStyleChange(choice.material, interfaceStyle, id) ?: return@InterfaceSpecimen
+                        next.interfaceStyle?.let { browser.store.setText(SettingKey.INTERFACE_STYLE, it) }
+                        next.materialYou?.let { browser.store.setFlag(SettingKey.MATERIAL_YOU, it) }
+                    }
                 }
             }
         }
@@ -175,7 +179,7 @@ internal fun InterfaceStyleGroup(browser: Browser, choice: ThemeChoice, interfac
 
 @Composable
 private fun InterfaceSpecimen(id: String, label: String, choice: ThemeChoice, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val ink = LocalSettingsInk.current
+    val uiScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val dark = LocalAppDark.current
     val requested = choice.copy(material = id == "material")
@@ -189,15 +193,15 @@ private fun InterfaceSpecimen(id: String, label: String, choice: ThemeChoice, se
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Box(Modifier.fillMaxWidth().border(2.dp, if (selected) ink.accent else Color.Transparent, RoundedCornerShape(13.dp)).padding(4.dp)) {
+        Box(Modifier.fillMaxWidth().border(2.dp, if (selected) uiScheme.primary else Color.Transparent, RoundedCornerShape(13.dp)).padding(4.dp)) {
             SpecimenDeck(id == "material", scheme, backdrop)
             if (selected) {
-                Box(Modifier.padding(4.dp).size(16.dp).clip(CircleShape).background(ink.accent), contentAlignment = Alignment.Center) {
-                    Symbol(ArdiaSymbols.checkmark, size = 10.dp, tint = Color.White)
+                Box(Modifier.padding(4.dp).size(16.dp).clip(CircleShape).background(uiScheme.primary), contentAlignment = Alignment.Center) {
+                    Symbol(ArdiaSymbols.checkmark, size = 10.dp, tint = uiScheme.onPrimary)
                 }
             }
         }
-        Text(label, style = if (selected) SettingsType.footnote.copy(fontWeight = FontWeight.SemiBold) else SettingsType.footnote, color = if (selected) ink.label else ink.secondary)
+        Text(label, style = if (selected) MaterialType.bodySmall.copy(fontWeight = FontWeight.SemiBold) else MaterialType.bodySmall, color = if (selected) uiScheme.onSurface else uiScheme.onSurfaceVariant)
     }
 }
 
@@ -245,36 +249,41 @@ internal fun ColorGroup(browser: Browser, choice: ThemeChoice, syncEnabled: Bool
     }
     SettingsGroup(header = AppearanceWords.color, footer = footer) {
         if (choice.material) {
-            SettingsToggleRow(AppearanceWords.dynamicColors, wallpaper, divider = !wallpaper || syncEnabled) { browser.store.setFlag(SettingKey.DYNAMIC_COLORS, it) }
+            item { SettingsToggleRow(AppearanceWords.dynamicColors, wallpaper) { browser.store.setFlag(SettingKey.DYNAMIC_COLORS, it) } }
         }
         if (!wallpaper) {
             val items = presetColors + if (customAvailable) listOf(CUSTOM_CHOICE) else emptyList()
             val rows = if (choice.material) listOf(items) else items.chunked(5)
-            Column(Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 10.dp).selectableGroup()) {
-                rows.forEach { row ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        row.forEach { key ->
-                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                SwatchFor(browser, choice, key, selected == key, if (choice.material) null else edited[key], saved, look, own, dark)
+            custom {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 10.dp).selectableGroup()) {
+                    rows.forEach { row ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            row.forEach { key ->
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    SwatchFor(browser, choice, key, selected == key, if (choice.material) null else edited[key], saved, look, own, dark)
+                                }
                             }
                         }
                     }
                 }
             }
             if (customAvailable) {
-                SettingsDivider()
-                SettingsNavRow(AppearanceWords.editTheme, divider = editedPreset != null || syncEnabled) { open(SettingsPane.Theme) }
+                item { SettingsNavRow(AppearanceWords.editTheme) { open(SettingsPane.Theme) } }
             }
             if (editedPreset != null) {
                 val name = ProfileLook.Preset.fromKey(editedPreset)?.key?.replaceFirstChar { it.uppercase() } ?: editedPreset
-                SettingsNavRow("Reset to $name", chevron = false, divider = syncEnabled) {
-                    withPresetTheme(choice.presetThemes, editedPreset, null)?.let { browser.store.setText(SettingKey.PRESET_THEMES, it) }
+                item {
+                    SettingsNavRow("Reset to $name") {
+                        withPresetTheme(choice.presetThemes, editedPreset, null)?.let { browser.store.setText(SettingKey.PRESET_THEMES, it) }
+                    }
                 }
             }
         }
         if (syncEnabled) {
-            SettingsToggleRow(AppearanceWords.matchMyMac, choice.color == null) { on ->
-                if (on) browser.store.set(SettingKey.COLOR, SettingValue.Unset) else stopMatchingMac(browser, look, own)
+            item {
+                SettingsToggleRow(AppearanceWords.matchMyMac, choice.color == null) { on ->
+                    if (on) browser.store.set(SettingKey.COLOR, SettingValue.Unset) else stopMatchingMac(browser, look, own)
+                }
             }
         }
     }
@@ -284,7 +293,7 @@ internal fun ColorGroup(browser: Browser, choice: ThemeChoice, syncEnabled: Bool
 private fun SwatchFor(browser: Browser, choice: ThemeChoice, key: String, selected: Boolean, edits: StoredTheme?, saved: StoredTheme?, look: ProfileLook, own: StoredTheme?, dark: Boolean) {
     if (key == CUSTOM_CHOICE) {
         val colors = saved?.let { paletteOf(it, dark) } ?: rainbow
-        val ring = saved?.accent?.let { LookRgb.parse(it)?.color } ?: SettingsTint.neutral
+        val ring = saved?.accent?.let { LookRgb.parse(it)?.color } ?: MaterialTheme.colorScheme.outline
         ThemeSwatch(Brush.linearGradient(colors), ring, AppearanceWords.custom, selected) {
             if (choice.color == CUSTOM_CHOICE && choice.customTheme != null) return@ThemeSwatch
             val start = choice.customTheme ?: own?.json ?: startingTheme(swatchHex(look), dark)?.json
@@ -306,7 +315,7 @@ private fun SwatchFor(browser: Browser, choice: ThemeChoice, key: String, select
 
 @Composable
 private fun ThemeSwatch(fill: Brush, ring: Color, name: String, selected: Boolean, onClick: () -> Unit) {
-    val ink = LocalSettingsInk.current
+    val scheme = MaterialTheme.colorScheme
     val outer = SettingsLayout.swatch + (SettingsLayout.swatchRing + SettingsLayout.swatchGap) * 2
     Box(
         Modifier
@@ -316,7 +325,7 @@ private fun ThemeSwatch(fill: Brush, ring: Color, name: String, selected: Boolea
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.size(outer).then(if (selected) Modifier.border(SettingsLayout.swatchRing, ring, CircleShape) else Modifier), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(SettingsLayout.swatch).clip(CircleShape).background(fill).border(1.dp, ink.separator, CircleShape))
+            Box(Modifier.size(SettingsLayout.swatch).clip(CircleShape).background(fill).border(1.dp, scheme.outlineVariant, CircleShape))
         }
     }
 }
@@ -324,9 +333,11 @@ private fun ThemeSwatch(fill: Brush, ring: Color, name: String, selected: Boolea
 @Composable
 internal fun GlassGroup(browser: Browser, clarity: Double, reduced: Boolean) {
     SettingsGroup(header = AppearanceWords.glass) {
-        var shown by remember(clarity) { mutableStateOf(clarity.toFloat()) }
-        ThemeSliderRow(AppearanceWords.clarity, shown, glassClarityText(shown), enabled = !reduced, ends = "Frosted" to "Clear", onChange = { shown = it }) {
-            browser.store.setNumber(SettingKey.GLASS_CLARITY, shown.toDouble())
+        custom {
+            var shown by remember(clarity) { mutableStateOf(clarity.toFloat()) }
+            ThemeSliderRow(AppearanceWords.clarity, shown, glassClarityText(shown), enabled = !reduced, ends = "Frosted" to "Clear", onChange = { shown = it }) {
+                browser.store.setNumber(SettingKey.GLASS_CLARITY, shown.toDouble())
+            }
         }
     }
 }
@@ -344,11 +355,11 @@ internal fun glassClarityText(clarity: Float): String {
 @Composable
 internal fun BarGroups(browser: Browser, choice: ThemeChoice) {
     SettingsGroup(footer = AppearanceWords.barMatchFooter) {
-        SettingsToggleRow(AppearanceWords.barMatch, choice.barMatchesPage) { browser.store.setFlag(SettingKey.BAR_MATCHES_PAGE, it) }
+        item { SettingsToggleRow(AppearanceWords.barMatch, choice.barMatchesPage) { browser.store.setFlag(SettingKey.BAR_MATCHES_PAGE, it) } }
     }
     SettingsGroup(footer = AppearanceWords.barTintFooter) {
-        SettingsPickerRow(AppearanceWords.barTint, barTints, choice.barTint, divider = true) { browser.store.setText(SettingKey.BAR_TINT, it) }
-        SettingsToggleRow(AppearanceWords.tintMenu, choice.tintsNewTabMenu) { browser.store.setFlag(SettingKey.TINT_NEW_TAB_MENU, it) }
+        item { SettingsPickerRow(AppearanceWords.barTint, barTints, choice.barTint) { browser.store.setText(SettingKey.BAR_TINT, it) } }
+        item { SettingsToggleRow(AppearanceWords.tintMenu, choice.tintsNewTabMenu) { browser.store.setFlag(SettingKey.TINT_NEW_TAB_MENU, it) } }
     }
 }
 
@@ -357,8 +368,8 @@ internal fun SchemeGroup(browser: Browser, choice: ThemeChoice, offersSync: Bool
     val scheme = offeredScheme(choice.scheme, offersSync)
     val shown = if (offersSync) schemeNames else schemeNames.filter { it.first != "matchMac" }
     SettingsGroup(header = AppearanceWords.lightOrDark, footer = if (offersSync) AppearanceWords.schemeFooterSync else AppearanceWords.schemeFooter) {
-        shown.forEachIndexed { index, (id, title) ->
-            SettingsCheckRow(title, scheme == id, divider = index < shown.lastIndex) { browser.store.setText(SettingKey.SCHEME_CHOICE, id) }
+        shown.forEach { (id, title) ->
+            item { SettingsCheckRow(title, scheme == id) { browser.store.setText(SettingKey.SCHEME_CHOICE, id) } }
         }
     }
 }
@@ -373,11 +384,11 @@ private fun ThemeSliderRow(
     onChange: (Float) -> Unit,
     onSettle: () -> Unit,
 ) {
-    val ink = LocalSettingsInk.current
+    val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(horizontal = SettingsLayout.rowInset, vertical = 8.dp).alpha(if (enabled) 1f else 0.38f)) {
         Row(Modifier.fillMaxWidth()) {
-            Text(title, Modifier.weight(1f), style = SettingsType.body, color = ink.label)
-            Text(valueText, style = SettingsType.body, color = ink.secondary)
+            Text(title, Modifier.weight(1f), style = MaterialType.bodyLarge, color = scheme.onSurface)
+            Text(valueText, style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant)
         }
         Slider(
             value = value,
@@ -385,12 +396,12 @@ private fun ThemeSliderRow(
             onValueChangeFinished = onSettle,
             enabled = enabled,
             modifier = Modifier.semantics { contentDescription = title; stateDescription = valueText },
-            colors = SliderDefaults.colors(thumbColor = ink.accent, activeTrackColor = ink.accent),
+            colors = SliderDefaults.colors(thumbColor = scheme.primary, activeTrackColor = scheme.primary),
         )
         if (ends != null) {
             Row(Modifier.fillMaxWidth()) {
-                Text(ends.first, Modifier.weight(1f), style = SettingsType.footnote, color = ink.secondary)
-                Text(ends.second, style = SettingsType.footnote, color = ink.secondary)
+                Text(ends.first, Modifier.weight(1f), style = MaterialType.bodySmall, color = scheme.onSurfaceVariant)
+                Text(ends.second, style = MaterialType.bodySmall, color = scheme.onSurfaceVariant)
             }
         }
     }
@@ -400,7 +411,7 @@ private fun percentage(value: Double) = "${(value * 100).roundToInt()}%"
 
 @Composable
 internal fun ThemePane(browser: Browser, choice: ThemeChoice, syncEnabled: Boolean) {
-    val ink = LocalSettingsInk.current
+    val scheme = MaterialTheme.colorScheme
     val dark = LocalAppDark.current
     val synced = LocalSyncedLook.current
     val own = remember(choice, synced, dark) { choice.themeAt(dark, synced) }
@@ -426,56 +437,67 @@ internal fun ThemePane(browser: Browser, choice: ThemeChoice, syncEnabled: Boole
     val settle: (ThemeEdit) -> Unit = { edit -> if (!locked) editTheme(theme.json, edit, dark)?.let(commit) }
     val settleDraft: () -> Unit = { draft?.let(commit) }
     SettingsGroup(header = "Preview", footer = if (locked) AppearanceWords.followingMac else null) {
-        ThemePreview(theme)
+        custom { ThemePreview(theme) }
     }
     if (locked) {
         SettingsGroup {
-            SettingsButtonRow(AppearanceWords.stopMatching) {
-                if (own != null && choice.customTheme != null) browser.store.setText(SettingKey.COLOR, CUSTOM_CHOICE) else stopMatchingMac(browser, look, own)
+            item {
+                SettingsButtonRow(AppearanceWords.stopMatching) {
+                    if (own != null && choice.customTheme != null) browser.store.setText(SettingKey.COLOR, CUSTOM_CHOICE) else stopMatchingMac(browser, look, own)
+                }
             }
         }
     }
-    Column(Modifier.alpha(if (locked) 0.38f else 1f), verticalArrangement = Arrangement.spacedBy(SettingsLayout.groupGap)) {
+    Column(Modifier.alpha(if (locked) 0.38f else 1f)) {
         val editsDark = theme.editsDark
         SettingsGroup(header = "Colors", footer = editsDark?.let { "Separate light and dark looks. Editing keeps the ${if (it) "dark" else "light"} one." }) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = SettingsLayout.rowInset, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ColorPad(theme, index, enabled = !locked, onSelect = { selected = it }, onMove = { x, y -> live(ThemeEdit.StopAt(index.toUInt(), x, y)) }, onSettle = settleDraft)
-                Text("Brightness", style = SettingsType.body, color = ink.label)
-                LightnessBar(theme, index, enabled = !locked, onChange = { live(ThemeEdit.StopLightness(index.toUInt(), it)) }, onSettle = settleDraft)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${theme.stops.size} of $MAX_THEME_STOPS colors", Modifier.weight(1f), style = SettingsType.body, color = ink.secondary)
-                    Stepper(ArdiaSymbols.minus, "Remove Color", !locked && theme.stops.size > 1) {
-                        settle(ThemeEdit.RemoveStop(index.toUInt()))
-                        selected = (index - 1).coerceAtLeast(0)
-                    }
-                    Stepper(ArdiaSymbols.plus, "Add Color", !locked && theme.stops.size < MAX_THEME_STOPS) {
-                        settle(ThemeEdit.AddStop)
-                        selected = theme.stops.size
+            custom {
+                Column(Modifier.fillMaxWidth().padding(horizontal = SettingsLayout.rowInset, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ColorPad(theme, index, enabled = !locked, onSelect = { selected = it }, onMove = { x, y -> live(ThemeEdit.StopAt(index.toUInt(), x, y)) }, onSettle = settleDraft)
+                    Text("Brightness", style = MaterialType.bodyLarge, color = scheme.onSurface)
+                    LightnessBar(theme, index, enabled = !locked, onChange = { live(ThemeEdit.StopLightness(index.toUInt(), it)) }, onSettle = settleDraft)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("${theme.stops.size} of $MAX_THEME_STOPS colors", Modifier.weight(1f), style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant)
+                        Stepper(ArdiaSymbols.minus, "Remove Color", !locked && theme.stops.size > 1) {
+                            settle(ThemeEdit.RemoveStop(index.toUInt()))
+                            selected = (index - 1).coerceAtLeast(0)
+                        }
+                        Stepper(ArdiaSymbols.plus, "Add Color", !locked && theme.stops.size < MAX_THEME_STOPS) {
+                            settle(ThemeEdit.AddStop)
+                            selected = theme.stops.size
+                        }
                     }
                 }
             }
-            SettingsDivider()
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = SettingsLayout.rowInset, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text("Direction", Modifier.weight(1f), style = SettingsType.body, color = ink.label)
-                Text("${theme.angle.roundToInt()}°", style = SettingsType.body, color = ink.secondary)
-                DirectionDial(theme.angle, enabled = !locked, onTurn = { live(ThemeEdit.Angle(it)) }, onSettle = settleDraft)
+            custom {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = SettingsLayout.rowInset, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("Direction", Modifier.weight(1f), style = MaterialType.bodyLarge, color = scheme.onSurface)
+                    Text("${theme.angle.roundToInt()}°", style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant)
+                    DirectionDial(theme.angle, enabled = !locked, onTurn = { live(ThemeEdit.Angle(it)) }, onSettle = settleDraft)
+                }
             }
         }
         SettingsGroup(header = "Effects") {
-            var intensity by remember(theme.intensity) { mutableStateOf(theme.intensity.toFloat()) }
-            var blur by remember(theme.translucency) { mutableStateOf(theme.translucency.toFloat()) }
-            var grain by remember(theme.grain) { mutableStateOf(theme.grain.toFloat()) }
-            ThemeSliderRow("Intensity", intensity, percentage(intensity.toDouble()), !locked, onChange = { intensity = it; live(ThemeEdit.Intensity(it.toDouble())) }, onSettle = settleDraft)
-            ThemeSliderRow("Pass-Through Blur", blur, percentage(blur.toDouble()), !locked, onChange = { blur = it; live(ThemeEdit.Translucency(it.toDouble())) }, onSettle = settleDraft)
-            ThemeSliderRow("Noise", grain, percentage(grain.toDouble()), !locked, onChange = { grain = it; live(ThemeEdit.Grain(it.toDouble())) }, onSettle = settleDraft)
-            SettingsPickerRow("Texture", textures, theme.texture) { settle(ThemeEdit.Texture(it)) }
+            custom {
+                var intensity by remember(theme.intensity) { mutableStateOf(theme.intensity.toFloat()) }
+                ThemeSliderRow("Intensity", intensity, percentage(intensity.toDouble()), !locked, onChange = { intensity = it; live(ThemeEdit.Intensity(it.toDouble())) }, onSettle = settleDraft)
+            }
+            custom {
+                var blur by remember(theme.translucency) { mutableStateOf(theme.translucency.toFloat()) }
+                ThemeSliderRow("Pass-Through Blur", blur, percentage(blur.toDouble()), !locked, onChange = { blur = it; live(ThemeEdit.Translucency(it.toDouble())) }, onSettle = settleDraft)
+            }
+            custom {
+                var grain by remember(theme.grain) { mutableStateOf(theme.grain.toFloat()) }
+                ThemeSliderRow("Noise", grain, percentage(grain.toDouble()), !locked, onChange = { grain = it; live(ThemeEdit.Grain(it.toDouble())) }, onSettle = settleDraft)
+            }
+            item { SettingsPickerRow("Texture", textures, theme.texture) { settle(ThemeEdit.Texture(it)) } }
         }
         SettingsGroup(header = "Appearance", footer = if (theme.keptReadable) "Kept ${if (dark) "dark" else "light"} so text stays readable." else null) {
-            SettingsPickerRow("Mode", themeModes, theme.mode) { settle(ThemeEdit.Mode(it)) }
+            item { SettingsPickerRow("Mode", themeModes, theme.mode) { settle(ThemeEdit.Mode(it)) } }
         }
     }
 }
@@ -563,7 +585,7 @@ private fun LightnessBar(theme: StoredTheme, index: Int, enabled: Boolean, onCha
 
 @Composable
 private fun DirectionDial(angle: Double, enabled: Boolean, onTurn: (Double) -> Unit, onSettle: () -> Unit) {
-    val ink = LocalSettingsInk.current
+    val scheme = MaterialTheme.colorScheme
     Canvas(
         Modifier
             .size(44.dp)
@@ -581,17 +603,17 @@ private fun DirectionDial(angle: Double, enabled: Boolean, onTurn: (Double) -> U
             ),
     ) {
         val radius = size.minDimension / 2 - 1.dp.toPx()
-        drawCircle(ink.separator, radius, style = Stroke(1.5.dp.toPx()))
+        drawCircle(scheme.outlineVariant, radius, style = Stroke(1.5.dp.toPx()))
         val radians = Math.toRadians(angle)
         val tip = Offset(center.x + (sin(radians) * radius * 0.7).toFloat(), center.y - (cos(radians) * radius * 0.7).toFloat())
-        drawLine(ink.accent, center, tip, 2.dp.toPx())
-        drawCircle(ink.accent, 3.dp.toPx(), tip)
+        drawLine(scheme.primary, center, tip, 2.dp.toPx())
+        drawCircle(scheme.primary, 3.dp.toPx(), tip)
     }
 }
 
 @Composable
 private fun Stepper(vector: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
-    val ink = LocalSettingsInk.current
+    val scheme = MaterialTheme.colorScheme
     Box(
         Modifier
             .size(44.dp)
@@ -600,8 +622,8 @@ private fun Stepper(vector: androidx.compose.ui.graphics.vector.ImageVector, lab
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(30.dp).clip(CircleShape).background(ink.separator), contentAlignment = Alignment.Center) {
-            Symbol(vector, size = 14.dp, tint = if (enabled) ink.accent else ink.tertiary)
+        Box(Modifier.size(30.dp).clip(CircleShape).background(scheme.outlineVariant), contentAlignment = Alignment.Center) {
+            Symbol(vector, size = 14.dp, tint = if (enabled) scheme.primary else scheme.onSurfaceVariant)
         }
     }
 }

@@ -52,14 +52,14 @@ internal fun SitePermissionsGroup(permissions: SitePermissions) {
     if (grants.isEmpty()) return
     var asking by remember { mutableStateOf<SiteGrant?>(null) }
     SettingsGroup(header = SitePermissionWords.header, footer = SitePermissionWords.footer) {
-        grants.forEachIndexed { index, grant ->
-            SettingsNavRow(
-                grant.host,
-                detail = SitePermissionWords.summary(grant.permissions),
-                leading = { Favicon(null, grant.origin, size = SettingsLayout.tile) },
-                chevron = false,
-                divider = index < grants.lastIndex,
-            ) { asking = grant }
+        grants.forEach { grant ->
+            item {
+                SettingsNavRow(
+                    grant.host,
+                    detail = SitePermissionWords.summary(grant.permissions),
+                    leading = { Favicon(null, grant.origin, size = 28.dp) },
+                ) { asking = grant }
+            }
         }
     }
     asking?.let { grant -> RevokeSiteDialog(grant, permissions) { asking = null } }

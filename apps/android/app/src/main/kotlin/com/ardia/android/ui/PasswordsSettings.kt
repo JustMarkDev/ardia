@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,12 +20,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.ardia.android.ArdiaRustApp
+import com.ardia.android.theme.MaterialType
 import com.ardia.design.ArdiaSymbols
 import com.ardia.logins.NativeLogins
 import com.ardia.logins.PasswordsState
@@ -106,24 +107,30 @@ internal fun PasswordsPane(syncOffered: Boolean, openSync: (() -> Unit)? = null)
     when {
         view == PasswordsView.Ready && shown != null -> {
             SettingsGroup(footer = PasswordsWords.fillFooter) {
-                SettingsToggleRow(PasswordsWords.autofill, on = shown.providerEnabled, detail = passwordsReadyLine(shown).ifEmpty { null }) { on ->
-                    ask { NativeLogins.setEnabled(app, on) }
+                item {
+                    SettingsToggleRow(PasswordsWords.autofill, on = shown.providerEnabled, detail = passwordsReadyLine(shown).ifEmpty { null }) { on ->
+                        ask { NativeLogins.setEnabled(app, on) }
+                    }
                 }
             }
             if (shown.providerEnabled) {
                 SettingsGroup(footer = listOf(PasswordsWords.offerToSaveFooter, PasswordsWords.neverSaved(shown.neverSaved)).filter { it.isNotEmpty() }.joinToString(" ")) {
-                    SettingsToggleRow(PasswordsWords.offerToSave, on = shown.offersToSave, divider = shown.neverSaved > 0) { on ->
-                        ask { NativeLogins.setOffersToSave(app, on) }
+                    item {
+                        SettingsToggleRow(PasswordsWords.offerToSave, on = shown.offersToSave) { on ->
+                            ask { NativeLogins.setOffersToSave(app, on) }
+                        }
                     }
                     if (shown.neverSaved > 0) {
-                        SettingsButtonRow(PasswordsWords.clearNeverSaved) { ask { NativeLogins.clearNeverSaved(app) } }
+                        item {
+                            SettingsButtonRow(PasswordsWords.clearNeverSaved) { ask { NativeLogins.clearNeverSaved(app) } }
+                        }
                     }
                 }
             }
         }
         view == PasswordsView.SyncOff && syncOffered && openSync != null -> {
             SettingsGroup(header = PasswordsWords.syncOffTitle, footer = PasswordsWords.syncOffDetail) {
-                SettingsNavRow(PasswordsWords.setUpSync, onClick = openSync)
+                item { SettingsNavRow(PasswordsWords.setUpSync, onClick = openSync) }
             }
         }
         else -> SettingsEmptyState(
@@ -137,13 +144,15 @@ internal fun PasswordsPane(syncOffered: Boolean, openSync: (() -> Unit)? = null)
     }
     if (shown?.leftOnPhone == true) {
         SettingsGroup(header = PasswordsWords.leftTitle, footer = PasswordsWords.leftFooter) {
-            SettingsButtonRow(PasswordsWords.leftAction, destructive = true, enabled = !removing, busy = removing) {
-                removing = true
-                val asked = latest.incrementAndGet()
-                scope.launch {
-                    val read = runCatching { withContext(Dispatchers.IO) { NativeLogins.removeFromPhone(app) } }.getOrNull()
-                    if (read != null && asked == latest.get()) state = read
-                    removing = false
+            item {
+                SettingsButtonRow(PasswordsWords.leftAction, destructive = true, enabled = !removing, busy = removing) {
+                    removing = true
+                    val asked = latest.incrementAndGet()
+                    scope.launch {
+                        val read = runCatching { withContext(Dispatchers.IO) { NativeLogins.removeFromPhone(app) } }.getOrNull()
+                        if (read != null && asked == latest.get()) state = read
+                        removing = false
+                    }
                 }
             }
         }
@@ -152,11 +161,11 @@ internal fun PasswordsPane(syncOffered: Boolean, openSync: (() -> Unit)? = null)
 
 @Composable
 private fun SettingsEmptyState(title: String, message: String) {
-    val ink = LocalSettingsInk.current
+    val scheme = MaterialTheme.colorScheme
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(start = 24.dp, end = 24.dp, top = 64.dp)
+            .padding(start = 32.dp, end = 32.dp, top = 96.dp)
             .semantics(mergeDescendants = true) {
                 heading()
                 contentDescription = "$title. $message"
@@ -164,8 +173,8 @@ private fun SettingsEmptyState(title: String, message: String) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Symbol(ArdiaSymbols.lockFill, size = 44.dp, tint = ink.tertiary)
-        Text(title, style = SettingsType.title3.copy(fontWeight = FontWeight.SemiBold), color = ink.label, textAlign = TextAlign.Center)
-        Text(message, style = SettingsType.subheadline, color = ink.secondary, textAlign = TextAlign.Center)
+        Symbol(ArdiaSymbols.lockFill, size = 48.dp, tint = scheme.onSurfaceVariant)
+        Text(title, style = MaterialType.titleMedium, color = scheme.onSurface, textAlign = TextAlign.Center)
+        Text(message, style = MaterialType.bodyMedium, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center)
     }
 }

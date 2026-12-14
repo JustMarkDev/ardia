@@ -4,7 +4,9 @@ import android.content.Context
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -92,10 +94,86 @@ fun lookOf(choice: ThemeChoice, theme: StoredTheme?, synced: SyncedLook? = null)
 
 fun ThemeChoice.usesWallpaper(): Boolean = wallpaperColors ?: (color == null || color !in SeededSchemes.all || color == FALLBACK_SEED)
 
+private val defaultLightScheme = lightColorScheme(
+    primary = Color(0xFF35693E),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFB7F1BA),
+    onPrimaryContainer = Color(0xFF1C5128),
+    secondary = Color(0xFF516351),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFD4E8D1),
+    onSecondaryContainer = Color(0xFF3A4B3A),
+    tertiary = Color(0xFF39656D),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFBDEAF3),
+    onTertiaryContainer = Color(0xFF1F4D54),
+    error = Color(0xFFBA1A1A),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFF93000A),
+    background = Color(0xFFF7FBF2),
+    onBackground = Color(0xFF181D18),
+    surface = Color(0xFFF7FBF2),
+    onSurface = Color(0xFF181D18),
+    surfaceVariant = Color(0xFFDDE5D9),
+    onSurfaceVariant = Color(0xFF424941),
+    outline = Color(0xFF727970),
+    outlineVariant = Color(0xFFC1C9BE),
+    scrim = Color(0xFF000000),
+    inverseSurface = Color(0xFF2D322C),
+    inverseOnSurface = Color(0xFFEEF2EA),
+    inversePrimary = Color(0xFF9CD49F),
+    surfaceDim = Color(0xFFD7DBD3),
+    surfaceBright = Color(0xFFF7FBF2),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF1F5EC),
+    surfaceContainer = Color(0xFFEBEFE7),
+    surfaceContainerHigh = Color(0xFFE5E9E1),
+    surfaceContainerHighest = Color(0xFFE0E4DB),
+)
+
+private val defaultDarkScheme = darkColorScheme(
+    primary = Color(0xFF9CD49F),
+    onPrimary = Color(0xFF003914),
+    primaryContainer = Color(0xFF1C5128),
+    onPrimaryContainer = Color(0xFFB7F1BA),
+    secondary = Color(0xFFB8CCB6),
+    onSecondary = Color(0xFF243425),
+    secondaryContainer = Color(0xFF3A4B3A),
+    onSecondaryContainer = Color(0xFFD4E8D1),
+    tertiary = Color(0xFFA1CED7),
+    onTertiary = Color(0xFF00363D),
+    tertiaryContainer = Color(0xFF1F4D54),
+    onTertiaryContainer = Color(0xFFBDEAF3),
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6),
+    background = Color(0xFF101510),
+    onBackground = Color(0xFFE0E4DB),
+    surface = Color(0xFF101510),
+    onSurface = Color(0xFFE0E4DB),
+    surfaceVariant = Color(0xFF424941),
+    onSurfaceVariant = Color(0xFFC1C9BE),
+    outline = Color(0xFF8B9389),
+    outlineVariant = Color(0xFF424941),
+    scrim = Color(0xFF000000),
+    inverseSurface = Color(0xFFE0E4DB),
+    inverseOnSurface = Color(0xFF2D322C),
+    inversePrimary = Color(0xFF35693E),
+    surfaceDim = Color(0xFF101510),
+    surfaceBright = Color(0xFF363A35),
+    surfaceContainerLowest = Color(0xFF0B0F0B),
+    surfaceContainerLow = Color(0xFF181D18),
+    surfaceContainer = Color(0xFF1C211C),
+    surfaceContainerHigh = Color(0xFF262B26),
+    surfaceContainerHighest = Color(0xFF313630),
+)
+
 private fun Map<String, Long>.role(name: String, fallback: Color): Color = get(name)?.let { Color(it) } ?: fallback
 
 private fun seeded(roles: Map<String, Long>, dark: Boolean): ColorScheme {
-    val base = if (dark) darkColorScheme() else lightColorScheme()
+    val base = if (dark) defaultDarkScheme else defaultLightScheme
     return base.copy(
         primary = roles.role("primary", base.primary),
         onPrimary = roles.role("onPrimary", base.onPrimary),
@@ -139,10 +217,9 @@ private fun seeded(roles: Map<String, Long>, dark: Boolean): ColorScheme {
 fun schemeFor(context: Context, choice: ThemeChoice, dark: Boolean): ColorScheme {
     if (choice.usesWallpaper()) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        val fallback = SeededSchemes.all.getValue(FALLBACK_SEED)
-        return seeded(if (dark) fallback.dark else fallback.light, dark)
+        return if (dark) defaultDarkScheme else defaultLightScheme
     }
-    val preset = SeededSchemes.all[choice.color] ?: SeededSchemes.all.getValue("plum")
+    val preset = SeededSchemes.all[choice.color] ?: return if (dark) defaultDarkScheme else defaultLightScheme
     return seeded(if (dark) preset.dark else preset.light, dark)
 }
 
@@ -288,6 +365,7 @@ val LocalShownTheme = staticCompositionLocalOf<StoredTheme?> { null }
 
 val LocalSyncedLook = staticCompositionLocalOf<SyncedLook?> { null }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ArdiaRustTheme(choice: ThemeChoice, synced: SyncedLook? = null, incognito: Boolean = false, pageTone: Int? = null, content: @Composable () -> Unit) {
     val context = LocalContext.current
@@ -308,6 +386,11 @@ fun ArdiaRustTheme(choice: ThemeChoice, synced: SyncedLook? = null, incognito: B
         LocalShownTheme provides own,
         LocalSyncedLook provides synced,
     ) {
-        MaterialTheme(colorScheme = scheme, typography = MaterialType.typography, content = content)
+        MaterialExpressiveTheme(
+            colorScheme = scheme,
+            typography = MaterialType.typography,
+            motionScheme = MotionScheme.expressive(),
+            content = content,
+        )
     }
 }

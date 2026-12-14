@@ -337,7 +337,7 @@ private fun SyncGroup(title: String? = null, content: @Composable () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 4.dp)
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLowest),
+            .background(MaterialTheme.colorScheme.surfaceBright),
     ) { content() }
 }
 
