@@ -339,7 +339,7 @@ public struct BrowsingRoot: View {
       editAddress: {
         model.send(.openSearch(SearchSession(anchor: .address, query: tab.state.url?.absoluteString ?? "", incognito: tab.isPrivate)))
       },
-      pageMenu: { model.present(.pageMenu, from: .pageMenu) },
+      pageMenu: { model.send(.present(.pageMenu)) },
       expand: {
         pillTapped = true
         tab.expandBar()

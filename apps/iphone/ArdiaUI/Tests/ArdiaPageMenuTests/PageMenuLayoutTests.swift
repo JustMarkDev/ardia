@@ -24,8 +24,8 @@ import Testing
     #expect(PageMenuLayout.tileColumns(available: width, captions: PageMenuTile.allCases.map(\.title), fontScale: scale) == expected)
   }
 
-  @Test func plainPageShowsBlockersAndSiteSettings() {
-    #expect(PageMenuLayout.groups(for: facts()) == [[.contentBlockers(isOn: true, blocked: 0), .siteSettings]])
+  @Test func plainPageShowsSiteSettings() {
+    #expect(PageMenuLayout.groups(for: facts()) == [[.siteSettings]])
   }
 
   @Test func oneDeviceSendsDirectlyAndSeveralOfferAMenu() {
@@ -131,7 +131,7 @@ import Testing
   @Test func openInAppPrecedesDefaultBrowserWhenThePageHasAnApp() {
     #expect(!PageMenuLayout.groups(for: facts()).flatMap(\.self).contains(.openInApp))
     let groups = PageMenuLayout.groups(for: facts { $0.hasApp = true; $0.offersDefaultBrowser = true })
-    #expect(groups == [[.contentBlockers(isOn: true, blocked: 0), .openInApp, .openInDefaultBrowser, .siteSettings]])
+    #expect(groups == [[.openInApp, .openInDefaultBrowser, .siteSettings]])
     #expect(PageMenuLayout.groups(for: facts { $0.hasApp = true; $0.isPrivate = true }).flatMap(\.self).contains(.openInApp))
     #expect(!PageMenuLayout.groups(for: facts { $0.hasApp = true; $0.isWebPage = false }).flatMap(\.self).contains(.openInApp))
     #expect(PageMenuLayout.closesMenu(.openInApp))

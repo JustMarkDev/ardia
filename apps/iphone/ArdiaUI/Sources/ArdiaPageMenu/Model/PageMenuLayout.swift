@@ -1,14 +1,15 @@
+import ArdiaDesign
 import ArdiaShell
 import CoreGraphics
 import Foundation
 
 nonisolated public enum PageMenuLayout {
-  public static let padding: CGFloat = 12
-  public static let spacing: CGFloat = 12
-  public static let sheetCorner: CGFloat = 38
-  public static let groupCorner: CGFloat = 16
-  public static let tileCorner: CGFloat = 18
-  public static let capsuleTopCorner: CGFloat = sheetCorner - padding
+  public static let padding: CGFloat = Spacing.small
+  public static let spacing: CGFloat = Spacing.small
+  public static let sheetCorner: CGFloat = Radius.sheet
+  public static let groupCorner: CGFloat = Radius.card
+  public static let tileCorner: CGFloat = Radius.card
+  public static let capsuleTopCorner: CGFloat = Radius.concentric(outer: Radius.sheet, inset: Spacing.small)
   static let captionPointSize: CGFloat = 12
   static let characterWidth: CGFloat = 0.55
 
@@ -44,7 +45,6 @@ nonisolated public enum PageMenuLayout {
     guard facts.isWebPage else { return [] }
     var rows: [PageMenuRow] = []
     if facts.offersPasswords { rows.append(.fillPassword) }
-    rows.append(.contentBlockers(isOn: facts.blockersOn, blocked: facts.blockedCount))
     if facts.hasApp { rows.append(.openInApp) }
     if facts.offersDefaultBrowser { rows.append(.openInDefaultBrowser) }
     if facts.summarizeOffered, !facts.isLoading { rows.append(.summarize) }

@@ -91,7 +91,7 @@ struct NavCapsule: View {
         .frame(width: 44, height: 46)
         .contentShape(.rect)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.ardiaGlyphOnGlass)
     .disabled(!enabled)
     .accessibilityLabel(Text(label))
   }
