@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::primitives::favicon::favicon_of;
 use crate::scale::px;
-use crate::sidebar::{folders, group_list, model, pinned_grid};
+use crate::sidebar::{folders, group_list, model, pinned_grid, row_look};
 
 use super::tab_faces::{
     MAX_FACE_TITLE_BYTES, MAX_FACE_URL_BYTES, SHELL_TILE_GLASS_GROUP, TabFace, face_width, named,
@@ -116,11 +116,18 @@ impl NativeWidget for PinnedFolderWidget {
                 (!folder.hoverable).then_some(false),
             )
             .child(folders::mosaic(&folder.members, width, |member| {
-                favicon_element(
+                let closed = !kit.settings.closed_top_app_tiles && member.unloaded;
+                crate::sidebar::member_icon::faded_icon(
+                    look,
+                    row_look::marks_for(&kit.settings, member.unloaded, member.sleeping, closed),
                     &member.favicon,
                     folders::MOSAIC_CELL,
-                    &look.p,
-                    cx.image_loader,
+                    favicon_element(
+                        &member.favicon,
+                        folders::MOSAIC_CELL,
+                        &look.p,
+                        cx.image_loader,
+                    ),
                 )
             })),
         };

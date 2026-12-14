@@ -2438,11 +2438,15 @@ fn dock_face_glyph(c: &Chrome, tab: &Tab, active: bool) -> AnyElement {
     if !crate::sidebar::tile_letters::shows_tile_letters(c.state, tab) {
         let favicon = c.tile_favicon(tab);
         let lift = row_look::favicon_lift(c.look, &favicon);
+        let marks = row_look::row_marks(c.state, tab);
         let id = tab.id.clone();
         return div()
             .debug_selector(move || format!("strip-pin-icon:{id}"))
             .flex_none()
             .relative()
+            .when(marks.icon_dimmed(), |this| {
+                this.opacity(marks.icon_opacity(&lift))
+            })
             .children(row_look::favicon_chip(&lift, FAVICON))
             .child(render_favicon(&favicon, FAVICON, c.p))
             .into_any_element();
@@ -2454,12 +2458,20 @@ fn dock_face_glyph(c: &Chrome, tab: &Tab, active: bool) -> AnyElement {
         tokens.quiet_text
     };
     let id = tab.id.clone();
+    let asleep_id = tab.id.clone();
     div()
         .debug_selector(move || format!("strip-pin-letters:{id}"))
         .text_size(px(dock_letter_size()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(c.p.text_tab.opacity(alpha))
-        .child(crate::sidebar::tile_letters::tab_letters_face(tab))
+        .child(
+            div()
+                .when(tab.page.is_asleep() && !active, |this| {
+                    this.debug_selector(move || format!("strip-pin-letters-asleep:{asleep_id}"))
+                        .opacity(crate::sidebar::pinned_grid::ASLEEP_LETTER)
+                })
+                .child(crate::sidebar::tile_letters::tab_letters_face(tab)),
+        )
         .into_any_element()
 }
 
@@ -2807,7 +2819,16 @@ fn strip_mosaic(c: &Chrome, members: &[Arc<Tab>]) -> AnyElement {
             div()
                 .flex_none()
                 .size(px(STRIP_MOSAIC_CELL))
-                .child(render_favicon(&c.tile_favicon(tab), STRIP_MOSAIC_CELL, c.p))
+                .debug_selector({
+                    let id = tab.id.clone();
+                    move || format!("strip-mosaic-icon:{}", id.as_str())
+                })
+                .child(crate::sidebar::member_icon::member_icon(
+                    c,
+                    tab,
+                    row_look::row_marks(c.state, tab),
+                    STRIP_MOSAIC_CELL,
+                ))
         }))
         .into_any_element()
 }

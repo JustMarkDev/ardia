@@ -45,7 +45,7 @@ pub(super) struct TabFace {
     pub(super) active: bool,
     selected: bool,
     pub(super) sleeping: bool,
-    unloaded: bool,
+    pub(super) unloaded: bool,
     audible: bool,
     muted: bool,
     loading: bool,
