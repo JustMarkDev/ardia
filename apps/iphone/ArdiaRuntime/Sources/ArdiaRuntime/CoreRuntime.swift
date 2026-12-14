@@ -75,6 +75,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
   public static let setAsideDamagedAndReopen: Opener? = { config in try await CoreClient.setAsideAndReopen(config) }
 
   public var phase: CorePhase { state.withLock { $0.phase } }
+  public var isOpening: Bool { phase == .opening }
   public var client: CoreClient? { state.withLock { $0.client } }
 
   public func openedClient() async -> CoreClient? {

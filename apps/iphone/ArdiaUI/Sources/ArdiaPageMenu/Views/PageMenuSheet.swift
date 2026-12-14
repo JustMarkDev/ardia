@@ -7,7 +7,6 @@ import UIKit
 struct PageMenuSheet: View {
   let source: any PageMenuSource
   @Environment(AppModel.self) private var model
-  @Environment(\.screenLayout) private var layout
   @State private var height: CGFloat? = PageMenuHeight.last
   @State private var detent: PresentationDetent
   @State private var pending: PageMenuAction?
@@ -67,7 +66,7 @@ struct PageMenuSheet: View {
   }
 
   private func menu(_ facts: PageMenuFacts) -> some View {
-    let groups = PageMenuLayout.groups(for: PageMenuLayout.fitting(facts, isDuo: layout.isDuo))
+    let groups = PageMenuLayout.groups(for: facts)
     return VStack(spacing: PageMenuLayout.spacing) {
       NavCapsule(facts: facts, feedback: feedback, run: run)
       PageMenuTiles(isEnabled: facts.isWebPage, isPrivate: facts.isPrivate, run: tile)

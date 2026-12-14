@@ -75,6 +75,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
+import com.ardia.android.browse.SearchOrigin
 import com.ardia.android.theme.LocalAppDark
 import com.ardia.android.theme.LocalMaterialDesign
 import com.ardia.android.theme.LocalShownTheme
@@ -139,7 +140,7 @@ fun StartScreen(browser: Browser) {
     var customizing by rememberSaveable { mutableStateOf(false) }
     var airTrafficOpen by rememberSaveable { mutableStateOf(false) }
     val spacesRequested by browser.syncedSpacesRequested.collectAsState()
-    StartHomeEffect(browser, startPreferences, active = !incognito && !searching && !spacesRequested && !spacesOpen && !airTrafficOpen)
+    StartHomeEffect(browser, startPreferences, active = !incognito && !searching && !spacesRequested && !spacesOpen && !airTrafficOpen && !customizing)
     LaunchedEffect(spacesRequested) {
         if (spacesRequested) {
             spacesOpen = true
@@ -340,6 +341,7 @@ private fun StartButtons(
             Box(
                 Modifier
                     .size(StartLayout.plusWidth, StartLayout.control)
+                    .searchAnchor(SearchOrigin.Start)
                     .clip(CircleShape)
                     .background(plate)
                     .combinedClickable(

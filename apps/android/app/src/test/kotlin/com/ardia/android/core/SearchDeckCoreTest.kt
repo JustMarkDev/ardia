@@ -47,10 +47,11 @@ class SearchDeckCoreTest {
 
     @Test
     fun warmSuggestionsMatchColdOnesOnceTheIndexIsBuilt() = runBlocking {
+        val seeded = core()
+        val tab = checkNotNull(seeded.tabs().apply(open("https://example.com/"), now).opened)
+        seeded.tabs().commitNavigation(NavigationCommit(tab.id, 1u, "https://example.com/docs", "Example Docs", null, Transition.TYPED, canGoBack = false, canGoForward = false, committedMs = now))
+        seeded.close()
         val core = core()
-        val tabs = core.tabs()
-        val tab = checkNotNull(tabs.apply(open("https://example.com/"), now).opened)
-        tabs.commitNavigation(NavigationCommit(tab.id, 1u, "https://example.com/docs", "Example Docs", null, Transition.TYPED, canGoBack = false, canGoForward = false, committedMs = now))
         val omnibox = core.omnibox()
         omnibox.configure(SearchConfig(engineId = "google", customEngines = emptyList(), websiteFirst = true, switchToOpenTab = true))
         val options = SuggestOptions(8u, now, null, null, false, RemoteSuggestions(emptyList(), emptyList()))
@@ -58,6 +59,7 @@ class SearchDeckCoreTest {
         val warm = checkNotNull(omnibox.suggestWarm("exam", options))
         assertEquals(cold, warm)
         assertTrue(warm.items.any { it is Suggestion.Page })
+        core.close()
     }
 
     @Test

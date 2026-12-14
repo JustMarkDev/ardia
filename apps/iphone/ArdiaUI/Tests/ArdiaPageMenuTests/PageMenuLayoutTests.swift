@@ -146,12 +146,9 @@ import Testing
     #expect(PageMenuLayout.groups(for: facts { $0.canHideItems = true; $0.isWebPage = false }).isEmpty)
   }
 
-  @Test func duoLayoutsLeaveOutHideDistractingItems() {
-    let offered = facts { $0.canHideItems = true; $0.hiddenItemCount = 2 }
-    #expect(PageMenuLayout.fitting(offered, isDuo: false) == offered)
-    let rows = PageMenuLayout.groups(for: PageMenuLayout.fitting(offered, isDuo: true)).flatMap(\.self)
-    #expect(!rows.contains(.hideDistractingItems))
-    #expect(rows.contains(.showHiddenItems(count: 2)))
+  @Test func hideDistractingItemsSitsBesideShowHiddenItemsInEveryLayout() {
+    let rows = PageMenuLayout.groups(for: facts { $0.canHideItems = true; $0.hiddenItemCount = 2 }).flatMap(\.self)
+    #expect(rows == [.hideDistractingItems, .showHiddenItems(count: 2), .siteSettings])
   }
 
   @Test func hideDistractingItemsStartsAfterTheMenuCloses() {

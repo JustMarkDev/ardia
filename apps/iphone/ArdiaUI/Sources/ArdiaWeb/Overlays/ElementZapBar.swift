@@ -1,28 +1,32 @@
 #if canImport(UIKit)
 import ArdiaDesign
-import ArdiaWeb
 import SwiftUI
 
-nonisolated enum ElementZapBarCopy {
-  static func prompt(hasSelection: Bool) -> String {
+nonisolated public enum ElementZapBarCopy {
+  public static func prompt(hasSelection: Bool) -> String {
     hasSelection ? String(localized: "Widen or narrow, then hide") : String(localized: "Tap an item to hide")
   }
 
-  static func hiddenCount(_ count: Int) -> String? {
+  public static func hiddenCount(_ count: Int) -> String? {
     count > 0 ? String(localized: "\(count) hidden") : nil
   }
 }
 
-struct ElementZapBar: View {
+public struct ElementZapBar: View {
   let tab: WebTab
   let maxWidth: CGFloat
 
   @Environment(\.glassClarity) private var clarity
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  static let widest: CGFloat = 520
+  public static let widest: CGFloat = 520
 
-  var body: some View {
+  public init(tab: WebTab, maxWidth: CGFloat) {
+    self.tab = tab
+    self.maxWidth = maxWidth
+  }
+
+  public var body: some View {
     let zap = tab.state.zap ?? ElementZapSession()
     VStack(spacing: Spacing.tight) {
       HStack(spacing: Spacing.tight) {
@@ -81,25 +85,6 @@ struct ElementZapBar: View {
     .buttonStyle(.ardiaGlyphOnGlass)
     .disabled(!enabled)
     .accessibilityLabel(label)
-  }
-}
-
-struct ElementZapLayer: View {
-  let tab: WebTab
-  let geometry: BarGeometry
-
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-  var body: some View {
-    ZStack(alignment: .bottom) {
-      if tab.state.isZapping {
-        ElementZapBar(tab: tab, maxWidth: geometry.row.width)
-          .padding(.bottom, max(geometry.screen.height - geometry.row.maxY, 0))
-          .transition(.opacity.combined(with: .offset(y: Spacing.medium)))
-      }
-    }
-    .frame(width: geometry.screen.width, height: geometry.screen.height, alignment: .bottom)
-    .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: tab.state.isZapping)
   }
 }
 #endif

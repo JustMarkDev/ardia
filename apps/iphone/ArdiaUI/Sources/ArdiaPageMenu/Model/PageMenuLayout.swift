@@ -65,13 +65,6 @@ nonisolated public enum PageMenuLayout {
     return [rows]
   }
 
-  public static func fitting(_ facts: PageMenuFacts, isDuo: Bool) -> PageMenuFacts {
-    guard isDuo else { return facts }
-    var fitted = facts
-    fitted.canHideItems = false
-    return fitted
-  }
-
   public static func showsPin(_ facts: PageMenuFacts) -> Bool {
     facts.sync != .notOffered
   }
