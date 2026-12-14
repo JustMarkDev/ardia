@@ -1219,3 +1219,57 @@ fn little_ardia_runs_the_shortcuts_a_linux_page_hands_it_and_ignores_new_tab(
         |call| matches!(call, crate::mock::HostCall::CloseWindow(closed) if closed == &window)
     ));
 }
+
+#[gpui::test]
+fn the_address_menu_closes_when_its_tab_closes(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    let (handle, _) = little_ardia(cx, &host, false);
+    let window = handle
+        .read_with(cx, |view, _| view.window_id().clone())
+        .expect("open");
+    host.store()
+        .dispatch(Action::NewTab {
+            window: window.clone(),
+            tab: ardia_state::NewTab {
+                url: Some("https://second.example/".to_owned()),
+                ..Default::default()
+            },
+        })
+        .expect("a second tab");
+    let second = host
+        .store()
+        .snapshot()
+        .active_tab(window.as_str())
+        .map(|tab| tab.id.clone())
+        .expect("the second tab is active");
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+    visual.run_until_parked();
+    let address = visual
+        .debug_bounds("little-ardia-address")
+        .expect("the address is drawn");
+    visual.simulate_mouse_down(
+        address.center(),
+        gpui::MouseButton::Right,
+        gpui::Modifiers::none(),
+    );
+    visual.simulate_mouse_up(
+        address.center(),
+        gpui::MouseButton::Right,
+        gpui::Modifiers::none(),
+    );
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds("context-menu").is_some(),
+        "a right-click on the address opens its menu"
+    );
+    host.dispatch(Action::CloseTabs {
+        tabs: vec![second],
+        last_closes_window: false,
+    });
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds("context-menu").is_none(),
+        "the address menu closes with the tab it was opened on"
+    );
+}

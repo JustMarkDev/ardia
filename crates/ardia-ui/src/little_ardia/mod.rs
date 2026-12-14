@@ -285,6 +285,14 @@ impl LittleArdiaWindowView {
             return;
         };
         self.sync_find(&little, cx);
+        if let Some((crate::msg::MenuTarget::UrlBar(tab, _), _)) = &self.menu
+            && self
+                .state
+                .tab(tab.as_str())
+                .is_none_or(|tab| tab.window_id != self.window_id)
+        {
+            self.menu = None;
+        }
         self.schedule_toasts(cx);
         let full_page = self
             .state
