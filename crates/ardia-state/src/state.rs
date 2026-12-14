@@ -36,6 +36,7 @@ type GroupLookup = OnceLock<(Arc<Groups>, HashMap<String, GroupId>)>;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FastLookups {
+    pub(crate) independent_tab_families: bool,
     splits: Arc<SplitLookup>,
     groups: Arc<GroupLookup>,
 }
@@ -69,6 +70,7 @@ pub struct BrowserState {
     pub window_order: Arc<Vec<WindowId>>,
     pub focus_order: Arc<Vec<WindowId>>,
     pub tabs: Arc<TabMap>,
+    pub(crate) frozen_count: usize,
     pub groups: Arc<Groups>,
     pub splits: Arc<SplitMap>,
     pub closed: Arc<ClosedLists>,
@@ -200,6 +202,7 @@ impl BrowserState {
             window_order: self.window_order.clone(),
             focus_order: self.focus_order.clone(),
             tabs: self.tabs.clone(),
+            frozen_count: self.frozen_count,
             groups: self.groups.clone(),
             closed: self.closed.clone(),
             ..EMPTY.clone()
@@ -247,6 +250,7 @@ impl BrowserState {
             persisted,
             deselected,
             lookups: _,
+            frozen_count: _,
         } = self;
         Arc::ptr_eq(profiles, &other.profiles)
             && Arc::ptr_eq(profile_order, &other.profile_order)

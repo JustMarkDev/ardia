@@ -14,6 +14,7 @@ pub const MAX_CLEANED: usize = crate::closed::MAX_CLEANED;
 const HIDDEN_REPLACES_CLEANED_AFTER_MS: Millis = 24 * 60 * 60 * 1000;
 
 #[derive(Clone, Debug, Default)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct Deselected {
     at: HashMap<std::sync::Arc<str>, Millis>,
 }
@@ -121,14 +122,43 @@ pub fn deselected_tabs(s: &BrowserState, prev: &BrowserState) -> Vec<TabId> {
 }
 
 pub fn settle(next: &mut BrowserState, prev: &BrowserState, now: Millis) -> bool {
+    settle_changes(next, prev, now, false)
+}
+
+pub(crate) fn settle_changes(
+    next: &mut BrowserState,
+    prev: &BrowserState,
+    now: Millis,
+    plain: bool,
+) -> bool {
+    if !plain {
+        next.lookups.independent_tab_families = false;
+    }
     if std::sync::Arc::ptr_eq(&next.windows, &prev.windows) {
         return false;
     }
     let left = deselected_tabs(next, prev);
     if !left.is_empty() {
-        let mut deselected = (*next.deselected).clone();
-        deselected.note(next, &left, now);
-        next.deselected = std::sync::Arc::new(deselected);
+        if next.lookups.independent_tab_families {
+            let deselected = std::sync::Arc::make_mut(&mut next.deselected);
+            for id in &left {
+                if let Some(tab) = next.tabs.get(id) {
+                    deselected
+                        .at
+                        .insert(std::sync::Arc::from(family_key(tab)), now);
+                    deselected.at.insert(std::sync::Arc::from(id.as_str()), now);
+                }
+            }
+        } else {
+            let mut deselected = (*next.deselected).clone();
+            deselected.note(next, &left, now);
+            next.deselected = std::sync::Arc::new(deselected);
+            next.lookups.independent_tab_families = plain
+                && next
+                    .tabs
+                    .values()
+                    .all(|t| t.pin_key.is_none() && !t.profile_id.as_str().contains('\u{1}'));
+        }
     }
     let gone = next
         .closed

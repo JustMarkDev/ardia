@@ -697,6 +697,7 @@ fn generated_layout(seed: u32) -> (World, GroupId, String, Option<WindowId>) {
                     ..TabPage::ADOPTED
                 };
             }
+            w.state.refresh_frozen_count();
             if r.next() < 0.15 {
                 let to = site(&format!("moved{}", r.below(9)));
                 if w.state.tabs.contains_key(&id) {
