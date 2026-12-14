@@ -23,6 +23,9 @@ use super::{
     read_settings, stale, trusted, wanted_rulesets, write_settings,
 };
 
+mod submission;
+use submission::Gather;
+
 type Job = Box<dyn FnOnce() + Send>;
 type Finish = Rc<dyn Fn(&Bisect, usize)>;
 type Waiter = Rc<RefCell<Option<Box<dyn FnOnce()>>>>;
@@ -863,22 +866,12 @@ fn load(rulesets: Vec<String>, wanted: String) {
     unsafe { store.getAvailableContentRuleListIdentifiers(Some(&handler)) };
 }
 
-struct Gather {
-    found: HashMap<usize, Retained<WKContentRuleList>>,
-    left: usize,
-    failure: Option<String>,
-}
-
 fn look_up(identifiers: Vec<String>, wanted: String, rulesets: Vec<String>) {
     let Some(store) = store() else {
         return;
     };
     let total = identifiers.len();
-    let gather = Rc::new(RefCell::new(Gather {
-        found: HashMap::new(),
-        left: total,
-        failure: None,
-    }));
+    let gather = Gather::new(total);
     for (index, identifier) in identifiers.iter().enumerate() {
         let gather = gather.clone();
         let wanted = wanted.clone();
@@ -951,13 +944,9 @@ fn compile_lists(
         return;
     }
     let total = encoded.len();
-    let names = identifiers(&wanted, total);
-    let gather = Rc::new(RefCell::new(Gather {
-        found: HashMap::new(),
-        left: total,
-        failure: None,
-    }));
-    for (index, json) in encoded.iter().enumerate() {
+    let names = Rc::new(identifiers(&wanted, total));
+    let gather = Gather::new(total);
+    let submit = move |index: usize, json: &str| {
         let gather = gather.clone();
         let wanted = wanted.clone();
         let all_names = names.clone();
@@ -1022,7 +1011,8 @@ fn compile_lists(
                 Some(&handler),
             )
         };
-    }
+    };
+    submission::submit_lists(encoded, submit);
 }
 
 fn remove_stale(current: BTreeSet<String>, previous: String) {

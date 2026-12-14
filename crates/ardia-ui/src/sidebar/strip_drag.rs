@@ -189,31 +189,24 @@ pub(crate) fn forget_window(window: &WindowId) {
 #[cfg(test)]
 pub(crate) fn kept_for(window: &WindowId) -> Vec<(&'static str, usize)> {
     with(|c| {
+        let kept = |name, present: bool| (name, usize::from(present));
         vec![
-            (
-                "strip_drag::CROSS.windows",
-                usize::from(c.windows.contains_key(window)),
+            kept("strip_drag::CROSS.windows", c.windows.contains_key(window)),
+            kept(
+                "strip_drag::CROSS.floating_windows",
+                c.floating_windows.contains(window),
             ),
-            (
-                "strip_drag::CROSS.inserts",
-                usize::from(c.inserts.contains_key(window)),
-            ),
-            (
+            kept("strip_drag::CROSS.inserts", c.inserts.contains_key(window)),
+            kept(
                 "strip_drag::CROSS.external",
-                usize::from(c.external.contains_key(window)),
+                c.external.contains_key(window),
             ),
-            (
+            kept(
                 "strip_drag::CROSS.snapshots",
-                usize::from(c.snapshots.contains_key(window)),
+                c.snapshots.contains_key(window),
             ),
-            (
-                "strip_drag::CROSS.locals",
-                usize::from(c.locals.contains_key(window)),
-            ),
-            (
-                "strip_drag::CROSS.landed",
-                usize::from(c.landed.contains_key(window)),
-            ),
+            kept("strip_drag::CROSS.locals", c.locals.contains_key(window)),
+            kept("strip_drag::CROSS.landed", c.landed.contains_key(window)),
         ]
     })
 }
@@ -237,6 +230,10 @@ pub fn note_window_visibility(window: &WindowId, visible: bool) {
             c.inserts.remove(window);
         }
     });
+}
+
+pub fn window_floating(window: &WindowId) -> bool {
+    CROSS.with_borrow(|c| c.floating_windows.contains(window))
 }
 
 pub fn note_window_floating(window: &WindowId, floating: bool) {

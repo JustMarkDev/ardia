@@ -3797,15 +3797,40 @@ NSMenu *BuildMenu(NSDictionary *spec, MenuRoles &roles) {
   return menu;
 }
 
-NSMenu *BuildMenuBar(NSDictionary *spec, MenuRoles &roles) {
-  NSMenu *bar = [[NSMenu alloc] initWithTitle:@"Main Menu"];
+const void *const kMenuSpecs = &kMenuSpecs;
+
+NSMenu *BuildMenuBar(NSDictionary *spec, MenuRoles &roles, NSMenu *existing = nil) {
+  NSArray *previous = objc_getAssociatedObject(existing, kMenuSpecs);
+  NSMenu *bar = previous ? existing : [[NSMenu alloc] initWithTitle:@"Main Menu"];
+  NSMutableArray<NSDictionary *> *specs = [NSMutableArray array];
+  NSMutableArray<NSMenu *> *menus = [NSMutableArray array];
+  NSMutableIndexSet *reused = [NSMutableIndexSet indexSet];
   for (id menuSpec in List(spec, @"menus")) {
     if (![menuSpec isKindOfClass:NSDictionary.class]) continue;
-    NSMenuItem *root = [[NSMenuItem alloc] initWithTitle:OptStr(menuSpec, @"title") ?: @"" action:nil keyEquivalent:@""];
-    root.submenu = BuildMenu(menuSpec, roles);
-    root.hidden = Flag(menuSpec, @"hidden");
-    [bar addItem:root];
+    NSUInteger index = specs.count;
+    if (index >= previous.count || ![previous[index] isEqual:menuSpec] || [reused containsIndex:index]) {
+      index = [previous indexOfObject:menuSpec];
+    }
+    NSMenu *menu = nil;
+    if (index < (NSUInteger)bar.numberOfItems && ![reused containsIndex:index]) {
+      menu = [bar itemAtIndex:index].submenu;
+      [reused addIndex:index];
+    }
+    [menus addObject:menu ?: BuildMenu(menuSpec, roles)];
+    [specs addObject:menuSpec];
   }
+  for (NSUInteger index = 0; index < menus.count; ++index) {
+    NSMenuItem *root = index < (NSUInteger)bar.numberOfItems ? [bar itemAtIndex:index] : nil;
+    NSMenu *menu = menus[index];
+    if (root.submenu == menu) continue;
+    if (menu.supermenu) [bar itemAtIndex:[bar indexOfItemWithSubmenu:menu]].submenu = nil;
+    if (!root) root = [bar addItemWithTitle:@"" action:nil keyEquivalent:@""];
+    root.title = OptStr(specs[index], @"title") ?: @"";
+    root.submenu = menu;
+    root.hidden = Flag(specs[index], @"hidden");
+  }
+  while ((NSUInteger)bar.numberOfItems > menus.count) [bar removeItemAtIndex:bar.numberOfItems - 1];
+  objc_setAssociatedObject(bar, kMenuSpecs, specs, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   return bar;
 }
 
@@ -3849,8 +3874,8 @@ extern "C" ArdiaBridgeStatus ardia_bridge_menu_install(const char *json) {
   return Guarded([&]() -> ArdiaBridgeStatus {
     if (!NSApp) return ARDIA_BRIDGE_NOT_STARTED;
     MenuRoles roles;
-    NSMenu *bar = BuildMenuBar(Parse(json), roles);
-    NSApp.mainMenu = bar;
+    NSMenu *bar = BuildMenuBar(Parse(json), roles, NSApp.mainMenu);
+    if (NSApp.mainMenu != bar) NSApp.mainMenu = bar;
     if (roles.services) NSApp.servicesMenu = roles.services;
     if (roles.windows) NSApp.windowsMenu = roles.windows;
     if (roles.help) NSApp.helpMenu = roles.help;

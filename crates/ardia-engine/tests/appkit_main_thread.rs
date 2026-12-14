@@ -1077,9 +1077,9 @@ mod appkit {
     }
 
     fn menu_installs_as_the_main_menu(mtm: MainThreadMarker) -> Result<(), String> {
-        dia_menu_bar(&context())
-            .install()
-            .map_err(|e| e.to_string())?;
+        use ardia_engine::macos::menu::{MenuItem, Shortcut};
+        let mut bar = dia_menu_bar(&context());
+        bar.install().map_err(|e| e.to_string())?;
         let app = NSApplication::sharedApplication(mtm);
         let menu = app.mainMenu().ok_or("no main menu")?;
         ensure(
@@ -1090,6 +1090,72 @@ mod appkit {
             app.windowsMenu().is_some(),
             "the Window menu is AppKit's window list",
         )?;
+        let roots = || {
+            (0..menu.numberOfItems())
+                .map(|i| menu.itemAtIndex(i).unwrap().submenu().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let before = roots();
+        let services = app.servicesMenu();
+        let help = app.helpMenu();
+        let windows = app.windowsMenu();
+        let file = &mut bar.menus[1];
+        file.title = "Changed".into();
+        let Some(MenuItem::Command(command)) = file
+            .items
+            .iter_mut()
+            .find(|item| matches!(item, MenuItem::Command(c) if c.command == "newTab"))
+        else {
+            return Err("missing New Tab".into());
+        };
+        command.title = "Changed Tab".into();
+        command.checked = true;
+        command.enabled = false;
+        command.shortcut = Some(Shortcut::new("j", Modifiers::COMMAND));
+        bar.install().map_err(|e| e.to_string())?;
+        ensure(
+            app.mainMenu().as_deref() == Some(&menu),
+            "preserve main menu",
+        )?;
+        let after = roots();
+        for (index, (a, b)) in before.iter().zip(&after).enumerate() {
+            ensure(
+                std::ptr::eq(&**a, &**b) == (index != 1),
+                format!("submenu {index} identity"),
+            )?;
+        }
+        ensure(
+            app.servicesMenu() == services
+                && app.helpMenu() == help
+                && app.windowsMenu() == windows,
+            "preserve menu roles",
+        )?;
+        let file = &after[1];
+        let item = (0..file.numberOfItems())
+            .filter_map(|i| file.itemAtIndex(i))
+            .find(|i| i.title().to_string() == "Changed Tab")
+            .ok_or("changed command")?;
+        let represented = item.representedObject().ok_or("command metadata")?;
+        let enabled: Retained<objc2::runtime::AnyObject> = unsafe {
+            objc2::msg_send![&*represented, objectForKey: objc2_foundation::ns_string!("enabled")]
+        };
+        let enabled: bool = unsafe { objc2::msg_send![&*enabled, boolValue] };
+        ensure(
+            file.title().to_string() == "Changed"
+                && item.state() == 1
+                && !enabled
+                && item.keyEquivalent().to_string() == "j"
+                && item.action() == Some(objc2::sel!(perform:)),
+            "changed title, check, enabled, shortcut and action",
+        )?;
+        bar.install().map_err(|e| e.to_string())?;
+        ensure(
+            roots() == after,
+            "an identical install preserves every submenu",
+        )?;
+        dia_menu_bar(&context())
+            .install()
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 

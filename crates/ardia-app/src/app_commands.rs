@@ -857,13 +857,6 @@ pub mod native {
         }
     }
 
-    pub fn kept_on_top(window: &mut gpui::Window) -> bool {
-        ns_window_of(window).is_some_and(|ns| {
-            let level: isize = unsafe { msg_send![&*ns, level] };
-            level == FLOATING_LEVEL
-        })
-    }
-
     pub fn toggle_keep_on_top(window: &mut gpui::Window) -> Option<bool> {
         let ns = ns_window_of(window)?;
         let level: isize = unsafe { msg_send![&*ns, level] };
