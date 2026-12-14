@@ -19,6 +19,7 @@ use crate::primitives::controls::{IconButton, spinner, tooltip};
 use crate::primitives::fade_label::fade_label;
 use crate::primitives::favicon::{Favicon, render_favicon};
 use crate::primitives::hairline::gradient_hairline;
+use crate::primitives::hover_fill::pressed_scale;
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::outer_glow::outer_glow;
 use crate::primitives::unread::unread_count;
@@ -683,7 +684,7 @@ fn speaker(c: &Chrome, tab: &Tab) -> Option<AnyElement> {
         .flex_none()
         .opacity(frame.presence)
         .scale(frame.scale())
-        .active(|s| s.scale(crate::primitives::tokens::press_scale::ICON))
+        .active(|s| pressed_scale(s, crate::primitives::tokens::press_scale::ICON))
         .into_any_element()
     } else {
         div()
@@ -1621,7 +1622,7 @@ fn pane_speaker(
         .flex_none()
         .opacity(frame.presence)
         .scale(frame.scale())
-        .active(|s| s.scale(crate::primitives::tokens::press_scale::ICON))
+        .active(|s| pressed_scale(s, crate::primitives::tokens::press_scale::ICON))
         .into_any_element()
     } else {
         div()

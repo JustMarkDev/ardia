@@ -21,6 +21,7 @@ use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::tooltip;
 use crate::primitives::favicon::render_favicon;
 use crate::primitives::theme_bridge::hsla;
+use crate::primitives::{hover_fill::pressed_scale, tokens::press_scale};
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use crate::window::chrome::Chrome;
@@ -552,10 +553,7 @@ fn transport(
         .justify_center()
         .opacity(0.6)
         .hover(|s| s.opacity(1.0))
-        .active(|s| {
-            s.opacity(0.82)
-                .scale(crate::primitives::tokens::press_scale::ICON)
-        })
+        .active(|s| pressed_scale(s.opacity(0.82), press_scale::ICON))
         .tooltip(tooltip(tip.into(), c.p))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, window, cx| {
@@ -601,10 +599,7 @@ fn pip_button(c: &Chrome, key: &str, tab: &TabId) -> AnyElement {
         .items_center()
         .justify_center()
         .hover(move |s| s.bg(hover))
-        .active(move |s| {
-            s.bg(pressed)
-                .scale(crate::primitives::tokens::press_scale::ICON)
-        })
+        .active(move |s| pressed_scale(s.bg(pressed), press_scale::ICON))
         .tooltip(tooltip(tip.into(), c.p))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, window, cx| {
@@ -956,6 +951,7 @@ fn album_art(
                     "mini-art-button:{}",
                     tab.id
                 )))
+                .debug_selector(|| "mini-player-art".into())
                 .group(group.clone())
                 .size(px(ART))
                 .rounded(px(radius::tile()))
@@ -965,7 +961,7 @@ fn album_art(
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .active(|s| s.scale(crate::primitives::tokens::press_scale::CONTROL))
+                .active(|s| pressed_scale(s, press_scale::CONTROL))
                 .tooltip(tooltip("Back to Tab".into(), c.p))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, window, cx| {
@@ -1025,7 +1021,7 @@ fn album_art(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .active(|s| s.scale(crate::primitives::tokens::press_scale::ICON))
+                    .active(|s| pressed_scale(s, press_scale::ICON))
                     .tooltip(tooltip("Unmute Site".into(), c.p))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, _, cx| {

@@ -28,6 +28,7 @@ use crate::msg::Msg;
 use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::tooltip;
 use crate::primitives::favicon::render_favicon;
+use crate::primitives::{hover_fill::pressed_scale, tokens::press_scale};
 use crate::scale::px;
 use crate::window::chrome::Chrome;
 
@@ -759,9 +760,8 @@ fn chip(
                 .items_center()
                 .justify_center()
                 .when(!crate::sidebar::motion_clock::still(), |this| {
-                    this.cursor_pointer().group_active(group, |s| {
-                        s.scale(crate::primitives::tokens::press_scale::CONTROL)
-                    })
+                    this.cursor_pointer()
+                        .group_active(group, |s| s.scale(press_scale::CONTROL))
                 })
                 .child(art_tile(c, tab, session, ART, ART / 2.0)),
         )
@@ -811,9 +811,8 @@ fn overflow_chip(
                 .items_center()
                 .justify_center()
                 .when(!crate::sidebar::motion_clock::still(), |this| {
-                    this.cursor_pointer().group_active(group, |s| {
-                        s.scale(crate::primitives::tokens::press_scale::CONTROL)
-                    })
+                    this.cursor_pointer()
+                        .group_active(group, |s| s.scale(press_scale::CONTROL))
                 })
                 .child(tabular_label(
                     format!("+{count}"),
@@ -892,9 +891,8 @@ fn stack_row(
                         .id("stack-art")
                         .flex_none()
                         .when(!crate::sidebar::motion_clock::still(), |this| {
-                            this.cursor_pointer().group_active(group, |s| {
-                                s.scale(crate::primitives::tokens::press_scale::CONTROL)
-                            })
+                            this.cursor_pointer()
+                                .group_active(group, |s| s.scale(press_scale::CONTROL))
                         })
                         .child(art_tile(c, tab, session, STACK_ART, radius::control())),
                 )
@@ -1262,7 +1260,7 @@ fn row(
                 .justify_center()
                 .tooltip(tooltip("Back to Tab".into(), c.p))
                 .group_active(SharedString::from(format!("{key}:row-press")), |s| {
-                    s.scale(crate::primitives::tokens::press_scale::CONTROL)
+                    pressed_scale(s, press_scale::CONTROL)
                 })
                 .map(|this| match art {
                     Some(image) => this.child(
