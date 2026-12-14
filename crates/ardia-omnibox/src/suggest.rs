@@ -2264,6 +2264,69 @@ mod tests {
     }
 
     #[test]
+    fn the_completed_site_leads_an_open_video_search_and_extension() {
+        let video = TabId::new("tab-video");
+        let tabs = [OpenTabRow {
+            id: &video,
+            url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            title: "A YouTube video",
+            custom_title: None,
+            favicon: None,
+        }];
+        let history = [
+            PageRow {
+                url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                title: "A YouTube video",
+                favicon: None,
+                visits: 3,
+                last_visit: NOW - 1000,
+            },
+            PageRow {
+                url: "https://www.youtube.com/",
+                title: "YouTube",
+                favicon: None,
+                visits: 40,
+                last_visit: NOW - 86_400_000,
+            },
+        ];
+        let extensions = [ExtensionCandidate {
+            id: "unhook".into(),
+            title: "Unhook - Remove YouTube Recommended Videos".into(),
+            icon: None,
+            action: false,
+            options: true,
+        }];
+        let index = SuggestionIndex::build(history, Vec::new());
+        let engines = built_in_engines();
+        let mut options = SuggestOptions::new(&engines[0], NOW);
+        options.extensions = &extensions;
+        let result = build_suggestions("yout", &index, &tabs, &options);
+        assert_eq!(result.completion, "ube.com");
+        assert!(
+            matches!(
+                &result.items[0],
+                Suggestion::Page { url, tab_id: None, .. } if url == "https://www.youtube.com/"
+            ),
+            "{:?}",
+            result.items
+        );
+        let search_at = result
+            .items
+            .iter()
+            .position(|row| matches!(row, Suggestion::Search { .. }));
+        let extension_at = result
+            .items
+            .iter()
+            .position(|row| matches!(row, Suggestion::Extension { .. }));
+        let video_at = result.items.iter().position(
+            |row| matches!(row, Suggestion::Page { tab_id: Some(id), .. } if *id == video),
+        );
+        assert!(search_at.is_some_and(|at| at > 0), "{:?}", result.items);
+        assert!(extension_at.is_some_and(|at| at > 0), "{:?}", result.items);
+        assert!(video_at.is_some_and(|at| at > 0), "{:?}", result.items);
+    }
+
+    #[test]
     fn renamed_tabs_match_their_new_name() {
         let tab = TabId::new("tab-2");
         let tabs = [OpenTabRow {
