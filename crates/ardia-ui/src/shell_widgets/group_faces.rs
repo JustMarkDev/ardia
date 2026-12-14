@@ -49,7 +49,7 @@ impl FolderFace {
                         .iter()
                         .take(MAX_FOLDER_MEMBERS)
                         .filter(|member| member.is_object())
-                        .map(TabFace::of)
+                        .map(TabFace::tile)
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -75,7 +75,7 @@ pub struct PinnedFolderWidget;
 impl NativeWidget for PinnedFolderWidget {
     fn props_type(&self) -> &str {
         concat!(
-            "{ members?: Array<{ url?: string; title?: string; favicon?: string | null; icon?: string | null; active?: boolean; discarded?: boolean; asleep?: boolean; unloaded?: boolean; audible?: boolean; muted?: boolean; unreadCount?: number }>; ",
+            "{ members?: Array<{ url?: string; title?: string; favicon?: string | null; icon?: string | null; active?: boolean; discarded?: boolean; asleep?: boolean; unloaded?: boolean; audible?: boolean; muted?: boolean; unreadCount?: number; id?: string; pinKind?: \"tile\" | \"row\" | null; homeUrl?: string | null }>; ",
             "open?: boolean; hoverable?: boolean; width?: number }"
         )
     }

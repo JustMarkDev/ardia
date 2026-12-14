@@ -234,7 +234,7 @@
     "crates/ardia-ui/src/popovers/toast.rs": 1304,
     "crates/ardia-ui/src/primitives/controls/buttons.rs": 1582,
     "crates/ardia-ui/src/primitives/controls/forms.rs": 1520,
-    "crates/ardia-ui/src/primitives/favicon.rs": 919,
+    "crates/ardia-ui/src/primitives/favicon.rs": 817,
     "crates/ardia-ui/src/primitives/sheets.rs": 648,
     "crates/ardia-ui/src/primitives/text_editing.rs": 624,
     "crates/ardia-ui/src/primitives/text_input.rs": 3910,

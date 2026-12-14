@@ -579,16 +579,15 @@ const siteLetterCallers = (source) => {
     .filter((name, at, all) => all.indexOf(name) === at);
 };
 const siteLetterOwners = {
-  [`${ui}/sidebar/tile_letters.rs`]: ["site_letter_of"],
-  [`${ui}/shell_widgets/tab_faces.rs`]: ["tile_element"],
+  [`${ui}/sidebar/tile_letters.rs`]: ["pinned_site_letter"],
 };
 
-test("a Top App's letter names its pinned site through site_letter_of, never the tab's current address", () => {
+test("a Top App's letter names its pinned site through pinned_site_letter, never the tab's current address", () => {
   const offenders = rust(ui).flatMap((path) =>
     siteLetterCallers(read(path))
       .filter((name) => !(siteLetterOwners[path] ?? []).includes(name))
       .map((name) => `${path}::${name}`));
-  assert.deepEqual(offenders, [], "draw a tab's tile letter with tile_letters::tile_letters_of or site_letter_of so a tile sent to a sign-in site keeps its pinned site's letter (#8648)");
+  assert.deepEqual(offenders, [], "draw a tab's tile letter with tile_letters::tile_letters_of or pinned_site_letter so a tile sent to a sign-in site keeps its pinned site's letter (#8648)");
   assert.deepEqual(Object.entries(siteLetterOwners).flatMap(([path, names]) =>
     names.filter((name) => !siteLetterCallers(read(path)).includes(name)).map((name) => `${path}::${name}`)), [], "remove unused site letter owners");
 });
