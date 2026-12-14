@@ -419,12 +419,10 @@ fn parsed(keys: &[&str]) -> Vec<Shortcut> {
 }
 
 fn platform_keys(id: &str, mac: &'static [&'static str], platform: Platform) -> Vec<Shortcut> {
-    let mut keys = match DESKTOP_KEYS.iter().find(|(desktop, _)| *desktop == id) {
-        Some((_, keys)) if !platform.is_mac() => return parsed(keys),
+    match DESKTOP_KEYS.iter().find(|(desktop, _)| *desktop == id) {
+        Some((_, keys)) if !platform.is_mac() => parsed(keys),
         _ => parsed(mac),
-    };
-    keys.retain(|key| platform.is_mac() || !key.modifiers.control);
-    keys
+    }
 }
 
 pub const PROFILE_SHORTCUTS: usize = 9;
@@ -1106,26 +1104,44 @@ mod tests {
     }
 
     #[test]
-    fn desktop_defaults_never_borrow_the_mac_control_key() {
-        for platform in [Platform::Linux, Platform::Windows] {
-            let held: Vec<String> = default_sources(platform, &[ProfileId::new("default")])
+    fn desktop_defaults_keep_every_mac_shortcut_and_move_tabs_like_other_browsers() {
+        let labels = |platform: Platform, id: &str| -> Vec<String> {
+            default_sources(platform, &[])
                 .into_iter()
-                .flat_map(|source| {
-                    source
-                        .keys
-                        .into_iter()
-                        .filter(|key| key.modifiers.control)
-                        .map(move |key| format!("{} {}", source.id, key.format(platform)))
-                })
-                .collect();
-            assert!(held.is_empty(), "{platform:?}: {held:?}");
+                .find(|source| source.id == id)
+                .unwrap_or_else(|| panic!("{id}"))
+                .keys
+                .iter()
+                .map(|key| key.format(platform))
+                .collect()
+        };
+        for platform in [Platform::Linux, Platform::Windows] {
+            let mac_key = if platform == Platform::Windows {
+                "Win"
+            } else {
+                "Super"
+            };
+            assert_eq!(labels(platform, "moveTabDown"), ["Ctrl+Shift+PgDn"]);
+            assert_eq!(labels(platform, "moveTabUp"), ["Ctrl+Shift+PgUp"]);
+            let map = ShortcutMap::resolve(&default_sources(platform, &[]), &IndexMap::new());
+            assert!(map.conflicts("moveTabDown").is_empty());
+            assert!(map.conflicts("moveTabUp").is_empty());
+            for id in [
+                "focusNextPane",
+                "focusPreviousPane",
+                "toggleMinimalism",
+                "newGroupWithTabs",
+                "closeTabGroup",
+            ] {
+                let held = labels(platform, id);
+                assert!(
+                    held.iter().any(|label| label.contains(mac_key)),
+                    "{platform:?} {id}: {held:?}"
+                );
+            }
         }
-        let mac = default_sources(Platform::Mac, &[]);
-        let minimalism = mac
-            .iter()
-            .find(|source| source.id == "toggleMinimalism")
-            .expect("minimalism");
-        assert_eq!(minimalism.keys, parsed(&["⌃⌘M"]));
+        assert_eq!(labels(Platform::Mac, "moveTabDown"), ["⌃⇧⇟"]);
+        assert_eq!(labels(Platform::Mac, "toggleMinimalism"), ["⌃⌘M"]);
     }
 
     #[test]
