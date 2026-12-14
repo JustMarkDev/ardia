@@ -48,6 +48,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.ardia.android.theme.MaterialType
+import com.ardia.android.ui.MaterialSymbols
 import com.ardia.design.ArdiaSymbols
 import com.ardia.mobile.DeviceKind
 import com.ardia.mobile.ViewDevice
@@ -362,7 +363,7 @@ private fun SyncRow(
     ) {
         if (vector != null) {
             Box(Modifier.size(40.dp).clip(CircleShape).background(scheme.secondaryContainer), contentAlignment = Alignment.Center) {
-                androidx.compose.material3.Icon(vector, contentDescription = null, modifier = Modifier.size(22.dp), tint = scheme.onSecondaryContainer.copy(alpha = alpha))
+                androidx.compose.material3.Icon(MaterialSymbols.resolve(vector), contentDescription = null, modifier = Modifier.size(22.dp), tint = scheme.onSecondaryContainer.copy(alpha = alpha))
             }
         }
         Column(Modifier.weight(1f)) {

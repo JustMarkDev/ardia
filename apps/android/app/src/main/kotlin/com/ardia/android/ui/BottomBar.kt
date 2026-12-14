@@ -389,7 +389,7 @@ fun DeckBar(
                     .semantics { contentDescription = "Incognito, ${if (incognito) "On" else "Off"}" },
                 contentAlignment = Alignment.Center,
             ) {
-                Symbol(ArdiaSymbols.eyes, tint = if (incognito) scheme.primary else scheme.onSurfaceVariant)
+                IncognitoMark(Bar.icon, if (incognito) scheme.primary else scheme.onSurfaceVariant, closed = incognito)
             }
             DropdownMenu(expanded = incognitoMenu, onDismissRequest = { incognitoMenu = false }, shape = RoundedCornerShape(16.dp)) {
                 DropdownMenuItem(text = { Text("Close Incognito Tabs", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.xmark, tint = scheme.error) }, onClick = {

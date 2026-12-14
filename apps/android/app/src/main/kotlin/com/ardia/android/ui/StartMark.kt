@@ -1,6 +1,7 @@
 package com.ardia.android.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -117,7 +118,7 @@ fun StartMark(incognito: Boolean, ink: Color, reduceMotion: Boolean, enabled: Bo
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (incognito) IncognitoEyes(StartLayout.logoSide, ink) else StartAppIcon(StartLayout.logoSide)
+        if (incognito) IncognitoMark(StartLayout.logoSide, ink, closed = true) else StartAppIcon(StartLayout.logoSide)
     }
 }
 
@@ -149,16 +150,22 @@ private object EyeShape {
 }
 
 @Composable
-private fun IncognitoEyes(side: Dp, ink: Color) {
+internal fun IncognitoMark(side: Dp, ink: Color, closed: Boolean = true) {
+    val lidProgress by animateFloatAsState(
+        targetValue = if (closed) 1f else 0f,
+        animationSpec = tween(220),
+        label = "incognitoLid",
+    )
     Canvas(Modifier.size(side)) {
         scale(size.minDimension / EyeShape.VIEW, size.minDimension / EyeShape.VIEW, pivot = Offset.Zero) {
             val top = EyeShape.CENTER_Y - EyeShape.RADIUS_Y
+            val lidY = top - EyeShape.LID_TRAVEL + EyeShape.LID_TRAVEL * lidProgress
             for (center in EyeShape.centers) {
                 val pupil = center - EyeShape.PUPIL_OFFSET
                 drawOval(ink, topLeft = Offset(pupil - EyeShape.PUPIL_RADIUS, EyeShape.CENTER_Y - EyeShape.PUPIL_RADIUS), size = Size(EyeShape.PUPIL_RADIUS * 2, EyeShape.PUPIL_RADIUS * 2))
                 val eye = Rect(center - EyeShape.RADIUS_X, top, center + EyeShape.RADIUS_X, EyeShape.CENTER_Y + EyeShape.RADIUS_Y)
                 clipPath(Path().apply { addOval(eye) }) {
-                    drawRect(ink, topLeft = Offset(eye.left, top), size = Size(eye.width, EyeShape.LID_TRAVEL))
+                    drawRect(ink, topLeft = Offset(eye.left, lidY), size = Size(eye.width, EyeShape.LID_TRAVEL))
                 }
                 drawOval(ink, topLeft = eye.topLeft, size = eye.size, style = Stroke(EyeShape.STROKE))
             }

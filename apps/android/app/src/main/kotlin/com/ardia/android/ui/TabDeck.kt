@@ -350,7 +350,7 @@ private fun DeckHeader(tab: Tab, title: String, visible: Dp, width: Dp, height: 
         ) {
             if (tab.isPrivate) {
                 Box(Modifier.size(16.dp).clip(CircleShape).background(scheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
-                    Symbol(ArdiaSymbols.eyes, size = 12.dp, tint = scheme.onSurface)
+                    IncognitoMark(12.dp, scheme.onSurface, closed = true)
                 }
             } else {
                 Favicon(tab.faviconUrl, tab.url, 16.dp)

@@ -1,3 +1,5 @@
+import groovy.json.JsonSlurper
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -12,6 +14,7 @@ val nativePackage = when (upgradeTarget) {
     else -> "com.shivamhwp.ardiarust"
 }
 val phoneShared = projectDir.resolve("../../../packages/phone")
+val phoneApp = projectDir.resolve("../../phone")
 
 abstract class GenerateSeededSchemes : DefaultTask() {
     @get:InputFile
@@ -188,6 +191,134 @@ val generateSeededSchemes = tasks.register<GenerateSeededSchemes>("generateSeede
     destination.set(layout.buildDirectory.dir("generated/schemes"))
 }
 
+abstract class GenerateMaterialSymbols : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val symbolsJson: RegularFileProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val sfSymbolNames: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val destination: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        @Suppress("UNCHECKED_CAST")
+        val root = JsonSlurper().parse(symbolsJson.get().asFile) as Map<String, Any>
+        @Suppress("UNCHECKED_CAST")
+        val icons = root["icons"] as Map<String, Map<String, Any>>
+        @Suppress("UNCHECKED_CAST")
+        val jsToMat = root["javascript"] as Map<String, String>
+
+        val sfText = sfSymbolNames.get().asFile.readText()
+        val sfPair = Regex("""^\s*(\w+):\s*"([^"]+)"""", RegexOption.MULTILINE)
+        val sfToMat = linkedMapOf<String, String>()
+        for (match in sfPair.findAll(sfText)) {
+            val jsName = match.groupValues[1]
+            val sfName = match.groupValues[2]
+            val matName = jsToMat[jsName]
+            if (matName != null && matName in icons) {
+                sfToMat[sfName] = matName
+            }
+        }
+        val extraAliases = mapOf(
+            "archivebox.fill" to "archive",
+            "backward.fill" to "skip_previous_fill1",
+            "checkmark.circle.fill" to "check_circle",
+            "checkmark.shield.fill" to "verified_user",
+            "forward.fill" to "skip_next_fill1",
+            "gear" to "settings",
+            "hand.raised.fill" to "front_hand",
+            "hand.wave.fill" to "waving_hand",
+            "list.bullet.rectangle" to "list_alt_fill1",
+            "macbook" to "laptop_mac",
+            "macbook.and.iphone" to "devices",
+            "paperplane.fill" to "send",
+            "pause.fill" to "pause_fill1",
+            "play.fill" to "play_arrow_fill1",
+            "square.and.arrow.up.fill" to "share",
+        )
+        for ((sf, mat) in extraAliases) {
+            if (mat in icons && sf !in sfToMat) {
+                sfToMat[sf] = mat
+            }
+        }
+        for ((jsName, matName) in jsToMat) {
+            if (matName in icons && jsName !in sfToMat) {
+                sfToMat[jsName] = matName
+            }
+        }
+
+        fun quote(value: String): String = "\"${value.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")}\""
+
+        val out = destination.get().asFile.resolve("com/ardia/android/ui")
+        out.mkdirs()
+        out.resolve("MaterialSymbols.kt").writeText(
+            buildString {
+                appendLine("package com.ardia.android.ui")
+                appendLine()
+                appendLine("import androidx.compose.ui.graphics.Color")
+                appendLine("import androidx.compose.ui.graphics.SolidColor")
+                appendLine("import androidx.compose.ui.graphics.vector.ImageVector")
+                appendLine("import androidx.compose.ui.graphics.vector.addPathNodes")
+                appendLine("import androidx.compose.ui.unit.dp")
+                appendLine("import java.util.concurrent.ConcurrentHashMap")
+                appendLine()
+                appendLine("private class MaterialIconData(val minX: Float, val minY: Float, val width: Float, val height: Float, val paths: List<String>)")
+                appendLine()
+                appendLine("object MaterialSymbols {")
+                appendLine("    private val cache = ConcurrentHashMap<String, ImageVector>()")
+                appendLine()
+                appendLine("    private val icons: Map<String, MaterialIconData> = mapOf(")
+                for ((name, data) in icons.toSortedMap()) {
+                    val vb = (data["viewBox"] as String).trim().split(Regex("\\s+")).map { it.toFloat() }
+                    @Suppress("UNCHECKED_CAST")
+                    val pathList = (data["paths"] as List<String>).joinToString(", ") { quote(it) }
+                    appendLine("        ${quote(name)} to MaterialIconData(${vb[0]}f, ${vb[1]}f, ${vb[2]}f, ${vb[3]}f, listOf($pathList)),")
+                }
+                appendLine("    )")
+                appendLine()
+                appendLine("    private val sfToMaterial: Map<String, String> = mapOf(")
+                for ((sf, mat) in sfToMat.toSortedMap()) {
+                    appendLine("        ${quote(sf)} to ${quote(mat)},")
+                }
+                appendLine("    )")
+                appendLine()
+                appendLine("    fun resolve(vector: ImageVector): ImageVector {")
+                appendLine("        val key = sfToMaterial[vector.name] ?: return vector")
+                appendLine("        return cache.computeIfAbsent(key, ::buildVector)")
+                appendLine("    }")
+                appendLine()
+                appendLine("    private fun buildVector(key: String): ImageVector {")
+                appendLine("        val icon = icons.getValue(key)")
+                appendLine("        val builder = ImageVector.Builder(")
+                appendLine("            name = \"material.\$key\",")
+                appendLine("            defaultWidth = 24.dp,")
+                appendLine("            defaultHeight = 24.dp,")
+                appendLine("            viewportWidth = icon.width,")
+                appendLine("            viewportHeight = icon.height,")
+                appendLine("        )")
+                appendLine("        builder.addGroup(translationX = -icon.minX, translationY = -icon.minY)")
+                appendLine("        for (path in icon.paths) {")
+                appendLine("            builder.addPath(pathData = addPathNodes(path), fill = SolidColor(Color.Black))")
+                appendLine("        }")
+                appendLine("        builder.clearGroup()")
+                appendLine("        return builder.build()")
+                appendLine("    }")
+                appendLine("}")
+            },
+        )
+    }
+}
+
+val generateMaterialSymbols = tasks.register<GenerateMaterialSymbols>("generateMaterialSymbols") {
+    symbolsJson.set(phoneApp.resolve("assets/material-symbols.json"))
+    sfSymbolNames.set(phoneApp.resolve("src/components/ui/sfSymbolNames.ts"))
+    destination.set(layout.buildDirectory.dir("generated/material-symbols"))
+}
+
 android {
     namespace = "com.ardia.android"
     compileSdk = 37
@@ -279,6 +410,7 @@ androidComponents {
     }
     onVariants { variant ->
         variant.sources.java?.addGeneratedSourceDirectory(generateSeededSchemes, GenerateSeededSchemes::destination)
+        variant.sources.java?.addGeneratedSourceDirectory(generateMaterialSymbols, GenerateMaterialSymbols::destination)
         variant.sources.res?.addGeneratedSourceDirectory(shareLauncherIcon, ShareLauncherIcon::destination)
         variant.sources.java?.addGeneratedSourceDirectory(sharePhoneSources, SharePhoneSources::destination)
     }

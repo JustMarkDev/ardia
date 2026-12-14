@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -158,7 +159,7 @@ fun SearchSheet(browser: Browser, session: SearchSession) {
                     Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp, bottom = 8.dp).size(32.dp, 4.dp).clip(CircleShape).background(scheme.onSurfaceVariant.copy(alpha = 0.4f)))
                     if (incognito && typed.isBlank()) {
                         Row(Modifier.padding(horizontal = 28.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Symbol(ArdiaSymbols.eyes, size = 48.dp, tint = scheme.onSurfaceVariant)
+                            IncognitoMark(48.dp, scheme.onSurfaceVariant, closed = true)
                             Text("You’re browsing Incognito", style = MaterialType.titleMedium, color = scheme.onSurfaceVariant)
                         }
                     }
@@ -203,7 +204,12 @@ fun SearchSheet(browser: Browser, session: SearchSession) {
                             .padding(start = 4.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        BarIconButton(ArdiaSymbols.eyes, if (incognito) "Incognito, On" else "Incognito, Off", browser::toggleSearchIncognito, tint = if (incognito) scheme.primary else scheme.onSurfaceVariant, width = 44.dp)
+                        IconButton(
+                            onClick = browser::toggleSearchIncognito,
+                            modifier = Modifier.size(44.dp, Bar.touchTarget).semantics { contentDescription = if (incognito) "Incognito, On" else "Incognito, Off" },
+                        ) {
+                            IncognitoMark(Bar.icon, if (incognito) scheme.primary else scheme.onSurfaceVariant, closed = incognito)
+                        }
                         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                             if (field.text.isEmpty()) Text("Search or type address", style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant, maxLines = 1)
                             BasicTextField(
