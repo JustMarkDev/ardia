@@ -84,7 +84,8 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView) {
     val pictureRevision by browser.pictures.revision.collectAsState()
     val reduceMotion = LocalReduceMotion.current
     val pager = rememberTabSwipeController()
-    val line = remember(snapshot, selected?.isPrivate) {
+    val frozenSwipe by browser.frozenSwipe.collectAsState()
+    val line = remember(snapshot, selected?.isPrivate, frozenSwipe) {
         selected?.let { browser.swipeLine(it.isPrivate) }.orEmpty()
     }
     val index = remember(line, selected?.id) {

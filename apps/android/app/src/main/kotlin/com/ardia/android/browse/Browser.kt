@@ -289,6 +289,11 @@ class Browser(
     }
 
     fun showTab(id: String) {
+        frozenSwipeState.value = null
+        showTabKeepingLine(id)
+    }
+
+    private fun showTabKeepingLine(id: String) {
         val tab = tab(id) ?: return
         if (store.snapshot.value.selectedId != id) store.apply(TabAction.Select(id))
         incognitoState.value = tab.isPrivate
@@ -320,6 +325,7 @@ class Browser(
         }
         closeTransient()
         searchState.value = null
+        frozenSwipeState.value = null
         surfaceState.value = Surface.Deck
         engine.show(null)
     }
@@ -524,9 +530,13 @@ class Browser(
         store.apply(TabAction.Move(id, before))
     }
 
+    private val frozenSwipeState = MutableStateFlow<List<String>?>(null)
+    val frozenSwipe = frozenSwipeState.asStateFlow()
+
     fun swipeLine(privately: Boolean): List<Tab> {
         val snapshot = store.snapshot.value
-        return (if (privately) snapshot.privates else snapshot.open.filter { !it.isPrivate }).sortedBy { it.position }
+        val live = runCatching { store.tabs.deckOrder() }.getOrDefault(snapshot.open + snapshot.privates).filter { it.isPrivate == privately }
+        return SwipeLine.frozen(live, frozenSwipeState.value) { it.id }
     }
 
     fun warmTab(id: String) {
@@ -559,7 +569,8 @@ class Browser(
         val next = line.getOrNull(index + delta) ?: return
         val previous = shownPageState.value
         previous?.let(::capture)
-        showTab(next.id)
+        frozenSwipeState.value = line.map { it.id }
+        showTabKeepingLine(next.id)
         if (previous != null) scope.launch { saveState(previous) }
     }
 

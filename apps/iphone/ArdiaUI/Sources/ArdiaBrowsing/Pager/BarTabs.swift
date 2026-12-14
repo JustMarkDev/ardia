@@ -13,8 +13,9 @@ struct BarTabs: Hashable {
 
   init(_ snapshot: CoreTabsSnapshot) {
     revision = snapshot.revision
-    regular = snapshot.tabs.filter { !$0.isPrivate }
-    incognito = snapshot.tabs.filter(\.isPrivate)
+    let ordered = SwipeOrder.recency(snapshot.tabs, selectedId: snapshot.selectedId)
+    regular = ordered.filter { !$0.isPrivate }
+    incognito = ordered.filter(\.isPrivate)
     let byRecency = snapshot.tabs.sorted { $0.lastActiveMs > $1.lastActiveMs }
     recent = byRecency.prefix(9).map { core in
       let host = NavigationPolicy.pageLink(core.url)?.host() ?? ""
@@ -23,8 +24,8 @@ struct BarTabs: Hashable {
     }
   }
 
-  func line(isPrivate: Bool) -> [CoreTab] {
-    isPrivate ? incognito : regular
+  func line(isPrivate: Bool, frozen: [String]? = nil) -> [CoreTab] {
+    SwipeOrder.line(isPrivate ? incognito : regular, frozen: frozen)
   }
 
   func recentTabs(excluding id: String) -> [RecentTab] {

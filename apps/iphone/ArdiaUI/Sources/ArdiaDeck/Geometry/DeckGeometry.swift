@@ -168,7 +168,7 @@ nonisolated public struct DeckGeometry: Hashable, Sendable {
   }
 
   public static func openingScroll(index: Int, count: Int) -> CGFloat {
-    index < count - 1 ? CGFloat(index) : CGFloat(max(0, min(index - 1, count - 1)))
+    CGFloat(min(max(index, 0), max(count - 1, 0)))
   }
 
   public static func scrollAfterChange(was: [String], next: [String], scroll: CGFloat) -> CGFloat {
