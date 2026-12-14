@@ -16,8 +16,13 @@ use serde_json::{Value, json};
 
 use super::telemetry::{self, SiteDataSkip};
 
+mod merge;
 #[cfg(target_os = "macos")]
 pub mod native;
+
+pub use merge::{
+    CarryCause, Merged, SiteReach, SourceWins, merge_into, merge_site_cookies, merge_site_storage,
+};
 
 pub type StillWanted = std::rc::Rc<dyn Fn() -> bool>;
 pub type StorageItems = Vec<(String, String)>;
@@ -117,105 +122,14 @@ pub fn domain_of_key(key: &str) -> &str {
     key.split('\u{1}').nth(1).unwrap_or("")
 }
 
+fn cookie_expiry_minute(cookie: &PageCookie) -> Option<i64> {
+    (!cookie.session && cookie.expires > 0.0 && cookie.expires.is_finite())
+        .then(|| (cookie.expires / 60.0).floor() as i64)
+}
+
 pub fn cookie_fingerprint(cookie: &PageCookie) -> String {
-    let expiry = if cookie.session || cookie.expires <= 0.0 || !cookie.expires.is_finite() {
-        "s".to_owned()
-    } else {
-        format!("{}", (cookie.expires / 60.0).floor() as i64)
-    };
+    let expiry = cookie_expiry_minute(cookie).map_or_else(|| "s".to_owned(), |m| m.to_string());
     format!("{}|{expiry}", fingerprint_of(&cookie.value))
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SourceWins {
-    pub one_side_missing: bool,
-    pub both_present_within: Vec<String>,
-}
-
-impl SourceWins {
-    #[cfg(any(test, feature = "test-hooks"))]
-    pub fn when_one_side_missing(wins: bool) -> Self {
-        Self {
-            one_side_missing: wins,
-            both_present_within: Vec::new(),
-        }
-    }
-
-    fn decides(&self, source: Option<&PageCookie>, dest: Option<&PageCookie>) -> bool {
-        match (source, dest) {
-            (Some(source), Some(_)) => self.overrides(source),
-            _ => self.one_side_missing,
-        }
-    }
-
-    fn overrides(&self, source: &PageCookie) -> bool {
-        covered_by(&source.domain, &self.both_present_within)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum CarryCause {
-    Sync,
-    PageMove,
-}
-
-impl CarryCause {
-    pub fn source_wins(
-        self,
-        newer: bool,
-        to: PageEngine,
-        open_in_dest: bool,
-        site: &str,
-    ) -> SourceWins {
-        let moving_in = self == Self::PageMove && to == PageEngine::Webkit && !open_in_dest;
-        SourceWins {
-            one_side_missing: newer,
-            both_present_within: if moving_in {
-                vec![bare_domain(site)]
-            } else {
-                Vec::new()
-            },
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SiteReach {
-    OwnStorage,
-    EveryContainer,
-}
-
-pub fn merge_site_cookies(
-    source: &[PageCookie],
-    dest: &[PageCookie],
-    base: &Base,
-    now_seconds: f64,
-    source_wins: SourceWins,
-    to: PageEngine,
-    webkit_drops_count: impl Fn(&str) -> bool,
-) -> Merged<PageCookie> {
-    let dest = cookie_map(dest, now_seconds);
-    let mut merged = merge_into(
-        &cookie_map(source, now_seconds),
-        &dest,
-        base,
-        cookie_fingerprint,
-        |source, dest| source_wins.decides(source, dest),
-        |source| source_wins.overrides(source),
-        |key| to == PageEngine::Webkit || webkit_drops_count(key),
-        |key| to == PageEngine::Chromium || webkit_drops_count(key),
-    );
-    if to == PageEngine::Chromium {
-        merged.put.retain(|(key, source)| {
-            dest.get(key).is_none_or(|dest| {
-                source.value != dest.value
-                    || (!source.session
-                        && source.expires > 0.0
-                        && (dest.session || source.expires > dest.expires))
-            })
-        });
-    }
-    merged
 }
 
 pub fn cookie_reaches_host(domain: &str, host: &str) -> bool {
@@ -265,111 +179,6 @@ pub fn covered_by(domain: &str, domains: &[String]) -> bool {
             .any(|d| bare == d || bare.ends_with(&format!(".{d}")))
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Merged<T> {
-    pub put: Vec<(String, T)>,
-    pub drop: Vec<(String, T)>,
-    pub base: Base,
-    pub conflicts: u64,
-    pub held: u64,
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn merge_into<T: Clone>(
-    source: &BTreeMap<String, T>,
-    dest: &BTreeMap<String, T>,
-    base: &Base,
-    fingerprint: impl Fn(&T) -> String,
-    source_wins: impl Fn(Option<&T>, Option<&T>) -> bool,
-    source_overrides: impl Fn(&T) -> bool,
-    source_drops_count: impl Fn(&str) -> bool,
-    dest_drops_count: impl Fn(&str) -> bool,
-) -> Merged<T> {
-    let mut merged = Merged {
-        put: Vec::new(),
-        drop: Vec::new(),
-        base: base.clone(),
-        conflicts: 0,
-        held: 0,
-    };
-    let mut keys: Vec<&String> = Vec::new();
-    let mut seen: HashSet<&String> = HashSet::new();
-    for key in source.keys().chain(dest.keys()).chain(base.keys()) {
-        if seen.insert(key) {
-            keys.push(key);
-        }
-    }
-    for key in keys {
-        let s = source.get(key);
-        let d = dest.get(key);
-        let sf = s.map(&fingerprint);
-        let df = d.map(&fingerprint);
-        let bf = base.get(key).cloned();
-        if sf == df {
-            match sf {
-                None => {
-                    merged.base.remove(key);
-                }
-                Some(f) => {
-                    merged.base.insert(key.clone(), f);
-                }
-            }
-            continue;
-        }
-        let restore_dest = s.is_some() && d.is_none() && bf.is_some() && !dest_drops_count(key);
-        let overridden = matches!((s, d), (Some(s), Some(_)) if source_overrides(s));
-        if !restore_dest && !overridden && sf == bf {
-            continue;
-        }
-        if s.is_none() && !source_drops_count(key) {
-            merged.held += 1;
-            continue;
-        }
-        if restore_dest {
-            merged.held += 1;
-        } else if df != bf && sf != bf {
-            merged.conflicts += 1;
-            if !source_wins(s, d) {
-                continue;
-            }
-        }
-        if let Some(s) = s {
-            merged.put.push((key.clone(), s.clone()));
-        } else if let Some(d) = d {
-            merged.drop.push((key.clone(), d.clone()));
-        }
-        match sf {
-            None => {
-                merged.base.remove(key);
-            }
-            Some(f) => {
-                merged.base.insert(key.clone(), f);
-            }
-        }
-    }
-    merged
-}
-
-pub fn merge_site_storage(
-    source: &StorageItems,
-    dest: &StorageItems,
-    base: &Base,
-    wins: bool,
-    to: PageEngine,
-    webkit_can_drop: bool,
-) -> Merged<String> {
-    merge_into(
-        &storage_map(source),
-        &storage_map(dest),
-        base,
-        |value| storage_fingerprint(value),
-        |_, _| wins,
-        |_| false,
-        |_| to == PageEngine::Webkit || webkit_can_drop,
-        |_| to == PageEngine::Chromium || webkit_can_drop,
-    )
-}
-
 pub fn settled_base(before: &Base, merged: &Base, moved: &[String], landed: bool) -> Base {
     if landed {
         return merged.clone();
@@ -386,13 +195,6 @@ pub fn settled_base(before: &Base, merged: &Base, moved: &[String], landed: bool
         }
     }
     next
-}
-
-pub fn scoped_base(base: &Base, domains: &[String]) -> Base {
-    base.iter()
-        .filter(|(key, _)| covered_by(domain_of_key(key), domains))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect()
 }
 
 pub fn chromium_cookie(cookie: &PageCookie) -> Value {
@@ -563,8 +365,36 @@ pub struct ProfileLedger {
     pub sites: BTreeMap<String, SiteEntry>,
     #[serde(default)]
     pub cookies: Base,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub webkit_cookie_expiries: BTreeMap<String, i64>,
     #[serde(default)]
     pub storage: BTreeMap<String, Base>,
+}
+
+impl ProfileLedger {
+    pub fn scoped_base(
+        &self,
+        domains: &[String],
+        blocked_hosts: &[String],
+    ) -> (Base, BTreeMap<String, i64>) {
+        let mut base = Base::new();
+        let mut expiries = BTreeMap::new();
+        for (key, fingerprint) in &self.cookies {
+            let domain = domain_of_key(key);
+            if covered_by(domain, domains) && !covered_by(domain, blocked_hosts) {
+                base.insert(key.clone(), fingerprint.clone());
+                if let Some(minute) = self.webkit_cookie_expiries.get(key) {
+                    expiries.insert(key.clone(), *minute);
+                }
+            }
+        }
+        (base, expiries)
+    }
+
+    fn prune_cookie_expiries(&mut self) {
+        self.webkit_cookie_expiries
+            .retain(|key, _| self.cookies.contains_key(key));
+    }
 }
 
 pub type Ledger = BTreeMap<String, ProfileLedger>;
@@ -779,6 +609,7 @@ pub fn cap_bases(profile: &mut ProfileLedger) {
         if let Some((cookies, origins, _)) = groups.get(domain) {
             for key in cookies {
                 profile.cookies.remove(key);
+                profile.webkit_cookie_expiries.remove(key);
             }
             for origin in origins {
                 profile.storage.remove(origin);
@@ -814,6 +645,7 @@ pub fn forget_session_cookies(ledger: &mut Ledger) {
         profile
             .cookies
             .retain(|_, fingerprint| !fingerprint.ends_with("|s"));
+        profile.prune_cookie_expiries();
     }
 }
 
@@ -1055,6 +887,7 @@ pub fn forget_site_bases(
         if cookies {
             p.cookies
                 .retain(|key, _| !same_registrable_site_in(domain_of_key(key), &target, resolved));
+            p.prune_cookie_expiries();
         }
         if storage {
             p.storage.retain(|origin, _| {
@@ -1179,6 +1012,7 @@ pub fn end_site_data_clear(data_dir: Option<&Path>, profile: &str, site_data: bo
         if let Some(p) = ledger.get_mut(profile) {
             if site_data {
                 p.cookies.clear();
+                p.webkit_cookie_expiries.clear();
                 p.storage.clear();
             }
             if history {
