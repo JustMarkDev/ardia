@@ -48,8 +48,7 @@ pub fn valid_site(host: &str) -> bool {
 }
 
 pub fn covers_url(url: &str) -> bool {
-    let lower = url.trim_start().to_ascii_lowercase();
-    lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("file://")
+    ardia_browsing_core::url::is_web_url(url)
 }
 
 pub fn site_choice(state: &BrowserState, url: &str) -> SiteChoice {

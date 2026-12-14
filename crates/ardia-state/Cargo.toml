@@ -9,6 +9,7 @@ publish.workspace = true
 ardia-profile.workspace = true
 ardia-theme.workspace = true
 ardia-sync-merge.workspace = true
+ardia-browsing-core.workspace = true
 ardia-omnibox.workspace = true
 ardia-sync-core = { workspace = true, features = ["rustcrypto"] }
 ardia-import-core.workspace = true
@@ -20,8 +21,6 @@ url.workspace = true
 percent-encoding = "2"
 memchr = "2"
 idna = "1"
-icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
-icu_properties = { version = "2.4", default-features = false, features = ["compiled_data"] }
 unicode-segmentation = "1"
 unicode-script = "0.5.9"
 parking_lot.workspace = true

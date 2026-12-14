@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+ardia-browsing-core.workspace = true
 ardia-omnibox.workspace = true
 rusqlite = { version = "0.43", default-features = false, features = ["bundled", "cache"] }
 serde.workspace = true
@@ -14,8 +15,6 @@ thiserror.workspace = true
 uuid.workspace = true
 parking_lot.workspace = true
 base64.workspace = true
-icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
-icu_properties = { version = "2.4", default-features = false, features = ["compiled_data"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"

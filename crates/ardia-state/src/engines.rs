@@ -101,16 +101,9 @@ pub fn host_label(site: &str) -> String {
         .unwrap_or_else(|| site.to_owned())
 }
 
-fn starts_with_ignore_case(text: &str, prefix: &str) -> bool {
-    text.len() >= prefix.len()
-        && text.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
-}
+use ardia_browsing_core::url::starts_with_ignore_case;
 
-pub fn is_web_page_url(url: &str) -> bool {
-    ["http:", "https:", "file:"]
-        .iter()
-        .any(|scheme| starts_with_ignore_case(url, scheme))
-}
+pub use ardia_browsing_core::url::is_web_page_url;
 
 pub fn chromium_only(url: &str) -> bool {
     [

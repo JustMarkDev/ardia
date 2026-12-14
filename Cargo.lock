@@ -373,6 +373,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ardia-browsing-core"
+version = "0.3.0"
+dependencies = [
+ "icu_normalizer",
+ "icu_properties",
+]
+
+[[package]]
 name = "ardia-content-rules"
 version = "0.3.0"
 dependencies = [
@@ -521,10 +529,9 @@ dependencies = [
 name = "ardia-mobile-store"
 version = "0.3.0"
 dependencies = [
+ "ardia-browsing-core",
  "ardia-omnibox",
  "base64 0.22.1",
- "icu_normalizer",
- "icu_properties",
  "libc",
  "parking_lot",
  "proptest",
@@ -622,6 +629,7 @@ dependencies = [
 name = "ardia-state"
 version = "0.3.0"
 dependencies = [
+ "ardia-browsing-core",
  "ardia-import-core",
  "ardia-omnibox",
  "ardia-profile",
@@ -631,8 +639,6 @@ dependencies = [
  "ardia-theme",
  "ardia-update-core",
  "hashbrown 0.17.2",
- "icu_normalizer",
- "icu_properties",
  "idna",
  "indexmap",
  "libc",

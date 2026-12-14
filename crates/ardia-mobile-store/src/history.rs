@@ -6,13 +6,12 @@ use crate::error::{StoreError, StoreResult};
 use crate::rows::{ID_CHUNK, like_pattern};
 use crate::tabs::is_syncable_url;
 
-pub const HISTORY_RETENTION_MS: i64 = 90 * 24 * 3_600_000;
+pub use ardia_browsing_core::history::{HISTORY_RETENTION_MS, day_start};
+
 pub const SUMMARY_LIMIT: u32 = 5000;
 const LONGEST_PAGE: u32 = 1000;
 const MOST_WORDS: usize = 8;
 pub const MOST_DELETED_IDS: usize = 10_000;
-const DAY_MS: i64 = 86_400_000;
-const WIDEST_OFFSET_MS: i64 = 18 * 3_600_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Transition {
@@ -238,16 +237,6 @@ pub fn by_id(conn: &Connection, id: i64) -> StoreResult<Option<Visit>> {
         conn.prepare_cached(&format!("SELECT {VISIT_COLUMNS} FROM visits WHERE id = ?1"))?;
     let mut rows = statement.query_map(params![id], visit_from_row)?;
     Ok(rows.next().transpose()?)
-}
-
-#[must_use]
-pub fn day_start(visited_ms: i64, utc_offset_ms: i64) -> i64 {
-    let offset = utc_offset_ms.clamp(-WIDEST_OFFSET_MS, WIDEST_OFFSET_MS);
-    visited_ms
-        .saturating_add(offset)
-        .div_euclid(DAY_MS)
-        .saturating_mul(DAY_MS)
-        .saturating_sub(offset)
 }
 
 #[must_use]

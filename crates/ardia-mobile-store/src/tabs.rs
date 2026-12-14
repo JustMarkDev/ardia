@@ -1,12 +1,14 @@
+pub use ardia_browsing_core::archive::{AutoArchiveInterval, is_auto_archive_due};
+pub use ardia_browsing_core::url::is_syncable_url;
+
 pub const POSITION_STEP: f64 = 1024.0;
 pub const UNDO_LIMIT: usize = 20;
 pub const RECENT_TABS_LIMIT: usize = 8;
 pub const ARCHIVE_CARD_THRESHOLD: usize = 8;
-pub const ARCHIVE_RETENTION_MS: i64 = 90 * 24 * HOUR_MS;
+pub const ARCHIVE_RETENTION_MS: i64 = ardia_browsing_core::history::HISTORY_RETENTION_MS;
 pub const ARCHIVE_LIMIT: usize = 2000;
 pub const MOST_MOVED_TABS: usize = 2000;
 pub const MOST_SPACES: usize = 256;
-const HOUR_MS: i64 = 3_600_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TabOrigin {
@@ -40,60 +42,6 @@ impl TabOrigin {
             "share" => Self::Share,
             "sent" => Self::Sent,
             _ => Self::Typed,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum AutoArchiveInterval {
-    OneHour,
-    FourHours,
-    TwelveHours,
-    Day,
-    ThreeDays,
-    Week,
-    Never,
-}
-
-impl AutoArchiveInterval {
-    pub const ALL: [Self; 7] = [
-        Self::OneHour,
-        Self::FourHours,
-        Self::TwelveHours,
-        Self::Day,
-        Self::ThreeDays,
-        Self::Week,
-        Self::Never,
-    ];
-
-    #[must_use]
-    pub const fn key(self) -> &'static str {
-        match self {
-            Self::OneHour => "oneHour",
-            Self::FourHours => "fourHours",
-            Self::TwelveHours => "twelveHours",
-            Self::Day => "day",
-            Self::ThreeDays => "threeDays",
-            Self::Week => "week",
-            Self::Never => "never",
-        }
-    }
-
-    #[must_use]
-    pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|interval| interval.key() == key)
-    }
-
-    #[must_use]
-    pub const fn duration_ms(self) -> Option<i64> {
-        match self {
-            Self::OneHour => Some(HOUR_MS),
-            Self::FourHours => Some(4 * HOUR_MS),
-            Self::TwelveHours => Some(12 * HOUR_MS),
-            Self::Day => Some(24 * HOUR_MS),
-            Self::ThreeDays => Some(72 * HOUR_MS),
-            Self::Week => Some(168 * HOUR_MS),
-            Self::Never => None,
         }
     }
 }
@@ -241,26 +189,6 @@ impl OpenRequest {
 }
 
 #[must_use]
-pub fn is_auto_archive_due(
-    last_active_ms: i64,
-    now: i64,
-    interval: AutoArchiveInterval,
-    viewed: bool,
-) -> bool {
-    match interval.duration_ms() {
-        None => false,
-        Some(_) if viewed || last_active_ms > now => false,
-        Some(duration) => now.saturating_sub(last_active_ms) >= duration,
-    }
-}
-
-#[must_use]
-pub fn is_syncable_url(url: &str) -> bool {
-    let lower = url.get(..8).map_or_default(str::to_ascii_lowercase);
-    lower.starts_with("http://") || lower.starts_with("https://")
-}
-
-#[must_use]
 pub fn position_between(lower: Option<f64>, upper: Option<f64>) -> Option<f64> {
     match (lower, upper) {
         (None, None) => Some(0.0),
@@ -388,7 +316,7 @@ pub fn tab_for_remote<'a>(
 
 #[must_use]
 pub fn tab_matches_query(tab: &Tab, query: &str) -> bool {
-    let needle = fold(query.trim());
+    let needle = ardia_browsing_core::text::fold_diacritics(query.trim());
     if needle.is_empty() {
         return true;
     }
@@ -397,20 +325,8 @@ pub fn tab_matches_query(tab: &Tab, query: &str) -> bool {
     } else {
         tab.title.clone()
     };
-    fold(&title).contains(&needle) || fold(&tab.url).contains(&needle)
-}
-
-fn fold(text: &str) -> String {
-    use icu_normalizer::DecomposingNormalizerBorrowed;
-    use icu_properties::CodePointMapData;
-    use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
-    let categories = CodePointMapData::<GeneralCategory>::new();
-    DecomposingNormalizerBorrowed::new_nfd()
-        .normalize(text)
-        .chars()
-        .filter(|c| !GeneralCategoryGroup::Mark.contains(categories.get(*c)))
-        .collect::<String>()
-        .to_lowercase()
+    ardia_browsing_core::text::fold_diacritics(&title).contains(&needle)
+        || ardia_browsing_core::text::fold_diacritics(&tab.url).contains(&needle)
 }
 
 mod archive;
