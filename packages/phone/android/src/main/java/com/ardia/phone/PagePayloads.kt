@@ -66,7 +66,7 @@ object PagePayloads {
         "reason" to (failure as? PageLoadFailure.Network)?.reason?.let(::networkReason),
         "title" to failure.title(context),
         "message" to failure.message(context),
-    )
+    ) + listOfNotNull(failure.certificateVisitToken?.let { "visitToken" to it })
 
     fun networkReason(reason: NetworkFailure): String = when (reason) {
         NetworkFailure.Offline -> "offline"

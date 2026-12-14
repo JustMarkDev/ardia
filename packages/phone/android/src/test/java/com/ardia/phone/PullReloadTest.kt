@@ -9,47 +9,78 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PullReloadTest {
     @Test
-    fun completionIsVisibleWhenTheReloadFinishedBeforeObservation() = runTest {
-        val state = MutableStateFlow(PageState(loadCompletions = 4))
-        val beforeReload = state.value.loadCompletions
+    fun theIndicatorEndsWhenTheReloadCommitsWhileTheLoadGoesOn() = runTest {
+        val pulled = PageState(loadCompletions = 4, visibleCommits = 2)
+        val state = MutableStateFlow(pulled)
+        val ending = async { state.awaitPullReload(pulled) }
+        testScheduler.runCurrent()
+        state.value = state.value.copy(isLoading = true)
+        testScheduler.advanceTimeBy(1_500)
+        testScheduler.runCurrent()
+        assertFalse(ending.isCompleted)
+
+        state.value = state.value.copy(visibleCommits = 3)
+        assertEquals(PullEnd.Committed, ending.await())
+        assertEquals(1_500L, currentTime)
+        assertEquals(true, state.value.isLoading)
+    }
+
+    @Test
+    fun aReloadThatFinishedBeforeObservationEndsAtOnce() = runTest {
+        val pulled = PageState(loadCompletions = 4)
+        val state = MutableStateFlow(pulled)
         state.value = state.value.copy(isLoading = true)
         state.value = state.value.copy(isLoading = false, loadCompletions = 5)
 
-        assertTrue(state.awaitPullReload(beforeReload))
+        assertEquals(PullEnd.Committed, state.awaitPullReload(pulled))
         assertEquals(0L, currentTime)
     }
 
     @Test
-    fun aLoadInProgressKeepsTheIndicatorUntilItFinishes() = runTest {
-        val state = MutableStateFlow(PageState(isLoading = true, loadCompletions = 4))
-        val completion = async { state.awaitPullReload(4) }
+    fun aFailedReloadWithoutACommitStillEndsWhenTheLoadStops() = runTest {
+        val pulled = PageState(loadCompletions = 4, visibleCommits = 7)
+        val state = MutableStateFlow(pulled.copy(isLoading = true))
+        val ending = async { state.awaitPullReload(pulled) }
         testScheduler.runCurrent()
-        assertFalse(completion.isCompleted)
+        assertFalse(ending.isCompleted)
 
         state.value = state.value.copy(isLoading = false, loadCompletions = 5)
-        assertTrue(completion.await())
-        assertEquals(0L, currentTime)
+        assertEquals(PullEnd.Committed, ending.await())
     }
 
     @Test
-    fun anEarlierCompletionDoesNotDismissTheIndicator() = runTest {
-        val state = MutableStateFlow(PageState(loadCompletions = 4))
+    fun aReloadThatNeverStartsEndsAfterTheStartGrace() = runTest {
+        val pulled = PageState(loadCompletions = 4)
+        val state = MutableStateFlow(pulled)
 
-        assertFalse(state.awaitPullReload(4))
+        assertEquals(PullEnd.Unstarted, state.awaitPullReload(pulled))
+        assertEquals(PullToRefreshRules.START_GRACE_MILLIS, currentTime)
+    }
+
+    @Test
+    fun aStartedReloadThatNeverCommitsTimesOut() = runTest {
+        val pulled = PageState(loadCompletions = 4)
+        val state = MutableStateFlow(pulled.copy(isLoading = true))
+
+        assertEquals(PullEnd.TimedOut, state.awaitPullReload(pulled))
         assertEquals(PullToRefreshRules.TIMEOUT_MILLIS, currentTime)
     }
 
     @Test
-    fun aNewNavigationDoesNotHideTheRecordedCompletion() = runTest {
-        val state = MutableStateFlow(PageState(isLoading = true, loadCompletions = 5))
+    fun aReloadThatStartsLateStillTimesOutWithinOneCapFromThePull() = runTest {
+        val pulled = PageState(loadCompletions = 4)
+        val state = MutableStateFlow(pulled)
+        val ending = async { state.awaitPullReload(pulled) }
+        testScheduler.advanceTimeBy(1_500)
+        testScheduler.runCurrent()
+        state.value = state.value.copy(isLoading = true)
 
-        assertTrue(state.awaitPullReload(4))
-        assertEquals(0L, currentTime)
+        assertEquals(PullEnd.TimedOut, ending.await())
+        assertEquals(PullToRefreshRules.TIMEOUT_MILLIS, currentTime)
     }
 }
