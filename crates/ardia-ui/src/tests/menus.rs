@@ -4,11 +4,14 @@ use ardia_state::{Action, GroupId, TabId};
 use gpui::{TestAppContext, point, px};
 
 use super::support::{Browser, remove_default_containers, window_of};
+use crate::icon_picker::symbols::{assert_draws_own_bundled_glyph, fallback_icon};
 use crate::msg::{MenuTarget, Msg};
 use crate::popovers::context_menu::{MenuEntry, find, titles};
 use crate::popovers::menu_items::{
-    group_menu, multi_tab_menu, profile_menu, sidebar_menu, tab_or_selection,
+    GROUP_SYMBOLS, SIDEBAR_SYMBOLS, group_menu, multi_tab_menu, profile_menu, sidebar_menu,
+    tab_or_selection, with_symbols,
 };
+use crate::primitives::icons::Icon;
 
 fn tab_titles(browser: &Browser, tab: &TabId) -> Vec<String> {
     let state = browser.state();
@@ -778,4 +781,85 @@ fn sleep_other_and_selected_tabs_target_live_background_tabs(cx: &mut TestAppCon
     let multi = multi_tab_menu(&state, &window, &selected);
     assert!(!sleep_targets(&multi, "Sleep Selected Tabs").0);
     assert!(!sleep_targets(&multi, "Sleep Other Tabs").0);
+}
+
+fn drawn_and_named_glyphs(
+    entries: &[MenuEntry],
+    out: &mut Vec<(String, Option<Icon>, Option<Icon>)>,
+) {
+    for entry in entries {
+        match entry {
+            MenuEntry::Item(item) => {
+                if let Some(symbol) = &item.symbol {
+                    out.push((symbol.to_string(), item.icon, fallback_icon(symbol)));
+                }
+            }
+            MenuEntry::Submenu(sub) => {
+                if let Some(symbol) = &sub.symbol {
+                    out.push((symbol.to_string(), sub.icon, fallback_icon(symbol)));
+                }
+                drawn_and_named_glyphs(&sub.children, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn new_tab_and_new_group_symbols_draw_their_own_bundled_glyph() {
+    for name in ["plus.app", "folder.badge.plus"] {
+        assert!(SIDEBAR_SYMBOLS.iter().any(|(_, symbol)| *symbol == name));
+        assert_draws_own_bundled_glyph(name);
+    }
+}
+
+#[gpui::test]
+fn off_macos_menu_rows_draw_the_bundled_glyph_their_symbol_names(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let first = browser.active();
+    let second = browser.new_tab(cx, "https://example.org/b");
+    browser.act(
+        cx,
+        Action::CreateGroup {
+            tabs: vec![first.clone()],
+            name: "Work".into(),
+        },
+    );
+    let state = browser.state();
+    let window = window_of(&browser, &state);
+    let group: GroupId = state.group_of(first.as_str()).expect("grouped").id.clone();
+    let mut rows = Vec::new();
+    drawn_and_named_glyphs(
+        &with_symbols(sidebar_menu(&state, &window), SIDEBAR_SYMBOLS),
+        &mut rows,
+    );
+    drawn_and_named_glyphs(
+        &with_symbols(group_menu(&state, &window, &group, false), GROUP_SYMBOLS),
+        &mut rows,
+    );
+    drawn_and_named_glyphs(&tab_or_selection(&state, &window, &first), &mut rows);
+    drawn_and_named_glyphs(&tab_or_selection(&state, &window, &second), &mut rows);
+    browser.act(
+        cx,
+        Action::SelectTabs {
+            window: browser.window.clone(),
+            tabs: vec![first, second.clone()],
+        },
+    );
+    let state = browser.state();
+    drawn_and_named_glyphs(
+        &tab_or_selection(&state, &window_of(&browser, &state), &second),
+        &mut rows,
+    );
+    for symbol in ["plus.app", "folder.badge.plus"] {
+        assert!(
+            rows.iter().any(|(name, _, _)| name == symbol),
+            "no menu row names {symbol}"
+        );
+    }
+    let mismatched: Vec<_> = rows
+        .into_iter()
+        .filter(|(_, drawn, named)| named.is_some() && drawn != named)
+        .collect();
+    assert!(mismatched.is_empty(), "{mismatched:?}");
 }

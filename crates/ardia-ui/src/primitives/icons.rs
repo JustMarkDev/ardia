@@ -137,6 +137,8 @@ icons! {
     HalfRight => "rectangle.righthalf.filled", "<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"10.5\" rx=\"2\"/><path d=\"M8 2.75h4.25a2 2 0 0 1 2 2v6.5a2 2 0 0 1-2 2H8Z\" fill=\"#000\"/>";
     HalfTop => "rectangle.tophalf.filled", "<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"10.5\" rx=\"2\"/><path d=\"M1.75 8V4.75a2 2 0 0 1 2-2h8.5a2 2 0 0 1 2 2V8Z\" fill=\"#000\"/>";
     HalfBottom => "rectangle.bottomhalf.filled", "<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"10.5\" rx=\"2\"/><path d=\"M1.75 8h12.5v3.25a2 2 0 0 1-2 2h-8.5a2 2 0 0 1-2-2Z\" fill=\"#000\"/>";
+    PlusApp => "plus.app", "<rect x=\"2\" y=\"2\" width=\"12\" height=\"12\" rx=\"3.25\"/><path d=\"M8 5v6M5 8h6\"/>";
+    FolderBadgePlus => "folder.badge.plus", "<path d=\"M9 13.25H3.25a1.5 1.5 0 0 1-1.5-1.5v-7.5a1.5 1.5 0 0 1 1.5-1.5h3l1.5 1.75h5a1.5 1.5 0 0 1 1.5 1.5V8.5M12.5 10.5v4M10.5 12.5h4\"/>";
     PlusSquareOnSquare => "plus.square.on.square", "<rect x=\"3.75\" y=\"4.75\" width=\"10.5\" height=\"9\" rx=\"1.75\"/><path d=\"M1.75 11V3.75A1.75 1.75 0 0 1 3.5 2h7.25M9 6.75v5M6.5 9.25h5\"/>";
     ArrowRight => "arrow.right", "<path d=\"M3 8h9.75M8.5 3.75 12.75 8 8.5 12.25\"/>";
     ArrowUpRight => "arrow.up.right", "<path d=\"M4.5 11.5 11.5 4.5M5.75 4.5h5.75v5.75\"/>";
