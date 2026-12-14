@@ -39,10 +39,6 @@ pub fn cast_source_entries(c: &Chrome, tab: &TabId) -> Vec<MenuEntry> {
 pub fn overflow_entries(c: &Chrome) -> Vec<MenuEntry> {
     let list = c.host.extensions(&c.window.id);
     let enabled = list.menu();
-    let tab = c
-        .active
-        .filter(|tab| !tab.shows_new_tab())
-        .map(|tab| tab.id.clone());
     let listed: Vec<MenuEntry> = enabled
         .iter()
         .map(|item| {
@@ -50,10 +46,10 @@ pub fn overflow_entries(c: &Chrome) -> Vec<MenuEntry> {
                 .icon(Icon::PuzzleExtension);
             row.image = item.icon.clone();
             row.trailing_icon = item.pinned.then_some(Icon::PinFill);
-            match &tab {
+            match c.active {
                 Some(tab) => row
                     .msg(Msg::Extension {
-                        tab: tab.clone(),
+                        tab: tab.id.clone(),
                         extension: item.id.clone(),
                     })
                     .entry(),

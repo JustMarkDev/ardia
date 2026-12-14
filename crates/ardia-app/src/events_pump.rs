@@ -1660,7 +1660,7 @@ impl AppCoordinator {
                 if let Some(tab) = tab.and_then(|tab| self.state_tab(tab))
                     && !extension.is_empty()
                 {
-                    self.run_extension_action(&tab, extension);
+                    self.extension_shortcut(&tab, extension);
                 }
             }
             EngineEvent::TitleChanged { .. }
@@ -2172,6 +2172,7 @@ impl AppCoordinator {
                 wanted_slot && !visible_slot
             };
             self.flush_hard_reload(&known, tab, false);
+            self.resume_extension_action(&state_window, &known);
             let moved = state
                 .tab(known.as_str())
                 .is_some_and(|t| t.window_id != state_window);

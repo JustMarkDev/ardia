@@ -2271,7 +2271,7 @@ impl AppCoordinator {
         self.mark_dirty();
     }
 
-    fn materialize(
+    pub(crate) fn materialize(
         &self,
         state: &BrowserState,
         tab: &TabId,
@@ -7686,6 +7686,9 @@ mod tests {
                 applied: Some(Default::default()),
                 devtools_open: true,
                 pending_restore: Some(1),
+                pending_extension: Some(Box::new(crate::extensions::PendingExtension::Action(
+                    "a".into(),
+                ))),
                 new_tab: true,
                 theme_stale: true,
             };

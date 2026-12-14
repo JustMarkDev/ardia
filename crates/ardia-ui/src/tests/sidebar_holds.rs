@@ -499,16 +499,14 @@ fn the_empty_tabs_sidebar_field_reaches_extensions_and_bookmarks_without_a_menu_
     }
     browser.click(cx, "menu-extension:fixture");
     assert!(
-        !browser
+        browser
             .host
             .calls()
             .contains(&crate::mock::HostCall::Extension {
                 tab,
                 extension: "fixture".into(),
-            }),
-        "the page-less New Tab can't run an extension, so its row is greyed out"
+            })
     );
-    super::support::send_and_park(&browser, cx, crate::msg::Msg::Menu(None));
     browser.redraw(cx);
     assert!(browser.bounds(cx, "menu-manage").is_none());
     point_at(&browser, cx, "arc-address-actions");

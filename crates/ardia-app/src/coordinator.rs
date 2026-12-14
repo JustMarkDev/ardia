@@ -19,8 +19,8 @@ use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserStore, Interest, ProfileId, TabId, Topics, Update, WindowId};
 use ardia_theme::IconTheme;
 use ardia_ui::host_data::{
-    CastPanel, ExtensionItem, ExtensionList, ExtensionPopupView, HostSignal, ImportProgress,
-    SyncStatus,
+    CastPanel, ExtensionItem, ExtensionList, ExtensionPopupView, HostSignal, HostTopics,
+    ImportProgress, SyncStatus,
 };
 use ardia_ui::{HostCommand, HostTabView, UiHost, UtilityWindowKind};
 use gpui::AnyWindowHandle;
@@ -315,6 +315,7 @@ pub struct TabIcon {
 pub(crate) struct EngineTabState {
     pub applied: Option<Applied>,
     pub pending_restore: Option<u64>,
+    pub pending_extension: Option<Box<crate::extensions::PendingExtension>>,
     pub devtools_open: bool,
     pub new_tab: bool,
     pub theme_stale: bool,
@@ -2018,8 +2019,7 @@ impl AppCoordinator {
                 }
                 if crate::reconcile::canonical_profile_folder(&state, &profile) != previous_folder {
                     self.forget_profile_binding(&profile);
-                    self.signal
-                        .emit(ardia_ui::host_data::HostTopics::EXTENSIONS);
+                    self.signal.emit(HostTopics::EXTENSIONS);
                     self.signal.emit(ardia_ui::host_data::HostTopics::SYNC);
                     let moved_tabs: Vec<(TabId, EngineTabId)> = {
                         let bridge = self.bridge.lock();
@@ -5349,8 +5349,7 @@ impl UiHost for AppCoordinator {
                     }
                 };
                 if changed {
-                    self.signal
-                        .emit(ardia_ui::host_data::HostTopics::EXTENSIONS);
+                    self.signal.emit(HostTopics::EXTENSIONS);
                 }
             }
             ExtensionCommand::InstallCrx { window, path } => {

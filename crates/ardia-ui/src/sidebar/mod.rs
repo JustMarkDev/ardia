@@ -55,6 +55,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::Instant;
 
+use crate::content::toolbar::{sidebar_field_accessories, sidebar_field_extensions_shown};
 use crate::scale::px;
 use ardia_state::ProfileId;
 use ardia_state::windows::WindowKind;
@@ -555,20 +556,14 @@ fn field_accessories(
     pressed: Option<&'static str>,
     empty: EmptyFieldButtons,
 ) -> Option<AnyElement> {
-    let shown = crate::content::toolbar::sidebar_field_extensions_shown(c, hovered);
+    let shown = sidebar_field_extensions_shown(c, hovered);
     let bookmarks = if empty.bookmarks {
         FIELD_CONTROL_BOX
     } else {
         0.0
     };
     let room = (field_accessory_room(c.layout.sidebar_width, buttons) - bookmarks).max(0.0);
-    let extensions = crate::content::toolbar::sidebar_field_accessories(
-        c,
-        shown,
-        room,
-        pressed,
-        empty.extensions,
-    )?;
+    let extensions = sidebar_field_accessories(c, shown, room, pressed, empty.extensions)?;
     Some(
         div()
             .flex_none()

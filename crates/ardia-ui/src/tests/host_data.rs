@@ -76,6 +76,32 @@ fn sink(id: &str, modes: i32) -> CastDevice {
 }
 
 #[gpui::test]
+fn new_tab_extension_buttons_and_menu_rows_run_on_the_blank_tab(cx: &mut TestAppContext) {
+    let browser = Browser::open_with(cx, |host| {
+        host.set_extensions(vec![
+            extension("a", "Alpha", true),
+            extension("b", "Bravo", false),
+        ]);
+        host.dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new()
+                .set("addressBar", "sidebar")
+                .set("addressBarButtons", "always"),
+            from_sync: false,
+        });
+    });
+    let tab = browser.new_tab(cx, "");
+    browser.click(cx, "toolbar-action:a");
+    menu(&browser, cx, MenuTarget::Extensions);
+    browser.click(cx, "menu-extension:b");
+    for id in ["a", "b"] {
+        assert!(browser.host.calls().contains(&HostCall::Extension {
+            tab: tab.clone(),
+            extension: id.into(),
+        }));
+    }
+}
+
+#[gpui::test]
 fn the_extensions_menu_shows_logos_and_keeps_extension_order(cx: &mut TestAppContext) {
     let logo = |color: &str| {
         crate::primitives::favicon::decode_data_uri(&format!(

@@ -175,7 +175,7 @@ pub async fn read_new_tab_candidates(
     read.await.ok()
 }
 
-fn shows_bare_new_tab(tab: &ardia_state::tabs::Tab) -> bool {
+pub(crate) fn shows_bare_new_tab(tab: &ardia_state::tabs::Tab) -> bool {
     ardia_state::tabs::is_new_tab_url(&tab.url)
         && tab.live.navigation.is_none()
         && tab.page.pending_restore().is_none()

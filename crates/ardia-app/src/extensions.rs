@@ -10,7 +10,10 @@ use serde_json::{Value, json};
 
 use crate::coordinator::AppCoordinator;
 
+mod actions;
 mod changes;
+
+pub(crate) use actions::PendingExtension;
 
 #[derive(Default)]
 pub(crate) struct ActionRefresh {
@@ -1461,8 +1464,12 @@ impl AppCoordinator {
         if same {
             return;
         }
-        let (Some(engine_tab), Some(engine)) = (self.engine_tab(tab), self.engine()) else {
-            log::debug!("{tab} has no page yet to run {extension_id}");
+        let Some(engine_tab) =
+            self.extension_action_tab(tab, || PendingExtension::Action(extension_id.to_owned()))
+        else {
+            return;
+        };
+        let Some(engine) = self.engine() else {
             return;
         };
         match engine.execute_extension_action(engine_tab, extension_id) {
@@ -1705,10 +1712,6 @@ impl AppCoordinator {
                 me.reload_extensions(&profile);
             }
         });
-    }
-
-    pub(crate) fn flip_side_panel(&self, window: &WindowId, extension_id: &str) {
-        self.flip_side_panel_on(window, self.panel_page(window), extension_id);
     }
 
     fn flip_side_panel_on(&self, window: &WindowId, page: Option<TabId>, extension_id: &str) {
