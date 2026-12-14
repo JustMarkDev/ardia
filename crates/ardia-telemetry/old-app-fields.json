@@ -957,6 +957,7 @@
    "element_picks_unsavable",
    "elements_hidden",
    "elements_hidden_private",
+   "empty_tab_sidebar_bookmarks_opens",
    "empty_tab_sidebar_extension_presses",
    "engine_mode_changes",
    "engine_mode_changes_cancelled",

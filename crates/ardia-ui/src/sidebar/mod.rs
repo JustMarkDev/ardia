@@ -9,6 +9,7 @@ pub mod drag;
 pub mod drag_motion;
 pub mod drag_profiles;
 pub mod edge_peek;
+pub mod empty_field;
 pub mod folders;
 pub mod footer;
 pub mod group_list;
@@ -73,6 +74,7 @@ use crate::sidebar::scroll_edge::{
 };
 use crate::window::chrome::Chrome;
 use crate::window::layout::{ARC_FIELD_GAP, ARC_FIELD_ROW, Rect};
+pub use empty_field::{EmptyFieldButtons, empty_field_buttons};
 pub use slots::sidebar_body;
 use slots::{rows, tile_grid};
 
@@ -375,7 +377,10 @@ pub fn sidebar_address_field(c: &Chrome) -> AnyElement {
 fn address_field(c: &Chrome) -> AnyElement {
     let p = *c.p;
     let extension_new_tab = c.shows_extension_new_tab_page(c.active.map(|tab| tab.as_ref()));
-    let empty = c.active.is_none_or(|tab| tab.url.is_empty()) || extension_new_tab;
+    let empty = c
+        .active
+        .is_none_or(|tab| ardia_state::tabs::is_new_tab_url(&tab.url))
+        || extension_new_tab;
     let field_hovered = crate::window::hover_hold::address_field_hovered(c);
     div()
         .id("arc-address")
@@ -462,20 +467,31 @@ fn address_field(c: &Chrome) -> AnyElement {
                 let always = c.state.settings.address_bar_buttons
                     == ardia_state::settings::AddressBarButtons::Always;
                 let actions_hovered = crate::window::hover_hold::address_field_buttons_hovered(c);
-                let has_accessories = crate::content::toolbar::sidebar_field_has_accessories(c);
+                let extras = empty_field_buttons(
+                    ardia_state::shortcuts::Platform::current(),
+                    c.state.settings.show_bookmarks,
+                );
+                let has_accessories =
+                    crate::content::toolbar::sidebar_field_has_accessories(c, extras.extensions)
+                        || extras.bookmarks;
                 let accessories = has_accessories.then(|| {
-                    let shown_row = field_accessories(
+                    let mut shown_row = Vec::new();
+                    if extras.bookmarks && (always || actions_hovered) {
+                        shown_row.push(empty_field::empty_field_bookmarks(c));
+                    }
+                    shown_row.extend(field_accessories(
                         c,
                         actions_hovered,
                         None,
                         (!extension_new_tab).then_some("empty_tab_sidebar_extension_presses"),
-                    );
+                        extras,
+                    ));
                     field_actions_container(
                         c,
                         field_hovered,
                         always,
                         FIELD_CONTROL_INSET,
-                        shown_row.into_iter().collect(),
+                        shown_row,
                     )
                 });
                 if !has_accessories {
@@ -537,10 +553,22 @@ fn field_accessories(
     hovered: bool,
     buttons: Option<FieldButtons>,
     pressed: Option<&'static str>,
+    empty: EmptyFieldButtons,
 ) -> Option<AnyElement> {
     let shown = crate::content::toolbar::sidebar_field_extensions_shown(c, hovered);
-    let room = field_accessory_room(c.layout.sidebar_width, buttons);
-    let extensions = crate::content::toolbar::sidebar_field_accessories(c, shown, room, pressed)?;
+    let bookmarks = if empty.bookmarks {
+        FIELD_CONTROL_BOX
+    } else {
+        0.0
+    };
+    let room = (field_accessory_room(c.layout.sidebar_width, buttons) - bookmarks).max(0.0);
+    let extensions = crate::content::toolbar::sidebar_field_accessories(
+        c,
+        shown,
+        room,
+        pressed,
+        empty.extensions,
+    )?;
     Some(
         div()
             .flex_none()
@@ -663,14 +691,13 @@ fn field_load(c: &Chrome, tab: &ardia_state::tabs::Tab) -> AnyElement {
         .into_any_element()
 }
 
-fn field_control(
+fn field_control_button(
     c: &Chrome,
     id: &'static str,
     glyph: Icon,
     active: bool,
     tip: SharedString,
-    msg: Msg,
-) -> AnyElement {
+) -> crate::primitives::controls::IconButton {
     let p = c.p;
     crate::primitives::controls::IconButton::new(id, glyph, p)
         .selector(id)
@@ -681,6 +708,17 @@ fn field_control(
         .glyph(13.0)
         .toggled(active.then_some(p.toolbar_pressed))
         .tooltip(tip, p)
+}
+
+fn field_control(
+    c: &Chrome,
+    id: &'static str,
+    glyph: Icon,
+    active: bool,
+    tip: SharedString,
+    msg: Msg,
+) -> AnyElement {
+    field_control_button(c, id, glyph, active, tip)
         .on_click({
             let emit = c.emit.clone();
             let opens_site = !active
@@ -852,7 +890,13 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
                 .into_any_element(),
         );
     }
-    if let Some(row) = field_accessories(c, actions_hovered, Some(shown), None) {
+    if let Some(row) = field_accessories(
+        c,
+        actions_hovered,
+        Some(shown),
+        None,
+        EmptyFieldButtons::default(),
+    ) {
         trailing.push(row);
     }
     out.push(field_actions_container(
@@ -2231,7 +2275,7 @@ mod tests {
         let row = crate::content::toolbar::sidebar_field_row();
         let fit = |width: f32, buttons: Option<FieldButtons>| {
             let room = field_accessory_room(width, buttons);
-            crate::content::toolbar::sidebar_field_items(&row, room, false, 10).count()
+            crate::content::toolbar::sidebar_field_items(&row, room, false, 10, false).count()
         };
         for width in ardia_theme::layout::SIDEBAR_MIN_WIDTH as usize
             ..=ardia_theme::layout::SIDEBAR_MAX_WIDTH as usize
@@ -2240,7 +2284,9 @@ mod tests {
                 let room = field_accessory_room(width as f32, buttons);
                 for casting in [false, true] {
                     let items = |count| {
-                        crate::content::toolbar::sidebar_field_items(&row, room, casting, count)
+                        crate::content::toolbar::sidebar_field_items(
+                            &row, room, casting, count, false,
+                        )
                     };
                     assert_eq!(items(1).actions, 1, "{width} pt, {buttons:?}");
                     assert!(items(20).overflow, "{width} pt, {buttons:?}");

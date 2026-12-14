@@ -39,7 +39,10 @@ pub fn cast_source_entries(c: &Chrome, tab: &TabId) -> Vec<MenuEntry> {
 pub fn overflow_entries(c: &Chrome) -> Vec<MenuEntry> {
     let list = c.host.extensions(&c.window.id);
     let enabled = list.menu();
-    let tab = c.active.map(|tab| tab.id.clone());
+    let tab = c
+        .active
+        .filter(|tab| !tab.shows_new_tab())
+        .map(|tab| tab.id.clone());
     let listed: Vec<MenuEntry> = enabled
         .iter()
         .map(|item| {

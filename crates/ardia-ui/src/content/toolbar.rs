@@ -1361,12 +1361,21 @@ pub(crate) fn sidebar_field_items(
     room: f32,
     casting: bool,
     actions: usize,
+    menu: bool,
 ) -> TrailingItems {
-    let slots = items_fitting(row, room).max(minimum_slots(casting, actions));
-    trailing_items(casting, actions, slots)
+    let needed = minimum_slots(casting, actions).max(usize::from(casting) + usize::from(menu));
+    let slots = items_fitting(row, room).max(needed);
+    let items = trailing_items(casting, actions, slots);
+    if !menu || items.overflow || items.count() >= slots {
+        return items;
+    }
+    TrailingItems {
+        overflow: true,
+        ..items
+    }
 }
 
-pub fn sidebar_field_has_accessories(c: &Chrome) -> bool {
+pub fn sidebar_field_has_accessories(c: &Chrome, menu: bool) -> bool {
     let Some(tab) = c.active else {
         return false;
     };
@@ -1375,7 +1384,7 @@ pub fn sidebar_field_has_accessories(c: &Chrome) -> bool {
         &c.window.id,
         Some(&tab.id),
     );
-    feed.casting.contains(&tab.id) || !feed.actions_of(&c.window.profile_id).is_empty()
+    menu || feed.casting.contains(&tab.id) || !feed.actions_of(&c.window.profile_id).is_empty()
 }
 
 pub fn sidebar_field_accessories(
@@ -1383,6 +1392,7 @@ pub fn sidebar_field_accessories(
     shown: bool,
     room: f32,
     pressed: Option<&'static str>,
+    menu: bool,
 ) -> Option<AnyElement> {
     let tab = c.active.filter(|_| shown);
     let feed = tab.map(|tab| {
@@ -1400,7 +1410,7 @@ pub fn sidebar_field_accessories(
         .zip(tab)
         .is_some_and(|(feed, tab)| feed.casting.contains(&tab.id));
     let row = &sidebar_field_row();
-    let items = sidebar_field_items(row, room, casting, actions.len());
+    let items = sidebar_field_items(row, room, casting, actions.len(), menu);
     tab.filter(|_| items.count() > 0).map(|tab| {
         let bar = Bar {
             c,
@@ -2269,6 +2279,54 @@ mod tests {
         let plan = plan(&toolbar::REGULAR, 1300.0, 10.0, true, false, 0);
         assert_eq!(plan.field_left, 145.0);
         assert!((plan.field_left + plan.field_width - (1300.0 - 6.2)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_sidebar_fields_extensions_menu_keeps_a_slot_beside_pinned_extensions() {
+        let row = sidebar_field_row();
+        let pitch = row.extension_button + toolbar::ITEM_GAP;
+        let room = |slots: f32| slots * pitch - toolbar::ITEM_GAP + 0.5;
+        let items = |cast, actions, overflow| TrailingItems {
+            cast,
+            actions,
+            overflow,
+        };
+        assert_eq!(
+            sidebar_field_items(&row, 0.0, false, 0, true),
+            items(false, 0, true)
+        );
+        assert_eq!(
+            sidebar_field_items(&row, 0.0, true, 0, true),
+            items(true, 0, true)
+        );
+        assert_eq!(
+            sidebar_field_items(&row, room(2.0), false, 2, false),
+            items(false, 2, false)
+        );
+        assert_eq!(
+            sidebar_field_items(&row, room(2.0), false, 2, true),
+            items(false, 2, false)
+        );
+        assert_eq!(
+            sidebar_field_items(&row, room(1.0), false, 1, true),
+            items(false, 1, false)
+        );
+        assert_eq!(
+            sidebar_field_items(&row, room(3.0), false, 2, true),
+            items(false, 2, true)
+        );
+        assert_eq!(
+            sidebar_field_items(&row, room(3.0), false, 5, true),
+            items(false, 2, true)
+        );
+        assert_eq!(
+            sidebar_field_items(&row, room(2.0), true, 1, true),
+            items(true, 1, false)
+        );
+        assert_eq!(
+            sidebar_field_items(&row, room(2.0), false, 1, true),
+            items(false, 1, true)
+        );
     }
 
     #[test]

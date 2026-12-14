@@ -461,6 +461,138 @@ fn the_empty_tabs_sidebar_field_shows_pinned_extensions_and_counts_presses(
 }
 
 #[gpui::test]
+fn the_empty_tabs_sidebar_field_reaches_extensions_and_bookmarks_without_a_menu_bar(
+    cx: &mut TestAppContext,
+) {
+    let extras =
+        crate::sidebar::empty_field_buttons(ardia_state::shortcuts::Platform::current(), true);
+    if !extras.extensions {
+        return;
+    }
+    let sharing = sharing_on("empty-field-menus");
+    let unpinned = ExtensionItem {
+        pinned: false,
+        pinned_index: None,
+        ..pinned("fixture")
+    };
+    let browser = Browser::open_with(cx, |host| host.set_extensions(vec![unpinned]));
+    setting(&browser, cx, "addressBar", "sidebar");
+    let tab = browser.new_tab(cx, "");
+    browser.redraw(cx);
+    for button in ["toolbar-extensions", "field-bookmarks"] {
+        assert!(
+            browser.bounds(cx, button).is_none(),
+            "{button} waits for hover"
+        );
+    }
+    point_at(&browser, cx, "arc-address");
+    assert!(browser.bounds(cx, "field-actions-hint").is_some());
+    point_at(&browser, cx, "arc-address-actions");
+    for button in ["toolbar-extensions", "field-bookmarks"] {
+        assert!(browser.bounds(cx, button).is_some(), "{button} on hover");
+    }
+    let _ = sharing.taken();
+    browser.click(cx, "toolbar-extensions");
+    assert_eq!(sharing.take_one("empty_tab_sidebar_extension_presses"), 1);
+    for row in ["menu-manage", "menu-add", "menu-extension:fixture"] {
+        assert!(browser.bounds(cx, row).is_some(), "{row} is listed");
+    }
+    browser.click(cx, "menu-extension:fixture");
+    assert!(
+        !browser
+            .host
+            .calls()
+            .contains(&crate::mock::HostCall::Extension {
+                tab,
+                extension: "fixture".into(),
+            }),
+        "the page-less New Tab can't run an extension, so its row is greyed out"
+    );
+    super::support::send_and_park(&browser, cx, crate::msg::Msg::Menu(None));
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "menu-manage").is_none());
+    point_at(&browser, cx, "arc-address-actions");
+    browser.click(cx, "field-bookmarks");
+    assert_eq!(sharing.take_one("empty_tab_sidebar_bookmarks_opens"), 1);
+    let shown = browser
+        .state()
+        .active_tab(browser.window.as_str())
+        .and_then(|tab| crate::pages::InternalPage::of(&tab.url))
+        .map(|page| page.kind());
+    assert_eq!(shown, Some(crate::pages::PageKind::Bookmarks));
+}
+
+#[gpui::test]
+fn the_new_tab_menus_never_push_a_pinned_extension_off_the_empty_field(cx: &mut TestAppContext) {
+    let browser = Browser::open_with(cx, |host| host.set_extensions(vec![pinned("fixture")]));
+    setting(&browser, cx, "addressBar", "sidebar");
+    setting(&browser, cx, "addressBarButtons", "always");
+    for width in [
+        ardia_theme::layout::SIDEBAR_MIN_WIDTH,
+        ardia_theme::layout::DEFAULT_SIDEBAR_WIDTH,
+        ardia_theme::layout::SIDEBAR_MAX_WIDTH,
+    ] {
+        browser.act(
+            cx,
+            Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set("sidebarWidth", width),
+                from_sync: false,
+            },
+        );
+        browser.new_tab(cx, "");
+        browser.redraw(cx);
+        assert!(
+            browser.bounds(cx, "toolbar-action:fixture").is_some(),
+            "the pinned extension stays at {width} pt"
+        );
+    }
+}
+
+#[gpui::test]
+fn always_shown_buttons_keep_the_new_tab_menus_in_view_and_pages_keep_their_own(
+    cx: &mut TestAppContext,
+) {
+    let extras =
+        crate::sidebar::empty_field_buttons(ardia_state::shortcuts::Platform::current(), true);
+    let browser = Browser::open(cx);
+    setting(&browser, cx, "addressBar", "sidebar");
+    setting(&browser, cx, "addressBarButtons", "always");
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "field-bookmark").is_some());
+    assert!(browser.bounds(cx, "field-bookmarks").is_none());
+    assert!(browser.bounds(cx, "toolbar-extensions").is_none());
+    for url in ["", ardia_state::tabs::NEW_TAB_ADDRESS, "chrome://newtab/"] {
+        browser.new_tab(cx, url);
+        browser.redraw(cx);
+        assert!(browser.bounds(cx, "field-bookmark").is_none(), "{url:?}");
+        assert!(browser.bounds(cx, "arc-address-text").is_none(), "{url:?}");
+        assert_eq!(
+            browser.bounds(cx, "field-bookmarks").is_some(),
+            extras.bookmarks,
+            "{url:?}"
+        );
+        assert_eq!(
+            browser.bounds(cx, "toolbar-extensions").is_some(),
+            extras.extensions,
+            "{url:?}"
+        );
+    }
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("showBookmarks", false),
+            from_sync: false,
+        },
+    );
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "field-bookmarks").is_none());
+    assert_eq!(
+        browser.bounds(cx, "toolbar-extensions").is_some(),
+        extras.extensions
+    );
+}
+
+#[gpui::test]
 fn a_pages_sidebar_field_shows_them_too_without_counting_empty_tab_presses(
     cx: &mut TestAppContext,
 ) {
