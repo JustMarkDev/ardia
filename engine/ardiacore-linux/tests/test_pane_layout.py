@@ -234,6 +234,29 @@ int main(int argc, char** argv) {
     assert(views::focus_manager.focused == p.binding->viewport() && p.frontend.focuses == 2);
     return 0;
   }
+  if (mode == "fullscreen-capture") {
+    Pane p;
+    p.page.delegate.fullscreen = true;
+    p.page.preferred_size = {800, 600};
+    p.page.cli_hold = true;
+    assert(p.page.IsBeingCaptured() && !content::ArdiaIsVisiblyCapturedByOthers(&p.page));
+    p.binding->pane_bounds = gfx::Rect(100, 70, 800, 580);
+    p.binding->content_bounds = gfx::Rect(100, 70, 800, 600);
+    p.binding->pane_visible = true;
+    p.host.LayoutPane(p.binding);
+    ViewportView* view = p.binding->viewport();
+    assert(view->holder()->bounds() == gfx::Rect(0, 0, 800, 600));
+    assert(view->holder()->clip_installed && view->holder()->clip_rect == gfx::Rect(0, 0, 800, 580));
+
+    p.page.external_visible_capture = true;
+    const int previous_changes = view->base_bounds_changes;
+    p.binding->pane_bounds = gfx::Rect(100, 70, 800, 560);
+    p.host.LayoutPane(p.binding);
+    assert(view->base_bounds_changes == previous_changes + 1);
+    assert(view->holder()->bounds() == gfx::Rect(0, 0, 800, 560));
+    assert(!view->holder()->clip_installed);
+    return 0;
+  }
   if (mode == "clipped-content") {
     Pane p;
     p.binding->pane_radii = desktop_window_corners::Corners{0, 0, 10, 10};
@@ -365,6 +388,9 @@ class PaneLayoutTests(unittest.TestCase):
 
     def test_taking_the_frontend_back_keeps_keyboard_focus_where_it_was(self):
         self.run_case('tab-return-focus')
+
+    def test_fullscreen_keeps_clipping_during_a_cli_hold_until_external_visible_capture(self):
+        self.run_case('fullscreen-capture')
 
     def test_clipped_content_keeps_pane_bounds_and_falls_back_when_devtools_is_docked(self):
         self.run_case('clipped-content')

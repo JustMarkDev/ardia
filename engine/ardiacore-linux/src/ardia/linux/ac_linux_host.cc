@@ -155,6 +155,7 @@
 #include "base/uuid.h"
 #include "base/unguessable_token.h"
 #include "base/values.h"
+#include "ardia/core/ac_content_hooks.h"
 #include "ardia/core/ac_hooks.h"
 #include "chrome/browser/ardia/ac_cli_console_ring.h"
 #include "chrome/browser/ardia/ac_cli_lean_mode.h"
@@ -592,8 +593,9 @@ class ViewportView : public views::WebView {
 
  private:
   bool CapturesFullscreen() const {
-    return web_contents() && web_contents()->IsBeingCaptured() && !web_contents()->GetPreferredSize().IsEmpty() &&
-           web_contents()->GetDelegate() && web_contents()->GetDelegate()->IsFullscreenForTabOrPending(web_contents());
+    return web_contents() && content::ArdiaIsVisiblyCapturedByOthers(web_contents()) &&
+           !web_contents()->GetPreferredSize().IsEmpty() && web_contents()->GetDelegate() &&
+           web_contents()->GetDelegate()->IsFullscreenForTabOrPending(web_contents());
   }
 
   std::optional<gfx::Rect> content_bounds_;
