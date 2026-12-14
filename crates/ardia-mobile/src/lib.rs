@@ -37,6 +37,7 @@ mod omnibox;
 mod remote;
 mod sync;
 mod sync_remote;
+mod ux;
 mod worker;
 
 use std::path::Path;
@@ -74,6 +75,15 @@ pub use crate::sync::{
     SyncFolderError, SyncSearch, SyncSession, SyncSnapshot, SyncStart, SyncStarted, SyncView,
     sync_check_folder, sync_entropy_of, sync_folder_at, sync_generate_entropy, sync_new_device_id,
     sync_phrase_of, sync_prepare_fresh, sync_store_at,
+};
+pub use crate::ux::{
+    BarFoldInput, BarFoldPolicy, BarGestureKind, BarPresentation, BarSurfaceState, DeckPullSample,
+    PagerConfig, PagerLanding, PagerSample, ScrollDirection, ScrollOfferInput, ScrollOfferResult,
+    ScrollTrackerState, bar_gesture_intent, bar_presentation, deck_pull_lands, deck_pull_speed,
+    deck_pull_travel_for_shrink, deck_pull_update, pager_default_config, pager_drag, pager_end,
+    pager_rubber_band, pager_sample, scroll_tracker_drag, scroll_tracker_initial,
+    scroll_tracker_move_anchor, scroll_tracker_offer, scroll_tracker_release, scroll_tracker_reset,
+    scroll_tracker_resized, scroll_tracker_snap_to, scroll_tracker_touch,
 };
 
 pub(crate) const MOST_PHRASE_INPUT: usize = 4096;

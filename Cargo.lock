@@ -503,6 +503,7 @@ dependencies = [
  "ardia-import-ffi",
  "ardia-mobile-store",
  "ardia-mobile-sync",
+ "ardia-mobile-ux",
  "ardia-omnibox",
  "ardia-sync-core",
  "ardia-theme",
@@ -552,6 +553,10 @@ dependencies = [
  "tokio",
  "zeroize",
 ]
+
+[[package]]
+name = "ardia-mobile-ux"
+version = "0.3.0"
 
 [[package]]
 name = "ardia-omnibox"

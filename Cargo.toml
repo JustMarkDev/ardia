@@ -19,6 +19,7 @@ members = [
   "crates/ardia-content-rules",
   "crates/ardia-mobile-sync",
   "crates/ardia-mobile-store",
+  "crates/ardia-mobile-ux",
   "crates/ardia-mobile",
   "crates/ardia-uniffi-bindgen",
   "third_party/gpui/gpui",
@@ -79,6 +80,7 @@ ardia-sync-merge = { path = "crates/ardia-sync-merge" }
 ardia-omnibox = { path = "crates/ardia-omnibox" }
 ardia-content-rules = { path = "crates/ardia-content-rules" }
 ardia-mobile-store = { path = "crates/ardia-mobile-store" }
+ardia-mobile-ux = { path = "crates/ardia-mobile-ux" }
 ardia-sync-core = { path = "packages/core-rs/crates/ardia-sync-core", default-features = false }
 ardia-import-readers = { path = "crates/ardia-import-readers" }
 ardia-fs = { path = "crates/ardia-fs" }
