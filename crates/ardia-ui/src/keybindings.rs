@@ -181,15 +181,8 @@ impl MouseShortcutTable {
     }
 
     pub fn of(state: &BrowserState) -> Self {
-        use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD};
-
         Self::new(state.settings.mouse_shortcuts.iter(), |id| {
-            matches!(id, SWITCHER_FORWARD | SWITCHER_BACKWARD)
-                || profile_shortcut_index(state, id).is_some()
-                || (id != "tabSwitcher"
-                    && ardia_state::commands::COMMANDS
-                        .iter()
-                        .any(|spec| spec.command.id() == id))
+            crate::settings::shortcut_rows::has_default(state, id).is_some()
         })
     }
 
@@ -1342,6 +1335,22 @@ mod tests {
         assert_eq!(table.command(3, 1 << 17), None);
         assert_eq!(table.command(4, 0), None);
         assert_eq!(table.command(4, 1 << 17), Some("nextProfile"));
+    }
+
+    #[test]
+    fn a_select_tab_variant_can_take_a_side_button() {
+        let mut state = BrowserState::default();
+        std::sync::Arc::make_mut(&mut state.settings)
+            .mouse_shortcuts
+            .extend([
+                ("selectTab:3".into(), vec!["mouse:4".into()]),
+                ("selectTab:9".into(), vec!["mouse:5".into()]),
+                ("selectTab".into(), vec!["mouse:middle".into()]),
+            ]);
+        let table = MouseShortcutTable::of(&state);
+        assert_eq!(table.command(2, 0), None);
+        assert_eq!(table.command(3, 0), Some("selectTab:3"));
+        assert_eq!(table.command(4, 0), None);
     }
 
     use ardia_state::shortcuts::Modifiers;

@@ -4,8 +4,7 @@ use std::sync::OnceLock;
 
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
-use ardia_state::commands::{COMMANDS, Command};
-use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD};
+use ardia_state::commands::Command;
 use ardia_state::model::TabLayout;
 use ardia_state::settings::{DEFAULT_PAGE_ZOOM_STOPS, OnLaunch, Settings, SettingsPatch};
 use ardia_state::shortcuts::Platform;
@@ -28,14 +27,14 @@ use crate::primitives::virtual_list::{VirtualItem, virtual_list};
 use crate::settings::SettingsWindowView;
 use crate::settings::memo::{Listed, Memos, Same, SameArc, group_piece, wrapped};
 use crate::settings::rows::{self, Act, Control, Custom, Pane, Row, rows_for};
+use crate::settings::shortcut_rows::{command_rows, expanded_rows};
 
 mod shortcut_names;
 
-pub(crate) use shortcut_names::conflict_names;
 use shortcut_names::{
-    PROFILE_ROW_KEYWORDS, fallback_path, menu_path_id, mouse_title, profile_shortcut_rows,
-    shortcut_title, shown_submenu,
+    PROFILE_ROW_KEYWORDS, fallback_path, menu_path_id, mouse_title, shortcut_title, shown_submenu,
 };
+pub(crate) use shortcut_names::{conflict_names, profile_shortcut_rows};
 
 pub const ROW_MIN_HEIGHT: f32 = 34.0;
 pub const ROW_PAD_X: f32 = 12.0;
@@ -2042,12 +2041,12 @@ fn menu_layout() -> &'static MenuLayout {
 
 #[cfg(target_os = "macos")]
 fn build_menu_paths() -> MenuLayout {
+    use crate::settings::shortcut_rows::listed_per_variant;
     use ardia_engine::macos::menu::{Menu, MenuContext, MenuItem, dia_menu_bar};
     fn shortcut_id(id: &str, arg: Option<&str>) -> String {
         match (id, arg) {
             ("quit", _) => "std:quit:".to_owned(),
-            ("tabSwitcher", Some("forward")) => SWITCHER_FORWARD.to_owned(),
-            ("tabSwitcher", Some("backward")) => SWITCHER_BACKWARD.to_owned(),
+            (id, Some(arg)) if listed_per_variant(id) => format!("{id}:{arg}"),
             _ => id.to_owned(),
         }
     }
@@ -2063,7 +2062,7 @@ fn build_menu_paths() -> MenuLayout {
             match item {
                 MenuItem::Command(command)
                     if (command.hidden == hidden && command.arg.is_none())
-                        || (!hidden && command.command == Command::TabSwitcher.id()) =>
+                        || (!hidden && listed_per_variant(&command.command)) =>
                 {
                     let id = shortcut_id(&command.command, command.arg.as_deref());
                     out.entry(id).or_insert_with(|| path.clone());
@@ -2320,43 +2319,6 @@ fn other_keys(
         }
     }
     also
-}
-
-fn command_rows() -> impl Iterator<Item = ((usize, usize), SharedString, SharedString)> {
-    COMMANDS
-        .iter()
-        .filter(|spec| spec.command != Command::TabSwitcher)
-        .map(|spec| {
-            (
-                (menu_position(spec.command.id()), 1),
-                SharedString::new_static(spec.command.id()),
-                SharedString::new_static(spec.title),
-            )
-        })
-}
-
-fn expanded_rows(
-    state: &ardia_state::BrowserState,
-) -> impl Iterator<Item = ((usize, usize), SharedString, SharedString)> {
-    let profiles_at = menu_position(Command::NextProfile.id());
-    [
-        (
-            (menu_position(SWITCHER_FORWARD), 1),
-            SharedString::new_static(SWITCHER_FORWARD),
-            SharedString::new_static("Tab Switcher (forward)"),
-        ),
-        (
-            (menu_position(SWITCHER_BACKWARD), 1),
-            SharedString::new_static(SWITCHER_BACKWARD),
-            SharedString::new_static("Tab Switcher (backward)"),
-        ),
-    ]
-    .into_iter()
-    .chain(
-        profile_shortcut_rows(state)
-            .into_iter()
-            .map(move |(id, title)| ((profiles_at, 0), id, title)),
-    )
 }
 
 fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
