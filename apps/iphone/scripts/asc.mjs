@@ -57,8 +57,8 @@ instead of doing it twice. --notes-root refuses notes that resolve outside that 
 waits that long for a build still processing. preflight, which app-store runs first and which needs no
 key, checks the export compliance answer in Info.plist, the
 privacy manifest, the pinned version and, unless --no-default-browser, the default browser entitlement.
---app picks the app those checks read: expo (the default, the shipping app, apps/phone/ios) or native
-(the SwiftUI app, apps/iphone). --ios-dir reads that app's files and the pins from another directory.
+--app picks the app those checks read: native (the default, the SwiftUI app, apps/iphone) or expo
+(the legacy Expo app, apps/phone/ios). --ios-dir reads that app's files and the pins from another directory.
 listing pushes the App Store listing from apps/iphone/store (or --store) with the same App Manager key: each
 locale's description, keywords, promotional text and subtitle, the URLs, categories, age rating answers,
 content rights, a free price, availability in every territory, the App Review notes and, from
@@ -74,7 +74,7 @@ const API = "https://api.appstoreconnect.apple.com";
 const TOKEN_LIFETIME_S = 900;
 const TOKEN_MARGIN_S = 60;
 const IPHONE_DIR = fileURLToPath(new URL("..", import.meta.url));
-const SHIPPING_APP = "expo";
+const SHIPPING_APP = "native";
 const APP_LAYOUTS = {
   expo: { dir: fileURLToPath(new URL("../../phone/ios", import.meta.url)), info: join("Ardia", "Info.plist"), privacy: "PrivacyInfo.xcprivacy" },
   native: { dir: IPHONE_DIR, info: join("Config", "Ardia-Info.plist"), privacy: join("App", "PrivacyInfo.xcprivacy") },
