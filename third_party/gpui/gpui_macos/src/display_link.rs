@@ -1,9 +1,5 @@
 //! Frame pacing for macOS windows.
 //!
-//! On macOS 14 and later a window is paced by a `CAMetalDisplayLink` on its
-//! layer ([`MetalFrameSource`]). Earlier systems use
-//! the shared `CVDisplayLink` registry described below ([`WindowFrameSource`]).
-//!
 //! CVDisplayLink has no safe teardown: `CVDisplayLinkStop` merely flags the
 //! link's io thread to exit "soon" and returns immediately, and there is no
 //! way to learn when (or whether) a final output callback has finished. Two
@@ -672,7 +668,8 @@ impl MetalFrames {
     }
 
     pub fn replace(&self, source: Option<MetalFrameSource>) {
-        *self.source.borrow_mut() = source;
+        let previous = std::mem::replace(&mut *self.source.borrow_mut(), source);
+        drop(previous);
     }
 
     pub fn is_attached(&self) -> bool {

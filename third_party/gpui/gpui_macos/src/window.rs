@@ -707,6 +707,7 @@ pub(crate) struct MacWindowState {
     first_frame: first_frame::FirstFrame,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
     in_frame_callback: bool,
+    pending_material_motion: bool,
     frame_drawable_discarded: bool,
     last_present_deferred: bool,
     commit_request: commit_request::CommitRequest,
@@ -1112,6 +1113,10 @@ impl MacWindowState {
         if self.closed.load(Ordering::Acquire) || !self.is_occlusion_visible() {
             return;
         }
+        let screen: *mut AnyObject = unsafe { msg_send![self.native_window, screen] };
+        let Some(display_id) = display_id_for_screen(screen) else {
+            return;
+        };
         match &mut self.frame_source {
             FrameSource::Metal(metal_frames) => {
                 let Some(layer) = self.renderer.layer() else {
@@ -1133,11 +1138,6 @@ impl MacWindowState {
                 }
             }
             FrameSource::DisplayLink(frame_source) => {
-                let screen: *mut AnyObject = unsafe { msg_send![self.native_window, screen] };
-                let Some(display_id) = display_id_for_screen(screen) else {
-                    // AppKit can temporarily report no screen while displays are being reconfigured.
-                    return;
-                };
                 let data = self.native_view.as_ptr() as *mut c_void;
                 frame_source
                     .get_or_insert_with(|| WindowFrameSource::new(data, step))
@@ -1236,6 +1236,7 @@ impl MacWindowState {
     }
 
     pub(crate) fn stop_display_link(&mut self) {
+        self.pending_material_motion = false;
         match &mut self.frame_source {
             FrameSource::Metal(metal_frames) => {
                 if metal_frames.is_attached() {
@@ -1528,6 +1529,7 @@ impl MacWindow {
                 first_frame: first_frame::FirstFrame::from_env(),
                 request_frame_callback: None,
                 in_frame_callback: false,
+                pending_material_motion: false,
                 frame_drawable_discarded: false,
                 last_present_deferred: false,
                 commit_request: commit_request::CommitRequest::default(),
@@ -1840,29 +1842,18 @@ impl MacWindow {
             !this.renderer.presents_with_transaction() && material_changes;
         let mut had_display_link = false;
         if presents_material_changes {
-            let persistent = this.in_frame_callback
-                && metal_frames
-                    .as_ref()
-                    .is_some_and(|frames| frames.supports_gesture_present());
-            if persistent && let Some(metal_frames) = &metal_frames {
+            if this.in_frame_callback {
                 this.renderer.set_frame_drawable(None);
                 this.frame_drawable_discarded = true;
-                this.stop_display_link();
-                let interval = gesture_present::refresh_interval(&this);
-                if metal_frames.enter_material_motion_mode(&mut this.renderer, interval) {
-                    metal_frames.mark_gesture_wanted();
-                    this.unpresented_frames = this.unpresented_frames.saturating_add(1);
-                    drop(this);
-                    gesture_present::schedule_immediate(&self.0, metal_frames);
-                    return false;
-                }
+                this.pending_material_motion = metal_frames
+                    .as_ref()
+                    .is_some_and(|frames| frames.supports_gesture_present());
+                this.unpresented_frames = this.unpresented_frames.saturating_add(1);
+                return false;
             }
             had_display_link = this.renderer.is_display_link_attached();
             if had_display_link {
                 this.renderer.set_frame_drawable(None);
-                if this.in_frame_callback {
-                    this.frame_drawable_discarded = true;
-                }
                 this.stop_display_link();
             }
             this.renderer.set_presents_with_transaction(true);
@@ -2077,7 +2068,6 @@ impl Drop for MacWindow {
         let composited_groups = std::mem::take(&mut this.composited_groups);
         let backdrop = this.backdrop.take();
         let native_views = this.native_views.detach_all();
-        this.renderer.destroy();
         key_appearance::forget(this.native_window());
         let window = this.native_window;
         let sheet_parent = this.sheet_parent.take();
@@ -2088,6 +2078,8 @@ impl Drop for MacWindow {
             }
             FrameSource::DisplayLink(frame_source) => drop(frame_source.take()),
         }
+        this.renderer.set_display_link_attached(false);
+        this.renderer.destroy();
         drop(this.input_latency_delivery.take());
         this.input_latency_callback = None;
         this.stop_deferred_presents();
@@ -5072,6 +5064,18 @@ fn present_commit_frame(window_state: &Rc<Mutex<MacWindowState>>) {
         queue_display_frame(window_state, lock);
         return;
     }
+    if std::mem::take(&mut lock.pending_material_motion)
+        && let FrameSource::Metal(frames) = &lock.frame_source
+    {
+        let frames = frames.clone();
+        let interval = gesture_present::refresh_interval(&lock);
+        if frames.enter_material_motion_mode(&mut lock.renderer, interval) {
+            frames.mark_gesture_wanted();
+            drop(lock);
+            gesture_present::schedule_immediate(window_state, &frames);
+            return;
+        }
+    }
     if let FrameSource::Metal(frames) = &lock.frame_source
         && frames.is_in_gesture_mode()
     {
@@ -5435,7 +5439,7 @@ fn metal_frame(
     lock.request_frame_callback = Some(callback);
     let used_drawable = !discarded && lock.renderer.set_frame_drawable(None).is_none();
     let paused = metal_frames.end_frame(used_drawable);
-    let recommit = requested
+    let recommit = (requested || discarded)
         && !used_drawable
         && !lock.closed.load(Ordering::Acquire)
         && lock.commit_request.request();

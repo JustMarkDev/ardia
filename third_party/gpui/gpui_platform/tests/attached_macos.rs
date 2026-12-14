@@ -90,6 +90,14 @@ mod macos {
         unsafe {
             let _: () = msg_send![app, setDelegate: &*host_delegate];
         }
+        if std::env::args().any(|arg| arg == "--cv-display-link") {
+            cv_display_link_fallback_renders_and_handles_occlusion();
+            return;
+        }
+        if std::env::args().any(|arg| arg == "--display-link-close") {
+            hosted_window_will_close_stops_display_link_immediately();
+            return;
+        }
         if std::env::args().any(|arg| arg == "--layout-cycle") {
             layout_cycle::run();
             a11y_window_teardown_preserves_kvo_observers();
@@ -159,6 +167,14 @@ mod macos {
         a_hosted_window_updates_its_backdrop_on_fullscreen_notifications();
         a_full_screen_page_moved_to_another_window_moves_its_placeholder_registration();
         hosted_window_can_be_replaced_at_once();
+        hosted_window_will_close_stops_display_link_immediately();
+        let fallback = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--cv-display-link")
+            .env("ARDIA_GPUI_METAL_DISPLAY_LINK", "0")
+            .env_remove("ARDIA_FRAME_TAP")
+            .status()
+            .expect("the CVDisplayLink check runs");
+        assert!(fallback.success());
         own_window_tears_down_with_its_glass();
         own_window_presents_material_changes_with_the_transaction();
         own_window_presents_native_view_motion_with_the_transaction();
@@ -2452,6 +2468,79 @@ mod macos {
     fn is_opaque(window: &AnyObject) -> bool {
         let opaque: Bool = unsafe { msg_send![window, isOpaque] };
         opaque.as_bool()
+    }
+
+    thread_local! {
+        static HOST_VISIBLE: Cell<bool> = const { Cell::new(false) };
+    }
+
+    fn display_link_host() -> Retained<AnyObject> {
+        extern "C" fn occlusion_state(_: &AnyObject, _: Sel) -> usize {
+            usize::from(HOST_VISIBLE.get()) << 1
+        }
+        static CLASS: OnceLock<&AnyClass> = OnceLock::new();
+        host_window(CLASS.get_or_init(|| {
+            let mut builder = ClassBuilder::new(c"GPUIDisplayLinkHost", class!(NSWindow)).unwrap();
+            unsafe {
+                builder.add_method(
+                    sel!(occlusionState),
+                    occlusion_state as extern "C" fn(_, Sel) -> usize,
+                );
+            }
+            builder.register()
+        }))
+    }
+
+    fn set_host_visible(host: &AnyObject, visible: bool) {
+        HOST_VISIBLE.set(visible);
+        unsafe {
+            let name = ns_string(c"NSWindowDidChangeOcclusionStateNotification");
+            let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let _: () = msg_send![center, postNotificationName: &*name, object: host];
+        }
+    }
+
+    fn hosted_window_will_close_stops_display_link_immediately() {
+        let platform = MacPlatform::new_attached();
+        let host = display_link_host();
+        let (window, _) = open_hosted(&platform, 110, &host, None);
+        set_host_visible(&host, true);
+        assert_eq!(window.debug_state()["frame_source"]["attached"], true);
+        let _: () = unsafe { msg_send![&*host, close] };
+        let state = window.debug_state();
+        assert_eq!(state["frame_source"]["attached"], false, "{state}");
+        assert_eq!(state["renderer"]["display_link_attached"], false);
+    }
+
+    fn cv_display_link_fallback_renders_and_handles_occlusion() {
+        let platform = MacPlatform::new_attached();
+        let host = display_link_host();
+        let (window, _) = open_hosted(&platform, 111, &host, None);
+        let window: Rc<dyn PlatformWindow> = window.into();
+        assert_eq!(
+            window.debug_state()["frame_source"]["kind"],
+            "CVDisplayLink"
+        );
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid_quad(scaled(0., 0., 200., 200.), gpui::red()));
+        scene.finish();
+        let (draws, mut drew) = counter();
+        let weak = Rc::downgrade(&window);
+        window.on_request_frame(Box::new(move |_| {
+            if let Some(window) = weak.upgrade()
+                && window.draw(&scene)
+            {
+                drew();
+            }
+        }));
+        for _ in 0..2 {
+            let before = draws.get();
+            set_host_visible(&host, true);
+            assert_eq!(window.debug_state()["frame_source"]["attached"], true);
+            assert!(run_main_queue_until(|| draws.get() >= before + 2));
+            set_host_visible(&host, false);
+            assert_eq!(window.debug_state()["frame_source"]["attached"], false);
+        }
     }
 
     fn hosted_window_can_be_replaced_at_once() {

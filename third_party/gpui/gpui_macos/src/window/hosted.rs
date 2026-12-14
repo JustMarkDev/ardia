@@ -333,6 +333,8 @@ extern "C" fn window_will_close(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let close_callback = {
         let mut lock = window_state.lock();
         lock.closed.store(true, Ordering::Release);
+        lock.exit_gesture_mode();
+        lock.stop_display_link();
         lock.stop_deferred_presents();
         lock.close_callback.take()
     };
