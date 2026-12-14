@@ -747,7 +747,7 @@ impl MetalRenderer {
         if gpui::frame_tap::films_hidden_windows() {
             layer.setFramebufferOnly(false);
         }
-        layer.setAllowsNextDrawableTimeout(false);
+        layer.setAllowsNextDrawableTimeout(true);
         layer.setNeedsDisplayOnBoundsChange(true);
         // UIKit sizes a view's backing layer itself; only AppKit-hosted
         // layers need to track their superlayer's bounds.

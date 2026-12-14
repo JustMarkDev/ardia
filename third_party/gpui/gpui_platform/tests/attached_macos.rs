@@ -98,6 +98,10 @@ mod macos {
             hosted_window_will_close_stops_display_link_immediately();
             return;
         }
+        if std::env::args().any(|arg| arg == "--material-onset") {
+            material_motion_submits_on_the_first_display_link_callback();
+            return;
+        }
         if std::env::args().any(|arg| arg == "--layout-cycle") {
             layout_cycle::run();
             a11y_window_teardown_preserves_kvo_observers();
@@ -186,6 +190,7 @@ mod macos {
         classic_window_glass_pins_its_window_side_until_the_next_frame();
         a_frame_without_the_fade_hides_its_layer_while_a_later_fade_waits();
         own_window_keeps_material_changes_for_the_frame_that_presents_them();
+        material_motion_submits_on_the_first_display_link_callback();
         a_parked_window_awaits_no_presentation();
         own_window_presents_each_layout_with_its_frame_behind_a_stalled_gpu();
         a_closed_window_presents_nothing_its_stalled_gpu_schedules_later();
@@ -4397,10 +4402,10 @@ mod macos {
                     return;
                 }
                 next.set(step + 1);
-                let on_link =
-                    unsafe { (*window_ptr).debug_state()["frame_source"]["attached"] == true };
                 let before = composited_frames();
                 unsafe { (*window_ptr).draw(&sliding_fade(step, scale)) };
+                let on_link =
+                    unsafe { (*window_ptr).debug_state()["frame_source"]["attached"] == true };
                 if composited_frames() > before {
                     composited.set(composited.get() + 1);
                     if on_link {
@@ -4687,6 +4692,62 @@ mod macos {
         );
         drop(window);
         run_main_queue(0.2);
+    }
+
+    fn material_motion_submits_on_the_first_display_link_callback() {
+        check_material_onset(false);
+        check_material_onset(true);
+    }
+
+    fn check_material_onset(composited: bool) {
+        let platform = MacPlatform::new_attached();
+        let host = display_link_host();
+        let (window, _) = open_hosted(&platform, 101, &host, None);
+        let window: Rc<dyn PlatformWindow> = window.into();
+        if window.debug_state()["frame_source"]["gesture_present"] != true {
+            return;
+        }
+        window.set_background_appearance(WindowBackgroundAppearance::LiquidGlass);
+        set_host_visible(&host, true);
+        let onset = Rc::new(Cell::new(None));
+        window.on_request_frame(Box::new({
+            let window = Rc::downgrade(&window);
+            let onset = onset.clone();
+            move |options| {
+                if onset.get().is_some() || options.target_presented_at.is_none() {
+                    return;
+                }
+                let window = window.upgrade().unwrap();
+                let scene = if composited {
+                    sliding_fade(15, window.scale_factor())
+                } else {
+                    let mut scene = Scene::default();
+                    scene.insert_liquid_glass(region(1, scaled(40., 40., 400., 200.), None));
+                    scene.finish();
+                    scene
+                };
+                let drew = window.draw(&scene);
+                let state = window.debug_state();
+                assert_eq!(state["composited_groups"]["frames"], 0);
+                onset.set(Some((
+                    drew,
+                    state["frame_source"]["gesture_mode"] == false,
+                    state["renderer"]["presents_with_transaction"] == true,
+                    state["renderer"]["display_link_attached"] == true,
+                )));
+            }
+        }));
+        window.frame_waker().unwrap()();
+        assert!(
+            run_main_queue_until(|| onset.get().is_some()),
+            "no display link update: {}",
+            window.debug_state()
+        );
+        assert_eq!(onset.get(), Some((true, true, true, true)));
+        assert!(run_main_queue_until(|| in_gesture_mode(&*window)));
+        assert!(run_main_queue_until(|| !in_gesture_mode(&*window)));
+        assert_eq!(window.debug_state()["frame_source"]["attached"], true);
+        set_host_visible(&host, false);
     }
 
     fn own_window_keeps_material_changes_for_the_frame_that_presents_them() {

@@ -607,6 +607,7 @@ impl PresentedFrame {
 #[derive(Clone, Debug, Default)]
 pub struct FramePacer {
     last_ns: u64,
+    last_targeted: bool,
     chain: u32,
     intervals_us: [u32; PACE_WINDOW],
     next: usize,
@@ -614,12 +615,11 @@ pub struct FramePacer {
 
 impl FramePacer {
     pub fn dropped(&mut self, frame: &PresentedFrame) -> u64 {
-        let (at, targeted) = match frame.target_presented_at {
-            Some(target) => (ns_at(target), true),
-            None => (ns_at(frame.submitted_at), false),
-        };
+        let targeted = frame.target_presented_at.is_some();
+        let at = ns_at(frame.target_presented_at.unwrap_or(frame.submitted_at));
         let previous = std::mem::replace(&mut self.last_ns, at);
-        if previous == 0 || at <= previous {
+        let was_targeted = std::mem::replace(&mut self.last_targeted, targeted);
+        if targeted != was_targeted || previous == 0 || at <= previous {
             self.chain = 0;
             return 0;
         }

@@ -41,7 +41,7 @@ fn with_unlocked<S, L, R>(
     acquire(prepared)
 }
 
-const IMMEDIATE_DRAWABLE_WAIT: Duration = Duration::from_millis(17);
+pub(super) const IMMEDIATE_DRAWABLE_WAIT: Duration = Duration::from_millis(17);
 
 #[derive(Clone, Default)]
 pub(super) struct Acquisition {
@@ -121,7 +121,7 @@ const MAX_DEFERRED_DRAWABLES: usize = 3;
 enum DrawableNeed {
     Supplied,
     Unavailable,
-    Acquire(Retained<CAMetalLayer>),
+    Acquire(Acquisition, Retained<CAMetalLayer>),
 }
 
 pub(super) fn next_drawable(window_state: &Mutex<MacWindowState>) -> FrameDrawable {
@@ -136,18 +136,26 @@ pub(super) fn next_drawable(window_state: &Mutex<MacWindowState>) -> FrameDrawab
             DrawableNeed::Unavailable
         } else {
             match state.renderer.layer() {
-                Some(layer) => DrawableNeed::Acquire(layer.retain()),
+                Some(layer) => {
+                    DrawableNeed::Acquire(state.drawable_acquisition.clone(), layer.retain())
+                }
                 None => DrawableNeed::Supplied,
             }
         }
     };
+    resolve(need)
+}
+
+fn resolve(need: DrawableNeed) -> FrameDrawable {
     match need {
         DrawableNeed::Supplied => FrameDrawable::Supplied,
         DrawableNeed::Unavailable => FrameDrawable::Unavailable,
-        DrawableNeed::Acquire(layer) => match layer.nextDrawable() {
-            Some(drawable) => FrameDrawable::Acquired(drawable),
-            None => FrameDrawable::Unavailable,
-        },
+        DrawableNeed::Acquire(acquisition, layer) => {
+            match acquisition.acquire(layer, IMMEDIATE_DRAWABLE_WAIT) {
+                Some(drawable) => FrameDrawable::Acquired(drawable),
+                None => FrameDrawable::Unavailable,
+            }
+        }
     }
 }
 
@@ -165,6 +173,45 @@ pub(super) fn draw_into(renderer: &mut Renderer, drawable: Drawable, scene: &gpu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stalled_layer_returns_unavailable_while_the_worker_is_still_waiting() {
+        use objc2::{
+            class, msg_send,
+            runtime::{AnyObject, ClassBuilder, Sel},
+            sel,
+        };
+
+        static STALL: Mutex<()> = Mutex::new(());
+
+        extern "C" fn stalled(_: &AnyObject, _: Sel) -> *mut AnyObject {
+            let _release = STALL.try_lock_for(Duration::from_secs(2));
+            std::ptr::null_mut()
+        }
+
+        let layer: Retained<CAMetalLayer> = unsafe {
+            let mut class =
+                ClassBuilder::new(c"GPUIStalledMetalLayer", class!(CAMetalLayer)).unwrap();
+            class.add_method(
+                sel!(nextDrawable),
+                stalled as extern "C" fn(_, Sel) -> *mut AnyObject,
+            );
+            msg_send![class.register(), new]
+        };
+        let held = STALL.lock();
+        let acquisition = Acquisition::default();
+        let started = std::time::Instant::now();
+        let frame = resolve(DrawableNeed::Acquire(acquisition.clone(), layer));
+        let elapsed = started.elapsed();
+        assert!(matches!(frame, FrameDrawable::Unavailable));
+        assert!(
+            acquisition.is_pending(),
+            "waited for the layer: {elapsed:?}"
+        );
+        assert!(elapsed >= IMMEDIATE_DRAWABLE_WAIT);
+        eprintln!("stalled drawable returned in {elapsed:?}");
+        drop(held);
+    }
 
     #[test]
     fn acquisition_never_runs_on_the_calling_thread() {
