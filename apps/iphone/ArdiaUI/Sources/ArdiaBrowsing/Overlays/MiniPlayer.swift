@@ -177,7 +177,7 @@ struct MiniPlayerBeside: View {
     let playing = media.state == .playing
     HStack(spacing: Spacing.hairline) {
       Favicon(image: nil, pageURL: tab.state.url?.absoluteString, size: 22)
-        .clipShape(.rect(cornerRadius: 6))
+        .clipShape(.rect(cornerRadius: Radius.badge))
       Button {
         tab.send(playing ? .pause : .play)
       } label: {

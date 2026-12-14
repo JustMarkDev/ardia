@@ -3,7 +3,7 @@ import Testing
 
 nonisolated struct DesignTokenGuardTests {
   static let rawColorPattern = #"\b(?:Color\(red:|Color\(white:|Color\.adaptive\(|RGB\(hex:|RGBA\(hex:|RGBA\(red:)"#
-  static let hardcodedRadiusPattern = #"cornerRadius:\s*(?:12|16|22|38)\b"#
+  static let hardcodedRadiusPattern = #"cornerRadius:\s*(?:6|12|16|22|38)\b"#
   static let rawTypographyPattern = #"\.system\(\s*size:\s*[0-9]"#
   static let handBuiltControlPattern = #"\.onTapGesture\b|\.buttonStyle\(\s*\.(?:plain|borderless)\s*\)|PlainButtonStyle\(\)|BorderlessButtonStyle\(\)"#
 
@@ -162,5 +162,14 @@ nonisolated struct DesignTokenGuardTests {
     ]
     let found = try Self.matchCounts(Self.handBuiltControlPattern, in: files)
     #expect(found == ["Feature/Hand.swift": 4])
+  }
+
+  @Test func `radius guard catches all five corner tiers including badge`() throws {
+    let files: [(relativePath: String, text: String)] = [
+      ("Feature/Raw.swift", "RoundedRectangle(cornerRadius: 6)\n.clipShape(.rect(cornerRadius: 12))\n.clipShape(.rect(cornerRadius: 38))"),
+      ("Feature/Tokens.swift", ".clipShape(.rect(cornerRadius: Radius.badge))\n.clipShape(.rect(cornerRadius: Radius.control))"),
+    ]
+    let found = try Self.matchCounts(Self.hardcodedRadiusPattern, in: files)
+    #expect(found == ["Feature/Raw.swift": 3])
   }
 }
