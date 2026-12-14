@@ -21,7 +21,13 @@ for arg in "$@"; do
 done
 
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
-work="${TMPDIR:-/tmp}/ardia-mobile-core"
+work=""
+cleanup() {
+  if [[ -n "$work" ]]; then
+    rm -rf "$work"
+  fi
+}
+trap cleanup EXIT
 hash_file="$package/.inputs-hash"
 framework="$package/ArdiaMobileFFI.xcframework"
 generated="$package/Sources/ArdiaMobile/ArdiaMobile.swift"
@@ -82,7 +88,9 @@ done
 cargo build --locked -p ardia-uniffi-bindgen
 bindgen="$target_dir/debug/uniffi-bindgen-swift"
 
-rm -rf "$work"
+tmp_root="${TMPDIR:-/tmp}"
+tmp_root="${tmp_root%/}"
+work="$(mktemp -d "$tmp_root/ardia-mobile-core.XXXXXX")"
 mkdir -p "$work/generated" "$work/headers/ArdiaMobileFFI"
 device_lib="$target_dir/aarch64-apple-ios/mobile/libardia_mobile.a"
 "$bindgen" --swift-sources --headers -c crates/ardia-mobile/uniffi-roots.toml "$device_lib" "$work/generated"
