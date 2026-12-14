@@ -87,6 +87,7 @@ nonisolated public enum MediaCommand: String, Hashable, Sendable {
   case skipForward
   case pictureInPicture
   case pauseUnlessFloating
+  case pauseUnlessFloatingOrFullScreen
 
   var needsVideo: Bool { self == .pictureInPicture }
 }

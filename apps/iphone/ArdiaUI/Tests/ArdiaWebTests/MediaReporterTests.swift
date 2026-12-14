@@ -79,6 +79,21 @@ import Testing
     #expect(context.evaluateScript("song.paused + ',' + other.paused + ',' + playing.paused").toString() == "true,true,false")
   }
 
+  @Test func `leaving with Picture in Picture available spares full-screen videos and pauses the rest`() throws {
+    let setup = Self.page + """
+      var native = video(false); native.webkitPresentationMode = 'fullscreen';
+      var shown = video(false); shown.webkitDisplayingFullscreen = true;
+      var inside = video(false);
+      var outside = video(false);
+      var loud = new HTMLMediaElement();
+      document.fullscreenElement = { contains: function (one) { return one === inside || one === loud; } };
+      elements = [native, shown, inside, outside, loud, playing];
+      elements.forEach(function (one) { one.pause = function () { this.paused = true; }; });
+      """
+    let context = try run(.pauseUnlessFloatingOrFullScreen, on: setup)
+    #expect(context.evaluateScript("[native, shown, inside, outside, loud, playing].map(function (one) { return one.paused; }).join(',')").toString() == "false,false,false,true,true,true")
+  }
+
   @Test func `another element's events never clear a floating video's report`() throws {
     let context = try context()
     context.evaluateScript("var clip = new HTMLVideoElement(); elements = [clip]; fire('play', clip); clip.webkitPresentationMode = 'picture-in-picture'; fire('webkitpresentationmodechanged', clip); var song = new HTMLMediaElement(); fire('ended', song);")

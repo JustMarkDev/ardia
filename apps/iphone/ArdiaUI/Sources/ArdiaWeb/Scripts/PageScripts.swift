@@ -64,9 +64,11 @@ nonisolated public enum PageScripts {
     case .skipForward: "element.currentTime = Math.min(element.duration || Infinity, element.currentTime + \(skip));"
     case .pictureInPicture: "if (floating(element)) { leave(); } else { enter(); }"
     case .pauseUnlessFloating: "elements.filter((one) => !one.paused && !floating(one)).forEach((one) => one.pause());"
+    case .pauseUnlessFloatingOrFullScreen: "elements.filter((one) => !one.paused && !floating(one) && !fullScreen(one)).forEach((one) => one.pause());"
     }
     return """
     const floating = (one) => one.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === one;
+    const fullScreen = (one) => one instanceof HTMLVideoElement && (one.webkitDisplayingFullscreen === true || one.webkitPresentationMode === 'fullscreen' || [document.fullscreenElement, document.webkitFullscreenElement].some((shown) => !!shown && typeof shown.contains === 'function' && shown.contains(one)));
     const elements = Array.from(document.querySelectorAll('video, audio'));
     const pool = \(command.needsVideo) ? elements.filter((one) => one instanceof HTMLVideoElement) : elements;
     const element = \(command.needsVideo) ? (pool.find(floating) || pool.find((one) => !one.paused) || pool[0]) : (pool.find((one) => !one.paused) || pool.find(floating) || pool[0]);

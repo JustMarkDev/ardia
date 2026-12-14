@@ -170,6 +170,12 @@ UI
   Transparency disables the slider and drops the veil.
 - The paste row detects clipboard patterns without reading them and reads only on tap, so no paste banner appears.
 - Archive Inactive Tabs defaults to Never.
+- Leaving Ardia floats only a video playing full screen (video or element full screen). WebKit does that itself: its
+  AVKit player exists only in full screen or full-screen standby, and it always lets AVKit start Picture in Picture on
+  entering the background. An inline video has no such player, and asking it to float from the resign-active or
+  scene-phase change races iOS (cancelled and paused, or a stuck mode with no window; #4845, #9637). Don't retry
+  that. With Keep Playing off, leaving spares full-screen videos and pauses whatever hasn't floated 1.5 s later
+  (`MediaDeparture`).
 
 Security (every external input is untrusted)
 - Every URL from typing, pasting, links, intents, widgets, extensions or sync goes through `validate_external_url`
