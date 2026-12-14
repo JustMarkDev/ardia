@@ -89,7 +89,7 @@ public struct BrowsingRoot: View {
     let index = line.firstIndex { $0.id == core.id } ?? 0
     let shown = shownTab(line: line, index: index) ?? tab
     ZStack {
-      StageBackdrop(transition: deckTransition)
+      StageBackdrop(transition: deckTransition, canvas: Color(rgb: SpaceInk.windowTintStops(for: model.spaceLook, dark: page.isPrivate || appScheme == .dark).0))
       pageStack(tab: tab, line: line, index: index, geometry: geometry, safeTop: safeTop, bottomInset: bottomInset)
       ScrollEdgeAnchor(scrollView: tab.webView?.scrollView)
         .frame(width: geometry.row.width, height: geometry.control)
@@ -428,9 +428,10 @@ private struct PullFade: ViewModifier {
 
 private struct StageBackdrop: View {
   let transition: (any DeckTransition)?
+  let canvas: Color
 
   var body: some View {
-    Color.black.opacity(transition == nil || transition?.phase == .idle ? 1 : 0)
+    canvas.opacity(transition == nil || transition?.phase == .idle ? 1 : 0)
   }
 }
 

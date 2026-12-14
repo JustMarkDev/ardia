@@ -10,6 +10,7 @@ public final class BarPager {
   public private(set) var visible: ClosedRange<Int> = 0...0
   public private(set) var isMoving = false
   public private(set) var isHeld = false
+  public private(set) var origin = 0
   @ObservationIgnored public private(set) var stride: CGFloat = 0
   @ObservationIgnored public private(set) var before = 0
   @ObservationIgnored public private(set) var after = 0
@@ -60,10 +61,12 @@ public final class BarPager {
     if steps != 0 {
       before += steps
       after -= steps
+      origin -= steps
       offset.set(Double(rebased))
     }
     guard rebased != 0 else {
       isMoving = false
+      origin = 0
       refresh()
       return steps
     }
@@ -81,16 +84,19 @@ public final class BarPager {
     offset.set(0)
     isHeld = false
     isMoving = false
+    origin = 0
     refresh()
   }
 
   private func settled() {
     isMoving = false
+    origin = 0
     refresh()
   }
 
   private func refresh() {
     let value = CGFloat(offset.value)
+    if origin != 0, value * CGFloat(origin) >= 0 { origin = 0 }
     let nearest = PagerPhysics.nearest(offset: value, stride: stride, before: before, after: after)
     if nearest != self.nearest { self.nearest = nearest }
     let visible = isMoving || isHeld ? PagerPhysics.visible(offset: value, stride: stride, before: before, after: after) : 0...0

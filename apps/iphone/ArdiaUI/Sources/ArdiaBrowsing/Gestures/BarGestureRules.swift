@@ -23,7 +23,7 @@ nonisolated public enum PagerPhysics {
   public static let opposingTolerance: CGFloat = 240
   public static let rubberReach: CGFloat = 60
   public static let gap: CGFloat = 12
-  public static let maximumSteps = 3
+  public static let maximumSteps = 1
 
   public static func stride(width: CGFloat) -> CGFloat { width + gap }
 

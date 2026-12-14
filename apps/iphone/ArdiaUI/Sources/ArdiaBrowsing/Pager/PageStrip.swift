@@ -10,13 +10,13 @@ struct PageStrip<Slot: View>: View {
   let index: Int
   let corner: CGFloat
   @ViewBuilder let slot: (CoreTab, Bool) -> Slot
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     ZStack {
       ForEach(slots, id: \.tab.id) { entry in
         slot(entry.tab, entry.step == 0)
-          .modifier(StripPlacement(pager: pager, step: entry.step, corner: corner))
-          .zIndex(entry.step == 0 ? 1 : 0)
+          .modifier(StripPlacement(pager: pager, step: entry.step, corner: corner, reduceMotion: reduceMotion))
       }
     }
   }
@@ -36,15 +36,32 @@ struct PageStrip<Slot: View>: View {
 }
 
 private struct StripPlacement: ViewModifier {
+  static let edgeShadow: CGFloat = 0.26
+  static let edgeShadowRadius: CGFloat = 18
+
   let pager: BarPager
   let step: Int
   let corner: CGFloat
+  let reduceMotion: Bool
 
   func body(content: Content) -> some View {
     let moving = pager.isMoving || pager.isHeld
+    let pose = PagerPose.pose(
+      step: step, origin: moving ? pager.origin : 0, offset: pager.value, stride: pager.stride,
+      before: pager.before, after: pager.after, reduceMotion: reduceMotion
+    )
+    let shape = RoundedRectangle(cornerRadius: moving ? corner : 0, style: .continuous)
     content
-      .clipShape(.rect(cornerRadius: moving ? corner : 0, style: .continuous))
-      .offset(x: pager.value + CGFloat(step) * pager.stride)
+      .overlay { Color.black.opacity(pose.dim).allowsHitTesting(false) }
+      .clipShape(shape)
+      .background {
+        if pose.shadow > 0 {
+          shape.fill(.black).shadow(color: .black.opacity(Self.edgeShadow * pose.shadow), radius: Self.edgeShadowRadius)
+        }
+      }
+      .scaleEffect(pose.scale)
+      .offset(x: pose.x)
+      .zIndex(pose.onTop ? 1 : 0)
       .allowsHitTesting(!moving && step == 0)
       .accessibilityHidden(step != 0)
   }
