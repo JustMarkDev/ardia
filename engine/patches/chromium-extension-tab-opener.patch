@@ -1,11 +1,24 @@
 --- a/chrome/browser/extensions/api/tabs/tabs_api.cc
 +++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
-@@ -1151,6 +1151,9 @@
+@@ -64,6 +64,7 @@
+ #include "extensions/browser/extension_zoom_request_client.h"
+ #include "extensions/browser/extensions_browser_client.h"
+ #include "extensions/buildflags/buildflags.h"
++#include "extensions/common/constants.h"
+ #include "extensions/common/extension.h"
+ #include "extensions/common/extension_features.h"
+ #include "extensions/common/manifest_constants.h"
+@@ -1151,6 +1152,14 @@
    options.pinned = pinned_;
    options.index = index_;
    options.split_with_tab_id = split_with_tab_id_;
 +  if (opener_tab) {
 +    options.tabstrip_opener = opener_tab->GetWeakPtr();
++  } else if (extension() &&
++             extension()->id() == extension_misc::kPdfExtensionId) {
++    if (auto* sender = GetSenderWebContents()) {
++      options.tabstrip_opener = sender->GetOutermostWebContents()->GetWeakPtr();
++    }
 +  }
  
    base::expected<content::WebContents*, std::string> result =
