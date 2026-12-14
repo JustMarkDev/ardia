@@ -107,7 +107,10 @@ pub fn note_commit(tab: &str, at: i64) {
 }
 
 pub fn note_fcp(tab: &str, at: i64) {
-    note_tab(tab, at, |m| &mut m.fcp);
+    if watching_pages() {
+        note_tab(tab, at, |m| &mut m.fcp);
+        crate::telemetry_events::launch_mark_arrived();
+    }
 }
 
 fn epoch_field(message_json: &str, field: &str) -> Option<i64> {

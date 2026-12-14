@@ -172,7 +172,7 @@ mod mac {
         pids
     }
 
-    pub fn gpu_commands() -> Vec<Vec<String>> {
+    pub fn gpu_processes() -> Vec<(i32, Vec<String>)> {
         let me = std::process::id() as i32;
         let pids = children(me);
         let Ok(mut known) = known_gpu().lock() else {
@@ -195,7 +195,7 @@ mod mac {
                 continue;
             }
             if let Some(argv) = &argv {
-                found.push(argv.clone());
+                found.push((pid, argv.clone()));
             }
             alive.insert(
                 pid,
@@ -279,10 +279,10 @@ mod mac {
     }
 }
 
-pub fn gpu_commands() -> Vec<Vec<String>> {
+pub fn gpu_processes() -> Vec<(i32, Vec<String>)> {
     #[cfg(target_os = "macos")]
     {
-        mac::gpu_commands()
+        mac::gpu_processes()
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -377,7 +377,7 @@ mod tests {
     #[test]
     fn sampling_this_process_works_without_children() {
         assert!(sample().is_some());
-        assert!(gpu_commands().is_empty());
+        assert!(gpu_processes().is_empty());
     }
 
     #[cfg(target_os = "macos")]

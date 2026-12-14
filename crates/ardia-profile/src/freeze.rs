@@ -563,17 +563,21 @@ impl WatchKq {
 }
 
 #[cfg(target_os = "macos")]
+fn freeze_timer(delay_ns: u64) -> libc::kevent {
+    libc::kevent {
+        ident: TIMER_IDENT,
+        filter: libc::EVFILT_TIMER,
+        flags: libc::EV_ADD | libc::EV_ONESHOT,
+        fflags: libc::NOTE_NSECONDS,
+        data: delay_ns.max(1).min(libc::intptr_t::MAX as u64) as libc::intptr_t,
+        udata: std::ptr::null_mut(),
+    }
+}
+
+#[cfg(target_os = "macos")]
 impl WatchBackend for WatchKq {
     fn arm_timer(&self, delay_ns: u64) -> bool {
-        let change = libc::kevent {
-            ident: TIMER_IDENT,
-            filter: libc::EVFILT_TIMER,
-            flags: libc::EV_ADD | libc::EV_ONESHOT,
-            fflags: libc::NOTE_NSECONDS | libc::NOTE_CRITICAL,
-            data: delay_ns.max(1).min(libc::intptr_t::MAX as u64) as libc::intptr_t,
-            udata: std::ptr::null_mut(),
-        };
-        Self::apply(self.fd, &change)
+        Self::apply(self.fd, &freeze_timer(delay_ns))
     }
 
     fn disarm_timer(&self) -> bool {
@@ -1088,6 +1092,16 @@ mod tests {
         let mut out = RawStack::EMPTY;
         walk(registers, 0x7000..0x8000, stack_of(records), &mut out);
         out.addresses[..out.len].to_vec()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn freeze_timer_allows_kernel_coalescing() {
+        let timer = freeze_timer(400_000_000);
+        let flags = timer.fflags;
+        let delay = timer.data;
+        assert_eq!(flags, libc::NOTE_NSECONDS);
+        assert_eq!(delay, 400_000_000);
     }
 
     #[test]

@@ -1,3 +1,5 @@
+mod js_flags;
+
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -162,6 +164,7 @@ impl LaunchOptions {
             args = keep_feature_enabled(args, UNFOCUSED_FULL_SCREEN_REFUSAL);
         }
         args = drop_malformed_enables(args);
+        js_flags::merge(&mut args);
         let mut full = vec![self.program.clone()];
         full.extend(merge_feature_lists(&args));
         if terminated {
@@ -1037,19 +1040,15 @@ mod tests {
                 .cloned()
                 .collect()
         };
-        assert_eq!(
-            js_flags(&LaunchOptions::new("/tmp/x").to_args()),
-            Vec::<String>::new()
-        );
-        assert_eq!(
-            js_flags(&hidden_test_launch().to_args()),
-            Vec::<String>::new()
-        );
+        let defaults = "--js-flags=--memory-reducer-gc-count=1 --no-memory-reducer-for-small-heaps";
+        for options in [LaunchOptions::new("/tmp/x"), hidden_test_launch()] {
+            assert_eq!(js_flags(&options.to_args()), strings(&[defaults]));
+        }
         let mut asked = LaunchOptions::new("/tmp/x");
         asked.extra_switches = strings(&["--js-flags=--no-memory-reducer"]);
         assert_eq!(
             js_flags(&asked.to_args()),
-            strings(&["--js-flags=--no-memory-reducer"])
+            vec![format!("{defaults} --no-memory-reducer")]
         );
     }
 

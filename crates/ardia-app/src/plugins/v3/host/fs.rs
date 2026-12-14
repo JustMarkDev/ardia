@@ -10,6 +10,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use super::{PluginCtx, STOPPED, number_arg, options_arg, text_arg};
+use crate::folder_watch::FolderWatcher;
 
 pub type Snapshot = BTreeMap<PathBuf, (u64, Option<SystemTime>)>;
 
@@ -17,7 +18,6 @@ pub const MODULE: &str = "ardia/fs";
 pub const MAX_READ_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_LISTED: usize = 10_000;
 pub const MAX_WATCHES: usize = 32;
-pub const WATCH_EVERY: Duration = Duration::from_millis(400);
 pub const MAX_WATCHED_ENTRIES: usize = 4096;
 
 fn expand_path(ctx: &PluginCtx, raw: &str) -> Result<PathBuf, String> {
@@ -210,77 +210,85 @@ pub fn changes(before: &Snapshot, after: &Snapshot) -> Vec<(PathBuf, &'static st
     out
 }
 
-#[derive(Default)]
-struct WatchStop {
-    stopped: Mutex<bool>,
-    wake: parking_lot::Condvar,
+#[cfg(not(target_os = "macos"))]
+fn coalesced(scan: crate::folder_watch::OnChange) -> Result<crate::folder_watch::OnChange, String> {
+    let (send, recv) =
+        std::sync::mpsc::sync_channel::<std::sync::Weak<crate::folder_watch::OnChange>>(1);
+    let scan = Arc::new(scan);
+    crate::counted::thread_under("ardia-plugin-fs-scan", crate::counted::token(), move || {
+        while let Ok(weak) = recv.recv() {
+            let Some(scan) = weak.upgrade() else { break };
+            scan(Vec::new());
+        }
+    })
+    .map_err(|error| error.to_string())?;
+    Ok(Box::new(move |_| {
+        let _ = send.try_send(Arc::downgrade(&scan));
+    }))
 }
 
-impl WatchStop {
-    fn signal(&self) {
-        *self.stopped.lock() = true;
-        self.wake.notify_all();
-    }
-
-    fn is_stopped(&self) -> bool {
-        *self.stopped.lock()
-    }
-
-    fn wait_interval(&self, duration: Duration) -> bool {
-        let mut stopped = self.stopped.lock();
-        if *stopped {
-            return true;
+fn watch_path(
+    path: PathBuf,
+    emit: impl Fn(PathBuf, &'static str) + Send + Sync + 'static,
+) -> Result<FolderWatcher, String> {
+    let root = path
+        .to_str()
+        .ok_or("the watch path must be UTF-8")?
+        .to_owned();
+    let baseline = Arc::new(Mutex::new(Snapshot::new()));
+    let previous = Arc::clone(&baseline);
+    let mut initial = baseline.lock();
+    let watched = path.clone();
+    let scan: crate::folder_watch::OnChange = Box::new(move |_| {
+        let changed = {
+            let mut before = previous.lock();
+            let after = snapshot(&watched);
+            let changed = changes(&before, &after);
+            *before = after;
+            changed
+        };
+        for (path, kind) in changed {
+            emit(path, kind);
         }
-        self.wake.wait_for(&mut stopped, duration);
-        *stopped
+    });
+    #[cfg(not(target_os = "macos"))]
+    let scan = coalesced(scan)?;
+    let watcher = FolderWatcher::with_latency(Duration::from_millis(100), scan);
+    watcher.watch(vec![root]);
+    *initial = snapshot(&path);
+    drop(initial);
+    if !watcher.watching() {
+        return Err("couldn't watch the path for changes".into());
     }
+    Ok(watcher)
 }
 
 #[derive(Default)]
 struct Watches {
     next: AtomicU64,
-    live: Mutex<BTreeMap<u64, Arc<WatchStop>>>,
+    live: Mutex<BTreeMap<u64, FolderWatcher>>,
 }
 
 fn watch(ctx: &Arc<PluginCtx>, watches: &Arc<Watches>, path: PathBuf) -> Result<Value, String> {
     let mut live = watches.live.lock();
+    if !ctx.alive() {
+        return Err(STOPPED.into());
+    }
     if live.len() >= MAX_WATCHES {
         return Err(format!("a plugin watches at most {MAX_WATCHES} paths"));
     }
     let id = watches.next.fetch_add(1, Ordering::Relaxed) + 1;
-    let stop = Arc::new(WatchStop::default());
-    live.insert(id, Arc::clone(&stop));
-    drop(live);
-    let started = ctx.spawn_thread("fs-watch", move |ctx| {
-        if stop.is_stopped() || !ctx.alive() {
-            return;
+    let ctx = Arc::downgrade(ctx);
+    let watcher = watch_path(path, move |changed, kind| {
+        if let Some(ctx) = ctx.upgrade() {
+            ctx.emit(
+                MODULE,
+                "changed",
+                &json!({ "id": id, "path": changed.to_string_lossy(), "kind": kind }),
+            );
         }
-        let mut before = snapshot(&path);
-        while !stop.is_stopped() && ctx.alive() {
-            if stop.wait_interval(WATCH_EVERY) || !ctx.alive() {
-                break;
-            }
-            let after = snapshot(&path);
-            if stop.is_stopped() || !ctx.alive() {
-                break;
-            }
-            for (changed, kind) in changes(&before, &after) {
-                if stop.is_stopped() || !ctx.alive() {
-                    return;
-                }
-                ctx.emit(
-                    MODULE,
-                    "changed",
-                    &json!({ "id": id, "path": changed.to_string_lossy(), "kind": kind }),
-                );
-            }
-            before = after;
-        }
-    });
-    if !started {
-        watches.live.lock().remove(&id);
-        return Err(STOPPED.into());
-    }
+    })?;
+    live.insert(id, watcher);
     Ok(json!(id))
 }
 
@@ -289,8 +297,9 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
     {
         let watches = Arc::clone(&watches);
         ctx.teardown.on_close(Box::new(move || {
-            for (_, stop) in std::mem::take(&mut *watches.live.lock()) {
-                stop.signal();
+            let live = std::mem::take(&mut *watches.live.lock());
+            for watcher in live.into_values() {
+                watcher.stop();
             }
         }));
     }
@@ -461,11 +470,11 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
             Signature::new().param("id", "number").returns("boolean"),
             move |args| {
                 let id = number_arg(&args, 0, "id")?;
-                let stop = unwatch_set.live.lock().remove(&id);
-                if let Some(stop) = stop.as_ref() {
-                    stop.signal();
+                let watcher = unwatch_set.live.lock().remove(&id);
+                if let Some(watcher) = &watcher {
+                    watcher.stop();
                 }
-                Ok(Value::Bool(stop.is_some()))
+                Ok(Value::Bool(watcher.is_some()))
             },
         )
         .event(
@@ -565,17 +574,58 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
-    fn watch_stop_wakes_immediately_when_signaled() {
-        let stop = Arc::new(WatchStop::default());
-        let worker_stop = Arc::clone(&stop);
-        let started = std::time::Instant::now();
-        let handle = std::thread::spawn(move || {
-            assert!(worker_stop.wait_interval(Duration::from_secs(5)));
-        });
-        std::thread::sleep(Duration::from_millis(20));
-        stop.signal();
-        handle.join().unwrap();
-        assert!(started.elapsed() < Duration::from_secs(1));
+    fn changes_during_a_scan_queue_one_trailing_scan() {
+        let (started, scans) = std::sync::mpsc::channel();
+        let (release, resume) = std::sync::mpsc::channel();
+        let resume = Mutex::new(resume);
+        let wait = Duration::from_secs(5);
+        let changed = coalesced(Box::new(move |_| {
+            started.send(()).unwrap();
+            resume.lock().recv_timeout(wait).unwrap();
+        }))
+        .unwrap();
+        changed(Vec::new());
+        scans.recv_timeout(wait).unwrap();
+        for _ in 0..1000 {
+            changed(Vec::new());
+        }
+        release.send(()).unwrap();
+        scans.recv_timeout(wait).unwrap();
+        drop(changed);
+        release.send(()).unwrap();
+        assert_eq!(
+            scans.recv_timeout(wait),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        );
+    }
+
+    #[test]
+    fn native_watch_reports_file_and_directory_changes_and_stops() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("watched");
+        std::fs::write(&file, "before").unwrap();
+        for path in [dir.path(), file.as_path()] {
+            let (send, recv) = std::sync::mpsc::channel();
+            let watcher = watch_path(path.to_owned(), move |changed, kind| {
+                let _ = send.send((changed, kind));
+            })
+            .unwrap();
+            let next = if path == file { "after again" } else { "after" };
+            std::fs::write(&file, next).unwrap();
+            let until = std::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                let (changed, kind) = recv
+                    .recv_timeout(until.saturating_duration_since(std::time::Instant::now()))
+                    .unwrap();
+                if changed == file {
+                    assert_eq!(kind, "modified");
+                    break;
+                }
+            }
+            watcher.stop();
+            assert!(!watcher.watching());
+        }
     }
 }

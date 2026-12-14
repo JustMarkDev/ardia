@@ -17,6 +17,26 @@ static APP_ACTIVE: AtomicU8 = AtomicU8::new(UNKNOWN);
 static ASLEEP: AtomicBool = AtomicBool::new(false);
 static WAKE_HOOKS: PerScope<Vec<Weak<AppCoordinator>>> = PerScope::new();
 
+impl AppCoordinator {
+    pub fn on_system_wake(self: &Arc<Self>) {
+        if self.is_shutting_down() {
+            return;
+        }
+        if let Some(clean_up) = self.auto_clean_up.get() {
+            clean_up.on_system_wake();
+        }
+        crate::gpu_access::on_system_wake(self);
+        let _ = self.ensure_control_socket();
+        let scope = self.control_socket_scope();
+        self.post(move |coordinator| {
+            scope.run(|| {
+                coordinator.reconcile_control_status();
+                coordinator.wake_user_scripts();
+            });
+        });
+    }
+}
+
 pub fn register_wake(coordinator: &Arc<AppCoordinator>) {
     WAKE_HOOKS.with(|hooks| {
         hooks.retain(|weak| weak.strong_count() > 0);

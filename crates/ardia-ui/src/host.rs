@@ -315,6 +315,7 @@ pub trait UiHost: Send + Sync + 'static {
         self.open_utility_window(UtilityWindowKind::Onboarding);
     }
     fn request_window_close(&self, window_id: WindowId);
+    fn note_usable_window(&self) {}
     fn register_gpui_window(&self, window_id: WindowId, handle: AnyWindowHandle);
     fn unregister_gpui_window(&self, window_id: WindowId);
     fn raise_window(&self, _window_id: WindowId) {}

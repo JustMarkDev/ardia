@@ -641,6 +641,7 @@ pub struct AppCoordinator {
     pub(crate) store: Arc<BrowserStore>,
     backend: EngineBackend,
     pub(crate) config: CoordinatorConfig,
+    pub(crate) auto_clean_up: OnceLock<crate::auto_clean_up::AutoCleanUp>,
     pub(crate) web_notifier: OnceLock<Arc<dyn crate::notifications::Notifier>>,
     side: MainThread<RefCell<EngineSide>>,
     pub(crate) bridge: ardia_profile::strict::Mutex<Bridge>,
@@ -758,6 +759,7 @@ impl AppCoordinator {
             store,
             backend,
             config,
+            auto_clean_up: OnceLock::new(),
             web_notifier: OnceLock::new(),
             side: MainThread::new(RefCell::new(EngineSide {
                 engine,
@@ -1264,20 +1266,6 @@ impl AppCoordinator {
             return;
         }
         let _ = self.ensure_control_socket();
-    }
-
-    pub fn on_system_wake(self: &Arc<Self>) {
-        if self.is_shutting_down() {
-            return;
-        }
-        let _ = self.ensure_control_socket();
-        let scope = self.control_socket_scope();
-        self.post(move |coordinator| {
-            scope.run(|| {
-                coordinator.reconcile_control_status();
-                coordinator.wake_user_scripts();
-            });
-        });
     }
 
     #[cfg(any(unix, windows))]
@@ -6451,6 +6439,10 @@ impl UiHost for AppCoordinator {
         }
         self.with_engine_tab(&tab_id, "focus", |engine, id| engine.focus(id));
         None
+    }
+
+    fn note_usable_window(&self) {
+        crate::telemetry_events::launch_mark_arrived();
     }
 
     fn register_gpui_window(&self, window_id: WindowId, handle: AnyWindowHandle) {

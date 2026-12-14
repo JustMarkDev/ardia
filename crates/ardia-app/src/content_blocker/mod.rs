@@ -39,7 +39,7 @@ pub const RETRY_AFTER: Duration = Duration::from_millis(250);
 pub const PAGE_IDLE: Duration = Duration::from_secs(10);
 pub const SETTLE_AFTER_LAUNCH: Duration = Duration::from_millis(1500);
 pub const INHERIT_FOR: Duration = Duration::from_secs(180);
-pub const LAUNCH_READ_FOR: Duration = Duration::from_secs(180);
+pub const LAUNCH_READ_FOR: Duration = Duration::from_secs(16);
 pub const LAUNCH_READ_LONGEST_WAIT: Duration = Duration::from_secs(8);
 pub const PAGE_LOAD_LIMIT: Duration = Duration::from_secs(10);
 
@@ -77,6 +77,7 @@ pub struct BlockerBook {
     fail_next: bool,
     idle_after: Option<Duration>,
     menu_point: Option<menu_pick::MenuPoint>,
+    launch_deadline: Option<Instant>,
     launch_reading: bool,
     launch_read_due: Option<Instant>,
     inheriting: HashMap<EngineProfileId, Option<Instant>>,
@@ -296,12 +297,18 @@ async fn page_loaded(
     me: &Weak<AppCoordinator>,
     tab: EngineTabId,
     origin: &str,
+    launch_deadline: Option<Instant>,
 ) -> Result<(), String> {
     let started = Instant::now();
     loop {
-        if tab_on(&*upgrade(me)?, tab, origin)? {
+        let coordinator = upgrade(me)?;
+        if launch_deadline.is_some_and(|end| coordinator.clock_now() >= end) {
+            return Err("the launch read timed out".into());
+        }
+        if tab_on(&coordinator, tab, origin)? {
             return Ok(());
         }
+        drop(coordinator);
         if started.elapsed() > PAGE_LOAD_LIMIT {
             return Err("the extension page didn't load".into());
         }
@@ -570,7 +577,7 @@ impl AppCoordinator {
         expression: String,
         loads_profile: bool,
     ) -> impl std::future::Future<Output = Result<Value, String>> + 'static {
-        self.blocker_call_with_submission(profile, expression, loads_profile, None)
+        self.blocker_call_with_submission(profile, expression, loads_profile, None, None)
     }
 
     fn blocker_call_with_submission(
@@ -579,6 +586,7 @@ impl AppCoordinator {
         expression: String,
         loads_profile: bool,
         submitted: Option<Arc<AtomicBool>>,
+        launch_deadline: Option<Instant>,
     ) -> impl std::future::Future<Output = Result<Value, String>> + 'static {
         let me = self.weak();
         let lock = self.bridge.lock().blocker.lock_for(profile);
@@ -587,7 +595,7 @@ impl AppCoordinator {
             .and_then(|_| crate::request_ticket::current());
         async move {
             let _turn = lock.lock().await;
-            let deadline = upgrade(&me)?.clock_now() + OP_SECONDS;
+            let deadline = launch_deadline.unwrap_or(upgrade(&me)?.clock_now() + OP_SECONDS);
             let mut attempts = ATTEMPTS;
             let mut held: Option<crate::hidden_windows::HiddenReservation> = None;
             let outcome = loop {
@@ -615,6 +623,9 @@ impl AppCoordinator {
                     Err(error) => break Err(error),
                 };
                 let coordinator = upgrade(&me)?;
+                if coordinator.clock_now() >= deadline {
+                    break Err("the call timed out".to_owned());
+                }
                 let origin = scripts::origin_of(&extension);
                 if held
                     .as_ref()
@@ -660,7 +671,7 @@ impl AppCoordinator {
                     }
                 };
                 drop(coordinator);
-                let attempt = match page_loaded(&me, tab, &origin).await {
+                let attempt = match page_loaded(&me, tab, &origin, launch_deadline).await {
                     Ok(()) => {
                         let coordinator = upgrade(&me)?;
                         if let Err(problem) = crate::request_ticket::check_write(ticket.as_ref()) {
@@ -766,6 +777,14 @@ impl AppCoordinator {
         }
         let is_default = self.blocker_default_profile() == Some(id);
         let launching = !self.bridge.lock().blocker.default_settled;
+        if is_default && launching {
+            let deadline = self.clock_now() + LAUNCH_READ_FOR;
+            self.bridge
+                .lock()
+                .blocker
+                .launch_deadline
+                .get_or_insert(deadline);
+        }
         let hold = !is_default && !launching;
         match self.blocker_load(id) {
             BlockerLoad::Done(loaded) => {
@@ -826,7 +845,8 @@ impl AppCoordinator {
             return;
         }
         let me = self.weak();
-        let warm = self.blocker_call(id, "null".into(), true);
+        let deadline = self.bridge.lock().blocker.launch_deadline;
+        let warm = self.blocker_call_with_submission(id, "null".into(), true, None, deadline);
         self.spawn(async move {
             let _ = delay(SETTLE_AFTER_LAUNCH).await;
             let _ = warm.await;
@@ -989,7 +1009,7 @@ impl AppCoordinator {
                 self.close_blocker_window(default);
             }
         }
-        if let Some(read) = self.read_content_blocker() {
+        if let Some(read) = self.read_content_blocker(None) {
             self.spawn(async move {
                 read.await;
             });
@@ -999,17 +1019,24 @@ impl AppCoordinator {
     fn read_content_blocker_at_launch(&self) {
         let me = self.weak();
         let clock = self.clock();
-        self.bridge.lock().blocker.launch_reading = true;
+        let deadline = {
+            let mut bridge = self.bridge.lock();
+            bridge.blocker.launch_reading = true;
+            bridge
+                .blocker
+                .launch_deadline
+                .take()
+                .unwrap_or_else(|| clock.now() + LAUNCH_READ_FOR)
+        };
         let reading = LaunchReading(me.clone());
         self.spawn(async move {
             let _reading = reading;
-            let started = clock.now();
             for attempt in 0.. {
                 if attempt > 0 {
-                    if clock.now().saturating_duration_since(started) >= LAUNCH_READ_FOR {
+                    let due = clock.now() + slow_start_wait(attempt - 1);
+                    if due >= deadline {
                         break;
                     }
-                    let due = clock.now() + slow_start_wait(attempt - 1);
                     if let Some(me) = me.upgrade() {
                         me.bridge.lock().blocker.launch_read_due = Some(due);
                     }
@@ -1038,7 +1065,10 @@ impl AppCoordinator {
                     }
                     ardia_telemetry::counts::count("content_blocker_launch_read_retried");
                 }
-                let Some(read) = coordinator.read_content_blocker() else {
+                if clock.now() >= deadline {
+                    break;
+                }
+                let Some(read) = coordinator.read_content_blocker(Some(deadline)) else {
                     return;
                 };
                 drop(coordinator);
@@ -1050,16 +1080,32 @@ impl AppCoordinator {
         });
     }
 
-    fn read_content_blocker(&self) -> Option<impl std::future::Future<Output = bool> + 'static> {
+    fn read_content_blocker(
+        &self,
+        deadline: Option<Instant>,
+    ) -> Option<impl std::future::Future<Output = bool> + 'static> {
         let default = self.blocker_default_profile()?;
         let version = bundled_version(self.blocker_extension().as_deref());
-        let read = self.blocker_call(default, scripts::STATE.into(), true);
+        let user_filters =
+            scripts::with_hiding_rules(crate::webkit::content_rules::user_filters::READ_SCRIPT);
+        let state = if deadline.is_some() {
+            format!(
+                "Promise.all([{}, {user_filters}]).then(([state, text]) => ({{ ...state, userFilters: text }}))",
+                scripts::STATE
+            )
+        } else {
+            scripts::STATE.into()
+        };
+        let read = self.blocker_call_with_submission(default, state, true, None, deadline);
         let me = self.weak();
         Some(async move {
             let view = match read.await {
                 Ok(read) => match parse_state(&read, version.clone()) {
                     Some(view) => {
                         crate::webkit::content_rules::settings_changed(webkit_settings(&view));
+                        if let Some(text) = read.get("userFilters").and_then(Value::as_str) {
+                            crate::webkit::content_rules::user_filters_text(text.to_owned());
+                        }
                         view
                     }
                     None => unavailable(version, "unavailable".into()),
@@ -1072,15 +1118,8 @@ impl AppCoordinator {
                 if changed {
                     me.signal.emit(HostTopics::SITE);
                 }
-                answered.then(|| {
-                    me.blocker_call(
-                        default,
-                        scripts::with_hiding_rules(
-                            crate::webkit::content_rules::user_filters::READ_SCRIPT,
-                        ),
-                        true,
-                    )
-                })
+                (answered && deadline.is_none())
+                    .then(|| me.blocker_call(default, user_filters, true))
             } else {
                 None
             };
@@ -1142,8 +1181,13 @@ impl AppCoordinator {
             return reply;
         };
         let submitted = Arc::new(AtomicBool::new(false));
-        let call =
-            self.blocker_call_with_submission(default, expression, true, Some(submitted.clone()));
+        let call = self.blocker_call_with_submission(
+            default,
+            expression,
+            true,
+            Some(submitted.clone()),
+            None,
+        );
         let adds_list = matches!(command, ContentBlockerCommand::AddList(_));
         let removes_list = matches!(command, ContentBlockerCommand::RemoveList(_));
         let me = self.weak();

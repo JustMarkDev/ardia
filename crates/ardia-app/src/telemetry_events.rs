@@ -18,7 +18,9 @@ const HOUR_MS: i64 = 60 * MINUTE_MS;
 const DAY_MS: i64 = 24 * HOUR_MS;
 const FIRST_MEMORY_SAMPLE: Duration = Duration::from_secs(10 * 60);
 const LAUNCH_SETTLE: Duration = Duration::from_secs(3);
-const LAUNCH_RETRY: Duration = Duration::from_secs(1);
+const LAUNCH_LIMIT: Duration =
+    Duration::from_millis(crate::launch_journey::LAUNCH_GIVE_UP_MS as u64);
+static PENDING_LAUNCH: Mutex<Option<Consent>> = Mutex::new(None);
 const MAX_PAGE_PROCESS_EVENTS: u32 = 30;
 const GONE_REASONS: [&str; 7] = [
     "abnormal",
@@ -167,8 +169,17 @@ pub fn mark_first_window() {
     }
     if first && let Some(client) = ardia_telemetry::client() {
         let consent = crate::counted::token();
+        let hidden = coordinator().is_some_and(|c| c.config().background);
+        let started = std::time::Instant::now();
+        let fallback = AtomicBool::new(false);
         client.rescheduling(LAUNCH_SETTLE, move || {
-            (!send_launch(consent.as_ref())).then_some(LAUNCH_RETRY)
+            let last = fallback.swap(true, Ordering::Relaxed);
+            if !last && !hidden {
+                *PENDING_LAUNCH.lock() = consent.clone();
+            }
+            launch_step(hidden, last, started.elapsed(), |force| {
+                try_send_launch(consent.as_ref(), force)
+            })
         });
     }
 }
@@ -743,12 +754,35 @@ fn coordinator() -> Option<Arc<AppCoordinator>> {
     COORDINATOR.lock().as_ref().and_then(Weak::upgrade)
 }
 
-fn send_launch(consent: Option<&Consent>) -> bool {
+fn launch_step(
+    hidden: bool,
+    fallback: bool,
+    elapsed: Duration,
+    send: impl FnOnce(bool) -> bool,
+) -> Option<Duration> {
+    let force = hidden || fallback || elapsed >= LAUNCH_LIMIT;
+    let sent = send(force);
+    (!sent && !force).then(|| LAUNCH_LIMIT - elapsed)
+}
+
+pub(crate) fn launch_mark_arrived() {
+    let Some(consent) = PENDING_LAUNCH.lock().clone() else {
+        return;
+    };
+    if let Some(client) = ardia_telemetry::client() {
+        client.every(Duration::ZERO, None, move || {
+            try_send_launch(Some(&consent), false);
+        });
+    }
+}
+
+fn try_send_launch(consent: Option<&Consent>, force: bool) -> bool {
     if LAUNCH_SENT.load(Ordering::Relaxed) {
         return true;
     }
     if !still_valid(consent) {
         LAUNCH_SENT.store(true, Ordering::Relaxed);
+        PENDING_LAUNCH.lock().take();
         crate::launch_journey::end();
         return true;
     }
@@ -763,13 +797,22 @@ fn send_launch(consent: Option<&Consent>) -> bool {
     let journey = crate::launch_journey::snapshot();
     let content = ardia_ui::launch_frames::content_at();
     let usable = ardia_ui::launch_frames::usable_at();
-    if !crate::launch_journey::settled(&journey, t0, marks.first_window, content, usable, now_ms())
+    if !force
+        && !crate::launch_journey::settled(
+            &journey,
+            t0,
+            marks.first_window,
+            content,
+            usable,
+            now_ms(),
+        )
     {
         return false;
     }
     if LAUNCH_SENT.swap(true, Ordering::Relaxed) {
         return true;
     }
+    PENDING_LAUNCH.lock().take();
     crate::launch_journey::end();
     let Some(session) = client.session_start() else {
         return true;
@@ -889,7 +932,7 @@ fn send_top_apps_at_launch(coordinator: &AppCoordinator) {
 
 pub fn session_ending() {
     if MARKS.lock().first_window.is_some() {
-        send_launch(crate::counted::token().as_ref());
+        try_send_launch(crate::counted::token().as_ref(), false);
     }
 }
 
@@ -1443,6 +1486,22 @@ pub fn start(coordinator: &Arc<AppCoordinator>, unclean: bool) {
 mod tests {
     use super::*;
     use ardia_telemetry::{ClientSession, PreviousSession};
+
+    #[test]
+    fn launch_waits_only_for_marks_or_one_deadline_and_hidden_settles_immediately() {
+        let wait = launch_step(false, false, LAUNCH_SETTLE, |force| force);
+        assert_eq!(wait, Some(Duration::from_secs(27)));
+        assert_eq!(launch_step(false, false, LAUNCH_SETTLE, |_| true), None);
+        for (hidden, last) in [(true, false), (false, true)] {
+            assert_eq!(
+                launch_step(hidden, last, LAUNCH_SETTLE, |force| {
+                    assert!(force);
+                    false
+                }),
+                None
+            );
+        }
+    }
 
     #[test]
     fn a_page_that_crashed_while_sharing_was_off_stays_uncounted_when_sharing_turns_on_before_it_is_handled()

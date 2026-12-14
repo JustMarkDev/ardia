@@ -534,7 +534,7 @@ fn a_stream_accepted_from_the_polling_listener_is_blocking() {
     let _client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let deadline = Instant::now() + WAIT;
     let (stream, peer) = loop {
-        if let Some(accepted) = accept_blocking(&listener) {
+        if let Ok(accepted) = accept_blocking(&listener) {
             break accepted;
         }
         assert!(Instant::now() < deadline, "the listener never accepted");

@@ -155,6 +155,8 @@ impl Drop for HandshakeSlot {
 }
 
 pub struct Bridge {
+    #[cfg(unix)]
+    close: Mutex<Option<std::io::PipeWriter>>,
     shared: Arc<Shared>,
 }
 
@@ -178,14 +180,30 @@ impl Bridge {
             waiting: Mutex::new(BTreeMap::new()),
             events,
         });
+        listener
+            .set_nonblocking(true)
+            .map_err(|error| error.to_string())?;
+        #[cfg(unix)]
+        let (closing, close) = std::io::pipe().map_err(|error| error.to_string())?;
         let accepting = Arc::clone(&shared);
         crate::counted::thread_under(
             &format!("ardia-plugin-bridge-{plugin_id}"),
             crate::counted::token(),
-            move || accept_all(&listener, &accepting),
+            move || {
+                accept_all(
+                    &listener,
+                    &accepting,
+                    #[cfg(unix)]
+                    &closing,
+                )
+            },
         )
         .map_err(|error| error.to_string())?;
-        Ok(Arc::new(Bridge { shared }))
+        Ok(Arc::new(Bridge {
+            shared,
+            #[cfg(unix)]
+            close: Mutex::new(Some(close)),
+        }))
     }
 
     pub fn config(&self) -> BridgeConfig {
@@ -290,6 +308,8 @@ impl Bridge {
         if self.shared.closed.swap(true, Ordering::AcqRel) {
             return self.wait_idle();
         }
+        #[cfg(unix)]
+        self.close.lock().take();
         let clients = std::mem::take(&mut *self.shared.clients.lock());
         for client in clients.values() {
             client.outlet.shut();
@@ -331,15 +351,17 @@ fn workers(shared: &Arc<Shared>) -> usize {
     Arc::strong_count(shared) - 1
 }
 
-fn expire(shared: &Shared) {
+fn expire(shared: &Shared) -> Option<Instant> {
     let now = Instant::now();
-    shared.waiting.lock().retain(|_, (deadline, stream)| {
+    let mut waiting = shared.waiting.lock();
+    waiting.retain(|_, (deadline, stream)| {
         let open = *deadline > now;
         if !open {
             let _ = stream.shutdown(Shutdown::Both);
         }
         open
     });
+    waiting.values().map(|(deadline, _)| *deadline).min()
 }
 
 fn evict_oldest(waiting: &mut BTreeMap<u64, (Instant, TcpStream)>) {
@@ -349,19 +371,46 @@ fn evict_oldest(waiting: &mut BTreeMap<u64, (Instant, TcpStream)>) {
     }
 }
 
-pub(super) fn accept_blocking(listener: &TcpListener) -> Option<(TcpStream, SocketAddr)> {
-    let (stream, peer) = listener.accept().ok()?;
-    stream.set_nonblocking(false).ok()?;
-    Some((stream, peer))
+pub(super) fn accept_blocking(listener: &TcpListener) -> std::io::Result<(TcpStream, SocketAddr)> {
+    let (stream, peer) = listener.accept()?;
+    stream.set_nonblocking(false)?;
+    Ok((stream, peer))
 }
 
-fn accept_all(listener: &TcpListener, shared: &Arc<Shared>) {
-    let _ = listener.set_nonblocking(true);
+#[cfg(unix)]
+#[path = "bridge_poll.rs"]
+mod readiness;
+
+fn accept_all(
+    listener: &TcpListener,
+    shared: &Arc<Shared>,
+    #[cfg(unix)] closing: &std::io::PipeReader,
+) {
     while !shared.closed.load(Ordering::Acquire) {
-        expire(shared);
-        let Some((stream, peer)) = accept_blocking(listener) else {
-            std::thread::sleep(ACCEPT_WAIT);
-            continue;
+        let deadline = expire(shared);
+        let (stream, peer) = match accept_blocking(listener) {
+            Ok(connection) => connection,
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(_error) => {
+                #[cfg(unix)]
+                if _error.kind() == ErrorKind::WouldBlock {
+                    match readiness::wait_for_accept(listener, closing, deadline) {
+                        Ok(true) => continue,
+                        Ok(false) => break,
+                        Err(error) if readiness::temporary(&error) => {}
+                        Err(_) => break,
+                    }
+                }
+                let wait = deadline.map_or(ACCEPT_WAIT, |at| {
+                    at.saturating_duration_since(Instant::now())
+                        .min(ACCEPT_WAIT)
+                });
+                let mut count = shared.handshakes.lock();
+                if !shared.closed.load(Ordering::Acquire) {
+                    shared.handshake_freed.wait_for(&mut count, wait);
+                }
+                continue;
+            }
         };
         if shared.closed.load(Ordering::Acquire) {
             break;
@@ -383,6 +432,9 @@ fn accept_all(listener: &TcpListener, shared: &Arc<Shared>) {
         let id = shared.next.fetch_add(1, Ordering::AcqRel);
         {
             let mut waiting = shared.waiting.lock();
+            if shared.closed.load(Ordering::Acquire) {
+                return;
+            }
             if waiting.len() >= MAX_WAITING {
                 evict_oldest(&mut waiting);
             }

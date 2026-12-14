@@ -668,7 +668,7 @@ pub fn hosted_coordinator(
                 config.scratch,
                 owner_writes.has_saved_session,
             );
-            let mut kept: Vec<Box<dyn std::any::Any>> = vec![
+            let kept: Vec<Box<dyn std::any::Any>> = vec![
                 Box::new(crate::telemetry::watch_store(&store)),
                 Box::new(crate::telemetry_snapshot::start(&store, &config.data_dir)),
             ];
@@ -676,7 +676,7 @@ pub fn hosted_coordinator(
             crate::telemetry::started(&coordinator);
             #[cfg(target_os = "macos")]
             crate::gpu_access::start(&coordinator, &config);
-            kept.push(Box::new(crate::auto_clean_up::start(&store)));
+            crate::auto_clean_up::start(&coordinator);
             owner_writes.run(&coordinator);
             coordinator.start_plugins(&config.data_dir, config.scratch);
             coordinator.start_user_scripts(&config.data_dir);
@@ -740,7 +740,7 @@ fn run_standalone(
     owner_writes.run(&coordinator);
     engine.set_policy(Arc::new(AppPolicy::new(coordinator.weak(), Vec::new())));
     crate::telemetry::started(&coordinator);
-    let _clean_up = crate::auto_clean_up::start(coordinator.store());
+    crate::auto_clean_up::start(&coordinator);
     ardia_telemetry::counts::add("launch_command_line_links", config.open_urls.len() as u64);
     coordinator.queue_urls(config.open_urls.clone());
     coordinator.start_plugins(&config.data_dir, config.scratch);

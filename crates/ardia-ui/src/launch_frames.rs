@@ -44,23 +44,28 @@ pub fn watch_journey_frames(window: &Window) {
         .detach();
 }
 
-pub fn watch_first_window(window: &Window) {
+pub fn watch_first_window(window: &Window, host: std::sync::Weak<dyn crate::host::UiHost>) {
     if WATCHING.swap(true, Ordering::AcqRel) {
         return;
     }
     window
-        .on_frame_presented(|_, _, cx| {
+        .on_frame_presented(move |_, _, cx| {
             if !note_content(now_ms()) {
                 return;
             }
             let painted = Instant::now();
+            let host = host.clone();
             cx.spawn(async move |cx| {
                 loop {
                     let asked = Instant::now();
                     cx.background_executor().timer(Duration::ZERO).await;
                     let answered = cx.update(|_| Instant::now());
                     if answered_in_time(answered - asked, answered - painted) {
-                        note_usable(now_ms());
+                        if note_usable(now_ms())
+                            && let Some(host) = host.upgrade()
+                        {
+                            host.note_usable_window();
+                        }
                         return;
                     }
                 }

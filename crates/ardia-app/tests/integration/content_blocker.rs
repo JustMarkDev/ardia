@@ -239,6 +239,10 @@ impl SlowLaunch {
                 return Ok(Some(json!({"value": Value::Null})));
             }
             let read = counted.fetch_add(1, Ordering::SeqCst) + 1;
+            if read == 1 {
+                assert!(code.contains("selectedFilterLists.includes(ublock.userFiltersPath)"));
+                assert!(code.contains("userFilters: text"));
+            }
             let asleep = wakes.lock().is_some_and(|at| *clock.lock() < at);
             if read < threshold.load(Ordering::SeqCst) || asleep {
                 return Ok(Some(
@@ -385,31 +389,30 @@ fn settings_shows_a_blocker_that_answers_only_after_the_launch_read_timed_out() 
 }
 
 #[test]
-fn a_blocker_that_wakes_after_a_rosetta_cold_start_reaches_settings_from_the_launch_read() {
+fn waking_past_the_launch_deadline_skips_a_queued_read() {
+    let launch = SlowLaunch::start(usize::MAX);
+    launch.wait_for_failed_read(1);
+    assert!(launch.wait_for_next_launch_read().is_some());
+    launch.advance(Duration::from_secs(30));
+    launch.wait_for_launch_read_to_end();
+    assert_eq!(launch.reads(), 1);
+}
+
+#[test]
+fn settings_recovers_a_slow_blocker_after_background_reads_have_stopped() {
     let launch = SlowLaunch::start(0);
     launch.wakes_after(Duration::from_secs(60));
     let timeline = launch.run_launch_read();
-    let reads: Vec<String> = timeline
-        .iter()
-        .map(|(at, ready)| {
-            format!(
-                "{}s:{}",
-                at.as_secs(),
-                if *ready { "ready" } else { "unavailable" }
-            )
-        })
-        .collect();
-    eprintln!("launch read timeline: {}", reads.join(" "));
-    let (last, ready) = *timeline.last().expect("read at least once");
     assert!(
-        ready,
-        "the launch read gave up at {}s with uBlock Origin ready at 60s: {reads:?}",
-        last.as_secs()
+        timeline
+            .iter()
+            .all(|(at, ready)| *at < LAUNCH_READ_FOR && !ready)
     );
-    assert!(
-        last >= Duration::from_secs(60) && last <= Duration::from_secs(68),
-        "{reads:?}"
-    );
+    launch.wait_for_launch_read_to_end();
+    launch.advance(Duration::from_secs(60));
+    assert_eq!(launch.reads(), timeline.len());
+    launch.app.refresh_content_blocker();
+    launch.wait_until_ready();
     assert!(launch.settings_available());
     assert_eq!(
         launch.features_status()["adBlocker"]["settingsAvailable"],
@@ -424,16 +427,16 @@ fn the_launch_read_stops_asking_a_blocker_that_never_answers() {
     let timeline = launch.run_launch_read();
     let (last, ready) = *timeline.last().expect("read at least once");
     assert!(!ready);
-    assert!(last >= LAUNCH_READ_FOR, "gave up at {}s", last.as_secs());
+    assert!(last < LAUNCH_READ_FOR);
     assert!(
-        last < LAUNCH_READ_FOR + LAUNCH_READ_LONGEST_WAIT,
+        last + LAUNCH_READ_LONGEST_WAIT >= LAUNCH_READ_FOR,
         "gave up at {}s",
         last.as_secs()
     );
     launch.wait_for_launch_read_to_end();
     let reads = launch.reads();
     assert_eq!(reads, timeline.len());
-    assert!(reads <= 30, "{reads} reads in {}s", last.as_secs());
+    assert!(reads <= 5, "{reads} reads in {}s", last.as_secs());
     assert_eq!(
         launch.features_status()["adBlocker"]["error"],
         "unavailable"

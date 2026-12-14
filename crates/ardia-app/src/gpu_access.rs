@@ -17,9 +17,51 @@ pub const OFF_BODY: &str = "Pages and video now draw on the CPU and use more pow
 pub const RELAUNCH_ASK: &str = "Relaunch Ardia to turn it back on.";
 pub const REOPEN_ASK: &str = "Quit and reopen Ardia to turn it back on.";
 pub const ICON: &str = "exclamationmark.triangle";
-pub const CHECK_EVERY: Duration = Duration::from_secs(60);
+const SETTLE: Duration = Duration::from_secs(5);
+const RETRY: Duration = Duration::from_secs(60);
 pub const REOPEN_NOTICE_MS: i64 = 15_000;
 pub const OPEN: &str = "/usr/bin/open";
+
+fn next_retry(previous: Duration) -> Duration {
+    match previous.as_secs() {
+        0..60 => RETRY,
+        60..300 => Duration::from_secs(300),
+        _ => Duration::from_secs(900),
+    }
+}
+
+#[cfg(target_os = "macos")]
+struct ExitWatch(dispatch2::DispatchRetained<dispatch2::DispatchSource>);
+
+#[cfg(target_os = "macos")]
+impl ExitWatch {
+    fn new(pid: i32, exited: impl Fn() + Send + Sync + 'static) -> Self {
+        use block2::RcBlock;
+        use dispatch2::{
+            _dispatch_source_type_proc, DispatchObject, DispatchSource,
+            dispatch_source_proc_flags_t,
+        };
+        let callback = RcBlock::new(exited);
+        unsafe {
+            let source = DispatchSource::new(
+                (&raw const _dispatch_source_type_proc).cast_mut(),
+                pid as usize,
+                dispatch_source_proc_flags_t::DISPATCH_PROC_EXIT.0 as usize,
+                None,
+            );
+            source.set_event_handler_with_block(RcBlock::as_ptr(&callback));
+            source.activate();
+            Self(source)
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for ExitWatch {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
 
 const WAIT_FOR_EXIT_THEN_RUN: &str = "/bin/cat >/dev/null; exec \"$@\"";
 
@@ -292,6 +334,9 @@ pub struct GpuAccess {
     pub target: Option<RelaunchTarget>,
     pub enabled: bool,
     pub watching: bool,
+    generation: u64,
+    #[cfg(target_os = "macos")]
+    exit: Option<ExitWatch>,
 }
 
 pub fn relaunch(target: &RelaunchTarget) {
@@ -436,20 +481,37 @@ fn notice_toast(can_relaunch: bool, reading: GpuReading) -> Toast {
     )
 }
 
-fn check(app: &AppCoordinator) -> bool {
+enum Check {
+    Stop,
+    Retry,
+    Notice,
+    #[cfg(target_os = "macos")]
+    Hardware(i32),
+}
+
+fn check(app: &AppCoordinator) -> Check {
     let notice = app.bridge.lock().gpu_access.notice.clone();
     let fallback = match notice {
-        Notice::Answered => return false,
-        Notice::Unseen => match fallback_of(&crate::child_cpu::gpu_commands()) {
-            Some(reading) => Some(reading),
-            None => return true,
-        },
+        Notice::Answered => return Check::Stop,
+        Notice::Unseen => {
+            let Some((_pid, reading)) = crate::child_cpu::gpu_processes()
+                .into_iter()
+                .find_map(|(pid, args)| reading_of(&args).map(|reading| (pid, reading)))
+            else {
+                return Check::Retry;
+            };
+            #[cfg(target_os = "macos")]
+            if !reading.fell_back() {
+                return Check::Hardware(_pid);
+            }
+            Some(reading)
+        }
         Notice::Shown { .. } => None,
     };
     app.post_under(crate::counted::token(), move |app| {
         show_in_sight(app, fallback);
     });
-    true
+    Check::Notice
 }
 
 pub fn start(app: &Arc<AppCoordinator>, config: &LaunchConfig) {
@@ -473,7 +535,7 @@ pub fn start(app: &Arc<AppCoordinator>, config: &LaunchConfig) {
         }
     };
     if should_watch {
-        watch_later(Arc::downgrade(app));
+        restart_watch(app, None);
     }
 }
 
@@ -503,29 +565,69 @@ pub(crate) fn resume(app: &AppCoordinator) {
         claim_resume(&mut bridge.gpu_access, app.is_shutting_down())
     };
     if should_watch {
-        watch_later(app.weak());
+        restart_watch(app, None);
     }
 }
 
-fn watch_later(me: Weak<AppCoordinator>) {
-    crate::counted::schedule_under("gpu access", CHECK_EVERY, move || {
+pub(crate) fn on_system_wake(app: &AppCoordinator) {
+    restart_watch(app, None);
+}
+
+fn restart_watch(app: &AppCoordinator, expected: Option<u64>) {
+    let generation = {
+        let mut bridge = app.bridge.lock();
+        let gpu = &mut bridge.gpu_access;
+        if !gpu.watching
+            || expected.is_some_and(|generation| generation != gpu.generation)
+            || matches!(gpu.notice, Notice::Answered)
+        {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        gpu.exit.take();
+        gpu.generation += 1;
+        gpu.generation
+    };
+    watch_later(app.weak(), generation, SETTLE);
+}
+
+fn watch_later(me: Weak<AppCoordinator>, generation: u64, delay: Duration) {
+    crate::counted::schedule_under("gpu access", delay, move || {
         let Some(app) = me.upgrade() else {
             return;
         };
-        let checked_keep = !app.is_shutting_down() && {
-            let consent = crate::counted::current_period();
-            ardia_telemetry::counts::counting_under(consent, || check(&app))
-        };
-        let keeps_watching = if checked_keep {
-            true
-        } else {
-            let mut bridge = app.bridge.lock();
-            finish_watch_step(&mut bridge.gpu_access, app.is_shutting_down(), false)
-        };
-        drop(app);
-        if keeps_watching {
-            watch_later(me);
+        if app.bridge.lock().gpu_access.generation != generation {
+            return;
         }
+        let result = if app.is_shutting_down() {
+            Check::Stop
+        } else {
+            ardia_telemetry::counts::counting_under(crate::counted::current_period(), || {
+                check(&app)
+            })
+        };
+        let mut bridge = app.bridge.lock();
+        let gpu = &mut bridge.gpu_access;
+        if gpu.generation != generation
+            || !finish_watch_step(gpu, app.is_shutting_down(), !matches!(result, Check::Stop))
+        {
+            return;
+        }
+        let next = match result {
+            #[cfg(target_os = "macos")]
+            Check::Hardware(pid) => {
+                gpu.exit = Some(ExitWatch::new(pid, move || {
+                    if let Some(app) = me.upgrade() {
+                        restart_watch(&app, Some(generation));
+                    }
+                }));
+                return;
+            }
+            Check::Retry => next_retry(delay),
+            Check::Notice | Check::Stop => RETRY,
+        };
+        drop(bridge);
+        watch_later(me, generation, next);
     });
 }
 
@@ -578,6 +680,32 @@ mod tests {
     }
 
     const EXECUTABLE: &str = "/Applications/Ardia.app/Contents/MacOS/Ardia";
+
+    #[test]
+    fn missing_helper_backs_off_until_a_new_settle() {
+        assert_eq!(SETTLE, Duration::from_secs(5));
+        let mut delay = SETTLE;
+        for seconds in [60, 300, 900, 900] {
+            delay = next_retry(delay);
+            assert_eq!(delay, Duration::from_secs(seconds));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn helper_exit_wakes_the_gpu_check() {
+        let mut child = Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (send, recv) = std::sync::mpsc::channel();
+        let _watch = ExitWatch::new(child.id() as i32, move || {
+            let _ = send.send(());
+        });
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        recv.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
 
     #[test]
     fn the_software_only_gpu_helper_reads_as_a_fallback() {
@@ -1126,6 +1254,7 @@ mod tests {
             target: None,
             enabled: true,
             watching: true,
+            ..Default::default()
         };
         assert!(!claim_resume(&mut gpu, false));
         assert!(finish_watch_step(&mut gpu, false, false));
