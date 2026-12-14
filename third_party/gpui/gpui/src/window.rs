@@ -7799,18 +7799,21 @@ impl Window {
         let accepts_half_floats = self.sprite_atlas.accepts_half_float_images();
         let params = image_atlas_params(&data, frame_index, accepts_half_floats);
         let atlas_key: crate::AtlasKey = params.into();
-        let tile = self
-            .sprite_atlas
-            .get_or_insert_with(atlas_key.clone(), &mut || {
-                let bytes = if accepts_half_floats {
-                    data.as_bytes(frame_index).map(Cow::Borrowed)
-                } else {
-                    data.bgra8_bytes(frame_index)
-                };
-                Ok(Some((
-                    data.size(frame_index),
-                    bytes.expect("It's the caller's job to pass a valid frame index"),
-                )))
+        let tile = data
+            .clone()
+            .with_gpu_upload(|image| {
+                self.sprite_atlas
+                    .get_or_insert_with(atlas_key.clone(), &mut || {
+                        let bytes = if accepts_half_floats {
+                            image.as_bytes(frame_index).map(Cow::Borrowed)
+                        } else {
+                            image.bgra8_bytes(frame_index)
+                        };
+                        Ok(Some((
+                            image.size(frame_index),
+                            bytes.expect("It's the caller's job to pass a valid frame index"),
+                        )))
+                    })
             })?
             .expect("Callback above only returns Some");
         self.record_uploaded_image(&data, atlas_key, tile.texture_id, tile.tile_id);
@@ -15591,5 +15594,96 @@ mod pointer_exit_tests {
             assert!(!hitbox.is_hovered(window));
         })
         .unwrap();
+    }
+
+    #[gpui::test]
+    fn paint_image_enters_gpu_upload_scope_and_releases_cpu_pixels(cx: &mut TestAppContext) {
+        use crate::{AtlasKey, AtlasTile, Corners, DevicePixels, PlatformAtlas, RenderImage, Size};
+        use anyhow::Result;
+        use std::borrow::Cow;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct ScopeAtlas {
+            inner: Arc<dyn PlatformAtlas>,
+            saw_scope: Arc<AtomicBool>,
+        }
+
+        impl PlatformAtlas for ScopeAtlas {
+            fn get_or_insert_with<'a>(
+                &self,
+                key: AtlasKey,
+                build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
+            ) -> Result<Option<AtlasTile>> {
+                if let AtlasKey::Image(params) = &key
+                    && let Some(image) = RenderImage::uploading(params)
+                {
+                    self.saw_scope.store(true, Ordering::SeqCst);
+                    let mut uploaded = None;
+                    let _ = image.release_cpu_pixels_after_upload(params.frame_index, |bytes| {
+                        let copy = bytes.to_vec();
+                        uploaded = Some(copy.clone());
+                        Ok(((), Box::new(move || copy.clone())))
+                    })?;
+                    if let Some(bytes) = uploaded {
+                        let size = image.size(params.frame_index);
+                        return self.inner.get_or_insert_with(key, &mut || {
+                            Ok(Some((size, Cow::Owned(bytes.clone()))))
+                        });
+                    }
+                }
+                self.inner.get_or_insert_with(key, build)
+            }
+
+            fn remove(&self, key: &AtlasKey) {
+                self.inner.remove(key);
+            }
+        }
+
+        let saw_scope = Arc::new(AtomicBool::new(false));
+        let image = Arc::new(RenderImage::new(vec![image::Frame::new(
+            image::RgbaImage::from_pixel(4, 4, image::Rgba([11, 22, 33, 255])),
+        )]));
+        let painted_image = image.clone();
+        let view_window = cx.add_window(|window, _| {
+            window.sprite_atlas = Arc::new(ScopeAtlas {
+                inner: window.sprite_atlas.clone(),
+                saw_scope: saw_scope.clone(),
+            });
+            struct PaintImageView(Arc<RenderImage>);
+            impl Render for PaintImageView {
+                fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                    let image = self.0.clone();
+                    crate::canvas(
+                        |_, _, _| (),
+                        move |bounds, (), window, _| {
+                            window
+                                .paint_image(
+                                    bounds,
+                                    bounds,
+                                    Corners::default(),
+                                    image.clone(),
+                                    0,
+                                    false,
+                                )
+                                .unwrap();
+                        },
+                    )
+                    .size_full()
+                }
+            }
+            PaintImageView(painted_image)
+        });
+        cx.update_window(view_window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+        if cfg!(target_vendor = "apple") {
+            assert!(saw_scope.load(Ordering::SeqCst));
+            assert!(!image.has_cpu_pixels(0));
+        } else {
+            assert!(!saw_scope.load(Ordering::SeqCst));
+            assert!(image.has_cpu_pixels(0));
+        }
     }
 }

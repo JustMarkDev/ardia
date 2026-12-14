@@ -4,7 +4,6 @@
 //! docs/superpowers/specs/2026-09-30-scroll-layers-design.md, §5. The wgpu
 //! renderer's counterpart is `gpui_wgpu`'s `fast::layers`.
 
-pub(crate) mod composite;
 pub(crate) mod raster;
 pub(crate) mod tile_cache;
 

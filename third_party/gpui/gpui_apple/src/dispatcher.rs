@@ -19,6 +19,12 @@ use std::{ffi::c_void, ptr::NonNull, time::Duration};
 
 pub struct AppleDispatcher;
 
+impl Default for AppleDispatcher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AppleDispatcher {
     pub fn new() -> Self {
         Self
