@@ -651,3 +651,132 @@ fn mirrored_split_flip_in_other_window_preserves_local_origins() {
     assert_eq!(w.state.tabs[&b].pin, None);
     assert_eq!(group_id_of(&w, &b), None);
 }
+
+fn split_between_pinned_folders(w: &mut World, win: &WindowId) -> (TabId, GroupId) {
+    let a = open_bg(w, win, "https://a.test/");
+    let b = open_bg(w, win, "https://b.test/");
+    make_folder(w, &[&a], "Work", true, None, None);
+    let folder = make_folder(w, &[&b], "Docs", true, None, None);
+    w.act(Action::SplitTabs {
+        tabs: vec![a, b.clone()],
+        orientation: Orientation::Horizontal,
+    });
+    assert!(!w.state.groups.contains_key(&folder));
+    (b, folder)
+}
+
+#[test]
+fn remote_unsplit_restores_the_local_folder_and_mirrors_it_back() {
+    let mut w = World::new();
+    let w1 = window_at(&mut w, "https://home.test/");
+    let (b, folder) = split_between_pinned_folders(&mut w, &w1);
+    let w2 = window_at(&mut w, "https://other.test/");
+    let remote = w.state.splits.values().find(|s| s.window_id == w2).unwrap();
+    assert!(remote.origins.is_empty());
+    w.act(Action::Unsplit {
+        split: remote.id.clone(),
+    });
+    check_invariants(&w.state);
+    assert!(w.state.splits.is_empty());
+    assert_eq!(group_id_of(&w, &b), Some(folder.clone()));
+    let mirrored = w
+        .state
+        .groups
+        .values()
+        .find(|g| g.window_id == w2 && g.pin_key() == w.state.groups[&folder].pin_key())
+        .unwrap();
+    assert_eq!(mirrored.tab_ids.len(), 1);
+    assert_eq!(
+        w.state.tabs[&mirrored.tab_ids[0]].pin_key(),
+        w.state.tabs[&b].pin_key()
+    );
+}
+
+#[test]
+fn recreated_subfolder_returns_between_its_siblings_in_a_surviving_parent() {
+    let mut w = World::new();
+    let win = window_at(&mut w, "https://home.test/");
+    let x = open_bg(&mut w, &win, "https://x.test/");
+    let b = open_bg(&mut w, &win, "https://b.test/");
+    let y = open_bg(&mut w, &win, "https://y.test/");
+    let a = open_bg(&mut w, &win, "https://a.test/");
+    let root = make_folder(&mut w, &[&x, &b, &y], "Root", true, None, None);
+    let child = make_folder(&mut w, &[&b], "Docs", true, None, None);
+    let order = w.order(&win);
+    assert!(
+        order
+            .windows(3)
+            .any(|ids| ids == [x.clone(), b.clone(), y.clone()])
+    );
+    w.act(Action::DropIntoSplit {
+        tab: b.clone(),
+        anchor: a,
+        side: SplitSide::Right,
+    });
+    assert!(w.state.groups.contains_key(&root));
+    assert!(!w.state.groups.contains_key(&child));
+    w.act(Action::Unsplit {
+        split: split_id_of(&w, &b),
+    });
+    check_invariants(&w.state);
+    assert_eq!(group_id_of(&w, &b), Some(child.clone()));
+    assert_eq!(w.state.groups[&child].parent_id, Some(root));
+    assert_eq!(w.order(&win), order);
+}
+
+#[test]
+fn editing_a_split_panes_pinned_url_survives_unsplit() {
+    let mut w = World::new();
+    let win = window_at(&mut w, "https://home.test/");
+    let (b, folder) = split_between_pinned_folders(&mut w, &win);
+    let edited = "https://edited.test/";
+    w.act(Action::SetPinnedUrl {
+        tab: b.clone(),
+        url: Some(edited.into()),
+    });
+    let split = split_id_of(&w, &b);
+    assert_eq!(
+        w.state.splits[&split].origins[&b].pinned_url.as_deref(),
+        Some(edited)
+    );
+    w.act(Action::Unsplit { split });
+    check_invariants(&w.state);
+    assert_eq!(group_id_of(&w, &b), Some(folder));
+    assert_eq!(w.state.tabs[&b].pinned_url.as_deref(), Some(edited));
+}
+
+#[test]
+fn remote_pin_edit_and_unsplit_reach_the_origin_with_another_mirror_open() {
+    let mut w = World::new();
+    let w1 = window_at(&mut w, "https://home.test/");
+    let (b, folder) = split_between_pinned_folders(&mut w, &w1);
+    let other = window_at(&mut w, "https://other.test/");
+    let editor = window_at(&mut w, "https://editor.test/");
+    let copy = w
+        .order(&editor)
+        .into_iter()
+        .find(|t| w.state.tabs[t].pin_key() == w.state.tabs[&b].pin_key())
+        .unwrap();
+    let edited = "https://edited.test/";
+    w.act(Action::SetPinnedUrl {
+        tab: copy.clone(),
+        url: Some(edited.into()),
+    });
+    w.act(Action::Unsplit {
+        split: split_id_of(&w, &copy),
+    });
+    check_invariants(&w.state);
+    assert_eq!(group_id_of(&w, &b), Some(folder.clone()));
+    for window in [w1, other, editor] {
+        let docs = w
+            .state
+            .groups
+            .values()
+            .find(|g| g.window_id == window && g.pin_key() == w.state.groups[&folder].pin_key())
+            .unwrap();
+        assert_eq!(
+            w.state.tabs[&docs.tab_ids[0]].pinned_url.as_deref(),
+            Some(edited)
+        );
+    }
+}

@@ -992,6 +992,7 @@ impl Tx<'_> {
         if let Some(t) = self.tab_mut(id) {
             t.pinned_url = Some(next.clone());
         }
+        self.update_pane_origin_url(id, &next);
         if moves {
             self.navigate(id, &next)?;
         }

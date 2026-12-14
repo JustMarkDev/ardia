@@ -2,7 +2,7 @@ use crate::groups::{GroupColor, MAX_GROUP_DEPTH, TabGroup};
 use crate::ids::{GroupId, SplitId, TabId, is_own_id};
 use crate::json;
 use crate::model::{Millis, TabPin};
-use crate::splits::SplitView;
+use crate::splits::{SplitSlot, SplitView};
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -175,11 +175,29 @@ pub(crate) fn deserialize_origins<'de, D: Deserializer<'de>>(
     Ok(out)
 }
 
-pub(crate) fn mirror_split(
-    view: &crate::splits::SplitView,
-    slots: Vec<crate::splits::SplitSlot>,
-) -> crate::splits::SplitView {
-    crate::splits::SplitView::new(
+pub(crate) fn map_slot_ids(slots: &[SplitSlot], f: impl Fn(&TabId) -> TabId) -> Vec<SplitSlot> {
+    slots
+        .iter()
+        .map(|slot| match slot {
+            SplitSlot::Pane { size, tab_id } => SplitSlot::Pane {
+                size: *size,
+                tab_id: f(tab_id),
+            },
+            SplitSlot::Stack {
+                size,
+                stack,
+                stack_sizes,
+            } => SplitSlot::Stack {
+                size: *size,
+                stack: [f(&stack[0]), f(&stack[1])],
+                stack_sizes: *stack_sizes,
+            },
+        })
+        .collect()
+}
+
+pub(crate) fn mirror_split(view: &SplitView, slots: Vec<SplitSlot>) -> SplitView {
+    SplitView::new(
         view.id.clone(),
         view.window_id.clone(),
         view.orientation,

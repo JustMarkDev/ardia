@@ -1,6 +1,9 @@
 use super::*;
 use crate::omnibox::url::same_page;
-use crate::{split_origins::mirror_split, splits::SplitSlot};
+use crate::{
+    split_origins::{PaneOrigins, map_slot_ids, mirror_split},
+    splits::SplitSlot,
+};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug)]
@@ -26,27 +29,6 @@ pub(crate) struct Section {
 
 fn is_tile(t: &Tab) -> bool {
     t.pin.as_ref().is_some_and(TabPin::is_tile)
-}
-
-fn map_slot_ids(slots: &[SplitSlot], f: impl Fn(&TabId) -> TabId) -> Vec<SplitSlot> {
-    slots
-        .iter()
-        .map(|slot| match slot {
-            SplitSlot::Pane { size, tab_id } => SplitSlot::Pane {
-                size: *size,
-                tab_id: f(tab_id),
-            },
-            SplitSlot::Stack {
-                size,
-                stack,
-                stack_sizes,
-            } => SplitSlot::Stack {
-                size: *size,
-                stack: [f(&stack[0]), f(&stack[1])],
-                stack_sizes: *stack_sizes,
-            },
-        })
-        .collect()
 }
 
 fn stack_at(v: &SplitView) -> Option<usize> {
@@ -866,9 +848,14 @@ impl Tx<'_> {
         id
     }
 
-    pub(super) fn conform(&mut self, window: &WindowId, profile: &ProfileId, spec: &Section) {
+    pub(super) fn conform(
+        &mut self,
+        window: &WindowId,
+        profile: &ProfileId,
+        spec: &Section,
+    ) -> PaneOrigins {
         let Some(w) = self.s.windows.get(window).cloned() else {
-            return;
+            return PaneOrigins::new();
         };
         let cur = section_of(self.s, &w, profile);
         let mine: Vec<Arc<Tab>> = cur.items.iter().map(|i| Arc::clone(&i.tab)).collect();
@@ -918,6 +905,11 @@ impl Tx<'_> {
                         .filter(|u| !u.is_empty())
                         .or_else(|| tile.then(|| src.url.clone()))
                         .filter(|u| !u.is_empty());
+                    if let Some(home) = pinned_url.as_deref()
+                        && t.pinned_url != pinned_url
+                    {
+                        self.update_pane_origin_url(&t.id, home);
+                    }
                     let target = if tile {
                         Some(pin_home(src).to_owned())
                     } else {
@@ -1085,6 +1077,7 @@ impl Tx<'_> {
         ids.extend(demoted.iter().cloned());
         ids.extend(current.into_iter().filter(|id| !section.contains(id)));
         ids.extend(gone.iter().cloned());
+        let mut restores = PaneOrigins::new();
         if let Some(want) = &spec.splits {
             let pane_of: HashMap<TabId, TabId> = order
                 .iter()
@@ -1092,7 +1085,7 @@ impl Tx<'_> {
                 .filter(|(i, _)| !is_tile(&i.tab))
                 .map(|(i, id)| (TabId::new(i.tab.pin_key()), id.clone()))
                 .collect();
-            ids = self.conform_splits(window, want, &pane_of, ids);
+            (ids, restores) = self.conform_splits(window, want, &pane_of, ids);
         }
         if let Some(win) = self.window_mut(window) {
             win.tab_ids = ids;
@@ -1102,6 +1095,7 @@ impl Tx<'_> {
             self.remove_tabs(&gone, false);
             self.reorder_window(window);
         }
+        restores
     }
 
     fn conform_splits(
@@ -1110,7 +1104,7 @@ impl Tx<'_> {
         want: &[SplitView],
         pane_of: &HashMap<TabId, TabId>,
         mut ids: Vec<TabId>,
-    ) -> Vec<TabId> {
+    ) -> (Vec<TabId>, PaneOrigins) {
         let panes: HashSet<&TabId> = pane_of.values().collect();
         let blank = TabId::new("");
         let wanted: Vec<SplitView> = want
@@ -1146,7 +1140,7 @@ impl Tx<'_> {
             })
             .map(|v| v.id.clone())
             .collect();
-        let mut carried_local = crate::split_origins::PaneOrigins::new();
+        let mut carried_local = PaneOrigins::new();
         if !stale.is_empty() {
             crate::split_origins::remove_splits_keeping_origins(
                 self.splits_mut(),
@@ -1172,22 +1166,27 @@ impl Tx<'_> {
                 .collect();
             ids = groups::place_block(&ids, &block);
         }
-        ids
+        (ids, carried_local)
     }
 
     pub(crate) fn mirror_pins(&mut self, prev: &BrowserState, moved: &HashSet<TabId>) {
         let mut input = self.s.clone();
-        self.mirror_pins_once(prev, moved);
+        self.mirror_pins_once(prev, moved, &mut input);
         for _ in 1..MIRROR_ROUNDS {
             if same_pin_state(self.s, &input) {
                 return;
             }
             let base = std::mem::replace(&mut input, self.s.clone());
-            self.mirror_pins_once(&base, &HashSet::new());
+            self.mirror_pins_once(&base, &HashSet::new(), &mut input);
         }
     }
 
-    fn mirror_pins_once(&mut self, prev: &BrowserState, moved: &HashSet<TabId>) {
+    fn mirror_pins_once(
+        &mut self,
+        prev: &BrowserState,
+        moved: &HashSet<TabId>,
+        next_base: &mut BrowserState,
+    ) {
         if !pins_may_differ(self.s, prev) {
             return;
         }
@@ -1211,6 +1210,7 @@ impl Tx<'_> {
                 }
             }
         }
+        let mut restores = Vec::new();
         for (profile, ids) in &by_profile {
             for id in ids {
                 let Some(w) = self.s.windows.get(id).cloned() else {
@@ -1219,7 +1219,8 @@ impl Tx<'_> {
                 let x = pinned_section(self.s, &w, profile);
                 if has_duplicates(&x) {
                     let spec = union(std::slice::from_ref(&x), true);
-                    self.conform(id, profile, &spec);
+                    let origins = self.conform(id, profile, &spec);
+                    restores.extend(origins.into_iter().map(|(t, o)| (id.clone(), t, o)));
                 }
             }
         }
@@ -1314,9 +1315,14 @@ impl Tx<'_> {
             let want = signature(&spec);
             for (i, (id, _)) in sections.iter().enumerate() {
                 if sigs[i] != want {
-                    self.conform(id, profile, &spec);
+                    let origins = self.conform(id, profile, &spec);
+                    restores.extend(origins.into_iter().map(|(t, o)| (id.clone(), t, o)));
                 }
             }
+        }
+        if !restores.is_empty() {
+            *next_base = self.s.clone();
+            self.restore_dissolved_origins(restores);
         }
     }
 }

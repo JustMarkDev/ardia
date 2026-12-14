@@ -172,6 +172,18 @@ impl Tx<'_> {
         self.restore_dissolved_origins(restores);
     }
 
+    pub(super) fn update_pane_origin_url(&mut self, tab: &TabId, url: &str) {
+        if let Some(split) = self.s.split_of(tab.as_str())
+            && let Some(origin) = split.origins.get(tab)
+            && origin.pinned_url.as_deref() != Some(url)
+        {
+            let id = split.id.clone();
+            let mut updated = origin.clone();
+            updated.pinned_url = Some(url.to_owned());
+            self.set_pane_origin(&id, None, Some((tab.clone(), updated)));
+        }
+    }
+
     pub(super) fn set_pane_origin(
         &mut self,
         split: &SplitId,
@@ -268,16 +280,16 @@ impl Tx<'_> {
         if left != *self.s.groups {
             self.set_groups(left);
         }
-        let (target_group, existed_before) = if origin.groups.is_empty() {
+        let placement_group = if origin.groups.is_empty() {
             self.restore_origin_pin(tab_id, origin);
-            (None, false)
+            None
         } else {
             let mut next = (*self.s.groups).clone();
             let existing_at = origin.groups.iter().rposition(|og| {
                 next.get(&og.id)
                     .is_some_and(|g| g.window_id == tab.window_id && g.profile_id == tab.profile_id)
             });
-            let (target_gid, existed) = if existing_at == Some(origin.groups.len() - 1) {
+            let target_gid = if existing_at == Some(origin.groups.len() - 1) {
                 let gid = origin.groups[origin.groups.len() - 1].id.clone();
                 if let Some(g) = next.get_mut(&gid)
                     && !g.tab_ids.contains(tab_id)
@@ -285,7 +297,7 @@ impl Tx<'_> {
                     Arc::make_mut(g).tab_ids.push(tab_id.clone());
                 }
                 groups::hold_in_ancestors(&mut next, &gid, std::slice::from_ref(tab_id));
-                (gid, true)
+                gid
             } else {
                 let (mut parent_id, start_idx) = match existing_at {
                     Some(k) => (Some(origin.groups[k].id.clone()), k + 1),
@@ -332,7 +344,7 @@ impl Tx<'_> {
                     Arc::make_mut(g).tab_ids.push(tab_id.clone());
                 }
                 groups::hold_in_ancestors(&mut next, &target_gid, std::slice::from_ref(tab_id));
-                (target_gid, false)
+                target_gid
             };
             let target_pinned = next.get(&target_gid).is_some_and(|g| g.pinned);
             self.set_groups(next);
@@ -351,15 +363,9 @@ impl Tx<'_> {
                 t.pinned_url = pinned_url;
                 t.pin_key = pin_key;
             }
-            (Some(target_gid), existed)
+            existing_at.map(|i| &origin.groups[i].id)
         };
-        self.place_restored_tab(
-            window,
-            tab_id,
-            origin,
-            target_group.as_ref(),
-            existed_before,
-        );
+        self.place_restored_tab(window, tab_id, origin, placement_group);
     }
 
     fn root_span_in(&self, order: &[TabId], anchor: &TabId) -> Option<(usize, usize)> {
@@ -388,17 +394,13 @@ impl Tx<'_> {
         window: &WindowId,
         tab_id: &TabId,
         origin: &PaneOrigin,
-        target_group: Option<&GroupId>,
-        existed_before: bool,
+        placement_group: Option<&GroupId>,
     ) {
         let Some(w) = self.s.windows.get(window) else {
             return;
         };
         let mut rest: Vec<TabId> = w.tab_ids.iter().filter(|t| *t != tab_id).cloned().collect();
-        let insert_at = if existed_before
-            && let Some(gid) = target_group
-            && let Some(group) = self.s.groups.get(gid)
-        {
+        let insert_at = if let Some(group) = placement_group.and_then(|id| self.s.groups.get(id)) {
             let members: HashSet<&TabId> = group.tab_ids.iter().filter(|t| *t != tab_id).collect();
             origin
                 .after
