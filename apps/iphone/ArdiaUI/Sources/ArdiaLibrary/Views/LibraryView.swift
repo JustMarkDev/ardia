@@ -27,6 +27,7 @@ struct LibraryView: View {
         switch section {
         case .history: HistoryList()
         case .bookmarks: BookmarksList(parent: nil, title: nil)
+        case .readingList: ReadingListView()
         case .downloads: DownloadsList(version: downloadsVersion)
         }
       }
@@ -89,6 +90,7 @@ extension LibrarySection {
     switch self {
     case .history: String(localized: "History")
     case .bookmarks: String(localized: "Bookmarks")
+    case .readingList: String(localized: "Reading List")
     case .downloads: String(localized: "Downloads")
     }
   }
@@ -97,6 +99,7 @@ extension LibrarySection {
     switch self {
     case .history: "clock"
     case .bookmarks: "book"
+    case .readingList: "eyeglasses"
     case .downloads: "arrow.down.circle"
     }
   }

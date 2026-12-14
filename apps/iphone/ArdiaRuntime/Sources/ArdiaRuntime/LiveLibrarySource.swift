@@ -108,6 +108,19 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
     return Array(visits.prefix(Self.historyLimit))
   }
 
+  public func recentHistory(limit: Int) async throws -> [HistoryVisit] {
+    guard limit > 0 else { return [] }
+    let client = try await client()
+    do {
+      let visits = try await client.historyPage(before: nil, query: "", limit: UInt32(clamping: min(limit, Int(Self.pageLimit))))
+      return visits.map {
+        HistoryVisit(id: String($0.id), url: $0.url, title: $0.title, host: Self.host($0.url), visitedAt: Date(unixMilliseconds: $0.visitedMs), fromThisDevice: true)
+      }
+    } catch {
+      throw failed(error)
+    }
+  }
+
   public func deleteVisits(ids: [String]) async throws {
     let numbers = ids.compactMap(Int64.init)
     guard !numbers.isEmpty else { return }
@@ -175,6 +188,51 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
     let client = try await client()
     do {
       return try await client.searchBookmarks(String(trimmed.prefix(256)), limit: 200).map(Self.node)
+    } catch {
+      throw failed(error)
+    }
+  }
+
+  static func entry(_ item: ReadingItem) -> ReadingListEntry {
+    ReadingListEntry(
+      url: item.url, title: item.title, host: host(item.url), addedAt: Date(unixMilliseconds: item.addedMs),
+      readAt: item.readMs.map(Date.init(unixMilliseconds:)))
+  }
+
+  public func readingList(unreadOnly: Bool, limit: Int) async throws -> [ReadingListEntry] {
+    guard limit > 0 else { return [] }
+    let client = try await client()
+    do {
+      return try await client.core.readingList().list(unreadOnly: unreadOnly, limit: UInt32(clamping: limit)).map(Self.entry)
+    } catch {
+      throw failed(error)
+    }
+  }
+
+  @discardableResult
+  public func addToReadingList(url: String, title: String) async throws -> ReadingListEntry {
+    let client = try await client()
+    do {
+      return Self.entry(try await client.core.readingList().add(url: url, title: String(title.prefix(512))))
+    } catch {
+      throw failed(error)
+    }
+  }
+
+  public func markReadingListItem(url: String, read: Bool) async throws {
+    let client = try await client()
+    do {
+      _ = try await client.core.readingList().markRead(url: url, read: read)
+    } catch {
+      throw failed(error)
+    }
+  }
+
+  public func removeFromReadingList(urls: [String]) async throws {
+    guard !urls.isEmpty else { return }
+    let client = try await client()
+    do {
+      _ = try await client.core.readingList().remove(urls: urls)
     } catch {
       throw failed(error)
     }

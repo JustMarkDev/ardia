@@ -14,7 +14,7 @@ struct LibrarySwitcher: View {
   private nonisolated static let space = "librarySwitcher"
 
   var body: some View {
-    let showsName = LibrarySwitcherFit.showsName(section.title, fontScale: Double(bodySize / LibrarySwitcherFit.nameSize), segments: LibrarySection.allCases.count, budget: Double(budget))
+    let showsName = LibrarySwitcherFit.showsName(section.title, fontScale: Double(bodySize / LibrarySwitcherFit.nameSize), segments: LibrarySwitcherFit.segmentCount, budget: Double(budget))
     HStack(spacing: 0) {
       ForEach(LibrarySection.allCases, id: \.self) { item in
         segment(item, named: showsName && item == section)

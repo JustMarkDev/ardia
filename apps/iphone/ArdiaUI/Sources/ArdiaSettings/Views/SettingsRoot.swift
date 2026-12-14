@@ -124,6 +124,7 @@ struct SettingsPageView: View {
     case .licenses: LicensesPage()
     case .whatsSent: WhatsSentPage(syncs: services.offers.sync)
     case .notifications: NotificationsPage(services: services)
+    case .airTraffic: AirTrafficPage()
     }
   }
 }

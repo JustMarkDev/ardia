@@ -12,6 +12,17 @@ import Testing
     #expect(!LibrarySwitcherFit.showsName("History", fontScale: 1.3, segments: 3, budget: roomy))
   }
 
+  @Test func fourSegmentsKeepTheNameOnlyWhereItFits() {
+    #expect(LibrarySwitcherFit.segmentCount == 4)
+    let segments = LibrarySwitcherFit.segmentCount
+    #expect(LibrarySwitcherFit.showsName("History", fontScale: 1, segments: segments, budget: LibrarySwitcherFit.toolbarBudget(windowWidth: 440)))
+    #expect(!LibrarySwitcherFit.showsName("Reading List", fontScale: 1, segments: segments, budget: LibrarySwitcherFit.toolbarBudget(windowWidth: 440)))
+    #expect(!LibrarySwitcherFit.showsName("History", fontScale: 1, segments: segments, budget: LibrarySwitcherFit.toolbarBudget(windowWidth: 375)))
+    let frames: [LibrarySwitcherFit.Frame?] = (0..<segments).map { .init(x: Double($0) * 44, width: 44) }
+    #expect(LibrarySwitcherFit.segment(at: 150, frames: frames) == 3)
+    #expect(LibrarySwitcherFit.segment(at: 100, frames: frames) == 2)
+  }
+
   @Test func nameScaleStopsAtTheCap() {
     #expect(LibrarySwitcherFit.nameScale(0.8) == 1)
     #expect(LibrarySwitcherFit.nameScale(1.2) == 1.2)

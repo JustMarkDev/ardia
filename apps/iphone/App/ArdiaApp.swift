@@ -23,6 +23,7 @@ struct ArdiaApp: App {
   @State private var deck: DeckController
   @State private var library: LibraryStore
   @State private var spaces: DeckSpaceDirectory
+  @State private var startPreferences = StartPreferencesStore()
   @Environment(\.scenePhase) private var scenePhase
   private let launch: LaunchOptions
   private let systemScreen: AnyView?
@@ -55,6 +56,15 @@ struct ArdiaApp: App {
       model.restoreArchivedTab = { [weak source = live.deckSource] id in source?.restoreClosed(id: id) ?? false }
     }
     model.canSearchByVoice = { VoiceAvailability.isAvailable }
+    model.airTraffic = AirTrafficStore(matcher: LiveAirTrafficMatcher())
+    model.moveTabToSpace = { tabID, spaceID in
+      deck.deck.refresh()
+      guard let space = deck.deck.snapshot.spaces.first(where: { $0.id == spaceID }) else { return false }
+      let moved = deck.source.perform(.moveToSpace(id: tabID, spaceId: spaceID))
+      deck.deck.selectSpace(space)
+      deck.deck.refresh()
+      return moved
+    }
     live?.start()
     model.apply(launch)
     let integration = SystemIntegration.install(model: model, signer: signer, indexesSpotlight: !launch.demo) { ArdiaShortcuts.refresh() }
@@ -130,6 +140,8 @@ struct ArdiaApp: App {
             .environment(\.pageMenuSource, live?.pageMenu)
             .environment(\.designSystemGallery, BuildFlags.isTestBuild ? .designSystemGallery : nil)
             .environment(\.spaceDirectory, spaces)
+            .environment(\.startShelf, LibraryStartShelf(source: library.source))
+            .environment(\.startPreferences, startPreferences)
             .environment(\.duoPageEdge, duoPageEdge)
             .readsScreenLayout(forced: BuildFlags.isTestBuild ? DuoCanvas.mode(defaults: .standard) : nil)
             .modifier(VisibleTabEntity(model: model))
