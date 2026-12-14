@@ -1058,6 +1058,7 @@ impl BrowserWindowView {
             window.remove_window();
             return;
         };
+        crate::popovers::menu_target::drop_menu_without_target(&self.state, &mut self.ui.menu);
         self.settle_picture(cx);
         crate::sidebar::tab_switcher::note_closed_after_asking(
             &self.state,
