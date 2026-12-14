@@ -176,10 +176,13 @@ pub fn observe_layout_write_bursts(observer: Option<BurstObserver>) {
 }
 
 pub(super) fn record_in_view(writer: Writer, view: &NSView) {
+    if main_thread_marker().is_none() || !watching_turns() {
+        return;
+    }
     let window = view
         .window()
         .map_or(0, |window| Retained::as_ptr(&window) as usize);
-    record(writer, window);
+    note_in_ledger(writer, window, in_layout_or_display_callback());
 }
 
 pub(super) fn record_in_window(writer: Writer, window: &NSWindow) {

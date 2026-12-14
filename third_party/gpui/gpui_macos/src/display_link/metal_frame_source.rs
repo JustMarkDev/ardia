@@ -1,7 +1,7 @@
 use gpui_apple::display_link::MetalFrameSource as AppleFrameSource;
 use objc2::MainThreadMarker;
 use objc2_quartz_core::{CAMetalDisplayLinkUpdate, CAMetalLayer};
-use std::sync::OnceLock;
+use std::{cell::Cell, sync::OnceLock};
 
 const FRAME_LATENCY_ENV: &str = "ARDIA_GPUI_FRAME_LATENCY";
 const DEFAULT_FRAME_LATENCY: f32 = 2.0;
@@ -26,7 +26,10 @@ fn parse_frame_latency(value: Option<&str>) -> f32 {
         .map_or(DEFAULT_FRAME_LATENCY, |latency| latency.clamp(1.0, 3.0))
 }
 
-pub struct MetalFrameSource(AppleFrameSource);
+pub struct MetalFrameSource {
+    inner: AppleFrameSource,
+    paused: Cell<bool>,
+}
 
 impl MetalFrameSource {
     pub fn is_available() -> bool {
@@ -48,25 +51,31 @@ impl MetalFrameSource {
         if !Self::is_available() {
             return None;
         }
-        AppleFrameSource::new_with_frame_latency(
+        let inner = AppleFrameSource::new_with_frame_latency(
             layer,
             main_thread,
             Some(preferred_frame_latency()),
             callback,
-        )
-        .map(Self)
+        )?;
+        inner.set_paused(true);
+        Some(Self {
+            inner,
+            paused: Cell::new(true),
+        })
     }
 
     pub fn set_paused(&self, paused: bool) {
-        self.0.set_paused(paused);
+        if self.paused.replace(paused) != paused {
+            self.inner.set_paused(paused);
+        }
     }
 
     pub fn is_paused(&self) -> bool {
-        self.0.is_paused()
+        self.paused.get()
     }
 
     pub fn frame_latency(&self) -> f32 {
-        self.0.frame_latency()
+        self.inner.frame_latency()
     }
 }
 

@@ -86,8 +86,27 @@ impl Writes {
         best
     }
 
-    pub(super) fn line(&self) -> String {
-        format!(
+    fn publish(&self) {
+        use std::io::Write;
+        let mut buffer = [0; crash_note::NOTE_CAPACITY];
+        let mut remaining = &mut buffer[..];
+        if write!(&mut remaining, "{self}").is_ok() {
+            let length = crash_note::NOTE_CAPACITY - remaining.len();
+            if let Ok(line) = std::str::from_utf8(&buffer[..length]) {
+                crash_note::publish(line);
+            }
+        }
+    }
+
+    pub(super) fn line_with_exception(&self, exception: &str, dirty: &str) -> String {
+        format!("{self} exc={exception} dirty={dirty}")
+    }
+}
+
+impl std::fmt::Display for Writes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
             "ardia-layout-writes traffic={} glass={} effect={} page={} appearance={} appearance_changes={} callbacks={} reentrant={}",
             self.traffic,
             self.glass,
@@ -98,10 +117,6 @@ impl Writes {
             self.callbacks,
             self.reentrant,
         )
-    }
-
-    pub(super) fn line_with_exception(&self, exception: &str, dirty: &str) -> String {
-        format!("{} exc={} dirty={}", self.line(), exception, dirty)
     }
 }
 
@@ -159,8 +174,13 @@ impl Ledger {
         on_first_burst: Option<fn(Writer)>,
     ) {
         let outcome = self.record(turn, window, writer, reentrant);
-        if outcome.publish {
-            crash_note::publish(&outcome.writes.line());
+        if outcome.publish
+            && (outcome.writes.total() <= BURST_AFTER + 2
+                || outcome.writes.total().is_multiple_of(8)
+                || reentrant
+                || outcome.writes.count(writer) == 1)
+        {
+            outcome.writes.publish();
         }
         if let (Some(on_first_burst), Some(busiest)) = (on_first_burst, outcome.burst) {
             on_first_burst(busiest);

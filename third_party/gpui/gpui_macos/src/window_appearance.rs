@@ -5,25 +5,62 @@ use objc2_app_kit::{
     NSAppearanceNameVibrantLight,
 };
 use objc2_foundation::{NSArray, NSString};
+use std::cell::OnceCell;
+
+fn aqua_match_names() -> Retained<NSArray<NSString>> {
+    thread_local! {
+        static NAMES: OnceCell<Retained<NSArray<NSString>>> = const { OnceCell::new() };
+    }
+    NAMES.with(|cell| {
+        cell.get_or_init(|| unsafe {
+            NSArray::from_slice(&[NSAppearanceNameAqua, NSAppearanceNameDarkAqua])
+        })
+        .clone()
+    })
+}
 
 pub(crate) fn window_appearance_from_native(appearance: Option<&NSAppearance>) -> WindowAppearance {
     let Some(appearance) = appearance else {
         return WindowAppearance::Light;
     };
     let name: Option<Retained<NSString>> = unsafe { msg_send![appearance, name] };
-    let (vibrant_light, vibrant_dark) =
-        unsafe { (NSAppearanceNameVibrantLight, NSAppearanceNameVibrantDark) };
+    let (aqua, dark_aqua, vibrant_light, vibrant_dark) = unsafe {
+        (
+            NSAppearanceNameAqua,
+            NSAppearanceNameDarkAqua,
+            NSAppearanceNameVibrantLight,
+            NSAppearanceNameVibrantDark,
+        )
+    };
     match name {
+        Some(name) if name.isEqualToString(aqua) => WindowAppearance::Light,
+        Some(name) if name.isEqualToString(dark_aqua) => WindowAppearance::Dark,
         Some(name) if name.isEqualToString(vibrant_light) => WindowAppearance::VibrantLight,
         Some(name) if name.isEqualToString(vibrant_dark) => WindowAppearance::VibrantDark,
-        _ if is_dark(appearance) => WindowAppearance::Dark,
+        _ if is_dark_by_best_match(appearance, dark_aqua) => WindowAppearance::Dark,
         _ => WindowAppearance::Light,
     }
 }
 
 pub(crate) fn is_dark(appearance: &NSAppearance) -> bool {
-    let (aqua, dark_aqua) = unsafe { (NSAppearanceNameAqua, NSAppearanceNameDarkAqua) };
-    let names = NSArray::from_slice(&[aqua, dark_aqua]);
+    let name: Option<Retained<NSString>> = unsafe { msg_send![appearance, name] };
+    let (aqua, dark_aqua, vibrant_light, vibrant_dark) = unsafe {
+        (
+            NSAppearanceNameAqua,
+            NSAppearanceNameDarkAqua,
+            NSAppearanceNameVibrantLight,
+            NSAppearanceNameVibrantDark,
+        )
+    };
+    match name {
+        Some(name) if name.isEqualToString(dark_aqua) || name.isEqualToString(vibrant_dark) => true,
+        Some(name) if name.isEqualToString(aqua) || name.isEqualToString(vibrant_light) => false,
+        _ => is_dark_by_best_match(appearance, dark_aqua),
+    }
+}
+
+fn is_dark_by_best_match(appearance: &NSAppearance, dark_aqua: &NSString) -> bool {
+    let names = aqua_match_names();
     appearance
         .bestMatchFromAppearancesWithNames(&names)
         .is_some_and(|name| name.isEqualToString(dark_aqua))

@@ -72,7 +72,7 @@ use objc2::{
     msg_send,
     runtime::{AnyObject, ProtocolObject},
 };
-use objc2_quartz_core::{CAMetalDisplayLinkUpdate, CAMetalDrawable};
+use objc2_quartz_core::{CACurrentMediaTime, CAMetalDisplayLinkUpdate, CAMetalDrawable};
 use scheduler::Instant;
 use std::{
     cell::{Cell, RefCell},
@@ -80,7 +80,7 @@ use std::{
     ffi::c_void,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -307,18 +307,41 @@ fn unsubscribe(display_id: CGDirectDisplayID, subscriber_id: SubscriberId) {
     }
 }
 
-/// A window's `CAMetalDisplayLink`, shared with GPUI's frame waker so that a
-/// wake reaches the current link without taking the window's lock.
-///
-/// The link pauses after any update in which GPUI neither drew, presented,
-/// nor asked for another frame, so an idle window acquires no drawables. GPUI
-/// decides when frames are needed (including presenting after high-rate
-/// input); this only stops the link between those decisions.
+#[derive(Default)]
+pub(crate) struct FrameDemand {
+    pending: Cell<bool>,
+    continuous_capture: Cell<bool>,
+}
+
+impl FrameDemand {
+    pub(crate) fn for_capture(films_while_hidden: bool) -> Self {
+        Self {
+            continuous_capture: Cell::new(films_while_hidden),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn use_frame_waker(&self) {
+        self.continuous_capture.set(false);
+    }
+
+    pub(crate) fn request(&self) -> bool {
+        !self.pending.replace(true)
+    }
+
+    pub(crate) fn pending(&self) -> bool {
+        self.pending.get() || self.continuous_capture.get()
+    }
+
+    pub(crate) fn take(&self) -> bool {
+        self.pending.replace(false) || self.continuous_capture.get()
+    }
+}
+
 #[derive(Default)]
 pub struct MetalFrames {
     source: RefCell<Option<MetalFrameSource>>,
-    /// Whether GPUI asked for a frame since the current update began.
-    woken: Cell<bool>,
+    pub(crate) demand: std::rc::Rc<FrameDemand>,
     /// Whether the last event dispatch invalidated the window.
     dispatch_invalidated: Cell<bool>,
     latency_log: RefCell<Option<InputLatencyLog>>,
@@ -340,25 +363,32 @@ fn tick_delay(until: f64, interval: f64) -> f64 {
 #[derive(Default)]
 struct GestureFrames {
     presenter: RefCell<GesturePresenter>,
-    /// Whether GPUI asked for a frame since the last gesture draw.
     wanted: Cell<bool>,
-    tick_scheduled: Cell<bool>,
+    tick_at: Cell<Option<f64>>,
+    timer: RefCell<Option<gpui::Task<()>>>,
     refresh_interval: Cell<f64>,
     frame_started: Cell<f64>,
-    /// When the current frame committed, for its presented handler.
     frame_committed: RefCell<Arc<AtomicU64>>,
-    /// Commit and presentation times reported by presented handlers.
     displayed: Arc<Mutex<Vec<(f64, f64)>>>,
+    has_displayed: Arc<AtomicBool>,
 }
 
 impl GestureFrames {
     fn observe_displayed_frames(&self) {
-        let displayed = std::mem::take(
-            &mut *self
+        if !self.has_displayed.load(Ordering::Acquire) {
+            return;
+        }
+        let displayed = {
+            let mut guard = self
                 .displayed
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
+                .unwrap_or_else(PoisonError::into_inner);
+            self.has_displayed.store(false, Ordering::Release);
+            std::mem::take(&mut *guard)
+        };
+        if displayed.is_empty() {
+            return;
+        }
         let mut presenter = self.presenter.borrow_mut();
         for (committed, presented) in displayed {
             presenter.observe_display(committed, presented);
@@ -369,6 +399,7 @@ impl GestureFrames {
         let committed = Arc::new(AtomicU64::new(0));
         self.frame_committed.replace(committed.clone());
         let displayed = self.displayed.clone();
+        let has_displayed = self.has_displayed.clone();
         let handler = RcBlock::new(move |presented: *mut AnyObject| {
             let committed = f64::from_bits(committed.load(Ordering::Relaxed));
             if presented.is_null() || committed <= 0.0 {
@@ -376,10 +407,9 @@ impl GestureFrames {
             }
             let presented_time: f64 = unsafe { msg_send![presented, presentedTime] };
             if presented_time > 0.0 {
-                displayed
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push((committed, presented_time));
+                let mut guard = displayed.lock().unwrap_or_else(PoisonError::into_inner);
+                guard.push((committed, presented_time));
+                has_displayed.store(true, Ordering::Release);
             }
         });
         let _: () = unsafe { msg_send![drawable, addPresentedHandler: &*handler] };
@@ -467,6 +497,8 @@ impl MetalFrames {
         if let Some(gesture) = &self.gesture {
             gesture.presenter.borrow_mut().abandon();
             gesture.wanted.set(false);
+            gesture.timer.take();
+            gesture.tick_at.set(None);
         }
     }
 
@@ -560,6 +592,10 @@ impl MetalFrames {
     /// Whether a gesture frame may present now: GPUI wants one, the window is
     /// in gesture mode with its link detached, and none presented this refresh.
     pub fn gesture_frame_due(&self) -> bool {
+        self.gesture_frame_due_at(host_time_seconds())
+    }
+
+    fn gesture_frame_due_at(&self, now: f64) -> bool {
         let Some(gesture) = &self.gesture else {
             return false;
         };
@@ -569,12 +605,13 @@ impl MetalFrames {
             && gesture
                 .presenter
                 .borrow()
-                .may_present(host_time_seconds(), gesture.refresh_interval.get())
+                .may_present(now, gesture.refresh_interval.get())
     }
 
     /// Starts a gesture draw into `drawable`, logging its presentation.
     pub fn begin_gesture_frame(&self, drawable: &ProtocolObject<dyn CAMetalDrawable>) {
         let now = host_time_seconds();
+        self.begin_frame();
         if let Some(gesture) = &self.gesture {
             gesture.wanted.set(false);
             gesture.frame_started.set(now);
@@ -619,32 +656,52 @@ impl MetalFrames {
             gesture.presenter.borrow_mut().abandon();
             return GestureTransition::Stay;
         }
-        gesture.presenter.borrow_mut().tick(host_time_seconds())
+        let transition = gesture.presenter.borrow_mut().tick(host_time_seconds());
+        if transition == GestureTransition::Exit && gesture.wanted.get() {
+            self.demand.request();
+        }
+        transition
     }
 
-    /// Claims the gesture timer, returning how long to wait before the next
-    /// tick, or `None` if one is already scheduled or gesture mode is off.
     pub fn schedule_gesture_tick(&self) -> Option<Duration> {
+        self.schedule_gesture_tick_at(host_time_seconds())
+    }
+
+    fn schedule_gesture_tick_at(&self, now: f64) -> Option<Duration> {
         let gesture = self.gesture.as_ref()?;
         gesture.observe_displayed_frames();
         let presenter = gesture.presenter.borrow();
-        if !presenter.is_active() || gesture.tick_scheduled.replace(true) {
+        if !presenter.is_active() {
             return None;
         }
-        let now = host_time_seconds();
         let interval = gesture.refresh_interval.get();
+        let deadline = presenter.deadline();
         let at = if gesture.wanted.get() {
-            presenter.next_present_at(now, interval)
+            let delay = tick_delay(presenter.next_present_at(now, interval) - now, interval);
+            (now + delay).min(deadline)
         } else {
-            now + interval
+            deadline
         };
-        Some(Duration::from_secs_f64(tick_delay(at - now, interval)))
+        if gesture
+            .tick_at
+            .get()
+            .is_some_and(|scheduled| scheduled == at || (gesture.wanted.get() && scheduled < at))
+        {
+            return None;
+        }
+        gesture.tick_at.set(Some(at));
+        Some(Duration::from_secs_f64((at - now).max(0.001)))
     }
 
-    /// Releases the gesture timer when it fires.
+    pub fn set_gesture_timer(&self, timer: gpui::Task<()>) {
+        if let Some(gesture) = &self.gesture {
+            gesture.timer.replace(Some(timer));
+        }
+    }
+
     pub fn gesture_tick_fired(&self) {
         if let Some(gesture) = &self.gesture {
-            gesture.tick_scheduled.set(false);
+            gesture.tick_at.set(None);
         }
     }
 
@@ -670,6 +727,11 @@ impl MetalFrames {
     pub fn replace(&self, source: Option<MetalFrameSource>) {
         let previous = std::mem::replace(&mut *self.source.borrow_mut(), source);
         drop(previous);
+        if self.demand.pending()
+            && let Some(source) = self.source.borrow().as_ref()
+        {
+            source.set_paused(false);
+        }
     }
 
     pub fn is_attached(&self) -> bool {
@@ -677,12 +739,12 @@ impl MetalFrames {
     }
 
     pub fn wake(&self) {
-        self.woken.set(true);
+        let resume = self.demand.request();
         if let Some(gesture) = &self.gesture {
             gesture.wanted.set(true);
         }
-        // A source being replaced starts unpaused, so skipping it is safe.
-        if let Ok(source) = self.source.try_borrow()
+        if resume
+            && let Ok(source) = self.source.try_borrow()
             && let Some(source) = source.as_ref()
         {
             source.set_paused(false);
@@ -690,7 +752,7 @@ impl MetalFrames {
     }
 
     pub fn begin_frame(&self) {
-        self.woken.set(false);
+        self.demand.take();
     }
 
     /// Logs when this update's drawable presents, if the latency log is open
@@ -727,14 +789,12 @@ impl MetalFrames {
                 .is_ok_and(|log| log.as_ref().is_some_and(InputLatencyLog::writes_file)),
             "gesture_present": self.gesture.is_some(),
             "gesture_mode": self.is_in_gesture_mode(),
-            "woken": self.woken.get(),
+            "woken": self.demand.pending(),
         })
     }
 
-    /// Ends an update, pausing the link if GPUI neither used its drawable nor
-    /// asked for another frame while it ran. Returns whether it paused.
     pub fn end_frame(&self, used_drawable: bool) -> bool {
-        let pause = !used_drawable && !self.woken.get();
+        let pause = !self.demand.pending();
         if pause && let Some(source) = self.source.borrow().as_ref() {
             source.set_paused(true);
         }
@@ -746,7 +806,7 @@ impl MetalFrames {
 }
 
 fn host_time_seconds() -> f64 {
-    objc2_foundation::NSProcessInfo::processInfo().systemUptime()
+    CACurrentMediaTime()
 }
 
 /// The host time `seconds`, as from an event timestamp or a display link, as
@@ -765,7 +825,8 @@ pub fn host_time_now() -> (f64, Instant) {
 /// io thread and invokes `callback(data)` on the main queue.
 pub struct WindowFrameSource {
     frame_requests: DispatchRetained<DispatchSource>,
-    registration: Option<(CGDirectDisplayID, SubscriberId)>,
+    display_id: Option<CGDirectDisplayID>,
+    registration: Option<SubscriberId>,
     signal: Arc<PlatformFrameSignal>,
 }
 
@@ -787,20 +848,35 @@ impl WindowFrameSource {
         };
         Self {
             frame_requests,
+            display_id: None,
             registration: None,
             signal: Arc::new(PlatformFrameSignal::new()),
         }
     }
 
     pub fn is_attached(&self) -> bool {
-        self.registration.is_some()
+        self.display_id.is_some()
     }
 
-    pub fn start(&mut self, display_id: CGDirectDisplayID) -> Result<()> {
+    pub fn start(&mut self, display_id: CGDirectDisplayID, requested: bool) -> Result<()> {
         self.stop();
-        let subscriber_id =
-            subscribe(display_id, self.frame_requests.clone(), self.signal.clone())?;
-        self.registration = Some((display_id, subscriber_id));
+        self.display_id = Some(display_id);
+        if requested {
+            self.wake()?;
+        }
+        Ok(())
+    }
+
+    pub fn wake(&mut self) -> Result<()> {
+        if self.registration.is_none()
+            && let Some(display_id) = self.display_id
+        {
+            self.registration = Some(subscribe(
+                display_id,
+                self.frame_requests.clone(),
+                self.signal.clone(),
+            )?);
+        }
         Ok(())
     }
 
@@ -808,8 +884,13 @@ impl WindowFrameSource {
         serde_json::json!({
             "kind": "CVDisplayLink",
             "attached": self.is_attached(),
-            "display_id": self.registration.map(|(display_id, _)| display_id),
+            "paused": self.registration.is_none(),
+            "display_id": self.display_id,
         })
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.registration.is_some()
     }
 
     pub fn take_signal(&self) -> Option<(Instant, FrameRequestSource)> {
@@ -817,7 +898,13 @@ impl WindowFrameSource {
     }
 
     pub fn stop(&mut self) {
-        if let Some((display_id, subscriber_id)) = self.registration.take() {
+        self.pause();
+        self.display_id = None;
+    }
+
+    pub fn pause(&mut self) {
+        if let (Some(display_id), Some(subscriber_id)) = (self.display_id, self.registration.take())
+        {
             unsubscribe(display_id, subscriber_id);
         }
         self.signal.take();
@@ -1022,14 +1109,15 @@ mod tests {
     use objc2_quartz_core::CAMetalDisplayLink;
 
     #[test]
-    fn metal_frames_pause_only_when_gpui_neither_draws_nor_asks_again() {
+    fn metal_frames_pause_after_the_last_draw_and_keep_animation_and_retry_wakes() {
         let frames = MetalFrames::default();
 
         frames.begin_frame();
-        assert!(
-            !frames.end_frame(true),
-            "a frame that drew keeps the link running"
-        );
+        assert!(frames.end_frame(true));
+
+        frames.begin_frame();
+        frames.wake();
+        assert!(!frames.end_frame(true));
 
         frames.begin_frame();
         frames.wake();
@@ -1064,6 +1152,78 @@ mod tests {
             gesture: Some(GestureFrames::default()),
             ..MetalFrames::default()
         }
+    }
+
+    #[test]
+    fn idle_gesture_sleeps_to_its_deadline_and_a_wake_preempts_it() {
+        let frames = gesture_frames();
+        let gesture = frames.gesture.as_ref().unwrap();
+        gesture.refresh_interval.set(1.0 / 120.);
+        gesture
+            .presenter
+            .borrow_mut()
+            .after_event(1., GesturePhase::Moving, true);
+        assert_eq!(
+            frames.schedule_gesture_tick_at(1.),
+            Some(Duration::from_millis(100))
+        );
+        gesture
+            .presenter
+            .borrow_mut()
+            .after_event(1.01, GesturePhase::Finished, false);
+        assert_eq!(
+            frames.schedule_gesture_tick_at(1.01),
+            Some(Duration::from_millis(50))
+        );
+        assert_eq!(frames.schedule_gesture_tick_at(1.02), None);
+        frames.wake();
+        assert_eq!(
+            frames.schedule_gesture_tick_at(1.02),
+            Some(Duration::from_millis(1))
+        );
+    }
+
+    #[test]
+    fn idle_core_video_source_does_not_subscribe_and_detached_wakes_do_nothing() {
+        extern "C" fn callback(_: *mut c_void) {}
+        let mut source = WindowFrameSource::new(std::ptr::null_mut(), callback);
+        source.start(42, false).unwrap();
+        assert!(!source.is_running());
+        assert_eq!(source.display_id, Some(42));
+        source.stop();
+        source.wake().unwrap();
+        assert!(!source.is_running());
+        assert!(source.display_id.is_none());
+    }
+
+    #[test]
+    fn direct_capture_ticks_continuously_but_a_gpui_window_can_sleep_and_resume() {
+        let demand = FrameDemand::for_capture(true);
+        for _ in 0..30 {
+            assert!(demand.take());
+        }
+        demand.use_frame_waker();
+        assert!(!demand.pending());
+        assert!(demand.request());
+        assert!(demand.take());
+        assert!(!demand.pending());
+        assert!(!FrameDemand::for_capture(false).pending());
+    }
+
+    #[test]
+    fn frame_source_switches_preserve_pending_work_and_coalesce_wakes() {
+        let frames = MetalFrames::default();
+        let demand = frames.demand.clone();
+        frames.wake();
+        frames.replace(None);
+        assert!(demand.take());
+        assert!(!demand.pending());
+        assert!(demand.request());
+        assert!(!demand.request());
+        assert!(!frames.end_frame(true));
+        frames.begin_frame();
+        assert!(frames.end_frame(true));
+        assert!(!demand.take());
     }
 
     #[test]
@@ -1155,17 +1315,14 @@ mod tests {
         let refresh = 0.004;
         frames.enter_gesture_mode(&mut renderer, refresh);
         let gesture = frames.gesture.as_ref().unwrap();
-        gesture
-            .presenter
-            .borrow_mut()
-            .presented(host_time_seconds(), host_time_seconds());
+        gesture.presenter.borrow_mut().presented(1.0, 1.0);
         gesture.wanted.set(false);
 
         frames.begin_dispatch();
         frames.end_dispatch(true);
         frames.gesture_after_event(GesturePhase::Moving);
         assert!(
-            !frames.gesture_frame_due(),
+            !frames.gesture_frame_due_at(1.0),
             "the frame waits for the next refresh"
         );
 
@@ -1174,9 +1331,8 @@ mod tests {
             frames.gesture_after_event(GesturePhase::Finished),
             GestureTransition::Stay
         );
-        std::thread::sleep(Duration::from_secs_f64(refresh * 2.0));
         assert!(
-            frames.gesture_frame_due(),
+            frames.gesture_frame_due_at(1.0 + refresh),
             "an end event that dirties nothing keeps the frame GPUI still wants"
         );
     }
@@ -1286,6 +1442,16 @@ mod tests {
                 received_at,
             );
         }
+    }
+
+    #[test]
+    fn host_time_matches_system_uptime() {
+        let media = host_time_seconds();
+        let uptime = objc2_foundation::NSProcessInfo::processInfo().systemUptime();
+        assert!(
+            (media - uptime).abs() < 0.05,
+            "CACurrentMediaTime ({media}) diverged from systemUptime ({uptime})"
+        );
     }
 
     fn timestamp(host_time: u64) -> sys::CVTimeStamp {

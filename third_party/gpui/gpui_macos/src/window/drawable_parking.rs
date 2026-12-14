@@ -95,8 +95,12 @@ impl DrawableParking {
         Some(PARKED_DRAWABLE_SIZE)
     }
 
+    pub(super) fn can_park_idle(&self) -> bool {
+        self.enabled && !self.is_parked()
+    }
+
     pub(super) fn park_idle(&mut self, current: Size<DevicePixels>) -> Option<Size<DevicePixels>> {
-        if !self.enabled || self.is_parked() || area(current) <= area(PARKED_DRAWABLE_SIZE) {
+        if !self.can_park_idle() || area(current) <= area(PARKED_DRAWABLE_SIZE) {
             return None;
         }
         self.parked = Some((current, ParkReason::Idle));
@@ -181,7 +185,7 @@ pub(super) fn update_can_draw(
     layer_drawable_size(renderer).is_none_or(|layer| area(layer) <= area(PARKED_DRAWABLE_SIZE))
 }
 
-fn layer_drawable_size(renderer: &Renderer) -> Option<Size<DevicePixels>> {
+pub(super) fn layer_drawable_size(renderer: &Renderer) -> Option<Size<DevicePixels>> {
     let drawable_size = renderer.layer()?.drawableSize();
     Some(size(
         DevicePixels(drawable_size.width.round() as i32),
@@ -219,6 +223,7 @@ mod tests {
     #[test]
     fn disabled_parking_leaves_the_drawables_alone() {
         let mut parking = DrawableParking::from_setting(Some("0"));
+        assert!(!parking.can_park_idle());
         assert_eq!(parking.park(device_size(2400, 1520)), None);
         assert_eq!(parking.park_idle(device_size(2400, 1520)), None);
         assert!(!parking.is_parked());
@@ -228,7 +233,9 @@ mod tests {
     fn idle_wake_preserves_tiles_unless_the_window_resized() {
         let mut parking = DrawableParking::default();
         let full = device_size(640, 400);
+        assert!(parking.can_park_idle());
         parking.park_idle(full);
+        assert!(!parking.can_park_idle());
         assert_eq!(parking.resize(full), None);
         assert_eq!(parking.unpark(), Some((full, false)));
         parking.park_idle(full);

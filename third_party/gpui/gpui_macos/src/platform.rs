@@ -44,7 +44,7 @@ use objc2_foundation::{
 use parking_lot::Mutex;
 use semver::Version;
 use std::{
-    cell::Cell,
+    cell::{Cell, OnceCell},
     ffi::{CStr, OsStr, c_void},
     os::{raw::c_char, unix::ffi::OsStrExt},
     path::{Path, PathBuf},
@@ -165,6 +165,19 @@ unsafe fn build_classes() {
 
 pub struct MacPlatform(Mutex<MacPlatformState>, MainThreadMarker);
 
+#[derive(Clone)]
+struct CachedKeyboardLayout(Rc<MacKeyboardLayout>);
+
+impl PlatformKeyboardLayout for CachedKeyboardLayout {
+    fn id(&self) -> &str {
+        self.0.id()
+    }
+
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+}
+
 pub(crate) struct MacPlatformState {
     background_executor: BackgroundExecutor,
     foreground_executor: ForegroundExecutor,
@@ -173,8 +186,8 @@ pub(crate) struct MacPlatformState {
     headless: bool,
     activation_policy: ActivationPolicy,
     application_created: bool,
-    general_pasteboard: Option<Pasteboard>,
-    find_pasteboard: Option<Pasteboard>,
+    general_pasteboard: OnceCell<Option<Pasteboard>>,
+    find_pasteboard: OnceCell<Option<Pasteboard>>,
     reopen: Option<Box<dyn FnMut()>>,
     on_keyboard_layout_change: Option<Box<dyn FnMut()>>,
     thermal_observer: Option<ProcessInfoObserver>,
@@ -192,6 +205,7 @@ pub(crate) struct MacPlatformState {
     finish_launching: Option<Box<dyn FnOnce()>>,
     dock_menu: Option<Retained<NSMenu>>,
     menus: Option<Vec<OwnedMenu>>,
+    keyboard_layout: CachedKeyboardLayout,
     keyboard_mapper: Rc<MacKeyboardMapper>,
     /// Mirrors `[NSCursor setHiddenUntilMouseMoves:]` state, which AppKit doesn't expose.
     cursor_visible: Arc<AtomicBool>,
@@ -221,6 +235,9 @@ fn native_activation_policy(policy: ActivationPolicy) -> NSApplicationActivation
 impl MacPlatform {
     pub fn new(headless: bool) -> Self {
         let marker = main_thread_marker().expect("Mac platform not created on main thread");
+        if !headless {
+            crate::metal_prewarm::start();
+        }
         let dispatcher = Arc::new(AppleDispatcher::new());
 
         #[cfg(feature = "font-kit")]
@@ -247,8 +264,8 @@ impl MacPlatform {
             background_executor: BackgroundExecutor::new(dispatcher.clone()),
             foreground_executor: ForegroundExecutor::new(dispatcher),
             renderer_context: renderer::Context::default(),
-            general_pasteboard: Pasteboard::general(),
-            find_pasteboard: Pasteboard::find(),
+            general_pasteboard: OnceCell::new(),
+            find_pasteboard: OnceCell::new(),
             reopen: None,
             quit: None,
             menu_command: None,
@@ -266,6 +283,7 @@ impl MacPlatform {
             on_system_wake: None,
             system_power_observers_registered: false,
             menus: None,
+            keyboard_layout: CachedKeyboardLayout(Rc::new(keyboard_layout)),
             keyboard_mapper,
             cursor_visible: Arc::new(AtomicBool::new(true)),
             system_notifications: crate::system_notifications::SystemNotificationState::new(),
@@ -542,12 +560,17 @@ impl MacPlatform {
     }
 
     fn os_version() -> Version {
-        let version = NSProcessInfo::processInfo().operatingSystemVersion();
-        Version::new(
-            version.majorVersion as u64,
-            version.minorVersion as u64,
-            version.patchVersion as u64,
-        )
+        static OS_VERSION: OnceLock<Version> = OnceLock::new();
+        OS_VERSION
+            .get_or_init(|| {
+                let version = NSProcessInfo::processInfo().operatingSystemVersion();
+                Version::new(
+                    version.majorVersion as u64,
+                    version.minorVersion as u64,
+                    version.patchVersion as u64,
+                )
+            })
+            .clone()
     }
 
     // Before the app finishes launching there is no delegate yet;
@@ -624,9 +647,6 @@ impl Platform for MacPlatform {
 
     fn run(&self, on_finish_launching: Box<dyn FnOnce()>) {
         let mut state = self.0.lock();
-        if !state.headless {
-            crate::metal_prewarm::start();
-        }
         if state.attached {
             drop(state);
             return self.run_attached(on_finish_launching);
@@ -888,6 +908,7 @@ impl Platform for MacPlatform {
                 NSAppearance::appearanceNamed(name)
             });
             let _: () = msg_send![app, setAppearance: ns_appearance.as_deref()];
+            crate::window::bump_appearance_generation();
         }
     }
 
@@ -1248,7 +1269,7 @@ impl Platform for MacPlatform {
     }
 
     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
-        Box::new(MacKeyboardLayout::new())
+        Box::new(self.0.lock().keyboard_layout.clone())
     }
 
     fn keyboard_mapper(&self) -> Rc<dyn PlatformKeyboardMapper> {
@@ -1334,24 +1355,32 @@ impl Platform for MacPlatform {
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         let state = self.0.lock();
-        state.general_pasteboard.as_ref()?.read()
+        state
+            .general_pasteboard
+            .get_or_init(Pasteboard::general)
+            .as_ref()?
+            .read()
     }
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
         let state = self.0.lock();
-        if let Some(pasteboard) = &state.general_pasteboard {
+        if let Some(pasteboard) = state.general_pasteboard.get_or_init(Pasteboard::general) {
             pasteboard.write(item);
         }
     }
 
     fn read_from_find_pasteboard(&self) -> Option<ClipboardItem> {
         let state = self.0.lock();
-        state.find_pasteboard.as_ref()?.read()
+        state
+            .find_pasteboard
+            .get_or_init(Pasteboard::find)
+            .as_ref()?
+            .read()
     }
 
     fn write_to_find_pasteboard(&self, item: ClipboardItem) {
         let state = self.0.lock();
-        if let Some(pasteboard) = &state.find_pasteboard {
+        if let Some(pasteboard) = state.find_pasteboard.get_or_init(Pasteboard::find) {
             pasteboard.write(item);
         }
     }
@@ -1545,10 +1574,13 @@ extern "C-unwind" fn will_terminate(this: &AnyObject, _: Sel, _: *mut AnyObject)
 }
 
 extern "C-unwind" fn on_keyboard_layout_change(this: &AnyObject, _: Sel, _: *mut AnyObject) {
+    crate::events::invalidate_keyboard_layout_cache();
+    crate::window::invalidate_ime_input_source_cache();
     let platform = unsafe { get_mac_platform(this) };
     let mut lock = platform.0.lock();
     let keyboard_layout = MacKeyboardLayout::new();
     lock.keyboard_mapper = Rc::new(MacKeyboardMapper::new(keyboard_layout.id()));
+    lock.keyboard_layout = CachedKeyboardLayout(Rc::new(keyboard_layout));
     if let Some(mut callback) = lock.on_keyboard_layout_change.take() {
         drop(lock);
         callback();
@@ -1561,9 +1593,7 @@ extern "C-unwind" fn on_keyboard_layout_change(this: &AnyObject, _: Sel, _: *mut
 }
 
 extern "C-unwind" fn on_screen_parameters_change(this: &AnyObject, _: Sel, _: *mut AnyObject) {
-    // Defer to the next run loop iteration to avoid re-entrant borrows of the App RefCell,
-    // as NSNotificationCenter delivers this notification synchronously and it may fire while
-    // the App is already borrowed (same pattern as quit() above).
+    crate::window::bump_display_generation();
     defer_platform_callback(this, |state| &mut state.on_displays_changed);
 }
 

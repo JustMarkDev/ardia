@@ -19,7 +19,10 @@ use objc2_app_kit::{
     NSPasteboardTypeURL, NSView,
 };
 use objc2_foundation::{NSArray, NSPoint, NSString, NSURL};
-use std::{cell::RefCell, path::PathBuf};
+use std::{
+    cell::{OnceCell, RefCell},
+    path::PathBuf,
+};
 
 /// What a dragging pasteboard holds, read out of AppKit.
 #[derive(Debug, Default)]
@@ -68,21 +71,28 @@ pub(crate) fn decode_dragged_contents(contents: DraggedContents) -> Option<Dropp
     (!items.is_empty()).then_some(DroppedPayload::Items(items))
 }
 
-/// The pasteboard types GPUI views and windows register to receive drags of.
 pub(super) fn dragged_types() -> Retained<NSArray<NSString>> {
-    #[expect(
-        deprecated,
-        reason = "Finder and most drag sources still offer NSFilenamesPboardType, the one type that lists every dragged path at once"
-    )]
-    let filenames = unsafe { NSFilenamesPboardType };
-    unsafe {
-        NSArray::from_slice(&[
-            filenames,
-            NSPasteboardTypeFileURL,
-            NSPasteboardTypeURL,
-            NSPasteboardTypeString,
-        ])
+    thread_local! {
+        static TYPES: OnceCell<Retained<NSArray<NSString>>> = const { OnceCell::new() };
     }
+    TYPES.with(|cell| {
+        cell.get_or_init(|| {
+            #[expect(
+                deprecated,
+                reason = "Finder and most drag sources still offer NSFilenamesPboardType, the one type that lists every dragged path at once"
+            )]
+            let filenames = unsafe { NSFilenamesPboardType };
+            unsafe {
+                NSArray::from_slice(&[
+                    filenames,
+                    NSPasteboardTypeFileURL,
+                    NSPasteboardTypeURL,
+                    NSPasteboardTypeString,
+                ])
+            }
+        })
+        .clone()
+    })
 }
 
 /// Reads and decodes what the drag behind an `NSDraggingInfo` carries.

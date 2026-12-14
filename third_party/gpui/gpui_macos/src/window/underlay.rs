@@ -20,6 +20,34 @@ pub(super) struct Underlay<'a> {
 }
 
 impl<'a> Underlay<'a> {
+    pub(super) fn for_layout(scene: &'a Scene, window_base: impl FnOnce() -> f32) -> Self {
+        if scene
+            .liquid_glass_regions
+            .iter()
+            .all(|region| region.alpha >= 1.)
+            && scene
+                .visual_effect_regions
+                .iter()
+                .all(|region| region.alpha >= 1.)
+            && scene.attached_native_views().all(|view| view.opacity >= 1.)
+        {
+            return Self {
+                scene,
+                layers: Vec::new(),
+                window_base: 0.,
+            };
+        }
+        Self::over_window(scene, window_base())
+    }
+
+    pub(super) fn adjusted_glass(&self) -> Option<Vec<LiquidGlassRegion>> {
+        (!self.layers.is_empty()).then(|| self.glass(&self.scene.liquid_glass_regions))
+    }
+
+    pub(super) fn adjusted_effects(&self) -> Option<Vec<VisualEffectRegion>> {
+        (!self.layers.is_empty()).then(|| self.effects(&self.scene.visual_effect_regions))
+    }
+
     pub(super) fn over_window(scene: &'a Scene, window_base: f32) -> Self {
         let mut layers = scene
             .attached_native_views()

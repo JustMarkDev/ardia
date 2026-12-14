@@ -36,10 +36,13 @@ impl PlatformKeyboardMapper for MacKeyboardMapper {
         use_key_equivalents: bool,
     ) -> KeybindingKeystroke {
         if use_key_equivalents && let Some(key_equivalents) = &self.key_equivalents {
-            if keystroke.key.chars().count() == 1
-                && let Some(key) = key_equivalents.get(&keystroke.key.chars().next().unwrap())
+            let mut chars = keystroke.key.chars();
+            if let Some(ch) = chars.next()
+                && chars.as_str().is_empty()
+                && let Some(&key) = key_equivalents.get(&ch)
             {
-                keystroke.key = key.to_string();
+                keystroke.key.clear();
+                keystroke.key.push(key);
             }
         }
         KeybindingKeystroke::from_keystroke(keystroke)
