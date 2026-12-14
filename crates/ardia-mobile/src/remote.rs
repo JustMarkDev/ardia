@@ -13,7 +13,7 @@ use ardia_mobile_store::rows::ArchiveCursor;
 use ardia_mobile_store::tabs::Received;
 use ardia_mobile_store::{
     AutoArchiveInterval, OpenRequest, SettingKey, SettingValue, Tab, TabAction, TabOrigin,
-    TabPatch, TabSpaces, TabsSnapshot,
+    TabPatch, TabSpaces, TabsDeck, TabsSnapshot,
 };
 use ardia_omnibox::safety::{DisplayUrl, UrlKind, UrlSource, ValidatedUrl};
 
@@ -153,6 +153,16 @@ pub struct TabsSnapshot {
     pub archived_count: u64,
     pub can_reopen: bool,
     pub spaces: TabSpaces,
+}
+
+#[uniffi::remote(Record)]
+pub struct TabsDeck {
+    pub revision: u64,
+    pub order: Vec<Tab>,
+    pub selected_id: Option<String>,
+    pub can_reopen: bool,
+    pub spaces: TabSpaces,
+    pub archived_count: u64,
 }
 
 #[uniffi::remote(Record)]

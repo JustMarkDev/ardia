@@ -71,14 +71,14 @@ public final class LiveDeckSource: DeckSource {
   }
 
   private func makeSnapshot(_ client: CoreClient) -> DeckSnapshot {
-    let core = client.tabs.snapshot()
+    let deck = client.tabs.deckSnapshot()
     let mobileSpaces = client.tabs.spaces()
     let spaces = mobileSpaces.map(Self.space)
     let fallback = mobileSpaces.first(where: \.isCurrent)?.id ?? mobileSpaces.first(where: \.isDefault)?.id ?? spaces.first?.id
     let current = spaces.contains(where: { $0.id == currentSpaceId }) ? currentSpaceId : fallback
     let defaultId = mobileSpaces.first(where: \.isDefault)?.id ?? spaces.first?.id
     let known = Set(spaces.map(\.id))
-    let order = client.tabs.deckOrder()
+    let order = deck.order
     hosts = Dictionary(order.map { ($0.url, hosts[$0.url] ?? Self.host(of: $0.url)) }, uniquingKeysWith: { first, _ in first })
     let ordered = order.map { tab in
       var deckTab = Self.tab(tab, host: hosts[tab.url] ?? "")
@@ -87,10 +87,10 @@ public final class LiveDeckSource: DeckSource {
     }
     return DeckSnapshot(
       tabs: ordered,
-      selectedId: core.selectedId,
+      selectedId: deck.selectedId,
       spaces: spaces,
       currentSpaceId: current,
-      canReopen: core.canReopen,
+      canReopen: deck.canReopen,
       syncOn: syncOn,
       devices: devices,
       canUnpin: false

@@ -133,6 +133,15 @@ panic = "unwind"
 debug = "line-tables-only"
 incremental = false
 
+[profile.mobile.package.ardia-omnibox]
+opt-level = 3
+
+[profile.mobile.package.ardia-mobile-sync]
+opt-level = 3
+
+[profile.mobile.package.ardia-sync-merge]
+opt-level = 3
+
 [profile.dev]
 opt-level = 1
 

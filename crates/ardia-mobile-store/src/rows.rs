@@ -171,7 +171,7 @@ pub fn archive_page(
     }
     sql.push_str(" ORDER BY archived_at_ms DESC, id DESC LIMIT ?");
     values.push(i64::from(limit.min(1000)).into());
-    let mut statement = conn.prepare(&sql)?;
+    let mut statement = conn.prepare_cached(&sql)?;
     let rows = statement.query_map(rusqlite::params_from_iter(values), tab_from_row)?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }

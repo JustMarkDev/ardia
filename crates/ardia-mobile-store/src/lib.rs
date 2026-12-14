@@ -143,6 +143,16 @@ pub struct TabsSnapshot {
     pub spaces: TabSpaces,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct TabsDeck {
+    pub revision: u64,
+    pub order: Vec<Tab>,
+    pub selected_id: Option<String>,
+    pub can_reopen: bool,
+    pub spaces: TabSpaces,
+    pub archived_count: u64,
+}
+
 pub struct Store {
     db: Database,
     data_dir: PathBuf,

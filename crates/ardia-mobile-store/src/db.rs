@@ -12,6 +12,8 @@ use crate::writer::Writer;
 const BUSY_TIMEOUT_MS: u32 = 5_000;
 const JOURNAL_SIZE_LIMIT: i64 = 8 * 1024 * 1024;
 const MAX_IDLE_READERS: usize = 4;
+const PAGE_CACHE_KIB: i64 = 8000;
+const MMAP_BYTES: i64 = 32 * 1024 * 1024;
 pub const DATABASE_FILE: &str = "browser.sqlite";
 const SIDE_FILES: [&str; 3] = ["", "-wal", "-shm"];
 
@@ -21,7 +23,9 @@ fn base_flags() -> OpenFlags {
 
 fn configure(conn: &Connection, read_only: bool) -> StoreResult<()> {
     conn.busy_timeout(std::time::Duration::from_millis(u64::from(BUSY_TIMEOUT_MS)))?;
-    conn.execute_batch("PRAGMA foreign_keys = ON")?;
+    conn.execute_batch(&format!(
+        "PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -{PAGE_CACHE_KIB}; PRAGMA mmap_size = {MMAP_BYTES};"
+    ))?;
     if read_only {
         conn.execute_batch("PRAGMA query_only = ON")?;
     } else {

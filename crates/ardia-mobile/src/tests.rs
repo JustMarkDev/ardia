@@ -910,3 +910,75 @@ async fn a_locked_database_reads_as_protected_data_unavailable() {
     assert_eq!(recovered, locked);
     assert!(path.exists());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deck_snapshot_matches_snapshot_and_deck_order_in_one_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    let tabs = core.tabs();
+    let first = tabs
+        .apply(open_request("https://a.example/"), 10)
+        .unwrap()
+        .opened
+        .unwrap();
+    let second = tabs
+        .apply(open_request("https://b.example/"), 20)
+        .unwrap()
+        .opened
+        .unwrap();
+    tabs.apply(open_request("https://c.example/"), 30).unwrap();
+    tabs.apply(
+        TabAction::Select {
+            id: Some(first.id.clone()),
+        },
+        40,
+    )
+    .unwrap();
+    tabs.apply(TabAction::Close { id: second.id }, 50).unwrap();
+    let deck = tabs.deck_snapshot();
+    let snapshot = tabs.snapshot();
+    assert_eq!(deck.revision, snapshot.revision);
+    assert_eq!(deck.order, tabs.deck_order());
+    assert_eq!(deck.order.len(), 2);
+    assert_eq!(deck.selected_id, snapshot.selected_id);
+    assert_eq!(deck.can_reopen, snapshot.can_reopen);
+    assert!(deck.can_reopen);
+    assert_eq!(deck.spaces, snapshot.spaces);
+    assert_eq!(deck.archived_count, snapshot.archived_count);
+    assert_eq!(deck.archived_count, 1);
+    core.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn visits_patch_the_live_index_into_what_a_rebuild_produces() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    let history = core.history();
+    let visit = |page: u32, title: &str, at: i64| VisitInput {
+        url: format!("https://patch{page}.example/"),
+        title: title.to_owned(),
+        transition: Transition::Link,
+        space_id: None,
+        visited_ms: at,
+        is_private: false,
+    };
+    for page in 0..6 {
+        history
+            .record_visit(visit(page, &format!("Page {page}"), i64::from(page) + 1))
+            .await
+            .unwrap();
+    }
+    let omnibox = core.omnibox();
+    crate::omnibox::refresh_index(&omnibox.inner).unwrap();
+    for (n, page) in [2, 7, 2, 0, 9].into_iter().enumerate() {
+        let title = if n == 2 { "" } else { "Revisited" };
+        history
+            .record_visit(visit(page, title, 100 + i64::try_from(n).unwrap()))
+            .await
+            .unwrap();
+    }
+    crate::omnibox::refresh_index(&omnibox.inner).unwrap();
+    let rebuilt = crate::omnibox::build_index(&omnibox.inner).unwrap();
+    assert!(omnibox.inner.omnibox.index_is(&rebuilt));
+    core.close().await.unwrap();
+}

@@ -6,7 +6,7 @@ use ardia_omnibox::safety::{LONGEST_TITLE, clamp_text, is_clean_id, is_clean_url
 
 use crate::{
     Delta, IncomingTab, LONGEST_TAB_STATE, OpenRequest, SharedTab, Store, StoreError, StoreEvent,
-    StoreResult, Tab, TabAction, TabOrigin, TabPatch, TabSpaces, TabsData, TabsOutcome,
+    StoreResult, Tab, TabAction, TabOrigin, TabPatch, TabSpaces, TabsData, TabsDeck, TabsOutcome,
     TabsSnapshot, check_id, check_url, history, ids, navigation, rows, tabs,
 };
 
@@ -398,6 +398,19 @@ impl Store {
             archived_count: data.archived_count,
             can_reopen: !data.undo.is_empty(),
             spaces: data.spaces.clone(),
+        }
+    }
+
+    #[must_use]
+    pub fn deck(&self) -> TabsDeck {
+        let data = self.tabs.read();
+        TabsDeck {
+            revision: self.revision.load(Ordering::Acquire),
+            order: data.deck_order(),
+            selected_id: data.selected_id.clone(),
+            can_reopen: !data.undo.is_empty(),
+            spaces: data.spaces.clone(),
+            archived_count: data.archived_count,
         }
     }
 
