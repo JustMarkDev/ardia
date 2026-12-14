@@ -24,7 +24,6 @@ type ChromiumWritten = (u64, u64, u64, HashSet<String>, u64, u64);
 
 #[derive(Default)]
 struct Book {
-    trails: HashMap<TabId, Vec<(String, f64)>>,
     under_way: HashMap<CarryKey, u64>,
     next_carry: u64,
     commits: HashMap<String, CommitLog>,
@@ -764,66 +763,6 @@ impl AppCoordinator {
             .engine_switch_carries_site_data
     }
 
-    pub(crate) fn note_site_visit(&self, tab: &TabId, engine: PageEngine, url: &str) {
-        let state = self.store().snapshot();
-        let Some(listed) = state.tab(tab.as_str()) else {
-            return;
-        };
-        if listed.is_incognito() {
-            return;
-        }
-        let Some(origin) = web_origin(url) else {
-            return;
-        };
-        let host = host_of_origin(&origin);
-        let learn = self.learn_domains(vec![host.clone()]);
-        self.spawn_under(crate::counted::token(), learn);
-        let profile = state.engine_profile(&listed.profile_id);
-        let site = site_of_host(&host);
-        let now = now_ms();
-        let data_dir = self.config().data_dir.clone();
-        let mut changed = with_ledger(data_dir.as_deref(), |ledger| {
-            touch(ledger, &profile, &site, engine, now, Some(&origin))
-        });
-        let hop = with_book(|book| {
-            let trail = book.trails.entry(tab.clone()).or_default();
-            if trail.last().map(|(s, _)| s.as_str()) != Some(site.as_str()) {
-                trail.push((site.clone(), now));
-                if trail.len() > 3 {
-                    trail.remove(0);
-                }
-            }
-            match trail.as_slice() {
-                [(a, at), (b, _), (c, _)] if a == c && b != c && now - at < HOP_WINDOW_MS => {
-                    Some((c.clone(), b.clone()))
-                }
-                _ => None,
-            }
-        });
-        if let Some((site, hop)) = hop {
-            changed |= with_ledger(data_dir.as_deref(), |ledger| {
-                add_hop(ledger, &profile, &site, &hop)
-            });
-        }
-        if changed {
-            save_soon();
-        }
-        let gone: Vec<TabId> = with_book(|book| {
-            book.trails
-                .keys()
-                .filter(|t| state.tab(t.as_str()).is_none())
-                .cloned()
-                .collect()
-        });
-        if !gone.is_empty() {
-            with_book(|book| {
-                for tab in gone {
-                    book.trails.remove(&tab);
-                }
-            });
-        }
-    }
-
     pub(crate) fn learn_domains(&self, hosts: Vec<String>) -> LocalBoxFuture<'static, ()> {
         let wanted: Vec<String> = hosts
             .into_iter()
@@ -1425,6 +1364,12 @@ impl AppCoordinator {
         if !wanted() {
             return SiteDataCarry::default();
         }
+        if to == PageEngine::Chromium
+            && cause == CarryCause::Sync
+            && !self.has_webkit_source(profile, site)
+        {
+            return SiteDataCarry::default();
+        }
         let entry = with_ledger(data_dir.as_deref(), |ledger| {
             if let Some(origin) = origin {
                 note_origin(ledger, profile, site, origin);
@@ -1818,12 +1763,20 @@ impl AppCoordinator {
         let profile = binding.store.as_str();
         let epoch = binding.epoch;
         let site = site.as_str();
+        let mut landed_cookies = None;
         let (written_cookies, written_removed, written_storage, landed, same_site_kept, replaced) =
             if let Some(written) = chromium_written {
                 written
             } else if writing {
                 let mutation = write.clone();
                 let submitted = Rc::new(move || mutation.submitted.set(true));
+                let _guard = self.begin_webkit_cookie_write(
+                    profile,
+                    put.iter()
+                        .chain(&drop)
+                        .map(|c| bare_domain(&c.domain))
+                        .collect(),
+                );
                 match Self::write_webkit(
                     profile,
                     epoch,
@@ -1835,7 +1788,10 @@ impl AppCoordinator {
                 )
                 .await
                 {
-                    Some(w) => (w.cookies, w.removed, w.storage, w.storage_origins, 0, 0),
+                    Some(w) => {
+                        landed_cookies = w.landed_cookies;
+                        (w.cookies, w.removed, w.storage, w.storage_origins, 0, 0)
+                    }
                     None => {
                         telemetry::note_site_data_skip(SiteDataSkip::Failure);
                         return SiteDataCarry::default();
@@ -1846,12 +1802,6 @@ impl AppCoordinator {
             };
         let cookies_landed =
             written_cookies >= put.len() as u64 && written_removed >= drop.len() as u64;
-        let moved: Vec<String> = cookies
-            .put
-            .iter()
-            .chain(cookies.drop.iter())
-            .map(|(k, _)| k.clone())
-            .collect();
         let carry = SiteDataCarry {
             cookies: written_cookies,
             removed: written_removed,
@@ -1892,12 +1842,25 @@ impl AppCoordinator {
             for key in cookie_base.keys() {
                 p.cookies.remove(key);
             }
-            p.cookies.extend(settled_base(
-                &cookie_base,
-                &cookies.base,
-                &moved,
-                cookies_landed,
-            ));
+            let mut base = cookies.base;
+            for (key, _) in cookies.put {
+                if let Some(actual) = &landed_cookies
+                    && let Some(fingerprint) = actual.get(&key)
+                {
+                    base.insert(key, fingerprint.clone());
+                } else if landed_cookies.is_some() || !cookies_landed {
+                    restore_base_key(&cookie_base, &mut base, &key);
+                }
+            }
+            for (key, _) in cookies.drop {
+                if landed_cookies
+                    .as_ref()
+                    .map_or(!cookies_landed, |actual| actual.contains_key(&key))
+                {
+                    restore_base_key(&cookie_base, &mut base, &key);
+                }
+            }
+            p.cookies.extend(base);
             for (o, before, merged) in &storage_merges {
                 let keys: Vec<String> = merged
                     .put
@@ -2099,6 +2062,7 @@ mod tests {
     use futures::future;
 
     use super::*;
+    use crate::webkit::site_sync::scheduled;
 
     type Fut<T> = LocalBoxFuture<'static, T>;
     type TaskQueue = Rc<RefCell<Vec<Fut<()>>>>;
@@ -2798,6 +2762,173 @@ mod tests {
     }
 
     #[test]
+    fn chromium_navigation_does_not_carry_unrelated_site_after_netflix_webkit_visit() {
+        let site = "unrelated.test";
+        let (h, origin) = Harness::site(site);
+        assert_eq!(h.mode(), EngineMode::Automatic);
+        h.touch_webkit("netflix.com", Some("https://www.netflix.com"));
+        remember_domain(site, site);
+        h.app
+            .note_chromium_address(&h.tab, &format!("{origin}/next"));
+        assert!(!scheduled(&h.profile, site, Webkit));
+        h.touch_webkit(site, Some(&origin));
+        h.app
+            .note_chromium_address(&h.tab, &format!("{origin}/back"));
+        assert!(scheduled(&h.profile, site, Webkit));
+    }
+
+    #[test]
+    fn note_webkit_page_settled_with_needs_restore_does_not_schedule_chromium_carry() {
+        let site = "settle-restore.test";
+        let (h, origin) = Harness::site(site);
+        remember_domain(site, site);
+        h.commit(&h.tab, &origin);
+        h.app
+            .note_webkit_page_settled(&h.tab, &origin, &origin, false);
+        assert!(scheduled(&h.profile, site, Webkit));
+        assert!(!scheduled(&h.profile, site, Chromium));
+        assert!(webkit_time_recorded(None, &h.profile, site));
+    }
+
+    #[test]
+    fn sync_carry_to_chromium_skips_sites_without_webkit_record_including_cookie_only_fallback() {
+        for (site, readable) in [("skip-readable.test", true), ("skip-fallback.test", false)] {
+            let (h, origin) = Harness::site(site);
+            if readable {
+                h.allow_empty_cookies();
+            } else {
+                h.mock_svc("ac_cookies_import", json!({"imported": 1}));
+            }
+            read_ok(test_cookie_read(site));
+            let result = block_on(h.carry_bg(site, Chromium, origin.clone()));
+            assert_eq!(result, Carry::default());
+            assert_eq!(h.devtools_calls("Network.getAllCookies"), 0);
+            assert_eq!(h.svc_calls("ac_cookies_import"), 0);
+            h.touch_webkit(site, Some(&origin));
+            assert_eq!(block_on(h.carry_bg(site, Chromium, origin)).cookies, 1);
+        }
+    }
+
+    #[test]
+    fn webkit_write_does_not_bounce_back_to_chromium_via_cookie_observer() {
+        let site = "self-write.test";
+        let (h, origin) = Harness::site(site);
+        remember_domain(site, site);
+        remember_domain("other-writer.test", "other-writer.test");
+        h.touch_webkit("other-writer.test", None);
+        let login = domain_cookie(site, "login", "fixture");
+        h.touch_webkit(site, Some(&origin));
+        h.restore(&h.tab, &origin);
+        h.app.hold_cookie_observation(&h.profile, false)(from_ref(&login));
+        h.set_cookies(vec![]);
+        h.ledger(|p| p.cookies = cookie_base(from_ref(&login)));
+        read_ok(WebKitRead {
+            cookies: vec![login.clone()],
+            ..Default::default()
+        });
+        let app = h.app.clone();
+        let profile = h.profile.clone();
+        WEBKIT_WRITE_FIXTURE.with(|cell| {
+            cell.replace(Some(Box::new(move |_, _, _, submitted| {
+                submitted();
+                app.hold_cookie_observation(&profile, true)(&[domain_cookie(
+                    "other-writer.test",
+                    "pref",
+                    "en",
+                )]);
+                future::ready(Some(WebKitWritten {
+                    removed: 1,
+                    ..Default::default()
+                }))
+                .boxed_local()
+            })))
+        });
+        assert_eq!(block_on(h.carry(site, Webkit, Some(origin))).removed, 1);
+        let grants = h.app.webkit_origins_with_checked_data(&h.profile);
+        assert!(
+            h.app
+                .observed_cookie_deletions(
+                    &h.profile,
+                    clear_epoch(&h.profile),
+                    &cookie_base(&[login]),
+                    &grants
+                )
+                .is_empty()
+        );
+        assert!(!scheduled(&h.profile, site, Chromium));
+        assert!(scheduled(&h.profile, "other-writer.test", Chromium));
+    }
+
+    #[test]
+    fn unverified_webkit_cookie_drop_does_not_commit_base_or_wipe_chromium() {
+        let site = "rejected-cookie.test";
+        let (h, origin) = Harness::site(site);
+        h.touch_webkit(site, Some(&origin));
+        h.commit(&h.tab, &origin);
+        let login = domain_cookie(site, "login", "fixture");
+        let mut kept = domain_cookie(site, "language", "en");
+        h.set_cookies(vec![login, kept.clone()]);
+        kept.expires -= 86_400.0;
+        let actual = cookie_base(from_ref(&kept));
+        let landed = kept.clone();
+        read_ok(WebKitRead::default());
+        WEBKIT_WRITE_FIXTURE.with(|cell| {
+            cell.replace(Some(Box::new(move |put, _, _, submitted| {
+                assert_eq!(put.len(), 2);
+                submitted();
+                future::ready(Some(verified_cookie_writes(
+                    &put,
+                    &[],
+                    &[landed],
+                    now_ms() / 1000.0,
+                )))
+                .boxed_local()
+            })))
+        });
+        assert_eq!(
+            block_on(h.carry(site, Webkit, Some(origin.clone()))).cookies,
+            1
+        );
+        assert!(h.grant(&origin).is_none());
+        h.ledger(|p| {
+            assert_eq!(p.cookies, actual);
+            assert!(p.sites[site].carried.get(Webkit).is_none());
+        });
+        read_ok(WebKitRead {
+            cookies: vec![kept],
+            ..Default::default()
+        });
+        block_on(h.carry(site, Chromium, Some(origin)));
+        assert_eq!(h.devtools_calls("Network.deleteCookies"), 0);
+    }
+
+    #[test]
+    fn webkit_expiry_clamp_same_value_does_not_overwrite_chromium_cookie() {
+        let mut chromium = login_cookie("login", "fixture");
+        chromium.expires = 2_000_000_000.0;
+        let base = cookie_base(from_ref(&chromium));
+        let mut webkit = chromium.clone();
+        for (expiry, session, expected) in [
+            (1_900_000_000.0, false, 0),
+            (-1.0, true, 0),
+            (2_100_000_000.0, false, 1),
+        ] {
+            webkit.expires = expiry;
+            webkit.session = session;
+            let merged = merge_site_cookies(
+                from_ref(&webkit),
+                from_ref(&chromium),
+                &base,
+                1_800_000_000.0,
+                SourceWins::default(),
+                Chromium,
+                |_| true,
+            );
+            assert_eq!(merged.put.len(), expected);
+        }
+    }
+
+    #[test]
     fn site_data_carry_honors_cookie_completion_and_observed_logout() {
         let cases: [(&str, &[&str]); 7] = [
             ("before-redirect", &["login"]),
@@ -2829,11 +2960,11 @@ mod tests {
                 .set_devtools_handler("Network.deleteCookies", |_, _| Ok(json!({})));
             h.restore(&tab, origin);
             if !matches!(case, "during-storage" | "during-cookies" | "returned") {
-                h.app.hold_cookie_observation(&h.profile)(&baseline);
+                h.app.hold_cookie_observation(&h.profile, false)(&baseline);
                 if case == "after-depart" {
                     h.app.leave_webkit_site(&tab);
                 }
-                let observed = h.app.hold_cookie_observation(&h.profile);
+                let observed = h.app.hold_cookie_observation(&h.profile, false);
                 if case == "during-obs" {
                     h.commit(&tab, out);
                 }
@@ -2951,7 +3082,7 @@ mod tests {
         let (origin, tab) = ("https://app.test", TabId::new("storage-delete-visit"));
         let b = h.binding(None);
         h.seed_fp(origin, "login", "fake-storage");
-        with_ledger(None, |l| note_origin(l, &h.profile, "app.test", origin));
+        h.touch_webkit("app.test", Some(origin));
         h.set_cookies(vec![]);
         h.mock_ls_login();
         h.mock
@@ -3131,6 +3262,7 @@ mod tests {
         let site = "foreground-carry.test";
         let (bg_origin, origin) = two_site_origins(site);
         let h = Harness::at("foreground-carry", &origin);
+        h.touch_webkit(site, None);
         let host = host_of_origin(&origin);
         h.set_cookies(vec![domain_cookie(&host, "login", "chromium-session")]);
         let finish_read = hold_read(WebKitRead::default());
@@ -3206,6 +3338,7 @@ mod tests {
         let other = "ready-foreground-write.test";
         let (origin, other_origin) = (format!("https://{site}"), format!("https://{other}"));
         let h = Harness::at("expiring-background-write", &other_origin);
+        h.touch_webkit(site, None);
         let elapsed = h.install_clock();
 
         let session = Arc::new(Mutex::new("A".to_owned()));

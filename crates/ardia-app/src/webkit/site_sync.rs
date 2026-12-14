@@ -1,5 +1,7 @@
+mod navigation;
+
 pub use ardia_webkit::site_sync::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -32,6 +34,9 @@ struct CookieSnapshot {
 
 #[derive(Default)]
 struct CookieObservations {
+    writing_domains: HashMap<String, usize>,
+    refreshing_domains: HashSet<String>,
+    queued_domains: HashSet<String>,
     snapshot: Option<CookieSnapshot>,
     in_flight: Option<u64>,
     pending: Option<Counted<CookieObservation>>,
@@ -103,6 +108,7 @@ impl CookieObservations {
     fn finish(&mut self, epoch: u64) -> Option<Counted<CookieObservation>> {
         let next = self.pending.take().filter(|next| next.get().epoch == epoch);
         self.in_flight = next.as_ref().map(|next| next.get().epoch);
+        self.refreshing_domains = std::mem::take(&mut self.queued_domains);
         next
     }
 
@@ -131,6 +137,12 @@ impl CookieObservations {
         } else {
             Vec::new()
         };
+        let muted = |domain: &str| {
+            self.writing_domains.contains_key(domain)
+                || self.refreshing_domains.contains(domain)
+                || self.queued_domains.contains(domain)
+        };
+        changed.retain(|domain| !muted(domain));
         if before.epoch != snapshot.epoch {
             self.deletions.clear();
             self.unconfirmed_deletions.clear();
@@ -174,6 +186,9 @@ impl CookieObservations {
                 continue;
             }
             let domain = domain_of_key(&key);
+            if muted(domain.trim_matches('.')) {
+                continue;
+            }
             if hosts.iter().any(|host| cookie_reaches_host(domain, host)) {
                 changed.push(bare_domain(domain));
                 self.deletions.insert(
@@ -199,7 +214,8 @@ impl CookieObservations {
         }
         for (key, deletion) in awaiting_confirmation {
             let domain = domain_of_key(&key);
-            if !snapshot.keys.contains_key(&key)
+            if !muted(domain.trim_matches('.'))
+                && !snapshot.keys.contains_key(&key)
                 && at.saturating_duration_since(deletion.at) < RECENT_WEBKIT_VISIT
                 && deletion.grants.iter().any(|(origin, grant)| {
                     current.get(origin) == Some(grant)
@@ -219,6 +235,7 @@ impl CookieObservations {
 
 #[derive(Default)]
 struct SyncState {
+    trails: HashMap<TabId, Vec<(String, f64)>>,
     hooked: bool,
     next_timer: u64,
     timers: HashMap<String, u64>,
@@ -248,6 +265,11 @@ pub(super) fn until_carried(key: site_data::CarryKey) -> LocalBoxFuture<'static,
 
 fn carry_key(profile: &str, site: &str, to: PageEngine) -> String {
     format!("{profile}|{site}|{to:?}")
+}
+
+#[cfg(test)]
+pub(super) fn scheduled(profile: &str, site: &str, to: PageEngine) -> bool {
+    with_sync(|sync| sync.timers.contains_key(&carry_key(profile, site, to)))
 }
 
 #[derive(Clone)]
@@ -302,7 +324,62 @@ impl WebKitStoreBinding {
     }
 }
 
+pub(super) struct WebKitCookieWrite<'a> {
+    app: &'a AppCoordinator,
+    profile: &'a str,
+    domains: HashSet<String>,
+}
+
+impl Drop for WebKitCookieWrite<'_> {
+    fn drop(&mut self) {
+        if self.domains.is_empty() {
+            return;
+        }
+        with_sync(|sync| {
+            let Some(book) = sync.observations.get_mut(self.profile) else {
+                return;
+            };
+            for domain in self.domains.drain() {
+                let Some(count) = book.writing_domains.get_mut(&domain) else {
+                    continue;
+                };
+                *count -= 1;
+                if *count == 0 {
+                    book.writing_domains.remove(&domain);
+                    if book.in_flight.is_some() {
+                        book.queued_domains.insert(domain);
+                    } else {
+                        book.refreshing_domains.insert(domain);
+                    }
+                }
+            }
+        });
+        self.app
+            .queue_cookie_observation(self.profile.to_owned(), false);
+    }
+}
+
 impl AppCoordinator {
+    pub(super) fn begin_webkit_cookie_write<'a>(
+        &'a self,
+        profile: &'a str,
+        domains: HashSet<String>,
+    ) -> WebKitCookieWrite<'a> {
+        if !domains.is_empty() {
+            with_sync(|sync| {
+                let book = sync.observations.entry(profile.to_owned()).or_default();
+                for domain in &domains {
+                    *book.writing_domains.entry(domain.clone()).or_default() += 1;
+                }
+            });
+        }
+        WebKitCookieWrite {
+            app: self,
+            profile,
+            domains,
+        }
+    }
+
     fn webkit_profile_binding_epoch(&self, profile: &ProfileId) -> u64 {
         self.bridge
             .lock()
@@ -682,97 +759,6 @@ impl AppCoordinator {
         });
     }
 
-    pub(crate) fn note_webkit_page_settled(
-        &self,
-        tab: &TabId,
-        url: &str,
-        committed: &str,
-        loading: bool,
-    ) {
-        if loading || url != committed || !self.carries_site_data_in_background() {
-            return;
-        }
-        let state = self.store().snapshot();
-        let Some(listed) = state.tab(tab.as_str()) else {
-            return;
-        };
-        if listed.is_incognito() {
-            return;
-        }
-        let Some(origin) = web_origin(url) else {
-            return;
-        };
-        let profile = state.engine_profile(&listed.profile_id);
-        let needs_restore = !self
-            .bridge
-            .lock()
-            .webkit
-            .committed_sites
-            .is_checked(&profile, &origin);
-        log::trace!("{tab} settled on {origin} in {profile:?}");
-        self.watch_webkit_cookies(&profile);
-        let host = host_of_origin(&origin);
-        let learn = self.learn_domains(vec![host.clone()]);
-        let me = self.weak();
-        self.spawn_under(token(), async move {
-            learn.await;
-            let site = site_of_host(&host);
-            if let Some(me) = me.upgrade()
-                && !site.is_empty()
-            {
-                if needs_restore {
-                    me.carry_soon(&profile, &site, PageEngine::Webkit, SETTLE_PUSH);
-                }
-                me.carry_soon(&profile, &site, PageEngine::Chromium, SETTLE_PUSH);
-            }
-        });
-    }
-
-    pub(crate) fn note_chromium_address(&self, tab: &TabId, url: &str) {
-        let fresh = with_sync(|sync| {
-            if sync.tab_urls.get(tab).map(String::as_str) == Some(url) {
-                false
-            } else {
-                sync.tab_urls.insert(tab.clone(), url.to_owned());
-                true
-            }
-        });
-        if !fresh || !self.carries_site_data_in_background() {
-            return;
-        }
-        let state = self.store().snapshot();
-        with_sync(|sync| sync.tab_urls.retain(|t, _| state.tab(t.as_str()).is_some()));
-        let Some(listed) = state.tab(tab.as_str()) else {
-            return;
-        };
-        if listed.is_incognito() {
-            return;
-        }
-        let Some(origin) = web_origin(url) else {
-            return;
-        };
-        let profile = state.engine_profile(&listed.profile_id);
-        let data_dir = self.config().data_dir.clone();
-        let in_use = with_ledger(data_dir.as_deref(), |ledger| {
-            webkit_in_use(&state.settings, ledger, &profile)
-        });
-        if !in_use {
-            return;
-        }
-        let host = host_of_origin(&origin);
-        let learn = self.learn_domains(vec![host.clone()]);
-        let me = self.weak();
-        self.spawn_under(token(), async move {
-            learn.await;
-            let site = site_of_host(&host);
-            if let Some(me) = me.upgrade()
-                && !site.is_empty()
-            {
-                me.carry_soon(&profile, &site, PageEngine::Webkit, SETTLE_PUSH);
-            }
-        });
-    }
-
     fn webkit_cookie_profile_exists(&self, profile: &str) -> bool {
         self.store().read(|state| {
             state
@@ -928,6 +914,7 @@ impl AppCoordinator {
     pub(super) fn hold_cookie_observation<'a>(
         &'a self,
         profile: &'a str,
+        schedule_carry: bool,
     ) -> impl FnOnce(&[PageCookie]) + 'a {
         let observation = self.request_cookie_observation(profile, true).unwrap();
         move |cookies| {
@@ -936,7 +923,7 @@ impl AppCoordinator {
                 return;
             };
             let update = observation.fingerprint(Instant::now(), cookies, queued_grants);
-            self.settle_webkit_cookies(profile, epoch, Some(update), false);
+            self.settle_webkit_cookies(profile, epoch, Some(update), schedule_carry);
         }
     }
 
@@ -1150,7 +1137,7 @@ mod tests {
     }
 
     fn start_in_flight(app: &AppCoordinator, p: &str) -> (u64, CookieUpdate) {
-        app.hold_cookie_observation(p)(&[cookie("app.test", "login", "signed-in")]);
+        app.hold_cookie_observation(p, false)(&[cookie("app.test", "login", "signed-in")]);
         let active = app.request_cookie_observation(p, true).unwrap();
         let epoch = active.epoch;
         assert!(app.request_cookie_observation(p, true).is_none());
@@ -1522,6 +1509,23 @@ mod tests {
     }
 
     #[test]
+    fn known_sites_ignores_chromium_only_sites() {
+        let mut ledger = Ledger::new();
+        let site = "chromium.test";
+        touch(
+            &mut ledger,
+            "p",
+            site,
+            PageEngine::Chromium,
+            100_000.0,
+            None,
+        );
+        assert!(known_sites(&ledger, "p", &[site.into()]).is_empty());
+        touch(&mut ledger, "p", site, PageEngine::Webkit, 100_000.0, None);
+        assert_eq!(known_sites(&ledger, "p", &[site.into()]), [site]);
+    }
+
+    #[test]
     fn fingerprints_known_sites_and_preflight_rules() {
         let fp = |items: &[(&str, &str, &str)]| {
             let list: Vec<_> = items.iter().map(|&(d, n, v)| cookie(d, n, v)).collect();
@@ -1545,7 +1549,7 @@ mod tests {
         hopped.hops.push("auth.test".into());
         sites.insert("app.test".into(), hopped);
         for (p, site, want) in [
-            ("p", "example.com", vec!["example.com"]),
+            ("p", "example.com", vec![]),
             ("p", "auth.test", vec!["app.test"]),
             ("q", "example.com", vec![]),
         ] {
@@ -1569,6 +1573,50 @@ mod tests {
         let stor = BTreeMap::from([("token".into(), "print".into())]);
         prof.storage.insert(origin.into(), stor);
         assert!(pre(&prof));
+    }
+
+    #[test]
+    fn learned_domains_are_isolated_by_control_scope() {
+        use ardia_state::control_scope::ControlScope;
+
+        let _outer = ControlScope::isolated();
+        let host = "accounts.scope.test";
+        site_data::remember_domain(host, "scope.test");
+        ControlScope::fresh().run(|| {
+            assert!(!site_data::knows_host(host));
+            assert_eq!(site_of_host(host), host);
+            site_data::remember_domain(host, host);
+        });
+        assert_eq!(site_of_host(host), "scope.test");
+    }
+
+    #[test]
+    fn webkit_scope_includes_site_rules_and_visited_redirects_only_in_their_profile() {
+        let mut settings = Settings::default();
+        settings
+            .website_engines
+            .insert("https://video.rule.test".into(), PageEngine::Webkit);
+        site_data::remember_domain("video.rule.test", "rule.test");
+        with_ledger(None, |ledger| {
+            touch(
+                ledger,
+                "site-scope",
+                "app.test",
+                PageEngine::Webkit,
+                1_000_000.0,
+                None,
+            );
+            site_data::add_hop(ledger, "site-scope", "app.test", "auth.test");
+            let uses = |settings: &Settings, profile, site| {
+                site_uses_webkit(settings, ledger, profile, site, &format!("https://{site}"))
+            };
+            assert!(uses(&settings, "site-scope", "rule.test"));
+            assert!(uses(&settings, "site-scope", "netflix.com"));
+            assert!(uses(&settings, "site-scope", "auth.test"));
+            assert!(!uses(&settings, "other-scope", "auth.test"));
+            settings.engine_switch_carries_site_data = false;
+            assert!(!uses(&settings, "site-scope", "rule.test"));
+        });
     }
 
     #[test]
