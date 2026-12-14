@@ -1358,9 +1358,9 @@ fn card_picture(
             ),
         },
         "appearance.interfaceStyle" => mw::style(&view.look, value == "glass"),
-        "appearance.ctrlTab" => mw::switcher_order(p, value),
-        "appearance.tabSwitcherView" => mw::switcher_view(p, value),
-        "appearance.afterClosingTab" => mw::after_closing(p, value, top, right),
+        "tabs.ctrlTab" => mw::switcher_order(p, value),
+        "tabs.tabSwitcherView" => mw::switcher_view(p, value),
+        "tabs.afterClosingTab" => mw::after_closing(p, value, top, right),
         "appearance.addressBar" => mw::address_bar(p, value),
         "appearance.commandBarPlacement" => {
             let address = if top {
@@ -1412,7 +1412,7 @@ fn cards(
         }))
         .into_any_element();
     let body = match row.id {
-        "appearance.ctrlTab" => match custom_ctrl_tab_note(view) {
+        "tabs.ctrlTab" => match custom_ctrl_tab_note(view) {
             Some(note) => div().child(body).child(note).into_any_element(),
             None => body,
         },
@@ -3185,7 +3185,7 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
         Custom::TabCorners => tab_corners(view),
         Custom::CtrlTab => PushButton::new("ctrl-tab-choose", "Choose…", &view.look.p)
             .on_click(view.emit.click(Msg::Command(SharedString::new_static(
-                "settings:reveal:appearance.ctrlTab",
+                "settings:reveal:tabs.ctrlTab",
             ))))
             .into_any_element(),
         Custom::MemorySaver => {

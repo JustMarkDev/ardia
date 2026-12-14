@@ -19,7 +19,6 @@
     "appearance/Look",
     "appearance/Page frame",
     "appearance/Size and text",
-    "appearance/Switching tabs",
     "appearance/Toolbar",
     "appearance/Window buttons",
     "automations/Calendar",
@@ -49,6 +48,7 @@
     "tabs/Layout",
     "tabs/Links",
     "tabs/New tabs",
+    "tabs/Switching tabs",
     "tabs/Tabs and Top Apps"
   ],
   "settingsLinks": [

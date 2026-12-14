@@ -1025,17 +1025,18 @@ fn a_ctrl_tab_taken_in_shortcuts_says_so_and_can_be_given_back(cx: &mut TestAppC
     let host = MockUiHost::fresh();
     let handle = settings(cx, host.clone());
     let window: gpui::AnyWindowHandle = handle.into();
-    let appearance = |cx: &mut TestAppContext| {
+    let switching_tabs = |cx: &mut TestAppContext| {
         handle
-            .update(cx, |view, _, cx| {
-                view.go_to(Pane::Appearance, cx);
-                view.reveal("appearance.ctrlTab", cx);
-            })
+            .update(cx, |view, _, cx| view.reveal("appearance.ctrlTab", cx))
             .expect("open");
         cx.run_until_parked();
+        assert_eq!(
+            handle.read_with(cx, |view, _| view.pane()).expect("open"),
+            Pane::Tabs
+        );
     };
-    appearance(cx);
-    assert!(shown(cx, window, "card:appearance.ctrlTab:recent"));
+    switching_tabs(cx);
+    assert!(shown(cx, window, "card:tabs.ctrlTab:recent"));
     assert!(!shown(cx, window, "ctrl-tab-custom-note"));
     handle
         .update(cx, |view, _, cx| view.reveal("appearance.addressBar", cx))
@@ -1061,7 +1062,7 @@ fn a_ctrl_tab_taken_in_shortcuts_says_so_and_can_be_given_back(cx: &mut TestAppC
         from_sync: false,
     });
     cx.run_until_parked();
-    appearance(cx);
+    switching_tabs(cx);
     assert!(shown(cx, window, "ctrl-tab-custom-note"));
     assert_eq!(
         description(cx).as_deref(),
@@ -1073,7 +1074,7 @@ fn a_ctrl_tab_taken_in_shortcuts_says_so_and_can_be_given_back(cx: &mut TestAppC
         "{:?}",
         host.store().snapshot().settings.shortcuts
     );
-    appearance(cx);
+    switching_tabs(cx);
     assert!(!shown(cx, window, "ctrl-tab-custom-note"));
 }
 

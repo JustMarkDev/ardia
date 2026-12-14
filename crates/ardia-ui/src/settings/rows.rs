@@ -978,6 +978,15 @@ pub const ROWS: &[Row] = &[
     row("tabs.shareTabsAcrossWindows", Tabs, "New tabs", "Share tabs across windows", Toggle("shareTabsAcrossWindows"))
         .explains("Every window shows the same tabs, like Arc.")
         .keys("arc multiple windows same tabs sync windows shared sidebar unpinned"),
+    row("tabs.ctrlTab", Tabs, "Switching tabs", "⌃Tab goes to", CardChoice("tabSwitcherOrder", SWITCHER_ORDERS))
+        .says("Your most recent tabs first, or the next tab down the list.")
+        .keys("ctrl tab control tab alt tab tab switcher switch tabs switching tabs recent tabs recently used last tab previous tab next tab cycle tabs mru in order order tabbing arc dia chrome"),
+    row("tabs.tabSwitcherView", Tabs, "Switching tabs", "Tab switcher shows", CardChoice("tabSwitcherView", SWITCHER_VIEWS))
+        .says("Page previews, a compact list of titles, or nothing at all while you switch.")
+        .keys("tab switcher switcher compact list list thumbnails previews page previews pictures overlay hud none ctrl tab control tab"),
+    row("tabs.afterClosingTab", Tabs, "Switching tabs", "After closing a tab", Control::Custom(C::AfterClosing))
+        .says("Go back to the previously active tab, or to the tab above or below (to the left or right across the top).")
+        .keys("close tab closing closing tab closing a tab tab closing tab close after closing after close close behavior close behaviour cmd w next tab previous tab tab above tab to the left tab below tab to the right neighbour neighbor adjacent adjacent tab last used previously active focus select activate mru arc chrome firefox"),
     row("tabs.openLinksInLittleArdia", Tabs, "Links", "Open links from other apps in Little Ardia", Control::Custom(C::LinksInLittleArdia))
         .keys("little ardia little arc arc little window small window mini window external links links from other apps open links discord slack mail messages"),
     row("tabs.littleArdiaOpensNewTabLinks", Tabs, "Links", "Keep new-tab links inside a Little Ardia window", Toggle("littleArdiaOpensNewTabLinks"))
@@ -1054,15 +1063,6 @@ pub const ROWS: &[Row] = &[
         .says("Stronger text and icons in the sidebar.")
         .keys("contrast high contrast increase contrast grey text gray text light text faint readability readable low vision accessibility a11y wcag bold")
         .when(When::Sidebar, NEEDS_SIDEBAR),
-    row("appearance.ctrlTab", Appearance, "Switching tabs", "⌃Tab goes to", CardChoice("tabSwitcherOrder", SWITCHER_ORDERS))
-        .says("Your most recent tabs first, or the next tab down the list.")
-        .keys("ctrl tab control tab alt tab tab switcher switch tabs switching tabs recent tabs recently used last tab previous tab next tab cycle tabs mru in order order tabbing arc dia chrome"),
-    row("appearance.tabSwitcherView", Appearance, "Switching tabs", "Tab switcher shows", CardChoice("tabSwitcherView", SWITCHER_VIEWS))
-        .says("Page previews, a compact list of titles, or nothing at all while you switch.")
-        .keys("tab switcher switcher compact list list thumbnails previews page previews pictures overlay hud none ctrl tab control tab"),
-    row("appearance.afterClosingTab", Appearance, "Switching tabs", "After closing a tab", Control::Custom(C::AfterClosing))
-        .says("Go back to the previously active tab, or to the tab above or below (to the left or right across the top).")
-        .keys("close tab closing closing tab closing a tab tab closing tab close after closing after close close behavior close behaviour cmd w next tab previous tab tab above tab to the left tab below tab to the right neighbour neighbor adjacent adjacent tab last used previously active focus select activate mru arc chrome firefox"),
     row("appearance.addressBar", Appearance, "Toolbar", "Address bar", CardChoice("addressBar", ADDRESS_BAR))
         .says("In the toolbar or in the sidebar.")
         .keys("url bar location bar toolbar address bar address field omnibox url field address bar in sidebar arc dia")
@@ -1328,15 +1328,6 @@ pub fn rows_for(pane: Pane) -> impl Iterator<Item = &'static Row> {
     ROWS.iter().filter(move |row| row.pane == pane)
 }
 
-pub const SETTING_ALIASES: &[(&str, &str)] = &[("plugins.commandLine", "plugins.cli")];
-
-pub fn resolve_id(id: &str) -> &str {
-    SETTING_ALIASES
-        .iter()
-        .find(|(alias, _)| *alias == id)
-        .map_or(id, |(_, target)| target)
-}
-
 pub fn toggle_title(key: &str) -> Option<&'static str> {
     ROWS.iter()
         .find(|row| match row.control {
@@ -1350,7 +1341,13 @@ pub fn toggle_title(key: &str) -> Option<&'static str> {
 }
 
 pub fn find(id: &str) -> Option<&'static Row> {
-    let id = resolve_id(id);
+    let id = match id {
+        "plugins.commandLine" => "plugins.cli",
+        "appearance.ctrlTab" => "tabs.ctrlTab",
+        "appearance.tabSwitcherView" => "tabs.tabSwitcherView",
+        "appearance.afterClosingTab" => "tabs.afterClosingTab",
+        _ => id,
+    };
     ROWS.iter().find(|row| row.id == id)
 }
 
@@ -1703,6 +1700,9 @@ mod tests {
         assert!(g.shown(&settings));
 
         for (query, id) in [
+            ("switching tabs", "tabs.ctrlTab"),
+            ("switching tabs", "tabs.tabSwitcherView"),
+            ("switching tabs", "tabs.afterClosingTab"),
             ("pinned url closed", "tabs.pinnedTabsReopenAtPinnedUrl"),
             ("reopen pinned", "tabs.pinnedTabsReopenAtPinnedUrl"),
             ("pinned", "tabs.pinnedTabsReopenAtPinnedUrl"),
@@ -2130,7 +2130,7 @@ mod tests {
             assert_eq!(keys_for(translated, Linux), "使用 Ctrl+Shift+Q 退出时");
         });
         assert_eq!(
-            keys_for(row("appearance.ctrlTab").title, Linux),
+            keys_for(row("tabs.ctrlTab").title, Linux),
             "Ctrl+Tab goes to"
         );
         assert_eq!(
