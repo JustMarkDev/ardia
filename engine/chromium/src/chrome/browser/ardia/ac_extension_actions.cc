@@ -4,6 +4,7 @@
 
 #include <map>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -11,6 +12,8 @@
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "chrome/browser/extensions/api/side_panel/side_panel_service.h"
 #include "chrome/browser/extensions/extension_action_dispatcher.h"
 #include "chrome/browser/profiles/profile.h"
@@ -62,6 +65,8 @@ class ActionWatch : public ProfileState,
     }
     registry_observation_.Reset();
     toolbar_observation_.Reset();
+    registry_timer_.Stop();
+    pending_changes_.clear();
     weak_factory_.InvalidateWeakPtrs();
   }
 
@@ -148,18 +153,32 @@ class ActionWatch : public ProfileState,
   }
 
   void RegistryChanged(const extensions::ExtensionId& id, const char* event) {
-    if (!pending_changes_.insert_or_assign(id, event).second) {
-      return;
+    auto [change, inserted] = pending_changes_.try_emplace(id, event);
+    if (!inserted && !(std::string_view(event) == "loaded" &&
+                       (change->second == "installed" || change->second == "updated"))) {
+      change->second = event;
     }
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(&ActionWatch::EmitRegistryChange,
-                                  weak_factory_.GetWeakPtr(), id));
+    if (!registry_timer_.IsRunning()) {
+      registry_timer_.Start(FROM_HERE, base::Milliseconds(50),
+                            base::BindOnce(&ActionWatch::EmitRegistryChange,
+                                           weak_factory_.GetWeakPtr()));
+    }
   }
 
-  void EmitRegistryChange(const extensions::ExtensionId& id) {
-    auto change = pending_changes_.extract(id);
-    ardia::Emit("extensions.changed", profile(),
-                base::DictValue().Set("id", id).Set("event", change.mapped()));
+  void EmitRegistryChange() {
+    base::DictValue payload;
+    base::ListValue changes;
+    if (pending_changes_.size() == 1) {
+      const auto& [id, event] = *pending_changes_.begin();
+      payload.Set("id", id);
+      payload.Set("event", event);
+    }
+    for (const auto& [id, event] : pending_changes_) {
+      changes.Append(base::Value(base::DictValue().Set("id", id).Set("event", event)));
+    }
+    pending_changes_.clear();
+    payload.Set("changes", base::Value(std::move(changes)));
+    ardia::Emit("extensions.changed", profile(), std::move(payload));
   }
 
   void Changed(const extensions::ExtensionId& extension_id, const char* kind) {
@@ -174,6 +193,7 @@ class ActionWatch : public ProfileState,
                 base::DictValue().Set("id", extension_id).Set("kind", kind));
   }
 
+  base::OneShotTimer registry_timer_;
   std::map<extensions::ExtensionId, std::string> pending_changes_;
   raw_ptr<extensions::ExtensionActionDispatcher> dispatcher_;
   raw_ptr<extensions::SidePanelService> side_panels_;

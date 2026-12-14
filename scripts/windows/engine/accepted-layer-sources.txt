@@ -57,6 +57,8 @@ ac_engine.h
 ac_extension_actions.cc
 ac_extension_sites.cc
 ac_extension_sites_internal.h
+ac_extension_summary.cc
+ac_extension_summary.h
 ac_extensions.cc
 ac_extensions_install_crx.cc
 ac_extensions_load_health.cc

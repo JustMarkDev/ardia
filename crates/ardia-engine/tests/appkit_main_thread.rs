@@ -457,6 +457,10 @@ mod appkit {
     }
 
     fn dialogs_answer_without_showing_in_background(_: MainThreadMarker) -> Result<(), String> {
+        let samples = || {
+            ardia_profile::report::totals().spans[ardia_profile::Span::EngineReply as usize].count
+        };
+        let before = samples();
         let mut alert = Alert::confirm("Delete everything?", "", "Delete", "Keep").show(None);
         let answer = alert
             .try_take()
@@ -472,7 +476,7 @@ mod appkit {
             .ok_or("the panel waited for a person")?
             .map_err(|e| e.to_string())?;
         ensure(paths.is_empty(), "background panels choose nothing")?;
-        Ok(())
+        ensure(samples() == before, "dialogs counted as engine replies")
     }
 
     fn workspace_stays_put_in_background(_: MainThreadMarker) -> Result<(), String> {

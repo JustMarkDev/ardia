@@ -41,6 +41,20 @@ class ExtensionRouteTests(unittest.TestCase):
             (root / 'callbacks.h').write_text('\n'.join(methods).replace(' override', ''))
             compile_and_run(self, 'registry', [FIXTURES / 'extension_registry.cc'], extra_includes=[root])
 
+    def test_summary_exits_before_the_detailed_generator_and_never_enumerates_hosts(self):
+        layer = REPO / 'engine/chromium/src/chrome/browser/ardia'
+        listing = method((layer / 'ac_extensions.cc').read_text(), 'AC_PROFILE_CALL(ac_extensions_list)')
+        self.assertRegex(listing, r'if \(call.Bool\("summary"\)\) \{\s*return ardia::ListExtensionSummary')
+        self.assertLess(listing.index('ListExtensionSummary'), listing.index('.List('))
+        source = (layer / 'ac_extension_summary.cc').read_text()
+        self.assertIn('GenerateInstalledExtensionsSet()', source)
+        for forbidden in ['ExtensionInfoGenerator', 'GetDistinctHosts', 'CreateExtensionsInfo', 'permissions_data']:
+            self.assertNotIn(forbidden, source)
+        for field in ['id', 'name', 'enabled', 'incognito', 'pinned', 'pinnedIndex', 'hasAction',
+                      'actionTitle', 'actionIcon', 'icon', 'mayModify', 'optionsUrl', 'location',
+                      'sidePanel', 'version', 'path']:
+            self.assertRegex(source, rf'\.Set\(\s*"{field}"')
+
     def test_every_forwarded_management_call_has_an_engine_route(self):
         code = r'''
 #include "ardia/linux/ac_linux_contract.h"

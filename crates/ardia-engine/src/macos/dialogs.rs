@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{call_json, ensure_bridge_host, ffi, submit_async};
+use super::{call_json, ensure_bridge_host, ffi, submit_async_untracked};
 use crate::error::{EngineError, EngineResult};
 use crate::reply::{Completion, Reply};
 use crate::types::{NativeView, NativeWindow, Rect};
@@ -155,7 +155,7 @@ impl Alert {
             Ok(window) => window,
             Err(error) => return Reply::err(error),
         };
-        submit_async(
+        submit_async_untracked(
             |json, request| unsafe { ffi::ardia_bridge_alert(json, window, request) },
             self,
             |completion: Completion| {
@@ -299,7 +299,7 @@ impl FilePanel {
             Ok(window) => window,
             Err(error) => return Reply::err(error),
         };
-        submit_async(
+        submit_async_untracked(
             |json, request| unsafe { ffi::ardia_bridge_file_panel(json, window, request) },
             self,
             |completion: Completion| {

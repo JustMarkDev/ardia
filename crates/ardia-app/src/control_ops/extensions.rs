@@ -141,7 +141,7 @@ fn set_enabled(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
             .set_enabled(&id, on)
             .await
             .map_err(|e| failed(e.to_string()))?;
-        c.refresh_extension_settings();
+        c.refresh_extension_settings(Some(&t.dir));
         let after = extension_of(&t, &p["id"]).await.ok();
         let took = after.as_ref().is_some_and(|a| flag(a, "enabled") == on);
         if !took {
@@ -415,7 +415,7 @@ fn configure(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
                 "Ardia didn't do that: Chromium refused {name}'s {what} change, so nothing changed."
             )));
         }
-        c.refresh_extension_settings();
+        c.refresh_extension_settings(Some(&t.dir));
         let list = fresh(t.engine.clone(), t.dir.clone()).await.map_err(|e| {
             failed(format!(
                 "Ardia couldn't read the profile's extensions from Chromium after the change: {}",

@@ -128,13 +128,6 @@ pub fn mark_main_entry() {
     });
 }
 
-pub fn mark_main() {
-    MARKS.lock().main.get_or_insert(Mark {
-        at: now_ms(),
-        usage: resource_usage(),
-    });
-}
-
 pub fn mark_engine_started() {
     MARKS.lock().engine.get_or_insert(Mark {
         at: now_ms(),
@@ -1604,7 +1597,7 @@ mod tests {
             t0,
             premain: None,
             main: None,
-            engine: None,
+            engine: Some((t0 + 700, None)),
             first_window: None,
             tabs: 1,
             windows: 1,
@@ -1621,6 +1614,8 @@ mod tests {
             }),
         });
         assert_eq!(future["update_prewarm_ago"], Value::Null);
+        assert_eq!(future["main_ms"], Value::Null);
+        assert_eq!(future["engine_ms"], 700);
         let repeat = launch_properties(&LaunchInput {
             t0,
             premain: None,

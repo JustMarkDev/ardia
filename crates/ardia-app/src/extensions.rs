@@ -771,6 +771,22 @@ enum ExtensionLoadStage {
 }
 
 impl crate::coordinator::Bridge {
+    fn clear_profile_action_states(
+        &mut self,
+        state: &ardia_state::BrowserState,
+        profile: &ProfileId,
+    ) {
+        for (id, runtime) in &mut self.tab_runtime {
+            if let Some(tab) = state.tab(id.as_str())
+                && (tab.profile_id == *profile
+                    || (tab.profile_id.is_incognito()
+                        && tab.profile_id.incognito_original() == *profile))
+            {
+                runtime.action_states = None;
+            }
+        }
+    }
+
     fn clear_action_states(&mut self) {
         for runtime in self.tab_runtime.values_mut() {
             runtime.action_states = None;
@@ -1061,7 +1077,7 @@ impl AppCoordinator {
         let expected_folder =
             crate::reconcile::canonical_profile_folder(&self.store().snapshot(), profile);
         let expected_gen = self.bridge.lock().profile_generation(profile);
-        let reply = services.extensions().list();
+        let reply = services.extensions().list_summary();
         let me = self.weak();
         let profile = profile.clone();
         let data_dir = self.config.data_dir.clone();
@@ -1131,7 +1147,7 @@ impl AppCoordinator {
                 }
                 bridge.extension_lists.insert(profile.clone(), items);
                 bridge.extension_lists_revision = bridge.extension_lists_revision.wrapping_add(1);
-                bridge.clear_action_states();
+                bridge.clear_profile_action_states(&current_state, &profile);
             }
             me.read_new_tab_list(&profile, listed.ok(), profile_dir, request);
             me.password_app_lists_changed();
@@ -1163,7 +1179,7 @@ impl AppCoordinator {
         }) {
             return;
         }
-        self.extensions_changed();
+        self.extensions_changed(Some(profile));
         let mut bridge = self.bridge.lock();
         bridge.discard_install_notice(profile, id);
         if let Some((window, _)) = install_notice_window(&state, profile) {
@@ -1254,7 +1270,7 @@ impl AppCoordinator {
                 let _ = watching.await;
                 let mut result = Services::new(engine.as_ref(), &dir)
                     .extensions()
-                    .list()
+                    .list_summary()
                     .await;
                 if result.is_err() {
                     let _ = crate::counted::sleep_under(
@@ -1267,7 +1283,7 @@ impl AppCoordinator {
                     }
                     result = Services::new(engine.as_ref(), &dir)
                         .extensions()
-                        .list()
+                        .list_summary()
                         .await;
                 }
                 let Some(me) = me.upgrade() else {
@@ -2254,6 +2270,7 @@ impl AppCoordinator {
             None
         };
         let (staged, slot) = staged;
+        let folder = dir.to_owned();
         let reply = Services::new(engine.as_ref(), dir)
             .extensions()
             .install_crx(&staged.file.to_string_lossy(), tab_id);
@@ -2266,7 +2283,7 @@ impl AppCoordinator {
             };
             match installed {
                 Ok(result) if result["canceled"].as_bool() == Some(true) => {}
-                Ok(_) => me.extensions_changed(),
+                Ok(_) => me.extensions_changed(Some(&folder)),
                 Err(problem) => me.notify(
                     ardia_state::windows::ToastKind::Error,
                     format!("Couldn't add the extension: {problem}"),
@@ -2289,7 +2306,7 @@ impl AppCoordinator {
             ));
         self.signal.emit(HostTopics::EXTENSIONS);
         if accepted {
-            self.extensions_changed();
+            self.extensions_changed(None);
         }
     }
 

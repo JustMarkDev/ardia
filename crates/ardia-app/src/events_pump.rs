@@ -1575,7 +1575,7 @@ impl AppCoordinator {
             EngineEvent::Service(service) => match service.topic_kind() {
                 ardia_engine::ServiceTopic::ExtensionsChanged => {
                     self.password_app_extension_changed(&service);
-                    self.extensions_changed();
+                    self.extensions_changed(service.profile.as_deref());
                 }
                 ardia_engine::ServiceTopic::ExtensionInstalled => {
                     self.extension_installed(&service);
@@ -1585,7 +1585,7 @@ impl AppCoordinator {
                 }
                 ardia_engine::ServiceTopic::ExtensionsAction => {
                     if self.extension_action_needs_list(&service) {
-                        self.extensions_changed();
+                        self.extensions_changed(service.profile.as_deref());
                     } else {
                         self.extension_actions_changed();
                     }

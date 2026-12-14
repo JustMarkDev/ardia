@@ -4,9 +4,9 @@ use serde_json::Value;
 use crate::coordinator::AppCoordinator;
 
 impl AppCoordinator {
-    pub(crate) fn extensions_changed(&self) {
-        self.refresh_toolbar_extensions();
-        self.refresh_extension_settings();
+    pub(crate) fn extensions_changed(&self, profile_filter: Option<&str>) {
+        self.refresh_toolbar_extensions(profile_filter);
+        self.refresh_extension_settings(profile_filter);
     }
 
     pub(crate) fn extension_action_needs_list(&self, service: &ardia_engine::ServiceEvent) -> bool {
@@ -32,21 +32,40 @@ impl AppCoordinator {
             })
     }
 
-    pub(crate) fn refresh_toolbar_extensions(&self) {
+    pub(crate) fn refresh_toolbar_extensions(&self, profile_filter: Option<&str>) {
+        let state = self.store.snapshot();
+        let source = profile_filter.map(engine_profile_of_folder);
         let profiles = {
             let mut bridge = self.bridge.lock();
-            bridge.clear_action_states();
-            bridge
-                .action_refresh
-                .mark_refreshed(std::time::Instant::now());
             let profiles: std::collections::HashSet<_> = bridge
                 .extension_loads
                 .keys()
                 .chain(bridge.extension_lists.keys())
+                .filter(|profile| {
+                    source.is_none_or(|source| {
+                        source == engine_profile_of_folder(&state.engine_profile(profile))
+                    })
+                })
                 .cloned()
                 .collect();
-            if !bridge.extension_lists.is_empty() {
-                bridge.extension_lists.clear();
+            if profiles.is_empty() {
+                return;
+            }
+            if source.is_none() {
+                bridge.clear_action_states();
+                bridge
+                    .action_refresh
+                    .mark_refreshed(std::time::Instant::now());
+            } else {
+                for profile in &profiles {
+                    bridge.clear_profile_action_states(&state, profile);
+                }
+            }
+            let before = bridge.extension_lists.len();
+            bridge
+                .extension_lists
+                .retain(|profile, _| !profiles.contains(profile));
+            if before != bridge.extension_lists.len() {
                 bridge.extension_lists_revision = bridge.extension_lists_revision.wrapping_add(1);
             }
             profiles

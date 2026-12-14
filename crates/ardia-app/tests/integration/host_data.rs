@@ -829,6 +829,61 @@ fn extension_install_signals_refresh_the_menu_toolbar_and_settings_before_regist
 }
 
 #[test]
+fn extension_registry_batches_refresh_only_the_source_profile_and_keep_settings_detailed() {
+    let h = Harness::new(CoordinatorConfig::default(), extensions_engine);
+    let window = h.window();
+    let personal = ProfileId::default_profile();
+    let work = h
+        .app
+        .dispatch_action(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .unwrap()
+        .profile
+        .unwrap();
+    h.loaded_extensions(&window);
+    let personal_dir = h.app.service_profile_dir(&personal).unwrap();
+    let personal_query = SettingsQuery::Extensions(personal);
+    h.pump_until(|app| app.settings_value(&personal_query).is_some());
+    h.app
+        .dispatch_action(Action::SwitchProfile {
+            window: window.clone(),
+            profile: work.clone(),
+        })
+        .unwrap();
+    h.app.pump();
+    h.loaded_extensions(&window);
+    let work_query = SettingsQuery::Extensions(work);
+    h.pump_until(|app| app.settings_value(&work_query).is_some());
+    let before = h.engine.calls().len();
+    h.engine.emit(EngineEvent::Service(ServiceEvent {
+        topic: "extensions.changed".into(),
+        profile: Some(personal_dir.clone()),
+        off_the_record: false,
+        payload: json!({"changes": [{"id": "alpha", "event": "loaded"}, {"id": "bravo", "event": "loaded"}]}),
+    }));
+    h.app.pump();
+    assert!(h.app.extensions(&window).loaded);
+    let mut summaries = Vec::new();
+    for call in h.engine.calls().into_iter().skip(before) {
+        if let MockCall::Service {
+            name,
+            profile_dir,
+            args,
+        } = call
+            && name == "ac_extensions_list"
+        {
+            assert_eq!(profile_dir, personal_dir);
+            summaries.push(args.get("summary").and_then(Value::as_bool));
+        }
+    }
+    summaries.sort();
+    assert_eq!(summaries, [None, Some(true)]);
+}
+
+#[test]
 fn extension_settings_ignore_a_list_started_before_a_registry_change() {
     let rows = Arc::new(Mutex::new(json!([])));
     let listed = rows.clone();

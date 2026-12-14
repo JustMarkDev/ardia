@@ -1,3 +1,5 @@
+mod extensions;
+
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -58,11 +60,18 @@ impl SettingsValues {
 pub struct SettingsServices {
     values: SettingsValues,
     asked: HashSet<SettingsQuery>,
-    extension_generation: u64,
+    extension_generations: HashMap<ProfileId, u64>,
     unlocked: HashMap<ProfileId, Instant>,
 }
 
 impl SettingsServices {
+    fn extension_generation(&self, profile: &ProfileId) -> u64 {
+        self.extension_generations
+            .get(profile)
+            .copied()
+            .unwrap_or_default()
+    }
+
     pub fn unlocked(&self, profile: &ProfileId, now: Instant) -> bool {
         self.unlocked
             .get(profile)
@@ -81,6 +90,7 @@ impl SettingsServices {
             .entries
             .retain(|query, _| query.profile() != Some(profile));
         self.asked.retain(|query| query.profile() != Some(profile));
+        self.extension_generations.remove(profile);
         self.unlocked.remove(profile);
     }
 }
@@ -206,8 +216,12 @@ impl AppCoordinator {
             let expected_folder =
                 crate::reconcile::canonical_profile_folder(&me.store().snapshot(), &profile);
             let expected_gen = me.bridge.lock().profile_generation(&profile);
-            let extension_generation = matches!(query, SettingsQuery::Extensions(_))
-                .then(|| me.bridge.lock().settings_services.extension_generation);
+            let extension_generation = matches!(query, SettingsQuery::Extensions(_)).then(|| {
+                me.bridge
+                    .lock()
+                    .settings_services
+                    .extension_generation(&profile)
+            });
             let services = ardia_engine::Services::new(engine.as_ref(), &dir);
             let asked_at = Instant::now();
             let reply = match &query {
@@ -258,7 +272,7 @@ impl AppCoordinator {
                 }
                 let services = &mut bridge.settings_services;
                 if extension_generation
-                    .is_some_and(|generation| generation != services.extension_generation)
+                    .is_some_and(|generation| generation != services.extension_generation(&profile))
                 {
                     return;
                 }
@@ -315,40 +329,6 @@ impl AppCoordinator {
                 self.fetch_settings_value(query);
             }
         }
-    }
-
-    pub(crate) fn refresh_extension_settings(&self) {
-        let known: HashSet<_> = {
-            let mut bridge = self.bridge.lock();
-            let services = &mut bridge.settings_services;
-            services.extension_generation = services.extension_generation.wrapping_add(1);
-            services
-                .values
-                .keys()
-                .chain(services.asked.iter())
-                .filter(|query| matches!(query, SettingsQuery::Extensions(_)))
-                .cloned()
-                .collect()
-        };
-        self.refetch_settings_queries(known);
-    }
-
-    pub(crate) fn extension_grants_changed(&self, grants: &Value) {
-        let stale: Vec<SettingsQuery> = {
-            let bridge = self.bridge.lock();
-            let values = &bridge.settings_services.values;
-            values
-                .keys()
-                .filter(|query| matches!(query, SettingsQuery::Extensions(_)))
-                .filter(|query| {
-                    values
-                        .get(query)
-                        .is_some_and(|listed| grants_differ(listed, grants))
-                })
-                .cloned()
-                .collect()
-        };
-        self.refetch_settings_queries(stale);
     }
 
     fn fetch_saved_install_id(&self) {
@@ -915,7 +895,7 @@ impl AppCoordinator {
                     ardia_telemetry::counts::count("unpacked_extension_installs");
                 }
                 if result.is_ok() && changes_extensions {
-                    me.refresh_toolbar_extensions();
+                    me.refresh_toolbar_extensions(Some(&dir));
                 }
             }
             let _ = answer.send(result);

@@ -262,15 +262,27 @@ impl AppCoordinator {
     }
 
     pub(crate) fn password_app_extension_changed(&self, service: &ServiceEvent) {
-        let text = |key: &str| service.payload.get(key).and_then(Value::as_str);
-        if text("event") != Some("installed") {
-            return;
-        }
-        let (Some(id), Some(folder)) = (text("id"), text("profile").or(service.profile.as_deref()))
+        let Some(folder) = service
+            .payload
+            .get("profile")
+            .and_then(Value::as_str)
+            .or(service.profile.as_deref())
         else {
             return;
         };
-        self.show_password_app_pairing(&(folder.to_owned(), id.to_owned()));
+        let changes = service
+            .payload
+            .get("changes")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_else(|| std::slice::from_ref(&service.payload));
+        for change in changes {
+            if change.get("event").and_then(Value::as_str) == Some("installed")
+                && let Some(id) = change.get("id").and_then(Value::as_str)
+            {
+                self.show_password_app_pairing(&(folder.to_owned(), id.to_owned()));
+            }
+        }
     }
 
     pub(crate) fn password_app_lists_changed(&self) {
@@ -1412,7 +1424,12 @@ mod tests {
         app.note_password_app_prompt(None, tab, &prompt("install", ONE_PASSWORD));
         app.password_app_extension_changed(&installed("someone-else", ONE_PASSWORD));
         assert_eq!(pairing(), 0, "another profile's install");
-        app.password_app_extension_changed(&installed(&folder, ONE_PASSWORD));
+        let mut batch = installed(&folder, ONE_PASSWORD);
+        batch.payload = json!({"changes": [
+            {"id": "another", "event": "loaded"},
+            {"id": ONE_PASSWORD, "event": "installed"}
+        ]});
+        app.password_app_extension_changed(&batch);
         assert_eq!(pairing(), 1);
         assert_eq!(shown(), 1);
         app.password_app_extension_changed(&installed(&folder, ONE_PASSWORD));
