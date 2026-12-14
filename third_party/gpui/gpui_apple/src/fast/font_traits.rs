@@ -12,35 +12,8 @@
 //! regular wherever they're read: it draws as itself, and the family's faces
 //! can't be told apart by weight or style.
 
-use core_foundation::{number::CFNumber, string::CFStringRef};
-use core_text::font_descriptor::{
-    kCTFontSlantTrait, kCTFontSymbolicTrait, kCTFontWeightTrait, kCTFontWidthTrait,
-};
 use font_kit::{font::Font, properties::Properties};
 
-/// Whether CoreText gives each of `font`'s traits as a number.
-pub(crate) fn readable(font: &Font) -> bool {
-    let traits = font.native_font().all_traits();
-    let keys: [CFStringRef; 4] = unsafe {
-        [
-            kCTFontSymbolicTrait,
-            kCTFontWidthTrait,
-            kCTFontWeightTrait,
-            kCTFontSlantTrait,
-        ]
-    };
-    keys.into_iter().all(|key| {
-        traits
-            .find(key)
-            .is_some_and(|value| value.downcast::<CFNumber>().is_some())
-    })
-}
-
-/// `font`'s properties, or regular ones when its traits can't be read.
 pub(crate) fn properties(font: &Font) -> Properties {
-    if readable(font) {
-        font.properties()
-    } else {
-        Properties::default()
-    }
+    crate::text_system::properties_from_traits(&font.native_font().all_traits()).unwrap_or_default()
 }

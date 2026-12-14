@@ -264,8 +264,6 @@ impl OnboardingWindowView {
             now,
         );
         view.backdrop.apply(window, now);
-        view.backdrop
-            .place_lights(traffic_light_origin(lights::SETTINGS_CENTER), window);
         window.focus(&view.focus, cx);
         view
     }
@@ -1428,6 +1426,8 @@ impl OnboardingWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        self.backdrop
+            .place_lights(traffic_light_origin(lights::SETTINGS_CENTER), window);
         self.backdrop.fit(&self.look, window);
         let now = crate::sidebar::motion_clock::now();
         if self.backdrop.apply(window, now) {

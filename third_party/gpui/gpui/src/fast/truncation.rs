@@ -13,9 +13,9 @@
 //! shaping each candidate. Text whose shaped width is no more than the sum,
 //! which is most Latin text, is truncated exactly as the line wrapper did.
 
-use crate::text_system::{update_runs_after_middle_truncation, update_runs_after_truncation};
-use crate::{Pixels, SharedString, TextRun, TruncateFrom, Window, WrappedLine};
-use gpui_util::ResultExt as _;
+use crate::text_system::{runs_after_middle_truncation, update_runs_after_truncation};
+use crate::{Pixels, SharedString, TextRun, TruncateFrom, WrappedLine};
+use smallvec::SmallVec;
 use std::borrow::Cow;
 
 /// The room truncated text has to fit in.
@@ -33,19 +33,20 @@ pub(crate) enum Room {
 /// `truncated`, which the line wrapper cut from `text` and `runs` with
 /// `affix`, if it fits in `room` once shaped; otherwise `text` cut further,
 /// keeping as many characters as fit.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn fit<'a>(
+pub(crate) fn fit(
     text: &SharedString,
-    runs: &'a [TextRun],
-    truncated: (SharedString, Cow<'a, [TextRun]>),
+    runs: &[TextRun],
+    truncated: (SharedString, Cow<'_, [TextRun]>),
     affix: &str,
     truncate_from: TruncateFrom,
     room: Room,
-    font_size: Pixels,
-    window: &Window,
-) -> (SharedString, Cow<'a, [TextRun]>) {
-    if fits(&truncated.0, &truncated.1, room, font_size, window) {
-        return truncated;
+    shape: impl Fn(SharedString, &[TextRun]) -> Option<SmallVec<[WrappedLine; 1]>>,
+) -> Option<(usize, SmallVec<[WrappedLine; 1]>)> {
+    if truncated.0 != *text || matches!(room, Room::Lines { .. }) {
+        let lines = shape(truncated.0.clone(), &truncated.1)?;
+        if room.fits(&lines) {
+            return Some((truncated.0.len(), lines));
+        }
     }
 
     // Keeping as many characters as the line wrapper did overflows; keeping
@@ -59,18 +60,24 @@ pub(crate) fn fit<'a>(
             .count()
             .saturating_sub(affix.chars().count())
     };
+    let mut best = None;
     let mut fitting = 0;
     while fitting + 1 < overflows {
         let kept = (fitting + overflows) / 2;
         let (candidate, candidate_runs) = keep(text, runs, kept, affix, truncate_from);
-        if fits(&candidate, &candidate_runs, room, font_size, window) {
+        let len = candidate.len();
+        let lines = shape(candidate, &candidate_runs)?;
+        if room.fits(&lines) {
+            best = Some((len, lines));
             fitting = kept;
         } else {
             overflows = kept;
         }
     }
-    let (text, runs) = keep(text, runs, fitting, affix, truncate_from);
-    (text, Cow::Owned(runs))
+    best.or_else(|| {
+        let (text, runs) = keep(text, runs, 0, affix, truncate_from);
+        Some((text.len(), shape(text, &runs)?))
+    })
 }
 
 /// `text` truncated with `affix` to `kept` of its characters, the way the
@@ -84,17 +91,18 @@ fn keep(
     affix: &str,
     truncate_from: TruncateFrom,
 ) -> (SharedString, Vec<TextRun>) {
-    let mut runs = runs.to_vec();
     match truncate_from {
         TruncateFrom::End => {
             let kept = text[..first_chars(text, kept)]
                 .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
             let result = SharedString::from(format!("{kept}{affix}"));
+            let mut runs = runs.to_vec();
             update_runs_after_truncation(&result, affix, &mut runs, TruncateFrom::End);
             (result, runs)
         }
         TruncateFrom::Start => {
             let result = SharedString::from(format!("{affix}{}", &text[last_chars(text, kept)..]));
+            let mut runs = runs.to_vec();
             update_runs_after_truncation(&result, affix, &mut runs, TruncateFrom::Start);
             (result, runs)
         }
@@ -107,7 +115,7 @@ fn keep(
                 &text[..front_end],
                 &text[back_start..]
             ));
-            update_runs_after_middle_truncation(affix, &mut runs, front_end, back_start);
+            let runs = runs_after_middle_truncation(affix, runs, front_end, back_start);
             (result, runs)
         }
     }
@@ -132,41 +140,16 @@ fn last_chars(text: &str, count: usize) -> usize {
     }
 }
 
-/// Whether `text` shaped with `runs` fits in `room`. Text that cannot be
-/// shaped is taken to fit, so it is left as it is.
-fn fits(
-    text: &SharedString,
-    runs: &[TextRun],
-    room: Room,
-    font_size: Pixels,
-    window: &Window,
-) -> bool {
-    match room {
-        Room::Line(width) => window
-            .text_system()
-            .shape_text(text.clone(), font_size, runs, None, None)
-            .log_err()
-            .is_none_or(|lines| {
-                lines
-                    .iter()
-                    .all(|line| line.unwrapped_layout.width <= width)
-            }),
-        // Shaped as the element shapes it, clamped, so that text that does
-        // not fit spills over on its last line rather than onto more lines.
-        Room::Lines {
-            wrap_width,
-            max_lines,
-        } => window
-            .text_system()
-            .shape_text(
-                text.clone(),
-                font_size,
-                runs,
-                Some(wrap_width),
-                Some(max_lines),
-            )
-            .log_err()
-            .is_none_or(|lines| {
+impl Room {
+    fn fits(self, lines: &[WrappedLine]) -> bool {
+        match self {
+            Room::Line(width) => lines
+                .iter()
+                .all(|line| line.unwrapped_layout.width <= width),
+            Room::Lines {
+                wrap_width,
+                max_lines,
+            } => {
                 let count: usize = lines
                     .iter()
                     .map(|line| line.wrap_boundaries.len() + 1)
@@ -175,7 +158,8 @@ fn fits(
                     && lines
                         .last()
                         .is_none_or(|line| last_line_width(line) <= wrap_width)
-            }),
+            }
+        }
     }
 }
 

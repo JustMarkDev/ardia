@@ -5502,6 +5502,7 @@ impl BrowserWindowView {
         let page_full = self.full_screen_page().is_some();
         let menu_bar_shown = self.menu_bar_shown(window, page_full);
         let mut layout = self.compute_layout(window, now, menu_bar_shown);
+        layout.collapse_empty_header(self, private);
         let (removed, kept_by_menu_bar) =
             self.remove_in_full_screen(window, page_full, menu_bar_shown);
         if kept_by_menu_bar && self.frame_removed_in_full_screen {
@@ -5541,6 +5542,7 @@ impl BrowserWindowView {
             self.layout = Some(layout);
         }
         let toolbar_row = layout.toolbar;
+        layout.align_toolbar_lights(full_toolbar_row);
         layout.toolbar_row = toolbar_row;
         layout.custom_bar = developer_bar && !page_full;
         self.layout = Some(layout);

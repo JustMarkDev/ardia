@@ -358,7 +358,7 @@ pub fn developer_bar(c: &Chrome, tab: &Tab, width: f32) -> AnyElement {
             div()
                 .absolute()
                 .inset_0()
-                .pl(px(LEADING_EDGE))
+                .pl(px(LEADING_EDGE + c.layout.toolbar_lights_inset()))
                 .pr(px(crate::window::caption_buttons::bar_trailing_edge(
                     c.layout,
                     crate::window::caption_buttons::platform(),

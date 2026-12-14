@@ -239,10 +239,6 @@ impl LittleArdiaWindowView {
             motion_clock::now(),
         );
         view.backdrop.apply(window, motion_clock::now());
-        view.backdrop.place_lights(
-            traffic_light_origin(ardia_theme::layout::lights::LITTLE_ARDIA_CENTER),
-            window,
-        );
         let initial_bar = view
             .state
             .window(view.window_id.as_str())
@@ -1240,6 +1236,10 @@ impl LittleArdiaWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        self.backdrop.place_lights(
+            traffic_light_origin(ardia_theme::layout::lights::LITTLE_ARDIA_CENTER),
+            window,
+        );
         self.backdrop.fit(&self.look, window);
         if self.backdrop.apply(window, motion_clock::now()) {
             window.request_animation_frame();

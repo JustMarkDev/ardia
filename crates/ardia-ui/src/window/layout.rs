@@ -1,3 +1,5 @@
+mod traffic_lights;
+
 use crate::content::held_viewport::HeldPageSpans;
 use crate::window::caption_buttons::WindowFrame;
 use ardia_state::model::EffectiveLayout;
@@ -380,7 +382,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
         full_screen: input.full_screen,
         titled_by_desktop: input.titled_by_desktop,
     };
-    let caption_row = caption_row_height(arc, window_frame);
+    let caption_row = traffic_lights::sidebar_row(arc, sidebar_field, sidebar_width, window_frame);
     let header = if arc {
         sidebar::HEADER + caption_row
     } else {
@@ -514,7 +516,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
         });
     let reachable_spot =
         light_spot.filter(|spot| spot[0] > -lights::REACH && spot[0] < width + lights::REACH);
-    let visible_lights = reachable_spot.filter(|_| !input.full_screen);
+    let visible_lights = traffic_lights::placement(input, lights_center, reachable_spot);
     let on_screen_spot = reachable_spot.filter(|spot| {
         crate::window::caption_buttons::controls_on_screen(
             *spot,
@@ -1024,12 +1026,12 @@ mod tests {
         assert_eq!(layout.card.x, 9.0);
         assert_eq!(layout.card.right(), 1512.0 - 190.0);
         assert_eq!(layout.sidebar.map(|s| s.x), Some(1322.0));
-        assert_eq!(layout.lights, Some([1322.0 + 25.0, 30.0]));
+        assert_eq!(layout.controls, Some([1322.0 + 25.0, 30.0]));
         trailing.dock = 0.5;
         let sliding = chrome_layout(trailing);
         let sidebar = sliding.sidebar.expect("half docked");
         assert_eq!(sidebar.x, 1322.0 + 95.0);
-        assert_eq!(sliding.lights, Some([sidebar.x + 25.0, 30.0]));
+        assert_eq!(sliding.controls, Some([sidebar.x + 25.0, 30.0]));
     }
 
     #[test]

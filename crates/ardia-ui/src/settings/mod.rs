@@ -481,10 +481,6 @@ impl SettingsWindowView {
             motion_clock::now(),
         );
         view.backdrop.apply(window, motion_clock::now());
-        view.backdrop.place_lights(
-            crate::primitives::theme_bridge::traffic_light_origin(lights::SETTINGS_CENTER),
-            window,
-        );
         view.refresh_system();
         sync_sheets::start(&mut view, cx);
         window.focus(&view.focus, cx);
@@ -2661,6 +2657,10 @@ impl SettingsWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        self.backdrop.place_lights(
+            crate::primitives::theme_bridge::traffic_light_origin(lights::SETTINGS_CENTER),
+            window,
+        );
         crate::sidebar::motion_clock::note_still(cx.reduce_motion());
         if self.backdrop.apply(window, motion_clock::now()) || self.flash.is_some() {
             window.request_animation_frame();

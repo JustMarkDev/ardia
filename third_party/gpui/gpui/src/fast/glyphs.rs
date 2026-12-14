@@ -16,6 +16,7 @@ use std::borrow::Cow;
 /// and `fract`, which mirror around zero; a glyph painted above or left of
 /// the window (a scroll layer's overscan) would then land on a different
 /// pixel or variant than the same glyph painted once scrolled into view.
+#[inline(always)]
 pub(crate) fn quantize_origin(origin: Point<ScaledPixels>) -> (Point<ScaledPixels>, Point<u8>) {
     let (x, variant_x) = quantize_axis(origin.x.0, SUBPIXEL_VARIANTS_X);
     let (y, variant_y) = quantize_axis(origin.y.0, SUBPIXEL_VARIANTS_Y);
@@ -25,10 +26,7 @@ pub(crate) fn quantize_origin(origin: Point<ScaledPixels>) -> (Point<ScaledPixel
     )
 }
 
-/// The whole pixel at or below `value` plus the nearest of `variants` steps
-/// within it, ties toward the pixel; the last step carries into the next pixel.
-/// On non-negative values `floor` is `trunc` and the steps round like
-/// upstream's `round_half_toward_zero(value * variants)`.
+#[inline(always)]
 fn quantize_axis(value: f32, variants: u8) -> (f32, u8) {
     let whole = value.floor();
     let steps = round_half_toward_zero((value - whole) * variants as f32) as i32;
@@ -128,6 +126,7 @@ impl GlyphReach {
 pub(crate) struct GlyphRunRendering {
     subpixel_rendering: bool,
     dilation: u8,
+    effective_color: Hsla,
 }
 
 impl Window {
@@ -144,6 +143,7 @@ impl Window {
         GlyphRunRendering {
             subpixel_rendering: crate::fast::glyph_transform::subpixel(self, font_id, font_size),
             dilation: self.text_system().glyph_dilation_for_color(color),
+            effective_color: color.opacity(self.element_opacity()),
         }
     }
 
@@ -156,20 +156,20 @@ impl Window {
         font_id: FontId,
         glyph_id: GlyphId,
         font_size: Pixels,
-        color: Hsla,
         rendering: GlyphRunRendering,
-        content_mask: ContentMask<ScaledPixels>,
+        painter: &LineGlyphPainter,
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
-        let element_opacity = self.element_opacity();
-        let scale_factor = self.scale_factor();
+        let scale_factor = painter.scale_factor;
+        let content_mask = painter.snapped_content_mask;
         let glyph_origin = origin.scale(scale_factor);
 
         let (integer_origin, subpixel_variant) = quantize_origin(glyph_origin);
         let GlyphRunRendering {
             subpixel_rendering,
             dilation,
+            effective_color,
         } = rendering;
         let params = RenderGlyphParams {
             font_id,
@@ -182,14 +182,17 @@ impl Window {
             dilation,
         };
 
-        let (raster_bounds, tile, sprite_size) = match self.fast_glyph_bounds.lookup(&params) {
-            Some(kept) => kept,
-            None => {
-                let raster_bounds = self.text_system().raster_bounds(&params)?;
-                self.fast_glyph_bounds.insert(&params, raster_bounds);
-                (raster_bounds, None, None)
-            }
-        };
+        let slot = GlyphBoundsCache::slot(&params);
+        let (raster_bounds, tile, sprite_size) =
+            match self.fast_glyph_bounds.lookup_at(slot, &params) {
+                Some(kept) => kept,
+                None => {
+                    let raster_bounds = self.text_system().raster_bounds(&params)?;
+                    self.fast_glyph_bounds
+                        .insert_at(slot, &params, raster_bounds);
+                    (raster_bounds, None, None)
+                }
+            };
         let sprite_origin = integer_origin + raster_bounds.origin.map(Into::into);
         if !raster_bounds.is_zero() {
             let tile = match tile {
@@ -197,7 +200,7 @@ impl Window {
                 // The scene drops a sprite that misses its content mask;
                 // where the sprite's size is known, drop it before looking up
                 // its tile.
-                None if !crate::fast::glyph_transform::is_transformed(self)
+                None if !painter.transformed
                     && sprite_size.is_some_and(|size| {
                         Bounds::new(sprite_origin, size.map(Into::into))
                             .intersect(&content_mask.bounds)
@@ -214,11 +217,11 @@ impl Window {
                             Ok(Some((size, Cow::Owned(bytes))))
                         })?
                         .expect("Callback above only errors or returns Some");
-                    self.fast_glyph_bounds.insert_tile(&params, tile);
+                    self.fast_glyph_bounds.insert_tile_at(slot, &params, tile);
                     tile
                 }
             };
-            let transformation = crate::fast::glyph_transform::current(self);
+            let transformation = painter.transformation;
             let bounds = Bounds {
                 origin: sprite_origin,
                 size: tile.bounds.size.map(Into::into),
@@ -230,7 +233,7 @@ impl Window {
                     pad: 0,
                     bounds,
                     content_mask,
-                    color: color.opacity(element_opacity),
+                    color: effective_color,
                     tile,
                     transformation,
                 });
@@ -240,7 +243,7 @@ impl Window {
                     animation: Default::default(),
                     bounds,
                     content_mask,
-                    color: color.opacity(element_opacity),
+                    color: effective_color,
                     tile,
                     transformation,
                 });
@@ -256,6 +259,8 @@ impl Window {
 /// for [`LineGlyphPainter::may_reach`], and the rendering of each run, which
 /// only changes with the run's font or color.
 pub(crate) struct LineGlyphPainter {
+    scale_factor: f32,
+    transformation: crate::TransformationMatrix,
     snapped_content_mask: ContentMask<ScaledPixels>,
     content_mask: Bounds<Pixels>,
     reach: GlyphReach,
@@ -269,6 +274,8 @@ pub(crate) struct LineGlyphPainter {
 impl LineGlyphPainter {
     pub(crate) fn new(window: &Window) -> Self {
         Self {
+            scale_factor: window.scale_factor(),
+            transformation: crate::fast::glyph_transform::current(window),
             snapped_content_mask: window.snapped_content_mask(),
             content_mask: window.content_mask().bounds,
             reach: GlyphReach::UNSET,
@@ -297,13 +304,7 @@ impl LineGlyphPainter {
     /// overscan and scrolled into view shows the same glyphs as the line
     /// painted in place.
     #[inline]
-    pub(crate) fn may_reach(
-        &mut self,
-        line_glyph: Bounds<Pixels>,
-        baseline: Pixels,
-        mask: &Bounds<Pixels>,
-    ) -> bool {
-        debug_assert_eq!(*mask, self.content_mask);
+    pub(crate) fn may_reach(&mut self, line_glyph: Bounds<Pixels>, baseline: Pixels) -> bool {
         if self.transformed {
             return true;
         }
@@ -315,6 +316,7 @@ impl LineGlyphPainter {
     }
 
     /// [`Window::paint_glyph`], for the next glyph of the line.
+    #[inline(always)]
     pub(crate) fn paint_glyph(
         &mut self,
         window: &mut Window,
@@ -336,15 +338,7 @@ impl LineGlyphPainter {
                 rendering
             }
         };
-        window.paint_glyph_in_run(
-            origin,
-            font_id,
-            glyph_id,
-            font_size,
-            color,
-            rendering,
-            self.snapped_content_mask,
-        )
+        window.paint_glyph_in_run(origin, font_id, glyph_id, font_size, rendering, self)
     }
 }
 
@@ -374,7 +368,7 @@ pub(crate) struct GlyphBoundsCache {
     /// Counts the frames the window finished painting, telling a tile looked
     /// up in this one from one looked up before.
     frame: u64,
-    bounding_boxes: Vec<(FontId, Pixels, Bounds<Pixels>)>,
+    bounding_boxes: std::collections::VecDeque<(FontId, Pixels, Bounds<Pixels>)>,
 }
 
 /// What [`GlyphBoundsCache`] keeps of a glyph.
@@ -392,7 +386,7 @@ impl Default for GlyphBoundsCache {
         Self {
             slots: vec![None; 1 << GLYPH_BOUNDS_SLOT_BITS].into_boxed_slice(),
             frame: 0,
-            bounding_boxes: Vec::new(),
+            bounding_boxes: Default::default(),
         }
     }
 }
@@ -402,6 +396,7 @@ impl GlyphBoundsCache {
     /// glyphs a window paints: the same digit in two sizes, or in two colors
     /// dilated differently, or at another subpixel offset, would otherwise
     /// keep taking each other's slot.
+    #[inline(always)]
     fn slot(params: &RenderGlyphParams) -> usize {
         const K: u64 = 0x9e37_79b9_7f4a_7c15;
         let words = [
@@ -430,6 +425,7 @@ impl GlyphBoundsCache {
     /// frame, and the size of its sprite, if its tile was ever looked up: a
     /// glyph's rasterization, and so its tile's size, only depends on its
     /// description, whether or not the atlas still holds it.
+    #[cfg(test)]
     pub(crate) fn lookup(
         &self,
         params: &RenderGlyphParams,
@@ -438,7 +434,20 @@ impl GlyphBoundsCache {
         Option<AtlasTile>,
         Option<Size<DevicePixels>>,
     )> {
-        match &self.slots[Self::slot(params)] {
+        self.lookup_at(Self::slot(params), params)
+    }
+
+    #[inline(always)]
+    fn lookup_at(
+        &self,
+        slot: usize,
+        params: &RenderGlyphParams,
+    ) -> Option<(
+        Bounds<DevicePixels>,
+        Option<AtlasTile>,
+        Option<Size<DevicePixels>>,
+    )> {
+        match &self.slots[slot] {
             Some(slot) if slot.params == *params => Some((
                 slot.raster_bounds,
                 slot.tile
@@ -449,8 +458,13 @@ impl GlyphBoundsCache {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn insert(&mut self, params: &RenderGlyphParams, bounds: Bounds<DevicePixels>) {
-        self.slots[Self::slot(params)] = Some(GlyphSlot {
+        self.insert_at(Self::slot(params), params, bounds);
+    }
+
+    fn insert_at(&mut self, slot: usize, params: &RenderGlyphParams, bounds: Bounds<DevicePixels>) {
+        self.slots[slot] = Some(GlyphSlot {
             params: params.clone(),
             raster_bounds: bounds,
             tile: None,
@@ -459,8 +473,13 @@ impl GlyphBoundsCache {
 
     /// Keeps the tile the glyph was found at in the sprite atlas this frame,
     /// if the glyph is kept.
+    #[cfg(test)]
     pub(crate) fn insert_tile(&mut self, params: &RenderGlyphParams, tile: AtlasTile) {
-        if let Some(slot) = &mut self.slots[Self::slot(params)]
+        self.insert_tile_at(Self::slot(params), params, tile);
+    }
+
+    fn insert_tile_at(&mut self, slot: usize, params: &RenderGlyphParams, tile: AtlasTile) {
+        if let Some(slot) = &mut self.slots[slot]
             && slot.params == *params
         {
             slot.tile = Some((self.frame, tile));
@@ -497,9 +516,9 @@ pub(crate) fn bounding_box(
     }
     let bounds = cx.text_system().bounding_box(font_id, font_size);
     if boxes.len() == BOUNDING_BOXES {
-        boxes.remove(0);
+        boxes.pop_front();
     }
-    boxes.push((font_id, font_size, bounds));
+    boxes.push_back((font_id, font_size, bounds));
     bounds
 }
 
