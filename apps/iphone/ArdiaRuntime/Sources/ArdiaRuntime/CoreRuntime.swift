@@ -119,11 +119,11 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
       legacy = await LegacyExpoImport.run(client, paths: paths)
     }
     if legacy == .failed || legacy == .newer {
-      try? await client.close()
       let code: ArdiaShell.StorageCode = legacy == .newer ? .newerSchema : .io
-      return CoreOpenReport(phase: fail(.storage(code: code)), legacy: legacy, openDuration: openDuration)
+      report(code)
+    } else {
+      state.withLock { $0.legacySettled = true }
     }
-    state.withLock { $0.legacySettled = true }
     configureOmnibox(client, customEngines: [])
     guard install(client) else {
       try? await client.close()
@@ -371,7 +371,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
 
   public func ingestOutboxReport() async throws(ArdiaShell.CoreError) -> ArdiaShell.OutboxReport {
     guard let client = await openedClient() else { throw .closed }
-    if let shares = state.withLock({ $0.legacyShares }) {
+    if let shares = state.withLock({ $0.legacySettled ? $0.legacyShares : nil }) {
       LegacyShareInbox.handOff(system: shares.system, ledgerFile: shares.ledger)
     }
     do {

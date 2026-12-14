@@ -257,20 +257,11 @@ These are read only when `ArdiaTestBuild` is YES (the Debug configuration). Rele
   have not been tested on hardware. Only the simulator and unit tests cover them.
 - Whether a reinstalled Expo build reads sync state that the native app has advanced (`chainSeen`, applied ranges) is
   not tested.
-- The simulator build checks the replacement identity. A signed upgrade over Expo remains unverified. In it, a successful
-  Stop Sync deletes the shared `Ardia Sync Key` item while Expo's `sync.json` still says enabled, so going back to
-  Expo after that leaves Expo paired without its key. Check rollback with a test pairing first.
-- An initial import that fails twice, or a new installation with an unsupported Expo schema, stops the core from opening on
-  every launch. With the replacement identity, that blocks the whole app until a fixed build ships.
+- A signed in-place upgrade over Expo and rollback to Expo have not been tested end to end on a real device.
 - Expo's `com.ardia.browser.ios.share-outbox` processing task and `processing` background mode are not carried
   over. What iOS does with a request Expo had already scheduled is untested.
 - `mobile-core.yml` builds the app and runs `ArdiaUI` on macOS and `ArdiaRuntime` on an iOS simulator.
 - Intel and `x86_64` simulators are unsupported (arm64 slices only).
-- `release-ios` has not archived a signed build. No native build has gone to App Store Connect, TestFlight or a
-  device. Signing uses the same App IDs and entitlements as Expo, but the provisioning profiles have not been tried
-  with the native binaries.
-- Settings shows `CFBundleShortVersionString (CFBundleVersion)`, not Expo's release label from `ArdiaReleaseVersion`
-  ("Ardia 0.2.47 Nightly 2 (10)").
 - The Search widget's `SearchWidgetConfiguration` moved from the widget extension's module into `ArdiaSystem`.
   Whether iOS keeps a placed Search widget's settings across the upgrade is untested.
-- Swift releases the recovery phrase and pending sync entropy without wiping the underlying storage.
+- Swift releases the recovery phrase string without wiping its backing buffer; `pendingEntropy` bytes are zeroed before clearing.

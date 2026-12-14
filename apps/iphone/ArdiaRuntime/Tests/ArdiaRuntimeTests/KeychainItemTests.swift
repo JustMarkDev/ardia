@@ -8,6 +8,7 @@ final class FakeKeychain: KeychainOperations {
   var addStatus: OSStatus = errSecSuccess
   var updateStatus: OSStatus?
   private(set) var calls: [String] = []
+  private(set) var deletedAccounts: [String] = []
   private(set) var accessible: String?
 
   init(stored: Data? = nil) {
@@ -36,6 +37,9 @@ final class FakeKeychain: KeychainOperations {
 
   func delete(_ query: [String: Any]) -> OSStatus {
     calls.append("delete")
+    if let account = query[kSecAttrAccount as String] as? String {
+      deletedAccounts.append(account)
+    }
     stored = nil
     return errSecSuccess
   }
@@ -97,5 +101,34 @@ struct KeychainItemTests {
     try KeychainItem.loginsKey.write(Data([6]), using: keychain)
     #expect(keychain.calls == ["add"])
     #expect(keychain.stored == Data([5]))
+  }
+
+  @Test("Sync entropy uses a native account and falls back to Expo's key on read")
+  func syncEntropyReadsNativeThenExpo() throws {
+    #expect(KeychainItem.syncEntropy(deviceId: "dev1").account == "native:dev1")
+    #expect(KeychainItem.expoSyncEntropy(deviceId: "dev1").account == "dev1")
+    let fromNative = try KeychainItem.readSyncEntropy(
+      native: { Data([1]) },
+      expo: { Data([2]) })
+    #expect(fromNative == Data([1]))
+    let fromExpo = try KeychainItem.readSyncEntropy(
+      native: { () throws(KeychainProblem) -> Data in throw .missing },
+      expo: { Data([2]) })
+    #expect(fromExpo == Data([2]))
+    #expect(throws: KeychainProblem.unavailable) {
+      try KeychainItem.readSyncEntropy(
+        native: { () throws(KeychainProblem) -> Data in throw .unavailable },
+        expo: { Data([2]) })
+    }
+  }
+
+  @Test("Deleting sync entropy preserves Expo's shared key when requested")
+  func deleteSyncEntropyPreservesExpo() {
+    let keepingExpo = FakeKeychain()
+    KeychainItem.deleteSyncEntropy(deviceId: "dev1", preservingExpo: true, using: keepingExpo)
+    #expect(keepingExpo.deletedAccounts == ["native:dev1"])
+    let cleaningBoth = FakeKeychain()
+    KeychainItem.deleteSyncEntropy(deviceId: "dev1", preservingExpo: false, using: cleaningBoth)
+    #expect(cleaningBoth.deletedAccounts == ["native:dev1", "dev1"])
   }
 }

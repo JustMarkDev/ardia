@@ -214,4 +214,24 @@ struct LegacyImportTests {
     try FileManager.default.createSymbolicLink(at: location.filesVisibleFolder, withDestinationURL: outside)
     #expect(location.database() == nil)
   }
+
+  @Test("A newer Expo schema warns the user without blocking the browser from opening")
+  func newerSchemaStillOpensBrowser() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    try scratch.writeLegacy(Scratch.expoSchema(version: 999))
+    try scratch.writeExpoInboxAdd(id: "9A8B7C6D-5E4F-4031-A2B3-C4D5E6F70812", url: "https://pending.example/", title: "Pending")
+    let runtime = CoreRuntime(flushDelay: .milliseconds(5), rulesCacheFile: scratch.rulesCache)
+    runtime.setLegacyShares(system: scratch.paths.appGroupSystem, ledger: scratch.paths.legacySharesLedger)
+    let report = await runtime.open(paths: scratch.paths)
+    #expect(report.phase == .open)
+    #expect(report.legacy == .newer)
+    #expect(!runtime.legacyImportSettled)
+    #expect(runtime.problem == .newerSchema)
+    var events = runtime.events().makeAsyncIterator()
+    #expect(await events.next() == .resync)
+    #expect(await events.next() == .storageProblem(code: .newerSchema))
+    #expect(runtime.tabsSnapshot().tabs.isEmpty)
+    await runtime.close()
+  }
 }

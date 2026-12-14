@@ -226,6 +226,18 @@ struct LegacySyncPairingTests {
     try FileManager.default.removeItem(at: sync.appending(path: LegacySyncPairing.expoFile))
     #expect(!LegacySyncPairing.expoChanged(since: pairing.expoSeen, directory: sync))
   }
+
+  @Test("Expo device ownership is preserved while sync.json references the device or is unreadable")
+  func expoReferencesDevice() throws {
+    defer { scratch.remove() }
+    #expect(!LegacySyncPairing.expoReferences(Self.deviceId, directory: sync))
+    try writeExpo(try expoMeta(retiring: Self.retiringId))
+    #expect(LegacySyncPairing.expoReferences(Self.deviceId, directory: sync))
+    #expect(LegacySyncPairing.expoReferences(Self.retiringId, directory: sync))
+    #expect(!LegacySyncPairing.expoReferences("other-device", directory: sync))
+    try writeExpo("{\"deviceId\":")
+    #expect(LegacySyncPairing.expoReferences("other-device", directory: sync))
+  }
 }
 
 struct ExpoFileState: Equatable {
