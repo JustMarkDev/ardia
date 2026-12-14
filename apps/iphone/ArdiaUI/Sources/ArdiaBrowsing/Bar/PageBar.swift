@@ -280,7 +280,7 @@ struct PageBar: View {
     if page.shownSecurity.isNotSecure {
       Image(systemName: "lock.open.fill")
         .font(.system(size: lockSize))
-        .foregroundStyle(.red)
+        .foregroundStyle(ColorRoles.notSecure.style)
         .frame(width: lockSize + 4, height: size + 2)
         .padding(.trailing, BarLabel.spacing)
         .accessibilityHidden(true)
@@ -296,7 +296,7 @@ struct PageBar: View {
     HStack(spacing: 0) {
       if incognito {
         IncognitoEyes(size: IncognitoEyes.Size.bar)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(.primary)
           .frame(width: 28, height: 28)
           .padding(.trailing, BarLabel.spacing)
       }
@@ -337,7 +337,7 @@ struct PageBar: View {
 }
 
 private enum BarLabel {
-  static let pillLeading: CGFloat = 12
+  static let pillLeading: CGFloat = Spacing.small
   static let pillScale: CGFloat = 13.5 / 15
   static let spacing: CGFloat = 6
 }

@@ -49,7 +49,7 @@ struct DeckSpaceSwitcher: View {
       .font(.body)
       .labelStyle(.titleOnly)
       .padding(.leading, 14)
-      .padding(.trailing, 16)
+      .padding(.trailing, Spacing.page)
       .frame(height: HitTarget.minimum)
       .clarityGlass(clarity.glass, clarity: clarity, in: .capsule)
       .accessibilityAddTraits(.isHeader)
@@ -70,7 +70,7 @@ struct DeckSpaceSwitcher: View {
             .foregroundStyle(.secondary)
         }
         .padding(.leading, 14)
-        .padding(.trailing, 16)
+        .padding(.trailing, Spacing.page)
         .frame(height: HitTarget.minimum)
         .contentShape(.capsule)
         .clarityGlass(clarity.glass.interactive(), clarity: clarity, in: .capsule)

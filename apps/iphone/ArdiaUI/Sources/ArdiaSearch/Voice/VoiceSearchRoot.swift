@@ -15,7 +15,7 @@ public struct VoiceSearchRoot: View {
   public var body: some View {
     ZStack {
       Color.black.opacity(0.92).ignoresSafeArea()
-      VStack(spacing: 32) {
+      VStack(spacing: Spacing.section) {
         Spacer(minLength: 0)
         icon
         transcript
@@ -23,14 +23,14 @@ public struct VoiceSearchRoot: View {
         Spacer(minLength: 0)
         buttons
       }
-      .padding(.horizontal, 20)
-      .padding(.bottom, 20)
+      .padding(.horizontal, Spacing.medium)
+      .padding(.bottom, Spacing.medium)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     .overlay(alignment: .topTrailing) {
       Button("Cancel") { dismiss() }
         .buttonStyle(.glass)
-        .padding(20)
+        .padding(Spacing.medium)
     }
     .environment(\.colorScheme, .dark)
     .task { await voice.start() }
@@ -42,7 +42,7 @@ public struct VoiceSearchRoot: View {
       .frame(width: 104, height: 104)
       .clipShape(.rect(cornerRadius: 104 * 0.225, style: .continuous))
       .padding(5)
-      .background(Color(red: 0xF8 / 255, green: 0xF3 / 255, blue: 0xE1 / 255), in: .rect(cornerRadius: 104 * 0.225 + 5, style: .continuous))
+      .background(ColorRoles.appIconFill.color, in: .rect(cornerRadius: 104 * 0.225 + 5, style: .continuous))
       .shadow(color: .black.opacity(0.18), radius: 24, y: 12)
       .scaleEffect(reduceMotion ? 1 : 0.92 + voice.level * 0.16)
       .animation(Motion.snap.animation, value: voice.level)
@@ -53,11 +53,11 @@ public struct VoiceSearchRoot: View {
   private var transcript: some View {
     switch voice.phase {
     case .denied:
-      VStack(spacing: 12) {
+      VStack(spacing: Spacing.small) {
         Text("Speech and Mic permissions required.").font(.title2.weight(.semibold))
         Text("Allow Microphone and Speech Recognition for Ardia in Settings to search with your voice.")
           .font(.body)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(.white.opacity(0.8))
       }
       .multilineTextAlignment(.center)
       .foregroundStyle(.white)
@@ -70,10 +70,10 @@ public struct VoiceSearchRoot: View {
       Text(voice.transcript.isEmpty ? "Listening…" : voice.transcript)
         .font(.title2.weight(.semibold))
         .multilineTextAlignment(.center)
-        .foregroundStyle(voice.transcript.isEmpty ? Color.white.opacity(0.7) : .white)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .background(.black.opacity(0.18), in: .rect(cornerRadius: 22, style: .continuous))
+        .foregroundStyle(voice.transcript.isEmpty ? Color.white.opacity(0.85) : .white)
+        .padding(.horizontal, Spacing.medium)
+        .padding(.vertical, Spacing.small)
+        .background(.black.opacity(0.18), in: .rect(cornerRadius: Radius.panel, style: .continuous))
         .contentTransition(.opacity)
         .animation(Motion.fade, value: voice.transcript)
         .accessibilityAddTraits(.updatesFrequently)
@@ -81,7 +81,7 @@ public struct VoiceSearchRoot: View {
   }
 
   private var waveform: some View {
-    HStack(spacing: 4) {
+    HStack(spacing: Spacing.hairline) {
       ForEach(0..<24, id: \.self) { index in
         let wobble = 0.6 + 0.4 * abs(sin(Double(index) * 1.7))
         Capsule()
@@ -97,7 +97,7 @@ public struct VoiceSearchRoot: View {
 
   @ViewBuilder
   private var buttons: some View {
-    HStack(spacing: 12) {
+    HStack(spacing: Spacing.small) {
       switch voice.phase {
       case .listening, .requesting:
         Button("Done", systemImage: "stop.fill") { voice.stop() }

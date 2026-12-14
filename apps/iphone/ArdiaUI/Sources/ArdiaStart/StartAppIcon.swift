@@ -7,7 +7,7 @@ import UIKit
 nonisolated enum StartIconMetrics {
   static let side: CGFloat = 128
   static let corner: CGFloat = 128 * 0.225
-  static let fill = Color(red: 0xF8 / 255, green: 0xF3 / 255, blue: 0xE1 / 255)
+  static let fill = ColorRoles.appIconFill.color
 }
 
 struct StartAppIcon: View {

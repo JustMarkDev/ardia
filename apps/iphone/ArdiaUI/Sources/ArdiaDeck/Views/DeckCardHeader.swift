@@ -59,7 +59,7 @@ struct DeckClosePlate: View {
     Button(action: action) {
       Image(systemName: "xmark")
         .font(.system(size: 10, weight: .semibold))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.primary)
         .frame(width: DeckHeaderLayout.closeSize, height: DeckHeaderLayout.closeSize)
         .background(.thinMaterial, in: .circle)
         .frame(width: DeckHeaderLayout.closeHit, height: DeckHeaderLayout.closeHit)

@@ -8,6 +8,7 @@ struct SpacesSheet: View {
   @Environment(LibraryStore.self) private var store
   @Environment(\.dismiss) private var dismiss
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.glassClarity) private var clarity
   @State private var state: SpacesState?
   @State private var page: String?
 
@@ -50,8 +51,8 @@ struct SpacesSheet: View {
           .font(.system(size: 17, weight: .medium))
           .frame(width: HitTarget.minimum, height: HitTarget.minimum)
       }
-      .buttonStyle(.plain)
-      .glassEffect(.regular.interactive(), in: .circle)
+      .buttonStyle(.ardiaGlyphOnGlass)
+      .clarityGlass(clarity.glass.interactive(), clarity: clarity, in: .circle)
       Spacer()
       VStack(spacing: 2) {
         Text("Spaces").font(.headline)
@@ -67,8 +68,8 @@ struct SpacesSheet: View {
         .labelStyle(.iconOnly)
         .font(.system(size: 17, weight: .medium))
         .frame(width: HitTarget.minimum, height: HitTarget.minimum)
-        .glassEffect(.regular.interactive(), in: .circle)
-        .buttonStyle(.plain)
+        .buttonStyle(.ardiaGlyphOnGlass)
+        .clarityGlass(clarity.glass.interactive(), clarity: clarity, in: .circle)
     }
     .padding(.horizontal, Spacing.page)
     .padding(.top, Spacing.medium)
@@ -183,7 +184,7 @@ struct SpacePageView: View {
     } label: {
       LinkRow(title: link.displayTitle, url: link.url) { Text(link.host) }
         .padding(.horizontal, Spacing.page)
-        .padding(.vertical, 4)
+        .padding(.vertical, Spacing.hairline)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
     .buttonStyle(.ardiaRow)
@@ -207,7 +208,7 @@ struct SpacesSection<Content: View>: View {
         content
       }
       .padding(.vertical, 6)
-      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.panel, style: .continuous))
     }
   }
 }

@@ -6,8 +6,8 @@ nonisolated enum PinMetrics {
   static let face: CGFloat = 52
   static let corner: CGFloat = 11.6
   static let column: CGFloat = 80
-  static let spacing: CGFloat = 16
-  static let side: CGFloat = 16
+  static let spacing: CGFloat = Spacing.page
+  static let side: CGFloat = Spacing.page
 
   static func columns(width: CGFloat) -> Int {
     max(Int(((width - 2 * side + spacing) / column).rounded(.down)), 1)
@@ -32,8 +32,8 @@ struct SearchPinsRow: View {
       }
     }
     .padding(.horizontal, PinMetrics.side)
-    .padding(.top, 4)
-    .padding(.bottom, 8)
+    .padding(.top, Spacing.hairline)
+    .padding(.bottom, Spacing.tight)
   }
 
   @ViewBuilder

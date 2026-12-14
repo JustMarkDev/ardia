@@ -18,7 +18,7 @@ struct AppearancePage: View {
     Form {
       Section {
         AppearancePreview(look: look, style: style, clarity: clarity, matchesPage: services.bool(.barMatchesPage))
-          .padding(.vertical, 4)
+          .padding(.vertical, Spacing.hairline)
       }
       Section(String(localized: "Color")) {
         SwatchGrid(services: services, selected: services.selectedSwatch(shown: look)) { choice in
@@ -144,7 +144,7 @@ struct SwatchGrid: View {
 
   var body: some View {
     let presets = SpacePreset.allCases
-    Grid(horizontalSpacing: 0, verticalSpacing: 4) {
+    Grid(horizontalSpacing: 0, verticalSpacing: Spacing.hairline) {
       GridRow {
         ForEach(presets.prefix(5), id: \.self) { swatch($0) }
       }
@@ -153,7 +153,7 @@ struct SwatchGrid: View {
         if services.themes != nil { customSwatch }
       }
     }
-    .padding(.vertical, 4)
+    .padding(.vertical, Spacing.hairline)
     .sensoryFeedback(.selection, trigger: selected)
   }
 
@@ -180,7 +180,7 @@ struct SwatchGrid: View {
       Swatch(fill: fill, ring: ring, isSelected: selected == id)
         .frame(maxWidth: .infinity)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.ardiaFilled)
     .accessibilityLabel(Text(label))
     .accessibilityAddTraits(selected == id ? .isSelected : [])
   }
@@ -211,15 +211,15 @@ struct StylePictures: View {
   let pick: (InterfaceStyle) -> Void
 
   var body: some View {
-    HStack(spacing: 16) {
+    HStack(spacing: Spacing.page) {
       ForEach(InterfaceStyle.allCases) { style in
         Button { pick(style) } label: {
-          VStack(spacing: 8) {
+          VStack(spacing: Spacing.tight) {
             StyleThumb(style: style, look: look)
               .frame(height: 96)
-              .clipShape(.rect(cornerRadius: 12, style: .continuous))
+              .clipShape(.rect(cornerRadius: Radius.control, style: .continuous))
               .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.separator, lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(.separator, lineWidth: 0.5)
               }
               .padding(3)
               .overlay {
@@ -241,12 +241,12 @@ struct StylePictures: View {
           .frame(maxWidth: .infinity)
           .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.ardiaFilled)
         .accessibilityLabel(Text(style.title))
         .accessibilityAddTraits(selected == style ? [.isSelected, .isButton] : .isButton)
       }
     }
-    .padding(.vertical, 8)
+    .padding(.vertical, Spacing.tight)
     .sensoryFeedback(.selection, trigger: selected)
   }
 }
@@ -268,7 +268,7 @@ struct StyleThumb: View {
       Capsule()
         .fill(style == .glass ? RGBA(look.swatch).color.mix(with: .black, by: 0.4) : Color(white: 0.17))
         .frame(height: 20)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, Spacing.tight)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
         .background(RGBA(look.swatch).color)
@@ -296,17 +296,17 @@ struct AppearancePreview: View {
         Capsule().fill(RGBA(look.swatch).color.opacity(0.45)).frame(width: 290, height: 8)
         Capsule().fill(ink.opacity(0.16)).frame(width: 215, height: 8)
       }
-      .padding(16)
+      .padding(Spacing.page)
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .background(page)
       MiniBar(style: style, clarity: clarity, tint: RGBA(look.swatch).color, dark: matchesPage ? pageDark : colorScheme == .dark)
-        .padding(12)
+        .padding(Spacing.small)
         .frame(height: 72)
         .frame(maxWidth: .infinity)
         .background(RGBA(look.swatch).color)
     }
     .frame(height: 184)
-    .clipShape(.rect(cornerRadius: 16, style: .continuous))
+    .clipShape(.rect(cornerRadius: Radius.card, style: .continuous))
     .accessibilityElement()
     .accessibilityLabel(Text(label))
     .accessibilityAddTraits(.isImage)
@@ -328,7 +328,7 @@ struct MiniBar: View {
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   var body: some View {
-    HStack(spacing: 8) {
+    HStack(spacing: Spacing.tight) {
       circle("chevron.left")
       HStack(spacing: 6) {
         Image(systemName: "lock.fill").font(.system(size: 10))
@@ -336,7 +336,7 @@ struct MiniBar: View {
         Spacer(minLength: 0)
         Image(systemName: "ellipsis").font(.system(size: 13))
       }
-      .padding(.horizontal, 12)
+      .padding(.horizontal, Spacing.small)
       .frame(height: 46)
       .background { surface(Capsule()) }
       circle("plus")
@@ -417,7 +417,7 @@ struct AppIconChoiceButton: View {
   let action: () -> Void
   @ScaledMetric(relativeTo: .body) private var side: CGFloat = 60
 
-  private static let ringGap: CGFloat = 4
+  private static let ringGap: CGFloat = Spacing.hairline
 
   private func artwork(tile: CGFloat) -> some View {
     let inner = RoundedRectangle(cornerRadius: tile * 0.225, style: .continuous)
@@ -430,7 +430,7 @@ struct AppIconChoiceButton: View {
       .overlay { inner.strokeBorder(.separator, lineWidth: 0.5) }
       .padding(Self.ringGap)
       .overlay { outer.strokeBorder(.tint, lineWidth: 2.5).opacity(isSelected ? 1 : 0) }
-      .animation(.snappy(duration: 0.2), value: isSelected)
+      .animation(Motion.snap.animation, value: isSelected)
   }
 
   var body: some View {
@@ -446,7 +446,7 @@ struct AppIconChoiceButton: View {
       .frame(maxWidth: .infinity)
       .contentShape(.rect)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.ardiaFilled)
     .accessibilityLabel(Text(icon.summary))
     .accessibilityAddTraits(isSelected ? .isSelected : [])
   }

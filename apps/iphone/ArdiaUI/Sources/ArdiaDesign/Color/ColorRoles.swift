@@ -100,6 +100,9 @@ nonisolated public enum ColorRoles {
   public static let warningTile = SchemeColor(RGBA(hex: 0xFFB224))
   public static let warningGlyph = SchemeColor(RGBA(hex: 0x1C1C1E))
   public static let rowIconInk = SchemeColor(light: RGBA(.black, alpha: 0.42), dark: RGBA(.white, alpha: 0.5))
+  public static let tertiaryInk = SchemeColor(light: RGBA(.black, alpha: 0.3), dark: RGBA(.white, alpha: 0.3))
+  public static let warningInk = SchemeColor(light: RGBA(red: 184, green: 89, blue: 0), dark: RGBA(red: 255, green: 158, blue: 10))
+  public static let appIconFill = RGBA(hex: 0xF8F3E1)
   public static let loadingLineIncognito = SchemeColor(light: RGBA(hex: 0x1C1C1E), dark: RGBA(hex: 0xF2F2F7))
   public static let settingsSwitchTint = Color.green
 }

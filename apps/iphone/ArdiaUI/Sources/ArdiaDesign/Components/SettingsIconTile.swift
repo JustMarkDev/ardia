@@ -14,7 +14,7 @@ public enum SettingsTint {
 }
 
 public struct SettingsIconTile: View {
-  public static let side: CGFloat = 29
+  nonisolated public static let side: CGFloat = 29
 
   let systemImage: String
   let tint: RGB

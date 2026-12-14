@@ -43,7 +43,7 @@ struct ReaderView: View {
       ScrollView {
         ReaderArticleView(article: article, preferences: preferences, ink: ink)
           .frame(maxWidth: 680)
-          .padding(.horizontal, 20)
+          .padding(.horizontal, Spacing.medium)
           .padding(.top, 62)
           .padding(.bottom, 40)
           .frame(maxWidth: .infinity)
@@ -55,7 +55,7 @@ struct ReaderView: View {
         .foregroundStyle(ink)
         .transition(.opacity)
     case .loading, nil:
-      VStack(spacing: 12) {
+      VStack(spacing: Spacing.small) {
         ProgressView()
         Text(String(localized: "Loading Article…")).foregroundStyle(ink.opacity(0.6))
       }
@@ -93,12 +93,12 @@ struct ReaderView: View {
         .accessibilityLabel(String(localized: "Text Appearance"))
         Spacer()
         Button(action: done) {
-          Text(String(localized: "Done")).font(.body.weight(.semibold)).padding(.horizontal, 4).frame(minHeight: 30)
+          Text(String(localized: "Done")).font(.body.weight(.semibold)).padding(.horizontal, Spacing.hairline).frame(minHeight: 30)
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
       }
-      .padding(.horizontal, 16)
+      .padding(.horizontal, Spacing.page)
       .frame(minHeight: 46)
     }
   }
@@ -168,13 +168,13 @@ struct ReaderArticleView: View {
     case .quote(let text):
       bodyText(text).italic().padding(.leading, 14).overlay(alignment: .leading) { Rectangle().fill(ink.opacity(0.25)).frame(width: 3) }
     case .listItem(let text, let ordered):
-      HStack(alignment: .firstTextBaseline, spacing: 8) {
+      HStack(alignment: .firstTextBaseline, spacing: Spacing.tight) {
         Text(ordered ? "–" : "•").foregroundStyle(ink.opacity(0.6))
         bodyText(text)
       }
     case .code(let text):
       ScrollView(.horizontal) {
-        Text(text).font(.system(size: size * 0.8, design: .monospaced)).foregroundStyle(ink).padding(12)
+        Text(text).font(.system(size: size * 0.8, design: .monospaced)).foregroundStyle(ink).padding(Spacing.small)
       }
       .background(ink.opacity(0.06), in: .rect(cornerRadius: 10))
     case .image(let url, let caption):
@@ -199,7 +199,7 @@ private struct ReaderImage: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
       AsyncImage(url: url) { image in
-        image.resizable().aspectRatio(contentMode: .fit).clipShape(.rect(cornerRadius: 12))
+        image.resizable().aspectRatio(contentMode: .fit).clipShape(.rect(cornerRadius: Radius.control))
       } placeholder: {
         Color.clear.frame(height: 0)
       }

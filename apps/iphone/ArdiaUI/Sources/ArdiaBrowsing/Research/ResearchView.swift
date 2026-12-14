@@ -47,7 +47,7 @@ struct ResearchView: View {
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
       }
-      .animation(reduceMotion ? nil : .smooth, value: session.phase)
+      .animation(reduceMotion ? nil : Motion.layout.animation, value: session.phase)
       .background(Color(uiColor: .systemBackground))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -63,9 +63,9 @@ struct ResearchView: View {
     .overlay(alignment: .bottom) { copiedToast }
     .task(id: copiedAnswer) {
       guard copiedAnswer > 0 else { return }
-      withAnimation(reduceMotion ? nil : .smooth) { showsCopied = true }
+      withAnimation(reduceMotion ? nil : Motion.layout.animation) { showsCopied = true }
       try? await Task.sleep(for: .seconds(1.5))
-      withAnimation(reduceMotion ? nil : .smooth) { showsCopied = false }
+      withAnimation(reduceMotion ? nil : Motion.layout.animation) { showsCopied = false }
     }
     .overlay { simulatedScreenOff }
     .onAppear { talk.watch(session) }
@@ -142,7 +142,7 @@ struct ResearchView: View {
         .overlay(alignment: .bottom) {
           Text(verbatim: "Proximity: near")
             .font(.caption.monospaced())
-            .foregroundStyle(.white.opacity(0.5))
+            .foregroundStyle(.white.opacity(0.75))
             .padding(.bottom, Spacing.section)
         }
         .allowsHitTesting(false)

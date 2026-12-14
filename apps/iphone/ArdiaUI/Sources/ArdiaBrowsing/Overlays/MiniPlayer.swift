@@ -53,7 +53,7 @@ struct MiniPlayer: View {
           }
           .dynamicTypeSize(...DynamicTypeSize.xxLarge)
           .padding(.leading, 10)
-          .padding(.trailing, 4)
+          .padding(.trailing, Spacing.hairline)
           .frame(maxWidth: .infinity, alignment: .leading)
         }
         .contentShape(.rect)
@@ -69,7 +69,7 @@ struct MiniPlayer: View {
         controls(back: false, forward: false, pip: false)
       }
     }
-    .padding(.leading, 8)
+    .padding(.leading, Spacing.tight)
     .padding(.trailing, 6)
     .frame(width: width, height: Self.height)
     .clarityGlass(GlassTokens.glass(clarity: clarity, interactive: true, tint: nil, incognito: tab.isPrivate), clarity: clarity, in: .capsule)
@@ -165,7 +165,7 @@ struct MiniPlayerBeside: View {
 
   var body: some View {
     let playing = media.state == .playing
-    HStack(spacing: 4) {
+    HStack(spacing: Spacing.hairline) {
       Favicon(image: nil, pageURL: tab.state.url?.absoluteString, size: 22)
         .clipShape(.rect(cornerRadius: 6))
       Button {

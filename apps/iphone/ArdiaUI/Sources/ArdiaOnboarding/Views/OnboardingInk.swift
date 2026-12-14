@@ -7,7 +7,7 @@ nonisolated enum OnboardingInk {
   static let groupFill = SchemeColor(light: RGBA(hex: 0xFFFFFF), dark: RGBA(hex: 0x1C1C1E))
   static let cardShadow = SchemeColor(light: RGBA(.black, alpha: 0.11), dark: RGBA(.black, alpha: 0.4))
   static let floatingShadow = SchemeColor(light: RGBA(.black, alpha: 0.1), dark: RGBA(.black, alpha: 0.3))
-  static let appIconFill = RGBA(hex: 0xF8F3E1)
+  static let appIconFill = ColorRoles.appIconFill
   static let welcomeIconShadow = RGBA(.black, alpha: 0.18)
   static let appIconShadow = RGBA(.black, alpha: 0.12)
 

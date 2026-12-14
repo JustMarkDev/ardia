@@ -23,7 +23,7 @@ struct SearchCompanion: View {
       if query.showsIncognitoCaption {
         Text("You’re browsing Incognito")
           .font(.system(size: 16, weight: .medium))
-          .foregroundStyle(Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255).opacity(0.5))
+          .foregroundStyle(IncognitoColors.caption.color)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .transition(.opacity)
       }
@@ -145,7 +145,7 @@ struct SearchFieldContent: View {
         }
       }
       .labelStyle(.iconOnly)
-      .buttonStyle(.plain)
+      .buttonStyle(.ardiaGlyphOnGlass)
       IncognitoToggle(isOn: query.incognito, showsWord: fontScale <= LargeTextThreshold.hidesVoiceButton, toggle: controls.toggleIncognito)
     }
     .animation(Motion.fade, value: query.text.isEmpty)

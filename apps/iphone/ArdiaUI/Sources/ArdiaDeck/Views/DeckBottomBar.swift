@@ -54,7 +54,7 @@ struct DeckSearchField: View {
     HStack(spacing: Spacing.tight) {
       Image(systemName: "magnifyingglass")
         .font(.system(size: 14, weight: .medium))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.primary)
         .accessibilityHidden(true)
       TextField(DeckCopy.searchTabs, text: $text)
         .font(.callout)
@@ -68,11 +68,11 @@ struct DeckSearchField: View {
           text = ""
         } label: {
           Image(systemName: "xmark.circle.fill")
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.primary)
             .frame(width: HitTarget.minimum, height: HitTarget.minimum)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.ardiaGlyphOnGlass)
         .accessibilityLabel("Clear Text")
       }
     }

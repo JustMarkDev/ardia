@@ -89,7 +89,7 @@ struct DeckGridTile: View {
     } label: {
       Image(systemName: "xmark")
         .font(.system(size: DeckGridLayout.closeGlyph, weight: .medium))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.primary)
         .frame(width: DeckGridLayout.closePlate, height: DeckGridLayout.closePlate)
         .glassEffect(.regular.interactive(), in: .circle)
         .frame(width: HitTarget.minimum, height: HitTarget.minimum)

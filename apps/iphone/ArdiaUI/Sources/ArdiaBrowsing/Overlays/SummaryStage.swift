@@ -19,7 +19,7 @@ struct SummaryStage: View {
       ScrollView {
         content
           .frame(maxWidth: 560, alignment: .leading)
-          .padding(24)
+          .padding(Spacing.large)
           .padding(.top, 40)
           .padding(.bottom, 100)
           .frame(maxWidth: .infinity)
@@ -66,7 +66,7 @@ struct SummaryStage: View {
   }
 
   private func outlineView(_ outline: PageSummaryOutline, note: String?, isComplete: Bool) -> some View {
-    VStack(alignment: .leading, spacing: 24) {
+    VStack(alignment: .leading, spacing: Spacing.large) {
       Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.secondary).lineLimit(2)
       if let lead = outline.lead {
         Text(lead)
@@ -75,7 +75,7 @@ struct SummaryStage: View {
           .transition(.opacity)
       }
       ForEach(outline.rows) { row in
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: Spacing.small) {
           Image(systemName: Self.symbol(row.symbol))
             .font(.system(size: 11, weight: .bold))
             .foregroundStyle(.white)
@@ -93,7 +93,7 @@ struct SummaryStage: View {
               .foregroundStyle(.primary.opacity(0.72))
           }
         }
-        .padding(.leading, 4)
+        .padding(.leading, Spacing.hairline)
         .accessibilityElement(children: .combine)
         .transition(.opacity)
       }
@@ -137,8 +137,8 @@ struct SummaryStage: View {
 
 
   private var footer: some View {
-    GlassEffectContainer(spacing: 8) {
-      HStack(spacing: 8) {
+    GlassEffectContainer(spacing: Spacing.tight) {
+      HStack(spacing: Spacing.tight) {
         Button { if let text = shareableText { share(text) } } label: {
           Image(systemName: "square.and.arrow.up").font(.title3).frame(minWidth: 48, minHeight: 48)
         }
@@ -152,7 +152,7 @@ struct SummaryStage: View {
             Image(systemName: "sparkle").font(.caption2.weight(.bold))
             Text(String(localized: "Back to \(host)")).font(.subheadline.weight(.medium)).lineLimit(1)
           }
-          .padding(.horizontal, 16)
+          .padding(.horizontal, Spacing.page)
           .frame(maxWidth: .infinity, minHeight: 48)
         }
         .buttonStyle(.ardiaGlyphOnGlass)
@@ -165,7 +165,7 @@ struct SummaryStage: View {
         .accessibilityLabel(String(localized: "Close Summary"))
       }
     }
-    .padding(.horizontal, 24)
+    .padding(.horizontal, Spacing.large)
     .padding(.bottom, 21.5)
   }
 }
