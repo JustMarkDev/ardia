@@ -1,4 +1,5 @@
 #if canImport(UIKit) && canImport(MediaPlayer)
+import ArdiaDesign
 import Foundation
 import MediaPlayer
 
@@ -13,8 +14,6 @@ final class NowPlayingBridge {
     bind(center.pauseCommand, .pause)
     bind(center.skipBackwardCommand, .skipBack)
     bind(center.skipForwardCommand, .skipForward)
-    center.skipBackwardCommand.preferredIntervals = [15]
-    center.skipForwardCommand.preferredIntervals = [15]
   }
 
   isolated deinit {
@@ -22,6 +21,12 @@ final class NowPlayingBridge {
   }
 
   func update() {
+    let skip = NSNumber(value: session?.mediaPreferences.skipSeconds ?? MediaPreferences.standardSkip)
+    let center = MPRemoteCommandCenter.shared()
+    if center.skipBackwardCommand.preferredIntervals != [skip] {
+      center.skipBackwardCommand.preferredIntervals = [skip]
+      center.skipForwardCommand.preferredIntervals = [skip]
+    }
     let info = MPNowPlayingInfoCenter.default()
     guard let tab = session?.playingTab ?? session?.liveTab, !tab.isPrivate, tab.state.media != nil, let media = tab.reportedMedia ?? tab.state.media else {
       info.nowPlayingInfo = nil

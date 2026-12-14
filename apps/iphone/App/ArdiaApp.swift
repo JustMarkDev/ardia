@@ -95,6 +95,15 @@ struct ArdiaApp: App {
     _library = State(initialValue: library)
   }
 
+  private var mediaPreferences: MediaPreferences {
+    guard let settings = live?.settings else { return MediaPreferences() }
+    return MediaPreferences(
+      keepsPlaying: settings.bool(.keepsPlaying),
+      miniPlayer: settings.bool(.miniPlayer),
+      skipSeconds: settings.number(.mediaSkipSeconds)
+    )
+  }
+
   var body: some Scene {
     WindowGroup {
       Group {
@@ -108,6 +117,7 @@ struct ArdiaApp: App {
             .chromeGlassClarity(live?.settings.number(.glassClarity) ?? 0.5)
             .environment(\.deckTransition, deck.transition)
             .environment(\.settingsServices, live?.settings)
+            .environment(\.mediaPreferences, mediaPreferences)
             .environment(\.onboardingSettings, live?.onboarding)
             .environment(\.pageMenuSource, live?.pageMenu)
             .modifier(VisibleTabEntity(model: model))
@@ -127,6 +137,7 @@ struct ArdiaApp: App {
         DispatchQueue.main.async { LaunchTrace.mark("first-frame", printing: tracing) }
       }
       .onChange(of: scenePhase, initial: true) { _, phase in live?.scenePhaseChanged(phase) }
+      .onChange(of: mediaPreferences, initial: true) { _, preferences in WebSession.shared.mediaPreferences = preferences }
     }
     .commands { BrowserCommands(keys: BrowserKeyCommands(controller: deck)) }
   }

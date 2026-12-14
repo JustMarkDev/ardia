@@ -66,6 +66,22 @@ import Testing
     #expect(MediaReport.shown(ended, replacing: playing) == nil)
   }
 
+  @Test func `a paused video floating in Picture in Picture keeps its player and reports that it floats`() throws {
+    let floating = try #require(MediaReport.parse(["state": "paused", "title": "Clip", "video": true, "pip": true]))
+    #expect(floating.inPictureInPicture)
+    #expect(MediaReport.shown(floating, replacing: nil) == floating)
+    var inline = floating
+    inline.inPictureInPicture = false
+    #expect(MediaReport.change(from: floating, to: inline, elapsed: 0) == .presentation)
+    #expect(try #require(MediaReport.parse(["state": "playing", "pip": 1])).inPictureInPicture == false)
+  }
+
+  @Test func `the Picture in Picture command aims only at videos and toggles`() {
+    #expect(MediaCommand.pictureInPicture.needsVideo)
+    #expect(!MediaCommand.pause.needsVideo)
+    #expect(PageScripts.mediaCommand(.pictureInPicture, skipSeconds: 15).contains("if (floating(element)) { leave(); } else { enter(); }"))
+  }
+
   @Test func `hostile values are rejected or clamped`() throws {
     #expect(MediaReport.parse("playing") == nil)
     #expect(MediaReport.parse(["state": "exploding"]) == nil)

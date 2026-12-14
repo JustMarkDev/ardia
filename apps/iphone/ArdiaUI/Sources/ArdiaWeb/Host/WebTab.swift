@@ -40,6 +40,7 @@ public final class WebTab: NSObject {
   private var progressFlush: Task<Void, Never>?
   private var mediaAnchor: (report: MediaReport, at: Double)?
   private(set) var reportedMedia: MediaReport?
+  private var mediaFrame: WKFrameInfo?
 
   init(id: String, isPrivate: Bool, url: URL?, title: String, session: WebSession) {
     state = PageState(tabID: id, isPrivate: isPrivate, url: url, title: title)
@@ -174,10 +175,15 @@ public final class WebTab: NSObject {
     webView?.findInteraction?.dismissFindNavigator()
   }
 
-  public func send(_ command: MediaCommand, skipSeconds: Double = 15) {
+  public func send(_ command: MediaCommand) {
     guard let webView else { return }
     let world = WKContentWorld.world(name: PageScripts.mediaWorldName)
-    webView.callAsyncJavaScript(PageScripts.mediaCommand(command, skipSeconds: skipSeconds), arguments: [:], in: nil, in: world) { _ in }
+    let script = PageScripts.mediaCommand(command, skipSeconds: session?.mediaPreferences.skipSeconds ?? MediaPreferences.standardSkip)
+    let frame = mediaFrame
+    webView.callAsyncJavaScript(script, arguments: [:], in: frame, in: world) { [weak webView] result in
+      guard frame != nil, case .failure = result else { return }
+      webView?.callAsyncJavaScript(script, arguments: [:], in: nil, in: world) { _ in }
+    }
   }
 
   public func exitFullscreen() {
@@ -482,6 +488,8 @@ public final class WebTab: NSObject {
   private func receiveMedia(_ message: WKScriptMessage) {
     guard message.webView === webView, message.world.name == PageScripts.mediaWorldName, let report = MediaReport.parse(message.body) else { return }
     let next = MediaReport.shown(report, replacing: reportedMedia)
+    if next != nil { mediaFrame = message.frameInfo }
+    let wasFloating = reportedMedia?.inPictureInPicture == true
     if state.isMiniPlayerDismissed, next == nil || next?.title != reportedMedia?.title { state.isMiniPlayerDismissed = false }
     reportedMedia = next
     let now = ProcessInfo.processInfo.systemUptime
@@ -496,11 +504,13 @@ public final class WebTab: NSObject {
       state.media = next
       session?.mediaChanged(self)
     }
+    if wasFloating, next?.inPictureInPicture != true { session?.pictureInPictureEnded(self, stillPlaying: next?.state == .playing) }
   }
 
   func resetMedia() {
     mediaAnchor = nil
     reportedMedia = nil
+    mediaFrame = nil
     state.media = nil
     if state.isMiniPlayerDismissed { state.isMiniPlayerDismissed = false }
   }

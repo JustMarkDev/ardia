@@ -10,6 +10,7 @@ public struct BrowsingRoot: View {
   @Environment(AppModel.self) private var model
   @Environment(\.colorScheme) private var appScheme
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.mediaPreferences) private var mediaPreferences
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.deckTransition) private var deckTransition
@@ -64,7 +65,7 @@ public struct BrowsingRoot: View {
       session.didReceiveMemoryWarning()
     }
     .onDisappear { session.parkLive() }
-    .onChange(of: session.mediaTab?.state.media != nil, initial: true) { _, showing in
+    .onChange(of: mediaPreferences.miniPlayer && session.mediaTab?.state.media != nil, initial: true) { _, showing in
       if model.isMiniPlayerShowing != showing { model.isMiniPlayerShowing = showing }
     }
     .task { await runLaunchScript() }
@@ -211,7 +212,7 @@ public struct BrowsingRoot: View {
 
   @ViewBuilder
   private func miniPlayer(geometry: BarGeometry, presentation: BarPresentation, barPage: PageState) -> some View {
-    if let playing = session.mediaTab, let media = playing.state.media, presentation != .hidden, model.shell.search == nil {
+    if mediaPreferences.miniPlayer, let playing = session.mediaTab, let media = playing.state.media, presentation != .hidden, model.shell.search == nil {
       let scheme = playing.isPrivate ? .dark : barScheme(barPage)
       let fold = presentation == .folded ? 1.0 : 0.0
       let goTo = { if playing.id != model.selectedTab?.id { model.selectTab(id: playing.id) } else { playing.expandBar() } }
@@ -230,7 +231,7 @@ public struct BrowsingRoot: View {
   }
 
   private func miniPlayerState(presentation: BarPresentation) -> MiniPlayerState {
-    guard session.mediaTab?.state.media != nil, presentation != .hidden, model.shell.search == nil else { return .hidden }
+    guard mediaPreferences.miniPlayer, session.mediaTab?.state.media != nil, presentation != .hidden, model.shell.search == nil else { return .hidden }
     return presentation == .folded ? .beside : .card
   }
 
