@@ -766,3 +766,149 @@ fn a_window_that_is_not_key_never_asks_the_renderer_for_focus(cx: &mut TestAppCo
         "a window that resigns key during the delay drops the request: {asks:?}"
     );
 }
+
+fn two_shown_pages(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
+    let (browser, first) = shown_page(cx);
+    let second = browser.new_tab(cx, "https://second.example/");
+    attach_page(&browser, cx, &second);
+    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    frames(&browser, cx, 4);
+    give_page_focus(&browser, cx, &first);
+    (browser, first, second)
+}
+
+fn activate_from_outside(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> Vec<TabId> {
+    let before = browser.host.page_focus_asks().len();
+    browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+    frames(browser, cx, 4);
+    browser.host.page_focus_asks().split_off(before)
+}
+
+#[gpui::test]
+fn activating_a_tab_under_an_open_tab_menu_waits_for_the_menu_to_close(cx: &mut TestAppContext) {
+    let (browser, first, second) = two_shown_pages(cx);
+    send(
+        &browser,
+        cx,
+        Msg::Menu(Some((MenuTarget::Tab(first), point(px(60.), px(80.))))),
+    );
+    browser.redraw(cx);
+    let asks = activate_from_outside(&browser, cx, &second);
+    assert!(browser.view(cx, |view| view.ui().menu.is_some()));
+    assert!(
+        !page_holds_focus(&browser, cx, &second),
+        "the open tab menu keeps the keys from the activated page"
+    );
+    assert!(
+        asks.is_empty(),
+        "the engine is not asked to focus a page under an open menu: {asks:?}"
+    );
+
+    let before = browser.host.page_focus_asks().len();
+    cx.simulate_keystrokes(browser.handle.into(), "escape");
+    frames(&browser, cx, 4);
+    assert!(browser.view(cx, |view| view.ui().menu.is_none()));
+    assert!(
+        page_holds_focus(&browser, cx, &second),
+        "closing the menu hands the keys to the page activated under it"
+    );
+    assert_eq!(
+        browser.host.page_focus_asks().split_off(before),
+        vec![second]
+    );
+}
+
+#[gpui::test]
+fn activating_a_tab_under_the_close_prompt_waits_for_the_prompt_to_close(cx: &mut TestAppContext) {
+    let (browser, _first, second) = two_shown_pages(cx);
+    browser
+        .handle
+        .update(cx, |view, _, cx| {
+            view.confirm_close = true;
+            cx.notify();
+        })
+        .expect("the window is open");
+    browser.redraw(cx);
+    let asks = activate_from_outside(&browser, cx, &second);
+    assert!(
+        !page_holds_focus(&browser, cx, &second),
+        "the close prompt keeps the keys from the activated page"
+    );
+    assert!(
+        asks.is_empty(),
+        "the engine is not asked to focus a page under the close prompt: {asks:?}"
+    );
+
+    let before = browser.host.page_focus_asks().len();
+    send(&browser, cx, Msg::ConfirmClose(false));
+    frames(&browser, cx, 4);
+    assert!(
+        page_holds_focus(&browser, cx, &second),
+        "keeping the window hands the keys to the page activated under the prompt"
+    );
+    assert_eq!(
+        browser.host.page_focus_asks().split_off(before),
+        vec![second]
+    );
+}
+
+#[gpui::test]
+fn a_command_bar_closed_under_an_open_tab_menu_waits_for_the_menu_to_close(
+    cx: &mut TestAppContext,
+) {
+    let (browser, tab) = shown_page(cx);
+    browser.keys(cx, "cmd-l");
+    assert!(browser.view(cx, |view| view.panel().is_open()));
+    send(
+        &browser,
+        cx,
+        Msg::Menu(Some((
+            MenuTarget::Tab(tab.clone()),
+            point(px(60.), px(80.)),
+        ))),
+    );
+    browser.redraw(cx);
+    assert!(browser.view(cx, |view| view.panel().is_open()));
+    let before = browser.host.page_focus_asks().len();
+    browser.act(
+        cx,
+        Action::SetCommandBar {
+            window: browser.window.clone(),
+            state: Default::default(),
+        },
+    );
+    frames(&browser, cx, 4);
+    assert!(browser.view(cx, |view| view.ui().menu.is_some()));
+    assert!(
+        !page_holds_focus(&browser, cx, &tab),
+        "the open tab menu keeps the keys from the page when the bar closes"
+    );
+    assert!(browser.host.page_focus_asks().split_off(before).is_empty());
+
+    cx.simulate_keystrokes(browser.handle.into(), "escape");
+    frames(&browser, cx, 4);
+    assert!(browser.view(cx, |view| view.ui().menu.is_none()));
+    assert!(
+        page_holds_focus(&browser, cx, &tab),
+        "closing the menu hands the keys back to the page"
+    );
+    assert_eq!(browser.host.page_focus_asks().split_off(before), vec![tab]);
+}
+
+#[gpui::test]
+fn reactivating_the_original_tab_under_a_native_menu_restores_focus_once(cx: &mut TestAppContext) {
+    let (browser, first, second) = two_shown_pages(cx);
+    browser.host.set_native_menu_open(true);
+    assert!(activate_from_outside(&browser, cx, &second).is_empty());
+    assert!(activate_from_outside(&browser, cx, &first).is_empty());
+    assert!(!page_holds_focus(&browser, cx, &first));
+
+    let before = browser.host.page_focus_asks().len();
+    browser.host.close_menu(false);
+    frames(&browser, cx, 4);
+    assert!(page_holds_focus(&browser, cx, &first));
+    assert_eq!(
+        browser.host.page_focus_asks().split_off(before),
+        vec![first]
+    );
+}
