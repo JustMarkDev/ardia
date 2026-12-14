@@ -147,6 +147,16 @@ mod tests {
     }
 
     #[test]
+    fn port_fields_json_is_the_only_place_a_port_field_lives() {
+        let stray = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("port-fields");
+        assert!(
+            !stray.exists(),
+            "{} is read by nothing; move its entries into port-fields.json",
+            stray.display()
+        );
+    }
+
+    #[test]
     fn both_lists_parse_and_name_only_old_events() {
         assert!(OLD.contains_key("usage_counts"));
         assert!(sent_fields("usage_counts").len() > 500);
