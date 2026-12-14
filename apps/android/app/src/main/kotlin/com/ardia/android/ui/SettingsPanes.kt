@@ -3,14 +3,11 @@ package com.ardia.android.ui
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,7 +24,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -39,11 +35,10 @@ import com.ardia.android.filtering.BlockingOverview
 import com.ardia.blocking.BlockingCategory
 import com.ardia.android.reading.ModelReadiness
 import com.ardia.android.reading.SummaryWriterChoice
+import com.ardia.android.sync.AndroidSync
 import com.ardia.android.system.AppLinks
-import com.ardia.android.theme.SeededSchemes
-import com.ardia.android.theme.ThemeChoice
+import com.ardia.android.theme.appearanceOf
 import com.ardia.android.theme.materialYouOn
-import com.ardia.android.theme.usesWallpaper
 import com.ardia.android.telemetry.Counted
 import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.android.telemetry.UsageSharingRows
@@ -79,10 +74,6 @@ private val swipeChoices = listOf(
 )
 
 private val skipChoices = listOf("10", "15", "30").map { it to "$it seconds" }
-
-private val colorNames = listOf("plum", "blue", "purple", "pink", "red", "orange", "yellow", "green", "neutral")
-
-private val schemeChoices = listOf("system" to "System", "light" to "Light", "dark" to "Dark")
 
 private object PictureInPictureWords {
     const val keepsPlaying = "Keep playing in the background"
@@ -398,42 +389,25 @@ private fun readinessNote(name: String, readiness: ModelReadiness?): String? = w
 }
 
 @Composable
-internal fun AppearancePane(browser: Browser) {
+internal fun AppearancePane(browser: Browser, sync: AndroidSync?, open: (SettingsPane) -> Unit) {
     val values by browser.store.settingValues.collectAsState()
-    val choice = ThemeChoice(
-        color = (values[SettingKey.COLOR] as? SettingValue.Text)?.v1,
-        wallpaperColors = (values[SettingKey.DYNAMIC_COLORS] as? SettingValue.Bool)?.v1,
-        scheme = (values[SettingKey.SCHEME_CHOICE] as? SettingValue.Text)?.v1 ?: "matchMac",
-    )
-    val wallpaper = choice.usesWallpaper()
-    val offersWallpaper = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    SettingsGroup(header = "Color", footer = if (wallpaper) "Uses your device wallpaper colors." else null) {
-        if (offersWallpaper) {
-            SettingsToggleRow("Dynamic Colors", wallpaper, divider = !wallpaper) { on ->
-                browser.store.setFlag(SettingKey.DYNAMIC_COLORS, on)
-                if (!on && choice.color !in colorNames) browser.store.setText(SettingKey.COLOR, "plum")
-            }
-        }
-        if (!wallpaper) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                colorNames.forEach { name ->
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        ColorSwatch(Color(SeededSchemes.all[name]?.seed ?: 0xFF888888), name.replaceFirstChar { it.uppercase() }, choice.color == name) {
-                            browser.store.setText(SettingKey.COLOR, name)
-                            browser.store.setFlag(SettingKey.DYNAMIC_COLORS, false)
-                        }
-                    }
-                }
-            }
-        }
-    }
-    val scheme = if (choice.scheme == "matchMac") "system" else choice.scheme
-    SettingsGroup(header = "Light or dark", footer = "System follows this device.") {
-        schemeChoices.forEachIndexed { index, (id, title) ->
-            SettingsCheckRow(title, scheme == id, divider = index < schemeChoices.lastIndex) { browser.store.setText(SettingKey.SCHEME_CHOICE, id) }
-        }
-    }
+    val choice = remember(values) { appearanceOf(values) }
+    val interfaceStyle = (values[SettingKey.INTERFACE_STYLE] as? SettingValue.Text)?.v1 ?: "glass"
+    val clarity = (values[SettingKey.GLASS_CLARITY] as? SettingValue.Number)?.v1 ?: 0.5
+    val glass = glassClarityOffer(choice.material, interfaceStyle, reduceTransparency = false)
+    val syncEnabled = syncStateOf(sync)?.isEnabled == true
+    InterfaceStyleGroup(browser, choice, interfaceStyle)
+    ColorGroup(browser, choice, syncEnabled, open)
+    if (glass != GlassClarityOffer.Hidden) GlassGroup(browser, clarity, reduced = glass == GlassClarityOffer.Reduced)
+    if (!choice.material) BarGroups(browser, choice)
+    SchemeGroup(browser, choice, offersSync = sync != null)
     AppIconGroup()
+}
+
+@Composable
+internal fun ThemeSettingsPane(browser: Browser, sync: AndroidSync?) {
+    val values by browser.store.settingValues.collectAsState()
+    ThemePane(browser, remember(values) { appearanceOf(values) }, syncEnabled = syncStateOf(sync)?.isEnabled == true)
 }
 
 private enum class ClearRange(val title: String, val phrase: String) {

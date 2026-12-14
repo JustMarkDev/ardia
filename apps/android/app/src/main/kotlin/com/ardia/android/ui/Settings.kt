@@ -57,6 +57,7 @@ internal enum class SettingsPane(val title: String) {
     Passwords(PasswordsWords.title),
     Tabs("Tabs"),
     Appearance("Appearance"),
+    Theme("Theme"),
     Search("Search"),
     SearchEngine("Search Engine"),
     PictureInPicture("Picture in Picture"),
@@ -112,7 +113,8 @@ fun SettingsScreen(browser: Browser) {
                     SettingsPane.General -> GeneralPane(browser, push)
                     SettingsPane.Passwords -> PasswordsPane(syncOffered = sync != null, openSync = { push(SettingsPane.Sync) })
                     SettingsPane.Tabs -> TabsPane(browser)
-                    SettingsPane.Appearance -> CompositionLocalProvider(LocalSettingsPush provides push) { AppearancePane(browser) }
+                    SettingsPane.Appearance -> CompositionLocalProvider(LocalSettingsPush provides push) { AppearancePane(browser, sync, push) }
+                    SettingsPane.Theme -> ThemeSettingsPane(browser, sync)
                     SettingsPane.Search -> SearchPane(browser, push)
                     SettingsPane.SearchEngine -> SearchEnginePane(browser)
                     SettingsPane.PictureInPicture -> PictureInPicturePane(browser)

@@ -1,5 +1,12 @@
 package com.ardia.android.core
 
+import com.ardia.android.theme.SyncedLook
+import com.ardia.android.theme.appearanceOf
+import com.ardia.android.theme.appliedDark
+import com.ardia.android.theme.materialYouOn
+import com.ardia.android.theme.ownThemeAt
+import com.ardia.android.ui.InterfaceStyleChange
+import com.ardia.android.ui.androidInterfaceStyleChange
 import com.ardia.mobile.Bookmark
 import com.ardia.mobile.BookmarkKind
 import com.ardia.mobile.Core
@@ -19,7 +26,11 @@ import com.ardia.mobile.Suggestion
 import com.ardia.mobile.TabAction
 import com.ardia.mobile.TabOrigin
 import com.ardia.mobile.TabPatch
+import com.ardia.mobile.ThemeEdit
 import com.ardia.mobile.Transition
+import com.ardia.mobile.editTheme
+import com.ardia.mobile.startingTheme
+import com.ardia.mobile.withPresetTheme
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -108,6 +119,41 @@ class CoreFlowTest {
         assertEquals(SettingValue.Text("duckduckgo"), second.settings().get(SettingKey.SEARCH_ENGINE))
         assertEquals(SettingValue.Bool(false), second.settings().get(SettingKey.COLLAPSE_BOTTOM_BAR))
         assertEquals(SettingValue.Text("blue"), second.settings().get(SettingKey.COLOR))
+    }
+
+    @Test
+    fun interfaceStyleAndThemeChoicesFollowExpoAndSurviveReopening() = runBlocking {
+        val appearance = listOf(SettingKey.MATERIAL_YOU, SettingKey.INTERFACE_STYLE)
+        val first = Core.open(config(folder.root))
+        val settings = first.settings()
+        assertTrue(materialYouOn(appearance.associateWith { settings.get(it) }))
+        settings.set(SettingKey.MATERIAL_YOU, SettingValue.Bool(false))
+        assertTrue(materialYouOn(appearance.associateWith { settings.get(it) }))
+        val classic = checkNotNull(androidInterfaceStyleChange(material = true, interfaceStyle = "glass", choice = "classic"))
+        assertEquals(InterfaceStyleChange(interfaceStyle = "classic", materialYou = false), classic)
+        settings.set(SettingKey.INTERFACE_STYLE, SettingValue.Text(checkNotNull(classic.interfaceStyle)))
+        assertNull(androidInterfaceStyleChange(material = false, interfaceStyle = "classic", choice = "classic"))
+        val edited = checkNotNull(editTheme(checkNotNull(startingTheme("#4691C3", false)).json, ThemeEdit.AddStop, false))
+        settings.set(SettingKey.PRESET_THEMES, SettingValue.Text(checkNotNull(withPresetTheme(null, "blue", edited.json))))
+        settings.set(SettingKey.COLOR, SettingValue.Text("blue"))
+        first.checkpoint()
+
+        val second = Core.open(config(folder.root)).settings()
+        val values = (appearance + listOf(SettingKey.COLOR, SettingKey.PRESET_THEMES, SettingKey.CUSTOM_THEME)).associateWith { second.get(it) }
+        val reopened = appearanceOf(values)
+        assertEquals(false, reopened.material)
+        assertEquals(3, reopened.ownThemeAt(appDark = false)?.stops?.size)
+        assertEquals(InterfaceStyleChange(materialYou = true), androidInterfaceStyleChange(material = false, interfaceStyle = "classic", choice = "material"))
+        second.set(SettingKey.MATERIAL_YOU, SettingValue.Bool(true))
+        val material = appearanceOf(values + (SettingKey.MATERIAL_YOU to second.get(SettingKey.MATERIAL_YOU)))
+        assertTrue(material.material)
+        assertNull(material.ownThemeAt(appDark = false))
+        val forcedDark = checkNotNull(editTheme(edited.json, ThemeEdit.Mode("dark"), false))
+        val custom = reopened.copy(color = "custom", customTheme = forcedDark.json, scheme = "light")
+        assertTrue(custom.appliedDark(synced = null, systemDark = false))
+        val following = reopened.copy(color = null, scheme = "matchMac")
+        assertTrue(following.appliedDark(SyncedLook(space = null, macAppearance = "dark"), systemDark = false))
+        assertEquals(false, following.appliedDark(synced = null, systemDark = false))
     }
 
     @Test

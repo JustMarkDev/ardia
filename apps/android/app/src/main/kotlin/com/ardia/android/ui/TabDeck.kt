@@ -84,9 +84,13 @@ import androidx.compose.ui.zIndex
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.LibrarySection
 import com.ardia.android.browse.parseTone
+import com.ardia.android.theme.LocalAppDark
+import com.ardia.android.theme.LocalMaterialDesign
+import com.ardia.android.theme.LocalShownTheme
 import com.ardia.android.theme.MaterialType
 import com.ardia.android.theme.materialYouOn
 import com.ardia.design.ArdiaSymbols
+import com.ardia.design.LocalProfileLook
 import com.ardia.mobile.SettingKey
 import com.ardia.mobile.SettingValue
 import com.ardia.mobile.Tab
@@ -214,6 +218,7 @@ fun TabDeck(browser: Browser) {
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navigation = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(Modifier.fillMaxSize().background(scheme.surface)) {
+        if (!LocalMaterialDesign.current && !incognito) ClassicDeckBackdrop(LocalProfileLook.current, LocalAppDark.current, LocalShownTheme.current, Modifier.fillMaxSize())
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val width = with(density) { maxWidth.toPx() }
             val height = with(density) { maxHeight.toPx() }

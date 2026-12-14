@@ -36,6 +36,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
@@ -52,6 +53,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -65,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.ardia.design.ArdiaSymbols
+import com.ardia.android.theme.LocalBarLook
 import com.ardia.android.theme.MaterialType
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -95,7 +98,7 @@ fun BarSurface(modifier: Modifier = Modifier, plain: Boolean = false, content: @
     Surface(
         modifier = modifier.fillMaxWidth().height(Bar.height),
         shape = CircleShape,
-        color = if (plain) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
+        color = if (plain) Color.Transparent else barFill(),
         shadowElevation = if (plain) 0.dp else 3.dp,
     ) {
         Row(
@@ -106,6 +109,12 @@ fun BarSurface(modifier: Modifier = Modifier, plain: Boolean = false, content: @
         )
     }
 }
+
+@Composable
+fun barFill(): Color = MaterialTheme.colorScheme.surfaceContainer.let { fill -> LocalBarLook.current.tint?.compositeOver(fill) ?: fill }
+
+@Composable
+fun plusMenuFill(): Color = MenuDefaults.containerColor.let { fill -> LocalBarLook.current.menuTint?.compositeOver(fill) ?: fill }
 
 @Composable
 fun LoadWash(progress: Float, loading: Boolean, modifier: Modifier = Modifier) {
@@ -286,7 +295,7 @@ fun BarPill(model: PageBarModel, onExpand: () -> Unit, onMenu: () -> Unit, modif
     Surface(
         modifier = modifier.height(Bar.pillHeight).widthIn(max = Bar.pillMaxWidth),
         shape = CircleShape,
-        color = scheme.surfaceContainer,
+        color = barFill(),
         shadowElevation = 3.dp,
     ) {
         Box(
@@ -373,6 +382,7 @@ fun DeckBar(
     val haptics = LocalHapticFeedback.current
     var incognitoMenu by remember { mutableStateOf(false) }
     var plusMenu by remember { mutableStateOf(false) }
+    val barLook = LocalBarLook.current
     BarSurface(modifier) {
         Box {
             Box(
@@ -429,6 +439,7 @@ fun DeckBar(
                 Modifier
                     .size(Bar.touchTarget)
                     .clip(CircleShape)
+                    .then(barLook.plusTint?.let { Modifier.background(it) } ?: Modifier)
                     .combinedClickable(onClick = onNewTab, onLongClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         plusMenu = true
@@ -438,7 +449,12 @@ fun DeckBar(
             ) {
                 Symbol(ArdiaSymbols.plus, tint = scheme.onSurfaceVariant)
             }
-            DropdownMenu(expanded = plusMenu, onDismissRequest = { plusMenu = false }, shape = RoundedCornerShape(16.dp)) {
+            DropdownMenu(
+                expanded = plusMenu,
+                onDismissRequest = { plusMenu = false },
+                shape = RoundedCornerShape(16.dp),
+                containerColor = plusMenuFill(),
+            ) {
                 if (incognito) {
                     DropdownMenuItem(text = { Text("New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { plusMenu = false; onNewTab() })
                 } else {

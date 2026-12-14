@@ -240,7 +240,20 @@ fn expo_db(path: &Path) {
          PRAGMA user_version = 2;",
     )
     .unwrap();
+    for preference in EXPO_LOOK {
+        conn.execute("INSERT INTO preferences VALUES (?1, ?2)", preference)
+            .unwrap();
+    }
 }
+
+const EXPO_THEME: &str = r#"{"stops":[{"color":{"r":0.8,"g":0.2,"b":0.3,"a":1},"x":0.2,"y":0.4},{"color":{"r":0.1,"g":0.3,"b":0.8,"a":1},"x":0.7,"y":0.6}],"intensity":0.6,"grain":0,"texture":"grain","translucency":1,"mode":"auto"}"#;
+
+const EXPO_LOOK: [[&str; 2]; 4] = [
+    ["settings.interfaceStyle", "classic"],
+    ["settings.color", "custom"],
+    ["settings.customTheme", EXPO_THEME],
+    ["settings.presetThemes", "{}"],
+];
 
 #[test]
 fn the_expo_database_imports_once_and_is_never_deleted() {
@@ -273,6 +286,21 @@ fn the_expo_database_imports_once_and_is_never_deleted() {
     assert_eq!(
         store.setting(SettingKey::MaterialYou),
         SettingValue::Bool(true)
+    );
+    assert_eq!(
+        store.setting(SettingKey::InterfaceStyle),
+        SettingValue::Text("classic".into())
+    );
+    assert_eq!(
+        store.setting(SettingKey::Color),
+        SettingValue::Text("custom".into())
+    );
+    let SettingValue::Text(theme) = store.setting(SettingKey::CustomTheme) else {
+        panic!("expected the Expo theme");
+    };
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&theme).unwrap(),
+        serde_json::from_str::<serde_json::Value>(EXPO_THEME).unwrap()
     );
     assert_eq!(
         store.import_legacy(&source, 200).unwrap(),

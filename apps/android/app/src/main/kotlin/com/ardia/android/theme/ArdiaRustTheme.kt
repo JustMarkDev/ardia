@@ -19,22 +19,78 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.remember
 import com.ardia.design.LocalArdiaDarkTheme
 import com.ardia.design.LocalProfileLook
+import com.ardia.design.LookRgb
 import com.ardia.design.ProfileLook
+import com.ardia.mobile.SettingKey
+import com.ardia.mobile.SettingValue
+import com.ardia.mobile.StoredTheme
+import com.ardia.mobile.ViewProfile
+import com.ardia.mobile.ownTheme
+import com.ardia.mobile.spaceTheme
 
 @Immutable
-data class ThemeChoice(val color: String?, val wallpaperColors: Boolean?, val scheme: String)
+data class ThemeChoice(
+    val color: String?,
+    val wallpaperColors: Boolean?,
+    val scheme: String,
+    val material: Boolean = true,
+    val customTheme: String? = null,
+    val presetThemes: String? = null,
+    val barMatchesPage: Boolean = true,
+    val barTint: String = "none",
+    val tintsNewTabMenu: Boolean = false,
+)
 
 const val FALLBACK_SEED = "ardia"
 
-fun ThemeChoice.usesWallpaper(): Boolean = wallpaperColors ?: (color == null || color !in SeededSchemes.all || color == FALLBACK_SEED)
-
-fun ThemeChoice.isDark(system: Boolean): Boolean = when (scheme) {
-    "light" -> false
-    "dark" -> true
-    else -> system
+fun appearanceOf(values: Map<SettingKey, SettingValue>): ThemeChoice {
+    fun text(key: SettingKey) = (values[key] as? SettingValue.Text)?.v1
+    fun flag(key: SettingKey) = (values[key] as? SettingValue.Bool)?.v1
+    return ThemeChoice(
+        color = text(SettingKey.COLOR),
+        wallpaperColors = flag(SettingKey.DYNAMIC_COLORS),
+        scheme = text(SettingKey.SCHEME_CHOICE) ?: "matchMac",
+        material = materialYouOn(values),
+        customTheme = text(SettingKey.CUSTOM_THEME),
+        presetThemes = text(SettingKey.PRESET_THEMES),
+        barMatchesPage = flag(SettingKey.BAR_MATCHES_PAGE) ?: true,
+        barTint = text(SettingKey.BAR_TINT) ?: "none",
+        tintsNewTabMenu = flag(SettingKey.TINT_NEW_TAB_MENU) ?: false,
+    )
 }
+
+@Immutable
+data class SyncedLook(val space: ViewProfile?, val macAppearance: String?)
+
+fun ThemeChoice.ownThemeAt(appDark: Boolean): StoredTheme? = ownTheme(color, customTheme, presetThemes, material, appDark)
+
+fun SyncedLook.themeAt(appDark: Boolean): StoredTheme? = space?.theme?.let { spaceTheme(it, appDark) }
+
+fun ThemeChoice.themeAt(appDark: Boolean, synced: SyncedLook?): StoredTheme? =
+    if (color != null) ownThemeAt(appDark) else synced?.themeAt(appDark)
+
+fun ThemeChoice.appliedDark(synced: SyncedLook?, systemDark: Boolean): Boolean {
+    val chosen = when (scheme) {
+        "light" -> false
+        "dark" -> true
+        "matchMac" -> mapOf("light" to false, "dark" to true)[synced?.macAppearance]
+        else -> null
+    }
+    if (chosen != null) return themeAt(chosen, synced)?.shownDark ?: chosen
+    val light = themeAt(false, synced)?.shownDark
+    return if (light != null && light == themeAt(true, synced)?.shownDark) light else systemDark
+}
+
+fun lookOf(choice: ThemeChoice, theme: StoredTheme?, synced: SyncedLook? = null): ProfileLook {
+    theme?.let { return ProfileLook.of(it.accent, it.palette, it.darkPalette) }
+    val space = synced?.space?.takeIf { choice.color == null } ?: return ProfileLook.forApp(choice.color, syncEnabled = false)
+    return ProfileLook.forApp(null, syncEnabled = true, profileColor = space.color, profileThemeColors = space.theme?.colors.orEmpty(), profileDarkThemeColors = space.theme?.darkColors)
+}
+
+fun ThemeChoice.usesWallpaper(): Boolean = wallpaperColors ?: (color == null || color !in SeededSchemes.all || color == FALLBACK_SEED)
 
 private fun Map<String, Long>.role(name: String, fallback: Color): Color = get(name)?.let { Color(it) } ?: fallback
 
@@ -135,16 +191,123 @@ object MaterialType {
     )
 }
 
+private const val NEUTRAL_SATURATION = 0.12
+private const val TEXT_CONTRAST = 4.5
+private const val LIGHT_TINT_SHARE = 0.15f
+private const val DARK_TINT_SHARE = 0.24f
+private const val MENU_TINT_SHARE = 0.12f
+private const val PAGE_DARK_LUMINANCE = 0.18
+
+private fun legible(color: LookRgb, behind: LookRgb, toward: LookRgb): LookRgb {
+    var amount = 0.0
+    var candidate = color
+    while (candidate.contrast(behind) < TEXT_CONTRAST && amount < 1.0) {
+        amount += 0.05
+        candidate = color.mixed(toward, amount)
+    }
+    return candidate
+}
+
+private fun Color.lookRgb() = LookRgb(red.toDouble(), green.toDouble(), blue.toDouble())
+
+fun accentOf(own: StoredTheme?, look: ProfileLook, dark: Boolean): String = (if (dark) own?.darkAccent else null) ?: own?.accent ?: look.swatchColor.lookRgb().hexString
+
+private fun readableOn(fill: LookRgb): LookRgb = if (fill.contrast(LookRgb.white) >= fill.contrast(LookRgb.black)) LookRgb.white else LookRgb.black
+
+fun classicScheme(accentHex: String, look: ProfileLook, dark: Boolean): ColorScheme {
+    val base = if (dark) darkColorScheme() else lightColorScheme()
+    val canvas = look.windowTint(dark).first().lookRgb()
+    val label = if (dark) LookRgb.white else LookRgb.black
+    val toward = if (dark) LookRgb.white else LookRgb.black
+    val accent = LookRgb.parse(accentHex) ?: canvas
+    val neutral = accent.hsl.saturation < NEUTRAL_SATURATION
+    val primary = legible(if (neutral) accent.greyed else accent, canvas, toward)
+    val lift = if (dark) LookRgb.white else LookRgb.black
+    fun raised(amount: Double) = canvas.mixed(lift, amount).color
+    return base.copy(
+        primary = primary.color,
+        onPrimary = readableOn(primary).color,
+        primaryContainer = canvas.mixed(accent, if (dark) 0.35 else 0.22).color,
+        onPrimaryContainer = label.color,
+        inversePrimary = accent.color,
+        secondary = primary.color,
+        onSecondary = readableOn(primary).color,
+        secondaryContainer = canvas.mixed(accent, 0.16).color,
+        onSecondaryContainer = label.color,
+        tertiary = primary.color,
+        onTertiary = readableOn(primary).color,
+        tertiaryContainer = canvas.mixed(accent, if (dark) 0.35 else 0.22).color,
+        onTertiaryContainer = label.color,
+        background = canvas.color,
+        onBackground = label.color,
+        surface = canvas.color,
+        onSurface = label.color,
+        surfaceVariant = raised(0.1),
+        onSurfaceVariant = label.mixed(canvas, 0.38).color,
+        surfaceTint = primary.color,
+        outline = label.mixed(canvas, 0.55).color,
+        outlineVariant = label.mixed(canvas, 0.8).color,
+        surfaceBright = canvas.mixed(LookRgb.white, if (dark) 0.12 else 0.6).color,
+        surfaceDim = canvas.mixed(LookRgb.black, if (dark) 0.3 else 0.08).color,
+        surfaceContainerLowest = canvas.mixed(if (dark) LookRgb.black else LookRgb.white, if (dark) 0.4 else 1.0).color,
+        surfaceContainerLow = canvas.mixed(LookRgb.white, if (dark) 0.03 else 0.7).color,
+        surfaceContainer = canvas.mixed(LookRgb.white, if (dark) 0.07 else 0.45).color,
+        surfaceContainerHigh = raised(if (dark) 0.12 else 0.05),
+        surfaceContainerHighest = raised(if (dark) 0.17 else 0.09),
+    )
+}
+
+@Immutable
+data class BarLook(val scheme: ColorScheme? = null, val tint: Color? = null, val plusTint: Color? = null, val menuTint: Color? = null)
+
+private fun spaceTint(look: ProfileLook, dark: Boolean): Color? =
+    if (look.isNeutral) null else look.swatchColor.copy(alpha = if (dark) DARK_TINT_SHARE else LIGHT_TINT_SHARE)
+
+fun barLookOf(choice: ThemeChoice, own: StoredTheme?, look: ProfileLook, dark: Boolean, incognito: Boolean, pageTone: Int?): BarLook {
+    if (choice.material) return BarLook()
+    val tone = pageTone?.takeIf { choice.barMatchesPage && !incognito }?.let { Color(it) }
+    val scheme = tone?.let {
+        it.lookRgb().luminance.let { luminance -> classicScheme(accentOf(own, look, luminance < PAGE_DARK_LUMINANCE), look, luminance < PAGE_DARK_LUMINANCE) }.copy(surfaceContainer = it.copy(alpha = 1f))
+    }
+    val tint = if (incognito) null else spaceTint(look, tone?.let { it.lookRgb().luminance < PAGE_DARK_LUMINANCE } ?: dark)
+    return BarLook(
+        scheme = scheme,
+        tint = tint.takeIf { choice.barTint == "bar" },
+        plusTint = tint.takeIf { choice.barTint == "plus" },
+        menuTint = if (incognito || !choice.tintsNewTabMenu || look.isNeutral) null else look.swatchColor.copy(alpha = MENU_TINT_SHARE),
+    )
+}
+
 val LocalAppDark = staticCompositionLocalOf { false }
 
+val LocalMaterialDesign = staticCompositionLocalOf { true }
+
+val LocalBarLook = staticCompositionLocalOf { BarLook() }
+
+val LocalShownTheme = staticCompositionLocalOf<StoredTheme?> { null }
+
+val LocalSyncedLook = staticCompositionLocalOf<SyncedLook?> { null }
+
 @Composable
-fun ArdiaRustTheme(choice: ThemeChoice, incognito: Boolean = false, content: @Composable () -> Unit) {
+fun ArdiaRustTheme(choice: ThemeChoice, synced: SyncedLook? = null, incognito: Boolean = false, pageTone: Int? = null, content: @Composable () -> Unit) {
     val context = LocalContext.current
-    val dark = incognito || choice.isDark(isSystemInDarkTheme())
-    val base = schemeFor(context, choice, dark)
+    val system = isSystemInDarkTheme()
+    val applied = remember(choice, synced, system) { choice.appliedDark(synced, system) }
+    val own = remember(choice, synced, applied) { choice.themeAt(applied, synced) }
+    val dark = incognito || applied
+    val look = remember(choice, own, synced) { lookOf(choice, own, synced) }
+    val base = if (choice.material) schemeFor(context, choice, dark) else classicScheme(accentOf(own, look, dark), look, dark)
     val scheme = if (incognito) base.incognito() else base
-    val look = ProfileLook.forApp(choice.color, syncEnabled = false)
-    CompositionLocalProvider(LocalAppDark provides dark, LocalArdiaDarkTheme provides dark, LocalProfileLook provides look) {
+    val bar = barLookOf(choice, own, look, dark, incognito, pageTone)
+    CompositionLocalProvider(
+        LocalAppDark provides dark,
+        LocalArdiaDarkTheme provides dark,
+        LocalProfileLook provides look,
+        LocalMaterialDesign provides choice.material,
+        LocalBarLook provides bar,
+        LocalShownTheme provides own,
+        LocalSyncedLook provides synced,
+    ) {
         MaterialTheme(colorScheme = scheme, typography = MaterialType.typography, content = content)
     }
 }

@@ -2,7 +2,7 @@ package com.ardia.android.ui
 
 import com.ardia.android.theme.SeededSchemes
 import com.ardia.android.theme.ThemeChoice
-import com.ardia.android.theme.isDark
+import com.ardia.android.theme.appliedDark
 import com.ardia.android.theme.materialYouOn
 import com.ardia.android.theme.usesWallpaper
 import com.ardia.mobile.SettingKey
@@ -94,8 +94,8 @@ class DeckGeometryTest {
         assertFalse(ThemeChoice(color = "blue", wallpaperColors = null, scheme = "system").usesWallpaper())
         assertTrue(ThemeChoice(color = "blue", wallpaperColors = true, scheme = "system").usesWallpaper())
         assertFalse(ThemeChoice(color = null, wallpaperColors = false, scheme = "system").usesWallpaper())
-        assertTrue(ThemeChoice(null, null, "dark").isDark(system = false))
-        assertFalse(ThemeChoice(null, null, "light").isDark(system = true))
-        assertTrue(ThemeChoice(null, null, "matchMac").isDark(system = true))
+        assertTrue(ThemeChoice(null, null, "dark").appliedDark(synced = null, systemDark = false))
+        assertFalse(ThemeChoice(null, null, "light").appliedDark(synced = null, systemDark = true))
+        assertTrue(ThemeChoice(null, null, "matchMac").appliedDark(synced = null, systemDark = true))
     }
 }

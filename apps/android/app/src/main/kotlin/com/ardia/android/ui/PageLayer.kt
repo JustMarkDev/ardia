@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.ardia.android.browse.Browser
 import com.ardia.android.reading.PinchPageHost
+import com.ardia.android.theme.LocalBarLook
 import com.ardia.android.theme.MaterialType
 import com.ardia.browser.Page
 import com.ardia.browser.PageSecurity
@@ -139,35 +140,37 @@ fun BrowsingBar(browser: Browser, page: Page?, miniPlayer: MiniPlayerView) {
     val collapsed = collapses && !finding && state.scrollDirection == ScrollDirection.Down && !state.isScrolledToTop && expandedAt != scrolled
     ReportBarCollapsed(browser, collapsed)
     val recent = line.filter { it.id != tab.id }.sortedByDescending { it.lastActiveMs }.take(5).map { it.id to it.title.ifBlank { shownHost(it.url) } }
-    Box(Modifier.fillMaxSize()) {
-        BarPlace {
-            if (finding && page != null) {
-                FindBar(page, onClose = browser::endFind)
-            } else {
-                FoldingPageBar(
-                    collapsed = collapsed,
-                    model = model,
-                    bar = { modifier ->
-                        PageBar(
-                            model = model,
-                            recentTabs = recent,
-                            onTabs = browser::showDeck,
-                            onPickTab = browser::showTab,
-                            onNewTab = browser::newTab,
-                            onCloseTab = { browser.closeTab(tab.id) },
-                            onAddress = browser::editAddress,
-                            onMenu = browser::openPageMenu,
-                            onBack = { page?.goBack() },
-                            onForward = { page?.goForward() },
-                            onStep = browser::step,
-                            onSwipeUp = browser::showDeck,
-                            modifier = modifier,
-                        )
-                    },
-                    onExpand = { expandedAt = scrolled },
-                    onMenu = browser::openPageMenu,
-                    beside = { MiniPlayerBeside(browser, miniPlayer, visible = collapsed) },
-                )
+    MaterialTheme(colorScheme = LocalBarLook.current.scheme ?: MaterialTheme.colorScheme) {
+        Box(Modifier.fillMaxSize()) {
+            BarPlace {
+                if (finding && page != null) {
+                    FindBar(page, onClose = browser::endFind)
+                } else {
+                    FoldingPageBar(
+                        collapsed = collapsed,
+                        model = model,
+                        bar = { modifier ->
+                            PageBar(
+                                model = model,
+                                recentTabs = recent,
+                                onTabs = browser::showDeck,
+                                onPickTab = browser::showTab,
+                                onNewTab = browser::newTab,
+                                onCloseTab = { browser.closeTab(tab.id) },
+                                onAddress = browser::editAddress,
+                                onMenu = browser::openPageMenu,
+                                onBack = { page?.goBack() },
+                                onForward = { page?.goForward() },
+                                onStep = browser::step,
+                                onSwipeUp = browser::showDeck,
+                                modifier = modifier,
+                            )
+                        },
+                        onExpand = { expandedAt = scrolled },
+                        onMenu = browser::openPageMenu,
+                        beside = { MiniPlayerBeside(browser, miniPlayer, visible = collapsed) },
+                    )
+                }
             }
         }
     }

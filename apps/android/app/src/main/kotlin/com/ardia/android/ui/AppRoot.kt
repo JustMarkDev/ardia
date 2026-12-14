@@ -54,7 +54,9 @@ import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.android.theme.ArdiaRustTheme
 import com.ardia.android.theme.LocalAppDark
 import com.ardia.android.theme.MaterialType
+import com.ardia.android.theme.SyncedLook
 import com.ardia.android.theme.ThemeChoice
+import com.ardia.android.theme.appearanceOf
 import com.ardia.browser.PageRequest
 import com.ardia.design.ArdiaLogoMark
 import com.ardia.mobile.SettingKey
@@ -90,16 +92,22 @@ private fun OpenFailed(reason: String, retry: () -> Unit) {
 @Composable
 private fun themeChoice(browser: Browser): ThemeChoice {
     val values by browser.store.settingValues.collectAsState()
-    return ThemeChoice(
-        color = (values[SettingKey.COLOR] as? SettingValue.Text)?.v1,
-        wallpaperColors = (values[SettingKey.DYNAMIC_COLORS] as? SettingValue.Bool)?.v1,
-        scheme = (values[SettingKey.SCHEME_CHOICE] as? SettingValue.Text)?.v1 ?: "matchMac",
-    )
+    return remember(values) { appearanceOf(values) }
+}
+
+@Composable
+private fun syncedLook(browser: Browser): SyncedLook? {
+    val view = syncedView(syncStateOf(rememberAndroidSync())) ?: return null
+    val snapshot by browser.snapshot.collectAsState()
+    val space = shownProfile(view, snapshot.spaces)
+    val appearance = view.look?.appearance
+    return remember(space, appearance) { SyncedLook(space, appearance) }
 }
 
 @Composable
 private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
     val choice = themeChoice(browser)
+    val synced = syncedLook(browser)
     val surface by browser.surface.collectAsState()
     val incognito by browser.incognito.collectAsState()
     val selected by browser.selectedTab.collectAsState()
@@ -130,7 +138,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
     }
     LaunchedEffect(browser) { browser.notices.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(browser) { browser.downloads.finished.collect { snackbar.showSnackbar("Downloaded $it") } }
-    ArdiaRustTheme(choice, incognito = privateContext) {
+    ArdiaRustTheme(choice, synced, incognito = privateContext, pageTone = pageTone.takeIf { surface == Surface.Browsing }) {
         val scheme = MaterialTheme.colorScheme
         val dark = LocalAppDark.current
         val covered = settingsOpen || library != null || archive || !onboarded
@@ -172,7 +180,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
             ) { Snackbar(it) }
         }
     }
-    ArdiaRustTheme(choice) {
+    ArdiaRustTheme(choice, synced) {
         Box(Modifier.fillMaxSize()) {
             Overlay(visible = archive) { ArchiveScreen(browser) }
             Overlay(visible = library != null) { library?.let { LibraryScreen(browser, it) } }
