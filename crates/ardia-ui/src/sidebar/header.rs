@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::scale::px;
+use ardia_state::shortcuts::Platform;
 use ardia_state::windows::{Popover, WindowKind};
 use ardia_theme::layout::{lights, sidebar};
 use gpui::{
@@ -154,7 +155,26 @@ fn window_frame(c: &Chrome) -> crate::window::caption_buttons::WindowFrame {
         .with_full_screen(c.window.is_full_screen())
 }
 
+pub(crate) fn mac_lights_end() -> f32 {
+    use crate::window::caption_buttons::{LIGHT, LIGHT_PITCH};
+    lights::X + (2.0 * LIGHT_PITCH + LIGHT / 2.0 + 6.0) / crate::scale::current()
+}
+
+fn mac_toggle_x() -> f32 {
+    TOOLS_TOGGLE_X.max(mac_lights_end() + TOOLS_PLATE / 2.0)
+}
+
+pub(crate) fn needs_lights_row(width: f32) -> bool {
+    width - TOOLS_EDGE < mac_toggle_x() + TOOLS_PLATE / 2.0 + 3.0 * TOOLS_PLATE
+}
+
 fn dia_leading_overhang(c: &Chrome) -> f32 {
+    if crate::window::caption_buttons::platform() == Platform::Mac {
+        if c.layout.trailing || c.window.is_full_screen() {
+            return 0.0;
+        }
+        return (mac_lights_end() - INDICATOR_X).max(0.0);
+    }
     crate::window::caption_buttons::leading_overhang(
         crate::window::caption_buttons::platform(),
         crate::window::caption_buttons::Spot::DiaSidebar,
@@ -640,7 +660,10 @@ fn shows_arc_toggle(c: &Chrome) -> bool {
 fn arc_lights_hidden(c: &Chrome) -> bool {
     use crate::window::caption_buttons::{Spot, placement, platform};
     let platform = platform();
-    if platform == ardia_state::shortcuts::Platform::Linux {
+    if platform == Platform::Mac {
+        return c.window.is_full_screen() || caption_row(c) > 0.0;
+    }
+    if platform == Platform::Linux {
         let placed = placement(platform, Spot::of(c.layout), false, window_frame(c));
         return placed.caption_row || placed.spot.is_empty();
     }
@@ -686,13 +709,25 @@ fn nav_buttons_fitting_from(width: f32, left_bound: f32) -> (Vec<HeaderButton>, 
 fn arc_nav_layout(c: &Chrome, show_incognito: bool) -> ArcNav {
     let width = nav_width(c);
     let toggle = shows_arc_toggle(c);
-    let full_screen = arc_lights_hidden(c);
-    let at = toggle_x(full_screen);
+    let clear = arc_lights_hidden(c);
+    let native = !clear && crate::window::caption_buttons::platform() == Platform::Mac;
+    let at = if native {
+        mac_toggle_x()
+    } else {
+        toggle_x(clear)
+    };
     let (buttons, step) = if show_incognito {
         let left = arc_incognito_left(toggle, at);
         nav_buttons_fitting_from(width, left + INDICATOR_ICON_WIDTH + 6.0)
+    } else if native {
+        let left = if toggle {
+            at + TOOLS_PLATE / 2.0
+        } else {
+            mac_lights_end()
+        };
+        nav_buttons_fitting_from(width, left)
     } else {
-        nav_buttons_fitting(width, toggle, full_screen)
+        nav_buttons_fitting(width, toggle, clear)
     };
     let first_from_toggle = (toggle && !show_incognito && !buttons.is_empty())
         .then(|| nav_last_center(width) - (buttons.len() - 1) as f32 * step - at);
@@ -837,6 +872,9 @@ pub fn header(c: &Chrome) -> AnyElement {
                 )
             }
         });
+    if c.layout.header <= sidebar::INSET {
+        return base.into_any_element();
+    }
     if arc {
         let show_incognito = crate::content::toolbar::incognito_cue_placement(c)
             == crate::content::toolbar::IncognitoCuePlacement::SidebarHeader;
@@ -872,7 +910,7 @@ pub fn header(c: &Chrome) -> AnyElement {
             .into_any_element();
     }
     let profile_shown = !ardia_theme::theme_look::hides("profile");
-    let centred = c.window.is_full_screen();
+    let centred = c.window.is_full_screen() || c.layout.lights_in_toolbar();
     let sides = if centred { 2.0 } else { 1.0 };
     let menu_room = header_menu_room(c);
     let actions_here = !downloads_in_footer(c);

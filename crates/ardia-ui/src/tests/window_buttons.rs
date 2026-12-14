@@ -1697,3 +1697,109 @@ fn linux_traffic_light_marks_center_in_settings_and_little_ardia(cx: &mut TestAp
     assert_centered_light_marks(settings, cx, lights::SETTINGS_CENTER, "Settings");
     assert_centered_light_marks(little, cx, lights::LITTLE_ARDIA_CENTER, "Little Ardia");
 }
+
+fn check_mac_header(row: &Row<'_>, cx: &mut TestAppContext, arc: bool, right: bool, scale: f32) {
+    use ardia_theme::layout::lights;
+    use gpui::{point, px};
+
+    let header = row.at(cx, "sidebar-header");
+    let origin = row.browser.view(cx, |v| v.backdrop().lights()).unwrap();
+    let in_toolbar = !arc && right;
+    let base = if in_toolbar {
+        point(px(0.), px(0.))
+    } else {
+        header.origin
+    };
+    let [x, y] = if arc {
+        lights::ARC_CENTER
+    } else {
+        lights::CENTER
+    };
+    let close = origin + point(px(LIGHT / 2.), px(LIGHT / 2.));
+    assert!(
+        (close.x - base.x - px(x * scale)).abs() < px(1.),
+        "{} {close:?} {base:?}",
+        row.case
+    );
+    assert!(
+        (close.y - base.y - px(y * scale)).abs() < px(1.),
+        "{}",
+        row.case
+    );
+    let end = origin.x + px(2. * LIGHT_PITCH + LIGHT);
+    if arc {
+        row.left_to_right(
+            cx,
+            &[
+                "arc-sidebar-toggle",
+                "arc-back",
+                "arc-forward",
+                "arc-reload",
+            ],
+        );
+        let toggle = row.at(cx, "arc-sidebar-toggle");
+        assert!(
+            toggle.left() >= end + px(3.) || toggle.top() >= origin.y + px(LIGHT + 3.),
+            "{} {toggle:?}",
+            row.case
+        );
+        assert!(
+            row.at(cx, "arc-reload").right() <= header.right(),
+            "{}",
+            row.case
+        );
+    } else if in_toolbar {
+        assert!(header.size.height < px(12.), "{}", row.case);
+        assert!(
+            row.at(cx, "toolbar-sidebar").left() >= end + px(3.),
+            "{}",
+            row.case
+        );
+        assert!(row.at(cx, "toolbar-back").left() > end, "{}", row.case);
+    }
+}
+
+#[gpui::test]
+fn mac_window_buttons_clear_navigation_at_each_sidebar_width_and_scale(cx: &mut TestAppContext) {
+    use super::support::{apply_settings_and_redraw, float_the_sidebar};
+
+    draw_as(Some(Platform::Mac));
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://example.com/");
+    for floating in [false, true] {
+        if floating {
+            float_the_sidebar(&browser, cx);
+        }
+        for (side, address) in [
+            ("right", "toolbar"),
+            ("right", "sidebar"),
+            ("left", "sidebar"),
+            ("left", "toolbar"),
+        ] {
+            for width in [160, 190, 224, 240, 400] {
+                for scale in [1.0, 0.9, 1.1, 0.8] {
+                    let patch = SettingsPatch::new()
+                        .set("sidebarSide", side)
+                        .set("addressBar", address)
+                        .set("sidebarWidth", width)
+                        .set("interfaceScale", scale);
+                    apply_settings_and_redraw(&browser, cx, patch);
+                    let row = Row {
+                        browser: &browser,
+                        case: format!("{side} {address} {width} {scale} floating={floating}"),
+                    };
+                    assert_eq!(browser.state().settings.interface_scale, scale);
+                    check_mac_header(
+                        &row,
+                        cx,
+                        address == "sidebar",
+                        side == "right",
+                        scale as f32,
+                    );
+                }
+            }
+        }
+    }
+    draw_as(None);
+    crate::scale::set(1.0);
+}

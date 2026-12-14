@@ -1721,6 +1721,11 @@ fn stock_pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed, offset: f32) ->
     let badges = tab
         .map(|tab| PaneBadges::new(tab, pane.owns_incognito))
         .unwrap_or_default();
+    let inset = if pane.upper {
+        (c.layout.toolbar_lights_inset() - pane.left).max(0.0)
+    } else {
+        0.0
+    };
     let width = toolbar_width(
         c,
         pane.left,
@@ -1796,7 +1801,12 @@ fn stock_pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed, offset: f32) ->
             .map(|t| Msg::Store(ardia_state::Action::ActivateTab { tab: t.id.clone() }))
     });
     let focus = focus.flatten();
-    let mut controls = div().absolute().left_0().top_0().bottom_0().w(px(width));
+    let mut controls = div()
+        .absolute()
+        .left(px(inset))
+        .top_0()
+        .bottom_0()
+        .w(px(width));
     let mut overflow = PaneOverflow::default();
     if let Some(shown) = tab.filter(|_| show_field && !is_new_tab_page(tab)) {
         let (field, field_overflow) = address(

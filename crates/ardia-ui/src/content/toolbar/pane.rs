@@ -124,7 +124,8 @@ pub fn toolbar_width(
             crate::window::caption_buttons::platform(),
             c.layout.card.w,
         );
-        width.min(c.layout.card.w - room - left).max(0.0)
+        let leading = (c.layout.toolbar_lights_inset() - left).max(0.0);
+        (width.min(c.layout.card.w - room - left) - leading).max(0.0)
     } else {
         width
     };

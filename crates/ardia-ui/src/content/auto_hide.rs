@@ -277,7 +277,9 @@ pub fn collapsed_bar(
                 .top_0()
                 .w_full()
                 .h(px(STRIP_HEIGHT))
-                .px(px(ardia_theme::tokens::space::L))
+                .px(px(
+                    ardia_theme::tokens::space::L + c.layout.toolbar_lights_inset()
+                ))
                 .flex()
                 .items_center()
                 .justify_center()
