@@ -49,24 +49,64 @@ nonisolated public enum DeckTransitionOutcome: Hashable, Sendable {
 
 nonisolated public enum DeckPullDecision {
   public static let landTravel: CGFloat = 90
+  public static let activation: CGFloat = 22
   public static let hysteresis: CGFloat = 12
-  public static let projection: CGFloat = 0.2
   public static let downVeto: CGFloat = 250
+  public static let flick: CGFloat = 900
+  public static let flickTravel: CGFloat = 16
+
+  public static func travel(finger: CGFloat) -> CGFloat {
+    max(finger - activation, 0)
+  }
 
   public static func isArmed(travel: CGFloat, wasArmed: Bool) -> Bool {
     travel >= (wasArmed ? landTravel - hysteresis : landTravel)
   }
 
-  public static func projected(travel: CGFloat, velocityY: CGFloat) -> CGFloat {
+  public static func lands(travel: CGFloat, velocityY: CGFloat) -> Bool {
     let velocity = velocityY.isFinite ? velocityY : 0
-    return max(travel, 0) - velocity * projection
+    if velocity >= downVeto { return false }
+    if travel >= landTravel { return true }
+    return -velocity >= flick && travel >= flickTravel
+  }
+}
+
+nonisolated public enum DeckPullBar {
+  public static let glyphsFadeFrom: CGFloat = 8
+  public static let glyphsGoneAt: CGFloat = 44
+  public static let ghostsFrom: CGFloat = 36
+  public static let ghostsWholeAt: CGFloat = 66
+  public static let clearance: CGFloat = 4
+  public static let returnSlack: CGFloat = 8
+
+  public static func glyphs(lift: CGFloat) -> CGFloat {
+    1 - min(max((lift - glyphsFadeFrom) / (glyphsGoneAt - glyphsFadeFrom), 0), 1)
   }
 
-  public static func lands(travel: CGFloat, velocityY: CGFloat, wasArmed: Bool = false) -> Bool {
-    if velocityY >= downVeto { return false }
-    if isArmed(travel: travel, wasArmed: wasArmed) { return true }
-    return projected(travel: travel, velocityY: velocityY) >= landTravel
+  public static func ghosts(lift: CGFloat) -> CGFloat {
+    min(max((lift - ghostsFrom) / (ghostsWholeAt - ghostsFrom), 0), 1)
   }
+
+  public static func clears(lift: CGFloat, barTop: CGFloat, cleared: Bool) -> Bool {
+    let clear = barTop + clearance
+    return lift >= (cleared ? clear - returnSlack : clear)
+  }
+
+}
+
+nonisolated public struct DeckPullBarState: Hashable, Sendable {
+  public let lift: CGFloat
+  public let handed: Bool
+  public let spaces: Bool
+
+  public init(lift: CGFloat, handed: Bool, spaces: Bool) {
+    self.lift = lift
+    self.handed = handed
+    self.spaces = spaces
+  }
+
+  public var glyphs: CGFloat { DeckPullBar.glyphs(lift: lift) }
+  public var ghosts: CGFloat { DeckPullBar.ghosts(lift: lift) }
 }
 
 @MainActor
@@ -75,6 +115,7 @@ public protocol DeckTransition: AnyObject, Observable {
   var progress: CGFloat { get }
   var pose: DeckTransitionPose? { get }
   var isArmed: Bool { get }
+  var bar: DeckPullBarState? { get }
   var reduceMotion: Bool { get set }
 
   func beginPull(tabID: String, pageFrame: CGRect, pageCorner: CGFloat)

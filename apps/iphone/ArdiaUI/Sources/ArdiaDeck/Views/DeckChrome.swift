@@ -8,6 +8,8 @@ struct DeckChrome: View {
   let geometry: DeckGeometry
   let onIncognito: () -> Void
   let onNewTab: (Bool) -> Void
+  var headerOpacity: CGFloat = 1
+  var barOpacity: CGFloat = 1
 
   @Environment(\.colorScheme) private var scheme
   @State private var dotsShown = false
@@ -19,13 +21,15 @@ struct DeckChrome: View {
       DeckHeaderRow(deck: deck, onIncognito: onIncognito)
         .frame(height: HitTarget.minimum)
         .padding(.top, geometry.safeTop + 26 - HitTarget.minimum / 2)
+        .opacity(headerOpacity)
       Spacer(minLength: 0)
       if deck.snapshot.spaces.count > 1, deck.side == .normal {
         DeckSpaceDots(spaces: deck.snapshot.spaces, current: deck.aimedSpaceIndex ?? deck.snapshot.currentSpaceIndex, dark: scheme == .dark)
-          .opacity(dotsShown ? 1 : 0)
+          .opacity(dotsShown ? barOpacity : 0)
           .padding(.bottom, 40 - 24 - 6)
       }
       DeckBottomBar(deck: deck, gap: geometry.insets.gap, onIncognito: onIncognito, onNewTab: onNewTab)
+        .opacity(barOpacity)
         .padding(.bottom, keyboard > 0 ? keyboard + geometry.insets.gap : geometry.insets.bottom)
     }
     .padding(.horizontal, side)

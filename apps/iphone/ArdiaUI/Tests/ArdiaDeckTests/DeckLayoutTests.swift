@@ -47,9 +47,52 @@ struct DeckLayoutTests {
     (392, -1400, true),
     (300, 250, false),
     (200, 120, true),
+    (60, -500, false),
+    (15, -1400, false),
+    (16, -900, true),
   ])
-  func `the pull lands where its momentum would carry it, and a downward fling vetoes it`(travel: CGFloat, velocityY: CGFloat, lands: Bool) {
+  func `the pull lands past 90 points or on a 900 point flick, and a downward fling vetoes it`(travel: CGFloat, velocityY: CGFloat, lands: Bool) {
     #expect(DeckPullDecision.lands(travel: travel, velocityY: velocityY) == lands)
+  }
+
+  @Test func `pull travel starts once the finger clears the 22 point activation`() {
+    #expect(DeckPullDecision.travel(finger: 10) == 0)
+    #expect(DeckPullDecision.travel(finger: 22) == 0)
+    #expect(DeckPullDecision.travel(finger: 142) == 120)
+  }
+
+  @Test func `the bar glyphs fade from 8 to 44 points of lift and the deck ghosts arrive from 36 to 66`() {
+    #expect(DeckPullBar.glyphs(lift: 8) == 1)
+    #expect(DeckPullBar.glyphs(lift: 26) == 0.5)
+    #expect(DeckPullBar.glyphs(lift: 44) == 0)
+    #expect(DeckPullBar.ghosts(lift: 36) == 0)
+    #expect(DeckPullBar.ghosts(lift: 51) == 0.5)
+    #expect(DeckPullBar.ghosts(lift: 66) == 1)
+  }
+
+  @Test func `the deck takes the bar once the lift clears it and gives it back 8 points lower`() {
+    #expect(!DeckPullBar.clears(lift: 73, barTop: 70, cleared: false))
+    #expect(DeckPullBar.clears(lift: 74, barTop: 70, cleared: false))
+    #expect(DeckPullBar.clears(lift: 66, barTop: 70, cleared: true))
+    #expect(!DeckPullBar.clears(lift: 65, barTop: 70, cleared: true))
+  }
+
+  @Test func `a landing never carries more speed than the spring can stop at the card`() {
+    let reach = CGFloat(DeckPull.land.angularFrequency) * 0.5
+    #expect(DeckPull.landingVelocity(shrink: 0.5, velocity: 100) == reach)
+    #expect(DeckPull.landingVelocity(shrink: 0.5, velocity: 1) == 1)
+    #expect(abs(DeckPull.landingVelocity(shrink: 1.2, velocity: -100) + CGFloat(DeckPull.land.angularFrequency) * 0.2) < 0.0001)
+  }
+
+  @Test func `other cards tuck behind the pulled card and fan out to their slots as the deck reveals`() {
+    let behind = CGRect(x: 100, y: 200, width: 200, height: 400)
+    let slot = CGRect(x: 0, y: 220, width: 180, height: 360)
+    let tucked = DeckPull.tuck(behind: behind, slot: slot, slotScale: 0.9, reveal: 0)
+    #expect(tucked.center == CGPoint(x: behind.midX, y: behind.midY))
+    #expect(tucked.scale == DeckPull.tuckScale)
+    let out = DeckPull.tuck(behind: behind, slot: slot, slotScale: 0.9, reveal: 1)
+    #expect(out.center == CGPoint(x: slot.midX, y: slot.midY))
+    #expect(out.scale == 0.9)
   }
 
   @Test func `the pull rubber bands past the card and a held pose maps back to its travel`() {
