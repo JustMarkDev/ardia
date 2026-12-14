@@ -171,44 +171,56 @@ impl TabsData {
     }
 
     pub fn move_tab(&mut self, id: &str, before: Option<&str>, delta: &mut Delta) {
+        if before == Some(id) {
+            return;
+        }
         let privately = self.is_private_tab(id);
         let list = if privately {
             &self.privates
         } else {
             &self.open
         };
-        let Some(tab) = list.iter().find(|t| t.id == id).cloned() else {
+        let Some(tab_idx) = list.iter().position(|t| t.id == id) else {
             return;
         };
-        if before == Some(id) {
-            return;
-        }
-        let mut shown_now: Vec<Tab> = if privately {
-            self.privates.clone()
+        let mut shown_now: Vec<usize> = if privately {
+            (0..list.len()).collect()
         } else {
-            self.space_tabs().cloned().collect()
+            list.iter()
+                .enumerate()
+                .filter(|(_, t)| self.spaces.belongs(t.space_id.as_ref()))
+                .map(|(i, _)| i)
+                .collect()
         };
-        shown_now.sort_by(by_position);
-        let shown: Vec<&Tab> = shown_now.iter().filter(|t| t.id != id).collect();
+        let is_sorted = list.is_sorted_by(|a, b| by_position(a, b) != std::cmp::Ordering::Greater);
+        if !is_sorted {
+            shown_now.sort_by(|&a, &b| match (list.get(a), list.get(b)) {
+                (Some(lhs), Some(rhs)) => by_position(lhs, rhs),
+                _ => std::cmp::Ordering::Equal,
+            });
+        }
+        let shown: Vec<usize> = shown_now
+            .iter()
+            .copied()
+            .filter(|&i| i != tab_idx)
+            .collect();
         let at = match before {
             None => Some(shown.len()),
-            Some(before) => shown.iter().position(|t| t.id == before),
+            Some(before) => shown
+                .iter()
+                .position(|&i| list.get(i).is_some_and(|t| t.id == before)),
         };
         let Some(at) = at else {
             return;
         };
-        if shown_now.get(at).is_some_and(|t| t.id == id) {
+        if shown_now.get(at).copied() == Some(tab_idx) {
             return;
         }
-        let lower = at
-            .checked_sub(1)
-            .and_then(|i| shown.get(i))
-            .copied()
-            .cloned();
-        let upper = shown.get(at).copied().cloned();
+        let lower_idx = at.checked_sub(1).and_then(|i| shown.get(i)).copied();
+        let upper_idx = shown.get(at).copied();
         let between = position_between(
-            lower.as_ref().map(|t| t.position),
-            upper.as_ref().map(|t| t.position),
+            lower_idx.and_then(|i| list.get(i)).map(|t| t.position),
+            upper_idx.and_then(|i| list.get(i)).map(|t| t.position),
         );
         let list = if privately {
             &mut self.privates
@@ -216,31 +228,44 @@ impl TabsData {
             &mut self.open
         };
         if let Some(position) = between {
-            let mut moved = tab;
+            let mut moved = list.remove(tab_idx);
             moved.position = position;
             delta.put(&moved);
-            insert_sorted(list, moved);
+            let insert_at = list
+                .iter()
+                .position(|t| t.position > moved.position)
+                .unwrap_or(list.len());
+            list.insert(insert_at, moved);
             return;
         }
-        let mut rest: Vec<Tab> = list.iter().filter(|t| t.id != id).cloned().collect();
-        rest.sort_by(by_position);
-        let anchor = match (&upper, &lower) {
-            (Some(upper), _) => rest
+        let anchor_id = upper_idx
+            .and_then(|i| list.get(i))
+            .map(|t| (t.id.clone(), true))
+            .or_else(|| {
+                lower_idx
+                    .and_then(|i| list.get(i))
+                    .map(|t| (t.id.clone(), false))
+            });
+        let moved = list.remove(tab_idx);
+        if !is_sorted {
+            list.sort_by(by_position);
+        }
+        let anchor = match anchor_id {
+            Some((target, true)) => list
                 .iter()
-                .position(|t| t.id == upper.id)
-                .unwrap_or(rest.len()),
-            (None, Some(lower)) => rest
+                .position(|t| t.id == target)
+                .unwrap_or(list.len()),
+            Some((target, false)) => list
                 .iter()
-                .position(|t| t.id == lower.id)
-                .map_or(rest.len(), |i| i.saturating_add(1)),
-            (None, None) => rest.len(),
+                .position(|t| t.id == target)
+                .map_or(list.len(), |i| i.saturating_add(1)),
+            None => list.len(),
         };
-        rest.insert(anchor.min(rest.len()), tab);
-        renumber(&mut rest);
-        for t in &rest {
+        list.insert(anchor.min(list.len()), moved);
+        renumber(list);
+        for t in list.iter() {
             delta.put(t);
         }
-        *list = rest;
     }
 
     fn place_after(list: &mut [Tab], after: Option<&str>, delta: &mut Delta) -> f64 {
@@ -329,42 +354,44 @@ impl TabsData {
     }
 
     pub fn update(&mut self, id: &str, patch: &TabPatch, delta: &mut Delta) -> bool {
-        let Some(current) = self.find(id).cloned() else {
+        let Some(tab) = self
+            .open
+            .iter_mut()
+            .chain(self.privates.iter_mut())
+            .chain(self.archive.iter_mut().flatten())
+            .find(|t| t.id == id)
+        else {
             return false;
         };
-        let mut next = current.clone();
-        let set = |field: &mut String, value: &Option<String>| {
+        let mut changed = false;
+        let set = |field: &mut String, value: &Option<String>| -> bool {
             if let Some(value) = value
                 && field != value
             {
                 field.clone_from(value);
+                return true;
             }
+            false
         };
-        set(&mut next.url, &patch.url);
-        set(&mut next.title, &patch.title);
-        let set_optional = |field: &mut Option<String>, value: &Option<String>| {
+        changed |= set(&mut tab.url, &patch.url);
+        changed |= set(&mut tab.title, &patch.title);
+        let set_optional = |field: &mut Option<String>, value: &Option<String>| -> bool {
             if value.is_some() && field != value {
                 field.clone_from(value);
+                return true;
             }
+            false
         };
-        set_optional(&mut next.favicon_url, &patch.favicon_url);
-        set_optional(&mut next.theme_color, &patch.theme_color);
-        set_optional(&mut next.snapshot_file, &patch.snapshot_file);
-        if !next.is_private {
-            set_optional(&mut next.pinned_key, &patch.pinned_key);
+        changed |= set_optional(&mut tab.favicon_url, &patch.favicon_url);
+        changed |= set_optional(&mut tab.theme_color, &patch.theme_color);
+        changed |= set_optional(&mut tab.snapshot_file, &patch.snapshot_file);
+        if !tab.is_private {
+            changed |= set_optional(&mut tab.pinned_key, &patch.pinned_key);
         }
-        if next == current {
+        if !changed {
             return false;
         }
-        for list in [&mut self.open, &mut self.privates] {
-            if let Some(slot) = list.iter_mut().find(|t| t.id == id) {
-                slot.clone_from(&next);
-            }
-        }
-        if let Some(slot) = self.archive.iter_mut().flatten().find(|t| t.id == id) {
-            slot.clone_from(&next);
-        }
-        delta.put(&next);
+        delta.put(tab);
         true
     }
 

@@ -505,6 +505,19 @@ impl Omnibox {
         Ok(etag)
     }
 
+    #[must_use]
+    pub fn suggest_warm(&self, query: String, options: SuggestOptions) -> Option<SuggestResult> {
+        let state = &self.inner.omnibox;
+        if state.closed.load(Ordering::Acquire) || self.inner.worker.ensure_open().is_err() {
+            return None;
+        }
+        let Some(index) = state.index.read().clone() else {
+            state.schedule();
+            return None;
+        };
+        Some(suggest_with_index(&self.inner, &query, &options, &index))
+    }
+
     pub async fn suggest(
         &self,
         query: String,
@@ -515,23 +528,23 @@ impl Omnibox {
         self.inner
             .worker
             .run_cancellable(cancel, move |token| {
-                suggest_now(&inner, &query, &options, token)
+                let index = current_index(&inner)?;
+                if token.is_cancelled() {
+                    return Err(CoreError::Cancelled);
+                }
+                Ok(suggest_with_index(&inner, &query, &options, &index))
             })
             .await
     }
 }
 
-fn suggest_now(
+fn suggest_with_index(
     inner: &Inner,
     query: &str,
     options: &SuggestOptions,
-    token: &CancelToken,
-) -> CoreResult<SuggestResult> {
+    index: &IncrementalIndex,
+) -> SuggestResult {
     let query = clamp_text(query, LONGEST_QUERY);
-    let index = current_index(inner)?;
-    if token.is_cancelled() {
-        return Err(CoreError::Cancelled);
-    }
     let bangs = inner.omnibox.bangs();
     let config = inner.omnibox.config.read();
     let current_tab = options.current_tab_id.as_deref().map(TabId::new);
@@ -542,13 +555,11 @@ fn suggest_now(
         .take(MOST_REMOTE)
         .map(|site| (site.url.clone(), site.title.clone()))
         .collect();
-    let remote: Vec<String> = options
+    let remote = options
         .remote
         .queries
-        .iter()
-        .take(MOST_REMOTE)
-        .cloned()
-        .collect();
+        .get(..MOST_REMOTE)
+        .unwrap_or(&options.remote.queries);
     let mut inner_options = InnerOptions::new(&config.engine, Millis::from(options.now_ms));
     inner_options.limit = usize::try_from(options.limit.clamp(1, MOST_SUGGESTIONS)).unwrap_or(8);
     inner_options.website_first = config.website_first;
@@ -556,7 +567,7 @@ fn suggest_now(
     inner_options.prevent_inline = options.prevent_inline;
     inner_options.current_tab = current_tab.as_ref();
     inner_options.current_url = options.current_url.as_deref();
-    inner_options.remote = &remote;
+    inner_options.remote = remote;
     inner_options.remote_sites = &remote_sites;
     inner_options.bangs = Some(&bangs);
     let result = inner.store.with_tabs(|data| {
@@ -581,8 +592,8 @@ fn suggest_now(
             .collect();
         build_suggestions(&query, &index.ranking, &tabs, &inner_options)
     });
-    Ok(SuggestResult {
+    SuggestResult {
         items: result.items.into_iter().filter_map(suggestion).collect(),
         completion: result.completion,
-    })
+    }
 }

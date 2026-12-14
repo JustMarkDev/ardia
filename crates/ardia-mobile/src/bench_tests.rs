@@ -241,3 +241,48 @@ async fn hot_paths_emit_typed_deltas_and_never_block_on_index_builds() {
     assert_eq!(visits[0].url, "https://hotpath.example/next");
     again.close().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn suggest_warm_returns_none_when_cold_matches_suggest_when_warm_and_none_after_close() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    core.tabs()
+        .apply(
+            ardia_mobile_store::TabAction::Open {
+                request: ardia_mobile_store::OpenRequest::new(
+                    "https://warmpath.example/",
+                    ardia_mobile_store::TabOrigin::Typed,
+                ),
+            },
+            1000,
+        )
+        .unwrap();
+    core.history()
+        .record_visit(VisitInput {
+            url: "https://warmpath.example/docs".into(),
+            title: "Warm Docs".into(),
+            transition: Transition::Typed,
+            space_id: None,
+            visited_ms: 1500,
+            is_private: false,
+        })
+        .await
+        .unwrap();
+    let omnibox = core.omnibox();
+    let guard = omnibox.inner.omnibox.lock_build();
+    core.trim_memory();
+    assert_eq!(omnibox.suggest_warm("warm".into(), options(2000)), None);
+    drop(guard);
+
+    let async_result = omnibox
+        .suggest("warm".into(), options(2000), None)
+        .await
+        .unwrap();
+    let warm_result = omnibox
+        .suggest_warm("warm".into(), options(2000))
+        .expect("index should be warm after suggest");
+    assert_eq!(warm_result, async_result);
+
+    core.close().await.unwrap();
+    assert_eq!(omnibox.suggest_warm("warm".into(), options(2000)), None);
+}
