@@ -1,5 +1,7 @@
+mod drag_snapshot;
 mod insets;
 mod slots;
+use drag_snapshot::DragGeometry;
 use slots::{strip_body, tab_chip_tucked};
 
 pub use insets::{full_screen_menu_right, strip_left, strip_right};
@@ -107,8 +109,8 @@ fn measure_probe(texts: Vec<(String, f32)>) -> AnyElement {
     .into_any_element()
 }
 
-fn group_name(c: &Chrome, id: &GroupId) -> String {
-    c.state.group(id.as_str()).map_or_else(String::new, |g| {
+fn group_name(state: &ardia_state::BrowserState, id: &GroupId) -> String {
+    state.group(id.as_str()).map_or_else(String::new, |g| {
         if g.name.is_empty() {
             let n = g.tab_ids.len();
             format!("{n} {}", if n == 1 { "Tab" } else { "Tabs" })
@@ -128,7 +130,7 @@ fn group_tint(c: &Chrome, id: &GroupId) -> (Option<Hsla>, bool) {
 }
 
 fn folder_chip_width(c: &Chrome, id: &GroupId) -> f32 {
-    let label = measured(&group_name(c, id), 12.0)
+    let label = measured(&group_name(c.state, id), 12.0)
         .unwrap_or(0.0)
         .min(FOLDER_TITLE_MAX);
     FOLDER_PAD_LEFT + GROUP_ICON + FOLDER_TITLE_GAP + label + 4.0 + 9.0 + FOLDER_PAD_RIGHT
@@ -1768,7 +1770,7 @@ fn folder_member(c: &Chrome, id: &GroupId, tabs: &[TabId], tab_width: f32) -> An
     let p = *c.p;
     let (tint, bare) = group_tint(c, id);
     let holding = tabs.iter().find(|t| c.is_active(t)).cloned();
-    let label = group_name(c, id);
+    let label = group_name(c.state, id);
     let ink = if holding.is_some() {
         p.text
     } else {
@@ -2080,7 +2082,7 @@ fn strip_group(c: &Chrome, g: GroupView, ctx: &StripCtx, measures: &Measures) ->
         gpui::black().opacity(0.12)
     };
     let fill_group = SharedString::from(format!("strip-group-chip:{id}"));
-    let name = group_name(c, id);
+    let name = group_name(c.state, id);
     let natural = measured(&name, 12.0);
     let name_width = natural.map_or(0.0, |n| n.min(GROUP_TITLE_MAX) + GROUP_NAME_INSET * 2.0);
     let toggle_emit = c.emit.clone();
@@ -3134,13 +3136,21 @@ fn scroll_of(window: &WindowId) -> ScrollMemo {
     })
 }
 
+#[cfg(test)]
+pub(crate) fn scroll_handle(window: &WindowId) -> ScrollHandle {
+    scroll_of(window).0
+}
+
 const NEW_TAB_SLOT: &str = "~new";
 
 fn top_key(e: &Entry) -> Option<String> {
     match e {
         Entry::Dock(_) => None,
         Entry::Group { id, .. } => Some(format!("group:{id}")),
-        Entry::Member(m) => m.tabs().first().map(|t| t.to_string()),
+        Entry::Member(Member::Tab(id)) => Some(id.to_string()),
+        Entry::Member(Member::Split { tabs, .. } | Member::Folder { tabs, .. }) => {
+            tabs.first().map(ToString::to_string)
+        }
     }
 }
 
@@ -3225,6 +3235,14 @@ pub(crate) fn slot_outer_span(entry: &Entry, slot: &Slot) -> (f32, f32) {
     }
 }
 
+fn strip_group_width(state: &ardia_state::BrowserState, id: &GroupId) -> f32 {
+    group_chip_width(
+        group_chip_frame(),
+        measured(&group_name(state, id), 12.0),
+        GROUP_TITLE_MAX,
+    )
+}
+
 fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let now = crate::sidebar::motion_clock::now();
     let window_id = c.window.id.as_str();
@@ -3240,21 +3258,15 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let mut probes: Vec<(String, f32)> = Vec::new();
     for e in &entries {
         if let Entry::Group { id, members, .. } = e {
-            probes.push((group_name(c, id), 12.0));
+            probes.push((group_name(c.state, id), 12.0));
             for m in members {
                 if let Member::Folder { id, .. } = m {
-                    probes.push((group_name(c, id), 12.0));
+                    probes.push((group_name(c.state, id), 12.0));
                 }
             }
         }
     }
-    let group_chip = |id: &GroupId| {
-        group_chip_width(
-            group_chip_frame(),
-            measured(&group_name(c, id), 12.0),
-            GROUP_TITLE_MAX,
-        )
-    };
+    let group_chip = |id: &GroupId| strip_group_width(c.state, id);
     let folder_chip = |id: &GroupId| folder_chip_width(c, id);
     let room_for_new_tab = new_tab_room(c.state.settings.show_tab_menu_button);
     let flare = if frame.floating { 0.0 } else { FLARE };
@@ -3477,46 +3489,6 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             });
         }
     });
-    let rows: Vec<&Entry> = entries
-        .iter()
-        .filter(|e| !matches!(e, Entry::Dock(_)))
-        .collect();
-    let mut shots: Vec<crate::sidebar::strip_motion::Shot> = rows
-        .iter()
-        .zip(layout.slots.iter())
-        .filter_map(|(e, slot)| {
-            let key = top_key(e)?;
-            let label = match e {
-                Entry::Member(Member::Tab(id)) => c
-                    .state
-                    .tab(id.as_str())
-                    .map(|t| (tab_title(t).to_string(), c.favicon(t))),
-                _ => None,
-            };
-            let (shown, group) = match e {
-                Entry::Group {
-                    collapsed, members, ..
-                } => (
-                    if *collapsed {
-                        Vec::new()
-                    } else {
-                        members.iter().flat_map(Member::tabs).collect()
-                    },
-                    true,
-                ),
-                _ => (slot.tabs.clone(), false),
-            };
-            Some(crate::sidebar::strip_motion::Shot {
-                key,
-                x: dock_span(dock) + slot.left,
-                width: slot.width,
-                label,
-                tabs: slot.tabs.clone(),
-                shown,
-                group,
-            })
-        })
-        .collect();
     let still = strip_still();
     let landed = crate::sidebar::strip_drag::take_landed(&c.window.id);
     let glide_widths = seeded
@@ -3526,40 +3498,79 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
         && was_count == count
         && (was_width - page_width).abs() <= 0.5;
     let end = dock_span(dock) + layout.slots.last().map_or(0.0, |s| s.left + s.width);
-    if !pinned {
-        shots.push(crate::sidebar::strip_motion::Shot {
-            key: NEW_TAB_SLOT.to_owned(),
-            x: end + GAP,
-            width: room_for_new_tab,
-            label: None,
-            tabs: Vec::new(),
-            shown: Vec::new(),
-            group: false,
-        });
-    }
-    let (offsets, shown, ghosts, running, structural_running, hovered_now) =
+    let (offsets, shown, ghosts, structural_running) =
         crate::sidebar::strip_motion::with(&c.window.id, |m| {
             let mut landed_shown: Vec<(String, f32)> = Vec::new();
             if let Some(landed) = &landed {
                 for (key, delta) in &landed.offsets {
-                    if let Some(&(base, width)) = m.drawn_bounds.get(key).or_else(|| m.xs.get(key))
-                    {
-                        let shown_x = base + *delta;
-                        m.drawn_bounds.insert(key.clone(), (shown_x, width));
-                        landed_shown.push((key.clone(), shown_x + m.offset(key, now)));
+                    if let Some(x) = m.land(key, *delta, now) {
+                        landed_shown.push((key.clone(), x));
                     }
                 }
             }
             let had_tabs = m.tabs.len();
             let tabs_changed = !std::sync::Arc::ptr_eq(&m.tabs, &c.state.tabs);
-            m.advance(
-                shots,
-                &c.state.tabs,
-                page_width,
-                (scrolled, scrolled + page_width),
-                now,
-                still,
-            );
+            let key = crate::sidebar::strip_motion::LayoutKey {
+                generation: c.sections.generation,
+                widths: layout.widths,
+                page_width: page_width.to_bits(),
+                active: active.clone(),
+                new_tab: (!pinned).then_some(room_for_new_tab),
+                end,
+                folded: folded.clone(),
+            };
+            if tabs_changed || landed.is_some() || m.layout.as_ref() != Some(&key) || m.running(now)
+            {
+                let mut shots: Vec<crate::sidebar::strip_motion::Shot> = entries
+                    .iter()
+                    .filter(|e| !matches!(e, Entry::Dock(_)))
+                    .zip(layout.slots.iter())
+                    .filter_map(|(e, slot)| {
+                        let key = top_key(e)?;
+                        let (shown, group) = match e {
+                            Entry::Group {
+                                collapsed, members, ..
+                            } => (
+                                if *collapsed {
+                                    Vec::new()
+                                } else {
+                                    members.iter().flat_map(Member::tabs).collect()
+                                },
+                                true,
+                            ),
+                            _ => (slot.tabs.clone(), false),
+                        };
+                        Some(crate::sidebar::strip_motion::Shot {
+                            key,
+                            x: dock_span(dock) + slot.left,
+                            width: slot.width,
+                            tabs: slot.tabs.clone(),
+                            shown,
+                            group,
+                        })
+                    })
+                    .collect();
+                if !pinned {
+                    shots.push(crate::sidebar::strip_motion::Shot {
+                        key: NEW_TAB_SLOT.to_owned(),
+                        x: end + GAP,
+                        width: room_for_new_tab,
+                        tabs: Vec::new(),
+                        shown: Vec::new(),
+                        group: false,
+                    });
+                }
+                m.advance(
+                    shots,
+                    &c.state.tabs,
+                    (scrolled, scrolled + page_width),
+                    now,
+                    still,
+                    |tab| c.favicon(tab),
+                );
+
+                m.layout = Some(key);
+            }
             if tabs_changed && c.state.tabs.len() < had_tabs {
                 crate::sidebar::tab_badge_motion::retain_tabs(c.window.id.as_str(), |id| {
                     c.state.tab(id.as_str()).is_some()
@@ -3595,72 +3606,25 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                 .keys()
                 .map(|k| (k.clone(), m.shown(k, now)))
                 .collect();
-            (
-                offsets,
-                shown,
-                m.ghosts.clone(),
-                m.running(now),
-                m.structural_running(now),
-                m.hovered,
-            )
+            (offsets, shown, m.ghosts.clone(), m.structural_running(now))
         });
-    let _ = hovered_now;
-    let strip_slots: Vec<crate::sidebar::strip_drag::StripSlot> = rows
-        .iter()
-        .zip(layout.slots.iter())
-        .filter_map(|(e, slot)| {
-            let key = top_key(e)?;
-            let kind = match e {
-                Entry::Member(Member::Tab(id)) => {
-                    crate::sidebar::strip_drag::SlotKind::Tab(id.clone())
-                }
-                Entry::Member(Member::Split { tabs, .. }) => {
-                    let lead = tabs.first()?.clone();
-                    let split = c.state.split_of(lead.as_str());
-                    let full = split
-                        .is_some_and(|s| s.tab_ids().len() >= ardia_state::splits::MAX_SPLIT_PANES);
-                    let stacked = split.is_some_and(|s| {
-                        s.orientation == ardia_state::model::Orientation::Vertical
-                    });
-                    crate::sidebar::strip_drag::SlotKind::Split {
-                        lead,
-                        panes: tabs.clone(),
-                        full,
-                        stacked,
-                    }
-                }
-                Entry::Group { id, collapsed, .. } => crate::sidebar::strip_drag::SlotKind::Group {
-                    id: id.clone(),
-                    chip_width: group_chip(id),
-                    collapsed: *collapsed,
-                },
-                _ => return None,
-            };
-            Some(crate::sidebar::strip_drag::StripSlot {
-                key,
-                left: slot.left,
-                width: slot.width,
-                tabs: slot.tabs.clone(),
-                kind,
-            })
-        })
-        .collect();
     let strip_bottom = if frame.floating {
         c.layout.resting_strip_peek().bottom()
     } else {
         STRIP_HEIGHT
     };
-    crate::sidebar::strip_drag::note_strip(
-        &c.window.id,
-        crate::sidebar::strip_drag::StripSnapshot {
-            origin_x: frame.origin + left + dock_span(dock) - scrolled,
-            strip_bottom,
-            hold_groups: c.state.settings.tab_hold == ardia_state::settings::TabHold::Group,
-            reduced_motion: still,
-            default_width: layout.widths.chip,
-            slots: strip_slots,
-        },
-    );
+    let drag_geometry = DragGeometry {
+        origin_x: frame.origin + left + dock_span(dock) - scrolled,
+        strip_bottom,
+        reduced_motion: still,
+        default_width: layout.widths.chip,
+    };
+    if crate::sidebar::strip_drag::active(&c.window.id) {
+        crate::sidebar::strip_drag::note_strip(
+            &c.window.id,
+            drag_geometry.snapshot(c.state, &entries, &layout.slots),
+        );
+    }
     let local_hidden = crate::sidebar::strip_drag::local_hidden_slot(&c.window.id);
     let local_moving = crate::sidebar::strip_drag::local_moving(&c.window.id, now);
     let content = end + GAP + room_for_new_tab;
@@ -3752,33 +3716,31 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                 .unwrap_or(order.len())
         }),
     );
-    let glide_widths = glide_widths
-        && crate::sidebar::strip_motion::with(&c.window.id, |m| m.slid_at != Some(now));
-    let gliding: Vec<f32> = entries
-        .iter()
-        .filter(|e| !matches!(e, Entry::Dock(_)))
-        .zip(layout.slots.iter())
-        .map(|(e, slot)| match e {
-            Entry::Member(Member::Tab(id)) => {
-                crate::sidebar::strip_motion::with(&c.window.id, |m| {
+    let (gliding, resizing) = crate::sidebar::strip_motion::with(&c.window.id, |m| {
+        let glide_widths = glide_widths && m.slid_at != Some(now);
+        let widths = entries
+            .iter()
+            .filter(|e| !matches!(e, Entry::Dock(_)))
+            .zip(layout.slots.iter())
+            .map(|(e, slot)| match e {
+                Entry::Member(Member::Tab(id)) => {
                     m.chip_width(id.as_str(), ctx.width_of(id), now, glide_widths)
-                })
-            }
-            Entry::Group {
-                id,
-                collapsed,
-                members,
-            } => {
-                let target =
-                    group_target_width(group_chip(id), *collapsed, members, &ctx, &measures);
-                crate::sidebar::strip_motion::with(&c.window.id, |m| {
+                }
+                Entry::Group {
+                    id,
+                    collapsed,
+                    members,
+                } => {
+                    let target =
+                        group_target_width(group_chip(id), *collapsed, members, &ctx, &measures);
                     m.group(&format!("group:{id}"), !*collapsed, target, now, still)
                         .1
-                })
-            }
-            _ => slot.width,
-        })
-        .collect();
+                }
+                _ => slot.width,
+            })
+            .collect::<Vec<_>>();
+        (widths, m.resizing(now))
+    });
     let drawn = snapped_widths(&gliding);
     let active_tab_id = c.active.map(|t| &t.id);
     let mut active_strip_span: Option<(f32, f32, Option<GroupId>)> = None;
@@ -3790,7 +3752,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             .filter(|e| !matches!(e, Entry::Dock(_)))
             .zip(layout.slots.iter())
             .zip(drawn.iter())
-            .filter_map(|((e, slot), width)| {
+            .map(|((e, slot), width)| {
                 let at = dock_span(dock) + slot.left + shift;
                 shift += width - slot.width;
                 if let Some(active_id) = active_tab_id {
@@ -3826,7 +3788,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                         _ => {}
                     }
                 }
-                top_key(e).map(|key| (key, (at, *width)))
+                (at, *width)
             })
             .collect()
     };
@@ -3874,7 +3836,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let active_tab = c.active.map(|tab| tab.id.clone());
     let cull = layout.slots.len() > crate::primitives::virtual_list::SMALL_LIST_ROWS
         && insert.is_none()
-        && !running;
+        && !resizing;
     let mut culled_run: Option<(f32, f32)> = None;
     let mut culled_spacers = 0usize;
     let mut flush_culled = |run: &mut Option<(f32, f32)>, items: &mut Vec<AnyElement>| {
@@ -3896,7 +3858,14 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             && local_hidden != Some(slot_index)
             && layout.slots.get(slot_index).is_some_and(|slot| {
                 let shift = crate::sidebar::strip_drag::slot_offset(&c.window.id, slot_index, now);
-                let left = slot.left + shift;
+                let slide = if offsets.is_empty() {
+                    0.0
+                } else {
+                    top_key(e)
+                        .and_then(|key| offsets.get(&key).copied())
+                        .unwrap_or(0.0)
+                };
+                let left = slot.left + shift + slide;
                 (left + slot.width < seen_from || left > seen_to)
                     && (slot.left + slot.width < seen_from || slot.left > seen_to)
                     && !active_tab.as_ref().is_some_and(|t| slot.tabs.contains(t))
@@ -3988,6 +3957,12 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     flush_culled(&mut culled_run, &mut items);
     if insert == Some(slot_index) {
         items.push(incoming_gap(layout.widths.chip));
+    }
+    if !crate::sidebar::strip_drag::active(&c.window.id) {
+        let state = Arc::clone(c.state);
+        crate::sidebar::strip_drag::defer_strip(&c.window.id, move || {
+            drag_geometry.snapshot(&state, &entries, &layout.slots)
+        });
     }
     let (glow, running) = crate::sidebar::strip_motion::with(&c.window.id, |m| {
         let glow = m.group("drop-glow", incoming.is_some(), 0.0, now, still).0;

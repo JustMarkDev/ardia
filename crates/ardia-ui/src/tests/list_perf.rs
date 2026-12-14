@@ -497,3 +497,91 @@ fn a_pending_site_keyword_keeps_text_typed_after_the_space(cx: &mut TestAppConte
         );
     });
 }
+
+#[gpui::test]
+#[ignore = "@mantrakp04 until 2027-02-28: opt-in list timing measurement, cargo test --release -p ardia-ui -- --ignored, #9470"]
+fn list_perf_tab_strip(cx: &mut TestAppContext) {
+    use crate::sidebar::{motion_clock, strip_motion};
+    use gpui::{InputEvent, ScrollDelta, ScrollEvent, point, px};
+
+    let _clock = super::support::SteppedClock::start();
+    let (browser, _) = super::sidebar_scale::open_400_tabs(cx, true, false);
+    browser.settle_strip(cx);
+    let scroll = crate::sidebar::tab_strip::scroll_handle(&browser.window);
+    assert!(scroll.max_offset().x > px(96.));
+    let position = scroll.bounds().center();
+    let window = browser.handle.into();
+    for case in ["strip-scroll", "strip-hover", "strip-close"] {
+        let mut samples = Vec::new();
+        for i in 0..FRAMES + 6 {
+            motion_clock::advance(super::support::FRAME);
+            let direction = if i % 2 == 0 { -1. } else { 1. };
+            let close = case == "strip-close";
+            if close {
+                let state = browser.state();
+                let ids = &state.window(browser.window.as_str()).unwrap().tab_ids;
+                assert_eq!(ids.len(), 400);
+                browser.host.dispatch(Action::CloseTabs {
+                    tabs: vec![ids[2].clone()],
+                    last_closes_window: false,
+                });
+                browser
+                    .handle
+                    .update(cx, |view, w, cx| {
+                        view.on_store(ardia_state::Topics::ALL, w, cx)
+                    })
+                    .unwrap();
+            }
+            let prior = scroll.offset().x;
+            let elapsed = cx
+                .update_window(window, |_, w, cx| {
+                    match case {
+                        "strip-scroll" => {
+                            let event = ScrollEvent {
+                                position,
+                                delta: ScrollDelta::Pixels(point(px(direction * 96.), px(0.))),
+                                touch_phase: gpui::TouchPhase::Moved,
+                                source: gpui::ScrollSource::Pointer,
+                                ..Default::default()
+                            };
+                            w.dispatch_event(event.to_platform_input(), cx);
+                        }
+                        "strip-hover" => w.simulate_mouse_move(
+                            position + point(px(direction * 100.), px(0.)),
+                            cx,
+                        ),
+                        _ => {}
+                    }
+                    w.refresh();
+                    let at = Instant::now();
+                    w.draw(cx).clear(cx);
+                    at.elapsed()
+                })
+                .unwrap();
+            if case == "strip-scroll" {
+                assert_ne!(scroll.offset().x, prior);
+            }
+            if i >= 6 {
+                samples.push(elapsed);
+            }
+            if close {
+                strip_motion::with(&browser.window, |m| assert_eq!(m.ghosts.len(), 1));
+                browser.act(
+                    cx,
+                    Action::NewTab {
+                        window: browser.window.clone(),
+                        tab: ardia_state::NewTab {
+                            background: true,
+                            url: Some(format!("https://extra{i}.example/")),
+                            ..Default::default()
+                        },
+                    },
+                );
+                motion_clock::advance(strip_motion::SLIDE);
+                browser.redraw(cx);
+            }
+        }
+        samples.sort();
+        report(case, 400, samples[samples.len() / 2]);
+    }
+}
