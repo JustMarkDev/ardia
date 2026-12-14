@@ -14,6 +14,7 @@ struct DuoSidebar: View {
   let close: () -> Void
   @Environment(AppModel.self) private var model
   @Environment(\.spaceDirectory) private var spaces
+  @Environment(\.tabCleanup) private var tabCleanup
   @Environment(\.colorScheme) private var scheme
   @Environment(\.glassClarity) private var clarity
   @State private var pins: [OmniboxPin] = []
@@ -193,6 +194,11 @@ struct DuoSidebar: View {
       Button("Bookmarks", systemImage: "book") { present(.library(.bookmarks)) }
       Button("Downloads", systemImage: "arrow.down.circle") { present(.library(.downloads)) }
       Button("Archive", systemImage: "archivebox") { present(.archive) }
+      let duplicates = incognito ? 0 : tabCleanup?.duplicateTabCount ?? 0
+      if duplicates > 0, let tabCleanup {
+        Divider()
+        Button(TabCleanupCopy.closeDuplicates(duplicates), systemImage: "square.on.square") { tabCleanup.closeDuplicateTabs() }
+      }
       Divider()
       Button("Settings", systemImage: "gearshape") { present(.settings(page: nil)) }
     } label: {

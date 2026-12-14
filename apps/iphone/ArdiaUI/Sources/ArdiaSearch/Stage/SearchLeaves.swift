@@ -102,6 +102,9 @@ struct SearchFieldContent: View {
 
   var body: some View {
     HStack(spacing: SearchGeometry.accessorySpacing) {
+      if let scope = query.scope {
+        SearchScopePill(scope: scope, incognito: query.incognito, accent: accent) { _ = controls.field.leaveScope() }
+      }
       SearchTextField(
         text: query.text,
         completion: query.completion,
@@ -111,12 +114,15 @@ struct SearchFieldContent: View {
         fontSize: FixedFont.searchField.scaledSize(fontScale: fontScale),
         incognito: query.incognito,
         accent: accent,
+        placeholder: query.placeholder,
+        offersScope: query.offeredScope != nil,
         actions: controls.field
       )
       .frame(maxWidth: .infinity)
       .accessibilitySortPriority(2)
       accessories
     }
+    .animation(Motion.fade, value: query.scope)
   }
 
   private var accessoryInk: Color {
@@ -129,6 +135,9 @@ struct SearchFieldContent: View {
 
   private var accessories: some View {
     HStack(spacing: 0) {
+      if let offered = query.offeredScope, query.scope == nil {
+        SearchScopeOffer(scope: offered, incognito: query.incognito) { _ = controls.field.acceptScope() }
+      }
       Group {
         if !query.text.isEmpty {
           Button("Clear Text", systemImage: "xmark.circle.fill", action: controls.clear)
@@ -151,5 +160,6 @@ struct SearchFieldContent: View {
       IncognitoToggle(isOn: query.incognito, showsWord: fontScale <= LargeTextThreshold.hidesVoiceButton, toggle: controls.toggleIncognito)
     }
     .animation(Motion.fade, value: query.text.isEmpty)
+    .animation(Motion.fade, value: query.offeredScope)
   }
 }

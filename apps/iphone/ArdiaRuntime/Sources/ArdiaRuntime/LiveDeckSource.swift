@@ -183,10 +183,34 @@ public final class LiveDeckSource: DeckSource {
 
   public func recentlyClosed(limit: Int = 20) -> [DeckTab] {
     let closed = runtime.client?.tabs.recentlyClosed(limit: UInt32(clamping: max(0, limit))) ?? []
-    return closed.map { Self.tab($0, host: hosts[$0.url] ?? Self.host(of: $0.url)) }
+    return closed.filter { !$0.isPrivate }.map { Self.tab($0, host: hosts[$0.url] ?? Self.host(of: $0.url)) }
   }
 
   public func restoreClosed(id: String) -> Bool {
     finish(run(.restoreArchived(id: id)))
+  }
+
+  @discardableResult
+  public func reopenClosed(ids: [String], selecting: String?) -> Bool {
+    var changed = false
+    let now = wallClockMs()
+    for id in ids {
+      let reopened = try? runtime.changeTabs { try $0.tabs.reopenClosedTab(id: id, nowMs: now) }
+      if let reopened, !reopened.reopenedIds.isEmpty { changed = true }
+    }
+    guard changed else { return false }
+    if let selecting { _ = run(.select(id: selecting)) }
+    return finish(true)
+  }
+
+  public func duplicateTabIDs() -> [String] {
+    runtime.client?.tabs.duplicateTabIds() ?? []
+  }
+
+  public func closeDuplicates() -> [String] {
+    let now = wallClockMs()
+    guard let change = try? runtime.changeTabs({ try $0.tabs.closeDuplicateTabs(nowMs: now) }) else { return [] }
+    _ = finish(true)
+    return change.endedPageIds
   }
 }

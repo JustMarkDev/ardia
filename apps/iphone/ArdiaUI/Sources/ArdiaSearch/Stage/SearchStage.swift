@@ -110,6 +110,9 @@ struct SearchStage: View {
       query.update(text)
       if query.context.currentPage != nil { selectAllToken += 1 }
     }
+    .onChange(of: query.scope) { was, now in
+      if was == nil, now != nil { model.haptics.play(.selection) }
+    }
     .task { await query.start() }
   }
 
@@ -246,12 +249,22 @@ struct SearchStage: View {
   private var fieldControls: SearchFieldControls {
     SearchFieldControls(
       field: SearchFieldActions(
-        change: { text, deletion in query.update(text, isDeletion: deletion) },
+        change: { text, edit in query.update(text, isDeletion: edit == .deleted, isPaste: edit == .pasted) },
         submit: { apply(query.commitTyped()) },
         escape: { close(fromDrag: false) },
         arrow: { up in query.moveHighlight(up: up, rowsBelowField: commandBar) },
         accept: { query.acceptCompletion() },
-        dismissCompletion: { query.dismissCompletion() }
+        dismissCompletion: { query.dismissCompletion() },
+        acceptScope: {
+          guard query.acceptOfferedScope() else { return false }
+          wantsFocus = true
+          return true
+        },
+        leaveScope: {
+          guard query.leaveScope() else { return false }
+          wantsFocus = true
+          return true
+        }
       ),
       clear: {
         query.update("", isDeletion: true)

@@ -142,6 +142,7 @@ struct ArdiaApp: App {
             .environment(\.spaceDirectory, spaces)
             .environment(\.startShelf, LibraryStartShelf(source: library.source))
             .environment(\.startPreferences, startPreferences)
+            .environment(\.tabCleanup, deck.deck)
             .environment(\.duoPageEdge, duoPageEdge)
             .readsScreenLayout(forced: BuildFlags.isTestBuild ? DuoCanvas.mode(defaults: .standard) : nil)
             .modifier(VisibleTabEntity(model: model))

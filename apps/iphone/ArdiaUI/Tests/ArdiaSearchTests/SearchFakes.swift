@@ -55,15 +55,20 @@ nonisolated final class FakeOmnibox: OmniboxServices {
   let completionFor: @Sendable (String) -> String
   let ignoresCancellation: Bool
   let warm: Bool
+  let keywordScopes: [String: OmniboxScope]
+  let offeredScopes: [String: OmniboxScope]
 
   init(
     remote: Bool = true, idle: OmniboxIdle = .empty, ignoresCancellation: Bool = false, warm: Bool = false,
+    keywordScopes: [String: OmniboxScope] = [:], offeredScopes: [String: OmniboxScope] = [:],
     completion: @escaping @Sendable (String) -> String = { _ in "" }
   ) {
     remoteSuggestionsEnabled = remote
     idleValue = idle
     self.ignoresCancellation = ignoresCancellation
     self.warm = warm
+    self.keywordScopes = keywordScopes
+    self.offeredScopes = offeredScopes
     completionFor = completion
   }
 
@@ -146,6 +151,21 @@ nonisolated final class FakeOmnibox: OmniboxServices {
 
   func forgetSearch(_ query: String) async throws(CoreError) {
     state.withLock { $0.forgotten.append(query) }
+  }
+
+  func keywordScope(_ text: String) -> OmniboxScope? {
+    keywordScopes[text.trimmingCharacters(in: .whitespaces).lowercased()]
+  }
+
+  func offeredScope(typed: String, completion: String) -> OmniboxScope? {
+    let trimmed = typed.trimmingCharacters(in: .whitespaces)
+    guard !trimmed.isEmpty, !trimmed.contains(" ") else { return nil }
+    return offeredScopes[(typed + completion).lowercased()] ?? offeredScopes[trimmed.lowercased()]
+  }
+
+  func scopedSearchURL(_ scope: OmniboxScope, query: String) -> String? {
+    guard scope.url.contains("%s") else { return nil }
+    return scope.url.replacingOccurrences(of: "%s", with: query.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")
   }
 }
 

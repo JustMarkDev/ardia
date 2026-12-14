@@ -120,4 +120,71 @@ public nonisolated final class LiveOmnibox: OmniboxServices, SpaceIdleSource {
       throw CoreMapping.error(folding: error)
     }
   }
+
+  public func siteSearches() -> [OmniboxSiteSearch] {
+    runtime.client?.omnibox.siteSearches().map(Self.siteSearch) ?? []
+  }
+
+  public func saveSiteSearch(id: String?, name: String, keyword: String, url: String, brandColor: String) throws(ArdiaShell.CoreError) -> OmniboxSiteSearchSave {
+    guard let client = runtime.client else { throw .closed }
+    do {
+      switch try client.omnibox.saveSiteSearch(id: id, name: name, keyword: keyword, url: url, brandColor: brandColor) {
+      case .saved(let search): return .saved(Self.siteSearch(search))
+      case .refused(let message): return .refused(message)
+      }
+    } catch {
+      throw CoreMapping.error(folding: error)
+    }
+  }
+
+  public func removeSiteSearch(id: String) throws(ArdiaShell.CoreError) -> Bool {
+    guard let client = runtime.client else { throw .closed }
+    do {
+      return try client.omnibox.removeSiteSearch(id: id)
+    } catch {
+      throw CoreMapping.error(folding: error)
+    }
+  }
+
+  public func keywordScope(_ text: String) -> OmniboxScope? {
+    runtime.client?.omnibox.keywordSearchScope(text: text).map(Self.scope)
+  }
+
+  public func offeredScope(typed: String, completion: String) -> OmniboxScope? {
+    runtime.client?.omnibox.offeredSearchScope(typed: typed, completion: completion).map(Self.scope)
+  }
+
+  public func scopedSearchURL(_ scope: OmniboxScope, query: String) -> String? {
+    runtime.client?.omnibox.scopedSearchUrl(scope: Self.mobileScope(scope), query: query)
+  }
+
+  nonisolated static func siteSearch(_ info: SiteSearchInfo) -> OmniboxSiteSearch {
+    OmniboxSiteSearch(id: info.id, name: info.name, keyword: info.keyword, url: info.url, host: info.host, brandColor: info.brandColor)
+  }
+
+  nonisolated static func scope(_ info: SearchScopeInfo) -> OmniboxScope {
+    let kind: OmniboxScopeKind =
+      switch info.kind {
+      case .engine: .engine
+      case .site: .site
+      case .history: .history
+      case .provider: .provider
+      }
+    return OmniboxScope(
+      kind: kind, name: info.name, host: info.host, url: info.url, engineId: info.engineId, customSiteId: info.customSiteId,
+      brandColor: info.brandColor)
+  }
+
+  nonisolated static func mobileScope(_ scope: OmniboxScope) -> SearchScopeInfo {
+    let kind: SearchScopeKind =
+      switch scope.kind {
+      case .engine: .engine
+      case .site: .site
+      case .history: .history
+      case .provider: .provider
+      }
+    return SearchScopeInfo(
+      kind: kind, name: scope.name, host: scope.host, url: scope.url, engineId: scope.engineId, customSiteId: scope.customSiteId,
+      brandColor: scope.brandColor)
+  }
 }
