@@ -69,7 +69,7 @@ public struct BrowsingRoot: View {
     .onChange(of: model.shell.surface) { _, surface in
       if surface != .browsing { frozenOrder = nil }
     }
-    .onChange(of: mediaPreferences.miniPlayer && session.mediaTab?.state.media != nil, initial: true) { _, showing in
+    .onChange(of: miniPlayerTab != nil, initial: true) { _, showing in
       if model.isMiniPlayerShowing != showing { model.isMiniPlayerShowing = showing }
     }
     .task { await runLaunchScript() }
@@ -219,7 +219,7 @@ public struct BrowsingRoot: View {
 
   @ViewBuilder
   private func miniPlayer(geometry: BarGeometry, presentation: BarPresentation, barPage: PageState) -> some View {
-    if mediaPreferences.miniPlayer, let playing = session.mediaTab, let media = playing.state.media, presentation != .hidden, model.shell.search == nil {
+    if let playing = miniPlayerTab, let media = playing.state.media, presentation != .hidden {
       let scheme = playing.isPrivate ? .dark : barScheme(barPage)
       let fold = presentation == .folded ? 1.0 : 0.0
       let goTo = { if playing.id != model.selectedTab?.id { model.selectTab(id: playing.id) } else { playing.expandBar() } }
@@ -237,8 +237,22 @@ public struct BrowsingRoot: View {
     }
   }
 
+  private var miniPlayerTab: WebTab? {
+    guard mediaPreferences.miniPlayer else { return nil }
+    let viewingPrivate = model.selectedTab?.isPrivate ?? false
+    guard let playing = session.mediaTab(isPrivate: viewingPrivate), playing.state.media != nil else { return nil }
+    let shows = MiniPlayerRules.shows(
+      mediaTabID: playing.id,
+      mediaIsPrivate: playing.isPrivate,
+      selectedID: model.selectedTab?.id,
+      viewingPrivate: viewingPrivate,
+      covered: model.shell.search != nil || model.shell.sheet != nil
+    )
+    return shows ? playing : nil
+  }
+
   private func miniPlayerState(presentation: BarPresentation) -> MiniPlayerState {
-    guard mediaPreferences.miniPlayer, session.mediaTab?.state.media != nil, presentation != .hidden, model.shell.search == nil else { return .hidden }
+    guard miniPlayerTab != nil, presentation != .hidden else { return .hidden }
     return presentation == .folded ? .beside : .card
   }
 

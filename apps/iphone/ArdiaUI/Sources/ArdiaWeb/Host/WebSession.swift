@@ -297,6 +297,13 @@ public final class WebSession {
       ?? shown.max { $0.lastShown < $1.lastShown }
   }
 
+  public func mediaTab(isPrivate: Bool) -> WebTab? {
+    _ = mediaRevision
+    let shown = tabs.values.filter { $0.isPrivate == isPrivate && $0.state.media != nil && !$0.state.isMiniPlayerDismissed }
+    return shown.filter { $0.state.media?.state == .playing }.max { $0.lastShown < $1.lastShown }
+      ?? shown.max { $0.lastShown < $1.lastShown }
+  }
+
   var playingTab: WebTab? {
     tabs.values.filter { !$0.isPrivate && $0.state.media?.state == .playing }.max { $0.lastShown < $1.lastShown }
   }
