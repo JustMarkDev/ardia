@@ -336,7 +336,6 @@ public final class WebTab: NSObject {
     view.scrollView.contentInsetAdjustmentBehavior = .never
     view.scrollView.topEdgeEffect.isHidden = true
     view.scrollView.bottomEdgeEffect.isHidden = true
-    view.isOpaque = false
     view.backgroundColor = .systemBackground
     #if DEBUG
     view.isInspectable = session.isInspectable
