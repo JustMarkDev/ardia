@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,12 +81,21 @@ object SharePalette {
     val rowPressed = adaptive(Color.Black.copy(alpha = 0.05f), Color.White.copy(alpha = 0.08f))
 }
 
+object ShareWords {
+    const val LINKS = "Links in This Text"
+    const val PHONE_SPACE = "Add to a Space on This Phone"
+    const val MAC_SPACE = "Space on Your Mac"
+}
+
 object ShareTags {
     const val CARD = "share.card"
     const val OPEN = "share.open"
     const val CLOSE = "share.close"
     const val TARGET = "share.target"
     const val DONE = "share.done"
+    const val LINK = "share.link"
+    const val PHONE_SPACE = "share.phoneSpace"
+    const val MAC_SPACE = "share.macSpace"
 }
 
 @Composable
@@ -180,6 +190,7 @@ private fun ShareHeader(model: ShareSheetModel) {
 @Composable
 private fun ShareActions(model: ShareSheetModel) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.medium)) {
+        if (model.links.isNotEmpty()) ShareLinkPicker(model)
         ShareGroup {
             ShareRow(
                 title = stringResource(if (model.opensPage) R.string.share_open_in_ardia else R.string.share_search_in_ardia),
@@ -187,17 +198,33 @@ private fun ShareActions(model: ShareSheetModel) {
                 modifier = Modifier.testTag(ShareTags.OPEN),
                 onClick = model::openInArdia,
             )
+            if (model.phoneSpaces.isNotEmpty()) {
+                HorizontalDivider(Modifier.padding(start = ShareRowLayout.dividerInset))
+                SharePicker(
+                    title = ShareWords.PHONE_SPACE,
+                    icon = ArdiaSymbols.iphone,
+                    tag = ShareTags.PHONE_SPACE,
+                    choices = model.phoneSpaces.map { it.id to it.name },
+                    choose = model::addToPhoneSpace,
+                )
+            }
         }
-        if (model.shareSpaces.size > 1) ShareSpacePicker(model)
         val targets = model.sendTargets
         if (targets.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.tight)) {
-                Text(
-                    stringResource(if (model.sendsOnlyToMacs) R.string.share_send_to_your_mac else R.string.share_send_to_your_devices),
-                    style = ArdiaType.footnote.semibold,
-                    color = BrowsePalette.foregroundSecondary.current,
-                    modifier = Modifier.padding(start = Spacing.page).semantics { heading() },
-                )
+                ShareHeading(stringResource(if (model.sendsOnlyToMacs) R.string.share_send_to_your_mac else R.string.share_send_to_your_devices))
+                if (model.shareSpaces.size > 1) {
+                    ShareGroup {
+                        SharePicker(
+                            title = stringResource(R.string.share_space, model.selectedSpaceName.orEmpty()),
+                            icon = ArdiaSymbols.squareStack,
+                            tag = ShareTags.MAC_SPACE,
+                            choices = model.shareSpaces.map { it.id to it.name },
+                            selected = model.selectedSpaceId,
+                            choose = model::selectSpace,
+                        )
+                    }
+                }
                 ShareGroup {
                     targets.forEachIndexed { index, device ->
                         if (index > 0) HorizontalDivider(Modifier.padding(start = ShareRowLayout.dividerInset))
@@ -217,24 +244,59 @@ private fun ShareActions(model: ShareSheetModel) {
 }
 
 @Composable
-private fun ShareSpacePicker(model: ShareSheetModel) {
-    var expanded by remember { mutableStateOf(false) }
-    val selected = model.shareSpaces.firstOrNull { it.id == model.selectedSpaceId }
-    Box {
+private fun ShareHeading(text: String) {
+    Text(
+        text,
+        style = ArdiaType.footnote.semibold,
+        color = BrowsePalette.foregroundSecondary.current,
+        modifier = Modifier.padding(start = Spacing.page).semantics { heading() },
+    )
+}
+
+@Composable
+private fun ShareLinkPicker(model: ShareSheetModel) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.tight)) {
+        ShareHeading(ShareWords.LINKS)
         ShareGroup {
-            ShareRow(
-                title = stringResource(R.string.share_space, selected?.name.orEmpty()),
-                icon = ArdiaSymbols.chevronDown,
-            ) { expanded = true }
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            model.shareSpaces.forEach { space ->
-                DropdownMenuItem(text = { Text(space.name) }, onClick = {
-                    model.selectSpace(space.id)
-                    expanded = false
-                })
+            model.links.forEachIndexed { index, link ->
+                if (index > 0) HorizontalDivider(Modifier.padding(start = ShareRowLayout.dividerInset))
+                val chosen = link == model.page.url
+                ShareRow(
+                    title = ShareLinks.shown(link),
+                    icon = if (chosen) ArdiaSymbols.checkmark else ArdiaSymbols.link,
+                    modifier = Modifier.testTag(ShareTags.LINK).semantics { selected = chosen },
+                ) { model.chooseLink(link) }
             }
         }
+    }
+}
+
+@Composable
+private fun SharePicker(title: String, icon: ImageVector, tag: String, choices: List<Pair<String, String>>, selected: String? = null, choose: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        ShareRow(title = title, icon = icon, modifier = Modifier.testTag(tag)) { expanded = true }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            choices.forEach { (id, name) ->
+                DropdownMenuItem(
+                    text = { Text(name) },
+                    trailingIcon = if (id == selected) ({ Icon(ArdiaSymbols.checkmark, contentDescription = null, modifier = Modifier.size(15.dp)) }) else null,
+                    onClick = {
+                        expanded = false
+                        choose(id)
+                    },
+                )
+            }
+        }
+    }
+}
+
+object ShareLinks {
+    private const val LONGEST_SHOWN = 80
+
+    fun shown(link: String): String {
+        val bare = link.substringAfter("://").removePrefix("www.").trimEnd('/')
+        return if (bare.length <= LONGEST_SHOWN) bare else bare.take(LONGEST_SHOWN - 1) + "\u2026"
     }
 }
 

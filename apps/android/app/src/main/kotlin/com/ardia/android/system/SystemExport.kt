@@ -62,6 +62,7 @@ object SystemSnapshots {
             color = colorChoice ?: profile.color,
             selectedSpaceId = profile.syncId,
             shareSpaces = shareSpaces,
+            phoneSpaces = view.profiles.asSequence().map { SystemPhoneSpace(it.syncId, it.name) }.take(SHARE_SPACE_LIMIT).toList(),
         )
     }
 }

@@ -1,6 +1,8 @@
 package com.ardia.android.system
 
+import com.ardia.android.browse.NightShadeController
 import com.ardia.android.core.CoreStore
+import com.ardia.browser.NightShadeMode
 import com.ardia.browser.SitePreferences
 import com.ardia.mobile.SettingKey
 import com.ardia.mobile.SettingValue
@@ -21,4 +23,6 @@ object AppLinks {
 
 class AppLinkPreferences(private val store: CoreStore) : SitePreferences by SitePreferences.Defaults {
     override fun opensLinksInApps(host: String?, isPrivate: Boolean): Boolean = AppLinks.opensInApps(store)
+
+    override fun nightShade(host: String?, isPrivate: Boolean): NightShadeMode = NightShadeController.of(store).mode(host, isPrivate)
 }

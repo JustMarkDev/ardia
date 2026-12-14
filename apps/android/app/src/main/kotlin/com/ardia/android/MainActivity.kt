@@ -12,17 +12,22 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.SearchOrigin
+import com.ardia.android.share.PhoneSpaces
 import com.ardia.android.system.IncomingLinks
 import com.ardia.android.system.LinkAction
 import com.ardia.android.system.LinkState
 import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.appmodel.SystemLink
 import com.ardia.android.ui.AppRoot
+import com.ardia.android.ui.ElementZapLayer
 import com.ardia.android.update.AppUpdates
 import com.ardia.browser.PageMediaFloat
 import com.ardia.browser.PageRequest
@@ -62,7 +67,12 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) app.pendingIntent.value = intent
         NativePictureInPicture.created(this)
         AppUpdates.noteLaunchIntent(this, intent)
-        setContent { AppRoot(app, ::chooseFor) }
+        setContent {
+            Box(Modifier.fillMaxSize()) {
+                AppRoot(app, ::chooseFor)
+                ElementZapLayer(app)
+            }
+        }
         AppIcons.markTask(this)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -176,7 +186,8 @@ class MainActivity : ComponentActivity() {
             incognitoShown = ready.incognito.value,
             isOpenTab = { id -> ready.tab(id)?.isPrivate == false },
         )
-        perform(ready, IncomingLinks.actionFor(link, source, state))
+        val space = if (signed) intent.getStringExtra(IncomingLinks.SPACE_EXTRA) else null
+        perform(ready, IncomingLinks.actionFor(link, source, state, space))
     }
 
     private fun dismissCovers(ready: Browser) {
@@ -191,7 +202,9 @@ class MainActivity : ComponentActivity() {
                 val checked = runCatching { validateExternalUrl(action.url, action.source.urlSource) }.getOrNull() ?: return
                 dismissCovers(ready)
                 ready.cancelSearch()
-                if (action.source.fromAnotherApp) {
+                if (action.spaceId != null && PhoneSpaces.open(ready, checked.url, action.spaceId)) {
+                    ready.setIncognito(false)
+                } else if (action.source.fromAnotherApp) {
                     ready.openFromApp(checked.url)
                 } else {
                     ready.setIncognito(false)
