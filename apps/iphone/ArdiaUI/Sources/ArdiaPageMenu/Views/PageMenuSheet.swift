@@ -7,6 +7,7 @@ import UIKit
 struct PageMenuSheet: View {
   let source: any PageMenuSource
   @Environment(AppModel.self) private var model
+  @Environment(\.screenLayout) private var layout
   @State private var height: CGFloat? = PageMenuHeight.last
   @State private var detent: PresentationDetent
   @State private var pending: PageMenuAction?
@@ -31,6 +32,7 @@ struct PageMenuSheet: View {
       } message: {
         Text("Google will see this page’s address.")
       }
+      .task { await source.refresh() }
       .onDisappear {
         feedbackTask?.cancel()
         if let pending { source.perform(pending) }
@@ -65,7 +67,7 @@ struct PageMenuSheet: View {
   }
 
   private func menu(_ facts: PageMenuFacts) -> some View {
-    let groups = PageMenuLayout.groups(for: facts)
+    let groups = PageMenuLayout.groups(for: PageMenuLayout.fitting(facts, isDuo: layout.isDuo))
     return VStack(spacing: PageMenuLayout.spacing) {
       NavCapsule(facts: facts, feedback: feedback, run: run)
       PageMenuTiles(isEnabled: facts.isWebPage, isPrivate: facts.isPrivate, run: tile)
@@ -99,6 +101,9 @@ struct PageMenuSheet: View {
         return
       }
       show(PageMenuLayout.pinFeedback(wasPinned: PageMenuLayout.isPinned(facts)))
+    }
+    if case .toggleReadingList = action, let facts = source.facts {
+      show(PageMenuLayout.readingListFeedback(wasSaved: PageMenuLayout.isSavedForLater(facts)))
     }
     guard PageMenuLayout.closesMenu(action) else {
       source.perform(action)

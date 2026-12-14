@@ -13,6 +13,9 @@ nonisolated public enum PageMenuRow: Hashable, Sendable {
   case siteSettings
   case openInApp
   case openInDefaultBrowser
+  case readingList(isSaved: Bool)
+  case hideDistractingItems
+  case showHiddenItems(count: Int)
 
   public var title: String {
     switch self {
@@ -27,6 +30,9 @@ nonisolated public enum PageMenuRow: Hashable, Sendable {
     case .siteSettings: String(localized: "Site Settings")
     case .openInApp: String(localized: "Open in App")
     case .openInDefaultBrowser: String(localized: "Open in Default Browser")
+    case .readingList(let isSaved): isSaved ? String(localized: "Remove from Reading List") : String(localized: "Add to Reading List")
+    case .hideDistractingItems: String(localized: "Hide Distracting Items")
+    case .showHiddenItems(let count): String(localized: "Show Hidden Items (\(count))")
     }
   }
 
@@ -42,6 +48,9 @@ nonisolated public enum PageMenuRow: Hashable, Sendable {
     case .siteSettings: "gearshape"
     case .openInApp: "arrow.up.forward.app"
     case .openInDefaultBrowser: "arrow.up.forward.app.fill"
+    case .readingList(let isSaved): isSaved ? "eyeglasses.slash" : "eyeglasses"
+    case .hideDistractingItems: "eye.slash"
+    case .showHiddenItems: "eye"
     }
   }
 }

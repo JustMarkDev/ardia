@@ -37,6 +37,9 @@ public final class PageState {
   public internal(set) var saveOffer: SaveOffer?
   public internal(set) var summary: SummaryPhase?
   public internal(set) var app: PageApp?
+  public internal(set) var zap: ElementZapSession?
+  public internal(set) var hiddenSelectors: [String] = []
+  var hiddenSelectorsHost: String?
 
   public init(tabID: String, isPrivate: Bool, url: URL? = nil, title: String = "") {
     self.tabID = tabID
@@ -62,6 +65,10 @@ public final class PageState {
     guard failure == nil else { return nil }
     return tone ?? backgroundColor.map { PageTone.of(red: $0.red, green: $0.green, blue: $0.blue) }
   }
+
+  public var isZapping: Bool { zap != nil }
+  public var hiddenCount: Int { hiddenSelectors.count }
+  public var canHideItems: Bool { failure == nil && hasPainted && shareableURL != nil }
 
   public var shownSecurity: PageSecurity { failure == nil ? security : .notSecure }
 

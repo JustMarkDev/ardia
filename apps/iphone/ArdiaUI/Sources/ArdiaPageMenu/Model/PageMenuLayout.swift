@@ -55,11 +55,21 @@ nonisolated public enum PageMenuLayout {
         rows.append(.sendToDevices(devices))
       }
     }
+    if !facts.isPrivate, case .offered(let isSaved) = facts.readingList { rows.append(.readingList(isSaved: isSaved)) }
     if facts.translateOffered { rows.append(.translate(language: facts.translateLanguage)) }
     if facts.canPrint, !facts.shareOffersPrint { rows.append(.print) }
     if !facts.isPrivate, !facts.isLoading, facts.canAddToHomeScreen { rows.append(.addToHomeScreen) }
+    if facts.canHideItems { rows.append(.hideDistractingItems) }
+    if facts.hiddenItemCount > 0 { rows.append(.showHiddenItems(count: facts.hiddenItemCount)) }
     rows.append(.siteSettings)
     return [rows]
+  }
+
+  public static func fitting(_ facts: PageMenuFacts, isDuo: Bool) -> PageMenuFacts {
+    guard isDuo else { return facts }
+    var fitted = facts
+    fitted.canHideItems = false
+    return fitted
   }
 
   public static func showsPin(_ facts: PageMenuFacts) -> Bool {
@@ -77,16 +87,19 @@ nonisolated public enum PageMenuLayout {
 
   public static func closesMenu(_ action: PageMenuAction) -> Bool {
     switch action {
-    case .stop, .copyLink, .togglePin, .setNightShade, .setZoom, .revoke: false
+    case .stop, .copyLink, .togglePin, .setNightShade, .setZoom, .revoke, .toggleReadingList: false
     case .back, .forward, .reload, .editAddress, .reader, .find, .share, .summarize, .send, .setBlockers, .fillPassword,
-      .translate, .print, .addToHomeScreen, .openInApp, .openInDefaultBrowser, .setDesktopSite, .allSiteSettings:
+      .translate, .print, .addToHomeScreen, .openInApp, .openInDefaultBrowser, .setDesktopSite, .allSiteSettings,
+      .hideDistractingItems, .showHiddenItems:
       true
     }
   }
 
   public static func runsAfterDismissal(_ action: PageMenuAction) -> Bool {
     switch action {
-    case .reader, .find, .share, .print, .summarize, .fillPassword, .editAddress, .allSiteSettings, .addToHomeScreen: true
+    case .reader, .find, .share, .print, .summarize, .fillPassword, .editAddress, .allSiteSettings, .addToHomeScreen,
+      .hideDistractingItems:
+      true
     default: false
     }
   }
@@ -109,6 +122,15 @@ nonisolated public enum PageMenuLayout {
 
   public static func pinFeedback(wasPinned: Bool) -> String {
     wasPinned ? String(localized: "Already Pinned to Mac") : String(localized: "Pinned to Mac")
+  }
+
+  public static func readingListFeedback(wasSaved: Bool) -> String {
+    wasSaved ? String(localized: "Removed from Reading List") : String(localized: "Saved to Reading List")
+  }
+
+  public static func isSavedForLater(_ facts: PageMenuFacts) -> Bool {
+    if case .offered(let isSaved) = facts.readingList { return isSaved }
+    return false
   }
 
   public static func pinNeedsSync(_ facts: PageMenuFacts) -> Bool {

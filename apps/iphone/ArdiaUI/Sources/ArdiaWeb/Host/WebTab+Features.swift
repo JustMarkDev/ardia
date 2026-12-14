@@ -29,7 +29,9 @@ extension WebTab {
       canZoomOut: canAct && zoom.canZoomOut,
       isDesktopSite: state.isDesktopSite,
       canPrint: canAct && state.hasPainted,
-      canSummarize: state.isReadable && (session?.summarizer != nil)
+      canSummarize: state.isReadable && (session?.summarizer != nil),
+      canHideItems: canAct && state.canHideItems,
+      hiddenItemCount: state.hiddenCount
     )
   }
 

@@ -21,6 +21,9 @@ public final class DemoPageMenuSource: PageMenuSource {
     case .setZoom(let percent): next.site.zoomPercent = percent
     case .setDesktopSite(let on): next.site.desktopSite = on
     case .revoke(let kind): next.site.permissions.removeAll { $0 == kind }
+    case .toggleReadingList:
+      if case .offered(let isSaved) = next.readingList { next.readingList = .offered(isSaved: !isSaved) }
+    case .showHiddenItems: next.hiddenItemCount = 0
     case .togglePin:
       if case .paired(let devices, _) = next.sync { next.sync = .paired(devices: devices, isPinned: true) }
     default: break
@@ -58,6 +61,9 @@ public final class DemoPageMenuSource: PageMenuSource {
       facts.offersDefaultBrowser = true
       facts.blockedCount = 14
       facts.translateLanguage = "English"
+      facts.canHideItems = true
+      facts.hiddenItemCount = 3
+      facts.readingList = .offered(isSaved: false)
     case "start":
       facts = PageMenuFacts(url: "", title: "Start Page", isWebPage: false, sync: .notPaired, site: SiteFacts(host: ""))
     default: break

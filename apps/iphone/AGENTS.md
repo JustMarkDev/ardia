@@ -188,6 +188,15 @@ UI
   scene-phase change races iOS (cancelled and paused, or a stuck mode with no window; #4845, #9637). Don't retry
   that. With Keep Playing off, leaving spares full-screen videos and pauses whatever hasn't floated 1.5 s later
   (`MediaDeparture`).
+- Hide Distracting Items (#8667) runs `ElementZapScript` in its own content world. The page reports the tapped
+  element's selector chain up to the child of `body`; Swift owns the Wider/Narrower ladder, the undo stack and
+  persistence (`HiddenElementStore`, backed by the core's `hidden_elements` table). Selectors are ASCII, at most 512
+  bytes and never contain braces, `;`, `<`, `>`, a backslash, a backtick, `@` or comment markers (`ElementZapSelector`, matching
+  `ardia-mobile-store`). Hiding injects one `<style>`; when page CSP drops it, matches get an important inline
+  `display: none` and `data-ardia-zapped`. Private tabs apply saved rules but never write or clear them. Duo layouts
+  leave the row out until the Duo surfaces host the zap bar. Hide, Undo and Show Hidden Items write through one serial
+  chain per tab (`zapWrites`); the navigation read waits for it and rereads when an edit lands meanwhile, and a failed
+  read (`nil`) keeps the current selectors.
 
 Security (every external input is untrusted)
 - Every URL from typing, pasting, links, intents, widgets, extensions or sync goes through `validate_external_url`
@@ -250,7 +259,8 @@ always the replacement identity.
   reader, zoom, desktop site, print, summarize) plus `pageInfo`. `WebTab` implements it.
 - `TabSnapshotProviding` (`TabSnapshots.swift`): `snapshot(for:)` and a `revision` that bumps on change. Injected as
   `tabSnapshots`. Backed by `TabSnapshotStore` in `Caches/TabSnapshots`. Private snapshots stay in memory.
-- `PageMenuSource` (`ArdiaShell/Contracts`): the page menu's data, implemented by `LivePageMenuSource`.
+- `PageMenuSource` (`ArdiaShell/Contracts`): the page menu's data, implemented by `LivePageMenuSource`. `refresh()`
+  runs when the sheet opens and loads what facts can't read synchronously (Reading List membership).
 
 ## Launch arguments for captures
 

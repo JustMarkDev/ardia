@@ -27,11 +27,14 @@ nonisolated public struct PageInfo: Hashable, Sendable {
   public var isDesktopSite: Bool
   public var canPrint: Bool
   public var canSummarize: Bool
+  public var canHideItems: Bool
+  public var hiddenItemCount: Int
 
   public init(
     tabID: String, url: URL?, title: String, host: String, isPrivate: Bool, isNotSecure: Bool, isLoading: Bool, hasFailed: Bool,
     canGoBack: Bool, canGoForward: Bool, canFind: Bool, shareableURL: URL?, isReaderAvailable: Bool, isReaderShown: Bool,
-    zoomPercent: Int, canZoomIn: Bool, canZoomOut: Bool, isDesktopSite: Bool, canPrint: Bool, canSummarize: Bool
+    zoomPercent: Int, canZoomIn: Bool, canZoomOut: Bool, isDesktopSite: Bool, canPrint: Bool, canSummarize: Bool,
+    canHideItems: Bool = false, hiddenItemCount: Int = 0
   ) {
     self.tabID = tabID
     self.url = url
@@ -53,6 +56,8 @@ nonisolated public struct PageInfo: Hashable, Sendable {
     self.isDesktopSite = isDesktopSite
     self.canPrint = canPrint
     self.canSummarize = canSummarize
+    self.canHideItems = canHideItems
+    self.hiddenItemCount = hiddenItemCount
   }
 }
 
@@ -72,10 +77,15 @@ nonisolated public struct PageInfo: Hashable, Sendable {
   var pageHasApp: Bool { get }
   func openInApp()
   func shareItems(for url: String) -> [Any]
+  func startHidingItems()
+  func showHiddenItems()
 }
 
 extension PageCommands {
   public func shareItems(for url: String) -> [Any] {
     URL(string: url).map { [$0] } ?? []
   }
+
+  public func startHidingItems() {}
+  public func showHiddenItems() {}
 }

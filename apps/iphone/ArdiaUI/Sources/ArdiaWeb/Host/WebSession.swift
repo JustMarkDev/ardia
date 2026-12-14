@@ -30,6 +30,7 @@ public final class WebSession {
   @ObservationIgnored private var privateStore: WKWebsiteDataStore?
   @ObservationIgnored private var nowPlaying: NowPlayingBridge?
   @ObservationIgnored public var loginVault: any LoginVault = UnconnectedLoginVault()
+  @ObservationIgnored public var hiddenElements: any HiddenElementStore = UnconnectedHiddenElementStore()
   @ObservationIgnored public var summarizer: (any PageSummarizing)?
   @ObservationIgnored public var sites: SiteStore?
   @ObservationIgnored public var opensAppLinks: () -> Bool = { false }
@@ -449,5 +450,7 @@ extension WebSession: PageCommands {
   public func summarize() { selected?.summarize() }
   public var pageHasApp: Bool { selected?.pageApp != nil }
   public func openInApp() { selected?.openInApp() }
+  public func startHidingItems() { selected?.startElementZap() }
+  public func showHiddenItems() { selected?.showHiddenItems() }
 }
 #endif
