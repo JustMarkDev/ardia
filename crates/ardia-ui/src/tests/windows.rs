@@ -6,7 +6,7 @@ use ardia_state::profiles::Profile;
 use ardia_state::settings::{Appearance, SelectedTabGlowSetting, Settings};
 use ardia_state::shortcuts::{Platform, ShiftLayer, Shortcut};
 use ardia_state::windows::WindowKind;
-use ardia_state::{Action, BrowserState, ProfilePatch, WindowId};
+use ardia_state::{Action, BrowserState, PageUpdate, ProfilePatch, WindowId};
 use ardia_theme::ProfileColor;
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, Modifiers, MouseButton, MouseDownEvent, Pixels, Point,
@@ -1295,6 +1295,32 @@ fn little_ardias_framed_page_nests_in_the_window_corner(cx: &mut TestAppContext)
     let c = little_ardia_page_corners(cx, 9);
     let all = (c.top_left, c.top_right, c.bottom_left, c.bottom_right);
     assert_eq!(all, (px(7.), px(7.), px(7.), px(7.)));
+}
+
+#[gpui::test]
+fn little_ardia_window_title_follows_its_page(cx: &mut TestAppContext) {
+    let (mut w, little) = open_little(cx, |_| {});
+    let page = w
+        .state()
+        .active_tab(little.as_str())
+        .expect("page")
+        .id
+        .clone();
+    let title = "Picture-in-Picture · ardia";
+    w.dispatch(Action::UpdatePage {
+        tab: page,
+        update: PageUpdate {
+            title: Some(title.into()),
+            ..PageUpdate::default()
+        },
+    });
+    let mut v = VisualTestContext::from_window(w.handle.into(), w.cx);
+    v.run_until_parked();
+    assert_eq!(
+        v.window_title().as_deref(),
+        Some(title),
+        "a Little Ardia window is titled by its page, like a main window"
+    );
 }
 
 #[gpui::test]

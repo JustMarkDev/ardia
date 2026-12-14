@@ -39,6 +39,7 @@ use small_chrome::{
     SMALL_INSET, SmallButton, TRAFFIC_LIGHT_PITCH, buttons_width, page_label, small_button,
 };
 
+pub(crate) const WINDOW_TITLE: &str = "Little Ardia";
 pub const COPIED_FOR: std::time::Duration = std::time::Duration::from_millis(1400);
 pub const LITTLE_ARDIA_TOP_RADIUS: f32 = 6.0;
 
@@ -121,6 +122,7 @@ pub struct LittleArdiaWindowView {
     _store: StoreLink,
     _host_link: crate::host_data::HostLink,
     full_screen_counts: crate::window::page_full_screen::EntryCounts,
+    title: String,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -225,6 +227,7 @@ impl LittleArdiaWindowView {
             _store: store,
             _host_link: host_link,
             full_screen_counts: Default::default(),
+            title: WINDOW_TITLE.to_owned(),
             _subscriptions: subscriptions,
         };
         view.backdrop.aim(
@@ -1388,6 +1391,14 @@ impl LittleArdiaWindowView {
             ..base
         };
         let active = state.active_tab(self.window_id.as_str()).cloned();
+        let title = active
+            .as_ref()
+            .map(|tab| tab.display_title())
+            .unwrap_or_else(|| WINDOW_TITLE.to_owned());
+        if title != self.title {
+            window.set_window_title(&title);
+            self.title = title;
+        }
         self.history_menu
             .close_history_of(active.as_ref().map(|tab| &tab.id));
         let background = self.look.p.card;

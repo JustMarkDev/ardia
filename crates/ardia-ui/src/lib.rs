@@ -147,7 +147,7 @@ pub fn open_little_ardia_window(
     let mut options = window::window_options(window::WindowSpec {
         bounds,
         class: window::WindowClass::Little,
-        title: "Little Ardia",
+        title: little_ardia::WINDOW_TITLE,
         lights: primitives::theme_bridge::traffic_light_origin(
             ardia_theme::layout::lights::LITTLE_ARDIA_CENTER,
         ),
