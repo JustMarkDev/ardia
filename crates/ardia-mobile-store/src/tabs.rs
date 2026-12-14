@@ -172,6 +172,7 @@ pub struct TabsData {
     pub archive: Option<Vec<Tab>>,
     pub archived_count: u64,
     pub spaces: TabSpaces,
+    pub received_keys: std::collections::HashSet<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

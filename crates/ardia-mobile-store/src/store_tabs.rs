@@ -68,6 +68,36 @@ fn clean_patch(patch: TabPatch) -> StoreResult<TabPatch> {
         ..patch
     })
 }
+struct TabsMeta {
+    selected_id: Option<String>,
+    archived_count: u64,
+    can_reopen: bool,
+}
+
+impl TabsMeta {
+    fn from_data(data: &TabsData) -> Self {
+        Self {
+            selected_id: data.selected_id.clone(),
+            archived_count: data.archived_count,
+            can_reopen: !data.undo.is_empty(),
+        }
+    }
+}
+
+fn already_received(data: &TabsData, request: &OpenRequest) -> bool {
+    let Some(received) = &request.received else {
+        return false;
+    };
+    if request.origin != TabOrigin::Sent || request.is_private {
+        return false;
+    }
+    data.received_keys.contains(&received.key)
+        || data
+            .open
+            .iter()
+            .any(|tab| tab.received_key.as_ref() == Some(&received.key))
+}
+
 impl Store {
     fn persist(&self, delta: &Delta) -> StoreResult<()> {
         if delta.put.is_empty() && delta.remove.is_empty() && !delta.clear_archived {
@@ -91,14 +121,15 @@ impl Store {
         })
     }
 
-    fn finish(
+    fn commit_delta(
         &self,
         data: &TabsData,
         delta: Delta,
         opened: Option<Tab>,
         reopened: Vec<String>,
-    ) -> StoreResult<TabsOutcome> {
-        let changed = !delta.is_empty() || opened.is_some();
+        force_changed: bool,
+    ) -> StoreResult<(TabsOutcome, bool)> {
+        let changed = force_changed || !delta.is_empty() || opened.is_some();
         self.persist(&delta)?;
         let revision = if changed {
             self.revision
@@ -107,44 +138,33 @@ impl Store {
         } else {
             self.revision.load(Ordering::Acquire)
         };
+        let meta = TabsMeta::from_data(data);
+        Ok((
+            TabsOutcome {
+                revision,
+                delta,
+                opened,
+                reopened,
+                selected_id: meta.selected_id,
+                archived_count: meta.archived_count,
+                can_reopen: meta.can_reopen,
+            },
+            changed,
+        ))
+    }
+
+    fn emit_if_changed(&self, outcome: TabsOutcome, changed: bool) -> TabsOutcome {
         if changed {
-            self.emit(StoreEvent::TabsChanged { revision });
+            self.emit(StoreEvent::TabsChanged {
+                revision: outcome.revision,
+            });
         }
-        Ok(TabsOutcome {
-            revision,
-            delta,
-            opened,
-            reopened,
-            selected_id: data.selected_id.clone(),
-        })
+        outcome
     }
 
     fn archived_from_db(&self, id: &str) -> StoreResult<Option<Tab>> {
         self.db.writer().flush()?;
         self.db.read(|conn| rows::archived_tab(conn, id))
-    }
-
-    fn already_received(&self, data: &TabsData, request: &OpenRequest) -> StoreResult<bool> {
-        let Some(received) = &request.received else {
-            return Ok(false);
-        };
-        if request.origin != TabOrigin::Sent || request.is_private {
-            return Ok(false);
-        }
-        if data
-            .open
-            .iter()
-            .any(|tab| tab.received_key.as_ref() == Some(&received.key))
-        {
-            return Ok(true);
-        }
-        self.db.read(|conn| {
-            Ok(conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM received_tabs WHERE receipt = ?1)",
-                [&received.key],
-                |row| row.get::<_, bool>(0),
-            )?)
-        })
     }
 
     pub fn apply(&self, action: TabAction, now: i64) -> StoreResult<TabsOutcome> {
@@ -153,7 +173,7 @@ impl Store {
                 check_id(id)?;
                 let cached = self
                     .tabs
-                    .lock()
+                    .read()
                     .archive
                     .iter()
                     .flatten()
@@ -166,76 +186,78 @@ impl Store {
             }
             _ => None,
         };
-        let mut data = self.tabs.lock();
-        let mut delta = Delta::default();
-        let mut opened = None;
-        let mut reopened = Vec::new();
-        match action {
-            TabAction::Open { request } => {
-                let request = clean_request(request)?;
-                if self.already_received(&data, &request)? {
-                    return self.finish(&data, delta, None, reopened);
-                }
-                opened = Some(data.open_tab(&request, now, ids::new_tab_id(), &mut delta));
-            }
-            TabAction::Select { id } => {
-                if let Some(id) = &id {
-                    check_id(id)?;
-                    if !data
-                        .open
-                        .iter()
-                        .chain(data.privates.iter())
-                        .any(|t| &t.id == id)
-                    {
-                        return Err(StoreError::Invalid("tab"));
+        let (outcome, changed) = {
+            let mut data = self.tabs.write();
+            let mut delta = Delta::default();
+            let mut opened = None;
+            let mut reopened = Vec::new();
+            match action {
+                TabAction::Open { request } => {
+                    let request = clean_request(request)?;
+                    if !already_received(&data, &request) {
+                        opened = Some(data.open_tab(&request, now, ids::new_tab_id(), &mut delta));
                     }
                 }
-                data.select(id.as_deref(), now, &mut delta);
-            }
-            TabAction::Update { id, patch } => {
-                check_id(&id)?;
-                data.update(&id, &clean_patch(patch)?, &mut delta);
-            }
-            TabAction::Close { id } => data.close_tab(&id, now, &mut delta),
-            TabAction::Archive { ids, undoable } => {
-                data.archive_tabs(&ids, undoable, now, &mut delta);
-            }
-            TabAction::ClosePrivate { ids } => data.close_private_tabs(&ids, &mut delta),
-            TabAction::CloseAllPrivate => data.close_all_private(&mut delta),
-            TabAction::CloseAll => data.close_all(now, &mut delta),
-            TabAction::ForgetAll => data.forget_all(&mut delta),
-            TabAction::ReopenLastClosed => reopened = data.reopen_last_closed(now, &mut delta),
-            TabAction::RestoreArchived { .. } => {
-                if let Some(tab) = restoring {
-                    let id = tab.id.clone();
-                    if data.restore_archived(tab, now, &mut delta) {
-                        reopened.push(id);
+                TabAction::Select { id } => {
+                    if let Some(id) = &id {
+                        check_id(id)?;
+                        if !data
+                            .open
+                            .iter()
+                            .chain(data.privates.iter())
+                            .any(|t| &t.id == id)
+                        {
+                            return Err(StoreError::Invalid("tab"));
+                        }
+                    }
+                    data.select(id.as_deref(), now, &mut delta);
+                }
+                TabAction::Update { id, patch } => {
+                    check_id(&id)?;
+                    data.update(&id, &clean_patch(patch)?, &mut delta);
+                }
+                TabAction::Close { id } => data.close_tab(&id, now, &mut delta),
+                TabAction::Archive { ids, undoable } => {
+                    data.archive_tabs(&ids, undoable, now, &mut delta);
+                }
+                TabAction::ClosePrivate { ids } => data.close_private_tabs(&ids, &mut delta),
+                TabAction::CloseAllPrivate => data.close_all_private(&mut delta),
+                TabAction::CloseAll => data.close_all(now, &mut delta),
+                TabAction::ForgetAll => data.forget_all(&mut delta),
+                TabAction::ReopenLastClosed => reopened = data.reopen_last_closed(now, &mut delta),
+                TabAction::RestoreArchived { .. } => {
+                    if let Some(tab) = restoring {
+                        let id = tab.id.clone();
+                        if data.restore_archived(tab, now, &mut delta) {
+                            reopened.push(id);
+                        }
                     }
                 }
-            }
-            TabAction::DeleteArchived { ids } => data.delete_archived(&ids, &mut delta),
-            TabAction::ClearArchive => data.clear_archive(&mut delta),
-            TabAction::MoveToSpace { id, space_id } => {
-                if let Some(space) = &space_id {
-                    check_id(space)?;
+                TabAction::DeleteArchived { ids } => data.delete_archived(&ids, &mut delta),
+                TabAction::ClearArchive => data.clear_archive(&mut delta),
+                TabAction::MoveToSpace { id, space_id } => {
+                    if let Some(space) = &space_id {
+                        check_id(space)?;
+                    }
+                    data.move_to_space(&id, space_id, &mut delta);
                 }
-                data.move_to_space(&id, space_id, &mut delta);
-            }
-            TabAction::MoveTabsToSpace { ids, space_id } => {
-                if let Some(space) = &space_id {
-                    check_id(space)?;
+                TabAction::MoveTabsToSpace { ids, space_id } => {
+                    if let Some(space) = &space_id {
+                        check_id(space)?;
+                    }
+                    if ids.len() > tabs::MOST_MOVED_TABS {
+                        return Err(StoreError::Invalid("tab ids"));
+                    }
+                    data.move_tabs_to_space(&ids, space_id.as_ref(), &mut delta);
                 }
-                if ids.len() > tabs::MOST_MOVED_TABS {
-                    return Err(StoreError::Invalid("tab ids"));
+                TabAction::Move { id, before } => data.move_tab(&id, before.as_deref(), &mut delta),
+                TabAction::RunAutoArchive { interval } => {
+                    data.run_auto_archive(interval, now, &mut delta);
                 }
-                data.move_tabs_to_space(&ids, space_id.as_ref(), &mut delta);
             }
-            TabAction::Move { id, before } => data.move_tab(&id, before.as_deref(), &mut delta),
-            TabAction::RunAutoArchive { interval } => {
-                data.run_auto_archive(interval, now, &mut delta);
-            }
-        }
-        self.finish(&data, delta, opened, reopened)
+            self.commit_delta(&data, delta, opened, reopened, false)?
+        };
+        Ok(self.emit_if_changed(outcome, changed))
     }
 
     pub fn commit_navigation(
@@ -252,7 +274,7 @@ impl Store {
             ..commit
         };
         let (outcome, tab_changed, tab) = {
-            let mut data = self.tabs.lock();
+            let mut data = self.tabs.write();
             let Some(tab) = data
                 .open
                 .iter()
@@ -270,50 +292,57 @@ impl Store {
             };
             let mut delta = Delta::default();
             let changed = data.update(&commit.tab_id, &patch, &mut delta);
-            let mut outcome = self.finish(&data, delta, None, Vec::new())?;
-            if changed && outcome.delta.is_empty() {
-                outcome.revision = self
-                    .revision
-                    .fetch_add(1, Ordering::AcqRel)
-                    .saturating_add(1);
-                self.emit(StoreEvent::TabsChanged {
-                    revision: outcome.revision,
-                });
-            }
+            let (outcome, _) = self.commit_delta(&data, delta, None, Vec::new(), changed)?;
             (outcome, changed, tab)
         };
-        let mut commits = self.commits.lock();
-        let keeps_history = !tab.is_private && history::keeps_url(&commit.url);
-        let visit_id = match commits.step(&commit, keeps_history) {
-            navigation::VisitStep::Record => self
-                .record_visit(&history::VisitInput {
-                    url: commit.url.clone(),
-                    title: commit.title.clone(),
-                    transition: commit.transition,
-                    space_id: tab.space_id,
-                    visited_ms: commit.committed_ms,
-                    is_private: false,
-                })?
-                .map(|visit| visit.id),
-            navigation::VisitStep::Amend { id, url, title } => {
-                self.amend_visit(
-                    id,
-                    url.then(|| commit.url.clone()),
-                    title.then(|| commit.title.clone()),
-                )?;
-                Some(id)
-            }
-            navigation::VisitStep::Nothing => None,
+        let outcome = self.emit_if_changed(outcome, tab_changed);
+        let (visit_id, history_change, needs_prune) = {
+            let mut commits = self.commits.lock();
+            let keeps_history = !tab.is_private && history::keeps_url(&commit.url);
+            let (visit, history_change) = match commits.step(&commit, keeps_history) {
+                navigation::VisitStep::Record => {
+                    match self.record_visit_deferred(&history::VisitInput {
+                        url: commit.url.clone(),
+                        title: commit.title.clone(),
+                        transition: commit.transition,
+                        space_id: tab.space_id,
+                        visited_ms: commit.committed_ms,
+                        is_private: false,
+                    })? {
+                        Some((visit, change)) => (Some(visit), Some(change)),
+                        None => (None, None),
+                    }
+                }
+                navigation::VisitStep::Amend { visit, url, title } => {
+                    let (updated, change) = self.amend_visit_deferred(
+                        visit,
+                        url.then_some(commit.url.as_str()),
+                        title.then_some(commit.title.as_str()),
+                    )?;
+                    (Some(updated), change)
+                }
+                navigation::VisitStep::Nothing => (None, None),
+            };
+            let needs_prune = commits.remember(&commit, visit);
+            let visit_id = commits
+                .get(&commit.tab_id)
+                .and_then(navigation::Committed::visit_id);
+            (visit_id, history_change, needs_prune)
         };
-        commits.remember(&commit, visit_id, || {
-            let data = self.tabs.lock();
-            data.open
-                .iter()
-                .chain(data.privates.iter())
-                .map(|t| t.id.clone())
-                .collect()
-        });
-        let visit_id = commits.get(&commit.tab_id).and_then(|c| c.visit_id);
+        if let Some(change) = history_change {
+            self.emit(StoreEvent::HistoryChanged { change });
+        }
+        if needs_prune {
+            self.with_tabs(|data| {
+                let live: HashSet<String> = data
+                    .open
+                    .iter()
+                    .chain(data.privates.iter())
+                    .map(|t| t.id.clone())
+                    .collect();
+                self.commits.lock().prune(&live);
+            });
+        }
         Ok(navigation::NavigationOutcome {
             revision: outcome.revision,
             tab_changed,
@@ -342,8 +371,7 @@ impl Store {
         {
             check_id(id)?;
         }
-        let mut data = self.tabs.lock();
-        if data.set_spaces(spaces) {
+        if self.tabs.write().set_spaces(spaces) {
             let revision = self
                 .revision
                 .fetch_add(1, Ordering::AcqRel)
@@ -361,7 +389,7 @@ impl Store {
 
     #[must_use]
     pub fn snapshot(&self) -> TabsSnapshot {
-        let data = self.tabs.lock();
+        let data = self.tabs.read();
         TabsSnapshot {
             revision: self.revision.load(Ordering::Acquire),
             open: data.open.clone(),
@@ -375,12 +403,12 @@ impl Store {
 
     #[must_use]
     pub fn spaces(&self) -> TabSpaces {
-        self.tabs.lock().spaces.clone()
+        self.tabs.read().spaces.clone()
     }
 
     #[must_use]
     pub fn deck_order(&self) -> Vec<Tab> {
-        self.tabs.lock().deck_order()
+        self.tabs.read().deck_order()
     }
 
     pub fn receive_tabs(&self, incoming: &[IncomingTab], now: i64) -> StoreResult<TabsOutcome> {
@@ -402,12 +430,15 @@ impl Store {
         let known = self
             .db
             .read(|conn| rows::known_received_keys(conn, &keys))?;
-        let mut data = self.tabs.lock();
-        let mut delta = Delta::default();
-        let mut make_id = ids::new_tab_id;
-        let opened = data.receive_tabs(&incoming, &known, now, &mut make_id, &mut delta);
-        let reopened = opened.into_iter().map(|t| t.id).collect();
-        self.finish(&data, delta, None, reopened)
+        let (outcome, changed) = {
+            let mut data = self.tabs.write();
+            let mut delta = Delta::default();
+            let mut make_id = ids::new_tab_id;
+            let opened = data.receive_tabs(&incoming, &known, now, &mut make_id, &mut delta);
+            let reopened = opened.into_iter().map(|t| t.id).collect();
+            self.commit_delta(&data, delta, None, reopened, false)?
+        };
+        Ok(self.emit_if_changed(outcome, changed))
     }
 
     pub fn add_shared_tab(&self, shared: &SharedTab, now: i64) -> StoreResult<TabsOutcome> {
@@ -423,10 +454,13 @@ impl Store {
         self.db.writer().flush()?;
         let key = [shared.key.clone()];
         let known: HashSet<String> = self.db.read(|conn| rows::known_received_keys(conn, &key))?;
-        let mut data = self.tabs.lock();
-        let mut delta = Delta::default();
-        let opened = data.add_shared_tab(&shared, &known, now, ids::new_tab_id(), &mut delta);
-        self.finish(&data, delta, opened, Vec::new())
+        let (outcome, changed) = {
+            let mut data = self.tabs.write();
+            let mut delta = Delta::default();
+            let opened = data.add_shared_tab(&shared, &known, now, ids::new_tab_id(), &mut delta);
+            self.commit_delta(&data, delta, opened, Vec::new(), false)?
+        };
+        Ok(self.emit_if_changed(outcome, changed))
     }
 
     pub fn prune_archive(&self, now: i64) -> StoreResult<TabsOutcome> {
@@ -463,7 +497,7 @@ impl Store {
     #[must_use]
     pub fn recently_closed(&self, limit: u32) -> Vec<Tab> {
         self.tabs
-            .lock()
+            .read()
             .recently_closed(usize::try_from(limit).unwrap_or(usize::MAX))
     }
 
@@ -476,7 +510,7 @@ impl Store {
             });
         }
         {
-            let data = self.tabs.lock();
+            let data = self.tabs.read();
             if data.is_private_tab(id) || data.find(id).is_none() {
                 return Ok(());
             }
@@ -490,7 +524,7 @@ impl Store {
 
     pub fn load_tab_state(&self, id: &str) -> StoreResult<Option<Vec<u8>>> {
         check_id(id)?;
-        if self.tabs.lock().is_private_tab(id) {
+        if self.tabs.read().is_private_tab(id) {
             return Ok(None);
         }
         self.db.writer().flush()?;

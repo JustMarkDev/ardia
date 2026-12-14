@@ -141,3 +141,103 @@ async fn bench_first_keystroke_after_a_page_load() {
     }
     core.close().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hot_paths_emit_typed_deltas_and_never_block_on_index_builds() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    let tabs = core.tabs();
+    let opened = tabs
+        .apply(
+            ardia_mobile_store::TabAction::Open {
+                request: ardia_mobile_store::OpenRequest::new(
+                    "https://hotpath.example/",
+                    ardia_mobile_store::TabOrigin::Typed,
+                ),
+            },
+            1000,
+        )
+        .unwrap();
+    let tab = opened.opened.unwrap();
+    assert_eq!(opened.upserted.len(), 1);
+    assert_eq!(opened.upserted[0].id, tab.id);
+    assert_eq!(opened.removed_ids, Vec::<String>::new());
+    assert!(!opened.clear_archived);
+    assert_eq!(opened.archived_count, 0);
+    assert!(!opened.can_reopen);
+
+    let closed = tabs
+        .apply(
+            ardia_mobile_store::TabAction::Close { id: tab.id.clone() },
+            2000,
+        )
+        .unwrap();
+    assert_eq!(closed.archived_count, 1);
+    assert!(closed.can_reopen);
+    let reopened = tabs
+        .apply(ardia_mobile_store::TabAction::ReopenLastClosed, 3000)
+        .unwrap();
+    assert_eq!(reopened.archived_count, 0);
+    assert_eq!(reopened.reopened_ids, vec![tab.id.clone()]);
+    let cleared = tabs
+        .apply(ardia_mobile_store::TabAction::ClearArchive, 4000)
+        .unwrap();
+    assert!(cleared.clear_archived);
+
+    let omnibox = core.omnibox();
+    omnibox
+        .suggest("hot".into(), options(5000), None)
+        .await
+        .unwrap();
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let holder_box = std::sync::Arc::clone(&omnibox);
+    let holder = std::thread::spawn(move || {
+        let guard = holder_box.inner.omnibox.lock_build();
+        locked_tx.send(()).unwrap();
+        release_rx.recv().unwrap();
+        drop(guard);
+    });
+    locked_rx.recv().unwrap();
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        omnibox.suggest("hot".into(), options(5001), None),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    release_tx.send(()).unwrap();
+    holder.join().unwrap();
+    assert!(result.items.iter().any(|item| matches!(
+        item,
+        Suggestion::Page { url, .. } if url == "https://hotpath.example/"
+    )));
+
+    let committed = tabs
+        .commit_navigation(ardia_mobile_store::navigation::NavigationCommit {
+            tab_id: tab.id,
+            navigation_id: 1,
+            url: "https://hotpath.example/next".into(),
+            title: "Next".into(),
+            favicon_url: None,
+            transition: Transition::Link,
+            can_go_back: true,
+            can_go_forward: false,
+            committed_ms: 6000,
+        })
+        .await
+        .unwrap();
+    assert!(committed.tab_changed);
+    assert!(committed.visit_id.is_some());
+    core.close().await.unwrap();
+
+    let again = Core::open(config(dir.path(), None)).await.unwrap();
+    let visits = again
+        .history()
+        .page(None, String::new(), 10, None)
+        .await
+        .unwrap();
+    assert_eq!(visits.len(), 1);
+    assert_eq!(visits[0].url, "https://hotpath.example/next");
+    again.close().await.unwrap();
+}

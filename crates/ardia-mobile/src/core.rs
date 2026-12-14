@@ -8,15 +8,14 @@ use ardia_mobile_store::legacy::ImportOutcome;
 use ardia_mobile_store::navigation::{NavigationCommit, NavigationOutcome, TabNavigation};
 use ardia_mobile_store::rows::ArchiveCursor;
 use ardia_mobile_store::{
-    SettingKey, SettingValue, Store, StoreEvent, Tab, TabAction, TabSpaces, TabsOutcome,
-    TabsSnapshot, now_ms,
+    Store, StoreEvent, Tab, TabAction, TabSpaces, TabsOutcome, TabsSnapshot, now_ms,
 };
 
 use crate::cancel::CancelToken;
 use crate::delivery::Desk;
 use crate::error::{CoreError, CoreResult, InvalidReason};
 use crate::events::{CoreEvent, EventHub, EventStream};
-use crate::library::SpaceBook;
+use crate::library::{Settings, SpaceBook};
 use crate::logging::{LogLevel, log};
 use crate::omnibox::{Omnibox, OmniboxState};
 use crate::sync::{LocalStore, SyncFolder, SyncSession, SyncStart, SyncStarted};
@@ -41,6 +40,11 @@ pub struct TabsChange {
     pub reopened_ids: Vec<String>,
     pub ended_page_ids: Vec<String>,
     pub selected_id: Option<String>,
+    pub upserted: Vec<Tab>,
+    pub removed_ids: Vec<String>,
+    pub clear_archived: bool,
+    pub archived_count: u64,
+    pub can_reopen: bool,
 }
 
 impl From<TabsOutcome> for TabsChange {
@@ -51,6 +55,11 @@ impl From<TabsOutcome> for TabsChange {
             reopened_ids: outcome.reopened,
             ended_page_ids: outcome.delta.ended_pages,
             selected_id: outcome.selected_id,
+            upserted: outcome.delta.put,
+            removed_ids: outcome.delta.remove,
+            clear_archived: outcome.delta.clear_archived,
+            archived_count: outcome.archived_count,
+            can_reopen: outcome.can_reopen,
         }
     }
 }
@@ -60,14 +69,6 @@ pub enum HistoryScope {
     Everywhere,
     NoSpace,
     Space { id: String },
-}
-
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct SettingEntry {
-    pub key: SettingKey,
-    pub name: String,
-    pub value: SettingValue,
-    pub is_explicit: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
@@ -411,15 +412,13 @@ impl Tabs {
         Ok(self.inner.store.apply(action, now_ms)?.into())
     }
 
+    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
     pub async fn commit_navigation(
         &self,
         commit: NavigationCommit,
     ) -> CoreResult<NavigationOutcome> {
-        let store = Arc::clone(&self.inner.store);
-        self.inner
-            .worker
-            .run(move || Ok(store.commit_navigation(commit)?))
-            .await
+        self.inner.worker.ensure_open()?;
+        Ok(self.inner.store.commit_navigation(commit)?)
     }
 
     #[must_use]
@@ -629,37 +628,5 @@ impl Downloads {
             .worker
             .run(move || Ok(store.remove_downloads(ids)?))
             .await
-    }
-}
-
-#[derive(uniffi::Object)]
-pub struct Settings {
-    inner: Arc<Inner>,
-}
-
-#[uniffi::export]
-impl Settings {
-    #[must_use]
-    pub fn get(&self, key: SettingKey) -> SettingValue {
-        self.inner.store.setting(key)
-    }
-
-    pub fn set(&self, key: SettingKey, value: SettingValue) -> CoreResult<()> {
-        Ok(self.inner.store.set_setting(key, &value)?)
-    }
-
-    #[must_use]
-    pub fn all(&self) -> Vec<SettingEntry> {
-        self.inner
-            .store
-            .all_settings()
-            .into_iter()
-            .map(|(key, value, is_explicit)| SettingEntry {
-                key,
-                name: key.key().to_owned(),
-                value,
-                is_explicit,
-            })
-            .collect()
     }
 }

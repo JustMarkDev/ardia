@@ -40,7 +40,7 @@ mod writer;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicI64, AtomicU64};
 
 use parking_lot::{Mutex, RwLock};
 
@@ -125,6 +125,8 @@ pub struct TabsOutcome {
     pub opened: Option<Tab>,
     pub reopened: Vec<String>,
     pub selected_id: Option<String>,
+    pub archived_count: u64,
+    pub can_reopen: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -141,9 +143,10 @@ pub struct TabsSnapshot {
 pub struct Store {
     db: Database,
     data_dir: PathBuf,
-    tabs: Mutex<TabsData>,
+    tabs: RwLock<TabsData>,
     settings: RwLock<settings::Settings>,
     revision: AtomicU64,
+    next_visit_id: AtomicI64,
     commits: Mutex<navigation::Commits>,
     listener: Listener,
 }
@@ -175,10 +178,12 @@ impl Store {
                 });
             });
         let db = Database::open(&path, quick_check, on_error)?;
-        let (open, archived, loaded) = db.read(|conn| {
+        let (open, archived, received, max_visit_id, loaded) = db.read(|conn| {
             Ok((
                 rows::open_tabs(conn)?,
                 rows::archived_count(conn)?,
+                rows::received_receipts(conn)?,
+                history::max_id(conn)?,
                 settings::Settings::load(conn)?,
             ))
         })?;
@@ -187,15 +192,22 @@ impl Store {
             downloads::interrupt_running(tx, now)?;
             Ok(())
         })?;
+        let mut tabs_data = TabsData::launch(open, archived);
+        tabs_data.received_keys.extend(received);
         Ok(Self {
             db,
             data_dir: data_dir.to_path_buf(),
-            tabs: Mutex::new(TabsData::launch(open, archived)),
+            tabs: RwLock::new(tabs_data),
             settings: RwLock::new(loaded),
             revision: AtomicU64::new(1),
+            next_visit_id: AtomicI64::new(max_visit_id),
             commits: Mutex::new(navigation::Commits::default()),
             listener,
         })
+    }
+
+    pub fn with_tabs<R>(&self, f: impl FnOnce(&TabsData) -> R) -> R {
+        f(&self.tabs.read())
     }
 
     #[must_use]

@@ -86,6 +86,7 @@ async fn the_omnibox_finds_open_tabs_and_history() {
         .unwrap()
         .unwrap();
     let omnibox = core.omnibox();
+    crate::omnibox::refresh_index(&omnibox.inner).unwrap();
     let options = SuggestOptions {
         limit: 8,
         now_ms: 10,
@@ -112,6 +113,7 @@ async fn the_omnibox_finds_open_tabs_and_history() {
         )
         .await
         .unwrap();
+    crate::omnibox::refresh_index(&omnibox.inner).unwrap();
     let pages: Vec<String> = omnibox
         .suggest("docs".into(), options.clone(), None)
         .await

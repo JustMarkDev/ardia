@@ -186,7 +186,8 @@ impl Default for Pending {
 pub(crate) struct OmniboxState {
     config: RwLock<Config>,
     bangs: RwLock<Option<Arc<Bangs>>>,
-    index: Mutex<Option<Arc<IncrementalIndex>>>,
+    index: RwLock<Option<Arc<IncrementalIndex>>>,
+    build_lock: Mutex<()>,
     pending: Mutex<Pending>,
     scheduled: AtomicBool,
     closed: AtomicBool,
@@ -206,7 +207,8 @@ impl OmniboxState {
                 switch_to_open_tab: true,
             }),
             bangs: RwLock::new(None),
-            index: Mutex::new(None),
+            index: RwLock::new(None),
+            build_lock: Mutex::new(()),
             pending: Mutex::new(Pending::Rebuild),
             scheduled: AtomicBool::new(false),
             closed: AtomicBool::new(false),
@@ -244,14 +246,20 @@ impl OmniboxState {
 
     pub(crate) fn release(&self) {
         *self.pending.lock() = Pending::Rebuild;
-        if let Some(mut slot) = self.index.try_lock() {
+        if let Some(mut slot) = self.index.try_write() {
             *slot = None;
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn lock_build(&self) -> parking_lot::MutexGuard<'_, ()> {
+        self.build_lock.lock()
+    }
+
     pub(crate) fn close(&self) {
         self.closed.store(true, Ordering::Release);
-        *self.index.lock() = None;
+        let _build = self.build_lock.lock();
+        *self.index.write() = None;
     }
 
     fn schedule(&self) {
@@ -266,7 +274,7 @@ impl OmniboxState {
         }
         let worker_core = Arc::clone(&core);
         if !core.worker.spawn(move || {
-            let _ = current_index(&worker_core);
+            let _ = refresh_index(&worker_core);
         }) {
             self.scheduled.store(false, Ordering::Release);
         }
@@ -340,21 +348,44 @@ fn patched_index(
     Ok(index)
 }
 
-pub(crate) fn current_index(inner: &Inner) -> CoreResult<Arc<IncrementalIndex>> {
+pub(crate) fn refresh_index(inner: &Inner) -> CoreResult<Arc<IncrementalIndex>> {
     let state = &inner.omnibox;
-    let mut slot = state.index.lock();
+    let _build = state.build_lock.lock();
     state.scheduled.store(false, Ordering::Release);
     if state.closed.load(Ordering::Acquire) {
         return Err(CoreError::Closed);
     }
     let pending = std::mem::take(&mut *state.pending.lock());
-    let index = match (slot.take(), pending) {
-        (Some(index), Pending::Pages(urls)) if urls.is_empty() => index,
-        (Some(index), Pending::Pages(urls)) => patched_index(inner, index, &urls)?,
-        _ => Arc::new(build_index(inner)?),
+    let existing = state.index.read().clone();
+    let next = match (existing, pending) {
+        (Some(index), Pending::Pages(urls)) if urls.is_empty() => return Ok(index),
+        (Some(index), Pending::Pages(urls)) => patched_index(inner, index, &urls),
+        _ => build_index(inner).map(Arc::new),
     };
-    *slot = Some(Arc::clone(&index));
-    Ok(index)
+    let next = match next {
+        Ok(next) => next,
+        Err(error) => {
+            *state.index.write() = None;
+            *state.pending.lock() = Pending::Rebuild;
+            return Err(error);
+        }
+    };
+    if state.closed.load(Ordering::Acquire) {
+        return Err(CoreError::Closed);
+    }
+    *state.index.write() = Some(Arc::clone(&next));
+    Ok(next)
+}
+
+pub(crate) fn current_index(inner: &Inner) -> CoreResult<Arc<IncrementalIndex>> {
+    let state = &inner.omnibox;
+    if state.closed.load(Ordering::Acquire) {
+        return Err(CoreError::Closed);
+    }
+    if let Some(index) = state.index.read().as_ref() {
+        return Ok(Arc::clone(index));
+    }
+    refresh_index(inner)
 }
 
 #[uniffi::export]
@@ -501,26 +532,6 @@ fn suggest_now(
     if token.is_cancelled() {
         return Err(CoreError::Cancelled);
     }
-    let snapshot = inner.store.snapshot();
-    let ids: Vec<TabId> = snapshot
-        .open
-        .iter()
-        .chain(snapshot.privates.iter())
-        .map(|tab| TabId::new(&tab.id))
-        .collect();
-    let tabs: Vec<OpenTabRow<'_>> = snapshot
-        .open
-        .iter()
-        .chain(snapshot.privates.iter())
-        .zip(ids.iter())
-        .map(|(tab, id)| OpenTabRow {
-            id,
-            url: &tab.url,
-            title: &tab.title,
-            custom_title: None,
-            favicon: tab.favicon_url.as_deref(),
-        })
-        .collect();
     let bangs = inner.omnibox.bangs();
     let config = inner.omnibox.config.read();
     let current_tab = options.current_tab_id.as_deref().map(TabId::new);
@@ -548,7 +559,28 @@ fn suggest_now(
     inner_options.remote = &remote;
     inner_options.remote_sites = &remote_sites;
     inner_options.bangs = Some(&bangs);
-    let result = build_suggestions(&query, &index.ranking, &tabs, &inner_options);
+    let result = inner.store.with_tabs(|data| {
+        let ids: Vec<TabId> = data
+            .open
+            .iter()
+            .chain(data.privates.iter())
+            .map(|tab| TabId::new(&tab.id))
+            .collect();
+        let tabs: Vec<OpenTabRow<'_>> = data
+            .open
+            .iter()
+            .chain(data.privates.iter())
+            .zip(ids.iter())
+            .map(|(tab, id)| OpenTabRow {
+                id,
+                url: &tab.url,
+                title: &tab.title,
+                custom_title: None,
+                favicon: tab.favicon_url.as_deref(),
+            })
+            .collect();
+        build_suggestions(&query, &index.ranking, &tabs, &inner_options)
+    });
     Ok(SuggestResult {
         items: result.items.into_iter().filter_map(suggestion).collect(),
         completion: result.completion,

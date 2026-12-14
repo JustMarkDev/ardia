@@ -11,10 +11,16 @@ impl TabsData {
     pub fn launch(mut open: Vec<Tab>, archived_count: u64) -> Self {
         open.sort_by(by_position);
         let selected_id = most_recent(open.iter()).map(|t| t.id.clone());
+        let received_keys = open
+            .iter()
+            .filter(|t| t.origin == TabOrigin::Sent)
+            .filter_map(|t| t.received_key.clone())
+            .collect();
         Self {
             open,
             selected_id,
             archived_count,
+            received_keys,
             ..Self::default()
         }
     }
@@ -309,6 +315,11 @@ impl TabsData {
         } else {
             tab.position = Self::place_after(&mut self.open, after, delta);
             insert_sorted(&mut self.open, tab.clone());
+            if tab.origin == TabOrigin::Sent
+                && let Some(key) = &tab.received_key
+            {
+                self.received_keys.insert(key.clone());
+            }
             delta.put(&tab);
         }
         if request.selecting {

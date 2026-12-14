@@ -193,6 +193,12 @@ pub fn expired_archived_ids(
     Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?)
 }
 
+pub fn received_receipts(conn: &Connection) -> StoreResult<std::collections::HashSet<String>> {
+    let mut statement = conn.prepare("SELECT receipt FROM received_tabs")?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    Ok(rows.collect::<rusqlite::Result<std::collections::HashSet<_>>>()?)
+}
+
 pub fn known_received_keys(
     conn: &Connection,
     keys: &[String],

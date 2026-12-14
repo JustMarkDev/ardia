@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::history::Transition;
+use crate::history::{Transition, Visit};
 
 const SPARE_ENTRIES: usize = 32;
 
@@ -36,13 +36,23 @@ pub(crate) struct Committed {
     pub navigation_id: u64,
     pub url: String,
     pub title: String,
-    pub visit_id: Option<i64>,
+    pub visit: Option<Visit>,
     pub navigation: TabNavigation,
+}
+
+impl Committed {
+    pub(crate) fn visit_id(&self) -> Option<i64> {
+        self.visit.as_ref().map(|v| v.id)
+    }
 }
 
 pub(crate) enum VisitStep {
     Record,
-    Amend { id: i64, url: bool, title: bool },
+    Amend {
+        visit: Visit,
+        url: bool,
+        title: bool,
+    },
     Nothing,
 }
 
@@ -65,8 +75,12 @@ impl Commits {
             Some(last) if last.navigation_id == commit.navigation_id => {
                 let url = last.url != commit.url;
                 let title = !commit.title.is_empty() && last.title != commit.title;
-                match last.visit_id {
-                    Some(id) if url || title => VisitStep::Amend { id, url, title },
+                match &last.visit {
+                    Some(visit) if url || title => VisitStep::Amend {
+                        visit: visit.clone(),
+                        url,
+                        title,
+                    },
                     _ => VisitStep::Nothing,
                 }
             }
@@ -76,17 +90,12 @@ impl Commits {
         }
     }
 
-    pub(crate) fn remember(
-        &mut self,
-        commit: &NavigationCommit,
-        visit_id: Option<i64>,
-        live: impl FnOnce() -> HashSet<String>,
-    ) {
+    pub(crate) fn remember(&mut self, commit: &NavigationCommit, visit: Option<Visit>) -> bool {
         let last = self.by_tab.get(&commit.tab_id);
         let same_page = last.is_some_and(|last| {
             last.navigation_id == commit.navigation_id || last.url == commit.url
         });
-        let kept_visit = visit_id.or_else(|| last.filter(|_| same_page).and_then(|l| l.visit_id));
+        let kept_visit = visit.or_else(|| last.filter(|_| same_page).and_then(|l| l.visit.clone()));
         let title = if commit.title.is_empty() && same_page {
             last.map_or_else(String::new, |l| l.title.clone())
         } else {
@@ -98,17 +107,18 @@ impl Commits {
                 navigation_id: commit.navigation_id,
                 url: commit.url.clone(),
                 title,
-                visit_id: kept_visit,
+                visit: kept_visit,
                 navigation: TabNavigation {
                     can_go_back: commit.can_go_back,
                     can_go_forward: commit.can_go_forward,
                 },
             },
         );
-        if self.by_tab.len() > self.prune_at.max(SPARE_ENTRIES) {
-            let live = live();
-            self.by_tab.retain(|id, _| live.contains(id));
-            self.prune_at = self.by_tab.len().saturating_mul(2);
-        }
+        self.by_tab.len() > self.prune_at.max(SPARE_ENTRIES)
+    }
+
+    pub(crate) fn prune(&mut self, live: &HashSet<String>) {
+        self.by_tab.retain(|id, _| live.contains(id));
+        self.prune_at = self.by_tab.len().saturating_mul(2);
     }
 }

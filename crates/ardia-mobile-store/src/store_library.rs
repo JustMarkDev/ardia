@@ -18,6 +18,68 @@ fn is_removal_receipt(receipt: &str) -> bool {
 }
 
 impl Store {
+    fn alloc_visit_id(&self) -> i64 {
+        self.next_visit_id
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1)
+    }
+
+    pub(crate) fn record_visit_deferred(
+        &self,
+        visit: &history::VisitInput,
+    ) -> StoreResult<Option<(history::Visit, history::HistoryChange)>> {
+        if visit.is_private || !history::keeps_url(&visit.url) {
+            return Ok(None);
+        }
+        if let Some(space) = &visit.space_id {
+            check_id(space)?;
+        }
+        let id = self.alloc_visit_id();
+        let Some(recorded) = history::build_visit(id, visit) else {
+            return Ok(None);
+        };
+        let to_store = recorded.clone();
+        self.db
+            .writer()
+            .enqueue(move |tx| history::insert_visit(tx, &to_store))?;
+        let change = history::HistoryChange::Added {
+            visit: recorded.clone(),
+        };
+        Ok(Some((recorded, change)))
+    }
+
+    pub(crate) fn amend_visit_deferred(
+        &self,
+        mut visit: history::Visit,
+        url: Option<&str>,
+        title: Option<&str>,
+    ) -> StoreResult<(history::Visit, Option<history::HistoryChange>)> {
+        let next_url = url
+            .map(history::stored_text)
+            .filter(|u| history::keeps_url(u))
+            .map(str::to_owned);
+        let next_title = title.map(history::stored_title).filter(|t| !t.is_empty());
+        if next_url.is_none() && next_title.is_none() {
+            return Ok((visit, None));
+        }
+        let previous_url = visit.url.clone();
+        if let Some(ref u) = next_url {
+            visit.url.clone_from(u);
+        }
+        if let Some(ref t) = next_title {
+            visit.title.clone_from(t);
+        }
+        let id = visit.id;
+        self.db.writer().enqueue(move |tx| {
+            history::update_visit(tx, id, next_url.as_deref(), next_title.as_deref())
+        })?;
+        let change = history::HistoryChange::Amended {
+            visit: visit.clone(),
+            previous_url,
+        };
+        Ok((visit, Some(change)))
+    }
+
     pub fn record_visit(&self, visit: &history::VisitInput) -> StoreResult<Option<history::Visit>> {
         if visit.is_private || !history::keeps_url(&visit.url) {
             return Ok(None);
@@ -25,16 +87,19 @@ impl Store {
         if let Some(space) = &visit.space_id {
             check_id(space)?;
         }
-        let visit = visit.clone();
-        let recorded = self.db.write(move |tx| history::record(tx, &visit))?;
-        if let Some(visit) = &recorded {
-            self.emit(StoreEvent::HistoryChanged {
-                change: history::HistoryChange::Added {
-                    visit: visit.clone(),
-                },
-            });
-        }
-        Ok(recorded)
+        let id = self.alloc_visit_id();
+        let Some(recorded) = history::build_visit(id, visit) else {
+            return Ok(None);
+        };
+        let to_store = recorded.clone();
+        self.db
+            .write(move |tx| history::insert_visit(tx, &to_store))?;
+        self.emit(StoreEvent::HistoryChanged {
+            change: history::HistoryChange::Added {
+                visit: recorded.clone(),
+            },
+        });
+        Ok(Some(recorded))
     }
 
     pub fn amend_visit(
@@ -67,6 +132,7 @@ impl Store {
         query: &str,
         limit: u32,
     ) -> StoreResult<Vec<history::Visit>> {
+        self.db.writer().flush()?;
         let words = history::search_words(query);
         self.db
             .read(|conn| history::page(conn, before, &words, limit))
@@ -96,10 +162,12 @@ impl Store {
     }
 
     pub fn history_summary(&self, limit: u32) -> StoreResult<Vec<history::HistoryRow>> {
+        self.db.writer().flush()?;
         self.db.read(|conn| history::summary(conn, limit))
     }
 
     pub fn history_summary_of(&self, url: &str) -> StoreResult<Option<history::HistoryRow>> {
+        self.db.writer().flush()?;
         self.db.read(|conn| history::summary_of(conn, url))
     }
 
@@ -303,17 +371,29 @@ impl Store {
 
     pub fn import_legacy(&self, source: &Path, now: i64) -> StoreResult<legacy::ImportOutcome> {
         self.db.writer().flush()?;
-        let outcome = legacy::import(&self.db, source, &self.data_dir, now)?;
+        let result = legacy::import(&self.db, source, &self.data_dir, now);
+        if let Ok((max_visit_id, received)) = self
+            .db
+            .read(|conn| Ok((history::max_id(conn)?, rows::received_receipts(conn)?)))
+        {
+            self.next_visit_id
+                .fetch_max(max_visit_id, Ordering::Relaxed);
+            if !received.is_empty() {
+                self.tabs.write().received_keys.extend(received);
+            }
+        }
+        let outcome = result?;
         if let legacy::ImportOutcome::Imported(_) = &outcome {
-            let (open, archived, loaded) = self.db.read(|conn| {
+            let (open, archived, received, loaded) = self.db.read(|conn| {
                 Ok((
                     rows::open_tabs(conn)?,
                     rows::archived_count(conn)?,
+                    rows::received_receipts(conn)?,
                     settings::Settings::load(conn)?,
                 ))
             })?;
             {
-                let mut data = self.tabs.lock();
+                let mut data = self.tabs.write();
                 let privates = std::mem::take(&mut data.privates);
                 let spaces = data.spaces.clone();
                 let selected_private = data
@@ -321,6 +401,7 @@ impl Store {
                     .clone()
                     .filter(|id| privates.iter().any(|t| &t.id == id));
                 let mut fresh = TabsData::launch(open, archived);
+                fresh.received_keys.extend(received);
                 fresh.privates = privates;
                 fresh.set_spaces(spaces);
                 if selected_private.is_some() {

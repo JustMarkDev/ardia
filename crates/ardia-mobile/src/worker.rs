@@ -28,6 +28,14 @@ impl Worker {
         })
     }
 
+    pub(crate) fn ensure_open(&self) -> CoreResult<()> {
+        self.runtime
+            .lock()
+            .as_ref()
+            .map(|_| ())
+            .ok_or(CoreError::Closed)
+    }
+
     fn handle(&self) -> CoreResult<Handle> {
         self.runtime
             .lock()

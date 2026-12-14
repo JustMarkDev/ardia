@@ -60,11 +60,11 @@ pub use crate::content_rules::{
 };
 pub use crate::core::{
     Bookmarks, Core, CoreConfig, Downloads, History, HistoryScope, ImportCounts, LegacyImport,
-    OutboxReport, SettingEntry, Settings, Tabs, TabsChange,
+    OutboxReport, Tabs, TabsChange,
 };
 pub use crate::error::{CoreError, CoreResult, InvalidReason, StorageCode, SyncCode};
 pub use crate::events::{CoreEvent, EventStream};
-pub use crate::library::{BookmarkAdded, Space};
+pub use crate::library::{BookmarkAdded, SettingEntry, Settings, Space};
 pub use crate::logging::{CoreLogger, LogLevel, clear_logger, set_logger};
 pub use crate::omnibox::{
     CustomEngine, EngineInfo, InputKind, Omnibox, RemoteSite, RemoteSuggestions, SearchConfig,

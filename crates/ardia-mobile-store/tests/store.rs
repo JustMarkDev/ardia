@@ -625,3 +625,63 @@ fn redelivery_after_close_and_archive_clear_does_not_reopen_a_received_tab() {
     assert!(again.apply(action(), 4000).unwrap().opened.is_none());
     again.close().unwrap();
 }
+
+#[test]
+fn write_behind_commits_persist_after_flush_without_id_collisions() {
+    let dir = tempfile::tempdir().unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&seen);
+    let store = Store::open(
+        dir.path(),
+        true,
+        Arc::new(move |event| capture.lock().push(event)),
+    )
+    .unwrap();
+    let tab = open_tab(&store, "https://start.example/", false);
+    let first = store
+        .commit_navigation(commit(&tab, 1, "https://one.example/", ""))
+        .unwrap();
+    let id1 = first.visit_id.unwrap();
+    let amended = store
+        .commit_navigation(commit(&tab, 1, "https://one.example/final", "Final One"))
+        .unwrap();
+    assert_eq!(amended.visit_id, Some(id1));
+    let direct = store
+        .record_visit(&VisitInput {
+            url: "https://direct.example/".into(),
+            title: "Direct".into(),
+            transition: Transition::Typed,
+            space_id: None,
+            visited_ms: 2500,
+            is_private: false,
+        })
+        .unwrap()
+        .unwrap();
+    let second = store
+        .commit_navigation(commit(&tab, 2, "https://two.example/", "Two"))
+        .unwrap();
+    let id2 = second.visit_id.unwrap();
+    assert!(id1 < direct.id && direct.id < id2);
+    assert!(seen.lock().iter().any(|e| matches!(
+        e,
+        StoreEvent::HistoryChanged {
+            change: ardia_mobile_store::history::HistoryChange::Amended {
+                visit,
+                previous_url,
+            }
+        } if visit.id == id1 && visit.url == "https://one.example/final" && previous_url == "https://one.example/"
+    )));
+    store.flush().unwrap();
+    store.close().unwrap();
+    let reopened = open_store(dir.path());
+    let persisted = visits(&reopened);
+    assert_eq!(persisted.len(), 3);
+    assert!(persisted.contains(&("https://one.example/final".into(), "Final One".into())));
+    assert!(persisted.contains(&("https://direct.example/".into(), "Direct".into())));
+    assert!(persisted.contains(&("https://two.example/".into(), "Two".into())));
+    let third = reopened
+        .commit_navigation(commit(&tab, 3, "https://three.example/", "Three"))
+        .unwrap();
+    assert!(third.visit_id.unwrap() > id2);
+    reopened.close().unwrap();
+}
