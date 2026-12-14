@@ -3276,6 +3276,10 @@ extern "C" ArdiaBridgeStatus ardia_bridge_page_view(void *view, uint32_t query, 
   });
 }
 
+@interface CALayer (ABRemoteFrame)
+@property(nonatomic, readonly) uint32_t contextId;
+@end
+
 extern "C" ArdiaBridgeStatus ardia_bridge_page_frame(void *view, uint64_t *out_mark, bool *out_widget_hidden) {
   return Guarded([&]() -> ArdiaBridgeStatus {
     if (!out_mark || !out_widget_hidden) return ARDIA_BRIDGE_BAD_ARGUMENT;
@@ -3288,14 +3292,18 @@ extern "C" ArdiaBridgeStatus ardia_bridge_page_frame(void *view, uint64_t *out_m
     if (![target isKindOfClass:NSView.class]) return ARDIA_BRIDGE_BAD_ARGUMENT;
     NSView *widget = RenderViewIn(pageView, target);
     if (!widget) return ARDIA_BRIDGE_OK;
-    *out_widget_hidden = widget.hiddenOrHasHiddenAncestor;
+    static Class layerHost = NSClassFromString(@"CALayerHost");
+    bool hasContent = false;
     uint64_t mark = 1469598103934665603ULL;
     auto mix = [&mark](const void *pointer) { mark = (mark ^ static_cast<uint64_t>(reinterpret_cast<uintptr_t>(pointer))) * 1099511628211ULL; };
     for (CALayer *tree in widget.layer.sublayers)
       for (CALayer *content in tree.sublayers) {
         mix((__bridge const void *)content);
-        mix((__bridge const void *)content.contents);
+        id contents = content.contents;
+        mix((__bridge const void *)contents);
+        if (contents || ([content isKindOfClass:layerHost] && content.contextId != 0)) hasContent = true;
       }
+    *out_widget_hidden = widget.hidden || (!hasContent && widget.hiddenOrHasHiddenAncestor);
     *out_mark = mark;
     return ARDIA_BRIDGE_OK;
   });
