@@ -1120,6 +1120,10 @@ impl MacWindowState {
 
     pub(crate) fn start_display_link(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
         self.stop_display_link();
+        self.attach_display_link(window_state);
+    }
+
+    fn attach_display_link(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
         if self.closed.load(Ordering::Acquire) || !self.is_occlusion_visible() {
             return;
         }
@@ -1815,7 +1819,7 @@ impl MacWindow {
         })
     }
 
-    fn draw_scene(&self, scene: &gpui::Scene) -> bool {
+    fn draw_scene(&self, scene: &gpui::Scene, presentation: first_frame::Presentation) -> bool {
         if layout_writes::in_layout_or_display_callback() {
             self.draw_with_next_commit();
             return false;
@@ -1851,8 +1855,9 @@ impl MacWindow {
         {
             metal_frames.note_material_motion();
         }
-        let presents_material_changes =
-            !this.renderer.presents_with_transaction() && material_changes;
+        let presents_material_changes = presentation == first_frame::Presentation::Normal
+            && !this.renderer.presents_with_transaction()
+            && material_changes;
         let onset = presents_material_changes && this.in_frame_callback;
         let mut restart_link = false;
         if presents_material_changes {
@@ -2891,7 +2896,7 @@ impl PlatformWindow for MacWindow {
 
     fn draw(&self, scene: &gpui::Scene) -> bool {
         self.0.lock().first_frame.forgo();
-        self.draw_scene(scene)
+        self.draw_scene(scene, first_frame::Presentation::Normal)
     }
 
     fn draw_first_frame(&self, scene: &gpui::Scene) -> bool {
@@ -2911,13 +2916,28 @@ impl PlatformWindow for MacWindow {
         if !first_frame::drawable_fits(drawable_size, view_size) {
             return false;
         }
-        lock.stop_display_link();
-        lock.renderer.set_presents_with_transaction(true);
+        let presentation =
+            first_frame::Presentation::first(lock.host.is_some(), lock.native_window().isVisible());
+        let attached = match &lock.frame_source {
+            FrameSource::Metal(frames) => frames.is_attached(),
+            FrameSource::DisplayLink(source) => {
+                source.as_ref().is_some_and(WindowFrameSource::is_attached)
+            }
+        };
+        if attached {
+            lock.stop_display_link();
+        }
+        let transaction = presentation == first_frame::Presentation::WithTransaction;
+        if lock.renderer.presents_with_transaction() != transaction {
+            lock.renderer.set_presents_with_transaction(transaction);
+        }
         drop(lock);
-        let drew = self.draw_scene(scene);
+        let drew = self.draw_scene(scene, presentation);
         let mut lock = self.0.lock();
-        lock.renderer.set_presents_with_transaction(false);
-        lock.start_display_link(&self.0);
+        if transaction {
+            lock.renderer.set_presents_with_transaction(false);
+        }
+        lock.attach_display_link(&self.0);
         drew
     }
 

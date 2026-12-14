@@ -14,10 +14,11 @@ impl AppCoordinator {
     }
 
     pub(crate) fn show_window_inactive(&self, window: &WindowId) {
-        if let (Some(engine_window), Some(engine)) = (self.engine_window(window), self.engine())
-            && let Err(problem) = engine.show_inactive(engine_window)
-        {
-            log::warn!("{window} didn't come on screen: {problem}");
+        if let (Some(engine_window), Some(engine)) = (self.engine_window(window), self.engine()) {
+            match engine.show_inactive(engine_window) {
+                Ok(()) => flush_ca_transaction(),
+                Err(problem) => log::warn!("{window} didn't come on screen: {problem}"),
+            }
         }
     }
 }

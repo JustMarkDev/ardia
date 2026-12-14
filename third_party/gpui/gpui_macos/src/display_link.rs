@@ -792,6 +792,10 @@ impl WindowFrameSource {
         }
     }
 
+    pub fn is_attached(&self) -> bool {
+        self.registration.is_some()
+    }
+
     pub fn start(&mut self, display_id: CGDirectDisplayID) -> Result<()> {
         self.stop();
         let subscriber_id =
@@ -803,7 +807,7 @@ impl WindowFrameSource {
     pub fn debug_state(&self) -> serde_json::Value {
         serde_json::json!({
             "kind": "CVDisplayLink",
-            "attached": self.registration.is_some(),
+            "attached": self.is_attached(),
             "display_id": self.registration.map(|(display_id, _)| display_id),
         })
     }

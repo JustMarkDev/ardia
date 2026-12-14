@@ -272,7 +272,9 @@ impl Shell {
                 }
             }
         }
-        self.sync_menu(cx);
+        if !opened {
+            self.sync_menu(cx);
+        }
         opened
     }
 
@@ -2823,6 +2825,28 @@ mod tests {
                 "You have 1 download in progress. If you {verb} now, this download will be cancelled."
             )
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn opening_during_the_pump_leaves_menu_sync_for_the_next_turn(cx: &mut gpui::TestAppContext) {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let app = &world.app;
+        let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
+        app.take_effects();
+        let window = app.store().snapshot().window_order[0].clone();
+        app.post(move |app| {
+            app.effect(super::ShellEffect::OpenBrowserWindow {
+                window,
+                kind: ardia_state::windows::WindowKind::Main,
+                host: None,
+            });
+        });
+        assert!(cx.update(|cx| shell.run_pump(cx)));
+        assert_eq!(shell.menu_rebuilds(), 0);
+        assert!(!cx.update(|cx| shell.run_pump(cx)));
+        assert_eq!(shell.menu_rebuilds(), 1);
     }
 
     #[cfg(target_os = "macos")]

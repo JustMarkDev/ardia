@@ -47,7 +47,7 @@ use std::{
     ops::Range,
     ptr, slice,
     sync::{
-        Arc, LazyLock,
+        Arc, LazyLock, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -77,8 +77,7 @@ pub fn new_renderer(
 
 pub fn prewarm() -> Result<()> {
     let device = MetalRenderer::cached_device()?;
-    let _ = crate::fast::dynamic_textures::command_queue(&device)?;
-    let shared = SharedDeviceResources::for_device(&device)?;
+    let shared = SharedMetalState::for_device(&device)?;
     let mut builds = 0;
     for deep_color in [false, true] {
         let format = drawable_pixel_format(deep_color);
@@ -422,26 +421,31 @@ struct FormatPipelines {
     mask_group: Mutex<Option<Arc<GroupPipelines>>>,
 }
 
-struct SharedDeviceResources {
-    registry_id: u64,
+struct SharedMetalState {
+    device: Retained<ProtocolObject<dyn MTLDevice>>,
+    command_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     library: Retained<ProtocolObject<dyn MTLLibrary>>,
     depth_write_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
     depth_test_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
 }
 
-impl SharedDeviceResources {
-    fn for_device(device: &ProtocolObject<dyn MTLDevice>) -> Result<Arc<Self>> {
-        static SHARED: Mutex<Vec<Arc<SharedDeviceResources>>> = Mutex::new(Vec::new());
+impl SharedMetalState {
+    fn for_device(device: &Retained<ProtocolObject<dyn MTLDevice>>) -> Result<Arc<Self>> {
+        static SHARED: OnceLock<Mutex<Vec<Arc<SharedMetalState>>>> = OnceLock::new();
         let registry_id = device.registryID();
-        let mut shared = SHARED.lock();
-        if let Some(existing) = shared.iter().find(|entry| entry.registry_id == registry_id) {
+        let mut shared = SHARED.get_or_init(Default::default).lock();
+        if let Some(existing) = shared
+            .iter()
+            .find(|entry| entry.device.registryID() == registry_id)
+        {
             return Ok(existing.clone());
         }
         let library = build_shader_library(device)?;
         let depth_write_state = build_depth_stencil_state(device, true)?;
         let depth_test_state = build_depth_stencil_state(device, false)?;
         let resources = Arc::new(Self {
-            registry_id,
+            device: device.clone(),
+            command_queue: crate::fast::dynamic_textures::command_queue(device)?,
             library,
             depth_write_state,
             depth_test_state,
@@ -455,7 +459,7 @@ impl SharedDeviceResources {
         static FORMATS: LazyLock<Mutex<Formats>> = LazyLock::new(Default::default);
         FORMATS
             .lock()
-            .entry((self.registry_id, format))
+            .entry((self.device.registryID(), format))
             .or_default()
             .clone()
     }
@@ -627,7 +631,7 @@ pub struct MetalRenderer {
     pub(crate) fast_layers: crate::fast::layers::TileCache,
     fast_clip_groups: fast_frame::ClipGroups,
     pub(crate) command_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
-    shared: Arc<SharedDeviceResources>,
+    shared: Arc<SharedMetalState>,
     pub(crate) use_display_p3: bool,
     drawable_format: MTLPixelFormat,
     format_generation: Arc<AtomicU64>,
@@ -929,7 +933,7 @@ impl MetalRenderer {
         instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
         shared_atlas: Option<Arc<MetalAtlas>>,
     ) -> Result<Self> {
-        let shared = SharedDeviceResources::for_device(&device)?;
+        let shared = SharedMetalState::for_device(&device)?;
         let is_unified_memory = cfg!(target_os = "ios") || device.hasUnifiedMemory();
         let is_apple_gpu = device.supportsFamily(MTLGPUFamily::Apple1);
 
@@ -938,7 +942,7 @@ impl MetalRenderer {
         let depth_write_state = shared.depth_write_state.clone();
         let depth_test_state = shared.depth_test_state.clone();
 
-        let command_queue = crate::fast::dynamic_textures::command_queue(&device)?;
+        let command_queue = shared.command_queue.clone();
         let supports_shared_storage = cfg!(target_os = "ios") || is_apple_gpu;
         let (sprite_atlas, atlas_reclaimer) = match shared_atlas {
             Some(atlas) => (atlas, None),
@@ -3398,6 +3402,27 @@ mod tests {
     }
 
     #[test]
+    fn only_painting_a_surface_creates_the_video_texture_cache() -> Result<()> {
+        let mut renderer = MetalRenderer::new_headless(Context::default())?;
+        assert!(renderer.core_video_texture_cache.is_none());
+        let viewport = size(DevicePixels(16), DevicePixels(16));
+        renderer.render_scene_to_image(&Scene::default(), viewport)?;
+        assert!(renderer.core_video_texture_cache.is_none());
+        let bounds = scaled_bounds(0., 16., 16.);
+        let mut scene = Scene::default();
+        scene.insert_primitive(PaintSurface {
+            order: 0,
+            bounds,
+            content_mask: ContentMask { bounds },
+            image_buffer: nv12_surface(16, 16),
+        });
+        scene.finish();
+        renderer.render_scene_to_image(&scene, viewport)?;
+        assert!(renderer.core_video_texture_cache.is_some());
+        Ok(())
+    }
+
+    #[test]
     fn switching_deep_color_back_and_forth_reuses_each_formats_pipelines() -> Result<()> {
         let canvas = scaled_bounds(0., 16., 16.);
         let mut scene = Scene::default();
@@ -4976,6 +5001,9 @@ mod tests {
         let mut first = MetalRenderer::new_headless(pool.clone())?;
         let mut second = MetalRenderer::new_headless(pool.clone())?;
         assert!(Arc::ptr_eq(&first.shared, &second.shared));
+        assert!(ptr::eq(&*first.shared.library, &*second.shared.library));
+        assert!(ptr::eq(&*first.command_queue, &*second.command_queue));
+        assert!(!Arc::ptr_eq(first.sprite_atlas(), second.sprite_atlas()));
         assert!(Arc::ptr_eq(&first.pipelines, &second.pipelines));
         assert!(first.core_video_texture_cache.is_none());
         assert!(second.core_video_texture_cache.is_none());
@@ -4994,6 +5022,8 @@ mod tests {
             &second.group_pipelines(format, true)?
         ));
 
+        assert_eq!(first.pipeline_builds(), 0);
+        assert_eq!(second.pipeline_builds(), 0);
         let base = MetalRenderer::new(pool.clone(), false, false)?;
         let overlay = new_overlay_renderer(pool, &base)?;
         assert!(Arc::ptr_eq(&base.shared, &overlay.shared));

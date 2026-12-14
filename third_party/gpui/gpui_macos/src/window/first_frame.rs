@@ -1,10 +1,3 @@
-//! Presenting a new window's first frame while it opens.
-//!
-//! A window that waits for its first frame request shows nothing until the
-//! next display refresh after AppKit starts its frame source. Drawing the
-//! first scene as the window opens, presented with the Core Animation
-//! transaction that orders the window in, puts it on screen with content.
-
 use gpui::{DevicePixels, Size};
 
 const SYNC_FIRST_FRAME_ENV: &str = "ARDIA_GPUI_SYNC_FIRST_FRAME";
@@ -61,10 +54,38 @@ pub(super) fn drawable_fits(drawable: Size<DevicePixels>, view: Size<DevicePixel
     drawable == view && drawable.width.0 > 0 && drawable.height.0 > 0
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Presentation {
+    Normal,
+    BeforeShow,
+    WithTransaction,
+}
+
+impl Presentation {
+    pub(super) fn first(hosted: bool, visible: bool) -> Self {
+        if hosted && !visible {
+            Self::BeforeShow
+        } else {
+            Self::WithTransaction
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use gpui::size;
+
+    #[test]
+    fn only_an_unshown_host_can_present_outside_the_transaction() {
+        assert_eq!(Presentation::first(true, false), Presentation::BeforeShow);
+        for (hosted, visible) in [(true, true), (false, false), (false, true)] {
+            assert_eq!(
+                Presentation::first(hosted, visible),
+                Presentation::WithTransaction
+            );
+        }
+    }
 
     #[test]
     fn only_one_first_frame_is_drawn_synchronously() {
