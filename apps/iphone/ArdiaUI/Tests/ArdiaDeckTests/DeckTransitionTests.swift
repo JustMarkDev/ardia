@@ -117,4 +117,64 @@ struct DeckTransitionTests {
     #expect(transition.phase == .idle)
     #expect(transition.pose == nil)
   }
+
+  final class PullClock {
+    var now = 0.0
+  }
+
+  static func following() -> (DeckPullTransition, PullClock) {
+    let clock = PullClock()
+    let transition = DeckPullTransition { clock.now }
+    transition.screen = CGSize(width: 402, height: 874)
+    transition.screenCorner = 62
+    let card = CGRect(x: 69, y: 163, width: 263.3, height: 572.5)
+    transition.cardFrameFor = { _ in card }
+    transition.beginPull(tabID: "a", pageFrame: CGRect(x: 0, y: 0, width: 402, height: 874), pageCorner: 62)
+    return (transition, clock)
+  }
+
+  static func width(_ transition: DeckPullTransition) -> CGFloat {
+    transition.pose?.frame(at: transition.progress).width ?? 0
+  }
+
+  @Test func `the page follows the finger with Expo's 0.12 second spring instead of tracking it directly`() {
+    let (transition, clock) = Self.following()
+    transition.updatePull(travel: 120, velocity: 0)
+    #expect(transition.progress == 0)
+    #expect(abs(transition.animator.target - 120 / (874 * 0.34)) < 0.0001)
+    clock.now = DeckPull.followResponse
+    transition.animator.tick()
+    let caught = transition.progress
+    #expect(caught > 0.5 * transition.animator.target && caught < transition.animator.target)
+    clock.now = 1
+    transition.animator.tick()
+    #expect(abs(transition.progress - transition.animator.target) < 0.001)
+  }
+
+  @Test func `a quick 120 point pull leaves the page about 92.5 percent wide, like Expo`() {
+    let (transition, clock) = Self.following()
+    let speed = 1500.0
+    let frame = 1.0 / 120
+    var travel = 0.0
+    var now = 0.0
+    while travel < 120 {
+      now += frame
+      travel = min(travel + speed * frame, 120)
+      clock.now = now
+      transition.animator.tick()
+      transition.updatePull(travel: travel, velocity: -speed)
+    }
+    let share = Self.width(transition) / 402
+    #expect(share > 0.91 && share < 0.94)
+    clock.now = now + 1
+    transition.animator.tick()
+    #expect(Self.width(transition) / 402 < share)
+  }
+
+  @Test func `Reduce Motion tracks the finger without the follow spring`() {
+    let (transition, _) = Self.following()
+    transition.reduceMotion = true
+    transition.updatePull(travel: 120, velocity: 0)
+    #expect(abs(transition.progress - 120 / (874 * 0.34)) < 0.0001)
+  }
 }

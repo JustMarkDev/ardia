@@ -11,7 +11,9 @@ public final class DeckModel {
   @ObservationIgnored public let app: AppModel
   public let scroll: SpringAnimator
   public let spaceShift: SpringAnimator
-  public private(set) var snapshot: DeckSnapshot
+  public private(set) var snapshot: DeckSnapshot {
+    didSet { publishScope() }
+  }
   public private(set) var tabs: [DeckTab] = []
   public private(set) var side: DeckSide = .normal
   public private(set) var query = ""
@@ -45,6 +47,7 @@ public final class DeckModel {
     liftOffset = SpringAnimator(0, scale: 100, now: now)
     snapshot = source.snapshot
     tabs = filtered()
+    publishScope()
   }
 
   public var isSearching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -60,6 +63,11 @@ public final class DeckModel {
   }
 
   public var hasIncognitoTabs: Bool { snapshot.privateCount > 0 }
+
+  private func publishScope() {
+    let scope = snapshot.spaceScope(core: app.tabs.tabs)
+    if app.spaceScope != scope { app.spaceScope = scope }
+  }
 
   public func refresh() {
     let wasIDs = tabs.map(\.id)

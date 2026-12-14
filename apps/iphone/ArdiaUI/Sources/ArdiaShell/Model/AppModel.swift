@@ -19,6 +19,9 @@ public final class AppModel {
   public var searchAnchors: [SearchAnchorID: ResolvedSearchAnchor] = [:]
   public var toastAnchor: ToastAnchor = .none
   public var isMiniPlayerShowing = false
+  public var miniPlayerDock = MiniPlayerDock.resting
+  public var miniPlayerEverySpace = false
+  public var spaceScope = SpaceScope.unsplit
   public var syncedLook: SpaceLook = .defaultLook
   public var chosenLook: SpaceLook?
   public var macLook: SpaceLook?

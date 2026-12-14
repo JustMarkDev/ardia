@@ -1,3 +1,5 @@
+import ArdiaShell
+
 nonisolated public struct DeckSnapshot: Hashable, Sendable {
   public var tabs: [DeckTab]
   public var selectedId: String?
@@ -47,4 +49,17 @@ nonisolated public struct DeckSnapshot: Hashable, Sendable {
   }
 
   public var privateCount: Int { tabs.count(where: \.isPrivate) }
+
+  public func spaceScope(core: [CoreTab]) -> SpaceScope {
+    guard spaces.count > 1, let current = currentSpace?.id else { return .unsplit }
+    let known = spaces.map(\.id)
+    let byID = Dictionary(core.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let plain = SpaceScope(current: current, defaultId: spaces.first?.id, known: known)
+    var assigned: [String: String] = [:]
+    for tab in tabs where !tab.isPrivate {
+      guard let space = tab.spaceId, let coreTab = byID[tab.id], plain.space(of: coreTab) != space else { continue }
+      assigned[tab.id] = space
+    }
+    return SpaceScope(current: current, defaultId: plain.defaultId, known: known, assigned: assigned)
+  }
 }

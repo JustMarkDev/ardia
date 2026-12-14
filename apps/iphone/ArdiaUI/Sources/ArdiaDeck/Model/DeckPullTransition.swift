@@ -7,8 +7,8 @@ public final class DeckPullTransition: DeckTransition {
   public private(set) var phase: DeckTransitionPhase = .idle
   public private(set) var isArmed = false
   private var basePose: DeckTransitionPose?
-  let animator = SpringAnimator(0, scale: 0.01)
-  let rise = SpringAnimator(0, scale: 1)
+  let animator: SpringAnimator
+  let rise: SpringAnimator
   @ObservationIgnored private var target: DeckPull.Target?
   @ObservationIgnored private var travelLead: CGFloat = 0
   @ObservationIgnored var cardFrameFor: (String) -> CGRect? = { _ in nil } {
@@ -18,7 +18,10 @@ public final class DeckPullTransition: DeckTransition {
   @ObservationIgnored var screenCorner: CGFloat = 0
   @ObservationIgnored public var reduceMotion = false
 
-  public init() {}
+  public init(now: @escaping () -> Double = { MediaClock.now() }) {
+    animator = SpringAnimator(0, scale: 0.01, now: now)
+    rise = SpringAnimator(0, scale: 1, now: now)
+  }
 
   public var progress: CGFloat { CGFloat(animator.value) }
 
@@ -62,10 +65,19 @@ public final class DeckPullTransition: DeckTransition {
     guard case .pulling = phase, let target else { return }
     let total = travel + travelLead
     let shrink = DeckPull.shrink(travel: total, pull: target.pull)
-    rise.set(Double(DeckPull.rise(shrink: shrink, reach: target.reach)))
-    animator.set(Double(min(shrink, 1)))
+    follow(held: Double(min(shrink, 1)), lift: Double(DeckPull.rise(shrink: shrink, reach: target.reach)))
     let armed = DeckPullDecision.isArmed(travel: total, wasArmed: isArmed)
     if armed != isArmed { isArmed = armed }
+  }
+
+  private func follow(held: Double, lift: Double) {
+    if reduceMotion {
+      animator.set(held)
+      rise.set(lift)
+      return
+    }
+    animator.animate(to: held, token: DeckPull.follow)
+    if lift != rise.target { rise.animate(to: lift, token: DeckPull.follow) }
   }
 
   @discardableResult

@@ -343,4 +343,25 @@ struct DeckModelTests {
     deck.requestCloseAll()
     #expect(app.toasts.current?.title == "No Open Tabs")
   }
+
+  @Test func `the deck shares its current Space so bar swipes and the mini player stay in it`() {
+    #expect(app.spaceScope.current == "home")
+    #expect(app.spaceScope.known == ["home", "work"])
+    let t2 = try! #require(app.tabs.tabs.first { $0.id == "t2" })
+    #expect(app.spaceScope.contains(t2))
+    source.assign("t2", to: "work")
+    deck.refresh()
+    #expect(app.spaceScope.assigned == ["t2": "work"])
+    #expect(!app.spaceScope.contains(t2))
+    deck.selectSpace(Self.work)
+    #expect(app.spaceScope.current == "work")
+    #expect(app.spaceScope.contains(t2))
+    #expect(!app.spaceScope.contains(try! #require(app.tabs.tabs.first { $0.id == "t1" })))
+  }
+
+  @Test func `one Space or none leaves every tab in scope`() {
+    let solo = AppModel(core: PreviewCoreServices(tabs: [], selectedId: nil), haptics: Haptics(recordsPlayed: true))
+    _ = DeckModel(source: ShellDeckSource(model: solo, spaces: [Self.home]), app: solo)
+    #expect(solo.spaceScope == .unsplit)
+  }
 }

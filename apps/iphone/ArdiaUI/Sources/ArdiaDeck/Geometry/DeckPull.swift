@@ -1,3 +1,4 @@
+import ArdiaDesign
 import CoreGraphics
 import Foundation
 
@@ -6,6 +7,8 @@ nonisolated public enum DeckPull {
   public static let travelShare: CGFloat = 0.34
   public static let overshoot: CGFloat = 0.35
   public static let maxSpeed: CGFloat = 14
+  public static let followResponse: Double = 0.12
+  public static let follow = SpringToken(response: followResponse, damping: 1)
 
   public struct Target: Hashable, Sendable {
     public let screen: CGSize

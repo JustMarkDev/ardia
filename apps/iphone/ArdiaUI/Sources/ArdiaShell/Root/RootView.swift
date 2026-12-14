@@ -29,6 +29,10 @@ public struct RootView: View {
         surface
           .zIndex(0)
       }
+      if !model.shell.isOnboarding {
+        features.miniPlayer()
+          .zIndex(0.5)
+      }
       if model.shell.search != nil && !model.shell.isOnboarding {
         features.search()
           .transition(.identity)
