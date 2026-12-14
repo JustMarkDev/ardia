@@ -99,6 +99,10 @@ object TelemetryWords {
                     "In the same daily counts: how often you chose Grid for your tabs, how often you chose a new app icon in Settings › Appearance › App Icon, and how often the phone refused the change. Counts only, never which icon",
                     listOf("deck_grid_shown", "app_icons_changed", "app_icon_changes_failed"),
                 ),
+                SentItem(
+                    "In the same daily counts: how often Ardia checked GitHub for a newer version of the app, how often a new version first put its dot on Settings, how often you tapped Download in Settings › About, how often the phone had nothing that could download it, how often Ardia started Android’s install of a checked download, how often that install was cancelled, failed or finished, and how often a download didn’t match the release’s checksum and was deleted. Counts only, never which version it offered",
+                    listOf("app_update_checks", "app_update_offers_shown", "app_update_offers_opened", "app_update_handoffs_failed", "app_update_installs_started", "app_update_installs_cancelled", "app_update_installs_failed", "app_update_installs_completed", "app_update_checksums_refused"),
+                ),
             ),
         ),
         SentSection(

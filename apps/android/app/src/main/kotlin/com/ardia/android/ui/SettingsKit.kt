@@ -344,6 +344,7 @@ internal fun SettingsNavRow(
     opensOutside: Boolean = false,
     divider: Boolean = false,
     enabled: Boolean = true,
+    dot: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     val ink = LocalSettingsInk.current
@@ -351,6 +352,7 @@ internal fun SettingsNavRow(
     val row = if (onClick == null) Modifier else Modifier.clickable(source, null, enabled = enabled, role = Role.Button, onClick = onClick)
     RowFrame(row, source, divider) {
         Box(Modifier.weight(1f)) { RowLabel(title, detail, enabled, leading = leading) }
+        if (dot) NoticeDot()
         if (value != null) {
             Text(value, modifier = Modifier.widthIn(max = 200.dp), style = SettingsType.body, color = ink.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
         }
@@ -359,6 +361,14 @@ internal fun SettingsNavRow(
             chevron -> Symbol(ArdiaSymbols.chevronRight, size = SettingsLayout.chevron, tint = ink.tertiary)
         }
     }
+}
+
+const val UPDATE_DOT_WORDS = "update available"
+
+@Composable
+internal fun NoticeDot(modifier: Modifier = Modifier, described: Boolean = true, fill: Color = LocalSettingsInk.current.accent) {
+    val dot = modifier.size(7.dp).clip(CircleShape).background(fill)
+    Box(if (described) dot.semantics { contentDescription = UPDATE_DOT_WORDS } else dot)
 }
 
 @Composable

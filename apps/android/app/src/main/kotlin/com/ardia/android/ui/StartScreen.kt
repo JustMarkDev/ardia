@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -334,7 +335,7 @@ private fun StartButtons(
                 }
             }
         }
-        StartCircle(StartGlyphs.settings, "Settings", plate, ink, enabled = !searching) {
+        StartCircle(StartGlyphs.settings, "Settings", plate, ink, enabled = !searching, dot = rememberUpdateDot()) {
             haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
             browser.openSettings()
         }
@@ -342,7 +343,7 @@ private fun StartButtons(
 }
 
 @Composable
-private fun StartCircle(glyph: ImageVector, label: String, plate: Color, ink: Color, enabled: Boolean, onPress: () -> Unit) {
+private fun StartCircle(glyph: ImageVector, label: String, plate: Color, ink: Color, enabled: Boolean, dot: Boolean = false, onPress: () -> Unit) {
     val presses = remember { MutableInteractionSource() }
     val pressed by presses.collectIsPressedAsState()
     Box(
@@ -351,10 +352,11 @@ private fun StartCircle(glyph: ImageVector, label: String, plate: Color, ink: Co
             .clip(CircleShape)
             .background(plate)
             .clickable(interactionSource = presses, indication = null, enabled = enabled, role = Role.Button, onClick = onPress)
-            .semantics { contentDescription = label },
+            .semantics { contentDescription = if (dot) "$label, $UPDATE_DOT_WORDS" else label },
         contentAlignment = Alignment.Center,
     ) {
         Symbol(glyph, size = StartLayout.circleGlyph, tint = ink, modifier = Modifier.graphicsLayer { alpha = if (pressed) StartLayout.GLYPH_PRESSED_ALPHA else 1f })
+        if (dot) NoticeDot(Modifier.align(Alignment.TopEnd).offset(x = (-10).dp, y = 10.dp), described = false)
     }
 }
 

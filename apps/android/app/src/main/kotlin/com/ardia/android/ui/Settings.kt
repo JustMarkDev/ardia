@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -47,6 +48,7 @@ import com.ardia.android.telemetry.Counted
 import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.android.telemetry.TelemetryWords
 import com.ardia.android.telemetry.WhatsSentPane
+import com.ardia.android.update.AppUpdates
 import com.ardia.design.ArdiaSymbols
 import kotlinx.coroutines.delay
 
@@ -88,6 +90,13 @@ fun SettingsScreen(browser: Browser) {
     val push: (SettingsPane) -> Unit = {
         stack.add(it)
         NativeTelemetry.countPublic(Counted.SettingsPanesOpened, browser.incognito.value)
+    }
+    val aboutPending by AppUpdates.aboutPending.collectAsState()
+    LaunchedEffect(aboutPending) {
+        if (aboutPending && AppUpdates.takeAboutRequest()) {
+            stack.clear()
+            stack.addAll(listOf(SettingsPane.Root, SettingsPane.General, SettingsPane.About))
+        }
     }
     BackHandler { pop() }
     ProvideSettingsInk {
@@ -161,6 +170,7 @@ private val rootGroups = listOf(
 
 @Composable
 private fun RootPane(sync: AndroidSync?, open: (SettingsPane) -> Unit) {
+    val updateDot = rememberUpdateDot()
     if (sync != null) {
         SettingsGroup { SyncCard(sync) { open(SettingsPane.Sync) } }
     }
@@ -171,6 +181,7 @@ private fun RootPane(sync: AndroidSync?, open: (SettingsPane) -> Unit) {
                     title = entry.pane.title,
                     leading = { RootTile(entry) },
                     divider = index < group.lastIndex,
+                    dot = entry.pane == SettingsPane.General && updateDot,
                 ) { open(entry.pane) }
             }
         }

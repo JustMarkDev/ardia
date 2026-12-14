@@ -23,6 +23,7 @@ import com.ardia.android.system.LinkState
 import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.appmodel.SystemLink
 import com.ardia.android.ui.AppRoot
+import com.ardia.android.update.AppUpdates
 import com.ardia.browser.PageMediaFloat
 import com.ardia.browser.PageRequest
 import com.ardia.mobile.TabOrigin
@@ -61,6 +62,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) pendingIntent = intent
         NativePictureInPicture.created(this)
+        AppUpdates.noteLaunchIntent(this, intent)
         setContent { AppRoot(app, ::chooseFor) }
         AppIcons.markTask(this)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -126,6 +128,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        AppUpdates.noteLaunchIntent(this, intent)
         if (browser == null) pendingIntent = intent else handle(intent)
     }
 
@@ -262,6 +265,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         HostTrips.returned()
         NativePictureInPicture.resumed(this)
+        AppUpdates.cameToFront(this)
         browser?.let {
             it.engine.enterFront()
             it.runAutoArchive()
@@ -269,6 +273,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        AppUpdates.leftFront()
         browser?.let {
             if (!isInPictureInPictureMode) it.engine.leaveFront()
             it.persistShown()

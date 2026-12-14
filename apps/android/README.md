@@ -100,3 +100,15 @@ python3 -I apps/android/scripts/check-release-apk /tmp/ardia-android/Ardia-1.1.0
 
 Sign a local build only with a throwaway key, never the release key. Verify migration, pairing and rollback on a
 disposable profile before publishing an update.
+
+## In-app updates
+
+Store builds update themselves the way the Expo app does. A build checks GitHub for a newer `android-v` release
+when its `ardia_release_version` string is stamped and it isn't a debug build. A stable install only takes stable
+releases. Settings › About shows the update. Tapping Download hands the APK to DownloadManager. Before installing,
+Ardia checks the APK against the release's `.sha256` file and GitHub's digest, then asks Android's installer to
+confirm. The download, checksum and install code is the Expo app's `AppUpdateHandoff.kt` and
+`AppUpdateInstaller.kt`, shared from `packages/phone/android`. `REQUEST_INSTALL_PACKAGES` and the install receiver
+are declared only in `src/store/AndroidManifest.xml`, so default and dev builds can't install packages.
+
+With usage sharing on, the `app_update_*` daily counts are the same as the Expo app's.

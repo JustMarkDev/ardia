@@ -1419,6 +1419,25 @@
       "detected": false
     },
     {
+      "id": "android-update:findUpdate",
+      "source": "release-list",
+      "guard": "The native Android app's updater (apps/android) applies the same guards as phone-update:findUpdate in Kotlin: store release builds with a stamped ardia_release_version only, in the front; a 10 s deadline across the check, at most 3,000,000 bytes and 1,000,000 characters of each answer, parsed as one JSON value with nothing after it; tags must be refs/tags/android-v<release version> (AndroidRelease.parse, the release-script formula) on the installed build's channel and newer than it, at most 3 looked up a check; a release is offered only when draft is false, its tag_name is that tag, published_at is a real UTC time and uploaded Ardia-<version>.apk and .apk.sha256 assets have exactly the URLs the app builds; stored state is re-validated on read; the download request is rebuilt from that URL and the shared AppUpdateHandoff.kt checks it again, verifies the copy against the .sha256 line (GitHub's sha256 digest must agree, and stands in only when the file can't be reached) and installs it through the shared AppUpdateInstaller.kt for Ardia's own package after the user confirms. REQUEST_INSTALL_PACKAGES and the unexported install receiver are declared only in store builds (src/store/AndroidManifest.xml)",
+      "checks": [
+        "apps/android/app/src/main/kotlin/com/ardia/android/update/ReleaseCheck.kt#newerTaggedVersions",
+        "apps/android/app/src/main/kotlin/com/ardia/android/update/ReleaseCheck.kt#publishedRelease",
+        "apps/android/app/src/main/kotlin/com/ardia/android/update/ReleaseCheck.kt#releaseOfDownloadUrl",
+        "apps/android/app/src/main/kotlin/com/ardia/android/update/ReleaseCheck.kt#updateDownloadRequest",
+        "apps/android/app/src/main/kotlin/com/ardia/android/update/ReleaseCheck.kt#parseUnpublished",
+        "apps/android/app/src/main/kotlin/com/ardia/android/update/ReleaseCheck.kt#readGitHubJson",
+        "apps/android/app/src/main/kotlin/com/ardia/android/update/ReleaseCheck.kt#parseReleaseChecksum",
+        "apps/android/app/src/main/kotlin/com/ardia/android/update/ReleaseCheck.kt#checksumVerdict",
+        "apps/android/app/src/main/kotlin/com/ardia/android/update/AndroidRelease.kt#fun parse",
+        "apps/android/app/src/test/kotlin/com/ardia/android/update/ReleaseCheckTest.kt#onlyThisReposExactApkDownloadOpensAndTheSharedInstallerAgrees",
+        "apps/android/app/src/test/kotlin/com/ardia/android/update/ReleaseCheckTest.kt#theChecksumFileDecidesAndGitHubsDigestMustAgree"
+      ],
+      "detected": false
+    },
+    {
       "id": "phone-research:pageAddresses",
       "source": "page",
       "guard": "Browse for Me's page readers on iPhone and Android fetch every DuckDuckGo search result and redirect hop directly through the app's own checked GET-only client, then extract readable text from the fetched HTML bytes in an inert page view with zero network access. Only http and https on default ports without userinfo are allowed; IP literals in any form (dotted, short, hex, octal, decimal, IPv4-mapped, compatible, NAT64 or 6to4 IPv6) are decoded and refused unless public, and loopback, unspecified, RFC 1918, CGNAT 100.64/10, link-local, ULA, multicast, documentation and benchmark ranges are never public; dotless names and localhost/.local/.internal/.lan/.home/.home.arpa suffixes are refused (ResearchAddressPolicy in Kotlin and Swift, verified against shared packages/phone/research-addresses.json). Names are resolved once, every address must be public, connections go only to checked addresses, redirects are followed manually (max 10 hops) with credential headers dropped cross-origin, and citation chips never issue unchecked favicon fetches. On Android, ResearchFetch uses OkHttp with ResearchDns, NO_COOKIES, NO_PROXY and manual redirects, and ResearchPageLoader extracts HTML via DOMParser inside an inert WebView (blockNetworkLoads=true, every request blocked); on iPhone, ResearchPageFetcher uses an ephemeral URLSession routed solely through ResearchProxy (allowFailover=false, trying all checked public addresses within the connect deadline), and ResearchPageLoader extracts HTML via DOMParser inside a non-persistent WKWebView with a block-all content rule list and InertPageWaiter cancelling all non-about navigations. A refused page returns no source text, and the initial search settled event reports refusedPrivateAddress once for browse_pages_refused",

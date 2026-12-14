@@ -104,6 +104,15 @@ enum class Counted(val wire: String) {
     DeckGridShown("deck_grid_shown"),
     AppIconsChanged("app_icons_changed"),
     AppIconChangesFailed("app_icon_changes_failed"),
+    AppUpdateChecks("app_update_checks"),
+    AppUpdateOffersShown("app_update_offers_shown"),
+    AppUpdateOffersOpened("app_update_offers_opened"),
+    AppUpdateHandoffsFailed("app_update_handoffs_failed"),
+    AppUpdateInstallsStarted("app_update_installs_started"),
+    AppUpdateInstallsCancelled("app_update_installs_cancelled"),
+    AppUpdateInstallsFailed("app_update_installs_failed"),
+    AppUpdateInstallsCompleted("app_update_installs_completed"),
+    AppUpdateChecksumsRefused("app_update_checksums_refused"),
     ;
 
     companion object {

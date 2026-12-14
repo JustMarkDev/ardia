@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.ardia.android.BuildConfig
+import com.ardia.android.update.AppUpdates
 import com.ardia.android.browse.Browser
 import com.ardia.android.filtering.AndroidBlocking
 import com.ardia.android.filtering.BlockingOverview
@@ -152,7 +153,7 @@ internal fun GeneralPane(browser: Browser, open: (SettingsPane) -> Unit) {
             browser.store.setFlag(SettingKey.FINISHED_ONBOARDING, false)
             browser.closeSettings()
         }
-        SettingsNavRow("About Ardia") { open(SettingsPane.About) }
+        SettingsNavRow("About Ardia", dot = rememberUpdateDot()) { open(SettingsPane.About) }
     }
 }
 
@@ -541,6 +542,7 @@ internal fun AboutPane(browser: Browser, syncOffered: Boolean) {
             Text("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", style = SettingsType.subheadline, color = ink.secondary)
         }
     }
+    if (AppUpdates.offered) AppUpdateGroup()
     SettingsGroup(footer = if (syncOffered) "No accounts. Your data stays on your devices and in the sync folder you choose." else "No accounts. Your data stays on this phone.") {
         aboutLinks.forEachIndexed { index, (title, url, vector) ->
             SettingsNavRow(

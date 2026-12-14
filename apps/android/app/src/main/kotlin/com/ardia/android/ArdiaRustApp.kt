@@ -16,6 +16,7 @@ import com.ardia.android.sync.SyncProcessWatch
 import com.ardia.android.system.AppLinkPreferences
 import com.ardia.android.system.SystemEntryPoints
 import com.ardia.android.telemetry.NativeTelemetry
+import com.ardia.android.update.AppUpdates
 import com.ardia.browser.DevelopmentWebViewEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -74,6 +75,7 @@ class ArdiaRustApp : Application(), SyncOwner {
                     sync.received.collect { notices -> browser.notice(if (notices.size == 1) "Tab from ${notices[0].device}" else "${notices.size} tabs from your devices") }
                 }
                 scope.launch { store.maintain() }
+                AppUpdates.start(this@ArdiaRustApp, scope, browser::openSettings)
                 Launch.Ready(browser)
             } catch (error: Throwable) {
                 Log.e("ArdiaRust", "core failed to open", error)

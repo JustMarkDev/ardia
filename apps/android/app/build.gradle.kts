@@ -174,6 +174,8 @@ val sharePhoneSources = tasks.register<SharePhoneSources>("sharePhoneSources") {
             "research/ResearchDigest.kt",
             "research/ResearchAnswer.kt",
             "research/PageSummaryDigest.kt",
+            "phone/AppUpdateHandoff.kt",
+            "phone/AppUpdateInstaller.kt",
             "phone/HostTrips.kt",
             "phone/OnDeviceWriter.kt",
             "phone/PagePinchWatcher.kt",
@@ -356,6 +358,11 @@ android {
         }
         ndk {
             abiFilters += architectures
+        }
+    }
+    if (storeUpgrade) {
+        sourceSets.getByName("release") {
+            manifest.srcFile("src/store/AndroidManifest.xml")
         }
     }
     if (upgradeTarget == "dev") {
