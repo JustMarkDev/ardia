@@ -19,6 +19,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
+#include "chrome/browser/ardia/ac_devtools_call_shared.h"
 #include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/ardia/ac_page_commands.h"
 #include "chrome/browser/ardia/ac_tab_info_shared.h"
@@ -47,6 +48,36 @@ void ReplyDict(DesktopTabCallReply& reply, base::DictValue result) {
 
 void ReplyOk(DesktopTabCallReply& reply) {
   ReplyDict(reply, OkDict());
+}
+
+void CallTabDevTools(content::WebContents* contents,
+                     const base::DictValue& args,
+                     DesktopTabCallReply& reply) {
+  const std::string method = StringArg(args, "method");
+  const std::optional<double> timeout = args.FindDouble("timeoutSeconds");
+  if (method.empty() || !timeout || !std::isfinite(*timeout) ||
+      *timeout <= 0.0) {
+    ReplyDict(reply, ErrorDict("devToolsCall needs a method and a positive "
+                               "timeoutSeconds"));
+    return;
+  }
+  const base::DictValue* params = args.FindDict("params");
+  ardia::CallDevTools(
+      contents, method, params ? params->Clone() : base::DictValue(),
+      base::Seconds(*timeout),
+      base::BindOnce(
+          [](DesktopTabCallReply done, std::optional<base::DictValue> result,
+             std::optional<std::string> error) {
+            if (!result) {
+              std::move(done).Run(base::Value(
+                  ErrorDict(error.value_or("the DevTools call failed"))));
+              return;
+            }
+            base::DictValue answer;
+            answer.Set("result", std::move(*result));
+            std::move(done).Run(base::Value(std::move(answer)));
+          },
+          std::move(reply)));
 }
 
 }
@@ -367,6 +398,10 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
   }
   if (op == "wakeIfSleeping") {
     std::move(reply).Run(base::Value(WakeDesktopTabIfSleeping(contents)));
+    return true;
+  }
+  if (op == "devToolsCall") {
+    CallTabDevTools(contents, args, reply);
     return true;
   }
   return false;
