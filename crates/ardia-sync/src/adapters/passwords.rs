@@ -16,16 +16,14 @@ mod receipts;
 
 use receipts::{PartialRevisions, PasswordReceipts};
 
-pub const PASSWORD: &str = "pws:";
+pub use ardia_sync_protocol::logins::{
+    PASSWORD_PREFIX as PASSWORD, login_key as key_of, login_origin,
+};
 pub const READ_INTERVAL_MS: i64 = 30_000;
 pub const QUIET_MS: i64 = 30_000;
 const PARTIAL_REVISIONS: &str = "passwordPartialRevisions";
 const SETTLE_TRIES: usize = 20;
 const SETTLE_PAUSE: Duration = Duration::from_millis(250);
-
-pub fn key_of(origin: &str, username: &str) -> String {
-    format!("{PASSWORD}{origin}\n{username}")
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SealedLogin {
@@ -47,15 +45,6 @@ struct LoginCandidate<'a> {
     password: Option<&'a str>,
     revision: Option<&'a str>,
     created: f64,
-}
-
-pub fn login_origin(realm: &str) -> Option<String> {
-    let origin = realm.strip_suffix('/').unwrap_or(realm);
-    let rest = origin
-        .strip_prefix("https://")
-        .or_else(|| origin.strip_prefix("http://"))?;
-    (!rest.is_empty() && !rest.chars().any(|c| c == '/' || c.is_whitespace()))
-        .then(|| origin.to_owned())
 }
 
 fn wipe(value: &mut Value) {

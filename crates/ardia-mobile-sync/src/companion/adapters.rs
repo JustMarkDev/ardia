@@ -14,11 +14,8 @@ use std::sync::Arc;
 pub use history::{HistoryAdapter, ProfileVisit};
 pub use outbox::{BookmarksAdapter, LoginsAdapter, SendsAdapter};
 
-pub const DAY_MS: i64 = 86_400_000;
-pub const HISTORY_WINDOW_MS: i64 = 90 * DAY_MS;
-pub const SEND_LIFETIME_MS: i64 = 7 * DAY_MS;
-pub const MAX_DEVICE_TABS: usize = 30;
-pub const MAX_VISIT_TIMES: usize = 50;
+pub use ardia_sync_protocol::history::{DAY_MS, HISTORY_WINDOW_MS, MAX_VISIT_TIMES};
+pub use ardia_sync_protocol::tabs::{MAX_DEVICE_TABS, SEND_LIFETIME_MS, is_web_url};
 
 fn lenient_number<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
     Ok(Value::deserialize(deserializer)?
@@ -83,11 +80,6 @@ impl Work {
 }
 
 pub type Shared = Arc<Mutex<Work>>;
-
-pub fn is_web_url(url: &str) -> bool {
-    let lower = |n: usize| url.get(..n).map(str::to_ascii_lowercase);
-    lower(7).as_deref() == Some("http://") || lower(8).as_deref() == Some("https://")
-}
 
 pub fn last_visit_of(value: Option<&Value>) -> f64 {
     let Some(times) = value

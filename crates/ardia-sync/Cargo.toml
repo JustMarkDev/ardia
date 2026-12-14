@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 ardia-fs.workspace = true
+ardia-sync-protocol.workspace = true
 ardia-theme.workspace = true
 ardia-state.workspace = true
 ardia-engine.workspace = true

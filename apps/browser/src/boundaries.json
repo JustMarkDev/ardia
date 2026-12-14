@@ -2073,7 +2073,7 @@
       "guard": "Port of sync-adapter:adapters.ts#deviceTabsAdapter: device tab lists decoded; a recent-device tab opens only through sendable_url (http or https, a parsed host, no leading space or BOM), in SyncAction::OpenRemoteTab; the Recent Tabs menu sends only the device and the URL it showed (syncOpenTab:), and the tab opens only while the engine's own copy of that device's list still has it, in a window of that profile",
       "checks": [
         "crates/ardia-sync/src/adapters/tabs.rs#impl Adapter for DeviceTabsAdapter",
-        "crates/ardia-sync/src/adapters/tabs.rs#pub fn sendable_url",
+        "crates/ardia-sync-protocol/src/tabs.rs#pub fn sendable_url",
         "crates/ardia-sync/src/remote_tab.rs#sendable_url",
         "crates/ardia-sync/src/tests.rs#a_sent_tab_or_a_recent_device_tab_opens_only_an_http_or_https_page",
         "crates/ardia-ui/src/tests/host_data.rs#a_recent_device_tab_opens_through_the_checked_sync_action"
@@ -2093,7 +2093,7 @@
       "guard": "Port of sync-adapter:adapters.ts#deviceTabsAdapter for the native iPhone: publishes at most MAX_DEVICE_TABS of this phone's own http(s) tabs and its apply ignores what peers wrote; peer tab lists are read only through the read-only sync view",
       "checks": [
         "crates/ardia-mobile-sync/src/companion/adapters.rs#impl Adapter for DeviceTabsAdapter",
-        "crates/ardia-mobile-sync/src/companion/adapters.rs#pub const MAX_DEVICE_TABS"
+        "crates/ardia-sync-protocol/src/tabs.rs#pub const MAX_DEVICE_TABS"
       ]
     },
     {
@@ -2103,7 +2103,7 @@
       "checks": [
         "crates/ardia-mobile-sync/src/companion/adapters/history.rs#impl Adapter for HistoryAdapter",
         "crates/ardia-mobile-sync/src/companion/adapters/history.rs#fn kept_times",
-        "crates/ardia-mobile-sync/src/companion/adapters.rs#pub const MAX_VISIT_TIMES"
+        "crates/ardia-sync-protocol/src/history.rs#pub const MAX_VISIT_TIMES"
       ]
     },
     {
@@ -2136,7 +2136,7 @@
       "guard": "Port of sync-adapter:sentTabsAdapter.ts#sentTabsAdapter: send records decoded with send_record; sendable_url opens only http or https with a parsed host and no leading space or BOM (JavaScript's \\s set), at most 8192 UTF-16 units",
       "checks": [
         "crates/ardia-sync/src/adapters/tabs.rs#impl Adapter for SentTabsAdapter",
-        "crates/ardia-sync/src/adapters/tabs.rs#pub fn sendable_url",
+        "crates/ardia-sync-protocol/src/tabs.rs#pub fn sendable_url",
         "crates/ardia-sync/src/remote_tab.rs#sendable_url",
         "crates/ardia-sync/src/tests.rs#a_sent_tab_or_a_recent_device_tab_opens_only_an_http_or_https_page"
       ]

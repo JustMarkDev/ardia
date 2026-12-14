@@ -8,14 +8,13 @@ use ardia_state::{BrowserState, ProfileId};
 use serde_json::{Value, json};
 
 use super::{CycleContext, HISTORY, InTodaysNames, data_engine, record_id};
-pub fn is_web_page_url(url: &str) -> bool {
-    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
-    lower.starts_with("http:") || lower.starts_with("https:") || lower.starts_with("file:")
-}
-
-pub const HISTORY_KEPT_MS: i64 = 90 * 86_400_000;
-pub const SAME_VISIT_MS: i64 = 1;
-pub const RECORD_VISIT_TIMES: usize = 50;
+pub use ardia_sync_protocol::history::{
+    HISTORY_WINDOW_MS as HISTORY_KEPT_MS, MAX_VISIT_TIMES as RECORD_VISIT_TIMES, SAME_VISIT_MS,
+};
+use ardia_sync_protocol::history::{
+    is_expired_ms, kept_visits_ms as kept_visits, near_ms as near, same_visits_ms as same_visits,
+};
+pub use ardia_sync_protocol::tabs::is_web_page_url;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct HistoryValue {
@@ -51,30 +50,7 @@ pub fn expired(key: &str, value: &Value, now: i64) -> bool {
     if !key.starts_with(HISTORY) {
         return false;
     }
-    history_value(Some(value)).is_some_and(|v| v.last_visit() < now - HISTORY_KEPT_MS)
-}
-
-fn kept_visits(vt: &[i64]) -> Vec<i64> {
-    if vt.len() <= RECORD_VISIT_TIMES {
-        return vt.to_vec();
-    }
-    let mut sorted = vt.to_vec();
-    sorted.sort_unstable();
-    let mut out: Vec<i64> = Vec::new();
-    for t in sorted {
-        if out.last().is_none_or(|last| t - last > SAME_VISIT_MS) {
-            out.push(t);
-        }
-    }
-    out.split_off(out.len().saturating_sub(RECORD_VISIT_TIMES))
-}
-
-fn same_visits(a: &[i64], b: &[i64]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (y - x).abs() <= SAME_VISIT_MS)
-}
-
-fn near(list: &[i64], t: i64) -> bool {
-    list.iter().any(|k| (k - t).abs() <= SAME_VISIT_MS)
+    history_value(Some(value)).is_some_and(|v| is_expired_ms(v.last_visit(), now))
 }
 
 pub fn local_value(entry: &HistoryEntry) -> HistoryValue {

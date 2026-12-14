@@ -13,42 +13,11 @@ use crate::summary;
 use crate::{Scopes, profile_scope};
 use ardia_state::sync_api::{DeviceKind, device_label, device_symbol};
 
-pub const MAX_DEVICE_TABS: usize = 30;
-pub const SEND_KEPT_MS: i64 = 7 * 86_400_000;
-pub const RECEIVED_KEPT_MS: i64 = 90 * 86_400_000;
-pub const MAX_SENT_URL: usize = 8_192;
-pub const MAX_SENT_TITLE: usize = 500;
+pub use ardia_sync_protocol::tabs::{
+    MAX_DEVICE_TABS, MAX_SENT_TITLE, MAX_SENT_URL, RECEIVED_KEPT_MS,
+    SEND_LIFETIME_MS as SEND_KEPT_MS, is_web_page_url, sendable_url,
+};
 pub const SHOW_TAB_ACTION: &str = "showSyncedTab:";
-
-pub fn is_web_page_url(url: &str) -> bool {
-    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
-    lower.starts_with("http:") || lower.starts_with("https:") || lower.starts_with("file:")
-}
-
-fn script_space(c: char) -> bool {
-    c.is_whitespace() || c == '\u{feff}'
-}
-
-pub fn sendable_url(url: &str) -> bool {
-    if url.encode_utf16().count() > MAX_SENT_URL {
-        return false;
-    }
-    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
-    let rest = if lower.starts_with("https://") {
-        &url[8..]
-    } else if lower.starts_with("http://") {
-        &url[7..]
-    } else {
-        return false;
-    };
-    if !rest.chars().next().is_some_and(|c| !script_space(c)) {
-        return false;
-    }
-    url::Url::parse(url).is_ok_and(|parsed| {
-        matches!(parsed.scheme(), "http" | "https")
-            && parsed.host_str().is_some_and(|host| !host.is_empty())
-    })
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SendRecord {

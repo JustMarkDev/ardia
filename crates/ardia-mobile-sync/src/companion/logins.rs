@@ -3,7 +3,7 @@ use ardia_sync_merge::ScopeState;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-pub const LONGEST_SEALED: usize = 8192;
+pub use ardia_sync_protocol::logins::{LONGEST_SEALED, fillable_origin, is_seal};
 pub const LONGEST_USERNAME: usize = 512;
 pub const LONGEST_OWNER_ESCAPED_BYTES: usize = 128;
 pub const MOST_LOGINS: usize = 5000;
@@ -48,89 +48,6 @@ pub fn escaped_bytes(text: &str) -> usize {
     bytes
 }
 
-fn is_base64_body(s: &str) -> bool {
-    let trimmed = s.trim_end_matches('=');
-    let padding = s.len() - trimmed.len();
-    !trimmed.is_empty()
-        && padding <= 2
-        && trimmed
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
-}
-
-pub fn is_seal(s: &str) -> bool {
-    let length = s.encode_utf16().count();
-    (4..=LONGEST_SEALED).contains(&length) && length.is_multiple_of(4) && is_base64_body(s)
-}
-
-fn host_label(label: &str) -> bool {
-    let bytes = label.as_bytes();
-    let edge = |b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_';
-    match (bytes.first(), bytes.last()) {
-        (Some(first), Some(last)) => {
-            bytes.len() <= 63
-                && edge(first)
-                && edge(last)
-                && bytes.iter().all(|b| edge(b) || *b == b'-')
-        }
-        _ => false,
-    }
-}
-
-fn dotted_quad(host: &str) -> bool {
-    let parts: Vec<&str> = host.split('.').collect();
-    parts.len() == 4
-        && parts.iter().all(|p| {
-            (1..=3).contains(&p.len())
-                && p.bytes().all(|b| b.is_ascii_digit())
-                && (p.len() == 1 || !p.starts_with('0'))
-        })
-}
-
-pub fn fillable_origin(origin: &str) -> bool {
-    let Some(rest) = origin.strip_prefix("https://") else {
-        return false;
-    };
-    let (host, port) = match rest.rsplit_once(':') {
-        Some((host, port)) => (host, Some(port)),
-        None => (rest, None),
-    };
-    let host_length = host.encode_utf16().count();
-    if !(1..=253).contains(&host_length)
-        || host
-            .chars()
-            .any(|c| matches!(c, '/' | ':' | '@') || c.is_whitespace() || c == '\u{feff}')
-    {
-        return false;
-    }
-    if let Some(port) = port {
-        let valid = (1..=5).contains(&port.len())
-            && port.bytes().all(|b| b.is_ascii_digit())
-            && !port.starts_with('0');
-        if !valid || port.parse::<u32>().map_or(true, |p| p > 65_535) || port == "443" {
-            return false;
-        }
-    }
-    let trimmed = host.strip_suffix('.').unwrap_or(host);
-    let labels: Vec<&str> = trimmed.split('.').collect();
-    if !labels.iter().all(|l| host_label(l)) {
-        return false;
-    }
-    let last = labels.last().copied().unwrap_or_default();
-    let numeric = !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit());
-    let hexish = last.strip_prefix("0x").is_some_and(|h| {
-        h.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    });
-    if numeric || hexish {
-        return dotted_quad(host)
-            && labels
-                .iter()
-                .all(|l| l.parse::<u32>().is_ok_and(|n| n <= 255));
-    }
-    true
-}
-
 fn owner_logins(scope: Option<&ScopeState>) -> Vec<ViewLogin> {
     let mut sealed = Vec::new();
     let Some(scope) = scope else { return sealed };
@@ -146,7 +63,7 @@ fn owner_logins(scope: Option<&ScopeState>) -> Vec<ViewLogin> {
             continue;
         };
         if !is_seal(s)
-            || *key != format!("pws:{o}\n{u}")
+            || *key != ardia_sync_protocol::logins::login_key(o, u)
             || !fillable_origin(o)
             || escaped_bytes(u) > LONGEST_USERNAME
         {

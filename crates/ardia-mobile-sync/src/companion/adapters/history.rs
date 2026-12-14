@@ -8,24 +8,7 @@ use ardia_sync_merge::{Adapter, ExtractContext, Extraction, IndexMap, IndexSet, 
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-const SAME_VISIT_MS: f64 = 1.0;
-
-fn near(times: &[f64], t: f64) -> bool {
-    times.iter().any(|k| (k - t).abs() <= SAME_VISIT_MS)
-}
-
-fn union_times(a: &[f64], b: &[f64]) -> Vec<f64> {
-    let mut all: Vec<f64> = a.iter().chain(b).copied().collect();
-    all.sort_by(f64::total_cmp);
-    let mut out: Vec<f64> = Vec::new();
-    for t in all {
-        if out.last().is_none_or(|last| t - last > SAME_VISIT_MS) {
-            out.push(t);
-        }
-    }
-    let skip = out.len().saturating_sub(MAX_VISIT_TIMES);
-    out.split_off(skip)
-}
+use ardia_sync_protocol::history::{near_f64 as near, union_times_f64 as union_times};
 
 fn kept_times(values: &[Value]) -> Vec<f64> {
     if values.len() > MAX_VISIT_TIMES {

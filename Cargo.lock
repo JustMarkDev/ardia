@@ -550,6 +550,7 @@ version = "0.3.0"
 dependencies = [
  "ardia-sync-core",
  "ardia-sync-merge",
+ "ardia-sync-protocol",
  "indexmap",
  "parking_lot",
  "proptest",
@@ -668,6 +669,7 @@ dependencies = [
  "ardia-mobile-sync",
  "ardia-profile",
  "ardia-state",
+ "ardia-sync-protocol",
  "ardia-telemetry",
  "ardia-theme",
  "base64 0.22.1",
@@ -713,6 +715,13 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ardia-sync-protocol"
+version = "0.3.0"
+dependencies = [
+ "url",
 ]
 
 [[package]]
