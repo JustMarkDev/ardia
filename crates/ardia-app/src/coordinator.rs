@@ -491,7 +491,7 @@ pub struct Bridge {
     pub backdrops: crate::backdrop::BackdropCache,
     pub readers: crate::reader::ReaderBook,
     pub open_when_done: HashSet<String>,
-    pub history_loaded: HashSet<ProfileId>,
+    pub(crate) history_loaded: HashMap<ProfileId, crate::history_sync::HistoryLoadState>,
     pub downloads_watched: HashSet<String>,
     pub(crate) downloads_relist_pending: HashMap<String, crate::counted::Counted<()>>,
     pub bookmark_sync: crate::bookmark_engine::BookmarkSync,

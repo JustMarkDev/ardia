@@ -41,12 +41,14 @@ impl Interest {
 pub struct Mismatch;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReplaceBookmarksOutcome {
+pub enum ReplaceLibraryOutcome {
     Applied,
     Stale,
     MissingProfile,
     Shutdown,
 }
+
+pub use ReplaceLibraryOutcome as ReplaceBookmarksOutcome;
 
 #[derive(Clone, Debug)]
 pub struct Update {
@@ -531,31 +533,68 @@ impl BrowserStore {
             }
             let mut next = (**current).clone();
             Arc::make_mut(&mut next.bookmarks).insert(engine.to_owned(), tree);
-            let next = Arc::new(next);
-            *current = Arc::clone(&next);
-            self.committed(&next);
-            self.mark_dirty(
-                Dirty {
-                    bookmarks: true,
-                    ..Dirty::default()
-                },
-                SAVE_DELAY,
-            );
-            let revision = self.shared.revision.fetch_add(1, Ordering::AcqRel) + 1;
-            let changes = ChangeSet {
-                topics: Topics::BOOKMARKS,
-                cosmetic_only: false,
-                ..ChangeSet::default()
-            };
-            self.shared.pending.lock().push_back(Update {
-                revision,
-                changes: Arc::new(changes),
-                state: next,
-                stamp,
-            });
+            self.publish_library(&mut current, next, Topics::BOOKMARKS, stamp);
         }
         self.deliver();
         ReplaceBookmarksOutcome::Applied
+    }
+
+    pub fn replace_history_if_current(
+        &self,
+        profile: &crate::ProfileId,
+        engine: &str,
+        expected: Option<&Arc<crate::history::History>>,
+        history: Arc<crate::history::History>,
+    ) -> ReplaceLibraryOutcome {
+        let stamp = self.stamp_now();
+        {
+            let mut current = self.shared.state.write();
+            if !self.admits() {
+                return ReplaceLibraryOutcome::Shutdown;
+            }
+            if profile.is_incognito()
+                || !current.profiles.contains_key(profile)
+                || current.engine_profile(profile) != engine
+            {
+                return ReplaceLibraryOutcome::MissingProfile;
+            }
+            match (current.history.get(engine), expected) {
+                (Some(a), Some(b)) if Arc::ptr_eq(a, b) => {}
+                (None, None) => {}
+                _ => return ReplaceLibraryOutcome::Stale,
+            }
+            let mut next = (**current).clone();
+            Arc::make_mut(&mut next.history).insert(engine.to_owned(), history);
+            self.publish_library(&mut current, next, Topics::HISTORY, stamp);
+        }
+        self.deliver();
+        ReplaceLibraryOutcome::Applied
+    }
+
+    fn publish_library(
+        &self,
+        current: &mut Arc<BrowserState>,
+        next: BrowserState,
+        topics: Topics,
+        stamp: UpdateStamp,
+    ) {
+        self.note_pin_inputs(current, &next);
+        let next = Arc::new(next);
+        *current = Arc::clone(&next);
+        self.committed(&next);
+        let changes = ChangeSet {
+            topics,
+            cosmetic_only: topics == Topics::HISTORY,
+            ..ChangeSet::default()
+        };
+        self.schedule_save(&changes);
+        let revision = self.shared.revision.fetch_add(1, Ordering::AcqRel) + 1;
+        self.shared.pending.lock().push_back(Update {
+            revision,
+            changes: Arc::new(changes),
+            state: next,
+            stamp,
+        });
     }
 
     fn install(
@@ -1034,6 +1073,25 @@ mod fence_tests {
             .lock()
             .insert(key, (reached_tx, resume_rx));
         (reached_rx, resume_tx)
+    }
+
+    #[test]
+    fn only_published_history_invalidates_pin_recovery() {
+        let state =
+            BrowserState::from_session(session::SessionData::fresh(LoadOptions::default()), 1);
+        let profile = state.profile_order[0].clone();
+        let engine = state.engine_profile(&profile);
+        let store = BrowserStore::in_memory(state, IdGen::with_launch("history-pins"));
+        let revision = || store.shared.pin_revision.load(Ordering::Relaxed);
+        let before = revision();
+        let mut history = crate::history::History::default();
+        history.record_visit("https://pin.example/", "Home", None, 42);
+        let replace =
+            || store.replace_history_if_current(&profile, &engine, None, Arc::new(history.clone()));
+        assert_eq!(replace(), ReplaceLibraryOutcome::Applied);
+        assert_eq!(revision(), before + 1);
+        assert_eq!(replace(), ReplaceLibraryOutcome::Stale);
+        assert_eq!(revision(), before + 1);
     }
 
     #[test]

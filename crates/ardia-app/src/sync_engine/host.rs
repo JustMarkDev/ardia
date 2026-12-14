@@ -31,7 +31,10 @@ impl MainThread for AppCoordinator {
     }
 
     fn history_ready(&self, profile: &ProfileId) -> bool {
-        self.bridge.lock().history_loaded.contains(profile)
+        matches!(
+            self.bridge.lock().history_loaded.get(profile),
+            Some(crate::history_sync::HistoryLoadState::Ready)
+        )
     }
 
     fn bookmarks_read(&self, engine: &str) -> bool {

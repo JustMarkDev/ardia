@@ -630,6 +630,25 @@ impl MacEngine {
             .or_insert_with(|| self.library.service(name))
     }
 
+    fn service<T: abi::ServiceReply>(
+        &self,
+        name: &str,
+        profile_dir: &str,
+        args_json: &str,
+    ) -> Reply<T> {
+        let prepared = (|| {
+            self.require_main()?;
+            self.require_started()?;
+            let name = ServiceName::new(name)?;
+            let args = ServiceArgs::json(args_json)?;
+            Ok::<_, EngineError>((self.route(&name)?, name, args))
+        })();
+        match prepared {
+            Ok((route, name, args)) => abi::call_service_for(0, route, &name, profile_dir, args),
+            Err(error) => Reply::err(error),
+        }
+    }
+
     fn route(&self, name: &ServiceName) -> EngineResult<ServiceRoute> {
         if let Some(dispatch) = self.dispatch {
             return Ok(ServiceRoute::Dispatch(dispatch));
@@ -1491,17 +1510,11 @@ impl BrowserEngine for MacEngine {
     }
 
     fn call_service(&self, name: &str, profile_dir: &str, args_json: &str) -> Reply<Value> {
-        let prepared = (|| {
-            self.require_main()?;
-            self.require_started()?;
-            let name = ServiceName::new(name)?;
-            let args = ServiceArgs::json(args_json)?;
-            Ok::<_, EngineError>((self.route(&name)?, name, args))
-        })();
-        match prepared {
-            Ok((route, name, args)) => abi::call_service(route, &name, profile_dir, args),
-            Err(error) => Reply::err(error),
-        }
+        self.service(name, profile_dir, args_json)
+    }
+
+    fn call_service_raw(&self, name: &str, profile_dir: &str, args_json: &str) -> Reply<Vec<u8>> {
+        self.service(name, profile_dir, args_json)
     }
 
     fn call_service_secret(

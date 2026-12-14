@@ -310,6 +310,8 @@ pub trait BrowserEngine {
 
     fn call_service(&self, name: &str, profile_dir: &str, args_json: &str) -> Reply<Value>;
 
+    fn call_service_raw(&self, name: &str, profile_dir: &str, args_json: &str) -> Reply<Vec<u8>>;
+
     fn call_service_secret(
         &self,
         name: &str,

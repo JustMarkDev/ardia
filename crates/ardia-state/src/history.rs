@@ -220,6 +220,11 @@ impl History {
         self.entries.changed_since(&old.entries)
     }
 
+    pub fn upsert(&mut self, entry: HistoryEntry) {
+        self.entries.insert(entry);
+        self.trim();
+    }
+
     pub fn record_visit(&mut self, url: &str, title: &str, favicon: Option<&str>, at: Millis) {
         if url.is_empty() || crate::omnibox::url::is_javascript_url(url) {
             return;

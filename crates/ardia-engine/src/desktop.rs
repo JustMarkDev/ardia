@@ -92,13 +92,34 @@ pub trait DesktopTransport: Send + Sync + 'static {
     fn backend(&self) -> EngineBackend;
     fn has_host_calls(&self) -> bool;
     fn host_call(&self, verb: &str, args: &Value, window: u64, done: Done);
-    fn engine_call(&self, name: &ServiceName, profile: &str, args: ServiceArgs) -> Reply<Value>;
+    fn service_dispatch(&self) -> EngineResult<(u64, AcEngineDispatch)> {
+        Err(EngineError::Unsupported("dispatch engine services"))
+    }
+    fn engine_call(&self, name: &ServiceName, profile: &str, args: ServiceArgs) -> Reply<Value> {
+        match self.service_dispatch() {
+            Ok((owner, dispatch)) => {
+                abi::call_service_for(owner, ServiceRoute::Dispatch(dispatch), name, profile, args)
+            }
+            Err(error) => Reply::err(error),
+        }
+    }
     fn engine_call_secret(
         &self,
         name: &ServiceName,
         profile: &str,
         args: ServiceArgs,
-    ) -> Reply<SecretValue>;
+    ) -> Reply<SecretValue> {
+        match self.service_dispatch() {
+            Ok((owner, dispatch)) => abi::call_service_secret_for(
+                owner,
+                ServiceRoute::Dispatch(dispatch),
+                name,
+                profile,
+                args,
+            ),
+            Err(error) => Reply::err(error),
+        }
+    }
     fn install_sink(&self, sink: Sink) -> EngineResult<()>;
     fn remove_sink(&self) {}
     fn install_questions(&self, _questions: Questions) {}
@@ -516,43 +537,14 @@ impl DesktopTransport for ApiTransport {
         );
     }
 
-    fn engine_call(&self, name: &ServiceName, profile: &str, args: ServiceArgs) -> Reply<Value> {
-        if let Err(error) = self.usable() {
-            return Reply::err(error);
-        }
-        abi::call_service_for(
+    fn service_dispatch(&self) -> EngineResult<(u64, AcEngineDispatch)> {
+        self.usable()?;
+        Ok((
             self.instance,
-            ServiceRoute::Dispatch(
-                self.api
-                    .engine_call
-                    .expect("checked when the table was accepted"),
-            ),
-            name,
-            profile,
-            args,
-        )
-    }
-
-    fn engine_call_secret(
-        &self,
-        name: &ServiceName,
-        profile: &str,
-        args: ServiceArgs,
-    ) -> Reply<SecretValue> {
-        if let Err(error) = self.usable() {
-            return Reply::err(error);
-        }
-        abi::call_service_secret_for(
-            self.instance,
-            ServiceRoute::Dispatch(
-                self.api
-                    .engine_call
-                    .expect("checked when the table was accepted"),
-            ),
-            name,
-            profile,
-            args,
-        )
+            self.api
+                .engine_call
+                .expect("checked when the table was accepted"),
+        ))
     }
 
     fn install_sink(&self, sink: Sink) -> EngineResult<()> {
@@ -719,35 +711,9 @@ impl DesktopTransport for ServiceTransport {
         )))
     }
 
-    fn engine_call(&self, name: &ServiceName, profile: &str, args: ServiceArgs) -> Reply<Value> {
-        if let Err(error) = self.link.check() {
-            return Reply::err(error);
-        }
-        abi::call_service_for(
-            self.instance,
-            ServiceRoute::Dispatch(self.dispatch),
-            name,
-            profile,
-            args,
-        )
-    }
-
-    fn engine_call_secret(
-        &self,
-        name: &ServiceName,
-        profile: &str,
-        args: ServiceArgs,
-    ) -> Reply<SecretValue> {
-        if let Err(error) = self.link.check() {
-            return Reply::err(error);
-        }
-        abi::call_service_secret_for(
-            self.instance,
-            ServiceRoute::Dispatch(self.dispatch),
-            name,
-            profile,
-            args,
-        )
+    fn service_dispatch(&self) -> EngineResult<(u64, AcEngineDispatch)> {
+        self.link.check()?;
+        Ok((self.instance, self.dispatch))
     }
 
     fn install_sink(&self, sink: Sink) -> EngineResult<()> {
@@ -3394,6 +3360,25 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
                 self.transport
                     .engine_call(&name, service_profile(profile_dir), args)
             }
+            Err(error) => Reply::err(error),
+        }
+    }
+
+    fn call_service_raw(&self, name: &str, profile_dir: &str, args_json: &str) -> Reply<Vec<u8>> {
+        let prepared = (|| {
+            self.on_owner()?;
+            let name = ServiceName::new(name)?;
+            let args = ServiceArgs::json(args_json)?;
+            Ok::<_, EngineError>((self.transport.service_dispatch()?, name, args))
+        })();
+        match prepared {
+            Ok(((owner, dispatch), name, args)) => abi::call_service_for(
+                owner,
+                ServiceRoute::Dispatch(dispatch),
+                &name,
+                service_profile(profile_dir),
+                args,
+            ),
             Err(error) => Reply::err(error),
         }
     }

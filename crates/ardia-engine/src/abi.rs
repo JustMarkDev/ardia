@@ -83,13 +83,29 @@ pub(crate) unsafe extern "C" fn service_replied(context: *mut c_void, json: *con
     replied(&SERVICE_REPLIES, context, json);
 }
 
+unsafe extern "C" fn raw_service_replied(context: *mut c_void, json: *const c_char) {
+    let request = context as usize as u64;
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        SERVICE_REPLIES.complete_with(request, || Completion {
+            status: CompletionStatus::Ok,
+            json: None,
+            bytes: (!json.is_null()).then(|| unsafe { CStr::from_ptr(json) }.to_bytes().to_vec()),
+        });
+    }));
+}
+
 unsafe extern "C" fn host_replied(context: *mut c_void, json: *const c_char) {
     replied(&HOST_REPLIES, context, json);
 }
 
 fn service_answer(label: &str, completion: &Completion, secret: bool) -> EngineResult<Value> {
-    match completion.status {
-        CompletionStatus::Ok => decode_reply(label, completion.json.as_deref(), secret),
+    check_status(label, completion.status)?;
+    decode_reply(label, completion.json.as_deref(), secret)
+}
+
+fn check_status(label: &str, status: CompletionStatus) -> EngineResult<()> {
+    match status {
+        CompletionStatus::Ok => Ok(()),
         CompletionStatus::Cancelled => Err(EngineError::Cancelled),
         CompletionStatus::Error => Err(EngineError::failed(format!(
             "{label} failed before the engine answered"
@@ -150,7 +166,7 @@ pub(crate) fn call_owned(
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(test)]
 pub(crate) fn call_service(
     route: ServiceRoute,
     name: &ServiceName,
@@ -160,20 +176,49 @@ pub(crate) fn call_service(
     call_service_for(0, route, name, profile_dir, args)
 }
 
-pub(crate) fn call_service_for(
+pub(crate) trait ServiceReply: Sized + Send + 'static {
+    const CALLBACK: AcEngineReply = service_replied;
+    fn from_reply(label: &str, completion: &mut Completion) -> EngineResult<Self>;
+}
+
+impl ServiceReply for Value {
+    fn from_reply(label: &str, completion: &mut Completion) -> EngineResult<Self> {
+        service_answer(label, completion, false)
+    }
+}
+
+impl ServiceReply for SecretValue {
+    fn from_reply(label: &str, completion: &mut Completion) -> EngineResult<Self> {
+        service_answer(label, completion, true).map(SecretValue::new)
+    }
+}
+
+impl ServiceReply for Vec<u8> {
+    const CALLBACK: AcEngineReply = raw_service_replied;
+
+    fn from_reply(label: &str, completion: &mut Completion) -> EngineResult<Self> {
+        check_status(label, completion.status)?;
+        completion
+            .bytes
+            .take()
+            .ok_or_else(|| EngineError::BadReply(format!("{label} answered with nothing")))
+    }
+}
+
+pub(crate) fn call_service_for<T: ServiceReply>(
     owner: u64,
     route: ServiceRoute,
     name: &ServiceName,
     profile_dir: &str,
     args: ServiceArgs,
-) -> Reply<Value> {
+) -> Reply<T> {
     if args.is_secret() || name.is_secret() {
         return Reply::err(EngineError::bad_argument(format!(
             "{} carries secrets: use call_service_secret",
             name.as_str()
         )));
     }
-    invoke_service(owner, route, name, profile_dir, args, |value| value)
+    invoke_service(owner, route, name, profile_dir, args)
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -193,16 +238,15 @@ pub(crate) fn call_service_secret_for(
     profile_dir: &str,
     args: ServiceArgs,
 ) -> Reply<SecretValue> {
-    invoke_service(owner, route, name, profile_dir, args, SecretValue::new)
+    invoke_service(owner, route, name, profile_dir, args)
 }
 
-fn invoke_service<T: Send + 'static>(
+fn invoke_service<T: ServiceReply>(
     owner: u64,
     route: ServiceRoute,
     name: &ServiceName,
     profile_dir: &str,
     args: ServiceArgs,
-    wrap: fn(Value) -> T,
 ) -> Reply<T> {
     let profile = match c_string(profile_dir, "the profile folder") {
         Ok(profile) => profile,
@@ -215,7 +259,7 @@ fn invoke_service<T: Send + 'static>(
     };
     let service = name.as_str().to_owned();
     let (request, reply) = SERVICE_REPLIES.register_owned_reply(owner, move |mut completion| {
-        let answer = service_answer(&service, &completion, secret).map(wrap);
+        let answer = T::from_reply(&service, &mut completion);
         if secret && let Some(text) = completion.json.as_mut() {
             text.zeroize();
         }
@@ -230,13 +274,13 @@ fn invoke_service<T: Send + 'static>(
                     name.as_ptr(),
                     profile.as_ptr(),
                     args.as_ptr(),
-                    service_replied,
+                    T::CALLBACK,
                     context,
                 );
             }
             #[cfg(any(target_os = "macos", test))]
             ServiceRoute::Direct(call) => {
-                call(profile.as_ptr(), args.as_ptr(), service_replied, context)
+                call(profile.as_ptr(), args.as_ptr(), T::CALLBACK, context)
             }
         }
     }));
@@ -443,6 +487,43 @@ pub(crate) mod tests {
         let call = calls.iter().rev().find(|(n, _, _)| n == "ac_echo").unwrap();
         assert_eq!(call.1, "/tmp/Default");
         assert_eq!(call.2, "{\"maxUrls\":5}");
+    }
+
+    #[test]
+    fn raw_service_replies_preserve_the_buffer_and_reject_secrets() {
+        unsafe extern "C" fn raw(
+            _: *const c_char,
+            _: *const c_char,
+            reply: AcEngineReply,
+            context: *mut c_void,
+        ) {
+            unsafe { reply(context, c"not parsed\xff".as_ptr()) };
+        }
+        let call = |service| {
+            call_service_for::<Vec<u8>>(
+                0,
+                ServiceRoute::Direct(raw),
+                &name(service),
+                "",
+                ServiceArgs::empty(),
+            )
+        };
+        assert_eq!(
+            block_on(call("ac_history_query")).unwrap(),
+            b"not parsed\xff"
+        );
+        assert!(matches!(
+            block_on(call("ac_passwords_reveal")),
+            Err(EngineError::BadArgument(_))
+        ));
+        let null = call_service_for::<Vec<u8>>(
+            0,
+            ServiceRoute::Dispatch(fake_dispatch),
+            &name("ac_null"),
+            "",
+            ServiceArgs::empty(),
+        );
+        assert!(matches!(block_on(null), Err(EngineError::BadReply(_))));
     }
 
     #[test]
