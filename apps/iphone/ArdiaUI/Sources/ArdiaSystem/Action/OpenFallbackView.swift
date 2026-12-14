@@ -38,8 +38,8 @@
             .frame(maxWidth: .infinity, minHeight: 50)
         }
         .buttonStyle(.glassProminent)
-        .tint(Color.adaptive(light: 0x0F182C, dark: 0xDCCBD8))
-        .foregroundStyle(Color.adaptive(light: 0xFFFFFF, dark: 0x0F182C))
+        .tint(ColorRoles.brandAccent.color)
+        .foregroundStyle(ColorRoles.onBrandAccent.color)
       }
       .padding(Spacing.large)
       .frame(maxWidth: .infinity)

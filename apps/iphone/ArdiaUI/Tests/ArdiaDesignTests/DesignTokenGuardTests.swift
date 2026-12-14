@@ -2,15 +2,7 @@ import Foundation
 import Testing
 
 nonisolated struct DesignTokenGuardTests {
-  static let rawColorAllowlist: Set<String> = [
-    "ArdiaBrowsing/Reader/ReaderView.swift",
-    "ArdiaDeck/Views/DeckCardFace.swift",
-    "ArdiaOnboarding/Views/OnboardingInk.swift",
-    "ArdiaSettings/Pages/AppearancePage.swift",
-    "ArdiaSettings/Pages/ThemePage.swift",
-  ]
-
-  static let rawColorPattern = #"\b(?:Color\(red:|Color\(white:|RGB\(hex:|RGBA\(hex:)"#
+  static let rawColorPattern = #"\b(?:Color\(red:|Color\(white:|Color\.adaptive\(|RGB\(hex:|RGBA\(hex:|RGBA\(red:)"#
   static let hardcodedRadiusPattern = #"cornerRadius:\s*(?:12|16|22|38)\b"#
 
   static func sourceFiles() throws -> [(relativePath: String, text: String)] {
@@ -45,7 +37,7 @@ nonisolated struct DesignTokenGuardTests {
     let files = try Self.sourceFiles()
     #expect(!files.isEmpty)
     var offenders: [String] = []
-    for file in files where !Self.rawColorAllowlist.contains(file.relativePath) {
+    for file in files {
       if file.text.range(of: Self.rawColorPattern, options: .regularExpression) != nil {
         offenders.append(file.relativePath)
       }

@@ -111,17 +111,17 @@ struct ReaderView: View {
 enum ReaderInk {
   static func background(_ theme: ReaderTheme) -> Color {
     switch theme {
-    case .light: Color(red: 1, green: 1, blue: 1)
-    case .sepia: Color(red: 0xF8 / 255, green: 0xF1 / 255, blue: 0xE3 / 255)
-    case .dark: Color(red: 0x12 / 255, green: 0x12 / 255, blue: 0x14 / 255)
+    case .light: ReaderPalette.lightBackground.color
+    case .sepia: ReaderPalette.sepiaBackground.color
+    case .dark: ReaderPalette.darkBackground.color
     }
   }
 
   static func ink(_ theme: ReaderTheme) -> Color {
     switch theme {
-    case .light: Color(red: 0x1C / 255, green: 0x1C / 255, blue: 0x1E / 255)
-    case .sepia: Color(red: 0x4F / 255, green: 0x32 / 255, blue: 0x1C / 255)
-    case .dark: Color(red: 0xE3 / 255, green: 0xE3 / 255, blue: 0xE6 / 255)
+    case .light: ReaderPalette.lightInk.color
+    case .sepia: ReaderPalette.sepiaInk.color
+    case .dark: ReaderPalette.darkInk.color
     }
   }
 }

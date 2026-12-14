@@ -258,15 +258,15 @@ struct StyleThumb: View {
   var body: some View {
     VStack(spacing: 0) {
       VStack(alignment: .leading, spacing: 5) {
-        Capsule().fill(Color(white: 0.85)).frame(width: 70, height: 6)
+        Capsule().fill(ColorRoles.previewPlaceholderStrong.color).frame(width: 70, height: 6)
         Capsule().fill(RGBA(look.swatch).color.opacity(0.45)).frame(width: 90, height: 6)
-        Capsule().fill(Color(white: 0.3)).frame(width: 75, height: 6)
+        Capsule().fill(ColorRoles.previewPlaceholderMuted.color).frame(width: 75, height: 6)
       }
       .padding(10)
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-      .background(Color(white: 0.11))
+      .background(ColorRoles.previewDarkPage.color)
       Capsule()
-        .fill(style == .glass ? RGBA(look.swatch).color.mix(with: .black, by: 0.4) : Color(white: 0.17))
+        .fill(style == .glass ? RGBA(look.swatch).color.mix(with: .black, by: 0.4) : ColorRoles.classicBarSurface.dark.color)
         .frame(height: 20)
         .padding(.horizontal, Spacing.tight)
         .padding(.vertical, 6)
@@ -286,7 +286,7 @@ struct AppearancePreview: View {
 
   var body: some View {
     let pageDark = colorScheme == .light
-    let page = pageDark ? Color(white: 0.11) : Color.white
+    let page = pageDark ? ColorRoles.previewDarkPage.color : Color.white
     let ink = pageDark ? Color.white : Color.black
     VStack(spacing: 0) {
       VStack(alignment: .leading, spacing: 10) {
@@ -362,7 +362,7 @@ struct MiniBar: View {
           if !reduceTransparency { shape.fill(clarity.veilColor(dark: dark)) }
         }
     case .classic:
-      shape.fill(dark ? Color(white: 0.17) : Color(white: 0.96))
+      shape.fill(ColorRoles.classicBarSurface.resolved(for: dark ? .dark : .light).color)
     }
   }
 }
