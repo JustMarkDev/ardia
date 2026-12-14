@@ -12,7 +12,7 @@ use std::{
 /// How many bounds a replay may compare against, counted over every search
 /// it makes — for bounds that changed, and for bounds that might meet them —
 /// before building the grid costs less than going on without it.
-const REPLAY_SEARCH_BUDGET: usize = 1 << 15;
+const REPLAY_SEARCH_BUDGET: usize = 4096;
 
 /// The side of a grid cell, in the units of the bounds. A frame's bounds are
 /// mostly a few dozen scaled pixels across, so each takes a cell or a few.
@@ -76,7 +76,7 @@ where
     columns: usize,
     rows: usize,
     /// Row by row.
-    cells: Vec<Cell>,
+    cells: smallvec::SmallVec<[Cell; 1]>,
     /// Every cell's list, linked through `next`.
     entries: Vec<Entry<U>>,
     /// Bounds without a positive width and height. Such bounds may still
@@ -289,12 +289,13 @@ where
     /// Whether `bounds` has a positive width and height, and an origin that
     /// is a number, which is what it takes to be kept in cells or searched
     /// for through them.
-    #[allow(clippy::eq_op)]
     fn has_area(bounds: &Bounds<U>) -> bool {
+        let right = bounds.origin.x.clone() + bounds.size.width.clone();
+        let bottom = bounds.origin.y.clone() + bounds.size.height.clone();
         bounds.size.width > U::default()
             && bounds.size.height > U::default()
-            && bounds.origin.x == bounds.origin.x
-            && bounds.origin.y == bounds.origin.y
+            && right > bounds.origin.x
+            && bottom > bounds.origin.y
     }
 
     /// Where `bounds` lies along each axis.
@@ -319,8 +320,8 @@ where
             ((end / CELL_SIZE).ceil() as isize).clamp(1, MAX_CELLS_PER_AXIS as isize) as usize
         };
         let (columns, rows) = (
-            needed(right).max(self.columns),
-            needed(bottom).max(self.rows),
+            needed(right).next_power_of_two().max(self.columns),
+            needed(bottom).next_power_of_two().max(self.rows),
         );
         (columns > self.columns || rows > self.rows).then_some((columns, rows))
     }
@@ -428,11 +429,13 @@ where
     /// ordering depends on nothing but the bounds inserted before it, so as
     /// long as that holds the orderings can be handed out again as they were.
     pub fn clear(&mut self) {
-        self.grid.clear();
+        if !self.replaying {
+            self.grid.clear();
+        }
         self.max = None;
         std::mem::swap(&mut self.previous, &mut self.recorded);
         self.recorded.clear();
-        self.replaying = true;
+        self.replaying = !self.previous.is_empty();
         self.changed.clear();
         self.replay_search_budget = REPLAY_SEARCH_BUDGET;
     }
@@ -450,8 +453,16 @@ where
     ///
     /// The ordering is one greater than the maximum ordering of any
     /// existing bounds that intersect with the new bounds.
+    #[inline]
     pub fn insert(&mut self, new_bounds: Bounds<U>) -> u32 {
         if self.replaying {
+            if self.changed.bounds.is_empty()
+                && let Some((bounds, order)) = self.previous.get(self.recorded.len())
+                && *bounds == new_bounds
+            {
+                self.recorded.push((new_bounds, *order));
+                return *order;
+            }
             if let Some(ordering) = self.replay(&new_bounds) {
                 self.recorded.push((new_bounds, ordering));
                 return ordering;
@@ -496,6 +507,9 @@ where
             }
         }
 
+        if self.changed.bounds.len() >= 16 {
+            return None;
+        }
         self.replay_search_budget = self.replay_search_budget.checked_sub(self.recorded.len())?;
         let ordering = self
             .recorded
@@ -590,7 +604,7 @@ where
             grid: Grid {
                 columns: 1,
                 rows: 1,
-                cells: vec![Cell::EMPTY],
+                cells: smallvec::smallvec![Cell::EMPTY],
                 entries: Vec::new(),
                 degenerate: Vec::new(),
             },
@@ -613,6 +627,28 @@ mod tests {
     use super::{BoundsTree, CELL_SIZE, CHANGED_CELLS, MAX_CELLS_PER_AXIS};
     use crate::{Bounds, Point, Size};
     use rand::{Rng, SeedableRng};
+
+    #[test]
+    fn translated_rows_stop_replaying_early() {
+        let mut tree = BoundsTree::<f32>::default();
+        for offset in [0., 2.] {
+            tree.clear();
+            for row in 0..12 {
+                let bounds = Bounds {
+                    origin: Point {
+                        x: 0.,
+                        y: row as f32 * 8. + offset,
+                    },
+                    size: Size {
+                        width: 120.,
+                        height: 9.,
+                    },
+                };
+                assert_eq!(tree.insert(bounds), row + 1);
+            }
+            assert!(!tree.replaying);
+        }
+    }
 
     #[test]
     fn test_insert() {

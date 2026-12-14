@@ -131,9 +131,70 @@ fn sort_sprites<T: Clone>(
     if items.len() < 2 {
         return;
     }
+    let mut previous = key(&items[0]);
+    let mut min_texture = previous.1;
+    let mut max_texture = previous.1;
+    let mut max_tile = previous.2;
+    let mut max_order = previous.0;
+    let mut sorted = true;
+    for item in &items[1..] {
+        let next = key(item);
+        sorted &= previous <= next;
+        min_texture = min_texture.min(next.1);
+        max_texture = max_texture.max(next.1);
+        max_tile = max_tile.max(next.2);
+        max_order = max_order.max(next.0);
+        previous = next;
+    }
+    if sorted {
+        return;
+    }
     let Permutation {
-        order, wide_keys, ..
+        order,
+        counts,
+        keys,
+        wide_keys,
     } = permutation;
+    let textures = max_texture - min_texture;
+    let limit = items.len().saturating_mul(MAX_ORDERS_PER_PRIMITIVE);
+    if textures <= 1 && max_tile as usize <= limit && max_order as usize <= limit / 2 {
+        let slots = textures + 1;
+        let batches = (max_order as usize + 1) * slots as usize;
+        counts.clear();
+        counts.resize(batches + max_tile as usize + 1, 0);
+        let (by_batch, by_tile) = counts.split_at_mut(batches);
+        for item in items.iter() {
+            let (draw_order, texture, tile) = key(item);
+            by_tile[tile as usize] += 1;
+            by_batch[(draw_order * slots + (texture - min_texture)) as usize] += 1;
+        }
+        for counts in [&mut *by_tile, &mut *by_batch] {
+            let mut sum = 0;
+            for next in counts {
+                let count = *next;
+                *next = sum;
+                sum += count;
+            }
+        }
+        keys.clear();
+        keys.resize(items.len(), 0);
+        for (index, item) in items.iter().enumerate() {
+            let (draw_order, texture, tile) = key(item);
+            let next = &mut by_tile[tile as usize];
+            let batch = draw_order * slots + (texture - min_texture);
+            keys[*next as usize] = (u64::from(batch) << 32) | index as u64;
+            *next += 1;
+        }
+        order.clear();
+        order.resize(items.len(), 0);
+        for &item in keys.iter() {
+            let next = &mut by_batch[(item >> 32) as usize];
+            order[*next as usize] = item as u32;
+            *next += 1;
+        }
+        gather(items, order, gathered);
+        return;
+    }
     wide_keys.clear();
     wide_keys.extend(items.iter().enumerate().map(|(index, item)| {
         let (draw_order, texture, tile) = key(item);
@@ -142,9 +203,6 @@ fn sort_sprites<T: Clone>(
             | (u128::from(tile) << 32)
             | index as u128
     }));
-    if wide_keys.is_sorted() {
-        return;
-    }
     wide_keys.sort_unstable();
     order.clear();
     order.extend(wide_keys.iter().map(|&key| key as u32));
@@ -479,6 +537,24 @@ mod tests {
     }
 
     #[test]
+    fn dense_sprite_sort_preserves_tile_order_and_stability() {
+        let mut rng = StdRng::seed_from_u64(42);
+        for textures in 1..=2 {
+            let mut sorted = items(&mut rng, 1000, 17);
+            for item in &mut sorted {
+                item.texture = u32::MAX - item.texture % textures;
+            }
+            let key = |item: &Item| (item.order, item.texture, item.tile);
+            let mut expected = sorted.clone();
+            expected.sort_by_key(key);
+            let mut permutation = Permutation::default();
+            sort_sprites(&mut sorted, &mut permutation, &mut Vec::new(), key);
+            assert_eq!(sorted, expected);
+            assert!(permutation.wide_keys.is_empty());
+        }
+    }
+
+    #[test]
     fn sprite_sort_keeps_every_bit_of_its_keys() {
         let mut permutation = Permutation::default();
         let mut gathered = Vec::new();
@@ -556,6 +632,7 @@ pub(crate) fn end_quad_pieces(scene: &mut Scene) {
 }
 
 /// Keeps `primitive` as a piece while pieces are collected, or hands it back.
+#[inline]
 pub(crate) fn quad_piece(
     scene: &mut Scene,
     primitive: crate::scene::Primitive,
@@ -600,7 +677,7 @@ fn quad_clipped_bounds(quad: &Quad) -> crate::Bounds<crate::ScaledPixels> {
 
 /// [`insert_quad_pieces`] with each piece's clipped bounds worked out once.
 fn insert_bounded_pieces(scene: &mut Scene, pieces: &[(Quad, crate::Bounds<crate::ScaledPixels>)]) {
-    if pieces.len() < 2 || !scene.fast_top_level() {
+    if !scene.fast_top_level() {
         for (piece, _) in pieces {
             scene.insert_primitive(*piece);
         }
@@ -637,6 +714,12 @@ pub(crate) struct QuadRun {
 }
 
 impl QuadRun {
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.pieces.is_empty()
+    }
+
+    #[inline]
     pub(crate) fn len(&self) -> usize {
         self.pieces
             .iter()
@@ -680,6 +763,47 @@ pub(crate) fn replay_flat_layer(
     let PaintOperation::StartLayer(layer_bounds) = operations.first()? else {
         return None;
     };
+    if let [
+        _,
+        PaintOperation::Primitive(
+            first @ (Primitive::MonochromeSprite(_) | Primitive::SubpixelSprite(_)),
+        ),
+        rest @ ..,
+    ] = operations
+    {
+        let short = match rest {
+            [PaintOperation::EndLayer, ..] => Some(None),
+            [
+                PaintOperation::Primitive(
+                    second @ (Primitive::MonochromeSprite(_) | Primitive::SubpixelSprite(_)),
+                ),
+                PaintOperation::EndLayer,
+                ..,
+            ] => Some(Some(second)),
+            _ => None,
+        };
+        if let Some(second) = short {
+            let first_bounds = first.clipped_bounds();
+            let second_bounds = second.map(Primitive::clipped_bounds);
+            if !first_bounds.is_empty() && !second_bounds.is_some_and(|bounds| bounds.is_empty()) {
+                let bounds = second_bounds.map_or(first_bounds, |other| first_bounds.join(&other));
+                scene
+                    .paint_operations
+                    .push(PaintOperation::StartLayer(*layer_bounds));
+                let order = crate::fast::beyond_window::bands::order(
+                    scene,
+                    bounds,
+                    scene.paint_operations.len(),
+                );
+                scene.fast_push_painted(first, order);
+                if let Some(second) = second {
+                    scene.fast_push_painted(second, order);
+                }
+                scene.paint_operations.push(PaintOperation::EndLayer);
+                return Some(3 + usize::from(second.is_some()));
+            }
+        }
+    }
     let mut union = None::<crate::Bounds<crate::ScaledPixels>>;
     let mut end = None;
     // What painting clipped away, which is rare.

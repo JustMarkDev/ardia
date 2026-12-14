@@ -157,7 +157,7 @@ pub(crate) struct NativeViewState {
     resting_offset: Cell<Point<ScaledPixels>>,
     /// The hitbox of the occurrence that shows the view, which is the one
     /// painted first in a frame that paints the view more than once.
-    shown_hitbox: Cell<Option<HitboxId>>,
+    shown_hitbox: Cell<Option<(HitboxId, usize)>>,
     corner_radii: Cell<Corners<Pixels>>,
     hole_radii: Cell<Corners<Pixels>>,
     /// The hitbox of the element that holds the shown occurrence, which a
@@ -330,13 +330,13 @@ impl Element for NativeViewElement {
         // after the first one has gone. An occurrence that is clipped away
         // paints nothing, and doesn't count as the first.
         let is_visible = !window.visible_native_view_bounds(bounds).is_empty();
-        let is_shown_elsewhere = state.shown_hitbox.get().is_some_and(|shown| {
-            window
-                .next_frame
-                .hitboxes
-                .iter()
-                .any(|hitbox| hitbox.id == shown)
-        });
+        let hitboxes = &window.next_frame.hitboxes;
+        let is_shown_elsewhere = is_visible
+            && state.shown_hitbox.get().is_some_and(|(shown, index)| {
+                hitboxes.get(index).is_some_and(|hitbox| hitbox.id == shown)
+                    || (!window.next_frame.fast_composition_input.all_fresh(hitboxes)
+                        && hitboxes.iter().any(|hitbox| hitbox.id == shown))
+            });
         let shows_view = is_visible && !is_shown_elsewhere;
         let behavior = if shows_view {
             HitboxBehavior::BlockMouse
@@ -380,7 +380,9 @@ impl Element for NativeViewElement {
         }
         if shows_view {
             crate::fast::composition::note_native_view_placement(window);
-            state.shown_hitbox.set(Some(hitbox.id));
+            state
+                .shown_hitbox
+                .set(Some((hitbox.id, window.next_frame.hitboxes.len() - 1)));
             state.holder_hitbox.set(holder);
         }
         Some(hitbox)
@@ -471,6 +473,10 @@ impl Element for NativeViewElement {
 }
 
 impl Window {
+    pub(crate) fn has_native_view_handles(&self) -> bool {
+        !self.native_views.is_empty()
+    }
+
     #[allow(missing_docs)]
     pub fn native_view_area(&self) -> Option<Bounds<Pixels>> {
         if self.client_corner_radii == Corners::default()
@@ -542,7 +548,7 @@ impl Window {
     /// and the element that holds it.
     pub(super) fn hit_test_native_view(&self, position: Point<Pixels>) -> Option<NativeViewId> {
         let mut see_through: Option<HitboxId> = None;
-        let drag_previews = self.rendered_frame.drag_preview_hitboxes.clone();
+        let drag_previews = &self.rendered_frame.drag_preview_hitboxes;
         for (index, hitbox) in self.rendered_frame.hitboxes.iter().enumerate().rev() {
             if drag_previews.contains(&index) {
                 continue;
@@ -1010,25 +1016,29 @@ fn corners_outside(
             (bottom - reach).max(top)..bottom
         };
         for y in rows {
-            let columns: Vec<i32> = if from_left {
-                (left..(left + reach).min(right)).collect()
+            let count = (0..reach.min(right - left))
+                .take_while(|offset| {
+                    let x = if from_left {
+                        left + offset
+                    } else {
+                        right - 1 - offset
+                    };
+                    !view.contains(center(x, y))
+                })
+                .count() as i32;
+            let columns = if from_left {
+                left..left + count
             } else {
-                ((right - reach).max(left)..right).rev().collect()
+                right - count..right
             };
-            let mut outside: Vec<i32> = columns
-                .into_iter()
-                .take_while(|&x| !view.contains(center(x, y)))
+            let mut outside = columns
                 .filter(|&x| window_takes_input(below, center(x, y)))
-                .collect();
-            outside.sort_unstable();
-            let mut runs: Vec<(i32, i32)> = Vec::new();
-            for x in outside {
-                match runs.last_mut() {
-                    Some((_, end)) if *end == x => *end = x + 1,
-                    _ => runs.push((x, x + 1)),
+                .peekable();
+            while let Some(start) = outside.next() {
+                let mut end = start + 1;
+                while outside.next_if_eq(&end).is_some() {
+                    end += 1;
                 }
-            }
-            for (start, end) in runs {
                 let row = Bounds {
                     origin: crate::point(px(start as f32), px(y as f32)),
                     size: crate::size(px((end - start) as f32), px(1.)),

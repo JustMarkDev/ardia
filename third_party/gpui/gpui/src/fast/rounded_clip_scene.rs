@@ -36,66 +36,81 @@ pub(crate) fn compile(scene: &mut Scene) {
     scene.native_views.sort_by_key(|view| view.order);
     scene.keep_first_painted_native_views();
     let operations = mem::take(&mut scene.paint_operations);
-    let layers: Vec<LayerFrame> = scene
-        .layers
-        .frames
-        .iter()
-        .filter(|frame| frame.tile_size != 0)
-        .cloned()
-        .collect();
-    // Each clip scene orders its primitives with the tree the clip opened
-    // at the same place had last frame, so the tree is replayed.
-    let mut trees = mem::take(&mut scene.fast_rounded_clip.trees);
-    let new_scene = |tree| {
-        let mut scene = Scene::default();
-        scene.layers.frames = layers.clone();
-        scene.primitive_bounds = tree;
-        scene
-    };
-    let mut opened = 0;
-    let mut slots = Vec::new();
-    let mut stack = vec![new_scene(trees.take(None))];
-    let mut shapes = Vec::new();
-    let mut redundant = Vec::new();
-    // What popups painted goes in their bands again (see
-    // `fast::beyond_window::bands`).
+    let mut clips = mem::take(&mut scene.fast_rounded_clip);
+    let trees = &mut clips.trees;
+    let native_views = mem::take(&mut scene.native_views);
+    let source_animations = scene
+        .source_animations
+        .take()
+        .unwrap_or_else(|| mem::take(&mut scene.animations));
     let popups = mem::take(&mut scene.fast_popups);
-    for (index, operation) in operations.iter().enumerate() {
+    let mut layers = mem::take(&mut scene.layers.frames);
+    layers.retain(|layer| layer.tile_size != 0);
+    mem::swap(&mut scene.primitive_bounds, &mut trees.root);
+    scene.clear();
+    scene.layers.frames = layers;
+    scene.paint_operations = mem::take(&mut trees.operations);
+    let layer_count = scene.layers.frames.len();
+    let stack = &mut trees.stack;
+    let shapes = &mut trees.shapes;
+    let plain_layers = popups.operations.is_empty() && source_animations.is_empty();
+    let mut next = 0;
+    while let Some(operation) = operations.get(next) {
+        let index = next;
+        next += 1;
+        if plain_layers && matches!(operation, PaintOperation::StartLayer(_)) {
+            let target = current(scene, stack);
+            if target.fast_top_level()
+                && let Some(len) =
+                    crate::fast::scene::replay_flat_layer(target, &operations[index..])
+            {
+                next = index + len;
+                continue;
+            }
+        }
         if !popups.operations.is_empty() {
-            stack[0].fast_popups.forced = Some(popups.operations.band_at(index));
+            scene.fast_popups.forced = Some(popups.operations.band_at(index));
         }
         match operation {
             PaintOperation::FastRoundedClip(ClipOperation::Begin(shape)) => {
-                let already_active = shapes.contains(shape);
-                redundant.push(already_active);
-                shapes.push(*shape);
+                let already_active = shapes.iter().any(|(active, _)| active == shape);
+                shapes.push((*shape, already_active));
                 if !already_active {
-                    stack.push(new_scene(trees.take(Some(opened))));
-                    slots.push(opened);
-                    opened += 1;
+                    let mut content = trees
+                        .pool
+                        .pop()
+                        .unwrap_or_else(|| LayerContent::from(Scene::default()));
+                    let child = content.scene_mut().expect("private clip");
+                    child
+                        .layers
+                        .frames
+                        .extend_from_slice(&scene.layers.frames[..layer_count]);
+                    stack.push(content);
                 }
             }
             PaintOperation::FastRoundedClip(ClipOperation::End) => {
-                let shape = shapes.pop().expect("balanced rounded clips");
-                if redundant.pop().expect("rounded clip ownership") {
+                let (shape, redundant) = shapes.pop().expect("balanced rounded clips");
+                if redundant {
                     continue;
                 }
-                let mut child = stack.pop().expect("rounded clip scene");
-                let slot = slots.pop().expect("rounded clip tree");
-                trees.put(Some(slot), mem::take(&mut child.primitive_bounds));
+                let mut content = stack.pop().expect("rounded clip scene");
+                let child = content.scene_mut().expect("private clip");
                 if child.is_empty() {
                     continue;
                 }
-                child.layers.frames.push(geometry(shape));
+                let metadata = trees
+                    .geometry
+                    .get_or_insert_with(|| LayerContent::from(Scene::default()));
+                child.layers.frames.push(geometry(shape, metadata.clone()));
                 child.finish();
-                let parent = stack.last_mut().expect("parent rounded clip scene");
+                let parent = current(scene, stack);
                 let key = LayerKey(0x0100_0000 + parent.layers.frames.len() as u32);
                 parent.layers.frames.push(LayerFrame {
                     key,
                     generation: 0,
                     background: Rgba::default(),
                     tile_size: 0,
-                    content: LayerContent::from(child),
+                    content,
                     dirty_tiles: Vec::new(),
                 });
                 parent.insert_primitive(PolychromeSprite {
@@ -122,71 +137,54 @@ pub(crate) fn compile(scene: &mut Scene) {
             PaintOperation::Primitive(crate::Primitive::NativeView(view)) => {
                 // AppKit hosts one occurrence of each view. Keep its first paint
                 // across sibling clip groups as well as within any one scene.
-                if scene
-                    .native_views
+                if native_views
                     .iter()
                     .any(|first| first.id == view.id && first.hitbox_id == view.hitbox_id)
                 {
-                    stack.last_mut().unwrap().insert_primitive(*view);
+                    current(scene, stack).insert_primitive(*view);
                 }
             }
             PaintOperation::Primitive(crate::Primitive::MonochromeSprite(sprite))
-                if scene.animation_for(sprite.animation).is_some() =>
+                if source_animations.get(sprite.animation.0 as usize).is_some() =>
             {
-                let animation = scene.animation_for(sprite.animation).unwrap();
-                stack
-                    .last_mut()
-                    .unwrap()
-                    .insert_animated_sprite_unaffected(*sprite, animation);
+                let animation = source_animations[sprite.animation.0 as usize];
+                current(scene, stack).insert_animated_sprite_unaffected(*sprite, animation);
             }
-            PaintOperation::Primitive(primitive) => stack
-                .last_mut()
-                .unwrap()
-                .insert_primitive(primitive.clone()),
-            PaintOperation::StartLayer(bounds) => stack.last_mut().unwrap().push_layer(*bounds),
-            PaintOperation::EndLayer => stack.last_mut().unwrap().pop_layer(),
+            PaintOperation::Primitive(primitive) => {
+                current(scene, stack).insert_primitive(primitive.clone())
+            }
+            PaintOperation::StartLayer(bounds) => current(scene, stack).push_layer(*bounds),
+            PaintOperation::EndLayer => current(scene, stack).pop_layer(),
             PaintOperation::LiquidGlass(_)
             | PaintOperation::VisualEffect(_)
             | PaintOperation::StartGroup(_)
             | PaintOperation::EndGroup => crate::fast::layers::scene::insert_effect(
-                stack.last_mut().unwrap(),
+                current(scene, stack),
                 operation,
                 crate::Point::default(),
             ),
         }
     }
     assert!(
-        shapes.is_empty() && stack.len() == 1,
+        shapes.is_empty() && stack.is_empty(),
         "balanced rounded clips"
     );
-    let mut compiled = stack.pop().unwrap();
-    compiled.paint_operations = operations;
-    let source_animations = scene
-        .source_animations
-        .take()
-        .unwrap_or_else(|| mem::take(&mut scene.animations));
+    trees.operations = mem::replace(&mut scene.paint_operations, operations);
+    trees.operations.clear();
+    trees.pool.clear();
+    mem::swap(&mut scene.primitive_bounds, &mut trees.root);
     if !source_animations.is_empty() {
-        compiled.source_animations = Some(source_animations);
+        scene.source_animations = Some(source_animations);
     }
-    compiled.fast_popups = popups;
-    compiled.fast_rounded_clip = mem::take(&mut scene.fast_rounded_clip);
-    // The scene keeps the tree it was painted with, for the next paint.
-    let root = mem::replace(
-        &mut compiled.primitive_bounds,
-        mem::take(&mut scene.primitive_bounds),
-    );
-    trees.put(None, root);
-    compiled.fast_rounded_clip.trees = trees;
-    if scene.native_views.len() != compiled.native_views.len() {
-        let mut direct = mem::replace(
-            &mut compiled.native_views,
-            mem::take(&mut scene.native_views),
-        );
+    scene.fast_popups = popups;
+    scene.fast_rounded_clip = clips;
+    if native_views.len() != scene.native_views.len() {
+        let mut direct = mem::replace(&mut scene.native_views, native_views);
         direct.sort_by_key(|view| view.order);
         let indices = direct
             .iter()
             .map(|view| {
-                compiled
+                scene
                     .native_views
                     .iter()
                     .position(|placement| {
@@ -195,42 +193,38 @@ pub(crate) fn compile(scene: &mut Scene) {
                     .expect("every directly drawn native view has a placement")
             })
             .collect();
-        compiled.fast_rounded_clip.native_batches =
-            Some(Box::new(NativeBatches { direct, indices }));
+        scene.fast_rounded_clip.native_batches = Some(Box::new(NativeBatches { direct, indices }));
     }
-    compiled.fast_rounded_clip.compiled = true;
-    compiled.sort_scratch = mem::take(&mut scene.sort_scratch);
-    *scene = compiled;
+    scene.fast_rounded_clip.compiled = true;
 }
 
-/// The bounds trees of the scenes `compile` builds: the root scene's, and
-/// each clip's by the order the clips are opened in.
+fn current<'a>(root: &'a mut Scene, stack: &'a mut [LayerContent]) -> &'a mut Scene {
+    match stack.last_mut() {
+        Some(content) => content.scene_mut().expect("private clip"),
+        None => root,
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ClipTrees {
     root: BoundsTree<ScaledPixels>,
-    clips: Vec<BoundsTree<ScaledPixels>>,
+    operations: Vec<PaintOperation>,
+    pool: Vec<LayerContent>,
+    stack: Vec<LayerContent>,
+    shapes: Vec<(Shape, bool)>,
+    geometry: Option<LayerContent>,
 }
 
 impl ClipTrees {
-    /// The tree of the root (`None`) or of the clip opened `slot`th, cleared
-    /// so that it replays what it was given last time.
-    fn take(&mut self, slot: Option<usize>) -> BoundsTree<ScaledPixels> {
-        let mut tree = match slot {
-            None => mem::take(&mut self.root),
-            Some(slot) => self.clips.get_mut(slot).map(mem::take).unwrap_or_default(),
-        };
-        tree.clear();
-        tree
-    }
-
-    fn put(&mut self, slot: Option<usize>, tree: BoundsTree<ScaledPixels>) {
-        match slot {
-            None => self.root = tree,
-            Some(slot) => {
-                if self.clips.len() <= slot {
-                    self.clips.resize_with(slot + 1, Default::default);
-                }
-                self.clips[slot] = tree;
+    pub(crate) fn recycle(&mut self, frames: &mut Vec<LayerFrame>) {
+        for mut frame in frames.drain(..).rev() {
+            if frame.tile_size == 0
+                && frame.key != GEOMETRY_KEY
+                && let Some(child) = frame.content.scene_mut()
+            {
+                self.recycle(&mut child.layers.frames);
+                child.clear();
+                self.pool.push(frame.content);
             }
         }
     }
@@ -251,7 +245,7 @@ pub(crate) fn native_batches(scene: &Scene) -> (&[crate::PaintNativeView], Optio
     }
 }
 
-fn geometry(shape: Shape) -> LayerFrame {
+fn geometry(shape: Shape, content: LayerContent) -> LayerFrame {
     let r = shape.radii;
     LayerFrame {
         key: GEOMETRY_KEY,
@@ -265,7 +259,67 @@ fn geometry(shape: Shape) -> LayerFrame {
             a: r.bottom_left.height.0,
         },
         tile_size: 0,
-        content: Scene::default().into(),
+        content,
         dirty_tiles: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Bounds, Corners, Quad, fast::rounded_clip::record, point, size};
+
+    fn draw_clip(scene: &mut Scene, x: f32) {
+        let bounds = Bounds {
+            origin: point(ScaledPixels(x), ScaledPixels(0.)),
+            size: size(ScaledPixels(64.), ScaledPixels(64.)),
+        };
+        let radius = size(ScaledPixels(4.), ScaledPixels(4.));
+        let shape = Shape {
+            bounds,
+            radii: Corners {
+                top_left: radius,
+                top_right: radius,
+                bottom_left: radius,
+                bottom_right: radius,
+            },
+        };
+        record(scene, ClipOperation::Begin(shape));
+        scene.insert_primitive(Quad {
+            bounds,
+            content_mask: ContentMask { bounds },
+            ..Default::default()
+        });
+        record(scene, ClipOperation::End);
+        scene.finish();
+    }
+
+    #[test]
+    fn clip_storage_reuses_private_scenes_and_preserves_shared_scenes() {
+        let mut scene = Scene::default();
+        draw_clip(&mut scene, 0.);
+        let operations = scene.paint_operations.as_ptr();
+        let quads = scene.layers.frames[0]
+            .content
+            .scene()
+            .unwrap()
+            .quads
+            .as_ptr();
+        scene.clear();
+        draw_clip(&mut scene, 1.);
+        assert_eq!(operations, scene.paint_operations.as_ptr());
+        let shared = scene.layers.frames[0].content.clone();
+        assert_eq!(quads, shared.scene().unwrap().quads.as_ptr());
+        scene.clear();
+        draw_clip(&mut scene, 2.);
+        assert_eq!(shared.scene().unwrap().quads[0].bounds.origin.x.0, 1.);
+        assert_eq!(
+            scene.layers.frames[0].content.scene().unwrap().quads[0]
+                .bounds
+                .origin
+                .x
+                .0,
+            2.
+        );
     }
 }

@@ -941,7 +941,6 @@ impl PlatformWindow for TestWindow {
     }
 
     fn draw(&self, scene: &Scene) -> bool {
-        let scale_factor = self.scale_factor();
         let mut state = self.0.lock();
         state.skipped_awaited_frame = state.skips_draws && state.awaits_skipped_frames;
         if state.skips_draws {
@@ -954,7 +953,8 @@ impl PlatformWindow for TestWindow {
             .visual_effects
             .clone_from(&scene.visual_effect_regions);
         state.liquid_glass.clone_from(&scene.liquid_glass_regions);
-        let device_size: Size<DevicePixels> = state.bounds.size.to_device_pixels(scale_factor);
+        let device_size: Size<DevicePixels> =
+            state.bounds.size.to_device_pixels(state.scale_factor);
         if let Some(renderer) = &mut state.renderer {
             renderer.render_scene(scene, device_size).warn_on_err();
         }
@@ -975,9 +975,9 @@ impl PlatformWindow for TestWindow {
 
     #[cfg(any(test, feature = "test-support"))]
     fn render_to_image(&self, scene: &Scene, scale: f32) -> anyhow::Result<RgbaImage> {
-        let scale_factor = self.scale_factor();
         let mut state = self.0.lock();
         let size = state.bounds.size;
+        let scale_factor = state.scale_factor;
         if let Some(renderer) = &mut state.renderer {
             let device_size: Size<DevicePixels> = size.to_device_pixels(scale_factor);
             let image = renderer.render_scene_to_image(scene, device_size)?;
@@ -1002,9 +1002,9 @@ impl PlatformWindow for TestWindow {
         scene: &Scene,
         scale: f32,
     ) -> anyhow::Result<image::Rgba32FImage> {
-        let scale_factor = self.scale_factor();
         let mut state = self.0.lock();
         let size = state.bounds.size;
+        let scale_factor = state.scale_factor;
         let Some(renderer) = &mut state.renderer else {
             anyhow::bail!("render_to_float_image not available: no HeadlessRenderer configured")
         };

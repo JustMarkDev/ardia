@@ -22,7 +22,6 @@ use gpui_apple::{
     process_info::{self, ProcessInfoObserver},
 };
 use gpui_util::{ResultExt, new_std_command};
-use itertools::Itertools;
 use objc2::{
     Encode, MainThreadMarker, MainThreadOnly, Message, class, msg_send,
     rc::{Retained, autoreleasepool},
@@ -42,7 +41,6 @@ use objc2_foundation::{
     NSUTF8StringEncoding,
 };
 use parking_lot::Mutex;
-use semver::Version;
 use std::{
     cell::{Cell, OnceCell},
     ffi::{CStr, OsStr, c_void},
@@ -353,6 +351,8 @@ impl MacPlatform {
         );
     }
 
+    #[cold]
+    #[inline(never)]
     unsafe fn create_menu_bar(
         &self,
         menus: &Vec<Menu>,
@@ -389,6 +389,8 @@ impl MacPlatform {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     unsafe fn create_dock_menu(
         &self,
         menu_items: Vec<MenuItem>,
@@ -407,6 +409,8 @@ impl MacPlatform {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     unsafe fn create_menu_item(
         &self,
         item: &MenuItem,
@@ -426,30 +430,35 @@ impl MacPlatform {
                     checked,
                     disabled,
                 } => {
-                    // Note that this is intentionally using earlier bindings, whereas typically
-                    // later ones take display precedence. See the discussion on
-                    // https://github.com/zed-industries/zed/issues/23621
-                    let keystrokes = keymap
-                        .bindings_for_action(action.as_ref())
-                        .find_or_first(|binding| {
-                            binding.predicate().is_none_or(|predicate| {
-                                predicate.eval(DEFAULT_CONTEXT.get_or_init(|| {
-                                    let mut workspace_context =
-                                        KeyContext::new_with_defaults(gpui::OperatingSystem::Mac);
-                                    workspace_context.add("Workspace");
-                                    let mut pane_context =
-                                        KeyContext::new_with_defaults(gpui::OperatingSystem::Mac);
-                                    pane_context.add("Pane");
-                                    let mut editor_context =
-                                        KeyContext::new_with_defaults(gpui::OperatingSystem::Mac);
-                                    editor_context.add("Editor");
+                    let mut first_binding = None;
+                    let mut matched_binding = None;
+                    for binding in keymap.bindings_for_action(action.as_ref()) {
+                        if first_binding.is_none() {
+                            first_binding = Some(binding);
+                        }
+                        if binding.predicate().is_none_or(|predicate| {
+                            predicate.eval(DEFAULT_CONTEXT.get_or_init(|| {
+                                let mut workspace_context =
+                                    KeyContext::new_with_defaults(gpui::OperatingSystem::Mac);
+                                workspace_context.add("Workspace");
+                                let mut pane_context =
+                                    KeyContext::new_with_defaults(gpui::OperatingSystem::Mac);
+                                pane_context.add("Pane");
+                                let mut editor_context =
+                                    KeyContext::new_with_defaults(gpui::OperatingSystem::Mac);
+                                editor_context.add("Editor");
 
-                                    pane_context.extend(&editor_context);
-                                    workspace_context.extend(&pane_context);
-                                    vec![workspace_context]
-                                }))
-                            })
-                        })
+                                pane_context.extend(&editor_context);
+                                workspace_context.extend(&pane_context);
+                                vec![workspace_context]
+                            }))
+                        }) {
+                            matched_binding = Some(binding);
+                            break;
+                        }
+                    }
+                    let keystrokes = matched_binding
+                        .or(first_binding)
                         .map(|binding| binding.keystrokes());
 
                     let selector = match os_action {
@@ -491,7 +500,7 @@ impl MacPlatform {
                                     key_to_menu_equivalent(keystroke.key()).as_ref(),
                                 ),
                             );
-                            if Self::os_version() >= Version::new(12, 0, 0) {
+                            if Self::os_version() >= (12, 0, 0) {
                                 item.setAllowsAutomaticKeyEquivalentLocalization(false);
                             }
                             item.setKeyEquivalentModifierMask(mask);
@@ -559,18 +568,16 @@ impl MacPlatform {
         }
     }
 
-    fn os_version() -> Version {
-        static OS_VERSION: OnceLock<Version> = OnceLock::new();
-        OS_VERSION
-            .get_or_init(|| {
-                let version = NSProcessInfo::processInfo().operatingSystemVersion();
-                Version::new(
-                    version.majorVersion as u64,
-                    version.minorVersion as u64,
-                    version.patchVersion as u64,
-                )
-            })
-            .clone()
+    fn os_version() -> (u64, u64, u64) {
+        static OS_VERSION: OnceLock<(u64, u64, u64)> = OnceLock::new();
+        *OS_VERSION.get_or_init(|| {
+            let version = NSProcessInfo::processInfo().operatingSystemVersion();
+            (
+                version.majorVersion as u64,
+                version.minorVersion as u64,
+                version.patchVersion as u64,
+            )
+        })
     }
 
     // Before the app finishes launching there is no delegate yet;
@@ -720,6 +727,8 @@ impl Platform for MacPlatform {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn restart(&self, binary_path: Option<PathBuf>, arguments: Vec<std::ffi::OsString>) {
         use std::os::unix::process::CommandExt as _;
 
@@ -920,11 +929,13 @@ impl Platform for MacPlatform {
         NSWorkspace::sharedWorkspace().openURL(&url);
     }
 
+    #[cold]
+    #[inline(never)]
     fn register_url_scheme(&self, scheme: &str) -> Task<anyhow::Result<()>> {
         // API only available post Monterey
         // https://developer.apple.com/documentation/appkit/nsworkspace/3753004-setdefaultapplicationaturl
         let (done_tx, done_rx) = oneshot::channel();
-        if Self::os_version() < Version::new(12, 0, 0) {
+        if Self::os_version() < (12, 0, 0) {
             return Task::ready(Err(anyhow!(
                 "macOS 12.0 or later is required to register URL schemes"
             )));
@@ -972,6 +983,8 @@ impl Platform for MacPlatform {
         self.0.lock().open_urls = Some(callback);
     }
 
+    #[cold]
+    #[inline(never)]
     fn prompt_for_paths(
         &self,
         options: PathPromptOptions,
@@ -1028,6 +1041,8 @@ impl Platform for MacPlatform {
         done_rx
     }
 
+    #[cold]
+    #[inline(never)]
     fn prompt_for_new_path(
         &self,
         directory: &Path,
@@ -1087,7 +1102,7 @@ impl Platform for MacPlatform {
                                     // to break that use-case than breaking `a.sql`.
                                     if let &[_, second, third] = chunks.as_slice()
                                         && second.starts_with(third)
-                                        && Self::os_version() >= Version::new(15, 0, 0)
+                                        && Self::os_version() >= (15, 0, 0)
                                     {
                                         path.set_extension("");
                                     }
@@ -1191,6 +1206,8 @@ impl Platform for MacPlatform {
         self.ensure_system_power_observers();
     }
 
+    #[cold]
+    #[inline(never)]
     fn debug_state(&self) -> serde_json::Value {
         let app = NSApplication::sharedApplication(self.1);
         let key_window: *mut AnyObject = unsafe { msg_send![&*app, keyWindow] };

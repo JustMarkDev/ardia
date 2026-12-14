@@ -7,7 +7,7 @@ use std::fmt;
 /// and/or key value pairs representing the current context for the
 /// keymap.
 #[derive(Clone, Default, Eq, PartialEq, Hash)]
-pub struct KeyContext(Vec<ContextEntry>);
+pub struct KeyContext(std::sync::Arc<smallvec::SmallVec<[ContextEntry; 2]>>);
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 /// An entry in a KeyContext
@@ -99,14 +99,14 @@ impl KeyContext {
 
     /// Clear this context.
     pub fn clear(&mut self) {
-        self.0.clear();
+        std::sync::Arc::make_mut(&mut self.0).clear();
     }
 
     /// Extend this context with another context.
     pub fn extend(&mut self, other: &Self) {
-        for entry in &other.0 {
+        for entry in other.0.iter() {
             if !self.contains(&entry.key) {
-                self.0.push(entry.clone());
+                std::sync::Arc::make_mut(&mut self.0).push(entry.clone());
             }
         }
     }
@@ -116,7 +116,7 @@ impl KeyContext {
         let key = identifier.into();
 
         if !self.contains(&key) {
-            self.0.push(ContextEntry { key, value: None })
+            std::sync::Arc::make_mut(&mut self.0).push(ContextEntry { key, value: None })
         }
     }
 
@@ -124,7 +124,7 @@ impl KeyContext {
     pub fn set<S1: Into<SharedString>, S2: Into<SharedString>>(&mut self, key: S1, value: S2) {
         let key = key.into();
         if !self.contains(&key) {
-            self.0.push(ContextEntry {
+            std::sync::Arc::make_mut(&mut self.0).push(ContextEntry {
                 key,
                 value: Some(value.into()),
             })

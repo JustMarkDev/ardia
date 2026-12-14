@@ -10,6 +10,7 @@ use std::{
     any::{Any, TypeId},
     borrow::{Borrow, BorrowMut},
     future::Future,
+    marker::PhantomData,
     ops,
     sync::Arc,
 };
@@ -19,7 +20,8 @@ use super::{App, AsyncWindowContext, Entity, KeystrokeEvent};
 /// The app context, with specialized behavior for the given entity.
 pub struct Context<'a, T> {
     app: &'a mut App,
-    entity_state: WeakEntity<T>,
+    entity_id: EntityId,
+    entity_type: PhantomData<fn(T) -> T>,
 }
 
 impl<'a, T> ops::Deref for Context<'a, T> {
@@ -37,25 +39,31 @@ impl<'a, T> ops::DerefMut for Context<'a, T> {
 }
 
 impl<'a, T: 'static> Context<'a, T> {
-    pub(crate) fn new_context(app: &'a mut App, entity_state: WeakEntity<T>) -> Self {
-        Self { app, entity_state }
+    #[inline(always)]
+    pub(crate) fn new_context(app: &'a mut App, entity_id: EntityId) -> Self {
+        Self {
+            app,
+            entity_id,
+            entity_type: PhantomData,
+        }
     }
 
-    /// The entity id of the entity backing this context.
+    #[allow(missing_docs)]
+    #[inline(always)]
     pub fn entity_id(&self) -> EntityId {
-        self.entity_state.entity_id
+        self.entity_id
     }
 
-    /// Returns a handle to the entity belonging to this context.
+    #[allow(missing_docs)]
     pub fn entity(&self) -> Entity<T> {
         self.weak_entity()
             .upgrade()
             .expect("The entity must be alive if we have a entity context")
     }
 
-    /// Returns a weak handle to the entity belonging to this context.
+    #[allow(missing_docs)]
     pub fn weak_entity(&self) -> WeakEntity<T> {
-        self.entity_state.clone()
+        self.app.entities.weak_entity(self.entity_id)
     }
 
     /// Arranges for the given function to be called whenever [`Context::notify`] is
@@ -128,7 +136,7 @@ impl<'a, T: 'static> Context<'a, T> {
         T: 'static,
     {
         self.app.release_listeners.insert(
-            self.entity_state.entity_id,
+            self.entity_id,
             Box::new(move |this, cx| {
                 let this = this.downcast_mut().expect("invalid entity type");
                 on_release(this, cx);
@@ -212,9 +220,10 @@ impl<'a, T: 'static> Context<'a, T> {
         })
     }
 
-    /// Tell GPUI that this entity has changed and observers of it should be notified.
+    #[allow(missing_docs)]
+    #[inline(always)]
     pub fn notify(&mut self) {
-        self.app.notify(self.entity_state.entity_id);
+        self.app.notify(self.entity_id);
     }
 
     /// Spawn the future returned by the given function.
@@ -242,7 +251,7 @@ impl<'a, T: 'static> Context<'a, T> {
         &self,
         listener: impl Fn(&mut T, &E, &mut Window, &mut Context<T>) + 'static,
     ) -> impl Fn(&E, &mut Window, &mut App) + 'static {
-        let view = self.entity().downgrade();
+        let view = self.weak_entity();
         move |event: &E, window: &mut Window, cx: &mut App| {
             invoke_listener(&view, window, cx, &|view, window, cx| {
                 listener(view, event, window, cx);
@@ -526,14 +535,13 @@ impl<'a, T: 'static> Context<'a, T> {
         let focus_id = handle.id;
         let (subscription, activate) =
             window.new_focus_listener(Box::new(move |event, window, cx| {
-                view.update(cx, |view, cx| {
-                    if event.previous_focus_path.last() != Some(&focus_id)
-                        && event.current_focus_path.last() == Some(&focus_id)
-                    {
-                        listener(view, window, cx)
-                    }
-                })
-                .is_ok()
+                if event.previous_focus_path.last() == Some(&focus_id)
+                    || event.current_focus_path.last() != Some(&focus_id)
+                {
+                    return view.is_upgradable();
+                }
+                view.update(cx, |view, cx| listener(view, window, cx))
+                    .is_ok()
             }));
         self.defer(|_| activate());
         subscription
@@ -552,12 +560,11 @@ impl<'a, T: 'static> Context<'a, T> {
         let focus_id = handle.id;
         let (subscription, activate) =
             window.new_focus_listener(Box::new(move |event, window, cx| {
-                view.update(cx, |view, cx| {
-                    if event.is_focus_in(focus_id) {
-                        listener(view, window, cx)
-                    }
-                })
-                .is_ok()
+                if !event.is_focus_in(focus_id) {
+                    return view.is_upgradable();
+                }
+                view.update(cx, |view, cx| listener(view, window, cx))
+                    .is_ok()
             }));
         self.defer(|_| activate());
         subscription
@@ -575,14 +582,13 @@ impl<'a, T: 'static> Context<'a, T> {
         let focus_id = handle.id;
         let (subscription, activate) =
             window.new_focus_listener(Box::new(move |event, window, cx| {
-                view.update(cx, |view, cx| {
-                    if event.previous_focus_path.last() == Some(&focus_id)
-                        && event.current_focus_path.last() != Some(&focus_id)
-                    {
-                        listener(view, window, cx)
-                    }
-                })
-                .is_ok()
+                if event.previous_focus_path.last() != Some(&focus_id)
+                    || event.current_focus_path.last() == Some(&focus_id)
+                {
+                    return view.is_upgradable();
+                }
+                view.update(cx, |view, cx| listener(view, window, cx))
+                    .is_ok()
             }));
         self.defer(|_| activate());
         subscription
@@ -621,18 +627,20 @@ impl<'a, T: 'static> Context<'a, T> {
         let focus_id = handle.id;
         let (subscription, activate) =
             window.new_focus_listener(Box::new(move |event, window, cx| {
+                if !event.is_focus_out(focus_id) {
+                    return view.is_upgradable();
+                }
+                let Some(blurred_id) = event.previous_focus_path.last().copied() else {
+                    return view.is_upgradable();
+                };
                 view.update(cx, |view, cx| {
-                    if let Some(blurred_id) = event.previous_focus_path.last().copied()
-                        && event.is_focus_out(focus_id)
-                    {
-                        let event = FocusOutEvent {
-                            blurred: WeakFocusHandle {
-                                id: blurred_id,
-                                handles: Arc::downgrade(&cx.focus_handles),
-                            },
-                        };
-                        listener(view, event, window, cx)
-                    }
+                    let event = FocusOutEvent {
+                        blurred: WeakFocusHandle {
+                            id: blurred_id,
+                            handles: Arc::downgrade(&cx.focus_handles),
+                        },
+                    };
+                    listener(view, event, window, cx)
                 })
                 .is_ok()
             }));
@@ -741,12 +749,16 @@ impl<T> Context<'_, T> {
         T: EventEmitter<Evt>,
         Evt: 'static,
     {
+        if !self.app.has_event_listeners.get() {
+            return;
+        }
         let event = self
             .event_arena
             .alloc(|| event)
             .map(|it| it as &mut dyn Any);
+        self.app.event_arena_dirty = true;
         self.app.pending_effects.push_back(Effect::Emit {
-            emitter: self.entity_state.entity_id,
+            emitter: self.entity_id,
             event_type: TypeId::of::<Evt>(),
             event,
         });

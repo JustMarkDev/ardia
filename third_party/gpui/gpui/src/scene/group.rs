@@ -11,6 +11,7 @@ use crate::Rgba;
 #[allow(missing_docs)]
 pub struct PaintGroup {
     pub order: DrawOrder,
+    pub(super) operation: usize,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub alpha: f32,
@@ -124,6 +125,8 @@ impl Scene {
         });
     }
 
+    #[cold]
+    #[inline(never)]
     pub fn pop_group(&mut self) {
         let Some(OpenGroup { alpha, mut scene }) = self.open_groups.pop() else {
             return;
@@ -154,7 +157,7 @@ impl Scene {
             )
             .collect::<Vec<_>>();
         scene.adopted_native_views.clear();
-        natives.sort_by_key(GroupNative::order);
+        super::sort_small_by_order(&mut natives, GroupNative::order);
         scene.finish();
         let bounds = natives
             .iter()
@@ -192,6 +195,7 @@ impl Scene {
             .collect::<Vec<_>>();
         self.try_insert_primitive(Primitive::Group(PaintGroup {
             order: 0,
+            operation: self.paint_operations.len(),
             bounds,
             content_mask: ContentMask { bounds },
             alpha,
@@ -769,7 +773,7 @@ impl Scene {
             .chain(self.adopted_native_views.iter())
             .copied()
             .collect::<Vec<_>>();
-        attached.sort_by_key(|native_view| native_view.order);
+        super::sort_small_by_order(&mut attached, |native_view| native_view.order);
         self.attached_in_order = attached;
     }
 }
@@ -797,30 +801,41 @@ impl CompositedGroup {
 
 #[allow(missing_docs)]
 impl Scene {
+    #[doc(hidden)]
+    pub fn has_composited_groups(&self) -> bool {
+        self.composited_candidates().next().is_some()
+    }
+
     pub fn composited_groups(&self) -> Vec<CompositedGroup> {
-        if self.groups.is_empty() {
-            return Vec::new();
-        }
-        let candidates = self
-            .groups
-            .iter()
-            .enumerate()
-            .filter_map(|(index, group)| self.composited_group(index, group))
-            .collect::<Vec<_>>();
-        candidates
-            .iter()
-            .filter(|group| {
-                candidates
-                    .iter()
-                    .filter(|other| other.key == group.key)
-                    .count()
-                    == 1
+        self.composited_candidates()
+            .map(|(index, key, bounds)| CompositedGroup {
+                index,
+                key,
+                bounds,
+                alpha: self.groups[index].alpha,
+                effects: vec![key],
             })
-            .cloned()
             .collect()
     }
 
-    fn composited_group(&self, index: usize, group: &PaintGroup) -> Option<CompositedGroup> {
+    fn composited_candidates(&self) -> impl Iterator<Item = (usize, u64, Bounds<ScaledPixels>)> {
+        let mut candidates = smallvec::SmallVec::<[_; 4]>::new();
+        for (index, group) in self.groups.iter().enumerate() {
+            if let Some((key, bounds)) = self.composited_candidate(group) {
+                candidates.push((index, key, bounds));
+            }
+        }
+        if candidates.len() > 1 {
+            let mut keys = collections::FxHashMap::default();
+            for (_, key, _) in &candidates {
+                *keys.entry(*key).or_insert(0usize) += 1;
+            }
+            candidates.retain(|(_, key, _)| keys[key] == 1);
+        }
+        candidates.into_iter()
+    }
+
+    fn composited_candidate(&self, group: &PaintGroup) -> Option<(u64, Bounds<ScaledPixels>)> {
         if !(group.alpha > 0. && group.alpha < 1.) {
             return None;
         }
@@ -831,7 +846,7 @@ impl Scene {
         if region.blending != super::VisualEffectBlending::BehindWindow || !opaque_within {
             return None;
         }
-        let effects = vec![region.id];
+
         if group
             .content
             .borrow()
@@ -845,25 +860,22 @@ impl Scene {
             .visual_effect_regions
             .iter()
             .filter(|placed| placed.id == region.id)
-            .count()
-            > 1;
+            .nth(1)
+            .is_some();
         let bounds = group.bounds.intersect(&group.content_mask.bounds);
         if shared_id || bounds.is_empty() || self.paints_over(group, bounds) {
             return None;
         }
-        Some(CompositedGroup {
-            index,
-            key: effects[0],
-            bounds,
-            alpha: group.alpha,
-            effects,
-        })
+        Some((region.id, bounds))
     }
 
     fn paints_over(&self, group: &PaintGroup, bounds: Bounds<ScaledPixels>) -> bool {
+        let indexed = matches!(self.paint_operations.get(group.operation),
+            Some(PaintOperation::Primitive(Primitive::Group(painted))) if Rc::ptr_eq(&painted.content, &group.content));
         let mut depth = 0usize;
-        let mut after = false;
-        for operation in &self.paint_operations {
+        let mut after = indexed;
+        let start = if indexed { group.operation + 1 } else { 0 };
+        for operation in &self.paint_operations[start..] {
             let visible = match operation {
                 PaintOperation::StartGroup(_) => {
                     depth += 1;
@@ -905,7 +917,7 @@ fn fills_opaquely(background: &crate::Background) -> bool {
     }
 }
 
-fn opaque_bands(quad: &crate::Quad) -> Vec<Bounds<ScaledPixels>> {
+fn opaque_bands(quad: &crate::Quad) -> impl Iterator<Item = Bounds<ScaledPixels>> + use<> {
     let bounds = quad.bounds;
     let radii = quad.corner_radii;
     let radius = radii
@@ -917,7 +929,7 @@ fn opaque_bands(quad: &crate::Quad) -> Vec<Bounds<ScaledPixels>> {
         .min(bounds.size.width.0.min(bounds.size.height.0) / 2.)
         .max(0.);
     let bands = if radius > 0. {
-        vec![
+        [
             Bounds {
                 origin: crate::point(bounds.origin.x, bounds.origin.y + ScaledPixels(radius)),
                 size: crate::size(
@@ -934,13 +946,13 @@ fn opaque_bands(quad: &crate::Quad) -> Vec<Bounds<ScaledPixels>> {
             },
         ]
     } else {
-        vec![bounds]
+        [bounds, Bounds::default()]
     };
+    let mask = quad.content_mask.bounds;
     bands
         .into_iter()
-        .map(|band| band.intersect(&quad.content_mask.bounds))
+        .map(move |band| band.intersect(&mask))
         .filter(|band| !band.is_empty())
-        .collect()
 }
 
 #[cfg(test)]

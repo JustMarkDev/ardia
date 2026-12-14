@@ -404,7 +404,7 @@ impl<'a> A11ySubtreeBuilder<'a> {
     /// [`Element::a11y_synthetic_children`] call, but may be duplicated across
     /// different calls.
     pub fn synthetic_node_id(&self, key: impl Hash) -> NodeId {
-        let mut hasher = std::hash::DefaultHasher::default();
+        let mut hasher = collections::FxHasher::default();
         self.parent_id.0.hash(&mut hasher);
         key.hash(&mut hasher);
         NodeId(hasher.finish())
@@ -457,6 +457,8 @@ pub(crate) struct A11yNodeBuilder {
     /// `HashMap<NodeId, Node>` to remove the need for `seen_ids`
     pub(crate) all_nodes: Vec<(NodeId, accesskit::Node)>,
     pub(crate) seen_ids: FxHashSet<NodeId>,
+    pub(crate) check_children: bool,
+    last_node_count: usize,
     /// The node that GPUI considers focused. Note that this may be different to
     /// what is reported to accesskit - see [`Self::active_descendant`]
     pub(crate) focus: Option<NodeId>,
@@ -489,6 +491,8 @@ impl A11yNodeBuilder {
             nodes_stack: SmallVec::new(),
             all_nodes: Vec::new(),
             seen_ids: FxHashSet::default(),
+            check_children: false,
+            last_node_count: 0,
             focus: None,
             active_descendant: None,
             #[cfg(debug_assertions)]
@@ -557,6 +561,7 @@ impl A11yNodeBuilder {
     }
 
     fn forget_seen(&mut self, removed: &FxHashSet<NodeId>) {
+        self.check_children |= !removed.is_empty();
         for id in removed {
             self.seen_ids.remove(id);
             #[cfg(debug_assertions)]
@@ -575,6 +580,7 @@ impl A11yNodeBuilder {
         debug_assert!(!self.ids_stack.is_empty(), "node pushed before push_root");
 
         if !self.seen_ids.insert(id) {
+            self.check_children = true;
             debug_assert!(
                 false,
                 "Duplicate a11y node id: {id:?}. In a release build, this node would be silently discarded from the a11y tree."
@@ -594,6 +600,7 @@ impl A11yNodeBuilder {
             return false;
         }
 
+        self.check_children |= !node.children().is_empty();
         if let Some(parent) = self.nodes_stack.last_mut() {
             parent.push_child(id);
         }
@@ -613,6 +620,7 @@ impl A11yNodeBuilder {
             return false;
         }
 
+        self.check_children |= !node.children().is_empty();
         if let Some(parent) = self.nodes_stack.last_mut() {
             parent.push_child(id);
         }
@@ -622,6 +630,7 @@ impl A11yNodeBuilder {
     }
 
     pub(crate) fn current_node_mut(&mut self) -> Option<&mut accesskit::Node> {
+        self.check_children = true;
         self.nodes_stack.last_mut()
     }
 
@@ -639,6 +648,8 @@ impl A11yNodeBuilder {
     /// Push the root node to start a new frame.
     fn begin_frame(&mut self, window_title: Option<&SharedString>) {
         self.all_nodes.clear();
+        self.all_nodes.reserve(self.last_node_count);
+        self.check_children = false;
         self.ids_stack.clear();
         self.nodes_stack.clear();
         self.seen_ids.clear();
@@ -741,6 +752,7 @@ impl A11yNodeBuilder {
             _ => self.focus.unwrap_or(ROOT_NODE_ID),
         };
 
+        self.last_node_count = self.all_nodes.len();
         let nodes = std::mem::take(&mut self.all_nodes);
         let update = TreeUpdate {
             nodes,
@@ -749,16 +761,26 @@ impl A11yNodeBuilder {
             focus,
         };
 
-        Self::repair_tree_update(update)
+        if update.nodes.len() != self.seen_ids.len() + 1 {
+            self.seen_ids.clear();
+            self.seen_ids.extend(
+                update
+                    .nodes
+                    .iter()
+                    .map(|(id, _)| *id)
+                    .filter(|id| *id != ROOT_NODE_ID),
+            );
+        } else if !self.check_children && self.has_node(focus) {
+            return update;
+        }
+        self.repair_tree_update(update)
     }
 
     /// Accesskit panics on invalid [`TreeUpdate`]s. This function defensively
     /// checks invariants that accesskit panics on, and tries to fix them.
-    fn repair_tree_update(mut update: TreeUpdate) -> TreeUpdate {
-        let node_ids: FxHashSet<NodeId> = update.nodes.iter().map(|(id, _)| *id).collect();
-
+    fn repair_tree_update(&self, mut update: TreeUpdate) -> TreeUpdate {
         // Focus must point to a node in the tree.
-        if !node_ids.contains(&update.focus) {
+        if !self.has_node(update.focus) {
             log::error!(
                 "a11y: Focused node {:?} is not in the tree ({} nodes). \
                  Falling back to root. This is a bug in the a11y tree builder.",
@@ -773,12 +795,12 @@ impl A11yNodeBuilder {
             let has_invalid_child = node
                 .children()
                 .iter()
-                .any(|child_id| !node_ids.contains(child_id));
+                .any(|child_id| !self.has_node(*child_id));
             if has_invalid_child {
                 let children = node.children();
                 let invalid_count = children
                     .iter()
-                    .filter(|child_id| !node_ids.contains(child_id))
+                    .filter(|child_id| !self.has_node(**child_id))
                     .count();
                 log::error!(
                     "a11y: Node {:?} references {} children not present in the tree. \
@@ -789,7 +811,7 @@ impl A11yNodeBuilder {
                 let valid: Vec<NodeId> = children
                     .iter()
                     .copied()
-                    .filter(|child_id| node_ids.contains(child_id))
+                    .filter(|child_id| self.has_node(*child_id))
                     .collect();
                 node.set_children(valid);
             }
@@ -926,6 +948,29 @@ mod tests {
 
         let update = builder.finalize();
         assert_eq!(update.focus, ROOT_NODE_ID);
+    }
+
+    #[test]
+    fn synthetic_children_and_focus_are_repaired_without_rollback() {
+        let mut builder = new_builder();
+        let parent = NodeId(1);
+        let missing = NodeId(2);
+        assert!(builder.push(parent, test_node()));
+        builder.current_node_mut().unwrap().push_child(missing);
+        builder.pop();
+        builder.set_focus(missing);
+        let update = builder.finalize();
+        assert_eq!(update.focus, ROOT_NODE_ID);
+        assert!(
+            update
+                .nodes
+                .iter()
+                .find(|(id, _)| *id == parent)
+                .unwrap()
+                .1
+                .children()
+                .is_empty()
+        );
     }
 
     #[test]
