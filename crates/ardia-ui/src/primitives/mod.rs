@@ -15,6 +15,7 @@ pub mod gradient_fill;
 pub mod hairline;
 pub mod haptics;
 pub mod hover_fill;
+mod icon_glyphs;
 pub mod icons;
 pub mod list;
 pub mod outer_glow;

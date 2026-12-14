@@ -818,6 +818,13 @@ mod tests {
     }
 
     #[test]
+    fn every_tab_and_folder_symbol_draws_its_own_bundled_glyph_without_system_symbols() {
+        for symbol in crate::sidebar::icon_picker::SIDEBAR_SYMBOLS {
+            symbols::assert_draws_own_bundled_glyph(symbol.name);
+        }
+    }
+
+    #[test]
     fn emoji_sections_and_rows() {
         let sections = picker_sections(PickerTab::Emoji, &[], symbols());
         assert_eq!(sections.len(), 9);

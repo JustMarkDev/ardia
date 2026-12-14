@@ -14,40 +14,7 @@ use gpui::{
     SharedString, Style, TimedTransformation, Transformation, TransformationMatrix, Window, size,
 };
 
-macro_rules! glyph {
-    ($body:literal) => {
-        concat!(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\">",
-            $body,
-            "</svg>"
-        )
-    };
-}
-
-macro_rules! icons {
-    ($($name:ident => $key:literal, $body:literal;)+) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub enum Icon {
-            $($name,)+
-        }
-
-        impl Icon {
-            pub const ALL: &'static [Icon] = &[$(Icon::$name,)+];
-
-            pub const fn key(self) -> &'static str {
-                match self {
-                    $(Icon::$name => concat!("ardia-icon:", $key),)+
-                }
-            }
-
-            pub const fn svg(self) -> &'static str {
-                match self {
-                    $(Icon::$name => glyph!($body),)+
-                }
-            }
-        }
-    };
-}
+use crate::primitives::icon_glyphs::{glyph, icons};
 
 icons! {
     SidebarLeft => "sidebar.left", "<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"10.5\" rx=\"2.5\"/><path d=\"M6 2.75v10.5M3.6 5.4h.9M3.6 7.4h.9\"/>";
@@ -235,6 +202,47 @@ icons! {
     Heart => "heart", "<path d=\"M8 13.5C4.6 11.35 1.75 9 1.75 6A2.95 2.95 0 0 1 4.7 3c1.4 0 2.6.75 3.3 1.9C8.7 3.75 9.9 3 11.3 3a2.95 2.95 0 0 1 2.95 3c0 3-2.85 5.35-6.25 7.5Z\" stroke-width=\"1.3\"/>";
     Flag => "flag", "<path d=\"M3.25 14.5V2.25\" stroke-width=\"1.3\"/><path d=\"M3.25 2.75c1.6-.9 3.2-.9 4.75 0s3.15.9 4.75 0v6.5c-1.6.9-3.2.9-4.75 0s-3.15-.9-4.75 0\" stroke-width=\"1.3\"/>";
     TerminalFill => "terminal.fill", "<defs><mask id=\"t\"><rect width=\"16\" height=\"16\" fill=\"#fff\" stroke=\"none\"/><path d=\"M4.25 5.5 6.75 8l-2.5 2.5M8.25 10.5h3.75\" stroke=\"#000\" stroke-width=\"1.3\" fill=\"none\"/></mask></defs><rect x=\"1\" y=\"2.25\" width=\"14\" height=\"11.5\" rx=\"2\" fill=\"#000\" stroke=\"none\" mask=\"url(#t)\"/>";
+    Alarm => "alarm", "<circle cx=\"8\" cy=\"8.75\" r=\"5.25\"/><path d=\"M8 6v2.75l1.75 1.25M1.75 3.75 3.75 1.75M14.25 3.75l-2-2M4.25 13.5l-1 1.25M11.75 13.5l1 1.25\"/>";
+    Ant => "ant", "<circle cx=\"8\" cy=\"3.6\" r=\"1.45\"/><ellipse cx=\"8\" cy=\"7.15\" rx=\"1.2\" ry=\"1.45\"/><ellipse cx=\"8\" cy=\"11.6\" rx=\"2\" ry=\"2.65\"/><path d=\"M7.3 2.35 6.25 1M8.7 2.35 9.75 1M6.85 6.5 3.5 5.25M9.15 6.5l3.35-1.25M6.85 7.8 3.25 9M9.15 7.8l3.6 1.2M6.35 10.25l-2.6 2.75M9.65 10.25l2.6 2.75\" stroke-width=\"1.15\"/>";
+    Archivebox => "archivebox", "<rect x=\"1.75\" y=\"2.5\" width=\"12.5\" height=\"3.25\" rx=\"1\"/><path d=\"M2.75 5.75v6.75a1.5 1.5 0 0 0 1.5 1.5h7.5a1.5 1.5 0 0 0 1.5-1.5V5.75M6.25 8.5h3.5\"/>";
+    Bag => "bag", "<path d=\"M2.75 5.25h10.5l-.55 7.9a1.25 1.25 0 0 1-1.25 1.1H4.55a1.25 1.25 0 0 1-1.25-1.1Z\"/><path d=\"M5.5 7V4.25a2.5 2.5 0 0 1 5 0V7\"/>";
+    Bolt => "bolt", "<path d=\"M9.5 1.25 3.1 9.1h4.35l-.95 5.65 6.4-7.85H8.55Z\"/>";
+    Book => "book", "<path d=\"M8 4C6.4 2.8 4.25 2.4 1.75 2.75v9.75c2.5-.35 4.65.05 6.25 1.25 1.6-1.2 3.75-1.6 6.25-1.25V2.75C11.75 2.4 9.6 2.8 8 4Z\"/><path d=\"M8 4v9.75\"/>";
+    Brain => "brain", "<path d=\"M8 3.25v10.5M8 3.25a2.1 2.1 0 0 0-3.9-.55A2.25 2.25 0 0 0 2.4 6a2.4 2.4 0 0 0 .1 4.1 2.4 2.4 0 0 0 3.25 3.1A2.1 2.1 0 0 0 8 13.75M8 3.25a2.1 2.1 0 0 1 3.9-.55A2.25 2.25 0 0 1 13.6 6a2.4 2.4 0 0 1-.1 4.1 2.4 2.4 0 0 1-3.25 3.1A2.1 2.1 0 0 1 8 13.75M4.75 6.25c1 0 1.75.6 1.75 1.5M11.25 6.25c-1 0-1.75.6-1.75 1.5M4.5 10.25c.75-.5 1.75-.4 2.25.25M11.5 10.25c-.75-.5-1.75-.4-2.25.25\" stroke-width=\"1.2\"/>";
+    Briefcase => "briefcase", "<rect x=\"1.75\" y=\"4.5\" width=\"12.5\" height=\"9.25\" rx=\"1.75\"/><path d=\"M5.75 4.5V3.25a1 1 0 0 1 1-1h2.5a1 1 0 0 1 1 1V4.5M1.75 8.5h12.5\"/>";
+    BubbleLeft => "bubble.left", "<path d=\"M8 2.25c3.45 0 6.25 2.25 6.25 5s-2.8 5-6.25 5c-.75 0-1.45-.1-2.1-.3L2.5 13.5l.9-2.75C2.35 9.85 1.75 8.6 1.75 7.25c0-2.75 2.8-5 6.25-5Z\"/>";
+    PhotoCamera => "camera", "<path d=\"M5.75 3h4.5l1.05 1.75h1.7A1.75 1.75 0 0 1 14.75 6.5v5.75A1.75 1.75 0 0 1 13 14H3a1.75 1.75 0 0 1-1.75-1.75V6.5A1.75 1.75 0 0 1 3 4.75h1.7Z\"/><circle cx=\"8\" cy=\"9.25\" r=\"2.5\"/>";
+    Cart => "cart", "<path d=\"M.9 2.25h2.15l1.9 8.5h8.1M3.6 4h10.9l-1.25 5H4.7\"/><circle cx=\"5.9\" cy=\"13.25\" r=\"1.25\" fill=\"#000\" stroke=\"none\"/><circle cx=\"11.9\" cy=\"13.25\" r=\"1.25\" fill=\"#000\" stroke=\"none\"/>";
+    ChartBar => "chart.bar", "<rect x=\"1.75\" y=\"8.5\" width=\"3\" height=\"5.75\" rx=\".75\"/><rect x=\"6.5\" y=\"5\" width=\"3\" height=\"9.25\" rx=\".75\"/><rect x=\"11.25\" y=\"1.75\" width=\"3\" height=\"12.5\" rx=\".75\"/>";
+    CheckCircle => "checkmark.circle", "<circle cx=\"8\" cy=\"8\" r=\"6.25\"/><path d=\"M5.25 8.25 7.25 10.25 10.75 6\"/>";
+    Cloud => "cloud", "<path d=\"M4.25 12.75h7.5a3.25 3.25 0 0 0 .3-6.5 4.25 4.25 0 0 0-8.1 1.1 2.7 2.7 0 0 0 .3 5.4Z\"/>";
+    CupAndSaucer => "cup.and.saucer", "<path d=\"M2.25 4.25h9.25v3.85a4.15 4.15 0 0 1-4.15 4.15h-.95a4.15 4.15 0 0 1-4.15-4.15Z\"/><path d=\"M11.5 5.5h.85a1.75 1.75 0 0 1 0 3.5h-1.1M1.25 14.25h13\"/>";
+    DocText => "doc.text", "<path d=\"M3.75 1.75h5.25l3.25 3.25v9.25h-8.5Z\"/><path d=\"M9 1.75V5h3.25M6 8h4M6 10.25h4M6 12.5h2.5\"/>";
+    DollarCircle => "dollarsign.circle", "<circle cx=\"8\" cy=\"8\" r=\"6.25\"/><path d=\"M10 5.9c-.4-.6-1.1-.95-2-.95-1.2 0-2 .6-2 1.45 0 2 4.05 1.1 4.05 3.25 0 .9-.85 1.55-2.05 1.55-.95 0-1.75-.4-2.15-1.05M8 3.9v1.05M8 11.05v1.05\" stroke-width=\"1.2\"/>";
+    Envelope => "envelope", "<rect x=\"1.75\" y=\"3.25\" width=\"12.5\" height=\"9.5\" rx=\"1.75\"/><path d=\"M2.4 4.4 8 8.75l5.6-4.35\"/>";
+    Film => "film", "<rect x=\"1.75\" y=\"1.75\" width=\"12.5\" height=\"12.5\" rx=\"1.75\"/><path d=\"M4.75 1.75v12.5M11.25 1.75v12.5M4.75 8h6.5M1.75 5h3M1.75 11h3M11.25 5h3M11.25 11h3\" stroke-width=\"1.2\"/>";
+    Flame => "flame", "<path d=\"M8 14.5c-2.85 0-4.75-1.95-4.75-4.55 0-2.4 1.5-3.8 2.4-5.2.45.95 1 1.6 1.7 2.1.25-2.1.7-3.95 2.15-5.35.25 2.3 1.45 3.6 2.35 4.75.85 1 1 2.15 1 3.3 0 2.85-1.95 4.95-4.85 4.95Z\"/><path d=\"M8 12.75c-1 0-1.6-.7-1.6-1.6 0-1 .8-1.7 1.6-2.9.7 1.2 1.6 1.9 1.6 2.9 0 .9-.6 1.6-1.6 1.6Z\" stroke-width=\"1.1\"/>";
+    Gamecontroller => "gamecontroller", "<g transform=\"matrix(.9 0 0 .9 .8 .8)\"><path d=\"M4.6 3.75h6.8c1.9 0 2.95 1.2 3.35 3.2l.7 3.6c.3 1.55-.45 2.7-1.75 2.7-.95 0-1.55-.55-2.05-1.3l-.7-1.05H5.05l-.7 1.05c-.5.75-1.1 1.3-2.05 1.3C1 13.25.25 12.1.55 10.55l.7-3.6c.4-2 1.45-3.2 3.35-3.2Z\" stroke-width=\"1.5\"/></g><path d=\"M4.95 6.6v2.5M3.7 7.85h2.5\" stroke-width=\"1.2\"/><circle cx=\"11\" cy=\"7\" r=\".75\" fill=\"#000\" stroke=\"none\"/><circle cx=\"12.3\" cy=\"8.55\" r=\".75\" fill=\"#000\" stroke=\"none\"/>";
+    Gift => "gift", "<rect x=\"1.75\" y=\"5\" width=\"12.5\" height=\"3\" rx=\".75\"/><path d=\"M2.75 8v5.25a1 1 0 0 0 1 1h8.5a1 1 0 0 0 1-1V8M8 5v9.25M8 5C7.1 3 4.85 1.95 4.1 3.2S5.6 5 8 5c2.4 0 4.65-.55 3.9-1.8S8.9 3 8 5Z\"/>";
+    Graduationcap => "graduationcap", "<path d=\"M8 2.5 1 5.9l7 3.4 7-3.4Z\"/><path d=\"M3.6 7.55v3.7c0 1.15 1.95 2.4 4.4 2.4s4.4-1.25 4.4-2.4v-3.7M14.75 6.25v4.25\"/>";
+    Hammer => "hammer", "<path d=\"M14.4 5.6 10.7 1.9c-1.4-.9-3.6-.9-5.4.4l1.4 1-1.3 1.3 3.3 3.3 1.4-1.4 1.8 1.6Z\" stroke-width=\"1.3\"/><path d=\"M7.05 6.25 2.1 11.3a1.25 1.25 0 0 0 1.75 1.75l4.9-5.05\" stroke-width=\"1.3\"/>";
+    House => "house", "<path d=\"M1.75 7.5 8 2l6.25 5.5M3.5 6.25v7a.75.75 0 0 0 .75.75h2.5v-3.75h2.5V14h2.5a.75.75 0 0 0 .75-.75v-7\"/>";
+    Leaf => "leaf", "<path d=\"M14 2C6.9 2 2.75 4.75 2.75 9.1c0 2.85 1.95 4.65 4.85 4.65C12.1 13.75 14 9.5 14 2Z\"/><path d=\"M1.75 14.5C4.1 10.4 7.25 7.4 10.5 5.75\"/>";
+    ListBullet => "list.bullet", "<path d=\"M6 4h8.25M6 8h8.25M6 12h8.25\"/><circle cx=\"2.75\" cy=\"4\" r=\"1.05\" fill=\"#000\" stroke=\"none\"/><circle cx=\"2.75\" cy=\"8\" r=\"1.05\" fill=\"#000\" stroke=\"none\"/><circle cx=\"2.75\" cy=\"12\" r=\"1.05\" fill=\"#000\" stroke=\"none\"/>";
+    Map => "map", "<path d=\"M1.75 3.75 5.75 2.25l4.5 1.5 4-1.5v10l-4 1.5-4.5-1.5-4 1.5Z\"/><path d=\"M5.75 2.25v10M10.25 3.75v10\"/>";
+    Newspaper => "newspaper", "<path d=\"M4.5 2h8.75a1.5 1.5 0 0 1 1.5 1.5v9.25a1.5 1.5 0 0 1-1.5 1.5H3\"/><path d=\"M4.5 2v10.25a2 2 0 0 1-4 0v-6h4\"/><path d=\"M7 4.75h2.5v2.25H7ZM11.25 4.75h1.25M11.25 7h1.25M7 9.5h5.5M7 11.75h5.5\" stroke-width=\"1.2\"/>";
+    Paintbrush => "paintbrush", "<path d=\"M13.6 1.6c.5-.4 1.2.3.8.8L9.5 8.5 7.5 6.5Z\"/><path d=\"M6.4 7.6c-1.5 0-2.7 1.15-2.7 2.75 0 1.3-.7 2.2-1.95 2.85 3.35 1 6.65-.15 7-2.7.2-1.45-.85-2.9-2.35-2.9Z\"/>";
+    Phone => "phone", "<path d=\"M5.15 1.95 6.5 4.8a1 1 0 0 1-.25 1.15L5.15 6.95a8.6 8.6 0 0 0 3.9 3.9l1-1.1a1 1 0 0 1 1.15-.25l2.85 1.35a1 1 0 0 1 .55 1.1l-.35 1.55a1.45 1.45 0 0 1-1.55 1.1C7.1 14.05 1.95 8.9 1.45 3.3a1.45 1.45 0 0 1 1.1-1.55L4.05 1.4a1 1 0 0 1 1.1.55Z\"/>";
+    Compass => "safari", "<circle cx=\"8\" cy=\"8\" r=\"6.25\"/><path d=\"M11 5 9.25 9.25 5 11l1.75-4.25Z\"/><path d=\"M11 5 6.75 6.75l2.5 2.5Z\" fill=\"#000\"/>";
+    Shippingbox => "shippingbox", "<path d=\"M8 1.5 14 4.5v7L8 14.5 2 11.5v-7Z\"/><path d=\"M2 4.5l6 3 6-3M8 7.5v7M5 3l6 3\"/>";
+    Snowflake => "snowflake", "<g><path d=\"M8 1.5v13M6.4 2.6 8 4l1.6-1.4M6.4 13.4 8 12l1.6 1.4\" stroke-width=\"1.25\"/></g><g transform=\"rotate(60 8 8)\"><path d=\"M8 1.5v13M6.4 2.6 8 4l1.6-1.4M6.4 13.4 8 12l1.6 1.4\" stroke-width=\"1.25\"/></g><g transform=\"rotate(120 8 8)\"><path d=\"M8 1.5v13M6.4 2.6 8 4l1.6-1.4M6.4 13.4 8 12l1.6 1.4\" stroke-width=\"1.25\"/></g>";
+    Sportscourt => "sportscourt", "<rect x=\"1.25\" y=\"3\" width=\"13.5\" height=\"10\" rx=\"1.6\"/><path d=\"M8 3v10M1.25 5.9h2.35v4.2H1.25M14.75 5.9h-2.35v4.2h2.35\" stroke-width=\"1.1\"/><circle cx=\"8\" cy=\"8\" r=\"1.85\" stroke-width=\"1.1\"/>";
+    Tag => "tag", "<path d=\"M1.75 2.75v4.6c0 .4.15.8.45 1.05l6.1 6.1a1.5 1.5 0 0 0 2.1 0l4.1-4.1a1.5 1.5 0 0 0 0-2.1l-6.1-6.1a1.5 1.5 0 0 0-1.05-.45h-4.6a1 1 0 0 0-1 1Z\"/><circle cx=\"4.75\" cy=\"4.75\" r=\"1.1\" fill=\"#000\" stroke=\"none\"/>";
+    Target => "target", "<circle cx=\"8\" cy=\"8\" r=\"6.25\"/><circle cx=\"8\" cy=\"8\" r=\"3.4\"/><circle cx=\"8\" cy=\"8\" r=\"1.1\" fill=\"#000\" stroke=\"none\"/>";
+    Testtube => "testtube.2", "<path d=\"M3.25 2v9.25a1.75 1.75 0 0 0 3.5 0V2M9.25 2v9.25a1.75 1.75 0 0 0 3.5 0V2M2.25 2h5.5M8.25 2h5.5M3.25 7.5h3.5M9.25 5.75h3.5\"/>";
+    Tree => "tree", "<path d=\"M8 1.5a3.25 3.25 0 0 0-3.15 2.45A3.1 3.1 0 0 0 4.5 10.2h7a3.1 3.1 0 0 0-.35-6.25A3.25 3.25 0 0 0 8 1.5Z\"/><path d=\"M8 14.5V7.25M8 10.25 6 8.5M8 9.25l1.75-1.5\"/>";
+    Trophy => "trophy", "<path d=\"M4.25 2h7.5v3.75a3.75 3.75 0 0 1-7.5 0Z\"/><path d=\"M4.25 3.25h-1.5v.75a2.75 2.75 0 0 0 2.1 2.65M11.75 3.25h1.5v.75a2.75 2.75 0 0 1-2.1 2.65M8 9.5v2.25M5.25 14.25h5.5M6.25 14.25l.4-2.5h2.7l.4 2.5\"/>";
+    WrenchAndScrewdriver => "wrench.and.screwdriver", "<path d=\"M10.9 1.9a3.1 3.1 0 0 0-3.8 4l-4.6 4.6a1.4 1.4 0 0 0 2 2l4.6-4.6a3.1 3.1 0 0 0 4-3.8l-1.8 1.8-1.6-.4-.4-1.6Z\" stroke-width=\"1.25\"/><path d=\"M2.25 2.25l.9-.4 4.1 4.1M9.6 8.4l4.1 4.1a1.1 1.1 0 0 1-1.55 1.55L8.05 9.95\" stroke-width=\"1.25\"/>";
 }
 
 pub struct IconElement {
