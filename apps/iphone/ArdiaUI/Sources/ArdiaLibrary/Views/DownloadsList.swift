@@ -16,7 +16,6 @@ struct DownloadsList: View {
       if let items {
         if items.isEmpty {
           ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle", description: Text("Files you download show up here."))
-            .preference(key: LibraryEmptyKey.self, value: true)
         } else {
           List {
             ForEach(DownloadSection.group(items)) { section in

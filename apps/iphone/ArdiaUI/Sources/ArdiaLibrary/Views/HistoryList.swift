@@ -15,7 +15,6 @@ struct HistoryList: View {
         if visits.isEmpty {
           if query.isEmpty {
             ContentUnavailableView("No History", systemImage: "clock", description: Text("Pages you visit here and on your Mac show up here."))
-              .preference(key: LibraryEmptyKey.self, value: true)
           } else {
             ContentUnavailableView.search(text: query)
           }

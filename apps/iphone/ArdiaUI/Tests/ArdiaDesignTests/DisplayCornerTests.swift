@@ -69,6 +69,9 @@ struct DisplayCornerTests {
     #expect(insets.sideInset(safeSide: 59) == 79)
     #expect(insets.barCenterFromBottom == 39)
     #expect(insets.bottom == 15)
+    let withSafeBottom = BarInsets(screen: CGSize(width: 402, height: 874), safeBottom: 34)
+    #expect(withSafeBottom.bottom == 28)
+    #expect(withSafeBottom.barCenterFromBottom == 52)
   }
 
   @Test func `concentric radius never goes negative`() {

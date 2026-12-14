@@ -89,14 +89,6 @@ public struct BrowsingRoot: View {
     ZStack {
       StageBackdrop(transition: deckTransition)
       pageStack(tab: tab, line: line, index: index, geometry: geometry, safeTop: safeTop, bottomInset: bottomInset)
-      SoftEdgeFade(color: fadeColor(page))
-        .frame(height: geometry.screen.height - fadeTop(geometry: geometry, presentation: presentation))
-        .frame(maxHeight: .infinity, alignment: .bottom)
-        .opacity(presentation == .hidden || page.failure != nil || !page.hasPainted || (model.shell.search != nil && !model.isSearchClosing) ? 0 : 1)
-        .animation(.easeOut(duration: 0.2), value: presentation)
-        .modifier(PullFade(transition: deckTransition))
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
       ScrollEdgeAnchor(scrollView: tab.webView?.scrollView)
         .frame(width: geometry.row.width, height: geometry.control)
         .position(x: geometry.row.midX, y: geometry.row.midY)
@@ -237,15 +229,6 @@ public struct BrowsingRoot: View {
   private func miniPlayerState(presentation: BarPresentation) -> MiniPlayerState {
     guard session.mediaTab?.state.media != nil, presentation != .hidden, model.shell.search == nil else { return .hidden }
     return presentation == .folded ? .beside : .card
-  }
-
-  private func fadeTop(geometry: BarGeometry, presentation: BarPresentation) -> CGFloat {
-    presentation == .folded ? geometry.pill(width: 0).minY - SoftEdgeFade.lead : geometry.row.minY - SoftEdgeFade.lead
-  }
-
-  private func fadeColor(_ page: PageState) -> Color {
-    if let background = page.backgroundColor ?? page.themeColor { return Color(rgb: background) }
-    return barScheme(page) == .dark ? Color(white: 0.07) : .white
   }
 
   private func barScheme(_ page: PageState) -> ColorScheme {

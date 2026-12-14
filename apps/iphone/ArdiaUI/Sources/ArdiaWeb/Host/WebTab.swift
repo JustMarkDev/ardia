@@ -289,9 +289,16 @@ public final class WebTab: NSObject {
 
   private func apply(_ wanted: UIEdgeInsets, to webView: WKWebView, previousTop: CGFloat) {
     if webView.obscuredContentInsets != wanted { webView.obscuredContentInsets = wanted }
-    if webView.minimumViewportInset != wanted { webView.setMinimumViewportInset(wanted, maximumViewportInset: wanted) }
+    let viewportInset = UIEdgeInsets(top: 0, left: 0, bottom: wanted.bottom, right: 0)
+    if webView.minimumViewportInset != viewportInset { webView.setMinimumViewportInset(viewportInset, maximumViewportInset: viewportInset) }
     let scroll = webView.scrollView
-    if wanted.top != previousTop, scroll.contentOffset.y <= -previousTop + 1 {
+    let contentInset = UIEdgeInsets(top: wanted.top, left: 0, bottom: 0, right: 0)
+    let wasAtTop = scroll.contentOffset.y <= -previousTop + 1
+    if scroll.contentInset != contentInset {
+      scroll.contentInset = contentInset
+      scroll.verticalScrollIndicatorInsets.top = wanted.top
+    }
+    if wanted.top != previousTop, wasAtTop {
       scroll.contentOffset.y = -wanted.top
     }
   }
@@ -327,8 +334,8 @@ public final class WebTab: NSObject {
     view.isFindInteractionEnabled = true
     view.scrollView.delegate = self
     view.scrollView.contentInsetAdjustmentBehavior = .never
-    view.scrollView.topEdgeEffect.style = .soft
-    view.scrollView.bottomEdgeEffect.style = .soft
+    view.scrollView.topEdgeEffect.isHidden = true
+    view.scrollView.bottomEdgeEffect.isHidden = true
     view.isOpaque = false
     view.backgroundColor = .systemBackground
     #if DEBUG
@@ -888,9 +895,14 @@ extension WebTab: UIScrollViewDelegate {
   public func scrollViewDidScroll(_ scrollView: UIScrollView) {
     guard scrollView === webView?.scrollView, scrollView.isTracking || scrollView.isDecelerating else { return }
     let velocity = scrollView.isTracking ? -Double(scrollView.panGestureRecognizer.velocity(in: scrollView).y) : 0
-    let offset = Double(scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
-    let viewport = Double(scrollView.bounds.height - scrollView.adjustedContentInset.top - scrollView.adjustedContentInset.bottom)
-    if let direction = scrollTracker.offer(offset: offset, contentHeight: Double(scrollView.contentSize.height), viewportHeight: viewport, velocity: velocity) {
+    let metrics = ScrollMetrics.measure(
+      contentOffsetY: Double(scrollView.contentOffset.y),
+      boundsHeight: Double(scrollView.bounds.height),
+      adjustedTop: Double(scrollView.adjustedContentInset.top),
+      adjustedBottom: Double(scrollView.adjustedContentInset.bottom),
+      obscuredTop: Double(insets.top)
+    )
+    if let direction = scrollTracker.offer(offset: metrics.offset, contentHeight: Double(scrollView.contentSize.height), viewportHeight: metrics.viewport, velocity: velocity) {
       state.scrollDirection = direction
     }
   }

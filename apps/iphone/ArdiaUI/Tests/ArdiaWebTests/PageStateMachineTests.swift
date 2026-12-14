@@ -49,6 +49,23 @@ import Testing
     let result13 = tracker.offer(offset: 100, contentHeight: 3000, viewportHeight: 800, velocity: .nan)
     #expect(result13 == .down)
   }
+
+  @Test func `obscured top inset normalizes top offset while preserving UIKit scroll range at the bottom`() {
+    var tracker = ScrollDirectionTracker()
+    let atTop = ScrollMetrics.measure(contentOffsetY: -62, boundsHeight: 874, adjustedTop: 0, adjustedBottom: 0, obscuredTop: 62)
+    #expect(atTop.offset == 0)
+    #expect(atTop.viewport == 812)
+    #expect(tracker.offer(offset: atTop.offset, contentHeight: 2000, viewportHeight: atTop.viewport) == nil)
+    let scrolled = ScrollMetrics.measure(contentOffsetY: -30, boundsHeight: 874, adjustedTop: 0, adjustedBottom: 0, obscuredTop: 62)
+    #expect(scrolled.offset == 32)
+    #expect(tracker.offer(offset: scrolled.offset, contentHeight: 2000, viewportHeight: scrolled.viewport) == .down)
+    let nearBottom = ScrollMetrics.measure(contentOffsetY: 1100, boundsHeight: 874, adjustedTop: 62, adjustedBottom: 0, obscuredTop: 62)
+    #expect(nearBottom.offset == 1162)
+    #expect(tracker.offer(offset: nearBottom.offset, contentHeight: 2000, viewportHeight: nearBottom.viewport) == nil)
+    let atBottom = ScrollMetrics.measure(contentOffsetY: 1126, boundsHeight: 874, adjustedTop: 62, adjustedBottom: 0, obscuredTop: 62)
+    #expect(atBottom.offset == 1188)
+    #expect(tracker.offer(offset: atBottom.offset, contentHeight: 2000, viewportHeight: atBottom.viewport) == .up)
+  }
 }
 
 @Suite struct PageProcessRecoveryTests {

@@ -9,7 +9,6 @@ struct LibraryView: View {
   @State private var path = NavigationPath()
   @State private var confirmingDeleteDownloads = false
   @State private var downloadsVersion = 0
-  @State private var isEmpty = false
   @State private var hasFiles = false
   @State private var width: CGFloat = 0
 
@@ -23,7 +22,6 @@ struct LibraryView: View {
   }
 
   var body: some View {
-    let empty = isEmpty && path.isEmpty
     NavigationStack(path: $path) {
       Group {
         switch section {
@@ -61,7 +59,6 @@ struct LibraryView: View {
             .fontWeight(.semibold)
         }
       }
-      .onPreferenceChange(LibraryEmptyKey.self) { isEmpty = $0 }
       .onPreferenceChange(LibraryHasFilesKey.self) { hasFiles = $0 }
       .confirmationDialog("Delete All Downloads?", isPresented: $confirmingDeleteDownloads, titleVisibility: .visible) {
         Button("Delete All", role: .destructive, action: deleteAllDownloads)
@@ -74,7 +71,7 @@ struct LibraryView: View {
     } action: { newWidth in
       width = newWidth
     }
-    .presentationDetents(empty ? [.medium] : [.large])
+    .presentationDetents([.large])
   }
 
   private func deleteAllDownloads() {
@@ -102,14 +99,6 @@ extension LibrarySection {
     case .bookmarks: "book"
     case .downloads: "arrow.down.circle"
     }
-  }
-}
-
-struct LibraryEmptyKey: PreferenceKey {
-  static let defaultValue = false
-
-  static func reduce(value: inout Bool, nextValue: () -> Bool) {
-    value = value || nextValue()
   }
 }
 

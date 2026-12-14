@@ -5,7 +5,8 @@ nonisolated public struct BarInsets: Hashable, Sendable {
   public static let squareInset: CGFloat = 16
   public static let concentricGap: CGFloat = 8
   public static let homeIndicatorTop: CGFloat = 13
-  public static let homeIndicatorClearance: CGFloat = homeIndicatorTop + concentricGap
+  public static let homeIndicatorGap: CGFloat = 15
+  public static let homeIndicatorClearance: CGFloat = homeIndicatorTop + homeIndicatorGap
 
   public let edge: CGFloat
   public let bottom: CGFloat
