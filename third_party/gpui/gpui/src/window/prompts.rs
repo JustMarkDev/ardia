@@ -4,8 +4,9 @@ use futures::channel::oneshot;
 
 use crate::{
     AnyView, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, ParentElement, PromptButton, PromptLevel, Render,
-    StatefulInteractiveElement, Styled, div, opaque_grey, white,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, PromptButton, PromptLevel,
+    Render, StatefulInteractiveElement, Styled, blue, default_prompt_answer, div, opaque_grey,
+    white,
 };
 
 use super::Window;
@@ -88,6 +89,8 @@ pub fn fallback_prompt_renderer(
         detail: detail.map(ToString::to_string),
         actions: actions.to_vec(),
         focus: cx.focus_handle(),
+        button_focus: actions.iter().map(|_| cx.focus_handle()).collect(),
+        default_answer: default_prompt_answer(level, actions),
     });
 
     handle.with_view(renderer, window, cx)
@@ -100,22 +103,64 @@ pub struct FallbackPromptRenderer {
     detail: Option<String>,
     actions: Vec<PromptButton>,
     focus: FocusHandle,
+    button_focus: Vec<FocusHandle>,
+    default_answer: usize,
+}
+
+impl FallbackPromptRenderer {
+    fn focused_button(&self, window: &Window) -> Option<usize> {
+        self.button_focus
+            .iter()
+            .position(|focus| focus.is_focused(window))
+    }
+
+    fn focus_button_after(&self, step: isize, window: &mut Window, cx: &mut App) {
+        let count = self.button_focus.len() as isize;
+        if count == 0 {
+            return;
+        }
+        let target = match self.focused_button(window) {
+            Some(index) => (index as isize + step).rem_euclid(count),
+            None if step > 0 => 0,
+            None => count - 1,
+        };
+        window.focus(&self.button_focus[target as usize], cx);
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key == "escape" {
+            if let Some(cancel) = self.actions.iter().position(PromptButton::is_cancel) {
+                cx.emit(PromptResponse(cancel));
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "enter" | "space" if !modifiers.shift => {
+                if let Some(index) = self.focused_button(window) {
+                    cx.emit(PromptResponse(index));
+                }
+            }
+            "tab" if modifiers.shift => self.focus_button_after(-1, window, cx),
+            "tab" | "right" | "down" => self.focus_button_after(1, window, cx),
+            "left" | "up" => self.focus_button_after(-1, window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
 }
 
 impl Render for FallbackPromptRenderer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let cancel = self.actions.iter().position(PromptButton::is_cancel);
         let prompt = div()
             .cursor_default()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(move |_, event: &crate::KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape"
-                    && let Some(index) = cancel
-                {
-                    cx.emit(PromptResponse(index));
-                    cx.stop_propagation();
-                }
-            }))
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
+            .on_key_down(cx.listener(Self::on_key_down))
             .w_72()
             .bg(white())
             .rounded_lg()
@@ -150,8 +195,12 @@ impl Render for FallbackPromptRenderer {
                     .rounded_xs()
                     .cursor_pointer()
                     .text_sm()
+                    .track_focus(&self.button_focus[ix])
+                    .focus(|style| style.border_color(blue()))
                     .child(action.label().clone())
                     .id(ix)
+                    .role(accesskit::Role::Button)
+                    .aria_label(action.label().clone())
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(PromptResponse(ix));
                         cx.stop_propagation();
@@ -166,7 +215,9 @@ impl Render for FallbackPromptRenderer {
                     .bg(opaque_grey(0.5, 0.6))
                     .absolute()
                     .top_0()
-                    .left_0(),
+                    .left_0()
+                    .occlude()
+                    .on_any_mouse_down(|_, _, cx| cx.stop_propagation()),
             )
             .child(
                 div()
@@ -193,7 +244,10 @@ impl EventEmitter<PromptResponse> for FallbackPromptRenderer {}
 
 impl Focusable for FallbackPromptRenderer {
     fn focus_handle(&self, _: &crate::App) -> FocusHandle {
-        self.focus.clone()
+        self.button_focus
+            .get(self.default_answer)
+            .unwrap_or(&self.focus)
+            .clone()
     }
 }
 
