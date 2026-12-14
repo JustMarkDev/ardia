@@ -217,6 +217,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
   }
 
   func receive(_ event: MobileEvent) {
+    if case .tabsChanged(let revision) = event { dropTabsBefore(revision) }
     let mobileListeners = state.withLock { Array($0.mobileListeners.values) }
     for listener in mobileListeners { listener.yield(event) }
     guard let shellEvent = CoreMapping.event(event) else { return }
@@ -287,10 +288,6 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     return stream
   }
 
-  func announce(_ event: MobileEvent) {
-    receive(event)
-  }
-
   public func setSyncCycle(_ cycle: (@Sendable () async -> Void)?) {
     state.withLock { $0.syncCycle = cycle }
   }
@@ -343,10 +340,18 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     return CoreMapping.snapshot(currentTabsSnapshot(client))
   }
 
+  private func dropTabsBefore(_ revision: UInt64) {
+    state.withLock { state in
+      guard let cached = state.cachedTabs, cached.revision < revision else { return }
+      state.cachedTabs = nil
+      state.cacheGeneration &+= 1
+    }
+  }
+
   func currentTabsSnapshot(_ client: CoreClient) -> TabsSnapshot {
     let revision = client.tabs.revision()
     let (cached, generation) = state.withLock { ($0.cachedTabs, $0.cacheGeneration) }
-    if let cached, cached.privates.isEmpty, cached.revision == revision {
+    if let cached, cached.revision == revision {
       return cached
     }
     let fresh = client.tabs.snapshot()
@@ -450,8 +455,13 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
       return !privateIds.contains(id)
     case .reopenLastClosed, .restoreArchived:
       return !selectedWasPrivate
-    case .close, .archive, .closePrivate, .closeAllPrivate, .closeAll, .forgetAll, .deleteArchived, .clearArchive, .moveToSpace, .moveTabsToSpace,
-      .runAutoArchive:
+    case .close(let id):
+      return !privateIds.contains(id)
+    case .closePrivate, .closeAllPrivate:
+      return false
+    case .closeAll, .forgetAll:
+      return privateIds.isEmpty
+    case .archive, .deleteArchived, .clearArchive, .moveToSpace, .moveTabsToSpace, .runAutoArchive:
       return true
     }
   }
@@ -499,6 +509,10 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
   }
 
   public func trimMemory() {
+    state.withLock { state in
+      state.cachedTabs = nil
+      state.cacheGeneration &+= 1
+    }
     client?.core.trimMemory()
   }
 

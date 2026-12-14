@@ -409,10 +409,6 @@ extension WebSession {
     pendingSaves[offer.id] = nil
     if !offer.isUpdate { neverSave.add(offer.origin) }
   }
-
-  func forgetPendingSaves() {
-    pendingSaves.removeAll()
-  }
 }
 
 extension WebSession: PageCommands {

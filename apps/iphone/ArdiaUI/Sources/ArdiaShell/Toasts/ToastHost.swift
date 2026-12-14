@@ -113,7 +113,7 @@ struct ToastCard: View {
         }
       }
       .contentTransition(.opacity)
-      .animation(.easeInOut(duration: ToastTokens.textCrossfade), value: toast.title)
+      .animation(Motion.crossfade.animation, value: toast.title)
       .frame(maxWidth: .infinity, alignment: .leading)
       if let action = toast.action {
         Button(action.title) { center.runAction() }

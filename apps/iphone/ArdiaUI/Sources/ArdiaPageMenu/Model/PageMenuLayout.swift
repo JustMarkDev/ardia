@@ -107,10 +107,6 @@ nonisolated public enum PageMenuLayout {
     return sorted.last { $0 < percent } ?? sorted.first ?? percent
   }
 
-  public static func zoomLabel(_ percent: Int) -> String {
-    percent.formatted(.percent.scale(1))
-  }
-
   public static func pinFeedback(wasPinned: Bool) -> String {
     wasPinned ? String(localized: "Already Pinned to Mac") : String(localized: "Pinned to Mac")
   }

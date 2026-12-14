@@ -186,11 +186,6 @@ public final class SiteStore {
     save(next)
   }
 
-  public func removeAllGrants() {
-    guard !grants.isEmpty else { return }
-    save([])
-  }
-
   private func save(_ next: [SiteGrant]) {
     grants = Self.sorted(next)
     revision += 1

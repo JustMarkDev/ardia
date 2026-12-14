@@ -82,11 +82,6 @@ public final class ShellDeckSource: DeckSource {
     if isPinned { pinned.insert(tabID) } else { pinned.remove(tabID) }
   }
 
-  public func replaceSpaces(_ spaces: [DeckSpace], current: String?) {
-    self.spaces = spaces
-    currentSpaceId = current ?? spaces.first?.id
-  }
-
   private func deckTab(_ tab: CoreTab) -> DeckTab {
     let display = model.core.displayUrl(tab.url)
     return DeckTab(

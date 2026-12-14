@@ -50,16 +50,6 @@ nonisolated public struct PagePinch: Equatable, Sendable {
 
   public static func shownWidthScale(for scale: Double) -> Double { 1 - 0.5 * (1 - shownScale(for: scale)) }
 
-  public static func foldProgress(for scale: Double) -> Double {
-    guard scale.isFinite else { return 0 }
-    return min(max((engageScale - scale) * 1.5, 0), 1)
-  }
-
-  public static func glow(for scale: Double) -> Double {
-    guard scale.isFinite else { return 0 }
-    return min(max((engageScale - scale) * 10, 0), 1)
-  }
-
   public static func isEngaged(at scale: Double) -> Bool { scale.isFinite && scale < engageScale }
 
   public let page: String

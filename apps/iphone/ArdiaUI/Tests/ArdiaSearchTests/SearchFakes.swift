@@ -42,6 +42,7 @@ nonisolated final class FakeOmnibox: OmniboxServices {
 
   private struct State {
     var calls: [Call] = []
+    var warmCalls: [Call] = []
     var cancelled: [String] = []
     var forgotten: [String] = []
     var held: Set<String> = []
@@ -53,15 +54,21 @@ nonisolated final class FakeOmnibox: OmniboxServices {
   let idleValue: OmniboxIdle
   let completionFor: @Sendable (String) -> String
   let ignoresCancellation: Bool
+  let warm: Bool
 
-  init(remote: Bool = true, idle: OmniboxIdle = .empty, ignoresCancellation: Bool = false, completion: @escaping @Sendable (String) -> String = { _ in "" }) {
+  init(
+    remote: Bool = true, idle: OmniboxIdle = .empty, ignoresCancellation: Bool = false, warm: Bool = false,
+    completion: @escaping @Sendable (String) -> String = { _ in "" }
+  ) {
     remoteSuggestionsEnabled = remote
     idleValue = idle
     self.ignoresCancellation = ignoresCancellation
+    self.warm = warm
     completionFor = completion
   }
 
   var calls: [Call] { state.withLock { $0.calls } }
+  var warmCalls: [Call] { state.withLock { $0.warmCalls } }
   var cancelled: [String] { state.withLock { $0.cancelled } }
   var forgotten: [String] { state.withLock { $0.forgotten } }
 
@@ -117,6 +124,15 @@ nonisolated final class FakeOmnibox: OmniboxServices {
       }
       if Task.isCancelled, !ignoresCancellation { throw .cancelled }
     }
+    return result(for: query, options: options)
+  }
+
+  func suggestWarm(_ query: String, options: OmniboxSuggestOptions) -> OmniboxResult? {
+    state.withLock { $0.warmCalls.append(Call(query: query, options: options)) }
+    return warm ? result(for: query, options: options) : nil
+  }
+
+  private func result(for query: String, options: OmniboxSuggestOptions) -> OmniboxResult {
     var items: [OmniboxSuggestion] = [
       .search(key: "search:" + query, query: query, url: resolve(query), engine: "Example", suggested: false, bang: false),
     ]

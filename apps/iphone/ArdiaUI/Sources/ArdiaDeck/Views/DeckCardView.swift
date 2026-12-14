@@ -98,11 +98,15 @@ struct DeckCardContent: View, Equatable {
           ReceivedBadge(device: device)
         }
       }
+      .background {
+        DeckCardShadow(corner: corner)
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+      }
       .modifier(DeckMorph(id: tab.id, namespace: morph))
       .contentShape(.dragPreview, shape)
       .modifier(DeckLinkDrag(tab: tab, actions: actions))
       .pressEffect(.filled, isPressed: isPressed)
-      .shadow(color: .black.opacity(0.16), radius: 18, x: -2, y: 4)
   }
 }
 

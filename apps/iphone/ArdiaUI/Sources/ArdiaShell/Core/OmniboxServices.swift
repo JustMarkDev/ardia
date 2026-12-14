@@ -130,9 +130,14 @@ public nonisolated protocol OmniboxServices: AnyObject, Sendable {
   func currentEngine() -> OmniboxEngine
   func remoteRequest(_ query: String) -> String?
   func parseRemote(_ body: Data) -> OmniboxRemote
+  func suggestWarm(_ query: String, options: OmniboxSuggestOptions) -> OmniboxResult?
   func suggest(_ query: String, options: OmniboxSuggestOptions) async throws(CoreError) -> OmniboxResult
   func idle(limit: Int) async -> OmniboxIdle
   func forgetSearch(_ query: String) async throws(CoreError)
+}
+
+nonisolated extension OmniboxServices {
+  public func suggestWarm(_ query: String, options: OmniboxSuggestOptions) -> OmniboxResult? { nil }
 }
 
 extension CoreServices {

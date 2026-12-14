@@ -18,11 +18,4 @@ nonisolated public enum DeckCopy {
   }
 
   public static func sendTo(_ device: String) -> String { "Send to \(device)" }
-
-  public static func deviceSymbol(_ name: String) -> String {
-    let lower = name.lowercased()
-    if lower.contains("iphone") { return "iphone" }
-    if lower.contains("book") { return "laptopcomputer" }
-    return "desktopcomputer"
-  }
 }

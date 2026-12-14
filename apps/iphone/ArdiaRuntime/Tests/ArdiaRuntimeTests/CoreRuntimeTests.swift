@@ -221,6 +221,50 @@ struct CoreRuntimeTests {
     await runtime.close()
   }
 
+  @Test("Incognito tabs keep the snapshot cache and every private change refreshes it")
+  func incognitoSnapshotCache() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+
+    _ = try runtime.apply(.open(url: "https://a.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1)
+    let opened = try runtime.apply(.open(url: "https://private.example/", isPrivate: true, fromAnotherApp: false), nowMs: 2)
+    let privateId = try #require(opened.selectedId)
+    let served = runtime.tabsSnapshot()
+    let cached = try #require(runtime.cachedTabsSnapshot)
+    #expect(cached.privates.map(\.id) == [privateId])
+    #expect(served == CoreMapping.snapshot(client.tabs.snapshot()))
+    #expect(runtime.tabsSnapshot() == served)
+    #expect(runtime.cachedTabsSnapshot == cached)
+
+    _ = try runtime.applyMobile(
+      .update(
+        id: privateId,
+        patch: TabPatch(url: nil, title: "Secret", faviconUrl: nil, themeColor: nil, snapshotFile: nil, pinnedKey: nil)),
+      nowMs: 3)
+    #expect(runtime.tabsSnapshot() == CoreMapping.snapshot(client.tabs.snapshot()))
+    #expect(runtime.cachedTabsSnapshot?.privates.first?.title == "Secret")
+
+    _ = try await runtime.commitNavigation(
+      CoreNavigationCommit(
+        tabId: privateId, navigationId: 1, url: "https://private.example/next", title: "Next", faviconUrl: nil, transition: .link,
+        canGoBack: true, canGoForward: false, committedMs: 4))
+    #expect(runtime.tabsSnapshot() == CoreMapping.snapshot(client.tabs.snapshot()))
+    #expect(runtime.cachedTabsSnapshot?.privates.first?.title == "Next")
+
+    _ = try runtime.applyMobile(.closeAllPrivate, nowMs: 5)
+    #expect(runtime.tabsSnapshot() == CoreMapping.snapshot(client.tabs.snapshot()))
+    #expect(runtime.cachedTabsSnapshot?.privates.isEmpty == true)
+
+    _ = runtime.tabsSnapshot()
+    runtime.trimMemory()
+    #expect(runtime.cachedTabsSnapshot == nil)
+    #expect(runtime.tabsSnapshot() == CoreMapping.snapshot(client.tabs.snapshot()))
+
+    await runtime.close()
+  }
+
   @Test("Revision gaps invalidate the cached snapshot and fall back to a full read")
   func deltaFallbackOnRevisionGap() async throws {
     let scratch = try Scratch()

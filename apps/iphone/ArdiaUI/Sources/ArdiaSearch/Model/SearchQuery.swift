@@ -213,6 +213,17 @@ public final class SearchQuery {
       work = nil
       return
     }
+    if let warm = omnibox.suggestWarm(query, options: options(preventInline: preventInline, remote: .none)) {
+      publish(warm, query: query, generation: current)
+      guard remoteText(for: query) != nil else {
+        work = nil
+        return
+      }
+      work = Task { [weak self] in
+        try? await self?.fetchRemote(query: query, generation: current, preventInline: preventInline)
+      }
+      return
+    }
     work = Task { [weak self] in
       await self?.run(query: query, generation: current, preventInline: preventInline)
     }
@@ -224,21 +235,25 @@ public final class SearchQuery {
       let local = try await omnibox.suggest(query, options: options(preventInline: preventInline, remote: .none))
       guard current == generation, !Task.isCancelled else { return }
       publish(local, query: query, generation: current)
-      guard let suggestable = remoteText(for: query), let request = omnibox.remoteRequest(suggestable), let url = URL(string: request) else { return }
-      try await sleep(SearchTiming.remoteDebounce)
-      guard current == generation, !incognito else { return }
-      remoteFetches += 1
-      let body = try await fetcher.fetch(url, limit: SearchTiming.longestRemoteBody, timeout: SearchTiming.remoteTimeout)
-      try Task.checkCancellation()
-      guard body.count <= SearchTiming.longestRemoteBody, current == generation, !incognito else { return }
-      let remote = omnibox.parseRemote(body)
-      guard !remote.isEmpty else { return }
-      let merged = try await omnibox.suggest(query, options: options(preventInline: preventInline || completion.isEmpty, remote: remote))
-      guard current == generation, !Task.isCancelled, !incognito else { return }
-      publish(merged, query: query, generation: current)
+      try await fetchRemote(query: query, generation: current, preventInline: preventInline)
     } catch {
       return
     }
+  }
+
+  private func fetchRemote(query: String, generation current: Int, preventInline: Bool) async throws {
+    guard let suggestable = remoteText(for: query), let request = omnibox.remoteRequest(suggestable), let url = URL(string: request) else { return }
+    try await sleep(SearchTiming.remoteDebounce)
+    guard current == generation, !incognito else { return }
+    remoteFetches += 1
+    let body = try await fetcher.fetch(url, limit: SearchTiming.longestRemoteBody, timeout: SearchTiming.remoteTimeout)
+    try Task.checkCancellation()
+    guard body.count <= SearchTiming.longestRemoteBody, current == generation, !incognito else { return }
+    let remote = omnibox.parseRemote(body)
+    guard !remote.isEmpty else { return }
+    let merged = try await omnibox.suggest(query, options: options(preventInline: preventInline || completion.isEmpty, remote: remote))
+    guard current == generation, !Task.isCancelled, !incognito else { return }
+    publish(merged, query: query, generation: current)
   }
 
   private func remoteText(for query: String) -> String? {
