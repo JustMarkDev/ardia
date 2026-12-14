@@ -1,0 +1,289 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use ardia_state::{Action, NewTab, PageUpdate, TabId, WindowId};
+use gpui::{AppContext as _, Focusable as _, TestAppContext, WindowHandle, point, px};
+
+use super::little_ardia_counts::little_ardia;
+use crate::host::UiHost as _;
+use crate::little_ardia::LittleArdiaWindowView;
+use crate::mock::MockUiHost;
+use crate::msg::{MenuTarget, Msg};
+
+const FRAME: Duration = Duration::from_micros(16_667);
+
+type Little = WindowHandle<LittleArdiaWindowView>;
+
+fn frames(handle: Little, cx: &mut TestAppContext, count: usize) {
+    for _ in 0..count {
+        cx.executor().advance_clock(FRAME);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.simulate_next_frame(cx)
+        })
+        .expect("the window is open");
+        cx.run_until_parked();
+    }
+}
+
+fn page_holds_focus(handle: Little, cx: &mut TestAppContext, tab: &TabId) -> bool {
+    handle
+        .update(cx, |view, window, cx| {
+            view.page_focus_handle(tab, cx)
+                .is_some_and(|page| page.is_focused(window))
+        })
+        .expect("the window is open")
+}
+
+fn window_holds_focus(handle: Little, cx: &mut TestAppContext) -> bool {
+    handle
+        .update(cx, |view, window, cx| {
+            view.focus_handle(cx).is_focused(window)
+        })
+        .expect("the window is open")
+}
+
+fn window_id(handle: Little, cx: &mut TestAppContext) -> WindowId {
+    handle
+        .read_with(cx, |view, _| view.window_id().clone())
+        .expect("the window is open")
+}
+
+fn give_page_view(host: &Arc<MockUiHost>, tab: &TabId) {
+    host.set_native_views(
+        tab.clone(),
+        Some(ardia_engine::NativeViewHandle(
+            0x2000 as *mut std::ffi::c_void,
+        )),
+        None,
+    );
+}
+
+fn second_tab(
+    host: &Arc<MockUiHost>,
+    handle: Little,
+    cx: &mut TestAppContext,
+    first: &TabId,
+) -> TabId {
+    let second = host
+        .store()
+        .dispatch(Action::NewTab {
+            window: window_id(handle, cx),
+            tab: NewTab {
+                url: Some("https://second.example/".to_owned()),
+                ..NewTab::default()
+            },
+        })
+        .expect("a second tab")
+        .tab
+        .expect("a tab id");
+    host.store()
+        .dispatch(Action::ActivateTab { tab: first.clone() })
+        .expect("the first tab shows again");
+    frames(handle, cx, 3);
+    second
+}
+
+fn second_page(
+    host: &Arc<MockUiHost>,
+    handle: Little,
+    cx: &mut TestAppContext,
+    first: &TabId,
+) -> TabId {
+    let second = second_tab(host, handle, cx, first);
+    give_page_view(host, &second);
+    second
+}
+
+fn page_takes_the_keys(handle: Little, cx: &mut TestAppContext, tab: &TabId) {
+    cx.simulate_keystrokes(handle.into(), &crate::tests::support::chord("cmd-l"));
+    cx.run_until_parked();
+    cx.simulate_keystrokes(handle.into(), "escape");
+    frames(handle, cx, 3);
+    assert!(
+        page_holds_focus(handle, cx, tab),
+        "the page holds the keys before the test acts"
+    );
+}
+
+fn close(host: &Arc<MockUiHost>, cx: &mut TestAppContext, tab: &TabId) {
+    host.store()
+        .dispatch(Action::CloseTabs {
+            tabs: vec![tab.clone()],
+            last_closes_window: false,
+        })
+        .expect("the tab closes");
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn closing_the_focused_little_ardia_tab_hands_the_keys_to_the_page_left(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    let (handle, first) = little_ardia(cx, &host, true);
+    let second = second_page(&host, handle, cx, &first);
+    page_takes_the_keys(handle, cx, &first);
+
+    close(&host, cx, &first);
+    let window = window_id(handle, cx);
+    let state = host.store().snapshot();
+    assert!(
+        state.window(window.as_str()).is_some(),
+        "the window stays open"
+    );
+    assert_eq!(
+        state.active_tab(window.as_str()).map(|tab| tab.id.clone()),
+        Some(second.clone())
+    );
+    assert!(
+        window_holds_focus(handle, cx) || page_holds_focus(handle, cx, &second),
+        "the window does not keep the closed page's focus handle"
+    );
+
+    let before = host.page_focus_asks().len();
+    frames(handle, cx, 4);
+    assert!(
+        page_holds_focus(handle, cx, &second),
+        "the page left open takes the keys after the focused page closes"
+    );
+    assert_eq!(host.page_focus_asks().split_off(before), vec![second]);
+}
+
+#[gpui::test]
+fn closing_the_focused_little_ardia_tab_hands_the_keys_to_a_page_whose_view_comes_later(
+    cx: &mut TestAppContext,
+) {
+    let host = MockUiHost::fresh();
+    let (handle, first) = little_ardia(cx, &host, true);
+    let second = second_tab(&host, handle, cx, &first);
+    page_takes_the_keys(handle, cx, &first);
+
+    close(&host, cx, &first);
+    frames(handle, cx, 2);
+    assert!(
+        window_holds_focus(handle, cx),
+        "the window holds the keys while the page left open has no view yet"
+    );
+
+    let before = host.page_focus_asks().len();
+    give_page_view(&host, &second);
+    handle
+        .update(cx, |_, _, cx| cx.notify())
+        .expect("the window is open");
+    frames(handle, cx, 4);
+    assert!(
+        page_holds_focus(handle, cx, &second),
+        "the page left open takes the keys once its view arrives"
+    );
+    assert_eq!(host.page_focus_asks().split_off(before), vec![second]);
+}
+
+#[gpui::test]
+fn closing_a_background_little_ardia_tab_leaves_the_keys_on_the_page(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    let (handle, first) = little_ardia(cx, &host, true);
+    let second = second_page(&host, handle, cx, &first);
+    page_takes_the_keys(handle, cx, &first);
+
+    close(&host, cx, &second);
+    frames(handle, cx, 4);
+    assert!(
+        page_holds_focus(handle, cx, &first),
+        "closing a tab behind the page keeps the keys on the page"
+    );
+}
+
+fn send(handle: Little, cx: &mut TestAppContext, msg: Msg) {
+    let emit = handle
+        .read_with(cx, |view, _| view.emit.clone())
+        .expect("the window is open");
+    cx.update_window(handle.into(), |_, window, cx| emit.send(msg, window, cx))
+        .expect("the window is open");
+    cx.run_until_parked();
+}
+
+fn focus_the_window(handle: Little, cx: &mut TestAppContext) {
+    handle
+        .update(cx, |view, window, cx| {
+            window.focus(&view.focus_handle(cx), cx)
+        })
+        .expect("the window is open");
+    cx.run_until_parked();
+}
+
+fn page_update_under_the_menu(host: &Arc<MockUiHost>, handle: Little, cx: &mut TestAppContext) {
+    assert!(
+        window_holds_focus(handle, cx),
+        "the menu keeps the keys on the window"
+    );
+    let tab = host
+        .store()
+        .snapshot()
+        .active_tab(window_id(handle, cx).as_str())
+        .map(|tab| tab.id.clone())
+        .expect("a tab");
+    host.store()
+        .dispatch(Action::UpdatePage {
+            tab,
+            update: PageUpdate {
+                title: Some("Story".to_owned()),
+                ..Default::default()
+            },
+        })
+        .expect("the page title changes");
+    frames(handle, cx, 4);
+}
+
+#[gpui::test]
+fn an_open_little_ardia_menu_keeps_the_keys_until_it_closes(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    let (handle, tab) = little_ardia(cx, &host, true);
+    send(
+        handle,
+        cx,
+        Msg::Menu(Some((MenuTarget::LittleProfile, point(px(40.), px(20.))))),
+    );
+    focus_the_window(handle, cx);
+    let before = host.page_focus_asks().len();
+    page_update_under_the_menu(&host, handle, cx);
+    assert!(
+        !page_holds_focus(handle, cx, &tab),
+        "the open menu keeps the keys from the page"
+    );
+    assert!(host.page_focus_asks().split_off(before).is_empty());
+
+    cx.simulate_keystrokes(handle.into(), "escape");
+    frames(handle, cx, 4);
+    assert!(
+        host.store()
+            .snapshot()
+            .window(window_id(handle, cx).as_str())
+            .is_some(),
+        "escape closed the menu, not the window"
+    );
+    assert!(
+        page_holds_focus(handle, cx, &tab),
+        "closing the menu hands the keys to the page"
+    );
+    assert_eq!(host.page_focus_asks().split_off(before), vec![tab]);
+}
+
+#[gpui::test]
+fn a_native_menu_keeps_little_ardia_keys_until_menu_tracking_ends(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    let (handle, tab) = little_ardia(cx, &host, true);
+    host.set_native_menu_open(true);
+    focus_the_window(handle, cx);
+    let before = host.page_focus_asks().len();
+    page_update_under_the_menu(&host, handle, cx);
+    assert!(
+        !page_holds_focus(handle, cx, &tab),
+        "a tracking native menu keeps the keys from the page"
+    );
+
+    host.close_menu(false);
+    frames(handle, cx, 4);
+    assert!(
+        page_holds_focus(handle, cx, &tab),
+        "the end of menu tracking hands the keys to the page"
+    );
+    assert_eq!(host.page_focus_asks().split_off(before), vec![tab]);
+}

@@ -51,6 +51,7 @@ mod import_steps;
 pub(crate) mod interactive_motion;
 mod list_perf;
 mod little_ardia_counts;
+mod little_ardia_page_focus;
 mod little_ardia_prompts;
 mod load_and_drag_counts;
 mod media;
