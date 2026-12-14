@@ -35,7 +35,7 @@ pub struct FadeLabel {
     line_height: Pixels,
     weight: FontWeight,
     fade: Pixels,
-    grow: bool,
+    hug_trailing: Option<Pixels>,
     text_inset: Pixels,
 }
 
@@ -51,7 +51,7 @@ pub fn fade_label(
         line_height: px((font_size * 1.3).round()),
         weight: FontWeight::NORMAL,
         fade: px(TITLE_FADE),
-        grow: true,
+        hug_trailing: None,
         text_inset: gpui::px(0.),
     }
 }
@@ -77,8 +77,12 @@ impl FadeLabel {
         self
     }
 
-    pub fn hug(mut self) -> Self {
-        self.grow = false;
+    pub fn hug(self) -> Self {
+        self.hug_with_trailing(0.)
+    }
+
+    pub(crate) fn hug_with_trailing(mut self, trailing: f32) -> Self {
+        self.hug_trailing = Some(px(trailing));
         self
     }
 }
@@ -112,14 +116,9 @@ pub fn fade_length(room: f32, fade: f32) -> f32 {
     fade.min(room).max(0.0)
 }
 
-pub struct ShapedLabel {
-    line: ShapedLine,
-    fades: bool,
-}
-
 impl Element for FadeLabel {
-    type RequestLayoutState = ();
-    type PrepaintState = Option<ShapedLabel>;
+    type RequestLayoutState = Option<ShapedLine>;
+    type PrepaintState = bool;
 
     fn request_layout(
         &mut self,
@@ -131,18 +130,18 @@ impl Element for FadeLabel {
         let mut style = Style::default();
         style.size.height = self.line_height.into();
         style.min_size.width = px(0.).into();
-        if self.grow {
-            style.flex_grow = 1.0;
-            style.flex_shrink = 1.0;
-            style.flex_basis = Length::Definite(px(0.).into());
+        style.flex_shrink = 1.0;
+        let measured = if let Some(trailing) = self.hug_trailing {
+            let line = self.shape(window);
+            let width = line.as_ref().map_or(px(0.), |line| line.width);
+            style.size.width = (ceil_to_pixel_grid(width, window.scale_factor()) + trailing).into();
+            line
         } else {
-            let measured = self
-                .shape(None, window)
-                .map_or(px(0.), |label| label.line.width);
-            style.size.width = ceil_to_pixel_grid(measured, window.scale_factor()).into();
-            style.flex_shrink = 1.0;
-        }
-        (window.request_layout(style, [], cx), ())
+            style.flex_grow = 1.0;
+            style.flex_basis = Length::Definite(px(0.).into());
+            None
+        };
+        (window.request_layout(style, [], cx), measured)
     }
 
     fn prepaint(
@@ -150,11 +149,16 @@ impl Element for FadeLabel {
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
+        line: &mut Self::RequestLayoutState,
         window: &mut Window,
         _cx: &mut App,
     ) -> Self::PrepaintState {
-        self.shape(Some(bounds.size.width - self.text_inset * 2.), window)
+        if line.is_none() {
+            *line = self.shape(window);
+        }
+        let room = bounds.size.width - self.text_inset * 2.;
+        line.as_ref()
+            .is_some_and(|line| overflows(f32::from(line.width), f32::from(room)))
     }
 
     fn paint(
@@ -162,12 +166,12 @@ impl Element for FadeLabel {
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        _request_layout: &mut Self::RequestLayoutState,
-        line: &mut Self::PrepaintState,
+        line: &mut Self::RequestLayoutState,
+        fades: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let Some(ShapedLabel { line, fades }) = line.take() else {
+        let Some(line) = line.as_ref() else {
             return;
         };
         #[cfg(test)]
@@ -189,7 +193,7 @@ impl Element for FadeLabel {
                 }
             });
         };
-        if fades {
+        if *fades {
             let mask = FadeMask {
                 bounds,
                 edge: FadeEdge::Trailing,
@@ -220,19 +224,17 @@ impl FadeLabel {
         }
     }
 
-    fn shape(&self, width: Option<Pixels>, window: &mut Window) -> Option<ShapedLabel> {
+    fn shape(&self, window: &mut Window) -> Option<ShapedLine> {
         if self.text.is_empty() {
             return None;
         }
         let template = self.template(window);
-        let line = window.text_system().shape_line(
+        Some(window.text_system().shape_line(
             self.text.clone(),
             self.font_size,
             std::slice::from_ref(&template),
             None,
-        );
-        let fades = width.is_some_and(|room| overflows(f32::from(line.width), f32::from(room)));
-        Some(ShapedLabel { line, fades })
+        ))
     }
 }
 

@@ -48,8 +48,26 @@ fn note_row_built() {
     ROWS_BUILT.with(|built| built.set(built.get() + 1));
 }
 
-pub fn row_id(prefix: &str, id: &str) -> ElementId {
-    ElementId::Name(SharedString::from(format!("{prefix}:{id}")))
+pub(super) fn row_key(prefix: &'static str, id: &str) -> SharedString {
+    use crate::primitives::symbol_glyphs::KeyedCache;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static KEYS: RefCell<HashMap<&'static str, KeyedCache<String, SharedString>>> = RefCell::new(HashMap::new());
+    }
+    KEYS.with_borrow_mut(|keys| {
+        let names = keys.entry(prefix).or_insert_with(|| KeyedCache::new(256));
+        if let Some(key) = names.get(id) {
+            return key;
+        }
+        let key = SharedString::from(format!("{prefix}:{id}"));
+        names.insert(id.to_owned(), key.clone());
+        key
+    })
+}
+
+pub fn row_id(prefix: &'static str, id: &str) -> ElementId {
+    ElementId::Name(row_key(prefix, id))
 }
 
 pub fn row_shell(
@@ -421,7 +439,7 @@ fn icon_slot(
     marks: row_look::RowMarks,
     lift: ardia_theme::FaviconLift,
 ) -> AnyElement {
-    let slot = SharedString::from(format!("tab-icon:{}", tab.id.as_str()));
+    let slot = row_key("tab-icon", tab.id.as_str());
     let size = row_look::icon_size(c);
     div()
         .debug_selector(move || slot.to_string())
@@ -469,13 +487,13 @@ fn icon_face(
     } else {
         c.p.text_tab
     };
-    let group = SharedString::from(format!("reset:{}", tab.id.as_str()));
+    let group = row_key("reset", tab.id.as_str());
     let tip = match crate::keybindings::hint(c.state, "returnToPinnedUrl") {
         Some(keys) => format!("Back to Pinned URL {keys}"),
         None => "Back to Pinned URL".to_owned(),
     };
     div()
-        .id(row_id("reset", tab.id.as_str()))
+        .id(group.clone())
         .a11y_button("Back to Pinned URL")
         .group(group.clone())
         .flex_none()
@@ -578,12 +596,12 @@ pub fn speaker_badge(
     glyph: AnyElement,
 ) -> gpui::Stateful<gpui::Div> {
     let title = ardia_state::mute::mute_title(ardia_state::mute::mute_state(c.state, tab));
-    let selector = format!("{}:{}", badge.id, tab.id);
+    let selector = row_key(badge.id, tab.id.as_str());
     let (w, h) = badge.size;
     div()
-        .id(row_id(badge.id, tab.id.as_str()))
+        .id(selector.clone())
         .a11y_button(title)
-        .debug_selector(move || selector)
+        .debug_selector(move || selector.to_string())
         .w(px(w))
         .h(px(h))
         .rounded(px(badge.radius))

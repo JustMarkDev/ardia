@@ -4,6 +4,7 @@ pub mod backdrop_fallback;
 pub mod browser_window;
 pub mod caption_buttons;
 pub mod capture;
+mod card_change;
 pub mod chrome;
 pub mod chrome_look;
 pub mod client_frame;

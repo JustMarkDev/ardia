@@ -236,7 +236,6 @@ pub struct SettingsWindowView {
     pub(crate) new_tab_url: Entity<TextInput>,
     pub(crate) new_tab_typed: String,
     new_tab_saved: Option<String>,
-    pub(crate) swatch_hover: Option<ardia_theme::ProfileColor>,
     pub(crate) profile_name: Entity<TextInput>,
     pub(crate) sheet_amount: Entity<TextInput>,
     pub(crate) site_input: Entity<TextInput>,
@@ -444,7 +443,6 @@ impl SettingsWindowView {
             new_tab_url,
             new_tab_typed: String::new(),
             new_tab_saved: None,
-            swatch_hover: None,
             profile_name,
             sheet_amount,
             site_input,
@@ -1445,10 +1443,11 @@ impl SettingsWindowView {
     }
 
     fn sync_new_tab_url(&mut self, cx: &mut Context<Self>) {
-        let saved = self.state.settings.new_tab_url.clone();
+        let saved = &self.state.settings.new_tab_url;
         if self.new_tab_saved.as_deref() == Some(saved.as_str()) {
             return;
         }
+        let saved = saved.clone();
         self.new_tab_saved = Some(saved.clone());
         self.new_tab_typed = saved.clone();
         self.new_tab_url
@@ -1552,17 +1551,14 @@ impl SettingsWindowView {
 
     fn sync_profile_name(&mut self, cx: &mut Context<Self>) {
         let selected = panes::selected_profile(self);
-        let stored = |view: &Self| {
-            selected
-                .as_ref()
-                .and_then(|id| view.state.profile(id.as_str()))
-                .map(|p| p.name.clone())
-                .unwrap_or_default()
-        };
         if selected == self.profile_name_for {
-            let name = stored(self);
+            let name = selected
+                .as_ref()
+                .and_then(|id| self.state.profile(id.as_str()))
+                .map_or("", |p| p.name.as_str());
             let untouched = self.profile_name.read(cx).text() == self.profile_name_shown;
             if untouched && name != self.profile_name_shown {
+                let name = name.to_owned();
                 self.profile_name_shown = name.clone();
                 self.profile_name
                     .update(cx, |input, cx| input.set_text(name, false, cx));
@@ -1572,7 +1568,11 @@ impl SettingsWindowView {
         if self.profile_name_for.is_some() {
             self.commit_profile_name(cx);
         }
-        let name = stored(self);
+        let name = selected
+            .as_ref()
+            .and_then(|id| self.state.profile(id.as_str()))
+            .map(|p| p.name.clone())
+            .unwrap_or_default();
         self.profile_name_for = selected;
         self.profile_name_shown = name.clone();
         self.profile_name
@@ -1679,12 +1679,8 @@ impl SettingsWindowView {
     }
 
     fn hide_tabs_keys_here(&self, id: &str) -> Option<Option<Shortcut>> {
-        (self.pane == Pane::Tabs && id == "toggleSidebar").then(|| {
-            self.state
-                .shortcut_map(ardia_state::shortcuts::Platform::current())
-                .primary(id)
-                .copied()
-        })
+        (self.pane == Pane::Tabs && id == "toggleSidebar")
+            .then(|| panes::shortcut_map(self).primary(id).copied())
     }
 
     fn stop_recording(&mut self, cx: &mut Context<Self>) {
@@ -1933,20 +1929,6 @@ impl SettingsWindowView {
             other if other.starts_with(theme_section::STOP_COMMAND) => {
                 if let Ok(index) = other[theme_section::STOP_COMMAND.len()..].parse::<usize>() {
                     self.theme_stop = index;
-                    cx.notify();
-                }
-            }
-            other if other.starts_with("settings:swatchHover:") => {
-                let rest = &other["settings:swatchHover:".len()..];
-                let next = match rest.split_once(':') {
-                    Some(("in", key)) => ardia_theme::ProfileColor::ALL
-                        .into_iter()
-                        .find(|color| color.key() == key),
-                    Some(("out", key)) if self.swatch_hover.is_some_and(|c| c.key() == key) => None,
-                    _ => self.swatch_hover,
-                };
-                if next != self.swatch_hover {
-                    self.swatch_hover = next;
                     cx.notify();
                 }
             }
@@ -2532,6 +2514,7 @@ impl SettingsWindowView {
             .gap(px(2.))
             .child(
                 crate::primitives::virtual_list::virtual_list(RESULTS_LIST, &handle)
+                    .notify_owner()
                     .items_with(revision, count, |index| {
                         if index < key_listed.items.len() {
                             key_listed.items[index].clone()

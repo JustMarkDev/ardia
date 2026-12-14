@@ -302,14 +302,22 @@ impl PressState {
             hover_fill_tween(&mut self.fill, shown, instant || first, now);
         }
         self.release_due(now);
+        let fill_moving = self.fill.running(now);
+        if !fill_moving {
+            self.fill.started = None;
+        }
         let fill = self.fill.value(now);
+        let scale_moving = self.scale.running(now);
+        if !scale_moving {
+            self.scale.started = None;
+        }
         let scale = self.scale.value(now);
         Interaction {
             hovered: self.hovered,
             pressed: self.pressed,
             fill,
             scale,
-            moving: self.fill.running(now) || self.scale.running(now) || self.release_at.is_some(),
+            moving: fill_moving || scale_moving || self.release_at.is_some(),
         }
     }
 }
@@ -326,7 +334,9 @@ pub fn bounds_probe(state: &Entity<PressState>) -> AnyElement {
     let state = state.clone();
     canvas(
         move |bounds, _, cx| {
-            state.update(cx, |state, _| state.set_bounds(bounds));
+            if state.read(cx).bounds != Some(bounds) {
+                state.update(cx, |state, _| state.set_bounds(bounds));
+            }
         },
         |_, _, _, _| {},
     )
@@ -337,28 +347,52 @@ pub fn bounds_probe(state: &Entity<PressState>) -> AnyElement {
 
 pub fn resolve_interaction(
     state: &Entity<PressState>,
+    press_scale: Option<f32>,
     shown: impl FnOnce(bool, bool) -> bool,
     instant: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> Interaction {
+    let motion = press_motion(cx);
     let quiet = cx.reduce_motion();
-    let now = crate::sidebar::motion_clock::now();
     let epoch = overlay_closed_epoch(window.window_handle().window_id());
-    let pointer = window.mouse_position();
-    let can_reconcile = !window.last_input_was_keyboard() && !cx.has_active_drag();
+    let prior = state.read(cx);
+    let reconcile = prior.reconciled_epoch != epoch
+        && !prior.hovered()
+        && !window.last_input_was_keyboard()
+        && !cx.has_active_drag()
+        && prior
+            .bounds
+            .is_some_and(|bounds| bounds.contains(&window.mouse_position()));
+    let shown = shown(prior.hovered() || reconcile, prior.pressed());
+    let instant = instant || quiet;
+    if prior.reconciled_epoch == epoch
+        && prior.motion == motion
+        && prior.press_scale == press_scale
+        && prior.shown == Some((shown, instant))
+        && prior.fill.started.is_none()
+        && prior.scale.started.is_none()
+        && prior.release_at.is_none()
+    {
+        return Interaction {
+            hovered: prior.hovered(),
+            pressed: prior.pressed(),
+            fill: prior.fill.to,
+            scale: if quiet { 1.0 } else { prior.scale.to },
+            moving: false,
+        };
+    }
+    let now = crate::sidebar::motion_clock::now();
     let interaction = state.update(cx, |state, _| {
-        if state.reconciled_epoch != epoch {
-            state.reconciled_epoch = epoch;
-            if can_reconcile
-                && !state.hovered()
-                && state.bounds.is_some_and(|bounds| bounds.contains(&pointer))
-            {
-                state.set_hovered(true, now);
-            }
+        state.set_motion(motion);
+        if state.press_scale != press_scale {
+            state.set_press_scale(press_scale);
         }
-        let shown = shown(state.hovered(), state.pressed());
-        state.resolve(shown, instant || quiet, now)
+        state.reconciled_epoch = epoch;
+        if reconcile {
+            state.set_hovered(true, now);
+        }
+        state.resolve(shown, instant, now)
     });
     if quiet {
         return Interaction {
@@ -373,31 +407,25 @@ pub fn resolve_interaction(
     interaction
 }
 
-pub fn track_press(
-    element: Stateful<Div>,
-    state: &Entity<PressState>,
-    press_scale: Option<f32>,
-    cx: &mut App,
-) -> Stateful<Div> {
-    let motion = press_motion(cx);
-    state.update(cx, |state, _| {
-        state.set_motion(motion);
-        state.set_press_scale(press_scale);
-    });
+pub fn track_press(element: Stateful<Div>, state: &Entity<PressState>) -> Stateful<Div> {
     let hover_state = state.clone();
     let down_state = state.clone();
     let up_state = state.clone();
     let out_state = state.clone();
     let release = |state: &Entity<PressState>, cx: &mut App| {
-        state.update(cx, |state, cx| {
-            if state.pressed() {
+        if state.read(cx).pressed() {
+            state.update(cx, |state, cx| {
                 state.set_pressed(false, crate::sidebar::motion_clock::now());
                 cx.notify();
-            }
-        });
+            });
+        }
     };
     element
         .on_hover(move |hovered, _, cx| {
+            let prior = hover_state.read(cx);
+            if prior.hovered() == *hovered && (*hovered || !prior.pressed()) {
+                return;
+            }
             hover_state.update(cx, |state, cx| {
                 state.set_hovered(*hovered, crate::sidebar::motion_clock::now());
                 cx.notify();
@@ -582,26 +610,21 @@ mod tests {
         fn render(
             &mut self,
             _: &mut Window,
-            cx: &mut gpui::Context<Self>,
+            _cx: &mut gpui::Context<Self>,
         ) -> impl gpui::IntoElement {
             use gpui::{ParentElement, Styled, div, px};
             let clicks = self.clicks.clone();
             div().size_full().child(
-                track_press(
-                    div().id("probe"),
-                    &self.state,
-                    Some(press_scale::CONTROL),
-                    cx,
-                )
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    clicks.set(clicks.get() + 1);
-                })
-                .absolute()
-                .left(px(10.))
-                .top(px(10.))
-                .size(px(40.)),
+                track_press(div().id("probe"), &self.state)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        clicks.set(clicks.get() + 1);
+                    })
+                    .absolute()
+                    .left(px(10.))
+                    .top(px(10.))
+                    .size(px(40.)),
             )
         }
     }

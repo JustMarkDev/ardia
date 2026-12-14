@@ -1044,11 +1044,11 @@ fn unpinned_rows(
 ) -> AnyElement {
     let window = c.window.id.as_str();
     let everything = drag::needs_every_row(window);
-    let moving = motion_rows(c);
+    let mut moving = motion_rows(c);
     let revision = {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        c.sections.generation.hash(&mut hasher);
+        c.sections.structural_generation.hash(&mut hasher);
         sidebar::row_height().to_bits().hash(&mut hasher);
         sidebar::row_gap().to_bits().hash(&mut hasher);
         hasher.finish()
@@ -1065,11 +1065,11 @@ fn unpinned_rows(
     })
     .gap(sidebar::row_gap())
     .keep(active_entry_key(c))
-    .keep(moving.keys)
+    .keep(std::mem::take(&mut moving.keys))
     .viewport_hint(viewport_hint)
     .render_all(everything)
     .scope(SharedString::from(window.to_owned()))
-    .render(|ix, _| group_list::entry(c, &entries[ix]))
+    .render(|ix, _| group_list::entry(c, &entries[ix], &moving))
 }
 
 fn empty_area(c: &Chrome, key: &str, docked: bool) -> AnyElement {
@@ -2136,6 +2136,7 @@ pub fn floating_sidebar(
     c: &Chrome,
     window: &Window,
     rect: Rect,
+    body: Option<AnyElement>,
     keep_vibrancy_active: bool,
     window_controls: Vec<AnyElement>,
     painted_backdrop: Option<crate::window::backdrop_fallback::PanelFallback>,
@@ -2158,7 +2159,7 @@ pub fn floating_sidebar(
             keep_active: keep_vibrancy_active,
             painted: painted_backdrop,
         },
-        sidebar_body(c, window),
+        body.unwrap_or_else(|| sidebar_body(c, window)),
     )
     .when(fades, |this| this.opacity(shown).opacity_group())
     .on_hover(move |hovered, window, cx| emit.send(Msg::PeekHover(*hovered), window, cx))

@@ -1228,6 +1228,7 @@ pub fn crash_details_page(view: &SettingsWindowView) -> AnyElement {
     let sent = view.sub.memo.whats_sent.get((), |_| whats_sent_pieces());
     out.push(
         virtual_list("settings:whatsSent", &view.scroll)
+            .notify_owner()
             .items_with(sent.revision, sent.items.len(), |ix| sent.items[ix].clone())
             .render(|ix, _| match sent.rows[ix] {
                 SentPiece::Title(title) => wrapped(

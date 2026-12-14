@@ -1,8 +1,8 @@
 use crate::icon_picker::symbols::SymbolWeight;
 pub use crate::primitives::symbol_glyphs::symbol_fit;
 use crate::primitives::symbol_glyphs::{
-    InkGained, SymbolGlyph, SymbolMask, SymbolRaster, cached_symbol_mask, drawn_symbol_name,
-    fitted_symbol_glyph, glyph_bounds, ink_gained_for,
+    InkGained, SymbolGlyph, SymbolMask, SymbolRaster, cached_symbol_mask, fitted_symbol_glyph,
+    glyph_bounds, ink_gained_for, symbol_name as drawn_symbol_name,
 };
 use crate::scale::px;
 use std::rc::Rc;
@@ -391,9 +391,7 @@ impl IconElement {
             }
         }
         let own_name = self.symbol_raster_name();
-        let mask = own_name.as_ref().and_then(|name| {
-            cached_symbol_mask(&raster(name, point_size, weight, scale_factor), fit)
-        });
+        let mask = cached_symbol_mask(&raster(&own_name, point_size, weight, scale_factor), fit);
         let other = |name: &str| {
             let drawn = drawn_symbol_name(name);
             fitted_symbol_glyph(
@@ -410,7 +408,7 @@ impl IconElement {
             other(under)?;
             let under = drawn_symbol_name(under);
             ink_gained_for(
-                &raster(own_name.as_deref()?, point_size, weight, scale_factor),
+                &raster(&own_name, point_size, weight, scale_factor),
                 &raster(&under, point_size, weight, scale_factor),
                 fit,
             )
@@ -486,27 +484,30 @@ impl IconElement {
         Ok(())
     }
 
-    fn symbol_raster_name(&self) -> Option<String> {
-        Some(drawn_symbol_name(
+    fn symbol_raster_name(&self) -> std::borrow::Cow<'_, str> {
+        drawn_symbol_name(
             self.symbol
-                .as_ref()
-                .map_or(self.icon.symbol_name(), |name| name.as_ref()),
-        ))
-    }
-
-    fn system_symbol(&self, window: &Window) -> Option<SymbolGlyph> {
-        self.system_symbol_at(window.scale_factor(), 1.0)
+                .as_deref()
+                .unwrap_or_else(|| self.icon.symbol_name()),
+        )
     }
 
     fn fitted_symbol(&self, window: &Window) -> Option<(SymbolGlyph, f32)> {
-        let glyph = self.system_symbol(window)?;
+        let name = self.symbol_raster_name();
+        let raster = SymbolRaster {
+            name: &name,
+            point_size: f32::from(self.size),
+            weight: self.weight,
+            scale: window.scale_factor(),
+        };
+        let glyph = fitted_symbol_glyph(&raster, 1.0, gpui::white())?;
         let ratio = self.fit.map_or(1.0, |(width, height)| {
             symbol_fit(glyph.width, glyph.height, width, height)
         });
         if ratio >= 1.0 {
             return Some((glyph, 1.0));
         }
-        let small = self.system_symbol_at(window.scale_factor(), ratio)?;
+        let small = fitted_symbol_glyph(&raster, ratio, gpui::white())?;
         Some((
             SymbolGlyph {
                 ink_offset: (glyph.ink_offset.0 * ratio, glyph.ink_offset.1 * ratio),
@@ -514,20 +515,6 @@ impl IconElement {
             },
             ratio,
         ))
-    }
-
-    fn system_symbol_at(&self, scale: f32, fit: f32) -> Option<SymbolGlyph> {
-        let name = self.symbol_raster_name()?;
-        fitted_symbol_glyph(
-            &SymbolRaster {
-                name: &name,
-                point_size: f32::from(self.size),
-                weight: self.weight,
-                scale,
-            },
-            fit,
-            gpui::white(),
-        )
     }
 }
 

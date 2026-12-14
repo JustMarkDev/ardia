@@ -1,4 +1,8 @@
+use std::borrow::{Borrow, Cow};
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use gpui::{
@@ -55,7 +59,12 @@ pub struct SymbolGlyph {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MaskKey {
-    name: String,
+    name: Arc<str>,
+    raster: RasterKey,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct RasterKey {
     point_hundredths: u32,
     scale_hundredths: u32,
     fit_thousandths: u32,
@@ -68,6 +77,15 @@ impl MaskKey {
     }
 
     pub fn fitted(raster: &SymbolRaster<'_>, fit: f32) -> Option<Self> {
+        Some(Self {
+            raster: RasterKey::fitted(raster, fit)?,
+            name: Arc::from(raster.name),
+        })
+    }
+}
+
+impl RasterKey {
+    fn fitted(raster: &SymbolRaster<'_>, fit: f32) -> Option<Self> {
         let valid = |value: f32| value.is_finite() && value > 0.0;
         if raster.name.is_empty()
             || !valid(raster.point_size)
@@ -76,8 +94,7 @@ impl MaskKey {
         {
             return None;
         }
-        Some(MaskKey {
-            name: raster.name.to_owned(),
+        Some(Self {
             point_hundredths: hundredths(raster.point_size.min(512.0)),
             scale_hundredths: hundredths(raster.scale.min(8.0)),
             fit_thousandths: (fit.min(1.0) * 1000.0).round() as u32,
@@ -102,11 +119,11 @@ pub struct MaskSeed {
 impl MaskSeed {
     fn of(key: &MaskKey) -> Self {
         MaskSeed {
-            name: key.name.clone(),
-            point_size: key.point_hundredths as f32 / 100.0,
-            weight: key.weight,
-            scale: key.scale_hundredths as f32 / 100.0,
-            fit: key.fit_thousandths as f32 / 1000.0,
+            name: key.name.to_string(),
+            point_size: key.raster.point_hundredths as f32 / 100.0,
+            weight: key.raster.weight,
+            scale: key.raster.scale_hundredths as f32 / 100.0,
+            fit: key.raster.fit_thousandths as f32 / 1000.0,
         }
     }
 
@@ -123,8 +140,9 @@ impl MaskSeed {
 pub fn drawn_mask_seeds(limit: usize) -> Vec<MaskSeed> {
     let cache = masks().lock();
     let mut seeds: Vec<MaskSeed> = cache
+        .entries
         .iter()
-        .filter(|(_, mask)| mask.is_some())
+        .filter(|(_, (_, mask))| mask.is_some())
         .map(|(key, _)| MaskSeed::of(key))
         .collect();
     drop(cache);
@@ -160,18 +178,20 @@ const IMAGE_LIMIT: usize = 4096;
 
 static RENDERER: OnceLock<SymbolRenderer> = OnceLock::new();
 
-type MaskCache = HashMap<MaskKey, Option<Arc<SymbolMask>>>;
-type ImageCache = HashMap<(MaskKey, u32), SymbolGlyph>;
+type MaskCache = KeyedCache<MaskKey, Option<Arc<SymbolMask>>>;
+type ImageCache = KeyedCache<(MaskKey, u32), SymbolGlyph>;
 
 fn masks() -> &'static Mutex<MaskCache> {
     static MASKS: OnceLock<Mutex<MaskCache>> = OnceLock::new();
-    MASKS.get_or_init(|| Mutex::new(HashMap::new()))
+    MASKS.get_or_init(|| Mutex::new(KeyedCache::new(MASK_LIMIT)))
 }
 
 fn images() -> &'static Mutex<ImageCache> {
     static IMAGES: OnceLock<Mutex<ImageCache>> = OnceLock::new();
-    IMAGES.get_or_init(|| Mutex::new(HashMap::new()))
+    IMAGES.get_or_init(|| Mutex::new(KeyedCache::new(IMAGE_LIMIT)))
 }
+
+static HAS_RENAMES: AtomicBool = AtomicBool::new(false);
 
 fn renamed() -> &'static RwLock<Arc<HashMap<String, String>>> {
     static NAMES: OnceLock<RwLock<Arc<HashMap<String, String>>>> = OnceLock::new();
@@ -187,15 +207,24 @@ pub fn has_symbol_renderer() -> bool {
 }
 
 pub fn set_symbol_names(names: HashMap<String, String>) {
-    *renamed().write() = Arc::new(names);
+    let mut current = renamed().write();
+    *current = Arc::new(names);
+    HAS_RENAMES.store(!current.is_empty(), Ordering::Release);
 }
 
 pub fn drawn_symbol_name(name: &str) -> String {
+    symbol_name(name).into_owned()
+}
+
+pub(super) fn symbol_name(name: &str) -> Cow<'_, str> {
+    if !HAS_RENAMES.load(Ordering::Acquire) {
+        return Cow::Borrowed(name);
+    }
     renamed()
         .read()
         .get(name)
         .cloned()
-        .unwrap_or_else(|| name.to_owned())
+        .map_or(Cow::Borrowed(name), Cow::Owned)
 }
 
 fn mask(
@@ -205,15 +234,12 @@ fn mask(
     renderer: SymbolRenderer,
 ) -> Option<Arc<SymbolMask>> {
     if let Some(found) = masks().lock().get(key) {
-        return found.clone();
+        return found;
     }
     let rendered = renderer(raster, fit.min(1.0))
         .filter(SymbolMask::is_well_formed)
         .map(Arc::new);
     let mut cache = masks().lock();
-    if cache.len() >= MASK_LIMIT {
-        cache.clear();
-    }
     cache.insert(key.clone(), rendered.clone());
     rendered
 }
@@ -282,27 +308,46 @@ impl InkGained {
 }
 
 pub struct KeyedCache<K, V> {
-    entries: HashMap<K, V>,
+    entries: HashMap<K, (Cell<u64>, V)>,
+    clock: Cell<u64>,
     limit: usize,
 }
 
-impl<K: std::hash::Hash + Eq + Clone, V: Clone> KeyedCache<K, V> {
+impl<K: Hash + Eq, V: Clone> KeyedCache<K, V> {
     pub fn new(limit: usize) -> Self {
         KeyedCache {
             entries: HashMap::new(),
+            clock: Cell::new(0),
             limit: limit.max(1),
         }
     }
 
-    pub fn get(&self, key: &K) -> Option<V> {
-        self.entries.get(key).cloned()
+    fn tick(&self) -> u64 {
+        let stamp = self.clock.get() + 1;
+        self.clock.set(stamp);
+        stamp
+    }
+
+    pub fn get<Q: Hash + Eq + ?Sized>(&self, key: &Q) -> Option<V>
+    where
+        K: Borrow<Q>,
+    {
+        let (last, value) = self.entries.get(key)?;
+        last.set(self.tick());
+        Some(value.clone())
     }
 
     pub fn insert(&mut self, key: K, value: V) {
         if self.entries.len() >= self.limit && !self.entries.contains_key(&key) {
-            self.entries.clear();
+            let mut stamps: Vec<_> = self
+                .entries
+                .values()
+                .map(|(stamp, _)| stamp.get())
+                .collect();
+            let cutoff = *stamps.select_nth_unstable(self.limit.div_ceil(4) - 1).1;
+            self.entries.retain(|_, (stamp, _)| stamp.get() > cutoff);
         }
-        self.entries.insert(key, value);
+        self.entries.insert(key, (Cell::new(self.tick()), value));
     }
 }
 
@@ -358,45 +403,84 @@ pub fn symbol_glyph(raster: &SymbolRaster<'_>, color: Hsla) -> Option<SymbolGlyp
     fitted_symbol_glyph(raster, 1.0, color)
 }
 
+type LocalImages = KeyedCache<u64, (MaskKey, u32, Option<SymbolGlyph>)>;
+
+thread_local! {
+    static LOCAL_IMAGES: RefCell<LocalImages> = RefCell::new(KeyedCache::new(256));
+}
+
 pub fn fitted_symbol_glyph(
     raster: &SymbolRaster<'_>,
     fit: f32,
     color: Hsla,
 ) -> Option<SymbolGlyph> {
     let renderer = *RENDERER.get()?;
-    let key = MaskKey::fitted(raster, fit)?;
     let rgba = packed_rgba(color);
-    let image_key = (key, rgba);
+    local_glyph(raster, fit, rgba, |key| {
+        shared_glyph(key, raster, fit, rgba, renderer)
+    })
+}
+
+fn local_glyph(
+    raster: &SymbolRaster<'_>,
+    fit: f32,
+    rgba: u32,
+    load: impl FnOnce(&MaskKey) -> Option<SymbolGlyph>,
+) -> Option<SymbolGlyph> {
+    let dimensions = RasterKey::fitted(raster, fit)?;
+    let mut hasher = DefaultHasher::new();
+    (raster.name, dimensions, rgba).hash(&mut hasher);
+    let hash = hasher.finish();
+    if let Some((key, tint, glyph)) = LOCAL_IMAGES.with_borrow(|cache| cache.get(&hash))
+        && key.name.as_ref() == raster.name
+        && key.raster == dimensions
+        && tint == rgba
+    {
+        return glyph;
+    }
+    let key = MaskKey {
+        name: Arc::from(raster.name),
+        raster: dimensions,
+    };
+    let glyph = load(&key);
+    LOCAL_IMAGES.with_borrow_mut(|cache| cache.insert(hash, (key, rgba, glyph.clone())));
+    glyph
+}
+
+fn shared_glyph(
+    key: &MaskKey,
+    raster: &SymbolRaster<'_>,
+    fit: f32,
+    rgba: u32,
+    renderer: SymbolRenderer,
+) -> Option<SymbolGlyph> {
+    let image_key = (key.clone(), rgba);
     if let Some(found) = images().lock().get(&image_key) {
-        return Some(found.clone());
+        return Some(found);
     }
-    let mask = mask(&image_key.0, raster, fit, renderer)?;
+    let mask = mask(key, raster, fit, renderer)?;
     let glyph = tinted(&mask, rgba)?;
-    let mut cache = images().lock();
-    if cache.len() >= IMAGE_LIMIT {
-        cache.clear();
-    }
-    cache.insert(image_key, glyph.clone());
+    images().lock().insert(image_key, glyph.clone());
     Some(glyph)
 }
 
-type PngMaskCache = HashMap<usize, Option<Arc<SymbolMask>>>;
-type PngImageCache = HashMap<(usize, u32), Arc<RenderImage>>;
+type PngMaskCache = KeyedCache<usize, Option<Arc<SymbolMask>>>;
+type PngImageCache = KeyedCache<(usize, u32), Arc<RenderImage>>;
 
 fn png_masks() -> &'static Mutex<PngMaskCache> {
     static PNG_MASKS: OnceLock<Mutex<PngMaskCache>> = OnceLock::new();
-    PNG_MASKS.get_or_init(Default::default)
+    PNG_MASKS.get_or_init(|| Mutex::new(KeyedCache::new(MASK_LIMIT)))
 }
 
 fn png_images() -> &'static Mutex<PngImageCache> {
     static PNG_IMAGES: OnceLock<Mutex<PngImageCache>> = OnceLock::new();
-    PNG_IMAGES.get_or_init(Default::default)
+    PNG_IMAGES.get_or_init(|| Mutex::new(KeyedCache::new(IMAGE_LIMIT)))
 }
 
 fn png_mask(png: &'static [u8]) -> Option<Arc<SymbolMask>> {
     let key = png.as_ptr() as usize;
     if let Some(found) = png_masks().lock().get(&key) {
-        return found.clone();
+        return found;
     }
     let decoded = image::load_from_memory_with_format(png, image::ImageFormat::Png)
         .ok()
@@ -415,9 +499,6 @@ fn png_mask(png: &'static [u8]) -> Option<Arc<SymbolMask>> {
         })
         .filter(|mask| mask.is_well_formed());
     let mut cache = png_masks().lock();
-    if cache.len() >= MASK_LIMIT {
-        cache.clear();
-    }
     cache.insert(key, decoded.clone());
     decoded
 }
@@ -426,7 +507,7 @@ pub fn tinted_png_image(png: &'static [u8], color: Hsla) -> Option<Arc<RenderIma
     let rgba = packed_rgba(color);
     let key = (png.as_ptr() as usize, rgba);
     if let Some(found) = png_images().lock().get(&key) {
-        return Some(Arc::clone(found));
+        return Some(found);
     }
     let mask = png_mask(png)?;
     let buffer = RgbaImage::from_raw(
@@ -436,9 +517,6 @@ pub fn tinted_png_image(png: &'static [u8], color: Hsla) -> Option<Arc<RenderIma
     )?;
     let image = Arc::new(RenderImage::new([Frame::new(buffer)]));
     let mut cache = png_images().lock();
-    if cache.len() >= IMAGE_LIMIT {
-        cache.clear();
-    }
     cache.insert(key, Arc::clone(&image));
     Some(image)
 }
@@ -562,7 +640,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_full_keyed_cache_starts_over_and_never_answers_for_another_key() {
+    fn a_full_keyed_cache_keeps_recent_entries_and_never_answers_for_another_key() {
         let raster = |name: &'static str, scale: f32| SymbolRaster {
             name,
             point_size: 15.0,
@@ -577,13 +655,14 @@ mod tests {
         cache.insert(key("circle.fill", 2.0), "circle at 2x");
         assert_eq!(cache.get(&key("circle.fill", 1.0)), Some("circle at 1x"));
         cache.insert(key("checkmark.circle.fill", 1.0), "check at 1x");
-        assert_eq!(cache.get(&key("circle.fill", 1.0)), None, "it started over");
+        assert_eq!(cache.get(&key("circle.fill", 1.0)), Some("circle at 1x"));
         assert_eq!(cache.get(&key("circle.fill", 2.0)), None);
         assert_eq!(
             cache.get(&key("checkmark.circle.fill", 1.0)),
             Some("check at 1x")
         );
         cache.insert(key("circle.fill", 2.0), "circle at 2x again");
+        assert_eq!(cache.get(&key("circle.fill", 1.0)), None);
         assert_eq!(
             cache.get(&key("circle.fill", 2.0)),
             Some("circle at 2x again")
@@ -840,7 +919,30 @@ mod tests {
     }
 
     #[test]
+    fn local_images_reuse_quantized_sizes_and_separate_fit_and_tint() {
+        let mask = SymbolMask {
+            pixels_wide: 1,
+            pixels_high: 1,
+            width: 1.0,
+            height: 1.0,
+            alpha: vec![255],
+            ink_offset: (0., 0.),
+        };
+        let raster = raster("local.image.test");
+        let lookup = |fit, tint| {
+            local_glyph(&raster, fit, tint, |_| tinted(&mask, tint))
+                .unwrap()
+                .image
+        };
+        let first = lookup(1., 0xff);
+        assert!(Arc::ptr_eq(&first, &lookup(0.9999, 0xff)));
+        assert!(!Arc::ptr_eq(&first, &lookup(0.5, 0xff)));
+        assert!(!Arc::ptr_eq(&first, &lookup(1., 0xffff)));
+    }
+
+    #[test]
     fn look_renames_symbols_by_name() {
+        assert!(matches!(symbol_name("plus"), Cow::Borrowed("plus")));
         assert_eq!(drawn_symbol_name("plus"), "plus");
         set_symbol_names(HashMap::from([(
             "plus".to_owned(),

@@ -1,6 +1,7 @@
 mod buttons;
 mod forms;
 mod menu;
+mod popup_width;
 mod surfaces;
 
 use std::rc::Rc;
