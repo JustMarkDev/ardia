@@ -36,7 +36,10 @@ class PageFrame(context: Context) : FrameLayout(context) {
     var page: Page?
         get() = gestures.page
         set(value) {
-            if (gestures.page !== value) gestures.page = value
+            if (gestures.page !== value) {
+                if (gestures.page != null) gestures.detach()
+                gestures.page = value
+            }
             watchLogins()
         }
 

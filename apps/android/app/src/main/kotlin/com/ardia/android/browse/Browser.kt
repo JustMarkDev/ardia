@@ -137,6 +137,7 @@ class Browser(
     private val navigations = HashMap<String, Long>()
     private val committed = HashMap<String, String>()
     private val patched = HashMap<String, TabPatch>()
+    private val warming = HashSet<String>()
     private var searchSerial = 0L
     private var openedFromApp: String? = null
 
@@ -528,14 +529,38 @@ class Browser(
         return (if (privately) snapshot.privates else snapshot.open.filter { !it.isPrivate }).sortedBy { it.position }
     }
 
+    fun warmTab(id: String) {
+        if (engine.existing(id)?.state?.value?.isLive == true || !warming.add(id)) return
+        val tab = tab(id) ?: run {
+            warming.remove(id)
+            return
+        }
+        scope.launch {
+            try {
+                val saved = if (tab.isPrivate) null else runCatching { store.tabs.loadState(tab.id) }.getOrNull()
+                if (tab(id) == null) return@launch
+                val page = engine.open(
+                    tab.id,
+                    PageSetup(url = tab.url, title = tab.title, isPrivate = tab.isPrivate, savedState = saved, firstVisit = VisitKind.Restored),
+                    primed = true,
+                )
+                watch(page)
+            } finally {
+                warming.remove(id)
+            }
+        }
+    }
+
     fun step(delta: Int) {
         val current = selectedTab.value ?: return
         val line = swipeLine(current.isPrivate)
         val index = line.indexOfFirst { it.id == current.id }
         if (index < 0) return
         val next = line.getOrNull(index + delta) ?: return
-        shownPageState.value?.let { capture(it); saveState(it) }
+        val previous = shownPageState.value
+        previous?.let(::capture)
         showTab(next.id)
+        if (previous != null) scope.launch { saveState(previous) }
     }
 
     fun neighbour(delta: Int): Tab? {

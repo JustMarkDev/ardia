@@ -26,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,6 +36,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -50,9 +52,130 @@ import com.ardia.browser.PageState
 import com.ardia.browser.ScrollDirection
 import com.ardia.phone.PageFrame
 import com.ardia.design.ArdiaSymbols
+import com.ardia.design.LocalReduceMotion
 import com.ardia.mobile.SettingKey
 import com.ardia.mobile.SettingValue
 import com.ardia.mobile.displayUrl
+import kotlinx.coroutines.delay
+
+@Composable
+fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView) {
+    val scheme = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val snapshot by browser.snapshot.collectAsState()
+    val selected by browser.selectedTab.collectAsState()
+    val pictureRevision by browser.pictures.revision.collectAsState()
+    val reduceMotion = LocalReduceMotion.current
+    val pager = rememberTabSwipeController()
+    val line = remember(snapshot, selected?.isPrivate) {
+        selected?.let { browser.swipeLine(it.isPrivate) }.orEmpty()
+    }
+    val index = remember(line, selected?.id) {
+        selected?.let { tab -> line.indexOfFirst { it.id == tab.id } } ?: -1
+    }
+    val left = if (index > 0) line[index - 1] else null
+    val right = if (index >= 0 && index + 1 < line.size) line[index + 1] else null
+    pager.currentTabId = selected?.id
+    pager.left = left
+    pager.right = right
+    pager.reduceMotion = reduceMotion
+    pager.onWarm = browser::warmTab
+    LaunchedEffect(selected?.id) {
+        pager.yieldToSelection(selected?.id)
+    }
+    val rubberLimit = with(density) { TabSwipePhysics.RUBBER_LIMIT_DP.dp.toPx() }
+    LaunchedEffect(left?.id, left?.snapshotFile, pictureRevision) {
+        left?.let { browser.pictures.load(it.id, it.snapshotFile) }
+    }
+    LaunchedEffect(right?.id, right?.snapshotFile, pictureRevision) {
+        right?.let { browser.pictures.load(it.id, it.snapshotFile) }
+    }
+    LaunchedEffect(left?.id, right?.id) {
+        delay(200)
+        left?.let { browser.warmTab(it.id) }
+        right?.let { browser.warmTab(it.id) }
+    }
+    LaunchedEffect(pager.settlingTab?.id, page?.id, selected?.id) {
+        val target = pager.settlingTab ?: return@LaunchedEffect
+        val currentSelectedId = selected?.id
+        if (page != null && page.id == target.id) {
+            awaitWebViewDrawn(page)
+            pager.finishSettling()
+        } else if (currentSelectedId != null && currentSelectedId != target.id) {
+            pager.finishSettling()
+        } else {
+            delay(2500)
+            pager.finishSettling()
+        }
+    }
+    val settling = pager.settlingTab
+    val offset = pager.offset.value
+    val width = pager.width
+    val activeDrag = settling == null && (pager.dragging || kotlin.math.abs(offset) > 0.5f)
+    val outgoing = if (activeDrag) {
+        TabSwipePhysics.outgoingPose(offset, width, left != null, right != null, rubberLimit, reduceMotion)
+    } else {
+        OutgoingPose(0f, 1f, 0f)
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(scheme.surface)
+            .onSizeChanged { pager.width = it.width.toFloat() },
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationX = outgoing.x
+                    scaleX = outgoing.scale
+                    scaleY = outgoing.scale
+                },
+        ) {
+            PageLayer(browser, page)
+            if (outgoing.dim > 0.005f) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = outgoing.dim)))
+            }
+        }
+        if (settling != null) {
+            TabSwipeCard(browser, settling, pictureRevision)
+        } else if (activeDrag) {
+            if (left != null && offset > 0f) {
+                val pose = TabSwipePhysics.incomingPose(-1, offset, width, true, right != null, reduceMotion)
+                if (pose.alpha > 0.005f) {
+                    TabSwipeCard(
+                        browser = browser,
+                        tab = left,
+                        pictureRevision = pictureRevision,
+                        edgeShadowSide = -1,
+                        edgeShadowAlpha = pose.shadow,
+                        modifier = Modifier.graphicsLayer {
+                            translationX = pose.x
+                            alpha = pose.alpha
+                        },
+                    )
+                }
+            }
+            if (right != null && offset < 0f) {
+                val pose = TabSwipePhysics.incomingPose(1, offset, width, left != null, true, reduceMotion)
+                if (pose.alpha > 0.005f) {
+                    TabSwipeCard(
+                        browser = browser,
+                        tab = right,
+                        pictureRevision = pictureRevision,
+                        edgeShadowSide = 1,
+                        edgeShadowAlpha = pose.shadow,
+                        modifier = Modifier.graphicsLayer {
+                            translationX = pose.x
+                            alpha = pose.alpha
+                        },
+                    )
+                }
+            }
+        }
+        BrowsingBar(browser, page, miniPlayer, pager)
+    }
+}
 
 @Composable
 fun PageLayer(browser: Browser, page: Page?) {
@@ -65,7 +188,7 @@ fun PageLayer(browser: Browser, page: Page?) {
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 val settings by browser.store.settingValues.collectAsState()
                 val swipe = swipeModeOf((settings[SettingKey.SWIPE_NAVIGATION] as? SettingValue.Text)?.v1)
-                if (page != null) key(page.id) { PinchPageHost(page, browser.reading, swipe, browser::showDeck) }
+                if (page != null) PinchPageHost(page, browser.reading, swipe, browser::showDeck)
             }
         }
     }
@@ -123,7 +246,7 @@ fun barModel(browser: Browser, state: PageState, tabUrl: String, tabFavicon: Str
 }
 
 @Composable
-fun BrowsingBar(browser: Browser, page: Page?, miniPlayer: MiniPlayerView) {
+fun BrowsingBar(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, pager: TabSwipeController? = null) {
     val selected by browser.selectedTab.collectAsState()
     val tab = selected ?: return
     val snapshot by browser.snapshot.collectAsState()
@@ -163,12 +286,15 @@ fun BrowsingBar(browser: Browser, page: Page?, miniPlayer: MiniPlayerView) {
                                 onForward = { page?.goForward() },
                                 onStep = browser::step,
                                 onSwipeUp = browser::showDeck,
+                                pager = pager,
                                 modifier = modifier,
                             )
                         },
                         onExpand = { expandedAt = scrolled },
                         onMenu = browser::openPageMenu,
                         beside = { MiniPlayerBeside(browser, miniPlayer, visible = collapsed) },
+                        onStep = browser::step,
+                        pager = pager,
                     )
                 }
             }

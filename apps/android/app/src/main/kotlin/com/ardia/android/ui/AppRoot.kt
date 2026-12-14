@@ -156,10 +156,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
                 label = "surface",
             ) { shown ->
                 when (shown) {
-                    Surface.Browsing -> Box(Modifier.fillMaxSize()) {
-                        PageLayer(browser, page)
-                        BrowsingBar(browser, page, miniPlayer)
-                    }
+                    Surface.Browsing -> BrowsingSurface(browser, page, miniPlayer)
                     Surface.Deck -> TabDeck(browser)
                     Surface.Start -> StartScreen(browser)
                 }
