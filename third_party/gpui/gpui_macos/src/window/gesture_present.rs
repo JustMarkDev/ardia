@@ -121,6 +121,9 @@ fn draw(window_state: &Rc<Mutex<MacWindowState>>, metal_frames: &MetalFrames) {
         lock.exit_gesture_mode();
         return;
     }
+    if !lock.can_draw_acquired(&drawable) {
+        return;
+    }
     let Some(mut callback) = lock.request_frame_callback.take() else {
         return;
     };

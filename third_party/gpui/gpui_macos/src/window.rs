@@ -1340,6 +1340,25 @@ impl MacWindowState {
         )
     }
 
+    pub(super) fn can_draw_acquired(
+        &mut self,
+        drawable: &objc2::runtime::ProtocolObject<dyn objc2_quartz_core::CAMetalDrawable>,
+    ) -> bool {
+        if self.keeps_drawables_parked() {
+            return false;
+        }
+        let texture = objc2_quartz_core::CAMetalDrawable::texture(drawable);
+        let drawable_size = size(
+            DevicePixels(objc2_metal::MTLTexture::width(&*texture) as i32),
+            DevicePixels(objc2_metal::MTLTexture::height(&*texture) as i32),
+        );
+        drawable_parking::acquired_can_draw(
+            &mut self.drawable_parking,
+            &mut self.renderer,
+            drawable_size,
+        )
+    }
+
     fn note_frame_activity(&mut self) {
         self.last_frame_at = std::time::Instant::now();
         if self.drawable_parking.is_idle_parked() {
@@ -1384,7 +1403,15 @@ impl MacWindowState {
     }
 
     pub(crate) fn stop_display_link(&mut self) {
-        self.pending_material_motion = false;
+        let canceled_material_motion = std::mem::take(&mut self.pending_material_motion);
+        if canceled_material_motion
+            && !matches!(
+                &self.frame_source,
+                FrameSource::Metal(frames) if frames.is_in_gesture_mode()
+            )
+        {
+            self.renderer.set_presents_with_transaction(false);
+        }
         match &mut self.frame_source {
             FrameSource::Metal(metal_frames) => {
                 if metal_frames.is_attached() {
@@ -2087,7 +2114,7 @@ impl MacWindow {
                 )
             } else {
                 drop(this);
-                let drawable = frame_drawable::next_drawable(&self.0);
+                let drawable = self.usable_drawable(frame_drawable::next_drawable(&self.0));
                 let composited = if onset {
                     composited_groups::Prepared::none()
                 } else {
@@ -2185,6 +2212,20 @@ impl MacWindow {
         composited_groups::prepare(scene, acquire)
     }
 
+    fn usable_drawable(
+        &self,
+        drawable: frame_drawable::FrameDrawable,
+    ) -> frame_drawable::FrameDrawable {
+        let frame_drawable::FrameDrawable::Acquired(acquired) = drawable else {
+            return drawable;
+        };
+        if self.0.lock().can_draw_acquired(&acquired) {
+            frame_drawable::FrameDrawable::Acquired(acquired)
+        } else {
+            frame_drawable::FrameDrawable::Unavailable
+        }
+    }
+
     fn present_and_place(
         &self,
         mut this: parking_lot::MutexGuard<'_, MacWindowState>,
@@ -2196,7 +2237,12 @@ impl MacWindow {
             frame_drawable::FrameDrawable::Acquired(drawable)
                 if !this.renderer.is_display_link_attached() =>
             {
-                frame_drawable::draw_into(&mut this.renderer, drawable, scene)
+                if this.can_draw_acquired(&drawable) {
+                    frame_drawable::draw_into(&mut this.renderer, drawable, scene)
+                } else {
+                    log::warn!("skipped a frame: acquired a parked-size drawable");
+                    false
+                }
             }
             frame_drawable::FrameDrawable::Unavailable => {
                 log::warn!("skipped a frame: the layer had no drawable to give");
@@ -3383,6 +3429,7 @@ impl PlatformWindow for MacWindow {
                 "material_change_presents": state.material_change_presents,
                 "transaction_presents_handed_off": state.renderer.transaction_presents_handed_off(),
                 "unpresented_frames": state.unpresented_frames,
+                "commit_request_pending": state.commit_request.is_pending(),
                 "layouts_held_for_present": state.layouts_held_for_present,
                 "deferred_presents_pending": state.deferred_presents.len(),
                 "deferred_presents_presented": state.deferred_presents.presented(),
@@ -5426,8 +5473,9 @@ fn present_commit_frame(window_state: &Rc<Mutex<MacWindowState>>) {
         let frames = frames.clone();
         let interval = gesture_present::refresh_interval(&lock);
         if frames.enter_material_motion_mode(&mut lock.renderer, interval) {
+            let requested = lock.commit_request.hand_off_to_next_frame();
             frames.mark_gesture_wanted();
-            let retry = lock.unpresented_frames > 0;
+            let retry = requested || lock.unpresented_frames > 0;
             drop(lock);
             if retry {
                 gesture_present::schedule_immediate(window_state, &frames);

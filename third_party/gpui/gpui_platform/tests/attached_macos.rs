@@ -4697,6 +4697,7 @@ mod macos {
     fn material_motion_submits_on_the_first_display_link_callback() {
         check_material_onset(false);
         check_material_onset(true);
+        occlusion_during_material_onset_clears_transactional_presentation();
     }
 
     fn check_material_onset(composited: bool) {
@@ -4745,8 +4746,68 @@ mod macos {
         );
         assert_eq!(onset.get(), Some((true, true, true, true)));
         assert!(run_main_queue_until(|| in_gesture_mode(&*window)));
+        assert_eq!(
+            window.debug_state()["renderer"]["commit_request_pending"],
+            false
+        );
         assert!(run_main_queue_until(|| !in_gesture_mode(&*window)));
         assert_eq!(window.debug_state()["frame_source"]["attached"], true);
+        set_host_visible(&host, false);
+    }
+
+    fn occlusion_during_material_onset_clears_transactional_presentation() {
+        let platform = MacPlatform::new_attached();
+        let host = display_link_host();
+        let (window, _) = open_hosted(&platform, 102, &host, None);
+        let window: Rc<dyn PlatformWindow> = window.into();
+        if window.debug_state()["frame_source"]["gesture_present"] != true {
+            return;
+        }
+        window.set_background_appearance(WindowBackgroundAppearance::LiquidGlass);
+        set_host_visible(&host, true);
+        let occluded_after_onset = Rc::new(Cell::new(None));
+        window.on_request_frame(Box::new({
+            let window = Rc::downgrade(&window);
+            let host = host.clone();
+            let occluded_after_onset = occluded_after_onset.clone();
+            move |options| {
+                if occluded_after_onset.get().is_some() || options.target_presented_at.is_none() {
+                    return;
+                }
+                let window = window.upgrade().unwrap();
+                let mut scene = Scene::default();
+                scene.insert_liquid_glass(region(1, scaled(40., 40., 400., 200.), None));
+                scene.finish();
+                let drew = window.draw(&scene);
+                let before_hide = window.debug_state();
+                set_host_visible(&host, false);
+                let after_hide = window.debug_state();
+                occluded_after_onset.set(Some((
+                    drew,
+                    before_hide["renderer"]["presents_with_transaction"] == true,
+                    after_hide["renderer"]["presents_with_transaction"] == false,
+                    after_hide["frame_source"]["gesture_mode"] == false,
+                )));
+            }
+        }));
+        window.frame_waker().unwrap()();
+        assert!(
+            run_main_queue_until(|| occluded_after_onset.get().is_some()),
+            "no display link update: {}",
+            window.debug_state()
+        );
+        assert_eq!(
+            occluded_after_onset.get(),
+            Some((true, true, true, true)),
+            "occluding during material onset must clear transactional presentation: {}",
+            window.debug_state()
+        );
+        set_host_visible(&host, true);
+        assert!(run_main_queue_until(|| {
+            let state = window.debug_state();
+            state["frame_source"]["attached"] == true
+                && state["renderer"]["presents_with_transaction"] == false
+        }));
         set_host_visible(&host, false);
     }
 

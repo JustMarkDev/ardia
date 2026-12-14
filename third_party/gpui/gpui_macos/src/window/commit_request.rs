@@ -22,6 +22,18 @@ impl CommitRequest {
         self.require_presentation
     }
 
+    pub(super) fn is_pending(&self) -> bool {
+        self.pending
+    }
+
+    pub(super) fn hand_off_to_next_frame(&mut self) -> bool {
+        let requested = self.take();
+        if requested {
+            self.require_next_frame();
+        }
+        requested
+    }
+
     pub(super) fn require_next_frame(&mut self) {
         self.require_presentation = true;
     }
@@ -207,5 +219,25 @@ mod tests {
         assert_eq!(commit.before_waiting(true, now), BeforeWaiting::Idle);
         assert!(commit.request());
         assert!(commit.observer_failed());
+    }
+
+    #[test]
+    fn hand_off_to_next_frame_clears_pending_and_preserves_required_presentation() {
+        let now = Instant::now();
+        let mut commit = CommitRequest::default();
+        assert!(commit.display());
+        assert!(commit.is_pending());
+        assert!(!commit.hand_off_to_next_frame());
+        assert!(!commit.is_pending());
+        assert!(!commit.requested());
+        assert_eq!(commit.before_waiting(false, now), BeforeWaiting::Idle);
+
+        assert!(commit.request());
+        assert!(commit.is_pending());
+        assert!(commit.hand_off_to_next_frame());
+        assert!(!commit.is_pending());
+        assert!(commit.requested());
+        assert_eq!(commit.before_waiting(false, now), BeforeWaiting::Idle);
+        assert!(commit.take());
     }
 }
