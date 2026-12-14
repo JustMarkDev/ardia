@@ -3158,13 +3158,12 @@ impl TextInput {
         cx: &mut Context<Self>,
     ) {
         self.select_dragged_to(position, cx);
-        let Some(bounds) = self.viewport.bounds.filter(|_| !self.wraps()) else {
+        let Some(step) = self.edge_scroll_toward(position) else {
             return;
         };
         self.pointer.drag = PointerDrag::Selecting {
             position: Some(position),
         };
-        let step = edge_scroll_step(position.x, bounds.left(), bounds.right());
         if self.pointer.edge_timer_running || !self.can_edge_scroll(step) {
             return;
         }
@@ -3193,38 +3192,63 @@ impl TextInput {
         self.step_edge_scroll(cx)
     }
 
+    fn edge_scroll_toward(&self, pointer: Point<Pixels>) -> Option<Pixels> {
+        let bounds = self.viewport.bounds?;
+        Some(if self.wraps() {
+            edge_scroll_step(pointer.y, bounds.top(), bounds.bottom())
+        } else {
+            edge_scroll_step(pointer.x, bounds.left(), bounds.right())
+        })
+    }
+
+    fn edge_scroll_limit(&self) -> Option<Pixels> {
+        if !self.wraps() {
+            return self.line_scroll_limit();
+        }
+        let (bounds, wrapped) = (self.viewport.bounds?, self.viewport.wrapped.as_ref()?);
+        let limit = wrapped.height() - bounds.size.height;
+        (limit > px(0.)).then_some(limit)
+    }
+
+    fn edge_scroll_offset(&self) -> Pixels {
+        if self.wraps() {
+            self.viewport.y
+        } else {
+            self.viewport.x
+        }
+    }
+
     fn can_edge_scroll(&self, step: Pixels) -> bool {
-        let Some(limit) = self.line_scroll_limit() else {
+        let Some(limit) = self.edge_scroll_limit() else {
             return false;
         };
-        (step < px(0.) && self.viewport.x > px(0.)) || (step > px(0.) && self.viewport.x < limit)
+        let offset = self.edge_scroll_offset();
+        (step < px(0.) && offset > px(0.)) || (step > px(0.) && offset < limit)
     }
 
     fn step_edge_scroll(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.wraps() {
-            return false;
-        }
         let PointerDrag::Selecting {
             position: Some(pointer),
         } = self.pointer.drag
         else {
             return false;
         };
-        let (Some(bounds), Some(limit)) = (self.viewport.bounds, self.line_scroll_limit()) else {
+        let (Some(step), Some(limit)) =
+            (self.edge_scroll_toward(pointer), self.edge_scroll_limit())
+        else {
             return false;
         };
-        let step = edge_scroll_step(pointer.x, bounds.left(), bounds.right());
-        let next = (self.viewport.x + step).clamp(px(0.), limit);
-        if step == px(0.) || next == self.viewport.x {
+        let offset = self.edge_scroll_offset();
+        let next = (offset + step).clamp(px(0.), limit);
+        if step == px(0.) || next == offset {
             return false;
         }
-        self.viewport.x = next;
-        let edge = if step < px(0.) {
-            bounds.left()
+        if self.wraps() {
+            self.viewport.y = next;
         } else {
-            bounds.right()
-        };
-        self.select_to(self.index_for_position(point(edge, pointer.y)), cx);
+            self.viewport.x = next;
+        }
+        self.select_dragged_to(pointer, cx);
         true
     }
 
@@ -5569,7 +5593,6 @@ mod tests {
         input.read_with(cx, |i, _| assert_eq!(i.pointer.drag, PointerDrag::Idle));
     }
 
-    #[cfg(target_os = "macos")]
     fn hold_for_ticks(cx: &mut VisualTestContext, ticks: usize) {
         for _ in 0..ticks {
             cx.executor().advance_clock(EDGE_SCROLL_TICK);
@@ -5861,6 +5884,105 @@ mod tests {
         input.update(cx, |i, cx| i.move_to(4, cx));
         cx.run_until_parked();
         assert_eq!(input.read_with(cx, |i, _| i.viewport.y), px(4.));
+    }
+
+    const TWELVE_ROWS: &str = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12";
+
+    fn twelve_row_field(cx: &mut TestAppContext) -> (Entity<TextInput>, &mut VisualTestContext) {
+        let (input, cx) = field(cx, true);
+        cx.update(|window, _| window.activate_window());
+        type_text(&input, cx, TWELVE_ROWS);
+        input.update(cx, |i, cx| i.move_to(0, cx));
+        cx.run_until_parked();
+        assert_eq!(input.read_with(cx, |i, _| i.viewport.y), px(0.));
+        (input, cx)
+    }
+
+    #[gpui::test]
+    fn holding_a_selection_drag_past_a_wrapping_fields_edges_scrolls_its_rows(
+        cx: &mut TestAppContext,
+    ) {
+        let (input, cx) = twelve_row_field(cx);
+        let bounds = field_bounds(&input, cx);
+        let none = gpui::Modifiers::none();
+        let below = point(bounds.left() + px(1.), bounds.bottom() + px(40.));
+        let last_row_start = TWELVE_ROWS.len() - 2;
+        let bottom_scroll = px(18. * 12.) - bounds.size.height;
+
+        cx.simulate_mouse_down(
+            bounds.origin + point(px(1.), px(1.)),
+            MouseButton::Left,
+            none,
+        );
+        cx.simulate_mouse_move(below, MouseButton::Left, none);
+        cx.run_until_parked();
+        assert_eq!(input.read_with(cx, |i, _| i.selection()), 0..4);
+
+        hold_for_ticks(cx, 3);
+        assert_eq!(input.read_with(cx, |i, _| i.viewport.y), px(30.));
+        let reached = input.read_with(cx, |i, _| i.selection());
+        assert!(reached.start == 0 && reached.end > 4, "{reached:?}");
+
+        hold_for_ticks(cx, 60);
+        assert_eq!(input.read_with(cx, |i, _| i.viewport.y), bottom_scroll);
+        assert_eq!(input.read_with(cx, |i, _| i.selection()), 0..last_row_start);
+        assert!(!input.read_with(cx, |i, _| i.pointer.edge_timer_running));
+        cx.simulate_mouse_up(below, MouseButton::Left, none);
+        input.update(cx, |i, cx| i.move_to(TWELVE_ROWS.len(), cx));
+        cx.run_until_parked();
+        assert_eq!(input.read_with(cx, |i, _| i.viewport.y), bottom_scroll);
+
+        cx.simulate_mouse_down(
+            point(bounds.left() + px(1.), bounds.bottom() - px(2.)),
+            MouseButton::Left,
+            none,
+        );
+        let above = point(bounds.left() + px(1.), bounds.top() - px(40.));
+        cx.simulate_mouse_move(above, MouseButton::Left, none);
+        hold_for_ticks(cx, 60);
+        assert_eq!(input.read_with(cx, |i, _| i.viewport.y), px(0.));
+        assert_eq!(input.read_with(cx, |i, _| i.selection()), 0..last_row_start);
+        cx.simulate_mouse_up(above, MouseButton::Left, none);
+    }
+
+    #[gpui::test]
+    fn a_wrapping_fields_edge_scroll_speeds_up_with_distance_and_stops_on_release(
+        cx: &mut TestAppContext,
+    ) {
+        let (input, cx) = twelve_row_field(cx);
+        let bounds = field_bounds(&input, cx);
+        let none = gpui::Modifiers::none();
+        let near = point(bounds.left() + px(1.), bounds.bottom() + px(8.));
+        let far = point(bounds.left() + px(1.), bounds.bottom() + px(40.));
+
+        cx.simulate_mouse_down(
+            bounds.origin + point(px(1.), px(1.)),
+            MouseButton::Left,
+            none,
+        );
+        cx.simulate_mouse_move(near, MouseButton::Left, none);
+        hold_for_ticks(cx, 2);
+        assert_eq!(input.read_with(cx, |i, _| i.viewport.y), px(4.));
+
+        cx.simulate_mouse_move(far, MouseButton::Left, none);
+        hold_for_ticks(cx, 2);
+        assert_eq!(input.read_with(cx, |i, _| i.viewport.y), px(24.));
+
+        cx.simulate_mouse_up(far, MouseButton::Left, none);
+        cx.run_until_parked();
+        let held = (
+            input.read_with(cx, |i, _| i.viewport.y),
+            input.read_with(cx, |i, _| i.selection()),
+        );
+        hold_for_ticks(cx, 30);
+        assert_eq!(
+            (
+                input.read_with(cx, |i, _| i.viewport.y),
+                input.read_with(cx, |i, _| i.selection()),
+            ),
+            held
+        );
+        assert!(!input.read_with(cx, |i, _| i.pointer.edge_timer_running));
     }
 
     #[gpui::test]
