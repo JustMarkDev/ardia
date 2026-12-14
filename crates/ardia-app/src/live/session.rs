@@ -86,38 +86,45 @@ async fn run_on_coordinator(
                 "Open a window in this profile to refresh GitHub",
             )
         })?;
-    let mut made_error = None;
-    let _reservation = coordinator
-        .reserve_hidden(
-            profile,
-            Purpose::Offscreen,
-            || match engine.create_window(Rect {
-                x: 0.0,
-                y: 0.0,
-                width: 400.0,
-                height: 300.0,
-            }) {
-                Ok(window) => Some(window),
-                Err(problem) => {
-                    made_error = Some(problem.to_string());
-                    None
-                }
-            },
-            |window| {
-                engine
+    let _reservation = {
+        let made_error = std::cell::RefCell::new(None);
+        coordinator
+            .reserve_hidden(
+                profile,
+                Purpose::Offscreen,
+                || match engine.create_window(Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 400.0,
+                    height: 300.0,
+                }) {
+                    Ok(window) => Some(window),
+                    Err(problem) => {
+                        *made_error.borrow_mut() = Some(problem.to_string());
+                        None
+                    }
+                },
+                |window| match engine
                     .window_command(window, WindowCommand::SetInternal { on: true })
                     .and_then(|()| {
                         engine.window_command(window, WindowCommand::SetAutomation { on: true })
-                    })
-                    .is_ok()
-            },
-        )
-        .ok_or_else(|| {
-            LiveError::new(
-                LiveErrorKind::Other,
-                made_error.unwrap_or_else(|| "Ardia couldn't make an off-screen window".to_owned()),
+                    }) {
+                    Ok(()) => true,
+                    Err(problem) => {
+                        *made_error.borrow_mut() = Some(problem.to_string());
+                        false
+                    }
+                },
             )
-        })?;
+            .ok_or_else(|| {
+                LiveError::new(
+                    LiveErrorKind::Other,
+                    made_error
+                        .into_inner()
+                        .unwrap_or_else(|| "Ardia couldn't make an off-screen window".to_owned()),
+                )
+            })?
+    };
     let window = _reservation.window;
     let tab = engine
         .open_tab(
@@ -244,4 +251,254 @@ pub fn fetch_github_session(
     ardia_telemetry::counts::count("live_github_session_fetches");
     ardia_telemetry::counts::add("live_github_session_pulls", items.len() as u64);
     (Ok(items), status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+    use ardia_engine::desktop::{DesktopEngine, DesktopTransport, Done, HostPayload, Sink};
+    use ardia_engine::services::{SecretValue, ServiceArgs, ServiceName};
+    use ardia_engine::{EngineBackend, EngineError, NativeWindowHandle, Reply};
+    use ardia_state::BrowserState;
+    use serde_json::json;
+
+    const LINUX_HIDDEN_PARENT: u64 = 1u64 << 62;
+
+    #[derive(Clone, Copy)]
+    enum SetAutomationReply {
+        Ok,
+        Unsupported,
+        Fail(&'static str),
+    }
+
+    struct SessionDesktopHost {
+        backend: EngineBackend,
+        speaks_v2: bool,
+        set_automation: SetAutomationReply,
+        eval_result: Value,
+        next_hidden: AtomicU64,
+        next_tab: AtomicU64,
+        calls: Mutex<Vec<(String, Value, u64)>>,
+        sink: Mutex<Option<Sink>>,
+        closed_hidden: AtomicBool,
+    }
+
+    struct SessionTransport(Arc<SessionDesktopHost>);
+
+    impl DesktopTransport for SessionTransport {
+        fn backend(&self) -> EngineBackend {
+            self.0.backend
+        }
+
+        fn has_host_calls(&self) -> bool {
+            true
+        }
+
+        fn speaks_v2(&self) -> bool {
+            self.0.speaks_v2
+        }
+
+        fn create_hidden_window(&self, _frame: Rect) -> ardia_engine::EngineResult<u64> {
+            Ok(self.0.next_hidden.fetch_add(1, Ordering::Relaxed))
+        }
+
+        fn destroy_hidden_window(&self, _window_handle: u64) -> ardia_engine::EngineResult<()> {
+            self.0.closed_hidden.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+
+        fn host_call(&self, verb: &str, args: &Value, window: u64, done: Done) {
+            self.0
+                .calls
+                .lock()
+                .push((verb.to_owned(), args.clone(), window));
+            match verb {
+                "window.op" if args["op"] == "setAutomation" => match self.0.set_automation {
+                    SetAutomationReply::Ok => done(Ok(json!({ "ok": true }))),
+                    SetAutomationReply::Unsupported => {
+                        done(Err(EngineError::Unsupported("unsupported")))
+                    }
+                    SetAutomationReply::Fail(message) => done(Err(EngineError::failed(message))),
+                },
+                "window.op" => done(Ok(json!({ "ok": true }))),
+                "tab.create" => {
+                    let tab = self.0.next_tab.fetch_add(1, Ordering::Relaxed) + 1;
+                    let key = args["key"].as_str().unwrap_or_default().to_owned();
+                    let url = args["url"].as_str().unwrap_or_default().to_owned();
+                    done(Ok(json!({ "tab": tab })));
+                    let sink = self.0.sink.lock().clone();
+                    if let Some(sink) = sink {
+                        let event = json!({
+                            "key": key,
+                            "name": "navigation",
+                            "data": { "url": url, "loading": false }
+                        })
+                        .to_string();
+                        sink("tab", HostPayload::Json(&event));
+                    }
+                }
+                "tab.call" if args["method"] == "evaluate" => {
+                    let encoded = serde_json::to_string(&self.0.eval_result).unwrap();
+                    done(Ok(json!({ "result": encoded })));
+                }
+                _ => done(Ok(json!({ "ok": true }))),
+            }
+        }
+
+        fn engine_call(&self, _: &ServiceName, _: &str, _: ServiceArgs) -> Reply<Value> {
+            Reply::ready(Ok(json!({})))
+        }
+
+        fn engine_call_secret(
+            &self,
+            _: &ServiceName,
+            _: &str,
+            _: ServiceArgs,
+        ) -> Reply<SecretValue> {
+            Reply::ready(Ok(SecretValue::new(json!({}))))
+        }
+
+        fn install_sink(&self, sink: Sink) -> ardia_engine::EngineResult<()> {
+            *self.0.sink.lock() = Some(sink);
+            Ok(())
+        }
+
+        fn abandon_host_calls(&self) {}
+
+        fn cancel_service_calls(&self) {}
+    }
+
+    fn coordinator_for(
+        backend: EngineBackend,
+        speaks_v2: bool,
+        set_automation: SetAutomationReply,
+    ) -> (Arc<AppCoordinator>, Arc<SessionDesktopHost>, String) {
+        let host = Arc::new(SessionDesktopHost {
+            backend,
+            speaks_v2,
+            set_automation,
+            eval_result: json!({
+                "signedOut": false,
+                "login": "octo",
+                "authored": [],
+                "reviewRequested": [],
+                "deferred": [],
+                "conflicts": []
+            }),
+            next_hidden: AtomicU64::new(LINUX_HIDDEN_PARENT),
+            next_tab: AtomicU64::new(0),
+            calls: Mutex::new(Vec::new()),
+            sink: Mutex::new(None),
+            closed_hidden: AtomicBool::new(false),
+        });
+        #[allow(clippy::arc_with_non_send_sync)]
+        let engine: Arc<dyn BrowserEngine> =
+            Arc::new(DesktopEngine::new(SessionTransport(host.clone())).unwrap());
+        engine.run_with_args(&[]).unwrap();
+        let store = Arc::new(ardia_state::BrowserStore::in_memory(
+            BrowserState::from_session(
+                ardia_state::persistence::session::SessionData::fresh(Default::default()),
+                1_795_000_000_000,
+            ),
+            ardia_state::ids::IdGen::with_launch("live-session"),
+        ));
+        let app = AppCoordinator::new(
+            store,
+            engine,
+            crate::coordinator::CoordinatorConfig {
+                scratch: true,
+                ..Default::default()
+            },
+        );
+        app.set_waker(|| {});
+        app.set_hidden_timers(false);
+        app.start();
+        let snapshot = app.store().snapshot();
+        let window = snapshot.window_order[0].clone();
+        let profile_id = snapshot.window(window.as_str()).unwrap().profile_id.clone();
+        app.attach_app_window(
+            &window,
+            NativeWindowHandle(std::ptr::dangling_mut::<std::ffi::c_void>()),
+            Rect::new(0.0, 0.0, 800.0, 600.0),
+        );
+        for _ in 0..8 {
+            if app.pump().rounds == 0 {
+                break;
+            }
+        }
+        (app, host, profile_id.as_str().to_owned())
+    }
+
+    #[test]
+    fn linux_session_page_succeeds_even_when_older_host_answers_unsupported_to_set_automation() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, host, profile_id) =
+            coordinator_for(EngineBackend::Linux, true, SetAutomationReply::Unsupported);
+        let result = futures::executor::block_on(run_on_coordinator(
+            Arc::clone(&app),
+            profile_id,
+            PULLS_PAGE_URL.to_owned(),
+            PULLS_PAGE_SCRIPT.to_owned(),
+        ))
+        .expect("off-screen GitHub session check succeeds on Linux");
+        assert_eq!(result["login"], json!("octo"));
+        let calls = host.calls.lock();
+        assert!(calls.iter().any(|(verb, args, window)| {
+            verb == "window.op" && args["op"] == "setInternal" && *window == LINUX_HIDDEN_PARENT
+        }));
+        assert!(calls.iter().any(|(verb, args, window)| {
+            verb == "window.op" && args["op"] == "setAutomation" && *window == LINUX_HIDDEN_PARENT
+        }));
+        assert!(calls.iter().any(|(verb, args, window)| {
+            verb == "tab.create" && args["url"] == PULLS_PAGE_URL && *window == LINUX_HIDDEN_PARENT
+        }));
+    }
+
+    #[test]
+    fn windows_v1_session_page_succeeds_without_window_op() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, host, profile_id) =
+            coordinator_for(EngineBackend::Windows, false, SetAutomationReply::Ok);
+        let result = futures::executor::block_on(run_on_coordinator(
+            Arc::clone(&app),
+            profile_id,
+            PULLS_PAGE_URL.to_owned(),
+            PULLS_PAGE_SCRIPT.to_owned(),
+        ))
+        .expect("off-screen GitHub session check succeeds on a v1 Windows engine");
+        assert_eq!(result["login"], json!("octo"));
+        assert!(
+            !host
+                .calls
+                .lock()
+                .iter()
+                .any(|(verb, _, _)| verb == "window.op"),
+            "a v1 engine never receives window.op for hidden windows"
+        );
+    }
+
+    #[test]
+    fn session_page_surfaces_configure_error_instead_of_generic_fallback() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, _host, profile_id) = coordinator_for(
+            EngineBackend::Linux,
+            true,
+            SetAutomationReply::Fail("automation rejected"),
+        );
+        let error = futures::executor::block_on(run_on_coordinator(
+            Arc::clone(&app),
+            profile_id,
+            PULLS_PAGE_URL.to_owned(),
+            PULLS_PAGE_SCRIPT.to_owned(),
+        ))
+        .expect_err("a real configure failure is returned");
+        assert!(
+            error.message.contains("automation rejected"),
+            "got {:?}",
+            error.message
+        );
+    }
 }

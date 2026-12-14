@@ -404,29 +404,23 @@ impl AppCoordinator {
         profile: EngineProfileId,
         engine: &dyn ardia_engine::BrowserEngine,
     ) -> Result<crate::hidden_windows::HiddenReservation, String> {
-        let mut made_error = None;
+        let made_error = std::cell::RefCell::new(None);
+        let record = |problem: ardia_engine::EngineError| {
+            *made_error.borrow_mut() = Some(problem.to_string());
+        };
+        let frame = Rect::new(0.0, 0.0, 400.0, 300.0);
+        let internal = WindowCommand::SetInternal { on: true };
         self.reserve_hidden(
             profile,
             crate::hidden_windows::Purpose::Blocker,
-            || match engine.create_window(Rect {
-                x: 0.0,
-                y: 0.0,
-                width: 400.0,
-                height: 300.0,
-            }) {
-                Ok(window) => Some(window),
-                Err(problem) => {
-                    made_error = Some(problem.to_string());
-                    None
-                }
-            },
-            |window| {
-                engine
-                    .window_command(window, WindowCommand::SetInternal { on: true })
-                    .is_ok()
-            },
+            || engine.create_window(frame).map_err(record).ok(),
+            |w| engine.window_command(w, internal).map_err(record).is_ok(),
         )
-        .ok_or_else(|| made_error.unwrap_or_else(|| "no hidden window".to_owned()))
+        .ok_or_else(|| {
+            made_error
+                .into_inner()
+                .unwrap_or_else(|| "no hidden window".to_owned())
+        })
     }
 
     fn blocker_window(

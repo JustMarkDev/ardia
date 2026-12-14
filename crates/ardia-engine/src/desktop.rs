@@ -39,6 +39,8 @@ use crate::engine_api::{
 mod host_info;
 #[path = "desktop_ops.rs"]
 mod ops;
+#[path = "desktop_window_flags.rs"]
+mod window_flags;
 
 pub type Done = Box<dyn FnOnce(EngineResult<Value>) + Send>;
 
@@ -822,7 +824,7 @@ struct DesktopWindow {
     content: Option<Rect>,
     attached: bool,
     hidden: bool,
-    internal: bool,
+    flags: window_flags::WindowFlags,
 }
 
 #[derive(Default)]
@@ -2017,7 +2019,7 @@ impl<T: DesktopTransport> DesktopEngine<T> {
                 content: None,
                 attached: false,
                 hidden: false,
-                internal: false,
+                flags: window_flags::WindowFlags::default(),
             },
         );
         Ok(id)
@@ -2465,7 +2467,8 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         Ok(WindowInfo {
             active_profile: entry.active_profile,
             visible: !entry.hidden,
-            internal: entry.internal,
+            internal: entry.flags.internal(),
+            automation: entry.flags.automation(),
             window_number: entry.native as i64,
             ..WindowInfo::default()
         })
@@ -3003,23 +3006,12 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
             WindowCommand::PrepareProfile { profile } => {
                 self.shared.state.lock().profile(profile).map(|_| ())
             }
-            WindowCommand::SetInternal { on } => {
-                let hidden = self.shared.state.lock().window(window)?.hidden;
-                if !hidden || self.transport.speaks_v2() {
-                    self.window_op_command(window, WindowCommand::SetInternal { on })?;
-                }
-                self.shared
-                    .state
-                    .lock()
-                    .windows
-                    .get_mut(&window)
-                    .ok_or(EngineError::UnknownWindow(window))?
-                    .internal = on;
-                Ok(())
+            command @ (WindowCommand::SetInternal { .. } | WindowCommand::SetAutomation { .. }) => {
+                self.set_window_flag(window, command)
             }
-            command @ (WindowCommand::ShowInactive
-            | WindowCommand::SetActedFullScreen { .. }
-            | WindowCommand::SetAutomation { .. }) => self.window_op_command(window, command),
+            command @ (WindowCommand::ShowInactive | WindowCommand::SetActedFullScreen { .. }) => {
+                self.window_op_command(window, command)
+            }
         }
     }
 
@@ -5264,6 +5256,52 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_window_on_a_v1_engine_keeps_its_automation_flag_without_the_host() {
+        let (engine, host, hidden, _) = with_hidden_page();
+        assert!(!engine.window_info(hidden).unwrap().automation);
+        for on in [true, false, true] {
+            engine
+                .window_command(hidden, WindowCommand::SetAutomation { on })
+                .unwrap();
+            assert_eq!(engine.window_info(hidden).unwrap().automation, on);
+        }
+        assert!(host.calls.lock().is_empty(), "a v1 host has no window.op");
+    }
+
+    #[test]
+    fn a_v2_engine_hears_set_automation_and_a_refusal_keeps_the_last_value() {
+        let (engine, host, hidden, _) = with_hidden_page();
+        *host.v2.lock() = true;
+        for on in [true, false] {
+            engine
+                .window_command(hidden, WindowCommand::SetAutomation { on })
+                .unwrap();
+            let (verb, args, native) = host.calls.lock().last().cloned().unwrap();
+            assert_eq!((verb.as_str(), native), ("window.op", 0x9000));
+            assert_eq!(args, json!({ "op": "setAutomation", "on": on }));
+            assert_eq!(engine.window_info(hidden).unwrap().automation, on);
+        }
+        host.refuse.lock().push("window.op".into());
+        assert!(
+            engine
+                .window_command(hidden, WindowCommand::SetAutomation { on: true })
+                .is_err()
+        );
+        assert!(!engine.window_info(hidden).unwrap().automation);
+    }
+
+    #[test]
+    fn an_app_window_on_a_v1_engine_still_refuses_set_automation() {
+        let (engine, host, app_window, _) = desktop();
+        assert!(matches!(
+            engine.window_command(app_window, WindowCommand::SetAutomation { on: true }),
+            Err(EngineError::Unsupported(_))
+        ));
+        assert!(!engine.window_info(app_window).unwrap().automation);
+        assert!(host.calls.lock().is_empty());
+    }
+
+    #[test]
     fn a_hidden_window_needs_a_usable_frame() {
         let (engine, host, _, _) = desktop();
         *host.makes_hidden.lock() = true;
@@ -6737,6 +6775,7 @@ mod tests {
     }
     static HIDDEN_CALLS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
     static HIDDEN_PARENT_ANSWER: Mutex<&str> = Mutex::new("{\"window\":\"4611686018427387904\"}");
+    static SET_AUTOMATION_ANSWER: Mutex<&str> = Mutex::new("{\"ok\":true}");
 
     unsafe extern "C" fn linux_host(
         verb: *const c_char,
@@ -6750,6 +6789,7 @@ mod tests {
         HIDDEN_CALLS.lock().push(format!("{verb} {args} {window}"));
         let answer = match verb.as_str() {
             "window.hidden" => *HIDDEN_PARENT_ANSWER.lock(),
+            "window.op" if args.contains("\"setAutomation\"") => *SET_AUTOMATION_ANSWER.lock(),
             "tab.create" => "{\"tab\":7}",
             "tab.call" => "{\"result\":\"{\\\"n\\\":2}\"}",
             _ => "{\"ok\":true}",
@@ -6760,6 +6800,7 @@ mod tests {
 
     fn linux_engine(hidden_parent_answer: &'static str) -> DesktopEngine<ApiTransport> {
         *HIDDEN_PARENT_ANSWER.lock() = hidden_parent_answer;
+        *SET_AUTOMATION_ANSWER.lock() = "{\"ok\":true}";
         HIDDEN_CALLS.lock().clear();
         let table = Box::leak(Box::new(ArdiaEngineApi {
             version: ARDIA_ENGINE_API_VERSION,
@@ -6903,6 +6944,54 @@ mod tests {
             matches!((closed, released), (Some(closed), Some(released)) if closed < released),
             "stopping closes the page, then releases its parent: {calls:?}"
         );
+    }
+
+    #[test]
+    fn a_linux_hidden_parent_handles_set_automation_on_current_and_older_hosts() {
+        let _attached = ATTACHING.lock();
+        let engine = linux_engine("{\"window\":\"4611686018427387904\"}");
+        let app_window = engine
+            .attach_window(NativeWindowHandle(0x0420_0001 as *mut c_void))
+            .unwrap();
+        let hidden = engine
+            .create_window(Rect::new(0.0, 0.0, 400.0, 300.0))
+            .unwrap();
+        let parent = FIRST_HIDDEN_PARENT;
+        assert_eq!(
+            engine.window_command(hidden, WindowCommand::SetAutomation { on: true }),
+            Ok(())
+        );
+        assert!(engine.window_info(hidden).unwrap().automation);
+        assert_eq!(
+            HIDDEN_CALLS.lock().last().unwrap(),
+            &format!(
+                "window.op {} {parent}",
+                json!({ "op": "setAutomation", "on": true })
+            )
+        );
+        *SET_AUTOMATION_ANSWER.lock() = "{\"error\":\"unsupported\"}";
+        assert_eq!(
+            engine.window_command(hidden, WindowCommand::SetAutomation { on: false }),
+            Ok(()),
+            "an older Linux engine that answers unsupported to setAutomation still lets hidden off-screen windows configure"
+        );
+        assert!(!engine.window_info(hidden).unwrap().automation);
+        assert!(
+            matches!(
+                engine.window_command(app_window, WindowCommand::SetAutomation { on: true }),
+                Err(EngineError::Unsupported(_))
+            ),
+            "a regular app window still reports unsupported when the host refuses setAutomation"
+        );
+        *SET_AUTOMATION_ANSWER.lock() = "{\"error\":\"denied\"}";
+        assert!(
+            matches!(
+                engine.window_command(hidden, WindowCommand::SetAutomation { on: true }),
+                Err(EngineError::Service { .. })
+            ),
+            "a real failure from the host still fails and keeps the last value"
+        );
+        assert!(!engine.window_info(hidden).unwrap().automation);
     }
 
     #[test]

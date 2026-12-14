@@ -182,6 +182,7 @@ extern std::unique_ptr<BrowserFrameView> (*g_ardia_linux_frame_view)(
 extern void (*g_ardia_linux_before_shutdown)();
 extern bool (*g_ardia_linux_defer_quit)();
 extern const char* (*g_ardia_linux_window_class)(const BrowserWindowInterface*);
+extern bool (*g_ardia_linux_automation_window)(const BrowserWindowInterface*);
 
 namespace ardiacore {
 
@@ -557,6 +558,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_frame_view = &CreateLinuxHostedFrameView;
     g_ardia_linux_before_shutdown = &StopLinuxAppHost;
     g_ardia_linux_defer_quit = []() { return TheHost().DeferQuitIfAsked(); };
+    g_ardia_linux_automation_window = [](const BrowserWindowInterface* browser) {
+      return TheHost().IsAutomationBrowser(browser);
+    };
   }
 
   bool StartLibrary(const base::FilePath& library_path) {
@@ -571,6 +575,9 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_frame_view = &CreateLinuxHostedFrameView;
     g_ardia_linux_before_shutdown = &StopLinuxAppHost;
     g_ardia_linux_defer_quit = []() { return TheHost().DeferQuitIfAsked(); };
+    g_ardia_linux_automation_window = [](const BrowserWindowInterface* browser) {
+      return TheHost().IsAutomationBrowser(browser);
+    };
     g_ardia_keeps_window_without_tabs = [](const BrowserWindowInterface* browser) {
       return TheHost().KeepsBrowser(browser);
     };
@@ -694,6 +701,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     keep_alive_.reset();
     g_ardia_linux_defer_quit = nullptr;
     g_ardia_linux_before_shutdown = nullptr;
+    g_ardia_linux_automation_window = nullptr;
     ChromeDevToolsManagerDelegate::AllowBrowserToClose();
   }
 
@@ -927,6 +935,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     keyboard_wanted_.erase(window_handle);
     extension_view_browsers_.erase(window_handle);
+    automation_parents_.erase(window_handle);
     CloseExtensionViewsOf(window_handle);
     for (auto& [browser, hosted] : hosted_) {
       const uint32_t page_xid = X11WindowOf(browser);
@@ -1088,6 +1097,18 @@ class LinuxAppHost : public BrowserCollectionObserver,
   }
 
   bool KeepsBrowser(const BrowserWindowInterface* browser) const {
+    return false;
+  }
+
+  bool IsAutomationBrowser(const BrowserWindowInterface* browser) const {
+    if (!browser) {
+      return false;
+    }
+    for (const auto& [hosted_browser, hosted] : hosted_) {
+      if (hosted_browser == browser) {
+        return automation_parents_.contains(hosted.parent);
+      }
+    }
     return false;
   }
 
@@ -1422,6 +1443,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     keep_alive_.reset();
     g_ardia_linux_defer_quit = nullptr;
     g_ardia_linux_before_shutdown = nullptr;
+    g_ardia_linux_automation_window = nullptr;
     ChromeDevToolsManagerDelegate::AllowBrowserToClose();
     if (!ui_task_runner_) {
       return;
@@ -1571,6 +1593,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       }
     }
     attached_windows_.Clear();
+    automation_parents_.clear();
   }
 
   content::WebContents* FindTab(const std::string& key) const {
@@ -2715,6 +2738,16 @@ class LinuxAppHost : public BrowserCollectionObserver,
       reply.SendDict(OkDict());
       return;
     }
+    if (op == "setAutomation" && linux_app::IsHiddenParent(window_handle) &&
+        attached_windows_.Contains(window_handle)) {
+      if (args.FindBool("on").value_or(false)) {
+        automation_parents_.insert(window_handle);
+      } else {
+        automation_parents_.erase(window_handle);
+      }
+      reply.SendDict(OkDict());
+      return;
+    }
     if (op == "openExtensionView") {
       OpenExtensionView(args, window_handle, std::move(reply));
       return;
@@ -3209,6 +3242,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
   LinuxFdWatchRegistry fd_watches_;
   AttachedWindows attached_windows_;
   linux_app::HiddenParents hidden_parents_;
+  std::set<uint64_t> automation_parents_;
   std::map<Browser*, HostedBrowser> hosted_;
   std::map<std::string, HostedExtensionView> extension_views_;
   std::map<uint64_t, Browser*> extension_view_browsers_;
