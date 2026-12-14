@@ -20,8 +20,20 @@ use crate::links::{
     theme_from_record, without_angles,
 };
 
-fn ignoring(mine: HashSet<String>, gone: Arc<HashSet<String>>) -> impl Fn(&str) -> bool + 'static {
-    move |key: &str| !mine.contains(key) && !gone.contains(key)
+fn profile_extraction(
+    values: IndexMap<String, Value>,
+    cycle: &CycleContext,
+    cx: &ExtractContext,
+) -> Extraction {
+    let mut mine: HashSet<String> = values.keys().cloned().collect();
+    for key in cycle.removed_profile_keys.iter() {
+        if let Some(confirmed) = cycle.app_records.get(key)
+            && cx.stamp(key) == Some(confirmed.h.as_str())
+        {
+            mine.insert(key.clone());
+        }
+    }
+    Extraction::of(values).ignoring(move |key| !mine.contains(key))
 }
 
 fn enabled_links(cx: &CycleContext) -> Vec<(ProfileId, ProfileLink)> {
@@ -191,8 +203,7 @@ impl Adapter for SharedDataAdapter {
                 values.insert(key, json!({ "o": all[&owner].sync_id }));
             }
         }
-        let mine: HashSet<String> = values.keys().cloned().collect();
-        Some(Extraction::of(values).ignoring(ignoring(mine, self.cx.removed_profile_keys.clone())))
+        Some(profile_extraction(values, &self.cx, cx))
     }
 
     fn apply(
@@ -252,8 +263,7 @@ impl Adapter for ProfilesAdapter {
             }
             values.insert(format!("{PROFILE}{}", link.sync_id), Value::Object(record));
         }
-        let mine: HashSet<String> = values.keys().cloned().collect();
-        Some(Extraction::of(values).ignoring(ignoring(mine, self.cx.removed_profile_keys.clone())))
+        Some(profile_extraction(values, &self.cx, cx))
     }
 
     fn apply(
@@ -380,8 +390,7 @@ impl Adapter for ProfileThemesAdapter {
                 values.insert(angle_key, angles);
             }
         }
-        let mine: HashSet<String> = values.keys().cloned().collect();
-        Some(Extraction::of(values).ignoring(ignoring(mine, self.cx.removed_profile_keys.clone())))
+        Some(profile_extraction(values, &self.cx, cx))
     }
 
     fn apply(
@@ -485,8 +494,7 @@ impl Adapter for ProfileFlagAdapter {
                 values.insert(key, json!({ "on": on }));
             }
         }
-        let mine: HashSet<String> = values.keys().cloned().collect();
-        Some(Extraction::of(values).ignoring(ignoring(mine, self.cx.removed_profile_keys.clone())))
+        Some(profile_extraction(values, &self.cx, cx))
     }
 
     fn apply(

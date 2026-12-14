@@ -1,3 +1,6 @@
+mod sharing;
+
+pub use sharing::shares_its_data;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
@@ -175,7 +178,10 @@ pub fn shared_data_chain(
                 waiting_for: None,
             };
         }
-        if remote_profile_record(scopes, &owner).is_none() || retiring_link(doc, state, &owner) {
+        if remote_profile_record(scopes, &owner).is_none()
+            || retiring_link(doc, state, &owner)
+            || being_removed(doc, scopes, state, &owner)
+        {
             return Chain {
                 adds,
                 shares_with: None,
@@ -894,24 +900,6 @@ pub fn being_removed(doc: &SyncDoc, scopes: &Scopes, state: &BrowserState, sync_
     removal_targets(doc, scopes, state).contains_key(sync_id)
 }
 
-pub fn shares_its_data(
-    doc: &SyncDoc,
-    scopes: &Scopes,
-    state: &BrowserState,
-    sync_id: &str,
-) -> bool {
-    let Some(app) = scopes.get(APP_SCOPE) else {
-        return false;
-    };
-    app.visible(SHARE).iter().any(|(key, value)| {
-        let sharer = record_id(SHARE, key);
-        sharer != sync_id
-            && value.get("o").and_then(Value::as_str) == Some(sync_id)
-            && remote_profile_record(scopes, sharer).is_some()
-            && !being_removed(doc, scopes, state, sharer)
-    })
-}
-
 pub fn mark_removed(
     doc: &mut SyncDoc,
     scopes: &Scopes,
@@ -921,15 +909,15 @@ pub fn mark_removed(
     if remote_profile_record(scopes, sync_id).is_none()
         || linked_profile_id(doc, state, sync_id).is_some()
         || being_removed(doc, scopes, state, sync_id)
-        || shares_its_data(doc, scopes, state, sync_id)
     {
         return false;
     }
+    let Some(mut keys) = sharing::removable_shares(doc, scopes, state, sync_id) else {
+        return false;
+    };
+    keys.extend(live_keys(scopes.get(APP_SCOPE), sync_id));
     let mut targets = removal_targets(doc, scopes, state);
-    targets.insert(
-        sync_id.to_owned(),
-        json!({ "keys": live_keys(scopes.get(APP_SCOPE), sync_id) }),
-    );
+    targets.insert(sync_id.to_owned(), json!({ "keys": keys }));
     set_extra(doc, "removing", targets_value(targets));
     ardia_telemetry::counts::count("synced_profiles_removed");
     true

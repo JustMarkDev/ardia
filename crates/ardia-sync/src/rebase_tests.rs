@@ -629,3 +629,108 @@ fn remote_profile_edit_and_stop_guards() {
             .is_some()
     );
 }
+
+fn shared_import(m: &Mac, folder: &Path) -> (ProfileId, ProfileId, String, String) {
+    let owner = create_profile(&m.store, "Arc Work");
+    let side = create_profile(&m.store, "Projects");
+    m.store
+        .dispatch(Action::ShareProfileData {
+            profile: side.clone(),
+            with: owner.clone(),
+        })
+        .unwrap();
+    m.turn_on_dir(folder);
+    let ws = sync_id(m, &owner).unwrap();
+    let ss = sync_id(m, &side).unwrap();
+    (owner, side, ws, ss)
+}
+
+#[test]
+fn stale_share_after_reimport_does_not_lock_the_old_owner() {
+    let (folder, a) = (tmp(), mac("import-a"));
+    let (owner, side, ws, ss) = shared_import(&a, folder.path());
+    del_profile(&a.store, &owner);
+    let replacement = create_profile(&a.store, "Arc Work");
+    a.cycles(3);
+    let state = a.store.snapshot();
+    assert_ne!(
+        state.engine_profile(&side),
+        state.engine_profile(&replacement)
+    );
+    let remote = a.engine.published().view.remote_profiles;
+    assert_eq!(remote.len(), 1);
+    assert_eq!(remote[0].sync_id, ws);
+    assert!(!remote[0].shared_by_others);
+    assert!(a.engine.remove_remote_profile(&ws));
+    a.cycles(3);
+    assert!(a.engine.published().view.remote_profiles.is_empty());
+    let app = &a.engine.inner.lock().scopes[APP_SCOPE];
+    assert!(app.records[&format!("share:{ss}")].v.is_null());
+    assert!(!app.records[&format!("prof:{ss}")].v.is_null());
+    assert_eq!(
+        a.store.snapshot().engine_profile(&side),
+        state.engine_profile(&side)
+    );
+}
+
+#[test]
+fn stale_share_stops_blocking_only_after_the_other_mac_deletes_its_copy() {
+    let (folder, a, b) = (tmp(), mac("import-a"), mac("import-b"));
+    let (owner, side, ws, ss) = shared_import(&a, folder.path());
+    join(&b, folder.path().to_str().unwrap(), &a.words());
+    let blocked = || {
+        b.engine
+            .published()
+            .view
+            .remote_profiles
+            .into_iter()
+            .find(|p| p.sync_id == ws)
+            .unwrap()
+            .shared_by_others
+    };
+    assert!(blocked());
+    assert!(!b.engine.remove_remote_profile(&ws));
+    del_profile(&a.store, &side);
+    del_profile(&a.store, &owner);
+    a.cycles(3);
+    b.cycles(2);
+    assert!(!blocked());
+    assert!(b.engine.remove_remote_profile(&ws));
+    assert!(b.engine.add_remote_profile(&ss).is_none());
+    b.cycles(3);
+    let remaining = b.engine.published().view.remote_profiles;
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].sync_id, ss);
+    assert!(!remaining[0].waiting);
+    assert!(remaining[0].shares_with.is_none());
+    assert!(b.engine.add_remote_profile(&ss).is_some());
+}
+
+#[test]
+fn stale_share_cleanup_only_targets_the_confirmed_version() {
+    use ardia_state::sync_engine::scope::{Adapter, ExtractContext, ScopeState};
+
+    let (folder, a) = (tmp(), mac("import-a"));
+    let (_, _, ws, ss) = shared_import(&a, folder.path());
+    let mut doc = a.engine.doc.lock().clone();
+    let mut scopes = a.engine.inner.lock().scopes.clone();
+    let state = a.store.snapshot();
+    assert!(super::links::shares_its_data(&doc, &scopes, &state, &ws));
+    doc.profiles.clear();
+    let share = format!("share:{ss}");
+    scopes[APP_SCOPE].records[&format!("prof:{ss}")].v = Value::Null;
+    assert!(super::links::mark_removed(&mut doc, &scopes, &state, &ws));
+    let mut cycle = a.engine.context(&a.engine.inner.lock(), "import-a", None);
+    cycle.removed_profile_keys = Arc::new(super::links::removed_record_keys(&doc, &scopes, &state));
+    let mut adapter = super::adapters::app::SharedDataAdapter::new(&cycle);
+    let mut ignores_share = |app: &ScopeState| {
+        let extraction = adapter.extract(&ExtractContext::new(app, 0)).unwrap();
+        extraction.ignore.unwrap()(&share)
+    };
+    assert!(!ignores_share(&scopes[APP_SCOPE]));
+    let record = &mut scopes[APP_SCOPE].records[&share];
+    record.h = "1795000000001-0000-new".into();
+    record.v = serde_json::json!({"o": "replacement"});
+    assert!(ignores_share(&scopes[APP_SCOPE]));
+    assert!(!super::links::removed_record_keys(&doc, &scopes, &state).contains(&share));
+}
