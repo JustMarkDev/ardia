@@ -62,6 +62,7 @@ source_set("win") {
     "host_visibility.cc",
     "kept_pages.cc",
     "kept_pages.h",
+    "launch_features.h",
     "launch_guard.cc",
     "launch_guard.h",
     "main.cc",
