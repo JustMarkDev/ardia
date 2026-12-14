@@ -1,6 +1,6 @@
 import ArdiaCoreKit
 import ArdiaLibrary
-import ArdiaRuntime
+@testable import ArdiaRuntime
 import ArdiaShell
 import Foundation
 import Testing
@@ -153,6 +153,106 @@ struct CoreRuntimeTests {
       return try await omnibox.suggest("swift", options: OmniboxSuggestOptions(limit: 8, nowMs: 1))
     }
     await #expect(throws: ArdiaShell.CoreError.cancelled) { try await cancelled.value }
+    await runtime.close()
+  }
+
+  @Test("Typed tab deltas keep the cached snapshot identical to the store across mutations")
+  func typedDeltasMatchSnapshot() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+
+    let first = try runtime.apply(.open(url: "https://a.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1)
+    let a = try #require(first.selectedId)
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+    #expect(first == CoreMapping.snapshot(client.tabs.snapshot()))
+
+    let second = try runtime.apply(.open(url: "https://b.example/", isPrivate: false, fromAnotherApp: false), nowMs: 2)
+    let b = try #require(second.selectedId)
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+
+    let third = try runtime.apply(.open(url: "https://c.example/", isPrivate: false, fromAnotherApp: false), nowMs: 3)
+    let c = try #require(third.selectedId)
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+
+    let selected = try runtime.apply(.select(id: a), nowMs: 4)
+    #expect(selected.selectedId == a)
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+
+    _ = try runtime.applyMobile(
+      .update(
+        id: a,
+        patch: TabPatch(url: "https://a.example/updated", title: "Updated A", faviconUrl: nil, themeColor: nil, snapshotFile: nil, pinnedKey: nil)),
+      nowMs: 5)
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+    #expect(runtime.tabsSnapshot().selected?.title == "Updated A")
+
+    _ = try runtime.applyMobile(.move(id: c, before: a), nowMs: 6)
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+    #expect(runtime.tabsSnapshot().tabs.map(\.id) == [c, a, b])
+
+    let afterClose = try runtime.apply(.close(id: b), nowMs: 7)
+    #expect(afterClose == CoreMapping.snapshot(client.tabs.snapshot()))
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+    #expect(runtime.cachedTabsSnapshot?.archivedCount == 1)
+    #expect(runtime.cachedTabsSnapshot?.canReopen == true)
+
+    _ = try runtime.applyMobile(.reopenLastClosed, nowMs: 8)
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+    #expect(runtime.cachedTabsSnapshot?.archivedCount == 0)
+    #expect(runtime.cachedTabsSnapshot?.canReopen == false)
+    #expect(runtime.tabsSnapshot().tabs.contains { $0.id == b })
+
+    let withPrivate = try runtime.apply(.open(url: "https://private.example/", isPrivate: true, fromAnotherApp: false), nowMs: 9)
+    let privateId = try #require(withPrivate.selectedId)
+    #expect(withPrivate == CoreMapping.snapshot(client.tabs.snapshot()))
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+
+    let withoutPrivate = try runtime.apply(.close(id: privateId), nowMs: 10)
+    #expect(withoutPrivate == CoreMapping.snapshot(client.tabs.snapshot()))
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+
+    await runtime.close()
+  }
+
+  @Test("Revision gaps invalidate the cached snapshot and fall back to a full read")
+  func deltaFallbackOnRevisionGap() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+
+    let opened = try runtime.apply(.open(url: "https://a.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1)
+    let a = try #require(opened.selectedId)
+    let cached = try #require(runtime.cachedTabsSnapshot)
+
+    let firstOutOfBand = TabAction.open(
+      request: OpenRequest(
+        url: "https://sync-1.example/", title: nil, origin: .sync, isPrivate: false, after: nil, selecting: false, spaceId: nil, received: nil,
+        pinnedKey: nil))
+    _ = try client.tabs.apply(action: firstOutOfBand, nowMs: 2)
+    let secondOutOfBand = TabAction.open(
+      request: OpenRequest(
+        url: "https://sync-2.example/", title: nil, origin: .sync, isPrivate: false, after: nil, selecting: false, spaceId: nil, received: nil,
+        pinnedKey: nil))
+    let skipped = try client.tabs.apply(action: secondOutOfBand, nowMs: 3)
+    #expect(CoreRuntime.applyDelta(skipped, for: secondOutOfBand, to: cached) == nil)
+
+    let recovered = try runtime.apply(.select(id: a), nowMs: 4)
+    #expect(recovered == CoreMapping.snapshot(client.tabs.snapshot()))
+    #expect(recovered.tabs.count == 3)
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+
+    let thirdOutOfBand = TabAction.open(
+      request: OpenRequest(
+        url: "https://sync-3.example/", title: nil, origin: .sync, isPrivate: false, after: nil, selecting: false, spaceId: nil, received: nil,
+        pinnedKey: nil))
+    _ = try client.tabs.apply(action: thirdOutOfBand, nowMs: 5)
+    #expect(runtime.tabsSnapshot() == CoreMapping.snapshot(client.tabs.snapshot()))
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+
     await runtime.close()
   }
 }
