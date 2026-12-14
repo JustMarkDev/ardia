@@ -672,22 +672,7 @@ pub struct ImportPlan {
     pub first_setup: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum EngineChoice {
-    Known(String),
-    Custom {
-        name: String,
-        keyword: String,
-        url: String,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EngineNotice {
-    pub name: String,
-    pub offered: bool,
-    pub choice: EngineChoice,
-}
+pub use crate::import::engine_offer::{EngineChoice, EngineNotice};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StageState {

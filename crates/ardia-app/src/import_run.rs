@@ -1500,6 +1500,7 @@ impl AppCoordinator {
             let notice = (!same).then_some(EngineNotice {
                 name,
                 offered: true,
+                failure: None,
                 choice,
             });
             return (outcome, notice, false);
@@ -1521,6 +1522,7 @@ impl AppCoordinator {
         let notice = (!same).then_some(EngineNotice {
             name,
             offered: false,
+            failure: None,
             choice: EngineChoice::Known(id),
         });
         (outcome, notice, !same)
@@ -1534,20 +1536,16 @@ impl AppCoordinator {
             return Some(id.clone());
         };
         let settings = self.store.snapshot().settings.clone();
-        let patch =
-            ardia_ui::settings::subpages::engine_patch_for(&settings, None, name, keyword, url)
+        let offered =
+            ardia_ui::import::engine_offer::offered_custom_engine(&settings, name, keyword, url)
                 .ok()?;
-        self.dispatch_quietly(ardia_state::Action::UpdateSettings {
-            patch,
-            from_sync: false,
-        })?;
-        self.store
-            .snapshot()
-            .settings
-            .custom_search_engines
-            .iter()
-            .find(|e| &e.url == url && &e.keyword == keyword)
-            .map(|e| e.id.clone())
+        if let Some(patch) = offered.added {
+            self.dispatch_quietly(ardia_state::Action::UpdateSettings {
+                patch,
+                from_sync: false,
+            })?;
+        }
+        Some(offered.id)
     }
 
     fn infer_search_engine(&self, id: &str) {

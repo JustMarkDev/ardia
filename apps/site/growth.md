@@ -256,7 +256,10 @@ owner's Mac ──▶ ardia.dev/_ch/ (read-only ClickHouse user)   ardia.dev/_re
     Ardia's engine stayed; `unusable`: its address couldn't be used), `changed` (Ardia's engine changed) and `offered`
     (you had chosen an engine yourself, so Ardia kept it and the done screen offered the source's instead). Never
     which engine, its name or its address. `usage_counts.import_search_engine_offers_taken` counts presses of that
-    offer's Use … for Search button. `usage_counts.onboarding_preset_kept_imports` counts onboarding's Continue
+    offer's Use … for Search button; `usage_counts.import_search_engine_offers_renamed` counts the presses that gave
+    the engine a free shortcut (`-2` and up) because a site search or another engine had its own, and
+    `usage_counts.import_search_engine_offers_failed` the presses that couldn't add it (the notice then points to
+    Settings › Profiles). `usage_counts.onboarding_preset_kept_imports` counts onboarding's Continue
     on the browser step leaving out the preset's search engine because an import had already brought one.
   - `tab_presses` (hourly and at quit, when there were any): `presses` on sidebar rows, pinned tiles and top-strip
     chips, `down_switches` (the press switched to the tab on mouse down), `clicks` (the press opened the tab),

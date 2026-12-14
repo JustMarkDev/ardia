@@ -205,21 +205,14 @@ pub fn match_engine(
     } else {
         imported.name.trim().to_owned()
     };
-    let mut tried = Vec::new();
-    for candidate in [keyword, host] {
-        if candidate.is_empty() || tried.contains(&candidate) {
-            continue;
-        }
-        if validate_engine(&name, &candidate, &url, engines, None).is_ok() {
-            return Some(EngineMatch::Custom {
-                name,
-                keyword: candidate,
-                url,
-            });
-        }
-        tried.push(candidate);
-    }
-    None
+    let candidates = [keyword, host];
+    let valid = |listed: &[SearchEngine]| {
+        candidates
+            .iter()
+            .find(|candidate| validate_engine(&name, candidate, &url, listed, None).is_ok())
+    };
+    let keyword = valid(engines).or_else(|| valid(&[]))?.clone();
+    Some(EngineMatch::Custom { name, keyword, url })
 }
 
 #[cfg(test)]

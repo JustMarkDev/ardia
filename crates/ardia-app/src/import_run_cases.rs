@@ -711,6 +711,78 @@ fn first_setup_brings_the_search_engine_over_even_after_a_choice() {
 }
 
 #[test]
+fn first_setup_switches_to_an_engine_whose_shortcut_a_site_search_uses() {
+    let app = coordinator(|_| {});
+    let settings = app.store().snapshot().settings.clone();
+    let patch = ardia_ui::settings::subpages::site_search_patch_for(
+        &settings,
+        None,
+        "Foo",
+        "www.foo.example",
+        "https://www.foo.example/search?q=%s",
+        "",
+    )
+    .unwrap();
+    app.dispatch_quietly(ardia_state::Action::UpdateSettings {
+        patch,
+        from_sync: false,
+    });
+    let foo = ImportedSearchEngine {
+        name: "Foo".into(),
+        keyword: "foo.example".into(),
+        url: "https://foo.example/?q={searchTerms}".into(),
+        prepopulate_id: None,
+    };
+    let mut plan = chrome(&["extensions"]);
+    plan.first_setup = true;
+    apply(&app, plan, engine_read(foo));
+    let settings = app.store().snapshot().settings.clone();
+    let chosen = settings
+        .custom_search_engines
+        .iter()
+        .find(|e| e.id == settings.search_engine)
+        .unwrap();
+    assert_eq!(chosen.keyword, "foo.example-2");
+    assert_eq!(chosen.url, "https://foo.example/?q=%s");
+}
+
+#[test]
+fn an_imported_engine_with_an_occupied_keyword_and_host_still_gets_an_offer() {
+    let app = coordinator(|_| {});
+    let patch = ardia_ui::settings::subpages::engine_patch_for(
+        &app.store().snapshot().settings,
+        None,
+        "Original",
+        "foo.example",
+        "https://foo.example/old?q=%s",
+    )
+    .unwrap();
+    app.dispatch_quietly(ardia_state::Action::UpdateSettings {
+        patch,
+        from_sync: false,
+    });
+    choose_engine(&app, "kagi");
+    let imported = ImportedSearchEngine {
+        name: "New".into(),
+        keyword: "foo.example".into(),
+        url: "https://foo.example/new?q={searchTerms}".into(),
+        prepopulate_id: None,
+    };
+    apply(&app, chrome(&["extensions"]), engine_read(imported));
+    let notice = app.import_progress().unwrap().search_engine.unwrap();
+    assert!(notice.offered);
+    let settings = app.store().snapshot().settings.clone();
+    assert_eq!(settings.search_engine, "kagi");
+    let offer = ardia_ui::import::offered_engine(&settings, &notice.choice).unwrap();
+    assert!(offer.renamed);
+    let patch = offer.added.unwrap();
+    assert_eq!(
+        patch.get("customSearchEngines").unwrap()[1]["keyword"],
+        "foo.example-2"
+    );
+}
+
+#[test]
 fn an_offer_for_your_own_engine_keeps_its_address_in_case_it_is_deleted() {
     use ardia_ui::host_data::EngineChoice;
     let app = coordinator(|_| {});
