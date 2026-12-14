@@ -10,7 +10,8 @@ pub const INSTANCE_ENV: &str = "ARDIA_INSTANCE";
 pub const TAB_FREEZING_ENV: &str = "ARDIA_TAB_FREEZING";
 pub const TAB_FREEZING: &str = "InfiniteTabsFreezing";
 
-const DISABLED_FEATURES: &str = "MacAppCodeSignClone,DevToolsAcceptDebuggingConnections,AutofillAiWalletPrivatePasses,SettingsGlowupJourneys,AsyncLiveResize";
+pub const FROZEN_TAB_MEMORY_POLL: &str = "MemoryMeasurementInFreezingPolicy";
+const DISABLED_FEATURES: &str = "MacAppCodeSignClone,DevToolsAcceptDebuggingConnections,AutofillAiWalletPrivatePasses,SettingsGlowupJourneys,AsyncLiveResize,MemoryMeasurementInFreezingPolicy";
 const ENABLED_FEATURES: &str = "WebContentsDiscard,BrowserInitiatedAutomaticPictureInPicture,MacOcclusionForceShutoff,V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,\
 ImprovedStartupBestEffortDelay:StartupDelayStopOnLoadingTimedOut/true,CPUMeasurementInFreezingPolicy:freezing_visible_protection_time/0s";
 pub const UNFOCUSED_FULL_SCREEN_REFUSAL: &str = "SuppressFullscreenFromUnfocusedView";
@@ -969,90 +970,6 @@ mod tests {
     }
 
     #[test]
-    fn background_tabs_freeze_unless_tab_freezing_is_off() {
-        let installed = LaunchOptions::new("/Users/x/Library/Application Support/Ardia/Chromium");
-        assert!(installed.tab_freezing);
-        let args = installed.to_args();
-        assert!(
-            enabled_features(&args).contains(&TAB_FREEZING.to_owned()),
-            "{args:?}"
-        );
-        assert!(
-            !disabled_features(&args).contains(&TAB_FREEZING.to_owned()),
-            "{args:?}"
-        );
-        let mut off = installed;
-        off.tab_freezing = false;
-        let args = off.to_args();
-        assert!(
-            disabled_features(&args).contains(&TAB_FREEZING.to_owned()),
-            "{args:?}"
-        );
-        assert!(
-            !enabled_features(&args).contains(&TAB_FREEZING.to_owned()),
-            "{args:?}"
-        );
-        assert!(
-            enabled_features(&args)
-                .iter()
-                .any(|entry| feature_name(entry) == "CPUMeasurementInFreezingPolicy"),
-            "{args:?}"
-        );
-    }
-
-    #[test]
-    fn only_off_turns_tab_freezing_off() {
-        for kept in [
-            None,
-            Some(""),
-            Some("on"),
-            Some("1"),
-            Some("0"),
-            Some("offline"),
-        ] {
-            assert!(tab_freezing_from(kept), "{kept:?}");
-        }
-        for off in ["off", "OFF", " off\n"] {
-            assert!(!tab_freezing_from(Some(off)), "{off:?}");
-        }
-    }
-
-    #[test]
-    fn a_test_switch_disabling_tab_freezing_still_wins() {
-        let mut options = hidden_test_launch();
-        options.passthrough = strings(&["--disable-features=InfiniteTabsFreezing"]);
-        let args = options.to_args();
-        assert!(
-            disabled_features(&args).contains(&TAB_FREEZING.to_owned()),
-            "{args:?}"
-        );
-        assert!(
-            !enabled_features(&args).contains(&TAB_FREEZING.to_owned()),
-            "{args:?}"
-        );
-    }
-
-    #[test]
-    fn web_pages_keep_v8s_memory_reducer_unless_a_switch_asks() {
-        let js_flags = |args: &[String]| -> Vec<String> {
-            args.iter()
-                .filter(|arg| arg.starts_with("--js-flags"))
-                .cloned()
-                .collect()
-        };
-        let defaults = "--js-flags=--memory-reducer-gc-count=1 --no-memory-reducer-for-small-heaps";
-        for options in [LaunchOptions::new("/tmp/x"), hidden_test_launch()] {
-            assert_eq!(js_flags(&options.to_args()), strings(&[defaults]));
-        }
-        let mut asked = LaunchOptions::new("/tmp/x");
-        asked.extra_switches = strings(&["--js-flags=--no-memory-reducer"]);
-        assert_eq!(
-            js_flags(&asked.to_args()),
-            vec![format!("{defaults} --no-memory-reducer")]
-        );
-    }
-
-    #[test]
     fn installed_launch_ignores_debugging_and_passthrough() {
         let mut options = LaunchOptions::new("/Users/x/Library/Application Support/Ardia/Chromium");
         options.remote_debugging_port = Some(9222);
@@ -1090,4 +1007,6 @@ mod tests {
             "{args:?}"
         );
     }
+
+    mod freezing;
 }
