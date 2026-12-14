@@ -190,6 +190,19 @@ void Commands() {
   assert(seek && seek->action == LinuxMediaAction::kSeekBy && seek->seconds == -15);
   auto to = ParseLinuxMediaCommand(Args("seekTo", 30));
   assert(to && to->seconds == 30);
+  auto rate = ParseLinuxMediaCommand(Args("rate", 1.5));
+  assert(rate && rate->action == LinuxMediaAction::kRate && rate->seconds == 1.5);
+  assert(ParseLinuxMediaCommand(Args("rate", 0.0625))->seconds == 0.0625);
+  assert(ParseLinuxMediaCommand(Args("rate", 16))->seconds == 16.0);
+  assert(!ParseLinuxMediaCommand(Args("rate")));
+  assert(!ParseLinuxMediaCommand(Args("rate", base::Value())));
+  assert(!ParseLinuxMediaCommand(Args("rate", "2")));
+  assert(!ParseLinuxMediaCommand(Args("rate", 0.0)) && !ParseLinuxMediaCommand(Args("rate", -1.0)));
+  assert(!ParseLinuxMediaCommand(Args("rate", 0.0624)) && !ParseLinuxMediaCommand(Args("rate", 16.01)));
+  assert(!ParseLinuxMediaCommand(Args("rate", 17.0)));
+  assert(!ParseLinuxMediaCommand(Args("rate", std::numeric_limits<double>::quiet_NaN())));
+  assert(!ParseLinuxMediaCommand(Args("rate", std::numeric_limits<double>::infinity())));
+  assert(!ParseLinuxMediaCommand(Args("rate", 1.5, 2.0)));
   assert(!ParseLinuxMediaCommand(Args()) && !ParseLinuxMediaCommand(Args("seekBy")) && !ParseLinuxMediaCommand(Args("seekTo", -1.0)));
   assert(!ParseLinuxMediaCommand(Args("seekBy", std::numeric_limits<double>::quiet_NaN())) && !ParseLinuxMediaCommand(Args("seekBy", 1e12)));
   assert(!ParseLinuxMediaCommand(Args("rewind")) && !ParseLinuxMediaCommand(Args(1)) && !ParseLinuxMediaCommand(Args("play", "x")));
@@ -201,6 +214,8 @@ void Commands() {
   assert(call.operation == LinuxSessionOperation::kSeek && call.seconds == -15);
   assert(ResolveLinuxMediaCommand(*to, false).operation == LinuxSessionOperation::kSeekTo);
   assert(ResolveLinuxMediaCommand({LinuxMediaAction::kStop}, true).operation == LinuxSessionOperation::kStop);
+  auto rate_call = ResolveLinuxMediaCommand(*rate, true);
+  assert(rate_call.operation == LinuxSessionOperation::kRate && rate_call.seconds == 1.5);
 }
 
 void PictureInPicture() {

@@ -9,10 +9,12 @@
 
 #include "ardia/desktop/ac_desktop_engine_api.h"
 #include "ardia/desktop/ac_desktop_host_core.h"
+#include "ardia/desktop/ac_desktop_media_policy.h"
 #include "ardia/desktop/ac_desktop_sleep_core.h"
 #include "ardia/desktop/ac_desktop_tab_observer.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/json/json_writer.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
@@ -25,8 +27,10 @@
 #include "chrome/browser/resource_coordinator/lifecycle_unit_state.mojom.h"
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
 #include "chrome/browser/ui/browser.h"
+#include "chrome/common/chrome_isolated_world_ids.h"
 #include "components/zoom/zoom_controller.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/page.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
@@ -265,6 +269,16 @@ bool DispatchDesktopTabCall(content::WebContents* contents,
                              hooks.evaluate_requires_live_frame);
     return true;
   }
+  if (method == "mediaCommand") {
+    if (hooks.media_command) {
+      hooks.media_command.Run(contents, args, std::move(reply));
+      return true;
+    }
+    RunDesktopMediaCommand(contents, StringArg(args, "action"),
+                           args.FindDouble("seconds"));
+    ReplyOk(reply);
+    return true;
+  }
   return false;
 }
 
@@ -356,6 +370,44 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
     return true;
   }
   return false;
+}
+
+void RunDesktopMediaCommand(content::WebContents* contents,
+                            std::string_view action,
+                            std::optional<double> seconds) {
+  if (!contents || action.empty()) {
+    return;
+  }
+  if (action == "rate" &&
+      (!seconds || !desktop_media::IsValidPlaybackRate(*seconds))) {
+    return;
+  }
+  base::DictValue command;
+  command.Set("action", action);
+  command.Set("seconds",
+              seconds && std::isfinite(*seconds) ? *seconds : 0.0);
+  const std::optional<std::string> json = base::WriteJson(command);
+  if (!json) {
+    return;
+  }
+  content::RenderFrameHost* main = contents->GetPrimaryMainFrame();
+  if (!main) {
+    return;
+  }
+  const std::u16string script =
+      base::UTF8ToUTF16(desktop_media::MediaCommandScript(*json));
+  main->ForEachRenderFrameHost([&script](content::RenderFrameHost* frame) {
+    if (!frame->GetPage().IsPrimary() || !frame->IsRenderFrameLive() ||
+        !frame->IsActive()) {
+      return;
+    }
+    const GURL& url = frame->GetLastCommittedURL();
+    if (!url.SchemeIsHTTPOrHTTPS() && !url.SchemeIsFile()) {
+      return;
+    }
+    frame->ExecuteJavaScriptInIsolatedWorld(
+        script, base::NullCallback(), ISOLATED_WORLD_ID_CHROME_INTERNAL);
+  });
 }
 
 }

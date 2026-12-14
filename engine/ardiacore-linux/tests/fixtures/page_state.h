@@ -226,7 +226,7 @@ struct VisibleSecurityState {
 }
 namespace content {
 class WebContents;
-class RenderFrameHost;
+struct RenderFrameHost;
 struct RenderProcessHost {
   int id=1; bool alive=true; int shutdown=-1;
   int GetDeprecatedID() const { return id; }

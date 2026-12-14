@@ -2380,6 +2380,24 @@ fn log_failure(verb: &str) -> impl FnOnce(EngineResult<Value>) + Send + 'static 
     }
 }
 
+fn media_command_args(json: &str) -> Option<Value> {
+    let payload: Value = serde_json::from_str(json).ok()?;
+    let action = payload.get("action")?.as_str()?;
+    if action.is_empty() {
+        return None;
+    }
+    let mut args = serde_json::Map::new();
+    args.insert("action".into(), json!(action));
+    if let Some(seconds) = payload
+        .get("seconds")
+        .and_then(Value::as_f64)
+        .filter(|value| value.is_finite())
+    {
+        args.insert("seconds".into(), json!(seconds));
+    }
+    Some(Value::Object(args))
+}
+
 fn tab_method(command: &TabCommand) -> Option<(&'static str, Value)> {
     Some(match command {
         TabCommand::LoadUrl {
@@ -2402,6 +2420,11 @@ fn tab_method(command: &TabCommand) -> Option<(&'static str, Value)> {
         TabCommand::ZoomStep { direction } => ("zoomStep", json!({ "direction": direction })),
         TabCommand::ExecuteJavaScript { code, frame: None } => {
             ("executeJavaScript", json!({ "code": code }))
+        }
+        TabCommand::CallPage { kind, json } | TabCommand::CallFrame { kind, json, .. }
+            if kind == "media" =>
+        {
+            ("mediaCommand", media_command_args(json)?)
         }
         TabCommand::ShowDevTools => ("showDevTools", json!({})),
         TabCommand::ShowDevToolsPanel { panel } => ("showDevTools", json!({ "panel": panel })),
@@ -7331,5 +7354,38 @@ mod tests {
                 "expected BadArgument for {invalid:?}"
             );
         }
+    }
+
+    #[test]
+    fn media_page_calls_route_to_desktop_media_command() {
+        assert_eq!(
+            tab_method(&TabCommand::CallPage {
+                kind: "media".into(),
+                json: r#"{"action":"rate","seconds":1.5}"#.into(),
+            }),
+            Some(("mediaCommand", json!({ "action": "rate", "seconds": 1.5 })))
+        );
+        assert_eq!(
+            tab_method(&TabCommand::CallFrame {
+                frame: "1:2".into(),
+                kind: "media".into(),
+                json: r#"{"action":"rate","seconds":2}"#.into(),
+            }),
+            Some(("mediaCommand", json!({ "action": "rate", "seconds": 2.0 })))
+        );
+        assert_eq!(
+            tab_method(&TabCommand::CallPage {
+                kind: "media".into(),
+                json: r#"{"action":"rate","seconds":null}"#.into(),
+            }),
+            Some(("mediaCommand", json!({ "action": "rate" })))
+        );
+        assert_eq!(
+            tab_method(&TabCommand::CallPage {
+                kind: "theme".into(),
+                json: "{}".into(),
+            }),
+            None
+        );
     }
 }

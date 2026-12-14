@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "ardia/core/ac_launch_switches.h"
+#include "ardia/desktop/ac_desktop_media_policy.h"
 #include "ardia/desktop/ac_desktop_tab_calls.h"
 #include "ardia/win/ac_calls.h"
 #include "ardia/win/autoplay.h"
@@ -103,40 +104,6 @@ constexpr char kEvaluationStart[] =
 constexpr char kEvaluationEnd[] =
     "\n})((kind, json) => {if (kind === 'result') "
     "resolve(typeof json === 'string' ? json : 'null');});})";
-
-constexpr char kMediaCommandStart[] =
-    "((command) => {"
-    "const all = [];"
-    "const collect = (doc) => {"
-    "all.push(...doc.querySelectorAll('video,audio'));"
-    "for (const frame of doc.querySelectorAll('iframe')) {"
-    "try { if (frame.contentDocument) collect(frame.contentDocument); }"
-    " catch (e) {}"
-    "}"
-    "};"
-    "collect(document);"
-    "const playing = (m) => !m.paused && !m.ended;"
-    "const playable = (m) => m.currentSrc || m.srcObject || m.src || "
-    "m.querySelector('source[src]');"
-    "const el = all.find(playing) || all.find(playable) || null;"
-    "if (!el) return;"
-    "const seconds = Number(command.seconds) || 0;"
-    "switch (command.action) {"
-    "case 'play': el.play(); break;"
-    "case 'pause': case 'stop': el.pause(); break;"
-    "case 'toggle':"
-    "if (navigator.mediaSession?.playbackState === 'playing' || !el.paused)"
-    " el.pause(); else el.play();"
-    "break;"
-    "case 'seekBy':"
-    "el.currentTime = Math.max(0, Math.min(el.duration || Infinity, "
-    "el.currentTime + seconds));"
-    "break;"
-    "case 'seekTo': el.currentTime = seconds; break;"
-    "}"
-    "})(";
-
-constexpr char kMediaCommandEnd[] = ")";
 
 using ardia::CallDevTools;
 using ardia::ExecuteChromeCommand;
@@ -268,11 +235,17 @@ void MediaCommand(content::WebContents* contents,
                   Reply reply) {
   ThawHiddenPage(contents);
   const std::string action = Text(args, "action");
+  const std::optional<double> seconds = args.FindDouble("seconds");
+  if (action == "rate" &&
+      (!seconds || !ardia::desktop_media::IsValidPlaybackRate(*seconds))) {
+    std::move(reply).Run(Ok());
+    return;
+  }
   base::DictValue command;
   command.Set("action", action);
-  command.Set("seconds", args.FindDouble("seconds").value_or(0));
+  command.Set("seconds", seconds && std::isfinite(*seconds) ? *seconds : 0.0);
   if (std::optional<std::string> json = base::WriteJson(command)) {
-    RunMediaCommand(contents, kMediaCommandStart + *json + kMediaCommandEnd);
+    RunMediaCommand(contents, ardia::desktop_media::MediaCommandScript(*json));
   }
   std::move(reply).Run(Ok());
 }
@@ -720,7 +693,6 @@ struct NamedMethod {
 constexpr NamedMethod kMethods[] = {
     {"print", &Print},
     {"runPageCommand", &RunNamedPageCommand},
-    {"mediaCommand", &MediaCommand},
     {"clearSiteData", &ClearSiteData},
     {"pageCookies", &PageCookies},
     {"insertText", &InsertTextForTest},
@@ -778,6 +750,11 @@ bool CallTabMethod(content::WebContents* contents,
          ardia::desktop::DesktopTabCallReply callback) {
         Discard(tab, call_args, DictReplyFor(std::move(callback)));
       });
+  hooks.media_command = base::BindRepeating(
+      [](content::WebContents* tab, const base::DictValue& call_args,
+         ardia::desktop::DesktopTabCallReply callback) {
+        MediaCommand(tab, call_args, DictReplyFor(std::move(callback)));
+      });
   hooks.execute_extension_action = base::BindRepeating(
       [](content::WebContents* tab, const base::DictValue& call_args,
          ardia::desktop::DesktopTabCallReply callback) {
@@ -814,7 +791,7 @@ bool CallTabMethod(content::WebContents* contents,
                        contents, method, args, done, hooks)) {
     return true;
   }
-  if (method == "setFrozen") {
+  if (method == "setFrozen" || method == "mediaCommand") {
     TabEvents::Attach(contents);
   }
   if (ardia::desktop::DispatchDesktopTabCall(contents, method, args, done,

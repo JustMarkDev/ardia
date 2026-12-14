@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -25,7 +26,8 @@ class MediaPolicyTests(unittest.TestCase):
                 header.parent.mkdir(parents=True, exist_ok=True)
                 header.write_text(f'#include "{FIXTURE}"\n')
         cls.binary = directory / 'media-policy'
-        subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-no-pie', '-I', str(directory), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(ROOT / 'tests'), *map(str, FILES), str(ROOT / 'tests/media_policy_test.cc'), '-o', str(cls.binary)], check=True, text=True, timeout=120)
+        pie = ['-no-pie'] if sys.platform.startswith('linux') else []
+        subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer', *pie, '-I', str(directory), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(ROOT / 'tests'), *map(str, FILES), str(ROOT / 'tests/media_policy_test.cc'), '-o', str(cls.binary)], check=True, text=True, timeout=120)
 
     @classmethod
     def tearDownClass(cls):
@@ -52,6 +54,11 @@ class MediaPolicyTests(unittest.TestCase):
 
     def test_media_commands_validate_and_resolve_against_playback(self):
         self.run_case('commands')
+
+    def test_linux_page_media_routes_rate_commands_to_desktop_media_runner(self):
+        page_media = (SOURCE / 'ardia/linux/ac_linux_page_media.cc').read_text()
+        self.assertIn('command->action == LinuxMediaAction::kRate', page_media)
+        self.assertIn('ardia::desktop::RunDesktopMediaCommand(web_contents(), "rate", command->seconds);', page_media)
 
     def test_picture_in_picture_press_and_route(self):
         self.run_case('pip')

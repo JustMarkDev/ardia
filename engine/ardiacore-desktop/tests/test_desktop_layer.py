@@ -1332,5 +1332,48 @@ class TabRevealTests(unittest.TestCase):
 
 
 
+MEDIA_POLICY_PROGRAM = r"""
+#include <cassert>
+#include <limits>
+#include <string>
+
+#include "ardia/desktop/ac_desktop_media_policy.h"
+
+namespace media = ardia::desktop_media;
+
+int main() {
+  assert(media::IsValidPlaybackRate(0.0625));
+  assert(media::IsValidPlaybackRate(1.0));
+  assert(media::IsValidPlaybackRate(1.5));
+  assert(media::IsValidPlaybackRate(16.0));
+  assert(!media::IsValidPlaybackRate(0.0));
+  assert(!media::IsValidPlaybackRate(-1.0));
+  assert(!media::IsValidPlaybackRate(0.0624));
+  assert(!media::IsValidPlaybackRate(16.01));
+  assert(!media::IsValidPlaybackRate(std::numeric_limits<double>::quiet_NaN()));
+  assert(!media::IsValidPlaybackRate(std::numeric_limits<double>::infinity()));
+  const std::string script = media::MediaCommandScript("{\"action\":\"rate\",\"seconds\":1.5}");
+  assert(script.find("case 'rate':") != std::string::npos);
+  assert(script.find("{\"action\":\"rate\",\"seconds\":1.5})") != std::string::npos);
+  return 0;
+}
+"""
+
+
+@unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+class MediaPolicyTests(unittest.TestCase):
+    def test_playback_rate_bounds_and_script_builder(self):
+        compiler = os.environ.get('CXX', 'c++')
+        with tempfile.TemporaryDirectory(prefix='ardia-desktop-media-') as scratch:
+            unit = pathlib.Path(scratch, 'media_policy_test.cc')
+            unit.write_text(MEDIA_POLICY_PROGRAM)
+            binary = pathlib.Path(scratch, 'media_policy_test')
+            built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(SOURCE), str(unit),
+                                    '-o', str(binary)], capture_output=True, text=True, timeout=120)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+
+
 if __name__ == '__main__':
     unittest.main()
