@@ -2795,20 +2795,7 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
     }
 
     fn load_profile(&self, directory_name: &str) -> Reply<EngineProfileId> {
-        let bad = directory_name.is_empty()
-            || directory_name == "."
-            || directory_name == ".."
-            || directory_name.contains(['/', '\\', '\0']);
-        if bad {
-            return Reply::err(EngineError::bad_argument(
-                "a profile is a folder name inside the data folder",
-            ));
-        }
-        let mut state = self.shared.state.lock();
-        if !state.started {
-            return Reply::err(EngineError::NotStarted);
-        }
-        Reply::ok(state.profile_named(wire_profile_name(directory_name)))
+        self.load_profile_op(directory_name)
     }
 
     fn profile_info(&self, profile: EngineProfileId) -> EngineResult<ProfileInfo> {

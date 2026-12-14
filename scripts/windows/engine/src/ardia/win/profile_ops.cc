@@ -4,6 +4,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "ardia/desktop/ac_desktop_engine_api.h"
@@ -61,11 +62,16 @@ std::optional<base::FilePath> BundledExtensionsFolder() {
       launcher.DirName().Append(L"Resources").Append(L"Extensions"));
 }
 
+bool SupportedProfileOp(std::string_view op) {
+  return op == "loadComponentExtension" || op == "load" || op == "info" ||
+         op == "setFlag" || op == "warmSpareRenderer" || op == "fetchIcon";
+}
+
 }
 
 void RunProfileOp(base::DictValue args, Reply reply) {
   const std::string* op = args.FindString("op");
-  if (!op || *op != "loadComponentExtension") {
+  if (!op || !SupportedProfileOp(*op)) {
     std::move(reply).Run(ardia::desktop::ErrorDict("unsupported"));
     return;
   }

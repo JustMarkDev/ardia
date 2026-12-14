@@ -1332,6 +1332,551 @@ class TabRevealTests(unittest.TestCase):
             self.build_and_run(scratch, 'tab_reveal_test_sanitized', sanitize)
 
 
+class DesktopProfileOpsTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_profile_info_set_flag_warm_spare_load_and_fetch_icon_policy(self):
+        source = (DESKTOP / 'ac_desktop_profile_ops.cc').read_text()
+        helpers = source[source.index('bool BoolPref('):source.index('constexpr base::TimeDelta kIconFetchTimeout')]
+        icon_helpers = source[source.index('base::DictValue NoIconDict('):source.index('class DesktopIconFetch')]
+        dispatch = source[source.index('void DispatchDesktopProfileOp('):source.index('  if (op == "clearBrowsingData"')]
+        program = r"""
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstdint>
+#include <functional>
+#include <limits>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#define FROM_HERE 0
+
+namespace base {
+struct FilePath {
+  std::string value;
+  FilePath() = default;
+  explicit FilePath(std::string v) : value(std::move(v)) {}
+  FilePath BaseName() const {
+    const size_t slash = value.find_last_of('/');
+    return FilePath(slash == std::string::npos ? value : value.substr(slash + 1));
+  }
+  bool operator==(const FilePath& other) const = default;
+  bool operator<(const FilePath& other) const { return value < other.value; }
+};
+
+struct Value {
+  std::variant<std::monostate, bool, int, double, std::string> data;
+  Value() = default;
+  explicit Value(bool v) : data(v) {}
+  explicit Value(int v) : data(v) {}
+  explicit Value(double v) : data(v) {}
+  explicit Value(std::string v) : data(std::move(v)) {}
+  bool is_bool() const { return std::holds_alternative<bool>(data); }
+  bool GetBool() const { return std::get<bool>(data); }
+};
+
+class DictValue {
+ public:
+  void Set(std::string_view key, bool v) { entries_[std::string(key)] = Value(v); }
+  void Set(std::string_view key, int v) { entries_[std::string(key)] = Value(v); }
+  void Set(std::string_view key, double v) { entries_[std::string(key)] = Value(v); }
+  void Set(std::string_view key, std::string v) { entries_[std::string(key)] = Value(std::move(v)); }
+  void Set(std::string_view key, std::string_view v) { entries_[std::string(key)] = Value(std::string(v)); }
+  void Set(std::string_view key, const char* v) { entries_[std::string(key)] = Value(std::string(v)); }
+  const std::string* FindString(std::string_view key) const {
+    auto it = entries_.find(std::string(key));
+    return it != entries_.end() && std::holds_alternative<std::string>(it->second.data)
+               ? &std::get<std::string>(it->second.data)
+               : nullptr;
+  }
+  std::optional<bool> FindBool(std::string_view key) const {
+    auto it = entries_.find(std::string(key));
+    return it != entries_.end() && std::holds_alternative<bool>(it->second.data)
+               ? std::optional<bool>(std::get<bool>(it->second.data))
+               : std::nullopt;
+  }
+  std::optional<int> FindInt(std::string_view key) const {
+    auto it = entries_.find(std::string(key));
+    return it != entries_.end() && std::holds_alternative<int>(it->second.data)
+               ? std::optional<int>(std::get<int>(it->second.data))
+               : std::nullopt;
+  }
+  std::optional<double> FindDouble(std::string_view key) const {
+    auto it = entries_.find(std::string(key));
+    if (it == entries_.end()) return std::nullopt;
+    if (std::holds_alternative<double>(it->second.data)) return std::get<double>(it->second.data);
+    if (std::holds_alternative<int>(it->second.data)) return static_cast<double>(std::get<int>(it->second.data));
+    return std::nullopt;
+  }
+  size_t size() const { return entries_.size(); }
+ private:
+  std::map<std::string, Value> entries_;
+};
+
+template <typename Signature>
+class OnceCallback;
+template <typename R, typename... Args>
+class OnceCallback<R(Args...)> {
+ public:
+  OnceCallback() = default;
+  template <typename Fn>
+  OnceCallback(Fn fn)
+      : fn_([box = std::make_shared<std::decay_t<Fn>>(std::move(fn))](Args... args) {
+          return (*box)(std::forward<Args>(args)...);
+        }) {}
+  explicit operator bool() const { return static_cast<bool>(fn_); }
+  R Run(Args... args) && { return fn_(std::forward<Args>(args)...); }
+ private:
+  std::function<R(Args...)> fn_;
+};
+
+template <typename Signature>
+class RepeatingCallback;
+template <typename R, typename... Args>
+class RepeatingCallback<R(Args...)> {
+ public:
+  RepeatingCallback() = default;
+  template <typename Fn>
+  RepeatingCallback(Fn fn) : fn_(std::move(fn)) {}
+  explicit operator bool() const { return static_cast<bool>(fn_); }
+  R Run(Args... args) const { return fn_(std::forward<Args>(args)...); }
+ private:
+  std::function<R(Args...)> fn_;
+};
+
+template <typename Fn, typename... Bound>
+auto BindOnce(Fn fn, Bound&&... bound) {
+  return [fn, tup = std::make_tuple(std::forward<Bound>(bound)...)](auto&&... call_args) mutable {
+    return std::apply(
+        [&](auto&&... b) { return fn(std::move(b)..., std::forward<decltype(call_args)>(call_args)...); },
+        std::move(tup));
+  };
+}
+}
+
+namespace ardia::desktop_paths {
+std::string Text(const base::FilePath& path) { return path.value; }
+}
+
+namespace password_manager::prefs {
+constexpr char kCredentialsEnableService[] = "credentials_enable_service";
+}
+
+namespace autofill::prefs {
+constexpr char kAutofillProfileEnabled[] = "autofill.profile_enabled";
+constexpr char kAutofillCreditCardEnabled[] = "autofill.credit_card_enabled";
+}
+
+class PrefService {
+ public:
+  struct Preference {
+    base::Value value;
+    const base::Value* GetValue() const { return &value; }
+  };
+  void RegisterBool(std::string name, bool value) { prefs_[std::move(name)] = Preference{base::Value(value)}; }
+  const Preference* FindPreference(const char* name) const {
+    auto it = prefs_.find(name);
+    return it == prefs_.end() ? nullptr : &it->second;
+  }
+  void SetBoolean(const char* name, bool value) {
+    auto it = prefs_.find(name);
+    if (it != prefs_.end()) it->second.value = base::Value(value);
+  }
+  int preload_state = 0;
+ private:
+  std::map<std::string, Preference> prefs_;
+};
+
+namespace prefetch {
+enum class PreloadPagesState { kNoPreloading = 0, kStandardPreloading = 1 };
+PreloadPagesState GetPreloadPagesState(const PrefService& prefs) {
+  return prefs.preload_state == 0 ? PreloadPagesState::kNoPreloading : PreloadPagesState::kStandardPreloading;
+}
+void SetPreloadPagesState(PrefService* prefs, PreloadPagesState state) {
+  prefs->preload_state = state == PreloadPagesState::kStandardPreloading ? 1 : 0;
+}
+}
+
+struct Profile {
+  base::FilePath path;
+  bool off_the_record = false;
+  bool shutdown_started = false;
+  PrefService prefs;
+  Profile* otr = nullptr;
+  base::FilePath GetPath() const { return path; }
+  base::FilePath GetBaseName() const { return path.BaseName(); }
+  bool IsOffTheRecord() const { return off_the_record; }
+  bool ShutdownStarted() const { return shutdown_started; }
+  PrefService* GetPrefs() { return &prefs; }
+  Profile* GetPrimaryOTRProfile(bool) { return otr; }
+};
+
+struct ProfileManager {
+  std::map<base::FilePath, Profile*> loaded;
+  Profile* GetProfileByPath(const base::FilePath& path) const {
+    auto it = loaded.find(path);
+    return it == loaded.end() ? nullptr : it->second;
+  }
+};
+
+struct BrowserProcess {
+  ProfileManager* manager = nullptr;
+  ProfileManager* profile_manager() { return manager; }
+};
+BrowserProcess* g_browser_process = nullptr;
+
+namespace content {
+struct SpareRenderProcessHostManager {
+  std::vector<Profile*> warmed;
+  static SpareRenderProcessHostManager& Get() {
+    static SpareRenderProcessHostManager instance;
+    return instance;
+  }
+  void WarmupSpare(Profile* profile) { warmed.push_back(profile); }
+};
+}
+
+namespace network::SimpleURLLoader {
+constexpr size_t kMaxBoundedStringDownloadSize = 1024 * 1024;
+}
+
+struct GURL {
+  std::string spec;
+  explicit GURL(std::string s) : spec(std::move(s)) {}
+  bool SchemeIsHTTPOrHTTPS() const { return spec.starts_with("http://") || spec.starts_with("https://"); }
+};
+
+namespace blink {
+bool IsSupportedImageMimeType(std::string_view mime) { return mime == "image/avif"; }
+}
+
+namespace net {
+bool SniffMimeTypeFromLocalData(std::string_view body, std::string* out) {
+  if (body.starts_with("\x89PNG")) {
+    *out = "image/png";
+    return true;
+  }
+  return false;
+}
+}
+
+namespace ardia::desktop {
+
+using ProfileDirectoryFn = base::RepeatingCallback<std::optional<std::string>(std::string_view)>;
+using DesktopProfileCallback = base::OnceCallback<void(Profile*)>;
+using DesktopProfileOpReply = base::OnceCallback<void(base::DictValue)>;
+
+struct ParsedDesktopProfile {
+  std::string directory;
+  bool off_the_record = false;
+};
+
+struct DesktopProfileOpOptions {
+  ProfileDirectoryFn profile_directory;
+  base::RepeatingCallback<bool()> is_shutting_down;
+};
+
+struct DesktopPrivateSessions {
+  std::set<std::string> released;
+  std::set<Profile*> ending;
+  static DesktopPrivateSessions* Get() {
+    static DesktopPrivateSessions instance;
+    return &instance;
+  }
+  bool IsReleased(std::string_view name) const { return released.contains(std::string(name)); }
+  bool IsEnding(Profile* profile) const { return ending.contains(profile); }
+};
+
+base::DictValue OkDict() {
+  base::DictValue d;
+  d.Set("ok", true);
+  return d;
+}
+
+base::DictValue ErrorDict(std::string_view message) {
+  base::DictValue d;
+  d.Set("error", message);
+  return d;
+}
+
+std::string StringArg(const base::DictValue& args, std::string_view key) {
+  const std::string* value = args.FindString(key);
+  return value ? *value : std::string();
+}
+
+std::optional<ParsedDesktopProfile> ParseDesktopProfile(std::string_view name, ProfileDirectoryFn) {
+  if (name.find("..") != std::string_view::npos || name.find('/') != std::string_view::npos) {
+    return std::nullopt;
+  }
+  ParsedDesktopProfile parsed;
+  std::string_view original = name;
+  if (const size_t at = name.find('@'); at != std::string_view::npos) {
+    parsed.off_the_record = true;
+    original = name.substr(at + 1);
+  }
+  parsed.directory = (original.empty() || original == "Default") ? "Default" : "Profile " + std::string(original);
+  return parsed;
+}
+
+base::FilePath DesktopProfilePath(ProfileManager*, const ParsedDesktopProfile& parsed) {
+  return base::FilePath("/data/" + parsed.directory);
+}
+
+Profile* g_resolved_profile = nullptr;
+std::vector<std::string> g_resolve_calls;
+void ResolveDesktopProfile(std::string_view name,
+                           bool create_otr_if_needed,
+                           DesktopProfileCallback done,
+                           ProfileDirectoryFn = {}) {
+  assert(!create_otr_if_needed);
+  g_resolve_calls.emplace_back(name);
+  std::move(done).Run(g_resolved_profile);
+}
+
+std::vector<std::pair<std::string, size_t>> g_icon_fetches;
+void StartDesktopIconFetch(GURL target,
+                           size_t max_bytes,
+                           DesktopProfileOpReply done,
+                           base::RepeatingCallback<bool()>,
+                           Profile* profile) {
+  if (!profile) {
+    base::DictValue d;
+    d.Set("bytes", false);
+    std::move(done).Run(std::move(d));
+    return;
+  }
+  g_icon_fetches.emplace_back(target.spec, max_bytes);
+  base::DictValue d;
+  d.Set("bytes", true);
+  d.Set("data", "AQID");
+  std::move(done).Run(std::move(d));
+}
+
+constexpr uint64_t kMaxIconBytesArg = 1ULL << 40;
+
+""" + helpers + icon_helpers + dispatch + r"""
+  std::move(done).Run(ErrorDict("unsupported"));
+}
+
+}
+
+int main() {
+  using namespace ardia::desktop;
+  ProfileManager manager;
+  BrowserProcess process{&manager};
+  g_browser_process = &process;
+
+  Profile regular;
+  regular.path = base::FilePath("/data/Default");
+  regular.prefs.RegisterBool(password_manager::prefs::kCredentialsEnableService, true);
+  regular.prefs.RegisterBool(autofill::prefs::kAutofillProfileEnabled, true);
+  regular.prefs.RegisterBool(autofill::prefs::kAutofillCreditCardEnabled, false);
+  manager.loaded[regular.path] = &regular;
+
+  auto run = [](const base::DictValue& args) {
+    base::DictValue out;
+    bool called = false;
+    DispatchDesktopProfileOp(args, [&](base::DictValue reply) {
+      called = true;
+      out = std::move(reply);
+    }, {});
+    assert(called);
+    return out;
+  };
+
+  {
+    base::DictValue req;
+    req.Set("op", "info");
+    req.Set("profile", "");
+    const base::DictValue info = run(req);
+    assert(info.size() == 8);
+    assert(*info.FindString("name") == "Default");
+    assert(*info.FindString("path") == "/data/Default");
+    assert(info.FindBool("offTheRecord") == false);
+    assert(info.FindBool("destroyed") == false);
+    assert(info.FindBool("passwordsOffered") == true);
+    assert(info.FindBool("addressesAutofilled") == true);
+    assert(info.FindBool("cardsAutofilled") == false);
+    assert(info.FindBool("preloadPages") == false);
+  }
+
+  for (const auto& [flag, expect_on] : std::vector<std::pair<const char*, bool>>{
+           {"passwordsOffered", false},
+           {"addressesAutofilled", false},
+           {"cardsAutofilled", true},
+           {"preloadPages", true}}) {
+    base::DictValue set_req;
+    set_req.Set("op", "setFlag");
+    set_req.Set("profile", "");
+    set_req.Set("flag", flag);
+    set_req.Set("on", expect_on);
+    assert(run(set_req).FindBool("ok") == true);
+  }
+
+  {
+    base::DictValue req;
+    req.Set("op", "info");
+    req.Set("profile", "");
+    const base::DictValue info = run(req);
+    assert(info.FindBool("passwordsOffered") == false);
+    assert(info.FindBool("addressesAutofilled") == false);
+    assert(info.FindBool("cardsAutofilled") == true);
+    assert(info.FindBool("preloadPages") == true);
+  }
+
+  {
+    base::DictValue bad_flag;
+    bad_flag.Set("op", "setFlag");
+    bad_flag.Set("profile", "");
+    bad_flag.Set("flag", "unknownFlag");
+    bad_flag.Set("on", true);
+    assert(*run(bad_flag).FindString("error") == "bad arguments");
+
+    base::DictValue missing_on;
+    missing_on.Set("op", "setFlag");
+    missing_on.Set("profile", "");
+    missing_on.Set("flag", "passwordsOffered");
+    assert(*run(missing_on).FindString("error") == "bad arguments");
+
+    base::DictValue unloaded;
+    unloaded.Set("op", "info");
+    unloaded.Set("profile", "Work");
+    assert(*run(unloaded).FindString("error") == "profile not loaded");
+
+    base::DictValue bad_profile;
+    bad_profile.Set("op", "info");
+    bad_profile.Set("profile", "../escape");
+    assert(*run(bad_profile).FindString("error") == "bad arguments");
+  }
+
+  {
+    base::DictValue req;
+    req.Set("op", "info");
+    req.Set("profile", "private-1@");
+    const base::DictValue fresh = run(req);
+    assert(fresh.FindBool("offTheRecord") == true);
+    assert(fresh.FindBool("destroyed") == false);
+    assert(*fresh.FindString("path") == "/data/Default");
+
+    Profile otr;
+    otr.path = base::FilePath("/data/Default");
+    otr.off_the_record = true;
+    otr.prefs.RegisterBool(password_manager::prefs::kCredentialsEnableService, true);
+    regular.otr = &otr;
+    const base::DictValue live_otr = run(req);
+    assert(live_otr.FindBool("offTheRecord") == true);
+    assert(live_otr.FindBool("destroyed") == false);
+    assert(live_otr.FindBool("passwordsOffered") == true);
+
+    DesktopPrivateSessions::Get()->ending.insert(&otr);
+    assert(run(req).FindBool("destroyed") == true);
+    DesktopPrivateSessions::Get()->ending.clear();
+    DesktopPrivateSessions::Get()->released.insert("private-1@");
+    assert(run(req).FindBool("destroyed") == true);
+    DesktopPrivateSessions::Get()->released.clear();
+    regular.otr = nullptr;
+  }
+
+  {
+    base::DictValue warm;
+    warm.Set("op", "warmSpareRenderer");
+    warm.Set("profile", "");
+    assert(run(warm).FindBool("ok") == true);
+    assert(content::SpareRenderProcessHostManager::Get().warmed.size() == 1);
+    assert(content::SpareRenderProcessHostManager::Get().warmed[0] == &regular);
+
+    regular.shutdown_started = true;
+    assert(*run(warm).FindString("error") == "profile not loaded");
+    regular.shutdown_started = false;
+  }
+
+  {
+    g_resolved_profile = &regular;
+    base::DictValue load;
+    load.Set("op", "load");
+    load.Set("profile", "Work");
+    assert(run(load).FindBool("ok") == true);
+    assert(g_resolve_calls.back() == "Work");
+
+    base::DictValue load_private;
+    load_private.Set("op", "load");
+    load_private.Set("profile", "@Work");
+    assert(*run(load_private).FindString("error") == "bad arguments");
+  }
+
+  {
+    base::DictValue bad_bytes;
+    bad_bytes.Set("op", "fetchIcon");
+    bad_bytes.Set("profile", "");
+    bad_bytes.Set("url", "https://example.test/icon.png");
+    bad_bytes.Set("maxBytes", -1);
+    assert(*run(bad_bytes).FindString("error") == "bad arguments");
+
+    base::DictValue non_http;
+    non_http.Set("op", "fetchIcon");
+    non_http.Set("profile", "");
+    non_http.Set("url", "file:///etc/passwd");
+    non_http.Set("maxBytes", 1024);
+    assert(run(non_http).FindBool("bytes") == false);
+
+    base::DictValue zero_limit;
+    zero_limit.Set("op", "fetchIcon");
+    zero_limit.Set("profile", "");
+    zero_limit.Set("url", "https://example.test/icon.png");
+    zero_limit.Set("maxBytes", 0);
+    assert(run(zero_limit).FindBool("bytes") == false);
+
+    base::DictValue ok_icon;
+    ok_icon.Set("op", "fetchIcon");
+    ok_icon.Set("profile", "");
+    ok_icon.Set("url", "https://example.test/icon.png");
+    ok_icon.Set("maxBytes", 2 * 1024 * 1024);
+    const base::DictValue fetched = run(ok_icon);
+    assert(fetched.FindBool("bytes") == true);
+    assert(*fetched.FindString("data") == "AQID");
+    assert(g_icon_fetches.size() == 1);
+    assert(g_icon_fetches[0].second == network::SimpleURLLoader::kMaxBoundedStringDownloadSize);
+
+    assert(IsIconBody("<svg/>", "image/svg+xml"));
+    assert(IsIconBody(std::string_view("\x00\x00\x02\x00rest", 8), "application/octet-stream"));
+    assert(IsIconBody(std::string_view("\x89PNG\r\n", 6), "application/octet-stream"));
+    assert(IsIconBody(std::string_view("\x00\x00\x00\x10" "ftypavif\x00\x00\x00\x00", 16), "application/octet-stream"));
+    assert(!IsIconBody("<html>nope</html>", "text/html"));
+    assert(!IsIconBody("", "image/png"));
+  }
+  return 0;
+}
+"""
+        compiler = os.environ.get('CXX', 'c++')
+        with tempfile.TemporaryDirectory(prefix='ardia-desktop-profile-ops-') as scratch:
+            unit = pathlib.Path(scratch, 'profile_ops_test.cc')
+            unit.write_text(program)
+            binary = pathlib.Path(scratch, 'profile_ops_test')
+            built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', str(unit), '-o', str(binary)],
+                                   capture_output=True, text=True, timeout=120)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+
+    def test_windows_profile_ops_forwards_shared_ops_and_normalizes_profile_paths(self):
+        win_ops = (WIN / 'profile_ops.cc').read_text()
+        for op in ('loadComponentExtension', 'load', 'info', 'setFlag', 'warmSpareRenderer', 'fetchIcon'):
+            self.assertIn(f'op == "{op}"', win_ops)
+        self.assertIn('SupportedProfileOp(*op)', win_ops)
+        self.assertIn('ardia::desktop::DispatchDesktopProfileOp(', win_ops)
+        win_api = (WIN / 'api.cc').read_text()
+        self.assertIn('as_path.IsAbsolute()', win_api)
+        self.assertIn('NameOfProfilePath(as_path)', win_api)
+
 
 MEDIA_POLICY_PROGRAM = r"""
 #include <cassert>

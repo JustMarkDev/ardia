@@ -3194,12 +3194,13 @@
     {
       "id": "extension:windows-bundled-component",
       "source": "extension",
-      "guard": "Windows GPUI host: profile.op loadComponentExtension (profile_ops.cc, ac_desktop_profile_ops.cc) runs every file read on the thread pool (BundledComponentExtension): it loads a component extension only from a folder whose final path, after junctions and symlinks are resolved with GetFinalPathNameByHandleW (FinalPath), sits inside the final path of the launcher's Resources\\Extensions folder, compared case-insensitively with \\\\?\\ prefixes removed (InsideFolder); its manifest.json must resolve to a file directly in that folder (IsManifestOf), be at most 1 MiB, parse, and carry a \"key\" that ParsePEMKeyBytes reads and GenerateId turns into a valid extension id (ManifestWithUsableKey). Once the profile's extension system is ready (FinishLoadDesktopComponentExtension), the UI thread validates with Extension::Create(REQUIRE_KEY) and hands the parsed manifest to ComponentLoader::AddOrReplace(base::DictValue, root) (chromium-component-loader-parsed-manifest.patch, Linux and Windows), so Chromium never rereads manifest.json or reaches its CHECK on a missing or broken key. It never loads into a private profile or one shutting down, and any other op answers unsupported. profile_op_policy_test.cc unit-tests the containment and manifest rules",
+      "guard": "Windows GPUI host: profile.op loadComponentExtension (profile_ops.cc, ac_desktop_profile_ops.cc) runs every file read on the thread pool (BundledComponentExtension): it loads a component extension only from a folder whose final path, after junctions and symlinks are resolved with GetFinalPathNameByHandleW (FinalPath), sits inside the final path of the launcher's Resources\\Extensions folder, compared case-insensitively with \\\\?\\ prefixes removed (InsideFolder); its manifest.json must resolve to a file directly in that folder (IsManifestOf), be at most 1 MiB, parse, and carry a \"key\" that ParsePEMKeyBytes reads and GenerateId turns into a valid extension id (ManifestWithUsableKey). Once the profile's extension system is ready (FinishLoadDesktopComponentExtension), the UI thread validates with Extension::Create(REQUIRE_KEY) and hands the parsed manifest to ComponentLoader::AddOrReplace(base::DictValue, root) (chromium-component-loader-parsed-manifest.patch, Linux and Windows), so Chromium never rereads manifest.json or reaches its CHECK on a missing or broken key. It never loads into a private profile or one shutting down, and any op outside SupportedProfileOp answers unsupported. profile_op_policy_test.cc unit-tests the containment and manifest rules",
       "checks": [
         "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#BundledComponentExtension",
         "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#ManifestWithUsableKey",
         "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#FinishLoadDesktopComponentExtension",
         "scripts/windows/engine/src/ardia/win/profile_ops.cc#FinalPath",
+        "scripts/windows/engine/src/ardia/win/profile_ops.cc#SupportedProfileOp",
         "scripts/windows/engine/src/ardia/win/profile_op_policy.h#InsideFolder",
         "scripts/windows/engine/src/ardia/win/profile_op_policy.h#IsManifestOf",
         "scripts/windows/engine/tests/profile_op_policy_test.cc#TestContainment",
@@ -3943,6 +3944,20 @@
         "crates/ardia-app/src/system_probe/linux_login.rs#linux_set_open_at_login_in",
         "crates/ardia-app/src/system_probe/windows_login.rs#windows_run_command",
         "crates/ardia-app/src/system_probe/windows_login.rs#windows_run_value_matches"
+      ],
+      "detected": false
+    },
+    {
+      "id": "desktop:profile-ops-flags-and-icon-fetch",
+      "source": "page",
+      "guard": "Desktop GPUI profile.op (ac_desktop_profile_ops.cc, shared by Linux and Windows) validates profile directory names through ParseDesktopProfile before any lookup, restricts setFlag to IsKnownDesktopProfileFlag (passwordsOffered, addressesAutofilled, cardsAutofilled, preloadPages) with a boolean value, refuses off-the-record targets on load, and on fetchIcon validates maxBytes (OptionalMaxBytesArg, capped at SimpleURLLoader::kMaxBoundedStringDownloadSize), allows only HTTP/HTTPS URLs with CredentialsMode::kOmit, cancels on profile destruction via ProfileObserver, and sniffs image MIME types (IsIconBody) before returning base64 bytes. Windows EngineCall (api.cc) only normalizes absolute profile paths whose basename is Default or starts with Ardia ",
+      "checks": [
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#IsKnownDesktopProfileFlag",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#OptionalMaxBytesArg",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#IsIconBody",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#DispatchDesktopProfileOp",
+        "engine/ardiacore-desktop/tests/test_desktop_layer.py#test_profile_info_set_flag_warm_spare_load_and_fetch_icon_policy",
+        "scripts/windows/engine/src/ardia/win/api.cc#NameOfProfilePath"
       ],
       "detected": false
     }

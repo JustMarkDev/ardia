@@ -42,6 +42,49 @@ fn opened_tab(answer: &Value) -> Result<bool, String> {
     }
 }
 
+fn windows_profile_directory(wire_name: &str) -> String {
+    if wire_name.is_empty() {
+        return "Default".to_owned();
+    }
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut dir = String::from("Ardia ");
+    for byte in wire_name.bytes() {
+        if byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' {
+            dir.push(byte as char);
+        } else {
+            dir.push('_');
+            dir.push(HEX[(byte >> 4) as usize] as char);
+            dir.push(HEX[(byte & 0xf) as usize] as char);
+        }
+    }
+    dir
+}
+
+fn normalize_profile_info_path(
+    backend: EngineBackend,
+    wire_name: &str,
+    mut info: ProfileInfo,
+) -> ProfileInfo {
+    if info.off_the_record || wire_name.contains('@') {
+        info.path = wire_name.to_owned();
+        return info;
+    }
+    if backend != EngineBackend::Windows || info.path.is_empty() {
+        return info;
+    }
+    let expected_physical = windows_profile_directory(wire_name);
+    let logical = profile_folder(wire_name);
+    let last_sep = info.path.rfind(['/', '\\']);
+    let basename = last_sep.map_or(info.path.as_str(), |idx| &info.path[idx + 1..]);
+    if basename == expected_physical && basename != logical {
+        info.path = match last_sep {
+            Some(idx) => format!("{}{}", &info.path[..=idx], logical),
+            None => logical,
+        };
+    }
+    info
+}
+
 fn unsupported_as<R>(answer: EngineResult<R>, fallback: impl FnOnce() -> R) -> EngineResult<R> {
     match answer {
         Err(EngineError::Unsupported(_)) => Ok(fallback()),
@@ -156,8 +199,18 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         }
     }
 
+    fn supports_shared_profile_ops(&self) -> bool {
+        self.transport.speaks_v2() || self.transport.backend() == EngineBackend::Windows
+    }
+
     fn now(&self, verb: &str, target: Target) -> EngineResult<Value> {
         self.require_ops()?;
+        let (payload, window) = target?;
+        self.sync(verb, payload, window)
+    }
+
+    fn now_on_any_engine(&self, verb: &str, target: Target) -> EngineResult<Value> {
+        self.require_host("run that engine operation")?;
         let (payload, window) = target?;
         self.sync(verb, payload, window)
     }
@@ -304,8 +357,47 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         )
     }
 
+    pub(super) fn load_profile_op(&self, directory_name: &str) -> Reply<EngineProfileId> {
+        let bad = directory_name.is_empty()
+            || directory_name == "."
+            || directory_name == ".."
+            || directory_name.contains(['/', '\\', '\0']);
+        if bad {
+            return Reply::err(EngineError::bad_argument(
+                "a profile is a folder name inside the data folder",
+            ));
+        }
+        let wire = wire_profile_name(directory_name).to_owned();
+        if !self.shared.state.lock().started {
+            return Reply::err(EngineError::NotStarted);
+        }
+        if !self.transport.has_host_calls() || !self.supports_shared_profile_ops() {
+            return Reply::ok(self.shared.state.lock().profile_named(&wire));
+        }
+        let shared = Arc::downgrade(&self.shared);
+        let mut payload = op("load");
+        payload["profile"] = json!(&wire);
+        let prepared = self
+            .on_owner()
+            .and_then(|_| self.require_host("run that engine operation"))
+            .map(|_| (payload, 0));
+        self.send_later("profile.op", prepared, move |answer| match answer {
+            Ok(_) | Err(EngineError::Unsupported(_)) => {
+                let shared = shared.upgrade().ok_or(EngineError::NotStarted)?;
+                Ok(shared.state.lock().profile_named(&wire))
+            }
+            Err(error) => Err(error),
+        })
+    }
+
     pub(super) fn profile_info_op(&self, profile: EngineProfileId) -> EngineResult<ProfileInfo> {
-        let answer = self.now("profile.op", self.profile_target(profile, op("info")));
+        let wire_name = self.shared.state.lock().profile(profile)?.to_owned();
+        let target = self.profile_target(profile, op("info"));
+        let answer = if self.supports_shared_profile_ops() {
+            self.now_on_any_engine("profile.op", target)
+        } else {
+            self.now("profile.op", target)
+        };
         let local = || {
             let state = self.shared.state.lock();
             state.profile(profile).map(|name| ProfileInfo {
@@ -314,9 +406,15 @@ impl<T: DesktopTransport> DesktopEngine<T> {
                 ..ProfileInfo::default()
             })
         };
+        let backend = self.transport.backend();
         match answer {
-            Ok(answer) => typed("info", answer),
+            Ok(answer) => typed("info", answer)
+                .map(|info| normalize_profile_info_path(backend, &wire_name, info)),
             Err(EngineError::Unsupported(_)) => local(),
+            Err(error) if is_missing_profile_error(&error) => {
+                self.shared.state.lock().profiles.remove(&profile);
+                Err(EngineError::UnknownProfile(profile))
+            }
             Err(error) => Err(error),
         }
     }
@@ -326,11 +424,16 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         profile: EngineProfileId,
         command: ProfileCommand,
     ) -> EngineResult<()> {
-        self.now(
-            "profile.op",
-            self.profile_target(profile, payload_of(&command)?),
-        )
-        .map(|_| ())
+        let shared_op = matches!(
+            command,
+            ProfileCommand::SetFlag { .. } | ProfileCommand::WarmSpareRenderer
+        );
+        let target = self.profile_target(profile, payload_of(&command)?);
+        if shared_op && self.supports_shared_profile_ops() {
+            self.now_on_any_engine("profile.op", target).map(|_| ())
+        } else {
+            self.now("profile.op", target).map(|_| ())
+        }
     }
 
     pub(super) fn load_component_extension_op(
@@ -381,26 +484,28 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         let mut payload = op("fetchIcon");
         payload["url"] = json!(url);
         payload["maxBytes"] = json!(max_bytes);
-        self.later(
-            "profile.op",
-            self.profile_target(profile, payload),
-            move |answer| {
-                if !field::<bool>("fetchIcon", &answer, "bytes")? {
-                    return Ok(None);
-                }
-                let data: String = field("fetchIcon", &answer, "data")?;
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(data.as_bytes())
-                    .map_err(|e| EngineError::BadReply(format!("fetchIcon: {e}")))?;
-                if bytes.len() > max_bytes {
-                    return Err(EngineError::BadReply(format!(
-                        "fetchIcon sent {} bytes, over the {max_bytes} asked for",
-                        bytes.len()
-                    )));
-                }
-                Ok(Some(bytes))
-            },
-        )
+        let target = self.profile_target(profile, payload);
+        let decode = move |answer: Value| {
+            if !field::<bool>("fetchIcon", &answer, "bytes")? {
+                return Ok(None);
+            }
+            let data: String = field("fetchIcon", &answer, "data")?;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(data.as_bytes())
+                .map_err(|e| EngineError::BadReply(format!("fetchIcon: {e}")))?;
+            if bytes.len() > max_bytes {
+                return Err(EngineError::BadReply(format!(
+                    "fetchIcon sent {} bytes, over the {max_bytes} asked for",
+                    bytes.len()
+                )));
+            }
+            Ok(Some(bytes))
+        };
+        if self.supports_shared_profile_ops() {
+            self.later_on_any_engine("profile.op", target, decode)
+        } else {
+            self.later("profile.op", target, decode)
+        }
     }
 
     pub(super) fn window_op_command(
@@ -737,8 +842,8 @@ impl<T: DesktopTransport> DesktopEngine<T> {
 mod tests {
     use super::*;
 
-    #[derive(Default)]
     struct Host {
+        backend: EngineBackend,
         v2: bool,
         calls: Mutex<Vec<(String, Value, u64)>>,
         answers: Mutex<HashMap<String, Value>>,
@@ -749,6 +854,24 @@ mod tests {
         stopped: std::sync::atomic::AtomicBool,
         answers_later: Mutex<Vec<String>>,
         held: Mutex<Vec<(Done, Value)>>,
+    }
+
+    impl Default for Host {
+        fn default() -> Self {
+            Self {
+                backend: EngineBackend::Linux,
+                v2: false,
+                calls: Mutex::new(Vec::new()),
+                answers: Mutex::new(HashMap::new()),
+                attached: Mutex::new(Vec::new()),
+                detached: Mutex::new(Vec::new()),
+                sink: Mutex::new(None),
+                close_also: Mutex::new(None),
+                stopped: std::sync::atomic::AtomicBool::new(false),
+                answers_later: Mutex::new(Vec::new()),
+                held: Mutex::new(Vec::new()),
+            }
+        }
     }
 
     impl Host {
@@ -764,7 +887,7 @@ mod tests {
 
     impl DesktopTransport for Fake {
         fn backend(&self) -> EngineBackend {
-            EngineBackend::Linux
+            self.0.backend
         }
 
         fn has_host_calls(&self) -> bool {
@@ -880,7 +1003,12 @@ mod tests {
     const WINDOW: u64 = 0x5000;
 
     fn setup(v2: bool) -> Setup {
+        setup_backend(EngineBackend::Linux, v2)
+    }
+
+    fn setup_backend(backend: EngineBackend, v2: bool) -> Setup {
         let host = Arc::new(Host {
+            backend,
             v2,
             ..Host::default()
         });
@@ -1466,5 +1594,194 @@ mod tests {
                 .any(|(_, args, _)| args.to_string().contains("hunter2")),
             "the password never travels as a host verb"
         );
+    }
+
+    #[test]
+    fn shared_profile_ops_work_on_linux_v2_and_windows_v1() {
+        for (backend, v2) in [
+            (EngineBackend::Linux, true),
+            (EngineBackend::Windows, false),
+        ] {
+            let s = setup_backend(backend, v2);
+            answer(
+                &s.host,
+                "profile.op info",
+                json!({
+                    "name": "Profile Work",
+                    "path": "/data/Profile Work",
+                    "offTheRecord": false,
+                    "destroyed": false,
+                    "passwordsOffered": true,
+                    "addressesAutofilled": false,
+                    "cardsAutofilled": true,
+                    "preloadPages": true,
+                }),
+            );
+            let info = s.engine.profile_info(s.profile).unwrap();
+            assert_eq!(info.name, "Profile Work");
+            assert_eq!(info.path, "/data/Profile Work");
+            assert!(info.passwords_offered);
+            assert!(!info.addresses_autofilled);
+            assert!(info.cards_autofilled);
+            assert!(info.preload_pages);
+            assert_eq!(
+                last(&s.host),
+                (
+                    "profile.op".into(),
+                    json!({ "op": "info", "profile": "Work" }),
+                    0
+                )
+            );
+            for (flag, wire, on) in [
+                (ProfileFlag::PasswordsOffered, "passwordsOffered", false),
+                (
+                    ProfileFlag::AddressesAutofilled,
+                    "addressesAutofilled",
+                    true,
+                ),
+                (ProfileFlag::CardsAutofilled, "cardsAutofilled", false),
+                (ProfileFlag::PreloadPages, "preloadPages", true),
+            ] {
+                s.engine.set_profile_flag(s.profile, flag, on).unwrap();
+                assert_eq!(
+                    last(&s.host),
+                    (
+                        "profile.op".into(),
+                        json!({ "op": "setFlag", "flag": wire, "on": on, "profile": "Work" }),
+                        0
+                    )
+                );
+            }
+            s.engine
+                .profile_command(s.profile, ProfileCommand::WarmSpareRenderer)
+                .unwrap();
+            assert_eq!(
+                last(&s.host),
+                (
+                    "profile.op".into(),
+                    json!({ "op": "warmSpareRenderer", "profile": "Work" }),
+                    0
+                )
+            );
+            answer(
+                &s.host,
+                "profile.op fetchIcon",
+                json!({ "bytes": true, "data": "AQID" }),
+            );
+            assert_eq!(
+                s.engine
+                    .fetch_icon(s.profile, "https://a.test/i.png", 8)
+                    .block()
+                    .unwrap(),
+                Some(vec![1, 2, 3])
+            );
+            let second = s.engine.load_profile("Profile Second").block().unwrap();
+            assert_eq!(
+                last(&s.host),
+                (
+                    "profile.op".into(),
+                    json!({ "op": "load", "profile": "Second" }),
+                    0
+                )
+            );
+            answer(
+                &s.host,
+                "profile.op info",
+                json!({
+                    "name": "Ardia _57ork",
+                    "path": r"C:\Users\Alice\Chromium\Ardia _57ork",
+                    "offTheRecord": false,
+                    "destroyed": false,
+                    "passwordsOffered": true,
+                    "addressesAutofilled": true,
+                    "cardsAutofilled": false,
+                    "preloadPages": false,
+                }),
+            );
+            let expected_path = if backend == EngineBackend::Windows {
+                r"C:\Users\Alice\Chromium\Profile Work"
+            } else {
+                r"C:\Users\Alice\Chromium\Ardia _57ork"
+            };
+            assert_eq!(
+                s.engine.profile_info(s.profile).unwrap().path,
+                expected_path
+            );
+            answer(
+                &s.host,
+                "profile.op info",
+                json!({
+                    "name": "Default",
+                    "path": "/data/Default",
+                    "offTheRecord": false,
+                    "destroyed": false,
+                    "passwordsOffered": true,
+                    "addressesAutofilled": true,
+                    "cardsAutofilled": false,
+                    "preloadPages": false,
+                }),
+            );
+            assert_eq!(
+                s.engine.profile_info(s.profile).unwrap().path,
+                "/data/Default"
+            );
+            answer(
+                &s.host,
+                "profile.op info",
+                json!({ "error": "unsupported" }),
+            );
+            assert_eq!(
+                s.engine.profile_info(second).unwrap().path,
+                "Profile Second"
+            );
+            answer(
+                &s.host,
+                "profile.op info",
+                json!({ "error": "profile not loaded" }),
+            );
+            assert!(matches!(
+                s.engine.profile_info(second),
+                Err(EngineError::UnknownProfile(id)) if id == second
+            ));
+            assert!(matches!(
+                s.engine.profile_info(second),
+                Err(EngineError::UnknownProfile(id)) if id == second
+            ));
+            answer(
+                &s.host,
+                "profile.op load",
+                json!({ "error": "unsupported" }),
+            );
+            assert!(s.engine.load_profile("Profile Third").block().is_ok());
+        }
+
+        let linux = setup(true);
+        answer(
+            &linux.host,
+            "profile.op offTheRecord",
+            json!({ "profile": "private-1@Work" }),
+        );
+        let private = linux
+            .engine
+            .off_the_record_op(linux.profile)
+            .block()
+            .unwrap();
+        answer(
+            &linux.host,
+            "profile.op info",
+            json!({
+                "name": "Profile Work",
+                "path": "/data/Profile Work",
+                "offTheRecord": true,
+                "destroyed": false,
+                "passwordsOffered": false,
+                "addressesAutofilled": false,
+                "cardsAutofilled": false,
+                "preloadPages": false,
+            }),
+        );
+        let private_info = linux.engine.profile_info(private).unwrap();
+        assert!(private_info.off_the_record);
+        assert_eq!(private_info.path, "private-1@Work");
     }
 }

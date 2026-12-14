@@ -1,13 +1,17 @@
 #include "ardia/desktop/ac_desktop_profile_ops.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
 
 #include "ardia/desktop/ac_desktop_paths.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
+#include "base/base64.h"
 #include "base/base_paths.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
@@ -15,6 +19,7 @@
 #include "base/logging.h"
 #include "base/one_shot_event.h"
 #include "base/path_service.h"
+#include "base/scoped_observation.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/supports_user_data.h"
 #include "base/task/single_thread_task_runner.h"
@@ -23,14 +28,31 @@
 #include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/extensions/component_loader.h"
+#include "chrome/browser/preloading/preloading_prefs.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_destroyer.h"
+#include "chrome/browser/profiles/profile_observer.h"
+#include "components/autofill/core/common/autofill_prefs.h"
 #include "components/crx_file/id_util.h"
+#include "components/password_manager/core/common/password_manager_pref_names.h"
+#include "components/prefs/pref_service.h"
+#include "content/public/browser/spare_render_process_host_manager.h"
+#include "content/public/browser/storage_partition.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/extension_system.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/mojom/manifest.mojom-shared.h"
+#include "net/base/mime_sniffer.h"
+#include "net/base/net_errors.h"
+#include "net/http/http_response_headers.h"
+#include "net/traffic_annotation/network_traffic_annotation.h"
+#include "services/network/public/cpp/resource_request.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "services/network/public/cpp/simple_url_loader.h"
+#include "services/network/public/mojom/url_response_head.mojom.h"
+#include "third_party/blink/public/common/mime_util/mime_util.h"
+#include "url/gurl.h"
 
 namespace ardia::desktop {
 
@@ -437,6 +459,296 @@ std::optional<uint64_t> IssuedPrivateToken(std::string_view name) {
   return token;
 }
 
+bool BoolPref(Profile* profile, const char* name) {
+  const PrefService* prefs = profile ? profile->GetPrefs() : nullptr;
+  const PrefService::Preference* pref =
+      prefs ? prefs->FindPreference(name) : nullptr;
+  return !pref || !pref->GetValue()->is_bool() || pref->GetValue()->GetBool();
+}
+
+void SetBoolPref(Profile* profile, const char* name, bool value) {
+  PrefService* prefs = profile ? profile->GetPrefs() : nullptr;
+  if (prefs && prefs->FindPreference(name)) {
+    prefs->SetBoolean(name, value);
+  }
+}
+
+bool PreloadPagesPref(Profile* profile) {
+  const PrefService* prefs = profile ? profile->GetPrefs() : nullptr;
+  return prefs && prefetch::GetPreloadPagesState(*prefs) !=
+                      prefetch::PreloadPagesState::kNoPreloading;
+}
+
+void SetPreloadPagesPref(Profile* profile, bool preload) {
+  PrefService* prefs = profile ? profile->GetPrefs() : nullptr;
+  if (prefs) {
+    prefetch::SetPreloadPagesState(
+        prefs, preload ? prefetch::PreloadPagesState::kStandardPreloading
+                       : prefetch::PreloadPagesState::kNoPreloading);
+  }
+}
+
+bool IsKnownDesktopProfileFlag(std::string_view flag) {
+  return flag == "passwordsOffered" || flag == "addressesAutofilled" ||
+         flag == "cardsAutofilled" || flag == "preloadPages";
+}
+
+bool ApplyDesktopProfileFlag(Profile* profile,
+                             std::string_view flag,
+                             bool on) {
+  if (flag == "passwordsOffered") {
+    SetBoolPref(profile, password_manager::prefs::kCredentialsEnableService,
+                on);
+    return true;
+  }
+  if (flag == "addressesAutofilled") {
+    SetBoolPref(profile, autofill::prefs::kAutofillProfileEnabled, on);
+    return true;
+  }
+  if (flag == "cardsAutofilled") {
+    SetBoolPref(profile, autofill::prefs::kAutofillCreditCardEnabled, on);
+    return true;
+  }
+  if (flag == "preloadPages") {
+    SetPreloadPagesPref(profile, on);
+    return true;
+  }
+  return false;
+}
+
+base::DictValue DesktopProfileInfoDict(Profile* profile,
+                                       const base::FilePath& fallback_path,
+                                       bool off_the_record,
+                                       bool destroyed) {
+  Profile* live = (!profile || destroyed) ? nullptr : profile;
+  base::DictValue result;
+  result.Set(
+      "name",
+      ardia::desktop_paths::Text(profile ? profile->GetBaseName()
+                                         : fallback_path.BaseName()));
+  result.Set(
+      "path",
+      ardia::desktop_paths::Text(profile ? profile->GetPath() : fallback_path));
+  result.Set("offTheRecord", off_the_record);
+  result.Set("destroyed", destroyed);
+  result.Set(
+      "passwordsOffered",
+      BoolPref(live, password_manager::prefs::kCredentialsEnableService));
+  result.Set("addressesAutofilled",
+             BoolPref(live, autofill::prefs::kAutofillProfileEnabled));
+  result.Set("cardsAutofilled",
+             BoolPref(live, autofill::prefs::kAutofillCreditCardEnabled));
+  result.Set("preloadPages", PreloadPagesPref(live));
+  return result;
+}
+
+Profile* LoadedDesktopProfile(std::string_view name,
+                              const ParsedDesktopProfile& parsed,
+                              ProfileManager* manager) {
+  if (!manager) {
+    return nullptr;
+  }
+  const base::FilePath path = DesktopProfilePath(manager, parsed);
+  if (parsed.off_the_record) {
+    if (DesktopPrivateSessions::Get()->IsReleased(name)) {
+      return nullptr;
+    }
+    Profile* loaded = manager->GetProfileByPath(path);
+    Profile* otr = loaded ? loaded->GetPrimaryOTRProfile(false) : nullptr;
+    if (otr && DesktopPrivateSessions::Get()->IsEnding(otr)) {
+      return nullptr;
+    }
+    return otr;
+  }
+  return manager->GetProfileByPath(path);
+}
+
+void FinishDesktopProfileLoad(
+    DesktopProfileOpReply done,
+    base::RepeatingCallback<bool()> is_shutting_down,
+    Profile* profile) {
+  if (is_shutting_down && is_shutting_down.Run()) {
+    std::move(done).Run(ErrorDict("Ardia is quitting"));
+    return;
+  }
+  if (!profile || profile->ShutdownStarted()) {
+    std::move(done).Run(ErrorDict("the profile did not load"));
+    return;
+  }
+  std::move(done).Run(OkDict());
+}
+
+constexpr base::TimeDelta kIconFetchTimeout = base::Seconds(30);
+constexpr uint64_t kMaxIconBytesArg = 1ULL << 40;
+
+constexpr net::NetworkTrafficAnnotationTag kIconFetchTrafficAnnotation =
+    net::DefineNetworkTrafficAnnotation("ardia_icon_fetch", R"(
+      semantics {
+        sender: "Ardia favicons"
+        description:
+          "Downloads the favicon of a page the browser shows without a live "
+          "tab (a restored or unloaded tab, a bookmark, a history entry)."
+        trigger: "The sidebar, bookmarks or history list a page with no icon."
+        data: "None: no cookies or credentials are sent."
+        destination: WEBSITE
+      }
+      policy {
+        cookies_allowed: NO
+        setting: "None."
+        policy_exception_justification: "Not implemented."
+      })");
+
+base::DictValue NoIconDict() {
+  base::DictValue result;
+  result.Set("bytes", false);
+  return result;
+}
+
+std::optional<size_t> OptionalMaxBytesArg(const base::DictValue& args) {
+  if (std::optional<int> value = args.FindInt("maxBytes")) {
+    if (*value < 0) {
+      return std::nullopt;
+    }
+    return static_cast<size_t>(*value);
+  }
+  if (std::optional<double> value = args.FindDouble("maxBytes")) {
+    if (!std::isfinite(*value) || *value < 0.0 ||
+        std::trunc(*value) != *value ||
+        *value > static_cast<double>(kMaxIconBytesArg)) {
+      return std::nullopt;
+    }
+    const uint64_t whole = static_cast<uint64_t>(*value);
+    return static_cast<size_t>(
+        std::min<uint64_t>(whole, std::numeric_limits<size_t>::max()));
+  }
+  return std::nullopt;
+}
+
+bool IsAvif(std::string_view body) {
+  if (body.size() < 16 || body.substr(4, 4) != "ftyp") {
+    return false;
+  }
+  const size_t box = std::min<size_t>(
+      body.size(), (size_t{static_cast<uint8_t>(body[0])} << 24) |
+                       (size_t{static_cast<uint8_t>(body[1])} << 16) |
+                       (size_t{static_cast<uint8_t>(body[2])} << 8) |
+                       size_t{static_cast<uint8_t>(body[3])});
+  for (size_t at = 8; at + 4 <= box; at += at == 8 ? 8 : 4) {
+    const std::string_view brand = body.substr(at, 4);
+    if (brand == "avif" || brand == "avis") {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool IsIconBody(std::string_view body, const std::string& mime_type) {
+  if (body.empty()) {
+    return false;
+  }
+  if (mime_type == "image/svg+xml") {
+    return true;
+  }
+  if (IsAvif(body)) {
+    return blink::IsSupportedImageMimeType("image/avif");
+  }
+  if (body.starts_with(std::string_view("\x00\x00\x02\x00", 4))) {
+    return true;
+  }
+  std::string sniffed;
+  return net::SniffMimeTypeFromLocalData(body, &sniffed) &&
+         (sniffed == "image/png" || sniffed == "image/jpeg" ||
+          sniffed == "image/gif" || sniffed == "image/webp" ||
+          sniffed == "image/x-icon" || sniffed == "image/bmp");
+}
+
+class DesktopIconFetch : public ProfileObserver {
+ public:
+  static void Start(Profile* profile,
+                    const GURL& url,
+                    size_t max_bytes,
+                    DesktopProfileOpReply done) {
+    (new DesktopIconFetch(profile, std::move(done)))
+        ->Load(profile, url, max_bytes);
+  }
+
+  DesktopIconFetch(const DesktopIconFetch&) = delete;
+  DesktopIconFetch& operator=(const DesktopIconFetch&) = delete;
+
+ private:
+  DesktopIconFetch(Profile* profile, DesktopProfileOpReply done)
+      : done_(std::move(done)) {
+    observation_.Observe(profile);
+  }
+  ~DesktopIconFetch() override = default;
+
+  void Load(Profile* profile, const GURL& url, size_t max_bytes) {
+    content::StoragePartition* partition = profile->GetDefaultStoragePartition();
+    scoped_refptr<network::SharedURLLoaderFactory> factory =
+        partition ? partition->GetURLLoaderFactoryForBrowserProcess() : nullptr;
+    if (!factory) {
+      Finish(NoIconDict());
+      return;
+    }
+    auto request = std::make_unique<network::ResourceRequest>();
+    request->url = url;
+    request->method = "GET";
+    request->credentials_mode = network::mojom::CredentialsMode::kOmit;
+    request->destination = network::mojom::RequestDestination::kImage;
+    loader_ = network::SimpleURLLoader::Create(std::move(request),
+                                               kIconFetchTrafficAnnotation);
+    loader_->SetTimeoutDuration(kIconFetchTimeout);
+    loader_->DownloadToString(
+        factory.get(),
+        base::BindOnce(&DesktopIconFetch::OnLoaded, base::Unretained(this)),
+        max_bytes);
+  }
+
+  void OnLoaded(std::optional<std::string> body) {
+    const network::mojom::URLResponseHead* head = loader_->ResponseInfo();
+    const bool ok = loader_->NetError() == net::OK && body && head &&
+                    head->headers && head->headers->response_code() == 200 &&
+                    IsIconBody(*body, head->mime_type);
+    if (!ok) {
+      Finish(NoIconDict());
+      return;
+    }
+    base::DictValue result;
+    result.Set("bytes", true);
+    result.Set("data", base::Base64Encode(*body));
+    Finish(std::move(result));
+  }
+
+  void OnProfileWillBeDestroyed(Profile* profile) override {
+    Finish(NoIconDict());
+  }
+
+  void Finish(base::DictValue result) {
+    DesktopProfileOpReply done = std::move(done_);
+    delete this;
+    if (done) {
+      std::move(done).Run(std::move(result));
+    }
+  }
+
+  DesktopProfileOpReply done_;
+  std::unique_ptr<network::SimpleURLLoader> loader_;
+  base::ScopedObservation<Profile, ProfileObserver> observation_{this};
+};
+
+void StartDesktopIconFetch(GURL target,
+                           size_t max_bytes,
+                           DesktopProfileOpReply done,
+                           base::RepeatingCallback<bool()> is_shutting_down,
+                           Profile* profile) {
+  if ((is_shutting_down && is_shutting_down.Run()) || !profile ||
+      profile->ShutdownStarted()) {
+    std::move(done).Run(NoIconDict());
+    return;
+  }
+  DesktopIconFetch::Start(profile, target, max_bytes, std::move(done));
+}
+
 }
 
 void DispatchDesktopProfileOp(const base::DictValue& args,
@@ -444,6 +756,123 @@ void DispatchDesktopProfileOp(const base::DictValue& args,
                               DesktopProfileOpOptions options) {
   const std::string op = StringArg(args, "op");
   const std::string profile = StringArg(args, "profile");
+  if (op == "load") {
+    const std::optional<ParsedDesktopProfile> parsed =
+        ParseDesktopProfile(profile, options.profile_directory);
+    if (!parsed || parsed->off_the_record) {
+      std::move(done).Run(ErrorDict("bad arguments"));
+      return;
+    }
+    ResolveDesktopProfile(
+        profile, false,
+        base::BindOnce(&FinishDesktopProfileLoad, std::move(done),
+                       std::move(options.is_shutting_down)),
+        std::move(options.profile_directory));
+    return;
+  }
+  if (op == "info") {
+    const std::optional<ParsedDesktopProfile> parsed =
+        ParseDesktopProfile(profile, options.profile_directory);
+    if (!parsed) {
+      std::move(done).Run(ErrorDict("bad arguments"));
+      return;
+    }
+    ProfileManager* manager =
+        g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    if (!manager) {
+      std::move(done).Run(ErrorDict("profile not loaded"));
+      return;
+    }
+    const base::FilePath path = DesktopProfilePath(manager, *parsed);
+    if (parsed->off_the_record) {
+      if (DesktopPrivateSessions::Get()->IsReleased(profile)) {
+        std::move(done).Run(DesktopProfileInfoDict(nullptr, path, true, true));
+        return;
+      }
+      Profile* original = manager->GetProfileByPath(path);
+      if (!original) {
+        std::move(done).Run(ErrorDict("profile not loaded"));
+        return;
+      }
+      Profile* otr = original->GetPrimaryOTRProfile(false);
+      if (otr && DesktopPrivateSessions::Get()->IsEnding(otr)) {
+        std::move(done).Run(DesktopProfileInfoDict(otr, path, true, true));
+        return;
+      }
+      Profile* active = otr ? otr : original;
+      std::move(done).Run(DesktopProfileInfoDict(
+          active, path, true, active->ShutdownStarted()));
+      return;
+    }
+    Profile* loaded = manager->GetProfileByPath(path);
+    if (!loaded) {
+      std::move(done).Run(ErrorDict("profile not loaded"));
+      return;
+    }
+    std::move(done).Run(DesktopProfileInfoDict(loaded, path, false,
+                                               loaded->ShutdownStarted()));
+    return;
+  }
+  if (op == "setFlag") {
+    const std::optional<ParsedDesktopProfile> parsed =
+        ParseDesktopProfile(profile, options.profile_directory);
+    const std::string* flag = args.FindString("flag");
+    const std::optional<bool> on = args.FindBool("on");
+    if (!parsed || !flag || !IsKnownDesktopProfileFlag(*flag) || !on) {
+      std::move(done).Run(ErrorDict("bad arguments"));
+      return;
+    }
+    ProfileManager* manager =
+        g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    Profile* target = LoadedDesktopProfile(profile, *parsed, manager);
+    if (!target || target->ShutdownStarted()) {
+      std::move(done).Run(ErrorDict("profile not loaded"));
+      return;
+    }
+    ApplyDesktopProfileFlag(target, *flag, *on);
+    std::move(done).Run(OkDict());
+    return;
+  }
+  if (op == "warmSpareRenderer") {
+    const std::optional<ParsedDesktopProfile> parsed =
+        ParseDesktopProfile(profile, options.profile_directory);
+    if (!parsed) {
+      std::move(done).Run(ErrorDict("bad arguments"));
+      return;
+    }
+    ProfileManager* manager =
+        g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    Profile* target = LoadedDesktopProfile(profile, *parsed, manager);
+    if (!target || target->ShutdownStarted()) {
+      std::move(done).Run(ErrorDict("profile not loaded"));
+      return;
+    }
+    content::SpareRenderProcessHostManager::Get().WarmupSpare(target);
+    std::move(done).Run(OkDict());
+    return;
+  }
+  if (op == "fetchIcon") {
+    const std::optional<ParsedDesktopProfile> parsed =
+        ParseDesktopProfile(profile, options.profile_directory);
+    const std::optional<size_t> max_bytes = OptionalMaxBytesArg(args);
+    if (!parsed || !max_bytes) {
+      std::move(done).Run(ErrorDict("bad arguments"));
+      return;
+    }
+    const GURL target(StringArg(args, "url"));
+    if (!target.SchemeIsHTTPOrHTTPS() || *max_bytes == 0) {
+      std::move(done).Run(NoIconDict());
+      return;
+    }
+    const size_t limit = std::min<size_t>(
+        *max_bytes, network::SimpleURLLoader::kMaxBoundedStringDownloadSize);
+    ResolveDesktopProfile(
+        profile, false,
+        base::BindOnce(&StartDesktopIconFetch, target, limit, std::move(done),
+                       std::move(options.is_shutting_down)),
+        std::move(options.profile_directory));
+    return;
+  }
   if (op == "clearBrowsingData" || op == "container_clear" ||
       op == "container_delete") {
     const std::optional<ParsedDesktopProfile> parsed =

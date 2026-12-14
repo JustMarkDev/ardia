@@ -69,6 +69,16 @@ void EngineCall(const char* name,
     return;
   }
   std::string profile = profile_name ? profile_name : "";
+  if (profile.find('\\') != std::string::npos ||
+      profile.find('/') != std::string::npos) {
+    const base::FilePath as_path = base::FilePath::FromUTF8Unsafe(profile);
+    if (as_path.IsAbsolute()) {
+      const std::string base_name = as_path.BaseName().AsUTF8Unsafe();
+      if (base_name == "Default" || base_name.starts_with("Ardia ")) {
+        profile = NameOfProfilePath(as_path);
+      }
+    }
+  }
   WithProfile(
       profile,
       base::BindOnce(
