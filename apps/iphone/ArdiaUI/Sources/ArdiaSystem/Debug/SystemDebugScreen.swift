@@ -12,6 +12,7 @@
     case action
     case widgets
     case lockScreen = "lock-screen"
+    case designSystem = "design-system"
 
     public static let argument = "-ArdiaSystemScreen"
 
@@ -54,6 +55,8 @@
         WidgetGallery()
       case .lockScreen:
         LockScreenGallery()
+      case .designSystem:
+        NavigationStack { DesignSystemGallery() }
       default:
         Color(uiColor: .systemGray3)
           .ignoresSafeArea()

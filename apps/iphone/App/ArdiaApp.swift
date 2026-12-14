@@ -120,6 +120,7 @@ struct ArdiaApp: App {
             .environment(\.mediaPreferences, mediaPreferences)
             .environment(\.onboardingSettings, live?.onboarding)
             .environment(\.pageMenuSource, live?.pageMenu)
+            .environment(\.designSystemGallery, BuildFlags.isTestBuild ? .designSystemGallery : nil)
             .modifier(VisibleTabEntity(model: model))
         }
       }

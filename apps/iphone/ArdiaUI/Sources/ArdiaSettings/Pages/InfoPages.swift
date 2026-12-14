@@ -91,6 +91,7 @@ struct PasswordsPage: View {
 struct AboutPage: View {
   let services: any SettingsServices
   @Environment(\.settingsActions) private var actions
+  @Environment(\.designSystemGallery) private var designSystemGallery
 
   var body: some View {
     Form {
@@ -112,6 +113,11 @@ struct AboutPage: View {
       }
       Section {
         NavigationLink(SettingsPage.licenses.title, value: SettingsPage.licenses)
+      }
+      if let designSystemGallery {
+        Section(String(localized: "Debug")) {
+          NavigationLink(String(localized: "Design System")) { designSystemGallery.view() }
+        }
       }
     }
     .settingsChrome(SettingsPage.about.title)
