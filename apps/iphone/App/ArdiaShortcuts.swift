@@ -100,10 +100,10 @@ nonisolated struct ArdiaShortcuts: AppShortcutsProvider {
     AppShortcut(
       intent: OpenMacTabsIntent(),
       phrases: [
-        "Show my Mac tabs in \(.applicationName)",
-        "Open my Mac tabs in \(.applicationName)",
+        "Show my synced tabs in \(.applicationName)",
+        "Open my synced tabs in \(.applicationName)",
       ],
-      shortTitle: "Mac Tabs",
+      shortTitle: "Synced Tabs",
       systemImageName: "laptopcomputer"
     )
   }

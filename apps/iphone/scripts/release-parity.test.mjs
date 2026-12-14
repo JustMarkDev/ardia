@@ -234,3 +234,30 @@ test("the native app asks for permissions in Expo's words and extends the same p
   }
   assert.equal(readFileSync(join(IPHONE, "Config", "ExportOptions-TestFlight.plist"), "utf8"), readFileSync(join(EXPO, "Config", "ExportOptions-TestFlight.plist"), "utf8"));
 });
+
+test("native App Intents and Siri phrases avoid Apple platform names refused by App Store Connect 90626", () => {
+  const forbidden = /\b(?:mac|macos|iphone|ipad|ios|ipados|watchos|tvos|visionos|siri|apple)\b/i;
+  const swiftFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) return swiftFiles(full);
+    return entry.name.endsWith(".swift") ? [full] : [];
+  });
+  const roots = [join(IPHONE, "App"), join(IPHONE, "ArdiaUI", "Sources")];
+  for (const file of roots.flatMap(swiftFiles)) {
+    const source = readFileSync(file, "utf8");
+    if (!source.includes("import AppIntents")) continue;
+    const lines = source.split("\n");
+    let inPhrases = false;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/\bphrases\s*:\s*\[/.test(line)) inPhrases = true;
+      const checked = inPhrases || /\b(?:title|description|shortTitle|IntentDescription)\b/.test(line);
+      if (checked) {
+        for (const [, literal] of line.matchAll(/"((?:\\.|[^"\\])*)"/g)) {
+          assert.doesNotMatch(literal, forbidden, `${file}:${i + 1} contains a forbidden App Intent word: ${literal}`);
+        }
+      }
+      if (inPhrases && line.includes("]")) inPhrases = false;
+    }
+  }
+});

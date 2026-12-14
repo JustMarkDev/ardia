@@ -2,8 +2,8 @@ import AppIntents
 import Foundation
 
 public nonisolated struct OpenMacTabsIntent: AppIntent {
-  public static let title: LocalizedStringResource = "Open Mac Tabs"
-  public static let description = IntentDescription("Shows the tabs, pinned tabs and Spaces from Ardia on your Mac.")
+  public static let title: LocalizedStringResource = "Open Synced Tabs"
+  public static let description = IntentDescription("Shows the tabs, pinned tabs and Spaces synced from Ardia on your computer.")
   public static let supportedModes: IntentModes = .foreground
 
   public init() {}
