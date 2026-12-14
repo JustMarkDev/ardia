@@ -375,6 +375,7 @@ a Windows build needs.
 | `chromium-helium-bangs-off.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-helium-web-push-off.patch` | applies | OS-neutral | OS-neutral; applies as on the Mac |
 | `chromium-helium-translate-providers-off.patch` | applies | OS-neutral | OS-neutral; applies as on the Mac |
+| `chromium-spellcheck-dictionary-downloads.patch` | applies (`linux,win`) | OS-neutral | Lets Windows download Hunspell `.bdic` dictionaries from Chromium's server for languages the Windows OS spell checker lacks, matching Linux without moving the Mac engine key |
 | `chromium-helium-rlz-for-cdm-storage-id.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-helium-ntp-third-party.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-helium-context-menu-cast.patch` | applies | OS-neutral | Shared; nothing more |
