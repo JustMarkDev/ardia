@@ -21,9 +21,10 @@ mod macos {
     use ardia_state::persistence::session::{LoadOptions, SessionData};
     use ardia_state::windows::WindowKind;
     use ardia_state::{BrowserState, BrowserStore, WindowId};
+    use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
-    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
     use crate::common::native::{Run, pump};
 
@@ -338,6 +339,24 @@ mod macos {
         builder.register()
     }
 
+    extern "C-unwind" fn always_ardia(_: *mut AnyObject, _: objc2::runtime::Sel) -> *mut AnyObject {
+        Retained::autorelease_ptr(NSString::from_str("Ardia")).cast()
+    }
+
+    fn chromium_titled_class() -> &'static objc2::runtime::AnyClass {
+        let mut builder =
+            objc2::runtime::ClassBuilder::new(c"ArdiaTestChromiumTitledWindow", class!(NSWindow))
+                .expect("a fresh class name");
+        unsafe {
+            builder.add_method(
+                objc2::sel!(accessibilityTitle),
+                always_ardia
+                    as extern "C-unwind" fn(*mut AnyObject, objc2::runtime::Sel) -> *mut AnyObject,
+            );
+        }
+        builder.register()
+    }
+
     fn inheriting_class() -> &'static objc2::runtime::AnyClass {
         objc2::runtime::ClassBuilder::new(c"ArdiaTestInheritingWindow", class!(NSWindow))
             .expect("a fresh class name")
@@ -397,6 +416,68 @@ mod macos {
             let _: () = msg_send![window, orderFront: std::ptr::null::<AnyObject>()];
         }
         window
+    }
+
+    fn window_switcher_titles(run: &mut Run) {
+        use ardia_app::window_roles::{
+            accessibility_title_of, describe_browser_window, subrole_of,
+        };
+        let name = |window: *mut AnyObject, title: &str| unsafe {
+            let _: () = msg_send![window, setTitle: &*NSString::from_str(title)];
+        };
+        let reads = |window: *mut AnyObject, title: &str| {
+            accessibility_title_of(handle(window)).as_deref() == Some(title)
+        };
+        let class = chromium_titled_class();
+        let first = shown(window_of(class));
+        let second = shown(window_of(class));
+        let little = shown(window_of(class));
+        let other = shown(window_of(class));
+        name(first, "First page");
+        name(second, "Second page");
+        name(little, "Little page");
+        name(other, "DevTools");
+        run.check(
+            "a Chromium window answers Ardia to window switchers whatever its title",
+            reads(first, "Ardia") && reads(second, "Ardia"),
+        );
+        describe_browser_window(handle(first), WindowKind::Main);
+        describe_browser_window(handle(second), WindowKind::Incognito);
+        describe_browser_window(handle(little), WindowKind::LittleArdia);
+        run.check(
+            "window switchers read each browser window's own title",
+            reads(first, "First page") && reads(second, "Second page"),
+        );
+        run.check(
+            "Little Ardia answers both its title and its floating subrole",
+            reads(little, "Little page")
+                && subrole_of(handle(little)).as_deref() == Some("AXSystemFloatingWindow"),
+        );
+        name(first, "Moved on");
+        run.check(
+            "the title window switchers read follows the page",
+            reads(first, "Moved on") && reads(second, "Second page"),
+        );
+        name(first, "");
+        run.check(
+            "a browser window with no title keeps Chromium's answer",
+            reads(first, "Ardia"),
+        );
+        run.check(
+            "a Chromium window Ardia didn't open keeps its own answer",
+            reads(other, "Ardia"),
+        );
+        let plain = shown(window(0.0, 0.0, 700.0, 500.0, TITLED));
+        name(plain, "Plain page");
+        describe_browser_window(handle(plain), WindowKind::Main);
+        run.check(
+            "a plain AppKit browser window reads its title too",
+            reads(plain, "Plain page"),
+        );
+        for made in [first, second, little, other, plain] {
+            close(made);
+        }
+        pump(Duration::from_millis(20));
     }
 
     fn window_manager_roles(run: &mut Run) {
@@ -1039,6 +1120,7 @@ mod macos {
         utility_windows(&mut run);
         restore_minimized_destination(&mut run);
         window_manager_roles(&mut run);
+        window_switcher_titles(&mut run);
         window_frames_released_on_close(&mut run);
         intro_cover(&mut run);
         hidden_page_shelves(&mut run);

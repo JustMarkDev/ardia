@@ -40,6 +40,26 @@ pub fn float_for_window_managers(window: NativeWindowHandle, role: WindowRole) {
     let _ = (window, role);
 }
 
+pub fn describe_browser_window(window: NativeWindowHandle, kind: WindowKind) {
+    #[cfg(target_os = "macos")]
+    mac::answer_own_title(window.0.cast());
+    if let Some(role) = browser_role(kind) {
+        float_for_window_managers(window, role);
+    }
+}
+
+pub fn accessibility_title_of(window: NativeWindowHandle) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        mac::accessibility_title(window.0.cast())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        None
+    }
+}
+
 pub fn subrole_of(window: NativeWindowHandle) -> Option<String> {
     #[cfg(target_os = "macos")]
     {
@@ -69,23 +89,46 @@ mod mac {
     use super::WindowRole;
 
     static ROLE_KEY: u8 = 0;
-    static HOOKED: Mutex<Vec<(usize, Imp)>> = Mutex::new(Vec::new());
+    static TITLE_KEY: u8 = 0;
+    static HOOKED: Mutex<Vec<(usize, Sel, Imp)>> = Mutex::new(Vec::new());
 
-    type SubroleGetter = unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> *mut AnyObject;
+    type Getter = unsafe extern "C-unwind" fn(*mut AnyObject, Sel) -> *mut AnyObject;
+    type Answer = fn(*mut AnyObject) -> *mut AnyObject;
 
-    fn key() -> *const c_void {
-        std::ptr::addr_of!(ROLE_KEY).cast()
+    fn marked_role(window: *mut AnyObject) -> *mut AnyObject {
+        unsafe { ffi::objc_getAssociatedObject(window, std::ptr::addr_of!(ROLE_KEY).cast()) }
+            .cast_mut()
     }
 
-    fn answer_for_class(class: *const AnyClass) {
+    fn marked_title(window: *mut AnyObject) -> *mut AnyObject {
+        let marked =
+            unsafe { ffi::objc_getAssociatedObject(window, std::ptr::addr_of!(TITLE_KEY).cast()) };
+        if marked.is_null() {
+            return std::ptr::null_mut();
+        }
+        let title: *mut AnyObject = unsafe { msg_send![window, title] };
+        if title.is_null() {
+            return title;
+        }
+        let length: usize = unsafe { msg_send![title, length] };
+        if length == 0 {
+            std::ptr::null_mut()
+        } else {
+            title
+        }
+    }
+
+    fn answer_for_class(class: *const AnyClass, selector: Sel, answer: Answer) {
         if class.is_null() {
             return;
         }
         let mut hooked = HOOKED.lock();
-        if hooked.iter().any(|(c, _)| *c == class as usize) {
+        if hooked
+            .iter()
+            .any(|(c, s, _)| *c == class as usize && *s == selector)
+        {
             return;
         }
-        let selector = sel!(accessibilitySubrole);
         let method = unsafe { ffi::class_getInstanceMethod(class, selector) };
         if method.is_null() {
             return;
@@ -95,7 +138,7 @@ mod mac {
         };
         if hooked
             .iter()
-            .any(|(_, imp)| std::ptr::fn_addr_eq(*imp, inherited))
+            .any(|(_, _, imp)| std::ptr::fn_addr_eq(*imp, inherited))
         {
             return;
         }
@@ -103,15 +146,15 @@ mod mac {
         let original = Arc::new(AtomicPtr::new(inherited as *mut c_void));
         let fallback = Arc::clone(&original);
         let block = RcBlock::new(move |this: *mut AnyObject| -> *mut AnyObject {
-            let marked = unsafe { ffi::objc_getAssociatedObject(this, key()) };
-            if !marked.is_null() {
-                return marked.cast_mut();
+            let answered = answer(this);
+            if !answered.is_null() {
+                return answered;
             }
             let ptr = fallback.load(Ordering::Acquire);
             if ptr.is_null() {
                 return std::ptr::null_mut();
             }
-            let getter: SubroleGetter = unsafe { std::mem::transmute(ptr) };
+            let getter: Getter = unsafe { std::mem::transmute(ptr) };
             unsafe { getter(this, selector) }
         });
         let raw_block: *const Block<dyn Fn(*mut AnyObject) -> *mut AnyObject> = &*block;
@@ -124,7 +167,7 @@ mod mac {
         {
             original.store(previous as *mut c_void, Ordering::Release);
         }
-        hooked.push((class as usize, answered));
+        hooked.push((class as usize, selector, answered));
     }
 
     pub fn mark(window: *mut AnyObject, role: WindowRole) {
@@ -135,12 +178,36 @@ mod mac {
         unsafe {
             ffi::objc_setAssociatedObject(
                 window,
-                key(),
+                std::ptr::addr_of!(ROLE_KEY).cast(),
                 Retained::as_ptr(&value).cast_mut().cast(),
                 ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC,
             );
         }
-        answer_for_class(unsafe { ffi::object_getClass(window) });
+        answer_for_class(
+            unsafe { ffi::object_getClass(window) },
+            sel!(accessibilitySubrole),
+            marked_role,
+        );
+    }
+
+    pub fn answer_own_title(window: *mut AnyObject) {
+        if window.is_null() {
+            return;
+        }
+        let marked = NSString::from_str("title");
+        unsafe {
+            ffi::objc_setAssociatedObject(
+                window,
+                std::ptr::addr_of!(TITLE_KEY).cast(),
+                Retained::as_ptr(&marked).cast_mut().cast(),
+                ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC,
+            );
+        }
+        answer_for_class(
+            unsafe { ffi::object_getClass(window) },
+            sel!(accessibilityTitle),
+            marked_title,
+        );
     }
 
     pub fn subrole(window: *mut AnyObject) -> Option<String> {
@@ -148,6 +215,14 @@ mod mac {
             return None;
         }
         let value: Option<Retained<NSString>> = unsafe { msg_send![window, accessibilitySubrole] };
+        value.map(|v| v.to_string())
+    }
+
+    pub fn accessibility_title(window: *mut AnyObject) -> Option<String> {
+        if window.is_null() {
+            return None;
+        }
+        let value: Option<Retained<NSString>> = unsafe { msg_send![window, accessibilityTitle] };
         value.map(|v| v.to_string())
     }
 }
