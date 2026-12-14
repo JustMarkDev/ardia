@@ -742,6 +742,13 @@ Rules for editing the tree after the first build:
     is newer than Chromium expects, so warnings never fail the build.
   - `enable_background_mode`, `enable_downgrade_processing`, `enable_resource_allowlist_generation`, `enable_rlz` and
     `optimize_webui` are the values CEF's `tools/gn_args.py` used to merge in, as the shipped builds had them.
+  - `enable_webui_generate_code_cache=false`, `enable_pdf_save_to_drive=false` and `safe_browsing_use_unrar=false`
+    came with Helium's `flags.gn` after 0.23.1 (#3147). The build-time WebUI bytecode
+    (`webui_code_cache.<cpu>.pak` on the Mac, inside `resources.pak` elsewhere, about 2.2 MB, and about 200 V8
+    actions per clean build) is only read while `WebUIBundledCodeCache` is on, and Chromium 159 ships it off. Linux's
+    `WebUICodeCache` (`chromium-linux-auto-pip.patch`) is the runtime cache V8 fills itself and doesn't need it.
+    Save to Drive needs a Google account, and unrar only serves Safe Browsing's archive scans, which mode 0 compiles out.
+    Step 3 never reads Helium's `flags.gn`, so a new flag there lands only when it's copied here.
   - `branding_file_path` is Ardia's bundle and team id, for the passkey and payments keychain access groups;
     product names stay "Chromium" (`chromium-branding.patch`).
 - **Moving to a new Chromium version.** Helium tracks Chromium, so from now on a new Helium tag is a new Chromium
