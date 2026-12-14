@@ -40,9 +40,9 @@ READ_ON_EVERY_PLATFORM = (
     "engine/ardiacore/src/ardia/core/*.mm",
 )
 MAC_BUNDLE = (
-    "crates/ardia-app/*", "crates/ardia-ui/*", "crates/ardia-webkit/*", "crates/ardia-engine/*",
-    "third_party/gpui/gpui/*", "third_party/gpui/gpui_platform/*",
-    "third_party/gpui/gpui_macos/*", "third_party/gpui/gpui_apple/*", "scripts/build-gpui-macos*",
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "*/Cargo.toml",
+    "*/build.rs", "build.rs",
+    "scripts/build-gpui-macos*", "scripts/gpui-checks.sh", "scripts/lib/runtime-shaders.sh",
     "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh", "scripts/lib/releases.sh",
     "scripts/release/gpui-*", "*/resources/*", "*/icons/*", "*.icns", "*.xcassets/*", "*.swift", "*.mm",
 )

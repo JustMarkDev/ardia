@@ -1502,17 +1502,22 @@ class ScopeTest(unittest.TestCase):
         flags = ("linux_portable", "linux_os", "macos", "macos_bundle", "windows_lint", "windows_tests")
         for expected, paths in (
             ({"linux_portable"}, [
-                "crates/ardia-state/src/lib.rs", "crates/ardia-state/Cargo.toml",
+                "crates/ardia-state/src/lib.rs",
                 "crates/ardia-import-readers/src/lib.rs", "crates/ardia-telemetry/src/lib.rs",
+            ]),
+            ({"linux_portable", "macos_bundle"}, [
+                "crates/ardia-state/Cargo.toml",
+                "crates/ardia-app/build.rs",
             ]),
             ({"macos", "macos_bundle"}, [
                 "crates/ardia-engine/src/macos/pip/view.mm",
                 "crates/ardia-app/swift/One.swift",
-                "crates/ardia-app/src/view_mac.rs",
-                "third_party/gpui/gpui_macos/src/lib.rs", "third_party/gpui/gpui_apple/Cargo.toml",
+                "third_party/gpui/gpui_apple/Cargo.toml",
                 "scripts/build-gpui-macos.sh", "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh",
             ]),
             ({"macos"}, [
+                "crates/ardia-app/src/view_mac.rs",
+                "third_party/gpui/gpui_macos/src/lib.rs",
                 "crates/ardia-app/tests/native_windows.rs",
                 "crates/ardia-app/tests/macos_integration/main.rs",
             ]),
@@ -1558,11 +1563,12 @@ class ScopeTest(unittest.TestCase):
         self.assertFalse(scope["full"] or scope["run_macos"] or scope["macos_visual"])
         self.assertFalse(scope["run_windows_tests"])
         scope = self.plan("crates/ardia-ui/src/lib.rs")
-        self.assertTrue(scope["run_macos"] and scope["run_macos_bundle"] and scope["macos_visual"])
+        self.assertTrue(scope["run_macos"] and scope["macos_visual"])
+        self.assertFalse(scope["run_macos_bundle"])
         self.assertFalse(scope["macos_all_tests"])
         webkit_scope = self.plan("crates/ardia-webkit/src/lib.rs")
-        self.assertTrue(webkit_scope["run_linux_portable"] and webkit_scope["run_macos"] and webkit_scope["run_macos_bundle"])
-        self.assertFalse(webkit_scope["macos_visual"] or webkit_scope["run_windows_tests"])
+        self.assertTrue(webkit_scope["run_linux_portable"] and webkit_scope["run_macos"])
+        self.assertFalse(webkit_scope["run_macos_bundle"] or webkit_scope["macos_visual"] or webkit_scope["run_windows_tests"])
         scope = self.plan("scripts/ci/gpui-tests.py")
         self.assertFalse(scope["run_macos_bundle"])
         self.assertEqual(scope["windows_tests"], "focused")
@@ -1701,7 +1707,8 @@ class ScopeTest(unittest.TestCase):
             self.assertEqual(changes["crates/ardia-app/build.rs"], {"macos"})
             self.assertEqual(changes["crates/ardia-app/src/import_run.rs"], {"windows"})
             self.assertTrue(self.plan("scripts/lib/releases.sh")["run_macos_bundle"])
-            self.assertTrue(self.plan("third_party/gpui/gpui/src/app.rs")["run_macos_bundle"])
+            self.assertFalse(self.plan("third_party/gpui/gpui/src/app.rs")["run_macos_bundle"])
+            self.assertTrue(self.plan("third_party/gpui/gpui/Cargo.toml")["run_macos_bundle"])
             self.assertTrue(self.planner.package_depth("windows", ["crates/ardia-app/src/control_ops/windows.rs"])["build"])
             self.assertTrue(self.planner.package_depth("windows", ["crates/ardia-app/src/hidden_windows.rs"])["build"])
             for pkg_os in ("linux", "windows"):
