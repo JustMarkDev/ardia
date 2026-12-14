@@ -102,6 +102,20 @@ impl Tx<'_> {
         tab.live.opened_by_page = spec.by_page;
         tab.close_return_to = shown_top_app.filter(|_| tab.pin.is_none());
         tab.unseen = spec.background;
+        let adjacent = self.batch_tail.take().filter(|(tail, index)| {
+            spec.index.is_none()
+                && spec.after.as_ref() == Some(tail)
+                && w.tab_ids.get(*index) == Some(tail)
+                && !tab.pin.as_ref().is_some_and(TabPin::is_tile)
+                && self
+                    .s
+                    .tabs
+                    .get(tail)
+                    .is_some_and(|prev| prev.profile_id == profile && prev.pin == tab.pin)
+        });
+        if let Some((_, index)) = adjacent {
+            spec.index = Some(index + 1);
+        }
         let index =
             spec.index.unwrap_or_else(|| {
                 let same_profile =
@@ -132,6 +146,7 @@ impl Tx<'_> {
                     self.insertion_index(&w, &tab, spec.background)
                 }
             });
+        drop(w);
         Arc::make_mut(&mut self.s.tabs).insert(id.clone(), Arc::new(tab));
         self.note_tab(&id, Topics::TABS, false);
         if let Some(w) = self.window_mut(window) {
@@ -144,7 +159,11 @@ impl Tx<'_> {
         if let Some(opener) = opener {
             self.group_with_opener(&id, &opener, spec.background && !spec.opens_split);
         }
-        self.reorder_window(window);
+        if adjacent.is_some() {
+            self.batch_tail = Some((id.clone(), index));
+        } else {
+            self.reorder_window(window);
+        }
         if !spec.background {
             self.activate(&id);
             self.note_strip_detour(window, &profile, &id, spec.opener, shown_before);

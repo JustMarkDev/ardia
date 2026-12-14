@@ -41,12 +41,13 @@ use parking_lot::{Condvar, Mutex};
 
 use std::{
     cell::Cell,
+    collections::HashMap,
     mem,
     mem::MaybeUninit,
     ops::Range,
     ptr, slice,
     sync::{
-        Arc,
+        Arc, LazyLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -78,7 +79,12 @@ pub fn prewarm() -> Result<()> {
     let device = MetalRenderer::cached_device()?;
     let _ = crate::fast::dynamic_textures::command_queue(&device)?;
     let shared = SharedDeviceResources::for_device(&device)?;
-    let _ = shared.pipelines(&device, drawable_pixel_format(false))?;
+    let mut builds = 0;
+    for deep_color in [false, true] {
+        let format = drawable_pixel_format(deep_color);
+        shared.pipelines(&device, format, &mut builds)?;
+        shared.prewarm_optional_pipelines(&device, format, &mut builds)?;
+    }
     Ok(())
 }
 
@@ -421,7 +427,6 @@ struct SharedDeviceResources {
     library: Retained<ProtocolObject<dyn MTLLibrary>>,
     depth_write_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
     depth_test_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
-    formats: Mutex<Vec<(MTLPixelFormat, Arc<FormatPipelines>)>>,
 }
 
 impl SharedDeviceResources {
@@ -440,26 +445,38 @@ impl SharedDeviceResources {
             library,
             depth_write_state,
             depth_test_state,
-            formats: Mutex::new(Vec::new()),
         });
         shared.push(resources.clone());
         Ok(resources)
     }
 
     fn format_entry(&self, format: MTLPixelFormat) -> Arc<FormatPipelines> {
-        let mut formats = self.formats.lock();
-        if let Some((_, entry)) = formats.iter().find(|(cached, _)| *cached == format) {
-            return entry.clone();
-        }
-        let entry = Arc::new(FormatPipelines::default());
-        formats.push((format, entry.clone()));
-        entry
+        type Formats = HashMap<(u64, MTLPixelFormat), Arc<FormatPipelines>>;
+        static FORMATS: LazyLock<Mutex<Formats>> = LazyLock::new(Default::default);
+        FORMATS
+            .lock()
+            .entry((self.registry_id, format))
+            .or_default()
+            .clone()
+    }
+
+    fn prewarm_optional_pipelines(
+        &self,
+        device: &ProtocolObject<dyn MTLDevice>,
+        format: MTLPixelFormat,
+        builds: &mut u64,
+    ) -> Result<()> {
+        self.mask_pipelines(device, format, builds)?;
+        self.group_pipelines(device, format, false, builds)?;
+        self.group_pipelines(device, format, true, builds)?;
+        Ok(())
     }
 
     fn pipelines(
         &self,
         device: &ProtocolObject<dyn MTLDevice>,
         format: MTLPixelFormat,
+        builds: &mut u64,
     ) -> Result<Arc<Pipelines>> {
         let entry = self.format_entry(format);
         let mut slot = entry.pipelines.lock();
@@ -467,6 +484,7 @@ impl SharedDeviceResources {
             return Ok(pipelines.clone());
         }
         let pipelines = Arc::new(Pipelines::new(device, &self.library, format)?);
+        *builds += 1;
         *slot = Some(pipelines.clone());
         Ok(pipelines)
     }
@@ -475,6 +493,7 @@ impl SharedDeviceResources {
         &self,
         device: &ProtocolObject<dyn MTLDevice>,
         format: MTLPixelFormat,
+        builds: &mut u64,
     ) -> Result<Arc<Pipelines>> {
         let entry = self.format_entry(format);
         let mut slot = entry.mask.lock();
@@ -482,6 +501,7 @@ impl SharedDeviceResources {
             return Ok(pipelines.clone());
         }
         let pipelines = Arc::new(Pipelines::new_mask(device, &self.library, format)?);
+        *builds += 1;
         *slot = Some(pipelines.clone());
         Ok(pipelines)
     }
@@ -491,6 +511,7 @@ impl SharedDeviceResources {
         device: &ProtocolObject<dyn MTLDevice>,
         format: MTLPixelFormat,
         mask: bool,
+        builds: &mut u64,
     ) -> Result<Arc<GroupPipelines>> {
         let entry = self.format_entry(format);
         let mut slot = if mask {
@@ -502,6 +523,7 @@ impl SharedDeviceResources {
             return Ok(pipelines.clone());
         }
         let pipelines = Arc::new(GroupPipelines::new(device, &self.library, format, mask)?);
+        *builds += 1;
         *slot = Some(pipelines.clone());
         Ok(pipelines)
     }
@@ -778,8 +800,9 @@ impl MetalRenderer {
         {
             Some(index) => self.pipelines_for_other_formats.swap_remove(index).1,
             None => {
-                let pipelines = self.shared.pipelines(&self.device, format)?;
-                self.pipeline_builds += 1;
+                let pipelines =
+                    self.shared
+                        .pipelines(&self.device, format, &mut self.pipeline_builds)?;
                 PipelineSet {
                     pipelines,
                     mask: None,
@@ -910,7 +933,8 @@ impl MetalRenderer {
         let is_unified_memory = cfg!(target_os = "ios") || device.hasUnifiedMemory();
         let is_apple_gpu = device.supportsFamily(MTLGPUFamily::Apple1);
 
-        let pipelines = shared.pipelines(&device, drawable_format)?;
+        let mut pipeline_builds = 0;
+        let pipelines = shared.pipelines(&device, drawable_format, &mut pipeline_builds)?;
         let depth_write_state = shared.depth_write_state.clone();
         let depth_test_state = shared.depth_test_state.clone();
 
@@ -958,7 +982,7 @@ impl MetalRenderer {
             format_generation: Arc::default(),
             pipeline_format: drawable_format,
             pipelines_for_other_formats: Vec::new(),
-            pipeline_builds: 1,
+            pipeline_builds,
             presented_stale_format: false,
             pipelines,
             mask_pipelines: None,
@@ -1880,11 +1904,22 @@ impl MetalRenderer {
         }
     }
 
+    #[allow(missing_docs)]
+    pub fn prewarm_optional_pipelines(&mut self) -> Result<()> {
+        self.shared.prewarm_optional_pipelines(
+            &self.device,
+            self.drawable_format,
+            &mut self.pipeline_builds,
+        )
+    }
+
     fn mask_pipelines(&mut self, format: MTLPixelFormat) -> Result<Arc<Pipelines>> {
         if let Some(pipelines) = &self.mask_pipelines {
             return Ok(pipelines.clone());
         }
-        let pipelines = self.shared.mask_pipelines(&self.device, format)?;
+        let pipelines =
+            self.shared
+                .mask_pipelines(&self.device, format, &mut self.pipeline_builds)?;
         self.mask_pipelines = Some(pipelines.clone());
         Ok(pipelines)
     }
@@ -1902,7 +1937,9 @@ impl MetalRenderer {
         if let Some(pipelines) = cached {
             return Ok(pipelines.clone());
         }
-        let pipelines = self.shared.group_pipelines(&self.device, format, mask)?;
+        let pipelines =
+            self.shared
+                .group_pipelines(&self.device, format, mask, &mut self.pipeline_builds)?;
         *cached = Some(pipelines.clone());
         Ok(pipelines)
     }
@@ -3374,17 +3411,22 @@ mod tests {
         let mut renderer =
             MetalRenderer::new_headless(Arc::new(Mutex::new(InstanceBufferPool::default())))?;
         let generation = renderer.format_generation.clone();
+        let mut builds = None;
         for deep_color in [true, false, true, false] {
             renderer.set_drawable_format(drawable_pixel_format(deep_color))?;
             let image =
                 renderer.render_scene_to_image(&scene, size(DevicePixels(16), DevicePixels(16)))?;
+            assert_eq!(
+                *builds.get_or_insert(renderer.pipeline_builds()),
+                renderer.pipeline_builds()
+            );
             assert_eq!(
                 image.get_pixel(8, 8).0,
                 [255, 0, 0, 255],
                 "deep color {deep_color}"
             );
         }
-        assert_eq!(renderer.pipeline_builds(), 2);
+        assert_eq!(Some(renderer.pipeline_builds()), builds);
         assert_eq!(generation.load(Ordering::Acquire), 4);
 
         let descriptor = MTLTextureDescriptor::new();
@@ -3407,7 +3449,7 @@ mod tests {
             drawable_pixel_format(false),
             "drawing into a leftover deep color drawable leaves the window's format alone"
         );
-        assert_eq!(renderer.pipeline_builds(), 2);
+        assert_eq!(Some(renderer.pipeline_builds()), builds);
         Ok(())
     }
 

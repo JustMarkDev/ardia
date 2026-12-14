@@ -551,75 +551,35 @@ impl AppCoordinator {
         skipped: &mut usize,
         after: Option<&ardia_state::TabId>,
     ) -> (usize, usize, Option<ardia_state::TabId>) {
-        struct Made {
-            node: PinNode,
-            tabs: Vec<ardia_state::TabId>,
-            depth: usize,
-        }
         struct FolderWalk<'a> {
-            app: &'a AppCoordinator,
-            profile: &'a ProfileId,
-            pinned: bool,
-            taken: usize,
-            skipped: &'a mut usize,
-            made: Vec<Made>,
+            tabs: Vec<IncomingTab>,
+            skipped: usize,
+            folders: Vec<(&'a PinNode, std::ops::Range<usize>)>,
             seen_pages: HashSet<String>,
-            after: Option<ardia_state::TabId>,
         }
         fn page_of(url: &str) -> String {
             url.split('#').next().unwrap_or(url).to_owned()
         }
-        fn walk(ctx: &mut FolderWalk<'_>, node: &PinNode, depth: usize) -> Vec<ardia_state::TabId> {
-            let mut tabs = Vec::new();
-            let at = ctx.made.len();
-            if depth > 0 {
-                ctx.made.push(Made {
-                    node: PinNode {
-                        children: Vec::new(),
-                        ..node.clone()
-                    },
-                    tabs: Vec::new(),
-                    depth,
-                });
-            }
+        fn walk<'a>(ctx: &mut FolderWalk<'a>, node: &'a PinNode, depth: usize) {
             if depth > 64 {
-                return tabs;
+                return;
             }
-            let mut run: Vec<IncomingTab> = Vec::new();
-            let flush = |ctx: &mut FolderWalk<'_>,
-                         run: &mut Vec<IncomingTab>,
-                         tabs: &mut Vec<ardia_state::TabId>| {
-                if !run.is_empty() {
-                    let added = ctx.app.import_tab_list_after(
-                        ctx.profile,
-                        run,
-                        None,
-                        ctx.pinned,
-                        ctx.after.as_ref(),
-                    );
-                    if let Some(last) = added.last() {
-                        ctx.after = Some(last.clone());
-                    }
-                    tabs.extend(added);
-                    run.clear();
-                }
-            };
+            let at = ctx.folders.len();
+            ctx.folders.push((node, ctx.tabs.len()..ctx.tabs.len()));
             for (index, child) in node.children.iter().enumerate() {
-                let take =
-                    |ctx: &mut FolderWalk<'_>, tab: IncomingTab, run: &mut Vec<IncomingTab>| {
-                        if ctx.taken >= ardia_ui::bookmarks_bar::groups::MAX_DRAFT_LINKS {
-                            *ctx.skipped += 1;
-                        } else {
-                            ctx.taken += 1;
-                            run.push(tab);
-                        }
-                    };
+                let take = |ctx: &mut FolderWalk<'_>, tab: IncomingTab| {
+                    if ctx.tabs.len() >= ardia_ui::bookmarks_bar::groups::MAX_DRAFT_LINKS {
+                        ctx.skipped += 1;
+                    } else {
+                        ctx.tabs.push(tab);
+                    }
+                };
                 match (&child.url, child.role.as_deref()) {
                     (Some(_), _) => {
                         let mut tab = IncomingTab::from_pin(child, None);
                         tab.pin = None;
                         if ctx.seen_pages.insert(page_of(&tab.url)) {
-                            take(ctx, tab, &mut run);
+                            take(ctx, tab);
                         }
                     }
                     (None, Some(SPLIT_ROLE)) => {
@@ -642,85 +602,73 @@ impl AppCoordinator {
                             continue;
                         }
                         for pane in panes {
-                            let mut tab = IncomingTab::from_pin(
-                                pane,
-                                Some(format!("folder-{depth}-{index}")),
-                            );
+                            let mut tab =
+                                IncomingTab::from_pin(pane, Some(format!("folder-{at}-{index}")));
                             tab.pin = None;
                             ctx.seen_pages.insert(page_of(&tab.url));
-                            take(ctx, tab, &mut run);
+                            take(ctx, tab);
                         }
                     }
                     (None, role) if role.is_some_and(|r| r.starts_with("live")) => {}
-                    (None, _) => {
-                        flush(ctx, &mut run, &mut tabs);
-                        tabs.extend(walk(ctx, child, depth + 1));
-                    }
+                    (None, _) => walk(ctx, child, depth + 1),
                 }
             }
-            flush(ctx, &mut run, &mut tabs);
-            if depth > 0 {
-                ctx.made[at].tabs = tabs.clone();
-            }
-            tabs
+            ctx.folders[at].1.end = ctx.tabs.len();
         }
         let mut ctx = FolderWalk {
-            app: self,
-            profile,
-            pinned,
-            taken: 0,
-            skipped,
-            made: Vec::new(),
+            tabs: Vec::new(),
+            skipped: 0,
+            folders: Vec::new(),
             seen_pages: HashSet::new(),
-            after: after.cloned(),
         };
-        let tabs = walk(&mut ctx, folder, 0);
-        let mut made = ctx.made;
+        walk(&mut ctx, folder, 0);
+        *skipped += ctx.skipped;
+        let usable = self.usable_import_tabs(profile, &ctx.tabs, pinned);
+        if usable.is_empty() {
+            return (0, 0, None);
+        }
+        let Some(window) = self.import_window(profile) else {
+            return (0, 0, None);
+        };
+        let mut groups = 0;
+        let tabs = self.insert_import_tabs(profile, window, usable, None, after, |tx, made| {
+            for (node, range) in ctx.folders {
+                let start = made.partition_point(|(i, _)| *i < range.start);
+                let end = made.partition_point(|(i, _)| *i < range.end);
+                if start == end {
+                    continue;
+                }
+                let tabs = made[start..end].iter().map(|(_, id)| id.clone()).collect();
+                let group = tx
+                    .run_batch_action(ardia_state::Action::GroupTabs {
+                        tabs,
+                        name: node.title.clone(),
+                        pinned,
+                    })?
+                    .group
+                    .clone()
+                    .ok_or(ardia_state::ActionError::Invalid("import created no group"))?;
+                tx.run_batch_action(ardia_state::Action::UpdateGroup {
+                    group,
+                    patch: ardia_state::GroupPatch {
+                        collapsed: Some(true),
+                        icon: node.icon.clone().map(Some),
+                        color: node
+                            .color
+                            .as_deref()
+                            .and_then(ardia_state::groups::GroupColor::from_key)
+                            .map(Some),
+                        ..Default::default()
+                    },
+                })?;
+                groups += 1;
+            }
+            Ok(())
+        });
         if tabs.is_empty() {
             return (0, 0, None);
         }
-        let mut groups = 0;
-        let style = |group: ardia_state::GroupId, node: &PinNode| {
-            let _ = self.dispatch_quietly(ardia_state::Action::UpdateGroup {
-                group,
-                patch: ardia_state::GroupPatch {
-                    collapsed: Some(true),
-                    icon: node.icon.clone().map(Some),
-                    color: node
-                        .color
-                        .as_deref()
-                        .and_then(ardia_state::groups::GroupColor::from_key)
-                        .map(Some),
-                    ..ardia_state::GroupPatch::default()
-                },
-            });
-        };
-        if let Some(group) = self
-            .dispatch_quietly(ardia_state::Action::GroupTabs {
-                tabs: tabs.clone(),
-                name: folder.title.clone(),
-                pinned,
-            })
-            .and_then(|o| o.group)
-        {
-            groups += 1;
-            style(group, folder);
-        }
-        made.sort_by_key(|m| m.depth);
-        for nested in made.into_iter().filter(|m| !m.tabs.is_empty()) {
-            if let Some(group) = self
-                .dispatch_quietly(ardia_state::Action::CreateGroup {
-                    tabs: nested.tabs,
-                    name: nested.node.title.clone(),
-                })
-                .and_then(|o| o.group)
-            {
-                groups += 1;
-                style(group, &nested.node);
-            }
-        }
-        let tail = tabs.last().cloned();
-        (tabs.len(), groups, tail)
+        (tabs.len(), groups, tabs.last().map(|(_, id)| id.clone()))
     }
 }
 

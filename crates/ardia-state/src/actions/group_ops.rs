@@ -64,9 +64,10 @@ impl Tx<'_> {
             .get(&first.window_id)
             .map(|w| w.tab_ids.clone())
             .unwrap_or_default();
+        let gone: HashSet<TabId> = members.iter().cloned().collect();
         group.tab_ids = order
             .iter()
-            .filter(|t| members.contains(t))
+            .filter(|t| gone.contains(*t))
             .cloned()
             .collect();
         let container = groups::common_group(&self.s.groups, &members);
@@ -85,7 +86,6 @@ impl Tx<'_> {
             }
             None => group.pinned = had_rows || pinned,
         }
-        let gone: HashSet<TabId> = members.iter().cloned().collect();
         let left = groups::leave_groups_keeping(&self.s.groups, &gone, &keep);
         if left != *self.s.groups {
             self.set_groups(left);
@@ -93,14 +93,11 @@ impl Tx<'_> {
         if group.pinned {
             self.home_pinned_members(&members);
         }
+        let block = group.tab_ids.clone();
+        self.s.lookups.reset_groups();
         Arc::make_mut(&mut self.s.groups).insert(id.clone(), Arc::new(group));
         self.out.changes.note(Topics::GROUPS, false);
         push_unique(&mut self.out.changes.groups, &id);
-        let block: Vec<TabId> = order
-            .iter()
-            .filter(|t| members.contains(t))
-            .cloned()
-            .collect();
         if let Some(w) = self.window_mut(&first.window_id) {
             w.tab_ids = groups::place_block(&w.tab_ids, &block);
         }

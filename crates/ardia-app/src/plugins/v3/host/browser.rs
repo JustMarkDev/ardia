@@ -209,8 +209,8 @@ pub fn active_tab(state: &BrowserState, private_windows: bool) -> Option<TabInfo
     tab_info(state, &active.id)
 }
 
-pub fn visible_tabs(state: &BrowserState, private_windows: bool) -> HashMap<String, TabInfo> {
-    let mut positions: HashMap<&TabId, usize> = HashMap::new();
+fn visible_positions(state: &BrowserState, private_windows: bool) -> HashMap<&TabId, usize> {
+    let mut positions = HashMap::with_capacity(state.tabs.len());
     for window in state.windows.values() {
         if window_visible(state, &window.id, private_windows) {
             for (index, tab_id) in window.tab_ids.iter().enumerate() {
@@ -218,6 +218,11 @@ pub fn visible_tabs(state: &BrowserState, private_windows: bool) -> HashMap<Stri
             }
         }
     }
+    positions
+}
+
+pub fn visible_tabs(state: &BrowserState, private_windows: bool) -> HashMap<String, TabInfo> {
+    let positions = visible_positions(state, private_windows);
     state
         .tabs
         .values()
@@ -303,46 +308,58 @@ impl TabWatch {
         }
         let previous = self.last.replace(TabSnapshot::capture(state));
         let mut events = Vec::new();
-        let mut next: HashMap<String, TabInfo> = HashMap::with_capacity(self.seen.len());
+        let positions = visible_positions(state, private_windows);
+        let reusable = previous.as_ref().filter(|previous| {
+            Arc::ptr_eq(&previous.groups, &state.groups)
+                && Arc::ptr_eq(&previous.splits, &state.splits)
+                && Arc::ptr_eq(&previous.profiles, &state.profiles)
+        });
         for tab in state.tabs.values() {
             if !window_visible(state, &tab.window_id, private_windows) {
                 continue;
             }
-            let id = tab.id.to_string();
-            let unchanged = previous.as_ref().is_some_and(|previous| {
-                previous
+            let order = positions.get(&tab.id).copied();
+            let known = self.seen.get(tab.id.as_str());
+            if let (Some(previous), Some(info)) = (reusable, known)
+                && previous
                     .tabs
                     .get(&tab.id)
                     .is_some_and(|old| Arc::ptr_eq(old, tab))
-                    && Arc::ptr_eq(&previous.windows, &state.windows)
-                    && Arc::ptr_eq(&previous.groups, &state.groups)
-                    && Arc::ptr_eq(&previous.splits, &state.splits)
-                    && Arc::ptr_eq(&previous.profiles, &state.profiles)
-            });
-            let info = match (unchanged, self.seen.get(&id)) {
-                (true, Some(known)) => known.clone(),
-                _ => match tab_info(state, &tab.id) {
-                    Some(info) => info,
-                    None => continue,
-                },
+                && let Some(window) = state.windows.get(&tab.window_id)
+                && (previous
+                    .windows
+                    .get(&tab.window_id)
+                    .is_some_and(|old| Arc::ptr_eq(old, window))
+                    || (info.order == order
+                        && info.active == (window.active_tab() == Some(&tab.id))))
+            {
+                continue;
+            }
+            let Some(info) = tab_info_with_order(state, &tab.id, order) else {
+                continue;
             };
-            match self.seen.get(&id) {
+            match known {
                 None => events.push(TabEvent::Opened(info.clone())),
                 Some(known) if *known != info => events.push(TabEvent::Updated(info.clone())),
-                Some(_) => {}
+                Some(_) => continue,
             }
-            next.insert(id, info);
+            self.seen.insert(info.id.clone(), info);
         }
-        for id in self.seen.keys() {
-            if !next.contains_key(id) {
+        self.seen.retain(|id, _| {
+            let visible = state
+                .tab(id)
+                .is_some_and(|tab| window_visible(state, &tab.window_id, private_windows));
+            if !visible {
                 events.push(TabEvent::Closed(id.clone()));
             }
-        }
-        self.seen = next;
-        let active = active_tab(state, private_windows);
-        if active != self.active {
-            events.push(TabEvent::Active(active.clone()));
-            self.active = active;
+            visible
+        });
+        let active = focused_window(state, private_windows)
+            .and_then(|window| state.active_tab(window.as_str()))
+            .and_then(|tab| self.seen.get(tab.id.as_str()));
+        if active != self.active.as_ref() {
+            self.active = active.cloned();
+            events.push(TabEvent::Active(self.active.clone()));
         }
         events
     }
@@ -1086,6 +1103,56 @@ mod tests {
                 "{allowed}"
             );
         }
+    }
+
+    #[test]
+    fn tab_watch_keeps_unmoved_tabs_and_updates_shifted_orders() {
+        let store = ardia_state::BrowserStore::in_memory(
+            BrowserState::default(),
+            ardia_state::IdGen::with_launch("tab-watch"),
+        );
+        let open = || {
+            store
+                .dispatch(Action::OpenWindow {
+                    kind: WindowKind::Main,
+                    profile: None,
+                    url: None,
+                    frame: None,
+                })
+                .unwrap()
+                .window
+                .unwrap()
+        };
+        let first = open();
+        let second = open();
+        let add = |window: &WindowId, index| {
+            store
+                .dispatch(Action::NewTab {
+                    window: window.clone(),
+                    tab: NewTab {
+                        index: Some(index),
+                        background: true,
+                        ..Default::default()
+                    },
+                })
+                .unwrap()
+                .tab
+                .unwrap()
+        };
+        let outside = add(&first, 0);
+        let before = add(&second, 0);
+        let shifted = add(&second, 1);
+        let mut watch = TabWatch::default();
+        watch.prime(&store.snapshot(), false);
+        let outside_id = watch.seen[outside.as_str()].id.as_ptr();
+        let before_id = watch.seen[before.as_str()].id.as_ptr();
+        add(&second, 1);
+        let state = store.snapshot();
+        let events = watch.changes(&state, false);
+        assert_eq!(outside_id, watch.seen[outside.as_str()].id.as_ptr());
+        assert_eq!(before_id, watch.seen[before.as_str()].id.as_ptr());
+        assert_eq!(watch.seen, visible_tabs(&state, false));
+        assert!(events.iter().any(|event| matches!(event, TabEvent::Updated(info) if info.id == shifted.as_str() && info.order == Some(2))));
     }
 
     #[test]

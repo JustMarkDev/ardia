@@ -426,6 +426,32 @@ impl BrowserStore {
         now: Millis,
         commits: impl FnOnce(&BrowserState) -> bool,
     ) -> Result<Option<Outcome>, ActionError> {
+        self.commit_if(commits, |state, ids| state.reduce(action, now, ids))
+    }
+
+    pub fn dispatch_batch(&self, actions: Vec<Action>) -> Result<Outcome, ActionError> {
+        self.dispatch_batch_with(|tx| {
+            for action in actions {
+                tx.run_batch_action(action)?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn dispatch_batch_with(
+        &self,
+        build: impl FnOnce(&mut crate::actions::Tx<'_>) -> Result<(), ActionError>,
+    ) -> Result<Outcome, ActionError> {
+        let now = (self.clock)();
+        self.commit_if(|_| true, |state, ids| state.reduce_batch(build, now, ids))
+            .map(|outcome| outcome.expect("unconditional batch"))
+    }
+
+    fn commit_if(
+        &self,
+        commits: impl FnOnce(&BrowserState) -> bool,
+        reduce: impl FnOnce(&BrowserState, &IdGen) -> Result<(BrowserState, Outcome), ActionError>,
+    ) -> Result<Option<Outcome>, ActionError> {
         let stamp = self.stamp_now();
         let outcome = {
             let mut state = self.shared.state.write();
@@ -437,7 +463,7 @@ impl BrowserStore {
             if !commits(&state) {
                 return Ok(None);
             }
-            let (next, outcome) = state.reduce(action, now, &self.shared.ids)?;
+            let (next, outcome) = reduce(&state, &self.shared.ids)?;
             if outcome.changes.is_empty() {
                 return Ok(Some(outcome));
             }

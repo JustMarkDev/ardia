@@ -308,6 +308,14 @@ fn pinned_section(s: &BrowserState, w: &BrowserWindow, profile: &ProfileId) -> S
     with_splits(s, w, section_of(s, w, profile))
 }
 
+pub(super) fn sidebar_signature(
+    s: &BrowserState,
+    w: &BrowserWindow,
+    profile: &ProfileId,
+) -> String {
+    signature(&sidebar(pinned_section(s, w, profile)))
+}
+
 pub(crate) fn pin_home(tab: &Tab) -> &str {
     tab.pinned_url
         .as_deref()

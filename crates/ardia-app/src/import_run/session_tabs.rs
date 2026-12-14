@@ -1,7 +1,7 @@
 use super::*;
 
 impl AppCoordinator {
-    pub(super) fn import_window(&self, profile: &ProfileId) -> Option<ardia_state::WindowId> {
+    pub(crate) fn import_window(&self, profile: &ProfileId) -> Option<ardia_state::WindowId> {
         let state = self.store.snapshot();
         main_window_for(&state, profile).or_else(|| {
             self.dispatch_quietly(ardia_state::Action::OpenWindow {
@@ -133,10 +133,14 @@ impl AppCoordinator {
             let made = self.insert_import_tabs(
                 profile,
                 window,
-                incoming.iter().map(|tab| (tab, false)).collect(),
-                groups.is_empty().then_some("Imported"),
-                false,
+                incoming
+                    .iter()
+                    .enumerate()
+                    .map(|(index, tab)| (index, tab, false))
+                    .collect(),
+                groups.is_empty().then_some(("Imported", false)),
                 None,
+                |_, _| Ok(()),
             );
             total += made.len();
             let mut members = std::collections::BTreeMap::<_, Vec<_>>::new();
