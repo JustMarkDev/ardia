@@ -146,6 +146,46 @@ impl Folded {
     }
 }
 
+#[gpui::test]
+fn a_shown_group_panel_replaces_a_pending_custom_icon_without_another_hover(
+    cx: &mut TestAppContext,
+) {
+    use crate::primitives::favicon::{Favicon, cached_data_uri, start_data_uri_decoder};
+    use crate::sidebar::group_list::{group_panel_body, panel::GroupPanel};
+
+    let folded = Folded::open(cx);
+    let tab = folded.browser.state().groups[&folded.group].tab_ids[0].clone();
+    let uri = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><rect width='16' height='16' fill='blue'/></svg>";
+    folded.browser.act(
+        cx,
+        Action::SetTabIcon {
+            tab: tab.clone(),
+            icon: Some(uri.to_owned()),
+        },
+    );
+    let mut visual = folded.hover_header(cx);
+    let panel = group_panel_body(&folded.window(), &folded.key())
+        .unwrap()
+        .downcast::<GroupPanel>()
+        .unwrap();
+    visual.update(|_, cx| {
+        assert!(matches!(
+            panel.read(cx).favicon_of(&tab),
+            Some(Favicon::Letter(_))
+        ));
+        start_data_uri_decoder(cx, |_, _| {});
+        assert!(cached_data_uri(uri).is_none());
+    });
+    visual.run_until_parked();
+    let image = cached_data_uri(uri).expect("the background decoder finished");
+    visual.update(|_, cx| {
+        assert!(matches!(
+            panel.read(cx).favicon_of(&tab),
+            Some(Favicon::Image(shown)) if std::sync::Arc::ptr_eq(shown, &image)
+        ));
+    });
+}
+
 fn wait_for_panel(visual: &mut VisualTestContext) {
     let mut waited = 0;
     while visual.debug_bounds("group-panel").is_none() {

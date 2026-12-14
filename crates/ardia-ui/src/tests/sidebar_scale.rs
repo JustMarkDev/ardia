@@ -15,7 +15,7 @@ use crate::host::UiHost;
 use crate::look::Look;
 use crate::msg::Emit;
 use crate::primitives::favicon::Favicon;
-use crate::sidebar::group_list::panel::GroupPanel;
+use crate::sidebar::group_list::panel::{GroupPanel, PanelFavicons};
 use crate::sidebar::motion_clock;
 use crate::sidebar::strip_layout::{
     Entry, GAP, Measures, Member, NEW_TAB_ROOM, drop_lane, layout_strip, strip_entries, strip_fit,
@@ -591,7 +591,10 @@ fn group_panel_400_tabs_uses_constant_time_favicon_lookup(cx: &mut TestAppContex
     let handle = cx.add_window(|window, cx| {
         let view = GroupPanel::build(
             rows,
-            favicon_map,
+            PanelFavicons {
+                shown: favicon_map,
+                ..Default::default()
+            },
             emit,
             (palette, None),
             ("bench-win".to_owned(), TabId::new("gp-key")),

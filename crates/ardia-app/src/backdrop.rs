@@ -5,7 +5,7 @@ use std::sync::Arc;
 use ardia_ui::host::PinnedBackdrop;
 use ardia_ui::primitives::favicon::Favicon;
 use ardia_ui::primitives::site_icons::SiteIcon;
-use gpui::{Image, ImageFormat, RenderImage};
+use gpui::RenderImage;
 use image::{Rgba, RgbaImage};
 
 use crate::coordinator::AppCoordinator;
@@ -26,7 +26,7 @@ pub const BLUR_SOURCE_SIDE: usize = ardia_theme::icon_theme::MAX_THEME_SIDE;
 
 #[derive(Clone, Debug)]
 pub enum BackdropSource {
-    Encoded(Arc<Image>),
+    Rendered(Arc<RenderImage>),
     Site(SiteIcon, bool),
 }
 
@@ -34,7 +34,7 @@ impl BackdropSource {
     pub fn of(icon: &Favicon, dark: bool) -> Option<Self> {
         match icon {
             Favicon::Image(image) | Favicon::Template { image, .. } => {
-                Some(BackdropSource::Encoded(Arc::clone(image)))
+                Some(BackdropSource::Rendered(Arc::clone(image)))
             }
             Favicon::Site(site) => Some(BackdropSource::Site(*site, dark)),
             _ => None,
@@ -44,7 +44,7 @@ impl BackdropSource {
     fn identity(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
         match self {
-            BackdropSource::Encoded(image) => (0u8, image.id).hash(&mut hasher),
+            BackdropSource::Rendered(image) => (0u8, image.id).hash(&mut hasher),
             BackdropSource::Site(site, dark) => (1u8, site, dark).hash(&mut hasher),
         }
         hasher.finish()
@@ -53,10 +53,9 @@ impl BackdropSource {
     pub fn raster(&self) -> Option<RgbaImage> {
         let _span = ardia_profile::span(ardia_profile::Span::ImageDecode);
         let decoded = match self {
-            BackdropSource::Encoded(image) => match image.format {
-                ImageFormat::Svg => crate::favicons::svg_raster(&image.bytes, 64)?,
-                _ => ardia_ui::primitives::web_image::thumbnail(&image.bytes, MAX_SOURCE_SIDE)?,
-            },
+            BackdropSource::Rendered(image) => {
+                ardia_ui::primitives::favicon::rgba_from_render_image(image)?
+            }
             BackdropSource::Site(site, dark) => {
                 ardia_ui::primitives::web_image::thumbnail(site.bytes(*dark), MAX_SOURCE_SIDE)?
             }
@@ -658,7 +657,6 @@ impl AppCoordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
 
     fn render_backdrop(source: &RgbaImage, look: &PinnedBackdrop) -> Option<RgbaImage> {
         compose_backdrop(&BlurredIcon::of(source), look)
@@ -1345,14 +1343,9 @@ mod tests {
 
     #[test]
     fn a_favicon_past_the_icon_budget_makes_no_backdrop() {
-        let mut wide = Cursor::new(Vec::new());
-        RgbaImage::from_pixel(4097, 1, Rgba([255, 0, 0, 255]))
-            .write_to(&mut wide, image::ImageFormat::Png)
-            .unwrap();
-        let source = BackdropSource::Encoded(Arc::new(Image::from_bytes(
-            ImageFormat::Png,
-            wide.into_inner(),
-        )));
+        let source = BackdropSource::Rendered(
+            ardia_ui::primitives::favicon::render_image_from_rgba(RgbaImage::new(4097, 1)),
+        );
         assert!(source.raster().is_none());
         let key = BackdropKey::new(&source, &look(true));
         let mut cache = BackdropCache::default();

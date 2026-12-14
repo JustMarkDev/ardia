@@ -1,12 +1,13 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::{self, Cursor};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Weak, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use ardia_theme::{IconPixels, IconTheme, classify_icon};
-use gpui::{Image, ImageFormat};
+use ardia_ui::primitives::favicon::{favicon_from_rgba, render_image_from_rgba};
+use gpui::{ImageFormat, RenderImage};
 
 pub const MAX_ICON_BYTES: usize = 512 * 1024;
 pub const MAX_ICON_SIDE: u32 = 1024;
@@ -196,10 +197,10 @@ pub fn downscaled(raster: &image::RgbaImage, width: u32, height: u32) -> image::
 
 #[derive(Clone, Debug)]
 pub struct IconEntry {
-    pub image: Arc<Image>,
+    pub image: Arc<RenderImage>,
     pub theme: IconTheme,
     pub template: Option<Arc<image::RgbaImage>>,
-    pub dark_contrast: Option<Arc<Image>>,
+    pub dark_contrast: Option<Arc<RenderImage>>,
 }
 
 pub const MAX_INKED_ICONS: usize = 256;
@@ -218,77 +219,8 @@ pub fn inked_raster(mask: &image::RgbaImage, color: [u8; 4]) -> image::RgbaImage
     })
 }
 
-pub fn ink_image(mask: &image::RgbaImage, color: [u8; 4]) -> Option<Arc<Image>> {
-    let mut png = Cursor::new(Vec::new());
-    inked_raster(mask, color)
-        .write_to(&mut png, image::ImageFormat::Png)
-        .ok()?;
-    Some(Arc::new(Image::from_bytes(
-        ImageFormat::Png,
-        png.into_inner(),
-    )))
-}
-
-fn is_small_static_png(bytes: &[u8], expected_width: u32, expected_height: u32) -> bool {
-    const SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
-    if !bytes.starts_with(SIG) {
-        return false;
-    }
-    let mut cursor = SIG.len();
-    let mut saw_ihdr = false;
-    let mut saw_iend = false;
-    while cursor + 12 <= bytes.len() {
-        let len = u32::from_be_bytes([
-            bytes[cursor],
-            bytes[cursor + 1],
-            bytes[cursor + 2],
-            bytes[cursor + 3],
-        ]) as usize;
-        let kind = &bytes[cursor + 4..cursor + 8];
-        let Some(next) = cursor.checked_add(12).and_then(|end| end.checked_add(len)) else {
-            return false;
-        };
-        if next > bytes.len() {
-            return false;
-        }
-        if !saw_ihdr {
-            if kind != b"IHDR" || len < 8 {
-                return false;
-            }
-            let width = u32::from_be_bytes([
-                bytes[cursor + 8],
-                bytes[cursor + 9],
-                bytes[cursor + 10],
-                bytes[cursor + 11],
-            ]);
-            let height = u32::from_be_bytes([
-                bytes[cursor + 12],
-                bytes[cursor + 13],
-                bytes[cursor + 14],
-                bytes[cursor + 15],
-            ]);
-            if width != expected_width
-                || height != expected_height
-                || width == 0
-                || height == 0
-                || width > ICON_RASTER_SIDE
-                || height > ICON_RASTER_SIDE
-            {
-                return false;
-            }
-            saw_ihdr = true;
-        } else if matches!(
-            kind,
-            b"acTL" | b"fcTL" | b"fdAT" | b"eXIf" | b"iCCP" | b"cICP"
-        ) {
-            return false;
-        } else if kind == b"IEND" {
-            saw_iend = next == bytes.len();
-            break;
-        }
-        cursor = next;
-    }
-    saw_ihdr && saw_iend
+pub fn ink_image(mask: &image::RgbaImage, color: [u8; 4]) -> Arc<RenderImage> {
+    render_image_from_rgba(inked_raster(mask, color))
 }
 
 pub fn prepare(bytes: &[u8]) -> Option<IconEntry> {
@@ -302,36 +234,22 @@ pub fn prepare(bytes: &[u8]) -> Option<IconEntry> {
         height: raster.height() as usize,
         rgba: raster.as_raw(),
     });
-    let png_bytes = if is_small_static_png(bytes, raster.width(), raster.height()) {
-        bytes.to_vec()
-    } else {
-        let mut png = Cursor::new(Vec::new());
-        raster.write_to(&mut png, image::ImageFormat::Png).ok()?;
-        png.into_inner()
-    };
     let dark_contrast = match theme {
         IconTheme::Template { mean, .. }
             if mean.luminance() < ardia_theme::icon_theme::NEAR_BLACK_LUMINANCE
                 && raster.pixels().any(|pixel| pixel[3] == 0) =>
         {
-            ink_image(&raster, DARK_CONTRAST_INK)
+            ardia_telemetry::counts::count("favicon_dark_contrast_assets");
+            Some(favicon_from_rgba(inked_raster(&raster, DARK_CONTRAST_INK)))
         }
         _ => None,
     };
-    if let Some(contrast) = &dark_contrast {
-        ardia_telemetry::counts::count("favicon_dark_contrast_assets");
-        ardia_ui::primitives::favicon::remember_favicon_tone(
-            contrast,
-            &inked_raster(&raster, DARK_CONTRAST_INK),
-        );
-    }
-    let image = Image::from_bytes(ImageFormat::Png, png_bytes);
-    ardia_ui::primitives::favicon::remember_favicon_tone(&image, &raster);
+    let template = is_white_template(theme).then(|| Arc::new(raster.clone()));
     Some(IconEntry {
-        image: Arc::new(image),
+        image: favicon_from_rgba(raster),
         theme,
         dark_contrast,
-        template: is_white_template(theme).then(|| Arc::new(raster)),
+        template,
     })
 }
 
@@ -351,7 +269,7 @@ pub struct IconCache {
     failed: HashMap<String, Instant>,
     fetching: usize,
     queued_fetches: VecDeque<crate::counted::Counted<(String, String)>>,
-    inked: HashMap<(String, [u8; 4]), Arc<Image>>,
+    inked: HashMap<(String, [u8; 4]), Arc<RenderImage>>,
 }
 
 impl IconCache {
@@ -359,13 +277,13 @@ impl IconCache {
         self.ready.get(url)
     }
 
-    pub fn inked(&mut self, url: &str, color: [u8; 4]) -> Option<Arc<Image>> {
+    pub fn inked(&mut self, url: &str, color: [u8; 4]) -> Option<Arc<RenderImage>> {
         let key = (url.to_owned(), color);
         if let Some(found) = self.inked.get(&key) {
             return Some(Arc::clone(found));
         }
         let mask = self.ready.get(url)?.template.clone()?;
-        let image = ink_image(&mask, color)?;
+        let image = ink_image(&mask, color);
         if self.inked.len() >= MAX_INKED_ICONS {
             self.inked.clear();
         }
@@ -581,8 +499,8 @@ pub fn run_disk_job(dir: &Path, job: DiskJob) -> DiskResult {
         }
         DiskJob::Store { url, bytes } => {
             let entry = prepare(&bytes);
-            if let Some(entry) = entry.as_ref()
-                && let Err(problem) = write_cached(dir, &url, &entry.image.bytes)
+            if entry.is_some()
+                && let Err(problem) = write_cached(dir, &url, &bytes)
             {
                 log::debug!("a favicon wasn't cached on disk: {problem}");
             }
@@ -809,6 +727,7 @@ pub(crate) mod tests {
     use super::*;
     use base64::Engine as _;
     use image::{ImageFormat, Rgba, RgbaImage};
+    use std::io::Cursor;
 
     pub fn png(width: u32, height: u32, paint: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
         let image = RgbaImage::from_fn(width, height, |x, y| Rgba(paint(x, y)));
@@ -1010,10 +929,10 @@ pub(crate) mod tests {
     fn remote_bytes_become_images_with_a_theme() {
         let flat = png(16, 16, |_, _| [200, 30, 30, 255]);
         let entry = prepare(&flat).expect("a png icon");
-        assert_eq!(entry.image.format, gpui::ImageFormat::Png);
+        assert_eq!(entry.image.frame_count(), 1);
         assert!(matches!(entry.theme, IconTheme::Template { .. }));
         let svg = prepare(WHITE_MARK.as_bytes()).expect("an svg icon");
-        assert_eq!(svg.image.format, gpui::ImageFormat::Png);
+        assert_eq!(svg.image.frame_count(), 1);
         match svg.theme {
             IconTheme::Template { mean, .. } => assert!(mean.r > 0.9 && mean.g > 0.9),
             other => panic!("a flat svg glyph tints as a template, got {other:?}"),
@@ -1127,8 +1046,8 @@ pub(crate) mod tests {
     }
 
     fn decoded_side(entry: &IconEntry) -> (u32, u32) {
-        let image = image::load_from_memory(&entry.image.bytes).expect("a png");
-        (image.width(), image.height())
+        let size = entry.image.size(0);
+        (size.width.0 as u32, size.height.0 as u32)
     }
 
     #[test]
@@ -1164,15 +1083,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn icons_reach_gpui_only_as_small_static_pngs() {
+    fn icons_reach_gpui_only_as_small_static_frames() {
         let outside = "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' viewBox='0 0 16 16'><rect width='16' height='16' fill='#08f'/><image width='16' height='16' xlink:href='file:///etc/hosts'/></svg>";
         let svg = prepare(outside.as_bytes()).expect("the drawable part survives");
-        assert_eq!(svg.image.format, gpui::ImageFormat::Png);
-        assert!(!String::from_utf8_lossy(&svg.image.bytes).contains("file:"));
+        assert_eq!(svg.image.frame_count(), 1);
+        assert_eq!(svg.image.as_bytes(0).unwrap().len(), 64 * 64 * 4);
         let (width, height) = decoded_side(&svg);
         assert!(width <= ICON_RASTER_SIDE && height <= ICON_RASTER_SIDE);
         let big = prepare(&png(300, 150, |_, _| [9, 9, 200, 255])).unwrap();
-        assert_eq!(big.image.format, gpui::ImageFormat::Png);
+        assert_eq!(big.image.frame_count(), 1);
         assert_eq!(decoded_side(&big), (ICON_RASTER_SIDE, ICON_RASTER_SIDE / 2));
         let mut gif = Vec::new();
         {
@@ -1184,7 +1103,7 @@ pub(crate) mod tests {
             }
         }
         let animated = prepare(&gif).expect("the first frame");
-        assert_eq!(animated.image.format, gpui::ImageFormat::Png);
+        assert_eq!(animated.image.frame_count(), 1);
         assert_eq!(decoded_side(&animated), (8, 8));
     }
 
@@ -1358,8 +1277,7 @@ pub(crate) mod tests {
             &first,
             &cache.inked(url, [200, 0, 0, 255]).unwrap()
         ));
-        let decoded = image::load_from_memory(&first.bytes).unwrap().to_rgba8();
-        assert_eq!(decoded.get_pixel(3, 3).0, [10, 10, 10, 255]);
+        assert_eq!(&first.as_bytes(0).unwrap()[..4], &[10, 10, 10, 255]);
         let red_url = "https://r.example/icon.png";
         cache.settle(red_url, prepare(&png(8, 8, |_, _| [220, 20, 20, 255])), now);
         assert!(cache.inked(red_url, ink).is_none());
@@ -1425,79 +1343,21 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn small_static_pngs_skip_reencode_while_apng_and_oversized_pngs_reencode() {
-        let small = png(32, 32, |x, _| {
-            if x < 16 {
-                [220, 30, 30, 255]
-            } else {
-                [30, 80, 220, 255]
-            }
-        });
-        let kept = prepare(&small).expect("small static png");
-        assert_eq!(
-            kept.image.bytes, small,
-            "already-sized static PNG must keep its exact bytes without re-encoding"
-        );
-        assert!(matches!(kept.theme, IconTheme::Blur { .. }));
-
-        let dark_glyph = png(
-            16,
-            16,
-            |x, _| {
-                if x < 8 { [8, 8, 8, 255] } else { [0, 0, 0, 0] }
-            },
-        );
-        let dark_entry = prepare(&dark_glyph).expect("dark glyph png");
-        assert_eq!(dark_entry.image.bytes, dark_glyph);
-        assert!(dark_entry.dark_contrast.is_some());
-
-        let white_glyph = png(16, 16, |_, _| [255, 255, 255, 255]);
-        let white_entry = prepare(&white_glyph).expect("white glyph png");
-        assert_eq!(white_entry.image.bytes, white_glyph);
-        assert!(white_entry.template.is_some());
-
-        let mut apng = Vec::new();
-        let ihdr_end = 8 + 4 + 4 + 13 + 4;
-        apng.extend_from_slice(&small[..ihdr_end]);
-        apng.extend_from_slice(&8u32.to_be_bytes());
-        apng.extend_from_slice(b"acTL");
-        apng.extend_from_slice(&2u32.to_be_bytes());
-        apng.extend_from_slice(&0u32.to_be_bytes());
-        apng.extend_from_slice(&0u32.to_be_bytes());
-        apng.extend_from_slice(&small[ihdr_end..]);
-        assert!(!is_small_static_png(&apng, 32, 32));
-        if let Some(reencoded) = prepare(&apng) {
-            assert!(!reencoded.image.bytes.windows(4).any(|w| w == b"acTL"));
+    fn red_and_blue_icons_keep_their_channels_and_tone() {
+        for rgba in [[255, 0, 0, 255], [0, 0, 255, 255]] {
+            let entry = prepare(&png(8, 8, |_, _| rgba)).unwrap();
+            let expected = [rgba[2], rgba[1], rgba[0], rgba[3]];
+            assert_eq!(entry.image.as_bytes(0).unwrap(), expected.repeat(64));
+            let raster = RgbaImage::from_pixel(8, 8, Rgba(rgba));
+            assert_eq!(
+                ardia_ui::primitives::favicon::favicon_tone(&entry.image),
+                ardia_ui::primitives::favicon::tone_of_raster(&raster)
+            );
+            assert_eq!(
+                ink_image(&raster, rgba).as_bytes(0).unwrap(),
+                expected.repeat(64)
+            );
         }
-
-        let mut iccp = Vec::new();
-        iccp.extend_from_slice(&small[..ihdr_end]);
-        iccp.extend_from_slice(&4u32.to_be_bytes());
-        iccp.extend_from_slice(b"iCCP");
-        iccp.extend_from_slice(&[b'p', 0, 0, 0]);
-        iccp.extend_from_slice(&0u32.to_be_bytes());
-        iccp.extend_from_slice(&small[ihdr_end..]);
-        assert!(!is_small_static_png(&iccp, 32, 32));
-        if let Some(reencoded) = prepare(&iccp) {
-            assert!(!reencoded.image.bytes.windows(4).any(|w| w == b"iCCP"));
-        }
-
-        let mut cicp = Vec::new();
-        cicp.extend_from_slice(&small[..ihdr_end]);
-        cicp.extend_from_slice(&4u32.to_be_bytes());
-        cicp.extend_from_slice(b"cICP");
-        cicp.extend_from_slice(&[12, 13, 0, 1]);
-        cicp.extend_from_slice(&0u32.to_be_bytes());
-        cicp.extend_from_slice(&small[ihdr_end..]);
-        assert!(!is_small_static_png(&cicp, 32, 32));
-        if let Some(reencoded) = prepare(&cicp) {
-            assert!(!reencoded.image.bytes.windows(4).any(|w| w == b"cICP"));
-        }
-
-        let big = png(128, 128, |_, _| [10, 120, 240, 255]);
-        let shrunk = prepare(&big).expect("oversized png");
-        assert_ne!(shrunk.image.bytes, big);
-        assert_eq!(decoded_side(&shrunk), (ICON_RASTER_SIDE, ICON_RASTER_SIDE));
     }
 
     #[test]
@@ -1588,6 +1448,90 @@ pub(crate) mod tests {
         assert!(
             !expired_path.exists(),
             "expired disk icons must be pruned once the worker goes idle"
+        );
+    }
+
+    #[test]
+    #[ignore = "@mantrakp04 until 2027-02-28: opt-in favicon timing measurement, #9472"]
+    fn favicon_perf() {
+        use ardia_ui::primitives::favicon::{decode_data_uri, white_glyph_image};
+        use std::hint::black_box;
+        let mut pngs = Vec::new();
+        let mut svgs = Vec::new();
+        let mut rasters = Vec::new();
+        let mut icons = Vec::new();
+        let mut inputs = Vec::new();
+        for i in 0..200u8 {
+            let mask = image::RgbaImage::from_fn(32, 32, |x, y| {
+                image::Rgba([
+                    i,
+                    32,
+                    220,
+                    if x.abs_diff(16) + y.abs_diff(16) < 15 {
+                        255
+                    } else {
+                        0
+                    },
+                ])
+            });
+            let mut png = std::io::Cursor::new(Vec::new());
+            mask.write_to(&mut png, image::ImageFormat::Png).unwrap();
+            let svg = format!(
+                "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='#{i:02x}20dc'/></svg>"
+            );
+            let uri = format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(png.get_ref())
+            );
+            icons.push(decode_data_uri(&uri).unwrap());
+            inputs.push(if i % 2 == 0 {
+                svg.as_bytes().to_vec()
+            } else {
+                png.into_inner()
+            });
+            pngs.push(uri);
+            svgs.push(format!("data:image/svg+xml,{svg}"));
+            rasters.push(mask);
+        }
+        let measure = |name: &str, mut job: Box<dyn FnMut(usize) + '_>| {
+            let start = Instant::now();
+            for i in 0..200 {
+                job(i);
+            }
+            println!(
+                "PERF\t{name}\t200\t{:.1}",
+                start.elapsed().as_secs_f64() * 1e6
+            );
+        };
+        measure(
+            "prepare",
+            Box::new(|i| {
+                black_box(prepare(&inputs[i]).unwrap());
+            }),
+        );
+        measure(
+            "png",
+            Box::new(|i| {
+                black_box(decode_data_uri(&pngs[i]).unwrap());
+            }),
+        );
+        measure(
+            "svg",
+            Box::new(|i| {
+                black_box(decode_data_uri(&svgs[i]).unwrap());
+            }),
+        );
+        measure(
+            "ink",
+            Box::new(|i| {
+                black_box(ink_image(&rasters[i], [7, 40, 180, 230]));
+            }),
+        );
+        measure(
+            "glyph",
+            Box::new(|i| {
+                black_box(white_glyph_image(&icons[i]).unwrap());
+            }),
         );
     }
 }

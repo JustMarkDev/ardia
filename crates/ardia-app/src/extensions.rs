@@ -5,7 +5,7 @@ use ardia_engine::{EngineTabId, ExtensionActionStates, ExtensionViewKind, Servic
 use ardia_state::extension_rules::ExtensionInstallSource;
 use ardia_state::{ProfileId, TabId, WindowId};
 use ardia_ui::host_data::{ExtensionItem, ExtensionList, ExtensionPopupView, HostTopics};
-use ardia_ui::primitives::favicon::decode_data_uri;
+use ardia_ui::primitives::favicon::encoded_data_uri;
 use serde_json::{Value, json};
 
 use crate::coordinator::AppCoordinator;
@@ -678,7 +678,7 @@ fn flag(value: &Value, key: &str) -> bool {
 
 fn image_of(url: &str) -> Option<Arc<gpui::Image>> {
     url.starts_with("data:")
-        .then(|| decode_data_uri(url))
+        .then(|| encoded_data_uri(url))
         .flatten()
 }
 

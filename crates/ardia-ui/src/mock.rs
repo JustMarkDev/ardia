@@ -389,9 +389,9 @@ struct Recorded {
     imports: u64,
     sync: SyncStatus,
     browsers: Option<Vec<crate::host_data::ImportBrowser>>,
-    favicons: HashMap<String, Arc<Image>>,
+    favicons: HashMap<String, Arc<gpui::RenderImage>>,
     artworks: HashMap<String, Arc<Image>>,
-    page_favicons: HashMap<String, Arc<Image>>,
+    page_favicons: HashMap<String, Arc<gpui::RenderImage>>,
     inkers: HashMap<String, crate::primitives::favicon::FaviconInker>,
     backdrop: Option<Arc<gpui::RenderImage>>,
     retired_backdrops: Vec<Arc<gpui::RenderImage>>,
@@ -1255,7 +1255,7 @@ impl MockUiHost {
         self.recorded.lock().inkers.insert(url.to_owned(), inker);
     }
 
-    pub fn set_favicon_image(&self, url: &str, image: Arc<Image>) {
+    pub fn set_favicon_image(&self, url: &str, image: Arc<gpui::RenderImage>) {
         self.recorded.lock().favicons.insert(url.to_owned(), image);
     }
 
@@ -1263,7 +1263,7 @@ impl MockUiHost {
         self.recorded.lock().artworks.insert(url.to_owned(), image);
     }
 
-    pub fn set_page_favicon(&self, page: &str, image: Arc<Image>) {
+    pub fn set_page_favicon(&self, page: &str, image: Arc<gpui::RenderImage>) {
         self.recorded
             .lock()
             .page_favicons
@@ -2536,7 +2536,7 @@ impl UiHost for MockUiHost {
         crate::sync_api::answered(answer)
     }
 
-    fn favicon_image(&self, _profile: &ProfileId, url: &str) -> Option<Arc<Image>> {
+    fn favicon_image(&self, _profile: &ProfileId, url: &str) -> Option<Arc<gpui::RenderImage>> {
         self.recorded.lock().favicons.get(url).cloned()
     }
 
@@ -2573,7 +2573,7 @@ impl UiHost for MockUiHost {
         self.recorded.lock().inkers.get(url).cloned()
     }
 
-    fn page_favicon(&self, _profile: &ProfileId, url: &str) -> Option<Arc<Image>> {
+    fn page_favicon(&self, _profile: &ProfileId, url: &str) -> Option<Arc<gpui::RenderImage>> {
         self.recorded.lock().page_favicons.get(url).cloned()
     }
 

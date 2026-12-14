@@ -8,8 +8,7 @@ process-wide-view-state crates/ardia-ui/src/launch_frames.rs::CONTENT_AT the app
 process-wide-view-state crates/ardia-ui/src/launch_frames.rs::USABLE_AT the app launches once; launch frame timings
 process-wide-view-state crates/ardia-ui/src/ntp/extras.rs::ASK_SHOWN_TABS New Tabs the sharing ask was shown in, app-wide; no test reads it
 process-wide-view-state crates/ardia-ui/src/primitives/text_editing.rs::FOCUSED_FIELD the app has one focused field, read by the Edit menu; no ardia-ui test reads it
-process-wide-view-state crates/ardia-ui/src/primitives/favicon.rs::GLYPHS a cache keyed by its inputs
-process-wide-view-state crates/ardia-ui/src/primitives/favicon.rs::TONES a cache keyed by its inputs (each image's content hash), seeded by icon decode workers
+process-wide-view-state crates/ardia-ui/src/primitives/favicon.rs::TONES a bounded cache keyed by render image ID, seeded by icon decode workers
 process-wide-view-state crates/ardia-ui/src/primitives/symbol_glyphs.rs::MASKS a cache keyed by its inputs
 process-wide-view-state crates/ardia-ui/src/primitives/symbol_glyphs.rs::IMAGES a cache keyed by its inputs
 process-wide-view-state crates/ardia-ui/src/primitives/symbol_glyphs.rs::NAMES a cache keyed by its inputs

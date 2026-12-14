@@ -1464,7 +1464,7 @@ fn extension_icon(ext: &InstalledExtension, side: f32) -> AnyElement {
     extension_image(ext, decoded_icon(ext), side)
 }
 
-fn decoded_icon(ext: &InstalledExtension) -> Option<std::sync::Arc<gpui::Image>> {
+fn decoded_icon(ext: &InstalledExtension) -> Option<std::sync::Arc<gpui::RenderImage>> {
     ext.icon
         .starts_with("data:")
         .then(|| crate::primitives::favicon::cached_data_uri(&ext.icon))
@@ -1473,7 +1473,7 @@ fn decoded_icon(ext: &InstalledExtension) -> Option<std::sync::Arc<gpui::Image>>
 
 fn extension_image(
     ext: &InstalledExtension,
-    image: Option<std::sync::Arc<gpui::Image>>,
+    image: Option<std::sync::Arc<gpui::RenderImage>>,
     side: f32,
 ) -> AnyElement {
     let frame = div().flex_none().size(px(side));
@@ -1507,7 +1507,6 @@ pub fn extensions_of(
 
 pub(crate) struct ExtensionRow {
     ext: InstalledExtension,
-    icon: Option<std::sync::Arc<gpui::Image>>,
     subtitle: String,
     description: String,
 }
@@ -1524,7 +1523,6 @@ pub(crate) fn installed_extensions(
                 let rows = data::extensions_of(v)
                     .into_iter()
                     .map(|ext| ExtensionRow {
-                        icon: decoded_icon(&ext),
                         subtitle: ext.list_subtitle(),
                         description: ext.list_description(),
                         ext,
@@ -1559,7 +1557,6 @@ pub fn installed_extensions_list(view: &SettingsWindowView, profile: &ProfileId)
         .render(|ix, _| {
             let ExtensionRow {
                 ext,
-                icon: image,
                 subtitle,
                 description,
             } = &listed.rows[ix];
@@ -1587,7 +1584,7 @@ pub fn installed_extensions_list(view: &SettingsWindowView, profile: &ProfileId)
                         .child(subtitle.clone()),
                 );
             let mut line = row(format!("extension:{}", ext.id), &p)
-                .icon(extension_image(ext, image.clone(), 24.))
+                .icon(extension_icon(ext, 24.))
                 .title_element(title);
             if !description.is_empty() {
                 line = line.description(description.clone());
@@ -4099,7 +4096,7 @@ fn install_dialog(
     }
     let glyph = icon
         .as_deref()
-        .and_then(crate::primitives::favicon::decode_data_uri)
+        .and_then(crate::primitives::favicon::cached_data_uri)
         .map(|image| {
             gpui::img(image)
                 .size(px(EXTENSION_ICON))

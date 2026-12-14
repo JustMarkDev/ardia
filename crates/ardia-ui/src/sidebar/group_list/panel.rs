@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use ardia_state::group_panel::{PanelTab, by_recent_use, group_tab_ids, matching_rows};
 use ardia_state::{BrowserState, TabId};
@@ -11,7 +12,9 @@ use gpui::{
 use crate::host_data::ago;
 use crate::look::{Look, Palette};
 use crate::msg::{Emit, Msg};
-use crate::primitives::favicon::{Favicon, render_favicon};
+use crate::primitives::favicon::{
+    Favicon, render_favicon, resolve_tab_favicon, tab_favicon_with_pending,
+};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::scale::{points, px};
@@ -93,9 +96,50 @@ pub fn panel_rows(state: &BrowserState, group: &str) -> Vec<PanelTab> {
     )
 }
 
+#[derive(Default)]
+pub struct PanelFavicons {
+    pub(crate) shown: HashMap<TabId, Favicon>,
+    pub(crate) pending: Vec<Arc<ardia_state::tabs::Tab>>,
+}
+
+impl PanelFavicons {
+    pub(super) fn for_rows(
+        rows: &[PanelTab],
+        state: &BrowserState,
+        host: &dyn crate::UiHost,
+    ) -> Self {
+        let mut icons = Self::default();
+        for tab in rows.iter().filter_map(|row| state.tab(row.id.as_str())) {
+            let (favicon, pending) = tab_favicon_with_pending(tab);
+            if pending {
+                icons.pending.push(Arc::clone(tab));
+            }
+            let shown = resolve_tab_favicon(
+                favicon,
+                &tab.url,
+                tab.live.engine_tab_id.is_some(),
+                host,
+                &tab.profile_id,
+            );
+            icons.shown.insert(tab.id.clone(), shown);
+        }
+        icons
+    }
+
+    fn refresh_pending(&mut self) {
+        self.pending.retain(|tab| {
+            let (favicon, pending) = tab_favicon_with_pending(tab);
+            if matches!(favicon, Favicon::Image(_)) {
+                self.shown.insert(tab.id.clone(), favicon);
+            }
+            pending
+        });
+    }
+}
+
 pub struct GroupPanel {
     all: Vec<PanelTab>,
-    favicons: HashMap<TabId, Favicon>,
+    favicons: PanelFavicons,
     input: Entity<TextInput>,
     query: String,
     selected: usize,
@@ -114,7 +158,7 @@ pub struct GroupPanel {
 impl GroupPanel {
     pub fn build(
         rows: Vec<PanelTab>,
-        favicons: HashMap<TabId, Favicon>,
+        favicons: PanelFavicons,
         emit: Emit,
         look: (Palette, Option<Look>),
         card: (String, TabId),
@@ -172,7 +216,7 @@ impl GroupPanel {
     pub fn refresh(
         &mut self,
         rows: Vec<PanelTab>,
-        favicons: HashMap<TabId, Favicon>,
+        favicons: PanelFavicons,
         look: (Palette, Option<Look>),
         cx: &mut Context<Self>,
     ) {
@@ -360,7 +404,7 @@ impl GroupPanel {
     }
 
     fn favicon(&self, tab: &TabId) -> Option<&Favicon> {
-        self.favicons.get(tab)
+        self.favicons.shown.get(tab)
     }
 }
 
@@ -382,6 +426,7 @@ pub(crate) fn now_millis() -> i64 {
 impl Render for GroupPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_card(window, cx);
+        self.favicons.refresh_pending();
         let p = self.p;
         let rows = self.shown();
         let current = self.selected.min(rows.len().saturating_sub(1));

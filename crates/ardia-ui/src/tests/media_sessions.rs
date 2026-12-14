@@ -800,7 +800,14 @@ fn the_pill_and_chip_show_media_artwork_and_fall_back_to_the_site_icon_without_i
     );
     assert!(!painted_at(&browser, cx, chip));
 
-    browser.host.set_favicon_image(&art, png([255, 0, 0]));
+    browser.host.set_favicon_image(
+        &art,
+        crate::primitives::favicon::favicon_from_rgba(image::RgbaImage::from_pixel(
+            64,
+            36,
+            image::Rgba([255, 0, 0, 255]),
+        )),
+    );
     browser.redraw(cx);
     assert!(
         !painted_at(&browser, cx, chip),

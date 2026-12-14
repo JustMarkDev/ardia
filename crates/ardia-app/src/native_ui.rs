@@ -140,7 +140,7 @@ mod mac {
     #[test]
     fn the_menu_fits_a_logo_without_stretching_it() {
         let mut item = NativeMenuItem::new("extension:reader", "Reader", "puzzlepiece.extension");
-        item.image = ardia_ui::primitives::favicon::decode_data_uri(
+        item.image = ardia_ui::primitives::favicon::encoded_data_uri(
             "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='32' height='16'><rect width='32' height='16' fill='blue'/></svg>",
         );
         let image = menu_image(&item).expect("menu image");

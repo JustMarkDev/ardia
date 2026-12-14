@@ -6,7 +6,7 @@ use ardia_engine::Services;
 use ardia_state::ProfileId;
 use ardia_theme::IconTheme;
 use base64::Engine as _;
-use gpui::Image;
+use gpui::RenderImage;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
@@ -153,8 +153,8 @@ fn enqueue_page_icon_job(
 }
 
 pub(crate) struct PageIcon {
-    image: Arc<Image>,
-    dark_contrast: Option<Arc<Image>>,
+    image: Arc<RenderImage>,
+    dark_contrast: Option<Arc<RenderImage>>,
     theme: IconTheme,
 }
 
@@ -219,7 +219,7 @@ impl Bridge {
 }
 
 impl AppCoordinator {
-    pub fn page_favicon(&self, profile: &ProfileId, url: &str) -> Option<Arc<Image>> {
+    pub fn page_favicon(&self, profile: &ProfileId, url: &str) -> Option<Arc<RenderImage>> {
         if profile.is_incognito() || url.is_empty() {
             return None;
         }
@@ -488,7 +488,7 @@ mod tests {
     #[test]
     fn pages_asked_before_the_profile_opened_are_asked_again() {
         let profile = ProfileId::default_profile();
-        let image = Arc::new(Image::from_bytes(gpui::ImageFormat::Png, vec![1]));
+        let image = page_icon_fixture([0; 4], [255; 4]).image;
         let mut asked = HashMap::new();
         asked.insert(page_icon_key(&profile, "https://a.example/"), None);
         asked.insert(
@@ -557,7 +557,10 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         let image = loaded.expect("worker thread must decode and deliver page icon");
-        assert_eq!(image.bytes, png);
+        assert_eq!(
+            image.as_bytes(0),
+            favicons::prepare(&png).unwrap().image.as_bytes(0)
+        );
     }
 
     #[test]

@@ -104,7 +104,7 @@ fn new_tab_extension_buttons_and_menu_rows_run_on_the_blank_tab(cx: &mut TestApp
 #[gpui::test]
 fn the_extensions_menu_shows_logos_and_keeps_extension_order(cx: &mut TestAppContext) {
     let logo = |color: &str| {
-        crate::primitives::favicon::decode_data_uri(&format!(
+        crate::primitives::favicon::encoded_data_uri(&format!(
             "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><circle cx='4' cy='4' r='4' fill='{color}'/></svg>"
         )).expect("extension icon")
     };

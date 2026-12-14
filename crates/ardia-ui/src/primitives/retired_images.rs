@@ -283,6 +283,40 @@ mod tests {
     }
 
     #[gpui::test]
+    fn an_evicted_favicon_stays_in_the_atlas_until_its_last_frame_is_replaced(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::primitives::favicon::{BoundedLru, favicon_from_rgba};
+        let mut icons = BoundedLru::new(1);
+        let make = || {
+            favicon_from_rgba(image::RgbaImage::from_pixel(
+                2,
+                2,
+                image::Rgba([255, 0, 0, 255]),
+            ))
+        };
+        icons.insert(1, make());
+        let probe = atlas_probe(icons.get(&1).unwrap().id);
+        let window = cx.add_window(|_, _| RenderHost {
+            image: icons.get(&1).cloned(),
+        });
+        let handle = window.into();
+        redraw(handle, cx);
+        icons.insert(2, make());
+        redraw(handle, cx);
+        assert!(atlas_has(handle, &probe, cx));
+        window
+            .update(cx, |host, _, cx| {
+                host.image = icons.get(&2).cloned();
+                cx.notify();
+            })
+            .unwrap();
+        redraw(handle, cx);
+        assert!(!atlas_has(handle, &probe, cx));
+        assert!(atlas_has(handle, icons.get(&2).unwrap(), cx));
+    }
+
+    #[gpui::test]
     fn direct_render_image_is_reclaimed_from_all_windows_after_last_owner_drops(
         cx: &mut gpui::TestAppContext,
     ) {

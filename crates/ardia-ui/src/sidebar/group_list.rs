@@ -788,7 +788,7 @@ fn put_away_group_panel(window_key: String, key: TabId) -> AnyElement {
     .into_any_element()
 }
 
-fn group_panel_body(window: &str, key: &TabId) -> Option<gpui::AnyView> {
+pub(crate) fn group_panel_body(window: &str, key: &TabId) -> Option<gpui::AnyView> {
     GROUP_PANELS.with(|panels| {
         panels
             .borrow()
@@ -914,28 +914,7 @@ fn group_panel_card(
             return;
         }
         let rows = panel::panel_rows(&state, group_id.as_str());
-        let favicons = rows
-            .iter()
-            .filter_map(|row| state.tab(row.id.as_str()))
-            .map(|t| {
-                let favicon = favicon_of(
-                    &t.url,
-                    t.favicon.as_deref(),
-                    t.custom_icon.as_deref(),
-                    &t.label(),
-                );
-                (
-                    t.id.clone(),
-                    crate::primitives::favicon::resolve_tab_favicon(
-                        favicon,
-                        &t.url,
-                        t.live.engine_tab_id.is_some(),
-                        host.as_ref(),
-                        &t.profile_id,
-                    ),
-                )
-            })
-            .collect();
+        let favicons = panel::PanelFavicons::for_rows(&rows, &state, host.as_ref());
         let presented = group_panel_body(&build_window, &build_key)
             .filter(|_| crate::sidebar::hover_card::presents(&build_window, &build_key))
             .and_then(|view| view.downcast::<panel::GroupPanel>().ok());

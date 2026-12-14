@@ -232,7 +232,7 @@ pub const FAVICON_CHIP_OUTSET: f32 = 1.0 / 8.0;
 pub const FAVICON_CHIP_ROUNDING: f32 = 0.25;
 pub const FAVICON_LIFTS_KEPT: usize = 1024;
 
-type LiftKey = (u64, [[u8; 4]; 2]);
+type LiftKey = (gpui::ImageId, [[u8; 4]; 2]);
 
 thread_local! {
     static FAVICON_LIFTS: std::cell::RefCell<
@@ -747,14 +747,8 @@ mod tests {
         let state = crate::mock::fresh_state();
         let look = Look::new(&state, "missing", gpui::WindowAppearance::Dark);
         let pixels = image::RgbaImage::from_pixel(16, 16, image::Rgba([0x30, 0x30, 0x30, 255]));
-        let mut png = std::io::Cursor::new(Vec::new());
-        pixels
-            .write_to(&mut png, image::ImageFormat::Png)
-            .expect("a png");
-        let favicon = Favicon::Image(std::sync::Arc::new(gpui::Image::from_bytes(
-            gpui::ImageFormat::Png,
-            png.into_inner(),
-        )));
+        let image = crate::primitives::favicon::favicon_from_rgba(pixels);
+        let favicon = Favicon::Image(image);
         let grey_sidebar = [ardia_theme::RgbaColor::hex(0x606060); 2];
         assert_eq!(favicon_lift_on(&look, &favicon, grey_sidebar).chip, None);
         let pill = surfaces_under(&look, &[gpui::rgb(0x141617).into()]);

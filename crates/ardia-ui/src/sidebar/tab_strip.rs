@@ -4672,14 +4672,7 @@ mod tests {
         let state = crate::mock::fresh_state();
         let look = crate::look::Look::new(&state, "missing", gpui::WindowAppearance::Dark);
         let pixels = image::RgbaImage::from_pixel(16, 16, image::Rgba([0x0C, 0x0C, 0x0E, 255]));
-        let mut png = std::io::Cursor::new(Vec::new());
-        pixels
-            .write_to(&mut png, image::ImageFormat::Png)
-            .expect("a png");
-        let image = std::sync::Arc::new(gpui::Image::from_bytes(
-            gpui::ImageFormat::Png,
-            png.into_inner(),
-        ));
+        let image = crate::primitives::favicon::favicon_from_rgba(pixels);
         let tone = crate::primitives::favicon::favicon_tone(&image).expect("a tone");
         let favicon = Favicon::Image(image);
         let light_site: Hsla = gpui::rgb(0xF4F4F4).into();
@@ -4718,14 +4711,7 @@ mod tests {
         let state = crate::mock::fresh_state();
         let look = crate::look::Look::new(&state, "missing", gpui::WindowAppearance::Dark);
         let pixels = image::RgbaImage::from_pixel(16, 16, image::Rgba([0x90, 0x90, 0x90, 255]));
-        let mut png = std::io::Cursor::new(Vec::new());
-        pixels
-            .write_to(&mut png, image::ImageFormat::Png)
-            .expect("a png");
-        let image = std::sync::Arc::new(gpui::Image::from_bytes(
-            gpui::ImageFormat::Png,
-            png.into_inner(),
-        ));
+        let image = crate::primitives::favicon::favicon_from_rgba(pixels);
         let tone = crate::primitives::favicon::favicon_tone(&image).expect("a tone");
         let favicon = Favicon::Image(image);
         let band: Hsla = gpui::rgb(0x909090).into();

@@ -6,21 +6,14 @@ use gpui::{TestAppContext, VisualTestContext};
 
 use super::support::Browser;
 
-fn favicon_png(paint: impl Fn(f32, f32) -> [u8; 4]) -> Arc<gpui::Image> {
+fn favicon_png(paint: impl Fn(f32, f32) -> [u8; 4]) -> Arc<gpui::RenderImage> {
     let pixels = image::RgbaImage::from_fn(32, 32, |x, y| {
         image::Rgba(paint(x as f32 - 15.5, y as f32 - 15.5))
     });
-    let mut png = std::io::Cursor::new(Vec::new());
-    pixels
-        .write_to(&mut png, image::ImageFormat::Png)
-        .expect("a png");
-    Arc::new(gpui::Image::from_bytes(
-        gpui::ImageFormat::Png,
-        png.into_inner(),
-    ))
+    crate::primitives::favicon::favicon_from_rgba(pixels)
 }
 
-fn dark_glyph() -> Arc<gpui::Image> {
+fn dark_glyph() -> Arc<gpui::RenderImage> {
     favicon_png(|dx, dy| {
         let radius = (dx * dx + dy * dy).sqrt();
         if radius < 14.0 && (radius > 9.0 || dx.abs() < 3.0) {
@@ -31,7 +24,7 @@ fn dark_glyph() -> Arc<gpui::Image> {
     })
 }
 
-fn colourful() -> Arc<gpui::Image> {
+fn colourful() -> Arc<gpui::RenderImage> {
     favicon_png(|dx, dy| {
         if dx.abs() > 14.0 || dy.abs() > 11.0 {
             [0, 0, 0, 0]
@@ -46,7 +39,7 @@ fn colourful() -> Arc<gpui::Image> {
 fn sidebar_with(
     cx: &mut TestAppContext,
     appearance: &str,
-    image: Arc<gpui::Image>,
+    image: Arc<gpui::RenderImage>,
     loaded: bool,
 ) -> (Browser, TabId) {
     let browser = Browser::open(cx);

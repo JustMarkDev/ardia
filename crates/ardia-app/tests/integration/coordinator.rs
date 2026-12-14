@@ -300,10 +300,12 @@ fn png(width: u32, height: u32, paint: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> 
 }
 
 fn data_url(bytes: &[u8]) -> String {
-    format!(
+    let uri = format!(
         "data:image/png;base64,{}",
         base64::engine::general_purpose::STANDARD.encode(bytes)
-    )
+    );
+    ardia_ui::primitives::favicon::prime_data_uri(&uri);
+    uri
 }
 
 fn hosted(background: bool) -> (Arc<MockBrowserEngine>, Arc<AppCoordinator>) {

@@ -1682,6 +1682,12 @@ pub fn install(
             })
             .await
     })));
+    let icons = coordinator.weak();
+    ardia_ui::primitives::favicon::start_data_uri_decoder(cx, move |uri, theme| {
+        if let Some(app) = icons.upgrade() {
+            app.data_icon_ready(uri, theme);
+        }
+    });
     prewarm_ui_fonts(cx);
     if let Some(dir) = coordinator.config().data_dir.as_deref() {
         crate::symbols::warm_from_last_launch(dir);

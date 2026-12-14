@@ -75,9 +75,12 @@ fn a_white_glyph_keeps_the_logo_shape_and_drops_its_colour() {
     let mut logo = image::RgbaImage::new(2, 1);
     logo.put_pixel(0, 0, image::Rgba([217, 119, 87, 255]));
     logo.put_pixel(1, 0, image::Rgba([217, 119, 87, 40]));
-    let white = crate::primitives::favicon::white_glyph_pixels(&logo);
-    assert_eq!(white.get_pixel(0, 0).0, [255, 255, 255, 255]);
-    assert_eq!(white.get_pixel(1, 0).0, [255, 255, 255, 40]);
+    let image = crate::primitives::favicon::favicon_from_rgba(logo);
+    let white = crate::primitives::favicon::white_glyph_image(&image).unwrap();
+    assert_eq!(
+        white.as_bytes(0).unwrap(),
+        &[255, 255, 255, 255, 255, 255, 255, 40]
+    );
 }
 
 const CALENDAR: &str = "https://calendar.google.com/";
@@ -89,18 +92,11 @@ const SIGN_IN: &str = "https://accounts.google.com/v3/signin/identifier?continue
 const SIGN_IN_ICON: &str = "https://accounts.google.com/favicon.ico";
 const GMAIL: &str = "https://mail.google.com/mail/u/0/";
 
-fn flat_icon(rgb: [u8; 3]) -> Arc<gpui::Image> {
-    let mut out = std::io::Cursor::new(Vec::new());
-    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+fn flat_icon(rgb: [u8; 3]) -> Arc<gpui::RenderImage> {
+    crate::primitives::favicon::favicon_from_rgba(image::RgbaImage::from_pixel(
         16,
         16,
         image::Rgba([rgb[0], rgb[1], rgb[2], 255]),
-    ))
-    .write_to(&mut out, image::ImageFormat::Png)
-    .expect("png");
-    Arc::new(gpui::Image::from_bytes(
-        gpui::ImageFormat::Png,
-        out.into_inner(),
     ))
 }
 

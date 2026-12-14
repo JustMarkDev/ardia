@@ -45,6 +45,77 @@ fn report(name: &str, n: usize, cost: Duration) {
     println!("PERF\t{name}\t{n}\t{:.1}", cost.as_secs_f64() * 1e6);
 }
 
+#[gpui::test]
+#[ignore = "@mantrakp04 until 2027-02-28: opt-in sidebar timing measurement, #9472"]
+fn list_perf_favicon(cx: &mut TestAppContext) {
+    use base64::Engine as _;
+    let completed = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = completed.clone();
+    cx.update(|cx| {
+        crate::primitives::favicon::start_data_uri_decoder(cx, move |_, _| {
+            seen.set(seen.get() + 1);
+        });
+    });
+    let browser = Browser::open(cx);
+    cx.simulate_window_resize(
+        browser.handle.into(),
+        gpui::size(gpui::px(1200.), gpui::px(4600.)),
+    );
+    cx.run_until_parked();
+    for i in 0..100u8 {
+        let uri = if i % 2 == 0 {
+            format!(
+                "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='#{i:02x}20dc'/></svg>"
+            )
+        } else {
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(32, 32, image::Rgba([i, 32, 220, 255]))
+                .write_to(&mut png, image::ImageFormat::Png)
+                .unwrap();
+            format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(png.into_inner())
+            )
+        };
+        let tab = browser
+            .host
+            .store()
+            .dispatch(Action::NewTab {
+                window: browser.window.clone(),
+                tab: ardia_state::NewTab {
+                    url: Some(format!("https://site{i}.example/")),
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .unwrap();
+        browser.host.dispatch(Action::UpdatePage {
+            tab,
+            update: ardia_state::PageUpdate {
+                favicon: Some(Some(uri)),
+                ..Default::default()
+            },
+        });
+    }
+    let start = Instant::now();
+    browser
+        .handle
+        .update(cx, |view, window, cx| {
+            view.on_store(ardia_state::Topics::ALL, window, cx);
+        })
+        .unwrap();
+    cx.update_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        report("sidebar", 100, start.elapsed());
+    })
+    .unwrap();
+    assert_eq!(completed.get(), 0);
+    cx.run_until_parked();
+    assert_eq!(completed.get(), 100);
+}
+
 fn download(i: usize) -> Download {
     let name = format!("file-{i}.pdf");
     Download {

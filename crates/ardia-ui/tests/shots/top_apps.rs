@@ -1,19 +1,12 @@
 use super::*;
 
-fn drawn_icon(paint: impl Fn(f32, f32) -> [u8; 4]) -> Arc<gpui::Image> {
+fn drawn_icon(paint: impl Fn(f32, f32) -> [u8; 4]) -> Arc<gpui::RenderImage> {
     let side = 64u32;
     let pixels = image::RgbaImage::from_fn(side, side, |x, y| {
         let at = |v: u32| (v as f32 + 0.5) / side as f32;
         image::Rgba(paint(at(x), at(y)))
     });
-    let mut out = std::io::Cursor::new(Vec::new());
-    image::DynamicImage::ImageRgba8(pixels)
-        .write_to(&mut out, image::ImageFormat::Png)
-        .expect("png");
-    Arc::new(gpui::Image::from_bytes(
-        gpui::ImageFormat::Png,
-        out.into_inner(),
-    ))
+    ardia_ui::primitives::favicon::favicon_from_rgba(pixels)
 }
 
 fn calendar_mark(x: f32, y: f32) -> [u8; 4] {
