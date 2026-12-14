@@ -165,6 +165,7 @@ val sharePhoneSources = tasks.register<SharePhoneSources>("sharePhoneSources") {
             "talk/TalkToMe.kt",
             "talk/TalkToMeVoice.kt",
             "talk/TalkVoiceDownload.kt",
+            "talk/TalkVoiceFiles.kt",
             "talk/TalkVoiceFolder.kt",
             "talk/TalkVoiceHttp.kt",
             "talk/TalkVoicePack.kt",

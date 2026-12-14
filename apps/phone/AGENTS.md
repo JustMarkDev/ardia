@@ -52,6 +52,7 @@ On Android, missing on iPhone:
 | Sync through Google Drive (#6549) | iCloud Drive sync |
 | The page's own player kept by the mini player while embedded frames crowd its 8-frame and 16-token bounds (#6377) | the entry updated longest ago is dropped, main frame or not |
 | Site icons fetched only from the public web (#6321) | favicons, Space tiles and the Mac tabs widget follow redirects to any address |
+| Talk to Me voice copies checked by SHA-256 before use, with links in the voice store refused (#9788) | a copy counts as ready when `bundle.json` exists and its marker matches; the extracted files are not hashed (`VoiceDownload.installed()`) |
 
 Waiting on the owner (the other phone may have no way to match):
 - Handoff of the current page between iPhone and Mac.
