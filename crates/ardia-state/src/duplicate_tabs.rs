@@ -1,85 +1,32 @@
-use std::collections::HashSet;
-
-use indexmap::IndexMap;
+use ardia_browsing_core::duplicates::{DuplicateCandidate, duplicate_ids};
 
 use crate::TabId;
 use crate::state::BrowserState;
 
-pub fn same_page_key(url: &str) -> &str {
-    let page = match url.split_once('#') {
-        Some((_, fragment)) if fragment.starts_with('/') || fragment.starts_with("!/") => url,
-        Some((page, _)) => page,
-        None => url,
-    };
-    page.strip_suffix('/').unwrap_or(page)
-}
-
-#[derive(Default)]
-struct SamePageTabs {
-    held: bool,
-    closable: Vec<TabId>,
-}
-
-fn same_page_tabs<'a>(state: &'a BrowserState, window: &str) -> IndexMap<&'a str, SamePageTabs> {
-    let mut pages: IndexMap<&str, SamePageTabs> = IndexMap::new();
-    for tab in state.view_tabs(window, None) {
-        if tab.url.is_empty() || tab.live.peek {
-            continue;
-        }
-        let pinned = state.in_pinned_container(tab.id.as_str());
-        if pinned && tab.pin.as_ref().is_some_and(|pin| pin.is_tile()) {
-            continue;
-        }
-        let page = pages.entry(same_page_key(&tab.url)).or_default();
-        if pinned || state.split_of(tab.id.as_str()).is_some() || tab.live.audible {
-            page.held = true;
-        } else {
-            page.closable.push(tab.id.clone());
-        }
-    }
-    pages
-}
-
-fn kept_copy(state: &BrowserState, page: &SamePageTabs, selected: Option<&TabId>) -> Option<TabId> {
-    if let Some(selected) = selected.filter(|s| page.closable.contains(s)) {
-        return Some(selected.clone());
-    }
-    if page.held {
-        return None;
-    }
-    let last_active = |id: &TabId| state.tab(id.as_str()).map_or(0, |t| t.last_active_at);
-    page.closable
-        .iter()
-        .fold(None::<&TabId>, |best, id| match best {
-            Some(best) if last_active(id) <= last_active(best) => Some(best),
-            _ => Some(id),
-        })
-        .cloned()
-}
+pub use ardia_browsing_core::duplicates::same_page_key;
 
 pub fn duplicate_tab_ids(state: &BrowserState, window: &str) -> Vec<TabId> {
-    let selected = state.active_tab(window).map(|t| t.id.clone());
-    let mut closing: HashSet<TabId> = HashSet::new();
-    for page in same_page_tabs(state, window).values() {
-        if page.closable.len() + usize::from(page.held) < 2 {
-            continue;
-        }
-        let kept = kept_copy(state, page, selected.as_ref());
-        closing.extend(
-            page.closable
-                .iter()
-                .filter(|id| Some(*id) != kept.as_ref())
-                .cloned(),
-        );
-    }
-    if closing.is_empty() {
-        return Vec::new();
-    }
-    state
-        .view_tabs(window, None)
+    let tabs = state.view_tabs(window, None);
+    let candidates: Vec<DuplicateCandidate<'_>> = tabs
+        .iter()
+        .filter(|tab| !tab.live.peek)
+        .filter_map(|tab| {
+            let pinned = state.in_pinned_container(tab.id.as_str());
+            if pinned && tab.pin.as_ref().is_some_and(|pin| pin.is_tile()) {
+                return None;
+            }
+            Some(DuplicateCandidate {
+                id: tab.id.as_str(),
+                url: &tab.url,
+                last_active: tab.last_active_at,
+                held: pinned || state.split_of(tab.id.as_str()).is_some() || tab.live.audible,
+            })
+        })
+        .collect();
+    let selected = state.active_tab(window).map(|t| t.id.as_str());
+    duplicate_ids(&candidates, selected)
         .into_iter()
-        .filter(|t| closing.contains(&t.id))
-        .map(|t| t.id.clone())
+        .map(TabId::new)
         .collect()
 }
 

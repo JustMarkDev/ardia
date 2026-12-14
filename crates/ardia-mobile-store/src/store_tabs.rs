@@ -494,6 +494,32 @@ impl Store {
             .read(|conn| rows::archive_page(conn, before, &words, space.as_ref(), limit))
     }
 
+    pub fn reopen_closed_tab(&self, id: &str, now: i64) -> StoreResult<TabsOutcome> {
+        check_id(id)?;
+        let (outcome, changed) = {
+            let mut data = self.tabs.write();
+            let mut delta = Delta::default();
+            let reopened = data.reopen_closed(id, now, &mut delta);
+            self.commit_delta(&data, delta, None, reopened, false)?
+        };
+        Ok(self.emit_if_changed(outcome, changed))
+    }
+
+    pub fn close_duplicate_tabs(&self, now: i64) -> StoreResult<TabsOutcome> {
+        let (outcome, changed) = {
+            let mut data = self.tabs.write();
+            let mut delta = Delta::default();
+            data.close_duplicates(now, &mut delta);
+            self.commit_delta(&data, delta, None, Vec::new(), false)?
+        };
+        Ok(self.emit_if_changed(outcome, changed))
+    }
+
+    #[must_use]
+    pub fn duplicate_tab_ids(&self) -> Vec<String> {
+        self.tabs.read().duplicate_ids()
+    }
+
     #[must_use]
     pub fn recently_closed(&self, limit: u32) -> Vec<Tab> {
         self.tabs

@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+use ardia_browsing_core::duplicates::{DuplicateCandidate, duplicate_ids};
+
 use super::{
     AutoArchiveInterval, ClosedTab, Delta, Tab, TabsData, UNDO_LIMIT, end_position, insert_sorted,
     is_auto_archive_due, most_recent,
@@ -114,6 +116,29 @@ impl TabsData {
         }
     }
 
+    #[must_use]
+    pub fn duplicate_ids(&self) -> Vec<String> {
+        let candidates: Vec<DuplicateCandidate<'_>> = self
+            .space_tabs()
+            .map(|tab| DuplicateCandidate {
+                id: &tab.id,
+                url: &tab.url,
+                last_active: tab.last_active_ms,
+                held: tab.pinned_key.is_some(),
+            })
+            .collect();
+        duplicate_ids(&candidates, self.selected_id.as_deref())
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    pub fn close_duplicates(&mut self, now: i64, delta: &mut Delta) -> Vec<String> {
+        let ids = self.duplicate_ids();
+        self.archive_tabs(&ids, true, now, delta);
+        ids
+    }
+
     pub fn close_all_private(&mut self, delta: &mut Delta) {
         let ids: Vec<String> = self.privates.iter().map(|t| t.id.clone()).collect();
         self.close_private_tabs(&ids, delta);
@@ -162,6 +187,39 @@ impl TabsData {
         let Some(group) = self.undo.pop() else {
             return Vec::new();
         };
+        self.reopen_group(group, now, delta)
+    }
+
+    pub fn reopen_closed(&mut self, id: &str, now: i64, delta: &mut Delta) -> Vec<String> {
+        if self.open.iter().any(|t| t.id == id) {
+            return Vec::new();
+        }
+        let Some(group_index) = self
+            .undo
+            .iter()
+            .rposition(|group| group.iter().any(|closed| closed.tab.id == id))
+        else {
+            return Vec::new();
+        };
+        let Some(group) = self.undo.get_mut(group_index) else {
+            return Vec::new();
+        };
+        let taken: Vec<ClosedTab> = group.extract_if(.., |closed| closed.tab.id == id).collect();
+        self.undo.retain(|group| !group.is_empty());
+        let Some(closed) = taken.into_iter().next() else {
+            return Vec::new();
+        };
+        self.reopen_group(
+            vec![ClosedTab {
+                was_selected: true,
+                ..closed
+            }],
+            now,
+            delta,
+        )
+    }
+
+    fn reopen_group(&mut self, group: Vec<ClosedTab>, now: i64, delta: &mut Delta) -> Vec<String> {
         let several = group.len() > 1;
         let mut reopened = Vec::new();
         let mut selection = None;

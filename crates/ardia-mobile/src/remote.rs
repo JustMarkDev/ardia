@@ -2,11 +2,13 @@ use ardia_mobile_store::bookmarks::{Bookmark, BookmarkKind};
 use ardia_mobile_store::downloads::{
     DownloadCursor, DownloadRecord, DownloadState, DownloadsChange,
 };
+use ardia_mobile_store::hidden_elements::HiddenElement;
 use ardia_mobile_store::history::{
     HistoryChange, HistoryDay, HistoryDays, HistoryRow, Transition, Visit, VisitCursor, VisitInput,
 };
 use ardia_mobile_store::navigation::{NavigationCommit, NavigationOutcome, TabNavigation};
 use ardia_mobile_store::outbox::OutboxAction;
+use ardia_mobile_store::reading_list::ReadingItem;
 use ardia_mobile_store::rows::ArchiveCursor;
 use ardia_mobile_store::tabs::Received;
 use ardia_mobile_store::{
@@ -163,10 +165,12 @@ pub struct ArchiveCursor {
 pub enum SettingKey {
     AutoArchiveInterval,
     NightShade,
+    AdaptiveDarkSites,
     SwipeNavigation,
     AppLinks,
     SearchSuggestions,
     SearchEngine,
+    CustomSiteSearches,
     CollapseBottomBar,
     AutoOpenKeyboard,
     FinishedOnboarding,
@@ -213,6 +217,21 @@ pub enum SettingKey {
     TalkToMeSpeed,
     TelemetrySharing,
     LegacySettled,
+}
+
+#[uniffi::remote(Record)]
+pub struct ReadingItem {
+    pub url: String,
+    pub title: String,
+    pub added_ms: i64,
+    pub read_ms: Option<i64>,
+}
+
+#[uniffi::remote(Record)]
+pub struct HiddenElement {
+    pub host: String,
+    pub selector: String,
+    pub added_ms: i64,
 }
 
 #[uniffi::remote(Enum)]

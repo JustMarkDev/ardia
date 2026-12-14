@@ -6,10 +6,12 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+ardia-omnibox.workspace = true
 ardia-theme.workspace = true
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 icu_properties = { version = "2.4", default-features = false, features = ["compiled_data"] }
 serde_json.workspace = true
+url.workspace = true
 
 [lints]
 workspace = true

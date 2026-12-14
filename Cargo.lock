@@ -352,10 +352,12 @@ dependencies = [
 name = "ardia-browsing-core"
 version = "0.3.0"
 dependencies = [
+ "ardia-omnibox",
  "ardia-theme",
  "icu_normalizer",
  "icu_properties",
  "serde_json",
+ "url",
 ]
 
 [[package]]

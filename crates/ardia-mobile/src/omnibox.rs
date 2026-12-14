@@ -216,6 +216,11 @@ impl OmniboxState {
         }
     }
 
+    pub(crate) fn engines(&self) -> (Vec<SearchEngine>, SearchEngine) {
+        let config = self.config.read();
+        (config.engines.clone(), config.engine.clone())
+    }
+
     pub(crate) fn attach(&self, core: &Arc<Inner>) {
         if self.core.set(Arc::downgrade(core)).is_ok() {
             self.schedule();

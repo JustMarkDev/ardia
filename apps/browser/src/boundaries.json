@@ -3712,6 +3712,28 @@
       "detected": false
     },
     {
+      "id": "mobile-core:hiddenElements",
+      "source": "page",
+      "guard": "Hide-distracting-item selectors come from page markup the user picked, so the phone core stores one only after clean_selector trims it, caps it at 512 bytes, allows printable ASCII only, refuses { } ; < \\ ` @ and comment markers, and requires balanced quotes, brackets and parentheses so a stored selector can never close a CSS rule or a style element; hosts are normalized like Adaptive Dark sites, each host keeps at most 100 selectors and the table at most 5000",
+      "checks": [
+        "crates/ardia-mobile-store/src/hidden_elements.rs#pub fn clean_selector(",
+        "crates/ardia-mobile-store/src/hidden_elements.rs#pub const MOST_SELECTORS_PER_HOST",
+        "crates/ardia-mobile-store/src/hidden_elements.rs#fn selectors_that_could_break_out_of_a_rule_are_refused("
+      ],
+      "detected": false
+    },
+    {
+      "id": "mobile-core:readingList",
+      "source": "page",
+      "guard": "Reading list entries keep only clean http(s) URLs under the URL length cap with no control or bidi characters, titles pass through clean_title, and the list keeps the newest 5000 entries",
+      "checks": [
+        "crates/ardia-mobile-store/src/reading_list.rs#fn checked_url(",
+        "crates/ardia-mobile-store/src/reading_list.rs#pub const MOST_READING_ITEMS",
+        "crates/ardia-mobile-store/tests/sites.rs#fn the_reading_list_adds_marks_and_removes_pages("
+      ],
+      "detected": false
+    },
+    {
       "id": "mobile-core:downloadNames",
       "source": "page",
       "guard": "Download records store the file name only after clean_file_name strips bidi and invisible format characters, path separators and control characters and caps it at 255 bytes; MIME types and failure codes must be short printable ASCII, the source URL is length capped and control free, and only the last 20 failed records are kept",
