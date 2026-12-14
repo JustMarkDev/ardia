@@ -361,10 +361,23 @@ object ReleaseCheck {
     fun installStatusOf(value: Any?): InstallStatus? {
         val map = value as? Map<*, *> ?: return null
         val kind = (map["kind"] as? String)?.takeIf { it == "update" || it == "file" }
-        val status = (map["status"] as? String)?.takeIf { it in setOf("confirming", "success", "aborted", "failure") }
+        val status = (map["status"] as? String)?.takeIf { it in setOf("confirming", "needs_confirmation", "success", "aborted", "failure") }
         val session = (map["session"] as? String)?.takeIf { SESSION_ID.matches(it) }
         val download = (map["download"] as? String)?.takeIf { DOWNLOAD_TAG.matches(it) }
         return if (kind != null && status != null && session != null && download != null) InstallStatus(kind, status, session, download) else null
+    }
+
+    fun isStaleDownloading(downloadId: String, handoff: UpdateHandoff?, verifyingId: String?, verifiedId: String?, installingDownloadId: String?): Boolean {
+        if (verifyingId == downloadId || verifiedId == downloadId || installingDownloadId == downloadId) return true
+        return handoff in setOf(
+            UpdateHandoff.Verifying,
+            UpdateHandoff.Ready,
+            UpdateHandoff.Installing,
+            UpdateHandoff.NeedsPermission,
+            UpdateHandoff.Unchecked,
+            UpdateHandoff.Unprepared,
+            UpdateHandoff.InstallFailed,
+        )
     }
 
     fun parseCommittedInstall(text: String?): CommittedInstall? {

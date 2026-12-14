@@ -375,4 +375,29 @@ class ReleaseCheckTest {
         assertEquals(CommittedInstall("1.0.4", "9"), ReleaseCheck.parseCommittedInstall(ReleaseCheck.committedInstallText("1.0.4", "9")))
         for (text in listOf("", "{}", """{"version":"1.0.04","session":"9"}""", """{"version":"1.0.4","session":9}""")) assertNull(text, ReleaseCheck.parseCommittedInstall(text))
     }
+
+    @Test
+    fun backgroundConfirmationStatusAndStaleDownloadingSamplesAreHandled() {
+        assertEquals(
+            InstallStatus("update", "needs_confirmation", "7", "41"),
+            ReleaseCheck.installStatusOf(mapOf("kind" to "update", "status" to "needs_confirmation", "session" to "7", "download" to "41")),
+        )
+        assertFalse(ReleaseCheck.isStaleDownloading("41", null, null, null, null))
+        assertFalse(ReleaseCheck.isStaleDownloading("41", UpdateHandoff.Downloading, null, null, null))
+        assertFalse(ReleaseCheck.isStaleDownloading("41", UpdateHandoff.Failed, "40", "40", "40"))
+        assertTrue(ReleaseCheck.isStaleDownloading("41", UpdateHandoff.Downloading, "41", null, null))
+        assertTrue(ReleaseCheck.isStaleDownloading("41", UpdateHandoff.Downloading, null, "41", null))
+        assertTrue(ReleaseCheck.isStaleDownloading("41", UpdateHandoff.Downloading, null, null, "41"))
+        for (advanced in listOf(
+            UpdateHandoff.Verifying,
+            UpdateHandoff.Ready,
+            UpdateHandoff.Installing,
+            UpdateHandoff.NeedsPermission,
+            UpdateHandoff.Unchecked,
+            UpdateHandoff.Unprepared,
+            UpdateHandoff.InstallFailed,
+        )) {
+            assertTrue(advanced.name, ReleaseCheck.isStaleDownloading("41", advanced, null, null, null))
+        }
+    }
 }

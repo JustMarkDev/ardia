@@ -1,5 +1,6 @@
 package com.ardia.phone
 
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -9,6 +10,7 @@ import android.os.Build
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 internal object AppUpdateInstaller {
     const val KIND_UPDATE = "update"
@@ -16,7 +18,9 @@ internal object AppUpdateInstaller {
     private val SHA256 = Regex("^[0-9a-f]{64}$")
 
     @Volatile var statusSink: ((Map<String, Any?>) -> Unit)? = null
+    @Volatile var isForeground: (() -> Boolean)? = null
     @Volatile private var unreported: Map<String, Any?>? = null
+    private val pendingConfirmations = ConcurrentHashMap<Int, Intent>()
 
     private const val PREFS = "ardia_app_update_sessions"
     private val TAG = Regex("^[0-9]{1,19}$")
@@ -52,6 +56,7 @@ internal object AppUpdateInstaller {
         for (key in sessions(context).all.keys.toList()) {
             val sessionId = key.toIntOrNull() ?: continue
             if (tracked(context, sessionId)?.first != kind) continue
+            pendingConfirmations.remove(sessionId)
             runCatching { installer.abandonSession(sessionId) }
             untrack(context, sessionId)
         }
@@ -99,12 +104,15 @@ internal object AppUpdateInstaller {
         val sessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
         val (kind, tag) = tracked(context, sessionId) ?: return
         val outcome = when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> if (confirm(context, intent)) "confirming" else "aborted"
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> handleConfirmation(context, sessionId, intent)
             PackageInstaller.STATUS_SUCCESS -> "success"
             PackageInstaller.STATUS_FAILURE_ABORTED -> "aborted"
             else -> "failure"
         }
-        if (outcome != "confirming") untrack(context, sessionId)
+        if (outcome != "confirming" && outcome != "needs_confirmation") {
+            pendingConfirmations.remove(sessionId)
+            untrack(context, sessionId)
+        }
         val event = mapOf("kind" to kind, "status" to outcome, "session" to sessionId.toString(), "download" to tag)
         val sink = statusSink
         if (sink != null) sink(event) else unreported = event
@@ -112,10 +120,33 @@ internal object AppUpdateInstaller {
 
     fun takeUnreported(): Map<String, Any?>? = unreported.also { unreported = null }
 
+    fun hasPendingConfirmation(sessionId: Int): Boolean = pendingConfirmations.containsKey(sessionId)
+
+    fun retryConfirmation(context: Context, activity: Activity?, sessionId: Int): Boolean {
+        val confirmation = pendingConfirmations.remove(sessionId) ?: return false
+        if (context.packageManager.packageInstaller.getSessionInfo(sessionId) == null) return false
+        return launchConfirmation(context, activity, confirmation)
+    }
+
+    private fun handleConfirmation(context: Context, sessionId: Int, intent: Intent): String {
+        val confirmation = confirmationIntent(intent) ?: return "aborted"
+        if (isForeground?.invoke() == false) {
+            pendingConfirmations[sessionId] = confirmation
+            return "needs_confirmation"
+        }
+        return if (launchConfirmation(context, null, confirmation)) "confirming" else "aborted"
+    }
+
     @Suppress("DEPRECATION")
-    private fun confirm(context: Context, intent: Intent): Boolean {
-        val confirmation = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java) else intent.getParcelableExtra(Intent.EXTRA_INTENT)) ?: return false
-        return runCatching { context.startActivity(confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+    private fun confirmationIntent(intent: Intent): Intent? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+        else intent.getParcelableExtra(Intent.EXTRA_INTENT)
+
+    private fun launchConfirmation(context: Context, activity: Activity?, confirmation: Intent): Boolean {
+        val starter: Context = activity ?: context
+        val launch = Intent(confirmation)
+        if (starter !is Activity) launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { starter.startActivity(launch) }.isSuccess
     }
 }
 

@@ -95,4 +95,32 @@ class AppUpdateInstallerTest {
         manager.createNotificationChannel(android.app.NotificationChannel("app_updates", "App updates", android.app.NotificationManager.IMPORTANCE_NONE))
         assertEquals(false, AppUpdateHandoff.notificationsShown(context))
     }
+
+    @Test
+    fun backgroundConfirmationIsDeferredUntilRetried() {
+        shadowOf(context.packageManager).setCanRequestPackageInstalls(true)
+        val session = (install(sha256, "43")["session"] as String).toInt()
+        val reported = mutableListOf<Map<String, Any?>>()
+        val confirmation = android.content.Intent("com.ardia.test.CONFIRM_INSTALL")
+        AppUpdateInstaller.isForeground = { false }
+        AppUpdateInstaller.statusSink = { reported.add(it) }
+        try {
+            AppUpdateInstaller.report(
+                context,
+                status(session, android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION)
+                    .putExtra(android.content.Intent.EXTRA_INTENT, confirmation),
+            )
+            assertEquals(listOf(mapOf("kind" to "update", "status" to "needs_confirmation", "session" to session.toString(), "download" to "43")), reported)
+            assertEquals("43", AppUpdateInstaller.tracked(context, session)?.second)
+            assertTrue(AppUpdateInstaller.hasPendingConfirmation(session))
+            assertTrue(AppUpdateInstaller.retryConfirmation(context, null, session))
+            assertEquals(false, AppUpdateInstaller.hasPendingConfirmation(session))
+            val launched = shadowOf(context).nextStartedActivity
+            assertEquals("com.ardia.test.CONFIRM_INSTALL", launched?.action)
+        } finally {
+            AppUpdateInstaller.isForeground = null
+            AppUpdateInstaller.statusSink = null
+            AppUpdateInstaller.abandonTracked(context, AppUpdateInstaller.KIND_UPDATE)
+        }
+    }
 }

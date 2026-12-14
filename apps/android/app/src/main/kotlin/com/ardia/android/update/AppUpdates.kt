@@ -72,6 +72,7 @@ object AppUpdates {
     private var verifyingId: String? = null
     private var verified: Pair<String, String>? = null
     private var installing: InstallingSession? = null
+    private var pendingConfirm: InstallingSession? = null
     private var pendingInstallDownload: String? = null
     private var earlyInstallStatus: InstallStatus? = null
     private var readyNotified: String? = null
@@ -196,12 +197,26 @@ object AppUpdates {
             val now = System.currentTimeMillis()
             if (result.unpublished.isNotEmpty()) writeStored(UPDATE_UNPUBLISHED_KEY, ReleaseCheck.unpublishedText(ReleaseCheck.rememberUnpublished(known, result.unpublished, now)))
             val next = ReleaseCheck.nextCheckAt(result, now)
-            writeStored(UPDATE_NEXT_CHECK_KEY, next?.toString() ?: "")
             if (result is UpdateCheckResult.Available) {
+                val previous = storedDownload()
+                var retired = true
+                if (previous != null && previous.version != result.offer.version) {
+                    if (readyNotified == previous.id) readyNotified = null
+                    if (verified?.first == previous.id) verified = null
+                    if (installing?.downloadId == previous.id || pendingConfirm?.downloadId == previous.id) {
+                        installing = null
+                        pendingConfirm = null
+                        writeStored(UPDATE_COMMITTED_KEY, "")
+                    }
+                    retired = !isCurrent(previous.id) || forgetDownload()
+                    discard(previous.id)
+                }
+                if (retired) writeStored(UPDATE_NEXT_CHECK_KEY, next?.toString() ?: "")
                 val same = showOffer(result.offer, UpdateStatus.Available)
                 if (storedDownload()?.version == result.offer.version && !same) refreshDownload(false)
                 return
             }
+            writeStored(UPDATE_NEXT_CHECK_KEY, next?.toString() ?: "")
             val keep = result !is UpdateCheckResult.Current
             val status = when (result) {
                 is UpdateCheckResult.Current -> UpdateStatus.Current
@@ -213,6 +228,7 @@ object AppUpdates {
                 readyNotified = null
                 verified = null
                 installing = null
+                pendingConfirm = null
                 writeStored(UPDATE_COMMITTED_KEY, "")
                 storedDownload()?.let { prev ->
                     if (isCurrent(prev.id)) forgetDownload()
@@ -281,6 +297,7 @@ object AppUpdates {
             readyNotified = null
             verified = null
             installing = null
+            pendingConfirm = null
             pendingInstallDownload = null
             earlyInstallStatus = null
             when (val result = handOff(request.url, request.title)) {
@@ -368,6 +385,7 @@ object AppUpdates {
         count(Counted.AppUpdateChecksumsRefused)
         discard(id)
         if (verified?.first == id) verified = null
+        if (pendingConfirm?.downloadId == id) pendingConfirm = null
         if (!isCurrent(id)) return
         forgetDownload()
         setHandoff(offer.version, UpdateHandoff.Refused)
@@ -382,6 +400,11 @@ object AppUpdates {
     private suspend fun installUpdate(offer: OfferedRelease, id: String) {
         val request = ReleaseCheck.updateDownloadRequest(offer) ?: return
         if (!isCurrent(id) || pendingInstallDownload != null || installing != null) return
+        val deferred = pendingConfirm?.takeIf { it.downloadId == id && it.version == offer.version }
+        if (deferred != null) {
+            pendingConfirm = null
+            if (retryPendingConfirmation(deferred)) return
+        }
         if (!canInstallPackages()) {
             askForInstallPermission(offer)
             return
@@ -435,17 +458,38 @@ object AppUpdates {
         val status = ReleaseCheck.installStatusOf(event) ?: return
         if (status.kind != AppUpdateInstaller.KIND_UPDATE) return
         if (status.status == "confirming") return
-        if (installing == null) {
+        if (installing == null && pendingConfirm == null) {
             if (pendingInstallDownload == status.download) earlyInstallStatus = status
             return
         }
         applyInstallStatus(status)
     }
 
+    private fun retryPendingConfirmation(session: InstallingSession): Boolean {
+        val app = context ?: return false
+        val sessionId = session.session.toIntOrNull() ?: return false
+        if (!isCurrent(session.downloadId) || !AppUpdateInstaller.retryConfirmation(app, frontActivity(), sessionId)) return false
+        installing = session
+        setHandoff(session.version, UpdateHandoff.Installing)
+        return true
+    }
+
     private fun applyInstallStatus(status: InstallStatus) {
-        val current = installing ?: return
-        if (current.session != status.session || current.downloadId != status.download || !isCurrent(current.downloadId)) return
+        val current = installing?.takeIf { it.session == status.session && it.downloadId == status.download }
+            ?: pendingConfirm?.takeIf { it.session == status.session && it.downloadId == status.download }
+            ?: return
+        if (!isCurrent(current.downloadId)) return
         installing = null
+        pendingConfirm = null
+        if (status.status == "needs_confirmation") {
+            pendingConfirm = current
+            setHandoff(current.version, UpdateHandoff.Ready)
+            if (readyNotified == current.downloadId) readyNotified = null
+            stateFlow.value.offer?.takeIf { it.version == current.version }?.let { offer ->
+                scope?.launch { notifyReady(offer, current.downloadId) }
+            }
+            return
+        }
         if (status.status == "success") return
         writeStored(UPDATE_COMMITTED_KEY, "")
         if (status.status == "aborted") {
@@ -510,11 +554,13 @@ object AppUpdates {
         if (!isCurrent(record.id)) return
         when (progress) {
             DownloadProgress.Gone -> {
+                if (pendingConfirm?.downloadId == record.id) pendingConfirm = null
                 forgetDownload()
                 setHandoff(offer.version, null)
                 return
             }
             DownloadProgress.Failed -> {
+                if (pendingConfirm?.downloadId == record.id) pendingConfirm = null
                 discard(record.id)
                 if (!isCurrent(record.id)) return
                 forgetDownload()
@@ -522,7 +568,9 @@ object AppUpdates {
                 return
             }
             DownloadProgress.Downloading -> {
-                setHandoff(offer.version, UpdateHandoff.Downloading)
+                if (!ReleaseCheck.isStaleDownloading(record.id, stateFlow.value.handoff, verifyingId, verified?.first, installing?.downloadId ?: pendingConfirm?.downloadId)) {
+                    setHandoff(offer.version, UpdateHandoff.Downloading)
+                }
                 return
             }
             DownloadProgress.Ready -> Unit
@@ -616,6 +664,7 @@ object AppUpdates {
             }
         }
         runCatching { ContextCompat.registerReceiver(app, receiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), ContextCompat.RECEIVER_EXPORTED) }
+        AppUpdateInstaller.isForeground = { inFront() }
         AppUpdateInstaller.statusSink = { event -> owner.launch { installStatus(event) } }
     }
 
