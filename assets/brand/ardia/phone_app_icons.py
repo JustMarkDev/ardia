@@ -173,12 +173,10 @@ def gradient(colors, height=1024):
     return ImageOps.colorize(ramp, "#" + top, "#" + bottom).resize((1024, height))
 
 
-def layer(part, colors, flat=False):
+def layer(part, colors):
     mask = Image.open(MAC / f"AppIcon.icon/Assets/{part}-light.png").getchannel("A")
     _, y, _, end = mask.getbbox()
     fill = gradient(colors, end - y)
-    if flat:
-        fill = Image.new("RGB", fill.size, fill.getpixel((0, fill.height // 2)))
     image = Image.new("RGBA", mask.size)
     image.paste(fill, (0, y))
     image.putalpha(mask)
@@ -219,18 +217,6 @@ def glass(name, plate, colors):
         return mac_raw, mac_tile, ios_tile
 
 
-def mac_icon(tile, size):
-    side = round(size * 412 / 512)
-    pos = (size - side) // 2
-    face = tile.resize((side, side), LZ)
-    shadow = Image.new("L", (size, size))
-    shadow.paste(face.getchannel("A"), (pos, pos + round(3 * size / 512)))
-    image = Image.new("RGBA", shadow.size)
-    image.putalpha(shadow.filter(ImageFilter.GaussianBlur(7 * size / 512)).point(lambda a: a * .30))
-    image.alpha_composite(face, (pos, pos))
-    return image
-
-
 def silhouette(parts):
     back, front, sun = [image.getchannel("A") for image in parts]
     seam = front.filter(ImageFilter.MaxFilter(65))
@@ -245,16 +231,12 @@ def adaptive_layer(foreground):
     return image
 
 
-def android(name, plate, foreground, parts):
+def android(name, plate, foreground):
     resource = name.replace("-", "_")
     bitmaps = RES / "drawable-xxxhdpi"
     filename = "ic_launcher_foreground" if name == "default" else f"ic_launcher_{resource}_foreground"
     adaptive_layer(foreground).save(bitmaps / f"{filename}.webp", lossless=True, method=6)
     if name == "default":
-        return
-    if name == "default-flat":
-        adaptive_layer(silhouette(parts)).save(bitmaps / "ic_launcher_minimal_monochrome.webp", lossless=True, method=6)
-    if name.endswith("-flat") and name != "default-flat":
         return
     top, bottom = plate.split()
     (RES / f"drawable/ic_launcher_{resource}_background.xml").write_text(f'''<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
@@ -265,29 +247,22 @@ def android(name, plate, foreground, parts):
 ''')
 
 
-def write_choice(name, palette, flat):
+def write_choice(name, palette):
     plate, *colors = palette
-    parts = [layer(part, color, flat) for part, color in zip(PARTS, colors)]
+    parts = [layer(part, color) for part, color in zip(PARTS, colors)]
     foreground = Image.new("RGBA", (1024, 1024))
     for part in parts:
         foreground.alpha_composite(part)
     square = gradient(plate)
-    if flat:
-        name += "-flat"
-        square.paste(foreground, mask=foreground)
-        tile = square.convert("RGBA")
-        tile.putalpha(Image.open(SOURCE / "app-icon.png").getchannel("A"))
-        mac_512 = mac_icon(tile, 512)
-    else:
-        mac_raw, mac_tile, ios_tile = glass(name, plate, colors)
-        if name == "default":
-            mac_tile.save(SOURCE / "app-icon.png")
-        mac_512 = mac_raw.resize((512, 512), LZ)
-        square.paste(ios_tile, mask=ios_tile)
-        mask = foreground.getchannel("A")
-        foreground = square.convert("RGBA")
-        foreground.putalpha(mask)
-    android(name, plate, foreground, parts)
+    mac_raw, mac_tile, ios_tile = glass(name, plate, colors)
+    if name == "default":
+        mac_tile.save(SOURCE / "app-icon.png")
+    mac_512 = mac_raw.resize((512, 512), LZ)
+    square.paste(ios_tile, mask=ios_tile)
+    mask = foreground.getchannel("A")
+    foreground = square.convert("RGBA")
+    foreground.putalpha(mask)
+    android(name, plate, foreground)
     preview = square.resize((240, 240), LZ)
     preview.save(PHONE / f"assets/appIcons/{name}.png")
     if name == "default":
@@ -312,8 +287,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--report", action="store_true")
     args = parser.parse_args()
-    for flat in (False, True):
-        for name, palette in PALETTES.items():
-            if not args.report:
-                write_choice(name, palette, flat)
-            report(name + "-flat" if flat else name)
+    for name, palette in PALETTES.items():
+        if not args.report:
+            write_choice(name, palette)
+        report(name)
+    for name in PALETTES:
+        report(f"{name}-flat")

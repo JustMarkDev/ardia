@@ -80,6 +80,8 @@ class BrowserWindowInterface;
 bool (*g_ardia_linux_defer_quit)() = nullptr;
 void (*g_ardia_linux_before_shutdown)() = nullptr;
 bool (*g_ardia_linux_automation_window)(const BrowserWindowInterface*) = nullptr;
+namespace content { class WebContents; }
+int (*g_ardia_linux_tab_shown)(content::WebContents*) = nullptr;
 
 struct Stoppable { void Stop() {} void StopAll() {} void Clear() {} };
 template <class T> struct WeakFactory {

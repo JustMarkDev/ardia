@@ -48,7 +48,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.commit || github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
+          filter: blob:none
           persist-credentials: false
       - name: The release scripts are at this commit
         run: |
@@ -79,6 +80,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
+          package-manager-cache: false
       - name: The release plan refuses a version phones already have
         run: apps/android/scripts/release-plan.test.sh
       - id: plan
@@ -104,15 +106,22 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "### Ardia for Android $version ($APP app, $channel, versionCode $code, above the published $newest) from $commit, $MODE" >> "$GITHUB_STEP_SUMMARY"
       - name: Room for the build
-        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+        run: '[ "${RUNNER_ENVIRONMENT:-}" != github-hosted ] || sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost'
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
         with:
           distribution: temurin
           java-version: 17
+      - id: rust-env
+        if: inputs.app == 'native'
+        uses: ./.github/actions/rust-env
+        with:
+          cache_prefix: mobile-core-android-v1
+          lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          target: aarch64-linux-android
       - id: gradle-key
         run: |
           if [ "$APP" = native ]; then
-            echo "key=gradle-android-native-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/**/*.kts', 'packages/mobile-core/android/*.kts') }}" >> "$GITHUB_OUTPUT"
+            echo "key=mobile-core-gradle-v1-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/**/*.gradle*', 'packages/mobile-core/android/**/*.gradle*', 'packages/mobile-core/android/core.properties') }}" >> "$GITHUB_OUTPUT"
           else
             echo "key=gradle-phone-${{ hashFiles('apps/phone/android/gradle/wrapper/gradle-wrapper.properties', 'apps/phone/android/**/*.gradle', 'packages/phone/android/build.gradle', 'apps/phone/pnpm-lock.yaml') }}" >> "$GITHUB_OUTPUT"
           fi
@@ -125,23 +134,31 @@ jobs:
           key: ${{ steps.gradle-key.outputs.key }}-${{ steps.plan.outputs.commit }}
           restore-keys: |
             ${{ steps.gradle-key.outputs.key }}-
-            ${{ inputs.app == 'native' && 'gradle-android-native-' || 'gradle-phone-' }}
+            ${{ inputs.app == 'native' && 'mobile-core-gradle-v1-' || 'gradle-phone-' }}
       - name: The Android SDK parts the build pins
         run: |
           set -euo pipefail
-          manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$manager" --licenses > /dev/null || true
-          "$manager" --install "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1" > /dev/null
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          pkgs=("platforms;android-37.0" "build-tools;37.0.0")
           if [ "$APP" = native ]; then
-            "$manager" --install "platforms;android-36" "ndk;$(sed -n 's/^ndkVersion=//p' packages/mobile-core/android/core.properties)" > /dev/null
+            pkgs+=("platforms;android-36" "ndk;$(sed -n 's/^ndkVersion=//p' packages/mobile-core/android/core.properties)")
+          else
+            pkgs+=("ndk;27.1.12297006" "cmake;3.22.1")
+          fi
+          missing=()
+          for pkg in "${pkgs[@]}"; do
+            dir="$sdk/${pkg//;//}"
+            [ -f "$dir/package.xml" ] || missing+=("$pkg")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            { yes | "$manager" --licenses > /dev/null || true; }
+            "$manager" --install "${missing[@]}" > /dev/null
           fi
       - id: phonon
         name: Talk to Me's engine (Phonon, built from source or restored)
         if: ${{ hashFiles('.github/actions/phonon-android/action.yml') != '' }}
         uses: ./.github/actions/phonon-android
-      - if: inputs.app == 'native'
-        name: The Rust toolchain for the mobile core
-        run: scripts/ci/rustup.sh toolchain install
       - if: inputs.app == 'native'
         name: Build the native release APK (unsigned, store package)
         env:
@@ -152,6 +169,13 @@ jobs:
           set -euo pipefail
           [ -n "$PHONON" ] || { echo "::error::a native release carries Talk to Me's engine, and the Phonon step gave no folder"; exit 1; }
           TMPDIR="$RUNNER_TEMP" apps/android/scripts/build-release-apk "$RUNNER_TEMP/android-release" --version "$VERSION" --phonon "$PHONON"
+      - if: ${{ success() && inputs.app == 'native' }}
+        uses: ./.github/actions/rust-cache-save
+        with:
+          key_prefix: ${{ steps.rust-env.outputs.key_prefix }}
+          lock: ${{ steps.rust-env.outputs.lock }}
+          save: ${{ steps.rust-env.outputs.save }}
+          main_scope: ${{ steps.rust-env.outputs.main_scope }}
       - if: inputs.app == 'expo'
         name: The phone app's dependencies
         run: (cd apps/phone && pnpm install --frozen-lockfile)

@@ -1028,16 +1028,28 @@ test("a WebUI page still loading when its wait ends is opened again within the s
   }
 });
 
-test("a WebUI page that never finishes loading fails at the shared deadline as still loading", async () => {
+test("a WebUI page that never finishes loading fails at the shared deadline as still loading", { timeout: 10_000 }, async (t) => {
   const loading = { url: "chrome://settings/", readyState: "interactive", main: false };
-  const devtools = await silentDevtools({ answers: { ...shot, "Runtime.evaluate": { result: { value: loading } } } });
+  let now = Date.now();
+  const elapsedPerAttempt = 10_000;
+  const deadline = now + 2 * elapsedPerAttempt;
+  t.mock.method(Date, "now", () => now);
+  const devtools = await silentDevtools({
+    answers: {
+      ...shot,
+      "Runtime.evaluate": { result: { value: loading } },
+      "Target.closeTarget": () => {
+        now += elapsedPerAttempt;
+        return { success: true };
+      },
+    },
+  });
   const out = mkdtempSync(join(tmpdir(), "features-out-"));
-  const started = Date.now();
   try {
-    const verdict = await checkSettingsPage({ cdpPort: devtools.port, out, deadline: started + 1500, attemptMs: 300, retryMs: 50 });
+    const verdict = await checkSettingsPage({ cdpPort: devtools.port, out, deadline, attemptMs: 200, retryMs: 0 });
     assert.deepEqual([verdict.ok, verdict.detail], [false, "url chrome://settings/, readyState interactive, settings-main missing"]);
-    assert.ok(opened(devtools.seen) > 1, `opened ${opened(devtools.seen)} pages`);
-    assert.ok(Date.now() - started < 4000, `took ${Date.now() - started} ms`);
+    assert.equal(opened(devtools.seen), 2);
+    assert.equal(now, deadline);
   } finally {
     await devtools.close();
     rmSync(out, { recursive: true, force: true });

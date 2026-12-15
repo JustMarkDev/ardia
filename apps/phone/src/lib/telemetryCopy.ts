@@ -56,7 +56,7 @@ export const PHONE_WHATS_SENT: { title: string; items: SentItem[] }[] = [
         fields: ["color_choice"],
       },
       {
-        text: "With each launch, where this phone lets you change it, which of Ardia’s app icons you chose in Appearance, such as Plum or Plum, Minimal",
+        text: "With each launch, where this phone lets you change it, which of Ardia’s app icons you chose in Appearance, such as Plum or Plum, Paint",
         fields: ["setting_app_icon"],
       },
       {

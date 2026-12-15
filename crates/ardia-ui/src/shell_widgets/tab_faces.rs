@@ -244,7 +244,7 @@ pub(super) fn tile_element(
             active: face.active,
             selected: face.selected && !face.active,
             bare,
-            hover: if face.hoverable { None } else { Some(0.0) },
+            hover: if face.hoverable { None } else { Some(false) },
             selection,
             theme,
             glass_group: SHELL_TILE_GLASS_GROUP,

@@ -162,7 +162,10 @@ nonisolated final class FakeWeb: @unchecked Sendable {
       let lines = head.components(separatedBy: "\r\n")
       let path = lines.first?.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
       let host = lines.first { $0.lowercased().hasPrefix("host:") }.map { String($0.dropFirst(5)).trimmingCharacters(in: .whitespaces) } ?? ""
-      self.seen.withLock { $0.append(host + path) }
+      let agent = lines.first { $0.lowercased().hasPrefix("user-agent:") }.map { String($0.dropFirst(11)).trimmingCharacters(in: .whitespaces) }
+      if agent == ResearchPageLoader.userAgent {
+        self.seen.withLock { $0.append(host + path) }
+      }
       let reply = self.routes.withLock { $0[host + path] } ?? Self.response("404 Not Found", "Content-Type: text/plain", "")
       connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
     }

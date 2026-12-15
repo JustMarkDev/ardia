@@ -38,17 +38,32 @@ fw="$app/Contents/Frameworks/Chromium Framework.framework"
 fwv="$(cd "$fw/Versions/Current" && pwd -P)" || die "no Chromium Framework.framework in the export"
 "$ardiacore/scripts/strip-engine.sh" "$app" "$dist/symbols"
 "$ardiacore/scripts/prune-bundle.sh" "$app"
-for lib in "$fwv"/Libraries/*.dylib; do sign_as "$identity" "$lib"; done
+sign_pids=()
+for lib in "$fwv"/Libraries/*.dylib; do
+  sign_as "$identity" "$lib" &
+  sign_pids+=("$!")
+done
 for helper in "$fwv"/Helpers/*.app; do
   case "$(basename "$helper")" in
-    *"Renderer).app") sign_as "$identity" --options restrict,kill,runtime --entitlements "$entitlements_dir/renderer.entitlements" "$helper" ;;
-    *"GPU).app") sign_as "$identity" --options restrict,kill,runtime --entitlements "$entitlements_dir/gpu.entitlements" "$helper" ;;
-    *) sign_as "$identity" --options restrict,library,kill,runtime "$helper" ;;
+    *"Renderer).app") sign_as "$identity" --options restrict,kill,runtime --entitlements "$entitlements_dir/renderer.entitlements" "$helper" & ;;
+    *"GPU).app") sign_as "$identity" --options restrict,kill,runtime --entitlements "$entitlements_dir/gpu.entitlements" "$helper" & ;;
+    *) sign_as "$identity" --options restrict,library,kill,runtime "$helper" & ;;
   esac
+  sign_pids+=("$!")
 done
-sign_as "$identity" --options restrict,library,kill,runtime "$fwv/Helpers/chrome_crashpad_handler"
-sign_as "$identity" --options restrict,library,kill,runtime "$fwv/Helpers/app_mode_loader"
-[ -e "$fwv/Helpers/web_app_shortcut_copier" ] && sign_as "$identity" --options restrict,library,kill,runtime \
-  --identifier com.ardia.browser.web_app_shortcut_copier "$fwv/Helpers/web_app_shortcut_copier"
+sign_as "$identity" --options restrict,library,kill,runtime "$fwv/Helpers/chrome_crashpad_handler" &
+sign_pids+=("$!")
+sign_as "$identity" --options restrict,library,kill,runtime "$fwv/Helpers/app_mode_loader" &
+sign_pids+=("$!")
+if [ -e "$fwv/Helpers/web_app_shortcut_copier" ]; then
+  sign_as "$identity" --options restrict,library,kill,runtime \
+    --identifier com.ardia.browser.web_app_shortcut_copier "$fwv/Helpers/web_app_shortcut_copier" &
+  sign_pids+=("$!")
+fi
+sign_failed=0
+for pid in "${sign_pids[@]}"; do
+  wait "$pid" || sign_failed=1
+done
+[ "$sign_failed" = 0 ] || die "signing Chrome's framework inner binaries failed"
 sign_as "$identity" "$fw"
 sign_as "$identity" --preserve-metadata=entitlements,requirements,flags,runtime "$app"

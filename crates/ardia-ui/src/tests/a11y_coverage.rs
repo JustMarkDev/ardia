@@ -722,7 +722,7 @@ const OLD: &[Old] = &[
         "{label}",
         S::AppearanceFull,
         Role::RadioButton,
-        Exactly("Midnight, flat"),
+        Exactly("Midnight, painted"),
     ),
     old(
         "settings/panes/Appearance.tsx",

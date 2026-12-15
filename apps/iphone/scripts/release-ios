@@ -163,7 +163,20 @@ extra_build_settings=()
 if [ -n "${RELEASE_COMPILATION_CACHE_CAS_PATH:-}" ]; then
   extra_build_settings=("COMPILATION_CACHE_ENABLE_CACHING=YES" "COMPILATION_CACHE_CAS_PATH=$RELEASE_COMPILATION_CACHE_CAS_PATH")
 fi
-run_logged core "$root/scripts/mobile/build-core.sh"
+run_logged core "$root/scripts/mobile/build-core.sh" --device-only
+core_hash_file="$root/packages/mobile-core/.inputs-hash"
+saved_core_hash=""
+restore_core_hash() {
+  if [ -n "${saved_core_hash:-}" ] && [ -d "$(dirname "$core_hash_file")" ]; then
+    printf '%s\n' "$saved_core_hash" > "$core_hash_file"
+    saved_core_hash=""
+  fi
+}
+trap restore_core_hash EXIT
+if [ -f "$core_hash_file" ] && ! "$root/scripts/mobile/build-core.sh" --check >/dev/null 2>&1; then
+  saved_core_hash="$(cat "$core_hash_file")"
+  bash -c 'source <(sed "/^if \[\[ \$check/,\$d" "$1"); inputs_hash' _ "$root/scripts/mobile/build-core.sh" > "$core_hash_file"
+fi
 run_logged archive xcodebuild archive \
   -project "$iphone/Ardia.xcodeproj" -scheme Ardia -configuration Release \
   -destination "generic/platform=iOS" \
@@ -182,6 +195,7 @@ run_logged archive xcodebuild archive \
   ENABLE_SIGNATURE_AGGREGATION=NO \
   COMPILER_INDEX_STORE_ENABLE=NO \
   ${extra_build_settings[@]+"${extra_build_settings[@]}"}
+restore_core_hash
 
 app="$archive/Products/Applications/$appProduct"
 [ -d "$app" ] || die "the archive has no $appProduct"
