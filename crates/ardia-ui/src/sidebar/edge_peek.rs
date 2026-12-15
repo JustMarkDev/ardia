@@ -280,12 +280,12 @@ impl PeekGate {
         true
     }
 
-    pub fn recheck(&mut self, now: Instant, held: bool) -> Option<Instant> {
+    pub fn recheck(&mut self, now: Instant, held: bool, at_once: bool) -> Option<Instant> {
         if !self.held_back || held {
             return None;
         }
         self.held_back = false;
-        self.hide(now, true)
+        self.hide(now, at_once)
     }
 
     pub fn focus_gained(&mut self, enabled: bool) -> bool {
@@ -319,8 +319,8 @@ impl EdgePeek {
         self.strip_over || self.native_over
     }
 
-    pub fn note_drawn(&mut self) {
-        self.drawn = self.gate.is_out();
+    pub fn note_drawn(&mut self, on_screen: bool) {
+        self.drawn |= on_screen && self.gate.is_out();
     }
 
     fn reveal(&mut self, enabled: bool, app_in_front: bool, through_overlay: bool) -> EdgeOutcome {
@@ -466,6 +466,12 @@ pub fn edge_watch(
                 }
                 let (x, y) = crate::scale::logical_point(event.position);
                 let over = watch.over(x, y);
+                let resizing = cx
+                    .active_drag_value::<crate::sidebar::resize::SidebarResizeDrag>()
+                    .is_some();
+                if resizing && !over {
+                    return;
+                }
                 let (was, rearm) = moved.1.get();
                 if over != was || (rearm && !over) {
                     moved.1.set((over, false));
@@ -570,7 +576,11 @@ mod tests {
         let left = edge.strip(false, true, true, now);
         assert_eq!(left.hide_at, Some(now + PEEK_CLOSE_DELAY));
         edge.strip(true, true, true, now);
-        edge.note_drawn();
+        edge.note_drawn(false);
+        let left = edge.strip(false, true, true, now);
+        assert_eq!(left.hide_at, Some(now + PEEK_CLOSE_DELAY));
+        edge.strip(true, true, true, now);
+        edge.note_drawn(true);
         let left = edge.strip(false, true, true, now);
         assert_eq!(left.hide_at, Some(now));
         assert!(edge.due(now, false));
@@ -611,8 +621,8 @@ mod tests {
         gate.hide(now, false);
         assert!(!gate.due(now + PEEK_CLOSE_DELAY, true));
         assert!(gate.is_out());
-        assert_eq!(gate.recheck(now, true), None);
-        let at = gate.recheck(now, false).expect("hides again");
+        assert_eq!(gate.recheck(now, true, true), None);
+        let at = gate.recheck(now, false, false).expect("hides again");
         assert!(gate.due(at, false));
     }
 

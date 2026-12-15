@@ -204,12 +204,12 @@ fn a_pane_dragged_over_the_floating_sidebar_aims_no_pane_under_it(cx: &mut TestA
         visual.debug_bounds("pane-drop-preview").is_some()
     };
     assert!(
-        preview_after_move(left_pane_uncovered),
-        "a pane dragged onto the uncovered part of its neighbour aims it"
-    );
-    assert!(
         !preview_after_move(over_sidebar),
         "a pane dragged over the floating sidebar aims nothing under it"
+    );
+    assert!(
+        preview_after_move(left_pane_uncovered),
+        "a pane dragged onto the uncovered part of its neighbour aims it"
     );
     motion_clock::run_freely();
 }
