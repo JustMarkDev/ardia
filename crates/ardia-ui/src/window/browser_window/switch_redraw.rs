@@ -2,10 +2,12 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, Task, Window};
 
-use super::{BrowserWindowView, MOTION_END_SLACK};
+use super::BrowserWindowView;
 use crate::sidebar::active_indicator::{GLIDE_MS, glide_deadline};
 use crate::sidebar::motion_clock;
 use crate::window::switch_hold::{SWITCH_ACTIVATE_AFTER, SWITCH_HOLD_MAX};
+
+pub(super) const MOTION_END_SLACK: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
 pub(super) struct SwitchRedraw {

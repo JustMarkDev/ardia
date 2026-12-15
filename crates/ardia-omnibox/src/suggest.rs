@@ -1081,23 +1081,28 @@ pub fn build_suggestions(
         (options.limit > 0 && !suffix.is_empty()).then_some((url, suffix))
     });
 
-    let open_tab_at = |url: &str| -> Option<Suggestion> {
+    let open_tab_at = |url: &str, literal: bool| -> Option<Suggestion> {
         if tabs.is_empty() || !options.switch_to_open_tab {
             return None;
         }
         let opened = with_root_slash(url);
         let key = page_key(&opened);
         let fragment = plain_fragment(&opened);
-        let shown = if fragment.is_empty() {
-            let &tab = tab_of.get(key.as_str())?;
-            tabs.iter().find(|t| *t.id == *tab)?
-        } else {
-            tabs.iter().find(|t| {
-                Some(t.id) != options.current_tab
-                    && plain_fragment(t.url) == fragment
-                    && page_key(t.url) == key
-            })?
+        let document = |url: &str| with_root_slash(url.split('#').next().unwrap_or(url));
+        let same_page = |t: &&OpenTabRow<'_>| {
+            plain_fragment(t.url) == fragment && (!literal || document(t.url) == document(&opened))
         };
+        let keyed = tab_of
+            .get(key.as_str())
+            .and_then(|&tab| tabs.iter().find(|t| *t.id == *tab));
+        let shown = keyed
+            .filter(same_page)
+            .or_else(|| {
+                tabs.iter().find(|t| {
+                    Some(t.id) != options.current_tab && page_key(t.url) == key && same_page(t)
+                })
+            })
+            .or(keyed.filter(|_| fragment.is_empty() && !literal))?;
         Some(Suggestion::Page {
             url: opened,
             title: shown
@@ -1147,16 +1152,18 @@ pub fn build_suggestions(
     let renamed_tab = |c: &Candidate| c.renamed.then_some(SuggestionVia::RenamedTab);
 
     let tabs_lead = options.switch_to_open_tab && options.website_first && guessed.is_none();
-    let tab_leads = tab_rows
-        .first()
-        .filter(|t| tabs_lead && t.m >= STRONG_MATCH && (!no_inline || typed_is_page(t.c, &q)));
-    let site_tab = match inline_page {
-        Some((root, _)) if tabs_lead => tab_rows.iter().find(|t| {
+    let can_lead = |r: &Ranked<'_>| r.m >= STRONG_MATCH && (!no_inline || typed_is_page(r.c, &q));
+    let tab_leads = tab_rows.first().filter(|t| tabs_lead && can_lead(t));
+    let site_tab = match (inline_page, &inline) {
+        (Some((root, _)), Some(i)) if tabs_lead => tab_rows.iter().find(|t| {
+            let origin = t.c.origin.as_deref().unwrap_or_default();
+            let elsewhere =
+                !i.c.origin
+                    .as_deref()
+                    .is_some_and(|o| o.eq_ignore_ascii_case(origin));
             t.m >= STRONG_MATCH
-                && t.c
-                    .origin
-                    .as_ref()
-                    .is_some_and(|origin| format!("{origin}/").eq_ignore_ascii_case(root))
+                && (elsewhere && t.m >= i.m && t.s > i.s
+                    || format!("{origin}/").eq_ignore_ascii_case(root))
         }),
         _ => None,
     };
@@ -1194,8 +1201,17 @@ pub fn build_suggestions(
 
     let (extension_rows, extension_exact) =
         extension_suggestions(query, options.extensions, EXTENSION_ROWS);
-    let first = if let Some((url, _)) = inline_page {
-        let (row, is_literal) = known(url).unwrap_or_else(|| {
+    let completes_origin = |url: &str| {
+        inline
+            .as_ref()
+            .and_then(|i| i.c.origin.as_deref())
+            .is_some_and(|origin| url.strip_prefix(origin) == Some("/"))
+    };
+    let tab_at_inline = inline_page.and_then(|(url, _)| open_tab_at(url, completes_origin(url)));
+    let site_tab_leads = tab_at_inline.is_none() && site_tab.is_some();
+    let action_over_site_tab = exact_action.filter(|_| site_tab_leads);
+    let completed_row = inline_page.map(|(url, _)| {
+        known(url).unwrap_or_else(|| {
             let row = Suggestion::Page {
                 url: url.clone(),
                 title: String::new(),
@@ -1207,19 +1223,35 @@ pub fn build_suggestions(
                 visited: false,
             };
             (row, false)
-        });
-        let row = tag(row, literal(is_literal && !segment_cut));
-        let row = tag(
-            row,
-            (!options.website_first).then_some(SuggestionVia::SearchFirstInline),
-        );
-        tag(row, segment_cut.then_some(SuggestionVia::PathSegment))
+        })
+    });
+    let shown_inline = inline_page.filter(|_| !site_tab_leads);
+    let below_site_tab = completed_row
+        .as_ref()
+        .filter(|_| site_tab_leads)
+        .map(|(row, _)| row.clone());
+    let first = if let Some((row, is_literal)) = completed_row {
+        if let Some(tab) = tab_at_inline {
+            tag(tab, Some(SuggestionVia::OpenTab))
+        } else if let Some((action, _, _)) = action_over_site_tab {
+            action_row(action)
+        } else if let Some(t) = site_tab {
+            tag(matching_tab(t), Some(SuggestionVia::MatchingTab))
+        } else {
+            let row = tag(row, literal(is_literal && !segment_cut));
+            let row = tag(
+                row,
+                (!options.website_first).then_some(SuggestionVia::SearchFirstInline),
+            );
+            tag(row, segment_cut.then_some(SuggestionVia::PathSegment))
+        }
     } else if let Some((action, _, _)) = exact_action {
         action_row(action)
     } else if let Some(url) = &typed {
-        match known(url) {
-            Some((row, is_literal)) => tag(row, literal(is_literal)),
-            None => Suggestion::Page {
+        match (open_tab_at(url, true), known(url)) {
+            (Some(tab), _) => tag(tab, Some(SuggestionVia::OpenTab)),
+            (None, Some((row, is_literal))) => tag(row, literal(is_literal)),
+            (None, None) => Suggestion::Page {
                 url: url.clone(),
                 title: String::new(),
                 favicon: None,
@@ -1230,28 +1262,27 @@ pub fn build_suggestions(
         }
     } else if let Some(row) = extension_rows.first().filter(|_| extension_exact) {
         row.clone()
-    } else if let Some(best) = ranked.iter().find(|b| !b.c.fresh).filter(|b| {
-        guessed.is_none()
-            && options.website_first
-            && b.m >= STRONG_MATCH
-            && (!no_inline || typed_is_page(b.c, &q))
-    }) {
-        tag(best.c.row(None), renamed_tab(best.c))
+    } else if let Some(best) = ranked
+        .iter()
+        .find(|b| !b.c.fresh || (options.switch_to_open_tab && can_lead(b)))
+        .filter(|b| guessed.is_none() && options.website_first && can_lead(b))
+    {
+        let best_tab = best.tab.as_ref().filter(|_| options.switch_to_open_tab);
+        match tab_leads.filter(|t| best_tab.is_none() && t.m >= best.m) {
+            Some(t) => tag(matching_tab(t), Some(SuggestionVia::MatchingTab)),
+            None => tag(switch_row(best.c, best_tab), renamed_tab(best.c)),
+        }
+    } else if let Some(t) = tab_leads {
+        tag(matching_tab(t), Some(SuggestionVia::MatchingTab))
     } else {
         search.clone()
     };
     out.push(first);
-    let preferred_tab = if let Some((url, _)) = inline_page {
-        open_tab_at(url)
-            .map(|row| (row, SuggestionVia::OpenTab))
-            .or_else(|| site_tab.map(|t| (matching_tab(t), SuggestionVia::MatchingTab)))
-    } else if let Some(url) = &typed {
-        open_tab_at(url).map(|row| (row, SuggestionVia::OpenTab))
-    } else {
-        tab_leads.map(|t| (matching_tab(t), SuggestionVia::MatchingTab))
-    };
-    if let Some((row, via)) = preferred_tab {
-        out.push(tag(row, Some(via)));
+    if let Some(t) = site_tab.filter(|_| action_over_site_tab.is_some()) {
+        out.push(tag(matching_tab(t), Some(SuggestionVia::MatchingTab)));
+    }
+    if let Some(row) = below_site_tab {
+        out.push(row);
     }
     out.push(search);
     let mut guess_row = None;
@@ -1286,7 +1317,7 @@ pub fn build_suggestions(
             value: calc.display,
         });
     }
-    if let Some((action, _, _)) = exact_action.filter(|_| inline_page.is_some()) {
+    if let Some((action, _, _)) = exact_action.filter(|_| shown_inline.is_some()) {
         out.push(action_row(action));
     }
     let actions = action_hits.map(|(action, _, _)| action);
@@ -1426,8 +1457,8 @@ pub fn build_suggestions(
     let via = shown_via(&items, &tagged);
     SuggestionResult {
         items,
-        completion: inline_page.map_or_else(String::new, |(_, suffix)| suffix.to_owned()),
-        exact_action_yielded: inline_page.is_some() && exact_action.is_some(),
+        completion: shown_inline.map_or_else(String::new, |(_, suffix)| suffix.to_owned()),
+        exact_action_yielded: shown_inline.is_some() && exact_action.is_some(),
         via,
     }
 }
@@ -1670,6 +1701,277 @@ mod tests {
         let result = build_suggestions("link", &index, &[], &options);
         assert_eq!(result.items[0], action_row(&command));
         assert!(result.completion.is_empty());
+    }
+
+    #[test]
+    fn an_exact_action_leads_an_open_tab_on_its_completed_site() {
+        let engines = built_in_engines();
+        let mut options = SuggestOptions::new(&engines[0], NOW);
+        let command = CommandAction {
+            id: "show-status".into(),
+            title: "Command Line: Show Status".into(),
+            keywords: vec!["link".into()],
+            hint: None,
+            icon: None,
+        };
+        options.actions = std::slice::from_ref(&command);
+        let feed = TabId::new("tab-feed");
+        let tabs = [OpenTabRow {
+            id: &feed,
+            url: "https://linkedin.com/feed/",
+            title: "Feed | LinkedIn",
+            custom_title: None,
+            favicon: None,
+        }];
+        let index = SuggestionIndex::build(
+            vec![saved("https://linkedin.com/", "LinkedIn", None)],
+            vec![],
+        );
+        let result = build_suggestions("link", &index, &tabs, &options);
+        assert_eq!(result.items[0], action_row(&command), "{:?}", result.items);
+        assert!(result.completion.is_empty());
+        assert!(!result.exact_action_yielded);
+        assert!(
+            matches!(&result.items[1], Suggestion::Page { tab_id: Some(id), .. } if *id == feed),
+            "{:?}",
+            result.items
+        );
+        assert_eq!(
+            result
+                .items
+                .iter()
+                .filter(|row| **row == action_row(&command))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_typed_address_without_a_fragment_opens_itself_over_a_tab_on_another_fragment() {
+        let board = TabId::new("tab-board");
+        let tabs = [OpenTabRow {
+            id: &board,
+            url: "https://excalidraw.com/#json=old,key",
+            title: "Excalidraw",
+            custom_title: None,
+            favicon: None,
+        }];
+        let result = suggest("https://excalidraw.com/", &tabs);
+        assert!(
+            matches!(
+                &result.items[0],
+                Suggestion::Page { url, tab_id: None, .. } if url == "https://excalidraw.com/"
+            ),
+            "{:?}",
+            result.items
+        );
+        let result = suggest("https://excalidraw.com/#json=old,key", &tabs);
+        assert!(
+            matches!(&result.items[0], Suggestion::Page { tab_id: Some(id), .. } if *id == board),
+            "{:?}",
+            result.items
+        );
+    }
+
+    #[test]
+    fn a_typed_address_without_a_trailing_slash_never_switches_to_its_folder_tab() {
+        let board = TabId::new("tab-board");
+        let tabs = [OpenTabRow {
+            id: &board,
+            url: "https://example.com/board/",
+            title: "Board",
+            custom_title: None,
+            favicon: None,
+        }];
+        let result = suggest("https://example.com/board", &tabs);
+        assert!(
+            matches!(
+                &result.items[0],
+                Suggestion::Page { url, tab_id: None, .. } if url == "https://example.com/board"
+            ),
+            "{:?}",
+            result.items
+        );
+        let result = suggest("https://example.com/board/", &tabs);
+        assert!(
+            matches!(&result.items[0], Suggestion::Page { tab_id: Some(id), .. } if *id == board),
+            "{:?}",
+            result.items
+        );
+    }
+
+    #[test]
+    fn an_equally_matching_tab_on_another_site_leads_a_weak_completed_page() {
+        let lab = TabId::new("tab-lab");
+        let tabs = [OpenTabRow {
+            id: &lab,
+            url: "https://gitlab.example.net/",
+            title: "Projects",
+            custom_title: Some("git"),
+            favicon: None,
+        }];
+        let index = SuggestionIndex::build(
+            vec![PageRow {
+                url: "https://github.com/",
+                title: "GitHub",
+                favicon: None,
+                visits: 1,
+                last_visit: NOW - 20 * 86_400_000,
+            }],
+            vec![],
+        );
+        let engines = built_in_engines();
+        let mut options = SuggestOptions::new(&engines[0], NOW);
+        let result = build_suggestions("git", &index, &tabs, &options);
+        assert_eq!(result.completion, "", "{:?}", result.items);
+        assert!(
+            matches!(&result.items[0], Suggestion::Page { tab_id: Some(id), .. } if *id == lab),
+            "{:?}",
+            result.items
+        );
+        assert!(
+            matches!(
+                &result.items[1],
+                Suggestion::Page { url, tab_id: None, .. } if url == "https://github.com/"
+            ),
+            "{:?}",
+            result.items
+        );
+        let command = CommandAction {
+            id: "show-status".into(),
+            title: "Command Line: Show Status".into(),
+            keywords: vec!["git".into()],
+            hint: None,
+            icon: None,
+        };
+        options.actions = std::slice::from_ref(&command);
+        let result = build_suggestions("git", &index, &tabs, &options);
+        assert_eq!(result.items[0], action_row(&command), "{:?}", result.items);
+        assert!(
+            matches!(&result.items[1], Suggestion::Page { tab_id: Some(id), .. } if *id == lab),
+            "{:?}",
+            result.items
+        );
+    }
+
+    #[test]
+    fn a_completed_origin_never_names_a_tab_on_another_fragment() {
+        let board = TabId::new("tab-board");
+        let tabs = [OpenTabRow {
+            id: &board,
+            url: "https://excalidraw.com/#json=old,key",
+            title: "Excalidraw",
+            custom_title: None,
+            favicon: None,
+        }];
+        let result = suggest_in_with_tabs("exca", &[("https://excalidraw.com/", 10)], &tabs);
+        assert_eq!(result.completion, "", "{:?}", result.items);
+        assert!(
+            matches!(
+                &result.items[0],
+                Suggestion::Page { url, tab_id: Some(id), .. }
+                    if *id == board && url == "https://excalidraw.com/#json=old,key"
+            ),
+            "{:?}",
+            result.items
+        );
+        assert!(
+            matches!(
+                &result.items[1],
+                Suggestion::Page { url, tab_id: None, .. } if url == "https://excalidraw.com/"
+            ),
+            "{:?}",
+            result.items
+        );
+    }
+
+    #[test]
+    fn a_weakly_matching_fresh_tab_never_hides_a_strong_saved_page() {
+        let notes = TabId::new("tab-notes");
+        let tabs = [OpenTabRow {
+            id: &notes,
+            url: "https://notes.example.org/page",
+            title: "Scratch",
+            custom_title: Some("My rust book notes"),
+            favicon: None,
+        }];
+        let page = |url, title, days: i64| PageRow {
+            url,
+            title,
+            favicon: None,
+            visits: 40,
+            last_visit: NOW - days * 86_400_000,
+        };
+        let index = SuggestionIndex::build(
+            vec![
+                page("https://guide.example.com/rust", "Rust Book Guide", 20),
+                page("https://notes.example.org/page", "Scratch", 0),
+            ],
+            Vec::new(),
+        );
+        let engines = built_in_engines();
+        let result = build_suggestions(
+            "rust book",
+            &index,
+            &tabs,
+            &SuggestOptions::new(&engines[0], NOW),
+        );
+        assert_eq!(
+            first_url(&result),
+            Some("https://guide.example.com/rust"),
+            "{:?}",
+            result.items
+        );
+    }
+
+    #[test]
+    fn switch_to_tab_off_never_makes_an_open_tab_the_default_row() {
+        let plan = TabId::new("tab-plan");
+        let roadmap = TabId::new("tab-roadmap");
+        let tabs = [
+            OpenTabRow {
+                id: &plan,
+                url: "https://docs.example.org/quarterly",
+                title: "Quarterly plan",
+                custom_title: None,
+                favicon: None,
+            },
+            OpenTabRow {
+                id: &roadmap,
+                url: "https://docs.example.org/roadmap",
+                title: "Roadmap",
+                custom_title: None,
+                favicon: None,
+            },
+        ];
+        let index = SuggestionIndex::build(
+            vec![saved("https://docs.example.org/roadmap", "Roadmap", None)],
+            vec![],
+        );
+        let engines = built_in_engines();
+        let mut options = SuggestOptions::new(&engines[0], NOW);
+        options.switch_to_open_tab = false;
+        for query in ["quarterly", "roadmap"] {
+            let result = build_suggestions(query, &index, &tabs, &options);
+            assert!(
+                !matches!(
+                    &result.items[0],
+                    Suggestion::Page {
+                        tab_id: Some(_),
+                        ..
+                    }
+                ),
+                "{query}: {:?}",
+                result.items
+            );
+        }
+        options.switch_to_open_tab = true;
+        let result = build_suggestions("quarterly", &index, &tabs, &options);
+        assert!(
+            matches!(&result.items[0], Suggestion::Page { tab_id: Some(id), .. } if *id == plan),
+            "{:?}",
+            result.items
+        );
     }
 
     #[test]
@@ -2064,7 +2366,7 @@ mod tests {
     }
 
     #[test]
-    fn a_renamed_tab_on_a_folder_still_opens_the_saved_folder_page() {
+    fn a_completed_folder_switches_to_its_renamed_open_tab() {
         let id = TabId::new("tab-1");
         let tabs = [OpenTabRow {
             id: &id,
@@ -2084,14 +2386,14 @@ mod tests {
         assert_eq!(result.completion, "cs/");
         assert_eq!(first_url(&result), Some("https://example.com/docs"));
         assert!(
-            matches!(&result.items[1], Suggestion::Page { tab_id: Some(tab), .. } if *tab == id),
+            matches!(&result.items[0], Suggestion::Page { tab_id: Some(tab), .. } if *tab == id),
             "{:?}",
             result.items
         );
     }
 
     #[test]
-    fn an_open_tab_on_a_completed_folder_is_offered_right_below_it() {
+    fn a_completed_folder_switches_to_its_open_tab() {
         let id = TabId::new("tab-1");
         let tabs = [OpenTabRow {
             id: &id,
@@ -2109,21 +2411,13 @@ mod tests {
         assert!(
             matches!(
                 &result.items[0],
-                Suggestion::Page { url, tab_id: None, .. } if url == "https://example.com/docs/"
+                Suggestion::Page { url, tab_id: Some(tab), .. }
+                    if url == "https://example.com/docs/" && *tab == id
             ),
             "{:?}",
             result.items
         );
-        assert!(
-            matches!(&result.items[1], Suggestion::Page { tab_id: Some(tab), .. } if *tab == id),
-            "{:?}",
-            result.items
-        );
-        assert_eq!(via_of(&result), Some(SuggestionVia::PathSegment));
-        assert_eq!(
-            result.via_of(&result.items[1]),
-            Some(SuggestionVia::OpenTab)
-        );
+        assert_eq!(via_of(&result), Some(SuggestionVia::OpenTab));
     }
 
     #[test]
@@ -2219,7 +2513,7 @@ mod tests {
     }
 
     #[test]
-    fn a_matching_open_tab_follows_the_completed_site() {
+    fn a_matching_open_tab_on_the_completed_site_comes_before_opening_it_again() {
         let tab = TabId::new("tab-gh");
         let tabs = [OpenTabRow {
             id: &tab,
@@ -2230,41 +2524,116 @@ mod tests {
         }];
         let result = suggest("git", &tabs);
         assert!(
-            matches!(&result.items[0], Suggestion::Page { url, tab_id: None, .. } if url == "https://github.com/"),
+            matches!(&result.items[0], Suggestion::Page { tab_id: Some(id), .. } if id == &tab),
             "{:?}",
             result.items
         );
         assert_eq!(
-            result.via_of(&result.items[1]),
+            result.via_of(&result.items[0]),
             Some(SuggestionVia::MatchingTab)
         );
         assert!(
-            matches!(&result.items[1], Suggestion::Page { tab_id: Some(id), .. } if id == &tab)
+            matches!(&result.items[1], Suggestion::Page { url, tab_id: None, .. } if url == "https://github.com/"),
+            "{:?}",
+            result.items
         );
-        assert_eq!(result.completion, "hub.com");
-        for query in ["github.com/notifications", "notifications", "git "] {
+        assert_eq!(result.completion, "");
+        for query in ["github.com/notifications", "notifications"] {
             let result = suggest(query, &tabs);
             assert!(
-                !matches!(
-                    &result.items[0],
-                    Suggestion::Page {
-                        tab_id: Some(_),
-                        ..
-                    }
-                ),
+                matches!(&result.items[0], Suggestion::Page { tab_id: Some(id), .. } if id == &tab),
+                "{query}: {:?}",
+                result.items
+            );
+        }
+        let result = suggest("git ", &tabs);
+        assert!(
+            result
+                .items
+                .iter()
+                .any(|row| matches!(row, Suggestion::Page { tab_id: Some(id), .. } if id == &tab))
+        );
+    }
+
+    #[test]
+    fn open_saved_and_renamed_tabs_lead_inline_completion_without_duplicates() {
+        let pinned = TabId::new("tab-pinned");
+        let plan = TabId::new("tab-plan");
+        let tabs = [
+            OpenTabRow {
+                id: &pinned,
+                url: "https://mail.example.com/u/0/#inbox",
+                title: "Inbox (3)",
+                custom_title: Some("Work mail"),
+                favicon: None,
+            },
+            OpenTabRow {
+                id: &plan,
+                url: "https://docs.example.org/quarterly",
+                title: "Quarterly plan",
+                custom_title: None,
+                favicon: None,
+            },
+        ];
+        let history = [
+            PageRow {
+                url: "https://mail.example.com/",
+                title: "Example Mail",
+                favicon: None,
+                visits: 40,
+                last_visit: NOW - 1000,
+            },
+            PageRow {
+                url: "https://docs.example.org/quarterly",
+                title: "Quarterly plan",
+                favicon: None,
+                visits: 8,
+                last_visit: NOW - 1000,
+            },
+        ];
+        let index = SuggestionIndex::build(history, Vec::new());
+        let engines = built_in_engines();
+        let options = SuggestOptions::new(&engines[0], NOW);
+        for query in [
+            "mail",
+            "https://mail.example.com/u/0/#inbox",
+            "work",
+            "work mail",
+        ] {
+            let result = build_suggestions(query, &index, &tabs, &options);
+            assert!(
+                matches!(&result.items[0], Suggestion::Page { tab_id: Some(id), .. } if *id == pinned),
                 "{query}: {:?}",
                 result.items
             );
             assert!(
-                result.items.iter().any(
-                    |row| matches!(row, Suggestion::Page { tab_id: Some(id), .. } if id == &tab)
-                )
+                !result.items.iter().any(|row| matches!(
+                    row,
+                    Suggestion::Page { url, tab_id: None, .. } if url.contains("#inbox")
+                )),
+                "{query}: {:?}",
+                result.items
+            );
+        }
+        let result = build_suggestions("mail", &index, &tabs, &options);
+        assert_eq!(result.completion, "");
+        assert!(
+            matches!(&result.items[1], Suggestion::Page { url, tab_id: None, .. } if url == "https://mail.example.com/"),
+            "{:?}",
+            result.items
+        );
+        for query in ["quarterly", "docs.example.org/quarterly", "docs"] {
+            let result = build_suggestions(query, &index, &tabs, &options);
+            assert!(
+                matches!(&result.items[0], Suggestion::Page { tab_id: Some(id), .. } if *id == plan),
+                "{query}: {:?}",
+                result.items
             );
         }
     }
 
     #[test]
-    fn the_completed_site_leads_an_open_video_search_and_extension() {
+    fn an_open_video_on_the_completed_site_leads_without_completing_another_page() {
         let video = TabId::new("tab-video");
         let tabs = [OpenTabRow {
             id: &video,
@@ -2301,29 +2670,33 @@ mod tests {
         let mut options = SuggestOptions::new(&engines[0], NOW);
         options.extensions = &extensions;
         let result = build_suggestions("yout", &index, &tabs, &options);
-        assert_eq!(result.completion, "ube.com");
+        assert_eq!(result.completion, "");
+        assert!(
+            matches!(&result.items[0], Suggestion::Page { tab_id: Some(id), .. } if *id == video),
+            "{:?}",
+            result.items
+        );
         assert!(
             matches!(
-                &result.items[0],
+                &result.items[1],
                 Suggestion::Page { url, tab_id: None, .. } if url == "https://www.youtube.com/"
             ),
             "{:?}",
             result.items
         );
-        let search_at = result
-            .items
-            .iter()
-            .position(|row| matches!(row, Suggestion::Search { .. }));
-        let extension_at = result
-            .items
-            .iter()
-            .position(|row| matches!(row, Suggestion::Extension { .. }));
-        let video_at = result.items.iter().position(
-            |row| matches!(row, Suggestion::Page { tab_id: Some(id), .. } if *id == video),
+        assert!(
+            result.items[2..]
+                .iter()
+                .any(|row| matches!(row, Suggestion::Search { .. }))
         );
-        assert!(search_at.is_some_and(|at| at > 0), "{:?}", result.items);
-        assert!(extension_at.is_some_and(|at| at > 0), "{:?}", result.items);
-        assert!(video_at.is_some_and(|at| at > 0), "{:?}", result.items);
+        assert!(
+            result.items[2..]
+                .iter()
+                .any(|row| matches!(row, Suggestion::Extension { .. }))
+        );
+        let result = build_suggestions("yout", &index, &[], &options);
+        assert_eq!(result.completion, "ube.com");
+        assert_eq!(first_url(&result), Some("https://www.youtube.com/"));
     }
 
     #[test]
@@ -2673,22 +3046,16 @@ mod tests {
         }];
         let switched = email_rows("haroon@jamil.no", history(), &tabs, true, true);
         assert!(
-            matches!(&switched.items[0], Suggestion::Page { tab_id: None, url, .. }
-                if url == "https://jamil.no"),
-            "{:?}",
-            switched.items
-        );
-        assert!(
-            matches!(&switched.items[1], Suggestion::Page { tab_id: Some(id), url, .. }
+            matches!(&switched.items[0], Suggestion::Page { tab_id: Some(id), url, .. }
                 if id == &tab && url == "https://jamil.no/"),
             "{:?}",
             switched.items
         );
         assert_eq!(
-            switched.via_of(&switched.items[1]),
+            switched.via_of(&switched.items[0]),
             Some(SuggestionVia::OpenTab)
         );
-        assert!(searches_for(&switched.items[2], "haroon@jamil.no"));
+        assert!(searches_for(&switched.items[1], "haroon@jamil.no"));
     }
 
     #[test]
@@ -2719,21 +3086,15 @@ mod tests {
         }];
         let switched = email_rows("haroon@MÜNCHEN.de", history(), &tabs, true, true);
         assert!(
-            matches!(&switched.items[0], Suggestion::Page { tab_id: None, url, .. }
-                if url == "https://xn--mnchen-3ya.de"),
-            "{:?}",
-            switched.items
-        );
-        assert!(
-            matches!(&switched.items[1], Suggestion::Page { tab_id: Some(id), .. } if id == &tab),
+            matches!(&switched.items[0], Suggestion::Page { tab_id: Some(id), .. } if id == &tab),
             "{:?}",
             switched.items
         );
         assert_eq!(
-            switched.via_of(&switched.items[1]),
+            switched.via_of(&switched.items[0]),
             Some(SuggestionVia::OpenTab)
         );
-        assert!(searches_for(&switched.items[2], "haroon@MÜNCHEN.de"));
+        assert!(searches_for(&switched.items[1], "haroon@MÜNCHEN.de"));
 
         let fullwidth = email_rows("haroon@ｇｍａｉｌ.com", history(), &[], true, true);
         assert!(searches_for(&fullwidth.items[0], "haroon@ｇｍａｉｌ.com"));

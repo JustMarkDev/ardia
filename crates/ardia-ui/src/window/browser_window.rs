@@ -94,7 +94,6 @@ struct DockSlide {
 
 pub const PAGE_FOCUS_RESTORE_WINDOW: Duration = Duration::from_secs(1);
 pub const PAGE_FOCUS_RETRY: Duration = Duration::from_millis(50);
-const MOTION_END_SLACK: Duration = Duration::from_millis(50);
 const VIEWPORT_PROMPT_ROOM: f32 = 480.0;
 
 thread_local! {
@@ -3935,7 +3934,7 @@ impl BrowserWindowView {
         }
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(glow_left + MOTION_END_SLACK)
+                .timer(glow_left + switch_redraw::MOTION_END_SLACK)
                 .await;
             let _ = this.update(cx, |view, cx| {
                 view.glow_end_task = None;

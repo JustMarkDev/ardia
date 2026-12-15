@@ -571,9 +571,9 @@ fn rebound_copy_url_follows_the_highlight_to_an_open_tab(cx: &mut TestAppContext
     b.keys(cx, "cmd-l");
     b.typed(cx, "github");
     b.keys(cx, "cmd-shift-e");
-    assert_eq!(copied_text(cx).as_deref(), Some("https://github.com/"));
-    b.keys_all(cx, "down cmd-shift-e");
     assert_eq!(copied_text(cx).as_deref(), Some(ARDIA_GH));
+    b.keys_all(cx, "down cmd-shift-e");
+    assert_eq!(copied_text(cx).as_deref(), Some("https://github.com/"));
     assert_eq!(b.panel_sel(cx), 1);
     assert_eq!(b.active(), first);
 }
