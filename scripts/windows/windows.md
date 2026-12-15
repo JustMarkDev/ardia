@@ -89,7 +89,11 @@ The bullets below that name the React Native app describe what it did, for an up
   feeds Chrome's own guided tours, which Ardia never shows, and its chrome://settings handlers CHECK for a tracked
   browser view in the tab's window, which a hidden page window doesn't have. The Mac turns it off too (#2289). The
   `engine settings:` self-checks change a search engine, a site permission, the theme and browsing data through
-  chrome://settings in shown, private, pop-up and hidden pages and ask the engine for the page after each.
+  chrome://settings in shown, private, pop-up and hidden pages and ask the engine for the page after each. Both
+  `AddLaunchSwitches` and `BeforeWebUIChromeMain` also disable `MemoryMeasurementInFreezingPolicy` (`launch_features.h`
+  `kFrozenTabMemoryPoll`, #9871) by default via `AddDefaultDisabledFeatures` to stop Chromium 159's 60 s idle
+  MemoryInfra global dump (matching macOS #9863 and Linux `ac_launch_switches_linux.cc`), while preserving an explicit
+  `--enable-features=MemoryMeasurementInFreezingPolicy` override.
 - Features the engine turns on at launch, in both the GPUI host's `AddLaunchSwitches` and the WebUI shell's
   `BeforeWebUIChromeMain`: `WebContentsDiscard` (GPUI host only) and V8's concurrent Sparkplug with high-priority
   Sparkplug, Maglev and marking threads (`launch_features.h` `kV8HighPriorityThreads`, #9679), the same four the Mac

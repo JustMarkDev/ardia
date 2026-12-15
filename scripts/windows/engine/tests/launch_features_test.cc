@@ -55,6 +55,80 @@ void TestOtherListsCompareWholeEntries() {
   assert(Merged("force-fieldtrials", "A<B", "A") == "A<B,A");
 }
 
+void TestFrozenTabMemoryPollRespectsExplicitEnableOverrides() {
+  assert(kFrozenTabMemoryPoll == "MemoryMeasurementInFreezingPolicy");
+  assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",
+                kFrozenTabMemoryPoll, kEnableFeatures, "") ==
+         "CalculateNativeWinOcclusion,MemoryMeasurementInFreezingPolicy");
+  assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",
+                kFrozenTabMemoryPoll, kEnableFeatures,
+                "MemoryMeasurementInFreezingPolicy") ==
+         "CalculateNativeWinOcclusion");
+  assert(Merged(kDisableFeatures, "", kFrozenTabMemoryPoll, kEnableFeatures,
+                "Example, MemoryMeasurementInFreezingPolicy:p/1")
+             .empty());
+  assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",
+                kFrozenTabMemoryPoll, kEnableFeatures,
+                "MemoryMeasurementInFreezingPolicy<Trial") ==
+         "CalculateNativeWinOcclusion");
+  assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",
+                kFrozenTabMemoryPoll, kEnableFeatures,
+                "MemoryMeasurementInFreezingPolicy <Trial") ==
+         "CalculateNativeWinOcclusion");
+  assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",
+                kFrozenTabMemoryPoll, kEnableFeatures,
+                "MemoryMeasurementInFreezingPolicy.Group:p/1") ==
+         "CalculateNativeWinOcclusion");
+  assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",
+                kFrozenTabMemoryPoll, kEnableFeatures,
+                "*MemoryMeasurementInFreezingPolicy") ==
+         "CalculateNativeWinOcclusion");
+  assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",
+                kFrozenTabMemoryPoll, kEnableFeatures,
+                "* MemoryMeasurementInFreezingPolicy") ==
+         "CalculateNativeWinOcclusion,MemoryMeasurementInFreezingPolicy");
+  assert(Merged(kDisableFeatures, "* DevToolsAcceptDebuggingConnections",
+                "DevToolsAcceptDebuggingConnections") ==
+         "* DevToolsAcceptDebuggingConnections,"
+         "DevToolsAcceptDebuggingConnections");
+  assert(Merged(kDisableFeatures, "MemoryMeasurementInFreezingPolicy <Trial",
+                kFrozenTabMemoryPoll, kEnableFeatures, "") ==
+         "MemoryMeasurementInFreezingPolicy <Trial,"
+         "MemoryMeasurementInFreezingPolicy");
+  assert(Merged(kDisableFeatures, "CalculateNativeWinOcclusion",
+                kFrozenTabMemoryPoll, kEnableFeatures,
+                "MemoryMeasurementInFreezingPolicyExtra") ==
+         "CalculateNativeWinOcclusion,MemoryMeasurementInFreezingPolicy");
+  const std::vector<std::wstring> wide_argv = {
+      L"ardia.exe",
+      L"--enable-features=MemoryMeasurementInFreezingPolicy",
+      L"/ENABLE-FEATURES=Example",
+      L"--",
+      L"--enable-features=Ignored",
+  };
+  size_t count = 0;
+  assert(AllSwitchValues(wide_argv, kEnableFeatures, "", &count) ==
+         "MemoryMeasurementInFreezingPolicy,Example");
+  assert(count == 2);
+  const std::vector<std::wstring> non_ascii_argv = {
+      L"ardia.exe",
+      L"--disable-features=\u00C9xample",
+  };
+  assert(AllSwitchValues(non_ascii_argv, kDisableFeatures, "Fallback", &count)
+             .empty());
+  assert(count == 1);
+  assert(Merged(kDisableFeatures, "MemoryMeasurementInFreezingPolicy<Trial",
+                kFrozenTabMemoryPoll, kEnableFeatures, "") ==
+         "MemoryMeasurementInFreezingPolicy<Trial");
+  assert(Merged(kDisableFeatures, "MemoryMeasurementInFreezingPolicy:x",
+                kFrozenTabMemoryPoll, kEnableFeatures, "") ==
+         "MemoryMeasurementInFreezingPolicy:x,MemoryMeasurementInFreezingPolicy");
+  assert(Merged(kDisableFeatures, "MemoryMeasurementInFreezingPolicy",
+                kFrozenTabMemoryPoll, kEnableFeatures,
+                "MemoryMeasurementInFreezingPolicy") ==
+         "MemoryMeasurementInFreezingPolicy");
+}
+
 }
 
 int main() {
@@ -63,6 +137,7 @@ int main() {
   TestUserSuppliedEntriesAreNeitherClobberedNorRepeated();
   TestDisableFeaturesKeepParametersDistinctAndTrialsAlike();
   TestOtherListsCompareWholeEntries();
+  TestFrozenTabMemoryPollRespectsExplicitEnableOverrides();
   std::cout << "launch_features_test passed\n";
   return 0;
 }

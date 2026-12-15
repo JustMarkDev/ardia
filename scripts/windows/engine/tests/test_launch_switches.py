@@ -17,6 +17,8 @@ FIXTURE = r"""
 #include <string_view>
 #include <vector>
 
+#include "ardia/win/launch_features.h"
+
 namespace base {
 class CommandLine {
  public:
@@ -43,11 +45,25 @@ class CommandLine {
     argv_.push_back(std::move(argument));
   }
 
+  void RemoveSwitch(std::string_view name) {
+    switches_.erase(std::string(name));
+    const std::string bare = "--" + std::string(name);
+    for (size_t i = 1; i < argv_.size();) {
+      if (argv_[i] == bare || argv_[i].starts_with(bare + "=")) {
+        argv_.erase(argv_.begin() + i);
+      } else {
+        ++i;
+      }
+    }
+  }
+
+  const std::vector<std::string>& argv() const { return argv_; }
+
   size_t SwitchCount(std::string_view name) const {
     const std::string bare = "--" + std::string(name);
     size_t count = 0;
-    for (const std::string& arg : argv_) {
-      if (arg == bare || arg.starts_with(bare + "=")) {
+    for (size_t i = 1; i < argv_.size(); ++i) {
+      if (argv_[i] == bare || argv_[i].starts_with(bare + "=")) {
         ++count;
       }
     }
@@ -56,9 +72,10 @@ class CommandLine {
 
   void InitFromArguments(std::initializer_list<std::string_view> args) {
     switches_.clear();
-    argv_.clear();
+    argv_ = {"ardia.exe"};
     for (auto arg : args) {
       if (arg == "--") {
+        argv_.emplace_back("--");
         break;
       }
       if (arg.starts_with("--") && arg.size() > 2) {
@@ -85,6 +102,8 @@ class CommandLine {
 
 namespace switches {
 inline constexpr char kDiskCacheSize[] = "disk-cache-size";
+inline constexpr char kDisableFeatures[] = "disable-features";
+inline constexpr char kEnableFeatures[] = "enable-features";
 inline constexpr char kProcessType[] = "type";
 }
 
@@ -138,6 +157,94 @@ int main() {
 
   command_line.InitFromArguments({"--type=renderer"});
   assert(!BrowserProcess(command_line));
+
+  command_line.InitFromArguments({});
+  AddFeatures(&command_line, switches::kDisableFeatures,
+              "CalculateNativeWinOcclusion,SettingsGlowupJourneys");
+  AddDefaultDisabledFeatures(&command_line,
+                             ardia_win::launch_features::kFrozenTabMemoryPoll);
+  AddDefaultDisabledFeatures(&command_line,
+                             ardia_win::launch_features::kFrozenTabMemoryPoll);
+  assert(command_line.GetSwitchValueASCII(switches::kDisableFeatures) ==
+         "CalculateNativeWinOcclusion,SettingsGlowupJourneys,"
+         "MemoryMeasurementInFreezingPolicy");
+  assert(command_line.SwitchCount(switches::kDisableFeatures) == 1);
+
+  for (const std::string_view enable_arg : {
+           std::string_view("--enable-features=MemoryMeasurementInFreezingPolicy"),
+           std::string_view("--enable-features=Example,MemoryMeasurementInFreezingPolicy:p/1"),
+           std::string_view("--enable-features=MemoryMeasurementInFreezingPolicy<Trial"),
+           std::string_view("--enable-features=MemoryMeasurementInFreezingPolicy <Trial"),
+           std::string_view("--enable-features=MemoryMeasurementInFreezingPolicy.Group:p/1"),
+           std::string_view("--enable-features=*MemoryMeasurementInFreezingPolicy"),
+       }) {
+    command_line.InitFromArguments({"--disable-features=HardwareMediaKeyHandling", enable_arg});
+    AddFeatures(&command_line, switches::kDisableFeatures,
+                "CalculateNativeWinOcclusion,SettingsGlowupJourneys");
+    AddDefaultDisabledFeatures(&command_line,
+                               ardia_win::launch_features::kFrozenTabMemoryPoll);
+    AddFeatures(&command_line, switches::kEnableFeatures, "WebContentsDiscard");
+    assert(command_line.GetSwitchValueASCII(switches::kDisableFeatures) ==
+           "HardwareMediaKeyHandling,CalculateNativeWinOcclusion,SettingsGlowupJourneys");
+    assert(command_line.SwitchCount(switches::kDisableFeatures) == 1);
+    assert(command_line.GetSwitchValueASCII(switches::kEnableFeatures)
+               .find("MemoryMeasurementInFreezingPolicy") != std::string::npos);
+    assert(command_line.SwitchCount(switches::kEnableFeatures) == 1);
+  }
+
+  command_line.InitFromArguments({"--enable-features=MemoryMeasurementInFreezingPolicyExtra"});
+  AddFeatures(&command_line, switches::kDisableFeatures, "CalculateNativeWinOcclusion");
+  AddDefaultDisabledFeatures(&command_line,
+                             ardia_win::launch_features::kFrozenTabMemoryPoll);
+  assert(command_line.GetSwitchValueASCII(switches::kDisableFeatures) ==
+         "CalculateNativeWinOcclusion,MemoryMeasurementInFreezingPolicy");
+  assert(command_line.SwitchCount(switches::kDisableFeatures) == 1);
+
+  command_line.InitFromArguments({"--disable-features=MemoryMeasurementInFreezingPolicy<Trial"});
+  AddFeatures(&command_line, switches::kDisableFeatures, "CalculateNativeWinOcclusion");
+  AddDefaultDisabledFeatures(&command_line,
+                             ardia_win::launch_features::kFrozenTabMemoryPoll);
+  assert(command_line.GetSwitchValueASCII(switches::kDisableFeatures) ==
+         "MemoryMeasurementInFreezingPolicy<Trial,CalculateNativeWinOcclusion");
+  assert(command_line.SwitchCount(switches::kDisableFeatures) == 1);
+
+  command_line.InitFromArguments({"--enable-features=MemoryMeasurementInFreezingPolicy"});
+  AddDefaultDisabledFeatures(&command_line,
+                             ardia_win::launch_features::kFrozenTabMemoryPoll);
+  assert(!command_line.HasSwitch(switches::kDisableFeatures));
+  assert(command_line.SwitchCount(switches::kDisableFeatures) == 0);
+
+  command_line.InitFromArguments({
+      "--enable-features=MemoryMeasurementInFreezingPolicy",
+      "--enable-features=Example",
+  });
+  AddFeatures(&command_line, switches::kDisableFeatures, "CalculateNativeWinOcclusion");
+  AddDefaultDisabledFeatures(&command_line,
+                             ardia_win::launch_features::kFrozenTabMemoryPoll);
+  AddFeatures(&command_line, switches::kEnableFeatures, "WebContentsDiscard");
+  assert(command_line.GetSwitchValueASCII(switches::kDisableFeatures) ==
+         "CalculateNativeWinOcclusion");
+  assert(command_line.GetSwitchValueASCII(switches::kEnableFeatures) ==
+         "MemoryMeasurementInFreezingPolicy,Example,WebContentsDiscard");
+  assert(command_line.SwitchCount(switches::kEnableFeatures) == 1);
+
+  command_line.InitFromArguments({"--enable-features=* MemoryMeasurementInFreezingPolicy"});
+  AddDefaultDisabledFeatures(&command_line,
+                             ardia_win::launch_features::kFrozenTabMemoryPoll);
+  assert(command_line.GetSwitchValueASCII(switches::kDisableFeatures) ==
+         "MemoryMeasurementInFreezingPolicy");
+
+  command_line.InitFromArguments({"--disable-features=MemoryMeasurementInFreezingPolicy <Trial"});
+  AddDefaultDisabledFeatures(&command_line,
+                             ardia_win::launch_features::kFrozenTabMemoryPoll);
+  assert(command_line.GetSwitchValueASCII(switches::kDisableFeatures) ==
+         "MemoryMeasurementInFreezingPolicy <Trial,MemoryMeasurementInFreezingPolicy");
+
+  command_line.InitFromArguments({"--disable-features=\xC3\x89xample"});
+  AddDefaultDisabledFeatures(&command_line,
+                             ardia_win::launch_features::kFrozenTabMemoryPoll);
+  assert(command_line.GetSwitchValueASCII(switches::kDisableFeatures) ==
+         "MemoryMeasurementInFreezingPolicy");
 }
 """
 
@@ -148,13 +255,17 @@ def function(source, signature):
 
 
 class LaunchSwitches(unittest.TestCase):
-    def test_both_windows_launch_paths_apply_disk_cache_size_cap(self):
+    def test_both_windows_launch_paths_apply_disk_cache_size_cap_and_disable_frozen_memory_poll(self):
         main = (WIN / 'main.cc').read_text()
         for signature in ('void AddLaunchSwitches(', 'void BeforeWebUIChromeMain('):
             startup = function(main, signature)
             self.assertIn('AddDiskCacheSizeSwitch(command_line);', startup)
+            self.assertRegex(
+                startup,
+                r'AddDefaultDisabledFeatures\(\s*command_line,\s*ardia_win::launch_features::kFrozenTabMemoryPoll\)',
+            )
 
-    def test_disk_cache_size_defaults_to_512_mb_and_preserves_explicit_override(self):
+    def test_disk_cache_size_and_feature_switches_preserve_explicit_overrides(self):
         compiler = shutil.which('clang++') or shutil.which('c++')
         if compiler is None:
             if 'CI' in os.environ:
@@ -166,6 +277,8 @@ class LaunchSwitches(unittest.TestCase):
         self.assertIsNotNone(constant, 'main.cc defines kProfileDiskCacheBytes')
         extracted = '\n'.join([
             constant.group(0),
+            function(main, 'void AddFeatures('),
+            function(main, 'void AddDefaultDisabledFeatures('),
             function(main, 'bool BrowserProcess('),
             function(main, 'void AddDiskCacheSizeSwitch('),
         ])
@@ -175,7 +288,7 @@ class LaunchSwitches(unittest.TestCase):
             binary = Path(directory) / 'fixture'
             cpp.write_text(FIXTURE + extracted + SCENARIOS)
             built = subprocess.run(
-                [compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', str(cpp), '-o', str(binary)],
+                [compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT / 'src'), str(cpp), '-o', str(binary)],
                 capture_output=True,
                 text=True,
             )

@@ -54,6 +54,31 @@ test("every Windows browser launch path merges the V8 high-priority thread featu
   assert.match(body(main, "void AddFeatures("), /launch_features::Merged\(/, "feature switches merge instead of appending repeats");
 });
 
+test("macOS, Linux and Windows each disable MemoryMeasurementInFreezingPolicy by default while honoring explicit enables", () => {
+  const feature = "MemoryMeasurementInFreezingPolicy";
+  const mac = read("../../../../crates/ardia-engine/src/launch.rs");
+  const macList = mac.match(/const DISABLED_FEATURES: &str = "([^"]*)"/s)[1].replace(/\\\n/g, "");
+  const linux = read("../../../../engine/ardiacore-linux/src/ardia/core/ac_launch_switches_linux.cc");
+  const windows = read("../src/ardia/win/launch_features.h");
+  const main = read("../src/ardia/win/main.cc");
+  assert.ok(features(macList).includes(feature), `macOS disables ${feature}`);
+  assert.equal(cppString(linux, "kFrozenTabMemoryPollFeature[]"), feature, `Linux declares ${feature}`);
+  assert.match(
+    linux,
+    /MergeLinuxFeaturesUnlessListed\(command, kDisableFeaturesSwitch,\s*kFrozenTabMemoryPollFeature,\s*kEnableFeaturesSwitch\)/,
+    "Linux skips disabling it when explicitly enabled",
+  );
+  assert.equal(cppString(windows, "kFrozenTabMemoryPoll"), feature, `Windows declares ${feature}`);
+  const disable = /AddDefaultDisabledFeatures\(command_line,\s*ardia_win::launch_features::kFrozenTabMemoryPoll\)/;
+  assert.match(body(main, "void AddLaunchSwitches("), disable, "the GPUI host launch disables it");
+  assert.match(body(main, "void BeforeWebUIChromeMain("), disable, "the WebUI shell launch disables it");
+  assert.match(
+    body(main, "void AddDefaultDisabledFeatures("),
+    /launch_features::Merged\([^;]*switches::kEnableFeatures/s,
+    "Windows skips disabling it when explicitly enabled",
+  );
+});
+
 test("a page script Windows compiles is one of the optimized shared copies, never a stale fork", () => {
   const root = new URL("../src/ardia/win/", import.meta.url);
   const files = readdirSync(root, { recursive: true }).filter((name) => name.endsWith("BUILD.gn"));

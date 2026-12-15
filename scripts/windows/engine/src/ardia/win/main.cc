@@ -122,11 +122,43 @@ bool Set(const std::wstring& value) {
 void AddFeatures(base::CommandLine* command_line,
                  const char* switch_name,
                  std::string_view features) {
-  command_line->AppendSwitchASCII(
-      switch_name,
-      ardia_win::launch_features::Merged(
-          switch_name, command_line->GetSwitchValueASCII(switch_name),
-          features));
+  const std::string existing = ardia_win::launch_features::AllSwitchValues(
+      command_line->argv(), switch_name,
+      command_line->GetSwitchValueASCII(switch_name));
+  const std::string merged =
+      ardia_win::launch_features::Merged(switch_name, existing, features);
+  command_line->RemoveSwitch(switch_name);
+  if (!merged.empty()) {
+    command_line->AppendSwitchASCII(switch_name, merged);
+  }
+}
+
+void AddDefaultDisabledFeatures(base::CommandLine* command_line,
+                                std::string_view features) {
+  size_t enable_count = 0;
+  const std::string existing_enable =
+      ardia_win::launch_features::AllSwitchValues(
+          command_line->argv(), switches::kEnableFeatures,
+          command_line->GetSwitchValueASCII(switches::kEnableFeatures),
+          &enable_count);
+  if (enable_count > 1) {
+    command_line->RemoveSwitch(switches::kEnableFeatures);
+    if (!existing_enable.empty()) {
+      command_line->AppendSwitchASCII(switches::kEnableFeatures,
+                                      existing_enable);
+    }
+  }
+  const std::string existing_disable =
+      ardia_win::launch_features::AllSwitchValues(
+          command_line->argv(), switches::kDisableFeatures,
+          command_line->GetSwitchValueASCII(switches::kDisableFeatures));
+  const std::string merged = ardia_win::launch_features::Merged(
+      switches::kDisableFeatures, existing_disable, features,
+      switches::kEnableFeatures, existing_enable);
+  command_line->RemoveSwitch(switches::kDisableFeatures);
+  if (!merged.empty()) {
+    command_line->AppendSwitchASCII(switches::kDisableFeatures, merged);
+  }
 }
 
 constexpr char kProfileDiskCacheBytes[] = "536870912";
@@ -268,6 +300,8 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
   command_line->AppendSwitch("keep-old-history");
   AddFeatures(command_line, switches::kDisableFeatures,
               "CalculateNativeWinOcclusion,SettingsGlowupJourneys");
+  AddDefaultDisabledFeatures(command_line,
+                             ardia_win::launch_features::kFrozenTabMemoryPoll);
   AddFeatures(command_line, switches::kEnableFeatures, "WebContentsDiscard");
   AddDiskCacheSizeSwitch(command_line);
   AddFeatures(command_line, switches::kEnableFeatures,
@@ -770,6 +804,8 @@ void BeforeWebUIChromeMain(base::CommandLine* command_line) {
   command_line->AppendSwitch(switches::kHideCrashRestoreBubble);
   AddFeatures(command_line, switches::kDisableFeatures,
               "CalculateNativeWinOcclusion");
+  AddDefaultDisabledFeatures(command_line,
+                             ardia_win::launch_features::kFrozenTabMemoryPoll);
   AddDiskCacheSizeSwitch(command_line);
   AddFeatures(command_line, switches::kEnableFeatures,
               ardia_win::launch_features::kV8HighPriorityThreads);
