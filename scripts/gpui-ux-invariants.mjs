@@ -263,6 +263,18 @@ async function recorder(probe, pid, refresh) {
   }
 }
 
+export async function checkNativeForwarding(rpc) {
+  const before = await rpc("status");
+  assert.equal(before.activeTab, pageId);
+  assert.ok(Number.isInteger(before.cursorUpdates), "native cursor delivery accounting is unavailable");
+  await rpc("input", { window: windowId, type: "cursorUpdate" });
+  await until("AppKit cursor and mouse forwarding on the promoted fixture page", async () => {
+    const status = await rpc("status");
+    assert.equal(status.activeTab, pageId);
+    return status.cursorUpdates === before.cursorUpdates + 1;
+  });
+}
+
 export async function transition(capture, name, action, ready) {
   const start = capture.rows.length;
   await action();
@@ -385,6 +397,8 @@ async function checkWidth(instance, probe, width, fixture, data, runFull, failur
       await until("capture after restoring the fixture sidebar width", () =>
         capture.rows.slice(frames).some((frame) => colorIn(frame, "blue")));
     }
+    await checkNativeForwarding(rpc);
+    console.log("PASS  cursorUpdate and unhandled mouse forwarding on a promoted Chromium page");
     let newTab;
     await recordCheck(failures, "open New Tab without flashing", () =>
       transition(capture, "open New Tab", async () => { newTab = await rpc("new_tab", { window: windowId }); },

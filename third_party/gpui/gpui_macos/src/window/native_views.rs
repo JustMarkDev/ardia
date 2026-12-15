@@ -773,11 +773,19 @@ extern "C" fn container_hit_test(this: &NSView, _: Sel, point: NSPoint) -> *mut 
             .take_while(|sibling| !ptr::eq(&**sibling, this))
             .find(|sibling| sibling.isKindOfClass(class!(GPUIView)))
         && let Some(state) = unsafe { window_state_if_set(&gpui_view) }
-        && let Some((container, view)) =
-            native_hit_target(&state, superview.convertPoint_toView(point, None))
-        && ptr::eq(&*container, this)
     {
-        return hit_test_container(&container, &view, point);
+        let position_in_window = superview.convertPoint_toView(point, None);
+        let covers = state.try_lock().is_some_and(|lock| {
+            lock.native_views.views.iter().any(|attached| {
+                ptr::eq(&*attached.container, this) && attached.covers(position_in_window)
+            })
+        });
+        if covers
+            && let Some((container, view)) = native_hit_target(&state, position_in_window)
+            && ptr::eq(&*container, this)
+        {
+            return hit_test_container(&container, &view, point);
+        }
     }
     ptr::null_mut()
 }

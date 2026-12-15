@@ -89,7 +89,10 @@ pub(super) fn run() {
             window.set_native_view_corner_radius(id, px(24.).into());
             (page, attachment)
         });
-        window.on_hit_test_native_view(Box::new(|position| {
+        let routes = Rc::new(Cell::new(0));
+        let calls = routes.clone();
+        window.on_hit_test_native_view(Box::new(move |position| {
+            calls.set(calls.get() + 1);
             let x = position.x.as_f32();
             (!(40. ..60.).contains(&x)).then(|| NativeViewId::for_test((x / 200.) as u64))
         }));
@@ -116,7 +119,9 @@ pub(super) fn run() {
                 y: frame.y + point.y,
             };
             let child = Retained::as_ptr(page).cast_mut();
+            routes.set(0);
             assert_eq!(hit(content, at), child);
+            assert_eq!(routes.get(), 1, "only the pane under the pointer asks GPUI");
             assert_eq!(
                 deliveries(&host, page, at),
                 [1, 1],
@@ -140,12 +145,28 @@ pub(super) fn run() {
         let point = Point { x: 80., y: 250. };
         let at = Point { x: 180., y: 300. };
         let _: () = msg_send![container, setHidden: Bool::YES];
+        routes.set(0);
+        assert!(hit(container, point).is_null());
+        assert_eq!(routes.get(), 0);
+        assert_eq!(hit(gpui, point), gpui);
         assert_eq!(hit(content, at), gpui);
+        assert_eq!(deliveries(&host, page, at), [1, 1]);
         let _: () = msg_send![container, setHidden: Bool::NO];
         let _: () =
             msg_send![&*embedded, addSubview: container, positioned: -1isize, relativeTo: gpui];
         assert!(hit(container, point).is_null());
         assert!(ptr::eq(hit(gpui, point), page));
+        assert!(ptr::eq(hit(content, at), page));
+        assert_eq!(deliveries(&host, page, at), [1, 1]);
+
+        let page = &*pages[2].0;
+        let container: *mut AnyObject = msg_send![page, superview];
+        let _: () =
+            msg_send![&*embedded, addSubview: container, positioned: 1isize, relativeTo: gpui];
+        let point = Point { x: 480., y: 250. };
+        let at = Point { x: 580., y: 300. };
+        assert!(hit(gpui, point).is_null());
+        assert!(ptr::eq(hit(container, point), page));
         assert!(ptr::eq(hit(content, at), page));
         assert_eq!(deliveries(&host, page, at), [1, 1]);
         drop(pages);

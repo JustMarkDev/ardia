@@ -538,7 +538,7 @@ impl AppCoordinator {
             "activeTab": active,
         });
         if crate::synthetic_input::enabled() {
-            status["mouseGesture"] = crate::mouse_gestures::test_report();
+            crate::synthetic_input::add_status(&mut status);
         }
         status
     }
