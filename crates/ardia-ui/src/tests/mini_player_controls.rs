@@ -13,6 +13,9 @@ use crate::media::session::NowPlaying;
 use crate::mock::HostCall;
 use crate::scale::points;
 
+const ART: f32 = 48.0;
+const BUTTON: f32 = 24.0;
+
 fn report(video: bool, volume: f64) -> NowPlaying {
     NowPlaying::sanitized(&serde_json::json!({
         "title": "A Film",
@@ -87,6 +90,24 @@ fn open_hover_player(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) ->
     player
 }
 
+fn enter_card(browser: &Browser, cx: &mut TestAppContext) {
+    let player = browser.bounds(cx, "mini-player").expect("the player");
+    move_to(browser, cx, player.origin + point(px(3.), px(3.)));
+    for _ in 0..20 {
+        tick(browser, cx, 16);
+    }
+}
+
+fn open_pill(browser: &Browser, cx: &mut TestAppContext) -> Bounds<Pixels> {
+    enter_card(browser, cx);
+    let resting = pill(browser, cx);
+    move_to(browser, cx, resting.center());
+    for _ in 0..16 {
+        tick(browser, cx, 16);
+    }
+    resting
+}
+
 fn key(browser: &Browser, tab: &TabId) -> String {
     format!("mini:{}:{}", browser.window, tab)
 }
@@ -97,7 +118,7 @@ fn scrims(browser: &Browser, cx: &mut TestAppContext) -> (Vec<gpui::Quad>, f32) 
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
         let scrim = gpui::Hsla::from(gpui::rgba(ART_HOVER_SCRIM));
-        let side = 56.0 * scale;
+        let side = ART * scale;
         let quads = window
             .painted_quads()
             .into_iter()
@@ -161,14 +182,17 @@ fn the_hovered_artwork_scrim_keeps_the_thumbnails_rounded_corners(cx: &mut TestA
     let (quads, _) = scrims(&browser, cx);
     assert!(quads.is_empty(), "the scrim waits for the pointer");
 
-    let art = Bounds::new(
-        player.origin + point(px(10.), px(10.)),
-        gpui::size(px(56.), px(56.)),
-    );
+    let art = browser.bounds(cx, "mini-player-art").expect("the artwork");
+    assert!((points(art.left() - player.left()) - 10.0).abs() < 0.5);
+    assert!((points(art.size.width) - ART).abs() < 0.5);
     move_to(&browser, cx, art.center());
-    tick(&browser, cx, 16);
+    for _ in 0..20 {
+        tick(&browser, cx, 16);
+    }
     let (quads, scale) = scrims(&browser, cx);
-    let scrim = quads.first().expect("hovering the artwork shows its scrim");
+    let scrim = quads
+        .first()
+        .expect("hovering the card shows the artwork's scrim");
     let tile = ardia_theme::tokens::radius::tile() * scale;
     for corner in [
         &scrim.corner_radii.top_left,
@@ -250,22 +274,26 @@ fn a_video_hover_player_offers_picture_in_picture_and_switches_to_exit(cx: &mut 
         .expect("a video's hover player offers Picture in Picture");
     assert!(pip.left() >= player.left() && pip.right() <= player.right());
     assert!(pip.top() >= player.top() && pip.bottom() <= player.bottom());
-    let (enter, _) = pip_control(false);
-    assert!(
-        browser
-            .bounds(cx, leaked(format!("{key}:{enter}")))
-            .is_some()
-    );
-    for transport in ["back", "play", "ahead"] {
+    let (_, enter) = pip_control(false);
+    let labels = |cx: &mut TestAppContext| -> Vec<String> {
+        super::a11y_scenes::tree(cx, browser.handle.into())
+            .into_iter()
+            .map(|node| node.label)
+            .collect()
+    };
+    assert!(labels(cx).iter().any(|label| label == enter));
+    for transport in ["back", "ahead"] {
         let button = browser
             .bounds(cx, leaked(format!("{key}:{transport}")))
             .expect("the transport stays");
         assert!(
-            button.bottom() <= pip.top() + px(1.),
+            button.right() <= pip.left() + px(1.),
             "{transport} sits clear of the PiP button"
         );
+        assert!((points(button.top() - pip.top())).abs() < 0.5, "one row");
     }
 
+    enter_card(&browser, cx);
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_click(pip.center(), Modifiers::none());
     visual.run_until_parked();
@@ -280,19 +308,14 @@ fn a_video_hover_player_offers_picture_in_picture_and_switches_to_exit(cx: &mut 
 
     browser.host.set_media_pip_open(&tab, true);
     tick(&browser, cx, 16);
-    let (exit, tip) = pip_control(true);
-    assert_eq!(tip, "Exit Picture in Picture");
+    let (_, exit) = pip_control(true);
+    assert_eq!(exit, "Exit Picture in Picture");
+    let shown = labels(cx);
     assert!(
-        browser
-            .bounds(cx, leaked(format!("{key}:{exit}")))
-            .is_some(),
-        "an open PiP shows the exit glyph"
+        shown.iter().any(|label| label == exit),
+        "an open PiP offers to exit"
     );
-    assert!(
-        browser
-            .bounds(cx, leaked(format!("{key}:{enter}")))
-            .is_none()
-    );
+    assert!(!shown.iter().any(|label| label == enter));
 }
 
 #[gpui::test]
@@ -336,9 +359,10 @@ fn the_hover_players_speaker_grows_into_a_volume_pill_that_mutes_in_place(cx: &m
     rest(&browser, cx);
     open_hover_player(&browser, cx, &tab);
     let key = key(&browser, &tab);
+    enter_card(&browser, cx);
     let resting = pill(&browser, cx);
     assert!(
-        (points(resting.size.width) - 20.0).abs() < 0.5,
+        (points(resting.size.width) - BUTTON).abs() < 0.5,
         "a lone speaker at rest"
     );
     assert!(
@@ -355,7 +379,7 @@ fn the_hover_players_speaker_grows_into_a_volume_pill_that_mutes_in_place(cx: &m
     }
     let open = pill(&browser, cx);
     assert!(
-        midway > 20.0 && midway < points(open.size.width),
+        midway > BUTTON && midway < points(open.size.width),
         "the pill grows over frames, not in one jump"
     );
     assert!(points(open.size.width) > 120.0);
@@ -382,17 +406,17 @@ fn the_hover_players_speaker_grows_into_a_volume_pill_that_mutes_in_place(cx: &m
     visual.run_until_parked();
     assert!(!tab_muted(&browser, &tab), "a second press unmutes");
 
-    let title = browser.bounds(cx, "mini-player").expect("player").center();
+    let player = browser.bounds(cx, "mini-player").expect("player");
     move_to(
         &browser,
         cx,
-        point(title.x + px(20.), resting.top() - px(30.)),
+        point(player.center().x, player.bottom() - px(3.)),
     );
     for _ in 0..16 {
         tick(&browser, cx, 16);
     }
     assert!(
-        (points(pill(&browser, cx).size.width) - 20.0).abs() < 0.5,
+        (points(pill(&browser, cx).size.width) - BUTTON).abs() < 0.5,
         "leaving folds it back to the speaker"
     );
 }
@@ -404,11 +428,7 @@ fn a_press_on_the_open_pills_edge_never_seeks_the_bar_beneath_it(cx: &mut TestAp
     let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
     rest(&browser, cx);
     open_hover_player(&browser, cx, &tab);
-    let resting = pill(&browser, cx);
-    move_to(&browser, cx, resting.center());
-    for _ in 0..16 {
-        tick(&browser, cx, 16);
-    }
+    open_pill(&browser, cx);
     let open = pill(&browser, cx);
     let edge = point(open.right() - px(3.), open.center().y);
     move_to(&browser, cx, edge);
@@ -435,11 +455,7 @@ fn a_volume_drag_past_the_hover_players_edge_keeps_it_until_release(cx: &mut Tes
     let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
     rest(&browser, cx);
     let player = open_hover_player(&browser, cx, &tab);
-    let resting = pill(&browser, cx);
-    move_to(&browser, cx, resting.center());
-    for _ in 0..16 {
-        tick(&browser, cx, 16);
-    }
+    open_pill(&browser, cx);
     let track = browser
         .bounds(cx, "mini-player-volume-track")
         .expect("the slider shows");
@@ -517,11 +533,7 @@ fn a_session_ending_mid_drag_lets_the_next_leave_dismiss_the_card(cx: &mut TestA
     let tab = pinned_playing(&browser, cx, "https://video.example.com/watch", true);
     rest(&browser, cx);
     open_hover_player(&browser, cx, &tab);
-    let resting = pill(&browser, cx);
-    move_to(&browser, cx, resting.center());
-    for _ in 0..16 {
-        tick(&browser, cx, 16);
-    }
+    open_pill(&browser, cx);
     let track = browser
         .bounds(cx, "mini-player-volume-track")
         .expect("the slider shows");
@@ -649,11 +661,7 @@ fn a_focused_slider_dragged_off_the_card_leaves_no_hold_after_the_card_fades(
 }
 
 fn press_slider(browser: &Browser, cx: &mut TestAppContext, level: f32) -> Bounds<Pixels> {
-    let resting = pill(browser, cx);
-    move_to(browser, cx, resting.center());
-    for _ in 0..16 {
-        tick(browser, cx, 16);
-    }
+    open_pill(browser, cx);
     let track = browser
         .bounds(cx, "mini-player-volume-track")
         .expect("the slider shows");

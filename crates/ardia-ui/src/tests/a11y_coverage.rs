@@ -144,13 +144,6 @@ const OLD: &[Old] = &[
         Exactly("Live"),
     ),
     old(
-        "media/SidebarPlayer.tsx",
-        "{`${left} left`}",
-        S::Player,
-        Role::Button,
-        Ending(" left"),
-    ),
-    old(
         "ntp/CheckInBanner.tsx",
         "{`${CHECK_IN_COPY.title} ${CHECK_IN_COPY.action}`}",
         S::NtpExtras,

@@ -107,6 +107,7 @@ pub fn home(command: Command) -> CommandHome {
         | AddFolderToSidebar
         | RestoreArcFolders
         | ToggleMute
+        | PlaybackSpeed
         | TogglePageEngine
         | ToggleReader
         | ToggleAdaptiveDarkMode

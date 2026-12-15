@@ -1066,6 +1066,10 @@ pub fn tab_menu_full(
     );
     quick.extend(split_items(state, tab, &f));
     quick.extend(mute_items(state, tab));
+    quick.extend(crate::media::speed::speed_entries(
+        tab,
+        extras.playback_rate,
+    ));
     quick.extend(pip_entries(tab, extras.pip_open));
     let mut places = pin_items(state, tab, &f);
     places.push(move_to(state, window, tab, &f));

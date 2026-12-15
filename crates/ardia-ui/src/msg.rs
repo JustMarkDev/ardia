@@ -85,6 +85,10 @@ pub enum Msg {
     DevTools(TabId, Option<crate::host::DevToolsPanel>),
     Pip(TabId),
     ExitPip(TabId),
+    PlaybackSpeed {
+        tab: TabId,
+        rate: f64,
+    },
     EditPinnedUrl(TabId),
     NewTileFolder(TabId),
     RenameTileFolder(String),
@@ -318,6 +322,10 @@ impl Msg {
                     host.send(HostCommand::ToggleMediaPip(tab));
                 }
             }
+            Msg::PlaybackSpeed { tab, rate } => host.send(HostCommand::Media(
+                tab,
+                crate::media::session::MediaAction::SetRate(rate),
+            )),
             Msg::Cast(command) => host.cast_command(command),
             Msg::Share(tab) => host.send(HostCommand::ShareTab(tab)),
             Msg::CopyScreenshot(tab) => host.send(HostCommand::CopyScreenshot(tab)),
