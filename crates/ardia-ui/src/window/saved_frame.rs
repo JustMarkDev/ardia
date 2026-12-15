@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,6 +12,12 @@ use crate::window::browser_window::BrowserWindowView;
 
 pub const APP_SAVES_FRAMES: bool = cfg!(target_os = "windows");
 const SAVE_DELAY: Duration = Duration::from_millis(250);
+
+type Unsaved = (Arc<dyn UiHost>, (Frame, bool));
+
+crate::window::forget::window_state! {
+    static UNSAVED: HashMap<WindowId, Unsaved>;
+}
 
 pub fn restore(options: &mut WindowOptions, saved: &BrowserWindow, cx: &App) {
     let Some(WindowBounds::Windowed(bounds)) = options.window_bounds else {
@@ -49,31 +56,52 @@ pub fn watch(
     window: &mut Window,
     cx: &mut Context<BrowserWindowView>,
 ) {
-    let mut pending: Option<Task<()>> = None;
+    let mut timer: Option<Task<()>> = None;
     cx.observe_window_bounds(window, move |_, window, cx| {
-        let (host, id) = (Arc::clone(&host), id.clone());
-        let save_later = cx.spawn_in(window, async move |view, cx| {
+        if !window.is_visible() {
+            return;
+        }
+        let Some(placed) = placement(window.window_bounds()) else {
+            return;
+        };
+        note(&host, &id, placed);
+        let id = id.clone();
+        let save_later = cx.spawn(async move |_, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
-            let _ = view.update_in(cx, |_, window, _| save(host.as_ref(), id, window));
+            flush(&id);
         });
-        drop(pending.replace(save_later));
+        drop(timer.replace(save_later));
     })
     .detach();
 }
 
-fn save(host: &dyn UiHost, window_id: WindowId, window: &Window) {
-    if !window.is_visible() {
-        return;
-    }
-    let Some((frame, maximized)) = placement(window.window_bounds()) else {
-        return;
+fn note(host: &Arc<dyn UiHost>, id: &WindowId, placed: (Frame, bool)) {
+    UNSAVED.with(|unsaved| {
+        unsaved
+            .borrow_mut()
+            .insert(id.clone(), (Arc::clone(host), placed));
+    });
+}
+
+pub fn flush(id: &WindowId) -> bool {
+    let Some((host, (frame, maximized))) = UNSAVED.with(|unsaved| unsaved.borrow_mut().remove(id))
+    else {
+        return false;
     };
     host.dispatch(Action::SetWindowFrame {
-        window: window_id,
+        window: id.clone(),
         frame: Some(frame),
         maximized,
         fitted: false,
     });
+    true
+}
+
+pub fn flush_all() {
+    let ids: Vec<WindowId> = UNSAVED.with(|unsaved| unsaved.borrow().keys().cloned().collect());
+    for id in ids {
+        flush(&id);
+    }
 }
 
 #[cfg(test)]
@@ -126,5 +154,18 @@ mod tests {
             options.window_bounds,
             Some(WindowBounds::Maximized(bounds()))
         );
+    }
+
+    #[gpui::test]
+    fn a_window_closed_before_the_delay_still_saves_its_frame(cx: &mut TestAppContext) {
+        let browser = crate::tests::support::Browser::open(cx);
+        let host: Arc<dyn UiHost> = browser.host.clone();
+        let frame = Frame::new(40.0, 60.0, 1100.0, 700.0);
+        note(&host, &browser.window, (frame, true));
+        assert!(flush(&browser.window));
+        let state = browser.state();
+        let saved = state.window(browser.window.as_str()).expect("open");
+        assert_eq!((saved.frame, saved.maximized), (Some(frame), true));
+        assert!(!flush(&browser.window));
     }
 }
