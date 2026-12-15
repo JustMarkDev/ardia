@@ -5933,6 +5933,11 @@ impl BrowserWindowView {
             crate::sidebar::hover_card::interrupt_now(self.window_id.as_str(), window, cx);
             crate::sidebar::strip_hover::interrupt_now(self.window_id.as_str());
         }
+        let panel_priority = if self.panel.is_hero() && popup.is_some() {
+            0
+        } else {
+            2
+        };
         let panel_layer = crate::omnibox::motion::panel_layer(&chrome, &self.panel, window, cx);
         crate::window::hover_hold::note_slides(
             self.window_id.as_str(),
@@ -6689,7 +6694,7 @@ impl BrowserWindowView {
                 |this, menu| this.child(deferred(menu).with_priority(2)),
             )
             .when_some(panel_layer, |this, layer| {
-                this.child(deferred(layer).with_priority(2))
+                this.child(deferred(layer).with_priority(panel_priority))
             })
             .when_some(menu, |this, (target, at)| {
                 this.child(context_menu_cached(&chrome, &state, &target, at))
