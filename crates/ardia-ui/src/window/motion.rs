@@ -1,8 +1,6 @@
 use std::time::{Duration, Instant};
 
-use ardia_theme::motion::{
-    ARC_PEEK_OUT_MS, CubicBezier, PEEK_IN_MS, ease_in_out_cubic, ease_out_cubic,
-};
+use ardia_theme::motion::{CubicBezier, PEEK_IN_MS, ease_in_out_cubic, ease_out_cubic};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Curve {
@@ -16,15 +14,7 @@ pub enum Curve {
 
 pub const DOCK_SLIDE_MS: u64 = 200;
 pub const PEEK_IN: Duration = Duration::from_millis(PEEK_IN_MS);
-pub const ARC_PEEK_OUT: Duration = Duration::from_millis(ARC_PEEK_OUT_MS);
-
-pub fn peek_move(wanted: bool, arc: bool) -> (Duration, Curve) {
-    if wanted || !arc {
-        (PEEK_IN, Curve::EaseOut)
-    } else {
-        (ARC_PEEK_OUT, Curve::EaseInOut)
-    }
-}
+pub const PEEK_MOVE: (Duration, Curve) = (PEEK_IN, Curve::EaseOut);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DockMove {
