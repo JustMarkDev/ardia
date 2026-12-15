@@ -17,7 +17,7 @@ use super::{
     traffic_lights::TrafficLightRequest,
     underlay::Underlay,
     visual_effect::EffectLayout,
-    window_state_if_set, with_input_handler,
+    window_state_if_set, window_state_of, with_input_handler,
 };
 use crate::events::platform_input_from_native;
 use gpui::{
@@ -753,7 +753,7 @@ fn container_class() -> &'static AnyClass {
         unsafe {
             decl.add_method(
                 sel!(hitTest:),
-                defer_hit_to_gpui as extern "C" fn(_, Sel, NSPoint) -> *mut AnyObject,
+                container_hit_test as extern "C" fn(_, Sel, NSPoint) -> *mut AnyObject,
             );
             decl.add_method(
                 sel!(performKeyEquivalent:),
@@ -764,8 +764,63 @@ fn container_class() -> &'static AnyClass {
     })
 }
 
-extern "C" fn defer_hit_to_gpui(_: &AnyObject, _: Sel, _: NSPoint) -> *mut AnyObject {
-    ptr::null_mut()
+unsafe fn is_subview_above(
+    superview: *mut AnyObject,
+    upper: *const AnyObject,
+    lower: *const AnyObject,
+) -> bool {
+    let Some(superview) = (unsafe { superview.cast::<NSView>().as_ref() }) else {
+        return false;
+    };
+    let mut lower_index = None;
+    let mut upper_index = None;
+    for (index, subview) in superview.subviews().iter().enumerate() {
+        let ptr = Retained::as_ptr(&subview).cast::<AnyObject>();
+        if ptr == lower {
+            lower_index = Some(index);
+        } else if ptr == upper {
+            upper_index = Some(index);
+        }
+    }
+    matches!((lower_index, upper_index), (Some(lower), Some(upper)) if upper > lower)
+}
+
+extern "C" fn container_hit_test(this: &AnyObject, _: Sel, point: NSPoint) -> *mut AnyObject {
+    unsafe {
+        let superview: *mut AnyObject = msg_send![this, superview];
+        if superview.is_null() {
+            return ptr::null_mut();
+        }
+        let window: *mut AnyObject = msg_send![this, window];
+        let Some(window_state) = window_state_of(window) else {
+            return ptr::null_mut();
+        };
+        let position_in_window: NSPoint =
+            msg_send![superview, convertPoint: point, toView: ptr::null::<AnyObject>()];
+        let this_ptr = this as *const AnyObject;
+        let candidate = window_state.try_lock().and_then(|lock| {
+            let gpui_view = lock.native_view.as_ptr().cast::<AnyObject>().cast_const();
+            let attached = lock.native_views.views.iter().find(|attached| {
+                Retained::as_ptr(&attached.container).cast::<AnyObject>() == this_ptr
+            })?;
+            let promoted = lock.native_views.promoted.contains(&attached.id)
+                || is_subview_above(superview, this_ptr, gpui_view);
+            (promoted && attached.covers(position_in_window)).then(|| {
+                (
+                    attached.id,
+                    attached.container.clone(),
+                    attached.view.clone(),
+                )
+            })
+        });
+        let Some((id, container, view)) = candidate else {
+            return ptr::null_mut();
+        };
+        if hit_test_native_view(&window_state, position_in_window) == Some(id) {
+            return hit_test_container(&container, &view, point);
+        }
+        ptr::null_mut()
+    }
 }
 
 /// Keeps a key equivalent from the native view inside, which AppKit would
@@ -2663,12 +2718,16 @@ extern "C" fn hit_test(this: &AnyObject, _: Sel, point: NSPoint) -> *mut AnyObje
             let position_in_window: NSPoint =
                 msg_send![superview, convertPoint: point, toView: ptr::null::<AnyObject>()];
             if let Some(id) = hit_test_native_view(&window_state, position_in_window) {
-                // AppKit would pass the point to the frontmost sibling, which
-                // takes it even where its rounded corners show the view behind.
+                let this_ptr = this as *const AnyObject;
                 let shown = window_state.try_lock().and_then(|lock| {
-                    lock.native_views
-                        .shown(id)
-                        .map(|attached| (attached.container.clone(), attached.view.clone()))
+                    let attached = lock.native_views.shown(id)?;
+                    let container_ptr = Retained::as_ptr(&attached.container).cast::<AnyObject>();
+                    if lock.native_views.promoted.contains(&id)
+                        || is_subview_above(superview, container_ptr, this_ptr)
+                    {
+                        return None;
+                    }
+                    Some((attached.container.clone(), attached.view.clone()))
                 });
                 return shown.map_or(ptr::null_mut(), |(container, view)| {
                     hit_test_container(&container, &view, point)

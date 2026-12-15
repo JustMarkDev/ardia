@@ -744,6 +744,25 @@ mod macos {
                 "GPUINativeViewContainer"
             ]
         );
+        unsafe {
+            let hit: *const AnyObject =
+                msg_send![content_view, hitTest: Point { x: 400., y: 300. }];
+            assert_eq!(hit, Retained::as_ptr(&page));
+            let window_number: isize = msg_send![&*host_window, windowNumber];
+            let cursor_event: *mut AnyObject = msg_send![
+                class!(NSEvent),
+                enterExitEventWithType: 17usize,
+                location: Point { x: 400., y: 300. },
+                modifierFlags: 0usize,
+                timestamp: 0f64,
+                windowNumber: window_number,
+                context: ptr::null_mut::<AnyObject>(),
+                eventNumber: 0isize,
+                trackingNumber: 0isize,
+                userData: ptr::null_mut::<c_void>()
+            ];
+            let _: () = msg_send![&*page, cursorUpdate: cursor_event];
+        }
         window.set_native_view_corner_radius(page_id, px(40.).into());
         draw(true);
         let mut expected = vec!["GPUIBackdropBlurView"; 4];
