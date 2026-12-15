@@ -9,12 +9,12 @@ test("the phone offers the Mac's fourteen icons under the Mac's ids, in the Mac'
   for (const id of APP_ICON_IDS) assert.match(id, /^[a-z]{1,16}(-flat)?$/);
 });
 
-test("the icons split seven and seven into Paint and Minimal, a minimal icon keeping its painted twin's name", () => {
+test("the icons split seven and seven into Glass and Paint, a painted icon keeping its glass twin's name", () => {
+  assert.equal(appIconsInStyle(APP_ICON_IDS, "glass").length, 7);
   assert.equal(appIconsInStyle(APP_ICON_IDS, "paint").length, 7);
-  assert.equal(appIconsInStyle(APP_ICON_IDS, "minimal").length, 7);
-  assert.equal(styleOf("plum"), "paint");
-  assert.equal(styleOf("plum-flat"), "minimal");
-  for (const icon of APP_ICONS.filter((icon) => icon.style === "minimal")) assert.equal(icon.name, nameOf(icon.id.replace("-flat", "")));
+  assert.equal(styleOf("plum"), "glass");
+  assert.equal(styleOf("plum-flat"), "paint");
+  for (const icon of APP_ICONS.filter((icon) => icon.style === "paint")) assert.equal(icon.name, nameOf(icon.id.replace("-flat", "")));
 });
 
 test("the native choices come back in the Mac's order, with ids the phone doesn't know dropped", () => {
@@ -29,21 +29,21 @@ test("the App Icon row shows only where there is something besides the default t
 });
 
 test("the switch offers only a style the phone has icons for", () => {
-  assert.deepEqual(appIconStylesOffered(MAC_ORDER), ["paint", "minimal"]);
-  assert.deepEqual(appIconStylesOffered(["default", "plum"]), ["paint"]);
+  assert.deepEqual(appIconStylesOffered(MAC_ORDER), ["glass", "paint"]);
+  assert.deepEqual(appIconStylesOffered(["default", "plum"]), ["glass"]);
 });
 
-test("the row's summary and each icon's spoken name say Minimal for a minimal icon", () => {
+test("the row's summary and each icon's spoken name say Paint for a painted icon", () => {
   assert.equal(appIconSummary("plum"), "Plum");
-  assert.equal(appIconSummary("plum-flat"), "Plum, Minimal");
+  assert.equal(appIconSummary("plum-flat"), "Plum, Paint");
   assert.equal(appIconSummary("default"), "Default");
   assert.equal(appIconAccessibilityLabel("ocean"), "Ocean");
-  assert.equal(appIconAccessibilityLabel("ocean-flat"), "Ocean, minimal");
+  assert.equal(appIconAccessibilityLabel("ocean-flat"), "Ocean, paint");
 });
 
 test("seven icons lay out four and three, and two to a row at large text", () => {
-  assert.deepEqual(appIconRows(appIconsInStyle(MAC_ORDER, "paint"), 4).map((row) => row.length), [4, 3]);
-  assert.deepEqual(appIconRows(appIconsInStyle(MAC_ORDER, "minimal"), 2).map((row) => row.length), [2, 2, 2, 1]);
+  assert.deepEqual(appIconRows(appIconsInStyle(MAC_ORDER, "glass"), 4).map((row) => row.length), [4, 3]);
+  assert.deepEqual(appIconRows(appIconsInStyle(MAC_ORDER, "paint"), 2).map((row) => row.length), [2, 2, 2, 1]);
 });
 
 test("launch telemetry names the icon in use only where the phone lets you choose one, with the Mac's value", () => {

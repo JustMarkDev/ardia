@@ -34,7 +34,7 @@ const aliases = [...read("apps/phone/android/app/src/main/AndroidManifest.xml").
   }))
   .filter((alias) => alias.id !== undefined);
 
-test("the Mac offers seven painted icons and the same seven flat", () => {
+test("the Mac offers seven glass icons and the same seven painted", () => {
   assert.equal(macIds.length, 14);
   assert.deepEqual(macIds.slice(7), macIds.slice(0, 7).map((id) => `${id}-flat`));
 });
@@ -90,7 +90,7 @@ test("each Android alias's icon exists, with its layers", () => {
   }
 });
 
-test("Settings uses identical opaque winter previews on both phones", () => {
+test("Settings uses identical opaque previews on both phones", () => {
   for (const id of macIds) {
     const picture = `apps/phone/assets/appIcons/${id}.png`;
     assert.deepEqual(pngHeader(picture), { width: 240, height: 240, colourType: 2 }, id);

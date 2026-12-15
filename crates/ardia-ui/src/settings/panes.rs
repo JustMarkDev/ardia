@@ -2787,7 +2787,7 @@ fn app_icon_picker(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
         .children(view.app_icons().iter().map(|choice| {
             let selected = current.as_deref() == Some(choice.id.as_str());
             let label = SharedString::from(if choice.flat {
-                format!("{}, flat", choice.name)
+                format!("{}, painted", choice.name)
             } else {
                 choice.name.clone()
             });
