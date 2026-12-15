@@ -167,6 +167,9 @@ pub fn decode_bridge_value(event: &Value) -> Option<EngineEvent> {
             tab,
             prompt: typed(event, "prompt")?,
         },
+        "extensionInstallDismissed" => EngineEvent::ExtensionInstallDismissed {
+            request_id: text(event, "requestId"),
+        },
         "extensionInstallFailed" => EngineEvent::ExtensionInstallFailed {
             tab,
             message: text(event, "message"),

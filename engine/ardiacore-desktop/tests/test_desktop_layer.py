@@ -1847,11 +1847,43 @@ int main() {
     assert(g_icon_fetches[0].second == network::SimpleURLLoader::kMaxBoundedStringDownloadSize);
 
     assert(IsIconBody("<svg/>", "image/svg+xml"));
+    assert(IsIconBody("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>", "image/svg+xml"));
+    assert(IsIconBody("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>", "image/svg+xml"));
+    assert(IsIconBody("\xEF\xBB\xBF <!-- icon --><!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\"><SVG viewBox=\"0 0 16 16\"/>", "image/svg+xml"));
+    assert(IsIconBody("<!DOCTYPE svg [<!ENTITY a \">\">]><svg/>", "image/svg+xml"));
+    assert(IsIconBody("<!DOCTYPE svg [<!-- artist's logo -->]><svg/>", "image/svg+xml"));
+    assert(IsIconBody("<!DOCTYPE svg [<!-- ]> --><!ENTITY a \">\">]><svg/>", "image/svg+xml"));
+    assert(IsIconBody("<svg:svg xmlns:svg=\"http://www.w3.org/2000/svg\"></svg:svg>", "image/svg+xml"));
+    assert(IsIconBody("<svg1:svg xmlns:svg1=\"http://www.w3.org/2000/svg\"/>", "image/svg+xml"));
+    assert(IsIconBody("<ns1:svg/>", "image/svg+xml"));
+    assert(IsIconBody("<\xCE\xB1:svg/>", "image/svg+xml"));
+    assert(IsIconBody("<svg title=\"1 > 0\"></svg>", "image/svg+xml"));
+    assert(!IsIconBody("<!DOCTYPE foo [<!-- ]> <svg> -->]><html></html>", "image/svg+xml"));
+    assert(!IsIconBody("<!DOCTYPE svg [<!-- unterminated ]><svg/>", "image/svg+xml"));
+    assert(!IsIconBody("<svg title=\"1 > 0", "image/svg+xml"));
+    assert(!IsIconBody("<svg title='1 > 0", "image/svg+xml"));
+    assert(!IsIconBody("<svg <other/>", "image/svg+xml"));
+    assert(!IsIconBody("<:svg/>", "image/svg+xml"));
+    assert(!IsIconBody("<1ns:svg/>", "image/svg+xml"));
+    assert(!IsIconBody("<\xC2\xB7:svg/>", "image/svg+xml"));
+    assert(!IsIconBody("<a:b:svg/>", "image/svg+xml"));
+    assert(!IsIconBody("<html>nope</html>", "image/svg+xml"));
+    assert(!IsIconBody("<html><svg/></html>", "image/svg+xml"));
+    assert(!IsIconBody("plain text", "image/svg+xml"));
+    assert(!IsIconBody("<svgfake/>", "image/svg+xml"));
+    assert(!IsIconBody("<svg/onload=1>", "image/svg+xml"));
+    assert(!IsIconBody("<svg", "image/svg+xml"));
+    assert(!IsIconBody("<svg ", "image/svg+xml"));
+    assert(!IsIconBody("<!-- unterminated <svg/>", "image/svg+xml"));
+    assert(!IsIconBody("<?xml unterminated <svg/>", "image/svg+xml"));
+    assert(!IsIconBody("<!DOCTYPE svg [ unterminated <svg/>", "image/svg+xml"));
+    assert(!IsIconBody("<svg/>", "text/plain"));
     assert(IsIconBody(std::string_view("\x00\x00\x02\x00rest", 8), "application/octet-stream"));
     assert(IsIconBody(std::string_view("\x89PNG\r\n", 6), "application/octet-stream"));
     assert(IsIconBody(std::string_view("\x00\x00\x00\x10" "ftypavif\x00\x00\x00\x00", 16), "application/octet-stream"));
     assert(!IsIconBody("<html>nope</html>", "text/html"));
     assert(!IsIconBody("", "image/png"));
+    assert(!IsIconBody("", "image/svg+xml"));
   }
   return 0;
 }
@@ -1876,6 +1908,14 @@ int main() {
         win_api = (WIN / 'api.cc').read_text()
         self.assertIn('as_path.IsAbsolute()', win_api)
         self.assertIn('NameOfProfilePath(as_path)', win_api)
+        self.assertIn('CanonicalProfileNameFromPath(', win_api)
+
+    def test_macos_icon_fetch_matches_desktop_svg_sniffing(self):
+        desktop = (DESKTOP / 'ac_desktop_profile_ops.cc').read_text()
+        macos = (REPO / 'engine/ardiacore/src/ardia/core/ac_icon_fetch.mm').read_text()
+        desktop_svg = desktop[desktop.index('bool IsSvgSpace('):desktop.index('class DesktopIconFetch')]
+        macos_svg = macos[macos.index('bool IsSvgSpace('):macos.index('class IconFetch')]
+        self.assertEqual(desktop_svg, macos_svg)
 
 
 MEDIA_POLICY_PROGRAM = r"""

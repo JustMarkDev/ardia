@@ -3950,14 +3950,15 @@
     {
       "id": "desktop:profile-ops-flags-and-icon-fetch",
       "source": "page",
-      "guard": "Desktop GPUI profile.op (ac_desktop_profile_ops.cc, shared by Linux and Windows) validates profile directory names through ParseDesktopProfile before any lookup, restricts setFlag to IsKnownDesktopProfileFlag (passwordsOffered, addressesAutofilled, cardsAutofilled, preloadPages) with a boolean value, refuses off-the-record targets on load, and on fetchIcon validates maxBytes (OptionalMaxBytesArg, capped at SimpleURLLoader::kMaxBoundedStringDownloadSize), allows only HTTP/HTTPS URLs with CredentialsMode::kOmit, cancels on profile destruction via ProfileObserver, and sniffs image MIME types (IsIconBody) before returning base64 bytes. Windows EngineCall (api.cc) only normalizes absolute profile paths whose basename is Default or starts with Ardia ",
+      "guard": "Desktop GPUI profile.op (ac_desktop_profile_ops.cc, shared by Linux and Windows) validates profile directory names through ParseDesktopProfile before any lookup, restricts setFlag to IsKnownDesktopProfileFlag (passwordsOffered, addressesAutofilled, cardsAutofilled, preloadPages) with a boolean value, refuses off-the-record targets on load, and on fetchIcon validates maxBytes (OptionalMaxBytesArg, capped at SimpleURLLoader::kMaxBoundedStringDownloadSize), allows only HTTP/HTTPS URLs with CredentialsMode::kOmit, cancels on profile destruction via ProfileObserver, and sniffs image MIME types and SVG root markup (IsIconBody) before returning base64 bytes. Windows EngineCall (api.cc) only normalizes absolute profile paths whose basename is Default or a canonical Ardia profile encoding",
       "checks": [
         "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#IsKnownDesktopProfileFlag",
         "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#OptionalMaxBytesArg",
         "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#IsIconBody",
         "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#DispatchDesktopProfileOp",
         "engine/ardiacore-desktop/tests/test_desktop_layer.py#test_profile_info_set_flag_warm_spare_load_and_fetch_icon_policy",
-        "scripts/windows/engine/src/ardia/win/api.cc#NameOfProfilePath"
+        "scripts/windows/engine/src/ardia/win/api.cc#NameOfProfilePath",
+        "scripts/windows/engine/tests/test_profile_path_normalization.py#test_canonical_windows_profile_directory_encoding"
       ],
       "detected": false
     }

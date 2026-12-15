@@ -320,6 +320,9 @@ std::optional<base::Value> DispatchDesktopWindowOp(
     return base::Value(std::move(result));
   }
   if (op == "executeChromeCommand") {
+    if (hooks.is_shutting_down && hooks.is_shutting_down.Run()) {
+      return base::Value(false);
+    }
     const std::optional<int> command = OptionalIntArg(args, "command");
     Profile* profile = FindLoadedDesktopProfile(StringArg(args, "profile"),
                                                 hooks.profile_directory);

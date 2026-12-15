@@ -1386,6 +1386,13 @@ impl AppCoordinator {
                 self.signal
                     .emit(ardia_ui::host_data::HostTopics::EXTENSIONS);
             }
+            EngineEvent::ExtensionInstallDismissed { request_id } => {
+                let key = PromptKey::ExtensionInstall(request_id);
+                if self.bridge.lock().prompts.release(&key).is_some() {
+                    self.signal
+                        .emit(ardia_ui::host_data::HostTopics::EXTENSIONS);
+                }
+            }
             EngineEvent::ExtensionInstallFailed { message, .. } => {
                 self.notify(ToastKind::Error, message);
             }

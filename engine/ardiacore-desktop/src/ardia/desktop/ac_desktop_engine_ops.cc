@@ -153,6 +153,7 @@ class DesktopPendingExtensionInstall : public content::WebContentsObserver,
   InstallDone done;
   base::WeakPtr<Profile> profile;
   bool parent_destroyed = false;
+  bool emitted = false;
 
  private:
   base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
@@ -172,20 +173,38 @@ ExtensionInstallPromptState& InstallPromptState() {
   return *state;
 }
 
+void EmitDesktopExtensionInstallDismissed(const std::string& request_id) {
+  auto& state = InstallPromptState();
+  if (!state.emit) {
+    return;
+  }
+  base::DictValue event;
+  event.Set("event", "extensionInstallDismissed");
+  event.Set("requestId", request_id);
+  state.emit.Run(std::move(event));
+}
+
 void AbortDesktopExtensionInstall(const std::string& request_id) {
   auto& state = InstallPromptState();
   auto it = state.prompts.find(request_id);
   if (it == state.prompts.end()) {
     return;
   }
+  const std::string dismissed_id = request_id;
   auto pending = std::move(it->second);
   state.prompts.erase(it);
-  if (!pending || !pending->done) {
+  if (!pending) {
     return;
   }
+  const bool dismiss = pending->emitted;
   InstallDone done = std::move(pending->done);
   pending.reset();
-  std::move(done).Run(InstallPayload(InstallResult::ABORTED));
+  if (done) {
+    std::move(done).Run(InstallPayload(InstallResult::ABORTED));
+  }
+  if (dismiss) {
+    EmitDesktopExtensionInstallDismissed(dismissed_id);
+  }
 }
 
 bool HostDesktopExtensionInstallPrompt(
@@ -270,6 +289,7 @@ bool HostDesktopExtensionInstallPrompt(
                 !pending->second->parent_destroyed &&
                 pending->second->profile &&
                 !pending->second->profile->ShutdownStarted() && current.emit) {
+              pending->second->emitted = true;
               current.emit.Run(std::move(bridge_event));
             }
           },
@@ -324,22 +344,36 @@ void ResolveDesktopExtensionInstall(const std::string& request_id,
   if (it == state.prompts.end()) {
     return;
   }
+  const std::string dismissed_id = request_id;
   auto pending = std::move(it->second);
   state.prompts.erase(it);
   if (!pending->profile) {
+    const bool dismiss = pending->emitted;
+    pending.reset();
+    if (dismiss) {
+      EmitDesktopExtensionInstallDismissed(dismissed_id);
+    }
     return;
   }
   if (pending->profile->ShutdownStarted()) {
+    const bool dismiss = pending->emitted;
     InstallDone done = std::move(pending->done);
     pending.reset();
     std::move(done).Run(InstallPayload(InstallResult::ABORTED));
+    if (dismiss) {
+      EmitDesktopExtensionInstallDismissed(dismissed_id);
+    }
     return;
   }
+  const bool dismiss = pending->emitted && pending->parent_destroyed;
   accepted = accepted && !pending->parent_destroyed;
   InstallDone done = std::move(pending->done);
   pending.reset();
   std::move(done).Run(InstallPayload(
       accepted ? InstallResult::ACCEPTED : InstallResult::USER_CANCELED));
+  if (dismiss) {
+    EmitDesktopExtensionInstallDismissed(dismissed_id);
+  }
 }
 
 std::optional<base::Value> DispatchDesktopEngineOp(

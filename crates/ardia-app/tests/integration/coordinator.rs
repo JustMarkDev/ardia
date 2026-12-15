@@ -3153,6 +3153,24 @@ fn popups_window_focus_and_extension_install_prompts() {
         });
     assert!(h.app.extension_install(&other).is_none());
 
+    h.emit_install_prompt(
+        None,
+        "install-otr",
+        "abcdefghijklmnopabcdefghijklmnop",
+        "Private Window Extension",
+        "2.0.0",
+        vec![],
+    );
+    assert_eq!(
+        h.app.extension_install(&other).map(|view| view.request_id),
+        Some("install-otr".into())
+    );
+    h.engine.emit(EngineEvent::ExtensionInstallDismissed {
+        request_id: "install-otr".into(),
+    });
+    h.pump();
+    assert!(h.app.extension_install(&other).is_none());
+
     for (req, close_kind) in [
         ("install3", "tab"),
         ("install4", "window"),

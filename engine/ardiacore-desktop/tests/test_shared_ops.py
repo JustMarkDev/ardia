@@ -1893,6 +1893,11 @@ void TestWindowOps() {
     assert(ardia::g_executed_browser_commands == std::vector<int>{IDC_PRINT});
     auto miss = DispatchDesktopWindowOp("executeChromeCommand", args, 99, hooks);
     assert(miss && miss->is_bool() && !miss->GetBool());
+    shutting_down = true;
+    auto during_shutdown = DispatchDesktopWindowOp("executeChromeCommand", args, 10, hooks);
+    assert(during_shutdown && during_shutdown->is_bool() && !during_shutdown->GetBool());
+    assert(ardia::g_executed_browser_commands == std::vector<int>{IDC_PRINT});
+    shutting_down = false;
   }
 
   {
@@ -2283,6 +2288,51 @@ void TestEngineOpsAndInstallPrompt() {
     assert(res4 == extensions::ExtensionInstallPromptClient::Result::ABORTED);
     base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
     assert(emitted.size() == 2);
+
+    emitted.clear();
+    InstallDesktopExtensionInstallPrompt(base::BindRepeating([&](base::DictValue ev) {
+      emitted.push_back(std::move(ev));
+    }));
+
+    auto closing_otr_tab = std::make_unique<content::WebContents>(&otr_profile, 33);
+    DesktopTabObserver closing_otr_obs;
+    closing_otr_obs.key_ = "otr-key-33";
+    DesktopTabObserver::All()[closing_otr_tab.get()] = &closing_otr_obs;
+    std::optional<extensions::ExtensionInstallPromptClient::Result> res_otr_close;
+    extensions::ExtensionInstallPromptClient::DoneCallback done_otr_close =
+        base::BindOnce([&](extensions::ExtensionInstallPromptClient::DoneCallbackPayload p) {
+          res_otr_close = p.result;
+        });
+    assert(g_ardia_extension_install_prompt(&otr_profile, closing_otr_tab.get(), prompt, &done_otr_close));
+    base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+    assert(emitted.size() == 1);
+    assert(*emitted[0].FindString("event") == "extensionInstallPrompt");
+    assert(emitted[0].FindString("key") == nullptr);
+    const std::string otr_req = *emitted[0].FindDict("prompt")->FindString("requestId");
+    closing_otr_tab.reset();
+    base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+    assert(res_otr_close == extensions::ExtensionInstallPromptClient::Result::USER_CANCELED);
+    assert(emitted.size() == 2);
+    assert(*emitted[1].FindString("event") == "extensionInstallDismissed");
+    assert(*emitted[1].FindString("requestId") == otr_req);
+
+    auto emitted_dying_profile = std::make_unique<Profile>("/profiles/Profile EmittedDying", false);
+    std::optional<extensions::ExtensionInstallPromptClient::Result> res_emitted_prof;
+    extensions::ExtensionInstallPromptClient::DoneCallback done_emitted_prof =
+        base::BindOnce([&](extensions::ExtensionInstallPromptClient::DoneCallbackPayload p) {
+          res_emitted_prof = p.result;
+        });
+    assert(g_ardia_extension_install_prompt(emitted_dying_profile.get(), nullptr, prompt, &done_emitted_prof));
+    base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+    assert(emitted.size() == 3);
+    const std::string dying_req = *emitted[2].FindDict("prompt")->FindString("requestId");
+    emitted_dying_profile->NotifyWillBeDestroyed();
+    assert(res_emitted_prof == extensions::ExtensionInstallPromptClient::Result::ABORTED);
+    assert(emitted.size() == 4);
+    assert(*emitted[3].FindString("event") == "extensionInstallDismissed");
+    assert(*emitted[3].FindString("requestId") == dying_req);
+
+    UninstallDesktopExtensionInstallPrompt();
   }
 
   assert(!DispatchDesktopEngineOp("unknownEngineOp", base::DictValue(), hooks).has_value());
