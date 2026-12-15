@@ -1683,8 +1683,10 @@ impl AppCoordinator {
             | EngineEvent::PipActivity { .. }
             | EngineEvent::AutofillSuggestionsShown { .. }
             | EngineEvent::ContextMenuShown { .. }
-            | EngineEvent::NavigationBecameDownload { .. }
             | EngineEvent::Responsive { .. } => {}
+            EngineEvent::NavigationBecameDownload { tab, .. } => {
+                self.close_little_page_that_became_download(tab);
+            }
             EngineEvent::DocumentCommitted { tab: page } => {
                 self.note_document_committed_for_file_arms();
                 let tab = self.state_tab(page);
