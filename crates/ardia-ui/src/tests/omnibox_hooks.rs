@@ -222,6 +222,7 @@ fn a_private_window_never_looks_up_hook_providers(cx: &mut TestAppContext) {
 fn removing_a_suggestion_in_a_private_window_removes_it_from_the_original_history(
     cx: &mut TestAppContext,
 ) {
+    let _clock = super::support::SteppedClock::start();
     let browser = Browser::open_kind(cx, WindowKind::Incognito, |_| {});
     let original = super::support::profile_of(&browser).incognito_original();
     let seen = || {
@@ -242,6 +243,8 @@ fn removing_a_suggestion_in_a_private_window_removes_it_from_the_original_histor
     assert!(seen());
     browser.keys(cx, "cmd-l");
     browser.typed(cx, "seen");
+    browser.redraw(cx);
+    crate::sidebar::motion_clock::advance(super::support::CLICK_REACH);
     browser.click(cx, "suggestion-remove-0");
     assert!(!seen());
 }
