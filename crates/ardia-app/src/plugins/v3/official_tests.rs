@@ -854,7 +854,7 @@ fn a_save_failure_reported_after_a_newer_save_landed_leaves_no_unsaved_problem()
     unblock_grants(blocked);
     assert_eq!(bench.manager.set_grant("alpha", enabled, true), Ok(true));
     let on_disk = super::super::grants::GrantBook::load(&bench.data);
-    assert!(!on_disk.get("cli").unwrap().enabled);
+    assert!(!on_disk.get("cli").unwrap().is_enabled());
     bench.manager.report("cli", &late, failed_at);
     assert!(
         !listed(&bench.manager, UNSAVED),
@@ -880,7 +880,7 @@ fn a_late_save_failure_report_stays_clear_after_a_landed_save_and_a_newer_failur
     assert!(bench.manager.set_grant("alpha", enabled, false).is_err());
     unblock_grants(blocked);
     let on_disk = super::super::grants::GrantBook::load(&bench.data);
-    assert!(!on_disk.get("cli").unwrap().enabled);
+    assert!(!on_disk.get("cli").unwrap().is_enabled());
     bench.manager.report("cli", &late, failed_at);
     assert!(
         !listed(&bench.manager, UNSAVED),
@@ -932,7 +932,7 @@ fn a_landed_save_clears_every_plugins_unsaved_access_problem() {
     unblock_grants(blocked);
     assert_eq!(bench.manager.set_grant("alpha", enabled, true), Ok(true));
     let on_disk = super::super::grants::GrantBook::load(&bench.data);
-    assert!(!on_disk.get("cli").unwrap().enabled);
+    assert!(!on_disk.get("cli").unwrap().is_enabled());
     assert!(
         !listed(&bench.manager, UNSAVED),
         "another plugin's save wrote the whole book, so cli's change reached disk too: {:?}",
@@ -958,7 +958,7 @@ fn uninstalling_another_plugin_saves_the_book_and_clears_unsaved_access() {
     bench.manager.uninstall("alpha").unwrap();
     let on_disk = super::super::grants::GrantBook::load(&bench.data);
     assert!(on_disk.get("alpha").is_none());
-    assert!(!on_disk.get("cli").unwrap().enabled);
+    assert!(!on_disk.get("cli").unwrap().is_enabled());
     assert!(
         !listed(&bench.manager, UNSAVED),
         "forgetting alpha wrote the whole book, so cli's change reached disk too: {:?}",

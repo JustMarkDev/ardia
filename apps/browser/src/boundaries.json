@@ -3363,7 +3363,7 @@
       "source": "plugin",
       "guard": "Action bindings require chrome, a declared command and an eligible event. Replacements require UI Overrides. Dispatch uses the live command registry, respects private windows and Safe Mode and leaves recovery commands native. Page registrations require an exact owner and page name in replace mode.",
       "checks": [
-        "crates/ardia-app/src/plugins/v3/host/chrome.rs#action_ctx.manifest.capabilities.chrome",
+        "crates/ardia-app/src/plugins/v3/host/chrome.rs#.has(super::super::capabilities::Capability::Chrome)",
         "crates/ardia-app/src/plugins/v3/manifest.rs#fn check_page(",
         "crates/ardia-ui/src/plugins/hooks.rs#pub fn supported(",
         "crates/ardia-ui/src/plugins/hooks.rs#pub fn dispatch("

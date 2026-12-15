@@ -220,7 +220,7 @@ impl Manager {
                     let grants = book.get(id)?;
                     let enabled = match &entry.found.manifest {
                         Ok(manifest) => super::super::grants::effective(manifest, grants).enabled,
-                        Err(_) => grants.enabled,
+                        Err(_) => grants.is_enabled(),
                     };
                     enabled.then(|| Tracked {
                         id: id.clone(),

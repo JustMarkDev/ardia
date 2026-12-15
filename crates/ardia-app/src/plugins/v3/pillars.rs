@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::bridge::{Bridge, BridgeEvent};
 use super::bridge_shim::{self, BridgeConfig};
+use super::capabilities::Capability;
 use super::contributions::SCRIPTS_NAME;
 use super::env::Guard;
 use super::extensions::{self, Wanted};
@@ -34,7 +35,7 @@ pub use super::pillars_shared::{Shared, latest_generation, next_generation, prof
 
 pub fn wanted(manifest: &ManifestV3) -> bool {
     let caps = &manifest.capabilities;
-    caps.extensions || caps.scripts.is_some() || manifest.needs_ui_overrides()
+    caps.has(Capability::Extensions) || caps.scripts.is_some() || manifest.needs_ui_overrides()
 }
 
 fn needs_bridge(manifest: &ManifestV3) -> bool {
@@ -75,7 +76,7 @@ impl Pillars {
     pub fn new(ctx: &Arc<PluginCtx>, shared: &Arc<Shared>) -> Result<Arc<Pillars>, String> {
         let mut manifest = ctx.manifest.clone();
         if !ctx.effective.extensions {
-            manifest.capabilities.extensions = false;
+            manifest.capabilities.revoke(Capability::Extensions);
             manifest.contributions.extensions.clear();
         }
         if !ctx.effective.scripts {
