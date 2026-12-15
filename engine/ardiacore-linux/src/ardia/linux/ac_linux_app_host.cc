@@ -33,6 +33,7 @@
 #include "ardia/linux/ac_linux_app_core.h"
 #include "ardia/linux/ac_linux_app_call.h"
 #include "ardia/linux/ac_linux_app_launch_policy.h"
+#include "ardia/linux/ac_linux_auto_pip_service.h"
 #include "ardia/linux/ac_linux_component_extension_policy.h"
 #include "ardia/linux/ac_linux_extension_service.h"
 #include "ardia/linux/ac_linux_extensions.h"
@@ -90,6 +91,7 @@
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
+#include "chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_destroyer.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -185,6 +187,7 @@ extern void (*g_ardia_linux_before_shutdown)();
 extern bool (*g_ardia_linux_defer_quit)();
 extern const char* (*g_ardia_linux_window_class)(const BrowserWindowInterface*);
 extern bool (*g_ardia_linux_automation_window)(const BrowserWindowInterface*);
+extern int (*g_ardia_linux_tab_shown)(content::WebContents*);
 
 namespace ardiacore {
 
@@ -193,6 +196,35 @@ using ardia::desktop::DesktopTabObserverDelegate;
 using AppTabObserver = ardia::desktop::DesktopTabObserver;
 
 namespace {
+
+int AppTabShownForAutoPictureInPicture(content::WebContents* contents) {
+  const std::optional<bool> shown = ShownByHost(contents);
+  return shown ? (*shown ? 1 : 0) : -1;
+}
+
+void AppTabLeftForAutoPictureInPicture(base::WeakPtr<content::WebContents> contents) {
+  if (!contents || ShownByHost(contents.get()) != false) {
+    return;
+  }
+  if (auto* helper = AutoPictureInPictureTabHelper::FromWebContents(contents.get())) {
+    helper->OnTabActivatedChanged(false);
+  }
+}
+
+void NoteAppTabLeftForAutoPictureInPicture(content::WebContents* contents) {
+  DepartWhenLinuxPageHidden(
+      contents, base::BindOnce(&AppTabLeftForAutoPictureInPicture, contents->GetWeakPtr()));
+}
+
+void NoteAppTabReturnedForAutoPictureInPicture(content::WebContents* contents, bool was_left) {
+  ReturnBeforeLinuxPageHidden(contents);
+  if (!was_left) {
+    return;
+  }
+  if (auto* helper = AutoPictureInPictureTabHelper::FromWebContents(contents)) {
+    helper->OnTabActivatedChanged(true);
+  }
+}
 
 using AppExtensionView = ardia::desktop::DesktopExtensionView;
 using AppExtensionViewKind = ardia::desktop::DesktopExtensionViewKind;
@@ -563,6 +595,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_automation_window = [](const BrowserWindowInterface* browser) {
       return TheHost().IsAutomationBrowser(browser);
     };
+    g_ardia_linux_tab_shown = &AppTabShownForAutoPictureInPicture;
   }
 
   bool StartLibrary(const base::FilePath& library_path) {
@@ -580,6 +613,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_automation_window = [](const BrowserWindowInterface* browser) {
       return TheHost().IsAutomationBrowser(browser);
     };
+    g_ardia_linux_tab_shown = &AppTabShownForAutoPictureInPicture;
     g_ardia_keeps_window_without_tabs = [](const BrowserWindowInterface* browser) {
       return TheHost().KeepsBrowser(browser);
     };
@@ -713,6 +747,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_defer_quit = nullptr;
     g_ardia_linux_before_shutdown = nullptr;
     g_ardia_linux_automation_window = nullptr;
+    g_ardia_linux_tab_shown = nullptr;
     ChromeDevToolsManagerDelegate::AllowBrowserToClose();
   }
 
@@ -1456,6 +1491,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     g_ardia_linux_defer_quit = nullptr;
     g_ardia_linux_before_shutdown = nullptr;
     g_ardia_linux_automation_window = nullptr;
+    g_ardia_linux_tab_shown = nullptr;
     ChromeDevToolsManagerDelegate::AllowBrowserToClose();
     if (!ui_task_runner_) {
       return;
@@ -2026,6 +2062,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     if (!args.FindBool("visible").value_or(true)) {
       if (found->second.shown == key) {
         HidePage(browser, found->second, false);
+        NoteAppTabLeftForAutoPictureInPicture(contents);
       }
       return OkDict();
     }
@@ -2105,13 +2142,16 @@ class LinuxAppHost : public BrowserCollectionObserver,
       content::WebContents* previous = FindTab(hosted.shown);
       if (previous && previous != contents && BrowserOf(previous) == browser) {
         NoteShownTabLeft(browser, previous);
+        NoteAppTabLeftForAutoPictureInPicture(previous);
       }
     }
     hosted.shown = key;
     performance_manager::PageLiveStateDecorator::SetIsActiveTab(contents, true);
     NoteTabInShownSlot(contents);
+    const bool was_left = ShownByHost(contents) == false;
     NoteTabShownByHost(contents, true);
     contents->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
+    NoteAppTabReturnedForAutoPictureInPicture(contents, was_left);
     return OkDict();
   }
 
