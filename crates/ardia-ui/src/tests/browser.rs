@@ -787,7 +787,7 @@ fn the_copy_url_hint_speaks_the_chosen_language(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_copy_url_hint_gives_way_to_a_plain_confirmation_after_a_few_copies(cx: &mut TestAppContext) {
     let b = H::open(cx);
-    for shown in 1..=crate::popovers::toast::COPY_URL_HINT_LIMIT {
+    for shown in 1..=crate::popovers::copy_url_feedback::HINT_LIMIT {
         b.keys(cx, "cmd-l");
         b.keys(cx, "cmd-c");
         close_bar(&b, cx);
@@ -802,7 +802,7 @@ fn the_copy_url_hint_gives_way_to_a_plain_confirmation_after_a_few_copies(cx: &m
     close_bar(&b, cx);
     assert_eq!(
         b.state().settings.copy_url_hints_shown,
-        crate::popovers::toast::COPY_URL_HINT_LIMIT
+        crate::popovers::copy_url_feedback::HINT_LIMIT
     );
     let last = b.toasts().pop().expect("a confirmation");
     assert_eq!(hinted_keys(&last), None, "the hint stops after the limit");
