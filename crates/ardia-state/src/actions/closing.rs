@@ -787,7 +787,8 @@ impl Tx<'_> {
                     .iter()
                     .filter(|t| gone.contains(*t))
                     .all(|t| self.is_empty_card(t));
-                let closes = last_closes_window || w.kind == WindowKind::LittleArdia;
+                let closes = (last_closes_window && !self.s.last_tab_keeps_window)
+                    || w.kind == WindowKind::LittleArdia;
                 let shows_next = closes
                     .then(|| {
                         self.s

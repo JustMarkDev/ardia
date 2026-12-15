@@ -1618,6 +1618,7 @@ impl AppCoordinator {
 
     pub(crate) fn boot_session(&self) {
         self.sync_control_server();
+        self.load_last_tab_policy();
         self.report_cli_active_tab();
         self.prewarm_automation_rules();
         self.recover_download_moves_at_launch();

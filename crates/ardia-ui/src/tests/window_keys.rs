@@ -374,6 +374,95 @@ fn cmd_w_on_the_last_tab_of_a_private_window_leaves_it_empty_behind_the_command_
     assert!(private.state().window(private.window.as_str()).is_none());
 }
 
+#[derive(Clone, Copy, Debug)]
+enum LastTabClose {
+    CommandW,
+    FileMenu,
+    CloseButton,
+    MiddleClick,
+}
+
+#[derive(Debug, PartialEq)]
+struct AfterLastTab {
+    tab_gone: bool,
+    window_kept: bool,
+    lands_on_new_tab: bool,
+}
+
+fn close_the_last_tab(
+    cx: &mut TestAppContext,
+    kind: WindowKind,
+    keeps: bool,
+    route: LastTabClose,
+) -> AfterLastTab {
+    let b = Browser::open_kind(cx, kind, |host| {
+        patch_setting(host, "newTabOpens", "page");
+        host.dispatch(Action::SetLastTabKeepsWindow { keeps });
+    });
+    let tab = b.active();
+    let press = |msg: crate::msg::Msg, cx: &mut TestAppContext| {
+        b.handle
+            .update(cx, |v, w, cx| v.handle(msg, w, cx))
+            .expect("open");
+        cx.run_until_parked();
+    };
+    match route {
+        LastTabClose::CommandW => b.keys(cx, "cmd-w"),
+        LastTabClose::FileMenu => run_command(&b, cx, "closeTab"),
+        LastTabClose::CloseButton => press(crate::msg::Msg::PressTabClose(tab.clone()), cx),
+        LastTabClose::MiddleClick => {
+            press(crate::msg::Msg::MiddlePressTab(tab.clone()), cx);
+            press(
+                crate::msg::Msg::MiddleReleaseTab {
+                    tab: tab.clone(),
+                    direct_close: true,
+                },
+                cx,
+            );
+        }
+    }
+    let s = b.state();
+    let window_kept = s.window(b.window.as_str()).is_some();
+    AfterLastTab {
+        tab_gone: s.tab(tab.as_str()).is_none(),
+        window_kept,
+        lands_on_new_tab: window_kept
+            && s.active_tab(b.window.as_str())
+                .is_some_and(|t| s.is_empty_card_tab(t)),
+    }
+}
+
+#[gpui::test]
+fn every_way_of_closing_the_last_tab_keeps_the_window_when_the_engine_says_never(
+    cx: &mut TestAppContext,
+) {
+    let kept = AfterLastTab {
+        tab_gone: true,
+        window_kept: true,
+        lands_on_new_tab: true,
+    };
+    for kind in [WindowKind::Main, WindowKind::Incognito] {
+        for route in [
+            LastTabClose::CommandW,
+            LastTabClose::FileMenu,
+            LastTabClose::CloseButton,
+            LastTabClose::MiddleClick,
+        ] {
+            assert_eq!(
+                close_the_last_tab(cx, kind, true, route),
+                kept,
+                "{kind:?} {route:?} with close-window-with-last-tab set to Never"
+            );
+        }
+        for route in [LastTabClose::CommandW, LastTabClose::FileMenu] {
+            assert!(
+                !close_the_last_tab(cx, kind, false, route).window_kept,
+                "{kind:?} {route:?} closes the window under the default policy"
+            );
+        }
+    }
+}
+
 #[gpui::test]
 fn little_ardia_short_command_bar_result_opens_on_click(cx: &mut TestAppContext) {
     let _clock = super::support::SteppedClock::start();

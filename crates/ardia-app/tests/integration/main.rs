@@ -12,6 +12,7 @@ mod engine_bridge_visibility;
 mod hardening;
 mod history_downloads;
 mod host_data;
+mod last_tab_policy;
 mod lifecycle_invariants;
 mod menu_find;
 mod menu_marks;

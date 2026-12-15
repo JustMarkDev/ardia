@@ -86,6 +86,7 @@ pub mod instance;
 pub mod internal_pages;
 pub mod intro_music;
 pub mod ipc;
+mod last_tab_policy;
 pub mod last_window;
 pub mod launch_journey;
 pub mod launch_open;

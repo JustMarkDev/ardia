@@ -528,6 +528,11 @@ impl<'a> Tx<'a> {
                 })
                 .map(|_| ())
             }
+            Action::SetLastTabKeepsWindow { keeps } => {
+                self.s.last_tab_keeps_window = keeps;
+                self.out.changes.note(Topics::LIVE, true);
+                Ok(())
+            }
             Action::SetSidebarPeeking { window, peeking } => self
                 .edit_window(&window, Topics::CHROME, |w| {
                     w.chrome.sidebar_peeking = peeking
