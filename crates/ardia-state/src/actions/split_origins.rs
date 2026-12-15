@@ -289,6 +289,15 @@ impl Tx<'_> {
         let Some(tab) = self.s.tabs.get(tab_id).cloned() else {
             return;
         };
+        if let Some(home) = origin.groups.last()
+            && self
+                .s
+                .group_of(tab_id.as_str())
+                .is_some_and(|g| g.id == home.id)
+        {
+            self.place_restored_tab(window, tab_id, origin, Some(&home.id));
+            return;
+        }
         let left = groups::leave_groups(&self.s.groups, &HashSet::from([tab_id.clone()]));
         if left != *self.s.groups {
             self.set_groups(left);
@@ -303,14 +312,7 @@ impl Tx<'_> {
                     .is_some_and(|g| g.window_id == tab.window_id && g.profile_id == tab.profile_id)
             });
             let target_gid = if existing_at == Some(origin.groups.len() - 1) {
-                let gid = origin.groups[origin.groups.len() - 1].id.clone();
-                if let Some(g) = next.get_mut(&gid)
-                    && !g.tab_ids.contains(tab_id)
-                {
-                    Arc::make_mut(g).tab_ids.push(tab_id.clone());
-                }
-                groups::hold_in_ancestors(&mut next, &gid, std::slice::from_ref(tab_id));
-                gid
+                origin.groups[origin.groups.len() - 1].id.clone()
             } else {
                 let (mut parent_id, start_idx) = match existing_at {
                     Some(k) => (Some(origin.groups[k].id.clone()), k + 1),
@@ -350,15 +352,14 @@ impl Tx<'_> {
                     next.insert(gid.clone(), Arc::new(group));
                     parent_id = Some(gid);
                 }
-                let target_gid = parent_id.expect("at least one origin group");
-                if let Some(g) = next.get_mut(&target_gid)
-                    && !g.tab_ids.contains(tab_id)
-                {
-                    Arc::make_mut(g).tab_ids.push(tab_id.clone());
-                }
-                groups::hold_in_ancestors(&mut next, &target_gid, std::slice::from_ref(tab_id));
-                target_gid
+                parent_id.expect("at least one origin group")
             };
+            if let Some(g) = next.get_mut(&target_gid)
+                && !g.tab_ids.contains(tab_id)
+            {
+                Arc::make_mut(g).tab_ids.push(tab_id.clone());
+            }
+            groups::hold_in_ancestors(&mut next, &target_gid, std::slice::from_ref(tab_id));
             let target_pinned = next.get(&target_gid).is_some_and(|g| g.pinned);
             self.set_groups(next);
             let pinned_url = target_pinned
