@@ -557,7 +557,9 @@ scratch directory: every `chromium` line with `git apply` and its exact context,
 `apply.sh`. A `git apply` warning fails its step too (a mode change on a file with another mode applies with only a
 warning). It fails when no archive matches the pins and inputs ("the pins moved", or "step 3's inputs changed"), when
 the archive lacks a file the series reads (it names the file), and when a hunk needs fuzz (it names the patch, its
-series line, the file and the hunk). A hunk that lands at an offset from its header fails when it does so on every
+series line, the file and the hunk). When a step fails, each of its hunks is checked alone against the file as the
+step found it, at its header's old-file line, so a missing file lists only itself and no hunk shows the lines its
+patch's earlier hunks add as an offset. A hunk that lands at an offset from its header fails when it does so on every
 platform that applies the patch. A patch for both platforms can sit exactly on only one when platform-only steps shift
 its file (`chromium-helium-context-menu-cast` and `chromium-freeze-spares-live-connections`
 on 158).
