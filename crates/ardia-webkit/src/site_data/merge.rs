@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, HashSet};
 use ardia_state::model::PageEngine;
 
 use super::{
-    Base, PageCookie, StorageItems, bare_domain, cookie_expiry_minute, cookie_fingerprint,
-    cookie_map, covered_by, storage_fingerprint, storage_map,
+    Base, PageCookie, StorageItems, bare_domain, classify_drm_storage, cookie_expiry_minute,
+    cookie_fingerprint, cookie_map, covered_by, storage_fingerprint, storage_map,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -158,6 +158,7 @@ pub struct Merged<T> {
     pub base: Base,
     pub conflicts: u64,
     pub held: u64,
+    pub skipped_drm: u64,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -178,6 +179,7 @@ pub fn merge_into<T: Clone>(
         base: base.clone(),
         conflicts: 0,
         held: 0,
+        skipped_drm: 0,
     };
     let mut keys: Vec<&String> = Vec::new();
     let mut seen: HashSet<&String> = HashSet::new();
@@ -251,14 +253,37 @@ pub fn merge_site_storage(
     to: PageEngine,
     webkit_can_drop: bool,
 ) -> Merged<String> {
-    merge_into(
-        &storage_map(source),
-        &storage_map(dest),
-        base,
+    let mut source_map = storage_map(source);
+    let mut dest_map = storage_map(dest);
+    let mut drm_keys = HashSet::new();
+    let mut skipped_drm = 0u64;
+    for (k, v) in &source_map {
+        if classify_drm_storage(k, v).is_engine_specific() {
+            drm_keys.insert(k.clone());
+            skipped_drm += 1;
+        }
+    }
+    for (k, v) in &dest_map {
+        if classify_drm_storage(k, v).is_engine_specific() {
+            drm_keys.insert(k.clone());
+        }
+    }
+    let mut filtered_base = base.clone();
+    for key in &drm_keys {
+        source_map.remove(key);
+        dest_map.remove(key);
+        filtered_base.remove(key);
+    }
+    let mut merged = merge_into(
+        &source_map,
+        &dest_map,
+        &filtered_base,
         |value| storage_fingerprint(value),
         |_, _| wins,
         |_| false,
         |_| to == PageEngine::Webkit || webkit_can_drop,
         |_| to == PageEngine::Chromium || webkit_can_drop,
-    )
+    );
+    merged.skipped_drm = skipped_drm;
+    merged
 }

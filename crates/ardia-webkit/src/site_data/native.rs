@@ -72,22 +72,7 @@ return JSON.stringify(items);"#
     )
 }
 
-pub fn write_script(change: &StorageChange) -> String {
-    let set = serde_json::to_string(&change.set).unwrap_or_else(|_| "[]".into());
-    let remove = serde_json::to_string(&change.remove).unwrap_or_else(|_| "[]".into());
-    format!(
-        r#"const set = JSON.parse({});
-const remove = JSON.parse({});
-let count = 0;
-for (const [key, value] of set) {{
-  try {{ localStorage.setItem(key, value); count++; }} catch {{}}
-}}
-for (const key of remove) {{ localStorage.removeItem(key); count++; }}
-return JSON.stringify(count);"#,
-        serde_json::Value::String(set),
-        serde_json::Value::String(remove)
-    )
-}
+pub use super::write_script;
 
 pub fn root_url(origin: &str) -> Option<String> {
     super::web_origin(origin).map(|o| format!("{o}/"))
@@ -1121,10 +1106,12 @@ mod tests {
         let change = StorageChange {
             set: vec![("k".into(), "v\"x".into())],
             remove: vec!["gone".into()],
+            remove_if: vec![("encryption".into(), "cenc".into())],
         };
         let script = write_script(&change);
         assert!(script.contains(r#"JSON.parse("[[\"k\",\"v\\\"x\"]]")"#));
         assert!(script.contains(r#"JSON.parse("[\"gone\"]")"#));
+        assert!(script.contains(r#"JSON.parse("[[\"encryption\",\"cenc\"]]")"#));
         assert!(read_script().contains("const limit = 2000000;"));
         assert_eq!(
             root_url("https://a.com/x?y").as_deref(),

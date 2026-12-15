@@ -1216,6 +1216,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             StorageChange {
                 set: vec![("s31".into(), "late".into())],
                 remove: Vec::new(),
+                remove_if: Vec::new(),
             },
         );
         let mut late = native::write(profile, epoch, vec![cookie], Vec::new(), storage, None);
@@ -1306,6 +1307,7 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             StorageChange {
                 set: vec![("stale-storage".into(), "late".into())],
                 remove: Vec::new(),
+                remove_if: Vec::new(),
             },
         );
         let mut write = native::write(profile, epoch, Vec::new(), Vec::new(), storage, Some(still));
