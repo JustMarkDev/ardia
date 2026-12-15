@@ -13,6 +13,7 @@ pub mod import;
 pub mod keybindings;
 pub mod launch_frames;
 pub mod little_ardia;
+pub mod little_search;
 pub mod live;
 pub mod look;
 pub mod media;

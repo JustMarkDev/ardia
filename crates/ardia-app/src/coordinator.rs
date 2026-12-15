@@ -213,6 +213,7 @@ pub enum ShellEffect {
     ShowAbout,
     MinimizeAll,
     ArrangeInFront,
+    ToggleLittleSearch,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2168,8 +2169,7 @@ impl AppCoordinator {
     }
 
     pub fn focus_platform_window(&self) {
-        let window = self.platform_window();
-        self.focus_browser_window(window.as_ref());
+        self.focus_browser_window(self.platform_window().as_ref());
     }
 
     pub fn command_window(&self, state: &ardia_state::BrowserState) -> Option<WindowId> {
@@ -2190,12 +2190,8 @@ impl AppCoordinator {
 
     #[cfg(target_os = "macos")]
     pub(crate) fn window_of_native(&self, native: usize) -> Option<WindowId> {
-        let engine_window = self.hosted_engine_window(native)?;
-        self.bridge
-            .try_lock()?
-            .windows
-            .by_right(&engine_window)
-            .cloned()
+        let id = self.hosted_engine_window(native)?;
+        self.bridge.try_lock()?.windows.by_right(&id).cloned()
     }
 
     #[cfg(target_os = "macos")]
@@ -3608,9 +3604,14 @@ impl UiHost for AppCoordinator {
     }
 
     fn run_app_command(&self, window: WindowId, command: &str) {
-        if let Err(problem) = self.run_command_at(command, None, Some(window), None) {
+        let target = Some(window).filter(|w| w.as_str() != ardia_ui::little_search::WINDOW_ID);
+        if let Err(problem) = self.run_command_at(command, None, target, None) {
             log::debug!("{command} didn't run: {problem}");
         }
+    }
+
+    fn open_in_little_ardia(&self, url: String) {
+        self.open_little_ardia_from_search(url);
     }
 
     fn page_engine_command(&self, command: ardia_ui::host::PageEngineCommand) {

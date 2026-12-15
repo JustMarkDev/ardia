@@ -75,6 +75,7 @@ pub fn handles_command(id: &str) -> bool {
             | "zoomReset"
             | "nextProfile"
             | "previousProfile"
+            | "searchWithLittleArdia"
     ) || id.starts_with("switchProfile:")
         || runs_in_the_app(id)
         || ardia_state::commands::Command::parse_id(id).is_some_and(|(command, arg)| {
@@ -822,7 +823,9 @@ impl LittleArdiaWindowView {
             }
             "littleArdia:copyLink" => self.copy_link(cx),
             "littleArdia:profileMenu" => {}
-            "std:undo:" | "std:redo:" => self.host.run_app_command(self.window_id.clone(), id),
+            "std:undo:" | "std:redo:" | "searchWithLittleArdia" => {
+                self.host.run_app_command(self.window_id.clone(), id)
+            }
             "copyUrl" => {
                 if let Some(toast) = self.panel.copy_highlighted_url(cx) {
                     ardia_telemetry::counts::count("little_ardia_url_copies");

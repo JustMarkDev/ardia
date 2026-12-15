@@ -1635,6 +1635,7 @@ impl BrowserWindowView {
             | Command::MinimizeAll
             | Command::CaptureVisiblePage
             | Command::CaptureFullPage
+            | Command::SearchWithLittleArdia
             | Command::ArrangeInFront => self.host.run_app_command(window_id, id),
             Command::Undo | Command::Redo
                 if crate::window::command_home::home(command)

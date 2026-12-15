@@ -27,7 +27,7 @@ use crate::primitives::virtual_list::{VirtualItem, virtual_list};
 use crate::settings::SettingsWindowView;
 use crate::settings::memo::{Listed, Memos, Same, SameArc, group_piece, wrapped};
 use crate::settings::rows::{self, Act, Control, Custom, Pane, Row, rows_for};
-use crate::settings::shortcut_rows::{command_rows, expanded_rows};
+use crate::settings::shortcut_rows::{command_rows, expanded_rows, menu_anchor};
 
 mod shortcut_names;
 
@@ -2250,7 +2250,7 @@ fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
     let paths = menu_paths();
     let mut listed: Vec<ListedShortcut> = command_rows()
         .filter(|(_, id, _)| {
-            paths.contains_key(id.as_ref()) || (paths.is_empty() && !id.starts_with("std:"))
+            paths.contains_key(menu_anchor(id)) || (paths.is_empty() && !id.starts_with("std:"))
         })
         .chain(expanded_rows(&view.state))
         .map(|(position, id, title)| {
@@ -2264,7 +2264,7 @@ fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
         .iter()
         .map(|(_, id, title, primary, shown)| {
             let path = paths
-                .get(menu_path_id(id))
+                .get(menu_path_id(menu_anchor(id)))
                 .cloned()
                 .unwrap_or_else(|| fallback_path(id));
             let conflicts = listed
@@ -3909,7 +3909,7 @@ fn resolve_key_hits(view: &SettingsWindowView) -> Vec<KeyHit> {
             let mut path = vec!["Shortcuts".to_owned()];
             path.extend(
                 paths
-                    .get(menu_path_id(&id))
+                    .get(menu_path_id(menu_anchor(&id)))
                     .cloned()
                     .unwrap_or_else(|| fallback_path(&id)),
             );

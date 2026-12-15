@@ -570,6 +570,10 @@ pub trait UiHost: Send + Sync + 'static {
         let _ = (window_id, command);
     }
 
+    fn open_in_little_ardia(&self, url: String) {
+        let _ = url;
+    }
+
     fn back_to_new_tab(&self, tab_id: &TabId) -> bool {
         let _ = tab_id;
         false

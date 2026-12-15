@@ -371,12 +371,7 @@ impl AppCoordinator {
             .filter(|aimed| front_page.as_ref() != Some(*aimed))
             .cloned();
         *on_peek = untargeted && peek_page.is_some();
-        let tab = target_tab.or(peek_page).or_else(|| {
-            window
-                .as_ref()
-                .and_then(|w| state.active_tab(w.as_str()))
-                .map(|t| t.id.clone())
-        });
+        let tab = target_tab.or(front_page);
         let run_window = window.clone();
         let need_window = || window.clone().ok_or_else(|| "there's no window".to_owned());
         let need_tab = || tab.clone().ok_or_else(|| "there's no tab".to_owned());
@@ -497,6 +492,10 @@ impl AppCoordinator {
             }),
             BridgeCommand::App(Command::ToggleOpenLinksInLittleArdia) => {
                 self.toggle_setting("openLinksInLittleArdia")
+            }
+            BridgeCommand::App(Command::SearchWithLittleArdia) => {
+                self.toggle_little_search();
+                ran
             }
             BridgeCommand::App(Command::CloseTab) => {
                 let window = need_window()?;

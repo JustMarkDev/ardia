@@ -6,6 +6,16 @@ use crate::settings::panes::{menu_position, profile_shortcut_rows};
 
 const EXPANDED: [Command; 2] = [Command::TabSwitcher, Command::SelectTab];
 
+const LISTED_BESIDE: [(Command, Command); 1] =
+    [(Command::SearchWithLittleArdia, Command::NewLittleArdia)];
+
+pub(crate) fn menu_anchor(id: &str) -> &str {
+    LISTED_BESIDE
+        .iter()
+        .find(|(command, _)| command.id() == id)
+        .map_or(id, |(_, beside)| beside.id())
+}
+
 pub(super) fn listed_per_variant(id: &str) -> bool {
     EXPANDED.iter().any(|command| command.id() == id)
 }
@@ -28,9 +38,11 @@ pub(super) fn command_rows() -> impl Iterator<Item = ((usize, usize), SharedStri
         .iter()
         .filter(|spec| !listed_per_variant(spec.command.id()))
         .map(|spec| {
+            let id = spec.command.id();
+            let after_anchor = if menu_anchor(id) == id { 1 } else { 2 };
             (
-                (menu_position(spec.command.id()), 1),
-                SharedString::new_static(spec.command.id()),
+                (menu_position(menu_anchor(id)), after_anchor),
+                SharedString::new_static(id),
                 SharedString::new_static(spec.title),
             )
         })
