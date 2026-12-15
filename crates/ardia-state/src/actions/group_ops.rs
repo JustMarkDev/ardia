@@ -772,9 +772,6 @@ impl Tx<'_> {
             g.shown_tab_ids = (!shown.is_empty()).then_some(shown);
         }
         let window = g.window_id.clone();
-        if hides_shown {
-            self.out.counts.push(("group_header_hides", 1));
-        }
         let nested = self
             .s
             .groups
@@ -783,6 +780,16 @@ impl Tx<'_> {
         let tree: Vec<GroupId> = std::iter::once(group.clone())
             .chain(groups::descendants(&self.s.groups, group.as_str()))
             .collect();
+        if hides_shown {
+            self.out.counts.push(("group_header_hides", 1));
+            for id in tree.iter().skip(1) {
+                if self.s.groups[id].shown_tab_ids.is_some()
+                    && let Some(child) = self.group_mut(id)
+                {
+                    child.shown_tab_ids = None;
+                }
+            }
+        }
         if let Some(pinned) = patch.pinned.filter(|_| !nested) {
             for id in &tree {
                 if let Some(g) = self.group_mut(id) {

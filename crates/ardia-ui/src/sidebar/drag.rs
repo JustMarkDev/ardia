@@ -1140,6 +1140,29 @@ pub fn follow_page(
     true
 }
 
+fn visible_group<'a>(
+    mut group: &'a GroupId,
+    heads: &'a FoldedHeads,
+) -> (&'a GroupId, Option<TabId>) {
+    let mut visible = (group, None);
+    let mut child = None;
+    for _ in 0..heads.len() {
+        let key = drag_motion::group_row_key(group);
+        let Some(head) = heads.get(&key) else {
+            break;
+        };
+        if head.collapsed {
+            visible = (group, child);
+        }
+        let Some(parent) = head.parent.as_ref() else {
+            break;
+        };
+        child = Some(key);
+        group = parent;
+    }
+    visible
+}
+
 pub fn row_snapshot(
     rows: Vec<(TabId, f32, f32, f32)>,
     tab: &TabId,
@@ -1177,7 +1200,11 @@ pub fn row_snapshot(
                     group: folded_heads
                         .get(&id)
                         .and_then(|head| head.parent.clone())
-                        .or_else(|| groups.get(&lead).cloned()),
+                        .or_else(|| {
+                            groups
+                                .get(&lead)
+                                .map(|id| visible_group(id, folded_heads).0.clone())
+                        }),
                 },
                 pinned_section: matches!(pin, Some(TabPin::Row)),
                 splits: group_key.is_none(),
@@ -2685,6 +2712,20 @@ impl DropContext {
         }
     }
 
+    fn gap_spot(&self, spot: DropSpot) -> DropSpot {
+        let anchor = |tab: TabId| {
+            self.groups
+                .get(&tab)
+                .and_then(|id| visible_group(id, &self.folded).1)
+                .unwrap_or(tab)
+        };
+        match self.row_spot(spot) {
+            DropSpot::BeforeRow(key) => DropSpot::BeforeRow(anchor(key)),
+            DropSpot::AfterRow(key) => DropSpot::AfterRow(anchor(key)),
+            spot => spot,
+        }
+    }
+
     fn split_drop(&self, tab: &TabId, target: &TabId, half: SplitHalf) -> Vec<Msg> {
         let Some(split) = self.splits.get(target) else {
             let side = match half {
@@ -2812,7 +2853,7 @@ impl DropContext {
         if !self.pins.contains_key(lead) {
             return None;
         }
-        let before = match self.row_spot(state.aim.spot.clone()?) {
+        let before = match self.gap_spot(state.aim.spot.clone()?) {
             DropSpot::BeforeRow(target) => match self.folded.get(&target) {
                 Some(head) => head
                     .above(|t| panes.contains(t))
@@ -2897,7 +2938,7 @@ impl DropContext {
         if let DropSpot::Group(target) = &spot {
             return self.hold_group_messages(tab, target, state);
         }
-        self.placed_at(tab, state, self.row_spot(spot))
+        self.placed_at(tab, state, self.gap_spot(spot))
     }
 
     fn placed_at(&self, tab: &TabId, state: &ActiveDrag, spot: DropSpot) -> Vec<Msg> {

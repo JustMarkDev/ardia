@@ -648,6 +648,25 @@ impl BrowserState {
         groups::innermost_group_of(&self.groups, tab).and_then(|g| self.groups.get(&g))
     }
 
+    pub fn sidebar_group_of(&self, tab: &str) -> Option<&TabGroup> {
+        let mut current = self.group_of(tab)?.as_ref();
+        let mut visible = current;
+        for _ in 0..self.groups.len() {
+            let Some(parent) = current
+                .parent_id
+                .as_ref()
+                .and_then(|id| self.groups.get(id))
+            else {
+                break;
+            };
+            current = parent;
+            if parent.collapsed {
+                visible = parent;
+            }
+        }
+        Some(visible)
+    }
+
     pub fn fresh_tab_untouched(&self, tab: &str) -> bool {
         let Some(found) = self.tabs.get(tab) else {
             return false;

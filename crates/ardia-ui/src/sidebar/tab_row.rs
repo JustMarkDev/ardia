@@ -1016,7 +1016,9 @@ fn keyed_row_wrapper(
                 key,
                 &list_motion::origin_key(
                     tab.profile_id.as_str(),
-                    c.state.group_of(tab.id.as_str()).map(|g| g.id.as_str()),
+                    c.state
+                        .sidebar_group_of(tab.id.as_str())
+                        .map(|g| g.id.as_str()),
                 ),
                 !crate::sidebar::pager::paging(c.window.id.as_str()),
                 div()

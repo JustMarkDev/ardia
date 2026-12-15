@@ -120,7 +120,7 @@ fn nested_world(cx: &mut TestAppContext) -> (Browser, Vec<TabId>, GroupId, Group
 }
 
 #[gpui::test]
-fn folding_a_parent_keeps_the_child_group_holding_the_open_tab(cx: &mut TestAppContext) {
+fn folding_a_parent_keeps_only_the_open_tab_from_its_child_group(cx: &mut TestAppContext) {
     let (browser, t, work, inner) = nested_world(cx);
     browser.act(cx, Action::ActivateTab { tab: t[1].clone() });
     browser.redraw(cx);
@@ -133,14 +133,15 @@ fn folding_a_parent_keeps_the_child_group_holding_the_open_tab(cx: &mut TestAppC
         "the open tab stays"
     );
     assert!(
-        browser.bounds(cx, row(&t[0])).is_some(),
-        "its open child group shows all its rows"
+        browser.bounds(cx, row(&t[0])).is_none(),
+        "the open child group folds away with its other rows"
     );
     assert!(
         browser.bounds(cx, row(&t[2])).is_none(),
         "the parent's other rows fold away"
     );
     fold(&browser, cx, &work, false);
+    assert!(browser.bounds(cx, row(&t[0])).is_some());
     assert!(browser.bounds(cx, row(&t[2])).is_some());
 }
 
@@ -299,5 +300,34 @@ fn the_primary_modifier_click_adds_a_top_strip_tab_to_the_selection(cx: &mut Tes
             .active_tab(browser.window.as_str())
             .map(|t| t.id.clone()),
         Some(a)
+    );
+}
+
+#[gpui::test]
+fn a_gap_beside_a_flattened_row_targets_the_visible_folder(cx: &mut TestAppContext) {
+    use super::nested_fold::set_folded;
+    use super::support::SteppedClock;
+    let _clock = SteppedClock::start();
+    let (browser, t, work, inner) = nested_world(cx);
+    browser.act(cx, Action::ActivateTab { tab: t[0].clone() });
+    set_folded(&browser, cx, &work, true);
+    browser.redraw(cx);
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(200));
+    browser.redraw(cx);
+    let a = browser.bounds(cx, row(&t[0])).unwrap();
+    let e = browser.bounds(cx, row(&t[4])).unwrap();
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    drag(
+        &mut visual,
+        e.center(),
+        point(a.center().x, a.bottom() - px(2.)),
+    );
+    set_folded(&browser, cx, &work, false);
+    let state = browser.state();
+    assert_eq!(state.group_of(t[4].as_str()).unwrap().id, work);
+    assert_eq!(state.groups[&inner].tab_ids, t[..2]);
+    assert_eq!(
+        state.groups[&work].tab_ids,
+        [t[0].clone(), t[1].clone(), t[4].clone(), t[2].clone()]
     );
 }

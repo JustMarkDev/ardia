@@ -245,3 +245,38 @@ pub(super) fn film_a_space_switch_between_top_apps_and_none() {
         }
     }
 }
+
+pub(super) fn film_nested_fold() {
+    let mut tabs = Vec::new();
+    let mut shot = Shot::open(|host, window| tabs = titled_tabs(host, window, 7));
+    for (name, range) in [("Reading", 1..6), ("Research", 2..5)] {
+        shot.act(Action::CreateGroup {
+            tabs: tabs[range].to_vec(),
+            name: name.into(),
+        });
+    }
+    shot.act(Action::ActivateTab {
+        tab: tabs[3].clone(),
+    });
+    let state = shot.host.store().snapshot();
+    let group = state.group_of(tabs[1].as_str()).expect("outer folder");
+    for (name, collapsed) in [("nested-fold", true), ("nested-unfold", false)] {
+        roll(
+            &mut shot,
+            Film {
+                name,
+                lead: None,
+                act: Action::UpdateGroup {
+                    group: group.id.clone(),
+                    patch: ardia_state::GroupPatch {
+                        collapsed: Some(collapsed),
+                        ..Default::default()
+                    },
+                },
+                frames: 12,
+                width: 250,
+                height: 510,
+            },
+        );
+    }
+}

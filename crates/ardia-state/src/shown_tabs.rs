@@ -125,23 +125,24 @@ pub fn settle_shown_tabs(next: &BrowserState, prev: &BrowserState) -> Option<Gro
     for tab in newly_shown(next, prev) {
         with_shown_tab(&mut groups, &tab);
     }
-    let toggled: Vec<Arc<TabGroup>> = next
+    for group in next
         .groups
         .values()
-        .filter(|g| {
-            prev.groups
-                .get(&g.id)
-                .is_some_and(|was| was.collapsed != g.collapsed)
-        })
-        .cloned()
-        .collect();
-    for group in &toggled {
-        let below = groups::descendants(&next.groups, group.id.as_str());
-        without_shown(&mut groups, &below);
-    }
-    for group in &toggled {
+        .filter(|g| g.collapsed && prev.groups.get(&g.id).is_some_and(|was| !was.collapsed))
+    {
+        for id in groups::descendants(&next.groups, group.id.as_str()) {
+            if let Some(shown) = next.groups[&id].shown_tab_ids.as_ref() {
+                for tab in shown {
+                    if prev
+                        .sidebar_group_of(tab.as_str())
+                        .is_some_and(|owner| owner.id == id)
+                    {
+                        with_shown_tab(&mut groups, tab);
+                    }
+                }
+            }
+        }
         if let Some(active) = active_of(next, group)
-            && group.collapsed
             && group.tab_ids.contains(&active)
         {
             with_shown_tab(&mut groups, &active);

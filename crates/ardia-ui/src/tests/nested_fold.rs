@@ -681,6 +681,7 @@ fn rebuilds_after_settling(
         draw_once(&world.browser, cx);
         cx.run_until_parked();
     }
+    let projections = crate::sidebar::group_list::FLAT_LISTS_BUILT.get();
     let mut built = Vec::new();
     let mut requests = Vec::new();
     for _ in 0..30 {
@@ -691,6 +692,11 @@ fn rebuilds_after_settling(
         built.push(crate::sidebar::tab_row::rows_built() - before);
         requests.push(asked);
     }
+    assert_eq!(
+        crate::sidebar::group_list::FLAT_LISTS_BUILT.get(),
+        projections,
+        "a settled expanded folder needs no flattened list"
+    );
     motion_clock::run_freely();
     close(&world.browser, cx);
     (built, requests)
@@ -749,4 +755,249 @@ fn every_test_that_starts_telemetry_gives_it_its_own_scope() {
         "these start a telemetry client in the process-wide scope, so their counts race other tests; enter ardia_telemetry::scope::isolated() first:\n{}",
         shared.join("\n")
     );
+}
+
+#[gpui::test]
+fn a_folded_outer_lists_only_kept_rows_at_one_indent_and_hides_extras_first(
+    cx: &mut TestAppContext,
+) {
+    use super::support::{SteppedClock, tab_row, tab_row_selector};
+    let _clock = SteppedClock::start();
+    let Nested {
+        browser,
+        tabs,
+        outer,
+        inner,
+    } = nested(cx, 20, Active::Inner);
+    let deep = group(&browser, cx, &tabs[3..6], "Deep");
+    let settle = |cx: &mut TestAppContext| {
+        browser.redraw(cx);
+        motion_clock::advance(Duration::from_millis(200));
+        browser.redraw(cx);
+    };
+    let indent = tab_row(&browser, cx, &tabs[1]).left();
+    set_folded(&browser, cx, &deep, true);
+    settle(cx);
+    set_folded(&browser, cx, &outer, true);
+    settle(cx);
+    for i in [6, 1, 4] {
+        browser.act(
+            cx,
+            Action::ActivateTab {
+                tab: tabs[i].clone(),
+            },
+        );
+    }
+    settle(cx);
+    let header = browser.bounds(cx, "group-header").expect("outer header");
+    let mut top = header.bottom();
+    for i in [1, 4, 6] {
+        let row = tab_row(&browser, cx, &tabs[i]);
+        assert_eq!(row.left(), indent);
+        assert_eq!(row.top(), top);
+        top = row.bottom() + crate::scale::px(ardia_theme::layout::sidebar::row_gap());
+    }
+    assert!(browser.bounds(cx, tab_row_selector(&tabs[2])).is_none());
+    browser.click(cx, "group-header");
+    settle(cx);
+    assert!(browser.state().groups[&outer].collapsed);
+    assert!(browser.bounds(cx, tab_row_selector(&tabs[6])).is_none());
+    assert_eq!(tab_row(&browser, cx, &tabs[4]).top(), header.bottom());
+    browser.click(cx, "group-header");
+    settle(cx);
+    assert!(!browser.state().groups[&outer].collapsed);
+    assert!(browser.state().groups[&deep].collapsed);
+    set_folded(&browser, cx, &inner, true);
+    settle(cx);
+    assert_eq!(
+        tab_row(&browser, cx, &tabs[4]).left(),
+        indent + crate::scale::px(ardia_theme::layout::sidebar::GROUP_INDENT)
+    );
+}
+
+#[gpui::test]
+fn a_nested_split_takes_one_flat_row_in_the_folder_drag_height(cx: &mut TestAppContext) {
+    use super::support::{SteppedClock, id_selector, tab_row};
+    use crate::sidebar::drag::with_drag;
+    use ardia_theme::layout::sidebar;
+    use gpui::{Modifiers, MouseButton, VisualTestContext, point, px};
+    let _clock = SteppedClock::start();
+    let Nested {
+        browser,
+        tabs,
+        outer,
+        ..
+    } = nested(cx, 20, Active::Inner);
+    browser.act(
+        cx,
+        Action::SplitTabs {
+            tabs: tabs[3..5].to_vec(),
+            orientation: ardia_state::model::Orientation::Horizontal,
+        },
+    );
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: tabs[4].clone(),
+        },
+    );
+    set_folded(&browser, cx, &outer, true);
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: tabs[1].clone(),
+        },
+    );
+    browser.redraw(cx);
+    motion_clock::advance(Duration::from_millis(200));
+    browser.redraw(cx);
+    let state = browser.state();
+    let split = state.split_of(tabs[4].as_str()).expect("split");
+    let row = browser
+        .bounds(cx, id_selector("split-row", split.id.as_str()))
+        .expect("visible split");
+    let direct = tab_row(&browser, cx, &tabs[1]);
+    assert_eq!(row.left(), direct.left());
+    assert_eq!(row.size, direct.size);
+    assert_eq!(
+        row.top(),
+        direct.bottom() + crate::scale::px(sidebar::row_gap())
+    );
+    let header = browser.bounds(cx, "group-header").expect("outer header");
+    let expected = row.bottom() - header.top()
+        + crate::scale::px(sidebar::GROUP_BORDER + sidebar::GROUP_INSET);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_down(header.center(), MouseButton::Left, Modifiers::none());
+    let lift = header.center() + point(px(0.), px(12.));
+    visual.simulate_mouse_move(lift, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(
+        with_drag(browser.window.as_str(), |drag| drag.subject.group_height()),
+        f32::from(expected)
+    );
+    visual.simulate_mouse_up(lift, MouseButton::Left, Modifiers::none());
+}
+
+#[gpui::test]
+fn expanding_a_tall_folder_starts_at_the_kept_rows_position(cx: &mut TestAppContext) {
+    use super::support::{SteppedClock, tab_row};
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tabs: Vec<_> = (0..48)
+        .map(|i| browser.new_tab(cx, &format!("https://tall{i}.test/")))
+        .collect();
+    let outer = group(&browser, cx, &tabs, "Outer");
+    group(&browser, cx, &tabs[1..], "Inner");
+    let active = browser.active();
+    set_folded(&browser, cx, &outer, true);
+    browser.redraw(cx);
+    motion_clock::advance(Duration::from_millis(200));
+    browser.redraw(cx);
+    let top = tab_row(&browser, cx, &active).top();
+    set_folded(&browser, cx, &outer, false);
+    browser.redraw(cx);
+    assert_eq!(tab_row(&browser, cx, &active).top(), top);
+}
+
+#[gpui::test]
+fn folding_a_parent_continues_the_inner_fold_in_progress(cx: &mut TestAppContext) {
+    use super::support::{SteppedClock, tab_row};
+    let _clock = SteppedClock::start();
+    let Nested {
+        browser,
+        inner,
+        outer,
+        ..
+    } = nested(cx, 30, Active::Inner);
+    let active = browser.active();
+    set_folded(&browser, cx, &inner, true);
+    browser.redraw(cx);
+    motion_clock::advance(Duration::from_millis(32));
+    browser.redraw(cx);
+    let top = tab_row(&browser, cx, &active).top();
+    set_folded(&browser, cx, &outer, true);
+    browser.redraw(cx);
+    assert!((tab_row(&browser, cx, &active).top() - top).abs() <= gpui::px(1.));
+}
+
+#[gpui::test]
+fn hiding_nested_extras_survives_reopening_the_parent(cx: &mut TestAppContext) {
+    use super::support::{SteppedClock, tab_row_selector};
+    let _clock = SteppedClock::start();
+    let Nested {
+        browser,
+        tabs,
+        inner,
+        outer,
+    } = nested(cx, 20, Active::Inner);
+    let row = tab_row_selector(&browser.active());
+    let settle = |cx: &mut TestAppContext| {
+        browser.redraw(cx);
+        motion_clock::advance(Duration::from_millis(200));
+        browser.redraw(cx);
+    };
+    set_folded(&browser, cx, &inner, true);
+    settle(cx);
+    set_folded(&browser, cx, &outer, true);
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: tabs[0].clone(),
+        },
+    );
+    settle(cx);
+    assert!(browser.bounds(cx, row).is_some());
+    let header = browser.bounds(cx, "group-header").unwrap().center();
+    for collapsed in [true, false, true] {
+        browser.click_at(cx, header);
+        settle(cx);
+        assert_eq!(browser.state().groups[&outer].collapsed, collapsed);
+        assert!(browser.bounds(cx, row).is_none());
+    }
+}
+
+#[gpui::test]
+fn minus_fades_the_last_nested_row_before_removing_it(cx: &mut TestAppContext) {
+    use super::support::{SteppedClock, tab_row_selector};
+    use ardia_state::group_unload::{Minus, unload_group};
+    let _clock = SteppedClock::start();
+    let Nested {
+        browser,
+        tabs,
+        inner,
+        outer,
+    } = nested(cx, 20, Active::Inner);
+    let row = tab_row_selector(&browser.active());
+    browser.act(
+        cx,
+        Action::UpdateGroup {
+            group: outer.clone(),
+            patch: ardia_state::GroupPatch {
+                pinned: Some(true),
+                ..Default::default()
+            },
+        },
+    );
+    set_folded(&browser, cx, &inner, true);
+    set_folded(&browser, cx, &outer, true);
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: tabs[0].clone(),
+        },
+    );
+    browser.redraw(cx);
+    motion_clock::advance(Duration::from_millis(200));
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, row).is_some());
+    for action in unload_group(&browser.state(), &outer, Minus::ShownWhenFolded) {
+        browser.act(cx, action);
+    }
+    browser.redraw(cx);
+    motion_clock::advance(Duration::from_millis(32));
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, row).is_some());
+    motion_clock::advance(Duration::from_millis(200));
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, row).is_none());
 }

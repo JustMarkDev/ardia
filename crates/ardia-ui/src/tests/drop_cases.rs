@@ -1006,3 +1006,72 @@ fn drops_above_a_group_led_by_a_reversed_split_land_above_the_whole_group() {
     assert_eq!(order, vec![t1, t2, t3]);
     assert_eq!(joined, None);
 }
+
+#[test]
+fn split_and_folder_drops_beside_flattened_tabs_stay_in_the_visible_parent() {
+    let mut replay = scene_replay(
+        r#"[
+        {"op":"newTab","w":"w0","bg":true,"opener":null,"url":"https://n1.test/"},
+        {"op":"newTab","w":"w0","bg":true,"opener":null,"url":"https://n2.test/"},
+        {"op":"newTab","w":"w0","bg":true,"opener":null,"url":"https://n3.test/"},
+        {"op":"newTab","w":"w0","bg":true,"opener":null,"url":"https://n4.test/"},
+        {"op":"newTab","w":"w0","bg":true,"opener":null,"url":"https://n5.test/"},
+        {"op":"newTab","w":"w0","bg":true,"opener":null,"url":"https://n6.test/"},
+        {"op":"group","ts":["t1","t2","t3"],"pinned":false},
+        {"op":"groupInside","g":"g0","ts":["t2","t3"]},
+        {"op":"split","ts":["t4","t5"]},
+        {"op":"group","ts":["t6"],"pinned":false}
+    ]"#,
+    );
+    let window = window_of(&replay);
+    let id = |label: &str| TabId::from(replay.id_of('t', label).unwrap().as_str());
+    let [first, target, hidden, left, right, last] = ["t1", "t2", "t3", "t4", "t5", "t6"].map(id);
+    let state = replay.store().snapshot();
+    let inner = state.group_of(target.as_str()).unwrap();
+    let outer = inner.parent_id.clone().unwrap();
+    let split = state.split_of(left.as_str()).unwrap();
+    let folder = state.group_of(last.as_str()).unwrap();
+    let now = replay.now() + 1000;
+    for action in [
+        Action::ActivateTab {
+            tab: target.clone(),
+        },
+        Action::UpdateGroup {
+            group: outer.clone(),
+            patch: GroupPatch {
+                collapsed: Some(true),
+                ..Default::default()
+            },
+        },
+    ] {
+        replay.store().dispatch_at(action, now).unwrap();
+    }
+    replay.settle();
+    for (source, spot) in [
+        (
+            Source::Split(split_row_key(split.id.as_str())),
+            DropSpot::AfterRow(target.clone()),
+        ),
+        (
+            Source::Group(folder.id.clone()),
+            DropSpot::BeforeRow(target.clone()),
+        ),
+    ] {
+        let state = replay.store().snapshot();
+        let ctx = context(&state, &window, TabHold::Split);
+        let aim = Target {
+            abstract_: Value::Null,
+            spot: Some(spot),
+            hold: TabHold::Split,
+        };
+        let (tab, drag) = drag_state(&ctx, &state, &source, &aim);
+        assert!(apply(&mut replay, &window, ctx.messages(&tab, &drag)).is_empty());
+    }
+    let after = replay.store().snapshot();
+    assert_eq!(after.groups[&folder.id].parent_id.as_ref(), Some(&outer));
+    assert_eq!(after.groups[&inner.id].tab_ids, inner.tab_ids);
+    assert_eq!(
+        after.groups[&outer].tab_ids,
+        [first, last, target, hidden, left, right]
+    );
+}
