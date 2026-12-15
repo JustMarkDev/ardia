@@ -410,6 +410,7 @@
     "usage_counts.peek_page_commands": "Page commands (Reload, Back, Forward, Stop, Zoom, Copy URL, Mute, Print and the like) run while a Peek is open, which act on the Peek's page",
     "usage_counts.pip_double_click_back_to_tab": "Double-clicks on the centre of the video Picture in Picture window that went back to its tab; read next to pip_back_to_tab, which counts them too",
     "usage_counts.plugin_official_programs_mismatched": "Installed copies of an official plugin's commands that no longer matched the download this Ardia trusts, so Ardia copied them again instead of reusing them",
+    "usage_counts.plugin_programs_left_to_ardia_launcher": "Times installing or updating Command Line wrote a link to Ardia's Linux browser launcher. Unchanged links do not count. Zero on macOS and Windows.",
     "usage_counts.plugin_start_ms": "Milliseconds starting plugins took on the main thread at launch, before Plugins v3 discovers and starts plugins in the background",
     "usage_counts.plugin_v3_migrated": "Official plugins whose enabled and approved state Ardia carried over from their manifest 2 copy to their manifest 3 copy, without granting any opt-in access",
     "usage_counts.plugin_v3_official_cancelled": "Official manifest 3 plugin installs Ardia stopped before anything was put in place because the person cancelled or skipped them",
