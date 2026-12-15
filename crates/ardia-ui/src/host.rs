@@ -759,10 +759,12 @@ pub trait UiHost: Send + Sync + 'static {
 
     fn prompt_in_window(
         &self,
-        window: WindowId,
+        window_id: WindowId,
         prompt: TextPrompt,
+        window: &mut Window,
+        cx: &mut App,
     ) -> Option<futures::channel::oneshot::Receiver<Option<String>>> {
-        let _ = (window, prompt);
+        let _ = (window_id, prompt, window, cx);
         None
     }
 

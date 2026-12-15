@@ -754,7 +754,7 @@ impl Shell {
             &question.leave,
             &question.keep,
         )
-        .dismissable_as(&crate::coordinator::quit_question_tag(attempt))
+        .dismissable_as(&crate::close_warnings::quit_question_tag(attempt))
         .show(parent.as_ref());
         let coordinator = self.coordinator.clone();
         self.coordinator.spawn(async move {
@@ -1878,7 +1878,7 @@ impl DownloadsChoice {
 
 #[cfg(target_os = "macos")]
 fn dismiss_quit_question(attempt: u64) {
-    let tag = crate::coordinator::quit_question_tag(attempt);
+    let tag = crate::close_warnings::quit_question_tag(attempt);
     if let Err(problem) = ardia_engine::macos::dialogs::Alert::dismiss(&tag) {
         log::warn!("the question for quit {attempt} couldn't close: {problem}");
     }

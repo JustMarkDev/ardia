@@ -21,6 +21,10 @@ pub const MOVE_ASK_AGAIN: &str = "Don't warn me again";
 pub const MOVE_MESSAGE: &str = "Moving tabs between profiles could result in some data being lost.";
 pub const CANCEL: &str = "Cancel";
 
+pub(crate) fn quit_question_tag(attempt: u64) -> String {
+    format!("quit-question-{attempt}")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WarningKind {
     Quitting,
@@ -719,11 +723,8 @@ impl AppCoordinator {
             return;
         };
         log::info!("asking before quitting");
-        let (reply, _) = self.ask_dismissable_warning(
-            &warning,
-            false,
-            Some(crate::coordinator::quit_question_tag(attempt)),
-        );
+        let (reply, _) =
+            self.ask_dismissable_warning(&warning, false, Some(quit_question_tag(attempt)));
         let me = self.weak();
         self.spawn(async move {
             let answer = reply.await.unwrap_or_default();

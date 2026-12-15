@@ -54,6 +54,7 @@ use anyhow::Context as _;
 use ardia_state::windows::WindowKind;
 use gpui::{AnyWindowHandle, App, AppContext, px, size};
 
+pub use alert::prompt_text;
 pub use host::{
     AboutInfo, AppIconChoice, ArcThemeChoice, ClearBrowsingData, Confirmation, DevToolsPanel,
     DevToolsTool, DownloadSettings, HostCommand, HostTabView, LoginItemState, NativeMenuItem,

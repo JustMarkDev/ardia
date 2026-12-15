@@ -111,10 +111,6 @@ struct DownloadQuitHold {
 
 static QUIT_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
 
-pub(crate) fn quit_question_tag(attempt: u64) -> String {
-    format!("quit-question-{attempt}")
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HostedWindow {
     pub window: usize,
@@ -4391,10 +4387,12 @@ impl UiHost for AppCoordinator {
 
     fn prompt_in_window(
         &self,
-        window: WindowId,
+        window_id: WindowId,
         prompt: ardia_ui::TextPrompt,
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
     ) -> Option<futures::channel::oneshot::Receiver<Option<String>>> {
-        Some(self.prompt_in(&window, prompt))
+        Some(self.prompt_in(&window_id, prompt, window, cx))
     }
 
     fn arc_themes(&self) -> futures::channel::oneshot::Receiver<Vec<ardia_ui::ArcThemeChoice>> {

@@ -692,58 +692,6 @@ impl AppCoordinator {
         });
     }
 
-    pub fn prompt_in(
-        &self,
-        window: &WindowId,
-        prompt: ardia_ui::TextPrompt,
-    ) -> oneshot::Receiver<Option<String>> {
-        let (answer, reply) = oneshot::channel();
-        let test = std::env::var(crate::control_peer::TEST_ENV).ok();
-        if let Some(file) = crate::menu_test::dialog_test_file(
-            self.config.scratch,
-            self.config.data_dir.as_deref(),
-            test.as_deref(),
-        ) {
-            let _ = answer.send(crate::menu_test::prompt_answer(&prompt, &file));
-            return reply;
-        }
-        #[cfg(target_os = "macos")]
-        {
-            use ardia_engine::macos::dialogs::Alert;
-            let alert = Alert::prompt(
-                &prompt.title,
-                &prompt.message,
-                &prompt.value,
-                &prompt.placeholder,
-                &prompt.confirm,
-            );
-            let parent = self
-                .config
-                .hosts_native_windows
-                .then(|| self.engine_window(window))
-                .flatten()
-                .and_then(|engine_window| {
-                    self.engine()
-                        .and_then(|engine| engine.native_window_handle(engine_window).ok())
-                });
-            let shown = alert.show(parent.as_ref());
-            self.spawn_under(crate::counted::token(), async move {
-                let typed = shown
-                    .await
-                    .ok()
-                    .filter(|response| response.chose(0))
-                    .and_then(|response| response.entered_text().map(str::to_owned));
-                let _ = answer.send(typed);
-            });
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (window, prompt);
-            let _ = answer.send(None);
-        }
-        reply
-    }
-
     fn test_confirm(&self, question: &Confirmation) -> Option<oneshot::Receiver<bool>> {
         self.test_confirm_titled(question, "Cancel")
     }

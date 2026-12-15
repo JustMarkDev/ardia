@@ -219,6 +219,7 @@ pub mod tab_pictures;
 pub mod telemetry;
 pub mod telemetry_events;
 pub mod telemetry_snapshot;
+mod text_prompts;
 pub mod text_services;
 pub mod theme_preset_counts;
 pub mod translate;

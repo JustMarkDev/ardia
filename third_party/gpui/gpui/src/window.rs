@@ -11215,6 +11215,18 @@ impl Window {
         receiver
     }
 
+    #[allow(missing_docs)]
+    pub fn prompt_with_view<V: Prompt + Render>(
+        &mut self,
+        view: Entity<V>,
+        cx: &mut App,
+    ) -> oneshot::Receiver<usize> {
+        let (sender, receiver) = oneshot::channel();
+        let handle = PromptHandle::new(sender).with_view(view, self, cx);
+        self.prompt = Some(handle);
+        receiver
+    }
+
     /// Returns whether a prompt rendered by GPUI is currently active in this window.
     ///
     /// This is only true for prompts rendered in the window (see
