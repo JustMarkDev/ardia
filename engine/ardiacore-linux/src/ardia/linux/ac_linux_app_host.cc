@@ -43,6 +43,7 @@
 #include "ardia/linux/ac_linux_launch_urls.h"
 #include "ardia/linux/ac_linux_main_world_evaluation.h"
 #include "ardia/linux/ac_linux_page_holes.h"
+#include "ardia/linux/ac_linux_page_media.h"
 #include "ardia/linux/ac_linux_page_shortcuts.h"
 #include "ardia/linux/ac_linux_tab_sleep.h"
 #include "ardia/linux/ac_linux_wayland_host.h"
@@ -308,6 +309,15 @@ using ardia::desktop::OptionalIntArg;
 using ardia::desktop::RunEngineServiceCall;
 using ardia::desktop::SerializeJson;
 using ardia::desktop::StringArg;
+
+void RunLinuxTabMediaCommand(content::WebContents* contents,
+                             const base::DictValue& args,
+                             ardia::desktop::DesktopTabCallReply reply) {
+  ardia::desktop::RunDesktopMediaCommand(contents, StringArg(args, "action"),
+                                         args.FindDouble("seconds"),
+                                         LinuxReportedVideoFrame(contents));
+  std::move(reply).Run(base::Value(OkDict()));
+}
 
 std::string KeyboardText(
     const std::array<char16_t, blink::WebKeyboardEvent::kTextLengthCap>& text) {
@@ -2491,6 +2501,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
         });
     hooks.native_view = base::BindRepeating(&LinuxAppHost::NativeViewOp,
                                             weak_factory_.GetWeakPtr());
+    hooks.media_command = base::BindRepeating(&RunLinuxTabMediaCommand);
     hooks.execute_extension_action = base::BindRepeating(
         [](LinuxAppHost* host, content::WebContents* contents,
            const base::DictValue& args, DesktopTabCallReply reply) {

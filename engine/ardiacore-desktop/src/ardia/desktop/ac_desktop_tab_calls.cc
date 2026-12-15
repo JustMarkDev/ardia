@@ -736,7 +736,8 @@ bool TryHandleDesktopMediaCommand(content::WebContents* contents,
 
 void RunDesktopMediaCommand(content::WebContents* contents,
                             std::string_view action,
-                            std::optional<double> seconds) {
+                            std::optional<double> seconds,
+                            content::RenderFrameHost* video_frame) {
   if (TryHandleDesktopMediaCommand(contents, action, seconds)) {
     return;
   }
@@ -748,24 +749,35 @@ void RunDesktopMediaCommand(content::WebContents* contents,
   if (!json) {
     return;
   }
-  content::RenderFrameHost* main = contents->GetPrimaryMainFrame();
-  if (!main) {
+  auto* session = content::MediaSession::GetIfExists(contents);
+  content::RenderFrameHost* frame =
+      session ? session->GetRoutedFrame() : nullptr;
+  if (!frame) {
+    frame = video_frame;
+  }
+  if (!frame) {
+    frame = contents->GetPrimaryMainFrame();
+  }
+  if (!frame || !frame->GetPage().IsPrimary() || !frame->IsRenderFrameLive() ||
+      !frame->IsActive()) {
     return;
   }
-  const std::u16string script =
-      base::UTF8ToUTF16(desktop_media::MediaCommandScript(*json));
-  main->ForEachRenderFrameHost([&script](content::RenderFrameHost* frame) {
-    if (!frame->GetPage().IsPrimary() || !frame->IsRenderFrameLive() ||
-        !frame->IsActive()) {
-      return;
-    }
-    const GURL& url = frame->GetLastCommittedURL();
-    if (!url.SchemeIsHTTPOrHTTPS() && !url.SchemeIsFile()) {
-      return;
-    }
-    frame->ExecuteJavaScriptInIsolatedWorld(
-        script, base::NullCallback(), ISOLATED_WORLD_ID_CHROME_INTERNAL);
-  });
+  content::RenderFrameHost* document_owner = frame;
+  while (document_owner &&
+         (document_owner->GetLastCommittedURL().IsAboutBlank() ||
+          document_owner->GetLastCommittedURL().IsAboutSrcdoc())) {
+    document_owner = document_owner->GetParent();
+  }
+  if (!document_owner) {
+    return;
+  }
+  const GURL& url = document_owner->GetLastCommittedURL();
+  if (!url.SchemeIsHTTPOrHTTPS() && !url.SchemeIsFile()) {
+    return;
+  }
+  frame->ExecuteJavaScriptInIsolatedWorld(
+      base::UTF8ToUTF16(desktop_media::MediaCommandScript(*json)),
+      base::NullCallback(), ISOLATED_WORLD_ID_CHROME_INTERNAL);
 }
 
 }

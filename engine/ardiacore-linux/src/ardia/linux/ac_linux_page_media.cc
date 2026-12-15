@@ -199,6 +199,20 @@ LinuxPageVideo LinuxPageMedia::PageVideo() const {
   return video;
 }
 
+content::RenderFrameHost* LinuxReportedVideoFrame(content::WebContents* contents) {
+  content::RenderFrameHost* chosen = nullptr;
+  bool chosen_playing = false;
+  if (!contents) return chosen;
+  contents->GetPrimaryMainFrame()->ForEachRenderFrameHost([&](content::RenderFrameHost* frame) {
+    if (!frame->GetPage().IsPrimary() || !frame->IsRenderFrameLive() || !frame->IsActive()) return;
+    const auto* report = LinuxPageDocumentVideo::GetForCurrentDocument(frame);
+    if (!report || !report->has_video || (chosen && (chosen_playing || !report->playing))) return;
+    chosen = frame;
+    chosen_playing = report->playing;
+  });
+  return chosen;
+}
+
 LinuxMediaAccess LinuxPageMedia::Access() const {
   content::WebContents* contents = web_contents();
   if (!contents) return {};
@@ -215,7 +229,7 @@ void LinuxPageMedia::MediaCommand(const base::ListValue& args, Done done) {
   const auto command = ParseLinuxMediaCommand(args);
   if (!command) return std::move(done).Run(false, base::Value("mediaCommand requires a known action and finite seconds"));
   if (command->action == LinuxMediaAction::kRate) {
-    ardia::desktop::RunDesktopMediaCommand(web_contents(), "rate", command->seconds);
+    ardia::desktop::RunDesktopMediaCommand(web_contents(), "rate", command->seconds, LinuxReportedVideoFrame(web_contents()));
     return std::move(done).Run(true, base::Value());
   }
   content::MediaSession* session = web_contents() ? content::MediaSession::GetIfExists(web_contents()) : nullptr;
@@ -231,7 +245,7 @@ void LinuxPageMedia::MediaCommand(const base::ListValue& args, Done done) {
     case LinuxSessionOperation::kSeek: session->Seek(base::Seconds(call.seconds)); break;
     case LinuxSessionOperation::kSeekTo: session->SeekTo(base::Seconds(call.seconds)); break;
     case LinuxSessionOperation::kRate:
-      ardia::desktop::RunDesktopMediaCommand(web_contents(), "rate", call.seconds);
+      ardia::desktop::RunDesktopMediaCommand(web_contents(), "rate", call.seconds, LinuxReportedVideoFrame(web_contents()));
       break;
   }
   std::move(done).Run(true, base::Value());

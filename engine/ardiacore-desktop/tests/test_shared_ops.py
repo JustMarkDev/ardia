@@ -752,6 +752,7 @@ class GURL {
   bool is_valid() const { return !spec_.empty(); }
   bool is_empty() const { return spec_.empty(); }
   bool IsAboutBlank() const { return spec_ == "about:blank"; }
+  bool IsAboutSrcdoc() const { return spec_ == "about:srcdoc"; }
   std::string_view host() const { return {}; }
   bool SchemeIsHTTPOrHTTPS() const {
     return spec_.starts_with("http://") || spec_.starts_with("https://");
@@ -950,6 +951,7 @@ class MediaSessionObserver {
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "services/media_session/public/mojom/media_session.mojom.h"
 namespace content {
+class RenderFrameHost;
 class WebContents;
 class MediaSession {
  public:
@@ -999,6 +1001,7 @@ class MediaSession {
   }
   void SeekTo(base::TimeDelta d) { calls_.emplace_back("seekTo", d.InSecondsF()); }
   void EnterPictureInPicture() { ++enter_pip_calls_; }
+  RenderFrameHost* GetRoutedFrame() { return nullptr; }
   media_session::mojom::MediaSessionInfo::SessionState sync_state_ =
       media_session::mojom::MediaSessionInfo::SessionState::kInactive;
   media_session::mojom::MediaPlaybackState sync_playback_ =
@@ -1459,6 +1462,7 @@ class RenderFrameHost {
   const GURL& GetLastCommittedURL() const { return url_; }
   const url::Origin& GetLastCommittedOrigin() const { return origin_; }
   RenderFrameHost* GetParentOrOuterDocument() { return nullptr; }
+  RenderFrameHost* GetParent() { return nullptr; }
   RenderWidgetHost* GetRenderWidgetHost() { return nullptr; }
   template <typename Fn>
   void ForEachRenderFrameHost(Fn&& fn) { fn(this); }

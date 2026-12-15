@@ -2558,6 +2558,7 @@
   addEventListener(
     "wheel",
     (e) => {
+      if (!e.isTrusted) return;
       direction.wheeled(e.deltaX, e.deltaY, e.ctrlKey);
       noteInput();
     },

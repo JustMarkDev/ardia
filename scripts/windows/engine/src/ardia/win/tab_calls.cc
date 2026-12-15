@@ -241,6 +241,11 @@ void MediaCommand(content::WebContents* contents,
     std::move(reply).Run(Ok());
     return;
   }
+  if (action == "rate") {
+    ardia::desktop::RunDesktopMediaCommand(contents, action, seconds);
+    std::move(reply).Run(Ok());
+    return;
+  }
   base::DictValue command;
   command.Set("action", action);
   command.Set("seconds", seconds && std::isfinite(*seconds) ? *seconds : 0.0);
