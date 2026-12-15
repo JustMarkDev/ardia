@@ -76,7 +76,6 @@ string_enum!(Command {
     AddFolderToSidebar = "addFolderToSidebar",
     RestoreArcFolders = "restoreArcFolders",
     ToggleMute = "toggleMute",
-    PlaybackSpeed = "playbackSpeed",
     TogglePageEngine = "togglePageEngine",
     ToggleReader = "toggleReader",
     ToggleAdaptiveDarkMode = "toggleAdaptiveDarkMode",
@@ -211,7 +210,7 @@ const fn spec(command: Command, title: &'static str) -> CommandSpec {
     }
 }
 
-pub(crate) const fn variant(arg: &'static str, title: &'static str) -> Variant {
+const fn variant(arg: &'static str, title: &'static str) -> Variant {
     Variant {
         arg,
         title,
@@ -636,10 +635,6 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec(Command::ToggleMute, "Mute Tab")
         .symbol("speaker.slash")
         .page(),
-    spec(Command::PlaybackSpeed, "Playback Speed")
-        .symbol("gauge.with.needle")
-        .page()
-        .variants(crate::mute::PLAYBACK_SPEEDS),
     spec(Command::TogglePageEngine, "Open Page in WebKit"),
     spec(Command::ToggleReader, "Show Reader")
         .bar("Toggle Reading Mode")
@@ -857,7 +852,7 @@ impl Command {
             JavaScriptConsole | InspectElements | ViewSource | HideElement
         ) || matches!(
             self,
-            ToggleMute | PlaybackSpeed | CopyUrl | CopyUrlAsMarkdown | Cast | Share | Print
+            ToggleMute | CopyUrl | CopyUrlAsMarkdown | Cast | Share | Print
         ) || matches!(
             self,
             SavePage | InstallPageAsApp | OpenInApp | PrintWithSystemDialog

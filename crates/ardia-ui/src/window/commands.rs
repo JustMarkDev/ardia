@@ -1217,10 +1217,6 @@ impl BrowserWindowView {
                     send(self, Msg::Stores(actions), window, cx);
                 }
             }
-            Command::PlaybackSpeed => {
-                let msg = crate::media::speed::command_step(self.host.as_ref(), tab.clone(), arg);
-                msg.into_iter().for_each(|msg| send(self, msg, window, cx));
-            }
             Command::Downloads => self.handle(Msg::TogglePopover(Popover::Downloads), window, cx),
             Command::SwitchProfile => {
                 if let Some(profile) = arg.map(ProfileId::new) {

@@ -734,15 +734,6 @@
           if (seconds > 0 && el.muted) el.muted = false;
         }
         break;
-      case "rate":
-        if (el && typeof seconds === "number" && isFinite(seconds) && seconds >= 0.0625 && seconds <= 16) {
-          el.playbackRate = seconds;
-          if (timeline && mediaAdvanceOf(el, timeline) == null) {
-            restartTimelineClock(clockPosition(timeline.playbackRate, timeline.clock, performance.now()));
-            timeline.playbackRate = el.playbackRate;
-          }
-        }
-        break;
     }
     refreshNowPlaying();
   };

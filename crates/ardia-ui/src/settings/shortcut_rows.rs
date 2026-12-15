@@ -4,11 +4,7 @@ use gpui::SharedString;
 
 use crate::settings::panes::{menu_position, profile_shortcut_rows};
 
-const EXPANDED: [Command; 3] = [
-    Command::TabSwitcher,
-    Command::SelectTab,
-    Command::PlaybackSpeed,
-];
+const EXPANDED: [Command; 2] = [Command::TabSwitcher, Command::SelectTab];
 
 const LISTED_BESIDE: [(Command, Command); 1] =
     [(Command::SearchWithLittleArdia, Command::NewLittleArdia)];

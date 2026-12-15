@@ -1,11 +1,7 @@
-pub mod command;
-pub mod compact;
 pub mod marquee;
 pub mod mini_player;
-pub mod rail;
 pub mod session;
 pub mod share;
 pub mod sidebar_player;
-pub mod speed;
 pub mod tab_badges;
 pub mod volume;

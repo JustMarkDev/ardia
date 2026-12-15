@@ -99,7 +99,6 @@ mod pinned_close;
 mod pinned_folder_drag;
 mod pinned_folder_minus;
 mod pinned_folder_open;
-mod playback_speed;
 mod plugin_commands;
 mod popover_leaving_key;
 mod popover_motion;
