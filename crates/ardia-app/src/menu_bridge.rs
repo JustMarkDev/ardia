@@ -1057,8 +1057,7 @@ impl AppCoordinator {
     }
 
     pub fn check_for_updates_now(&self) {
-        let (scratch, background) = (self.config().scratch, self.config().background);
-        crate::updater::with(scratch, background, |updater| updater.check_now());
+        crate::updater::check_for_updates_from_menu(self);
     }
 
     fn open_in_tab(&self, url: &str) -> Result<(), String> {

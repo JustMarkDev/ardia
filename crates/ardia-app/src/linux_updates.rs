@@ -13,7 +13,7 @@ use ardia_update_core::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::desktop_update_worker::{UpdateWorker, download_signed, prune_entries};
+use crate::desktop_update_worker::{SignedAsset, UpdateWorker, download_signed, prune_entries};
 pub use crate::linux_update_kind::manifest_name;
 use crate::linux_update_kind::{
     self as kind, CPU, HELPER_NAME, InstallKind, MARKER_NAME, MAX_MARKER_BYTES, PackageManager,
@@ -323,6 +323,16 @@ pub fn download(
     offer: &Offer,
     root: &Path,
 ) -> Result<Ready, Failure> {
+    download_with_progress(transport, feed, offer, root, &mut |_, _| {})
+}
+
+pub fn download_with_progress(
+    transport: &dyn Transport,
+    feed: &Feed,
+    offer: &Offer,
+    root: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<Ready, Failure> {
     let io = |error: std::io::Error| Failure::Download(error.to_string());
     let package = offer.package.ok_or(Failure::Refused(UpdateError::Kind))?;
     let folder = version_folder(root, &offer.version).map_err(io)?;
@@ -335,15 +345,9 @@ pub fn download(
             "{name}.{}{PARTIAL_SUFFIX}",
             uuid::Uuid::new_v4().simple()
         ));
-        download_signed(
-            transport,
-            feed.follows_redirects,
-            &feed.asset_url(&offer.version, &name),
-            package.size,
-            &package.sha256,
-            &partial,
-            &path,
-        )?;
+        let url = feed.asset_url(&offer.version, &name);
+        let asset = SignedAsset::new(&url, package.size, &package.sha256, feed.follows_redirects);
+        download_signed(transport, &asset, &partial, &path, progress)?;
     }
     prune_entries(root, Some(&folder), true, |name| {
         Version::parse(name).is_ok()
@@ -617,6 +621,15 @@ pub enum Session {
     Failed(Failure),
 }
 
+pub struct SessionRequest<'a> {
+    pub feed: &'a Feed,
+    pub install: &'a Install,
+    pub installed: &'a str,
+    pub downloads: &'a Path,
+    pub channel: UpdateChannel,
+    pub fetch_package: bool,
+}
+
 pub fn run_session(
     transport: &dyn Transport,
     feed: &Feed,
@@ -626,16 +639,48 @@ pub fn run_session(
     channel: UpdateChannel,
     fetch_package: bool,
 ) -> Session {
-    match check(transport, feed, installed, channel, install.package_kind()) {
+    let request = SessionRequest {
+        feed,
+        install,
+        installed,
+        downloads,
+        channel,
+        fetch_package,
+    };
+    run_session_with_progress(transport, &request, &mut |_, _, _| {})
+}
+
+pub fn run_session_with_progress(
+    transport: &dyn Transport,
+    request: &SessionRequest<'_>,
+    progress: &mut dyn FnMut(&Offer, u64, u64),
+) -> Session {
+    match check(
+        transport,
+        request.feed,
+        request.installed,
+        request.channel,
+        request.install.package_kind(),
+    ) {
         Err(failure) => Session::Failed(failure),
         Ok(Checked::UpToDate { newer_than_latest }) => Session::UpToDate { newer_than_latest },
-        Ok(Checked::Offer(offer)) if !fetch_package || offer.package.is_none() => {
+        Ok(Checked::Offer(offer)) if !request.fetch_package || offer.package.is_none() => {
             Session::Found(offer)
         }
-        Ok(Checked::Offer(offer)) => match download(transport, feed, &offer, downloads) {
-            Ok(ready) => Session::Ready(ready),
-            Err(failure) => Session::Failed(failure),
-        },
+        Ok(Checked::Offer(offer)) => {
+            let total = offer.package.map_or(0, |package| package.size);
+            progress(&offer, 0, total);
+            match download_with_progress(
+                transport,
+                request.feed,
+                &offer,
+                request.downloads,
+                &mut |received, total| progress(&offer, received, total),
+            ) {
+                Ok(ready) => Session::Ready(ready),
+                Err(failure) => Session::Failed(failure),
+            }
+        }
     }
 }
 
@@ -671,12 +716,25 @@ impl Backend {
         self.worker.busy()
     }
 
+    pub fn active_session(&self) -> Option<u64> {
+        self.worker.active_session()
+    }
+
+    pub fn current_session(&self) -> u64 {
+        self.worker.current_session()
+    }
+
     pub fn ready(&self, channel: UpdateChannel) -> Option<Ready> {
         self.worker.ready(channel)
     }
 
     pub fn forget_ready(&self) {
         self.worker.forget_ready(|_, _| true);
+    }
+
+    pub fn forget_ready_of(&self, channel: UpdateChannel, version: &str) {
+        self.worker
+            .forget_ready(|from, ready| from == channel && ready.offer.version == version);
     }
 
     pub fn install_read(&self) -> Option<Install> {
@@ -705,36 +763,47 @@ impl Backend {
         fetch_package: bool,
         finish: impl FnOnce(Install, Session) + Send + 'static,
     ) -> bool {
+        let done = move |_, install, session| finish(install, session);
+        self.begin_with_progress(channel, installed, fetch_package, |_, _, _| {}, done)
+            .is_some()
+    }
+
+    pub fn begin_with_progress(
+        &self,
+        channel: UpdateChannel,
+        installed: String,
+        fetch_package: bool,
+        mut progress: impl FnMut(&Offer, u64, u64) + Send + 'static,
+        finish: impl FnOnce(u64, Install, Session) + Send + 'static,
+    ) -> Option<u64> {
         let me = self.clone();
         self.worker.begin(
             "linux-update",
             "couldn't start the Linux update check",
             move || {
                 let install = me.install();
-                let session = run_session(
-                    &*me.transport,
-                    &me.feed,
-                    &install,
-                    &installed,
-                    &me.downloads,
+                let request = SessionRequest {
+                    feed: &me.feed,
+                    install: &install,
+                    installed: &installed,
+                    downloads: &me.downloads,
                     channel,
                     fetch_package,
-                );
+                };
+                let session = run_session_with_progress(&*me.transport, &request, &mut progress);
                 (install, session)
             },
             move |(_, session), slot| match session {
                 Session::Ready(ready) => *slot = Some((channel, ready.clone())),
                 Session::UpToDate { .. } => *slot = None,
                 Session::Found(offer) => {
-                    if slot.as_ref().is_some_and(|(from, ready)| {
+                    slot.take_if(|(from, ready)| {
                         *from != channel || ready.offer.version != offer.version
-                    }) {
-                        *slot = None;
-                    }
+                    });
                 }
                 Session::Failed(_) => {}
             },
-            move |(install, session)| finish(install, session),
+            move |session_id, (install, session)| finish(session_id, install, session),
         )
     }
 
@@ -755,7 +824,7 @@ impl Backend {
     }
 
     pub fn install_handled(&self) {
-        self.worker.state().lock().running = false;
+        self.worker.finish_install();
     }
 
     pub fn relaunch_program(&self, kind: PackageKind) -> Option<PathBuf> {

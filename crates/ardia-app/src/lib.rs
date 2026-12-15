@@ -239,6 +239,7 @@ pub mod update_cadence;
 #[cfg(target_os = "macos")]
 pub mod update_prewarm;
 pub mod updater;
+pub mod updater_progress;
 pub mod user_scripts;
 pub mod webui_import;
 pub mod window_corner;

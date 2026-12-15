@@ -1806,37 +1806,9 @@ pub struct PinnedBackdrop {
     pub scale: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UpdateChannel {
-    Stable,
-    Nightly,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SwitchPhase {
-    Waiting,
-    Checking,
-    Found,
-    UpToDate,
-    NewerThanLatest,
-    Failed,
-    Downloading,
-    Installing,
-    Ready,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UpdaterReport {
-    pub phase: SwitchPhase,
-    pub channel: UpdateChannel,
-    pub version: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PendingUpdate {
-    pub version: String,
-    pub downloaded: bool,
-}
+pub use crate::updater_types::{
+    PendingUpdate, SwitchPhase, UpdateChannel, UpdateStage, UpdaterReport,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UpdaterState {

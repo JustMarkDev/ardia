@@ -294,10 +294,7 @@ fn check_now_turns_into_the_update_button_while_an_update_waits(cx: &mut TestApp
             .iter()
             .any(|call| matches!(call, HostCall::Update(_)))
     );
-    host.set_pending_update(Some(crate::host::PendingUpdate {
-        version: "0.3.0 Nightly 3".into(),
-        downloaded: true,
-    }));
+    host.set_pending_update(Some(crate::host::PendingUpdate::ready("0.3.0 Nightly 3")));
     assert!(shown(cx, handle.into(), "updates-check-now:install"));
     assert!(!shown(cx, handle.into(), "updates-check-now:check"));
     send(cx, handle, "settings:updates:check");
@@ -334,11 +331,8 @@ fn the_status_line_names_the_update_the_button_installs(cx: &mut TestAppContext)
         }),
         ..checked.clone()
     }));
-    let mut update = PendingUpdate {
-        version: "0.3.0 Nightly 3".into(),
-        downloaded: true,
-    };
-    host.set_pending_update(Some(update.clone()));
+    let update = PendingUpdate::ready("0.3.0 Nightly 3");
+    host.set_pending_update(Some(update));
     let window = settings(cx, host.clone()).into();
     assert!(shown(cx, window, "updates-check-now:install"));
     assert!(shown(
@@ -354,14 +348,35 @@ fn the_status_line_names_the_update_the_button_installs(cx: &mut TestAppContext)
         "updates-status:Couldn't check Nightly. Try Check Now."
     ));
     host.set_updater(Some(checked));
-    update.downloaded = false;
-    host.set_pending_update(Some(update));
+    host.set_pending_update(Some(PendingUpdate::downloading(
+        "0.3.0 Nightly 3",
+        38_400_000,
+        Some(91_200_000),
+    )));
+    assert!(shown(
+        cx,
+        window,
+        "updates-status:Downloading Ardia 0.3.0 Nightly 3… 42% (38.4 of 91.2 MB)"
+    ));
+    assert!(shown(cx, window, "updates-progress-bar"));
+    host.set_pending_update(Some(PendingUpdate::extracting(
+        "0.3.0 Nightly 3",
+        Some(0.65),
+    )));
+    assert!(shown(
+        cx,
+        window,
+        "updates-status:Preparing Ardia 0.3.0 Nightly 3… 65%"
+    ));
+    assert!(shown(cx, window, "updates-progress-bar"));
+    host.set_pending_update(Some(PendingUpdate::available("0.3.0 Nightly 3")));
     assert!(shown(cx, window, "updates-check-now:install"));
     assert!(shown(
         cx,
         window,
         "updates-status:Ardia 0.3.0 Nightly 3 is available."
     ));
+    assert!(!shown(cx, window, "updates-progress-bar"));
 }
 
 fn click_segment(

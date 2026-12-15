@@ -1045,10 +1045,7 @@ fn linux_narrow_sidebar_keeps_update_and_downloads_inside_beside_three_left_butt
         add_download(&browser, cx);
         browser
             .host
-            .set_pending_update(Some(crate::host::PendingUpdate {
-                version: "0.2.51 Nightly 2".into(),
-                downloaded: true,
-            }));
+            .set_pending_update(Some(crate::host::PendingUpdate::ready("0.2.51 Nightly 2")));
         let _desktop = DesktopLayout::of(&[B::Close, B::Minimize, B::Maximize], &[]);
         browser.redraw(cx);
         let case = format!("160 pt {side} sidebar, close,minimize,maximize:");

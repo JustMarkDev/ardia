@@ -416,7 +416,7 @@ def skip_rust_non_code(text, idx):
         return length
     if text[idx] == "'" and idx + 1 < length:
         if text[idx + 1] == "\\":
-            end = text.find("'", idx + 2)
+            end = text.find("'", idx + 3)
             if end != -1 and end - idx <= 12:
                 return end + 1
         elif idx + 2 < length and text[idx + 2] == "'" and text[idx + 1] != "'":

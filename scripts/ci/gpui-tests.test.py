@@ -22,7 +22,6 @@ spec.loader.exec_module(gpui)
 MODULE = re.compile(r"\bmod\s+(\w+)\s*([;{])")
 INCLUDED_SOURCE = re.compile(r"\binclude!\s*\(\s*\"([^\"]+\.rs)\"\s*\)")
 MACOS_FILE = re.compile(r"^\s*#!\[cfg\(target_os\s*=\s*\"macos\"\)\]", re.MULTILINE)
-BLOCK_TOKEN = re.compile(r"\"(?:[^\"\\]|\\.)*\"|//[^\n]*|'(?:\\.|[^\\'])'|[{}]")
 CFG_TOKEN = re.compile(r'\w+|"(?:[^"\\]|\\.)*"|[(),=]')
 
 
@@ -93,18 +92,6 @@ def attributes_before(text, offset):
     return "\n".join(lines)
 
 
-def block_end(text, start):
-    depth = 0
-    for found in BLOCK_TOKEN.finditer(text, start):
-        if found.group(0) == "{":
-            depth += 1
-        elif found.group(0) == "}":
-            depth -= 1
-            if depth == 0:
-                return found.start()
-    return len(text)
-
-
 def crate_roots(crate, files):
     manifest = (crate / "Cargo.toml").read_text()
     named = {crate / path for path in re.findall(r'^path\s*=\s*"([^"]+\.rs)"', manifest, re.MULTILINE)}
@@ -145,7 +132,7 @@ def rust_files_built_off_macos(planner, root):
         macos_only[path] = macos
         modules = [(found, attributes_before(text, found.start())) for found in MODULE.finditer(text)]
         inline = [
-            (found.end() - 1, block_end(text, found.end() - 1), found.group(1), macos_gate(attributes))
+            (found.end() - 1, gpui.brace_end(text, found.end() - 1), found.group(1), macos_gate(attributes))
             for found, attributes in modules if found.group(2) == "{"
         ]
         for found, attributes in modules:
@@ -534,12 +521,25 @@ class DiscoveryTest(unittest.TestCase):
 
     def test_brace_scan_skips_rust_literals_and_comments_without_swallowing_lifetimes(self):
         for fragment in (
-            'r##""# }"##', 'br#" " } "#', r'b"\"}"', "'}'", "'static", "// }\n", "/* /* } */ } */",
+            'r##""# }"##', 'br#" " } "#', r'b"\"}"', "'}'", r"'\''", r"['\'', '}']", r"'\\'", "'static", "// }\n", "/* /* } */ } */",
         ):
             with self.subTest(fragment=fragment):
                 body = "{ inner { " + fragment + " } }"
                 self.assertEqual(gpui.brace_body("fn f() " + body + " fn next() {}", 7), body)
         self.assertEqual(gpui.brace_end("{ incomplete", 0), len("{ incomplete"))
+
+    def test_brace_end_keeps_inline_mod_open_past_escaped_apostrophe_and_brace_chars(self):
+        source = (
+            '#[cfg(target_os = "macos")]\n'
+            'mod m {\n'
+            "    const PAIR: [char; 2] = ['\\'', '}'];\n"
+            '    mod inner_macos;\n'
+            '}\n'
+        )
+        open_pos = source.index("{")
+        end_pos = gpui.brace_end(source, open_pos)
+        self.assertGreater(end_pos, source.index("mod inner_macos;"))
+        self.assertEqual(source[open_pos:end_pos], source[open_pos:].rstrip("\n"))
 
     def test_discovers_nested_inline_mod_and_braces_in_strings(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1825,6 +1825,13 @@ class ScopeTest(unittest.TestCase):
                     "mod shared {",
                     "    mod open_macos;",
                     "}",
+                    "mod multiline {",
+                    "    const TEXT: &str = \"a\\",
+                    "b\";",
+                    "}",
+                    "#[cfg(target_os = \"macos\")]",
+                    "#[path = \"after_multiline_macos.rs\"]",
+                    "mod after_multiline;",
                     "",
                 ]),
                 "crates/a/src/gated_macos.rs": "mod inner_macos;\n",
@@ -1838,6 +1845,7 @@ class ScopeTest(unittest.TestCase):
                 "crates/a/src/included_macos.rs": "",
                 "crates/a/src/platform/backend_macos.rs": "",
                 "crates/a/src/shared/open_macos.rs": "",
+                "crates/a/src/after_multiline_macos.rs": "",
                 "crates/a/extra/up_macos.rs": "",
                 "crates/a/src/webkit/mod.rs": "mod page;\n",
                 "crates/a/src/webkit/page.rs": "include!(\"page_macos.rs\");\n",
