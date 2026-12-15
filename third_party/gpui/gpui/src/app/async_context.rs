@@ -31,6 +31,20 @@ impl AsyncApp {
             .upgrade()
             .expect("app was released before async operation completed")
     }
+
+    pub(crate) fn peek_window<R>(
+        &self,
+        window: AnyWindowHandle,
+        read: impl FnOnce(&Window) -> R,
+    ) -> Option<R> {
+        let app = self.app.upgrade()?;
+        let lock = app.app.try_borrow().ok()?;
+        if lock.quitting {
+            return None;
+        }
+        let window = lock.windows.get(window.id)?.as_deref()?;
+        Some(read(window))
+    }
 }
 
 impl AppContext for AsyncApp {
