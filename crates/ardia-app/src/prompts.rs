@@ -125,6 +125,12 @@ pub struct DroppedTabPrompts {
     pub page: bool,
 }
 
+#[derive(Default)]
+pub struct ClearedRequests {
+    pub closed: Vec<(TabId, String, RequestKind)>,
+    pub dropped_installs: bool,
+}
+
 impl PromptBook {
     pub fn note_downloads_quitting(&mut self, request: u64, quitting: bool) {
         if quitting {
@@ -436,11 +442,17 @@ impl PromptBook {
             .collect()
     }
 
+    pub fn has_extension_installs(&self) -> bool {
+        self.others
+            .iter()
+            .any(|(key, _)| matches!(key, PromptKey::ExtensionInstall(_)))
+    }
+
     pub fn clear_requests(
         &mut self,
         open_asks: &HashSet<String>,
         still_open: impl Fn(&str) -> bool,
-    ) -> Vec<(TabId, String, RequestKind)> {
+    ) -> ClearedRequests {
         let closed: Vec<(TabId, String, RequestKind)> = self
             .requests
             .iter()
@@ -451,12 +463,20 @@ impl PromptBook {
             self.requests.remove(id);
             self.remove_where(tab, |entry| entry.request_id() == Some(id.as_str()));
         }
+        let mut dropped_installs = false;
         self.others.retain(|(key, _)| match key {
             PromptKey::Permission(id) | PromptKey::ExternalApp(id) => open_asks.contains(id),
             PromptKey::CloseWithDownloads(_) => true,
+            PromptKey::ExtensionInstall(_) => {
+                dropped_installs = true;
+                false
+            }
             _ => false,
         });
-        closed
+        ClearedRequests {
+            closed,
+            dropped_installs,
+        }
     }
 }
 
@@ -581,5 +601,34 @@ mod tests {
             permission_kind("multipleDownloads"),
             PermissionKind::Downloads
         );
+    }
+
+    #[test]
+    fn clear_requests_reports_dropped_extension_install_prompts() {
+        let mut book = PromptBook::default();
+        let empty = HashSet::new();
+        book.hold(EngineEvent::ConfirmCloseWithDownloads {
+            window: ardia_engine::EngineWindowId::from_raw(1).unwrap(),
+            count: 1,
+            request: 3,
+        });
+        let cleared = book.clear_requests(&empty, |_| false);
+        assert!(!cleared.dropped_installs);
+        assert!(book.holds(&PromptKey::CloseWithDownloads(3)));
+
+        book.hold(EngineEvent::ExtensionInstallPrompt {
+            profile: None,
+            tab: None,
+            prompt: ardia_engine::ExtensionInstallPrompt {
+                request_id: "install-tabless".into(),
+                ..Default::default()
+            },
+        });
+        let cleared = book.clear_requests(&empty, |_| false);
+        assert!(cleared.dropped_installs);
+        assert!(!book.holds(&PromptKey::ExtensionInstall("install-tabless".into())));
+
+        let cleared_again = book.clear_requests(&empty, |_| false);
+        assert!(!cleared_again.dropped_installs);
     }
 }
