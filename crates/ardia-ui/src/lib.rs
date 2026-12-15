@@ -332,11 +332,17 @@ fn open_import(
     Ok(handle.into())
 }
 
+#[cfg(target_os = "macos")]
 pub fn open_intro_window(host: Arc<dyn UiHost>, cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
     if cx.reduce_motion() {
         return open_onboarding_picker(host, cx);
     }
     onboarding::intro_window::open(host, cx)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn open_intro_window(host: Arc<dyn UiHost>, cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
+    open_onboarding_window(host, cx)
 }
 
 pub fn open_onboarding_window(
@@ -366,7 +372,7 @@ fn open_setup(
         true,
         cx,
     );
-    if let Some(browser) = onboarding::intro_window::browser_frame(host.as_ref(), cx) {
+    if picker && let Some(browser) = onboarding::intro_window::browser_frame(host.as_ref(), cx) {
         options.window_bounds = Some(gpui::WindowBounds::Windowed(browser.bounds));
         options.display_id = Some(browser.display);
     }

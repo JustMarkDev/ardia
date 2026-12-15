@@ -185,7 +185,8 @@ impl OnboardingWindowView {
         }
         let target = state.main_window_for(None).cloned();
         let record = host.onboarding_record();
-        let flow = entry::flow(record.as_ref(), picker);
+        let skip_intro = picker || cx.reduce_motion();
+        let flow = entry::flow(record.as_ref(), skip_intro);
         if flow.redo {
             ardia_telemetry::counts::count("onboarding_redo_opened");
         }
@@ -212,7 +213,7 @@ impl OnboardingWindowView {
             stage: preview::Stage::default(),
             setup_code: None,
             leaving: None,
-            overlay: if picker {
+            overlay: if skip_intro {
                 overlay_motion::OverlayMotion::settled()
             } else {
                 overlay_motion::OverlayMotion::new(crate::sidebar::motion_clock::now())
