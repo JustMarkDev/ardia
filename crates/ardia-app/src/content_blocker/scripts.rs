@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-pub const EXTENSION_ID: &str = "blockjmkbacgjkknlgpkjjiijinjdanf";
+pub const EXTENSION_ID: &str = ardia_ui::settings::destination::BUNDLED_CONTENT_BLOCKER_ID;
 pub const OFF_DIRECTIVE: &str = "/^(?:ardia-blocking-off|)/";
 pub const PAGE_FILE: &str = "blank.html";
 pub const RELOAD_WAIT_MS: u64 = 4000;

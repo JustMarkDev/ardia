@@ -6,6 +6,7 @@ use crate::settings::subpages::Detail;
 
 pub const EXTENSIONS_ROW: &str = "profiles.extensions";
 pub const ADDRESS_BAR_ACTION_ROW: &str = "appearance.addressBarAction";
+pub const BUNDLED_CONTENT_BLOCKER_ID: &str = "blockjmkbacgjkknlgpkjjiijinjdanf";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsDestination {
@@ -119,6 +120,17 @@ impl SettingsDestination {
         }
     }
 
+    pub fn filter_lists() -> Self {
+        SettingsDestination {
+            detail: Some(Detail::FilterLists),
+            ..Self::pane(Pane::General)
+        }
+    }
+
+    pub fn extension_options(extension_id: &str) -> Option<Self> {
+        (extension_id == BUNDLED_CONTENT_BLOCKER_ID).then(Self::filter_lists)
+    }
+
     pub fn plugin(name: &str) -> Self {
         SettingsDestination {
             detail: Some(Detail::Plugin(name.to_owned())),
@@ -157,10 +169,7 @@ impl SettingsDestination {
                 detail: Some(Detail::SiteSearch),
                 ..Self::profiles_with(profile)
             },
-            "filterlists" => SettingsDestination {
-                detail: Some(Detail::FilterLists),
-                ..Self::pane(Pane::General)
-            },
+            "filterlists" => Self::filter_lists(),
             "crashdetails" => SettingsDestination {
                 detail: Some(Detail::CrashDetails),
                 ..Self::pane(Pane::Advanced)
@@ -319,6 +328,22 @@ mod tests {
             Some(SettingsDestination::pane(Pane::Automations))
         );
         assert_eq!(SettingsDestination::from_section("nowhere", None), None);
+    }
+
+    #[test]
+    fn the_bundled_content_blocker_options_open_ardia_filter_lists() {
+        assert_eq!(
+            SettingsDestination::extension_options(BUNDLED_CONTENT_BLOCKER_ID),
+            Some(SettingsDestination::filter_lists())
+        );
+        assert_eq!(
+            SettingsDestination::from_section("filterlists", None),
+            SettingsDestination::extension_options(BUNDLED_CONTENT_BLOCKER_ID)
+        );
+        assert_eq!(
+            SettingsDestination::extension_options("cjpalhdlnbpafiamejdnhcphjbkeiagm"),
+            None
+        );
     }
 
     #[test]
