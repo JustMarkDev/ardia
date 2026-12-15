@@ -1336,6 +1336,9 @@ class TabRevealTests(unittest.TestCase):
 class DesktopProfileOpsTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
     def test_profile_info_set_flag_warm_spare_load_and_fetch_icon_policy(self):
+        core = (DESKTOP / 'ac_desktop_host_core.cc').read_text()
+        create = core[core.index('Browser* DesktopHostCore::CreateHostedBrowser('):]
+        prepare = create[create.index('{') + 1:create.index('  Browser* browser = nullptr;')]
         source = (DESKTOP / 'ac_desktop_profile_ops.cc').read_text()
         helpers = source[source.index('bool BoolPref('):source.index('constexpr base::TimeDelta kIconFetchTimeout')]
         icon_helpers = source[source.index('base::DictValue NoIconDict('):source.index('class DesktopIconFetch')]
@@ -1470,6 +1473,10 @@ std::string Text(const base::FilePath& path) { return path.value; }
 
 namespace password_manager::prefs {
 constexpr char kCredentialsEnableService[] = "credentials_enable_service";
+}
+
+namespace prefs {
+constexpr char kDownloadBubblePartialViewEnabled[] = "download_bubble.partial_view_enabled";
 }
 
 namespace autofill::prefs {
@@ -1668,6 +1675,10 @@ constexpr uint64_t kMaxIconBytesArg = 1ULL << 40;
   std::move(done).Run(ErrorDict("unsupported"));
 }
 
+void PrepareHostedProfile([[maybe_unused]] Profile* profile) {
+""" + prepare + r"""
+}
+
 }
 
 int main() {
@@ -1675,6 +1686,14 @@ int main() {
   ProfileManager manager;
   BrowserProcess process{&manager};
   g_browser_process = &process;
+
+  for (bool private_window : {false, true}) {
+    Profile hosted;
+    hosted.off_the_record = private_window;
+    hosted.prefs.RegisterBool(prefs::kDownloadBubblePartialViewEnabled, true);
+    PrepareHostedProfile(&hosted);
+    assert(!BoolPref(&hosted, prefs::kDownloadBubblePartialViewEnabled));
+  }
 
   Profile regular;
   regular.path = base::FilePath("/data/Default");
