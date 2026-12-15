@@ -38,15 +38,10 @@ const BLACKSMITH_ALLOWED = {
   "release.yml": {
     "checks-macos": "blacksmith-6vcpu-macos-27",
     build: "blacksmith-12vcpu-macos-27",
-    sign: "blacksmith-6vcpu-macos-27",
-    dmg: "blacksmith-6vcpu-macos-27",
-    "port-sign": "blacksmith-6vcpu-macos-27",
-    "intel-port-sign": "blacksmith-6vcpu-macos-27",
     "intel-launch": "blacksmith-6vcpu-macos-27",
     "gpui-smoke": "blacksmith-6vcpu-macos-26",
     "gpui-update-smoke": "blacksmith-6vcpu-macos-26",
     "intel-build": "blacksmith-12vcpu-macos-27",
-    "intel-sign": "blacksmith-6vcpu-macos-27",
   },
 };
 

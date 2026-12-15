@@ -50,10 +50,14 @@ only_app() {
 [[ "$zip_bytes" =~ ^[1-9][0-9]*$ ]] || { echo "error: zip bytes is a positive whole number, got '$zip_bytes'" >&2; exit 2; }
 rm -f "$result"
 [ -f "$base_zip" ] || finish "failed no zip for build $from"
-ardia_ls_forget "$tree"
-rm -rf "$tree"
-mkdir -p "$tree"
-ditto -x -k "$base_zip" "$tree" 2>/dev/null || finish "failed build $from's zip doesn't unpack"
+if [ -f "$tree/.preunpacked" ] && [ -d "$tree" ]; then
+  rm -f "$tree/.preunpacked"
+else
+  ardia_ls_forget "$tree"
+  rm -rf "$tree"
+  mkdir -p "$tree"
+  ditto -x -k "$base_zip" "$tree" 2>/dev/null || finish "failed build $from's zip doesn't unpack"
+fi
 old_app="$(only_app "$tree")" || finish "failed build $from's zip doesn't hold exactly one app"
 old_kind="$(app_kind "$old_app")"
 new_kind="$(app_kind "$new_app")"
@@ -80,10 +84,12 @@ if ! "$sparkle/BinaryDelta" create ${format_args[@]+"${format_args[@]}"} "$old_a
   rm -f "$delta"
   finish "failed BinaryDelta create exited non-zero after $(took) ($(tail -c 300 "$work/$from.log" | tr '\n' ' '))"
 fi
-applied="$tree/applied.app"
-if ! "$sparkle/BinaryDelta" apply "$old_app" "$applied" "$delta" >>"$work/$from.log" 2>&1; then
-  rm -f "$delta"
-  finish "failed the delta doesn't apply to build $from ($(tail -c 300 "$work/$from.log" | tr '\n' ' '))"
+if [ "${APPCAST_DELTA_SKIP_APPLY:-0}" != 1 ] && [ "${APPCAST_DELTA_SKIP_APPLY_BUILD:-}" != "$from" ]; then
+  applied="$tree/applied.app"
+  if ! "$sparkle/BinaryDelta" apply "$old_app" "$applied" "$delta" >>"$work/$from.log" 2>&1; then
+    rm -f "$delta"
+    finish "failed the delta doesn't apply to build $from ($(tail -c 300 "$work/$from.log" | tr '\n' ' '))"
+  fi
 fi
 bytes="$(wc -c < "$delta" | tr -d ' ')"
 echo "    delta from build $from$kinds: $((bytes / 1048576)) MB, $((bytes * 100 / zip_bytes))% of the zip, in $(took)"

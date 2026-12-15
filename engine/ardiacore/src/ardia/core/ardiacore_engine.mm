@@ -1,6 +1,7 @@
 #import "ardia/core/public/ArdiaCore.h"
 
 #include <memory>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -31,8 +32,11 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_manager_observer.h"
 #include "chrome/browser/profiles/profile_metrics.h"
+#include "chrome/browser/profiles/profiles_state.h"
+#include "chrome/browser/sessions/session_restore.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/startup/startup_tab.h"
 #include "chrome/browser/webauthn/chrome_authenticator_request_delegate_mac.h"
 #include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "components/keep_alive_registry/keep_alive_registry.h"
@@ -50,6 +54,7 @@
 #include "ardia/core/ac_external_apps.h"
 #include "ardia/core/ac_hooks.h"
 #include "ardia/core/ac_host_visibility.h"
+#include "ardia/core/ac_launch_switches.h"
 #include "ardia/core/ac_lifetime.h"
 #include "ardia/core/ac_main_delegate.h"
 #include "ardia/core/ac_page_script.h"
@@ -130,12 +135,29 @@ void PrepareProfilePrefs(Profile* profile) {
   ApplyAutoPictureInPicture(profile);
 }
 
+void RestoreAppWindows(Profile* profile) {
+  if (!profile || !profile->IsRegularProfile() ||
+      ardiacore::BackgroundInstance() || ardiacore::TestInstance() ||
+      profiles::IsProfileLocked(profile->GetPath())) {
+    return;
+  }
+  static base::NoDestructor<std::set<base::FilePath>> restored;
+  if (!restored->insert(profile->GetPath()).second) {
+    return;
+  }
+  SessionRestore::RestoreSession(profile, nullptr,
+                                  SessionRestore::RESTORE_APPS, {});
+}
+
 class ProfilePrefsApplier : public ProfileManagerObserver {
  public:
   explicit ProfilePrefsApplier(ProfileManager* manager) {
     observation_.Observe(manager);
   }
-  void OnProfileAdded(Profile* profile) override { PrepareProfilePrefs(profile); }
+  void OnProfileAdded(Profile* profile) override {
+    PrepareProfilePrefs(profile);
+    RestoreAppWindows(profile);
+  }
   void OnProfileManagerDestroying() override { observation_.Reset(); }
 
  private:
@@ -164,6 +186,10 @@ namespace ardiacore {
 
 void OnEngineStarted() {
   StartApplyingProfilePrefs();
+  for (Profile* profile :
+       g_browser_process->profile_manager()->GetLoadedProfiles()) {
+    RestoreAppWindows(profile);
+  }
   ardia::StartTabHistoryCleaner();
   ardia::InstallCliTabInterceptors();
   InstallPermissionPrompts();

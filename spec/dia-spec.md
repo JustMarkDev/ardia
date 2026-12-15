@@ -281,7 +281,8 @@ Regular rows on the 37 pt pitch; the same for "+ New Tab" and ⌘T, and for the 
   1) over 0.10 s, opacity 1 → 0.
 - Ardia (`sidebar/ListMotion.tsx`): the same, for every top-level list entry (rows, splits, group blocks, the + row)
   and inside an expanded group, whose box grows or shrinks with its rows (a tab added as the group's last row: the box
-  takes its height at once and what is below the group slides instead); several closes at once fade together. The row
+  takes its height at once and what is below the group slides instead). Unlike Dia, a closed row leaves at once with
+  no fade, and the rows below slide up into its place (2026-12-16, #10230). The row
   just under a new one is clipped at the new row's bottom edge while it slides, which gives Dia's look over our
   translucent selected fill. Hover is checked again after every layout (react-native-macos patch, `RCTView.m`), so it
   follows the final layout during the slide. Collapsed groups, pins and moves between windows don't animate.
@@ -331,7 +332,7 @@ screen capture (frames 8–33 ms apart, most 17), so timings are ±1 frame. Edge
   every step, much quicker than Dia: ease-out cubic, 100 ms (two hides, rms 1.3 %; Dia's spring misses it by 10 %).
 - Showing from hidden without the peek (⌘S) isn't in the recording: ours mirrors the hide, ease-out cubic over 100 ms
   (#3586, 2026-12-09: it was the toolbar layout's 200 ms ease-in-out, so the same key took twice as long one way).
-- Ours (`ardia_theme::motion`: `PEEK_MS`, `ARC_DOCK_MS`; the legacy `dockMotion.test.mjs` holds
+- Ours (`ardia_theme::motion`: `PEEK_IN_MS`, `ARC_DOCK_MS`; the legacy `dockMotion.test.mjs` holds
   the traced points), behind `sidebarSlide`.
 
 #### Arc note: Clear above the unpinned tabs (Arc's bundle and a user's screenshot, 2026-10-16)

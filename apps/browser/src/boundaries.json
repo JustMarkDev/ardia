@@ -522,7 +522,10 @@
     {
       "id": "page-script-listener:wheel",
       "source": "page",
-      "guard": "Scroll direction from the deltas, and Command-scroll zoom spends native wheel credits"
+      "guard": "The Linux page script accepts only trusted wheel events for scroll direction. Command-scroll zoom spends native wheel credits.",
+      "checks": [
+        "crates/ardia-engine/tests/page_script.test.mjs#Linux ignores synthetic wheel input before a programmatic scroll"
+      ]
     },
     {
       "id": "page-script-listener-count:page_script.js",

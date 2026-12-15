@@ -28,10 +28,13 @@
 
 namespace content {
 class MediaSession;
+class RenderFrameHost;
 class WebContents;
 }
 
 namespace ardiacore {
+
+content::RenderFrameHost* LinuxReportedVideoFrame(content::WebContents* contents);
 
 class LinuxPageMedia : public content::WebContentsObserver,
                        public media_session::mojom::MediaSessionObserver,

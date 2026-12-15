@@ -2419,12 +2419,6 @@ fn other_page_tables(key: &TablesKey, build: impl FnOnce() -> DropTables) -> Dro
 }
 
 impl DropContext {
-    pub fn first_row(&self) -> Option<&TabId> {
-        self.order
-            .iter()
-            .find(|id| !matches!(self.pins.get(*id), Some(Some(pin)) if pin.is_tile()))
-    }
-
     pub fn new(c: &Chrome) -> Self {
         let key: TablesKey = (
             Arc::as_ptr(&c.state.tabs) as usize,

@@ -53,7 +53,7 @@ zip="$dist/Ardia-$version.zip"
 feed="$dist/appcast.xml"
 scope="${GPUI_SMOKE_SCOPE:-all}"
 case "$scope" in
-  carryover) zip="$dist/notarize.zip" ;;
+  carryover) [ -f "$dist/notarize.zip" ] && zip="$dist/notarize.zip" ;;
   updates | all) [ -f "$feed" ] || die "no $feed" ;;
   *) die "unknown GPUI_SMOKE_SCOPE $scope" ;;
 esac
@@ -124,10 +124,23 @@ for row in rows if which == "all" else rows[:1]:
 PICK
 }
 fetch_published() {
-  local as="$1" build="$2" url="$3" length="$4" signature="$5"
-  curl -fsSL --retry 3 -o "$work/$as.zip" "$url" || die "couldn't download $url"
-  [ "$(stat -f %z "$work/$as.zip")" = "$length" ] && "$work/ed25519" verify "$work/$as.zip" "$signature" "$(info "$new" SUPublicEDKey)" >/dev/null 2>&1 \
-    || die "build $build's zip doesn't match the appcast's length and EdDSA signature"
+  local as="$1" build="$2" url="$3" length="$4" signature="$5" cache_dir="${GPUI_SMOKE_ZIP_CACHE:-}" cached=""
+  if [ -n "$cache_dir" ] && [ -f "$cache_dir/build-$build.zip" ]; then
+    if [ "$(stat -f %z "$cache_dir/build-$build.zip")" = "$length" ] \
+      && "$work/ed25519" verify "$cache_dir/build-$build.zip" "$signature" "$(info "$new" SUPublicEDKey)" >/dev/null 2>&1; then
+      cp -c "$cache_dir/build-$build.zip" "$work/$as.zip" 2>/dev/null || cp "$cache_dir/build-$build.zip" "$work/$as.zip"
+      cached=1
+    fi
+  fi
+  if [ -z "$cached" ]; then
+    curl -fsSL --retry 3 -o "$work/$as.zip" "$url" || die "couldn't download $url"
+    [ "$(stat -f %z "$work/$as.zip")" = "$length" ] && "$work/ed25519" verify "$work/$as.zip" "$signature" "$(info "$new" SUPublicEDKey)" >/dev/null 2>&1 \
+      || die "build $build's zip doesn't match the appcast's length and EdDSA signature"
+    if [ -n "$cache_dir" ]; then
+      mkdir -p "$cache_dir"
+      cp "$work/$as.zip" "$cache_dir/build-$build.zip.tmp.$$" && mv -f "$cache_dir/build-$build.zip.tmp.$$" "$cache_dir/build-$build.zip"
+    fi
+  fi
   mkdir -p "$work/$as" && ditto -x -k "$work/$as.zip" "$work/$as"
   published_path="$(ls -d "$work/$as"/*.app | awk 'NR == 1')"
   [ -d "$published_path" ] || die "build $build's zip holds no app"
@@ -249,15 +262,45 @@ if [ "$new_kind" = gpui ]; then
     UPDATE_TEST_INSTALLED_NAME=Ardia.app step update-test.sh "$react_native" "$new" "$feed" "$version" || status=1
   fi
   if [ "$scope" = updates ]; then exit "$status"; fi
-  if [ "$previous_kind" = gpui ] && [ "$newest_stable_kind" = gpui ]; then
-    echo "      the newest $track$([ "$track" = stable ] || echo " and the newest stable") are GPUI builds: data also comes from the newest $track, $(info "$update_from" CFBundleShortVersionString)"
-    step carryover.sh "$update_from" "$new" --gpui-update || status=1
-  fi
-  if [ -n "$react_native" ]; then
-    step carryover.sh "$react_native" "$new" --gpui || status=1
-    step signed-carryover.sh "$react_native" "$new" || status=1
+  if [ "${GPUI_SMOKE_PLAN:-0}" = 1 ]; then
+    if [ "$previous_kind" = gpui ] && [ "$newest_stable_kind" = gpui ]; then
+      echo "      the newest $track$([ "$track" = stable ] || echo " and the newest stable") are GPUI builds: data also comes from the newest $track, $(info "$update_from" CFBundleShortVersionString)"
+      step carryover.sh "$update_from" "$new" --gpui-update || status=1
+    fi
+    if [ -n "$react_native" ]; then
+      step carryover.sh "$react_native" "$new" --gpui || status=1
+      step signed-carryover.sh "$react_native" "$new" || status=1
+    else
+      echo "INFO  no React Native build among the published stables, so no React Native data to carry over"
+    fi
   else
-    echo "INFO  no React Native build among the published stables, so no React Native data to carry over"
+    mkdir -p "$work/parallel-carry"
+    carry_pids=()
+    carry_logs=()
+    if [ "$previous_kind" = gpui ] && [ "$newest_stable_kind" = gpui ]; then
+      echo "      the newest $track$([ "$track" = stable ] || echo " and the newest stable") are GPUI builds: data also comes from the newest $track, $(info "$update_from" CFBundleShortVersionString)"
+      mkdir -p "$work/carry-gpui-update"
+      TMPDIR="$work/carry-gpui-update" "$here/carryover.sh" "$update_from" "$new" --gpui-update >"$work/parallel-carry/gpui-update.log" 2>&1 &
+      carry_pids+=("$!")
+      carry_logs+=("$work/parallel-carry/gpui-update.log")
+    fi
+    if [ -n "$react_native" ]; then
+      mkdir -p "$work/carry-gpui" "$work/carry-signed"
+      TMPDIR="$work/carry-gpui" "$here/carryover.sh" "$react_native" "$new" --gpui >"$work/parallel-carry/gpui.log" 2>&1 &
+      carry_pids+=("$!")
+      carry_logs+=("$work/parallel-carry/gpui.log")
+      TMPDIR="$work/carry-signed" "$here/signed-carryover.sh" "$react_native" "$new" >"$work/parallel-carry/signed.log" 2>&1 &
+      carry_pids+=("$!")
+      carry_logs+=("$work/parallel-carry/signed.log")
+    else
+      echo "INFO  no React Native build among the published stables, so no React Native data to carry over"
+    fi
+    for idx in "${!carry_pids[@]}"; do
+      rc=0
+      wait "${carry_pids[$idx]}" || rc=$?
+      cat "${carry_logs[$idx]}"
+      [ "$rc" = 0 ] || status=1
+    done
   fi
 else
   same_identity "$previous" "$new" "the way back to the React Native app"

@@ -117,15 +117,15 @@ process.exit(process.env.FAKE_PREMAIN_FAIL === "1" ? 1 : 0);
   const ok = runCheck();
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   const log = readFileSync(events, "utf8").trim().split("\n");
-  assert.deepEqual(log.slice(0, 7), [
+  assert.deepEqual(log.slice(0, 6), [
     `premain:${join(fixture, "Ardia.app")}`,
     "seed",
     `launch:${join(fixture, "Ardia.app")}:none:false`,
     "features:49152:macos:90:true",
-    "sleep:5",
     "quit:true",
     `codesign:--verify --deep --strict ${join(fixture, "Ardia.app")}`,
   ]);
+  assert.ok(!log.some((entry) => entry.startsWith("sleep:")));
   assert.deepEqual(log.slice(-2), [`lsregister:-u ${join(fixture, "Ardia.app")}`, `lsregister:-f ${installed}`]);
 
   writeFileSync(events, "");

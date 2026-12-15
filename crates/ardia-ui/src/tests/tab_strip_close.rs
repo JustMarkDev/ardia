@@ -24,10 +24,9 @@ fn title_and_close(
 }
 
 #[gpui::test]
-fn interrupted_close_keeps_the_strip_chip_in_place(cx: &mut TestAppContext) {
+fn interrupted_close_drops_the_sliding_strip_chip_at_once(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let browser = top_strip(cx);
-    let a = browser.active();
     let b = browser.new_tab(cx, "https://b.test/");
     let c = browser.new_tab(cx, "https://c.test/");
     let d = browser.new_tab(cx, "https://d.test/");
@@ -48,8 +47,6 @@ fn interrupted_close_keeps_the_strip_chip_in_place(cx: &mut TestAppContext) {
     browser.redraw(cx);
     motion_clock::advance(strip_motion::SLIDE / 2);
     browser.redraw(cx);
-    let origin = chip(cx, &a).left();
-    let moving = chip(cx, &c);
     let neighbor = chip(cx, &d);
     assert_eq!(browser.active(), c);
     strip_motion::with(&browser.window, |m| {
@@ -58,11 +55,16 @@ fn interrupted_close_keeps_the_strip_chip_in_place(cx: &mut TestAppContext) {
     browser.keys(cx, "cmd-w");
     browser.redraw(cx);
     assert_eq!(chip(cx, &d).left(), neighbor.left());
+    assert!(browser.bounds(cx, selector("strip-tab", &c)).is_none());
     strip_motion::with(&browser.window, |m| {
-        let ghost = m.ghosts.iter().find(|g| g.key == c.as_str()).expect("fade");
-        assert!((ghost.x - crate::scale::points(moving.left() - origin)).abs() <= 0.5);
-        assert!((ghost.width - crate::scale::points(moving.size.width)).abs() <= 0.5);
+        assert!(m.offset(d.as_str(), motion_clock::now()) > 1.0);
     });
+    motion_clock::advance(strip_motion::SLIDE);
+    browser.redraw(cx);
+    strip_motion::with(&browser.window, |m| {
+        assert!(!m.structural_running(motion_clock::now()));
+    });
+    assert!(chip(cx, &d).left() < neighbor.left());
 }
 
 #[gpui::test]

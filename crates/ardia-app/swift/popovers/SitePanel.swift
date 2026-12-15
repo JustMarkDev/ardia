@@ -210,6 +210,10 @@ enum PopoverContent {
       body.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -inset),
     ])
     controller.view = host
+    host.layoutSubtreeIfNeeded()
+    let size = NSSize(width: width, height: ceil(host.fittingSize.height))
+    host.setFrameSize(size)
+    controller.preferredContentSize = size
     return controller
   }
 }

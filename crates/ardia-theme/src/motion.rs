@@ -1,7 +1,7 @@
 use std::f64::consts::TAU;
 use std::time::Duration;
 
-pub const PEEK_MS: u64 = 150;
+pub const PEEK_IN_MS: u64 = 150;
 pub const ARC_DOCK_MS: u64 = 100;
 pub const HOVER_CARD_FADE_MS: u64 = 100;
 pub const HOVER_CARD_DELAY_MS: u64 = 800;
@@ -301,7 +301,7 @@ mod tests {
 
     #[test]
     fn ease_out_cubic_peek_lands_on_the_measured_frames() {
-        let at = |ms: f64| ease_out_cubic(ms / PEEK_MS as f64);
+        let at = |ms: f64| ease_out_cubic(ms / PEEK_IN_MS as f64);
         for (ms, expected) in [
             (17.0, 0.30),
             (33.0, 0.53),

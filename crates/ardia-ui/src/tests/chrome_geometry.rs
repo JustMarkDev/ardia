@@ -304,9 +304,8 @@ fn the_strip_and_sidebar_share_one_reveal_and_dock_motion() {
         PEEK_MOVE.0,
         "the strip dismisses on the sidebar's clock"
     );
-    let (_, curve) = PEEK_MOVE;
-    let samples: Vec<f32> = STEPS.iter().map(|&t| curve.apply(t)).collect();
-    assert!(strictly_rising(&samples), "{curve:?}: {samples:?}");
+    let samples: Vec<f32> = STEPS.iter().map(|&t| PEEK_MOVE.1.apply(t)).collect();
+    assert!(strictly_rising(&samples), "{:?}: {samples:?}", PEEK_MOVE.1);
     assert_eq!((samples[0], samples[4]), (0.0, 1.0));
     let dock: Vec<f32> = STEPS.iter().map(|&t| Curve::DockSlide.apply(t)).collect();
     assert!(strictly_rising(&dock), "{dock:?}");

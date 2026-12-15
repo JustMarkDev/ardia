@@ -18,6 +18,7 @@ mod swift {
         fn ardia_popover_show(json: *const c_char, context: *mut c_void, event: Event);
         fn ardia_popover_update(json: *const c_char);
         fn ardia_popover_close();
+        fn ardia_popover_downloads_size(json: *const c_char, width: *mut f64, height: *mut f64);
     }
 
     extern "C" fn event(context: *mut c_void, text: *const c_char) {
@@ -55,6 +56,12 @@ mod swift {
     pub fn close() {
         unsafe { ardia_popover_close() };
     }
+
+    pub fn downloads_size(json: &str) -> (f64, f64) {
+        let (mut width, mut height) = (0.0, 0.0);
+        unsafe { ardia_popover_downloads_size(c_text(json).as_ptr(), &mut width, &mut height) };
+        (width, height)
+    }
 }
 
 #[cfg(popover_shim)]
@@ -77,4 +84,14 @@ pub fn update(json: &str) {
 pub fn close() {
     #[cfg(popover_shim)]
     swift::close();
+}
+
+#[cfg(popover_shim)]
+pub fn downloads_panel_size(json: &str) -> Option<(f64, f64)> {
+    Some(swift::downloads_size(json))
+}
+
+#[cfg(not(popover_shim))]
+pub fn downloads_panel_size(_json: &str) -> Option<(f64, f64)> {
+    None
 }

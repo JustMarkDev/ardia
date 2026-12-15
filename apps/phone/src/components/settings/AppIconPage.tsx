@@ -33,7 +33,7 @@ export function useShownAppIconStyle(): [AppIconStyle, (style: AppIconStyle) => 
   const [picked, setPicked] = useState<AppIconStyle | null>(null);
   const styles = appIconStylesOffered(offered);
   const wanted = picked ?? styleOf(current);
-  return [styles.includes(wanted) ? wanted : (styles[0] ?? "paint"), setPicked, styles];
+  return [styles.includes(wanted) ? wanted : (styles[0] ?? "glass"), setPicked, styles];
 }
 
 export function AppIconPage() {
