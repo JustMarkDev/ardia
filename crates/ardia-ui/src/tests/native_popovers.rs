@@ -147,6 +147,29 @@ fn the_built_in_panels_stay_when_the_host_has_no_native_popovers(cx: &mut TestAp
     assert!(browser.bounds(cx, "site-controls").is_some());
 }
 
+#[gpui::test]
+fn the_native_site_controls_follow_the_interface_style(cx: &mut TestAppContext) {
+    use ardia_state::settings::SettingsPatch;
+
+    let available = crate::look::liquid_glass_available();
+    for (style, glass) in [("glass", true), ("classic", false)] {
+        let browser = Browser::open(cx);
+        browser.new_tab(cx, "https://example.com/");
+        browser.host.set_native_popovers(true);
+        crate::look::note_liquid_glass_available(true);
+        apply_settings_and_redraw(
+            &browser,
+            cx,
+            SettingsPatch::new().set("interfaceStyle", style),
+        );
+        toggle_site_controls(&browser, cx);
+        let all = shown(&browser);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0]["glass"], glass, "{style}");
+    }
+    crate::look::note_liquid_glass_available(available);
+}
+
 fn anchor_of(browser: &Browser) -> gpui::Bounds<gpui::Pixels> {
     let all = shown(browser);
     let anchor = &all[0]["anchor"];
