@@ -192,6 +192,7 @@ pub enum Msg {
     PickSuggestion(usize),
     Panel(crate::omnibox::PanelMsg),
     NewTabInGroup(GroupId),
+    NewGroupWithTabs(Vec<TabId>),
     ConfirmClose(bool),
     ToastAction {
         id: u64,

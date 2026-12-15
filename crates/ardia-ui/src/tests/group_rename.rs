@@ -250,3 +250,31 @@ fn new_group_from_a_tab_menu_groups_that_tab_and_opens_its_rename(cx: &mut TestA
     );
     rename_in_place(&browser, cx, &made, "Reading");
 }
+
+#[gpui::test]
+fn new_group_from_a_menu_whose_tab_closed_groups_nothing(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let a = browser.new_tab(cx, "https://a.example/");
+    let b = browser.new_tab(cx, "https://b.example/");
+    browser.settle_rows(cx);
+    assert_eq!(browser.active(), b);
+    let groups = browser.state().groups.len();
+    browser.host.hold_menus();
+    let row = tab_row(&browser, cx, &a);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
+    visual.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::none());
+    visual.run_until_parked();
+    browser.act(
+        cx,
+        Action::CloseTabs {
+            tabs: vec![a.clone()],
+            last_closes_window: false,
+        },
+    );
+    assert!(browser.host.resolve_menu(Some("newGroup".into())));
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(browser.state().groups.len(), groups);
+    assert_eq!(renaming(&browser, cx), None);
+}
