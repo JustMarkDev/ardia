@@ -69,6 +69,7 @@ impl AppCoordinator {
                     {
                         log::warn!("{tab}'s retired page didn't close: {problem}");
                     }
+                    self.schedule_memory_trim();
                 }
             }
         }

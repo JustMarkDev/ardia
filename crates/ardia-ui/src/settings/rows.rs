@@ -673,17 +673,17 @@ pub const MEMORY_SAVER: &[(&str, &str, &str)] = &[
     (
         "moderate",
         "Moderate",
-        "Sleeps tabs slowly. Profiles load on open.",
+        "Sleeps tabs slowly and unloads idle profiles after 1h.",
     ),
     (
         "balanced",
         "Balanced (recommended)",
-        "Sleeps idle tabs automatically. Profiles load on open.",
+        "Sleeps idle tabs automatically and unloads idle profiles after 15m.",
     ),
     (
         "maximum",
         "Maximum",
-        "Sleeps tabs aggressively and unloads idle profiles after 15m.",
+        "Sleeps tabs aggressively and unloads idle profiles after 5m.",
     ),
 ];
 pub const BATTERY_SAVER: &[(&str, &str, &str)] = &[

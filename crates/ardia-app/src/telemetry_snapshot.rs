@@ -473,7 +473,7 @@ mod tests {
         assert_eq!(props["setting_glassTintAmount"], "0.8");
         assert_eq!(props["setting_pageFrame"], props["default_pageFrame"]);
         assert_eq!(props["setting_tabCornerRadius"], "null");
-        assert_eq!(props["setting_unloadProfilesAfter"], "never");
+        assert_eq!(props["setting_unloadProfilesAfter"], "15m");
         assert_eq!(props["setting_interfaceScale"], "100");
         assert_eq!(props["setting_commandBarStart_limit"], "8");
         assert_eq!(props["custom_shortcuts"], "0");
