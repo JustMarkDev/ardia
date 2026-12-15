@@ -146,6 +146,27 @@ impl Tx<'_> {
         Ok(())
     }
 
+    pub(super) fn dissolve_lone_groups(&mut self, candidates: &[GroupId]) {
+        let snapshot = Arc::clone(&self.s.groups);
+        let lone: Vec<&GroupId> = candidates
+            .iter()
+            .filter(|id| {
+                snapshot
+                    .get(*id)
+                    .is_some_and(|g| g.dissolves_when_alone() && g.tab_ids.len() < 2)
+            })
+            .collect();
+        if lone.is_empty() {
+            return;
+        }
+        let mut next = (*snapshot).clone();
+        for id in lone {
+            next.shift_remove(id);
+        }
+        groups::reparent(&mut next, &snapshot);
+        self.set_groups(next);
+    }
+
     pub(super) fn with_mirrors_unpinned(&mut self, before: &BrowserState, group: &GroupId) {
         let mirrors = unpinned_mirrors(before, self.s, group);
         if mirrors.is_empty() {

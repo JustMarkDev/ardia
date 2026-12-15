@@ -42,6 +42,12 @@ impl Tx<'_> {
         let prev = self.s.clone();
         self.move_group_here(group, before, pinned, parent)?;
         self.with_mirrors_unpinned(&prev, group);
+        if self.s.groups.get(group).is_some_and(|g| !g.pinned) {
+            let tree: Vec<GroupId> = std::iter::once(group.clone())
+                .chain(groups::descendants(&self.s.groups, group.as_str()))
+                .collect();
+            self.dissolve_lone_groups(&tree);
+        }
         Ok(())
     }
 
