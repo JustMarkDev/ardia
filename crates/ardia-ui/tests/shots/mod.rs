@@ -506,6 +506,10 @@ pub fn main() {
             "classic-strip-peek",
             edge_reveal::film_the_classic_strip_peeking_from_the_top_edge,
         ),
+        (
+            "middle-click-autoscroll-settings",
+            settings::shoot_middle_click_autoscroll_in_settings,
+        ),
     ];
     if let Ok(only) = std::env::var("ARDIA_SHOT_ONLY") {
         for &(name, film) in films {

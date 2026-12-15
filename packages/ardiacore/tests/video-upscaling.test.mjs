@@ -75,6 +75,21 @@ test("unplugging pauses upscaling on the next update and plugging back in resume
 
 test("power source changes recompute the gate and the diagnostic reports the same source", () => {
   assert.match(source, /state\.enabled && !OnBattery\(\) && !LowPower\(\)/);
-  assert.match(source, /notify_register_dispatch\(\s*kIOPSNotifyAnyPowerSource,[^;]+dispatch_get_main_queue\(\)[^}]+VideoUpscalingInputsChanged\(\);/);
+  assert.match(source, /notify_register_dispatch\(\s*kIOPSNotifyAnyPowerSource,[^;]+dispatch_get_main_queue\(\),\s*\^\(int\)\s*\{[^]*?State\(\)\.on_battery = ReadBatteryPower\(\);\s*VideoUpscalingInputsChanged\(\);/);
   assert.match(source, /@"onBattery"\s*:\s*@\(OnBattery\(\)\)/);
+});
+
+test("engine shutdown and session end stop the power source and window callbacks", () => {
+  const stop = source.match(/void StopVideoUpscaling\(\) \{[^]+?\n}/)?.[0] ?? "";
+  assert.match(source, /State\(\)\.power_source_token = token;/);
+  assert.match(source, /\[State\(\)\.observers addObject:\[center addObserverForName:/);
+  assert.match(stop, /state\.stopped = true;/);
+  assert.match(stop, /notify_cancel\(\*state\.power_source_token\);/);
+  assert.match(stop, /removeObserver:observer\]/);
+  assert.match(source, /void Update\(\) \{[^}]+if \(state\.stopped\) \{\s*return;/);
+  assert.match(source, /if \(State\(\)\.stopped \|\| State\(\)\.update_posted\) \{\s*return;/);
+  assert.match(source, /\^\(int\) \{\s*if \(State\(\)\.stopped\) \{\s*return;/);
+  assert.match(source, /void StartVideoUpscaling\(\) \{\s*if \(State\(\)\.stopped\) \{\s*return;/);
+  assert.match(bridge, /void OnEngineShuttingDown\(\) \{\s*StopVideoUpscaling\(\);/);
+  assert.match(bridge, /void OnSessionEnding\(\) \{\s*StopVideoUpscaling\(\);/);
 });

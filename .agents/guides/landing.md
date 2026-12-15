@@ -28,6 +28,10 @@ a Mac, keeps a hold list, or polls GitHub to see whether a PR can go in. The ori
      green only once the gate wrote success on it;
    - a PR that changes UI files shows it: its description embeds or links a before/after video, or before and after
      screenshots. No label waives it. See [Visual proof](#visual-proof) below;
+   - a PR that adds or moves visible desktop UI chrome (`div`/`svg`/`img`, `Icon::`, pill/border/shadow shapes) or
+     Settings controls/rows in `crates/ardia-ui/src/` or `crates/ardia-theme/src/` (`.github/land/ui-surface.cjs`)
+     carries the owner `ui-approved` label regardless of `bug` labels or external PR scope. Pure bug fixes, color/layout
+     tweaks, cross-file helper refactors with net zero additions, and pure removals/reverts pass without `ui-approved`;
    - Vouch labelled the author `vouch:trusted`;
    - Greptile's `Greptile Review` check passed on the head (or the PR has `greptile-waived`);
    - the PR carries `land`, has no `hold` label and isn't a draft;
@@ -62,6 +66,10 @@ or calls a script other than its reviewed entry point.
 - `hold`: overrides `land`. The Land gate fails while it's on. Take it off and the PR lands as soon as it's green.
 - `greptile-waived`: land without a passing Greptile review of the head. Use it only when Greptile skipped, failed to
   run or is down.
+- `ui-approved`: owner signed off on new or moved visible desktop UI chrome or Settings controls flagged by
+  `.github/land/ui-surface.cjs`. Agents never add `ui-approved` on their own without explicit owner approval in chat
+  after reviewing before/after visual proof. Run `node .github/land/ui-surface.cjs --diff origin/main...HEAD` locally
+  to check a branch.
 - Visual proof has no waiver. A PR that changes UI files lands only with before/after media in its description, even
   when the change shows nothing new on screen: then the before/after proves the affected surface looks the same. A
   stale `visual-proof-waived` label does nothing.

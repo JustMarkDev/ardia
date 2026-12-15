@@ -143,6 +143,7 @@
   "shortcuts.cmdClickCreatesTabGroup": ["command click", "cmd click", "control click", "ctrl click", "tab group", "auto group", "automatic grouping", "group tabs", "nested tabs", "background tab"],
   "shortcuts.optShiftClickOpensInGroup": ["option shift click", "split"],
   "shortcuts.mouseGestures": ["mouse gesture", "gestures", "right click drag", "right drag", "draw", "edge", "vivaldi", "opera"],
+  "shortcuts.middleClickAutoscroll": ["autoscroll", "auto scroll", "middle click", "middle button", "wheel click", "pan", "panning", "windows", "linux", "firefox"],
   "advanced.showFullUrl": ["address", "url", "https"],
   "advanced.commandScrollZoom": ["scroll wheel", "mouse wheel", "command scroll", "cmd scroll", "ctrl scroll", "mouse zoom", "wheel zoom", "accidental zoom", "page zoom", "pinch", "bettermouse"],
   "advanced.chromeSettings": ["chrome://settings", "font", "font size", "fonts", "accessibility", "languages", "chrome settings"],

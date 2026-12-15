@@ -22,6 +22,7 @@
 #include "components/find_in_page/find_tab_helper.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/zoom/zoom_controller.h"
+#include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
@@ -37,8 +38,78 @@
 #include "third_party/blink/public/mojom/input/input_event_result.mojom-shared.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/events/keycodes/keyboard_codes.h"
+#include "ui/gfx/geometry/size.h"
+#include "url/origin.h"
 
 namespace ardia::desktop {
+
+namespace {
+
+bool HasMediaSessionVideo(const media_session::mojom::MediaSessionInfo& info) {
+  if (!info.audio_video_states) {
+    return false;
+  }
+  return std::ranges::any_of(*info.audio_video_states, [](auto state) {
+    return state == media_session::mojom::MediaAudioVideoState::kAudioVideo ||
+           state == media_session::mojom::MediaAudioVideoState::kVideoOnly;
+  });
+}
+
+std::optional<desktop_media::DesktopMediaSessionAction> MapMediaSessionAction(
+    media_session::mojom::MediaSessionAction action) {
+  using Source = media_session::mojom::MediaSessionAction;
+  using Target = desktop_media::DesktopMediaSessionAction;
+  switch (action) {
+    case Source::kPlay:
+      return Target::kPlay;
+    case Source::kPause:
+      return Target::kPause;
+    case Source::kPreviousTrack:
+      return Target::kPreviousTrack;
+    case Source::kNextTrack:
+      return Target::kNextTrack;
+    case Source::kSeekBackward:
+      return Target::kSeekBackward;
+    case Source::kSeekForward:
+      return Target::kSeekForward;
+    case Source::kSkipAd:
+      return Target::kSkipAd;
+    case Source::kStop:
+      return Target::kStop;
+    case Source::kSeekTo:
+      return Target::kSeekTo;
+    case Source::kEnterPictureInPicture:
+      return Target::kEnterPictureInPicture;
+    case Source::kExitPictureInPicture:
+      return Target::kExitPictureInPicture;
+    case Source::kToggleMicrophone:
+      return Target::kToggleMicrophone;
+    case Source::kToggleCamera:
+      return Target::kToggleCamera;
+    case Source::kHangUp:
+      return Target::kHangUp;
+    case Source::kPreviousSlide:
+      return Target::kPreviousSlide;
+    case Source::kNextSlide:
+      return Target::kNextSlide;
+    case Source::kEnterAutoPictureInPicture:
+      return Target::kEnterAutoPictureInPicture;
+    default:
+      return std::nullopt;
+  }
+}
+
+std::string PrimaryFrameOrigin(content::WebContents* contents) {
+  content::RenderFrameHost* frame =
+      contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!frame) {
+    return std::string();
+  }
+  const url::Origin origin = frame->GetLastCommittedOrigin();
+  return origin.opaque() ? std::string() : origin.Serialize();
+}
+
+}
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(DesktopTabObserver);
 
@@ -53,6 +124,7 @@ DesktopTabObserver::DesktopTabObserver(
       discarded_(contents->WasDiscarded()) {}
 
 DesktopTabObserver::~DesktopTabObserver() {
+  media_session_receiver_.reset();
   StopWatchingKeys();
   if (auto* popups = LivePopups()) {
     popups->manager()->RemoveObserver(this);
@@ -78,11 +150,18 @@ DesktopTabObserver* DesktopTabObserver::Attach(
     CreateForWebContents(contents, std::move(key), std::move(delegate));
     observer = FromWebContents(contents);
   } else {
+    const bool key_changed = observer->key_ != key;
     observer->key_ = std::move(key);
     observer->delegate_ = std::move(delegate);
+    if (key_changed) {
+      observer->last_now_playing_.reset();
+    }
   }
   if (observer) {
     observer->ObserveHelpers();
+    if (observer->media_session_sample_.active) {
+      observer->UpdateNowPlaying();
+    }
     TrackDesktopAutofillFocus(contents);
     if (observer->delegate_.watch_escape_shortcut) {
       observer->WatchKeys();
@@ -297,6 +376,176 @@ void DesktopTabObserver::ObserveHelpers() {
                               base::Unretained(this)));
     }
   }
+  ObserveMediaSession(content::MediaSession::GetIfExists(contents));
+}
+
+void DesktopTabObserver::ObserveMediaSession(content::MediaSession* session) {
+  if (!session || media_session_receiver_.is_bound()) {
+    return;
+  }
+  session->AddObserver(media_session_receiver_.BindNewPipeAndPassRemote());
+}
+
+void DesktopTabObserver::MediaSessionCreated(content::MediaSession* session) {
+  ObserveMediaSession(session);
+}
+
+void DesktopTabObserver::MediaSessionInfoChanged(
+    media_session::mojom::MediaSessionInfoPtr info) {
+  if (!info) {
+    return;
+  }
+  media_session_sample_.active =
+      info->state !=
+      media_session::mojom::MediaSessionInfo::SessionState::kInactive;
+  media_session_sample_.playing =
+      info->playback_state ==
+      media_session::mojom::MediaPlaybackState::kPlaying;
+  media_session_sample_.controllable = info->is_controllable;
+  media_session_sample_.has_video = HasMediaSessionVideo(*info);
+  UpdateNowPlaying();
+}
+
+void DesktopTabObserver::MediaSessionMetadataChanged(
+    const std::optional<media_session::MediaMetadata>& metadata) {
+  media_session_sample_.title =
+      metadata ? base::UTF16ToUTF8(metadata->title) : std::string();
+  media_session_sample_.artist =
+      metadata ? base::UTF16ToUTF8(metadata->artist) : std::string();
+  media_session_sample_.album =
+      metadata ? base::UTF16ToUTF8(metadata->album) : std::string();
+  UpdateNowPlaying();
+}
+
+void DesktopTabObserver::MediaSessionActionsChanged(
+    const std::vector<media_session::mojom::MediaSessionAction>& actions) {
+  media_session_sample_.actions.clear();
+  media_session_sample_.actions.reserve(actions.size());
+  for (const media_session::mojom::MediaSessionAction action : actions) {
+    if (const std::optional<desktop_media::DesktopMediaSessionAction> mapped =
+            MapMediaSessionAction(action)) {
+      media_session_sample_.actions.push_back(*mapped);
+    }
+  }
+  UpdateNowPlaying();
+}
+
+void DesktopTabObserver::MediaSessionImagesChanged(
+    const base::flat_map<media_session::mojom::MediaSessionImageType,
+                         std::vector<media_session::MediaImage>>& images) {
+  media_session_sample_.artwork.reset();
+  const auto artwork =
+      images.find(media_session::mojom::MediaSessionImageType::kArtwork);
+  if (artwork != images.end()) {
+    std::vector<desktop_media::DesktopArtworkCandidate> candidates;
+    candidates.reserve(artwork->second.size());
+    for (const media_session::MediaImage& image : artwork->second) {
+      if (!image.src.is_valid()) {
+        continue;
+      }
+      int64_t best_area = 0;
+      for (const gfx::Size& size : image.sizes) {
+        if (size.width() > 0 && size.height() > 0) {
+          const int64_t area =
+              static_cast<int64_t>(size.width()) * size.height();
+          if (area > best_area) {
+            best_area = area;
+          }
+        }
+      }
+      candidates.push_back({image.src.spec(), best_area});
+    }
+    media_session_sample_.artwork =
+        desktop_media::PickBestArtworkUrl(candidates);
+  }
+  UpdateNowPlaying();
+}
+
+void DesktopTabObserver::MediaSessionPositionChanged(
+    const std::optional<media_session::MediaPosition>& position) {
+  media_position_ = position;
+  UpdateNowPlaying();
+}
+
+void DesktopTabObserver::UpdateNowPlaying() {
+  if (media_position_) {
+    media_session_sample_.position =
+        media_position_->GetPositionAtTime(base::TimeTicks::Now())
+            .InSecondsF();
+    const base::TimeDelta duration = media_position_->duration();
+    media_session_sample_.duration =
+        duration.is_max() || duration.is_zero()
+            ? std::nullopt
+            : std::optional<double>(duration.InSecondsF());
+    media_session_sample_.playback_rate = media_position_->playback_rate();
+  } else {
+    media_session_sample_.position.reset();
+    media_session_sample_.duration.reset();
+    media_session_sample_.playback_rate = 1.0;
+  }
+  media_session_sample_.now_ms =
+      base::Time::Now().InMillisecondsFSinceUnixEpoch();
+  const std::optional<desktop_media::DesktopNowPlaying> next =
+      desktop_media::BuildDesktopNowPlaying(media_session_sample_);
+  if (desktop_media::SameDesktopNowPlaying(last_now_playing_, next)) {
+    return;
+  }
+  if (key_.empty() || !delegate_.send) {
+    return;
+  }
+  last_now_playing_ = next;
+  EmitNowPlaying(next);
+}
+
+void DesktopTabObserver::EmitNowPlaying(
+    const std::optional<desktop_media::DesktopNowPlaying>& state) {
+  if (key_.empty() || !delegate_.send) {
+    return;
+  }
+  std::string json;
+  if (!state) {
+    json = "null";
+  } else {
+    base::ListValue actions;
+    for (const std::string& action : state->actions) {
+      actions.Append(action);
+    }
+    base::DictValue payload;
+    payload.Set("title", state->title);
+    payload.Set("artist", state->artist);
+    payload.Set("album", state->album);
+    payload.Set("artwork", state->artwork ? base::Value(*state->artwork)
+                                          : base::Value());
+    payload.Set("playbackState", state->playback_state);
+    payload.Set("position", state->position);
+    payload.Set("duration", state->duration ? base::Value(*state->duration)
+                                            : base::Value());
+    payload.Set("playbackRate", state->playback_rate);
+    payload.Set("timestamp", state->timestamp);
+    payload.Set("hasVideo", state->has_video);
+    payload.Set("actions", std::move(actions));
+    payload.Set("controllable", state->controllable);
+    json = SerializeJson(payload);
+  }
+  base::DictValue event;
+  event.Set("event", "pageMessage");
+  event.Set("key", key_);
+  event.Set("kind", "nowPlaying");
+  event.Set("json", std::move(json));
+  event.Set("frame", "");
+  event.Set("main", true);
+  event.Set("origin", PrimaryFrameOrigin(web_contents()));
+  delegate_.send.Run("bridge", std::move(event));
+}
+
+void DesktopTabObserver::ClearMediaSession() {
+  media_session_sample_ = {};
+  media_position_.reset();
+  if (!last_now_playing_) {
+    return;
+  }
+  last_now_playing_.reset();
+  EmitNowPlaying(std::nullopt);
 }
 
 blocked_content::PopupBlockerTabHelper* DesktopTabObserver::LivePopups() {
@@ -524,12 +773,14 @@ void DesktopTabObserver::PrimaryMainFrameRenderProcessGone(
       status == base::TERMINATION_STATUS_STILL_RUNNING) {
     return;
   }
+  ClearMediaSession();
   base::DictValue data;
   data.Set("status", static_cast<int>(status));
   Send("crashed", std::move(data));
 }
 
 void DesktopTabObserver::WasDiscarded() {
+  ClearMediaSession();
   discarded_ = true;
   base::DictValue data;
   data.Set("url", web_contents()->GetVisibleURL().spec());
@@ -553,6 +804,10 @@ void DesktopTabObserver::DidToggleFullscreenModeForTab(bool entered_fullscreen,
 }
 
 void DesktopTabObserver::WebContentsDestroyed() {
+  media_session_receiver_.reset();
+  media_session_sample_ = {};
+  media_position_.reset();
+  last_now_playing_.reset();
   StopWatchingKeys();
   audible_subscription_ = {};
   favicon_observation_.Reset();

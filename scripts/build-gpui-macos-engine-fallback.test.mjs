@@ -259,6 +259,73 @@ for (const [script, vendorVar, lockVar] of [
   });
 }
 
+function hstsMirrorTree(t, mirrorBody) {
+  const work = mkdtempSync(join(tmpdir(), "hsts-mirror-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const script = join(root, "crates/ardia-app/resources/hsts-preload.sh");
+  const source = readFileSync(script, "utf8");
+  const pin = source.match(/^HSTS_SHA256="([0-9a-f]{64})"$/m)[1];
+  const tag = source.match(/^CHROMIUM_TAG="([^"]+)"$/m)[1];
+  const calls = join(work, "calls");
+  const body = join(work, "mirror.json");
+  writeFileSync(body, mirrorBody);
+  writeTool(
+    join(work, "bin/curl"),
+    `printf '%s\\n' "$*" >> ${JSON.stringify(calls)}
+out=; url=
+while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; *) url=$1; shift ;; esac; done
+case "$url" in
+  *chromium.googlesource.com*) echo "curl: (56) The requested URL returned error: 503" >&2; exit 56 ;;
+  *raw.githubusercontent.com*) cp ${JSON.stringify(body)} "$out" ;;
+  *) exit 6 ;;
+esac`,
+  );
+  writeTool(
+    join(work, "bin/shasum"),
+    `if [ "$3" = -c ]; then
+  read -r hash path
+  if [ "$hash" = ${pin} ] && grep -q ardia-test-pinned-bytes "$path"; then echo "$path: OK"; exit 0; fi
+  echo "$path: FAILED"; exit 1
+fi
+echo "0000000000000000000000000000000000000000000000000000000000000000  $3"`,
+  );
+  const vendor = join(work, "vendor");
+  mkdirSync(vendor, { recursive: true });
+  const run = () =>
+    spawnSync("bash", [script], {
+      cwd: work,
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${join(work, "bin")}:${process.env.PATH}`, HSTS_VENDOR_DIR: vendor, HSTS_LOCKED: "1" },
+    });
+  return { run, vendor, tag, calls: () => readFileSync(calls, "utf8").trim().split("\n") };
+}
+
+test("hsts-preload.sh takes the pinned list from GitHub's Chromium mirror at the same tag when googlesource fails", (t) => {
+  const pinned = JSON.stringify({ entries: [{ name: "ardia-test-pinned-bytes.example", mode: "force-https", include_subdomains: true }] });
+  const { run, vendor, tag, calls } = hstsMirrorTree(t, pinned);
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  const urls = calls().map((line) => line.split(" ").at(-1));
+  assert.equal(urls.length, 2, urls.join("\n"));
+  assert.ok(urls[0].startsWith(`https://chromium.googlesource.com/chromium/src/+/refs/tags/${tag}/`), urls[0]);
+  assert.equal(urls[1], `https://raw.githubusercontent.com/chromium/chromium/${tag}/net/http/transport_security_state_static.json`);
+  assert.ok(readFileSync(join(vendor, "hosts/subdomains.hosts")).length > 0);
+  assert.equal(readFileSync(join(vendor, `transport_security_state_static.${tag}.json`), "utf8"), pinned);
+});
+
+test("hsts-preload.sh refuses a mirror's bytes that miss the pin, so a fallback never weakens verification", (t) => {
+  const { run, vendor, tag } = hstsMirrorTree(t, JSON.stringify({ entries: [{ name: "tampered.example", mode: "force-https" }] }));
+  const result = run();
+  assert.notEqual(result.status, 0, result.stdout);
+  assert.match(result.stderr, /curl: \(56\) The requested URL returned error: 503/);
+  assert.match(result.stderr, /raw\.githubusercontent\.com\S+ doesn't match the pinned SHA-256/);
+  assert.match(result.stderr, new RegExp(`no source served Chromium's HSTS preload list at ${tag.replaceAll(".", "\\.")} matching its pinned SHA-256`));
+  assert.throws(() => readFileSync(join(vendor, "hosts/subdomains.hosts")));
+  assert.throws(() => readFileSync(join(vendor, `transport_security_state_static.${tag}.json`)));
+  assert.throws(() => readFileSync(join(vendor, `transport_security_state_static.${tag}.json.part`)));
+  assert.throws(() => readFileSync(join(vendor, `transport_security_state_static.${tag}.json.download`)));
+});
+
 test("every release path that lets the bundler pick the engine runs it strict, so a release never bundles a cached engine", () => {
   const callers = [
     ["scripts/release.sh", /ARDIA_STRICT_ENGINE=1 "\$gpui_tree\/scripts\/build-gpui-macos\.sh" --release --print-framework/],

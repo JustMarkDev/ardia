@@ -273,3 +273,47 @@ pub(super) fn shoot_the_theme_editor_hex_field_in_settings() {
         );
     }
 }
+
+pub(super) fn shoot_middle_click_autoscroll_in_settings() {
+    for appearance in ["light", "dark"] {
+        let mut shot = Shot::settings(
+            Pane::Shortcuts,
+            SettingsPatch::new().set("appearance", appearance),
+            |_| {},
+        );
+        shot.cx
+            .update_window(shot.handle, |root, _, cx| {
+                let view = root
+                    .downcast::<ardia_ui::settings::SettingsWindowView>()
+                    .expect("the settings view");
+                view.update(cx, |view, cx| {
+                    view.search_for("autoscroll", cx);
+                    view.preview_selected(cx);
+                });
+            })
+            .expect("the window is open");
+        shot.settle();
+        let (top, height) = reveal(&mut shot, "setting:shortcuts.middleClickAutoscroll");
+        let (top, height) = (0, top + height);
+        shot.save(
+            &format!("middle-click-autoscroll-off-{appearance}"),
+            top,
+            height,
+        );
+        let at = bounds_of(&mut shot, "toggle:middleClickAutoscroll").center();
+        click(&mut shot, at, 1);
+        shot.settle();
+        assert!(
+            shot.host
+                .store()
+                .snapshot()
+                .settings
+                .middle_click_autoscroll
+        );
+        shot.save(
+            &format!("middle-click-autoscroll-on-{appearance}"),
+            top,
+            height,
+        );
+    }
+}

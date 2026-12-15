@@ -1210,11 +1210,7 @@ impl AppCoordinator {
             EngineEvent::DevToolsChanged { tab, open, .. } => {
                 if let Some(state_tab) = self.state_tab(tab) {
                     let window = self.window_of(&state_tab);
-                    self.bridge
-                        .lock()
-                        .runtime_mut(&state_tab)
-                        .engine
-                        .devtools_open = open;
+                    self.devtools_changed(&state_tab, open);
                     self.forget_devtools_view(tab);
                     if let Some(window) = window {
                         self.touch(window);

@@ -225,6 +225,7 @@ pub enum HostCommand {
     },
     StopFinding(TabId),
     ToggleDevTools(TabId),
+    DevToolsTool(TabId, DevToolsTool),
     ShowDevToolsPanel(TabId, DevToolsPanel),
     EnterPip(TabId),
     ToggleMediaPip(TabId),
@@ -1693,6 +1694,13 @@ pub struct OfficialPlugin {
     pub version: Option<String>,
     pub update: Option<String>,
     pub example: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DevToolsTool {
+    Console,
+    Network,
+    Inspect,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

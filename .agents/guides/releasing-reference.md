@@ -99,7 +99,7 @@ every copy on Stable sees only stable items. A copy on Nightly allows `nightly` 
   `PUBLISH_FEED_FROM=<that tag>` says the older feed really is the newest. When none of the newest
   `FEED_SEARCH_LIMIT` (40) stables carries it, it stops unless `PUBLISH_NEW_FEED=1`. `symbolicate-crash.sh` searches both
   architectures' UUID sidecars. In the Release workflow `intel-build`/`intel-sign` run beside `build`/`sign` and
-  `intel-publish` after `publish`; a commit without a `mac-x64` engine ships for Apple Silicon only, and an Intel
+  `intel-publish` adds Intel assets after `publish` creates the release. A commit without a `mac-x64` engine ships for Apple Silicon only, and an Intel
   failure never blocks it. The launch check runs the Intel app under Rosetta 2 on the Apple Silicon runner, or, without
   Rosetta, checks the executable's `x86_64` slice instead (`SKIP` in the log).
 - **Proof.** `.claude/skills/release/scripts/channel-test.sh dist/<stable>/export/Ardia.app` runs that build's own
@@ -294,14 +294,14 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
    `pnpm -C apps/site run deploy` builds `apps/site` with `SITE_URL=https://ardia.dev` and ships it
    (`infra/site/hexclave.deploy.ts`). For a stable, run `.claude/skills/release/scripts/site-version.mjs <version>`
    first so the download buttons and the README point at the new DMG. A stable with an Intel build gets its
-   `Ardia-<version>-x86_64.dmg` from the Release workflow's `intel-publish` job, after `publish`: run
+   `Ardia-<version>-x86_64.dmg` from the Release workflow's `intel-publish` job. Run
    `site-version.mjs` once that job has finished, or again if it ran earlier, or the Intel download stays on the
    previous version. The owner has authorized releases to go all the way
    through, so an agent cutting a release deploys too; a site deploy outside a release needs the owner's OK.
 
-Before publishing, the smoke test must pass: `.claude/skills/release/scripts/gpui-smoke.sh dist/<version> <version>`,
-which CI's `gpui-update-smoke` job runs on every Release run (the `release` skill runs the whole flow; The GPUI app as
-the Mac app, below). It checks the update itself against the newest published build of the release's channel: the
+Before publishing, `.claude/skills/release/scripts/gpui-smoke.sh dist/<version> <version>` must pass.
+CI splits the checks across `gpui-smoke` and `gpui-update-smoke`. The `release` skill runs the whole flow.
+The script checks the update against the newest published build of the release's channel. It verifies the
 appcast item's channel, the identity Sparkle, the keychain and TCC compare (bundle id, feed, key, the previous build's
 designated requirement, every entitlement, a higher build number), the published zip's EdDSA signature, Sparkle
 actually updating a copy of the previous build (`update-test.sh`), the delta or the whole zip (`delta-test.sh`) and the
@@ -387,43 +387,43 @@ the engine if `engine/` changed (below).
   latest stable release's tag (`gh release view`), which catches the order `publish.sh` checks even when there's no feed. Both lookups tell GitHub's "release not
   found" from a failed request, and a failed one stops the job instead of passing for "not published". So a dry run on a commit catches
   whatever would stop the real run on it.
-- **checks**: `pnpm typecheck`, `pnpm test`, `pnpm shaders:check`.
-- **build**, on Blacksmith's `blacksmith-12vcpu-macos-27` runner (Xcode 27.1, the same build as here), with no secrets: fetches the engine for
-  this exact `engine/` tree (`fetch-engine.sh`), installs (pnpm, Pods), runs
-  `scripts/release.sh <version> --phase build` (the archive, signed ad hoc, and the official plugins pinned in
-  `apps/browser/official-plugins.json`, fetched and SHA-256 checked by `scripts/release/official-plugins.py bundle`)
-  and uploads them as one tar. Caches: pnpm, Pods with Hermes, uBO, the engine and Xcode's
-  compilation cache (per Xcode build and month).
-- **sign** installs nothing and restores no cache, so no dependency code runs next to the keys. A dry run's sign step runs the preflight as `--mode dry-run` (`RELEASE_PREFLIGHT_MODE`), not as a local
-  candidate, so a feed it can't read fails it there too. The step no
-  longer probes the feed with `curl -I`: `RELEASE_FEED_MAY_BE_MISSING=1` lets only a 404 mean there's no feed yet, so a
-  network error fails instead of building the appcast from nothing. It
-  treats the build as untrusted: `.github/release/unpack-build.py` unpacks it into a new directory outside the checkout
-  only if every member is the archive, `provenance.txt` or a file or folder under `plugins/<name>/` (no symlinks there;
-  `plugins/cli/plugin.json` must be there), with no absolute or `..` path, hard link, device or path through a symlink,
-  and every symlink resolving inside its own app or dSYM bundle;
-  the app's bundle id, executable and version must be `com.ardia.browser`, `Ardia` and the input version.
-  `release.sh --phase sign` reads it from there (`RELEASE_BUILD_INPUT`) into a `dist` it creates fresh, and the export
-  takes the expected bundle id as an argument instead of reading it from the build. It takes Sparkle's tools from Sparkle's own 2.9.6 release (SHA-256 pinned; `SPARKLE_BIN`), sets up
-  signing (`.github/release/signing.sh setup`: a temporary keychain with the Developer ID identity, the provisioning
-  profile, the notary and Sparkle key files in `$RUNNER_TEMP/release-signing`; it reads `MACOS_CERTIFICATE_P12`,
-  `MACOS_CERTIFICATE_PASSWORD`, `MACOS_PROVISIONING_PROFILE`, `SPARKLE_ED_PRIVATE_KEY` and, when all three are set,
-  `NOTARY_KEY_P8`, `NOTARY_KEY_ID`, `NOTARY_ISSUER`, and exports only the files' paths to `$GITHUB_ENV`:
-  `RELEASE_PROVISIONING_PROFILE`, `SPARKLE_KEY_FILE`, `NOTARY_KEY`; the signing step passes `NOTARY_KEY_ID` and
-  `NOTARY_ISSUER` itself. Without the notary key it exports `ALLOW_UNNOTARIZED=1` when the workflow sets
-  `ALLOW_MISSING_NOTARY=1` (a dry run) and fails otherwise. It removes nothing: the workflow's own `always()` step
-  does), and runs `release.sh … --phase sign`: export, sign, verify, notarize and staple the
-  app, the zip and DMG (the DMG signed, notarized and stapled too), the notes and the appcast. Then a step written in
-  the workflow itself (so nothing in the job can rewrite it) deletes the keychain and every key file, a check fails the
-  run if the checkout changed, and only then it runs the launch check (`--phase check`, the final app opened hidden, uBO
-  must be ready, the signature must survive), checks the zip's EdDSA signature against the app's `SUPublicEDKey`
-  (`.github/release/check-sparkle.sh <dist> <version>`, so a `SPARKLE_ED_PRIVATE_KEY` that doesn't match the app
-  fails here instead of on every update; it checks each delta's length and signature the same way, and that `dist`
-  holds no delta the appcast doesn't list) and uploads the DMG, zip, deltas, appcast, notes and the app's symbols
-  (`Ardia-<version>-symbols.tar.xz` and `-uuids.txt`, which `release.sh --phase sign` packs from the build artifact's
-  `Ardia.xcarchive/dSYMs`). A failed launch check fails the run, so nothing publishes.
-  Every `actions/*` step is pinned by commit SHA.
-- **publish** tags the commit and runs `publish.sh`. Before creating anything, `publish.sh` refuses a build that isn't
+- **checks** reuses the Ubuntu checks only when a successful main push of the exact dispatched commit ran
+  typecheck and all three repository shards successfully. Missing coverage or an API error runs the full suite.
+  **checks-macos** still runs sync and root tests in parallel. The GPUI workflow alone doesn't prove those ran.
+- **build** and **intel-build** compile in parallel without signing credentials. Both upload the ad hoc
+  archive and provenance with compression disabled. Main and alternate builds use separate Cargo caches.
+- **port-sign** and **intel-port-sign** always sign on fresh runners, including for the dispatched main commit.
+  These jobs never restore build caches, run Cargo or install project dependencies. They read the GPUI port
+  commit as data. Each unpacks its archive outside the checkout with `.github/release/unpack-build.py`, which
+  checks member types, paths, symlinks, bundle ID, executable and version. The workflow checks the port stamp, provenance,
+  architecture and checkout before importing the certificate and profile with `signing.sh codesign`.
+  `release.sh --phase codesign` verifies the engine against the published archive, signs, verifies the export and
+  packs its dSYMs and UUIDs. The signed app in `notarize.zip` and the sidecars travel together in
+  `signed-arm64` or `signed-x86_64`. Every identity import has an inline `always()` cleanup of the temporary
+  keychain and files. The release identity is gone before upload. The smoke runners never receive it.
+- **sign** and **intel-sign** check the signed bundle on fresh runners and run `release.sh --phase package`
+  with the SHA-256 pinned Sparkle SDK. Both signing phases use dry-run preflight for candidates and allow a
+  missing feed only on HTTP 404. Only dry runs may omit notary credentials, and those runs cannot be promoted.
+  Apple [issues nested tickets](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
+  Stapling a finished disk image cannot add a ticket to the app already inside it. Both jobs notarize and staple
+  the app before packaging it. Intel builds its DMG alongside Sparkle updates on the same runner.
+- **sign** has 150 minutes for the arm64 app and Sparkle updates. It sets `RELEASE_SKIP_DMG=1` and uploads
+  `release-zip` and `release`. **dmg** and **gpui-update-smoke** then run in parallel. The **dmg** job has its
+  own 45 minutes to unpack the stapled ZIP, build, sign and notarize the image with `--phase dmg`, verify it
+  and upload `release-dmg`. It receives Developer ID and notary credentials. Only `sign` and `intel-sign`
+  receive the Sparkle key.
+  `check-packages.sh` verifies layout and validates tickets on the image and both extracted apps for notarized
+  builds. `check-sparkle.sh` verifies lengths and EdDSA signatures against the app's public key for the ZIP and
+  every listed delta, and refuses extra deltas.
+- **gpui-smoke** runs the launch check, UX invariants and data carry-over against the signed copy while the
+  package jobs run. **intel-launch** checks the Intel build under Rosetta or verifies its slice when unavailable.
+  **gpui-update-smoke** tests the final ZIP, appcast and actual delta or full update. Both arm64 smokes gate
+  publication. Promotion reuses the completed candidate's artifacts and checks their provenance.
+- **publish** waits for the arm64 DMG, both smoke tests and checks, or a verified promotion. It tags the
+  commit and runs `publish.sh` independently of Intel. **intel-publish** runs after **publish** and successful
+  **intel-sign** and **intel-launch**, or after **publish** promotes a run with `intel-release`. The two jobs
+  share the feed lock. An invalid Intel artifact fails dry-run validation. A failed Intel upload leaves the
+  Apple Silicon release live. Before creating anything, `publish.sh` refuses a build that isn't
   above every other build in the merged feed, and a stable whose version isn't above the
   latest stable release, so a stale build never moves `latest` backward (locally too). Local and CI publishes share one
   lock, the branch `release-lock` (created atomically through GitHub's API, its commit message naming the holder and
@@ -524,8 +524,8 @@ A dry run without the notary secrets builds unnotarized; the others are required
 material from `RELEASE_PROVISIONING_PROFILE`, `SPARKLE_KEY_FILE` and `NOTARY_KEY`/`NOTARY_KEY_ID`/`NOTARY_ISSUER`, so
 it can run that way here too; without the first and last it falls back to Xcode's export and the notary profile, but
 the Sparkle key always comes from `SPARKLE_KEY_FILE`. Without
-`--phase` it does everything in one go, in the same order as before; `--phase build|sign|check` are the CI's three
-steps (the build with no keys, then signing and packaging, then the launch check once the keys are gone).
+`--phase` it runs end to end. CI splits `--phase sign` into `--phase codesign` and `--phase package` so the launch
+checks can run independently. On arm64, `--phase dmg` builds the image from the app extracted from the stapled ZIP.
 
 ### Engines
 
@@ -563,7 +563,7 @@ straight to one. `release.sh` packs `Ardia.app.dSYM` from the archive's `dSYMs` 
 --app` after `verify.sh`, and refuses an app whose executable's UUID no dSYM in the archive carries. `publish.sh`
 uploads the two files and refuses a `dist` that lacks either one, dry runs included. A local release always has them. In
 CI the build job's `build.tar` carries the whole `Ardia.xcarchive`, dSYMs included, `unpack-build.py` keeps them, the
-sign job packs the pair, checks both exist and its `release` artifact lists them, and the publish job checks them again
+codesign phase packs the pair, the sign job checks both exist and lists them in `release`, and the publish job checks them again
 after the download, before it tags; `scripts/symbolicate-crash.test.mjs` fails if that chain loses them. Releases from
 before the app's symbols were uploaded have none: the build artifact that held their archive has expired. Their
 `Ardia + 0x…` frames can still be named from the shipped binary with `scripts/symbols/name-stripped-build.mjs`
@@ -681,9 +681,9 @@ engine table is that commit's (`git show`; a candidate doesn't skip it). `script
 checks. `verify.sh` skips the dock tile plug-in the GPUI app doesn't
 have and checks the feed and key match the React Native app's. Notarization, packaging, the appcast and deltas, the
 launch check and publishing are the React Native path unchanged, and the GitHub notes' Source section names the port
-commit. The workflow's `gpui-smoke` job (bash with `pipefail`; an Apple Development certificate of the team (the
+commit. The workflow's two smoke jobs (bash with `pipefail`; an Apple Development certificate of the team (the
 `SMOKE_CERTIFICATE_P12` and `SMOKE_CERTIFICATE_PASSWORD` secrets, through `signing.sh identity`, which refuses a
-Developer ID one: the smoke runs the candidate while that keychain is unlocked) signs its test copies. Without
+Developer ID one because the smoke runs the candidate while that keychain is unlocked) sign their test copies. Without
 those secrets the copies are signed ad hoc (`SMOKE_ADHOC_FALLBACK`): Sparkle's update and the carry-overs still run, with
 the EdDSA signature as Sparkle's only check, and only the real-keychain carry-over, which needs a team-signed copy, is
 skipped; the pinned Sparkle release is its SDK) runs

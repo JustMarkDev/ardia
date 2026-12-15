@@ -275,7 +275,7 @@ jobs:
           "$RUNNER_TEMP/ardiacore-prerender-posts-test"
       - name: Vouch and stale tests
         if: ${{ !cancelled() && matrix.shard == 1 }}
-        run: node --test .github/vouch/vouch.test.cjs .github/vouch/engine.test.cjs .github/stale/stale.test.cjs .github/cla/cla.test.cjs .github/land/gate.test.cjs .github/land/json-merge.test.cjs .github/land/merge-main.test.cjs .github/land/shepherd.test.cjs .github/land/nudge.test.cjs
+        run: node --test .github/vouch/vouch.test.cjs .github/vouch/engine.test.cjs .github/stale/stale.test.cjs .github/cla/cla.test.cjs .github/land/gate.test.cjs .github/land/ui-surface.test.cjs .github/land/json-merge.test.cjs .github/land/merge-main.test.cjs .github/land/shepherd.test.cjs .github/land/nudge.test.cjs
 
   phone:
     name: phone typecheck and node tests

@@ -109,7 +109,16 @@ pub fn can_choose_developer_mode(url: &str) -> bool {
 }
 
 pub fn developer_mode_shown(state: &BrowserState, url: &str) -> bool {
-    DEVELOPER_BAR_IN_CORE && developer_mode_on(state, url)
+    #[cfg(test)]
+    let enabled = DEVELOPER_BAR_IN_CORE || TEST_DEVELOPER_BAR.get();
+    #[cfg(not(test))]
+    let enabled = DEVELOPER_BAR_IN_CORE;
+    enabled && developer_mode_on(state, url)
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_DEVELOPER_BAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 pub fn set_developer_mode(state: &BrowserState, url: &str, on: bool) -> Vec<Msg> {
@@ -217,6 +226,57 @@ impl DevButton {
     }
 }
 
+pub(super) fn tools(
+    c: &Chrome,
+    tab: &Tab,
+) -> [(DevIcon, crate::popovers::context_menu::MenuItem); 3] {
+    use crate::DevToolsTool;
+    use crate::popovers::context_menu::MenuItem;
+
+    let item = |key: &'static str, title: &'static str, hint: Option<&str>, count, tool| {
+        MenuItem::new(key, title)
+            .shortcut(hint.and_then(|id| crate::keybindings::hint(c.state, id)))
+            .msg(Msg::Store(ardia_state::Action::ActivateTab {
+                tab: tab.id.clone(),
+            }))
+            .msg(Msg::FocusPanePage)
+            .msg(Msg::Count(count))
+            .msg(Msg::DevToolsTool(tab.id.clone(), tool))
+    };
+    [
+        (
+            DevIcon::Console,
+            item(
+                "console",
+                "Toggle Console",
+                Some("javaScriptConsole"),
+                "developer_bar_console_opens",
+                DevToolsTool::Console,
+            ),
+        ),
+        (
+            DevIcon::Network,
+            item(
+                "network",
+                "Toggle Network Panel",
+                None,
+                "developer_bar_network_opens",
+                DevToolsTool::Network,
+            ),
+        ),
+        (
+            DevIcon::Inspect,
+            item(
+                "inspect",
+                "Inspect Element",
+                Some("inspectElements"),
+                "developer_bar_inspects",
+                DevToolsTool::Inspect,
+            ),
+        ),
+    ]
+}
+
 pub fn tools_buttons(
     c: &Chrome,
     tab: &Tab,
@@ -224,69 +284,26 @@ pub fn tools_buttons(
     square: f32,
     radius: f32,
     glyph: f32,
-    focus: Option<Msg>,
 ) -> Vec<AnyElement> {
-    let panel = |key: &'static str,
-                 icon: DevIcon,
-                 title: &str,
-                 hint: Option<&str>,
-                 command: &'static str| {
-        let tip = crate::content::find_bar::with_shortcut(
-            title,
-            hint.and_then(|id| crate::keybindings::hint(c.state, id)),
-        );
-        DevButton {
-            id: ElementId::Name(SharedString::from(format!("dev-{key}:{}", tab.id))),
-            icon,
-            glyph,
-            square,
-            radius,
-            ink,
-            toggled: false,
-            tip,
-            p: *c.p,
-            msgs: focus
-                .clone()
-                .into_iter()
-                .chain([
-                    Msg::Count(match key {
-                        "console" => "developer_bar_console_opens",
-                        "network" => "developer_bar_network_opens",
-                        _ => "developer_bar_inspects",
-                    }),
-                    Msg::Store(ardia_state::Action::ActivateTab {
-                        tab: tab.id.clone(),
-                    }),
-                    Msg::command(command),
-                ])
-                .collect(),
-            emit: c.emit.clone(),
-        }
-        .render()
-    };
-    vec![
-        panel(
-            "console",
-            DevIcon::Console,
-            "Toggle Console",
-            Some("javaScriptConsole"),
-            "javaScriptConsole",
-        ),
-        panel(
-            "network",
-            DevIcon::Network,
-            "Toggle Network Panel",
-            None,
-            "devTools",
-        ),
-        panel(
-            "inspect",
-            DevIcon::Inspect,
-            "Inspect Element",
-            Some("inspectElements"),
-            "inspectElements",
-        ),
-    ]
+    tools(c, tab)
+        .into_iter()
+        .map(|(icon, item)| {
+            DevButton {
+                id: ElementId::Name(SharedString::from(format!("dev-{}:{}", item.key, tab.id))),
+                icon,
+                glyph,
+                square,
+                radius,
+                ink,
+                toggled: false,
+                tip: crate::content::find_bar::with_shortcut(&item.title, item.shortcut),
+                p: *c.p,
+                msgs: item.msgs,
+                emit: c.emit.clone(),
+            }
+            .render()
+        })
+        .collect()
 }
 
 fn divider(color: Hsla) -> AnyElement {
@@ -441,15 +458,7 @@ pub fn developer_bar(c: &Chrome, tab: &Tab, width: f32) -> AnyElement {
                     ],
                 ))
                 .child(divider(ink.divider))
-                .children(tools_buttons(
-                    c,
-                    tab,
-                    ink,
-                    BUTTON,
-                    BUTTON_RADIUS,
-                    GLYPH,
-                    None,
-                ))
+                .children(tools_buttons(c, tab, ink, BUTTON, BUTTON_RADIUS, GLYPH))
                 .child(divider(ink.divider))
                 .child(button(
                     "extensions",

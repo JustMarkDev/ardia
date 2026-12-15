@@ -202,11 +202,6 @@
       "issue": 5077,
       "reason": "Docked DevTools split layout query op is not wired in DispatchDesktopTabOp"
     },
-    "tab.enterPip": {
-      "status": "tracked",
-      "issue": 8567,
-      "reason": "Picture-in-Picture entry op is not wired in DispatchDesktopTabOp"
-    },
     "tab.executeJavaScriptInFrame": {
       "status": "tracked",
       "issue": 9795,

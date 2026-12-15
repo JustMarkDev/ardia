@@ -43,11 +43,13 @@
 #include "components/autofill/core/common/aliases.h"
 #include "components/autofill/core/common/unique_ids.h"
 #include "components/zoom/zoom_controller.h"
+#include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/page.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_user_data.h"
+#include "services/media_session/public/mojom/media_session.mojom.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
@@ -92,6 +94,26 @@ void CallTabDevTools(content::WebContents* contents,
             std::move(done).Run(base::Value(std::move(answer)));
           },
           std::move(reply)));
+}
+
+bool SessionHasVideo(const media_session::mojom::MediaSessionInfo& info) {
+  if (!info.audio_video_states) {
+    return false;
+  }
+  return std::ranges::any_of(
+      *info.audio_video_states,
+      [](media_session::mojom::MediaAudioVideoState state) {
+        return state ==
+                   media_session::mojom::MediaAudioVideoState::kAudioVideo ||
+               state ==
+                   media_session::mojom::MediaAudioVideoState::kVideoOnly;
+      });
+}
+
+bool SessionIsActive(const media_session::mojom::MediaSessionInfoPtr& info) {
+  return info &&
+         info->state !=
+             media_session::mojom::MediaSessionInfo::SessionState::kInactive;
 }
 
 class DesktopFocusedField
@@ -524,6 +546,34 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
     CallTabDevTools(contents, args, reply);
     return true;
   }
+  if (op == "enterPip") {
+    PictureInPictureWindowManager* manager =
+        PictureInPictureWindowManager::GetInstance();
+    const bool already_open =
+        contents->HasPictureInPictureVideo() ||
+        contents->HasPictureInPictureDocument() ||
+        (manager && manager->GetWebContents() == contents);
+    base::DictValue result;
+    if (already_open) {
+      result.Set("route", "session");
+      result.Set("opened", true);
+    } else {
+      content::MediaSession* session =
+          content::MediaSession::GetIfExists(contents);
+      const media_session::mojom::MediaSessionInfoPtr info =
+          session ? session->GetMediaSessionInfoSync() : nullptr;
+      if (session && SessionIsActive(info) && SessionHasVideo(*info)) {
+        session->EnterPictureInPicture();
+        result.Set("route", "session");
+        result.Set("opened", false);
+      } else {
+        result.Set("route", "none");
+        result.Set("opened", false);
+      }
+    }
+    ReplyDict(reply, std::move(result));
+    return true;
+  }
   if (op == "exitPictureInPicture") {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
@@ -577,14 +627,73 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
   return false;
 }
 
+bool TryHandleDesktopMediaCommand(content::WebContents* contents,
+                                  std::string_view action,
+                                  std::optional<double> seconds) {
+  if (!contents || action.empty()) {
+    return true;
+  }
+  content::MediaSession* session =
+      content::MediaSession::GetIfExists(contents);
+  const media_session::mojom::MediaSessionInfoPtr info =
+      session ? session->GetMediaSessionInfoSync() : nullptr;
+  const bool session_active = SessionIsActive(info);
+  const bool session_playing =
+      session_active &&
+      info->playback_state ==
+          media_session::mojom::MediaPlaybackState::kPlaying;
+  const std::optional<desktop_media::DesktopMediaCommandPlan> plan =
+      desktop_media::ResolveDesktopMediaCommand(action, seconds,
+                                                session_playing);
+  if (!plan) {
+    return true;
+  }
+  if (plan->operation == desktop_media::DesktopMediaCommandOp::kRate ||
+      plan->operation == desktop_media::DesktopMediaCommandOp::kVolume) {
+    return false;
+  }
+  if (session && session_active) {
+    using SuspendType = media_session::mojom::MediaSession::SuspendType;
+    switch (plan->operation) {
+      case desktop_media::DesktopMediaCommandOp::kResume:
+        session->Resume(SuspendType::kUI);
+        return true;
+      case desktop_media::DesktopMediaCommandOp::kSuspend:
+        session->Suspend(SuspendType::kUI);
+        return true;
+      case desktop_media::DesktopMediaCommandOp::kStop:
+        session->Stop(SuspendType::kUI);
+        return true;
+      case desktop_media::DesktopMediaCommandOp::kNextTrack:
+        session->NextTrack();
+        return true;
+      case desktop_media::DesktopMediaCommandOp::kPreviousTrack:
+        session->PreviousTrack();
+        return true;
+      case desktop_media::DesktopMediaCommandOp::kSeek: {
+        const base::TimeDelta delta = base::Seconds(plan->seconds);
+        if (!delta.is_zero()) {
+          session->Seek(delta);
+        }
+        return true;
+      }
+      case desktop_media::DesktopMediaCommandOp::kSeekTo:
+        session->SeekTo(base::Seconds(plan->seconds));
+        return true;
+      case desktop_media::DesktopMediaCommandOp::kRate:
+      case desktop_media::DesktopMediaCommandOp::kVolume:
+        break;
+    }
+  }
+  return plan->operation == desktop_media::DesktopMediaCommandOp::kNextTrack ||
+         plan->operation ==
+             desktop_media::DesktopMediaCommandOp::kPreviousTrack;
+}
+
 void RunDesktopMediaCommand(content::WebContents* contents,
                             std::string_view action,
                             std::optional<double> seconds) {
-  if (!contents || action.empty()) {
-    return;
-  }
-  if (action == "rate" &&
-      (!seconds || !desktop_media::IsValidPlaybackRate(*seconds))) {
+  if (TryHandleDesktopMediaCommand(contents, action, seconds)) {
     return;
   }
   base::DictValue command;

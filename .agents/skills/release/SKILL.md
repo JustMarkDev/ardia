@@ -59,7 +59,7 @@ For each fix:
      build" in step 5.
    - Quick perf gate: commit and push the bump and notes, dispatch a dry run
      (`gh workflow run release.yml -R ardia-browser/ardia -f version=<version>`, "Smoke-testing CI's build" below), and
-     as soon as its `release` artifact exists start, with `run_in_background`:
+     as soon as its `release-dmg` artifact exists start, with `run_in_background`:
      ```bash
      .claude/skills/release/scripts/nightly-gate.sh <version> <dry-run id>    # about 15 min on mini
      ```
@@ -80,8 +80,9 @@ For each fix:
      feed (step 5e), and the Homebrew tap's `ardia@nightly` cask when the `HOMEBREW_TAP_TOKEN` secret is set
      (otherwise run `update-tap.sh <version>` yourself, step 5c). Locally the same is `git tag v<version> && git push
      origin main v<version>` and `.claude/skills/release/scripts/publish.sh <version>` after `release.sh`.
-   - Intel Mac: the same run builds the `x86_64` app in `intel-build`/`intel-sign` when a `mac-x64` engine is published
-     for the commit, and `intel-publish` adds `Ardia-<version>-x86_64.*`, `appcast-x86_64.xml` and
+   - Intel Mac: the same run builds the `x86_64` app in `intel-build`, `intel-port-sign` and `intel-sign` when a `mac-x64` engine is published
+     for the commit. After `intel-launch`, `intel-sign` and the independent Apple Silicon `publish` succeed,
+     `intel-publish` adds `Ardia-<version>-x86_64.*`, `appcast-x86_64.xml` and
      `Ardia-Nightly-x86_64.dmg` (https://ardia.dev/nightly-intel) to the release and the Intel DMG to the tap's cask
      (the run summary says when it's skipped). Locally: `ARDIA_ARCH=x86_64 scripts/release.sh <version>`, then
      `ARDIA_ARCH=x86_64 .claude/skills/release/scripts/publish.sh <version>` after the Apple Silicon publish
@@ -110,9 +111,9 @@ For each fix:
 **The Mac app is the GPUI app** (`.agents/guides/releasing-reference.md` › The GPUI app as the Mac app): dispatch the
 loop above, or a stable, with `version` and `dry_run`; `gpui_ref` defaults to the dispatched commit, whose checks must
 be green. CI builds `crates/ardia-app` as `com.ardia.browser`, refuses an engine older than the newest release's
-Chromium, signs and notarizes it, and its `gpui-update-smoke` job (`gpui-smoke.sh` against the newest published build
+Chromium, signs and notarizes it, and its `gpui-smoke` and `gpui-update-smoke` jobs (`gpui-smoke.sh` against the newest published build
 of the release's own channel: the appcast item on that channel, Sparkle and, on CI, the delta from that build,
-entitlement parity, then the data carry-over) must pass before publish. The carry-over is `carryover.sh --gpui` from
+entitlement parity and data carry-over) must pass before publish. The carry-over is `carryover.sh --gpui` from
 a React Native build (the build it replaces, else the newest React Native stable the feed still offers: 0.2.50 for
 0.2.51 and after it), plus `carryover.sh --gpui-update` once the build it replaces and the newest stable are both the
 GPUI app. Locally:
@@ -257,8 +258,9 @@ Notarization adds a few minutes per submission.
 ## 4. Smoke test the build
 
 Every release, either channel, runs `gpui-smoke.sh` on its signed zip and appcast before publish: CI's
-`gpui-update-smoke` job does it on every Release run (and `gpui-smoke` runs `scripts/gpui-ux-invariants.mjs` on the
-same zip), so a dry run already tells you. Locally, on a build from `release.sh`:
+`gpui-smoke` runs launch, UX and carry-over on the signed app while Apple notarizes it.
+`gpui-update-smoke` checks the final stapled ZIP, appcast and updates while `dmg` builds and notarizes the
+Apple Silicon disk image from that ZIP. Both jobs must pass before `publish`. Locally, on a build from `release.sh`:
 
 ```bash
 .claude/skills/release/scripts/gpui-smoke.sh dist/<version> <version>     # dist/<version>-rc for a candidate
@@ -391,7 +393,7 @@ gh run list -R ardia-browser/ardia -w release.yml -L 1        # its id; then gh 
 .claude/skills/release/scripts/feed.sh <version>           # with a local dist/<version>/export, or curl ardia.dev/appcast.xml
 ```
 
-`publish.sh` runs in the workflow's last job: it tags nothing itself (the job pushes `v<version>`), merges the appcast
+The `publish` job pushes `v<version>` and runs `publish.sh`, which merges the appcast
 onto the published feed, creates the release as latest with the DMG, zip and appcast (the `ardia` command is released from ardia-browser/plugins, `spec/cli.md`), checks
 `releases/latest/download/appcast.xml` and `https://ardia.dev/appcast.xml` list the version, and updates the tap when it has `HOMEBREW_TAP_TOKEN` (else run `update-tap.sh <version>`). Locally:
 `git tag v<version> && git push origin main v<version>`, then `.claude/skills/release/scripts/publish.sh <version>`.
@@ -404,8 +406,11 @@ latest stable has no `appcast.xml` unless `PUBLISH_NEW_FEED=1`. If it stops on a
 `PUBLISH_NEW_FEED=1`, with a local `publish.sh`, is only for a genuinely new feed. A dry run only notes a missing feed.
 It holds the `release-lock` branch while it publishes, so
 it refuses to run alongside another publish, local or CI, naming the holder; `--break-lock` clears a lock older than
-2 h left by a publish that died. The build job has no secrets; a separate sign job, which installs nothing, holds the
-keys and deletes them before the launch check (`.agents/guides/releasing-reference.md` › CI releases).
+2 h left by a publish that died. Every Mac build hands off its archive to a fresh `port-sign` or
+`intel-port-sign` runner. Developer ID stays off build runners on every ref, including main. Signing and packaging
+jobs never restore build caches or run Cargo. Only `sign`, `intel-sign` and `dmg` use notary credentials.
+The DMG runner never receives the Sparkle key.
+Launch checks run on separate runners (`.agents/guides/releasing-reference.md` › CI releases).
 
 **Smoke-testing CI's build.** Commit the bump and the notes first, then dispatch with `dry_run=true` (the default):
 the same build as a release candidate (`release.sh --rc`, signed and notarized), published nowhere. Its preflight
@@ -416,11 +421,13 @@ only warns (`publish.sh --dry-run` refuses an already released stable anyway). I
 
 ```bash
 gh run download <id> -R ardia-browser/ardia -n release -D dist/<version>-rc
+gh run download <id> -R ardia-browser/ardia -n release-zip -D dist/<version>-rc
+gh run download <id> -R ardia-browser/ardia -n release-dmg -D dist/<version>-rc
 .claude/skills/release/scripts/gpui-smoke.sh dist/<version>-rc <version>
 scripts/benchmarks/desktop/stable-gate.sh dist/<version>-rc/Ardia-<version>.dmg      # a stable only (step 4b)
 ```
 
-The release itself is then a second run with `dry_run=false` on the same commit.
+To promote the verified artifacts, dispatch the same commit with `dry_run=false` and `from_run=<id>`.
 
 **iPhone TestFlight.** Add `-f iphone=true` to both desktop runs only when the owner asks for TestFlight as part of the
 release. Both use the iPhone version pinned in `ios-release.yml`, and the real run uploads to Internal. Use the
@@ -578,7 +585,7 @@ older version until this step. After a stable publish, point both at it:
 It reads the published DMG's size from GitHub, writes `apps/site/src/data/release.json` (`VERSION` and `DMG_SIZE`
 in `release.ts` come from it, `linux`, the Linux download, when the release has its tarball, and `intel`, the Intel Mac
 download, when it has `Ardia-<version>-x86_64.dmg`) and rewrites the README's links, labels and sizes. Commit both. The
-Intel DMG lands only when the Release workflow's `intel-publish` job finishes, after `publish`: run this once that job
+Intel DMG lands when the Release workflow's `intel-publish` job finishes. Run this once that job
 is done, or run it again then, or the Intel download stays on the previous version. If a release changes a
 claim on the landing page (below), change the README's matching line too.
 

@@ -11,6 +11,8 @@ namespace ardiacore {
 
 void StartVideoUpscaling();
 
+void StopVideoUpscaling();
+
 void SetVideoUpscalingEnabled(bool enabled);
 
 void SetVideoUpscalingTestConditions(std::optional<bool> on_battery,

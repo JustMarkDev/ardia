@@ -506,12 +506,12 @@ test("the Release workflow carries the app's dSYM from the build job's archive t
   const workflow = readFileSync(join(scripts, "../.github/workflows/release.yml"), "utf8");
   const jobs = workflowJobs(workflow);
   assert.match(jobs.build, /--phase build/);
-  assert.match(jobs.build, /tar --no-mac-metadata -cf "\$RUNNER_TEMP\/build\.tar" -C "\$DIST" Ardia\.xcarchive provenance\.txt/);
-  assert.deepEqual(artifactPaths(jobs.build, "upload", "build"), ["${{ runner.temp }}/build.tar"]);
-
-  assert.deepEqual(artifactPaths(jobs.sign, "download", "build"), ["${{ runner.temp }}/build-download"]);
-  assert.match(jobs.sign, /unpack-build\.py "\$RUNNER_TEMP\/build-download\/build\.tar" "\$RUNNER_TEMP\/build-in"/);
-  assert.match(jobs.sign, /RELEASE_BUILD_INPUT="\$RUNNER_TEMP\/build-in"\n\s+args=\("\$VERSION" --phase sign\)/);
+  assert.match(jobs.build, /tar --no-mac-metadata -cf "\$RUNNER_TEMP\/build-download\/build\.tar" -C "\$DIST" Ardia\.xcarchive provenance\.txt/);
+  assert.match(jobs["port-sign"], /unpack-build\.py "\$RUNNER_TEMP\/build-download\/build\.tar" "\$RUNNER_TEMP\/build-in"/);
+  assert.match(jobs["port-sign"], /RELEASE_BUILD_INPUT="\$RUNNER_TEMP\/build-in"\n\s+args=\("\$VERSION" --phase codesign\)/);
+  assert.match(jobs["port-sign"], /name: signed-\$\{\{ env\.ARDIA_ARCH \}\}[\s\S]*\/\*-symbols\.tar\.xz[\s\S]*\/\*-uuids\.txt/);
+  assert.match(jobs.sign, /actions\/download-artifact@.*\n\s+with:\n\s+name: signed-\$\{\{ env\.ARDIA_ARCH \}\}/);
+  assert.match(jobs.sign, /args=\("\$VERSION" --phase package\)/);
   const release = artifactPaths(jobs.sign, "upload", "release");
   const dist = "${{ steps.paths.outputs.dist }}";
   for (const name of ["Ardia-${{ inputs.version }}-symbols.tar.xz", "Ardia-${{ inputs.version }}-uuids.txt"]) {

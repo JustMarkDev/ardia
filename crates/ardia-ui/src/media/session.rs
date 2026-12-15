@@ -966,6 +966,18 @@ mod tests {
     }
 
     #[test]
+    fn transport_icons_draw_without_sf_symbols() {
+        let mut now = report("playing", true);
+        let skip = transport_icons(&now);
+        now.actions.push("nexttrack".into());
+        let tracks = transport_icons(&now);
+        for icons in [skip, tracks] {
+            crate::icon_picker::symbols::assert_draws_own_bundled_glyph(icons.back);
+            crate::icon_picker::symbols::assert_draws_own_bundled_glyph(icons.ahead);
+        }
+    }
+
+    #[test]
     fn skipping_seeks_optimistically_and_tracks_use_next_previous() {
         let mut book = MediaBook::default();
         let state = BrowserState::default();

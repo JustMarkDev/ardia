@@ -29,6 +29,8 @@ Hard-won rules and pitfalls for the Rust/GPUI desktop app in `crates/` and `thir
 
 ## Rendering, Color, Shadows, and Glass
 
+- **AppKit event forwarding**. AppKit looks behind a view for unhandled events. Returning a higher sibling from `hitTest:` can send the event back to its sender until the stack overflows (#9924, #9928). Promoted containers hit their own descendants. `GPUIView` may route only to visible containers behind it in the live `superview.subviews` order, even during a deferred restack. Run `cargo test -p gpui_platform --test attached_macos -- --native-hits` on macOS.
+
 - **Rounded surfaces across the desktop app**. Give every edge-to-edge child fill, image, gradient, title bar and pressed overlay the exposed inner corners of its parent. Subtract the border in the same coordinate space and clamp at zero. Prefer a single background on the parent. GPUI can skip rounded overflow masks during transforms and opacity groups, so `.overflow_hidden()` alone cannot protect the corners. The `square-fill-in-rounded-clip` rule catches direct unrounded fills. Inspect all four corners against a contrasting backdrop, including animated and scaled states, for images, custom painters and nested layers that static checks cannot see.
 
 - **`CAMetalLayer` color space**: `setPixelFormat` sets an implicit color space when none was set (`BGRA8Unorm` -> `kCGColorSpaceSRGB`, `RGBA16Float` -> `kCGColorSpaceExtendedLinearSRGB`). A `BGRA8` layer and `MTKView` are sRGB-managed, not display-native. Always tag `kCGColorSpaceExtendedSRGB` (or `ExtendedDisplayP3`) *after* `setPixelFormat` on `RGBA16Float` layers so gamma-encoded shader output does not wash out.

@@ -8,7 +8,9 @@
 #include <utility>
 #include <vector>
 
+#include "ardia/desktop/ac_desktop_media_policy.h"
 #include "base/callback_list.h"
+#include "base/containers/flat_map.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -26,6 +28,11 @@
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/render_widget_host_observer.h"
+#include "mojo/public/cpp/bindings/receiver.h"
+#include "services/media_session/public/cpp/media_image.h"
+#include "services/media_session/public/cpp/media_metadata.h"
+#include "services/media_session/public/cpp/media_position.h"
+#include "services/media_session/public/mojom/media_session.mojom.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/mojom/input/input_event_result.mojom-shared.h"
 #include "ui/base/page_transition_types.h"
@@ -45,6 +52,7 @@ class ZoomController;
 }
 
 namespace content {
+class MediaSession;
 class NavigationEntry;
 class NavigationHandle;
 struct Referrer;
@@ -87,7 +95,8 @@ class DesktopTabObserver : public content::WebContentsObserver,
                            public zoom::ZoomObserver,
                            public blocked_content::UrlListManager::Observer,
                            public content::RenderWidgetHost::InputEventObserver,
-                           public content::RenderWidgetHostObserver {
+                           public content::RenderWidgetHostObserver,
+                           public media_session::mojom::MediaSessionObserver {
  public:
   DesktopTabObserver(const DesktopTabObserver&) = delete;
   DesktopTabObserver& operator=(const DesktopTabObserver&) = delete;
@@ -110,6 +119,16 @@ class DesktopTabObserver : public content::WebContentsObserver,
   void set_closed_by_host() { closed_by_host_ = true; }
   bool frozen() const { return frozen_; }
   void set_frozen(bool frozen) { frozen_ = frozen; }
+  bool media_session_active() const { return media_session_sample_.active; }
+  bool media_session_playing() const {
+    return media_session_sample_.active && media_session_sample_.playing;
+  }
+  bool media_session_has_video() const {
+    return media_session_sample_.active && media_session_sample_.has_video;
+  }
+  bool media_session_controllable() const {
+    return media_session_sample_.active && media_session_sample_.controllable;
+  }
   void WatchOpeningBlank(int64_t navigation_id);
   bool IsOpeningBlank(const content::NavigationEntry* entry) const;
   bool OnlyShowedOpeningBlank() const;
@@ -152,6 +171,20 @@ class DesktopTabObserver : public content::WebContentsObserver,
   void OnAudioStateChanged(bool audible) override;
   void DidUpdateAudioMutingState(bool muted) override;
   void MediaPictureInPictureChanged(bool active) override;
+  void MediaSessionCreated(content::MediaSession* session) override;
+  void MediaSessionInfoChanged(
+      media_session::mojom::MediaSessionInfoPtr info) override;
+  void MediaSessionMetadataChanged(
+      const std::optional<media_session::MediaMetadata>& metadata) override;
+  void MediaSessionActionsChanged(
+      const std::vector<media_session::mojom::MediaSessionAction>& actions)
+      override;
+  void MediaSessionImagesChanged(
+      const base::flat_map<media_session::mojom::MediaSessionImageType,
+                           std::vector<media_session::MediaImage>>& images)
+      override;
+  void MediaSessionPositionChanged(
+      const std::optional<media_session::MediaPosition>& position) override;
   void OnWebContentsFocused(content::RenderWidgetHost* host) override;
   void PrimaryMainFrameRenderProcessGone(base::TerminationStatus status) override;
   void WasDiscarded() override;
@@ -188,6 +221,11 @@ class DesktopTabObserver : public content::WebContentsObserver,
                      std::string key,
                      DesktopTabObserverDelegate delegate);
   void ObserveHelpers();
+  void ObserveMediaSession(content::MediaSession* session);
+  void UpdateNowPlaying();
+  void EmitNowPlaying(
+      const std::optional<desktop_media::DesktopNowPlaying>& state);
+  void ClearMediaSession();
   blocked_content::PopupBlockerTabHelper* LivePopups();
   void SendNavigation();
   void SendPendingNavigation();
@@ -229,6 +267,11 @@ class DesktopTabObserver : public content::WebContentsObserver,
           DisableDanglingPtrDetection>
       popups_ = nullptr;
   base::CallbackListSubscription audible_subscription_;
+  mojo::Receiver<media_session::mojom::MediaSessionObserver>
+      media_session_receiver_{this};
+  desktop_media::DesktopMediaSessionSample media_session_sample_;
+  std::optional<media_session::MediaPosition> media_position_;
+  std::optional<desktop_media::DesktopNowPlaying> last_now_playing_;
   std::string last_security_json_;
   std::optional<std::pair<int, int>> unresponsive_;
   base::RepeatingClosure hang_monitor_restarter_;

@@ -66,9 +66,13 @@ build_args=(--release --brand release --framework "$framework" --out "$work/out"
   || { grep -E -A12 "^(error|warning: unused)" "$dist/gpui-build.log" | awk 'NR <= 80' >&2; tail -15 "$dist/gpui-build.log" >&2; die "the GPUI app didn't build ($dist/gpui-build.log)"; }
 built="$work/out/Ardia.app"
 [ -x "$built/Contents/MacOS/ardia" ] || die "build-gpui-macos.sh made no Contents/MacOS/ardia"
-[ -f "$built/Contents/Resources/Extensions/ublock/manifest.json" ] || die "the GPUI app has no uBlock Origin (no network for ubo.sh?)"
-[ -f "$built/Contents/Resources/ContentRules/rulesets.json" ] || die "the GPUI app has no WebKit content rules"
-[ -d "$built/Contents/Resources/HSTS" ] || die "the GPUI app has no HSTS preload list"
+missing_resource() {
+  grep -E "^(curl: |error: |build-gpui-macos: warning: )" "$dist/gpui-build.log" | awk 'NR <= 20' >&2 || true
+  die "$1 ($dist/gpui-build.log)"
+}
+[ -f "$built/Contents/Resources/Extensions/ublock/manifest.json" ] || missing_resource "the GPUI app has no uBlock Origin (no network for ubo.sh?)"
+[ -f "$built/Contents/Resources/ContentRules/rulesets.json" ] || missing_resource "the GPUI app has no WebKit content rules"
+[ -d "$built/Contents/Resources/HSTS" ] || missing_resource "the GPUI app has no HSTS preload list"
 [ -L "$built/Contents/Frameworks/Chromium Framework.framework" ] && die "the engine is linked, not bundled"
 [ -x "$built/Contents/Frameworks/Chromium Framework.framework/Chromium Framework" ] || die "the GPUI app has no Chromium Framework"
 for binary in "$built/Contents/MacOS/ardia" "$built/Contents/Frameworks/Chromium Framework.framework/Chromium Framework"; do
