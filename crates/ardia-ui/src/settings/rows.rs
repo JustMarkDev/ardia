@@ -1373,14 +1373,18 @@ fn shown_forms(english: &'static str) -> [&'static str; 2] {
     [english, crate::i18n::t(english)]
 }
 
-fn row_fields(row: &Row) -> [[&'static str; 2]; 5] {
+fn row_texts(row: &Row) -> [&'static str; 5] {
     [
-        shown_forms(row.title),
-        shown_forms(row.section),
-        shown_forms(row.pane.title()),
-        shown_forms(row.keywords),
-        shown_forms(row.description),
+        row.title,
+        row.section,
+        row.pane.title(),
+        row.keywords,
+        row.description,
     ]
+}
+
+fn row_fields(row: &Row) -> [[&'static str; 2]; 5] {
+    row_texts(row).map(shown_forms)
 }
 
 pub fn tier(row: &Row, query: &str) -> Option<u8> {
@@ -1496,14 +1500,7 @@ type RowWords = [Vec<String>; 5];
 fn row_words_in(locale: crate::i18n::Locale) -> Vec<RowWords> {
     ROWS.iter()
         .map(|row| {
-            [
-                row.title,
-                row.section,
-                row.pane.title(),
-                row.keywords,
-                row.description,
-            ]
-            .map(|field| {
+            row_texts(row).map(|field| {
                 let mut found: Vec<String> = words(field).collect();
                 if let Some(local) = crate::i18n::lookup(locale, field) {
                     found.extend(words(local));
