@@ -73,7 +73,7 @@ The times below are the first Mac build's; the Linux VM's are in its section.
 | 3 | `03-helium.py` | The Mac step 3 with helium-windows (below) | 2 min 51 s |
 | 4 | `04-series.sh` | Our patches (below), `engine/chromium`, ArdiaCore's hook headers, the offline game | 6 s |
 | 2 | `02-gn-args.sh` | `out/Release_GN_win_$WIN_CPU/args.gn` from `gn_defines.sh` (`WIN_CPU` `x64`, the default, or `arm64`), then `gn gen` | 7 s (38,372 targets; arm64 39,189) |
-| 5 | `05-build.sh` | `autoninja` on `TARGETS` (default `base_unittests`) with `JOBS` local jobs (default 8); for `chrome`, Blink's bindings generators first at `BINDINGS_JOBS` (default 3) | `base_unittests`: 3 min (7,852 steps); `chrome`: about 2 h from the first start (90,670 steps), 35 min of it lost to swap before the job count came down; the last pass at 16 jobs compiled 31,000 steps in 52 min, and `chrome.dll` links in about 25 s (not an official build: no ThinLTO) |
+| 5 | `05-build.sh` | `autoninja` on `TARGETS` (default `base_unittests`) with `JOBS` local jobs (default 8); for `chrome`, Blink's bindings generators first at `BINDINGS_JOBS` (default 3) | `base_unittests`: 3 min (7,852 steps); `chrome`: about 2 h from the first start (90,670 steps), 35 min of it lost to swap before the job count came down; the last pass at 16 jobs compiled 31,000 steps in 52 min, and `chrome.dll` linked in about 25 s (measured on the earlier non-official build, before ThinLTO and PGO were enabled) |
 | 6 | `06-package.sh` | `ardia-chromium-win-$WIN_CPU.zip` and `SHA256SUMS` in `~/ardia-windows/out` ([Packaging](#packaging)) | under a minute |
 
 Disk: 52 GB in `~/chromium-build-win`: the checkout 42 GB with its 9.5 GB out dir, `win-toolchain/` 8.4 GB (the unpacked download 4.3 GB and the zip 4.4 GB; the toolchain unpacked in the tree's depot_tools is in the checkout's share).
@@ -525,11 +525,12 @@ The resulting `out/Release_GN_win_x64/args.gn`:
 alternate_cdm_storage_id_key="968b476909da4373b08903c28e859454"
 blink_symbol_level=0
 branding_file_path="//chrome/app/theme/ardia/BRANDING"
-chrome_pgo_phase=0
+chrome_pgo_phase=2
 clang_use_chrome_plugins=false
 dcheck_always_on=false
 disable_fieldtrial_testing_config=true
 enable_background_mode=false
+enable_cdm_host_verification=false
 enable_cdm_storage_id=true
 enable_downgrade_processing=false
 enable_hangout_services_extension=false
@@ -554,7 +555,7 @@ google_default_client_id=""
 google_default_client_secret=""
 is_component_build=false
 is_debug=false
-is_official_build=false
+is_official_build=true
 optimize_webui=true
 proprietary_codecs=true
 safe_browsing_mode=0
@@ -564,22 +565,18 @@ target_cpu="x64"
 target_os="win"
 treat_warnings_as_errors=false
 use_official_google_api_keys=false
-use_thin_lto=false
 use_unofficial_version_number=false
 v8_drumbrake_bounds_checks=true
 v8_symbol_level=0
 ```
 
-| Dropped or changed | Why | For the official configuration |
+| Dropped or changed | Why | Notes |
 |---|---|---|
-| `is_official_build=true` → `false` | the first build proves the tree, not the shipping configuration | back to `true` |
-| `chrome_pgo_phase=2` → `0` | PGO comes with the official build | `2`, with `chrome/build/win64.pgo.txt` (`checkout_pgo_profiles` is already on) |
-| ThinLTO (`use_thin_lto=false`) | official builds turn it on; it multiplies link memory | on, with the official build |
-| `target_cpu="arm64"` → `"x64"`, `target_os="win"` | the target | arm64 Windows later, as its own out dir |
-| `enable_cdm_host_verification=true` | on Windows it signs `chrome.exe` and `chrome.dll` for Widevine at build time (`widevine_sign_file`, `signature_generator.py`); not needed to prove the tree | back on, with Widevine's VMP signing |
+| `target_cpu="arm64"` → `"${WIN_CPU:-x64}"`, `target_os="win"` | the target | `WIN_CPU=x64` or `arm64`, each in its own out dir |
+| `enable_cdm_host_verification=true` → `false` | on Windows it signs `chrome.exe` and `chrome.dll` for Widevine at build time (`widevine_sign_file`, `signature_generator.py`), and `is_official_build=true` sets `ignore_missing_widevine_signing_cert=false` | back to `true` once Widevine VMP signing is wired |
 | `enable_swiftshader=false` (added) | Helium's Windows flags; `honor-swiftshader-buildflag.patch` makes it hold | keep |
 
-`exclude_unwind_tables=true` stays: it only changes POSIX targets' flags, so it does nothing on Windows.
+Inherited from the shared official configuration: `is_official_build=true` (which enables ThinLTO and official compiler optimizations) and `chrome_pgo_phase=2` (using `chrome/build/win64.pgo.txt` / `chrome/build/win-arm64.pgo.txt`, fetched by `checkout_pgo_profiles` in `01-sync.sh`). Windows PGO training is not wired into the step scripts (`env.sh` pins `GN_OUT_CONFIGS` to `Release_GN_win_$WIN_CPU`, so `gn_defines.sh` rejects `AC_PGO_PHASE` overrides on that release out dir). `exclude_unwind_tables=true` stays: it only changes POSIX targets' flags, so it does nothing on Windows.
 
 Kept: proprietary codecs (`ffmpeg_branding="Chrome"`), Widevine, the CDM storage id and its
 `alternate_cdm_storage_id_key` (never changes), RLZ for it, no Google API keys, Safe Browsing mode 0, no reporting,
@@ -597,7 +594,10 @@ package that installs and registers itself is more than a throwaway test needs.
 
 The configs' paths are written for a Windows host (`locales\*.pak`, `IwaKeyDistribution\manifest.json`) and
 `make_zip.py` hands them to `glob` as they are, so on a Mac they match nothing. `06-package.sh` gives it a copy with
-forward slashes. Then `package_win.py` compares the zip with `gn desc out/Release_GN_win_<cpu> //chrome:chrome
+forward slashes. First `package_win.py` verifies that `out/Release_GN_win_<cpu>/args.gn` matches an official Windows
+ThinLTO + PGO build for that CPU and that `.ardia-chrome-built.json` matches a completed `TARGETS=chrome` build
+(`WIN_CPU=<cpu> 02-gn-args.sh --apply`, then `WIN_CPU=<cpu> TARGETS=chrome 05-build.sh --apply`) of those exact `args.gn`,
+`chrome.exe` and `chrome.dll` files, then compares the zip with `gn desc out/Release_GN_win_<cpu> //chrome:chrome
 runtime_deps` (case-insensitively, as Windows does: the config says `D3DCompiler_47.dll`, the build writes
 `d3dcompiler_47.dll`), writes what differs to `~/chromium-build-win/package/<cpu>/missing-runtime-deps.txt`, and adds
 `chrome-win/RUN.txt`: how to unblock, unzip and start it with a throwaway profile, and that nothing in it is signed.
@@ -696,15 +696,22 @@ Helium checkouts and `out/Release_GN_win_x64`. With the scripts in a clone of th
 
 ```
 lock() { lockf -k "$AC_LOCK_ROOT/ac-chromium.lockf" "$@" < /dev/null; }
-TARGETS=chrome lock scripts/windows/engine/05-build.sh --apply
+WIN_CPU=x64 lock scripts/windows/engine/02-gn-args.sh --apply
+WIN_CPU=x64 TARGETS=chrome lock scripts/windows/engine/05-build.sh --apply
 WIN_CPU=x64 lock scripts/windows/engine/06-package.sh --apply
+WIN_CPU=arm64 lock scripts/windows/engine/02-gn-args.sh --apply
 WIN_CPU=arm64 TARGETS=chrome JOBS=16 lock scripts/windows/engine/05-build.sh --apply
 WIN_CPU=arm64 lock scripts/windows/engine/06-package.sh --apply
 ```
 
 16 jobs held on this 24 GB machine once Blink's bindings generators were done (`05-build.sh` runs those first, at 3).
 
-The build is incremental: a rerun compiles only what is left. Steps 1 to 4 never need to run again on this tree; step 3
-refuses a second run (`.helium-stages-src`), and step 4 skips what is applied. To start over on a new Chromium version,
+The build is incremental: a rerun compiles only what is left. Steps 1, 3 and 4 never need to run again on this tree;
+step 3 refuses a second run (`.helium-stages-src`), and step 4 skips what is applied. Re-run step 2 (`02-gn-args.sh`)
+and step 5 (`TARGETS=chrome 05-build.sh`) for each CPU whenever `gn_defines.sh` changes (including upgrading an existing
+tree from an earlier non-official build to official ThinLTO + PGO); `02-gn-args.sh` and `05-build.sh` clear
+`.ardia-chrome-built.json` before regenerating or rebuilding `chrome`, `05-build.sh` writes it only when a
+`TARGETS=chrome` build finishes, and `package_win.py` refuses to pack an out dir whose `args.gn` or stamp does not
+match. To start over on a new Chromium version,
 follow the Mac's "Moving to a new Chromium version" (`spec/engine/build.md`) with `~/chromium-build-win`, the pins in
 `helium-pins.ini` here, a new `cipd.ensure` and, when `vs_toolchain.py` names a new SDK, `toolchain.sh` again.

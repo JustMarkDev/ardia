@@ -9,12 +9,13 @@ source "$(dirname "$0")/gn_defines.sh"
 src="$CB/chromium_git/chromium/src"
 out_dir="$src/out/$GN_OUT_CONFIGS"
 mkdir -p "$out_dir"
-for path in "$out_dir" "$out_dir/args.gn"; do
+for path in "$out_dir" "$out_dir/args.gn" "$out_dir/.ardia-chrome-built.json"; do
   if [[ -L "$path" ]] || { [[ -f "$path" ]] && [[ "$(stat -c %h "$path" 2>/dev/null || stat -f %l "$path")" -gt 1 ]]; }; then
     echo "02-gn-args.sh: $path is a link: refusing to write through it" >&2
     exit 64
   fi
 done
+rm -f "$out_dir/.ardia-chrome-built.json"
 args_tmp=$(mktemp "$out_dir/.args.gn.XXXXXX")
 printf '%s\n' "${_gn_args[@]}" | sort >"$args_tmp"
 chmod 644 "$args_tmp"
