@@ -527,6 +527,62 @@ function checkFile(path, src, add, markers, helpPrinters = new Set()) {
   if (!MODULE_FILE.test(base)) add("file-names", path, 1);
 }
 
+const AGENT_DOC_FILES = ["AGENTS.md", "**/AGENTS.md", ".agents/guides/*.md"];
+const DOC_REPO_PATH = /(?:^|[\s(=])((?:crates|scripts|apps|packages|engine|spec|infra|extras|assets|tools|\.agents|\.github|\.claude\/skills|third_party\/gpui)\/[^\s`'"(),:;]+)/g;
+const DOC_FENCE_OPEN = /^\s*(`{3,}|~{3,})(.*)$/;
+const DOC_GLOB_OR_PLACEHOLDER = /[*?<>{}$]|\.\.\.|\[[^\]/]+\]/;
+const UNTRACKED_DOC_PATHS = new Set(["scripts/.notary.env"]);
+
+function docRepoPaths(src) {
+  const found = [];
+  let fence = null;
+  const lines = src.split("\n");
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    if (fence) {
+      const trimmed = line.trim();
+      if (trimmed.length >= fence.len && [...trimmed].every((ch) => ch === fence.char)) fence = null;
+      continue;
+    }
+    const open = line.match(DOC_FENCE_OPEN);
+    if (open && !(open[1][0] === "`" && open[2].includes("`"))) {
+      fence = { char: open[1][0], len: open[1].length };
+      continue;
+    }
+    for (const span of line.matchAll(/`([^`\n]+)`/g)) {
+      for (const match of span[1].matchAll(DOC_REPO_PATH)) {
+        const candidate = match[1].replace(/#.*$/, "").replace(/:\d+.*$/, "").replace(/[.,)]+$/, "").replace(/\/$/, "");
+        if (DOC_GLOB_OR_PLACEHOLDER.test(candidate)) continue;
+        found.push({ line: index + 1, path: candidate });
+      }
+    }
+  }
+  return found;
+}
+
+function deadAgentDocPaths(repoRoot, docs) {
+  const dead = [];
+  for (const [docPath, src] of docs) {
+    const dir = posix.dirname(docPath);
+    for (const { line, path } of docRepoPaths(src)) {
+      if (UNTRACKED_DOC_PATHS.has(path)) continue;
+      const existsAtRoot = existsSync(repoRoot + path);
+      const existsRelative = dir !== "." && !docPath.startsWith(".agents/") && existsSync(repoRoot + posix.join(dir, path));
+      if (!existsAtRoot && !existsRelative) dead.push(`${docPath}:${line} -> ${path}`);
+    }
+  }
+  return dead;
+}
+
+function agentDocFiles() {
+  const tracked = git(["ls-files", "-z", "--", ...AGENT_DOC_FILES]).toString().split("\0").filter(Boolean);
+  const untracked = git(["ls-files", "-z", "--others", "--exclude-standard", "--", ...AGENT_DOC_FILES]).toString().split("\0").filter(Boolean);
+  return [...new Set([...tracked, ...untracked])]
+    .sort()
+    .filter((path) => existsSync(REPO + path) && lstatSync(REPO + path).isFile())
+    .map((path) => [path, readFileSync(REPO + path, "utf8")]);
+}
+
 function git(args, input) {
   const result = spawnSync("git", args, { cwd: REPO, input, maxBuffer: 1 << 30 });
   if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
@@ -1159,6 +1215,55 @@ if (ARGS.includes("--expired")) {
       if (scratch) rmSync(scratch.base, { recursive: true, force: true });
       rmSync(posix.dirname(config), { recursive: true, force: true });
     }
+  });
+  test("agent doc dead-path check catches missing repo paths and skips globs, placeholders and fences", () => {
+    const sample = [
+      "Real: `apps/browser/src/conventions.test.mjs`, `crates/ardia-app/src/cli.rs:14`, `spec/dia-parity.md#top`.",
+      "Skip: `apps/browser/scripts/*-test.mjs`, `scripts/foo?.mjs`, `scripts/[ab].mjs`, `scripts/<name>.sh`, `engine/chromium/.../ac.cc`, `packages/{core,sync}`, `scripts/.notary.env`.",
+      "Dead: `apps/browser/src/deleted.ts` and `packages/shell`.",
+      "```sh",
+      "cat `apps/browser/src/inside-fence.ts`",
+      "```",
+      "````md",
+      "```sh",
+      "echo ok",
+      "```",
+      "Still inside four-backtick fence: `apps/browser/src/still-inside-fence.ts`",
+      "```` trailing text does not close",
+      "Also inside: `apps/browser/src/after-non-closing-fence.ts`",
+      "````  ",
+      "~~~md",
+      "```",
+      "Inside tilde fence: `apps/browser/src/inside-tilde-fence.ts`",
+      "~~~",
+      "```apps/browser/src/conventions.test.mjs```",
+      "After closed fence and inline triple-backtick: `apps/browser/src/after-closed-fence.ts`",
+    ].join("\n");
+    assert.deepEqual(deadAgentDocPaths(REPO, [[".agents/guides/sample.md", sample]]), [
+      ".agents/guides/sample.md:3 -> apps/browser/src/deleted.ts",
+      ".agents/guides/sample.md:3 -> packages/shell",
+      ".agents/guides/sample.md:20 -> apps/browser/src/after-closed-fence.ts",
+    ]);
+    const rootsSample = [
+      "Real: `.claude/skills/release/SKILL.md`, `third_party/gpui/gpui/Cargo.toml`, `infra/shared.ts`, `extras/raycast-ardia/src/scripts.test.ts`, `assets/brand`, `tools/lint-rules/pending.txt`.",
+      "Ignored external/local: `.claude/settings.local.json`, `third_party/llvm-build/Release+Asserts`.",
+      "Dead: `.claude/skills/missing/SKILL.md`, `third_party/gpui/missing.rs`, `infra/missing.yml`, `extras/missing`, `assets/missing.png`, `tools/missing.rs`.",
+    ].join("\n");
+    assert.deepEqual(deadAgentDocPaths(REPO, [[".agents/guides/roots.md", rootsSample]]), [
+      ".agents/guides/roots.md:3 -> .claude/skills/missing/SKILL.md",
+      ".agents/guides/roots.md:3 -> third_party/gpui/missing.rs",
+      ".agents/guides/roots.md:3 -> infra/missing.yml",
+      ".agents/guides/roots.md:3 -> extras/missing",
+      ".agents/guides/roots.md:3 -> assets/missing.png",
+      ".agents/guides/roots.md:3 -> tools/missing.rs",
+    ]);
+    assert.deepEqual(deadAgentDocPaths(REPO, [["apps/iphone/AGENTS.md", "Run `scripts/asc.mjs` or `scripts/missing.mjs`."]]), [
+      "apps/iphone/AGENTS.md:1 -> scripts/missing.mjs",
+    ]);
+  });
+  test("agent docs reference existing repository paths", () => {
+    const dead = deadAgentDocPaths(REPO, agentDocFiles());
+    assert.deepEqual(dead, [], `Dead repository paths in AGENTS.md / .agents/guides/*.md:\n${dead.join("\n")}`);
   });
   test("conventions hold, except what the baseline lists", (t) => {
     const baseline = JSON.parse(readFileSync(REPO + BASELINE_PATH, "utf8"));

@@ -66,6 +66,35 @@ macTest("a copy is forgotten through the lsregister set after import, so tests n
   assert.deepEqual(stand.calls(), [`-u ${copy}`, `-f ${stand.installed}`]);
 });
 
+macTest("exit hook reports LaunchServices unregister failures and exits non-zero unless already marked forgotten", () => {
+  const { dir, app, own } = fakeApp();
+  const failTool = join(dir, "fail-lsregister");
+  const installed = join(dir, "Installed/Ardia.app");
+  mkdirSync(installed, { recursive: true });
+  writeFileSync(failTool, "#!/bin/sh\nexit 1\n");
+  chmodSync(failTool, 0o755);
+  const appCopy = join(dirname(fileURLToPath(import.meta.url)), "app-copy.mjs");
+  const failingScript = [
+    `import { prepareApp } from ${JSON.stringify(appCopy)};`,
+    `process.env.ARDIA_LSREGISTER = ${JSON.stringify(failTool)};`,
+    `process.env.ARDIA_INSTALLED_APP = ${JSON.stringify(installed)};`,
+    `prepareApp(${JSON.stringify(app)}, ${JSON.stringify(join(dir, "out-fail"))}, { bundle: ${JSON.stringify(own)} });`,
+  ].join("\n");
+  const failRes = spawnSync(process.execPath, ["--input-type=module", "-e", failingScript], { encoding: "utf8" });
+  assert.notEqual(failRes.status, 0);
+  assert.match(failRes.stderr, /LaunchServices cleanup failed/);
+
+  const markedScript = [
+    `import { markAppCopyForgotten, prepareApp } from ${JSON.stringify(appCopy)};`,
+    `process.env.ARDIA_LSREGISTER = ${JSON.stringify(failTool)};`,
+    `process.env.ARDIA_INSTALLED_APP = ${JSON.stringify(installed)};`,
+    `const copy = prepareApp(${JSON.stringify(app)}, ${JSON.stringify(join(dir, "out-ok"))}, { bundle: ${JSON.stringify(own)} });`,
+    `markAppCopyForgotten(copy);`,
+  ].join("\n");
+  const okRes = spawnSync(process.execPath, ["--input-type=module", "-e", markedScript], { encoding: "utf8" });
+  assert.equal(okRes.status, 0, okRes.stderr);
+});
+
 macTest("a release app run with its own bundle and no injection is cloned untouched: no ip.txt, no re-sign", () => {
   const { dir, app, own } = fakeApp();
   const copy = prepareApp(app, join(dir, "out"), { bundle: own });

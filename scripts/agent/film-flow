@@ -1,0 +1,71 @@
+#!/usr/bin/env node
+// Film a hidden-instance Before | After UI flow video with synchronized keyframes and LaunchServices cleanup.
+//
+//   scripts/agent/film-flow --list [--json]
+//   scripts/agent/film-flow --scenario <name> --before <app-path> --after <app-path> --out <mp4-path>
+//                           [--mode dark|light|both] [--dry-run] [--json] [--timeout-seconds N]
+//                           [--scratch-root <dir>]
+//   scripts/agent/film-flow -h | --help
+//
+// Scenarios: omnibox, sidebar, settings-updates, settings-general, split-view, update-button.
+//
+// Launches isolated ad-hoc scratch copies via `open -g -n` with ARDIA_BACKGROUND=1, a short private
+// ARDIA_DATA_DIR under ~, ARDIA_TEST_INPUT=1, and ARDIA_FRAME_TAP=<dir>. Drives each scenario over
+// Ardia's control socket, stitches a 60 fps side-by-side Before | After MP4 plus keyframe PNGs with
+// ffmpeg, and always runs scripts/lib/launchservices.sh forget before removing scratch directories.
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import {
+  UsageError,
+  buildPlan,
+  executePlan,
+  formatDryRun,
+  formatScenarioList,
+  listScenarios,
+  parseArgs,
+} from "./film-flow-lib.mjs";
+
+function printHelp() {
+  const lines = readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1);
+  console.log(lines.slice(0, lines.findIndex((line) => !line.startsWith("//"))).map((line) => line.replace(/^\/\/ ?/, "")).join("\n"));
+}
+
+export async function runCli(argv = process.argv.slice(2)) {
+  const options = parseArgs(argv);
+  if (options.help) {
+    printHelp();
+    return 0;
+  }
+  if (options.list) {
+    if (options.json) console.log(JSON.stringify(listScenarios(), null, 2));
+    else console.log(formatScenarioList());
+    return 0;
+  }
+  const plan = buildPlan(options);
+  if (options.dryRun) {
+    if (options.json) console.log(JSON.stringify(plan, null, 2));
+    else console.log(formatDryRun(plan));
+    return 0;
+  }
+  const result = await executePlan(plan);
+  if (options.json) console.log(JSON.stringify(result, null, 2));
+  else {
+    console.log(`video: ${result.out}`);
+    for (const kf of result.keyframes) {
+      console.log(`keyframe (${kf.mode}/${kf.label} @ ${kf.atSec}s): ${kf.path}`);
+    }
+  }
+  return 0;
+}
+
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  runCli().then(
+    (code) => {
+      process.exitCode = code;
+    },
+    (error) => {
+      console.error(`film-flow: ${error?.message ?? error}`);
+      process.exitCode = error instanceof UsageError ? error.exitCode : 1;
+    },
+  );
+}

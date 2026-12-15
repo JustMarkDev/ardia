@@ -144,13 +144,6 @@ const OLD: &[Old] = &[
         Exactly("Live"),
     ),
     old(
-        "media/SidebarPlayer.tsx",
-        "{`${left} left`}",
-        S::Player,
-        Role::Button,
-        Ending(" left"),
-    ),
-    old(
         "ntp/CheckInBanner.tsx",
         "{`${CHECK_IN_COPY.title} ${CHECK_IN_COPY.action}`}",
         S::NtpExtras,
@@ -849,6 +842,11 @@ const EXTRA: &[(Scene, Role, &str)] = &[
     (S::TelemetryAsk, Role::Link, "What's Sent"),
     (S::TelemetryAsk, Role::Button, "Dismiss"),
     (S::Appearance, Role::Switch, "Adaptive Dark Mode"),
+    (
+        S::SiteControls,
+        Role::Button,
+        "Customize address bar: Copy Link",
+    ),
 ];
 
 fn render(scene: Scene, cx: &mut TestAppContext) -> Vec<Node> {

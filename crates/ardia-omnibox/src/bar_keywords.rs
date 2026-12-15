@@ -89,6 +89,18 @@ pub const BAR_KEYWORDS: &[(&str, &[&str])] = &[
         "toggleMute:site",
         &["mute site", "unmute site", "silence site"],
     ),
+    (
+        "playbackSpeed:faster",
+        &["faster", "speed up", "video speed", "playback rate", "2x"],
+    ),
+    (
+        "playbackSpeed:slower",
+        &["slower", "slow down", "video speed", "playback rate"],
+    ),
+    (
+        "playbackSpeed:normal",
+        &["normal speed", "reset speed", "video speed", "1x"],
+    ),
     ("copyUrl", &["copy link"]),
     ("copyUrlAsMarkdown", &["markdown link"]),
     ("bookmarkPage", &["add bookmark", "bookmark"]),

@@ -97,10 +97,18 @@ fn migration_writes_one_grant_with_every_opt_in_off() {
         Ok(Migration::Migrated)
     );
     let grants = book.get("cli").unwrap().clone();
-    assert!(grants.enabled);
+    assert!(grants.is_enabled());
     assert_eq!(grants.approved, manifest.capability_hash());
-    assert!(grants.ui_overrides && grants.subprocesses && grants.private_windows);
-    assert!(grants.window_root && grants.tab_viewport && grants.webview_origins);
+    assert!(
+        grants.has(super::grants::Grant::UiOverrides)
+            && grants.has(super::grants::Grant::Subprocesses)
+            && grants.has(super::grants::Grant::PrivateWindows)
+    );
+    assert!(
+        grants.has(super::grants::Grant::WindowRoot)
+            && grants.has(super::grants::Grant::TabViewport)
+            && grants.has(super::grants::Grant::WebViewOrigins)
+    );
     let data = tempfile::tempdir().unwrap();
     let mut failing = GrantBook::load(data.path());
     let folder = data.path().join(super::grants::GRANTS_FOLDER);

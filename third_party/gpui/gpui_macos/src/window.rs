@@ -4191,7 +4191,7 @@ unsafe fn normal_window_state(window: *mut AnyObject) -> Option<Rc<Mutex<MacWind
 }
 
 #[cfg(feature = "test-support")]
-pub(crate) fn stall_gpu_queue(window: &dyn PlatformWindow) -> Result<renderer::GpuQueueStall> {
+fn test_window_state(window: &dyn PlatformWindow) -> Result<Rc<Mutex<MacWindowState>>> {
     let handle = window
         .window_handle()
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
@@ -4199,8 +4199,22 @@ pub(crate) fn stall_gpu_queue(window: &dyn PlatformWindow) -> Result<renderer::G
         anyhow::bail!("a GPUI window has an AppKit view");
     };
     let view = unsafe { &*handle.ns_view.as_ptr().cast::<AnyObject>() };
-    let state = unsafe { get_window_state(view) };
-    state.lock().renderer.stall_gpu_queue()
+    Ok(unsafe { get_window_state(view) })
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn stall_gpu_queue(window: &dyn PlatformWindow) -> Result<renderer::GpuQueueStall> {
+    test_window_state(window)?.lock().renderer.stall_gpu_queue()
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn wait_for_last_frame(window: &dyn PlatformWindow) -> Result<()> {
+    let frame = test_window_state(window)?
+        .lock()
+        .renderer
+        .take_last_command_buffer()
+        .ok_or_else(|| anyhow::anyhow!("the window did not submit a Metal frame"))?;
+    renderer::wait_until_rendered(&frame)
 }
 
 #[inline]

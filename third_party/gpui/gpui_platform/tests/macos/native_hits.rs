@@ -97,10 +97,11 @@ pub(super) fn run() {
             (!(40. ..60.).contains(&x)).then(|| NativeViewId::for_test((x / 200.) as u64))
         }));
         scene.finish();
-        window.draw(&scene);
+        assert!(window.draw(&scene));
         assert!(run_main_queue_until(|| {
             window.debug_state()["renderer"]["deferred_presents_pending"] == 0
         }));
+        gpui_macos::wait_for_last_frame(&*window).expect("the native hits frame completes");
         let siblings = subviews(&*embedded);
         let index = |view| siblings.iter().position(|v| *v == view).unwrap();
         let hit = |view: *mut AnyObject, point: Point| -> *mut AnyObject {

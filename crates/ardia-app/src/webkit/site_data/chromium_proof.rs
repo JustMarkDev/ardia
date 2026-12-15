@@ -20,18 +20,29 @@ pub(super) fn restore_base_key(before: &Base, merged: &mut Base, key: &str) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct CookieWriteContext<'a> {
+    pub(super) app: &'a AppCoordinator,
+    pub(super) profile: &'a str,
+    pub(super) epoch: u64,
+    pub(super) proof: &'a ChromiumDeletionProof,
+    pub(super) cookie_base: &'a Base,
+    pub(super) present: &'a HashMap<String, &'a PageCookie>,
+}
+
 pub(super) fn filter_chromium_cookie_writes(
-    app: &AppCoordinator,
-    profile: &str,
-    epoch: u64,
-    proof: &ChromiumDeletionProof,
-    cookie_base: &Base,
-    present: &HashMap<String, &PageCookie>,
+    ctx: CookieWriteContext<'_>,
     cookie_merge: &mut Merged<PageCookie>,
     set: &mut Vec<PageCookie>,
     remove: &mut Vec<PageCookie>,
 ) {
+    let CookieWriteContext {
+        app,
+        profile,
+        epoch,
+        proof,
+        cookie_base,
+        present,
+    } = ctx;
     let current = app.webkit_origins_with_checked_data(profile);
     let observed = app.observed_cookie_deletions(profile, epoch, cookie_base, &current);
     let hosts: Vec<_> = proof

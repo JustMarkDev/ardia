@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.ElementZapController
 import com.ardia.android.browse.LinkMenu
+import com.ardia.android.browse.LinkPeek
 import com.ardia.android.reading.readingMenuRows
 import com.ardia.android.reading.rememberReadingMenuState
 import com.ardia.android.theme.MaterialType
@@ -376,7 +377,8 @@ fun LinkMenuSheet(browser: Browser, menu: LinkMenu) {
         is PressTarget.Link -> target.url
         is PressTarget.Image -> target.linkUrl
     }
-    val privately = browser.tab(menu.tabId)?.isPrivate == true
+    val privately = menu.isPrivate
+    val peekable = LinkPeek.peekableLink(target, menu.inPeek)
     ModalBottomSheet(onDismissRequest = browser::dismissLinkMenu, containerColor = scheme.surfaceContainerLow) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
             Text(
@@ -388,6 +390,7 @@ fun LinkMenuSheet(browser: Browser, menu: LinkMenu) {
                 overflow = TextOverflow.Ellipsis,
             )
             MenuGroup {
+                if (peekable != null) item { MenuRow(ArdiaSymbols.squareOnSquare, PeekWords.PEEK) { browser.peekLink(menu, peekable) } }
                 if (link != null) {
                     item { MenuRow(ArdiaSymbols.plus, if (privately) "Open in New Incognito Tab" else "Open in New Tab") { browser.openLink(link, privately, background = true) } }
                     if (!privately) item { MenuRow(ArdiaSymbols.eyes, "Open in Incognito Tab") { browser.openLink(link, true, background = false) } }

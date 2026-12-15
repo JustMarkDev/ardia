@@ -64,6 +64,8 @@ source_set("host") {
     "ac_desktop_engine_api.h",
     "ac_desktop_engine_ops.cc",
     "ac_desktop_engine_ops.h",
+    "ac_desktop_extension_view.cc",
+    "ac_desktop_extension_view.h",
     "ac_desktop_host_core.cc",
     "ac_desktop_host_core.h",
     "ac_desktop_profile_ops.cc",
@@ -104,6 +106,7 @@ source_set("host") {
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/browser_window:create_browser_window",
     "//chrome/browser/ui/exclusive_access",
+    "//chrome/browser/ui/extensions:extension_popup_types",
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/common",
     "//components/autofill/content/browser",
@@ -117,6 +120,7 @@ source_set("host") {
     "//components/favicon/core",
     "//components/find_in_page",
     "//components/image_fetcher/core",
+    "//components/input",
     "//components/password_manager/core/common",
     "//components/performance_manager",
     "//components/prefs",
@@ -141,6 +145,8 @@ source_set("host") {
     "//ui/gfx",
     "//ui/gfx/codec",
     "//ui/gfx/geometry",
+    "//ui/views",
+    "//ui/views/controls/webview",
     "//url",
   ]
 }

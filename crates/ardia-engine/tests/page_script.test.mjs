@@ -1278,6 +1278,20 @@ test("a video paused and hidden but kept on the page stays in the player as paus
   assert.equal(report?.position, 12);
 });
 
+test("the playback speed command sets the playing element's rate, and refuses anything a browser can't play", () => {
+  const env = loadPageScript({ overrides: { MediaStream: class MediaStream {} } });
+  const video = playingVideo(env);
+  env.receive("media", JSON.stringify({ action: "rate", seconds: 1.5 }));
+  env.flushTimers();
+  assert.equal(video.playbackRate, 1.5);
+  for (const hostile of [0, -1, 17, null, "2", 1e309]) {
+    env.receive("media", JSON.stringify({ action: "rate", seconds: hostile }));
+    assert.equal(video.playbackRate, 1.5, String(hostile));
+  }
+  env.receive("media", JSON.stringify({ action: "rate", seconds: 1 }));
+  assert.equal(video.playbackRate, 1);
+});
+
 const TOP_FRAME_ONLY_MESSAGES = ["theme", "scroll", "selection", "pinch"];
 
 test("a subframe runs none of the top frame's theme, scroll, selection or pinch work", () => {

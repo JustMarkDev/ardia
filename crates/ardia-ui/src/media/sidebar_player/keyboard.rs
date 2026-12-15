@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::Arc;
 
 use ardia_state::{ProfileId, TabId};
@@ -7,7 +8,8 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::*,
 };
 
-use super::{OPENER_HOLD, Player, session_title, with_motion};
+use super::{OPENER_HOLD, Player, with_motion};
+use crate::media::compact::{Hold, focusable, session_title};
 use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::{focus_ring, keyboard_focus, keyboard_only};
 use crate::scale::px;
@@ -33,31 +35,6 @@ pub(super) fn switch_to(
     }
 }
 
-#[derive(IntoElement)]
-struct KeyboardSwitch {
-    id: gpui::ElementId,
-    element: gpui::Stateful<gpui::Div>,
-    enabled: bool,
-    corner: f32,
-    ring: Hsla,
-    holds: Option<(String, usize)>,
-}
-
-impl RenderOnce for KeyboardSwitch {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let focus = keyboard_focus(&self.id, self.enabled, window, cx);
-        let focused = self.enabled && focus.is_focused(window);
-        if let Some((motion_key, index)) = &self.holds
-            && with_motion(motion_key, |m| m.hold_row(*index, focused))
-        {
-            window.request_animation_frame();
-        }
-        keyboard_only(self.element, &focus).when(focused, |this| {
-            this.child(focus_ring(self.ring, self.corner, false))
-        })
-    }
-}
-
 pub(super) fn keyboard_switch(
     c: &Chrome,
     id: gpui::ElementId,
@@ -66,15 +43,10 @@ pub(super) fn keyboard_switch(
     corner: f32,
     holds: Option<(String, usize)>,
 ) -> AnyElement {
-    KeyboardSwitch {
-        id,
-        element,
-        enabled,
-        corner,
-        ring: c.p.form_accent,
-        holds,
-    }
-    .into_any_element()
+    let hold = holds.map(|(motion_key, index)| -> Hold {
+        Rc::new(move |focused| with_motion(&motion_key, |m| m.hold(index, focused)))
+    });
+    focusable(c, id, element, enabled, corner, hold)
 }
 
 #[derive(IntoElement)]
@@ -89,7 +61,7 @@ impl RenderOnce for StackOpener {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focus = keyboard_focus(&self.id, true, window, cx);
         let focused = focus.is_focused(window);
-        if with_motion(&self.motion_key, |m| m.hold_row(OPENER_HOLD, focused)) {
+        if with_motion(&self.motion_key, |m| m.hold(OPENER_HOLD, focused)) {
             window.request_animation_frame();
         }
         div()

@@ -21,7 +21,9 @@ mod chromium_proof;
 use super::site_sync::WebKitStoreBinding;
 use super::telemetry::{self, SiteDataCarry, SiteDataChromiumWrites, SiteDataSkip};
 use crate::coordinator::AppCoordinator;
-use chromium_proof::{ChromiumDeletionProof, filter_chromium_cookie_writes, restore_base_key};
+use chromium_proof::{
+    ChromiumDeletionProof, CookieWriteContext, filter_chromium_cookie_writes, restore_base_key,
+};
 
 type ChromiumWritten = (u64, u64, u64, HashSet<String>, u64, u64);
 
@@ -1057,12 +1059,14 @@ impl AppCoordinator {
             && (!remove.is_empty() || !set.is_empty())
         {
             filter_chromium_cookie_writes(
-                self,
-                profile,
-                epoch,
-                proof,
-                cookie_base,
-                &present,
+                CookieWriteContext {
+                    app: self,
+                    profile,
+                    epoch,
+                    proof,
+                    cookie_base,
+                    present: &present,
+                },
                 cookie_merge,
                 set,
                 remove,
@@ -1265,24 +1269,24 @@ impl AppCoordinator {
         self.carry_site_while(
             binding,
             site,
-            to,
+            CarryRoute {
+                to,
+                cause: CarryCause::Sync,
+            },
             origin,
             None,
             CarryPriority::Foreground,
-            CarryCause::Sync,
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn carry_site_while(
         self: &Arc<Self>,
         binding: WebKitStoreBinding,
         site: String,
-        to: PageEngine,
+        CarryRoute { to, cause }: CarryRoute,
         origin: Option<String>,
         still: Option<StillWanted>,
         priority: CarryPriority,
-        cause: CarryCause,
     ) -> LocalBoxFuture<'static, SiteDataCarry> {
         if !self.carries_site_data() {
             return futures::future::ready(SiteDataCarry::default()).boxed_local();
@@ -1955,11 +1959,13 @@ impl AppCoordinator {
             me.carry_site_while(
                 binding,
                 site,
-                to,
+                CarryRoute {
+                    to,
+                    cause: CarryCause::PageMove,
+                },
                 Some(origin),
                 Some(still),
                 CarryPriority::Foreground,
-                CarryCause::PageMove,
             )
             .await
             .cookies
@@ -2015,9 +2021,9 @@ impl AppCoordinator {
 }
 
 #[derive(Clone, Copy)]
-struct CarryRoute {
-    to: PageEngine,
-    cause: CarryCause,
+pub(super) struct CarryRoute {
+    pub(super) to: PageEngine,
+    pub(super) cause: CarryCause,
 }
 
 fn moved_page_values(

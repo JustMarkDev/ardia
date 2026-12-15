@@ -17,11 +17,10 @@ GitHub Actions. Each has these assets:
   `https://github.com/ardia-browser/ardia/releases/latest/download/appcast.xml`. 0.2.13 and earlier
   poll the same file under the repo's old name, `mantrakp04/ardia`, which GitHub redirects. The count can't block an update: see `infra/site/nginx.conf` and `apps/site/growth.md`
   › Installs.
-- `ArdiaCore-<engine tree>.tar.xz`, only in a release built locally from a Chromium tree whose `engine/` changed since
-  the last one: the release's engine (Chrome's framework, stripped), so the app builds without a Chromium tree. Engines
-  for CI releases go to their own prerelease instead, `engine-<engine tree:12>` ("Engines" below). `packages/ardiacore/prebuilt-engines.tsv` maps
-  `engine/`'s git tree to the release and the archive's SHA-256; `packages/ardiacore/scripts/fetch-engine.sh` downloads
-  it (the app's build runs it when there's no local engine build).
+- `ArdiaCore-<engine tree>.tar.xz` (and per-platform variants): published on its own `engine-<engine tree:12>`
+  prerelease by Engine CI ("Engines" below), never packed inside an app release. `packages/ardiacore/prebuilt-engines*.tsv`
+  (and `scripts/windows/engine/prebuilt.json` on Windows) maps each platform's engine key to the release and SHA-256;
+  `packages/ardiacore/scripts/fetch-engine.sh` downloads it automatically for both CI and local builds.
 - `ArdiaCore-<engine tree>-source.tar.xz`, with that archive when the engine is built on Helium (release.sh finds
   Helium's code in the framework): copies of the GitHub tags `engine/patches/build/env.sh` pins that aren't in this
   repo (`scripts/engine-source.sh`), and where Chromium's source is. See "Source and licenses" below.
@@ -37,7 +36,7 @@ GitHub Actions. Each has these assets:
 Each version's notes are a file in the repo, `apps/site/src/content/release-notes/<version>.md` (how to write one:
 `apps/site/src/content/release-notes/README.md`). The GitHub release, the update dialog and the website's
 `https://ardia.dev/release-notes` all come from it. The first launch after an update opens
-`/release-notes#<version>` in a new tab (`apps/browser/src/state/releaseNotes/releaseNotesPage.ts`), so the site has to be
+`/release-notes#<version>` in a new tab (`crates/ardia-app/src/ntp_extras.rs`, `crates/ardia-app/src/boot.rs`, `crates/ardia-app/src/coordinator.rs`), so the site has to be
 deployed with the new entry by the time the update reaches people.
 
 ## Channels
@@ -198,11 +197,10 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
   `xcrun notarytool store-credentials ardia --apple-id <id> --team-id U5L5T3NGVV` (it asks for an
   app-specific password). Without either, release.sh stops before building unless `ALLOW_UNNOTARIZED=1` is set; then
   it builds and signs, but the release is unnotarized and Gatekeeper blocks the first launch.
-- The engine: ArdiaCore's `Chromium Framework.framework` built in `~/chromium-build` (`scripts/agent/engine-build`;
-  `spec/engine/build.md`), or the published prebuilt engine for the tree's key. A framework built elsewhere goes in through
-  `ARDIACORE_FRAMEWORK`. That skips the tree checks and ships no engine archive, unless `ARDIACORE_FRAMEWORK_ENGINE`
-  names the macOS engine key it was built from (`engine/engine-key.sh --platform macos`: one hash of what the macOS engine is built from, `engine/` but for Linux's lines of the series and the offline game it packs, checked against HEAD). Then the
-  release packs that engine, and its source when it's Helium, as a build from the tree would.
+- The engine: fetched automatically from the published CI prebuilt engine listed in
+  `packages/ardiacore/prebuilt-engines.tsv` (or `prebuilt-engines-mac-x64.tsv` for Intel) for the commit's macOS engine
+  key (`engine/engine-key.sh --platform macos`); no local Chromium checkout is required. To override with a locally built
+  framework, pass both `ARDIACORE_FRAMEWORK` and `ARDIACORE_FRAMEWORK_ENGINE` (checked against HEAD's macOS engine key).
 
 ## Cutting a release
 
@@ -223,10 +221,10 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
    stable in it (`publish.sh` would refuse it), or the build number isn't above every other build in it, stable or
    nightly. The feed is one request with a 4-second limit and an 8 MB cap (counted in bytes as it streams, and on a feed file), parsed
    with Python's ElementTree (no DTD, one plain `<channel>` with its items directly in it, as `appcast.py` reads it). Every later step takes the version, build number and
-   minimum macOS from the values it checked. Then it stops if the tree under `apps/browser`, `plugins`, `packages`, `engine` or `scripts/dmg` has uncommitted changes, or if the engine
-   framework is older than the tree's ArdiaCore sources or the Chromium tree differs from `engine/ardiacore`
-   (`apply.sh --check`), or (outside `--rc`) if `prebuilt-engines.tsv` lists no
-   published engine for HEAD's `engine/` tree. Then it runs the stages in `scripts/release/` (`gpui-archive.sh`,
+   minimum macOS from the values it checked. Then it stops if the tree under `version.env`, `apps/browser`, `packages`, `engine` or `scripts/dmg` has uncommitted
+   changes, if the fetched framework's Chromium version doesn't match `env.sh` or is older than the newest shipped
+   release, or if `prebuilt-engines.tsv` (or `prebuilt-engines-mac-x64.tsv` for Intel) lists no published engine for
+   HEAD's macOS engine key. Then it runs the stages in `scripts/release/` (`gpui-archive.sh`,
    `export-sign.sh`, `verify.sh`, `launch-check.sh`, `notarize.sh`, `package.sh`, `notes.sh`, `appcast.sh`; each
    prints its usage and runs alone). It writes `dist/<version>/`:
    - builds the GPUI app with `scripts/release/gpui-archive.sh` (below) and exports it with Developer ID through
@@ -283,7 +281,9 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
    nightly as a prerelease that's never latest) with the DMG, zip, deltas and appcast,
    and checks the feed lists the version on GitHub and on ardia.dev. A nightly also re-uploads the merged feed onto the
    latest stable release and `Ardia-Nightly.dmg` onto the `nightly` release. A new engine tree is published before the release
-   by `scripts/publish-engine.sh` (`engine-<tree:12>`), never packed by release.sh. Last,
+   by Engine CI (`.github/workflows/engine-ci.yml` on `main`, which publishes `engine-<key:12>` / `windows-engine-<key:12>`
+   and opens an `engine-tables/*` PR for `packages/ardiacore/prebuilt-engines*.tsv` and `scripts/windows/engine/prebuilt.json`;
+   or manually via `scripts/publish-engine.sh`), never packed by release.sh. Last,
    `update-tap.sh <version>` points the Homebrew tap's `ardia` or `ardia@nightly` cask
    (https://github.com/ardia-browser/homebrew-tap) at the new DMG: it sets `version` and `sha256` from GitHub's
    digest of the published DMG and pushes the tap (`PUBLISH_TAP=0` skips it). When the release also has
@@ -364,19 +364,20 @@ The first stable release after that creates `ardia-bin` on the AUR. To create it
 `scripts/linux/arch/publish-aur.sh <the latest stable> --package <its tarball>` with `AUR_SSH_KEY_FILE` set to the key.
 
 The script refuses what `release.sh` refuses: a missing notes file or one whose frontmatter doesn't read, a
-`version.env`'s `ARDIA_VERSION` other than `<version>`, and uncommitted changes (here under `apps/browser`, `apps/desktop`,
-`plugins`, `packages`, `engine` or `scripts/linux`). It uses the exact Linux engine for HEAD's Linux engine key
-(`engine/engine-key.sh --platform linux`), published in ardia-browser/ardia. Without one the `linux` job fails and the macOS release
-ships alone; build the engine, then run `scripts/linux/release.sh <version>` on a Linux machine at the release commit
-and the `gh release upload` command it prints. A nightly and a stable go the same way.
+`version.env`'s `ARDIA_VERSION` other than `<version>`, and uncommitted changes in its release inputs (`version.env`, `crates`, `third_party/gpui`, `Cargo.toml`, `Cargo.lock`, `packages/core-rs`, `engine`, `scripts/linux`, `apps/cli/install.sh`, `apps/browser/official-plugins.json`, `scripts/release/official-plugins.py`). It uses the exact Linux engine for HEAD's Linux engine key
+(`engine/engine-key.sh --platform linux`), published by Engine CI in `ardia-browser/ardia` and pinned in
+`packages/ardiacore/prebuilt-engines-linux.tsv` (`prebuilt-engines-linux-arm64.tsv` for arm64). Without one the `linux`
+job fails and the macOS release ships alone; wait for Engine CI on `main` to publish the engine and merge its
+`engine-tables/*` PR (or, to add Linux after the fact, run `scripts/linux/release.sh <version>` on a Linux machine at
+the release commit and the `gh release upload` command it prints). A nightly and a stable go the same way.
 See [linux-ci.md](../../scripts/linux/linux-ci.md) › Linux releases.
 
 ## CI releases
 
 `.github/workflows/release.yml` is the release pipeline, run by hand only (Actions › Release › Run workflow, or
 `gh workflow run release.yml -f version=<version> -f dry_run=false`). It
-releases the commit it runs on, so first commit and push the version bump and the notes (steps 1 and 2), and publish
-the engine if `engine/` changed (below).
+releases the commit it runs on, so first commit and push the version bump and the notes (steps 1 and 2), and confirm
+Engine CI has published the engine and merged its `engine-tables/*` PR if `engine/` changed (below).
 
 - **preflight**, on Ubuntu in a few seconds, runs `scripts/release/preflight.mjs` (above) and checks that `v<version>`
   isn't out yet. A real run fails on any of it. A dry run fails on all of it too, except a nightly that's already
@@ -529,15 +530,18 @@ checks can run independently. On arm64, `--phase dmg` builds the image from the 
 
 ### Engines
 
-The app links a prebuilt Chromium Framework, which a normal CI job can't build. It's built here
-(`spec/engine/build.md`); after building it, `scripts/publish-engine.sh` (`--dry-run` first) packs it as release.sh
-packs one (stripped, unpruned) with its Helium source, uploads both to the prerelease `engine-<key:12>` (never
-latest, so the feed and the download links never move to it) and appends `<key> engine-<key:12> <sha256>` to
-`packages/ardiacore/prebuilt-engines.tsv`: commit and push that line before dispatching. The key is the macOS one
-(`engine/engine-key.sh --platform macos`), so a Linux-only engine change needs no new Mac engine. A row may carry a
-fourth field, the key its engine was published under (its archive is `ArdiaCore-<that key:12>.tar.xz`): such rows map
-engines published before the per-platform keys to the new key of the commit they were built from. A release whose
-macOS key has no engine fails its build at once, saying which script to run.
+The app links a prebuilt Chromium Framework built and published by Blacksmith Engine CI
+(`.github/workflows/engine-ci.yml`, `.agents/guides/engine.md`). On `main`, Engine CI builds all six desktop targets
+(`mac-arm64`, `mac-x64`, `linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`), publishes stripped, unpruned engine
+archives with Helium source and symbols to `engine-<key:12>` (and Windows archives to `windows-engine-<key:12>`, never
+latest, so the feed and download links never move to them), and opens an `engine-tables/*` PR adding the rows to
+`packages/ardiacore/prebuilt-engines*.tsv` and `scripts/windows/engine/prebuilt.json`. Merge that PR before cutting a
+release. Each platform uses its own engine key (`engine/engine-key.sh --platform macos|linux|win`), so a Linux-only
+engine change needs no new Mac engine. A row may carry a fourth field, the key its engine was published under (its
+archive is `ArdiaCore-<that key:12>.tar.xz`): such rows map engines published before the per-platform keys to the new
+key of the commit they were built from. A release whose platform key has no engine row fails its build at once. Engine
+CI invokes `scripts/publish-engine.sh` on macOS (which can still be run manually with `AC_CHROMIUM_BUILD` if a
+contributor builds locally).
 
 The same script uploads the engine's symbols: `ArdiaCore-<tree:12>-symbols.tar.xz`, the dSYMs the official build writes
 beside the framework in `out/Release_GN_arm64` (`Chromium Framework.dSYM` and the helpers'; function names only, as
@@ -569,13 +573,14 @@ before the app's symbols were uploaded have none: the build artifact that held t
 `Ardia + 0x…` frames can still be named from the shipped binary with `scripts/symbols/name-stripped-build.mjs`
 (`.agents/guides/symbolication.md`). The dashboard names every published frame by itself through `scripts/symbolicate-frames.mjs`.
 
-Engines published before the symbols were uploaded have none: the next build
-overwrites `out/`'s dSYMs. To backfill one, rebuild its engine key; if the framework comes back with the published UUID,
-copy the framework and its dSYMs out of `out/` under the lock and upload the pair under the exact names
-`symbolicate-crash.sh` downloads (`key` is the release tag without `engine-`):
+Engines published before the symbols were uploaded have none (Engine CI now uploads symbols automatically with every
+engine build). To backfill an older engine from an optional local Chromium tree (`AC_CHROMIUM_BUILD`), rebuild its
+engine key; if the framework comes back with the published UUID, copy the framework and its dSYMs out of `out/` under
+the lock and upload the pair under the exact names `symbolicate-crash.sh` downloads (`key` is the release tag without
+`engine-`):
 
 ```sh
-key=<tree:12> dir="dist/engine-$key-backfill" release_out="$HOME/chromium-build/chromium_git/chromium/src/out/Release_GN_arm64"
+key=<tree:12> dir="dist/engine-$key-backfill" release_out="${AC_CHROMIUM_BUILD:?}/chromium_git/chromium/src/out/Release_GN_arm64"
 mkdir -p "$dir/dsyms"
 scripts/agent/locked chromium -- bash -c 'cp -cR "$1/Chromium Framework.framework" "$2/" && cp -cR "$1"/*.dSYM "$2/dsyms/"' copy "$release_out" "$dir"
 scripts/lib/pack-symbols.sh "$dir/Chromium Framework.framework" "$dir/dsyms" "$dir/ArdiaCore-$key-symbols.tar.xz" "$dir/ArdiaCore-$key-uuids.txt"

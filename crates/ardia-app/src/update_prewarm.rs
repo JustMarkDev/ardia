@@ -2,14 +2,18 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use parking_lot::{Condvar, Mutex};
 
 mod claim_guard;
+mod pending;
 
 use claim_guard::ClaimGuard;
+#[cfg(test)]
+pub use pending::hold_for_test;
+use pending::{InstallCallback, PendingSlot};
+pub use pending::{InstallHold, InstallOutcome, PendingInstall};
 
 pub const TIMEOUT: Duration = Duration::from_secs(90);
 pub const INSTALL_HOLD: Duration = Duration::from_secs(15);
@@ -224,110 +228,6 @@ fn terminate_child(child: &mut std::process::Child) {
     }
     let _ = child.kill();
     let _ = child.wait();
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InstallOutcome {
-    Proceed,
-    Reject,
-}
-
-type InstallCallback = Box<dyn FnOnce(InstallOutcome) + Send>;
-
-struct PendingSlot {
-    cancelled: AtomicBool,
-    callback: Mutex<Option<InstallCallback>>,
-    hold_ran_out_for: std::sync::OnceLock<String>,
-}
-
-impl PendingSlot {
-    fn new(callback: InstallCallback) -> Self {
-        Self {
-            cancelled: AtomicBool::new(false),
-            callback: Mutex::new(Some(callback)),
-            hold_ran_out_for: std::sync::OnceLock::new(),
-        }
-    }
-
-    fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
-    }
-
-    fn mark_hold_ran_out(&self, version: &str) {
-        let _ = self.hold_ran_out_for.set(version.to_owned());
-    }
-
-    fn holds_install_of(&self, version: &str) -> bool {
-        self.hold_ran_out_for
-            .get()
-            .is_some_and(|held| held == version)
-            && self.is_waiting()
-    }
-
-    fn is_waiting(&self) -> bool {
-        !self.is_cancelled() && self.callback.lock().is_some()
-    }
-
-    fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Release);
-        let dropped = self.callback.lock().take();
-        drop(dropped);
-    }
-
-    fn take_to_proceed(&self) -> Option<InstallCallback> {
-        if self.is_cancelled() {
-            return None;
-        }
-        self.callback.lock().take()
-    }
-
-    fn take_for_reject(&self) -> Option<InstallCallback> {
-        if self.is_cancelled() {
-            return None;
-        }
-        self.callback.lock().take()
-    }
-
-    #[cfg(test)]
-    fn fire(&self, outcome: InstallOutcome) {
-        if self.is_cancelled() {
-            return;
-        }
-        let Some(run) = self.callback.lock().take() else {
-            return;
-        };
-        if self.is_cancelled() {
-            return;
-        }
-        run(outcome);
-    }
-}
-
-#[derive(Clone, Default)]
-pub struct InstallHold(Option<Arc<PendingSlot>>);
-
-impl InstallHold {
-    pub fn cancel(&self) {
-        if let Some(slot) = &self.0 {
-            slot.cancel();
-        }
-    }
-}
-
-#[derive(Clone, Default)]
-pub struct PendingInstall(Arc<Mutex<Option<InstallHold>>>);
-
-impl PendingInstall {
-    pub fn replace(&self, next: Option<InstallHold>) {
-        let previous = std::mem::replace(&mut *self.0.lock(), next);
-        if let Some(previous) = previous {
-            previous.cancel();
-        }
-    }
-
-    pub fn clear(&self) {
-        self.replace(None);
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -916,6 +816,11 @@ struct Claimed {
     rejected: Vec<(Arc<PendingSlot>, InstallCallback)>,
 }
 
+struct PrewarmTarget {
+    staged: StagedApp,
+    copy: StagedCopy,
+}
+
 impl Prewarmer {
     const fn new() -> Self {
         Self::with_group_teardown(GROUP_TEARDOWN)
@@ -1166,8 +1071,7 @@ impl Prewarmer {
         }
         attempt.note_started();
         self.launch(
-            staged,
-            copy,
+            PrewarmTarget { staged, copy },
             claimed.attempt,
             claimed.generation,
             verifier,
@@ -1367,17 +1271,16 @@ impl Prewarmer {
         });
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn launch(
         &'static self,
-        staged: StagedApp,
-        copy: StagedCopy,
+        target: PrewarmTarget,
         tried: Arc<Attempt>,
         generation: u64,
         verifier: Verifier,
         timeout: Duration,
         unregister_with: Option<PathBuf>,
     ) {
+        let PrewarmTarget { staged, copy } = target;
         let env = self
             .env
             .get()
@@ -2302,6 +2205,28 @@ mod tests {
         prewarmer.reject();
         assert_eq!(rx.recv_timeout(EVENTUALLY).unwrap(), InstallOutcome::Reject);
         assert!(rx.recv_timeout(Duration::from_millis(1200)).is_err());
+        prewarmer.stop();
+    }
+
+    #[test]
+    fn rejecting_pending_install_answers_once_even_after_a_deferred_reject_is_queued() {
+        let pending = PendingInstall::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        pending.replace(Some(hold_for_test(move |outcome| {
+            let _ = tx.send(outcome);
+        })));
+        pending.reject();
+        assert_eq!(rx.try_recv().unwrap(), InstallOutcome::Reject);
+        assert!(rx.try_recv().is_err());
+
+        let prewarmer = fresh_prewarmer();
+        let (slot, rx) = recording_slot();
+        prewarmer.state.lock().after_run.push(Arc::clone(&slot));
+        pending.replace(Some(InstallHold(Some(Arc::clone(&slot)))));
+        prewarmer.reject();
+        pending.reject();
+        assert_eq!(rx.recv_timeout(EVENTUALLY).unwrap(), InstallOutcome::Reject);
+        assert!(rx.recv_timeout(Duration::from_millis(150)).is_err());
         prewarmer.stop();
     }
 

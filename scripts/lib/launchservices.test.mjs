@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { forgetApps, installedCopy } from "./launchservices.mjs";
+import { forgetApps, forgetAppsChecked, installedCopy } from "./launchservices.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
@@ -218,6 +218,56 @@ test("forgetApps reads ARDIA_LSREGISTER and ARDIA_INSTALLED_APP when it runs, no
   const res = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env });
   assert.equal(res.status, 0, res.stderr);
   assert.deepEqual(f.calls(), [`-u ${copy}`, `-f ${f.installed}`]);
+});
+
+test("forget --strict exits non-zero when unregister or reclaim fails and forgetAppsChecked exposes failures", () => {
+  const f = fixture();
+  const copy = f.app(join(f.dir, "strict-work/Ardia.app"));
+  const badUnreg = f.run(["forget", "--strict", join(f.dir, "strict-work")], { ARDIA_TEST_FAIL_UNREGISTER: "1" });
+  assert.equal(badUnreg.status, 1);
+  assert.match(badUnreg.stderr, /failed to unregister/);
+
+  const badReg = f.run(["forget", "--strict", join(f.dir, "strict-work")], { ARDIA_TEST_FAIL_REGISTER: "1" });
+  assert.equal(badReg.status, 1);
+  assert.match(badReg.stderr, /failed to register/);
+
+  const okStrict = f.run(["forget", "--strict", join(f.dir, "strict-work")]);
+  assert.equal(okStrict.status, 0, okStrict.stderr);
+
+  const failedExit = forgetAppsChecked([copy], {
+    tool: f.tool,
+    installed: f.installed,
+    run: () => ({ status: 1 }),
+  });
+  assert.equal(failedExit.ok, false);
+  assert.equal(failedExit.forgotten.length, 0);
+  assert.equal(failedExit.failures.length, 2);
+
+  const failedSignal = forgetAppsChecked([copy], {
+    tool: f.tool,
+    installed: f.installed,
+    run: () => ({ status: null, signal: "SIGTERM" }),
+  });
+  assert.equal(failedSignal.ok, false);
+  assert.match(failedSignal.failures[0].reason, /SIGTERM/);
+
+  const failedError = forgetAppsChecked([copy], {
+    tool: f.tool,
+    installed: f.installed,
+    run: () => ({ status: null, error: new Error("ETIMEDOUT") }),
+  });
+  assert.equal(failedError.ok, false);
+  assert.match(failedError.failures[0].reason, /ETIMEDOUT/);
+
+  const failedThrow = forgetAppsChecked([copy], {
+    tool: f.tool,
+    installed: f.installed,
+    run: () => {
+      throw new Error("boom");
+    },
+  });
+  assert.equal(failedThrow.ok, false);
+  assert.match(failedThrow.failures[0].reason, /boom/);
 });
 
 const DELETION = /\brm -rf "\$\{?(\w+)\}?"/g;

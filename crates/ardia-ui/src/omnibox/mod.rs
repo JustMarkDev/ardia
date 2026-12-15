@@ -310,6 +310,7 @@ fn window_actions(state: &BrowserState, window: Option<&str>) -> Vec<CommandActi
         }
     }
     rows.extend(mute_actions(state, window));
+    rows.extend(crate::media::speed::command_actions(state, window));
     rows
 }
 

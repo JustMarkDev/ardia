@@ -3206,13 +3206,14 @@
     {
       "id": "extension:windows-bundled-component",
       "source": "extension",
-      "guard": "Windows GPUI host: profile.op loadComponentExtension (profile_ops.cc, ac_desktop_profile_ops.cc) runs every file read on the thread pool (BundledComponentExtension): it loads a component extension only from a folder whose final path, after junctions and symlinks are resolved with GetFinalPathNameByHandleW (FinalPath), sits inside the final path of the launcher's Resources\\Extensions folder, compared case-insensitively with \\\\?\\ prefixes removed (InsideFolder); its manifest.json must resolve to a file directly in that folder (IsManifestOf), be at most 1 MiB, parse, and carry a \"key\" that ParsePEMKeyBytes reads and GenerateId turns into a valid extension id (ManifestWithUsableKey). Once the profile's extension system is ready (FinishLoadDesktopComponentExtension), the UI thread validates with Extension::Create(REQUIRE_KEY) and hands the parsed manifest to ComponentLoader::AddOrReplace(base::DictValue, root) (chromium-component-loader-parsed-manifest.patch, Linux and Windows), so Chromium never rereads manifest.json or reaches its CHECK on a missing or broken key. It never loads into a private profile or one shutting down, and any op outside SupportedProfileOp answers unsupported. profile_op_policy_test.cc unit-tests the containment and manifest rules",
+      "guard": "Windows GPUI host: profile.op loadComponentExtension (profile_ops.cc, ac_desktop_profile_ops.cc) runs every file read on the thread pool (BundledComponentExtension): it loads a component extension only from a folder whose final path, after junctions and symlinks are resolved with GetFinalPathNameByHandleW (FinalPath), sits inside the final path of the launcher's Resources\\Extensions folder, compared case-insensitively with \\\\?\\ prefixes removed (InsideFolder); its manifest.json must resolve to a file directly in that folder (IsManifestOf), be at most 1 MiB, parse, and carry a \"key\" that ParsePEMKeyBytes reads and GenerateId turns into a valid extension id (ManifestWithUsableKey). Once the profile's extension system is ready (FinishLoadDesktopComponentExtension), the UI thread validates with Extension::Create(REQUIRE_KEY) and hands the parsed manifest to ComponentLoader::AddOrReplace(base::DictValue, root) (chromium-component-loader-parsed-manifest.patch, Linux and Windows), so Chromium never rereads manifest.json or reaches its CHECK on a missing or broken key. It never loads into a private profile or one shutting down, and any op outside DispatchDesktopProfileOp answers unsupported. profile_op_policy_test.cc unit-tests the containment and manifest rules",
       "checks": [
         "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#BundledComponentExtension",
         "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#ManifestWithUsableKey",
         "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#FinishLoadDesktopComponentExtension",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#DispatchDesktopProfileOp",
         "scripts/windows/engine/src/ardia/win/profile_ops.cc#FinalPath",
-        "scripts/windows/engine/src/ardia/win/profile_ops.cc#SupportedProfileOp",
+        "scripts/windows/engine/src/ardia/win/profile_ops.cc#RunProfileOp",
         "scripts/windows/engine/src/ardia/win/profile_op_policy.h#InsideFolder",
         "scripts/windows/engine/src/ardia/win/profile_op_policy.h#IsManifestOf",
         "scripts/windows/engine/tests/profile_op_policy_test.cc#TestContainment",
@@ -3363,7 +3364,7 @@
       "source": "plugin",
       "guard": "Action bindings require chrome, a declared command and an eligible event. Replacements require UI Overrides. Dispatch uses the live command registry, respects private windows and Safe Mode and leaves recovery commands native. Page registrations require an exact owner and page name in replace mode.",
       "checks": [
-        "crates/ardia-app/src/plugins/v3/host/chrome.rs#action_ctx.manifest.capabilities.chrome",
+        "crates/ardia-app/src/plugins/v3/host/chrome.rs#.has(super::super::capabilities::Capability::Chrome)",
         "crates/ardia-app/src/plugins/v3/manifest.rs#fn check_page(",
         "crates/ardia-ui/src/plugins/hooks.rs#pub fn supported(",
         "crates/ardia-ui/src/plugins/hooks.rs#pub fn dispatch("

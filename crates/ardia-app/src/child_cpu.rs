@@ -30,7 +30,7 @@ pub fn argv_of(procargs: &[u8]) -> Option<Vec<String>> {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet, VecDeque};
     use std::sync::{Mutex, OnceLock};
 
     use super::{argv_of, is_gpu_command, is_renderer_command};
@@ -277,6 +277,45 @@ mod mac {
         *known = alive;
         Some(rows)
     }
+
+    pub fn process_tree_footprint_bytes() -> Option<u64> {
+        let me = std::process::id() as i32;
+        let mut total = rusage(me)?.ri_phys_footprint;
+        let mut seen = HashSet::new();
+        seen.insert(me);
+        let mut queue = VecDeque::new();
+        queue.push_back((me, None::<(u64, u64)>, 0u8));
+        while let Some((parent, expected_started, depth)) = queue.pop_front() {
+            if depth >= 3 || seen.len() >= MAX_CHILDREN {
+                continue;
+            }
+            if let Some(started) = expected_started
+                && bsd_info(parent).map(|info| info.started) != Some(started)
+            {
+                continue;
+            }
+            for pid in children(parent) {
+                if seen.len() >= MAX_CHILDREN || !seen.insert(pid) {
+                    continue;
+                }
+                let Some(before) = bsd_info(pid).filter(|info| info.ppid == parent) else {
+                    continue;
+                };
+                let Some(usage) = rusage(pid) else {
+                    continue;
+                };
+                let Some(after) = bsd_info(pid) else {
+                    continue;
+                };
+                if after.ppid != parent || after.started != before.started {
+                    continue;
+                }
+                total = total.saturating_add(usage.ri_phys_footprint);
+                queue.push_back((pid, Some(before.started), depth + 1));
+            }
+        }
+        Some(total)
+    }
 }
 
 pub fn gpu_processes() -> Vec<(i32, Vec<String>)> {
@@ -294,6 +333,17 @@ pub fn sample() -> Option<Vec<CpuReading>> {
     #[cfg(target_os = "macos")]
     {
         mac::sample()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+pub fn process_tree_footprint_bytes() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        mac::process_tree_footprint_bytes()
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -378,6 +428,7 @@ mod tests {
     fn sampling_this_process_works_without_children() {
         assert!(sample().is_some());
         assert!(gpu_processes().is_empty());
+        assert!(process_tree_footprint_bytes().is_some_and(|bytes| bytes > 0));
     }
 
     #[cfg(target_os = "macos")]

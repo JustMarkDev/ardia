@@ -44,6 +44,9 @@ pub const FOOTER_BAND_BOTTOM: f32 = 3.0;
 pub const TOOLS_PITCH: f32 = 35.0;
 pub const TOOLS_PLATE: f32 = 32.0;
 pub const TOOLS_BUTTON: f32 = 30.0;
+const TOOLS_MIN_PLATE: f32 = 28.0;
+const TOOLS_NAV_GAP: f32 = 0.5;
+const TOOLS_TOGGLE_GAP: f32 = 1.0;
 pub const TOOLS_GLYPH: f32 = 15.0;
 pub const TOOLS_EDGE: f32 = sidebar::INSET + 1.0;
 pub const TOOLS_TOGGLE_X: f32 = 70.75 + 32.0;
@@ -162,10 +165,6 @@ pub(crate) fn mac_lights_end() -> f32 {
 
 fn mac_toggle_x() -> f32 {
     TOOLS_TOGGLE_X.max(mac_lights_end() + TOOLS_PLATE / 2.0)
-}
-
-pub(crate) fn needs_lights_row(width: f32) -> bool {
-    width - TOOLS_EDGE < mac_toggle_x() + TOOLS_PLATE / 2.0 + 3.0 * TOOLS_PLATE
 }
 
 fn dia_leading_overhang(c: &Chrome) -> f32 {
@@ -661,7 +660,7 @@ fn arc_lights_hidden(c: &Chrome) -> bool {
     use crate::window::caption_buttons::{Spot, placement, platform};
     let platform = platform();
     if platform == Platform::Mac {
-        return c.window.is_full_screen() || caption_row(c) > 0.0;
+        return c.window.is_full_screen();
     }
     if platform == Platform::Linux {
         let placed = placement(platform, Spot::of(c.layout), false, window_frame(c));
@@ -695,15 +694,29 @@ fn arc_incognito_left(toggle: bool, at: f32) -> f32 {
     }
 }
 
-fn nav_buttons_fitting_from(width: f32, left_bound: f32) -> (Vec<HeaderButton>, f32) {
-    let span = (width - TOOLS_EDGE - left_bound).max(0.0);
-    let count = (span / TOOLS_PLATE).floor().clamp(0.0, 3.0) as usize;
-    let step = if count > 1 {
-        TOOLS_PITCH.min((span - TOOLS_PLATE) / (count - 1) as f32)
+fn nav_buttons_fitting_from(width: f32, left_bound: f32) -> (Vec<HeaderButton>, f32, f32) {
+    let reach = (nav_last_center(width) - left_bound).max(0.0);
+    let (count, step) = if reach >= 2.5 * TOOLS_MIN_PLATE + 2.0 * TOOLS_NAV_GAP {
+        (3, TOOLS_PITCH.min((reach + 0.5 * TOOLS_NAV_GAP) / 2.5))
+    } else if reach >= 1.5 * TOOLS_MIN_PLATE + TOOLS_NAV_GAP {
+        (2, TOOLS_PITCH.min((reach + 0.5 * TOOLS_NAV_GAP) / 1.5))
+    } else if reach >= 0.5 * TOOLS_MIN_PLATE {
+        (1, TOOLS_PITCH)
     } else {
-        TOOLS_PITCH
+        (0, TOOLS_PITCH)
     };
-    (nav_buttons_for_count(count), step)
+    let plate = if count == 0 {
+        TOOLS_PLATE
+    } else {
+        let first = nav_last_center(width) - (count - 1) as f32 * step;
+        let plate = TOOLS_PLATE.min(2.0 * (first - left_bound));
+        if count > 1 {
+            plate.min((step - 1.0).max(TOOLS_MIN_PLATE))
+        } else {
+            plate
+        }
+    };
+    (nav_buttons_for_count(count), step, plate)
 }
 
 fn arc_nav_layout(c: &Chrome, show_incognito: bool) -> ArcNav {
@@ -716,25 +729,27 @@ fn arc_nav_layout(c: &Chrome, show_incognito: bool) -> ArcNav {
     } else {
         toggle_x(clear)
     };
-    let (buttons, step) = if show_incognito {
+    let (buttons, step, plate) = if show_incognito {
         let left = arc_incognito_left(toggle, at);
         nav_buttons_fitting_from(width, left + INDICATOR_ICON_WIDTH + 6.0)
     } else if native {
         let left = if toggle {
-            at + TOOLS_PLATE / 2.0
+            at + TOOLS_PLATE / 2.0 + TOOLS_TOGGLE_GAP
         } else {
             mac_lights_end()
         };
         nav_buttons_fitting_from(width, left)
     } else {
-        nav_buttons_fitting(width, toggle, clear)
+        let (buttons, step) = nav_buttons_fitting(width, toggle, clear);
+        let first_from_toggle = (toggle && !buttons.is_empty())
+            .then(|| nav_last_center(width) - (buttons.len() - 1) as f32 * step - at);
+        let plate = nav_plate(step, first_from_toggle);
+        (buttons, step, plate)
     };
-    let first_from_toggle = (toggle && !show_incognito && !buttons.is_empty())
-        .then(|| nav_last_center(width) - (buttons.len() - 1) as f32 * step - at);
     ArcNav {
         toggle,
         at,
-        plate: nav_plate(step, first_from_toggle),
+        plate,
         buttons,
         step,
     }
@@ -1037,7 +1052,7 @@ mod tests {
     fn the_incognito_icon_fits_beside_the_sidebar_button_in_the_narrowest_sidebar() {
         let width = ardia_theme::layout::SIDEBAR_MIN_WIDTH;
         let left = arc_incognito_left(true, TOOLS_TOGGLE_X);
-        let (buttons, _) = nav_buttons_fitting_from(width, left + INDICATOR_ICON_WIDTH + 6.0);
+        let (buttons, _, _) = nav_buttons_fitting_from(width, left + INDICATOR_ICON_WIDTH + 6.0);
         assert!(buttons.is_empty());
         let room = width - HEADER_RIGHT - left;
         assert_eq!(indicator_shape(room, 60.0, true), IndicatorShape::Icon);
@@ -1077,11 +1092,11 @@ mod tests {
     #[test]
     fn incognito_header_keeps_reload_before_back_and_forward() {
         let left = arc_incognito_left(true, TOOLS_TOGGLE_X) + INDICATOR_ICON_WIDTH + 6.0;
-        let (one, _) = nav_buttons_fitting_from(left + TOOLS_EDGE + TOOLS_PLATE, left);
+        let (one, _, _) = nav_buttons_fitting_from(left + TOOLS_EDGE + TOOLS_PLATE, left);
         assert_eq!(one, vec![HeaderButton::Reload]);
-        let (two, _) = nav_buttons_fitting_from(left + TOOLS_EDGE + 2.0 * TOOLS_PLATE, left);
+        let (two, _, _) = nav_buttons_fitting_from(left + TOOLS_EDGE + 2.0 * TOOLS_PLATE, left);
         assert_eq!(two, vec![HeaderButton::Back, HeaderButton::Reload]);
-        let (three, _) = nav_buttons_fitting_from(left + TOOLS_EDGE + 3.0 * TOOLS_PLATE, left);
+        let (three, _, _) = nav_buttons_fitting_from(left + TOOLS_EDGE + 3.0 * TOOLS_PLATE, left);
         assert_eq!(
             three,
             vec![
@@ -1133,5 +1148,54 @@ mod tests {
         assert_eq!(toggle_x(true), 29.0);
         let (full, _) = nav_buttons_fitting(160.0, true, true);
         assert_eq!(full.len(), 3);
+    }
+
+    #[test]
+    fn mac_single_row_nav_fits_without_overlapping_lights_or_toggle() {
+        for scale in [0.8_f32, 0.9, 1.0, 1.1] {
+            crate::scale::set(scale);
+            let lights_end = mac_lights_end();
+            let toggle_center = mac_toggle_x();
+            for toggle in [false, true] {
+                let left_bound = if toggle {
+                    toggle_center + TOOLS_PLATE / 2.0 + TOOLS_TOGGLE_GAP
+                } else {
+                    lights_end
+                };
+                for width in (160..=400).map(|w| w as f32) {
+                    let (buttons, step, plate) = nav_buttons_fitting_from(width, left_bound);
+                    if buttons.is_empty() {
+                        continue;
+                    }
+                    let last = nav_last_center(width);
+                    let first = last - (buttons.len() - 1) as f32 * step;
+                    assert!(
+                        plate >= TOOLS_MIN_PLATE - 0.001 && plate <= step + 0.001,
+                        "bad plate {plate} (step {step}) at {width}pt scale {scale} toggle={toggle}"
+                    );
+                    assert!(
+                        first - plate / 2.0 >= left_bound - 0.001,
+                        "left overlap at {width}pt scale {scale} toggle={toggle}"
+                    );
+                    assert!(
+                        last + plate / 2.0 <= width - sidebar::INSET + 0.001,
+                        "right overflow at {width}pt scale {scale} toggle={toggle}"
+                    );
+                }
+                if (scale - 1.0).abs() < 0.001 {
+                    let (at_default, _, _) = nav_buttons_fitting_from(220.0, left_bound);
+                    assert_eq!(
+                        at_default,
+                        vec![
+                            HeaderButton::Back,
+                            HeaderButton::Forward,
+                            HeaderButton::Reload
+                        ],
+                        "all three nav buttons fit at 220pt scale 1.0 toggle={toggle}"
+                    );
+                }
+            }
+        }
+        crate::scale::set(1.0);
     }
 }

@@ -140,6 +140,79 @@ pub(super) fn shoot_adaptive_dark_mode_in_site_controls() {
     }
 }
 
+pub(super) fn shoot_the_address_bar_pencil_in_site_controls() {
+    use ardia_ui::site::SitePanel;
+    for look in ["light", "dark"] {
+        let mut tab = None;
+        let mut shot = Shot::open(|host, window| {
+            host.dispatch(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("appearance", look),
+                from_sync: false,
+            });
+            tab = host
+                .store()
+                .dispatch(Action::NewTab {
+                    window: window.clone(),
+                    tab: NewTab {
+                        url: Some("https://news.example/story".into()),
+                        ..NewTab::default()
+                    },
+                })
+                .expect("a new tab")
+                .tab;
+        });
+        let tab = tab.expect("the news tab");
+        shot.act(Action::UpdatePage {
+            tab: tab.clone(),
+            update: ardia_state::actions::PageUpdate {
+                title: Some("A story".into()),
+                ..Default::default()
+            },
+        });
+        shot.host.set_site_panel(tab, SitePanel::default());
+        shot.act(Action::SetPopover {
+            window: shot.window.clone(),
+            popover: Some(ardia_state::windows::Popover::SiteControls),
+        });
+        save_around(
+            &mut shot,
+            &format!("site-address-bar-pencil-{look}"),
+            &["site-controls"],
+        );
+    }
+}
+
+pub(super) fn shoot_the_address_bar_action_row_in_appearance_settings() {
+    for dark in [false, true] {
+        let mut shot = settings_shot("en", Pane::Appearance);
+        shot.cx
+            .update_window(shot.handle, |root, _, cx| {
+                let view = root
+                    .downcast::<ardia_ui::settings::SettingsWindowView>()
+                    .expect("the settings view");
+                view.update(cx, |view, cx| {
+                    view.reveal(ardia_ui::settings::destination::ADDRESS_BAR_ACTION_ROW, cx)
+                });
+            })
+            .expect("the window is open");
+        shot.settle();
+        shot.act(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("appearance", if dark { "dark" } else { "light" }),
+            from_sync: false,
+        });
+        let (top, height) = reveal(&mut shot, "popup:appearance.addressBarAction");
+        shot.save(
+            if dark {
+                "settings-address-bar-action-dark"
+            } else {
+                "settings-address-bar-action-light"
+            },
+            top,
+            height,
+        );
+    }
+}
+
 pub(super) fn shoot_adaptive_dark_mode_in_appearance_settings() {
     for dark in [false, true] {
         let mut shot = settings_shot("en", Pane::Appearance);

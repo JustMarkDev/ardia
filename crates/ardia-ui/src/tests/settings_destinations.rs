@@ -16,7 +16,7 @@ use crate::popovers::context_menu::{MenuEntry, MenuItem};
 use crate::popovers::extension_menus::{extension_entries, overflow_entries};
 use crate::popovers::toast::{ENGINE_VIDEO_SETTINGS_ACTION, open_settings_action};
 use crate::settings::data::SettingsQuery;
-use crate::settings::destination::EXTENSIONS_ROW;
+use crate::settings::destination::{ADDRESS_BAR_ACTION_ROW, EXTENSIONS_ROW};
 use crate::settings::rows::Pane;
 use crate::settings::subpages::Detail;
 use crate::settings::{SettingsDestination, SettingsWindowView};
@@ -238,6 +238,33 @@ fn clicking_manage_extensions_in_site_controls_reveals_that_profiles_extensions(
     assert_eq!(
         settings.read_with(cx, |v, _| v.flashed()).expect("open"),
         Some(EXTENSIONS_ROW)
+    );
+}
+
+#[gpui::test]
+fn clicking_the_pencil_in_site_controls_reveals_the_address_bar_action_row(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let tab = browser.new_tab(cx, "https://docs.example/guide");
+    browser.host.set_site_panel(tab, SitePanel::default());
+    send(&browser, cx, Msg::TogglePopover(Popover::SiteControls));
+    assert!(browser.bounds(cx, "site-customize-address-bar").is_some());
+    browser.click(cx, "site-customize-address-bar");
+    let settings = open_settings_for(&browser.host, cx);
+    assert_eq!(
+        settings.read_with(cx, |v, _| v.pane()).expect("open"),
+        Pane::Appearance
+    );
+    assert_eq!(
+        settings
+            .read_with(cx, |v, _| v.detail().cloned())
+            .expect("open"),
+        None
+    );
+    assert_eq!(
+        settings.read_with(cx, |v, _| v.flashed()).expect("open"),
+        Some(ADDRESS_BAR_ACTION_ROW)
     );
 }
 

@@ -19,7 +19,7 @@ impl Manager {
                 .book
                 .lock()
                 .get(id)
-                .is_some_and(|grants| grants.enabled)
+                .is_some_and(super::super::grants::Grants::is_enabled)
     }
 
     pub(super) fn recover_parked(&self) {
@@ -31,7 +31,9 @@ impl Manager {
             let book = self.book.lock();
             let mut plugins = self.plugins.lock();
             for id in owners {
-                let approved = book.get(&id).is_some_and(|grants| grants.enabled);
+                let approved = book
+                    .get(&id)
+                    .is_some_and(super::super::grants::Grants::is_enabled);
                 if !approved || !valid_id(&id) || plugins.contains_key(&id) {
                     continue;
                 }

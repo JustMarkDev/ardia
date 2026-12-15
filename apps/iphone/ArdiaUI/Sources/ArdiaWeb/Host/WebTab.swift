@@ -9,6 +9,7 @@ public final class WebTab: NSObject {
   public let state: PageState
   public private(set) var webView: WKWebView?
   public private(set) var lastShown = ContinuousClock.now
+  public private(set) var isPeek: Bool
   weak var session: WebSession?
 
   private var observations: [NSKeyValueObservation] = []
@@ -46,15 +47,23 @@ public final class WebTab: NSObject {
   private(set) var reportedMedia: MediaReport?
   private var mediaFrame: WKFrameInfo?
 
-  init(id: String, isPrivate: Bool, url: URL?, title: String, session: WebSession) {
+  init(id: String, isPrivate: Bool, url: URL?, title: String, session: WebSession, isPeek: Bool = false) {
     state = PageState(tabID: id, isPrivate: isPrivate, url: url, title: title)
     pendingURL = url
+    self.isPeek = isPeek
     self.session = session
     super.init()
     mediaProxy.receive = { [weak self] message in self?.receiveMedia(message) }
     loginProxy.receive = { [weak self] message in self?.receiveLogin(message) }
     zapProxy.receive = { [weak self] message in self?.receiveZap(message) }
-    if !isPrivate { restoreState(from: session.sessions) }
+    if !isPrivate, !isPeek { restoreState(from: session.sessions) }
+  }
+
+  func becomeTab(id: String) {
+    guard isPeek else { return }
+    isPeek = false
+    state.tabID = id
+    if navigationCounter > 0 { session?.commitNavigation(self, navigationId: navigationCounter, transition: .link) }
   }
 
   private func restoreState(from sessions: SessionStateStore) {
@@ -242,12 +251,12 @@ public final class WebTab: NSObject {
   }
 
   func saveState() {
-    guard !isPrivate, let webView, webView.url != nil, let data = webView.interactionState as? Data else { return }
+    guard !isPrivate, !isPeek, let webView, webView.url != nil, let data = webView.interactionState as? Data else { return }
     session?.sessions.save(data, for: id)
   }
 
   func captureSnapshot() {
-    guard let webView, state.hasPainted, state.failure == nil, webView.bounds.width > 0 else { return }
+    guard !isPeek, let webView, state.hasPainted, state.failure == nil, webView.bounds.width > 0 else { return }
     let configuration = WKSnapshotConfiguration()
     let scale = webView.traitCollection.displayScale > 0 ? webView.traitCollection.displayScale : 3
     configuration.snapshotWidth = NSNumber(value: Double(min(webView.bounds.width, CGFloat(TabSnapshotStore.pixelWidth) / scale)))
@@ -873,6 +882,10 @@ extension WebTab: WKUIDelegate {
   }
 
   private func linkMenu(for url: URL, suggested: [UIMenuElement]) -> UIMenu {
+    let peek = UIAction(title: String(localized: "Peek"), image: UIImage(systemName: "eye")) { [weak self] _ in
+      guard let self else { return }
+      self.session?.peek(url, from: self)
+    }
     let newTab = UIAction(
       title: isPrivate ? String(localized: "Open in New Incognito Tab") : String(localized: "Open in New Tab"),
       image: UIImage(systemName: "plus.square.on.square")
@@ -894,14 +907,14 @@ extension WebTab: WKUIDelegate {
     let download = UIAction(title: String(localized: "Download Linked File"), image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
       self?.downloadLinkedFile(url)
     }
-    let own: Set<String> = [newTab.title, background.title, copy.title, share.title, download.title]
+    let own: Set<String> = [peek.title, newTab.title, background.title, copy.title, share.title, download.title]
     let others = suggested.filter { element in
       guard let action = element as? UIAction else { return true }
       return !own.contains(action.title) && !action.title.localizedCaseInsensitiveContains("open")
         && !action.title.localizedCaseInsensitiveContains("copy link") && !action.title.localizedCaseInsensitiveContains("share")
     }
     return UIMenu(children: [
-      UIMenu(options: .displayInline, children: [newTab, background]),
+      UIMenu(options: .displayInline, children: (isPeek ? [] : [peek]) + [newTab, background]),
       UIMenu(options: .displayInline, children: [copy, share, download]),
     ] + others)
   }

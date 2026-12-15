@@ -111,8 +111,12 @@ fn command_t_in_minimalism_after_an_engine_backed_new_tab_opens_the_command_bar(
         }
         browser.new_tab(cx, "https://news.example/story");
         settle(&browser, cx);
-        for keys in ["ctrl-cmd-m", "cmd-t", "escape", "ctrl-cmd-m", "cmd-t"] {
-            browser.keys(cx, keys);
+        for keys in ["minimalism", "cmd-t", "escape", "minimalism", "cmd-t"] {
+            if keys == "minimalism" {
+                browser.run(cx, "toggleMinimalism");
+            } else {
+                browser.keys(cx, keys);
+            }
             settle(&browser, cx);
             if keys == "cmd-t" {
                 engine_reports_the_active_page(&browser, cx, url);

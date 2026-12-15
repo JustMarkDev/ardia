@@ -880,6 +880,7 @@ impl BrowserWindowView {
                 self.page_swipes(window, cx);
                 self.user_zooms(window, cx);
                 self.refocus_committed_pages(window, cx);
+                self.refresh_command_media(cx);
             }
             cx.notify();
         }
@@ -1858,6 +1859,7 @@ impl BrowserWindowView {
             Msg::BookmarkTabsToNewFolder(tabs) => self.bookmark_tabs_to_new_folder(tabs, cx),
             Msg::SplitEmpty { tab, msg } => self.split_empty_msg(tab, msg, window, cx),
             Msg::NewTabInGroup(group) => self.new_tab_in_group(group, window, cx),
+            Msg::NewGroupWithTabs(tabs) => self.new_group_with_tabs(tabs, window, cx),
             Msg::PaneOverlay(msg) => self.pane_overlay(msg, window, cx),
             Msg::Site(msg) => self.site_msg(msg, window, cx),
             Msg::People(msg) => self
@@ -2373,6 +2375,7 @@ impl BrowserWindowView {
         }
         let style = crate::omnibox::view::field_style(&self.look, variant);
         let state = Arc::clone(&self.state);
+        crate::media::speed::note_command_media(&state, &self.window_id, self.host.as_ref());
         self.panel.incognito = state
             .window(self.window_id.as_str())
             .is_some_and(|w| w.kind == ardia_state::windows::WindowKind::Incognito);
@@ -4074,6 +4077,9 @@ impl BrowserWindowView {
             crate::sidebar::tab_switcher::cancel(self.window_id.as_str());
             cx.notify();
             return;
+        }
+        if crate::media::speed::close_pickers_in(self.window_id.as_str()) {
+            return window.refresh();
         }
         let active = self
             .state

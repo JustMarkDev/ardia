@@ -20,9 +20,21 @@ pub const APP_MENU_COMMANDS: &[&str] = &[
 pub fn home(command: Command) -> CommandHome {
     use Command::*;
     match command {
-        Quit | ReopenClosedWindow | RestoreClosed | CopyDiagnostics | CopyLastFreeze
-        | VideoTour | ReleaseNotes | TaskManager | CaretBrowsing | EmailPageLocation
-        | MinimizeAll | ArrangeInFront | CaptureVisiblePage | CaptureFullPage => CommandHome::App,
+        Quit
+        | ReopenClosedWindow
+        | RestoreClosed
+        | CopyDiagnostics
+        | CopyLastFreeze
+        | VideoTour
+        | ReleaseNotes
+        | TaskManager
+        | CaretBrowsing
+        | EmailPageLocation
+        | MinimizeAll
+        | ArrangeInFront
+        | CaptureVisiblePage
+        | CaptureFullPage
+        | SearchWithLittleArdia => CommandHome::App,
         Undo | Redo if !cfg!(target_os = "macos") => CommandHome::App,
         Undo | Redo | Cut | Copy | Paste | PasteAndMatchStyle | SelectAll => CommandHome::Platform,
         NewTab
@@ -95,6 +107,7 @@ pub fn home(command: Command) -> CommandHome {
         | AddFolderToSidebar
         | RestoreArcFolders
         | ToggleMute
+        | PlaybackSpeed
         | TogglePageEngine
         | ToggleReader
         | ToggleAdaptiveDarkMode

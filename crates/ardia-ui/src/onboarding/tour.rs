@@ -64,19 +64,19 @@ pub fn sidebar_body(keys: Option<&str>) -> String {
 
 const LINUX_DONE: &str = "Everything else is in the menu button's menus and in Settings (Ctrl+,). You can take this tour again from the Help menu.";
 
-fn for_platform(mut stop: TourStop, platform: Platform) -> TourStop {
-    if platform == Platform::Linux && stop.id == "done" {
-        stop.body = LINUX_DONE.to_owned();
-    } else {
-        stop.body = key_text(&stop.body, platform).into_owned();
-    }
-    stop
-}
+const DESKTOP_SPLIT: &str = "Drag a tab onto the page to split the window, or press ⌘\\. ⌃⇧] and ⌃⇧[ move between the panes.";
 
 pub fn stops(sidebar_keys: Option<&str>, platform: Platform) -> Vec<TourStop> {
     mac_stops(sidebar_keys)
         .into_iter()
-        .map(|stop| for_platform(stop, platform))
+        .map(|mut stop| {
+            stop.body = match stop.id {
+                "done" if platform == Platform::Linux => LINUX_DONE.to_owned(),
+                "split" if !platform.is_mac() => key_text(DESKTOP_SPLIT, platform).into_owned(),
+                _ => key_text(&stop.body, platform).into_owned(),
+            };
+            stop
+        })
         .collect()
 }
 
@@ -834,7 +834,7 @@ mod tests {
         );
         assert_eq!(
             linux[3],
-            "Drag a tab onto the page to split the window, or press Super+Shift+=. Super+Shift+] and Super+Shift+[ move between the panes."
+            "Drag a tab onto the page to split the window, or press Ctrl+\\. Super+Shift+] and Super+Shift+[ move between the panes."
         );
         assert_eq!(linux[4], LINUX_DONE);
         let windows = bodies(Platform::Windows);
@@ -844,7 +844,7 @@ mod tests {
         );
         assert_eq!(
             windows[3],
-            "Drag a tab onto the page to split the window, or press Win+Shift+=. Win+Shift+] and Win+Shift+[ move between the panes."
+            "Drag a tab onto the page to split the window, or press Ctrl+\\. Win+Shift+] and Win+Shift+[ move between the panes."
         );
         assert_eq!(
             windows[4],

@@ -27,6 +27,14 @@ impl MemoryPressure {
             MemoryPressure::Critical => "critical",
         }
     }
+
+    pub const fn severity(self) -> u8 {
+        match self {
+            MemoryPressure::Normal => 0,
+            MemoryPressure::Warning => 1,
+            MemoryPressure::Critical => 2,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

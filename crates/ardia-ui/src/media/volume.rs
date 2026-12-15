@@ -328,6 +328,7 @@ pub struct VolumePill {
     pub page_volume: Option<f64>,
     pub silenced: bool,
     pub enabled: bool,
+    pub reachable: bool,
     pub tokens: MediaTokens,
     pub look: PillLook,
     pub palette: Palette,
@@ -344,13 +345,10 @@ impl RenderOnce for VolumePill {
         let key = self.key;
         let look = self.look;
         let id = gpui::ElementId::from(gpui::SharedString::from(format!("{key}:volume")));
-        let focus = keyboard_focus(&id, true, window, cx);
-        let focused = focus.is_focused(window);
+        let focus = keyboard_focus(&id, self.reachable, window, cx);
+        let focused = self.reachable && focus.is_focused(window);
         if (self.hold)(focused) {
             window.request_animation_frame();
-            if let Some(release) = self.on_release.clone().filter(|_| !focused) {
-                window.defer(cx, move |window, cx| release(window, cx));
-            }
         }
         let state = state_of(&key);
         let dragging_here = state.drag.is_some() && state.tab.as_ref() == Some(&self.tab);
@@ -515,6 +513,7 @@ impl RenderOnce for VolumePill {
             .aria_max_numeric_value(100.0)
             .aria_numeric_value_step(VOLUME_STEP * 100.0)
             .aria_value(format!("{percent}%"))
+            .aria_disabled(!self.reachable)
             .relative()
             .flex_1()
             .min_w_0()
@@ -524,7 +523,7 @@ impl RenderOnce for VolumePill {
             .flex_row()
             .items_center()
             .opacity(slider_alpha)
-            .track_focus(&focus)
+            .when(self.reachable, |this| this.track_focus(&focus))
             .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.modifiers.modified() {
                     return;
@@ -535,12 +534,12 @@ impl RenderOnce for VolumePill {
                 }
             })
             .on_a11y_action(gpui::AccessibleAction::Increment, move |_, window, _| {
-                if increment.press("right") {
+                if self.reachable && increment.press("right") {
                     window.refresh();
                 }
             })
             .on_a11y_action(gpui::AccessibleAction::Decrement, move |_, window, _| {
-                if decrement.press("left") {
+                if self.reachable && decrement.press("left") {
                     window.refresh();
                 }
             })
@@ -599,9 +598,7 @@ impl RenderOnce for VolumePill {
                         on_mute(window, cx);
                         window.refresh();
                     })
-            })
-            .when(self.enabled, |this| {
-                this.tooltip(tooltip(self.mute_tip.into(), &self.palette))
+                    .tooltip(tooltip(self.mute_tip.into(), &self.palette))
             })
             .child(div().opacity(glyph_alpha).child(symbol(
                 host.as_ref(),

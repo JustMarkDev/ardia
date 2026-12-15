@@ -190,9 +190,13 @@ pub fn rename_folder(
 }
 
 pub fn renames_group_in_sheet(state: &BrowserState, window_id: &WindowId) -> bool {
-    state.window(window_id.as_str()).is_none()
-        || state.tab_layout(window_id.as_str()) != TabLayout::Sidebar
-        || !state.sidebar_shown(window_id.as_str())
+    let id = window_id.as_str();
+    let Some(window) = state.window(id) else {
+        return true;
+    };
+    state.tab_layout(id) != TabLayout::Sidebar
+        || !window.kind.shows_sidebar()
+        || (state.auto_hides_tabs(id) && crate::window::caption_buttons::platform().is_mac())
 }
 
 pub fn rename_group_prompt(state: &BrowserState, group: &GroupId) -> Option<TextPrompt> {

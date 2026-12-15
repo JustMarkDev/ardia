@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*,
 };
 
-use crate::host::{PendingUpdate, SwitchPhase, UpdateChannel, UpdaterState};
+use crate::host::{PendingUpdate, SwitchPhase, UpdateChannel, UpdateStage, UpdaterState};
 use crate::msg::Msg;
 use crate::primitives::controls::{PushButton, Segmented, Toggle, spinner};
 use crate::scale::px;
@@ -19,6 +19,45 @@ pub const FOLLOW_UPDATE_EVERY: Duration = Duration::from_millis(2_000);
 pub const FOLLOW_UPDATE_FOR: Duration = Duration::from_secs(75 * 60);
 const CHECK_SPINNER: f32 = 14.0;
 pub const EXPLAINS_NOT_SET_UP: bool = cfg!(target_os = "macos");
+const PROGRESS_BAR_HEIGHT: f32 = 4.0;
+const PROGRESS_BAR_WIDTH: f32 = 220.0;
+
+pub fn format_update_bytes(bytes: u64) -> String {
+    if bytes >= 1_000_000_000 {
+        format!("{:.1} GB", bytes as f64 / 1_000_000_000.0)
+    } else if bytes >= 1_000_000 {
+        format!("{:.1} MB", bytes as f64 / 1_000_000.0)
+    } else if bytes >= 1_000 {
+        format!("{} KB", (bytes as f64 / 1_000.0).round() as u64)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+pub fn format_update_transfer(received: u64, total: u64, separator: &str) -> String {
+    let clamped = received.min(total);
+    if total >= 1_000_000_000 {
+        format!(
+            "{:.1} {separator} {:.1} GB",
+            clamped as f64 / 1_000_000_000.0,
+            total as f64 / 1_000_000_000.0
+        )
+    } else if total >= 1_000_000 {
+        format!(
+            "{:.1} {separator} {:.1} MB",
+            clamped as f64 / 1_000_000.0,
+            total as f64 / 1_000_000.0
+        )
+    } else if total >= 1_000 {
+        format!(
+            "{} {separator} {} KB",
+            (clamped as f64 / 1_000.0).round() as u64,
+            (total as f64 / 1_000.0).round() as u64
+        )
+    } else {
+        format!("{clamped} {separator} {total} B")
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckNow {
@@ -71,12 +110,14 @@ pub fn busy(state: Option<&UpdaterState>) -> bool {
 }
 
 pub fn under_way(state: Option<&UpdaterState>, pending: Option<&PendingUpdate>) -> bool {
-    matches!(
-        state
-            .and_then(|state| state.switch_check.as_ref())
-            .map(|check| check.phase),
-        Some(SwitchPhase::Downloading | SwitchPhase::Installing)
-    ) || state.is_some_and(|state| installing(state, pending))
+    pending.is_some_and(PendingUpdate::in_progress)
+        || matches!(
+            state
+                .and_then(|state| state.switch_check.as_ref())
+                .map(|check| check.phase),
+            Some(SwitchPhase::Downloading | SwitchPhase::Installing)
+        )
+        || state.is_some_and(|state| installing(state, pending))
 }
 
 fn installing(state: &UpdaterState, pending: Option<&PendingUpdate>) -> bool {
@@ -89,6 +130,8 @@ fn installing(state: &UpdaterState, pending: Option<&PendingUpdate>) -> bool {
 
 enum Activity<'a> {
     SwitchChecking,
+    Downloading(&'a PendingUpdate),
+    Extracting(&'a PendingUpdate),
     SwitchUpdating,
     SwitchReady,
     Installing(&'a str),
@@ -100,13 +143,27 @@ enum Activity<'a> {
 fn activity<'a>(state: &UpdaterState, pending: Option<&'a PendingUpdate>) -> Activity<'a> {
     match state.switch_check.as_ref().map(|check| check.phase) {
         Some(SwitchPhase::Waiting | SwitchPhase::Checking) => Activity::SwitchChecking,
-        Some(SwitchPhase::Downloading | SwitchPhase::Installing) => Activity::SwitchUpdating,
-        Some(SwitchPhase::Ready) => Activity::SwitchReady,
         _ => match pending {
-            Some(update) if installing(state, pending) => Activity::Installing(&update.version),
-            Some(update) if update.downloaded => Activity::Downloaded(&update.version),
-            Some(update) => Activity::Offered(&update.version),
-            None => Activity::Idle,
+            Some(update) if matches!(update.stage, UpdateStage::Downloading { .. }) => {
+                Activity::Downloading(update)
+            }
+            Some(update) if matches!(update.stage, UpdateStage::Extracting { .. }) => {
+                Activity::Extracting(update)
+            }
+            _ => match state.switch_check.as_ref().map(|check| check.phase) {
+                Some(SwitchPhase::Downloading | SwitchPhase::Installing) => {
+                    Activity::SwitchUpdating
+                }
+                Some(SwitchPhase::Ready) => Activity::SwitchReady,
+                _ => match pending {
+                    Some(update) if installing(state, pending) => {
+                        Activity::Installing(&update.version)
+                    }
+                    Some(update) if update.downloaded => Activity::Downloaded(&update.version),
+                    Some(update) => Activity::Offered(&update.version),
+                    None => Activity::Idle,
+                },
+            },
         },
     }
 }
@@ -132,7 +189,22 @@ pub fn check_now(state: Option<&UpdaterState>, pending: Option<&PendingUpdate>) 
     match activity(state, pending) {
         Activity::SwitchReady => CheckNow {
             title: "Restart to Update",
+            installs: true,
             ..idle
+        },
+        Activity::Downloading(_) => CheckNow {
+            title: "Downloading…",
+            checking: true,
+            disabled: false,
+            pressable: false,
+            installs: false,
+        },
+        Activity::Extracting(_) => CheckNow {
+            title: "Preparing…",
+            checking: true,
+            disabled: false,
+            pressable: false,
+            installs: false,
         },
         Activity::SwitchUpdating | Activity::Installing(_) => CheckNow {
             title: "Updating…",
@@ -222,12 +294,46 @@ pub fn last_check_line(last_check_ms: Option<f64>) -> String {
     )
 }
 
+fn progress_status_line(update: &PendingUpdate) -> String {
+    let subject = if update.version.is_empty() {
+        "the update".to_owned()
+    } else {
+        format!("{APP} {}", update.version)
+    };
+    match update.stage {
+        UpdateStage::Downloading {
+            received,
+            total: Some(total),
+        } if total > 0 => {
+            let pct = (update.progress().unwrap_or(0.0) * 100.0).round() as u8;
+            let transfer = format_update_transfer(received, total, "of");
+            format!("Downloading {subject}… {pct}% ({transfer})")
+        }
+        UpdateStage::Downloading { received, .. } if received > 0 => {
+            format!("Downloading {subject}… ({})", format_update_bytes(received))
+        }
+        UpdateStage::Downloading { .. } => format!("Downloading {subject}…"),
+        UpdateStage::Extracting {
+            progress: Some(progress),
+        } => {
+            let pct = (progress.clamp(0.0, 1.0) * 100.0).round() as u8;
+            format!("Preparing {subject}… {pct}%")
+        }
+        UpdateStage::Extracting { progress: None } => format!("Preparing {subject}…"),
+        UpdateStage::Ready => format!("{subject} is ready. Restart to finish updating."),
+        UpdateStage::Available => format!("{subject} is available."),
+    }
+}
+
 pub fn status_line(
     state: Option<&UpdaterState>,
     pending: Option<&PendingUpdate>,
 ) -> Option<String> {
     let state = state.filter(|state| state.configured)?;
     Some(match activity(state, pending) {
+        Activity::Downloading(update) | Activity::Extracting(update) => {
+            progress_status_line(update)
+        }
         Activity::Installing(version) => format!("Installing {APP} {version}…"),
         Activity::Downloaded(version) => {
             format!("{APP} {version} is ready. Restart to finish updating.")
@@ -332,18 +438,38 @@ pub fn check_now_control(view: &SettingsWindowView) -> Option<AnyElement> {
 }
 
 pub fn status_element(view: &SettingsWindowView) -> Option<AnyElement> {
-    let line = status_line(
-        view.host.updater().as_ref(),
-        view.host.pending_update().as_ref(),
-    )?;
+    let state = view.host.updater();
+    let pending = view.host.pending_update();
+    let line = status_line(state.as_ref(), pending.as_ref())?;
+    let bar = pending
+        .as_ref()
+        .filter(|update| update.in_progress())
+        .map(|update| {
+            let value = update.progress().unwrap_or(0.0);
+            div()
+                .debug_selector(|| "updates-progress-bar".into())
+                .mt(px(6.))
+                .w(px(PROGRESS_BAR_WIDTH))
+                .max_w_full()
+                .child(
+                    crate::primitives::shapes::progress_track(value, &view.look.p)
+                        .height(PROGRESS_BAR_HEIGHT),
+                )
+        });
     Some(
         div()
             .debug_selector(|| format!("updates-status:{line}"))
             .mt(px(2.))
-            .text_size(px(crate::primitives::tokens::type_size::caption()))
-            .line_height(px(crate::primitives::tokens::line_height::caption()))
-            .text_color(view.look.p.text_secondary)
-            .child(line)
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .text_size(px(crate::primitives::tokens::type_size::caption()))
+                    .line_height(px(crate::primitives::tokens::line_height::caption()))
+                    .text_color(view.look.p.text_secondary)
+                    .child(line),
+            )
+            .children(bar)
             .into_any_element(),
     )
 }
@@ -528,14 +654,8 @@ mod tests {
     #[test]
     fn check_now_becomes_the_update_button_while_an_update_waits() {
         let found = with_phase(SwitchPhase::Found, Some("0.4.0"));
-        let available = PendingUpdate {
-            version: "0.4.0".into(),
-            downloaded: false,
-        };
-        let downloaded = PendingUpdate {
-            downloaded: true,
-            ..available.clone()
-        };
+        let available = PendingUpdate::available("0.4.0");
+        let downloaded = PendingUpdate::ready("0.4.0");
         let offer = check_now(Some(&found), Some(&available));
         assert_eq!(
             (offer.title, offer.pressable, offer.installs),
@@ -647,9 +767,10 @@ mod tests {
     }
 
     fn waiting_update(downloaded: bool) -> PendingUpdate {
-        PendingUpdate {
-            version: "0.4.0".into(),
-            downloaded,
+        if downloaded {
+            PendingUpdate::ready("0.4.0")
+        } else {
+            PendingUpdate::available("0.4.0")
         }
     }
 
@@ -747,5 +868,53 @@ mod tests {
             Some(&with_phase(SwitchPhase::Installing, None)),
             None
         ));
+    }
+
+    #[test]
+    fn live_download_and_extraction_progress_format_cleanly() {
+        let downloading = PendingUpdate::downloading("0.2.53", 38_400_000, Some(91_200_000));
+        let control = check_now(Some(&state()), Some(&downloading));
+        assert_eq!(
+            (
+                control.title,
+                control.checking,
+                control.pressable,
+                control.installs
+            ),
+            ("Downloading…", true, false, false)
+        );
+        assert_eq!(
+            status_line(Some(&state()), Some(&downloading)).as_deref(),
+            Some("Downloading Ardia 0.2.53… 42% (38.4 of 91.2 MB)")
+        );
+        assert!(under_way(Some(&state()), Some(&downloading)));
+
+        let indeterminate = PendingUpdate::downloading("0.2.53", 0, None);
+        assert_eq!(
+            status_line(Some(&state()), Some(&indeterminate)).as_deref(),
+            Some("Downloading Ardia 0.2.53…")
+        );
+
+        let extracting = PendingUpdate::extracting("0.2.53", Some(0.65));
+        let prep = check_now(Some(&state()), Some(&extracting));
+        assert_eq!(
+            (prep.title, prep.checking, prep.pressable, prep.installs),
+            ("Preparing…", true, false, false)
+        );
+        assert_eq!(
+            status_line(Some(&state()), Some(&extracting)).as_deref(),
+            Some("Preparing Ardia 0.2.53… 65%")
+        );
+        assert!(under_way(Some(&state()), Some(&extracting)));
+
+        let ready = PendingUpdate::ready("0.2.53");
+        let ready_btn = check_now(
+            Some(&with_phase(SwitchPhase::Ready, Some("0.2.53"))),
+            Some(&ready),
+        );
+        assert_eq!(
+            (ready_btn.title, ready_btn.pressable, ready_btn.installs),
+            ("Restart to Update", true, true)
+        );
     }
 }

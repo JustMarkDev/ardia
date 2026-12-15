@@ -34,14 +34,15 @@ string_enum!(SelectedTopApp { Ring = "ring", Fill = "fill", Outline = "outline" 
 string_enum!(InterfaceStyle { Glass = "glass", Classic = "classic" } default Glass);
 string_enum!(WindowButtons { Native = "native", TrafficLights = "trafficLights", Hidden = "hidden" } default Native);
 string_enum!(BatterySaverWhen { LowBattery = "lowBattery", Unplugged = "unplugged", Never = "never" } default LowBattery);
-string_enum!(UnloadProfilesAfter { Never = "never", FiveMinutes = "5m", FifteenMinutes = "15m", OneHour = "1h", TwoHours = "2h" } default Never);
+string_enum!(UnloadProfilesAfter { Never = "never", FiveMinutes = "5m", FifteenMinutes = "15m", OneHour = "1h", TwoHours = "2h" } default FifteenMinutes);
 string_enum!(MemorySaverMode { Moderate = "moderate", Balanced = "balanced", Maximum = "maximum" } default Balanced);
-string_enum!(SleepUnusedTabsAfter { Never = "never", OneHour = "1h", FourHours = "4h", TwelveHours = "12h", OneDay = "24h" } default Never);
+string_enum!(SleepUnusedTabsAfter { Never = "never", OneHour = "1h", FourHours = "4h", TwelveHours = "12h", OneDay = "24h" } default FourHours);
 string_enum!(BookmarksBar { Always = "always", NewTab = "newTab", Never = "never" } default Never);
 string_enum!(Appearance { Auto = "auto", Light = "light", Dark = "dark" } default Auto);
 string_enum!(PageScrollBars { System = "system", Thin = "thin" } default System);
 string_enum!(AddressBar { Toolbar = "toolbar", Sidebar = "sidebar" } default Toolbar);
 string_enum!(AddressBarButtons { Hover = "hover", Always = "always" } default Hover);
+string_enum!(AddressBarAction { CopyLink = "copyLink", Bookmark = "bookmark", Share = "share", FindOnPage = "findOnPage" } default CopyLink);
 string_enum!(MinimalismPinnedIcons { Letters = "letters", Logos = "logos" } default Letters);
 string_enum!(CommandBarPlacement { Field = "field", Centred = "centred", CentredOnClick = "centredOnClick" } default Field);
 string_enum!(PressMotion { Still = "still", Bounce = "bounce" } default Still);
@@ -452,11 +453,11 @@ settings! {
     strike_sleeping_tabs: "strikeSleepingTabs" => bool = false, any, true;
     warn_before_closing_tab_group: "warnBeforeClosingTabGroup" => bool = true, any, true;
     battery_saver_when: "batterySaverWhen" => BatterySaverWhen = BatterySaverWhen::LowBattery, any, false;
-    unload_profiles_after: "unloadProfilesAfter" => UnloadProfilesAfter = UnloadProfilesAfter::Never, any, false;
+    unload_profiles_after: "unloadProfilesAfter" => UnloadProfilesAfter = UnloadProfilesAfter::FifteenMinutes, any, false;
     memory_saver: "memorySaver" => bool = true, any, false;
     busy_tab_warnings: "busyTabWarnings" => bool = true, any, false;
     memory_saver_mode: "memorySaverMode" => MemorySaverMode = MemorySaverMode::Balanced, any, false;
-    sleep_unused_tabs_after: "sleepUnusedTabsAfter" => SleepUnusedTabsAfter = SleepUnusedTabsAfter::Never, any, false;
+    sleep_unused_tabs_after: "sleepUnusedTabsAfter" => SleepUnusedTabsAfter = SleepUnusedTabsAfter::FourHours, any, false;
     load_profiles_when_opened: "loadProfilesWhenOpened" => bool = true, any, false;
     keep_active_sites: "keepActiveSites" => Vec<String> = Vec::new(), any, true;
     extension_side_panel_width: "extensionSidePanelWidth" => f64 = 360.0, positive, false;
@@ -475,6 +476,7 @@ settings! {
     address_bar: "addressBar" => AddressBar = AddressBar::Toolbar, any, true;
     compact_toolbar: "compactToolbar" => bool = false, any, true;
     address_bar_buttons: "addressBarButtons" => AddressBarButtons = AddressBarButtons::Hover, any, true;
+    address_bar_action: "addressBarAction" => AddressBarAction = AddressBarAction::CopyLink, any, true;
     container_indicator: "containerIndicator" => ContainerIndicator = ContainerIndicator::Tint, any, true;
     page_frame: "pageFrame" => f64 = f64::from(PAGE_FRAME_DEFAULT), page_frame, true;
     borderless_mode: "borderlessMode" => bool = false, any, true;
@@ -856,57 +858,8 @@ impl Settings {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RetiredDefault {
-    pub key: &'static str,
-    pub old: bool,
-    pub applied: &'static str,
-    pub waits_for_sync: bool,
-}
-
-pub const RETIRED_DEFAULTS: [RetiredDefault; 2] = [
-    RetiredDefault {
-        key: "hideToolbarWhileScrolling",
-        old: true,
-        applied: "hideToolbarWhileScrolling:offByDefault",
-        waits_for_sync: false,
-    },
-    RetiredDefault {
-        key: "cmdClickCreatesTabGroup",
-        old: true,
-        applied: "cmdClickCreatesTabGroup:offByDefault",
-        waits_for_sync: true,
-    },
-];
-
-pub fn with_retired_defaults(
-    saved: &mut Fields,
-    meta: &mut SettingsMeta,
-    wait_for_sync: bool,
-) -> bool {
-    let mut changed = false;
-    for retired in RETIRED_DEFAULTS {
-        if meta.inferred.iter().any(|k| k == retired.applied) {
-            continue;
-        }
-        let nobody_chose_old = saved.get(retired.key) == Some(&Value::Bool(retired.old))
-            && !meta.chosen_here(retired.key);
-        if !nobody_chose_old {
-            meta.inferred.push(retired.applied.to_owned());
-            changed = true;
-            continue;
-        }
-        if wait_for_sync && retired.waits_for_sync {
-            continue;
-        }
-        saved.shift_remove(retired.key);
-        meta.chosen.retain(|k| k != retired.key);
-        meta.inferred.retain(|k| k != retired.key);
-        meta.inferred.push(retired.applied.to_owned());
-        changed = true;
-    }
-    changed
-}
+mod retired;
+pub use retired::{RETIRED_DEFAULTS, RetiredDefault, RetiredValue, with_retired_defaults};
 
 #[cfg(test)]
 mod tests {
@@ -923,7 +876,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 148);
+        assert_eq!(SETTINGS.len(), 149);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 18);
     }
 
@@ -1431,6 +1384,39 @@ mod tests {
         let mut fresh = SettingsMeta::default();
         with_retired_defaults(&mut waiting, &mut fresh, true);
         assert!(waiting.contains_key("cmdClickCreatesTabGroup"));
+
+        let mut memory_saved = json!({
+            "unloadProfilesAfter": "never",
+            "sleepUnusedTabsAfter": "never"
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let mut memory_meta = SettingsMeta {
+            chosen: vec!["sleepUnusedTabsAfter".into()],
+            inferred: vec![],
+            chosen_at: IndexMap::new(),
+        };
+        assert!(with_retired_defaults(
+            &mut memory_saved,
+            &mut memory_meta,
+            false
+        ));
+        assert!(!memory_saved.contains_key("unloadProfilesAfter"));
+        assert_eq!(
+            memory_saved.get("sleepUnusedTabsAfter"),
+            Some(&json!("never"))
+        );
+        assert!(
+            memory_meta
+                .inferred
+                .contains(&"unloadProfilesAfter:15mByDefault".to_owned())
+        );
+        assert!(
+            memory_meta
+                .inferred
+                .contains(&"sleepUnusedTabsAfter:4hByDefault".to_owned())
+        );
     }
 
     #[test]

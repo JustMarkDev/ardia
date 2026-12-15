@@ -528,7 +528,10 @@ impl Manager {
                         .collect()
                 })
                 .unwrap_or_default(),
-            full_control: manifest.is_some_and(|m| m.capabilities.full_access),
+            full_control: manifest.is_some_and(|m| {
+                m.capabilities
+                    .has(super::super::capabilities::Capability::FullAccess)
+            }),
             consent: manifest
                 .map(|m| super::super::grants::what_it_gets(m, false))
                 .unwrap_or_default(),

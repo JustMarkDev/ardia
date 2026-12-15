@@ -12,6 +12,7 @@ pub mod event_journal;
 pub mod extension_access;
 pub mod extensions;
 pub mod extensions_round;
+mod grant_set;
 pub mod grants;
 pub mod host;
 pub mod hot_reload;

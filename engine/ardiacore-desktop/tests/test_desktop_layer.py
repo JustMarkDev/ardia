@@ -13,7 +13,8 @@ DESKTOP = SOURCE / 'ardia' / 'desktop'
 LINUX = REPO / 'engine/ardiacore-linux/src/ardia/linux'
 WIN = REPO / 'scripts/windows/engine/src/ardia/win'
 CHROMIUM_HEADERS = ('ac_desktop_document_reducer.h', 'ac_desktop_engine_api.h',
-                    'ac_desktop_engine_ops.h', 'ac_desktop_host_core.h',
+                    'ac_desktop_engine_ops.h', 'ac_desktop_extension_view.h',
+                    'ac_desktop_host_core.h',
                     'ac_desktop_platform.h', 'ac_desktop_profile_ops.h',
                     'ac_desktop_sleep_core.h', 'ac_desktop_tab_observer.h',
                     'ac_desktop_tab_calls.h', 'ac_desktop_tab_policy.h',
@@ -1901,9 +1902,9 @@ int main() {
 
     def test_windows_profile_ops_forwards_shared_ops_and_normalizes_profile_paths(self):
         win_ops = (WIN / 'profile_ops.cc').read_text()
-        for op in ('loadComponentExtension', 'load', 'info', 'setFlag', 'warmSpareRenderer', 'fetchIcon'):
-            self.assertIn(f'op == "{op}"', win_ops)
-        self.assertIn('SupportedProfileOp(*op)', win_ops)
+        self.assertNotIn('SupportedProfileOp', win_ops)
+        self.assertIn('options.service_call =', win_ops)
+        self.assertIn('options.release_session =', win_ops)
         self.assertIn('ardia::desktop::DispatchDesktopProfileOp(', win_ops)
         win_api = (WIN / 'api.cc').read_text()
         self.assertIn('as_path.IsAbsolute()', win_api)
@@ -2804,6 +2805,213 @@ class MediaPolicyTests(unittest.TestCase):
             unit.write_text(MEDIA_POLICY_PROGRAM)
             binary = pathlib.Path(scratch, 'media_policy_test')
             built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(SOURCE), str(unit),
+                                    '-o', str(binary)], capture_output=True, text=True, timeout=120)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+
+
+@unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+class TabCallDispatchTests(unittest.TestCase):
+    def test_has_live_frame_and_set_zoom_match_desktop_protocol(self):
+        tab_calls = (DESKTOP / 'ac_desktop_tab_calls.cc').read_text()
+        frame_helpers = tab_calls[tab_calls.index('std::string FrameIdOf('):tab_calls.index('\nbool WakeDesktopTabIfSleeping(')]
+        frame_helpers = frame_helpers.replace('\n}\n\nbool HasLiveDesktopFrame(', '\n\nbool HasLiveDesktopFrame(')
+        zoom_branch_start = tab_calls.index('  if (op == "setZoom") {')
+        zoom_branch = tab_calls[zoom_branch_start:tab_calls.index('\n  }\n', zoom_branch_start) + 4]
+        program = r"""
+#include <cassert>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace base {
+std::string NumberToString(int value) { return std::to_string(value); }
+std::string StrCat(std::initializer_list<std::string_view> pieces) {
+  std::string out;
+  for (std::string_view piece : pieces) out.append(piece);
+  return out;
+}
+class DictValue {
+ public:
+  void SetString(std::string key, std::string value) { strings_[std::move(key)] = std::move(value); }
+  void SetDouble(std::string key, double value) { doubles_[std::move(key)] = value; }
+  const std::string* FindString(std::string_view key) const {
+    auto it = strings_.find(std::string(key));
+    return it == strings_.end() ? nullptr : &it->second;
+  }
+  std::optional<double> FindDouble(std::string_view key) const {
+    auto it = doubles_.find(std::string(key));
+    return it == doubles_.end() ? std::nullopt : std::optional<double>(it->second);
+  }
+ private:
+  std::map<std::string, std::string> strings_;
+  std::map<std::string, double> doubles_;
+};
+}
+
+namespace content {
+struct ChildId {
+  int value = 0;
+  int GetUnsafeValue() const { return value; }
+};
+struct GlobalRenderFrameHostId {
+  ChildId child_id;
+  int frame_routing_id = 0;
+};
+struct Page {
+  bool primary = true;
+  bool IsPrimary() const { return primary; }
+};
+class RenderFrameHost {
+ public:
+  GlobalRenderFrameHostId id;
+  bool live = false;
+  Page page;
+  std::vector<RenderFrameHost*> tree;
+  GlobalRenderFrameHostId GetGlobalId() const { return id; }
+  bool IsRenderFrameLive() const { return live; }
+  const Page& GetPage() const { return page; }
+  void ForEachRenderFrameHost(const std::function<void(RenderFrameHost*)>& fn) {
+    for (RenderFrameHost* frame : tree) fn(frame);
+  }
+};
+class WebContents {
+ public:
+  RenderFrameHost* main = nullptr;
+  RenderFrameHost* GetPrimaryMainFrame() const { return main; }
+};
+}
+
+namespace blink {
+double ZoomFactorToZoomLevel(double factor) { return factor * 10.0; }
+}
+
+namespace ardia {
+std::optional<double> last_zoom_level;
+void SetZoomInPage(content::WebContents*, double level) { last_zoom_level = level; }
+}
+
+struct DummyReply {
+  bool ok = false;
+  std::string error;
+};
+base::DictValue ErrorDict(std::string_view message) {
+  base::DictValue d;
+  d.SetString("error", std::string(message));
+  return d;
+}
+void ReplyOk(DummyReply& reply) { reply.ok = true; }
+void ReplyDict(DummyReply& reply, base::DictValue dict) {
+  if (const std::string* err = dict.FindString("error")) {
+    reply.error = *err;
+  }
+}
+
+""" + frame_helpers + r"""
+
+bool RunSetZoom(content::WebContents* contents,
+                const base::DictValue& args,
+                DummyReply& reply) {
+  std::string_view op = "setZoom";
+""" + zoom_branch + r"""
+  return false;
+}
+
+int main() {
+  content::RenderFrameHost main{{{1}, 2}, true, {true}, {}};
+  content::RenderFrameHost child_live{{{1}, 9}, true, {true}, {}};
+  content::RenderFrameHost child_dead{{{1}, 10}, false, {true}, {}};
+  content::RenderFrameHost non_primary{{{2}, 5}, true, {false}, {}};
+  main.tree = {&main, &child_live, &child_dead, &non_primary};
+  content::WebContents tab{&main};
+
+  base::DictValue empty;
+  assert(HasLiveDesktopFrame(&tab, empty));
+  assert(!HasLiveDesktopFrame(nullptr, empty));
+
+  base::DictValue ask_main;
+  ask_main.SetString("frame", "1:2");
+  assert(HasLiveDesktopFrame(&tab, ask_main));
+
+  base::DictValue ask_child_live;
+  ask_child_live.SetString("frame", "1:9");
+  assert(HasLiveDesktopFrame(&tab, ask_child_live));
+
+  base::DictValue ask_child_dead;
+  ask_child_dead.SetString("frame", "1:10");
+  assert(!HasLiveDesktopFrame(&tab, ask_child_dead));
+
+  base::DictValue ask_non_primary;
+  ask_non_primary.SetString("frame", "2:5");
+  assert(!HasLiveDesktopFrame(&tab, ask_non_primary));
+
+  base::DictValue ask_missing;
+  ask_missing.SetString("frame", "99:99");
+  assert(!HasLiveDesktopFrame(&tab, ask_missing));
+
+  base::DictValue ask_frame_id;
+  ask_frame_id.SetString("frameId", "1:9");
+  assert(HasLiveDesktopFrame(&tab, ask_frame_id));
+
+  main.live = false;
+  assert(!HasLiveDesktopFrame(&tab, empty));
+  assert(HasLiveDesktopFrame(&tab, ask_child_live));
+
+  base::DictValue factor_and_zoom;
+  factor_and_zoom.SetDouble("factor", 1.5);
+  factor_and_zoom.SetDouble("zoom", 2.0);
+  ardia::last_zoom_level.reset();
+  DummyReply ok_reply;
+  assert(RunSetZoom(&tab, factor_and_zoom, ok_reply));
+  assert(ok_reply.ok && ok_reply.error.empty());
+  assert(ardia::last_zoom_level && *ardia::last_zoom_level == 15.0);
+
+  base::DictValue zoom_only;
+  zoom_only.SetDouble("zoom", 1.25);
+  ardia::last_zoom_level.reset();
+  DummyReply zoom_reply;
+  assert(RunSetZoom(&tab, zoom_only, zoom_reply));
+  assert(zoom_reply.ok && zoom_reply.error.empty());
+  assert(ardia::last_zoom_level && *ardia::last_zoom_level == 12.5);
+
+  base::DictValue bad_factor;
+  bad_factor.SetDouble("factor", std::numeric_limits<double>::quiet_NaN());
+  ardia::last_zoom_level.reset();
+  DummyReply bad_reply;
+  assert(RunSetZoom(&tab, bad_factor, bad_reply));
+  assert(!bad_reply.ok && bad_reply.error == "bad arguments");
+  assert(!ardia::last_zoom_level);
+
+  base::DictValue zero_factor;
+  zero_factor.SetDouble("factor", 0.0);
+  ardia::last_zoom_level.reset();
+  DummyReply zero_reply;
+  assert(RunSetZoom(&tab, zero_factor, zero_reply));
+  assert(!zero_reply.ok && zero_reply.error == "bad arguments");
+  assert(!ardia::last_zoom_level);
+
+  base::DictValue missing_factor;
+  ardia::last_zoom_level.reset();
+  DummyReply missing_reply;
+  assert(RunSetZoom(&tab, missing_factor, missing_reply));
+  assert(!missing_reply.ok && missing_reply.error == "bad arguments");
+  assert(!ardia::last_zoom_level);
+
+  return 0;
+}
+"""
+        compiler = os.environ.get('CXX', 'c++')
+        with tempfile.TemporaryDirectory(prefix='ardia-desktop-tab-calls-') as scratch:
+            unit = pathlib.Path(scratch, 'tab_calls_test.cc')
+            unit.write_text(program)
+            binary = pathlib.Path(scratch, 'tab_calls_test')
+            built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', str(unit),
                                     '-o', str(binary)], capture_output=True, text=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stderr)
             ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)

@@ -1,6 +1,6 @@
 {
   "linuxApiVersion": 2,
-  "windowsApiVersion": 1,
+  "windowsApiVersion": 2,
   "linux": {
     "engine.allowDesktopCapture": {
       "status": "tracked",
@@ -290,12 +290,12 @@
     "engine.allowDesktopCapture": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "Desktop capture source approval is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.answerTerminate": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "Quit confirmation answer op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.askBeforeTerminating": {
       "status": "macOS-only",
@@ -304,12 +304,12 @@
     "engine.beginTracing": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "Engine tracing start op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.closeCastDialog": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "Cast dialog dismissal op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.closeNativeDisplaySource": {
       "status": "macOS-only",
@@ -322,27 +322,22 @@
     "engine.deviceChooserAction": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "WebUSB/Bluetooth/HID device chooser action op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.endTracing": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "Engine tracing stop op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.holdTabsForCli": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "CLI tab sleep hold op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.isTracing": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
-    },
-    "engine.keepAliveState": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Windows Host::Info does not report keepAlive and Host::Call has no engine.op dispatcher"
+      "reason": "Engine tracing state query is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.nativeDisplayPicker": {
       "status": "macOS-only",
@@ -355,7 +350,7 @@
     "engine.pictureInPictureCloses": {
       "status": "tracked",
       "issue": 8567,
-      "reason": "Windows engine exports API v1 and does not expose Picture-in-Picture close counts"
+      "reason": "Picture-in-Picture close counter query is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.readClipboardText": {
       "status": "linux-only",
@@ -364,42 +359,42 @@
     "engine.reservedShortcutsChanged": {
       "status": "tracked",
       "issue": 6739,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "Reserved keyboard shortcut notification op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.resolveCloseWithDownloads": {
       "status": "tracked",
       "issue": 6739,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "Close-with-active-downloads confirmation op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.resolveExtensionInstall": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "Extension install prompt resolution op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.resolveExternalApp": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "External app launch prompt resolution op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.resolvePermission": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "Site permission prompt resolution op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.selectDevice": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "Device chooser selection op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.setAutoPictureInPicture": {
       "status": "tracked",
       "issue": 8567,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "Auto Picture-in-Picture toggle is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.setPageScript": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "Dynamic page script update op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.setPagesPickDisplayMedia": {
       "status": "macOS-only",
@@ -408,7 +403,7 @@
     "engine.setPictureInPictureClosePausesVideo": {
       "status": "tracked",
       "issue": 8567,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "Picture-in-Picture close-pauses-video toggle is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.setVideoUpscaling": {
       "status": "macOS-only",
@@ -421,111 +416,96 @@
     "engine.startCasting": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "Media Router start casting op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.stopCasting": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "Media Router stop casting op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.terminateCastRoute": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "Media Router terminate cast route op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.testChooserEvents": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "Test chooser event log query is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.testExternalLaunches": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no engine.op dispatcher"
+      "reason": "Test external launch log query is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.videoUpscalingState": {
       "status": "macOS-only",
       "reason": "macOS MetalFX video upscaling state query"
     },
-    "profile.clearBrowsingData": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Gated by Windows API v1 and RunProfileOp only allows loadComponentExtension without service_call"
-    },
     "profile.container_clear": {
       "status": "tracked",
       "issue": 9792,
-      "reason": "Gated by Windows API v1 and RunProfileOp only allows loadComponentExtension without service_call"
+      "reason": "Windows Host::Info does not advertise tabContainers support yet"
     },
     "profile.container_delete": {
       "status": "tracked",
       "issue": 9792,
-      "reason": "Gated by Windows API v1 and RunProfileOp only allows loadComponentExtension without service_call"
+      "reason": "Windows Host::Info does not advertise tabContainers support yet"
     },
     "profile.delete": {
       "status": "tracked",
       "issue": 7540,
-      "reason": "Profile deletion op is not wired in Windows RunProfileOp or DispatchDesktopProfileOp"
+      "reason": "Profile deletion op is not wired in DispatchDesktopProfileOp"
     },
     "profile.holdNavigationsUntilRulesetsOf": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Gated by Windows API v1 and not wired in DispatchDesktopProfileOp"
-    },
-    "profile.offTheRecord": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Gated by Windows API v1 and RunProfileOp only allows loadComponentExtension"
+      "reason": "DeclarativeNetRequest startup navigation hold op is not wired in DispatchDesktopProfileOp"
     },
     "profile.releaseNavigationHold": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Gated by Windows API v1 and not wired in DispatchDesktopProfileOp"
+      "reason": "Navigation hold release op is not wired in DispatchDesktopProfileOp"
     },
     "profile.releaseNavigationHoldReady": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Gated by Windows API v1 and not wired in DispatchDesktopProfileOp"
+      "reason": "Navigation hold ready release op is not wired in DispatchDesktopProfileOp"
     },
     "profile.sleepIdleProfile": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Gated by Windows API v1 and not wired in DispatchDesktopProfileOp"
+      "reason": "Idle profile sleep op is not wired in DispatchDesktopProfileOp"
     },
     "profile.unloadIdleProfile": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Gated by Windows API v1 and not wired in DispatchDesktopProfileOp"
+      "reason": "Idle profile unload op is not wired in DispatchDesktopProfileOp"
     },
     "profile.watchCastRoutes": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Gated by Windows API v1 and not wired in DispatchDesktopProfileOp"
+      "reason": "Media Router cast route observer op is not wired in DispatchDesktopProfileOp"
     },
     "tab.askBeforeLeaving": {
       "status": "tracked",
       "issue": 6739,
-      "reason": "Gated by Windows API v1 and beforeunload op is not wired in DispatchDesktopTabOp"
+      "reason": "beforeunload confirmation op is not wired in DispatchDesktopTabOp"
     },
     "tab.autofillPrompt": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Gated by Windows API v1 and autofill prompt query is not wired in DispatchDesktopTabOp"
+      "reason": "Autofill prompt query op is not wired in DispatchDesktopTabOp"
     },
     "tab.callFrame": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Gated by Windows API v1 and subframe page call op is not wired in DispatchDesktopTabOp"
+      "reason": "Subframe page-script message op is not wired in DispatchDesktopTabOp"
     },
     "tab.callPage": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Gated by Windows API v1 and page call op is not wired in DispatchDesktopTabOp"
-    },
-    "tab.closeDevTools": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Implemented in DispatchDesktopTabOp but unreachable on Windows until API v2 and tab.op are wired"
+      "reason": "Main-frame page-script message op is not wired in DispatchDesktopTabOp"
     },
     "tab.coverPage": {
       "status": "macOS-only",
@@ -534,66 +514,27 @@
     "tab.deliverHeldPageMessages": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Gated by Windows API v1 and not wired in DispatchDesktopTabOp"
-    },
-    "tab.devToolsCall": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Gated by Windows API v1 and CDP DevTools call op is not wired in DispatchDesktopTabOp"
+      "reason": "Deferred page message flush op is not wired in DispatchDesktopTabOp"
     },
     "tab.devToolsLayout": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Gated by Windows API v1 and DevTools layout query is not wired in DispatchDesktopTabOp"
-    },
-    "tab.enterPip": {
-      "status": "tracked",
-      "issue": 8567,
-      "reason": "Gated by Windows API v1 and Picture-in-Picture entry op is not wired in DispatchDesktopTabOp"
-    },
-    "tab.executeChromeCommand": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Gated by Windows API v1 and per-tab Chrome command op is not wired in DispatchDesktopTabOp"
+      "reason": "Docked DevTools split layout query op is not wired in DispatchDesktopTabOp"
     },
     "tab.executeJavaScriptInFrame": {
       "status": "tracked",
       "issue": 7459,
-      "reason": "Gated by Windows API v1 and frame-targeted executeJavaScript falls through to tab.op executeJavaScript"
-    },
-    "tab.exitExclusiveAccess": {
-      "status": "macOS-only",
-      "reason": "macOS AppKit pointer/keyboard lock exclusive-access escape path"
-    },
-    "tab.exitFullscreen": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Implemented in DispatchDesktopTabOp but unreachable on Windows until API v2 and tab.op are wired"
-    },
-    "tab.exitPictureInPicture": {
-      "status": "tracked",
-      "issue": 8567,
-      "reason": "Gated by Windows API v1 and Picture-in-Picture exit op is not wired in DispatchDesktopTabOp"
+      "reason": "Frame-targeted executeJavaScript falls through to tab.op executeJavaScript which is not wired in DispatchDesktopTabOp"
     },
     "tab.grantUserActivation": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Gated by Windows API v1 and frame user-activation op is not wired in DispatchDesktopTabOp"
-    },
-    "tab.hasLiveFrame": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Implemented in DispatchDesktopTabOp but unreachable on Windows until API v2 and tab.op are wired"
-    },
-    "tab.loadIfNeeded": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Implemented in DispatchDesktopTabOp but unreachable on Windows until API v2 and tab.op are wired"
+      "reason": "Frame user-activation grant op is not wired in DispatchDesktopTabOp"
     },
     "tab.nativeView": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1, has no tab.op verb, and does not wire hooks.native_view"
+      "reason": "Windows Host::DispatchExtensionViewOp handles nativeView for extension views; normal tabs do not wire hooks.native_view"
     },
     "tab.noteInShownSlot": {
       "status": "macOS-only",
@@ -606,17 +547,17 @@
     "tab.passwordPrompt": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Gated by Windows API v1 and password prompt query is not wired in DispatchDesktopTabOp"
+      "reason": "Password prompt query op is not wired in DispatchDesktopTabOp"
     },
     "tab.resolveAutofillPrompt": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows Host::Call has no tab.op dispatcher for autofill prompt resolution"
+      "reason": "Autofill prompt resolution op is not wired in DispatchDesktopTabOp"
     },
     "tab.resolvePasswordPrompt": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows Host::Call has no tab.op dispatcher for password prompt resolution"
+      "reason": "Password prompt resolution op is not wired in DispatchDesktopTabOp"
     },
     "tab.setContentsBackgroundColor": {
       "status": "macOS-only",
@@ -629,42 +570,27 @@
     "tab.setTemporary": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Gated by Windows API v1 and temporary tab op is not wired in DispatchDesktopTabOp"
+      "reason": "Temporary tab marker op is not wired in DispatchDesktopTabOp"
     },
     "tab.setTemporarySource": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Gated by Windows API v1 and temporary tab source op is not wired in DispatchDesktopTabOp"
-    },
-    "tab.setZoom": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Implemented in DispatchDesktopTabOp but unreachable on Windows until API v2 and tab.op are wired"
+      "reason": "Temporary tab opener association op is not wired in DispatchDesktopTabOp"
     },
     "tab.shareThisTabInsteadFor": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Gated by Windows API v1 and tab capture handoff op is not wired in DispatchDesktopTabOp"
-    },
-    "tab.showAutofillSuggestions": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Gated by Windows API v1 and autofill suggestion op is not wired in DispatchDesktopTabOp"
+      "reason": "Tab capture source handoff op is not wired in DispatchDesktopTabOp"
     },
     "tab.showCastDialog": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Gated by Windows API v1 and cast dialog op is not wired in DispatchDesktopTabOp"
-    },
-    "tab.sleepIfUnused": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Implemented in DispatchDesktopTabOp but unreachable on Windows API v1 (falls back to tab.call sleepIfHidden)"
+      "reason": "Cast dialog open op is not wired in DispatchDesktopTabOp"
     },
     "tab.stopCapture": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Gated by Windows API v1 and stop capture op is not wired in DispatchDesktopTabOp"
+      "reason": "Active screen/tab capture stop op is not wired in DispatchDesktopTabOp"
     },
     "tab.uncoverPage": {
       "status": "macOS-only",
@@ -675,49 +601,29 @@
       "issue": 6646,
       "reason": "Windows Discard explicitly returns outcome unsupported when unload is true"
     },
-    "tab.wakeIfSleeping": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Implemented in DispatchDesktopTabOp but unreachable on Windows until API v2 and tab.op are wired"
-    },
     "window.chromeWindowId": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no window.op dispatcher"
+      "reason": "Chrome window id query is not wired in Windows Host::DispatchWindowOp"
     },
     "window.duplicateTab": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no window.op dispatcher"
+      "reason": "Duplicate tab op is not wired in Windows Host::DispatchWindowOp"
     },
     "window.executeChromeCommand": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no window.op dispatcher"
-    },
-    "window.openExtensionView": {
-      "status": "tracked",
-      "issue": 8352,
-      "reason": "Windows engine exports API v1 and Host::Call has no window.op openExtensionView dispatcher"
+      "reason": "Window Chrome command op is not wired in Windows Host::DispatchWindowOp"
     },
     "window.restoreTab": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no window.op dispatcher"
+      "reason": "Restore tab op is not wired in Windows Host::DispatchWindowOp"
     },
     "window.setActedFullScreen": {
       "status": "macOS-only",
       "reason": "macOS AppKit full-screen presentation state for ArdiaCoreWindow"
-    },
-    "window.setAutomation": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no window.op dispatcher"
-    },
-    "window.setInternal": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Windows engine exports API v1 and Host::Call has no window.op dispatcher"
     },
     "window.showInactive": {
       "status": "macOS-only",

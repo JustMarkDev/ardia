@@ -10,8 +10,8 @@ fn the_reference_plugin_manifest_parses() {
     assert_eq!(manifest.docks.len(), 1);
     assert_eq!(manifest.docks[0].edge, DockEdge::Right);
     assert!(manifest.capabilities.process.is_some());
-    assert!(manifest.capabilities.tabs);
-    assert!(!manifest.capabilities.window_root);
+    assert!(manifest.capabilities.has(Capability::Tabs));
+    assert!(!manifest.capabilities.has(Capability::WindowRoot));
     assert!(declares_v3(SIDECHAT));
 }
 
