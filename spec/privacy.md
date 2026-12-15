@@ -66,6 +66,9 @@ Sync makes no network request: it writes sealed files to a folder you pick and t
   `!` can start the bang list's once-a-day refresh (the `services.helium.imput.net` row: a cookie-free, query-free
   fetch of the public list, outside any profile). Report a Problem can also be sent from one: you write it and pick
   its attachments.
+- The command bar in a private window suggests from the history and bookmarks of the profile it was opened from, as
+  Chrome's incognito does. The read is local, and nothing browsed in the private window joins them. Remove from History on
+  one of those suggestions removes the page from that profile's history.
 - A private window shows the icons the regular profiles have for its pages (as Chrome's incognito shows the original
   profile's), and its own tabs' icons. To find them it reads each regular profile's local icon store, with no network,
   through `favicons.peek` (`ac_favicons_peek`, #3837). The read is read-only: it doesn't mark the icon used
