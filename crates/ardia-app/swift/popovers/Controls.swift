@@ -312,10 +312,10 @@ struct GlassTileView: View {
   }
 }
 
-func makeActionTile(symbolName: String, tip: String, on: Bool, press: @escaping () -> Void)
-  -> NSView
-{
-  if #available(macOS 26.0, *) {
+func makeActionTile(
+  symbolName: String, tip: String, on: Bool, glass: Bool, press: @escaping () -> Void
+) -> NSView {
+  if #available(macOS 26.0, *), glass {
     let host = NSHostingView(
       rootView: GlassTileView(symbolName: symbolName, tip: tip, on: on, press: press))
     host.sizingOptions = []

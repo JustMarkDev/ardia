@@ -46,6 +46,7 @@ struct SitePanel {
   static let gap: CGFloat = 8
 
   let body: SiteBody
+  let glass: Bool
   let press: (String) -> Void
   let secondary: (String) -> Void
 
@@ -83,7 +84,9 @@ struct SitePanel {
   private func actionRow() -> NSView {
     let tiles = body.actions.map { action in
       pinned(
-        makeActionTile(symbolName: action.symbol, tip: action.title, on: action.on) {
+        makeActionTile(
+          symbolName: action.symbol, tip: action.title, on: action.on, glass: glass
+        ) {
           press(action.id)
         }, height: 34)
     }
