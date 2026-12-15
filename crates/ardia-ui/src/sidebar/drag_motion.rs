@@ -164,6 +164,7 @@ pub struct Lane {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RowFrame {
+    pub hidden_folder: Option<TabId>,
     pub tab: TabId,
     pub top: f32,
     pub left: f32,
@@ -912,6 +913,7 @@ mod tests {
     fn frame(id: &str, top: f32, pinned: bool) -> RowFrame {
         RowFrame {
             tab: TabId::from(id),
+            hidden_folder: None,
             top,
             left: 9.0,
             width: 200.0,

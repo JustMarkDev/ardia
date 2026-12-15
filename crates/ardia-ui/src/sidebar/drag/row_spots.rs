@@ -39,10 +39,11 @@ impl DropContext {
         }
     }
 
-    pub(super) fn gap_spot(&self, spot: DropSpot) -> DropSpot {
+    pub(super) fn gap_spot(&self, state: &ActiveDrag, spot: DropSpot) -> DropSpot {
         let anchor = |tab: TabId| {
             self.groups
                 .get(&tab)
+                .filter(|id| !state.moves_within(id))
                 .and_then(|id| visible_group(id, &self.folded).1)
                 .unwrap_or(tab)
         };
@@ -51,5 +52,57 @@ impl DropContext {
             DropSpot::AfterRow(key) => DropSpot::AfterRow(anchor(key)),
             spot => spot,
         }
+    }
+}
+
+impl ActiveDrag {
+    fn moves_within(&self, group: &GroupId) -> bool {
+        if self.subject.is_group_or_folder() {
+            return false;
+        }
+        let inside = |tab: &TabId| self.lanes.groups.get(tab) == Some(group);
+        if self.moving.is_empty() {
+            inside(&self.tab)
+        } else {
+            self.moving.iter().all(inside)
+        }
+    }
+
+    pub(super) fn preview_gap(&self, spot: &DropSpot) -> DropSpot {
+        let (DropSpot::BeforeRow(key) | DropSpot::AfterRow(key)) = spot else {
+            return spot.clone();
+        };
+        let tab = self
+            .lanes
+            .splits
+            .get(key)
+            .and_then(|row| row.panes.first())
+            .unwrap_or(key);
+        let Some(group) = self.lanes.groups.get(tab) else {
+            return spot.clone();
+        };
+        let frames = &self.aim.frames;
+        let Some(folder) = frames
+            .iter()
+            .find(|f| f.tab == *key)
+            .and_then(|f| f.hidden_folder.as_ref())
+        else {
+            return spot.clone();
+        };
+        if self.moves_within(group) {
+            return spot.clone();
+        }
+        let in_folder = |frame: &&RowFrame| frame.hidden_folder.as_ref() == Some(folder);
+        match spot {
+            DropSpot::BeforeRow(_) => frames
+                .iter()
+                .find(in_folder)
+                .map(|f| DropSpot::BeforeRow(f.tab.clone())),
+            _ => frames
+                .iter()
+                .rfind(in_folder)
+                .map(|f| DropSpot::AfterRow(f.tab.clone())),
+        }
+        .unwrap_or_else(|| spot.clone())
     }
 }
