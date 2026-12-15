@@ -31,6 +31,14 @@ impl AppCoordinator {
         for link in due {
             link(self, &opened);
         }
+        self.release_quit_for_a_decision();
+    }
+
+    pub(crate) fn hold_quit_for_a_decision(&self) {
+        self.link_batches.lock().arrived();
+    }
+
+    pub(crate) fn release_quit_for_a_decision(&self) {
         if self.link_batches.lock().decided() {
             self.effect(ShellEffect::WindowsRanOut);
         }
