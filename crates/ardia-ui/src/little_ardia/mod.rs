@@ -433,13 +433,21 @@ impl LittleArdiaWindowView {
             return;
         }
         let state = self.host.store().snapshot();
-        if let Some(hint) =
-            crate::popovers::toast::copy_url_hint(&state, crate::sidebar::motion_clock::now_ms())
-        {
-            ardia_telemetry::counts::count("copy_url_shortcut_hints");
+        if let Some(toast) = crate::popovers::toast::copy_url_feedback(
+            &state,
+            crate::sidebar::motion_clock::now_ms(),
+        ) {
+            if crate::popovers::toast::hinted_keys(&toast).is_some() {
+                ardia_telemetry::counts::count("copy_url_shortcut_hints");
+                self.host.dispatch(Action::UpdateSettings {
+                    patch: ardia_state::settings::SettingsPatch::new()
+                        .set("copyUrlHintsShown", state.settings.copy_url_hints_shown + 1),
+                    from_sync: false,
+                });
+            }
             self.host.dispatch(Action::PushToast {
                 window: self.window_id.clone(),
-                toast: hint,
+                toast,
             });
         }
     }

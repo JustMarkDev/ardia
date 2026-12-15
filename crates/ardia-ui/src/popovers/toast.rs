@@ -286,6 +286,15 @@ pub fn copy_url_hint(state: &BrowserState, now: i64) -> Option<Toast> {
     Some(shortcut_hint(crate::i18n::t(COPY_URL_HINT), &keys, now))
 }
 
+pub const COPY_URL_HINT_LIMIT: u32 = 3;
+
+pub fn copy_url_feedback(state: &BrowserState, now: i64) -> Option<Toast> {
+    if state.settings.copy_url_hints_shown >= COPY_URL_HINT_LIMIT {
+        return Some(copied(crate::i18n::t("Copied URL"), now));
+    }
+    copy_url_hint(state, now)
+}
+
 pub fn icon_motion(toast: &Toast) -> Option<IconMotion> {
     if opened_tab(toast).is_some() {
         Some(IconMotion::NewTab)

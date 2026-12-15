@@ -94,6 +94,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "showBookmarks",
     "bookmarksBar",
     "bookmarksImportDismissed",
+    "copyUrlHintsShown",
     "appearance",
     "adaptiveDarkMode",
     "adaptiveDarkModeSites",
