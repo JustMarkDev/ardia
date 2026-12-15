@@ -483,6 +483,14 @@ pub fn main() {
             site_controls::shoot_adaptive_dark_mode_in_appearance_settings,
         ),
         (
+            "address-bar-pencil-site-controls",
+            site_controls::shoot_the_address_bar_pencil_in_site_controls,
+        ),
+        (
+            "address-bar-action-settings",
+            site_controls::shoot_the_address_bar_action_row_in_appearance_settings,
+        ),
+        (
             "extension-popup",
             site_controls::shoot_an_extension_popup_before_its_page_paints,
         ),

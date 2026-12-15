@@ -414,8 +414,8 @@ impl Row {
     }
 }
 
+use super::platform_rows::{ADDRESS_BAR_ACTION, AUTO_UPDATE_EXPLAINS, MIDDLE_CLICK_AUTOSCROLL};
 pub use super::platform_rows::{APP_ICON_PLACES, AUTO_UPDATE_TITLE};
-use super::platform_rows::{AUTO_UPDATE_EXPLAINS, MIDDLE_CLICK_AUTOSCROLL};
 
 const fn row(
     id: &'static str,
@@ -1066,6 +1066,9 @@ pub const ROWS: &[Row] = &[
     row("appearance.addressBarButtons", Appearance, "Toolbar", "Address bar buttons", Popup("addressBarButtons", ADDRESS_BAR_BUTTONS))
         .explains("Show on hover hides them until you point at the address bar.")
         .keys("hover always show always visible site controls split view bookmark copy url buttons icons extensions pinned extensions clean arc url bar location bar"),
+    row("appearance.addressBarAction", Appearance, "Toolbar", "Address bar quick action", Popup("addressBarAction", ADDRESS_BAR_ACTION))
+        .explains("The button at the end of the address bar.")
+        .keys("address bar quick action customize address bar address bar button page action bookmark copy url share find on page find in page star copy link pick choose picker arc url bar location bar"),
     row("appearance.minimalismMode", Appearance, "Toolbar", "Minimalism mode", Toggle("minimalismMode"))
         .explains("Just tabs and the page, no toolbar. ⌃⌘M toggles it.")
         .keys("minimal minimalism minimalist clean compact zen simple distraction free no toolbar hide toolbar search browser quiet focus"),
@@ -1316,6 +1319,14 @@ pub fn shown_keys(text: &str) -> gpui::SharedString {
 
 pub fn rows_for(pane: Pane) -> impl Iterator<Item = &'static Row> {
     ROWS.iter().filter(move |row| row.pane == pane)
+}
+
+pub fn address_bar_choice(settings: &Settings) -> (&'static str, &'static str) {
+    ADDRESS_BAR_ACTION
+        .iter()
+        .copied()
+        .find(|(value, _)| *value == settings.address_bar_action.key())
+        .unwrap_or(ADDRESS_BAR_ACTION[0])
 }
 
 pub fn toggle_title(key: &str) -> Option<&'static str> {

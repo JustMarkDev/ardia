@@ -42,6 +42,7 @@ string_enum!(Appearance { Auto = "auto", Light = "light", Dark = "dark" } defaul
 string_enum!(PageScrollBars { System = "system", Thin = "thin" } default System);
 string_enum!(AddressBar { Toolbar = "toolbar", Sidebar = "sidebar" } default Toolbar);
 string_enum!(AddressBarButtons { Hover = "hover", Always = "always" } default Hover);
+string_enum!(AddressBarAction { CopyLink = "copyLink", Bookmark = "bookmark", Share = "share", FindOnPage = "findOnPage" } default CopyLink);
 string_enum!(MinimalismPinnedIcons { Letters = "letters", Logos = "logos" } default Letters);
 string_enum!(CommandBarPlacement { Field = "field", Centred = "centred", CentredOnClick = "centredOnClick" } default Field);
 string_enum!(PressMotion { Still = "still", Bounce = "bounce" } default Still);
@@ -474,6 +475,7 @@ settings! {
     address_bar: "addressBar" => AddressBar = AddressBar::Toolbar, any, true;
     compact_toolbar: "compactToolbar" => bool = false, any, true;
     address_bar_buttons: "addressBarButtons" => AddressBarButtons = AddressBarButtons::Hover, any, true;
+    address_bar_action: "addressBarAction" => AddressBarAction = AddressBarAction::CopyLink, any, true;
     container_indicator: "containerIndicator" => ContainerIndicator = ContainerIndicator::Tint, any, true;
     page_frame: "pageFrame" => f64 = f64::from(PAGE_FRAME_DEFAULT), page_frame, true;
     borderless_mode: "borderlessMode" => bool = false, any, true;
@@ -922,7 +924,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 147);
+        assert_eq!(SETTINGS.len(), 148);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 18);
     }
 

@@ -100,6 +100,7 @@ fn counter(find: &FindState, c: &Chrome, live: bool) -> Option<AnyElement> {
 }
 
 pub fn with_shortcut(title: &str, hint: Option<String>) -> SharedString {
+    let title = crate::i18n::tr(title);
     match hint {
         Some(hint) if !hint.is_empty() => SharedString::from(format!("{title} ({hint})")),
         _ => SharedString::from(title.to_owned()),

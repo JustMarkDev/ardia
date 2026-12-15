@@ -1257,6 +1257,21 @@
   "synced": true
  },
  {
+  "key": "addressBarAction",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "copyLink",
+    "bookmark",
+    "share",
+    "findOnPage"
+   ]
+  },
+  "default": "copyLink",
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "pageFrame",
   "schema": {
    "type": "integer",

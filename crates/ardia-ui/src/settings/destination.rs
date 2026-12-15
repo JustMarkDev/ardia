@@ -5,6 +5,7 @@ use crate::settings::rows::Pane;
 use crate::settings::subpages::Detail;
 
 pub const EXTENSIONS_ROW: &str = "profiles.extensions";
+pub const ADDRESS_BAR_ACTION_ROW: &str = "appearance.addressBarAction";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsDestination {
@@ -45,6 +46,13 @@ impl SettingsDestination {
         match profile {
             Some(profile) => Self::profile(profile),
             None => Self::pane(Pane::Profiles),
+        }
+    }
+
+    pub fn address_bar_action() -> Self {
+        SettingsDestination {
+            reveal: Some(ADDRESS_BAR_ACTION_ROW),
+            ..Self::pane(Pane::Appearance)
         }
     }
 
@@ -222,6 +230,7 @@ impl SettingsDestination {
             (Some(Detail::SiteSearch), _) => "settings_opens_to_site_search",
             (Some(Detail::Plugin(_)), _) => "settings_opens_to_plugin",
             (_, Some(EXTENSIONS_ROW)) => "settings_opens_to_extensions",
+            (_, Some(ADDRESS_BAR_ACTION_ROW)) => "settings_opens_to_address_bar_action",
             (None, _) if self.profile.is_some() => "settings_opens_to_profile",
             _ => match self.pane {
                 Pane::General => "settings_opens_to_general",
@@ -329,6 +338,7 @@ mod tests {
                 SettingsDestination::cards(profile.clone()).count_name(),
                 SettingsDestination::other_engines(profile).count_name(),
                 SettingsDestination::plugin("p").count_name(),
+                SettingsDestination::address_bar_action().count_name(),
             ])
             .collect();
         let all = names.len();

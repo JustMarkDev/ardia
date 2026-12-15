@@ -944,7 +944,8 @@ fn dragging_from_a_button_inside_the_address_field_never_moves_the_window(cx: &m
             cx,
             SettingsPatch::new()
                 .set("addressBar", placement)
-                .set("addressBarButtons", "always"),
+                .set("addressBarButtons", "always")
+                .set("addressBarAction", "bookmark"),
         );
         for &button in buttons {
             let from = browser
