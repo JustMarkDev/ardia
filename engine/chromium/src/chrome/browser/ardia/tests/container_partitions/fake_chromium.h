@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -8,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -16,6 +18,20 @@
 #include <vector>
 
 #define FROM_HERE 0
+
+namespace fake {
+
+inline std::set<std::string>& ContainerFoldersOnDisk() {
+  static std::set<std::string> folders;
+  return folders;
+}
+
+inline bool& NetworkServiceDropsReplies() {
+  static bool drops = false;
+  return drops;
+}
+
+}
 
 class GURL {
  public:
@@ -140,6 +156,29 @@ inline RepeatingClosure BarrierClosure(size_t count, OnceClosure done) {
   });
 }
 
+template <typename T>
+RepeatingCallback<void(T)> BarrierCallback(
+    size_t count,
+    OnceCallback<void(std::vector<T>)> done) {
+  if (count == 0) {
+    std::move(done).Run({});
+    return RepeatingCallback<void(T)>(DoNothingCall());
+  }
+  auto left = std::make_shared<size_t>(count);
+  auto collected = std::make_shared<std::vector<T>>();
+  auto finish =
+      std::make_shared<OnceCallback<void(std::vector<T>)>>(std::move(done));
+  return RepeatingCallback<void(T)>([left, collected, finish](T outcome) {
+    if (*left == 0) {
+      return;
+    }
+    collected->push_back(outcome);
+    if (--*left == 0) {
+      std::move(*finish).Run(std::move(*collected));
+    }
+  });
+}
+
 template <typename T, size_t N = std::dynamic_extent>
 struct span : std::span<T, N> {
   using std::span<T, N>::span;
@@ -210,6 +249,7 @@ class FilePath {
   }
   std::string MaybeAsASCII() const { return path_; }
   bool empty() const { return path_.empty(); }
+  bool operator<(const FilePath& other) const { return path_ < other.path_; }
 
  private:
   std::string path_;
@@ -218,8 +258,28 @@ class FilePath {
 class FileEnumerator {
  public:
   static constexpr int DIRECTORIES = 1;
-  FileEnumerator(const FilePath&, bool, int) {}
-  FilePath Next() { return FilePath(); }
+  FileEnumerator(const FilePath& root, bool, int) {
+    for (const std::string& folder : fake::ContainerFoldersOnDisk()) {
+      listed_.push_back(root.AppendASCII(folder));
+    }
+  }
+  FilePath Next() {
+    return next_ < listed_.size() ? listed_[next_++] : FilePath();
+  }
+
+ private:
+  std::vector<FilePath> listed_;
+  size_t next_ = 0;
+};
+
+template <typename T>
+class NoDestructor {
+ public:
+  T& operator*() { return held_; }
+  T* operator->() { return &held_; }
+
+ private:
+  T held_;
 };
 
 template <typename T>
@@ -291,9 +351,40 @@ class NetworkContext {
                       base::Time,
                       ClearDataFilterPtr,
                       base::OnceClosure done) {
+    if (fake::NetworkServiceDropsReplies()) {
+      return;
+    }
     std::move(done).Run();
   }
 };
+
+}
+
+namespace mojo {
+
+inline base::OnceClosure WrapCallbackWithDropHandler(
+    base::OnceClosure callback,
+    base::OnceClosure drop_handler) {
+  struct DropGuard {
+    DropGuard(base::OnceClosure wrapped, base::OnceClosure dropped)
+        : held(std::move(wrapped)), on_drop(std::move(dropped)) {}
+    ~DropGuard() {
+      if (!ran) {
+        std::move(on_drop).Run();
+      }
+    }
+    void Run() {
+      ran = true;
+      std::move(held).Run();
+    }
+    base::OnceClosure held;
+    base::OnceClosure on_drop;
+    bool ran = false;
+  };
+  auto guard =
+      std::make_shared<DropGuard>(std::move(callback), std::move(drop_handler));
+  return base::OnceClosure([guard] { guard->Run(); });
+}
 
 }
 
@@ -514,6 +605,9 @@ class Profile : public content::BrowserContext {
     auto made = std::make_unique<content::StoragePartition>(config);
     content::StoragePartition* raw = made.get();
     partitions_[config.partition_domain()] = std::move(made);
+    if (!config.is_default()) {
+      fake::ContainerFoldersOnDisk().insert(config.partition_domain());
+    }
     return raw;
   }
   content::StoragePartition* GetStoragePartition(content::SiteInstance* site,
@@ -533,14 +627,32 @@ class Profile : public content::BrowserContext {
   void AsyncObliterateStoragePartition(const std::string& domain,
                                        base::OnceClosure,
                                        base::OnceClosure done) {
-    partitions_.erase(domain);
-    std::move(done).Run();
+    const bool kept_because_loaded = partitions_.contains(domain);
+    queued_folder_deletes_.push_back(
+        [this, domain, kept_because_loaded, done]() mutable {
+          if (!kept_because_loaded) {
+            if (partitions_.contains(domain)) {
+              folders_deleted_under_a_live_partition.push_back(domain);
+            }
+            fake::ContainerFoldersOnDisk().erase(domain);
+          }
+          std::move(done).Run();
+        });
+  }
+  void RunQueuedFolderDeletes() {
+    std::vector<base::OnceClosure> queued = std::move(queued_folder_deletes_);
+    queued_folder_deletes_.clear();
+    for (base::OnceClosure& delete_folder : queued) {
+      std::move(delete_folder).Run();
+    }
   }
 
   bool off_the_record = false;
+  std::vector<std::string> folders_deleted_under_a_live_partition;
 
  private:
   std::map<std::string, std::unique_ptr<content::StoragePartition>> partitions_;
+  std::vector<base::OnceClosure> queued_folder_deletes_;
 };
 
 namespace ardia {
