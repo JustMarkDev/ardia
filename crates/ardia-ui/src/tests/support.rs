@@ -807,7 +807,11 @@ pub fn rebuilds_per_frame(browser: &Browser, cx: &mut TestAppContext, frames: us
     (0..frames)
         .map(|_| {
             let before = crate::sidebar::tab_row::rows_built();
-            std::thread::sleep(FRAME);
+            if crate::sidebar::motion_clock::stepped() {
+                crate::sidebar::motion_clock::advance(FRAME);
+            } else {
+                std::thread::sleep(FRAME);
+            }
             cx.executor().advance_clock(FRAME);
             cx.update_window(browser.handle.into(), |_, window, cx| {
                 window.simulate_next_frame(cx);
