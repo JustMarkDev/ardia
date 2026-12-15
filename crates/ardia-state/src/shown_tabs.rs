@@ -4,6 +4,27 @@ use crate::groups::{self, Groups, TabGroup};
 use crate::ids::{GroupId, TabId};
 use crate::state::BrowserState;
 
+impl BrowserState {
+    pub fn sidebar_group_of(&self, tab: &str) -> Option<&TabGroup> {
+        let mut current = self.group_of(tab)?.as_ref();
+        let mut visible = current;
+        for _ in 0..self.groups.len() {
+            let Some(parent) = current
+                .parent_id
+                .as_ref()
+                .and_then(|id| self.groups.get(id))
+            else {
+                break;
+            };
+            current = parent;
+            if parent.collapsed {
+                visible = parent;
+            }
+        }
+        Some(visible)
+    }
+}
+
 fn with_shown(group: &TabGroup, ids: Vec<TabId>) -> Arc<TabGroup> {
     let mut next = group.clone();
     next.shown_tab_ids = (!ids.is_empty()).then_some(ids);

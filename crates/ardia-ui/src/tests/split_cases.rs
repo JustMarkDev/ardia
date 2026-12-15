@@ -530,3 +530,37 @@ fn escape_closes_an_empty_pinned_pane(cx: &mut TestAppContext) {
     assert!(state.split_of(first.as_str()).is_none());
     assert_eq!(browser.active(), first);
 }
+
+#[gpui::test]
+fn nested_split_drag_uses_the_visible_pane_during_a_fold(cx: &mut TestAppContext) {
+    use super::nested_fold::{Active, nested, set_folded};
+    use super::support::SteppedClock;
+    use crate::sidebar::{drag, motion_clock};
+
+    let _clock = SteppedClock::start();
+    let world = nested(cx, 20, Active::Inner);
+    let browser = &world.browser;
+    let pane = &world.tabs[4];
+    split(browser, cx, &world.tabs[3..5]);
+    browser.act(cx, Action::ActivateTab { tab: pane.clone() });
+    let expanded = chip(browser, cx, pane);
+    set_folded(browser, cx, &world.outer, true);
+    browser.redraw(cx);
+    motion_clock::advance(std::time::Duration::from_millis(32));
+    browser.redraw(cx);
+    let visible = chip(browser, cx, pane);
+    let split = browser.state().split_of(pane.as_str()).unwrap().id.clone();
+    let row = browser
+        .bounds(cx, selector("split-row", split.as_str()))
+        .unwrap();
+    assert!(visible.size.width > expanded.size.width);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    lift(&mut visual, visible.center(), down(12.));
+    let (width, offset) = drag::with_drag(browser.window.as_str(), |drag| {
+        drag.grip.ghost.as_ref()?.chip
+    })
+    .expect("dragging the second pane");
+    release(&mut visual, visible.center() + down(12.));
+    assert!((crate::scale::px(width) - visible.size.width).abs() <= px(1.));
+    assert!((crate::scale::px(offset) - (visible.left() - row.left())).abs() <= px(1.));
+}
