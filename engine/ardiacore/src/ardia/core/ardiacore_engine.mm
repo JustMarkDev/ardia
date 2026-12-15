@@ -188,6 +188,7 @@ int OnProfileAcquired() {
 }
 
 void OnEngineShuttingDown() {
+  StopVideoUpscaling();
   NotifyShutdownWillBegin(NO);
   CloseAllExtensionViews();
   WindowHost::CloseBrowserlessWindows();
@@ -195,6 +196,7 @@ void OnEngineShuttingDown() {
 }
 
 void OnSessionEnding() {
+  StopVideoUpscaling();
   NotifyShutdownWillBegin(YES);
   CloseAllExtensionViews();
   id<ArdiaCoreEngineDelegate> delegate = g_delegate;

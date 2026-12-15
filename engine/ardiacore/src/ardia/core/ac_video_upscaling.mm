@@ -41,6 +41,9 @@ struct Conditions {
   std::optional<bool> test_thermal_pressure;
   std::optional<bool> test_capturing;
   bool update_posted = false;
+  bool stopped = false;
+  std::optional<int> power_source_token;
+  NSMutableArray<id<NSObject>>* observers = nil;
   std::set<content::WebContents*> allowed;
 };
 
@@ -178,6 +181,9 @@ content::WebContents* FocusedTab(WindowHost* host) {
 void Update() {
   Conditions& state = State();
   state.update_posted = false;
+  if (state.stopped) {
+    return;
+  }
   const bool global = state.enabled && !OnBattery() && !LowPower() &&
                       !ThermalPressure() && NSApp.isActive;
   std::set<content::WebContents*> allowed;
@@ -216,7 +222,7 @@ void VideoUpscalingInputsChanged() {
                                                  base::BindOnce(&VideoUpscalingInputsChanged));
     return;
   }
-  if (State().update_posted) {
+  if (State().stopped || State().update_posted) {
     return;
   }
   State().update_posted = true;
@@ -224,15 +230,23 @@ void VideoUpscalingInputsChanged() {
 }
 
 void StartVideoUpscaling() {
+  if (State().stopped) {
+    return;
+  }
   int token;
   const auto status = notify_register_dispatch(
       kIOPSNotifyAnyPowerSource, &token, dispatch_get_main_queue(), ^(int) {
+        if (State().stopped) {
+          return;
+        }
         State().on_battery = ReadBatteryPower();
         VideoUpscalingInputsChanged();
       });
   if (status == NOTIFY_STATUS_OK) {
+    State().power_source_token = token;
     State().on_battery = ReadBatteryPower();
   }
+  State().observers = [NSMutableArray array];
   NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
   for (NSNotificationName name : @[
          NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification,
@@ -243,14 +257,27 @@ void StartVideoUpscaling() {
          NSProcessInfoPowerStateDidChangeNotification,
          NSProcessInfoThermalStateDidChangeNotification
        ]) {
-    [center addObserverForName:name
-                        object:nil
-                         queue:nil
-                    usingBlock:^(NSNotification*) {
-                      VideoUpscalingInputsChanged();
-                    }];
+    [State().observers addObject:[center addObserverForName:name
+                                                     object:nil
+                                                      queue:nil
+                                                 usingBlock:^(NSNotification*) {
+                                                   VideoUpscalingInputsChanged();
+                                                 }]];
   }
   VideoUpscalingInputsChanged();
+}
+
+void StopVideoUpscaling() {
+  Conditions& state = State();
+  state.stopped = true;
+  if (state.power_source_token) {
+    notify_cancel(*state.power_source_token);
+    state.power_source_token.reset();
+  }
+  for (id<NSObject> observer in state.observers) {
+    [NSNotificationCenter.defaultCenter removeObserver:observer];
+  }
+  state.observers = nil;
 }
 
 void SetVideoUpscalingEnabled(bool enabled) {
