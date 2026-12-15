@@ -14,6 +14,7 @@ pub mod keyword_phrases;
 pub(crate) mod memo;
 pub mod mini_window;
 pub mod panes;
+mod platform_rows;
 pub mod profiles;
 pub mod rows;
 mod search_field;

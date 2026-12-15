@@ -1917,6 +1917,855 @@ int main() {
         macos_svg = macos[macos.index('bool IsSvgSpace('):macos.index('class IconFetch')]
         self.assertEqual(desktop_svg, macos_svg)
 
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_fetch_icon_avif_transcode_and_lifecycle(self):
+        source = (DESKTOP / 'ac_desktop_profile_ops.cc').read_text()
+        icon_fetch = source[
+            source.index('constexpr base::TimeDelta kIconFetchTimeout'):
+            source.index('void DispatchDesktopProfileOp(')
+        ]
+        program = r"""
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstdint>
+#include <functional>
+#include <limits>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#define FROM_HERE 0
+
+template <typename T>
+class scoped_refptr {
+ public:
+  scoped_refptr() = default;
+  scoped_refptr(std::nullptr_t) : ptr_(nullptr) {}
+  explicit scoped_refptr(T* ptr) : ptr_(ptr) {}
+  T* get() const { return ptr_; }
+  T* operator->() const { return ptr_; }
+  explicit operator bool() const { return ptr_ != nullptr; }
+ private:
+  T* ptr_ = nullptr;
+};
+
+namespace base {
+struct TimeDelta {
+  int seconds = 0;
+};
+constexpr TimeDelta Seconds(int s) { return {s}; }
+
+struct Value {
+  std::variant<std::monostate, bool, int, double, std::string> data;
+  Value() = default;
+  explicit Value(bool v) : data(v) {}
+  explicit Value(int v) : data(v) {}
+  explicit Value(double v) : data(v) {}
+  explicit Value(std::string v) : data(std::move(v)) {}
+};
+
+class DictValue {
+ public:
+  void Set(std::string_view key, bool v) { entries_[std::string(key)] = Value(v); }
+  void Set(std::string_view key, std::string v) { entries_[std::string(key)] = Value(std::move(v)); }
+  void Set(std::string_view key, std::string_view v) { entries_[std::string(key)] = Value(std::string(v)); }
+  void Set(std::string_view key, const char* v) { entries_[std::string(key)] = Value(std::string(v)); }
+  const std::string* FindString(std::string_view key) const {
+    auto it = entries_.find(std::string(key));
+    return it != entries_.end() && std::holds_alternative<std::string>(it->second.data)
+               ? &std::get<std::string>(it->second.data)
+               : nullptr;
+  }
+  std::optional<bool> FindBool(std::string_view key) const {
+    auto it = entries_.find(std::string(key));
+    return it != entries_.end() && std::holds_alternative<bool>(it->second.data)
+               ? std::optional<bool>(std::get<bool>(it->second.data))
+               : std::nullopt;
+  }
+  std::optional<int> FindInt(std::string_view key) const {
+    auto it = entries_.find(std::string(key));
+    return it != entries_.end() && std::holds_alternative<int>(it->second.data)
+               ? std::optional<int>(std::get<int>(it->second.data))
+               : std::nullopt;
+  }
+  std::optional<double> FindDouble(std::string_view key) const {
+    auto it = entries_.find(std::string(key));
+    return it != entries_.end() && std::holds_alternative<double>(it->second.data)
+               ? std::optional<double>(std::get<double>(it->second.data))
+               : std::nullopt;
+  }
+ private:
+  std::map<std::string, Value> entries_;
+};
+
+template <typename Signature>
+class OnceCallback;
+template <typename R, typename... Args>
+class OnceCallback<R(Args...)> {
+ public:
+  OnceCallback() = default;
+  template <typename Fn>
+  OnceCallback(Fn fn)
+      : fn_([box = std::make_shared<std::decay_t<Fn>>(std::move(fn))](Args... args) {
+          return (*box)(std::forward<Args>(args)...);
+        }) {}
+  explicit operator bool() const { return static_cast<bool>(fn_); }
+  R Run(Args... args) && { return fn_(std::forward<Args>(args)...); }
+ private:
+  std::function<R(Args...)> fn_;
+};
+
+template <typename Signature>
+class RepeatingCallback;
+template <typename R, typename... Args>
+class RepeatingCallback<R(Args...)> {
+ public:
+  RepeatingCallback() = default;
+  template <typename Fn>
+  RepeatingCallback(Fn fn) : fn_(std::move(fn)) {}
+  explicit operator bool() const { return static_cast<bool>(fn_); }
+  R Run(Args... args) const { return fn_(std::forward<Args>(args)...); }
+ private:
+  std::function<R(Args...)> fn_;
+};
+
+template <typename T>
+class WeakPtr {
+ public:
+  WeakPtr() = default;
+  WeakPtr(T* ptr, std::shared_ptr<bool> alive)
+      : ptr_(ptr), alive_(std::move(alive)) {}
+  T* get() const { return (alive_ && *alive_) ? ptr_ : nullptr; }
+  explicit operator bool() const { return get() != nullptr; }
+ private:
+  T* ptr_ = nullptr;
+  std::shared_ptr<bool> alive_;
+};
+
+template <typename T>
+class WeakPtrFactory {
+ public:
+  explicit WeakPtrFactory(T* owner)
+      : owner_(owner), alive_(std::make_shared<bool>(true)) {}
+  ~WeakPtrFactory() { InvalidateWeakPtrs(); }
+  WeakPtr<T> GetWeakPtr() { return WeakPtr<T>(owner_, alive_); }
+  void InvalidateWeakPtrs() {
+    if (alive_) *alive_ = false;
+    alive_ = std::make_shared<bool>(true);
+  }
+ private:
+  T* owner_;
+  std::shared_ptr<bool> alive_;
+};
+
+template <typename T>
+T* Unretained(T* ptr) {
+  return ptr;
+}
+
+template <typename Fn, typename T, typename... Bound>
+auto BindOnce(Fn fn, WeakPtr<T> weak, Bound&&... bound) {
+  return [fn, weak = std::move(weak),
+          tup = std::make_tuple(std::forward<Bound>(bound)...)](auto&&... call_args) mutable {
+    if (T* ptr = weak.get()) {
+      std::apply(
+          [&](auto&&... b) {
+            std::invoke(fn, ptr, std::move(b)..., std::forward<decltype(call_args)>(call_args)...);
+          },
+          std::move(tup));
+    }
+  };
+}
+
+template <typename Fn, typename... Bound>
+auto BindOnce(Fn fn, Bound&&... bound) {
+  return [fn, tup = std::make_tuple(std::forward<Bound>(bound)...)](auto&&... call_args) mutable {
+    return std::apply(
+        [&](auto&&... b) { return std::invoke(fn, std::move(b)..., std::forward<decltype(call_args)>(call_args)...); },
+        std::move(tup));
+  };
+}
+
+enum class TaskPriority { USER_VISIBLE };
+struct TaskTraits {
+  TaskPriority priority = TaskPriority::USER_VISIBLE;
+  TaskTraits(TaskPriority p) : priority(p) {}
+};
+
+std::vector<std::function<void()>>& PendingWorkerTasks() {
+  static std::vector<std::function<void()>> tasks;
+  return tasks;
+}
+
+void FlushWorkerTasks() {
+  while (!PendingWorkerTasks().empty()) {
+    auto tasks = std::move(PendingWorkerTasks());
+    PendingWorkerTasks().clear();
+    for (auto& fn : tasks) fn();
+  }
+}
+
+struct ThreadPool {
+  template <typename Task, typename Reply>
+  static void PostTaskAndReplyWithResult(int, TaskTraits, Task task, Reply reply) {
+    auto t = std::make_shared<Task>(std::move(task));
+    auto r = std::make_shared<Reply>(std::move(reply));
+    PendingWorkerTasks().push_back([t, r]() mutable {
+      auto result = (*t)();
+      (*r)(std::move(result));
+    });
+  }
+};
+
+std::string EncodeBytesBase64(const uint8_t* data, size_t len) {
+  static constexpr char kTable[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve(((len + 2) / 3) * 4);
+  for (size_t i = 0; i < len; i += 3) {
+    const uint32_t b0 = data[i];
+    const uint32_t b1 = i + 1 < len ? data[i + 1] : 0;
+    const uint32_t b2 = i + 2 < len ? data[i + 2] : 0;
+    const uint32_t triple = (b0 << 16) | (b1 << 8) | b2;
+    out.push_back(kTable[(triple >> 18) & 0x3F]);
+    out.push_back(kTable[(triple >> 12) & 0x3F]);
+    out.push_back(i + 1 < len ? kTable[(triple >> 6) & 0x3F] : '=');
+    out.push_back(i + 2 < len ? kTable[triple & 0x3F] : '=');
+  }
+  return out;
+}
+
+std::string Base64Encode(std::string_view input) {
+  return EncodeBytesBase64(reinterpret_cast<const uint8_t*>(input.data()), input.size());
+}
+
+std::string Base64Encode(const std::vector<uint8_t>& input) {
+  return EncodeBytesBase64(input.data(), input.size());
+}
+
+std::vector<std::function<void()>>& DeferredDeletes() {
+  static std::vector<std::function<void()>> deletes;
+  return deletes;
+}
+
+void FlushDeferredDeletes() {
+  auto deletes = std::move(DeferredDeletes());
+  DeferredDeletes().clear();
+  for (auto& fn : deletes) fn();
+}
+
+struct SingleThreadTaskRunner {
+  static SingleThreadTaskRunner* GetCurrentDefault() {
+    static SingleThreadTaskRunner runner;
+    return &runner;
+  }
+  template <typename T>
+  bool DeleteSoon(int, const T* object) {
+    DeferredDeletes().push_back([object] { delete object; });
+    return true;
+  }
+};
+
+template <typename Source, typename Observer>
+class ScopedObservation {
+ public:
+  explicit ScopedObservation(Observer* observer) : observer_(observer) {}
+  ~ScopedObservation() { Reset(); }
+  void Observe(Source* source) {
+    Reset();
+    source_ = source;
+    source_->AddObserver(observer_);
+  }
+  void Reset() {
+    if (source_) {
+      source_->RemoveObserver(observer_);
+      source_ = nullptr;
+    }
+  }
+ private:
+  Observer* observer_;
+  Source* source_ = nullptr;
+};
+}
+
+struct GURL {
+  std::string spec;
+  explicit GURL(std::string s) : spec(std::move(s)) {}
+};
+
+namespace net {
+constexpr int OK = 0;
+struct NetworkTrafficAnnotationTag {};
+constexpr NetworkTrafficAnnotationTag DefineNetworkTrafficAnnotation(const char*, const char*) {
+  return {};
+}
+struct HttpResponseHeaders {
+  int code = 200;
+  int response_code() const { return code; }
+};
+bool SniffMimeTypeFromLocalData(std::string_view body, std::string* out) {
+  if (body.starts_with("\x89PNG\r\n")) {
+    *out = "image/png";
+    return true;
+  }
+  if (body.size() >= 3 && static_cast<uint8_t>(body[0]) == 0xFF &&
+      static_cast<uint8_t>(body[1]) == 0xD8 && static_cast<uint8_t>(body[2]) == 0xFF) {
+    *out = "image/jpeg";
+    return true;
+  }
+  if (body.size() >= 12 && body.starts_with("RIFF") && body.substr(8, 4) == "WEBP") {
+    *out = "image/webp";
+    return true;
+  }
+  return false;
+}
+}
+
+namespace blink {
+bool g_avif_supported = true;
+bool IsSupportedImageMimeType(std::string_view mime) {
+  return mime == "image/avif" && g_avif_supported;
+}
+}
+
+namespace network {
+namespace mojom {
+enum class CredentialsMode { kOmit };
+enum class RequestDestination { kImage };
+struct URLResponseHead {
+  std::unique_ptr<net::HttpResponseHeaders> headers;
+  std::string mime_type;
+};
+}
+
+struct ResourceRequest {
+  GURL url{""};
+  std::string method;
+  mojom::CredentialsMode credentials_mode = mojom::CredentialsMode::kOmit;
+  mojom::RequestDestination destination = mojom::RequestDestination::kImage;
+};
+
+struct SharedURLLoaderFactory {};
+
+class SimpleURLLoader;
+SimpleURLLoader* g_active_loader = nullptr;
+
+class SimpleURLLoader {
+ public:
+  using BodyCallback = base::OnceCallback<void(std::optional<std::string>)>;
+  static std::unique_ptr<SimpleURLLoader> Create(std::unique_ptr<ResourceRequest> req,
+                                                 net::NetworkTrafficAnnotationTag) {
+    auto loader = std::make_unique<SimpleURLLoader>();
+    loader->request = std::move(req);
+    return loader;
+  }
+  ~SimpleURLLoader() {
+    if (g_active_loader == this) g_active_loader = nullptr;
+  }
+  void SetTimeoutDuration(base::TimeDelta) {}
+  void DownloadToString(SharedURLLoaderFactory*, BodyCallback cb, size_t max_bytes) {
+    callback = std::move(cb);
+    downloaded_max_bytes = max_bytes;
+    g_active_loader = this;
+  }
+  const mojom::URLResponseHead* ResponseInfo() const { return &response_head; }
+  int NetError() const { return net_error; }
+  void Deliver(std::optional<std::string> body, std::string mime, int status = 200, int err = net::OK) {
+    net_error = err;
+    response_head.mime_type = std::move(mime);
+    response_head.headers = std::make_unique<net::HttpResponseHeaders>();
+    response_head.headers->code = status;
+    auto cb = std::move(callback);
+    std::move(cb).Run(std::move(body));
+  }
+
+  std::unique_ptr<ResourceRequest> request;
+  BodyCallback callback;
+  size_t downloaded_max_bytes = 0;
+  mojom::URLResponseHead response_head;
+  int net_error = net::OK;
+};
+}
+
+namespace content {
+struct StoragePartition {
+  network::SharedURLLoaderFactory factory;
+  bool provide_factory = true;
+  scoped_refptr<network::SharedURLLoaderFactory> GetURLLoaderFactoryForBrowserProcess() {
+    return provide_factory ? scoped_refptr<network::SharedURLLoaderFactory>(&factory)
+                           : scoped_refptr<network::SharedURLLoaderFactory>(nullptr);
+  }
+};
+}
+
+class Profile;
+
+class ProfileObserver {
+ public:
+  virtual ~ProfileObserver() = default;
+  virtual void OnProfileWillBeDestroyed(Profile*) = 0;
+};
+
+int g_live_observers = 0;
+
+class Profile {
+ public:
+  content::StoragePartition partition;
+  bool shutdown_started = false;
+  std::set<ProfileObserver*> observers;
+  bool ShutdownStarted() const { return shutdown_started; }
+  content::StoragePartition* GetDefaultStoragePartition() { return &partition; }
+  void AddObserver(ProfileObserver* o) {
+    if (observers.insert(o).second) ++g_live_observers;
+  }
+  void RemoveObserver(ProfileObserver* o) {
+    if (observers.erase(o)) --g_live_observers;
+  }
+  void NotifyWillBeDestroyed() {
+    auto copy = observers;
+    for (ProfileObserver* o : copy) {
+      if (observers.contains(o)) o->OnProfileWillBeDestroyed(this);
+    }
+  }
+};
+
+struct SkBitmap {
+  int w = 0;
+  int h = 0;
+  bool is_null = true;
+  bool is_empty = true;
+  bool draws_nothing = true;
+  bool isNull() const { return is_null; }
+  bool empty() const { return is_empty; }
+  bool drawsNothing() const { return draws_nothing; }
+  int width() const { return w; }
+  int height() const { return h; }
+  bool immutable = false;
+  void setImmutable() { immutable = true; }
+  static SkBitmap Valid(int width, int height) {
+    return SkBitmap{width, height, false, false, false, false};
+  }
+};
+
+namespace skia {
+int g_resize_calls = 0;
+int g_last_resize_w = 0;
+int g_last_resize_h = 0;
+struct ImageOperations {
+  enum ResizeMethod { RESIZE_BEST };
+  static SkBitmap Resize(const SkBitmap&, ResizeMethod, int w, int h) {
+    ++g_resize_calls;
+    g_last_resize_w = w;
+    g_last_resize_h = h;
+    return SkBitmap::Valid(w, h);
+  }
+};
+}
+
+namespace gfx {
+struct Size {};
+class Image {
+ public:
+  Image() = default;
+  explicit Image(SkBitmap bmp, bool empty = false) : bitmap_(bmp), empty_(empty) {}
+  bool IsEmpty() const { return empty_; }
+  SkBitmap AsBitmap() const { return bitmap_; }
+ private:
+  SkBitmap bitmap_;
+  bool empty_ = true;
+};
+
+int g_png_encode_calls = 0;
+std::optional<std::vector<uint8_t>> g_next_png;
+
+struct PNGCodec {
+  static std::optional<std::vector<uint8_t>> EncodeBGRASkBitmap(const SkBitmap&, bool discard_transparency) {
+    assert(!discard_transparency);
+    ++g_png_encode_calls;
+    return g_next_png;
+  }
+};
+}
+
+int g_live_decoders = 0;
+int g_decode_calls = 0;
+std::string g_last_decoded_input;
+
+class ImageDecoderImpl {
+ public:
+  struct Request {
+    ImageDecoderImpl* decoder = nullptr;
+    base::OnceCallback<void(const gfx::Image&)> callback;
+    std::shared_ptr<bool> alive;
+    ~Request() {
+      if (alive) *alive = false;
+    }
+  };
+  struct PendingHandle {
+    Request* request = nullptr;
+    std::shared_ptr<bool> alive;
+    bool IsLive() const { return alive && *alive; }
+    void Complete(const gfx::Image& image) {
+      if (!IsLive()) return;
+      Request* req = request;
+      ImageDecoderImpl* owner = req->decoder;
+      std::move(req->callback).Run(image);
+      owner->RemoveDecodeImageRequest(req);
+    }
+  };
+
+  ImageDecoderImpl() { ++g_live_decoders; }
+  ~ImageDecoderImpl() { --g_live_decoders; }
+
+  void DecodeImage(const std::string& image_data,
+                   const gfx::Size&,
+                   std::nullptr_t,
+                   base::OnceCallback<void(const gfx::Image&)> callback) {
+    ++g_decode_calls;
+    g_last_decoded_input = image_data;
+    auto req = std::make_unique<Request>();
+    req->decoder = this;
+    req->callback = std::move(callback);
+    req->alive = std::make_shared<bool>(true);
+    PendingHandle handle{req.get(), req->alive};
+    requests_.push_back(std::move(req));
+    PendingDecodes().push_back(std::move(handle));
+  }
+
+  static std::vector<PendingHandle>& PendingDecodes() {
+    static std::vector<PendingHandle> pending;
+    return pending;
+  }
+
+ private:
+  void RemoveDecodeImageRequest(Request* target) {
+    auto it = std::find_if(requests_.begin(), requests_.end(),
+                           [target](const auto& item) { return item.get() == target; });
+    assert(it != requests_.end());
+    requests_.erase(it);
+  }
+
+  std::vector<std::unique_ptr<Request>> requests_;
+};
+
+namespace ardia::desktop {
+
+using DesktopProfileOpReply = base::OnceCallback<void(base::DictValue)>;
+
+namespace {
+""" + icon_fetch + r"""
+}
+
+int main() {
+  using namespace ardia::desktop;
+  assert(OptionalMaxBytesArg(base::DictValue()) == std::nullopt);
+  const std::string kAvifBody("\x00\x00\x00\x10" "ftypavif\x00\x00\x00\x00payload", 23);
+  const std::string kAvisBody("\x00\x00\x00\x10" "ftypavis\x00\x00\x00\x00payload", 23);
+  const std::string kPngBody("\x89PNG\r\n\x1a\npng-data", 16);
+  const std::string kJpegBody("\xFF\xD8\xFF\xE0jpeg-data", 13);
+  const std::string kWebpBody("RIFF\x10\x00\x00\x00WEBPVP8 webp-data", 25);
+  const std::string kSvgBody("<svg xmlns=\"http://www.w3.org/2000/svg\"/>");
+
+  auto start = [](Profile& profile, size_t max_bytes, bool* shutting_down,
+                  int* reply_count, base::DictValue* reply_out) {
+    *reply_count = 0;
+    *reply_out = base::DictValue();
+    StartDesktopIconFetch(
+        GURL("https://i.ytimg.com/vi/abc/hqdefault.jpg"), max_bytes,
+        [reply_count, reply_out](base::DictValue reply) {
+          ++(*reply_count);
+          *reply_out = std::move(reply);
+        },
+        [shutting_down]() { return shutting_down && *shutting_down; }, &profile);
+  };
+
+  {
+    Profile profile;
+    bool shutting_down = false;
+    int replies = 0;
+    base::DictValue out;
+    g_decode_calls = 0;
+    gfx::g_png_encode_calls = 0;
+    skia::g_resize_calls = 0;
+    const std::vector<uint8_t> fake_png{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x01};
+    gfx::g_next_png = fake_png;
+
+    start(profile, 64, &shutting_down, &replies, &out);
+    assert(network::g_active_loader != nullptr);
+    assert(network::g_active_loader->request->credentials_mode == network::mojom::CredentialsMode::kOmit);
+    network::g_active_loader->Deliver(kAvifBody, "image/avif");
+    assert(replies == 0);
+    assert(g_decode_calls == 1);
+    assert(g_last_decoded_input == kAvifBody);
+    assert(ImageDecoderImpl::PendingDecodes().size() == 1);
+
+    auto handle = ImageDecoderImpl::PendingDecodes().back();
+    ImageDecoderImpl::PendingDecodes().clear();
+    handle.Complete(gfx::Image(SkBitmap::Valid(1280, 720), false));
+    assert(replies == 0);
+    assert(gfx::g_png_encode_calls == 0);
+    assert(base::PendingWorkerTasks().size() == 1);
+    base::FlushWorkerTasks();
+    assert(replies == 1);
+    assert(gfx::g_png_encode_calls == 1);
+    assert(skia::g_resize_calls == 1);
+    assert(skia::g_last_resize_w == 512 && skia::g_last_resize_h == 288);
+    assert(out.FindBool("bytes") == true);
+    assert(*out.FindString("data") == base::Base64Encode(fake_png));
+    assert(*out.FindString("data") != base::Base64Encode(kAvifBody));
+    base::FlushDeferredDeletes();
+    assert(g_live_decoders == 0 && g_live_observers == 0);
+  }
+
+  {
+    Profile profile;
+    bool shutting_down = false;
+    int replies = 0;
+    base::DictValue out;
+    g_decode_calls = 0;
+    gfx::g_png_encode_calls = 0;
+    skia::g_resize_calls = 0;
+    const std::vector<uint8_t> fake_png{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x02};
+    gfx::g_next_png = fake_png;
+
+    start(profile, 64, &shutting_down, &replies, &out);
+    network::g_active_loader->Deliver(kWebpBody, "image/webp");
+    assert(replies == 0);
+    assert(g_decode_calls == 1);
+    assert(g_last_decoded_input == kWebpBody);
+    auto handle = ImageDecoderImpl::PendingDecodes().back();
+    ImageDecoderImpl::PendingDecodes().clear();
+    handle.Complete(gfx::Image(SkBitmap::Valid(256, 256), false));
+    assert(replies == 0);
+    base::FlushWorkerTasks();
+    assert(replies == 1);
+    assert(gfx::g_png_encode_calls == 1);
+    assert(skia::g_resize_calls == 0);
+    assert(out.FindBool("bytes") == true);
+    assert(*out.FindString("data") == base::Base64Encode(fake_png));
+    base::FlushDeferredDeletes();
+    assert(g_live_decoders == 0 && g_live_observers == 0);
+  }
+
+  {
+    Profile profile;
+    bool shutting_down = false;
+    int replies = 0;
+    base::DictValue out;
+    const std::vector<uint8_t> max_png(16, 0x42);
+    gfx::g_next_png = max_png;
+
+    start(profile, 16, &shutting_down, &replies, &out);
+    network::g_active_loader->Deliver(kAvisBody, "image/avif");
+    auto handle = ImageDecoderImpl::PendingDecodes().back();
+    ImageDecoderImpl::PendingDecodes().clear();
+    handle.Complete(gfx::Image(SkBitmap::Valid(4096, 4096), false));
+    assert(replies == 0);
+    base::FlushWorkerTasks();
+    assert(replies == 1);
+    assert(out.FindBool("bytes") == true);
+    assert(*out.FindString("data") == base::Base64Encode(max_png));
+    base::FlushDeferredDeletes();
+    assert(g_live_decoders == 0 && g_live_observers == 0);
+  }
+
+  {
+    const std::vector<gfx::Image> bad_images{
+        gfx::Image(),
+        gfx::Image(SkBitmap{10, 10, true, false, false, false}, false),
+        gfx::Image(SkBitmap{10, 10, false, true, false, false}, false),
+        gfx::Image(SkBitmap{10, 10, false, false, true, false}, false),
+        gfx::Image(SkBitmap::Valid(0, 10), false),
+        gfx::Image(SkBitmap::Valid(10, 0), false),
+        gfx::Image(SkBitmap::Valid(-1, 10), false),
+        gfx::Image(SkBitmap::Valid(4097, 100), false),
+        gfx::Image(SkBitmap::Valid(100, 4097), false),
+    };
+    for (const gfx::Image& bad : bad_images) {
+      Profile profile;
+      bool shutting_down = false;
+      int replies = 0;
+      base::DictValue out;
+      gfx::g_png_encode_calls = 0;
+      gfx::g_next_png = std::vector<uint8_t>{1, 2, 3};
+
+      start(profile, 64, &shutting_down, &replies, &out);
+      network::g_active_loader->Deliver(kAvifBody, "image/avif");
+      auto handle = ImageDecoderImpl::PendingDecodes().back();
+      ImageDecoderImpl::PendingDecodes().clear();
+      handle.Complete(bad);
+      assert(replies == 1);
+      assert(base::PendingWorkerTasks().empty());
+      assert(gfx::g_png_encode_calls == 0);
+      assert(out.FindBool("bytes") == false);
+      assert(out.FindString("data") == nullptr);
+      base::FlushDeferredDeletes();
+      assert(g_live_decoders == 0 && g_live_observers == 0);
+    }
+  }
+
+  {
+    const std::vector<std::optional<std::vector<uint8_t>>> bad_pngs{
+        std::nullopt,
+        std::vector<uint8_t>{},
+        std::vector<uint8_t>(17, 0x7F),
+    };
+    for (const auto& encoded : bad_pngs) {
+      Profile profile;
+      bool shutting_down = false;
+      int replies = 0;
+      base::DictValue out;
+      gfx::g_next_png = encoded;
+
+      start(profile, 16, &shutting_down, &replies, &out);
+      network::g_active_loader->Deliver(kAvifBody, "image/avif");
+      auto handle = ImageDecoderImpl::PendingDecodes().back();
+      ImageDecoderImpl::PendingDecodes().clear();
+      handle.Complete(gfx::Image(SkBitmap::Valid(64, 64), false));
+      base::FlushWorkerTasks();
+      assert(replies == 1);
+      assert(out.FindBool("bytes") == false);
+      assert(out.FindString("data") == nullptr);
+      base::FlushDeferredDeletes();
+      assert(g_live_decoders == 0 && g_live_observers == 0);
+    }
+  }
+
+  {
+    Profile profile;
+    bool shutting_down = false;
+    int replies = 0;
+    base::DictValue out;
+    gfx::g_next_png = std::vector<uint8_t>{1, 2, 3};
+
+    start(profile, 64, &shutting_down, &replies, &out);
+    network::g_active_loader->Deliver(kAvifBody, "image/avif");
+    auto handle = ImageDecoderImpl::PendingDecodes().back();
+    ImageDecoderImpl::PendingDecodes().clear();
+    handle.Complete(gfx::Image(SkBitmap::Valid(64, 64), false));
+    assert(replies == 0);
+    assert(base::PendingWorkerTasks().size() == 1);
+
+    profile.NotifyWillBeDestroyed();
+    assert(replies == 1);
+    assert(out.FindBool("bytes") == false);
+    assert(g_live_decoders == 0 && g_live_observers == 0);
+
+    base::FlushWorkerTasks();
+    assert(replies == 1);
+    base::FlushDeferredDeletes();
+  }
+
+  {
+    Profile profile;
+    bool shutting_down = false;
+    int replies = 0;
+    base::DictValue out;
+    gfx::g_next_png = std::vector<uint8_t>{1, 2, 3};
+
+    start(profile, 64, &shutting_down, &replies, &out);
+    network::g_active_loader->Deliver(kAvifBody, "image/avif");
+    assert(replies == 0);
+    assert(ImageDecoderImpl::PendingDecodes().size() == 1);
+    auto handle = ImageDecoderImpl::PendingDecodes().back();
+    ImageDecoderImpl::PendingDecodes().clear();
+    assert(handle.IsLive());
+
+    profile.NotifyWillBeDestroyed();
+    assert(replies == 1);
+    assert(out.FindBool("bytes") == false);
+    assert(out.FindString("data") == nullptr);
+    assert(!handle.IsLive());
+    assert(g_live_decoders == 0 && g_live_observers == 0);
+
+    handle.Complete(gfx::Image(SkBitmap::Valid(64, 64), false));
+    assert(replies == 1);
+    base::FlushDeferredDeletes();
+  }
+
+  {
+    Profile profile;
+    bool shutting_down = false;
+    int replies = 0;
+    base::DictValue out;
+    gfx::g_png_encode_calls = 0;
+    gfx::g_next_png = std::vector<uint8_t>{1, 2, 3};
+
+    start(profile, 64, &shutting_down, &replies, &out);
+    network::g_active_loader->Deliver(kAvifBody, "image/avif");
+    auto handle = ImageDecoderImpl::PendingDecodes().back();
+    ImageDecoderImpl::PendingDecodes().clear();
+    shutting_down = true;
+    handle.Complete(gfx::Image(SkBitmap::Valid(64, 64), false));
+    assert(replies == 1);
+    assert(gfx::g_png_encode_calls == 0);
+    assert(out.FindBool("bytes") == false);
+    base::FlushDeferredDeletes();
+    assert(g_live_decoders == 0 && g_live_observers == 0);
+
+    shutting_down = false;
+    g_decode_calls = 0;
+    start(profile, 64, &shutting_down, &replies, &out);
+    shutting_down = true;
+    network::g_active_loader->Deliver(kAvifBody, "image/avif");
+    assert(replies == 1);
+    assert(g_decode_calls == 0);
+    assert(out.FindBool("bytes") == false);
+    assert(g_live_decoders == 0 && g_live_observers == 0);
+  }
+
+  {
+    const std::vector<std::pair<std::string, std::string>> passthrough{
+        {kPngBody, "image/png"},
+        {kJpegBody, "image/jpeg"},
+        {kSvgBody, "image/svg+xml"},
+    };
+    for (const auto& [body, mime] : passthrough) {
+      Profile profile;
+      bool shutting_down = false;
+      int replies = 0;
+      base::DictValue out;
+      g_decode_calls = 0;
+
+      start(profile, 1024, &shutting_down, &replies, &out);
+      network::g_active_loader->Deliver(body, mime);
+      assert(replies == 1);
+      assert(g_decode_calls == 0);
+      assert(out.FindBool("bytes") == true);
+      assert(*out.FindString("data") == base::Base64Encode(body));
+      assert(g_live_decoders == 0 && g_live_observers == 0);
+    }
+  }
+
+  return 0;
+}
+"""
+        compiler = os.environ.get('CXX', 'c++')
+        with tempfile.TemporaryDirectory(prefix='ardia-desktop-icon-fetch-') as scratch:
+            unit = pathlib.Path(scratch, 'icon_fetch_test.cc')
+            unit.write_text(program)
+            binary = pathlib.Path(scratch, 'icon_fetch_test')
+            built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', str(unit), '-o', str(binary)],
+                                   capture_output=True, text=True, timeout=120)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+            sanitize = ['-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
+            san_binary = pathlib.Path(scratch, 'icon_fetch_test_san')
+            san_built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', *sanitize, str(unit),
+                                        '-o', str(san_binary)], capture_output=True, text=True, timeout=120)
+            self.assertEqual(san_built.returncode, 0, san_built.stderr)
+            san_ran = subprocess.run([str(san_binary)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(san_ran.returncode, 0, san_ran.stderr)
+
 
 MEDIA_POLICY_PROGRAM = r"""
 #include <cassert>

@@ -69,6 +69,13 @@ void ClearContainer(Profile* profile,
                     const ContainerClearRequest& request,
                     base::OnceCallback<void(bool)> done);
 
+void ClearContainerPartitionsWithOutcome(
+    Profile* profile,
+    uint64_t remover_mask,
+    base::Time begin,
+    const std::string& domain,
+    base::OnceCallback<void(bool)> done);
+
 void ClearContainerPartitions(Profile* profile,
                               uint64_t remover_mask,
                               base::Time begin,

@@ -54,10 +54,10 @@ use gpui::{AnyWindowHandle, App, AppContext, px, size};
 
 pub use host::{
     AboutInfo, AppIconChoice, ArcThemeChoice, ClearBrowsingData, Confirmation, DevToolsPanel,
-    DownloadSettings, HostCommand, HostTabView, LoginItemState, NativeMenuItem, OnboardingRecord,
-    OnboardingSystem, OnboardingSystemChoice, OpenWindowTarget, PageCommand, PluginRow,
-    ProfileFlagKind, ProfileFlags, TextPrompt, ThemePresetEvent, UiHost, UtilityWindowKind,
-    WindowCorner, bind_global_keybindings, prompt_confirmation,
+    DevToolsTool, DownloadSettings, HostCommand, HostTabView, LoginItemState, NativeMenuItem,
+    OnboardingRecord, OnboardingSystem, OnboardingSystemChoice, OpenWindowTarget, PageCommand,
+    PluginRow, ProfileFlagKind, ProfileFlags, TextPrompt, ThemePresetEvent, UiHost,
+    UtilityWindowKind, WindowCorner, bind_global_keybindings, prompt_confirmation,
 };
 pub use mock::{HostCall, MockUiHost};
 pub use pages::InternalPage;

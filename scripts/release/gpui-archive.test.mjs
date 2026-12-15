@@ -68,6 +68,38 @@ test("release archives build the port with release branding, never the dev build
   assert.equal(args[brand + 1], "release");
 });
 
+test("a release missing a downloaded resource shows why the download failed, not just that the resource is missing", () => {
+  const tree = fakePort();
+  const dist = mkdtempSync(join(tmpdir(), "gpui-archive-dist-"));
+  writeFileSync(
+    join(tree, "scripts/build-gpui-macos.sh"),
+    `#!/usr/bin/env bash
+out=""
+while [[ $# -gt 0 ]]; do case "$1" in --out) out="$2"; shift 2 ;; *) shift ;; esac; done
+app="$out/Ardia.app/Contents"
+mkdir -p "$app/MacOS" "$app/Resources/Extensions/ublock" "$app/Resources/ContentRules"
+printf '#!/bin/sh\\n' > "$app/MacOS/ardia"; chmod +x "$app/MacOS/ardia"
+printf '{}' > "$app/Resources/Extensions/ublock/manifest.json"
+printf '{}' > "$app/Resources/ContentRules/rulesets.json"
+echo "warning: \\\`gpui\\\` (lib) generated 3 warnings"
+echo "curl: (56) The requested URL returned error: 503"
+echo "error: no source served Chromium's HSTS preload list at 158.0.8127.36 matching its pinned SHA-256"
+echo "build-gpui-macos: warning: the HSTS preload list could not be built; WebKit tabs upgrade only known hosts"
+`,
+  );
+  const result = spawnSync("bash", [archive, dist, "/nonexistent/Chromium Framework.framework", join(dist, "target"), "0.2.52-nightly.2", "157", "nightly", "14.0"], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...process.env, GPUI_TREE: tree },
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /curl: \(56\) The requested URL returned error: 503/);
+  assert.match(result.stderr, /error: no source served Chromium's HSTS preload list/);
+  assert.match(result.stderr, /build-gpui-macos: warning: the HSTS preload list could not be built/);
+  assert.doesNotMatch(result.stderr, /generated 3 warnings/);
+  assert.match(result.stderr, /the GPUI app has no HSTS preload list \(\S+gpui-build\.log\)/);
+});
+
 test("release archives strip Ardia after capturing dSYM and preserve UUID and codesign", onMac, (t) => {
   const work = realpathSync(mkdtempSync(join(tmpdir(), "gpui-archive-strip-")));
   t.after(() => rmSync(work, { recursive: true, force: true }));

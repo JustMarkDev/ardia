@@ -9,6 +9,7 @@ fn main() {
 #[cfg(target_os = "macos")]
 mod macos {
     mod layout_cycle;
+    mod native_hits;
 
     use gpui::{
         BackdropAppearance, BackdropGradient, BackdropGradients, BackdropLayerSpec, Bounds,
@@ -146,6 +147,10 @@ mod macos {
             }
             return;
         }
+        if std::env::args().any(|arg| arg == "--native-hits") {
+            native_hits::run();
+            return;
+        }
         layout_observation_hooks_appkits_crash_handler();
         attached_launch_leaves_the_host_application_alone(app, &host_delegate);
         a11y_window_teardown_preserves_kvo_observers();
@@ -159,6 +164,7 @@ mod macos {
         windows_keep_key_appearance_while_the_app_is_inactive();
         hosted_window_composites_glass_in_paint_order();
         hosted_window_stacks_a_fading_material_between_the_page_and_glass();
+        native_hits::run();
         hosted_window_routes_input_through_its_host();
         hosted_window_forwards_drags_to_the_page_beneath();
         hosted_window_drags_text_and_files_out();
@@ -748,20 +754,6 @@ mod macos {
             let hit: *const AnyObject =
                 msg_send![content_view, hitTest: Point { x: 400., y: 300. }];
             assert_eq!(hit, Retained::as_ptr(&page));
-            let window_number: isize = msg_send![&*host_window, windowNumber];
-            let cursor_event: *mut AnyObject = msg_send![
-                class!(NSEvent),
-                enterExitEventWithType: 17usize,
-                location: Point { x: 400., y: 300. },
-                modifierFlags: 0usize,
-                timestamp: 0f64,
-                windowNumber: window_number,
-                context: ptr::null_mut::<AnyObject>(),
-                eventNumber: 0isize,
-                trackingNumber: 0isize,
-                userData: ptr::null_mut::<c_void>()
-            ];
-            let _: () = msg_send![&*page, cursorUpdate: cursor_event];
         }
         window.set_native_view_corner_radius(page_id, px(40.).into());
         draw(true);

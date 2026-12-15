@@ -100,9 +100,8 @@ pub fn symbol(
 }
 
 #[cfg(test)]
-pub(crate) fn assert_draws_own_bundled_glyph(name: &str) {
+pub(crate) fn assert_draws_bundled_glyph(name: &str) -> Icon {
     let glyph = fallback_icon(name).unwrap_or_else(|| panic!("{name} has no bundled glyph"));
-    assert_eq!(glyph.symbol_name(), name);
     let tree = usvg::Tree::from_str(glyph.svg(), &usvg::Options::default())
         .unwrap_or_else(|error| panic!("{name}: {error}"));
     let mut pixmap = resvg::tiny_skia::Pixmap::new(32, 32).unwrap();
@@ -113,6 +112,13 @@ pub(crate) fn assert_draws_own_bundled_glyph(name: &str) {
     );
     let inked = pixmap.pixels().iter().filter(|px| px.alpha() > 0).count();
     assert!(inked > 32 * 32 / 20, "{name} draws {inked} px");
+    glyph
+}
+
+#[cfg(test)]
+pub(crate) fn assert_draws_own_bundled_glyph(name: &str) {
+    let glyph = assert_draws_bundled_glyph(name);
+    assert_eq!(glyph.symbol_name(), name);
 }
 
 #[cfg(test)]

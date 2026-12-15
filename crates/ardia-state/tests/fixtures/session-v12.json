@@ -873,6 +873,7 @@
   "loadProfilesWhenOpened": true,
   "memorySaver": true,
   "memorySaverMode": "balanced",
+  "middleClickAutoscroll": false,
   "minimalismMode": false,
   "minimalismPinnedIcons": "letters",
   "mouseButtonsSwitchProfiles": true,

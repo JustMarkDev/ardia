@@ -64,6 +64,9 @@ void EvaluateDesktopTabScript(content::WebContents* contents,
                               const DesktopScriptEvaluator& evaluator,
                               bool require_live_frame = true);
 bool WakeDesktopTabIfSleeping(content::WebContents* contents);
+bool TryHandleDesktopMediaCommand(content::WebContents* contents,
+                                  std::string_view action,
+                                  std::optional<double> seconds);
 void RunDesktopMediaCommand(content::WebContents* contents,
                             std::string_view action,
                             std::optional<double> seconds);

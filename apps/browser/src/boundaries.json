@@ -400,6 +400,18 @@
       ]
     },
     {
+      "id": "desktop-media:nowPlaying",
+      "source": "page",
+      "guard": "DesktopTabObserver observes Chromium's content::MediaSession and forwards page-supplied metadata, artwork URLs, actions, and playback position to GPUI as a main-frame nowPlaying bridge pageMessage: BuildDesktopNowPlaying truncates title, artist, and album to 1024 UTF-8 code points without splitting multi-byte characters, AllowedArtworkUrl and PickBestArtworkUrl admit only http://, https://, or data:image/ URLs up to 1 MiB, MediaSessionActionName maps only the fixed allowlist of Media Session actions deduplicated and capped at 32, numeric fields drop non-finite values and clamp position within [0, duration], and the origin comes from the primary main frame's browser-verified url::Origin (empty when opaque); GPUI re-sanitizes through NowPlaying::sanitized and fetches remote artwork only through media_artwork",
+      "detected": false,
+      "checks": [
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_media_policy.h#BuildDesktopNowPlaying",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_media_policy.h#AllowedArtworkUrl",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_observer.cc#DesktopTabObserver::EmitNowPlaying",
+        "engine/ardiacore-desktop/tests/test_shared_ops.py#TestDesktopMediaPolicy"
+      ]
+    },
+    {
       "id": "gpui-page-script-listener:fullscreenerror",
       "source": "page",
       "guard": "crates/ardia-engine/src/page_script.js: trusted events only; sends one boolean, read through Document.prototype.hasFocus saved before page code runs",
@@ -3950,13 +3962,15 @@
     {
       "id": "desktop:profile-ops-flags-and-icon-fetch",
       "source": "page",
-      "guard": "Desktop GPUI profile.op (ac_desktop_profile_ops.cc, shared by Linux and Windows) validates profile directory names through ParseDesktopProfile before any lookup, restricts setFlag to IsKnownDesktopProfileFlag (passwordsOffered, addressesAutofilled, cardsAutofilled, preloadPages) with a boolean value, refuses off-the-record targets on load, and on fetchIcon validates maxBytes (OptionalMaxBytesArg, capped at SimpleURLLoader::kMaxBoundedStringDownloadSize), allows only HTTP/HTTPS URLs with CredentialsMode::kOmit, cancels on profile destruction via ProfileObserver, and sniffs image MIME types and SVG root markup (IsIconBody) before returning base64 bytes. Windows EngineCall (api.cc) only normalizes absolute profile paths whose basename is Default or a canonical Ardia profile encoding",
+      "guard": "Desktop GPUI profile.op (ac_desktop_profile_ops.cc, shared by Linux and Windows) validates profile directory names through ParseDesktopProfile before any lookup, restricts setFlag to IsKnownDesktopProfileFlag (passwordsOffered, addressesAutofilled, cardsAutofilled, preloadPages) with a boolean value, refuses off-the-record targets on load, and on fetchIcon validates maxBytes (OptionalMaxBytesArg, capped at SimpleURLLoader::kMaxBoundedStringDownloadSize), allows only HTTP/HTTPS URLs with CredentialsMode::kOmit, cancels on profile destruction via ProfileObserver and shutdown, sniffs image MIME types and SVG root markup (IsIconBody), and decodes AVIF and WebP bodies asynchronously through Chromium's sandboxed ImageDecoderImpl before downscaling to 512 px and re-encoding to PNG off the UI thread (EncodeDecodedBitmap, rejecting empty/null bitmaps, dimensions above kMaxDecodedIconSide = 4096 px, and PNG outputs over max_bytes_) rather than returning raw AVIF or WebP bytes. Windows EngineCall (api.cc) only normalizes absolute profile paths whose basename is Default or a canonical Ardia profile encoding",
       "checks": [
         "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#IsKnownDesktopProfileFlag",
         "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#OptionalMaxBytesArg",
         "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#IsIconBody",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#EncodeDecodedBitmap",
         "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#DispatchDesktopProfileOp",
         "engine/ardiacore-desktop/tests/test_desktop_layer.py#test_profile_info_set_flag_warm_spare_load_and_fetch_icon_policy",
+        "engine/ardiacore-desktop/tests/test_desktop_layer.py#test_fetch_icon_avif_transcode_and_lifecycle",
         "scripts/windows/engine/src/ardia/win/api.cc#NameOfProfilePath",
         "scripts/windows/engine/tests/test_profile_path_normalization.py#test_canonical_windows_profile_directory_encoding"
       ],

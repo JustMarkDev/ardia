@@ -4,9 +4,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { blankFrame, isGpuiBundle, mainWindow, runScenario, sidebarHeaderButtons, steady, transition, visibleNamed } from "./gpui-ux-invariants.mjs";
+import { blankFrame, checkNativeForwarding, isGpuiBundle, mainWindow, runScenario, sidebarHeaderButtons, steady, transition, visibleNamed } from "./gpui-ux-invariants.mjs";
 
 const onMac = { skip: process.platform !== "darwin" && "macOS only" };
+
+test("a queued cursor update alone cannot pass the promoted page check", async () => {
+  const status = { activeTab: "fixture-page", cursorUpdates: 0 };
+  const replies = [status, { queued: 1 }, status, { ...status, cursorUpdates: 1 }];
+  const calls = [];
+  await checkNativeForwarding(async (method, params) => {
+    calls.push([method, params]);
+    return replies.shift();
+  });
+  assert.deepEqual(calls, [
+    ["status", undefined],
+    ["input", { window: "fixture-window", type: "cursorUpdate" }],
+    ["status", undefined],
+    ["status", undefined],
+  ]);
+});
 
 test("isGpuiBundle accepts local ardia builds and packaged GPUI release bundles only", onMac, () => {
   const dir = mkdtempSync(join(tmpdir(), "ac-gpui-bundle-"));

@@ -16,7 +16,7 @@ const conventions = (options = {}) => run("Conventions", "conventions across the
 const greptile = (options = {}) => run("", gate.GREPTILE_CHECK, { app: gate.GREPTILE_APP, ...options });
 const LINKED = { state: "linked", numbers: [12] };
 const NOT_UI = { state: "unneeded" };
-const evalGate = ({ trusted = true, optedIn = true, issue = LINKED, visual = NOT_UI, ...options }) => gate.evaluate({ ...options, issue, visual, labels: [...(options.labels || []), ...(trusted ? ["vouch:trusted"] : []), ...(optedIn ? ["land"] : [])] });
+const evalGate = ({ trusted = true, optedIn = true, issue = LINKED, visual = NOT_UI, uiSurface = NOT_UI, ...options }) => gate.evaluate({ ...options, issue, visual, uiSurface, labels: [...(options.labels || []), ...(trusted ? ["vouch:trusted"] : []), ...(optedIn ? ["land"] : [])] });
 const green = () => [conventions(), greptile(), run("Checks", "repository, vouch and stale tests")];
 
 test("a head whose checks passed, that Greptile reviewed and nothing holds is ready", () => {
@@ -254,7 +254,7 @@ test("the gate re-runs when a check starts or restarts, not only when it finishe
 
 test("the labels the gate reads are the ones that re-run it", () => {
   const land = fs.readFileSync(path.join(WORKFLOWS, "land.yml"), "utf8");
-  for (const name of [gate.HOLD, gate.GREPTILE_WAIVED, "vouch:trusted", "vouch:unvouched", "vouch:denounced"]) assert.ok(land.includes(`"${name}"`), name);
+  for (const name of [gate.HOLD, gate.GREPTILE_WAIVED, gate.UI_APPROVED, "vouch:trusted", "vouch:unvouched", "vouch:denounced"]) assert.ok(land.includes(`"${name}"`), name);
 });
 
 
@@ -295,12 +295,52 @@ function graphNode({ number = 1, state = "OPEN", isDraft = false, head = sha(num
   };
 }
 
-function fakeGithub({ pulls = {}, search = {}, sweepPages = [], listPages = [[]], pages = {}, issues = {}, issueError = null, pullError = null, filePages = {} } = {}) {
+function fakeGithub({ pulls = {}, search = {}, sweepPages = [], listPages = [[]], pages = {}, issues = {}, issueError = null, pullError = null, filePages = {}, prFiles = {}, prFilesError = null, revisions = {} } = {}) {
   const calls = [];
   const sweepQueue = [...sweepPages];
   const listQueue = [...listPages];
+  const knownSweep = new Map();
+  for (const page of sweepPages || []) {
+    for (const item of (page && page.nodes) || []) if (item && item.number) knownSweep.set(item.number, item);
+  }
+  const rest = {
+    checks: {
+      create: async (params) => calls.push({ kind: "create", params }),
+      update: async (params) => calls.push({ kind: "update", params }),
+    },
+    issues: {
+      getLabel: async () => ({}),
+      createLabel: async (params) => calls.push({ kind: "label", params }),
+    },
+    pulls: {
+      listFiles: async (params) => {
+        calls.push({ kind: "listFiles", params });
+        if (prFilesError) throw prFilesError;
+        const entry = prFiles[params.pull_number];
+        if (typeof entry === "function") return entry(params);
+        return { data: entry || [] };
+      },
+    },
+  };
   return {
     calls,
+    paginate: async (method, params, mapFn) => {
+      const results = [];
+      let page = 1;
+      let stopped = false;
+      const done = () => {
+        stopped = true;
+      };
+      while (!stopped) {
+        const response = await method({ ...params, page });
+        const chunk = mapFn ? mapFn(response, done) : response.data;
+        if (Array.isArray(chunk)) results.push(...chunk);
+        const link = response && response.headers && typeof response.headers.link === "string" ? response.headers.link : "";
+        if (!link || !/rel="next"/.test(link)) break;
+        page += 1;
+      }
+      return results;
+    },
     graphql: async (query, variables) => {
       calls.push({ kind: "graphql", query, variables });
       if (query.includes("issueOrPullRequest")) {
@@ -327,6 +367,12 @@ function fakeGithub({ pulls = {}, search = {}, sweepPages = [], listPages = [[]]
         else if (pageInfo !== null) files.pageInfo = pageInfo;
         return { repository: { pullRequest: { headRefOid: head, baseRefOid: baseOid, files } } };
       }
+      if (query.includes("headRefOid baseRefOid }")) {
+        const override = revisions[variables.number];
+        const value = typeof override === "function" ? override(variables) : override;
+        const known = value !== undefined ? value : pulls[variables.number] || knownSweep.get(variables.number) || null;
+        return { repository: { pullRequest: known ? { headRefOid: known.headRefOid, baseRefOid: known.baseRefOid } : null } };
+      }
       if (query.includes("pullRequest(number")) {
         if (pullError) throw pullError;
         if (variables.after && pages[variables.number]) return { repository: { pullRequest: pages[variables.number] } };
@@ -340,16 +386,7 @@ function fakeGithub({ pulls = {}, search = {}, sweepPages = [], listPages = [[]]
       if (!page) throw new Error("unexpected sweep query");
       return { repository: { pullRequests: { pageInfo: { hasNextPage: page.more || false, endCursor: "p" }, nodes: page.nodes } } };
     },
-    rest: {
-      checks: {
-        create: async (params) => calls.push({ kind: "create", params }),
-        update: async (params) => calls.push({ kind: "update", params }),
-      },
-      issues: {
-        getLabel: async () => ({}),
-        createLabel: async (params) => calls.push({ kind: "label", params }),
-      },
-    },
+    rest,
   };
 }
 
@@ -571,8 +608,8 @@ test("a PR lands only after its author opts in with the land label, and hold sti
   const verdict = gate.evaluate({ contexts: green(), issue: LINKED, labels: ["vouch:trusted"] });
   assert.equal(verdict.state, "failure");
   assert.match(verdict.reasons.join("\n"), /adds the `land` label/);
-  assert.equal(gate.evaluate({ contexts: green(), issue: LINKED, visual: NOT_UI, labels: ["vouch:trusted", gate.LAND] }).state, "success");
-  assert.equal(gate.evaluate({ contexts: green(), issue: LINKED, visual: NOT_UI, labels: ["vouch:trusted", gate.LAND, gate.HOLD] }).state, "failure");
+  assert.equal(gate.evaluate({ contexts: green(), issue: LINKED, visual: NOT_UI, uiSurface: NOT_UI, labels: ["vouch:trusted", gate.LAND] }).state, "success");
+  assert.equal(gate.evaluate({ contexts: green(), issue: LINKED, visual: NOT_UI, uiSurface: NOT_UI, labels: ["vouch:trusted", gate.LAND, gate.HOLD] }).state, "failure");
   assert.ok(gate.LABEL_SPECS.some((spec) => spec.name === gate.LAND));
 });
 
@@ -952,7 +989,7 @@ const SHOT = "https://github.com/user-attachments/assets/2a3b4c5d-6e7f-4a8b-9c0d
 const PRIVATE_VIDEO = "https://private-user-images.githubusercontent.com/134207149/730668263-c2394990-5d7d-4994-9d8f-5cd93fbe113b.mp4?jwt=tok";
 const PRIVATE_PNG_A = "https://private-user-images.githubusercontent.com/61931072/1-a.png?jwt=tok1";
 const PRIVATE_PNG_B = "https://private-user-images.githubusercontent.com/61931072/2-b.png?jwt=tok2";
-const uiPull = ({ body = "Closes #12", bodyHTML = `<p>${body}</p>`, files = [UI_FILE], labels = [], author, repoName = "ardia-browser/ardia" } = {}) => gate.toPull(graphNode({ body, bodyHTML, files, labels, author, repoName }), [conventionsNode, greptileNode].map(gate.normalizeContext), true);
+const uiPull = ({ body = "Closes #12", bodyHTML = `<p>${body}</p>`, files = [UI_FILE], labels = [], author, repoName = "ardia-browser/ardia", uiSurface = { state: "clean" } } = {}) => ({ ...gate.toPull(graphNode({ body, bodyHTML, files, labels, author, repoName }), [conventionsNode, greptileNode].map(gate.normalizeContext), true), uiSurface });
 const verdictOf = (pull) => gate.evaluate(pull);
 
 test("a UI PR with no screenshot or video in its description fails the gate and says what to add", () => {
@@ -1086,13 +1123,13 @@ test("Dependabot needs no visual proof, and an unread rendered description or fi
 test("a PR with proof in its description is never paged for files, and one with more than 100 files is read to the end before it's judged", async () => {
   const proven = fakeGithub({ pulls: { 1: graphNode({ bodyHTML: `<p>Closes #12</p><video src="${PRIVATE_VIDEO}"></video>`, files: [], moreFiles: true }) } });
   assert.equal(gate.evaluate(await gate.readPull(proven, REPO, 1)).state, "success");
-  assert.equal(proven.calls.filter((call) => call.query.includes("headRefOid baseRefOid files(")).length, 0);
+  assert.equal(proven.calls.filter((call) => call.query && call.query.includes("headRefOid baseRefOid files(")).length, 0);
 
   const hidden = fakeGithub({ pulls: { 1: graphNode({ files: ["scripts/a.sh"], moreFiles: true }) }, filePages: { 1: { f1: [sha(1), ["docs/a.md"], true], "f1+": [sha(1), [UI_FILE], false] } } });
   const pull = await gate.readPull(hidden, REPO, 1);
   assert.deepEqual(pull.visual, { state: "none", files: [UI_FILE], more: true });
   assert.equal(gate.evaluate(pull).state, "failure");
-  assert.deepEqual(hidden.calls.filter((call) => call.query.includes("headRefOid baseRefOid files(")).map((call) => call.variables.after), ["f1", "f1+"]);
+  assert.deepEqual(hidden.calls.filter((call) => call.query && call.query.includes("headRefOid baseRefOid files(")).map((call) => call.variables.after), ["f1", "f1+"]);
 
   const clean = fakeGithub({ pulls: { 1: graphNode({ files: ["scripts/a.sh"], moreFiles: true }) }, filePages: { 1: { f1: [sha(1), ["docs/a.md"], false] } } });
   assert.equal((await gate.readPull(clean, REPO, 1)).visual.state, "unneeded");
@@ -1455,4 +1492,157 @@ test("a nulled repository or same-head PR connection holds the head pending inst
     await assert.rejects(gate.run({ github, context: { repo: REPO, eventName: "pull_request_target", payload: { pull_request: { number: 5, head: { sha: sha(5) } } } }, core: recordingCore() }), /hid the pull requests on this head/, name);
     assert.deepEqual(writes(github).map((call) => call.params.status), ["in_progress"], name);
   }
+});
+
+const PILL_PATCH = [
+  "@@ -580,1 +580,5 @@",
+  "-        .when(selected, |this| this.bg(selected_fill(c)))",
+  "+        .when(selected, |this| this.child(div().rounded_full()))",
+].join("\n");
+
+test("a desktop UI PR adding visible chrome fails the gate until owner adds ui-approved, even with a bug label and video", async () => {
+  const videoBody = `<p>Closes #9161</p><video src="${PRIVATE_VIDEO}"></video>`;
+  const files = ["crates/ardia-ui/src/omnibox/view.rs"];
+  const prFiles = { 5: [{ filename: files[0], patch: PILL_PATCH, changes: 2, additions: 1, deletions: 1 }] };
+  const blocked = fakeGithub({ pulls: { 5: graphNode({ number: 5, files, bodyHTML: videoBody, labels: ["bug"] }) }, prFiles });
+  await gate.gateHead(blocked, REPO, sha(5), [5], null);
+  const [create] = writes(blocked);
+  assert.equal(create.params.conclusion, "failure");
+  assert.match(create.params.output.summary, /Needs owner UI sign-off \(`ui-approved` label\): adds or moves visible UI chrome or Settings controls in `crates\/ardia-ui\/src\/omnibox\/view\.rs` \(new_element, new_chrome_shape\) — a bug-fix issue or label never waives UI design review/);
+  assert.equal(blocked.calls.filter((call) => call.kind === "listFiles").length, 1);
+
+  const approved = fakeGithub({ pulls: { 5: graphNode({ number: 5, files, bodyHTML: videoBody, labels: ["bug", gate.UI_APPROVED] }) }, prFiles });
+  await gate.gateHead(approved, REPO, sha(5), [5], null);
+  assert.equal(writes(approved)[0].params.conclusion, "success");
+  assert.equal(approved.calls.filter((call) => call.kind === "listFiles").length, 0);
+});
+
+test("non-UI PRs, Dependabot, pure desktop UI bug fixes and reverts pass without ui-approved", async () => {
+  const nonUi = fakeGithub({ pulls: { 1: graphNode({ number: 1, files: ["crates/ardia-state/src/tabs.rs"] }) } });
+  const pullNonUi = await gate.readPull(nonUi, REPO, 1);
+  assert.equal(pullNonUi.uiSurface.state, "unneeded");
+  assert.equal(gate.evaluate(pullNonUi).state, "success");
+  assert.equal(nonUi.calls.filter((call) => call.kind === "listFiles").length, 0);
+
+  const dependabot = fakeGithub({ pulls: { 2: graphNode({ number: 2, files: [UI_FILE], author: { __typename: "Bot", login: "dependabot" } }) } });
+  const pullBot = await gate.readPull(dependabot, REPO, 2);
+  assert.equal(pullBot.uiSurface.state, "exempt");
+  assert.equal(gate.evaluate(pullBot).state, "success");
+  assert.equal(dependabot.calls.filter((call) => call.kind === "listFiles").length, 0);
+
+  const videoBody = `<p>Closes #12</p><video src="${PRIVATE_VIDEO}"></video>`;
+  const colorFix = fakeGithub({
+    pulls: { 3: graphNode({ number: 3, files: [UI_FILE], bodyHTML: videoBody }) },
+    prFiles: { 3: [{ filename: UI_FILE, patch: "@@ -1,1 +1,1 @@\n-    .px(px(8.0))\n+    .px(px(10.0))", changes: 2, additions: 1, deletions: 1 }] },
+  });
+  const pullFix = await gate.readPull(colorFix, REPO, 3);
+  assert.equal(pullFix.uiSurface.state, "clean");
+  assert.equal(gate.evaluate(pullFix).state, "success");
+});
+
+test("truncated patches, API failures and over-limit PRs fail closed as pending for UI surfaces", async () => {
+  const videoBody = `<p>Closes #12</p><video src="${PRIVATE_VIDEO}"></video>`;
+  const truncated = fakeGithub({
+    pulls: { 1: graphNode({ number: 1, files: [UI_FILE], bodyHTML: videoBody }) },
+    prFiles: { 1: [{ filename: UI_FILE, status: "modified", changes: 500, additions: 400, deletions: 100 }] },
+  });
+  const pullTrunc = await gate.readPull(truncated, REPO, 1);
+  assert.equal(pullTrunc.uiSurface.state, "unknown");
+  const verdictTrunc = gate.evaluate(pullTrunc);
+  assert.equal(verdictTrunc.state, "pending");
+  assert.match(verdictTrunc.reasons.join("\n"), /Couldn't check whether it changes UI surfaces: GitHub omitted the patch/);
+
+  const errored = fakeGithub({
+    pulls: { 2: graphNode({ number: 2, files: [UI_FILE], bodyHTML: videoBody }) },
+    prFilesError: Object.assign(new Error("Server Error"), { status: 502 }),
+  });
+  const pullErr = await gate.readPull(errored, REPO, 2);
+  assert.equal(pullErr.uiSurface.state, "unknown");
+  assert.equal(gate.evaluate(pullErr).state, "pending");
+
+  let pagesFetched = 0;
+  const overLimit = fakeGithub({
+    pulls: { 3: graphNode({ number: 3, files: ["scripts/a.sh"], moreFiles: true, bodyHTML: videoBody }) },
+    prFiles: {
+      3: () => {
+        pagesFetched += 1;
+        return { data: Array.from({ length: 100 }, (_, i) => ({ filename: `docs/f${pagesFetched}-${i}.md`, patch: "@@ -1 +1 @@\n+x" })), headers: { link: '<https://api.github.com/next>; rel="next"' } };
+      },
+    },
+  });
+  const pullOver = await gate.readPull(overLimit, REPO, 3);
+  assert.equal(pagesFetched, 10);
+  assert.equal(pullOver.uiSurface.state, "unknown");
+  assert.match(pullOver.uiSurface.detail, /more than 1000 files/);
+});
+
+test("unvouched, draft, held or unqueued UI PRs never fetch patches, and cached heads avoid re-fetching", async () => {
+  const skipped = [
+    { defaultLabels: ["vouch:unvouched", "land"] },
+    { defaultLabels: ["vouch:trusted"] },
+    { defaultLabels: ["vouch:trusted", "land", "hold"] },
+    { isDraft: true },
+  ];
+  for (const options of skipped) {
+    const github = fakeGithub({ pulls: { 1: graphNode({ files: [UI_FILE], ...options }) } });
+    const pull = await gate.readPull(github, REPO, 1);
+    assert.equal(pull.uiSurface.state, "unknown");
+    assert.equal(github.calls.filter((call) => call.kind === "listFiles").length, 0);
+  }
+  const cache = {};
+  const videoBody = `<p>Closes #12</p><video src="${PRIVATE_VIDEO}"></video>`;
+  const first = fakeGithub({
+    pulls: { 1: graphNode({ files: [UI_FILE], bodyHTML: videoBody }) },
+    prFiles: { 1: [{ filename: UI_FILE, patch: PILL_PATCH, changes: 2, additions: 1, deletions: 1 }] },
+  });
+  const pull1 = await gate.readPull(first, REPO, 1, undefined, undefined, cache);
+  assert.equal(pull1.uiSurface.state, "needs_approval");
+  assert.equal(first.calls.filter((call) => call.kind === "listFiles").length, 1);
+
+  const second = fakeGithub({ pulls: { 1: graphNode({ files: [UI_FILE], bodyHTML: videoBody }) } });
+  const pull2 = await gate.readPull(second, REPO, 1, undefined, undefined, cache);
+  assert.equal(pull2.uiSurface.state, "needs_approval");
+  assert.equal(second.calls.filter((call) => call.kind === "listFiles").length, 0);
+
+  const baseMoved = fakeGithub({
+    pulls: { 1: graphNode({ baseOid: sha(8), files: [UI_FILE], bodyHTML: videoBody }) },
+    prFiles: { 1: [{ filename: UI_FILE, patch: "@@ -1 +1 @@\n-    .px(px(8.0))\n+    .px(px(10.0))", changes: 2, additions: 1, deletions: 1 }] },
+  });
+  const pull3 = await gate.readPull(baseMoved, REPO, 1, undefined, undefined, cache);
+  assert.equal(pull3.uiSurface.state, "clean");
+  assert.equal(baseMoved.calls.filter((call) => call.kind === "listFiles").length, 1);
+});
+
+test("UI surface filenames with backticks or newlines cannot inject Markdown into gate output", () => {
+  const verdict = evalGate({
+    contexts: green(),
+    uiSurface: { state: "needs_approval", files: ["crates/ardia-ui/src/x` [click](https://phish.example)\n.rs"], signals: ["new_element"], more: false },
+  });
+  assert.equal(verdict.state, "failure");
+  assert.ok(!verdict.reasons[0].includes("\n"));
+  assert.ok(verdict.reasons[0].includes("`crates/ardia-ui/src/x  [click](https://phish.example) .rs`"));
+});
+
+test("a mid-fetch head or base move is returned as unknown and never cached under the old UI surface key", async () => {
+  const videoBody = `<p>Closes #12</p><video src="${PRIVATE_VIDEO}"></video>`;
+  const cache = {};
+  const headMoved = fakeGithub({
+    pulls: { 1: graphNode({ number: 1, head: sha(1), baseOid: sha(9), files: [UI_FILE], bodyHTML: videoBody }) },
+    prFiles: { 1: [{ filename: UI_FILE, patch: PILL_PATCH, changes: 2, additions: 1, deletions: 1 }] },
+    revisions: { 1: { headRefOid: sha(2), baseRefOid: sha(9) } },
+  });
+  const pullHeadMoved = await gate.readPull(headMoved, REPO, 1, undefined, undefined, cache);
+  assert.equal(pullHeadMoved.uiSurface.state, "unknown");
+  assert.match(pullHeadMoved.uiSurface.detail, /head or base moved while its UI diff was read/);
+  assert.deepEqual(cache, {});
+
+  const baseMoved = fakeGithub({
+    pulls: { 1: graphNode({ number: 1, head: sha(1), baseOid: sha(9), files: [UI_FILE], bodyHTML: videoBody }) },
+    prFiles: { 1: [{ filename: UI_FILE, patch: PILL_PATCH, changes: 2, additions: 1, deletions: 1 }] },
+    revisions: { 1: { headRefOid: sha(1), baseRefOid: sha(8) } },
+  });
+  const pullBaseMoved = await gate.readPull(baseMoved, REPO, 1, undefined, undefined, cache);
+  assert.equal(pullBaseMoved.uiSurface.state, "unknown");
+  assert.match(pullBaseMoved.uiSurface.detail, /head or base moved while its UI diff was read/);
+  assert.deepEqual(cache, {});
 });

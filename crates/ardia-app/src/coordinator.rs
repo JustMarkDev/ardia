@@ -317,6 +317,7 @@ pub(crate) struct EngineTabState {
     pub pending_restore: Option<u64>,
     pub pending_extension: Option<Box<crate::extensions::PendingExtension>>,
     pub devtools_open: bool,
+    pub devtools_tool: Option<ardia_ui::DevToolsTool>,
     pub new_tab: bool,
     pub theme_stale: bool,
 }
@@ -468,6 +469,7 @@ pub struct Bridge {
     pub(crate) page_slot_retries: HashMap<WindowId, std::time::Instant>,
     pub offscreen: crate::control_ops::offscreen::Offscreen,
     pub(crate) gpu_access: crate::gpu_access::GpuAccess,
+    pub(crate) middle_click_autoscroll_kept: Option<bool>,
     pub(crate) windows_installer: Option<(u64, crate::windows_updates::Held)>,
     pub hidden: crate::hidden_windows::HiddenWindows,
     pub confirm_hold: Option<Vec<futures::channel::oneshot::Sender<bool>>>,
@@ -3232,11 +3234,7 @@ impl AppCoordinator {
         }
     }
 
-    pub fn devtools_open(&self, tab: &TabId) -> bool {
-        self.bridge.lock().runtime(tab).engine.devtools_open
-    }
-
-    fn with_engine_tab(
+    pub(crate) fn with_engine_tab(
         &self,
         tab: &TabId,
         what: &str,
@@ -4724,24 +4722,6 @@ impl AppCoordinator {
         });
     }
 
-    fn toggle_devtools(&self, tab: TabId) {
-        if self.runs_in_webkit(&tab) {
-            let _ = crate::app_commands::show_web_inspector(
-                &tab,
-                crate::webkit::page_file::InspectorPanel::Toggle,
-            );
-            return;
-        }
-        let open = self.devtools_open(&tab);
-        self.with_engine_tab(&tab, "toggle DevTools", |engine, id| {
-            if open {
-                engine.close_devtools(id)
-            } else {
-                engine.show_devtools(id)
-            }
-        });
-    }
-
     fn enter_pip(&self, tab: TabId) {
         if self.webkit_set_pip(&tab, true, false) {
             return;
@@ -4907,6 +4887,11 @@ impl UiHost for AppCoordinator {
             } => self.replace_in_tab(tab, query, replacement, all),
             HostCommand::StopFinding(tab) => self.stop_finding(tab),
             HostCommand::ToggleDevTools(tab) => self.toggle_devtools(tab),
+            HostCommand::DevToolsTool(tab, tool) => {
+                if let Err(problem) = self.run_devtools_tool(&tab, tool) {
+                    log::debug!("DevTools button failed: {problem}");
+                }
+            }
             HostCommand::ShowDevToolsPanel(tab, panel) => {
                 if let Err(problem) = self.show_devtools_for(&tab, panel) {
                     log::debug!("DevTools didn't open its panel: {problem}");
