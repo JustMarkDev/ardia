@@ -182,6 +182,7 @@ struct ToolbarScene {
 
 impl Drop for ToolbarScene {
     fn drop(&mut self) {
+        crate::content::developer_bar::TEST_DEVELOPER_BAR.set(false);
         draw_as(None);
         lay_out_as(None);
         crate::scale::set(1.0);
@@ -461,6 +462,94 @@ fn a_click_over_disabled_forward_keeps_all_three_panes(cx: &mut TestAppContext) 
     assert_eq!(popover(&b), Some(Popover::SiteControls));
     assert_eq!(b.active(), tabs[0]);
     assert_eq!(panes(&b, &tabs[0]), tabs);
+}
+
+#[gpui::test]
+fn pane_overflow_switches_devtools_for_the_chosen_site(cx: &mut TestAppContext) {
+    use crate::DevToolsTool::{Console, Inspect, Network};
+
+    let (_scene, b, tabs) = three_panes(cx, false);
+    let tab = &tabs[1];
+    crate::content::developer_bar::TEST_DEVELOPER_BAR.set(true);
+    setting(
+        &b,
+        cx,
+        "developerModeSites",
+        serde_json::json!({"birch.test": true}),
+    );
+    b.host.hold_menus();
+    for compact in [false, true] {
+        setting(&b, cx, "compactToolbar", compact);
+        for (share, field_visible) in [(1. / 3., true), (0.13, false)] {
+            set_shares(&b, cx, tab, vec![0.4, share, 0.6 - share]);
+            resize(&b, cx, 500., 600.);
+            assert_eq!(
+                pane_button(&b, cx, tab, "Edit Address").is_some(),
+                field_visible,
+                "share {share}, compact {compact}"
+            );
+            assert!(
+                pane_button(&b, cx, tab, "Toggle Network Panel").is_none(),
+                "share {share}, compact {compact}"
+            );
+            for (key, tool) in [
+                ("console", Console),
+                ("network", Network),
+                ("inspect", Inspect),
+            ] {
+                select_pane(&b, cx, &tabs[0]);
+                focus_first_page(&b, cx, &tabs);
+                b.host.take_calls();
+                b.click(cx, selector("toolbar-pane-split", tab));
+                assert_eq!(
+                    pane_tools(&b),
+                    ["Toggle Console", "Toggle Network Panel", "Inspect Element"],
+                    "share {share}, compact {compact}, pick {key}"
+                );
+                pick_native(&b, cx, key);
+                advance_frames(&b, cx, 3);
+                assert_eq!(&b.active(), tab);
+                assert!(page_holds_focus(&b, cx, tab));
+                assert!(
+                    b.host
+                        .calls()
+                        .contains(&HostCall::DevToolsTool(tab.clone(), tool))
+                );
+            }
+            b.host.take_calls();
+            b.click(cx, selector("toolbar-pane-split", &tabs[2]));
+            assert!(pane_tools(&b).is_empty());
+            assert!(b.host.resolve_menu(None));
+            cx.run_until_parked();
+        }
+    }
+}
+
+fn pane_tools(b: &Browser) -> Vec<String> {
+    b.host
+        .calls()
+        .into_iter()
+        .find_map(|call| match call {
+            HostCall::ShowMenu(items) => Some(
+                items
+                    .into_iter()
+                    .filter(|item| {
+                        matches!(
+                            item.id.as_str(),
+                            "console"
+                                | "network"
+                                | "inspect"
+                                | "javaScriptConsole"
+                                | "devTools"
+                                | "inspectElements"
+                        )
+                    })
+                    .map(|item| item.title)
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .expect("pane overflow menu")
 }
 
 #[gpui::test]

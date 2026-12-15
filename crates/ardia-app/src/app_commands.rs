@@ -1,3 +1,5 @@
+mod devtools;
+
 use ardia_engine::TabAction;
 use ardia_state::commands::Command;
 use ardia_state::windows::WindowKind;
@@ -532,6 +534,7 @@ impl AppCoordinator {
     }
 
     pub fn show_devtools_for(&self, tab: &TabId, panel: DevToolsPanel) -> Result<(), String> {
+        self.bridge.lock().runtime_mut(tab).engine.devtools_tool = None;
         if self.runs_in_webkit(tab) {
             let panel = match panel {
                 DevToolsPanel::Console => InspectorPanel::Console,
@@ -2398,6 +2401,61 @@ mod tests {
                 .snapshot()
                 .view_tabs(window.as_str(), None)
                 .len()
+        }
+
+        #[gpui::test]
+        fn devtools_tool_step_reaches_the_engine_and_resets_on_close(
+            cx: &mut gpui::TestAppContext,
+        ) {
+            use ardia_engine::{BrowserEngine, TabCommand, mock::MockCall};
+            use ardia_ui::DevToolsTool::{Console, Network};
+
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let (app, window, engine) = opened_with_engine(cx);
+            app.dispatch_action(Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::NewTab {
+                    url: Some("https://devtools.example/".into()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+            settle(&app, cx);
+            let tab = app
+                .store()
+                .snapshot()
+                .active_tab(window.as_str())
+                .unwrap()
+                .id
+                .clone();
+            let id = app.engine_tab(&tab).unwrap();
+            let pick = |tool| app.send(ardia_ui::HostCommand::DevToolsTool(tab.clone(), tool));
+            pick(Console);
+            settle(&app, cx);
+            engine.take_calls();
+            pick(Network);
+            assert!(engine.take_calls().contains(&MockCall::Tab(
+                id,
+                TabCommand::ShowDevToolsPanel {
+                    panel: "network".into()
+                }
+            )));
+            pick(Network);
+            assert!(
+                engine
+                    .take_calls()
+                    .contains(&MockCall::Tab(id, TabCommand::CloseDevTools))
+            );
+            settle(&app, cx);
+            pick(Network);
+            settle(&app, cx);
+            engine.close_devtools(id).unwrap();
+            settle(&app, cx);
+            engine.show_devtools(id).unwrap();
+            settle(&app, cx);
+            pick(Network);
+            settle(&app, cx);
+            assert!(app.devtools_open(&tab));
         }
 
         #[gpui::test]

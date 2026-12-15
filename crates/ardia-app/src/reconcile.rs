@@ -7686,6 +7686,7 @@ mod tests {
             runtime.engine = crate::coordinator::EngineTabState {
                 applied: Some(Default::default()),
                 devtools_open: true,
+                devtools_tool: Some(ardia_ui::DevToolsTool::Network),
                 pending_restore: Some(1),
                 pending_extension: Some(Box::new(crate::extensions::PendingExtension::Action(
                     "a".into(),

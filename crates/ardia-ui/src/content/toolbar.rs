@@ -1125,7 +1125,6 @@ fn address(
                         row.field_button,
                         row.field_button_radius,
                         crate::content::developer_bar::FIELD_GLYPH,
-                        focus.clone(),
                     ))
                 })
                 .when(show_capture, |this| {
@@ -1944,6 +1943,8 @@ fn stock_pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed, offset: f32) ->
     }
     if let Some(shown) = tab.filter(|_| pane.in_split && width > 0.0) {
         if folded {
+            overflow.tools |=
+                !show_field && super::developer_bar::developer_mode_shown(c.state, &shown.url);
             let capture = if plan.field_width < badges.field_min(row) + row.field_button {
                 c.host.media_access(&shown.id)
             } else {
