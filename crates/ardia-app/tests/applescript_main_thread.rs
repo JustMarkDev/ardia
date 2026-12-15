@@ -322,7 +322,9 @@ mod macos {
         )
     }
 
-    fn scripting_lists_the_windows_after_the_last_observer_leaves(h: &Harness) -> Result<(), String> {
+    fn scripting_lists_the_windows_after_the_last_observer_leaves(
+        h: &Harness,
+    ) -> Result<(), String> {
         let app: Retained<AnyObject> =
             unsafe { msg_send![AnyClass::get(c"NSApplication").unwrap(), sharedApplication] };
         let key = NSString::from_str("appleScriptWindows");
