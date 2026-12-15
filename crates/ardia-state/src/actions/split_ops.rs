@@ -33,17 +33,6 @@ impl Tx<'_> {
             .filter(|t| !tile(&pin_of(t)))
             .cloned()
             .collect();
-        let mut origins = crate::split_origins::PaneOrigins::new();
-        if !tile(&lead)
-            && let Some(origin) = carried.get(&unique[0])
-        {
-            origins.insert(unique[0].clone(), origin.clone());
-        }
-        for t in joining.iter().filter(|t| *t != &unique[0]) {
-            if let Some(origin) = self.resolve_pane_origin(t, &unique[0], carried.get(t).cloned()) {
-                origins.insert(t.clone(), origin);
-            }
-        }
         let crossing: Vec<TabId> = if tile(&lead) {
             Vec::new()
         } else {
@@ -68,6 +57,25 @@ impl Tx<'_> {
                 .collect();
             crossing.iter().chain(staying.iter()).cloned().collect()
         };
+        let mut origins = crate::split_origins::PaneOrigins::new();
+        if !tile(&lead)
+            && let Some(origin) = carried.get(&unique[0])
+        {
+            origins.insert(unique[0].clone(), origin.clone());
+        }
+        for t in joining.iter().filter(|t| *t != &unique[0]) {
+            let origin = self
+                .resolve_pane_origin(t, &unique[0], carried.get(t).cloned())
+                .or_else(|| {
+                    moved
+                        .contains(t)
+                        .then(|| self.pane_origin_snapshot(t))
+                        .flatten()
+                });
+            if let Some(origin) = origin {
+                origins.insert(t.clone(), origin);
+            }
+        }
         self.join_lane(&unique[0], &joining);
         if !moved.is_empty()
             && let Some(w) = self.window_mut(&first.window_id)
