@@ -203,6 +203,9 @@ pub fn start(data_dir: &Path, scratch: bool, has_saved_session: bool) {
     ardia_engine::desktop::count_rejected_host_input_with(|| {
         counts::count("engine_host_input_rejected");
     });
+    ardia_engine::desktop::count_unsupported_ops_with(|| {
+        counts::count("engine_unsupported_ops");
+    });
     ardia_telemetry::consent::on_period_change(|| {
         crate::webkit::telemetry::set_allowed(crate::counted::current_period().is_some());
         share_native_consent();

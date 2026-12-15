@@ -71,6 +71,7 @@ jobs:
           scripts/benchmarks/desktop/speedometer.test.mjs
           scripts/benchmarks/desktop/pgo-train.test.mjs
           scripts/agent/engine-build.test.mjs
+          scripts/engine/op-coverage.test.mjs
           extras/plugins/opencode-sidechat/test/session.test.ts
           extras/plugins/zen-tiling-shell/test/tiling.test.ts
           crates/ardia-app/src/translate/pageTranslator.test.mjs

@@ -317,6 +317,7 @@
     "usage_counts.dropped_crx_staging_reclaimed": "Leftover copies of dropped .crx files removed at launch, left by a quit before their install finished",
     "usage_counts.element_picks_not_unique": "Hide Element picks turned down because no hiding rule could find only the picked element (nothing was hidden)",
     "usage_counts.engine_host_input_rejected": "Linux and Windows only: engine messages dropped unread because they were over the size limit, malformed, or named a tab with another window or profile; and app answers held back before they reached the engine because they answered a quit or download confirmation the engine had already ended, or a quit without naming its attempt",
+    "usage_counts.engine_unsupported_ops": "Linux and Windows only: DesktopEngine operations that encountered EngineError::Unsupported because the host runs API v1 or did not implement the requested op, including silent fallbacks, with zero URLs or PII",
     "usage_counts.extension_site_subdomain_offers": "Times Add Site offered a site with its subdomains because the extension asks only for subdomains of the site typed",
     "usage_counts.extension_sites_added_with_subdomains": "Sites given to an extension with their subdomains through Add Site's Allow Subdomains (also counted in extension_sites_added)",
     "usage_counts.external_app_declines_closing_tab": "Of external_app_declines, the Cancels that closed the blank tab a target=_blank link had opened for another app, so no blank tab is left behind (#4897)",

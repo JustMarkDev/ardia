@@ -193,6 +193,7 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         if self.transport.speaks_v2() {
             Ok(())
         } else {
+            self.shared.note_unsupported_op();
             Err(EngineError::Unsupported(
                 "run that operation: it needs a v2 engine",
             ))
@@ -258,11 +259,19 @@ impl<T: DesktopTransport> DesktopEngine<T> {
             Err(error) => return Reply::err(error),
         };
         let (responder, reply) = Reply::channel();
+        let shared = Arc::downgrade(&self.shared);
         self.transport.host_call(
             verb,
             &payload,
             window,
-            Box::new(move |answer| responder.send(finish(answer))),
+            Box::new(move |answer| {
+                if matches!(&answer, Err(EngineError::Unsupported(_)))
+                    && let Some(shared) = shared.upgrade()
+                {
+                    shared.note_unsupported_op();
+                }
+                responder.send(finish(answer))
+            }),
         );
         reply
     }
@@ -702,6 +711,7 @@ impl<T: DesktopTransport> DesktopEngine<T> {
             return Reply::err(error);
         }
         if !self.transport.has_host_calls() || !self.transport.speaks_v2() {
+            self.shared.note_unsupported_op();
             return Reply::ok(true);
         }
         self.later_answer(
@@ -1783,5 +1793,108 @@ mod tests {
         let private_info = linux.engine.profile_info(private).unwrap();
         assert!(private_info.off_the_record);
         assert_eq!(private_info.path, "private-1@Work");
+    }
+
+    #[test]
+    fn unsupported_ops_are_counted_once_per_hit_on_v1_and_v2() {
+        let v1 = setup(false);
+        assert_eq!(v1.engine.unsupported_ops(), 0);
+        assert!(matches!(
+            v1.engine.query(EngineQuery::IsTracing),
+            Err(EngineError::Unsupported(_))
+        ));
+        assert_eq!(v1.engine.unsupported_ops(), 1);
+        assert!(matches!(
+            v1.engine.delete_profile(v1.profile).block(),
+            Err(EngineError::Unsupported(_))
+        ));
+        assert_eq!(v1.engine.unsupported_ops(), 2);
+        assert!(matches!(
+            v1.engine.tab_command(
+                v1.tab,
+                TabCommand::LoadUrl {
+                    url: " ".into(),
+                    user_initiated: false,
+                },
+            ),
+            Err(EngineError::BadArgument(_))
+        ));
+        assert_eq!(v1.engine.unsupported_ops(), 2);
+        assert!(v1.engine.ask_before_leaving(v1.tab).block().unwrap());
+        assert_eq!(v1.engine.unsupported_ops(), 3);
+        answer(&v1.host, "tab.call ", json!({ "outcome": "unsupported" }));
+        assert!(
+            !v1.engine
+                .tab_action(v1.tab, TabAction::UnloadKeepingHistory)
+                .unwrap()
+        );
+        assert_eq!(v1.engine.unsupported_ops(), 4);
+        assert!(matches!(
+            v1.engine.resolve_shown_password_prompt(
+                v1.tab,
+                &PasswordPrompt {
+                    state: "save".into(),
+                    origin: "https://example.test".into(),
+                    username: "alice".into(),
+                    usernames: vec!["alice".into()],
+                    ..PasswordPrompt::default()
+                },
+                PasswordPromptAction::Save,
+                None,
+                Some("new-pass"),
+            ),
+            Err(EngineError::Unsupported(_))
+        ));
+        assert_eq!(v1.engine.unsupported_ops(), 5);
+        assert!(matches!(
+            v1.engine.set_link_keys("alt", "shift"),
+            Err(EngineError::Unsupported(_))
+        ));
+        assert_eq!(v1.engine.unsupported_ops(), 6);
+        assert!(matches!(
+            v1.engine.page_view(
+                &NativeView::borrowed(NativeViewHandle(std::ptr::null_mut())),
+                PageViewQuery::IsPageView,
+            ),
+            Err(EngineError::Unsupported(_))
+        ));
+        assert_eq!(v1.engine.unsupported_ops(), 7);
+        assert!(matches!(
+            v1.engine.set_scroll_observer(true),
+            Err(EngineError::Unsupported(_))
+        ));
+        assert_eq!(v1.engine.unsupported_ops(), 8);
+
+        let v2 = setup(true);
+        let unsupported = json!({ "error": "unsupported" });
+        answer(&v2.host, "engine.op isTracing", unsupported.clone());
+        answer(&v2.host, "profile.op info", unsupported.clone());
+        answer(&v2.host, "profile.op fetchIcon", unsupported.clone());
+        answer(&v2.host, "tab.op askBeforeLeaving", unsupported.clone());
+        answer(&v2.host, "tab.call ", unsupported);
+
+        assert!(matches!(
+            v2.engine.query(EngineQuery::IsTracing),
+            Err(EngineError::Unsupported(_))
+        ));
+        assert_eq!(v2.engine.unsupported_ops(), 1);
+        assert_eq!(
+            v2.engine.profile_info(v2.profile).unwrap().path,
+            "Profile Work"
+        );
+        assert_eq!(v2.engine.unsupported_ops(), 2);
+        assert!(matches!(
+            v2.engine
+                .fetch_icon(v2.profile, "https://ardia.dev/icon.png", 1024)
+                .block(),
+            Err(EngineError::Unsupported(_))
+        ));
+        assert_eq!(v2.engine.unsupported_ops(), 3);
+        assert!(v2.engine.ask_before_leaving(v2.tab).block().unwrap());
+        assert_eq!(v2.engine.unsupported_ops(), 4);
+        v2.engine
+            .tab_command(v2.tab, TabCommand::ResolveUnresponsive { terminate: true })
+            .unwrap();
+        assert_eq!(v2.engine.unsupported_ops(), 5);
     }
 }
