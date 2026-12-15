@@ -69,6 +69,10 @@ icons! {
     Wand => "wand.and.rays", "<path d=\"M2.5 13.5 9.5 6.5\"/><path d=\"M11 2v2M11 7v2M8.5 4.5h-2M15 4.5h-2M13 2.5l-1 1M13 6.5l-1-1\"/>";
     Pause => "pause", "<path d=\"M5.5 3.5v9M10.5 3.5v9\"/>";
     Play => "play", "<path d=\"M5 3.25v9.5L12.75 8Z\" fill=\"#000\"/>";
+    BackwardEndFill => "backward.end.fill", "<rect x=\"2.25\" y=\"3.25\" width=\"2\" height=\"9.5\" rx=\"0.9\" fill=\"#000\" stroke=\"none\"/><path d=\"M5.9 8 13 3.75v8.5Z\" fill=\"#000\" stroke-width=\"1.1\"/>";
+    ForwardEndFill => "forward.end.fill", "<path d=\"M10.1 8 3 3.75v8.5Z\" fill=\"#000\" stroke-width=\"1.1\"/><rect x=\"11.75\" y=\"3.25\" width=\"2\" height=\"9.5\" rx=\"0.9\" fill=\"#000\" stroke=\"none\"/>";
+    Gobackward15 => "gobackward.15", "<path d=\"M7.3 3.28A5.5 5.5 0 1 1 3 6.45M9.1 1.5 7.1 3.28 9.1 5.05\" stroke-width=\"1.3\"/><path d=\"M5.1 8.1 6.2 7.1v4.1M10.7 7.1H8.4v1.8h1.15a1.15 1.15 0 0 1 0 2.3H8.25\" stroke-width=\"1.15\"/>";
+    Goforward15 => "goforward.15", "<path d=\"M8.7 3.28A5.5 5.5 0 1 0 13 6.45M6.9 1.5 8.9 3.28 6.9 5.05\" stroke-width=\"1.3\"/><path d=\"M5.1 8.1 6.2 7.1v4.1M10.7 7.1H8.4v1.8h1.15a1.15 1.15 0 0 1 0 2.3H8.25\" stroke-width=\"1.15\"/>";
     Camera => "video", "<rect x=\"1.75\" y=\"4.25\" width=\"9\" height=\"7.5\" rx=\"1.75\"/><path d=\"m10.75 7 3.5-2v6l-3.5-2\"/>";
     Location => "location", "<path d=\"M14 2 2 7l5 2 2 5Z\"/>";
     Bell => "bell", "<path d=\"M4 11V7a4 4 0 0 1 8 0v4l1.25 1.5H2.75ZM6.5 14h3\"/>";
@@ -129,6 +133,7 @@ icons! {
     Clock => "clock", "<circle cx=\"8\" cy=\"8\" r=\"6.25\"/><path d=\"M8 4.5V8l2.5 1.5\"/>";
     StopCircle => "stop.circle", "<circle cx=\"8\" cy=\"8\" r=\"6.25\"/><rect x=\"5.75\" y=\"5.75\" width=\"4.5\" height=\"4.5\" rx=\"0.75\"/>";
     ScreenShare => "rectangle.inset.filled", "<rect x=\"1.75\" y=\"3\" width=\"12.5\" height=\"10\" rx=\"1.75\"/><rect x=\"4.25\" y=\"5.5\" width=\"7.5\" height=\"5\" rx=\"0.75\" fill=\"#000\"/>";
+    ScreenSharePerson => "rectangle.inset.filled.and.person.filled", "<path d=\"M8.4 11.25H2.75a1.5 1.5 0 0 1-1.5-1.5v-6a1.5 1.5 0 0 1 1.5-1.5h8.5a1.5 1.5 0 0 1 1.5 1.5v.75\" stroke-width=\"1.25\"/><rect x=\"3.25\" y=\"4.25\" width=\"6\" height=\"4.5\" rx=\"0.6\" fill=\"#000\" stroke=\"none\"/><circle cx=\"12.5\" cy=\"7.75\" r=\"1.7\" fill=\"#000\" stroke=\"none\"/><path d=\"M9.6 13.75c0-1.95 1.3-3.25 2.9-3.25s2.9 1.3 2.9 3.25Z\" fill=\"#000\" stroke=\"none\"/>";
     Expand => "arrow.up.left.and.arrow.down.right", "<path d=\"M2.75 7V2.75H7M2.75 2.75l4.5 4.5M13.25 9v4.25H9M13.25 13.25l-4.5-4.5\"/>";
     SplitVertical => "rectangle.split.1x2", "<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"10.5\" rx=\"2\"/><path d=\"M1.75 8h12.5\"/>";
     SwapVertical => "arrow.up.arrow.down", "<path d=\"M5 13V3M2.75 5.25 5 3l2.25 2.25M11 3v10M8.75 10.75 11 13l2.25-2.25\"/>";
@@ -142,6 +147,7 @@ icons! {
     PlusSquareOnSquare => "plus.square.on.square", "<rect x=\"3.75\" y=\"4.75\" width=\"10.5\" height=\"9\" rx=\"1.75\"/><path d=\"M1.75 11V3.75A1.75 1.75 0 0 1 3.5 2h7.25M9 6.75v5M6.5 9.25h5\"/>";
     ArrowRight => "arrow.right", "<path d=\"M3 8h9.75M8.5 3.75 12.75 8 8.5 12.25\"/>";
     ArrowUpRight => "arrow.up.right", "<path d=\"M4.5 11.5 11.5 4.5M5.75 4.5h5.75v5.75\"/>";
+    ArrowUpLeft => "arrow.up.left", "<path d=\"M11.5 11.5 4.5 4.5M10.25 4.5H4.5v5.75\"/>";
     EqualCircle => "equal.circle", "<circle cx=\"8\" cy=\"8\" r=\"6.25\"/><path d=\"M5.5 6.75h5M5.5 9.25h5\"/>";
     Doc => "doc", "<path d=\"M4.25 1.75h4.75l2.75 2.75v9.75h-7.5Z\"/><path d=\"M9 1.75V4.5h2.75\"/>";
     Stethoscope => "stethoscope", "<path d=\"M3.5 2v3.5a2.75 2.75 0 0 0 5.5 0V2M6.25 8.25v1.5a3 3 0 0 0 6 0V8\"/><circle cx=\"12.25\" cy=\"6.75\" r=\"1.25\"/>";
