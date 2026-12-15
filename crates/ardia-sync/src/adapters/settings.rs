@@ -360,7 +360,9 @@ pub fn settled_retired_defaults(
             unchosen(&mut meta);
             continue;
         }
-        let old_nobody_chose = settings.get(retired.key) == Some(Value::Bool(retired.old))
+        let old_nobody_chose = settings
+            .get(retired.key)
+            .is_some_and(|value| retired.old.matches(&value))
             && !chosen_here(&meta, retired.key);
         if !old_nobody_chose {
             meta.inferred.push(retired.applied.to_owned());

@@ -106,6 +106,7 @@
   "showBookmarks": true,
   "bookmarksBar": "never",
   "bookmarksImportDismissed": false,
+  "copyUrlHintsShown": 0,
   "appearance": "auto",
   "adaptiveDarkMode": false,
   "adaptiveDarkModeSites": {},

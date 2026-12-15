@@ -32,6 +32,13 @@ pub struct MaterializeStats {
     pub skipped: u32,
 }
 
+struct Walk<'a> {
+    path: &'a mut String,
+    stats: &'a mut MaterializeStats,
+    window: &'a mut Window,
+    cx: &'a mut App,
+}
+
 impl Materializer<'_> {
     pub fn build(&self, window: &mut Window, cx: &mut App) -> (AnyElement, MaterializeStats) {
         let mut stats = MaterializeStats::default();
@@ -40,33 +47,30 @@ impl Materializer<'_> {
         } else {
             let mut path = String::new();
             push_segment(&mut path, self.snapshot.nodes[0].key.as_deref(), 0);
-            self.node(0, 0, &mut path, &mut stats, window, cx)
+            let mut walk = Walk {
+                path: &mut path,
+                stats: &mut stats,
+                window,
+                cx,
+            };
+            self.node(0, 0, &mut walk)
         };
         (element, stats)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn node(
-        &self,
-        index: u32,
-        depth: usize,
-        path: &mut String,
-        stats: &mut MaterializeStats,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> AnyElement {
+    fn node(&self, index: u32, depth: usize, walk: &mut Walk<'_>) -> AnyElement {
         let Some(node) = self.snapshot.nodes.get(index as usize) else {
-            stats.skipped += 1;
+            walk.stats.skipped += 1;
             return div().into_any_element();
         };
         if depth > MAX_DEPTH {
-            stats.skipped += 1;
+            walk.stats.skipped += 1;
             return div().into_any_element();
         }
-        stats.elements += 1;
+        walk.stats.elements += 1;
         let style = self.snapshot.style(node).map(Arc::as_ref);
         match &node.kind {
-            NodeKind::Div => self.div(index, node, style, depth, path, stats, window, cx),
+            NodeKind::Div => self.div(index, node, style, depth, walk),
             NodeKind::Text(text) => text.clone().into_any_element(),
             NodeKind::Svg(path) => {
                 let mut element = gpui::svg().size(px(16.0));
@@ -91,7 +95,7 @@ impl Materializer<'_> {
                 }
             }
             NodeKind::Widget(widget) => {
-                let id = path_id(path);
+                let id = path_id(walk.path);
                 let emitter = WidgetEmitter::new(
                     self.sink.clone(),
                     self.snapshot.generation,
@@ -101,18 +105,18 @@ impl Materializer<'_> {
                 let mut children = Vec::with_capacity(node.children.len());
                 for (position, child) in node.children.iter().enumerate() {
                     if *child <= index {
-                        stats.skipped += 1;
+                        walk.stats.skipped += 1;
                         continue;
                     }
-                    let parent = path.len();
+                    let parent = walk.path.len();
                     let key = self
                         .snapshot
                         .nodes
                         .get(*child as usize)
                         .and_then(|child| child.key.as_deref());
-                    push_segment(path, key, position);
-                    children.push(self.node(*child, depth + 1, path, stats, window, cx));
-                    path.truncate(parent);
+                    push_segment(walk.path, key, position);
+                    children.push(self.node(*child, depth + 1, walk));
+                    walk.path.truncate(parent);
                 }
                 match self.widgets.get(&widget.name) {
                     Some(native) => self.guarded(&widget.name, || {
@@ -127,8 +131,8 @@ impl Materializer<'_> {
                                 children,
                                 image_loader: self.image_loader,
                             },
-                            window,
-                            cx,
+                            walk.window,
+                            walk.cx,
                         )
                     }),
                     None => self.placeholder(format!("Unknown widget <{}>", widget.name)),
@@ -136,7 +140,7 @@ impl Materializer<'_> {
             }
             NodeKind::Slot(name) => match self.widgets.slot(name) {
                 Some(content) => {
-                    let id = path_id(path);
+                    let id = path_id(walk.path);
                     let emitter = WidgetEmitter::new(
                         self.sink.clone(),
                         self.snapshot.generation,
@@ -155,8 +159,8 @@ impl Materializer<'_> {
                                 children: Vec::new(),
                                 image_loader: self.image_loader,
                             },
-                            window,
-                            cx,
+                            walk.window,
+                            walk.cx,
                         )
                     })
                 }
@@ -192,33 +196,29 @@ impl Materializer<'_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn div(
         &self,
         index: u32,
         node: &Node,
         style: Option<&CompiledStyle>,
         depth: usize,
-        path: &mut String,
-        stats: &mut MaterializeStats,
-        window: &mut Window,
-        cx: &mut App,
+        walk: &mut Walk<'_>,
     ) -> AnyElement {
         let mut element = div();
         for (position, child) in node.children.iter().enumerate() {
             if *child <= index {
-                stats.skipped += 1;
+                walk.stats.skipped += 1;
                 continue;
             }
-            let parent = path.len();
+            let parent = walk.path.len();
             let key = self
                 .snapshot
                 .nodes
                 .get(*child as usize)
                 .and_then(|child| child.key.as_deref());
-            push_segment(path, key, position);
-            element = element.child(self.node(*child, depth + 1, path, stats, window, cx));
-            path.truncate(parent);
+            push_segment(walk.path, key, position);
+            element = element.child(self.node(*child, depth + 1, walk));
+            walk.path.truncate(parent);
         }
         self.finish(element, index, node, style)
     }

@@ -29,7 +29,7 @@ symbols are published.
 
 ## How it works
 
-1. **Symbols ship with each build.** `scripts/publish-engine.sh` uploads `ArdiaCore-<key:12>-symbols.tar.xz` and
+1. **Symbols ship with each build.** Engine CI (via `scripts/publish-engine.sh`) uploads `ArdiaCore-<key:12>-symbols.tar.xz` and
    `-uuids.txt` to each `engine-<key:12>` release. Since #2396, `scripts/release.sh` does the same for the app
    (`Ardia-<version>-symbols.tar.xz` and `-uuids.txt` on `v<version>`). See `.agents/guides/releasing-reference.md` › Engines.
 2. **A job names the frames.** `scripts/symbolicate-frames.mjs` runs every hour (`.github/workflows/symbolicate.yml`):

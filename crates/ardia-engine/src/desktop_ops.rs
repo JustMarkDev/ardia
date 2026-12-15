@@ -1398,7 +1398,21 @@ mod tests {
             4096
         );
         answer(&s.host, "tab.op nativeView", json!({ "handle": "0" }));
-        assert!(s.engine.native_view_handle(s.tab).is_err());
+        assert!(matches!(
+            s.engine.native_view_handle(s.tab),
+            Err(EngineError::BadReply(_))
+        ));
+        answer(&s.host, "tab.op nativeView", json!({ "handle": null }));
+        assert!(matches!(
+            s.engine.native_view_handle(s.tab),
+            Err(EngineError::BadReply(_))
+        ));
+        answer(&s.host, "tab.op nativeView", json!(null));
+        assert!(matches!(
+            s.engine.native_view_handle(s.tab),
+            Err(EngineError::Failed(_))
+        ));
+        assert!(s.engine.devtools_view_handle(s.tab).unwrap().is_none());
         answer(
             &s.host,
             "tab.op coverPage",
@@ -1896,5 +1910,197 @@ mod tests {
             .tab_command(v2.tab, TabCommand::ResolveUnresponsive { terminate: true })
             .unwrap();
         assert_eq!(v2.engine.unsupported_ops(), 5);
+    }
+
+    #[test]
+    fn windows_v2_opens_extension_views_and_routes_tab_and_profile_ops() {
+        let s = setup_backend(EngineBackend::Windows, true);
+        let events = s.engine.subscribe();
+        assert_eq!(s.engine.backend(), EngineBackend::Windows);
+        assert_eq!(*s.host.attached.lock(), vec![WINDOW]);
+
+        answer(&s.host, "tab.op executeExtensionAction", json!("popup"));
+        assert_eq!(
+            s.engine
+                .execute_extension_action(s.tab, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+                .unwrap(),
+            "popup"
+        );
+        assert_eq!(last(&s.host).0, "tab.op");
+        assert_eq!(last(&s.host).1["op"], "executeExtensionAction");
+
+        answer(
+            &s.host,
+            "tab.op actionStates",
+            json!({
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+                    "title": "Demo",
+                    "popup": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/popup.html",
+                    "enabled": true
+                }
+            }),
+        );
+        let states = s
+            .engine
+            .extension_action_states(s.tab, &["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()])
+            .unwrap();
+        assert_eq!(states["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"].title, "Demo");
+        assert_eq!(last(&s.host).0, "tab.op");
+
+        answer(
+            &s.host,
+            "tab.op sidePanelUrl",
+            json!("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/panel.html"),
+        );
+        assert_eq!(
+            s.engine
+                .side_panel_url(s.tab, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+                .unwrap()
+                .as_deref(),
+            Some("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/panel.html")
+        );
+        assert_eq!(last(&s.host).0, "tab.op");
+
+        answer(&s.host, "window.op openExtensionView", json!({ "tab": 41 }));
+        let popup = s
+            .engine
+            .open_extension_view(
+                s.window,
+                "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/popup.html",
+                s.profile,
+                ExtensionViewKind::Popup,
+            )
+            .unwrap()
+            .unwrap();
+        let (verb, args, native) = last(&s.host);
+        assert_eq!((verb.as_str(), native), ("window.op", WINDOW));
+        assert_eq!(args["op"], "openExtensionView");
+        assert_eq!(args["kind"], "popup");
+        let popup_key = args["key"].as_str().unwrap().to_owned();
+
+        answer(&s.host, "tab.op nativeView", json!({ "handle": "65536" }));
+        assert_eq!(
+            s.engine
+                .native_view_handle(popup)
+                .unwrap()
+                .handle()
+                .as_ptr() as usize,
+            65536
+        );
+        assert_eq!(last(&s.host).0, "tab.op");
+        assert_eq!(last(&s.host).1["key"], popup_key);
+        assert_eq!(last(&s.host).1["op"], "nativeView");
+
+        let sink = s.host.sink.lock().clone().unwrap();
+        sink(
+            "bridge",
+            HostPayload::Json(
+                &json!({ "event": "preferredSize", "key": popup_key, "width": 360.0, "height": 420.0 })
+                    .to_string(),
+            ),
+        );
+        assert!(events.drain().iter().any(|event| matches!(
+            event,
+            EngineEvent::PreferredSizeChanged { tab, size }
+                if *tab == popup && size.width == 360.0 && size.height == 420.0
+        )));
+
+        answer(&s.host, "window.op openExtensionView", json!({ "tab": 42 }));
+        let panel = s
+            .engine
+            .open_extension_view(
+                s.window,
+                "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/panel.html",
+                s.profile,
+                ExtensionViewKind::SidePanel,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(last(&s.host).1["kind"], "sidePanel");
+        assert_eq!(
+            s.engine
+                .native_view_handle(panel)
+                .unwrap()
+                .handle()
+                .as_ptr() as usize,
+            65536
+        );
+
+        answer(
+            &s.host,
+            "tab.op nativeView",
+            json!({ "error": "unsupported" }),
+        );
+        assert!(matches!(
+            s.engine.native_view_handle(s.tab),
+            Err(EngineError::Unsupported(_))
+        ));
+
+        answer(&s.host, "tab.op hasLiveFrame", json!(true));
+        assert!(
+            s.engine
+                .tab_action(
+                    s.tab,
+                    TabAction::HasLiveFrame {
+                        frame: "1:7".into(),
+                    },
+                )
+                .unwrap()
+        );
+        assert_eq!(last(&s.host).1["frame"], "1:7");
+        answer(&s.host, "tab.op hasLiveFrame", json!(false));
+        assert!(
+            !s.engine
+                .tab_action(
+                    s.tab,
+                    TabAction::HasLiveFrame {
+                        frame: "9:99".into(),
+                    },
+                )
+                .unwrap()
+        );
+        assert_eq!(last(&s.host).1["frame"], "9:99");
+        s.engine
+            .tab_command(s.tab, TabCommand::CloseDevTools)
+            .unwrap();
+        assert_eq!(
+            (last(&s.host).0.as_str(), last(&s.host).1["op"].as_str()),
+            ("tab.op", Some("closeDevTools"))
+        );
+
+        answer(
+            &s.host,
+            "profile.op offTheRecord",
+            json!({ "profile": "private-1@Work" }),
+        );
+        let private = s.engine.off_the_record_profile(s.profile).block().unwrap();
+        assert_eq!(
+            s.engine.shared.state.lock().profile(private).unwrap(),
+            "private-1@Work"
+        );
+        answer(
+            &s.host,
+            "profile.op clearBrowsingData",
+            json!({ "ok": true }),
+        );
+        s.engine
+            .clear_browsing_data(s.profile, &[BrowsingDataKind::Cache], None)
+            .block()
+            .unwrap();
+        assert_eq!(
+            (last(&s.host).0.as_str(), last(&s.host).1["op"].as_str()),
+            ("profile.op", Some("clearBrowsingData"))
+        );
+
+        sink(
+            "tab",
+            HostPayload::Json(
+                &json!({ "key": popup_key, "name": "windowClose", "data": {} }).to_string(),
+            ),
+        );
+        assert!(events.drain().iter().any(|event| matches!(
+            event,
+            EngineEvent::TabWillClose { tab } if *tab == popup
+        )));
     }
 }

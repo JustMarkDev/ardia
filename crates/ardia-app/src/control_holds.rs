@@ -89,6 +89,7 @@ impl AppCoordinator {
         if PUSHING.with(|pushing| std::mem::replace(&mut pushing.marked, marked.clone())) != marked
         {
             self.signal.emit(ardia_ui::host_data::HostTopics::PAGE);
+            self.wake_lifecycle();
         }
         let holds = engine_holds(
             &left,

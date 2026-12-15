@@ -25,34 +25,34 @@ Ardia is a desktop and mobile browser aiming for full feature and visual parity 
 
 ## ArdiaCore Code Map
 
-Engine files live in `engine/ardiacore/src/ardia/core` (macOS calls through `crates/ardia-engine`; shared web UI calls through `apps/browser/src`).
+Engine files live in `engine/ardiacore/src/ardia/core` (desktop calls through `crates/ardia-engine` and `crates/ardia-app`).
 
-| Concern | Engine | Shared Web UI |
+| Concern | Engine | Desktop (GPUI) |
 | --- | --- | --- |
-| Windows, tab ownership | `ac_browser.h` (`WindowHost` in `ac_window_host*.mm`, `ACWebContentsDelegate` in `ac_web_contents_delegate.mm`, `TabBridge` in `ac_tab_bridge*.mm`), `ac_browser_window*.mm` | `state/tabs/chromeTabs.ts`, `state/tabs/liveTabs.ts` |
-| Tab activation | `ardiacore_window.mm` `-activateTab:`, `ac_window_host_tabs.mm` `ActiveTabChanged` | same |
-| Focus guard (hidden instances) | `ac_window_host.mm` (`WindowHost` activation) | `crates/ardia-app/src/cli.rs`, `boot.rs` |
-| Fullscreen | `ac_browser_window_exclusive_access.mm` (`ExclusiveAccessContext`), `ac_window_host_tabs.mm` `FullscreenChanged` | `components/window/ContentCard.tsx`, `state/tabs/pageState.ts` |
-| Picture in Picture | `ac_picture_in_picture.mm`; background instances hide in-process PiP windows with `ac_invisible_window.mm`, whose `alphaValue` KVO pin unregisters on `NSWindowWillCloseNotification`; Dia controls in `engine/chromium/.../ardia/pip/`; auto-PiP hook in `engine/ardiacore/apply.sh` | `state/media/pip.ts` |
-| Passwords and autofill | `ac_password_prompt.mm`, `ac_browser_window.h` (`ACAutofillBubbleHandler`), `ac_autofill_trigger.mm` | `components/site/Prompts.tsx`, `site/Autofill.tsx` |
-| Screen and tab sharing | `ardiacore_tab_media.mm` (`TabSharingDelegateFor`), `ac_desktop_capture.mm` | `components/media/ShareBar.tsx`, `SharePicker.tsx` |
-| Restore and discard | `engine/chromium/.../ac_tab_restore.cc`, `ac_tab_restore_history.cc` | `state/tabs/tabLifecycle.ts`, `state/windows/windows.ts` |
-| Permissions | `ac_permissions.mm` | `state/site/permissions.ts`, `Prompts.tsx` |
-| Page script | `ac_page_channel.mm`, `ac_page_channel_held.mm`, `renderer/ac_content_renderer_client.cc` | `packages/ardiacore/src/WebView.tsx` (`onPageMessage`) |
+| Windows, tab ownership | `ac_browser.h` (`WindowHost` in `ac_window_host*.mm`, `ACWebContentsDelegate` in `ac_web_contents_delegate.mm`, `TabBridge` in `ac_tab_bridge*.mm`), `ac_browser_window*.mm` | `crates/ardia-app/src/coordinator.rs`, `crates/ardia-app/src/tab_lifecycle.rs` |
+| Tab activation | `ardiacore_window.mm` `-activateTab:`, `ac_window_host_tabs.mm` `ActiveTabChanged` | `crates/ardia-app/src/coordinator.rs`, `crates/ardia-engine/src/commands.rs` |
+| Focus guard (hidden instances) | `ac_window_host.mm` (`WindowHost` activation) | `crates/ardia-app/src/cli.rs`, `crates/ardia-app/src/boot.rs` |
+| Fullscreen | `ac_browser_window_exclusive_access.mm` (`ExclusiveAccessContext`), `ac_window_host_tabs.mm` `FullscreenChanged` | `crates/ardia-app/src/acted_full_screen.rs`, `crates/ardia-app/src/full_screen_menu_bar.rs` |
+| Picture in Picture | `ac_picture_in_picture.mm`; background instances hide in-process PiP windows with `ac_invisible_window.mm`, whose `alphaValue` KVO pin unregisters on `NSWindowWillCloseNotification`; Dia controls in `engine/chromium/.../ardia/pip/`; auto-PiP hook in `engine/ardiacore/apply.sh` | `crates/ardia-app/src/media/pip.rs`, `crates/ardia-app/src/pip_activation.rs`, `crates/ardia-engine/src/macos/pip/ArdiaPiPController.mm` |
+| Passwords and autofill | `ac_password_prompt.mm`, `ac_browser_window.h` (`ACAutofillBubbleHandler`), `ac_autofill_trigger.mm` | `crates/ardia-app/src/prompts.rs`, `crates/ardia-app/src/webkit/autofill.rs` |
+| Screen and tab sharing | `ardiacore_tab_media.mm` (`TabSharingDelegateFor`), `ac_desktop_capture.mm` | `crates/ardia-app/src/screen_share.rs`, `crates/ardia-app/src/screen_share/bar.rs`, `crates/ardia-app/src/screen_share/popups.rs` |
+| Restore and discard | `engine/chromium/.../ac_tab_restore.cc`, `ac_tab_restore_history.cc` | `crates/ardia-app/src/tab_lifecycle.rs`, `crates/ardia-app/src/window_frames.rs` |
+| Permissions | `ac_permissions.mm` | `crates/ardia-app/src/prompts.rs`, `crates/ardia-app/src/webkit/permissions.rs` |
+| Page script | `ac_page_channel.mm`, `ac_page_channel_held.mm`, `renderer/ac_content_renderer_client.cc` | `crates/ardia-app/src/page_script.rs`, `crates/ardia-engine/src/page_script.js` |
 
 ### Call Paths and Conventions
 
 - **macOS call path**: `crates/ardia-engine/src/commands.rs` -> `src/macos/bridge.mm` -> `public/ArdiaCore.h` -> `ardiacore_<class>.mm` or `ac_*` export -> `ac_*.mm`; events return via `events.rs`.
-- **Linux/Windows shared UI path**: `engine.call("domain.verb", args)` -> desktop host routes -> `ac_*` exports (JSON replies).
+- **Linux/Windows engine path**: `crates/ardia-engine/src/desktop.rs` (`linux.rs`, `windows.rs`) -> desktop host routes -> `ac_*` exports (JSON replies).
 - **Engine file layout**: one class, category, or concern per file. `ArdiaCore.h` classes live in `ardiacore_{engine,profile,window,tab}.mm` (categories in `ardiacore_tab_<category>.mm`, app delegate hooks in `ardiacore_hooks.mm`). Split files share ivars via one internal header (`ardiacore_*_internal.h` or `ac_<domain>_internal.h` in `ardia::<domain>_internal`).
 - **Adding to `ArdiaCore.h`**: one form per call; declare category methods in that category; new exported classes must match `ArdiaCore*` (`ardiacore.exports`). App and engine ship together so call new selectors directly (no `respondsToSelector:`).
 - **Adding an `ac_*` engine call**:
   1. Write `AC_PROFILE_CALL(ac_<domain>_<verb>)` (or `AC_ARGS_CALL`) in `engine/chromium/src/chrome/browser/ardia/ac_<domain>.cc` (add new files to `BUILD.gn`; `ac_engine.exports` exports every `ac_*`). Private-window calls carry `offTheRecord: true` and are refused unless marked `ardia::OffTheRecord::kAllow`.
-  2. Rebuild incrementally (`scripts/agent/engine-build`).
+  2. Verify patch series (`scripts/engine/series-zero-fuzz.py --platform all`) and validate on Engine CI (`.agents/guides/engine.md`; optional local rebuild via `scripts/agent/engine-build`).
   3. Wire into `crates/ardia-engine` (`commands.rs`, `src/macos/bridge.mm`, `desktop.rs`, `mock.rs`).
 - **Page scripts**: macOS Chromium uses `crates/ardia-engine/src/page_script.js`; macOS WebKit uses `crates/ardia-webkit/assets/webkit/*.js`; Linux engine copies `packages/ardiacore/ios/page_script.js` (`engine/ardiacore-linux/copies.tsv`, an engine-key input).
 - **Keyboard shortcuts**: macOS menu and defaults live in `crates/ardia-state/src/commands.rs`, `crates/ardia-ui/src/keybindings.rs`, and `crates/ardia-app/src/app_commands.rs`.
-- **High-contention shared files**: re-read right before editing and keep edits small and additive in `app_commands.rs`, `control_protocol.rs`, `settings.rs`, `ArdiaCore.h`, `ardiacore_*.mm`, `ac_browser*.mm`, `commands.ts`, `App.tsx`, `theme.ts`.
+- **High-contention shared files**: re-read right before editing and keep edits small and additive in `crates/ardia-app/src/app_commands.rs`, `crates/ardia-app/src/control_protocol.rs`, `crates/ardia-state/src/settings.rs`, `crates/ardia-theme/src/tokens.rs`, `ArdiaCore.h`, `ardiacore_*.mm`, `ac_browser*.mm`.
 
 ## Product Design Decisions
 

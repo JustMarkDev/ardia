@@ -1302,6 +1302,97 @@ test("unknown thresholds and disabled or missing Clippy lints fail the wiring ch
   assert.deepEqual(unwiredClippyKeys(keys.map((key) => `${key} = 1`).join("\n"), manifest), keys);
 });
 
+const ratchetedClippyLints = ["too_many_arguments", "missing_safety_doc"];
+
+function clippySuppressionCounts(source, lints = ratchetedClippyLints) {
+  const code = maskLiterals(production(source));
+  const counts = Object.fromEntries(lints.map((lint) => [lint, 0]));
+  for (const match of code.matchAll(/#!?\[/g)) {
+    let depth = 0;
+    let at = match.index + match[0].length - 1;
+    for (; at < code.length; at++) {
+      if (code[at] === "[") depth++;
+      else if (code[at] === "]" && --depth === 0) break;
+    }
+    const body = code.slice(match.index + match[0].length, at);
+    for (const call of body.matchAll(/\b(?:allow|expect)\s*\(/g)) {
+      const list = expressionAt(body, call.index + call[0].length - 1);
+      for (const lint of lints) {
+        counts[lint] += list.match(new RegExp(String.raw`\bclippy\s*::\s*${lint}\b`, "g"))?.length ?? 0;
+      }
+    }
+  }
+  return counts;
+}
+
+function checkClippySuppressions(paths, ceilings, source = read) {
+  const testRoots = [];
+  const candidates = [];
+  for (const path of paths) {
+    if (/^crates\/ardia-mobile(?:[-/]|$)/.test(path)) continue;
+    if (/\/(?:tests|race_lab|fixtures)\/|[/_]tests?\.rs$/.test(path)) continue;
+    const text = source(path);
+    if (/^\s*#!\[cfg\(test\)\]/.test(text)) continue;
+    const uncommented = withoutComments(text);
+    testRoots.push(...outOfLineTestRoots(path, uncommented, maskLiterals(uncommented)));
+    candidates.push({ path, text });
+  }
+  const violations = [];
+  for (const { path, text } of candidates) {
+    if (testRoots.some((root) => path === `${root}.rs` || path.startsWith(`${root}/`))) continue;
+    const counts = clippySuppressionCounts(text);
+    for (const lint of ratchetedClippyLints) {
+      const allowed = ceilings[lint]?.[path] ?? 0;
+      if (counts[lint] > allowed) {
+        violations.push(`${path} clippy::${lint} ${counts[lint]} exceeds ${allowed}`);
+      }
+    }
+  }
+  assert.deepEqual(
+    violations,
+    [],
+    "refactor long parameter lists into typed structs instead of adding clippy::too_many_arguments or clippy::missing_safety_doc suppressions",
+  );
+}
+
+test("desktop crates never add clippy::too_many_arguments or clippy::missing_safety_doc suppressions", () => {
+  const paths = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "crates/*.rs"], { cwd: root, encoding: "utf8" })
+    .split("\0").filter(Boolean).sort();
+  checkClippySuppressions(paths, baseline.clippySuppressions);
+});
+
+test("the Clippy suppression ratchet rejects new allows, expects and cfg_attr suppressions while ignoring tests and literals", () => {
+  const path = "crates/demo/src/lib.rs";
+  const empty = { too_many_arguments: {}, missing_safety_doc: {} };
+  const check = (text, ceilings = empty) => checkClippySuppressions([path], ceilings, () => text);
+  check("fn clean(a: i32) {}\n");
+  check('const S: &str = "#[allow(clippy::too_many_arguments)]";\n#[cfg(test)]\nmod tests {\n    #[allow(clippy::too_many_arguments)]\n    fn t() {}\n}\n');
+  checkClippySuppressions(
+    [path, "crates/demo/src/suite.rs"],
+    empty,
+    (file) => file === path ? "#[cfg(test)]\nmod suite;\n" : "#[allow(clippy::too_many_arguments)]\nfn t() {}\n",
+  );
+  checkClippySuppressions(
+    ["crates/ardia-mobile/src/lib.rs"],
+    empty,
+    () => "#[allow(clippy::too_many_arguments)]\nfn m() {}\n",
+  );
+  assert.throws(() => check("#[allow(clippy::too_many_arguments)]\nfn f() {}\n"), /clippy::too_many_arguments 1 exceeds 0/);
+  assert.throws(() => check("#[expect(clippy::too_many_arguments)]\nfn f() {}\n"), /clippy::too_many_arguments 1 exceeds 0/);
+  assert.throws(
+    () => check('#[cfg_attr(target_os = "macos", allow(dead_code, clippy::too_many_arguments))]\nfn f() {}\n'),
+    /clippy::too_many_arguments 1 exceeds 0/,
+  );
+  assert.throws(() => check("#![allow(non_snake_case, clippy::missing_safety_doc)]\n"), /clippy::missing_safety_doc 1 exceeds 0/);
+  const capped = { too_many_arguments: { [path]: 1 }, missing_safety_doc: {} };
+  check("#[allow(clippy::too_many_arguments)]\nfn f() {}\n", capped);
+  check("fn f() {}\n", capped);
+  assert.throws(
+    () => check("#[allow(clippy::too_many_arguments)]\nfn a() {}\n#[allow(clippy::too_many_arguments)]\nfn b() {}\n", capped),
+    /clippy::too_many_arguments 2 exceeds 1/,
+  );
+});
+
 const tracked = (...paths) => execFileSync("git", ["ls-files", "-z", "--", ...paths], { cwd: root, encoding: "utf8", maxBuffer: 1 << 30 }).split("\0").filter(Boolean);
 const wholesaleDeadCode = (text) => /#!\[\s*(?:allow|expect|cfg_attr\s*\([^\]]*?\b(?:allow|expect))\s*\([^)\]]*\bdead_code\b/.test(withoutComments(text));
 const publicItem = /^[ \t]*pub(?:\((?:crate|super)\))?\s+(?:(?:const|async|unsafe)\s+)*(?:fn|struct|enum|const|static|type|trait)\s+([A-Za-z_]\w*)/gm;

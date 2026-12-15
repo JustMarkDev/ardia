@@ -118,11 +118,51 @@ base::FilePath ProfilePath(const ProfileName& name) {
 void WithProfile(std::string_view name,
                  base::OnceCallback<void(Profile*)> callback,
                  std::string_view empty_original) {
+  ResolveProfile(name, true, std::move(callback), empty_original);
+}
+
+void ResolveProfile(std::string_view name,
+                    bool create_otr_if_needed,
+                    base::OnceCallback<void(Profile*)> callback,
+                    std::string_view empty_original) {
   const std::string normalized = NormalizedName(name, empty_original);
   PrivateSessions::Get();
-  ardia::desktop::WithDesktopProfile(
-      normalized, std::move(callback),
+  ardia::desktop::ResolveDesktopProfile(
+      normalized, create_otr_if_needed, std::move(callback),
       base::BindRepeating(&ProfileDirectory), std::string(name));
+}
+
+Profile* FindLoadedProfile(std::string_view name,
+                           std::string_view empty_original) {
+  ProfileManager* manager =
+      g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager) {
+    return nullptr;
+  }
+  const std::string normalized = NormalizedName(name, empty_original);
+  const std::optional<ardia::desktop::ParsedDesktopProfile> parsed =
+      ardia::desktop::ParseDesktopProfile(
+          normalized, base::BindRepeating(&ProfileDirectory));
+  if (!parsed) {
+    return nullptr;
+  }
+  const base::FilePath path =
+      ardia::desktop::DesktopProfilePath(manager, *parsed);
+  Profile* loaded = manager->GetProfileByPath(path);
+  if (!loaded || loaded->ShutdownStarted()) {
+    return nullptr;
+  }
+  if (!parsed->off_the_record) {
+    return loaded;
+  }
+  if (PrivateSessions::Get()->IsReleased(name)) {
+    return nullptr;
+  }
+  Profile* otr = loaded->GetPrimaryOTRProfile(false);
+  if (!otr || otr->ShutdownStarted() || PrivateSessions::Get()->IsEnding(otr)) {
+    return nullptr;
+  }
+  return otr;
 }
 
 std::string NameOfProfile(Profile* profile) {

@@ -51,7 +51,7 @@ fn grouping_rows_picked_across_a_nested_group_nests_the_new_group(cx: &mut TestA
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     click(&mut visual, &b, Modifiers::none());
     click(&mut visual, &c, crate::keybindings::primary_modifiers());
-    browser.keys(cx, "ctrl-cmd-n");
+    browser.run(cx, "newGroupWithTabs");
     browser.redraw(cx);
     browser.settle_rows(cx);
     let state = browser.state();

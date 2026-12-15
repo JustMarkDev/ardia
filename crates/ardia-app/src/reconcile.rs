@@ -903,6 +903,7 @@ impl AppCoordinator {
         {
             log::warn!("{tab}'s old page didn't close: {problem}");
         }
+        self.schedule_memory_trim();
     }
 
     fn refresh_profile_bindings(&self, state: &BrowserState) {
@@ -2012,6 +2013,7 @@ impl AppCoordinator {
                 #[cfg(target_os = "macos")]
                 self.fetch_extensions(profile);
                 self.push_memory_saver();
+                self.wake_lifecycle();
                 return Some(id);
             }
             self.note_profile_reopening(&wanted);
@@ -2232,6 +2234,7 @@ impl AppCoordinator {
                 if !profile.is_incognito() {
                     self.fetch_extensions(profile);
                 }
+                self.wake_lifecycle();
                 if !profile.is_incognito() {
                     self.push_memory_saver();
                 }

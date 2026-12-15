@@ -75,6 +75,7 @@ pub fn handles_command(id: &str) -> bool {
             | "zoomReset"
             | "nextProfile"
             | "previousProfile"
+            | "searchWithLittleArdia"
     ) || id.starts_with("switchProfile:")
         || runs_in_the_app(id)
         || ardia_state::commands::Command::parse_id(id).is_some_and(|(command, arg)| {
@@ -432,14 +433,10 @@ impl LittleArdiaWindowView {
         if !self.panel.take_page_url_copied() {
             return;
         }
-        let state = self.host.store().snapshot();
-        if let Some(hint) =
-            crate::popovers::toast::copy_url_hint(&state, crate::sidebar::motion_clock::now_ms())
-        {
-            ardia_telemetry::counts::count("copy_url_shortcut_hints");
+        if let Some(toast) = crate::popovers::copy_url_feedback::after_copy(&*self.host) {
             self.host.dispatch(Action::PushToast {
                 window: self.window_id.clone(),
-                toast: hint,
+                toast,
             });
         }
     }
@@ -822,7 +819,9 @@ impl LittleArdiaWindowView {
             }
             "littleArdia:copyLink" => self.copy_link(cx),
             "littleArdia:profileMenu" => {}
-            "std:undo:" | "std:redo:" => self.host.run_app_command(self.window_id.clone(), id),
+            "std:undo:" | "std:redo:" | "searchWithLittleArdia" => {
+                self.host.run_app_command(self.window_id.clone(), id)
+            }
             "copyUrl" => {
                 if let Some(toast) = self.panel.copy_highlighted_url(cx) {
                     ardia_telemetry::counts::count("little_ardia_url_copies");

@@ -2,6 +2,7 @@ use crate::host::ProfileFlagKind as Flag;
 use crate::host::UtilityWindowKind;
 use crate::primitives::icons::Icon;
 use ardia_state::settings::{OnLaunch, Settings};
+use ardia_state::shortcuts::{Platform, key_text};
 #[cfg(test)]
 use std::collections::HashSet;
 
@@ -414,8 +415,8 @@ impl Row {
     }
 }
 
+use super::platform_rows::{ADDRESS_BAR_ACTION, AUTO_UPDATE_EXPLAINS, MIDDLE_CLICK_AUTOSCROLL};
 pub use super::platform_rows::{APP_ICON_PLACES, AUTO_UPDATE_TITLE};
-use super::platform_rows::{AUTO_UPDATE_EXPLAINS, MIDDLE_CLICK_AUTOSCROLL};
 
 const fn row(
     id: &'static str,
@@ -672,17 +673,17 @@ pub const MEMORY_SAVER: &[(&str, &str, &str)] = &[
     (
         "moderate",
         "Moderate",
-        "Sleeps tabs slowly. Profiles load on open.",
+        "Sleeps tabs slowly and unloads idle profiles after 1h.",
     ),
     (
         "balanced",
         "Balanced (recommended)",
-        "Sleeps idle tabs automatically. Profiles load on open.",
+        "Sleeps idle tabs automatically and unloads idle profiles after 15m.",
     ),
     (
         "maximum",
         "Maximum",
-        "Sleeps tabs aggressively and unloads idle profiles after 15m.",
+        "Sleeps tabs aggressively and unloads idle profiles after 5m.",
     ),
 ];
 pub const BATTERY_SAVER: &[(&str, &str, &str)] = &[
@@ -1066,8 +1067,11 @@ pub const ROWS: &[Row] = &[
     row("appearance.addressBarButtons", Appearance, "Toolbar", "Address bar buttons", Popup("addressBarButtons", ADDRESS_BAR_BUTTONS))
         .explains("Show on hover hides them until you point at the address bar.")
         .keys("hover always show always visible site controls split view bookmark copy url buttons icons extensions pinned extensions clean arc url bar location bar"),
+    row("appearance.addressBarAction", Appearance, "Toolbar", "Address bar quick action", Popup("addressBarAction", ADDRESS_BAR_ACTION))
+        .explains("The button at the end of the address bar.")
+        .keys("address bar quick action customize address bar address bar button page action bookmark copy url share find on page find in page star copy link pick choose picker arc url bar location bar"),
     row("appearance.minimalismMode", Appearance, "Toolbar", "Minimalism mode", Toggle("minimalismMode"))
-        .explains("Just tabs and the page, no toolbar. ⌃⌘M toggles it.")
+        .explains("Just tabs and the page, no toolbar.")
         .keys("minimal minimalism minimalist clean compact zen simple distraction free no toolbar hide toolbar search browser quiet focus"),
     row("appearance.minimalismPinnedIcons", Appearance, "Toolbar", "Minimalism tiles", Popup("minimalismPinnedIcons", MINIMALISM_PINNED_ICONS))
         .explains("Letters or each site’s logo on Top Apps. With Letters, right-click a tile to change its letters.")
@@ -1300,26 +1304,31 @@ pub fn custom_new_tab_url(typed: &str) -> Option<String> {
     ardia_state::new_tab_home::home_address(typed)
 }
 
-pub fn keys_for(text: &str, platform: ardia_state::shortcuts::Platform) -> String {
+pub fn keys_for(text: &str, platform: Platform) -> String {
     if platform.is_mac() {
         return text.to_owned();
     }
     let text = text
         .replace("⌃Tab", "Ctrl+Tab")
+        .replace("⌃1–⌃9", "⌥1–⌥9")
         .replace("⌘Q", "Ctrl+Shift+Q");
-    ardia_state::shortcuts::key_text(&text, platform).into_owned()
+    key_text(&text, platform).into_owned()
 }
 
 pub fn shown_keys(text: &str) -> gpui::SharedString {
-    keys_for(
-        crate::i18n::tr(text),
-        ardia_state::shortcuts::Platform::current(),
-    )
-    .into()
+    keys_for(crate::i18n::tr(text), Platform::current()).into()
 }
 
 pub fn rows_for(pane: Pane) -> impl Iterator<Item = &'static Row> {
     ROWS.iter().filter(move |row| row.pane == pane)
+}
+
+pub fn address_bar_choice(settings: &Settings) -> (&'static str, &'static str) {
+    ADDRESS_BAR_ACTION
+        .iter()
+        .copied()
+        .find(|(value, _)| *value == settings.address_bar_action.key())
+        .unwrap_or(ADDRESS_BAR_ACTION[0])
 }
 
 pub fn toggle_title(key: &str) -> Option<&'static str> {
@@ -2180,7 +2189,7 @@ mod tests {
         );
         assert_eq!(
             keys_for(row("profiles.profiles").description, Windows),
-            "Pick one to edit it; drag to reorder. Win+1–Win+9 switch."
+            "Pick one to edit it; drag to reorder. Alt+1–Alt+9 switch."
         );
         assert_eq!(
             keys_for(row("advanced.commandScrollZoom").title, Linux),

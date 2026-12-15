@@ -98,7 +98,6 @@ impl Mix {
         (self.seed >> 11) as f64 / (1u64 << 53) as f64
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn pad(&mut self, freq: f64, from: f64, to: f64, attack: f64, release: f64, gain: f32) {
         let detune = 2f64.powf(4.0 / 1200.0);
         let mut phase = (self.random(), self.random());

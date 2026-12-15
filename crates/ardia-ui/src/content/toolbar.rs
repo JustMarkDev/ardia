@@ -603,51 +603,87 @@ fn popover_is(c: &Chrome, popover: &Popover) -> bool {
     c.window.chrome.popover.as_ref() == Some(popover)
 }
 
+pub struct PageAction {
+    pub toolbar_id: &'static str,
+    pub field_id: &'static str,
+    pub glyph: Icon,
+    pub tip: SharedString,
+    pub command: &'static str,
+}
+
+pub fn page_action(c: &Chrome, tab: &Tab) -> PageAction {
+    use ardia_state::settings::AddressBarAction;
+    let settings = &c.state.settings;
+    let on_site = || {
+        let target = c
+            .state
+            .shown_peek(c.window.id.as_str())
+            .filter(|_| c.is_active(&tab.id))
+            .and_then(|peek| c.state.tab(peek.tab_id.as_str()))
+            .map_or(tab, |page| page.as_ref());
+        crate::site::model::site_origin(&target.url).is_some()
+    };
+    let action = |toolbar_id: &'static str,
+                  field_id: &'static str,
+                  glyph: Icon,
+                  title: &str,
+                  command: &'static str| PageAction {
+        toolbar_id,
+        field_id,
+        glyph,
+        tip: crate::content::find_bar::with_shortcut(
+            title,
+            crate::keybindings::hint(c.state, command),
+        ),
+        command,
+    };
+    match settings.address_bar_action {
+        AddressBarAction::Bookmark if settings.show_bookmarks => {
+            let (glyph, title) = if crate::bookmarks_bar::tab_is_bookmarked(c.state, tab) {
+                (Icon::BookmarkFill, "Edit Bookmark")
+            } else {
+                (Icon::Bookmark, "Bookmark This Page")
+            };
+            action(
+                "url-bookmark",
+                "field-bookmark",
+                glyph,
+                title,
+                "bookmarkPage",
+            )
+        }
+        AddressBarAction::Share if cfg!(target_os = "macos") && on_site() => {
+            action("url-share", "field-share", Icon::Share, "Share…", "share")
+        }
+        AddressBarAction::FindOnPage if on_site() => action(
+            "url-find",
+            "field-find",
+            Icon::Search,
+            "Find on Page",
+            "findInPage",
+        ),
+        _ => action("url-copy", "field-copy", Icon::Link, "Copy URL", "copyUrl"),
+    }
+}
+
 fn page_button(bar: &Bar, tab: &Tab) -> AnyElement {
     let c = bar.c;
-    let on_this_tab = |command: &'static str| {
-        let activate = (!c.is_active(&tab.id)).then(|| {
-            Msg::Store(ardia_state::Action::ActivateTab {
-                tab: tab.id.clone(),
-            })
-        });
+    let action = page_action(c, tab);
+    let activate = (!c.is_active(&tab.id)).then(|| {
+        Msg::Store(ardia_state::Action::ActivateTab {
+            tab: tab.id.clone(),
+        })
+    });
+    bar.field(
+        action.toolbar_id,
+        action.glyph,
+        action.tip,
+        false,
         activate
             .into_iter()
-            .chain([Msg::command(command)])
-            .collect::<Vec<_>>()
-    };
-    if c.state.settings.show_bookmarks {
-        let bookmarked = crate::bookmarks_bar::tab_is_bookmarked(c.state, tab);
-        bar.field(
-            "url-bookmark",
-            if bookmarked {
-                Icon::BookmarkFill
-            } else {
-                Icon::Bookmark
-            },
-            crate::content::find_bar::with_shortcut(
-                if bookmarked {
-                    "Edit Bookmark"
-                } else {
-                    "Bookmark This Page"
-                },
-                crate::keybindings::hint(c.state, "bookmarkPage"),
-            ),
-            false,
-            on_this_tab("bookmarkPage"),
-        )
-    } else {
-        bar.field(
-            "url-copy",
-            Icon::Link,
-            crate::content::find_bar::with_shortcut(
-                "Copy URL",
-                crate::keybindings::hint(c.state, "copyUrl"),
-            ),
-            false,
-            on_this_tab("copyUrl"),
-        )
-    }
+            .chain([Msg::command(action.command)])
+            .collect(),
+    )
 }
 
 pub fn page_host_label(url: &str) -> String {

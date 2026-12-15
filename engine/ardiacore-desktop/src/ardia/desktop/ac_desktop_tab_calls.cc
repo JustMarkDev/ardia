@@ -17,6 +17,7 @@
 #include "base/json/json_writer.h"
 #include "base/location.h"
 #include "base/memory/weak_ptr.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
@@ -43,6 +44,7 @@
 #include "components/autofill/core/common/aliases.h"
 #include "components/autofill/core/common/unique_ids.h"
 #include "components/zoom/zoom_controller.h"
+#include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/page.h"
@@ -197,6 +199,51 @@ class DesktopFocusedField
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(DesktopFocusedField);
 
+std::string FrameIdOf(content::RenderFrameHost* frame) {
+  const content::GlobalRenderFrameHostId id = frame->GetGlobalId();
+  return base::StrCat({base::NumberToString(id.child_id.GetUnsafeValue()), ":",
+                       base::NumberToString(id.frame_routing_id)});
+}
+
+std::string RequestedFrameId(const base::DictValue& args) {
+  if (const std::string* frame = args.FindString("frame")) {
+    return *frame;
+  }
+  if (const std::string* frame_id = args.FindString("frameId")) {
+    return *frame_id;
+  }
+  return std::string();
+}
+
+}
+
+bool HasLiveDesktopFrame(content::WebContents* contents,
+                         const base::DictValue& args) {
+  content::RenderFrameHost* main =
+      contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!main) {
+    return false;
+  }
+  const std::string frame_id = RequestedFrameId(args);
+  if (frame_id.empty()) {
+    return main->IsRenderFrameLive();
+  }
+  content::RenderFrameHost* target = nullptr;
+  main->ForEachRenderFrameHost([&](content::RenderFrameHost* frame) {
+    if (!target && frame->GetPage().IsPrimary() &&
+        FrameIdOf(frame) == frame_id) {
+      target = frame;
+    }
+  });
+  return target && target->IsRenderFrameLive();
+}
+
+bool WakeDesktopTabIfSleeping(content::WebContents* contents) {
+  if (!contents || !contents->WasDiscarded()) {
+    return false;
+  }
+  contents->GetController().LoadIfNecessary();
+  return true;
 }
 
 void TrackDesktopAutofillFocus(content::WebContents* contents) {
@@ -222,14 +269,6 @@ bool ShowDesktopAutofillSuggestions(content::WebContents* contents,
                        kManualFallbackPasswords
                  : autofill::AutofillSuggestionTriggerSource::
                        kFormControlElementClicked);
-}
-
-bool WakeDesktopTabIfSleeping(content::WebContents* contents) {
-  if (!contents || !contents->WasDiscarded()) {
-    return false;
-  }
-  contents->GetController().LoadIfNecessary();
-  return true;
 }
 
 void EvaluateDesktopTabScript(
@@ -480,9 +519,15 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
     return true;
   }
   if (op == "setZoom") {
-    if (auto factor = args.FindDouble("zoom"); factor && *factor > 0.0) {
-      ardia::SetZoomInPage(contents, blink::ZoomFactorToZoomLevel(*factor));
+    std::optional<double> factor = args.FindDouble("factor");
+    if (!factor) {
+      factor = args.FindDouble("zoom");
     }
+    if (!factor || !std::isfinite(*factor) || *factor <= 0.0) {
+      ReplyDict(reply, ErrorDict("bad arguments"));
+      return true;
+    }
+    ardia::SetZoomInPage(contents, blink::ZoomFactorToZoomLevel(*factor));
     ReplyOk(reply);
     return true;
   }
@@ -509,8 +554,7 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
     return true;
   }
   if (op == "hasLiveFrame") {
-    content::RenderFrameHost* frame = contents->GetPrimaryMainFrame();
-    std::move(reply).Run(base::Value(frame && frame->IsRenderFrameLive()));
+    std::move(reply).Run(base::Value(HasLiveDesktopFrame(contents, args)));
     return true;
   }
   if (op == "discard" || op == "unloadKeepingHistory") {

@@ -1,5 +1,5 @@
-#ifndef ARDIA_LINUX_AC_LINUX_APP_EXTENSION_VIEW_H_
-#define ARDIA_LINUX_AC_LINUX_APP_EXTENSION_VIEW_H_
+#ifndef ARDIA_DESKTOP_AC_DESKTOP_EXTENSION_VIEW_H_
+#define ARDIA_DESKTOP_AC_DESKTOP_EXTENSION_VIEW_H_
 
 #include <memory>
 #include <string>
@@ -18,6 +18,7 @@
 #include "extensions/browser/extension_registry_observer.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/native_ui_types.h"
+#include "ui/views/widget/widget.h"
 
 class Browser;
 class GURL;
@@ -29,36 +30,47 @@ class ExtensionViewHost;
 
 namespace views {
 class WebView;
-class Widget;
 class WidgetDelegate;
 }
 
-namespace ardiacore::linux_app {
+namespace ardia::desktop {
 
-enum class AppExtensionViewKind { kPopup, kSidePanel };
+enum class DesktopExtensionViewKind { kPopup, kSidePanel };
 
-class AppExtensionView : public extensions::ExtensionView,
-                         public content::WebContentsObserver,
-                         public BrowserCollectionObserver,
-                         public extensions::ExtensionRegistryObserver,
-                         public extensions::ExtensionHostRegistry::Observer,
-                         public ProfileObserver {
+struct DesktopExtensionViewOptions {
+  DesktopExtensionViewOptions();
+  DesktopExtensionViewOptions(DesktopExtensionViewOptions&&);
+  DesktopExtensionViewOptions& operator=(DesktopExtensionViewOptions&&);
+  ~DesktopExtensionViewOptions();
+
+  base::OnceCallback<void(views::Widget::InitParams*)> configure_params;
+  base::OnceCallback<void(gfx::NativeWindow)> before_widget_close;
+};
+
+class DesktopExtensionView : public extensions::ExtensionView,
+                             public content::WebContentsObserver,
+                             public BrowserCollectionObserver,
+                             public extensions::ExtensionRegistryObserver,
+                             public extensions::ExtensionHostRegistry::Observer,
+                             public ProfileObserver {
  public:
   using Resized = base::RepeatingCallback<void(const gfx::Size&)>;
 
-  static std::unique_ptr<AppExtensionView> Open(Browser* browser,
-                                                const GURL& url,
-                                                AppExtensionViewKind kind,
-                                                const char* wayland_app_id,
-                                                Resized resized,
-                                                base::OnceClosure closed);
+  static std::unique_ptr<DesktopExtensionView> Open(
+      Browser* browser,
+      const GURL& url,
+      DesktopExtensionViewKind kind,
+      Resized resized,
+      base::OnceClosure closed,
+      DesktopExtensionViewOptions options = {});
 
-  AppExtensionView(const AppExtensionView&) = delete;
-  AppExtensionView& operator=(const AppExtensionView&) = delete;
-  ~AppExtensionView() override;
+  DesktopExtensionView(const DesktopExtensionView&) = delete;
+  DesktopExtensionView& operator=(const DesktopExtensionView&) = delete;
+  ~DesktopExtensionView() override;
 
   content::WebContents* contents() const;
   gfx::NativeWindow native_window() const;
+  views::Widget* widget() const;
   void ShowInactive();
 
   gfx::NativeView GetNativeView() override;
@@ -88,13 +100,16 @@ class AppExtensionView : public extensions::ExtensionView,
   void OnProfileWillBeDestroyed(Profile* profile) override;
 
  private:
-  AppExtensionView(std::unique_ptr<extensions::ExtensionViewHost> host,
-                   Browser* browser,
-                   AppExtensionViewKind kind,
-                   Resized resized,
-                   base::OnceClosure closed);
+  DesktopExtensionView(
+      std::unique_ptr<extensions::ExtensionViewHost> host,
+      Browser* browser,
+      DesktopExtensionViewKind kind,
+      Resized resized,
+      base::OnceClosure closed,
+      base::OnceCallback<void(gfx::NativeWindow)> before_widget_close);
 
-  void BuildWidget(const char* wayland_app_id);
+  void BuildWidget(
+      base::OnceCallback<void(views::Widget::InitParams*)> configure_params);
   void EnableAutoResize(content::RenderFrameHost* frame);
   void ClosedByChrome(extensions::ExtensionHost* host);
   void CloseSoon();
@@ -102,9 +117,10 @@ class AppExtensionView : public extensions::ExtensionView,
 
   std::unique_ptr<extensions::ExtensionViewHost> host_;
   raw_ptr<Browser> browser_;
-  const AppExtensionViewKind kind_;
+  const DesktopExtensionViewKind kind_;
   Resized resized_;
   base::OnceClosure closed_;
+  base::OnceCallback<void(gfx::NativeWindow)> before_widget_close_;
   gfx::Size preferred_size_;
   std::unique_ptr<views::WidgetDelegate> delegate_;
   std::unique_ptr<views::Widget> widget_;
@@ -118,7 +134,7 @@ class AppExtensionView : public extensions::ExtensionView,
                           extensions::ExtensionHostRegistry::Observer>
       hosts_observation_{this};
   base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
-  base::WeakPtrFactory<AppExtensionView> weak_factory_{this};
+  base::WeakPtrFactory<DesktopExtensionView> weak_factory_{this};
 };
 
 }

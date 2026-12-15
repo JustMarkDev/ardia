@@ -108,6 +108,7 @@
   "appearance.commandBarPlacement": ["cmd l", "command l", "ctrl l", "command bar", "command palette", "centred", "centered", "middle", "floating", "arc", "url bar", "location bar", "click", "click address", "click url"],
   "appearance.commandBarOnClick": ["click address", "click url", "centred on click", "command bar on click"],
   "appearance.addressBarButtons": ["hover", "always show", "always visible", "site controls", "split view", "bookmark", "copy url", "buttons", "icons", "extensions", "pinned extensions", "clean", "arc", "url bar", "location bar"],
+  "appearance.addressBarAction": ["address bar quick action", "quick action", "customize address bar", "address bar button", "page action", "bookmark", "star", "copy url", "copy link", "share", "find on page", "find in page", "pick", "choose", "picker", "arc", "url bar", "location bar"],
   "appearance.minimalismMode": ["minimal", "minimalism", "minimalist", "clean", "compact", "zen", "simple", "distraction free", "no toolbar", "hide toolbar", "search browser", "quiet", "focus"],
   "appearance.minimalismPinnedIcons": ["minimalism", "minimal", "letters", "letter", "initials", "logos", "logo", "site logos", "favicons", "favicon", "site icons", "icons", "top apps", "tiles"],
   "appearance.bookmarksBar": ["bookmarks bar", "favorites bar", "favourites bar", "toolbar", "hide bookmarks", "show bookmarks", "show bookmarks bar", "bookmark button", "star", "bookmarks menu", "copy url", "arc", "no bookmarks"],

@@ -219,6 +219,7 @@ fn take_off_screen(
         _ if engine.window_info(window).is_err() => return Err(refused(COULDNT)),
         _ => {
             let _ = engine.close(engine_tab);
+            c.schedule_memory_trim();
             return Err(refused(CLOSED_IT));
         }
     }

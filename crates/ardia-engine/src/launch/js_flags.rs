@@ -12,7 +12,7 @@ pub(super) fn merge(args: &mut Vec<String>) {
     });
     let mut flags = Vec::new();
     for (name, default) in [
-        ("memory-reducer-gc-count", "--memory-reducer-gc-count=1"),
+        ("memory-reducer-gc-count", "--memory-reducer-gc-count=2"),
         (
             "memory-reducer-for-small-heaps",
             "--no-memory-reducer-for-small-heaps",

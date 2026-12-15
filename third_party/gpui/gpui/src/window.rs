@@ -3750,15 +3750,9 @@ impl Window {
             }),
         );
         platform_window.on_hit_test_native_view({
-            let mut cx = cx.to_async();
+            let cx = cx.to_async();
             Box::new(move |position| {
-                // The platform can ask while this window is already being
-                // updated, in which case the event stays with GPUI.
-                handle
-                    .update(&mut cx, |_, window, _| {
-                        window.hit_test_native_view(position)
-                    })
-                    .ok()
+                cx.peek_window(handle, |window| window.hit_test_native_view(position))
                     .flatten()
             })
         });

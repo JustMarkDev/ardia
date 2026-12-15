@@ -155,6 +155,7 @@ pub struct Shell {
     windows_ran_out: bool,
     mode: ShellMode,
     utility: HashMap<UtilityWindowKind, AnyWindowHandle>,
+    little_search: Option<AnyWindowHandle>,
     menu_signature: Option<(u64, Option<ShortcutKey>)>,
     #[cfg(target_os = "macos")]
     menu_shortcuts: Option<(ShortcutKey, ardia_state::shortcuts::ShortcutMap)>,
@@ -180,6 +181,13 @@ mod downloads;
 mod menu;
 mod utility;
 
+pub(crate) const INPUT_WINDOWS: [&str; 4] = [
+    crate::synthetic_input::SETTINGS_WINDOW,
+    crate::synthetic_input::ONBOARDING_WINDOW,
+    crate::synthetic_input::RECORDING_PILL_WINDOW,
+    ardia_ui::little_search::WINDOW_ID,
+];
+
 pub use downloads::DownloadsQuestion;
 
 impl Shell {
@@ -190,6 +198,7 @@ impl Shell {
             windows_ran_out: false,
             mode,
             utility: HashMap::new(),
+            little_search: None,
             menu_signature: None,
             #[cfg(target_os = "macos")]
             menu_shortcuts: None,
@@ -493,7 +502,9 @@ impl Shell {
             }
             ShellEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             ShellEffect::SyntheticInput { window, steps } => {
-                let found = if window.as_str() == crate::synthetic_input::SETTINGS_WINDOW {
+                let found = if window.as_str() == ardia_ui::little_search::WINDOW_ID {
+                    self.little_search
+                } else if window.as_str() == crate::synthetic_input::SETTINGS_WINDOW {
                     cx.windows().into_iter().find(|handle| {
                         handle
                             .downcast::<ardia_ui::settings::SettingsWindowView>()
@@ -706,6 +717,7 @@ impl Shell {
                 }
             }
             ShellEffect::ArrangeInFront => crate::app_commands::arrange_in_front(cx),
+            ShellEffect::ToggleLittleSearch => self.toggle_little_search(cx),
             ShellEffect::ShowAbout => {
                 crate::app_commands::show_about_panel(self.coordinator.config().background)
             }
@@ -944,17 +956,6 @@ impl Shell {
         if let Some(kind) = self.onboarding_waits.take() {
             self.open_utility(kind, cx);
         }
-    }
-
-    fn focus_window(handle: AnyWindowHandle, cx: &mut App) {
-        let _ = handle.update(cx, |_, window, cx| {
-            restore_minimized(window);
-            #[cfg(target_os = "macos")]
-            cx.activate(true);
-            #[cfg(not(target_os = "macos"))]
-            let _ = cx;
-            window.activate_window();
-        });
     }
 
     fn present(

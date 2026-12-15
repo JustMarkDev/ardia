@@ -1713,7 +1713,6 @@ fn clock_text() -> String {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn present_interstitial(
     delegate: &PageDelegate,
     web: &WKWebView,

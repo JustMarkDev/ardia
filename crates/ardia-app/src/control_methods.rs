@@ -50,6 +50,7 @@ const AUTOMATION: &[(&str, Decision)] = &[
     ("newIncognitoWindow", Decision::Run),
     ("newLittleArdia", Decision::Run),
     ("toggleOpenLinksInLittleArdia", Decision::Run),
+    ("searchWithLittleArdia", Decision::NeedsPerson),
     ("reopenClosedTab", Decision::Run),
     ("reopenClosedWindow", Decision::Run),
     ("restoreClosed", Decision::NeedsArgument),
@@ -116,6 +117,7 @@ const AUTOMATION: &[(&str, Decision)] = &[
     ("addFolderToSidebar", Decision::NeedsArgument),
     ("restoreArcFolders", Decision::NeedsArgument),
     ("toggleMute", Decision::Run),
+    ("playbackSpeed", Decision::Run),
     ("togglePageEngine", Decision::ChangesEngine),
     ("toggleReader", Decision::Run),
     ("toggleAdaptiveDarkMode", Decision::Run),
@@ -184,10 +186,7 @@ const TAB_COMMANDS: &[&str] = &[
 ];
 
 pub fn catalog_command(id: &str) -> Option<Command> {
-    if id.starts_with("std:") {
-        return None;
-    }
-    Command::from_key(id)
+    Command::from_key(id).filter(|_| !id.starts_with("std:"))
 }
 
 pub fn decision(command: Command) -> Decision {
@@ -312,6 +311,10 @@ pub struct RunPlan {
     pub tab: Option<TabId>,
 }
 
+fn shown_id(id: &Value) -> String {
+    id.as_str().map_or_else(|| id.to_string(), str::to_owned)
+}
+
 pub fn plan_run(state: &BrowserState, params: &Value) -> Result<RunPlan, ControlError> {
     if let Some(problem) = params_problem("run", params, &["command", "arg", "window", "tab"]) {
         return Err(problem);
@@ -342,7 +345,7 @@ pub fn plan_run(state: &BrowserState, params: &Value) -> Result<RunPlan, Control
     };
     let window = params.get("window").filter(|v| !v.is_null());
     if let Some(tab) = params.get("tab").filter(|v| !v.is_null()) {
-        let shown = tab.as_str().map_or_else(|| tab.to_string(), str::to_owned);
+        let shown = shown_id(tab);
         let Some(tab) = tab.as_str().filter(|id| eligible_tab(state, id)) else {
             return Err(ControlError::new(
                 "no_window",
@@ -371,9 +374,7 @@ pub fn plan_run(state: &BrowserState, params: &Value) -> Result<RunPlan, Control
         if let Some(window) = window
             && window.as_str() != Some(window_id.as_str())
         {
-            let shown = window
-                .as_str()
-                .map_or_else(|| window.to_string(), str::to_owned);
+            let shown = shown_id(window);
             return Err(ControlError::new(
                 "no_window",
                 format!("Tab {tab} isn't in window {shown}."),
@@ -387,9 +388,7 @@ pub fn plan_run(state: &BrowserState, params: &Value) -> Result<RunPlan, Control
         });
     }
     if let Some(window) = window {
-        let shown = window
-            .as_str()
-            .map_or_else(|| window.to_string(), str::to_owned);
+        let shown = shown_id(window);
         let Some(id) = window
             .as_str()
             .filter(|id| eligible_kind(state, id).is_some())

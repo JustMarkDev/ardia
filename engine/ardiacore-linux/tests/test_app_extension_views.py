@@ -21,7 +21,7 @@ def top_body(source, signature):
 class AppExtensionViewTests(unittest.TestCase):
     def setUp(self):
         self.host = (LINUX / 'ac_linux_app_host.cc').read_text()
-        self.view = (LINUX / 'ac_linux_app_extension_view.cc').read_text()
+        self.view = (DESKTOP / 'ac_desktop_extension_view.cc').read_text()
         self.tab_calls = (DESKTOP / 'ac_desktop_tab_calls.cc').read_text()
         self.host_core = (DESKTOP / 'ac_desktop_host_core.cc').read_text()
 
@@ -69,18 +69,25 @@ class AppExtensionViewTests(unittest.TestCase):
         self.assertIn('op == "nativeView"', view_op)
         self.assertIn('WaylandSurfaceOfNative(native)', view_op)
         self.assertIn('X11WindowOfNative(native)', view_op)
+        self.assertIn('reply.SendValue(base::Value());', view_op)
+        self.assertNotIn('result.Set("handle", base::Value())', view_op)
+        self.assertIn('ardia::desktop::HasLiveDesktopFrame(hosted.view->contents(), args)', view_op)
+        tab_native_view = body(self.host, 'void NativeViewOp(')
+        self.assertIn('std::move(reply).Run(base::Value());', tab_native_view)
+        self.assertNotIn('result.Set("handle", base::Value())', tab_native_view)
 
     def test_the_view_is_a_normal_window_wayland_hosts_like_a_page(self):
         self.assertIn('views::Widget::InitParams::TYPE_WINDOW)', self.view)
         self.assertNotIn('TYPE_WINDOW_FRAMELESS', self.view)
-        self.assertIn('params.wayland_app_id = wayland_app_id', self.view)
         self.assertIn('views::NativeFrameView', self.view)
-        build = self.view[self.view.index('void AppExtensionView::BuildWidget('):]
+        build = self.view[self.view.index('void DesktopExtensionView::BuildWidget('):]
         build = build[:build.index('\n}\n')]
         self.assertNotIn('widget_->SetContentsView(', build)
         self.assertLess(build.index('delegate_->SetContentsView('), build.index('widget_->Init('))
+        self.assertIn('configure_params', build)
         finish = body(self.host, 'void FinishOpenExtensionView(')
-        self.assertIn('IsRunningOnWayland() ? kHostedPageWindowClass : nullptr', finish)
+        self.assertIn('params->wayland_app_id = kHostedPageWindowClass', finish)
+        self.assertIn('DetachWaylandNative(window)', finish)
         self.assertLess(finish.index('ParkX11PageWindow('), finish.index('view->ShowInactive()'))
         place = body(self.host, 'base::DictValue PlaceNativePage(')
         self.assertLess(place.index('ExtensionViewWithSurface('), place.index('HostedBrowserWithSurface('))
@@ -100,13 +107,13 @@ class AppExtensionViewTests(unittest.TestCase):
         self.assertIn('"preferredSize"', resized)
         for teardown in ('OnBrowserClosed', 'OnExtensionUnloaded', 'OnProfileWillBeDestroyed', 'OnShutdown',
                          'OnExtensionHostRegistryShutdown'):
-            method = self.view[self.view.index(f'void AppExtensionView::{teardown}('):]
+            method = self.view[self.view.index(f'void DesktopExtensionView::{teardown}('):]
             method = method[:method.index('\n}\n')]
             self.assertIn('CloseNow();', method, teardown)
         self.assertRegex(self.view, re.compile(r'ClosedByChrome\([^)]*\) \{\n  CloseSoon\(\);'))
-        destructor = self.view[self.view.index('AppExtensionView::~AppExtensionView('):]
+        destructor = self.view[self.view.index('DesktopExtensionView::~DesktopExtensionView('):]
         destructor = destructor[:destructor.index('\n}\n')]
-        self.assertLess(destructor.index('DetachWaylandNative('), destructor.index('widget_->CloseNow()'))
+        self.assertLess(destructor.index('before_widget_close_'), destructor.index('widget_->CloseNow()'))
 
 
 if __name__ == '__main__':

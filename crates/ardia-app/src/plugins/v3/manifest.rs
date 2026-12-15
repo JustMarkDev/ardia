@@ -3,8 +3,8 @@ use serde_json::{Map, Value};
 use ardia_state::docks::{DockEdge, valid_panel_id};
 use ardia_ui::chrome_slots::{Composition, MAX_PANEL_TITLE_BYTES, SlotId};
 
-pub use super::capabilities::Capabilities;
 use super::capabilities::read_capabilities;
+pub use super::capabilities::{Capabilities, Capability, CapabilitySet};
 use super::contributions::{self, Contributions};
 use super::program_decls::{self, TelemetryDisclosure};
 
@@ -135,7 +135,7 @@ impl ManifestV3 {
     }
 
     pub fn needs_ui_overrides(&self) -> bool {
-        self.capabilities.ui_overrides
+        self.capabilities.has(Capability::UiOverrides)
             || !self.contributions.themes.is_empty()
             || self
                 .slots
@@ -508,10 +508,10 @@ pub fn parse(text: &str) -> Result<ManifestV3, Vec<String>> {
         &id,
         &metadata,
         &contributions.programs,
-        capabilities.programs,
+        capabilities.has(Capability::Programs),
         &mut problems,
     );
-    if !contributions.extensions.is_empty() && !capabilities.extensions {
+    if !contributions.extensions.is_empty() && !capabilities.has(Capability::Extensions) {
         problems.push("contributes.extensions needs capabilities.extensions".into());
     }
     if (!contributions.scripts.is_empty() || !contributions.styles.is_empty())
@@ -520,22 +520,24 @@ pub fn parse(text: &str) -> Result<ManifestV3, Vec<String>> {
         problems
             .push("contributes.scripts and contributes.styles need capabilities.scripts".into());
     }
-    if !contributions.themes.is_empty() && !capabilities.ui_overrides {
+    if !contributions.themes.is_empty() && !capabilities.has(Capability::UiOverrides) {
         problems.push("contributes.themes needs capabilities.uiOverrides".into());
     }
-    if (!docks.is_empty() || !slots.is_empty()) && !capabilities.chrome {
+    if (!docks.is_empty() || !slots.is_empty()) && !capabilities.has(Capability::Chrome) {
         problems.push("contributes.docks and contributes.slots need capabilities.chrome".into());
     }
-    if !shortcuts.is_empty() && !capabilities.shortcuts {
+    if !shortcuts.is_empty() && !capabilities.has(Capability::Shortcuts) {
         problems.push("contributes.shortcuts needs capabilities.shortcuts".into());
     }
-    if slots.iter().any(|slot| slot.slot == SlotId::WindowRoot) && !capabilities.window_root {
+    if slots.iter().any(|slot| slot.slot == SlotId::WindowRoot)
+        && !capabilities.has(Capability::WindowRoot)
+    {
         problems.push("a window.root slot needs capabilities.windowRoot".into());
     }
     if slots
         .iter()
         .any(|slot| matches!(slot.mode, Composition::Wrap | Composition::Replace))
-        && !capabilities.ui_overrides
+        && !capabilities.has(Capability::UiOverrides)
     {
         problems.push("wrap and replace slots need capabilities.uiOverrides".into());
     }

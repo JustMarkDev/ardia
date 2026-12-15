@@ -6,6 +6,7 @@ string_enum!(Command {
     NewIncognitoWindow = "newIncognitoWindow",
     NewLittleArdia = "newLittleArdia",
     ToggleOpenLinksInLittleArdia = "toggleOpenLinksInLittleArdia",
+    SearchWithLittleArdia = "searchWithLittleArdia",
     ReopenClosedTab = "reopenClosedTab",
     ReopenClosedWindow = "reopenClosedWindow",
     RestoreClosed = "restoreClosed",
@@ -75,6 +76,7 @@ string_enum!(Command {
     AddFolderToSidebar = "addFolderToSidebar",
     RestoreArcFolders = "restoreArcFolders",
     ToggleMute = "toggleMute",
+    PlaybackSpeed = "playbackSpeed",
     TogglePageEngine = "togglePageEngine",
     ToggleReader = "toggleReader",
     ToggleAdaptiveDarkMode = "toggleAdaptiveDarkMode",
@@ -209,7 +211,7 @@ const fn spec(command: Command, title: &'static str) -> CommandSpec {
     }
 }
 
-const fn variant(arg: &'static str, title: &'static str) -> Variant {
+pub(crate) const fn variant(arg: &'static str, title: &'static str) -> Variant {
     Variant {
         arg,
         title,
@@ -408,6 +410,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         Command::ToggleOpenLinksInLittleArdia,
         "Open Links from Other Apps in Main Window",
     ),
+    spec(Command::SearchWithLittleArdia, "Search with Little Ardia"),
     spec(Command::ReopenClosedTab, "Reopen Closed Tab")
         .symbol("arrow.uturn.backward")
         .keys(&["⇧⌘T"])
@@ -633,6 +636,10 @@ pub const COMMANDS: &[CommandSpec] = &[
     spec(Command::ToggleMute, "Mute Tab")
         .symbol("speaker.slash")
         .page(),
+    spec(Command::PlaybackSpeed, "Playback Speed")
+        .symbol("gauge.with.needle")
+        .page()
+        .variants(crate::mute::PLAYBACK_SPEEDS),
     spec(Command::TogglePageEngine, "Open Page in WebKit"),
     spec(Command::ToggleReader, "Show Reader")
         .bar("Toggle Reading Mode")
@@ -819,6 +826,8 @@ pub const DESKTOP_KEYS: &[(&str, &[&str])] = &[
     ("moveSplitPaneRight", &["⌥⇧→"]),
     ("moveSplitPaneUp", &["⌥⇧↑"]),
     ("moveSplitPaneDown", &["⌥⇧↓"]),
+    ("moveTabDown", &["⇧⌘⇟"]),
+    ("moveTabUp", &["⇧⌘⇞"]),
     ("tabSwitcher:forward", &["⌘⇥"]),
     ("tabSwitcher:backward", &["⇧⌘⇥"]),
     ("std:quit:", &["⇧⌘Q"]),
@@ -848,7 +857,7 @@ impl Command {
             JavaScriptConsole | InspectElements | ViewSource | HideElement
         ) || matches!(
             self,
-            ToggleMute | CopyUrl | CopyUrlAsMarkdown | Cast | Share | Print
+            ToggleMute | PlaybackSpeed | CopyUrl | CopyUrlAsMarkdown | Cast | Share | Print
         ) || matches!(
             self,
             SavePage | InstallPageAsApp | OpenInApp | PrintWithSystemDialog

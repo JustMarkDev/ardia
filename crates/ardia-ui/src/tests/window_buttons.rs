@@ -1045,10 +1045,7 @@ fn linux_narrow_sidebar_keeps_update_and_downloads_inside_beside_three_left_butt
         add_download(&browser, cx);
         browser
             .host
-            .set_pending_update(Some(crate::host::PendingUpdate {
-                version: "0.2.51 Nightly 2".into(),
-                downloaded: true,
-            }));
+            .set_pending_update(Some(crate::host::PendingUpdate::ready("0.2.51 Nightly 2")));
         let _desktop = DesktopLayout::of(&[B::Close, B::Minimize, B::Maximize], &[]);
         browser.redraw(cx);
         let case = format!("160 pt {side} sidebar, close,minimize,maximize:");
@@ -1698,8 +1695,61 @@ fn linux_traffic_light_marks_center_in_settings_and_little_ardia(cx: &mut TestAp
     assert_centered_light_marks(little, cx, lights::LITTLE_ARDIA_CENTER, "Little Ardia");
 }
 
-fn check_mac_header(row: &Row<'_>, cx: &mut TestAppContext, arc: bool, right: bool, scale: f32) {
-    use ardia_theme::layout::lights;
+#[gpui::test]
+fn settings_search_rises_into_the_toolbar_row_only_where_no_window_buttons_sit(
+    cx: &mut TestAppContext,
+) {
+    let sharing = super::usage_sharing::sharing_on("settings-search-row");
+    let _linux = DrawnAsLinux::on();
+    let (_host, settings) = super::support::open_settings(cx);
+    let window: gpui::AnyWindowHandle = settings.into();
+    let place = |cx: &mut TestAppContext| {
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.run_until_parked();
+        let search = visual.debug_bounds("settings-search").expect("search");
+        let back = visual.debug_bounds("settings-back").expect("back");
+        (search, back)
+    };
+    let (search, _) = place(cx);
+    assert_eq!(caption_buttons_in(window, cx), 3);
+    assert!(search.top() >= gpui::px(crate::settings::TITLEBAR));
+
+    titled_by_desktop(window, cx, true);
+    assert_eq!(caption_buttons_in(window, cx), 0);
+    let (search, back) = place(cx);
+    assert_eq!(search.center().y, back.center().y);
+    let _ = sharing.taken();
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_click(search.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert!(!sharing.taken().contains_key("window_drags_native"));
+    assert!(
+        settings
+            .update(cx, |view, window, cx| view
+                .search
+                .read(cx)
+                .is_focused(window))
+            .expect("settings stays open")
+    );
+
+    draw_as(Some(Platform::Mac));
+    settings
+        .update(cx, |_, window, _| window.refresh())
+        .expect("settings stays open");
+    let (search, _) = place(cx);
+    assert!(search.top() >= gpui::px(crate::settings::TITLEBAR));
+}
+
+fn check_mac_header(
+    row: &Row<'_>,
+    cx: &mut TestAppContext,
+    arc: bool,
+    right: bool,
+    width: i32,
+    scale: f32,
+    show_sidebar_button: bool,
+) {
+    use ardia_theme::layout::{lights, sidebar};
     use gpui::{point, px};
 
     let header = row.at(cx, "sidebar-header");
@@ -1728,34 +1778,84 @@ fn check_mac_header(row: &Row<'_>, cx: &mut TestAppContext, arc: bool, right: bo
     );
     let end = origin.x + px(2. * LIGHT_PITCH + LIGHT);
     if arc {
-        row.left_to_right(
-            cx,
-            &[
-                "arc-sidebar-toggle",
-                "arc-back",
-                "arc-forward",
-                "arc-reload",
-            ],
-        );
-        let toggle = row.at(cx, "arc-sidebar-toggle");
         assert!(
-            toggle.left() >= end + px(3.) || toggle.top() >= origin.y + px(LIGHT + 3.),
-            "{} {toggle:?}",
+            (header.size.height - px(sidebar::HEADER * scale)).abs() < px(1.),
+            "{}: header grew past single row: {header:?}",
             row.case
         );
+        let address = row.at(cx, "arc-address");
         assert!(
-            row.at(cx, "arc-reload").right() <= header.right(),
-            "{}",
+            (address.top() - header.bottom()).abs() < px(1.),
+            "{}: address bar dropped below single header row: {address:?} {header:?}",
             row.case
         );
+        if show_sidebar_button {
+            row.at(cx, "arc-sidebar-toggle");
+        } else {
+            row.absent(cx, &["arc-sidebar-toggle"]);
+        }
+        let controls = [
+            "arc-sidebar-toggle",
+            "arc-back",
+            "arc-forward",
+            "arc-reload",
+        ];
+        let shown: Vec<&'static str> = controls
+            .into_iter()
+            .filter(|selector| row.browser.bounds(cx, selector).is_some())
+            .collect();
+        assert!(!shown.is_empty(), "{}: expected header controls", row.case);
+        if !show_sidebar_button || scale >= 1.0 {
+            assert!(
+                shown.contains(&"arc-reload"),
+                "{}: reload missing: {shown:?}",
+                row.case
+            );
+        }
+        if width == 220 && (scale - 1.0).abs() < 0.01 {
+            for selector in NAV {
+                assert!(
+                    shown.contains(&selector),
+                    "{}: {selector} missing at 220pt 1.0x: {shown:?}",
+                    row.case
+                );
+            }
+        }
+        let row_y = row.left_to_right(cx, &shown);
+        assert!(
+            (row_y - close.y).abs() < px(1.),
+            "{}: nav row {row_y:?} misaligned with traffic lights {close:?}",
+            row.case
+        );
+        for selector in &shown {
+            let bounds = row.at(cx, selector);
+            assert!(
+                bounds.left() >= end + px(3.),
+                "{}: {selector} {bounds:?} overlaps traffic lights end {end:?}",
+                row.case
+            );
+            assert!(
+                bounds.right() <= header.right(),
+                "{}: {selector} {bounds:?} overflows {header:?}",
+                row.case
+            );
+        }
     } else if in_toolbar {
         assert!(header.size.height < px(12.), "{}", row.case);
+        if show_sidebar_button {
+            assert!(
+                row.at(cx, "toolbar-sidebar").left() >= end + px(3.),
+                "{}",
+                row.case
+            );
+        } else {
+            row.absent(cx, &["toolbar-sidebar"]);
+        }
         assert!(
-            row.at(cx, "toolbar-sidebar").left() >= end + px(3.),
+            row.at(cx, "toolbar-back").left() >= end + px(3.),
             "{}",
             row.case
         );
-        assert!(row.at(cx, "toolbar-back").left() > end, "{}", row.case);
     }
 }
 
@@ -1776,26 +1876,33 @@ fn mac_window_buttons_clear_navigation_at_each_sidebar_width_and_scale(cx: &mut 
             ("left", "sidebar"),
             ("left", "toolbar"),
         ] {
-            for width in [160, 190, 224, 240, 400] {
-                for scale in [1.0, 0.9, 1.1, 0.8] {
-                    let patch = SettingsPatch::new()
-                        .set("sidebarSide", side)
-                        .set("addressBar", address)
-                        .set("sidebarWidth", width)
-                        .set("interfaceScale", scale);
-                    apply_settings_and_redraw(&browser, cx, patch);
-                    let row = Row {
-                        browser: &browser,
-                        case: format!("{side} {address} {width} {scale} floating={floating}"),
-                    };
-                    assert_eq!(browser.state().settings.interface_scale, scale);
-                    check_mac_header(
-                        &row,
-                        cx,
-                        address == "sidebar",
-                        side == "right",
-                        scale as f32,
-                    );
+            for show_sidebar_button in [true, false] {
+                for width in [160, 190, 220, 224, 240, 400] {
+                    for scale in [1.0, 0.9, 1.1, 0.8] {
+                        let patch = SettingsPatch::new()
+                            .set("sidebarSide", side)
+                            .set("addressBar", address)
+                            .set("sidebarWidth", width)
+                            .set("interfaceScale", scale)
+                            .set("showSidebarButton", show_sidebar_button);
+                        apply_settings_and_redraw(&browser, cx, patch);
+                        let row = Row {
+                            browser: &browser,
+                            case: format!(
+                                "{side} {address} {width} {scale} floating={floating} toggle={show_sidebar_button}"
+                            ),
+                        };
+                        assert_eq!(browser.state().settings.interface_scale, scale);
+                        check_mac_header(
+                            &row,
+                            cx,
+                            address == "sidebar",
+                            side == "right",
+                            width,
+                            scale as f32,
+                            show_sidebar_button,
+                        );
+                    }
                 }
             }
         }

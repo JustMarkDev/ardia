@@ -1,7 +1,14 @@
+use crate::commands::{Variant, variant};
 use crate::omnibox::url::host_of;
 use crate::state::BrowserState;
 use crate::tabs::Tab;
 use crate::{Action, TabId};
+
+pub(crate) const PLAYBACK_SPEEDS: &[Variant] = &[
+    variant("faster", "Speed Up Playback"),
+    variant("slower", "Slow Down Playback"),
+    variant("normal", "Normal Playback Speed"),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MuteState {

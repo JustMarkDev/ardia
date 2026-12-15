@@ -13,6 +13,7 @@ pub mod import;
 pub mod keybindings;
 pub mod launch_frames;
 pub mod little_ardia;
+pub mod little_search;
 pub mod live;
 pub mod look;
 pub mod media;
@@ -41,6 +42,7 @@ pub mod swipe_pager;
 pub mod switch_tab;
 pub mod sync_api;
 pub mod theme_editor;
+pub mod updater_types;
 pub mod window;
 
 #[cfg(test)]

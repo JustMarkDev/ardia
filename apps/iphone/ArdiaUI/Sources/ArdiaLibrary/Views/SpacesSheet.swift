@@ -185,7 +185,10 @@ struct SpacePageView: View {
   @Environment(AppModel.self) private var app
   @Environment(LibraryStore.self) private var store
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @ScaledMetric(relativeTo: .body) private var icon: CGFloat = FaviconSize.row
   @State private var expanded: Set<String> = []
+  @State private var open: Set<String> = []
 
   var body: some View {
     ScrollView {
@@ -194,19 +197,24 @@ struct SpacePageView: View {
           ContentUnavailableView("Empty Space", systemImage: "square.dashed")
             .frame(minHeight: 200)
         }
-        if !space.pinned.isEmpty {
-          SpacesSection(title: "Pinned", symbol: "pin", links: space.pinned, row: row)
+        let pinned = space.pinnedRows(open: open)
+        if !pinned.isEmpty {
+          SpacesSection(title: "Pinned", symbol: "pin", items: pinned, row: treeRow)
         }
         ForEach(space.folders) { folder in
-          SpacesSection(title: folder.title, symbol: "folder", links: folder.links, row: row)
+          SpacesSection(title: folder.title, symbol: "folder", items: folder.links) { row($0) }
+        }
+        let bookmarks = space.bookmarkRows(open: open)
+        if !bookmarks.isEmpty {
+          SpacesSection(title: "Bookmarks", symbol: "book", items: bookmarks, row: treeRow)
         }
         ForEach(space.devices) { device in
           if !device.links.isEmpty {
             SpacesSection(
               title: device.name,
               symbol: device.kind.systemImage,
-              links: device.shown(expanded: expanded.contains(device.id)),
-              row: row
+              items: device.shown(expanded: expanded.contains(device.id)),
+              row: { row($0) }
             ) {
               if device.needsShowAll, !expanded.contains(device.id) {
                 Button("Show All \(device.links.count)") {
@@ -228,33 +236,75 @@ struct SpacePageView: View {
     .scrollEdgeEffectStyle(.soft, for: .bottom)
   }
 
-  private func row(_ link: SpaceLink) -> some View {
+  private func indent(_ depth: Int) -> CGFloat {
+    CGFloat(min(depth, 6)) * Spacing.medium
+  }
+
+  private func row(_ link: SpaceLink, depth: Int = 0) -> some View {
     Button {
       store.open(link.url, app: app)
     } label: {
       LinkRow(title: link.displayTitle, url: link.url, image: SiteIconImages.image(for: link.url, dark: scheme == .dark)) { Text(link.host) }
+        .padding(.leading, indent(depth))
         .padding(.horizontal, Spacing.page)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
     .buttonStyle(.ardiaRow)
     .linkMenu(title: link.displayTitle, url: link.url, host: link.host)
   }
+
+  @ViewBuilder
+  private func treeRow(_ item: SpaceTreeRow) -> some View {
+    if let link = item.node.link {
+      row(link, depth: item.depth)
+    } else {
+      Button {
+        withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) {
+          if open.contains(item.id) { open.remove(item.id) } else { open.insert(item.id) }
+        }
+      } label: {
+        HStack(spacing: Spacing.small) {
+          Image(systemName: item.isOpen ? "folder.fill" : "folder")
+            .foregroundStyle(.secondary)
+            .frame(width: min(icon, 40))
+          Text(item.node.displayTitle)
+            .font(.body)
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+          Image(systemName: "chevron.right")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .rotationEffect(.degrees(item.isOpen ? 90 : 0))
+            .accessibilityHidden(true)
+        }
+        .padding(.leading, indent(item.depth))
+        .padding(.horizontal, Spacing.page)
+        .frame(maxWidth: .infinity, minHeight: HitTarget.minimum, alignment: .leading)
+        .contentShape(.rect)
+      }
+      .buttonStyle(.ardiaRow)
+      .accessibilityLabel(Text(item.node.displayTitle))
+      .accessibilityValue(Text(item.isOpen ? "Expanded" : "Collapsed"))
+      .accessibilityHint(Text(item.isOpen ? "Hides the folder’s items." : "Shows the folder’s items."))
+    }
+  }
 }
 
-struct SpacesSection<Row: View, Footer: View>: View {
+struct SpacesSection<Item: Identifiable, Row: View, Footer: View>: View {
   let title: String
   let symbol: String
-  let links: [SpaceLink]
-  let row: (SpaceLink) -> Row
+  let items: [Item]
+  let row: (Item) -> Row
   @ViewBuilder let footer: Footer
 
   @Environment(\.dynamicTypeSize) private var typeSize
   @ScaledMetric(relativeTo: .body) private var icon: CGFloat = FaviconSize.row
 
-  init(title: String, symbol: String, links: [SpaceLink], row: @escaping (SpaceLink) -> Row, @ViewBuilder footer: () -> Footer) {
+  init(title: String, symbol: String, items: [Item], row: @escaping (Item) -> Row, @ViewBuilder footer: () -> Footer) {
     self.title = title
     self.symbol = symbol
-    self.links = links
+    self.items = items
     self.row = row
     self.footer = footer()
   }
@@ -269,9 +319,9 @@ struct SpacesSection<Row: View, Footer: View>: View {
         .padding(.leading, Spacing.hairline)
         .accessibilityAddTraits(.isHeader)
       VStack(alignment: .leading, spacing: 0) {
-        ForEach(links.enumerated(), id: \.element.id) { index, link in
+        ForEach(items.enumerated(), id: \.element.id) { index, item in
           if index > 0 { separator }
-          row(link)
+          row(item)
         }
         footer
       }
@@ -293,8 +343,8 @@ struct SpacesSection<Row: View, Footer: View>: View {
 }
 
 extension SpacesSection where Footer == EmptyView {
-  init(title: String, symbol: String, links: [SpaceLink], row: @escaping (SpaceLink) -> Row) {
-    self.init(title: title, symbol: symbol, links: links, row: row) { EmptyView() }
+  init(title: String, symbol: String, items: [Item], row: @escaping (Item) -> Row) {
+    self.init(title: title, symbol: symbol, items: items, row: row) { EmptyView() }
   }
 }
 #endif

@@ -246,6 +246,11 @@ pub fn tab_extras(
     };
     extras::TabExtras {
         pip_open: c.host.media_pip_open(&tab.id),
+        playback_rate: c
+            .host
+            .media_session(&tab.id)
+            .as_ref()
+            .and_then(crate::media::speed::shown_rate),
         page_unread: ardia_state::unread::page_unread(tab).is_some(),
         calendar,
     }

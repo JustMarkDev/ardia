@@ -556,21 +556,17 @@ fn unit_interruptibility_of_group_box_selected_pill_scroll_edge_profile_pager_pl
     assert!(box_next < box_after);
     crate::sidebar::motion_clock::run_freely();
 
-    let mut player = crate::media::sidebar_player::Motion::default();
-    player.set_trailing_hovered(true);
-    player.step(false, t0);
-    player.set_trailing_hovered(false);
-    player.step(false, ms(10));
-    let pin_mid = player.pin(ms(60));
-    assert!(pin_mid > 0.1 && pin_mid < 0.9, "{pin_mid}");
-    player.set_trailing_hovered(true);
-    player.step(false, ms(60));
-    let pin_after = player.pin(ms(60));
+    let mut reveal = crate::media::compact::Fade::default();
+    reveal.aim(1.0, crate::media::compact::REVEAL_MS, t0);
+    let reveal_mid = reveal.value(ms(60));
+    assert!(reveal_mid > 0.1 && reveal_mid < 0.9, "{reveal_mid}");
+    reveal.aim(0.0, crate::media::compact::CONCEAL_MS, ms(60));
+    let reveal_after = reveal.value(ms(60));
     assert!(
-        (pin_after - pin_mid).abs() < 1e-3,
-        "sidebar_player pin reversal jumped: {pin_mid} -> {pin_after}"
+        (reveal_after - reveal_mid).abs() < 1e-3,
+        "media card reveal reversal jumped: {reveal_mid} -> {reveal_after}"
     );
-    assert!(player.pin(ms(90)) > pin_after);
+    assert!(reveal.value(ms(90)) < reveal_after);
 
     let tab = TabId::from("tab-1");
     let tr = PillTransition::enter_fresh(Side::Below, tab, t0, false);

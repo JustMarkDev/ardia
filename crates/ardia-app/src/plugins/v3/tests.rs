@@ -1674,13 +1674,13 @@ fn bundled_extension_permissions_are_reviewed_and_page_access_is_revocable() {
         "approved": "old-hash", "enabled": true
     }))
     .unwrap();
-    assert!(legacy.scripts);
+    assert!(legacy.has(super::grants::Grant::Scripts));
     let revoked: super::grants::Grants = serde_json::from_value(json!({
         "approved": "old-hash", "enabled": true, "scripts": false
     }))
     .unwrap();
-    assert!(!revoked.scripts);
-    assert!(!super::grants::Grants::default().scripts);
+    assert!(!revoked.has(super::grants::Grant::Scripts));
+    assert!(!super::grants::Grants::default().has(super::grants::Grant::Scripts));
     #[cfg(unix)]
     {
         let root = tempfile::tempdir().unwrap();

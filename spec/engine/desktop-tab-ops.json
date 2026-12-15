@@ -1,0 +1,1481 @@
+{
+  "version": 1,
+  "knownWireMismatches": {},
+  "ops": {
+    "actionStates": {
+      "rustSource": "crates/ardia-engine/src/desktop.rs:extension_action_states",
+      "wireOp": "actionStates",
+      "desktop": {
+        "verb": "tab.op",
+        "fallbackVerb": "tab.call",
+        "wireOp": "actionStates",
+        "payloadKeys": [
+          "ids"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "actionStates",
+        "payloadKeys": [
+          "ids"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "askBeforeLeaving": {
+      "rustSource": "crates/ardia-engine/src/desktop_ops.rs:ask_before_leaving_op",
+      "wireOp": "askBeforeLeaving",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "askBeforeLeaving",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "tabAsync",
+        "wireOp": "askBeforeLeaving",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "tracked",
+        "windows": "tracked"
+      }
+    },
+    "autofillPrompt": {
+      "rustSource": "crates/ardia-engine/src/desktop.rs:autofill_prompt",
+      "wireOp": "autofillPrompt",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "autofillPrompt",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "autofillPrompt",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "tracked",
+        "windows": "tracked"
+      }
+    },
+    "callFrame": {
+      "rustSource": "TabCommand::CallFrame",
+      "wireOp": "callFrame",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "callFrame",
+        "payloadKeys": [
+          "frame",
+          "json",
+          "kind"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "callFrame",
+        "payloadKeys": [
+          "frame",
+          "json",
+          "kind"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "tracked",
+        "windows": "tracked"
+      }
+    },
+    "callPage": {
+      "rustSource": "TabCommand::CallPage",
+      "wireOp": "callPage",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "callPage",
+        "payloadKeys": [
+          "json",
+          "kind"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "callPage",
+        "payloadKeys": [
+          "json",
+          "kind"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "tracked",
+        "windows": "tracked"
+      }
+    },
+    "close": {
+      "rustSource": "TabCommand::Close",
+      "wireOp": "close",
+      "desktop": {
+        "verb": "tab.close",
+        "wireOp": null,
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "close",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "closeDevTools": {
+      "rustSource": "TabCommand::CloseDevTools",
+      "wireOp": "closeDevTools",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "closeDevTools",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "closeDevTools",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "closeNow": {
+      "rustSource": "TabCommand::CloseNow",
+      "wireOp": "closeNow",
+      "desktop": {
+        "verb": "tab.close",
+        "wireOp": null,
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "closeNow",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "coverPage": {
+      "rustSource": "crates/ardia-engine/src/wire_engine.rs:cover_page",
+      "wireOp": "coverPage",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "coverPage",
+        "payloadKeys": [
+          "keepShape"
+        ]
+      },
+      "macos": {
+        "dispatch": "tabAsync",
+        "wireOp": "coverPage",
+        "payloadKeys": [
+          "keepShape"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "macOS-only",
+        "windows": "macOS-only"
+      }
+    },
+    "deliverHeldPageMessages": {
+      "rustSource": "TabCommand::DeliverHeldPageMessages",
+      "wireOp": "deliverHeldPageMessages",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "deliverHeldPageMessages",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "deliverHeldPageMessages",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "tracked",
+        "windows": "tracked"
+      }
+    },
+    "devToolsCall": {
+      "rustSource": "crates/ardia-engine/src/wire_engine.rs:devtools_call",
+      "wireOp": "devToolsCall",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "devToolsCall",
+        "payloadKeys": [
+          "method",
+          "params",
+          "timeoutSeconds"
+        ]
+      },
+      "macos": {
+        "dispatch": "tabAsync",
+        "wireOp": "devToolsCall",
+        "payloadKeys": [
+          "method",
+          "params",
+          "timeoutSeconds"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "devToolsLayout": {
+      "rustSource": "crates/ardia-engine/src/wire_engine.rs:devtools_layout",
+      "wireOp": "devToolsLayout",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "devToolsLayout",
+        "payloadKeys": [
+          "height",
+          "width"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "devToolsLayout",
+        "payloadKeys": [
+          "height",
+          "width"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "tracked",
+        "windows": "tracked"
+      }
+    },
+    "discard": {
+      "rustSource": "TabAction::Discard",
+      "wireOp": "discard",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "discard",
+        "payloadKeys": [
+          "unload"
+        ],
+        "cppIgnoredKeys": [
+          "unload"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "discard",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "enterPip": {
+      "rustSource": "crates/ardia-engine/src/wire_engine.rs:enter_pip",
+      "wireOp": "enterPip",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "enterPip",
+        "payloadKeys": [
+          "clickTime"
+        ],
+        "cppIgnoredKeys": [
+          "clickTime"
+        ]
+      },
+      "macos": {
+        "dispatch": "tabAsync",
+        "wireOp": "enterPip",
+        "payloadKeys": [
+          "clickTime"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "evaluate": {
+      "rustSource": "crates/ardia-engine/src/desktop.rs:evaluate_js",
+      "wireOp": "evaluate",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "evaluate",
+        "payloadKeys": [
+          "code"
+        ],
+        "optionalPayloadKeys": [
+          "userGesture"
+        ]
+      },
+      "macos": {
+        "dispatch": "tabAsync",
+        "wireOp": "evaluate",
+        "payloadKeys": [
+          "code"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "executeChromeCommand": {
+      "rustSource": "TabAction::ExecuteChromeCommand",
+      "wireOp": "executeChromeCommand",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "executeChromeCommand",
+        "payloadKeys": [
+          "command"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "executeChromeCommand",
+        "payloadKeys": [
+          "command"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "executeExtensionAction": {
+      "rustSource": "crates/ardia-engine/src/desktop.rs:execute_extension_action",
+      "wireOp": "executeExtensionAction",
+      "desktop": {
+        "verb": "tab.op",
+        "fallbackVerb": "tab.call",
+        "wireOp": "executeExtensionAction",
+        "payloadKeys": [
+          "extensionId"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "executeExtensionAction",
+        "payloadKeys": [
+          "extensionId"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "executeJavaScript": {
+      "rustSource": "TabCommand::ExecuteJavaScript",
+      "wireOp": "executeJavaScript",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "executeJavaScript",
+        "payloadKeys": [
+          "code"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "executeJavaScript",
+        "payloadKeys": [
+          "code",
+          "frame"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "executeJavaScriptInFrame": {
+      "rustSource": "TabCommand::ExecuteJavaScript",
+      "wireOp": "executeJavaScript",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "executeJavaScript",
+        "payloadKeys": [
+          "code",
+          "frame"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "executeJavaScript",
+        "payloadKeys": [
+          "code",
+          "frame"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "tracked",
+        "windows": "tracked"
+      }
+    },
+    "exitExclusiveAccess": {
+      "rustSource": "TabCommand::ExitExclusiveAccess",
+      "wireOp": "exitExclusiveAccess",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "exitExclusiveAccess",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "exitExclusiveAccess",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "exitFullscreen": {
+      "rustSource": "TabCommand::ExitFullscreen",
+      "wireOp": "exitFullscreen",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "exitFullscreen",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "exitFullscreen",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "exitPictureInPicture": {
+      "rustSource": "TabCommand::ExitPictureInPicture",
+      "wireOp": "exitPictureInPicture",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "exitPictureInPicture",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "exitPictureInPicture",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "find": {
+      "rustSource": "TabCommand::Find",
+      "wireOp": "find",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "find",
+        "payloadKeys": [
+          "forward",
+          "text"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "find",
+        "payloadKeys": [
+          "forward",
+          "text"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "focus": {
+      "rustSource": "TabCommand::Focus",
+      "wireOp": "focus",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "focus",
+        "payloadKeys": [],
+        "optionalPayloadKeys": [
+          "background",
+          "follow"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "focus",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "goBack": {
+      "rustSource": "TabCommand::GoBack",
+      "wireOp": "goBack",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "goBack",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "goBack",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "goForward": {
+      "rustSource": "TabCommand::GoForward",
+      "wireOp": "goForward",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "goForward",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "goForward",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "goToOffset": {
+      "rustSource": "TabCommand::GoToOffset",
+      "wireOp": "goToOffset",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "goToOffset",
+        "payloadKeys": [
+          "offset"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "goToOffset",
+        "payloadKeys": [
+          "offset"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "grantUserActivation": {
+      "rustSource": "TabCommand::GrantUserActivation",
+      "wireOp": "grantUserActivation",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "grantUserActivation",
+        "payloadKeys": [
+          "frame"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "grantUserActivation",
+        "payloadKeys": [
+          "frame"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "tracked",
+        "windows": "tracked"
+      }
+    },
+    "hasLiveFrame": {
+      "rustSource": "TabAction::HasLiveFrame",
+      "wireOp": "hasLiveFrame",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "hasLiveFrame",
+        "payloadKeys": [
+          "frame"
+        ],
+        "optionalPayloadKeys": [
+          "frameId"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "hasLiveFrame",
+        "payloadKeys": [
+          "frame"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "loadIfNeeded": {
+      "rustSource": "TabCommand::LoadIfNeeded",
+      "wireOp": "loadIfNeeded",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "loadIfNeeded",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "loadIfNeeded",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "loadUrl": {
+      "rustSource": "TabCommand::LoadUrl",
+      "wireOp": "loadUrl",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "loadUrl",
+        "payloadKeys": [
+          "url",
+          "userInitiated"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "loadUrl",
+        "payloadKeys": [
+          "url",
+          "userInitiated"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "mediaCommand": {
+      "rustSource": "crates/ardia-engine/src/desktop.rs:tab_method",
+      "wireOp": "mediaCommand",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "mediaCommand",
+        "payloadKeys": [
+          "action"
+        ],
+        "optionalPayloadKeys": [
+          "seconds"
+        ]
+      },
+      "macos": {
+        "dispatch": "alias",
+        "wireOp": null,
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "nativeView": {
+      "rustSource": "crates/ardia-engine/src/desktop_ops.rs:native_view_op",
+      "wireOp": "nativeView",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "nativeView",
+        "payloadKeys": [
+          "which"
+        ]
+      },
+      "macos": {
+        "dispatch": "ffi",
+        "wireOp": null,
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "tracked"
+      }
+    },
+    "navigationEntries": {
+      "rustSource": "crates/ardia-engine/src/desktop.rs:navigation_entries",
+      "wireOp": "navigationEntries",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "navigationEntries",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "navigationEntries",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "noteInShownSlot": {
+      "rustSource": "TabCommand::NoteInShownSlot",
+      "wireOp": "noteInShownSlot",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "noteInShownSlot",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "noteInShownSlot",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "macOS-only",
+        "windows": "macOS-only"
+      }
+    },
+    "noteShown": {
+      "rustSource": "TabCommand::NoteShown",
+      "wireOp": "noteShown",
+      "desktop": {
+        "verb": "tab.show",
+        "wireOp": null,
+        "payloadKeys": [
+          "visible"
+        ],
+        "optionalPayloadKeys": [
+          "height",
+          "holes",
+          "radius",
+          "unit",
+          "width",
+          "x",
+          "y"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "noteShown",
+        "payloadKeys": [
+          "shown"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "openBlockedPopup": {
+      "rustSource": "TabCommand::OpenBlockedPopup",
+      "wireOp": "openBlockedPopup",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "openBlockedPopup",
+        "payloadKeys": [
+          "always",
+          "id"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "openBlockedPopup",
+        "payloadKeys": [
+          "always",
+          "popupId"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "openPopupWindow": {
+      "rustSource": "TabAction::OpenPopupWindow",
+      "wireOp": "openPopupWindow",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "openPopupWindow",
+        "payloadKeys": [
+          "home",
+          "opener"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "openPopupWindow",
+        "payloadKeys": [
+          "home",
+          "opener"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "macOS-only",
+        "windows": "macOS-only"
+      }
+    },
+    "passwordPrompt": {
+      "rustSource": "crates/ardia-engine/src/desktop.rs:password_prompt",
+      "wireOp": "passwordPrompt",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "passwordPrompt",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "passwordPrompt",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "tracked",
+        "windows": "tracked"
+      }
+    },
+    "reload": {
+      "rustSource": "TabCommand::Reload",
+      "wireOp": "reload",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "reload",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "reload",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "reloadIgnoringCache": {
+      "rustSource": "TabCommand::ReloadIgnoringCache",
+      "wireOp": "reloadIgnoringCache",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "forceReload",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "reloadIgnoringCache",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "resolveAutofillPrompt": {
+      "rustSource": "TabCommand::ResolveAutofillPrompt",
+      "wireOp": "resolveAutofillPrompt",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "resolveAutofillPrompt",
+        "payloadKeys": [
+          "action",
+          "promptId"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "resolveAutofillPrompt",
+        "payloadKeys": [
+          "action",
+          "promptId"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "tracked",
+        "windows": "tracked"
+      }
+    },
+    "resolvePasswordPrompt": {
+      "rustSource": "TabCommand::ResolvePasswordPrompt",
+      "wireOp": "resolvePasswordPrompt",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "resolvePasswordPrompt",
+        "payloadKeys": [
+          "action",
+          "username"
+        ]
+      },
+      "macos": {
+        "dispatch": "ffi",
+        "wireOp": null,
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "tracked",
+        "windows": "tracked"
+      }
+    },
+    "resolveUnresponsive": {
+      "rustSource": "TabCommand::ResolveUnresponsive",
+      "wireOp": "resolveUnresponsive",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "resolveUnresponsive",
+        "payloadKeys": [
+          "terminate"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "resolveUnresponsive",
+        "payloadKeys": [
+          "terminate"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "tracked",
+        "windows": "supported"
+      }
+    },
+    "securityInfo": {
+      "rustSource": "crates/ardia-engine/src/desktop.rs:security_info",
+      "wireOp": "securityInfo",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "getSecurityInfo",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "securityInfo",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "setContentsBackgroundColor": {
+      "rustSource": "TabCommand::SetContentsBackgroundColor",
+      "wireOp": "setContentsBackgroundColor",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "setContentsBackgroundColor",
+        "payloadKeys": [
+          "color"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "setContentsBackgroundColor",
+        "payloadKeys": [
+          "color"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "macOS-only",
+        "windows": "macOS-only"
+      }
+    },
+    "setMuted": {
+      "rustSource": "TabCommand::SetMuted",
+      "wireOp": "setMuted",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "setMuted",
+        "payloadKeys": [
+          "muted"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "setMuted",
+        "payloadKeys": [
+          "muted"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "setPageColor": {
+      "rustSource": "TabCommand::SetPageColor",
+      "wireOp": "setPageColor",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "setPageColor",
+        "payloadKeys": [
+          "color"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "setPageColor",
+        "payloadKeys": [
+          "color"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "macOS-only",
+        "windows": "macOS-only"
+      }
+    },
+    "setTemporary": {
+      "rustSource": "TabCommand::SetTemporary",
+      "wireOp": "setTemporary",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "setTemporary",
+        "payloadKeys": [
+          "temporary"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "setTemporary",
+        "payloadKeys": [
+          "temporary"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "tracked",
+        "windows": "tracked"
+      }
+    },
+    "setTemporarySource": {
+      "rustSource": "TabCommand::SetTemporarySource",
+      "wireOp": "setTemporarySource",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "setTemporarySource",
+        "payloadKeys": [
+          "source"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "setTemporarySource",
+        "payloadKeys": [
+          "source"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "tracked",
+        "windows": "tracked"
+      }
+    },
+    "setZoom": {
+      "rustSource": "TabCommand::SetZoom",
+      "wireOp": "setZoom",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "setZoom",
+        "payloadKeys": [
+          "factor"
+        ],
+        "optionalPayloadKeys": [
+          "zoom"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "setZoom",
+        "payloadKeys": [
+          "factor"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "shareThisTabInsteadFor": {
+      "rustSource": "TabAction::ShareThisTabInsteadFor",
+      "wireOp": "shareThisTabInsteadFor",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "shareThisTabInsteadFor",
+        "payloadKeys": [
+          "capturer"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "shareThisTabInsteadFor",
+        "payloadKeys": [
+          "capturer"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "tracked",
+        "windows": "tracked"
+      }
+    },
+    "showAutofillSuggestions": {
+      "rustSource": "TabAction::ShowAutofillSuggestions",
+      "wireOp": "showAutofillSuggestions",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "showAutofillSuggestions",
+        "payloadKeys": [
+          "passwords"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "showAutofillSuggestions",
+        "payloadKeys": [
+          "passwords"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "showCastDialog": {
+      "rustSource": "TabAction::ShowCastDialog",
+      "wireOp": "showCastDialog",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "showCastDialog",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "showCastDialog",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "tracked",
+        "windows": "tracked"
+      }
+    },
+    "showDevTools": {
+      "rustSource": "TabCommand::ShowDevTools",
+      "wireOp": "showDevTools",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "showDevTools",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "showDevTools",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "showDevToolsPanel": {
+      "rustSource": "TabCommand::ShowDevToolsPanel",
+      "wireOp": "showDevToolsPanel",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "showDevTools",
+        "payloadKeys": [
+          "panel"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "showDevToolsPanel",
+        "payloadKeys": [
+          "panel"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "sidePanelUrl": {
+      "rustSource": "crates/ardia-engine/src/desktop.rs:side_panel_url",
+      "wireOp": "sidePanelUrl",
+      "desktop": {
+        "verb": "tab.op",
+        "fallbackVerb": "tab.call",
+        "wireOp": "sidePanelUrl",
+        "payloadKeys": [
+          "extensionId"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "sidePanelUrl",
+        "payloadKeys": [
+          "extensionId"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "sleepIfHidden": {
+      "rustSource": "crates/ardia-engine/src/desktop.rs:sleep_if_hidden",
+      "wireOp": "sleepIfHidden",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "sleepIfHidden",
+        "payloadKeys": [
+          "seconds"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "sleepIfHidden",
+        "payloadKeys": [
+          "seconds"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "sleepIfUnused": {
+      "rustSource": "crates/ardia-engine/src/desktop_ops.rs:sleep_if_unused_op",
+      "wireOp": "sleepIfUnused",
+      "desktop": {
+        "verb": "tab.op",
+        "fallbackVerb": "tab.call",
+        "fallbackWireOp": "sleepIfHidden",
+        "wireOp": "sleepIfUnused",
+        "payloadKeys": [
+          "seconds"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "sleepIfUnused",
+        "payloadKeys": [
+          "seconds"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "stop": {
+      "rustSource": "TabCommand::Stop",
+      "wireOp": "stop",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "stopLoading",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "stop",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "stopCapture": {
+      "rustSource": "TabAction::StopCapture",
+      "wireOp": "stopCapture",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "stopCapture",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "stopCapture",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "tracked",
+        "windows": "tracked"
+      }
+    },
+    "stopFinding": {
+      "rustSource": "TabCommand::StopFinding",
+      "wireOp": "stopFinding",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "stopFinding",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "stopFinding",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "uncoverPage": {
+      "rustSource": "crates/ardia-engine/src/wire_engine.rs:uncover_page",
+      "wireOp": "uncoverPage",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "uncoverPage",
+        "payloadKeys": [
+          "cover",
+          "fade"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "uncoverPage",
+        "payloadKeys": [
+          "cover",
+          "fade"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "macOS-only",
+        "windows": "macOS-only"
+      }
+    },
+    "unloadKeepingHistory": {
+      "rustSource": "TabAction::UnloadKeepingHistory",
+      "wireOp": "unloadKeepingHistory",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "discard",
+        "payloadKeys": [
+          "unload"
+        ],
+        "cppIgnoredKeys": [
+          "unload"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "unloadKeepingHistory",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "tracked"
+      }
+    },
+    "wakeIfSleeping": {
+      "rustSource": "crates/ardia-engine/src/desktop.rs:wake_if_sleeping",
+      "wireOp": "wakeIfSleeping",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "wakeIfSleeping",
+        "payloadKeys": []
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "wakeIfSleeping",
+        "payloadKeys": []
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
+    "zoomStep": {
+      "rustSource": "TabCommand::ZoomStep",
+      "wireOp": "zoomStep",
+      "desktop": {
+        "verb": "tab.call",
+        "wireOp": "zoomStep",
+        "payloadKeys": [
+          "direction"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "zoomStep",
+        "payloadKeys": [
+          "direction"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    }
+  }
+}

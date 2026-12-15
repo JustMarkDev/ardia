@@ -785,6 +785,32 @@ fn the_copy_url_hint_speaks_the_chosen_language(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_copy_url_hint_gives_way_to_a_plain_confirmation_after_a_few_copies(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    for shown in 1..=crate::popovers::copy_url_feedback::HINT_LIMIT {
+        b.keys(cx, "cmd-l");
+        b.keys(cx, "cmd-c");
+        close_bar(&b, cx);
+        assert_eq!(
+            b.state().settings.copy_url_hints_shown,
+            shown,
+            "each hint is counted"
+        );
+    }
+    b.keys(cx, "cmd-l");
+    b.keys(cx, "cmd-c");
+    close_bar(&b, cx);
+    assert_eq!(
+        b.state().settings.copy_url_hints_shown,
+        crate::popovers::copy_url_feedback::HINT_LIMIT
+    );
+    let last = b.toasts().pop().expect("a confirmation");
+    assert_eq!(hinted_keys(&last), None, "the hint stops after the limit");
+    assert_eq!(last.message, "Copied URL");
+    assert_eq!(last.icon.as_deref(), Some(COPIED_ICON));
+}
+
+#[gpui::test]
 fn suggestions_complete_inline_respect_scopes_and_navigate(cx: &mut TestAppContext) {
     let b = H::open_gh(cx, &[], "githu");
     let r = b.view(cx, |v| {

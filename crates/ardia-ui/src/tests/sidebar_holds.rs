@@ -601,6 +601,7 @@ fn always_shown_buttons_keep_the_new_tab_menus_in_view_and_pages_keep_their_own(
     let browser = Browser::open(cx);
     setting(&browser, cx, "addressBar", "sidebar");
     setting(&browser, cx, "addressBarButtons", "always");
+    setting(&browser, cx, "addressBarAction", "bookmark");
     browser.redraw(cx);
     assert!(browser.bounds(cx, "field-bookmark").is_some());
     assert!(browser.bounds(cx, "field-bookmarks").is_none());

@@ -9,6 +9,7 @@
   };
   let muted = false;
   const mutedByUs = new WeakSet();
+  const rateAdjusted = new WeakSet();
   const mediaEvents = ["play", "playing", "pause", "ended", "volumechange", "emptied", "loadedmetadata", "loadeddata", "seeked", "ratechange"];
   const detached = new Set();
   const listened = new WeakSet();
@@ -127,6 +128,7 @@
       const art = named.find(isFetchableArt) || poster || (named.length ? named[0] : null);
       const state = fromSession !== "none" ? fromSession : playing(m) ? "playing" : "paused";
       const duration = pagePosition && pagePosition.duration > 0 ? pagePosition.duration : m.duration;
+      if (pagePosition && rateAdjusted.has(m)) pagePosition.playbackRate = m.playbackRate;
       post("nowPlaying", {
         title: (meta && meta.title) || document.title || "",
         artist: (meta && meta.artist) || "",
@@ -180,6 +182,12 @@
       listen(m);
     }
     if (e.type === "volumechange") applyMute(m);
+    if (e.type === "emptied") rateAdjusted.delete(m);
+    if (e.type === "ratechange" && rateAdjusted.has(m) && pagePosition && active(allMedia()) === m) {
+      const state = sessionState() === "playing" || playing(m) ? "playing" : "paused";
+      movePagePosition(m, state, positionOf(m, state));
+      pagePosition.playbackRate = m.playbackRate;
+    }
     if (audible(m)) {
       heard.add(m);
       lastHeard = m;
@@ -1496,6 +1504,13 @@
         m.currentTime = Math.max(0, seconds);
         movePagePosition(m, isPlaying ? "playing" : "paused", seconds);
       } else if (action === "volume") setVolume(m, seconds);
+      else if (action === "rate" && m && Number.isFinite(seconds) && seconds >= 0.0625 && seconds <= 16) {
+        const state = isPlaying ? "playing" : "paused";
+        movePagePosition(m, state, positionOf(m, state));
+        m.playbackRate = seconds;
+        rateAdjusted.add(m);
+        if (pagePosition) pagePosition.playbackRate = m.playbackRate;
+      }
       schedule();
       return !!m || pageActions.length > 0;
     },

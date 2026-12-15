@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use ardia_shell::{HostModule, Signature};
 
+use super::super::capabilities::Capability;
 use super::super::programs::Linker;
 use super::{PluginCtx, STOPPED};
 
@@ -9,7 +10,8 @@ pub const MODULE: &str = "ardia/programs";
 pub const STATUS_SHAPE: &str = "{ state: \"none\" | \"linking\" | \"linked\" | \"failed\", binDir: string | null, linked: string[], failed: { name: string, reason: string }[] }";
 
 pub fn wanted(ctx: &PluginCtx) -> bool {
-    ctx.manifest.capabilities.programs && !ctx.manifest.contributions.programs.is_empty()
+    ctx.manifest.capabilities.has(Capability::Programs)
+        && !ctx.manifest.contributions.programs.is_empty()
 }
 
 pub fn module(ctx: &Arc<PluginCtx>, linker: &Arc<Linker>) -> HostModule {

@@ -749,11 +749,7 @@ fn grouping_items(
             None => MenuItem::new("newGroup", "New Group")
                 .icon(Icon::Folder)
                 .shortcut(hint_when(f.active, state, "newGroupWithTabs"))
-                .msg(store(Action::GroupTabs {
-                    tabs: vec![tab.id.clone()],
-                    name: "New Group".into(),
-                    pinned: true,
-                }))
+                .msg(Msg::NewGroupWithTabs(vec![tab.id.clone()]))
                 .entry(),
         });
     }
@@ -1070,6 +1066,10 @@ pub fn tab_menu_full(
     );
     quick.extend(split_items(state, tab, &f));
     quick.extend(mute_items(state, tab));
+    quick.extend(crate::media::speed::speed_entries(
+        tab,
+        extras.playback_rate,
+    ));
     quick.extend(pip_entries(tab, extras.pip_open));
     let mut places = pin_items(state, tab, &f);
     places.push(move_to(state, window, tab, &f));
@@ -1273,19 +1273,7 @@ pub fn multi_tab_menu(
                     .icon(Icon::Folder)
                     .enabled(!all_tiles)
                     .shortcut(hint_when(!all_tiles, state, "newGroupWithTabs")),
-                vec![store(Action::GroupTabs {
-                    tabs: ids
-                        .iter()
-                        .filter(|id| {
-                            state
-                                .tab(id.as_str())
-                                .is_some_and(|t| !t.pin.as_ref().is_some_and(TabPin::is_tile))
-                        })
-                        .cloned()
-                        .collect(),
-                    name: "New Group".into(),
-                    pinned: true,
-                })],
+                vec![Msg::NewGroupWithTabs(ids.clone())],
             ),
             move_to,
         ],
