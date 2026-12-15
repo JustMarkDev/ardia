@@ -68,7 +68,7 @@ while IFS= read -r image; do
 done <"$scratch/images"
 
 cut -f 3 "$uuids.part" | sed 's|\.dSYM/.*|.dSYM|' | LC_ALL=C sort -u >"$scratch/bundles"
-(cd "$dsyms" && COPYFILE_DISABLE=1 tar -cf - -T "$scratch/bundles") | xz -T0 -9 >"$archive"
+(cd "$dsyms" && COPYFILE_DISABLE=1 tar -cf - -T "$scratch/bundles") | xz -T0 -3 >"$archive"
 size="$(wc -c <"$archive" | tr -d ' ')"
 [ "$size" -lt "$asset_limit" ] || die "$(basename "$archive") is $size bytes, over GitHub's 2 GiB limit for a release asset"
 mv "$uuids.part" "$uuids"
