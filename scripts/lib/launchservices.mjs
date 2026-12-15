@@ -25,14 +25,39 @@ export function installedCopy(app, installed = installedApp(), home = process.en
   return folders.some((folder) => inside(real, folder));
 }
 
-export function forgetApps(apps, { tool = lsregisterTool(), installed = installedApp(), home, run = spawnSync, timeout = 15_000 } = {}) {
-  if (!existsSync(tool)) return [];
+function spawnFailure(result) {
+  if (!result || typeof result !== "object") return null;
+  if (result.error) return result.error.message || String(result.error);
+  if (result.signal) return `terminated by ${result.signal}`;
+  if (typeof result.status === "number" && result.status !== 0) return `exited ${result.status}`;
+  return null;
+}
+
+export function forgetAppsChecked(apps, { tool = lsregisterTool(), installed = installedApp(), home, run = spawnSync, timeout = 15_000 } = {}) {
+  if (!existsSync(tool)) return { ok: true, forgotten: [], failures: [] };
   const forgotten = [];
+  const failures = [];
   for (const app of apps) {
     if (!app || installedCopy(app, installed, home)) continue;
-    run(tool, ["-u", app], { stdio: "ignore", timeout });
-    forgotten.push(app);
+    try {
+      const failure = spawnFailure(run(tool, ["-u", app], { stdio: "ignore", timeout }));
+      if (failure) failures.push({ action: "unregister", path: app, reason: failure });
+      else forgotten.push(app);
+    } catch (error) {
+      failures.push({ action: "unregister", path: app, reason: error?.message ?? String(error) });
+    }
   }
-  if (existsSync(installed)) run(tool, ["-f", installed], { stdio: "ignore", timeout });
-  return forgotten;
+  if (existsSync(installed)) {
+    try {
+      const failure = spawnFailure(run(tool, ["-f", installed], { stdio: "ignore", timeout }));
+      if (failure) failures.push({ action: "reclaim", path: installed, reason: failure });
+    } catch (error) {
+      failures.push({ action: "reclaim", path: installed, reason: error?.message ?? String(error) });
+    }
+  }
+  return { ok: failures.length === 0, forgotten, failures };
+}
+
+export function forgetApps(apps, options = {}) {
+  return forgetAppsChecked(apps, options).forgotten;
 }

@@ -1,15 +1,26 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { forgetApps } from "./launchservices.mjs";
+import { forgetAppsChecked } from "./launchservices.mjs";
 
 const NO_METRO = "127.0.0.1:1";
 
 export const INJECTION_ENTITLEMENTS = ["com.apple.security.cs.allow-dyld-environment-variables", "com.apple.security.cs.disable-library-validation"];
 
 const copiesToUnregister = new Set();
+
+export function markAppCopyForgotten(copy) {
+  copiesToUnregister.delete(copy);
+}
+
 process.on("exit", () => {
-  if (copiesToUnregister.size) forgetApps(copiesToUnregister);
+  if (!copiesToUnregister.size) return;
+  const result = forgetAppsChecked(copiesToUnregister);
+  if (!result.ok) {
+    const detail = result.failures.map((item) => `${item.action} ${item.path}: ${item.reason}`).join("; ");
+    console.error(`app-copy: LaunchServices cleanup failed: ${detail}`);
+    if (!process.exitCode) process.exitCode = 1;
+  }
 });
 
 export const CODESIGN_TIMEOUT_MS = 120000;
