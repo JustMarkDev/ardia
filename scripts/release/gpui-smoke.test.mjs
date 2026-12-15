@@ -69,7 +69,7 @@ function publishedFeed(name, builds) {
   return `file://${feed}`;
 }
 
-const plan = (dist, version, feed) => spawnSync("bash", [smoke, dist, version], { encoding: "utf8", env: { ...process.env, GPUI_SMOKE_FEED: feed, GPUI_SMOKE_PLAN: "1" }, timeout: 120_000 });
+const plan = (dist, version, feed, scope = "all") => spawnSync("bash", [smoke, dist, version], { encoding: "utf8", env: { ...process.env, GPUI_SMOKE_FEED: feed, GPUI_SMOKE_SCOPE: scope, GPUI_SMOKE_PLAN: "1" }, timeout: 120_000 });
 const planLines = (out) => out.split("\n").filter((line) => line.startsWith("PLAN  "));
 const rnStable = { version: "0.2.50", build: 141, channel: "stable", kind: "react-native" };
 const gpuiNightly = { version: "0.2.51-nightly.5", build: 149, channel: "nightly", kind: "gpui" };
@@ -408,4 +408,23 @@ test("the React Native stable is found however many GPUI stables came after it",
     "PLAN  carryover.sh 0.2.50(react-native) 0.2.58(gpui) --gpui",
     "PLAN  signed-carryover.sh 0.2.50(react-native) 0.2.58(gpui)",
   ]);
+});
+
+test("the early signed copy and final update together cover every stable and nightly smoke", { skip: !onMac && "needs a Mac" }, () => {
+  prepare();
+  const feed = publishedFeed("split", [gpuiNightly, { version: "0.2.51", build: 152, channel: "stable", kind: "gpui" }, rnStable]);
+  for (const [channel, version] of [["stable", "0.2.60"], ["nightly", "0.2.60-nightly.1"]]) {
+    const dist = release(version, "gpui", { channel, build: "170" });
+    const early = mkdtempSync(join(dir, "early-"));
+    copyFileSync(join(dist, "Ardia-" + version + ".zip"), join(early, "notarize.zip"));
+    const full = plan(dist, version, feed);
+    const carry = plan(early, version, feed, "carryover");
+    const updates = plan(dist, version, feed, "updates");
+    for (const result of [full, carry, updates]) assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(carry.stdout, /signed-carryover\.sh/);
+    assert.doesNotMatch(carry.stdout, /update-test\.sh|delta-test\.sh/);
+    assert.match(updates.stdout, /delta-test\.sh/);
+    assert.doesNotMatch(updates.stdout, /carryover\.sh/);
+    assert.deepEqual([...planLines(updates.stdout), ...planLines(carry.stdout)], planLines(full.stdout));
+  }
 });

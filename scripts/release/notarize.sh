@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage="usage: scripts/release/notarize.sh <Ardia.app or .dmg> <log dir>  (notarizes it and staples the ticket to it)"
+usage="usage: scripts/release/notarize.sh <Ardia.app or .dmg> <log dir> [--prepared]  (notarizes it and staples the ticket to it)"
 target="${1:?$usage}"
 logs="${2:?$usage}"
 . "$(dirname "$0")/lib.sh"
@@ -32,9 +32,9 @@ submit() {
 
 case "$target" in
   *.app)
-    ditto -c -k --keepParent "$target" "$logs/notarize.zip"
+    if [ "${3:-}" != --prepared ]; then ditto -c -k --keepParent "$target" "$logs/notarize.zip"; fi
     submit "$logs/notarize.zip"
-    rm "$logs/notarize.zip"
+    if [ "${3:-}" != --prepared ]; then rm "$logs/notarize.zip"; fi
     ;;
   *.dmg) submit "$target" ;;
   *) die "$usage" ;;

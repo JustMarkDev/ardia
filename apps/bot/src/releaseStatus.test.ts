@@ -246,9 +246,13 @@ test("macOS release edits one message through queued, stages, 60% bar, and Relea
   state.jobs[101] = [
     { name: "preflight", status: "completed", conclusion: "success" },
     { name: "checks", status: "completed", conclusion: "success" },
+    { name: "checks-macos", status: "completed", conclusion: "success" },
     { name: "build", status: "completed", conclusion: "success" },
+    { name: "port-sign", status: "completed", conclusion: "success" },
     { name: "sign", status: "completed", conclusion: "success" },
-    { name: "gpui-smoke", status: "in_progress", conclusion: null },
+    { name: "dmg", status: "completed", conclusion: "success" },
+    { name: "gpui-smoke", status: "completed", conclusion: "success" },
+    { name: "gpui-update-smoke", status: "in_progress", conclusion: null },
     { name: "publish", status: "queued", conclusion: null },
   ];
 
@@ -276,10 +280,15 @@ test("macOS release edits one message through queued, stages, 60% bar, and Relea
   state.jobs[101] = [
     { name: "preflight", status: "completed", conclusion: "success" },
     { name: "checks", status: "completed", conclusion: "success" },
+    { name: "checks-macos", status: "completed", conclusion: "success" },
     { name: "build", status: "completed", conclusion: "success" },
+    { name: "port-sign", status: "completed", conclusion: "success" },
     { name: "sign", status: "completed", conclusion: "success" },
+    { name: "dmg", status: "completed", conclusion: "success" },
     { name: "gpui-smoke", status: "completed", conclusion: "success" },
     { name: "publish", status: "completed", conclusion: "success" },
+    { name: "gpui-update-smoke", status: "completed", conclusion: "success" },
+    { name: "intel-publish", status: "in_progress", conclusion: null },
     { name: "iphone / release", status: "in_progress", conclusion: null },
   ];
 
@@ -494,6 +503,7 @@ test("failure and cancellation show Release paused without details, and reruns e
   state.jobs[401] = [
     { name: "preflight", status: "completed", conclusion: "success" },
     { name: "checks", status: "completed", conclusion: "success" },
+    { name: "checks-macos", status: "completed", conclusion: "success" },
     { name: "build", status: "completed", conclusion: "success" },
     { name: "sign", status: "in_progress", conclusion: null },
   ];

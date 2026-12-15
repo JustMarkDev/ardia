@@ -15,7 +15,9 @@ setup() {
   done
   [ ${#missing[@]} = 0 ] || die "missing secrets: ${missing[*]} (.agents/guides/releasing-reference.md › CI releases)"
   import_identity
-  setup_rest
+  setup_profile
+  setup_sparkle
+  setup_notary
 }
 
 import_identity() {
@@ -53,20 +55,22 @@ import_identity() {
     || die "the keychain has no valid ${EXPECTED_IDENTITY:-Developer ID Application} identity whose certificate is team U5L5T3NGVV's (its OU): $(security find-identity -v -p codesigning "$keychain" | tail -1)"
 }
 
-setup_rest() {
-
+setup_profile() {
   local profile="$secrets/ardia.provisionprofile"
   decode "$MACOS_PROVISIONING_PROFILE" "$profile"
   security cms -D -i "$profile" >/dev/null 2>&1 || die "MACOS_PROVISIONING_PROFILE isn't a base64 provisioning profile"
 
+  echo "RELEASE_PROVISIONING_PROFILE=$profile" >> "$GITHUB_ENV"
+}
+
+setup_sparkle() {
   local sparkle="$secrets/sparkle-key"
   (umask 077 && printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$sparkle")
 
-  {
-    echo "RELEASE_PROVISIONING_PROFILE=$profile"
-    echo "SPARKLE_KEY_FILE=$sparkle"
-  } >> "$GITHUB_ENV"
+  echo "SPARKLE_KEY_FILE=$sparkle" >> "$GITHUB_ENV"
+}
 
+setup_notary() {
   if [ -n "${NOTARY_KEY_P8:-}" ] && [ -n "${NOTARY_KEY_ID:-}" ] && [ -n "${NOTARY_ISSUER:-}" ]; then
     local notary="$secrets/AuthKey.p8"
     (umask 077 && decode "$NOTARY_KEY_P8" "$notary")
@@ -100,6 +104,8 @@ identity() {
 
 case "${1:-}" in
   setup) setup ;;
+  codesign) import_identity; setup_profile ;;
+  dmg) import_identity; setup_notary ;;
   identity) identity ;;
-  *) echo "usage: .github/release/signing.sh setup | identity  (identity imports only the Developer ID certificate, for signing test copies)" >&2; exit 64 ;;
+  *) echo "usage: .github/release/signing.sh setup | codesign | dmg | identity" >&2; exit 64 ;;
 esac

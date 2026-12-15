@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage="usage: [ARDIA_ARCH=arm64|x86_64] scripts/release.sh <version> [--rc] [--phased <seconds>] [--phase build|sign|dmg|check]  (<major>.<minor>.<patch> is a stable, a -nightly.<n> version a nightly; either builds the GPUI app in GPUI_TREE, this checkout by default; ARDIA_ARCH=x86_64 builds the Intel app into dist/<version>-x86_64 with arch-named assets and appcast-x86_64.xml)"
+usage="usage: [ARDIA_ARCH=arm64|x86_64] scripts/release.sh <version> [--rc] [--phased <seconds>] [--phase build|codesign|package|sign|dmg|check]  (<major>.<minor>.<patch> is a stable, a -nightly.<n> version a nightly; either builds the GPUI app in GPUI_TREE, this checkout by default; ARDIA_ARCH=x86_64 builds the Intel app into dist/<version>-x86_64 with arch-named assets and appcast-x86_64.xml)"
 version="${1:?$usage}"
 shift
 rc=0
@@ -13,7 +13,7 @@ while [ $# -gt 0 ]; do
     --phase)
       phase="${2:-}"
       shift
-      case "$phase" in build | sign | dmg | check) ;; *) echo "error: --phase is build, sign, dmg or check, got '$phase'" >&2; exit 1 ;; esac
+      case "$phase" in build | codesign | package | sign | dmg | check) ;; *) echo "error: --phase is build, codesign, package, sign, dmg or check, got '$phase'" >&2; exit 1 ;; esac
       ;;
     --phased)
       phased="${2:-}"
@@ -39,12 +39,15 @@ feed_name="$(mac_feed_name "$arch")"
 if [ "$rc" = 1 ]; then dist="$root/dist/$version-rc$arch_suffix"; else dist="$root/dist/$version$arch_suffix"; fi
 [ "$rc" = 1 ] && [ -n "${RC_DIST:-}" ] && dist="$(cd "$root" && mkdir -p "$RC_DIST" && cd "$RC_DIST" && pwd)"
 app="$dist/export/Ardia.app"
-build_input="${RELEASE_BUILD_INPUT:-}"
+sign_stage="$phase"
+case "$phase" in codesign | package) phase=sign ;; esac
+build_input=""
+case "$sign_stage" in sign | codesign) build_input="${RELEASE_BUILD_INPUT:-}" ;; esac
 archive="$dist/Ardia.xcarchive"
 [ "$phase" = sign ] && [ -n "$build_input" ] && archive="$build_input/Ardia.xcarchive"
 if [ "$phase" = sign ] || [ "$phase" = check ]; then
   built_app="$archive/Products/Applications/Ardia.app"
-  [ "$phase" = check ] && built_app="$app"
+  if [ "$phase" = check ] || [ "$sign_stage" = package ]; then built_app="$app"; fi
   archived_kind="$(plutil -extract ArdiaMacApp raw "$built_app/Contents/Info.plist" 2>/dev/null || echo "no GPUI")"
   [ "$archived_kind" = gpui ] || die "the build at $built_app isn't the GPUI app (ArdiaMacApp is $archived_kind)"
 fi
@@ -126,7 +129,7 @@ min_macos="$(checked min_macos)"
 
 sparkle="${SPARKLE_BIN:-}"
 sparkle_key_file="${SPARKLE_KEY_FILE:-}"
-[ "$phase" = build ] || sparkle_key_file_ok "$sparkle_key_file" || exit 1
+[ "$phase" = build ] || [ "$sign_stage" = codesign ] || sparkle_key_file_ok "$sparkle_key_file" || exit 1
 
 framework_src="$chromium_framework"
 gpui_tree=""
@@ -167,7 +170,8 @@ if [ "$phase" = sign ]; then
   port_build_matches "$root" "$port_sha" "${recorded:-$dist/provenance.txt}" "$rc" || die "the GPUI build isn't the one its port commit makes (above)"
 fi
 [ "$phase" = sign ] && framework_src="$archive/Products/Applications/Ardia.app/Contents/Frameworks/Chromium Framework.framework"
-[ "$phase" = sign ] && { [ -d "$archive" ] || die "no $archive: run --phase build first"; }
+[ "$sign_stage" = package ] && framework_src="$app/Contents/Frameworks/Chromium Framework.framework"
+[ "$phase" = sign ] && [ "$sign_stage" != package ] && { [ -d "$archive" ] || die "no $archive: run --phase build first"; }
 framework_engine="${ARDIACORE_FRAMEWORK_ENGINE:-}"
 if [ "$phase" = build ] || [ "$phase" = all ] || [ "$phase" = sign ]; then
   engine_version="$(chromium_version_of "$framework_src")" || die "the engine's version (above)"
@@ -221,7 +225,7 @@ fi
 [ "$phase" = sign ] || [[ " $(lipo -archs "$framework_src/Versions/Current/Chromium Framework" 2>/dev/null) " == *" $arch "* ]] \
   || die "the ArdiaCore framework at $framework_src has no $arch slice"
 if [ "$phase" = sign ]; then
-  [ -n "$provisioning_profile" ] || die "--phase sign exports the ad hoc archive --phase build made: set RELEASE_PROVISIONING_PROFILE"
+  [ "$sign_stage" = package ] || [ -n "$provisioning_profile" ] || die "--phase sign exports the ad hoc archive --phase build made: set RELEASE_PROVISIONING_PROFILE"
 elif [ -n "$framework_engine" ]; then
   [ -n "${ARDIACORE_FRAMEWORK:-}" ] || die "ARDIACORE_FRAMEWORK_ENGINE names the engine key (engine/engine-key.sh --platform macos) a prebuilt ARDIACORE_FRAMEWORK was built from; set both or neither"
   head_engine="$(macos_engine_key)"
@@ -252,26 +256,30 @@ if [ "$phase" != build ]; then
   case "$engine_release" in engine-*) engine_tag="$engine_release" ;; *) engine_tag="v$engine_release" ;; esac
   [ -n "$engine_release" ] \
     && engine_source="$REPO_URL/releases/download/$engine_tag/$(mac_engine_asset "$engine_built" "$arch" -source)"
-  engine_sha="$(awk -v t="$engine_tree" '$1 == t { print $3; exit }' "$engine_table")"
-  curl -fsSL --retry 3 -o "$work/engine.tar.xz" "$REPO_URL/releases/download/$engine_tag/$(mac_engine_asset "$engine_built" "$arch")" \
-    || die "couldn't download the published engine $engine_tag to compare the build's framework with"
-  framework_is_published_engine "$framework_src" "$work/engine.tar.xz" "$engine_sha" \
-    || die "the GPUI build's framework isn't the engine its port commit pins (above)"
-  echo "engine: the framework's binary is $engine_tag's"
+  if [ "$sign_stage" != package ]; then
+    engine_sha="$(awk -v t="$engine_tree" '$1 == t { print $3; exit }' "$engine_table")"
+    curl -fsSL --retry 3 -o "$work/engine.tar.xz" "$REPO_URL/releases/download/$engine_tag/$(mac_engine_asset "$engine_built" "$arch")" \
+      || die "couldn't download the published engine $engine_tag to compare the build's framework with"
+    framework_is_published_engine "$framework_src" "$work/engine.tar.xz" "$engine_sha" \
+      || die "the GPUI build's framework isn't the engine its port commit pins (above)"
+    echo "engine: the framework's binary is $engine_tag's"
+  fi
 
   identity_name="Developer ID Application"
   identity="$(security find-identity -v -p codesigning | awk -v n="$identity_name" 'index($0, n) && !found { print $2; found = 1 }')"
   [ -n "$identity" ] || die "no $identity_name identity"
-  load_notary_auth
-  notarize=0
-  if xcrun notarytool history "${notary_auth[@]}" >/dev/null 2>&1; then
-    notarize=1
-  elif [ "${ALLOW_UNNOTARIZED:-0}" = 1 ]; then
-    echo "warning: no notarytool credentials; the build won't be notarized" >&2
-  else
-    echo "error: notarytool credentials are missing or invalid (scripts/.notary.env or the '${NOTARY_PROFILE:-ardia}' profile):" >&2
-    xcrun notarytool history "${notary_auth[@]}" 2>&1 | awk 'NR <= 2' >&2
-    exit 1
+  if [ "$sign_stage" != codesign ]; then
+    load_notary_auth
+    notarize=0
+    if xcrun notarytool history "${notary_auth[@]}" >/dev/null 2>&1; then
+      notarize=1
+    elif [ "${ALLOW_UNNOTARIZED:-0}" = 1 ]; then
+      echo "warning: no notarytool credentials; the build won't be notarized" >&2
+    else
+      echo "error: notarytool credentials are missing or invalid (scripts/.notary.env or the '${NOTARY_PROFILE:-ardia}' profile):" >&2
+      xcrun notarytool history "${notary_auth[@]}" 2>&1 | awk 'NR <= 2' >&2
+      exit 1
+    fi
   fi
 fi
 
@@ -301,12 +309,21 @@ if [ "$phase" = sign ] && [ -n "$build_input" ]; then
   cp "$build_input/provenance.txt" "$dist/provenance.txt"
 fi
 
-"$stages/export-sign.sh" "$dist" "$archive" "$identity" ${provisioning_profile:+"$provisioning_profile"}
-"$stages/verify.sh" "$app" "$archive" "$version" "$release_build"
-symbols_log="$work/symbols.log"
-echo "==> Pack app symbols"
-start_bg "$symbols_log" "$root/scripts/lib/pack-symbols.sh" --app "$app" "$archive/dSYMs" "$dist/$(app_symbols_name "$version")" "$dist/$(app_uuids_name "$version")"
-symbols_pid="$bg_pid"
+if [ "$sign_stage" != package ]; then
+  "$stages/export-sign.sh" "$dist" "$archive" "$identity" ${provisioning_profile:+"$provisioning_profile"}
+  "$stages/verify.sh" "$app" "$archive" "$version" "$release_build"
+  symbols_log="$work/symbols.log"
+  echo "==> Pack app symbols"
+  start_bg "$symbols_log" "$root/scripts/lib/pack-symbols.sh" --app "$app" "$archive/dSYMs" "$dist/$(app_symbols_name "$version")" "$dist/$(app_uuids_name "$version")"
+  symbols_pid="$bg_pid"
+  if [ "$sign_stage" = codesign ]; then
+    ditto -c -k --keepParent "$app" "$dist/notarize.zip"
+    wait "$symbols_pid" || { cat "$symbols_log"; die "packing app symbols failed"; }
+    bg_pids=()
+    cat "$symbols_log"
+    exit 0
+  fi
+fi
 prefetch_dir="$work/delta-prefetch"
 prefetch_pid=""
 prefetch_started="$SECONDS"
@@ -335,14 +352,27 @@ fi
 [ "$phase" = sign ] || "$stages/launch-check.sh" "$app"
 if [ "$notarize" = 1 ]; then
   echo "==> Notarize app"
-  "$stages/notarize.sh" "$app" "$dist"
+  if [ "$sign_stage" = package ]; then
+    "$stages/notarize.sh" "$app" "$dist" --prepared
+  else
+    "$stages/notarize.sh" "$app" "$dist"
+  fi
 fi
-symbols_rc=0
-wait "$symbols_pid" || symbols_rc=$?
-[ -z "$prefetch_pid" ] || wait "$prefetch_pid" || true
-bg_pids=()
-cat "$symbols_log"
-[ "$symbols_rc" = 0 ] || die "packing app symbols failed (above)"
+if [ "$sign_stage" != package ]; then
+  wait "$symbols_pid" || { cat "$symbols_log"; die "packing app symbols failed"; }
+  cat "$symbols_log"
+fi
+dmg_pid=""
+dmg_log="$work/dmg.log"
+if [ "${RELEASE_SKIP_DMG:-0}" != 1 ]; then
+  start_bg "$dmg_log" bash -euo pipefail -c '
+    "$1/package.sh" "$2" "$3" "$4" --dmg-only
+    if [ "$5" = 1 ]; then
+      "$1/notarize.sh" "$2/$6.dmg" "$2"
+    fi
+  ' _ "$stages" "$dist" "$version" "$identity" "$notarize" "$stem"
+  dmg_pid="$bg_pid"
+fi
 
 "$stages/package.sh" "$dist" "$version" "$identity" --zip-only
 
@@ -357,18 +387,7 @@ gpui_commit="$(sed -n 's/^gpui port \([0-9a-f]\{40\}\)$/\1/p' "$dist/provenance.
 "$stages/notes.sh" "$version" "$notes_body" "$min_macos" ${notes_args[@]+"${notes_args[@]}"} > "$dist/release-notes.md"
 
 [ -n "$sparkle" ] || sparkle="$("$stages/sparkle.sh")/bin" || die "couldn't get Sparkle's tools (above)"
-dmg_pid=""
-dmg_log="$work/dmg.log"
-if [ "${RELEASE_SKIP_DMG:-0}" != 1 ]; then
-  start_bg "$dmg_log" bash -euo pipefail -c '
-    "$1/package.sh" "$2" "$3" "$4" --dmg-only
-    if [ "$5" = 1 ]; then
-      "$1/notarize.sh" "$2/$6.dmg" "$2"
-    fi
-  ' _ "$stages" "$dist" "$version" "$identity" "$notarize" "$stem"
-  dmg_pid="$bg_pid"
-fi
-
+if [ -n "$prefetch_pid" ]; then wait "$prefetch_pid" || true; fi
 if [ -n "$prefetch_pid" ] && [[ "$prefetch_budget" =~ ^[0-9]+$ ]]; then
   prefetch_elapsed=$((SECONDS - prefetch_started))
   remaining_fetch=$((10#$prefetch_budget - prefetch_elapsed))
