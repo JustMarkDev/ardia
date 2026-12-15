@@ -19,8 +19,9 @@ const mem1 = pick("memory-1");
 const powerScroll = pick("power-scroll");
 const powerSwitch = pick("power-switch");
 
-const title = "Ardia vs Helium (2026) · Same privacy patches, Arc’s sidebar & faster launch";
-const description = `Ardia vs Helium head-to-head on Mac (${cmp.date}): ${launchWin?.deltaText} cold launch (${launchWin?.ardiaText} vs ${launchWin?.rivalText}), ${mem1?.deltaText} at 1 tab, ${powerScroll?.deltaText} scrolling power, plus Arc’s vertical sidebar, one-click Arc import, encrypted Sync, ardia CLI, and iPhone & Android apps.`;
+const title = "Ardia vs Helium · Features and Mac benchmarks";
+const description =
+  "Compare Ardia and Helium on tabs, privacy, extensions and sync. See measured startup time, memory use and power consumption on the same Mac.";
 
 const highlights = [
   { figure: launchWin?.deltaText ?? "1.6× faster", label: `Cold launch to window (${launchWin?.ardiaText} vs ${launchWin?.rivalText})` },
@@ -31,10 +32,10 @@ const highlights = [
 
 const featureRows = [
   { label: "Privacy foundation", ardia: "Helium’s privacy patches + full uBlock Origin built in", helium: "Helium privacy patches + uBlock Origin" },
-  { label: "Sidebar & workspace UX", ardia: "Arc vertical sidebar, spaces, nested folders, favorites, 3-pane Split View, Peek, Little Ardia", helium: "Classic horizontal tabs" },
-  { label: "One-click Arc migration", ardia: "Spaces, pinned tabs, nested folders, splits, themes, passwords, cookies, ATC rules", helium: "Standard Chromium import" },
-  { label: "Visual craft & themes", ardia: "Dia-inspired look, per-profile gradient themes, optional Arc layout", helium: "Minimal Chromium chrome" },
-  { label: "End-to-end encrypted Sync", ardia: "Syncs via your own iCloud Drive or local folder — zero Ardia server", helium: "Local only" },
+  { label: "Tabs and workspaces", ardia: "Arc vertical sidebar, spaces, nested folders, favorites, 3-pane Split View, Peek, Little Ardia", helium: "Classic horizontal tabs" },
+  { label: "Import from Arc", ardia: "Spaces, pinned tabs, nested folders, splits, themes, passwords, cookies, ATC rules", helium: "Standard Chromium import" },
+  { label: "Layout and themes", ardia: "Gradient themes for each profile and an optional Arc layout", helium: "Minimal Chromium chrome" },
+  { label: "End-to-end encrypted Sync", ardia: "iCloud Drive or a folder you choose", helium: "Local only" },
   { label: "Agent automation", ardia: "Official ardia CLI (ardia browse & ardia computer) for Claude Code & Codex", helium: "Manual DevTools" },
   { label: "Mobile companion apps", ardia: "iPhone & iPad (TestFlight) + Android (signed APK)", helium: "Desktop only" },
   { label: "Desktop platforms", ardia: "macOS, Windows (x64 & Arm64), Linux (x86-64)", helium: "macOS, Windows, Linux" },
@@ -44,16 +45,16 @@ const faq = [
   {
     question: "Does Ardia include Helium’s privacy patches?",
     answer:
-      "Yes. Ardia builds directly on Chromium with Helium’s privacy patches and full uBlock Origin built in, stripping Google’s background services while adding Arc’s sidebar, Dia’s polish, and native Mac performance.",
+      "Yes. Ardia uses Helium’s Chromium patches to remove Google background services. It also includes uBlock Origin.",
   },
   {
     question: "How does Ardia perform against Helium?",
-    answer: `On ${cmp.machine} (${cmp.date}), Ardia beat Helium in ${cmp.wins} of ${cmp.total} interleaved tests — including ${launchWin?.deltaText} cold launch (${launchWin?.ardiaText} vs ${launchWin?.rivalText}), ${mem1?.deltaText} at 1 tab (${mem1?.ardiaText} vs ${mem1?.rivalText}), ${powerScroll?.deltaText} while scrolling, and higher Speedometer 3 score.`,
+    answer: `On ${cmp.machine} (${cmp.date}), Ardia beat Helium in ${cmp.wins} of ${cmp.total} interleaved tests — including ${launchWin?.deltaText} cold launch (${launchWin?.ardiaText} vs ${launchWin?.rivalText}), ${mem1?.deltaText} at 1 tab (${mem1?.ardiaText} vs ${mem1?.rivalText}) and ${powerScroll?.deltaText} while scrolling.`,
   },
   {
-    question: "Why pick Ardia if you like Helium’s clean Chromium philosophy?",
+    question: "What does Ardia add to Helium’s foundation?",
     answer:
-      "You keep the same fast, de-Googled, ad-free Chromium core with zero built-in AI, and gain Arc’s vertical sidebar, one-click Arc migration, gradient themes, encrypted iCloud/folder Sync, iPhone & Android apps, and the official ardia CLI for your coding agents.",
+      "Ardia adds a sidebar with nested folders, Arc import and encrypted sync with your phone. The optional CLI lets you automate browser tasks.",
   },
 ];
 
@@ -71,9 +72,7 @@ const jsonLd = [
       <div class="wrap">
         <h1 class="poster" id="vs-helium-title">Ardia vs Helium.</h1>
         <p class="lede">
-          Ardia builds on Helium’s own de-Googled Chromium privacy patches and full uBlock Origin, adding Arc’s sidebar, Dia’s
-          polish, one-click Arc migration, encrypted Sync, mobile apps, and the <code>ardia</code> CLI — winning {cmp.wins} of{" "}
-          {cmp.total} interleaved Mac benchmarks against Helium.
+          Both browsers include uBlock Origin and share Helium’s privacy patches. Ardia adds vertical tabs, Arc import and encrypted sync with your phone. Ardia led in {cmp.wins} of {cmp.total} tests on the same Mac.
         </p>
         <div class="cta">
           <DownloadButton location="vs_helium" />
@@ -95,7 +94,7 @@ const jsonLd = [
 
     <section class="block" aria-labelledby="features-title">
       <div class="wrap">
-        <h2 class="poster" id="features-title">Features &amp; architecture</h2>
+        <h2 class="poster" id="features-title">How the browsers differ</h2>
         <div class="table-wrap">
           <table class="cmp">
             <colgroup>
@@ -128,7 +127,7 @@ const jsonLd = [
 
     <section class="block" aria-labelledby="bench-title">
       <div class="wrap">
-        <h2 class="poster" id="bench-title">All {cmp.total} measured benchmarks</h2>
+        <h2 class="poster" id="bench-title">Results from {cmp.total} tests</h2>
         <p class="note">
           Measured on {cmp.machine} ({cmp.date}). {cmp.ardiaVersion} vs {cmp.rivalVersion}. Interleaved cold runs, medians of
           repeated runs.{" "}

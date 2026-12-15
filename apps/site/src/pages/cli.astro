@@ -12,9 +12,9 @@ import { aboutArdiaPage, breadcrumbs, computerUseDatasetJsonLd, faqPageJsonLd, h
 
 const home = homeUrl(Astro.site);
 const url = new URL("cli/", home).href;
-const title = "Ardia CLI · Drive your browser with Claude Code or Codex";
+const title = "Ardia CLI · Browser automation from your terminal";
 const description =
-  "Control Ardia with ardia browse and macOS with ardia computer from your own Claude Code, Codex, or shell agent. Real logins, full Chrome DevTools Protocol, local-only security, and up to 2x fewer tokens than alternatives.";
+  "Install the Command Line plugin to control Ardia from a terminal, a script, Claude Code or Codex. Review example commands and task benchmarks.";
 const CLI_DOCS = "https://github.com/ardia-browser/plugins/blob/main/plugins/cli/docs/cli.md";
 
 const agentSummary = agentBenchSummary()
@@ -28,7 +28,7 @@ const setupSteps = [
   },
   {
     name: "Turn on the Command Line plugin",
-    text: "Open Settings › Plugins › Command Line and approve install. Ardia links ~/.local/bin/ardia on your PATH and keeps it updated with the app.",
+    text: "Open Settings › Plugins › Command Line and approve the installation. Ardia creates a link at ~/.local/bin/ardia and updates it with the app.",
   },
   {
     name: "Try a first task",
@@ -56,28 +56,28 @@ const commands = [
 
 const capabilities = [
   {
-    title: "Your real logins, already signed in",
-    body: "No separate headless profile or repeated OAuth logins. Your agent works inside your real Ardia profiles, cookies, and sessions whenever you let it.",
+    title: "Work in a profile",
+    body: "Choose a browser profile for the task. The pages you open there use that profile’s existing sign-ins.",
   },
   {
     title: "Full Chrome DevTools Protocol",
-    body: "Every CDP domain works natively: DOM inspection, file uploads, download handling, network interception, viewport emulation, and an always-on 200-entry console ring.",
+    body: "Inspect a page, test a smaller viewport or check the last 200 console entries using Chrome DevTools Protocol.",
   },
   {
-    title: "Off-screen background tabs",
-    body: "Agents can open and drive tabs off-screen without stealing your focus or taking over your active window, and Ardia cleans them up automatically when done.",
+    title: "Run tasks in the background",
+    body: "Keep reading while a task runs in a separate tab off screen. Ardia closes that tab when the task ends.",
   },
   {
-    title: "Zero built-in AI lock-in",
-    body: "Ardia never bundles a forced chatbot or charges a browser AI subscription. Bring your own Claude Code, Codex, or custom script on your own plan.",
+    title: "Choose your tools",
+    body: "Run commands yourself, write a script or use a coding agent you already have.",
   },
   {
-    title: "Local-only 0600 socket & doorbell",
-    body: "The control socket lives locally under mode 0600 with macOS Team ID code-signature checks. Any third-party program prompts an interactive doorbell before getting access.",
+    title: "Control access",
+    body: "Ardia asks before giving a third-party program control. Use the Stop button to end a session.",
   },
   {
-    title: "Measured token efficiency",
-    body: "Across 144 cold runs on eight real web apps, Ardia completed 100% of runs while using up to 2.07× fewer tokens than OpenCode Browse and up to 26% fewer than Aside.",
+    title: "Compare token use",
+    body: "Across 144 runs on eight web apps, we recorded task completion and token use. See the results for each agent below.",
   },
 ];
 
@@ -85,7 +85,7 @@ const cliFaq = [
   {
     question: "Does Ardia send my tabs or pages to an AI server?",
     answer:
-      "No. Nothing in Ardia calls an LLM. The ardia CLI runs strictly on your machine over a local 0600 socket and loopback connection so only the agent you choose on your own computer talks to it.",
+      "The CLI runs locally. If you connect an agent, it may send page content to its provider. Check the agent’s data settings before using it on private pages.",
   },
   {
     question: "Which coding agents work with the ardia CLI?",
@@ -98,9 +98,9 @@ const cliFaq = [
       "Yes. Ardia displays a control pill whenever automation is active with a one-click Stop button, and you can toggle control directly in Settings.",
   },
   {
-    question: "Why does Ardia use fewer tokens than browser extensions or in-browser agents?",
+    question: "What affects token use?",
     answer:
-      "The ardia CLI gives shell agents compact, deterministic primitives directly on Chromium’s engine — including structured console deltas and clean DOM snapshots — instead of bloated screenshot loops.",
+      "Agents can request a text snapshot of the page or just the latest console messages. Token use varies by task and agent.",
   },
 ];
 
@@ -139,11 +139,9 @@ const jsonLd = [
   <main id="main">
     <section class="intro" aria-labelledby="cli-title">
       <div class="wrap">
-        <h1 class="poster" id="cli-title"><span class="visually-hidden">Ardia CLI: </span>Your browser. Your agent.</h1>
+        <h1 class="poster" id="cli-title">Ardia from the terminal</h1>
         <p class="lede">
-          Ardia ships zero built-in AI. Instead, the official <code>ardia</code> CLI lets your own Claude Code, Codex, or shell
-          agent drive real Chromium tabs with <code>ardia browse</code> and native Mac apps with <code>ardia computer</code> —
-          using your real logins over a local-only socket.
+          Open a page, fill out a form or check a download with <code>ardia browse</code>. On macOS, use <code>ardia computer</code> when a task continues in another app.
         </p>
         <div class="cta">
           <DownloadButton location="cli" />
@@ -175,7 +173,7 @@ const jsonLd = [
 
     <section class="block" aria-labelledby="setup-title">
       <div class="wrap">
-        <h2 class="poster" id="setup-title">Up and running in 30 seconds</h2>
+        <h2 class="poster" id="setup-title">Set up the CLI</h2>
         <ol class="steps">
           {
             setupSteps.map((s) => (
@@ -206,7 +204,7 @@ const jsonLd = [
 
     <section class="block" aria-labelledby="cap-title">
       <div class="wrap">
-        <h2 class="poster" id="cap-title">Built for real agent workflows</h2>
+        <h2 class="poster" id="cap-title">What the CLI can do</h2>
         <div class="cols">
           {
             capabilities.map((cap) => (

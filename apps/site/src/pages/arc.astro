@@ -11,9 +11,9 @@ import { aboutArdiaPage, breadcrumbs, faqPageJsonLd, howToJsonLd } from "../data
 
 const home = homeUrl(Astro.site);
 const url = new URL("arc/", home).href;
-const title = "Moving from Arc? The free open-source Arc replacement · Ardia";
+const title = "Move from Arc to Ardia · Bring your sidebar";
 const description =
-  "Arc stops opening on December 22, 2026. Ardia is the free, open-source Chromium browser with Arc’s sidebar and Dia’s polish that imports your spaces, pinned tabs, nested folders, themes, passwords and Air Traffic Control rules in one click — on Mac, Windows, Linux, iPhone and Android.";
+  "Move your Arc spaces, pinned tabs, folders and themes to Ardia. See where each item goes and which extensions to reinstall.";
 
 const vsDia = compareAgainst("dia");
 const vsHelium = compareAgainst("helium");
@@ -30,11 +30,11 @@ const carried = [
   { from: "Pinned folders", to: "Pinned groups with full nested folder depth preserved." },
   { from: "Favorites", to: "Top tiles right at the head of the sidebar." },
   { from: "Split views", to: "Multi-pane splits, pinned or open, right where you left them." },
-  { from: "Open tabs", to: "An “Imported” group, deduplicated cleanly against tabs already open." },
-  { from: "Bookmarks, history, passwords, cookies", to: "Imported into your first profile so you stay signed in immediately." },
+  { from: "Open tabs", to: "An “Imported” group, with duplicates removed." },
+  { from: "Bookmarks, history, passwords, cookies", to: "Imported into your first profile where supported." },
   { from: "Air Traffic Control", to: "Link routing rules in Arc’s exact order, sending links to matching profiles or Little Ardia." },
   { from: "Archived tabs", to: "Recently Cleaned in the same profile: your newest 100 tabs ready if you need them." },
-  { from: "Extensions", to: "A ready post-import checklist so you can add your favorites back from the Chrome Web Store in seconds." },
+  { from: "Extensions", to: "A checklist of extensions to reinstall from the Chrome Web Store." },
 ];
 
 const steps = [
@@ -77,9 +77,9 @@ const timeline = [
 
 const arcFaq = [
   {
-    question: "What is the best free Arc browser replacement in 2026?",
+    question: "Can I keep my Arc workflow?",
     answer:
-      "Ardia is built specifically to carry forward Arc’s sidebar, spaces, pinned tabs, folders, split views, Peek, Little Ardia, and gradient themes on fast open-source Chromium with Dia’s polish, built-in uBlock Origin, and one-click Arc import.",
+      "Yes. Pin a tab, group it in a folder or open it beside another page. Each imported space gets its own profile, so you can switch contexts without rearranging your tabs.",
   },
   {
     question: "Will my Arc spaces, pinned tabs, passwords, and Air Traffic Control rules import?",
@@ -94,7 +94,7 @@ const arcFaq = [
   {
     question: "Why choose Ardia over Dia?",
     answer:
-      "Ardia gives you Dia’s clean look while keeping Arc’s sidebar, full uBlock Origin, GPL-3.0 open-source code, and 6.5× faster cold launch — with zero forced built-in AI and an official CLI when you want to plug in your own Claude Code or Codex.",
+      "Ardia supports vertical tabs and nested folders, includes uBlock Origin and lets you sync through a folder you control. The desktop browser is open source and has no built-in AI.",
   },
 ];
 
@@ -116,11 +116,9 @@ const jsonLd = [
   <main id="main">
     <section class="intro" aria-labelledby="arc-title">
       <div class="wrap">
-        <h1 class="poster" id="arc-title"><span class="visually-hidden">Moving from Arc to Ardia: </span>Keep the sidebar.</h1>
+        <h1 class="poster" id="arc-title">Bring your Arc sidebar.</h1>
         <p class="lede">
-          Arc stops opening on December 22, 2026. Ardia is the free, open-source Arc alternative on real Chromium: Arc’s sidebar
-          and Dia’s polish, built-in uBlock Origin, zero forced AI, and one-click import for your spaces, pinned tabs, nested
-          folders, themes, passwords and Air Traffic Control rules.
+          Keep Arc installed while you move. Choose the spaces you want in Ardia, then check your pinned tabs, folders and split views before Arc stops opening on December 22, 2026.
         </p>
         <div class="cta">
           <DownloadButton location="arc" />
@@ -135,7 +133,7 @@ const jsonLd = [
 
     <section class="block" aria-labelledby="carried-title">
       <div class="wrap">
-        <h2 class="poster" id="carried-title">Everything that comes over in one click</h2>
+        <h2 class="poster" id="carried-title">What Ardia imports</h2>
         <dl class="rows">
           {
             carried.map((row) => (
@@ -151,7 +149,7 @@ const jsonLd = [
 
     <section class="block" aria-labelledby="compare-title">
       <div class="wrap">
-        <h2 class="poster" id="compare-title">How Ardia compares to Arc alternatives</h2>
+        <h2 class="poster" id="compare-title">Compare browsers</h2>
         <p class="note">
           Same Chromium engine and Chrome extensions as Arc, measured {launchDia?.deltaText} at cold launch and {mem10Dia?.deltaText} at 10 tabs than Dia.{" "}
           <a class="link" href={pagePath("vsDia")}>Full Ardia vs Dia breakdown →</a>{" "}
@@ -190,11 +188,11 @@ const jsonLd = [
 
     <section class="block" aria-labelledby="same-title">
       <div class="wrap">
-        <h2 class="poster" id="same-title">Everything you loved about Arc, faster</h2>
+        <h2 class="poster" id="same-title">Where to find familiar features</h2>
         <div class="cols">
           <div class="col">
             <h3>The sidebar</h3>
-            <p>Pinned tabs, nested groups and today’s tabs down the side, in Dia’s look or Arc’s classic layout. Hide it anytime for the full screen.</p>
+            <p>Find favorites at the top, pinned groups below and today’s tabs underneath. Choose the classic Arc layout in Settings.</p>
           </div>
           <div class="col">
             <h3>Split view, Peek, Little Ardia</h3>
@@ -209,12 +207,12 @@ const jsonLd = [
             <p>Multi-color gradient themes per profile, grain included. Settings › Profiles › Theme › Import from Arc… brings any theme over on its own.</p>
           </div>
           <div class="col">
-            <h3>Real Chromium + uBlock Origin</h3>
+            <h3>Extensions and ad blocking</h3>
             <p>Sites, Chrome Web Store extensions and DevTools work natively, with full uBlock Origin built in and Google’s background services removed.</p>
           </div>
           <div class="col">
             <h3>Bring your own agent</h3>
-            <p>Zero forced browser AI. Plug in your own Claude Code or Codex through the <a class="link" href={pagePath("cli")}>ardia CLI</a> whenever you want automation.</p>
+            <p>Connect Claude Code or Codex through the <a class="link" href={pagePath("cli")}>ardia CLI</a> whenever you want automation.</p>
           </div>
         </div>
       </div>
@@ -222,7 +220,7 @@ const jsonLd = [
 
     <section class="block" aria-labelledby="mobile-title">
       <div class="wrap">
-        <h2 class="poster" id="mobile-title">Moving from Arc Search on your phone too</h2>
+        <h2 class="poster" id="mobile-title">Moving from Arc Search</h2>
         <p class="note">
           Arc Search lost sign-in and sync on November 23. Ardia ships native phone apps that sync privately with your desktop
           browser and include on-device Browse for Me, Talk to Me, and Pinch to Summarize.
@@ -248,7 +246,7 @@ const jsonLd = [
           }
         </ol>
         <p class="note">
-          Want the full pre-flight and post-import verification checklist? <a class="link" href={pagePath("importFromArc")}>Read the Import from Arc guide →</a>
+          Need help checking your import? <a class="link" href={pagePath("importFromArc")}>Read the import guide →</a>
         </p>
       </div>
     </section>

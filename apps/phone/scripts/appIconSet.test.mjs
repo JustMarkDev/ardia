@@ -89,3 +89,16 @@ test("each Android alias's icon exists, with its layers", () => {
     }
   }
 });
+
+test("Settings uses identical opaque winter previews on both phones", () => {
+  for (const id of macIds) {
+    const picture = `apps/phone/assets/appIcons/${id}.png`;
+    assert.deepEqual(pngHeader(picture), { width: 240, height: 240, colourType: 2 }, id);
+    if (id === "default") continue;
+    const name = `AppIconPreview-${id}`;
+    assert.ok(readFileSync(join(root, picture)).equals(readFileSync(join(root, catalog, `${name}.imageset/${name}.png`))), id);
+  }
+  const primary = "apps/phone/assets/appIconPreview.png";
+  assert.deepEqual(pngHeader(primary), { width: 360, height: 360, colourType: 2 });
+  assert.ok(readFileSync(join(root, primary)).equals(readFileSync(join(root, catalog, "AppIconPreview.imageset/AppIconPreview.png"))));
+});

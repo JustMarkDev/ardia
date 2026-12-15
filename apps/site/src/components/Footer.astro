@@ -1,11 +1,11 @@
 ---
-import { base, pagePath } from "../data/site";
+import { base, HEADLINE, pagePath } from "../data/site";
 import { DISCORD, NIGHTLY, REPO } from "../data/release";
 ---
 
 <footer class="foot paint edge edge-b dark" data-paint="midnight" data-shot="footer">
   <div class="wrap">
-    <p class="poster sign-off">Just a <span>browser.</span></p>
+    <p class="poster sign-off">{HEADLINE[0]} <span>{HEADLINE[1]}</span></p>
     <div class="cols">
       <nav class="col" aria-label="Project">
         <p class="label h">Project</p>
@@ -45,18 +45,18 @@ import { DISCORD, NIGHTLY, REPO } from "../data/release";
         <a class="link" href={pagePath("terms")}>Terms</a>
       </nav>
       <div class="col">
-        <p class="label h">Disclaimer</p>
+        <p class="label h">Site information</p>
         <p>
           Not affiliated with Google or The Browser Company.
         </p>
         <p>
-          We self-host site analytics and 30-day session replays with typing masked, and never keep IP addresses. Country lookup uses{" "}
+          We host our own analytics. We mask typed text, keep replays for 30 days and discard IP addresses. We look up countries with{" "}
           <a class="link" href="https://db-ip.com" rel="noopener">IP Geolocation by DB-IP</a>.
         </p>
       </div>
       <div class="col">
         <p class="label h">Built on</p>
-        <p>Chromium with Helium’s privacy patches, WebKit for the sites that need it, and uBlock Origin. Open source under GPL-3.0.</p>
+        <p>Ardia runs on Chromium with privacy patches from Helium. It includes uBlock Origin and uses WebKit for sites that need it.</p>
       </div>
     </div>
   </div>

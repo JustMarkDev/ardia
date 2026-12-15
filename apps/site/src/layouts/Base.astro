@@ -7,7 +7,7 @@ import martianLatin from "../assets/fonts/martian-mono-core.woff2?url";
 import "../styles/global.css";
 import Device from "../components/Device.astro";
 import { colour } from "../data/press";
-import { base } from "../data/site";
+import { base, TAGLINE } from "../data/site";
 import { paintCss } from "../data/paint";
 
 interface Props {
@@ -21,8 +21,7 @@ const { title, description, jsonLd = [], noindex = false, article } = Astro.prop
 const canonical = new URL(Astro.url.pathname, Astro.site);
 const ogVersion = createHash("sha256").update(readFileSync(`${process.cwd()}/public/og.png`)).digest("hex").slice(0, 10);
 const og = new URL(`${base}/og.png?v=${ogVersion}`, Astro.site);
-const OG_ALT =
-  "Touch grass. Two painted green hills under a yellow sun in a morning meadow. Arc’s sidebar and Dia’s look on Chromium, for Mac.";
+const OG_ALT = `Ardia. ${TAGLINE} Sunlight over snow-covered peaks.`;
 ---
 
 <!doctype html>

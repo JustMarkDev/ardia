@@ -20,19 +20,18 @@ const runsText = (passes: number, runs: number) => (passes === runs ? `all ${run
   <div class="wrap">
     <header class="cu-head">
       <div class="cu-title">
-        <h2 class="poster cu-heading" id="cu-title">CLI.</h2>
+        <h2 class="poster cu-heading" id="cu-title">Ardia CLI</h2>
         <p class="lede">
-          Drive Ardia with <code>ardia browse</code> and your Mac with <code>ardia computer</code> from Claude Code or Codex. Tokens
-          across eight browser tasks.{" "}
+          Use <code>ardia browse</code> to control tabs and <code>ardia computer</code> to work with Mac apps. Compare how many tokens Claude Code and Codex used across eight tasks.{" "}
           {!page && (
             <a class="link" href={pagePath("cli")}>
               Read the CLI guide →
             </a>
           )}
         </p>
-        {!cu.complete && <p class="label status">Bench in progress · {cu.runs} of {cu.planned} runs so far</p>}
+        {!cu.complete && <p class="label status">Testing in progress · {cu.runs} of {cu.planned} runs so far</p>}
       </div>
-      <ul class="key" role="list" aria-label="Who's who">
+      <ul class="key" role="list" aria-label="Chart legend">
         {
           cu.sides.map((s) => (
             <li class="label">
@@ -125,7 +124,7 @@ const runsText = (passes: number, runs: number) => (passes === runs ? `all ${run
       <li class="colophon">
         <details class="colophon-fold">
           <summary class="label colophon-title">
-            <span>The small print</span>
+            <span>How we ran the tests</span>
             <svg class="chev" viewBox="0 0 12 12" width="12" height="12" fill="none" aria-hidden="true">
               <path d="M2.5 4.25 6 7.75l3.5-3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
             </svg>

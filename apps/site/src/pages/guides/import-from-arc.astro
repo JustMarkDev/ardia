@@ -12,16 +12,16 @@ const home = homeUrl(Astro.site);
 const url = new URL("guides/import-from-arc/", home).href;
 const title = "How to import Arc spaces, pinned tabs, passwords and themes · Ardia";
 const description =
-  "Step-by-step guide to exporting and importing your Arc spaces, pinned tabs, nested folders, favorites, split views, passwords, cookies, gradient themes, and Air Traffic Control rules into Ardia before December 22, 2026.";
+  "Import Arc spaces on Mac, check the results and sync your tabs with your phone. Includes instructions for passwords, extensions and link routing.";
 
 const steps = [
   {
     name: "Keep Arc installed until import finishes",
-    text: "Leave Arc in Applications and signed in so Ardia can read your local spaces, sidebar structure, bookmarks, history, themes, and Air Traffic Control rules directly on your Mac.",
+    text: "Leave Arc in Applications and stay signed in. Ardia reads your spaces, tabs and settings from your Mac.",
   },
   {
     name: "Install and launch Ardia",
-    text: "Download Ardia from ardia.dev/downloads/ or install with brew install ardia-browser/tap/ardia, then drag Ardia into Applications and open it.",
+    text: "Download the disk image from ardia.dev/downloads/ and drag Ardia into Applications, or run brew install ardia-browser/tap/ardia. Open Ardia.",
   },
   {
     name: "Run Ardia › Import from Another Browser…",
@@ -29,11 +29,11 @@ const steps = [
   },
   {
     name: "Approve macOS Keychain access once",
-    text: "Click Allow when macOS asks to unlock Arc’s Safe Storage key so your saved passwords and signed-in session cookies transfer cleanly into Ardia.",
+    text: "If you want to import saved passwords and cookies, allow Ardia to read Arc’s Safe Storage key when macOS asks.",
   },
   {
     name: "Review your spaces, themes, and extensions",
-    text: "Each selected Arc space becomes its own Ardia profile with its icon, color, and gradient theme. Use the post-import extensions list to add your Chrome Web Store extensions back in seconds.",
+    text: "Each selected Arc space becomes its own Ardia profile with its icon, color, and gradient theme. Use the checklist to reinstall extensions from the Chrome Web Store.",
   },
   {
     name: "Turn on encrypted Sync and set Ardia as default",
@@ -48,7 +48,7 @@ const mapping = [
   { arc: "Favorites", ardia: "Top sidebar tiles", note: "Pinned at the top of the sidebar for instant switching." },
   { arc: "Split views", ardia: "Multi-pane splits", note: "Pinned and open splits up to three panes." },
   { arc: "Air Traffic Control", ardia: "Link routing rules", note: "Preserves Arc’s exact rule order into matching profiles or Little Ardia." },
-  { arc: "Passwords & cookies", ardia: "Chromium password store & active sessions", note: "Stay signed in to your daily sites after approving Keychain once." },
+  { arc: "Passwords & cookies", ardia: "Chromium password store & active sessions", note: "Some sites may ask you to sign in again." },
   { arc: "Gradient themes", ardia: "Per-profile OKLab gradient themes with grain", note: "Also importable anytime via Settings › Profiles › Theme › Import from Arc…" },
   { arc: "Archived tabs", ardia: "Recently Cleaned", note: "Newest 100 archived tabs kept ready for a week." },
   { arc: "Chrome extensions", ardia: "Post-import Chrome Web Store list", note: "Full Chrome Web Store compatibility, plus uBlock Origin already built in." },
@@ -63,12 +63,12 @@ const faq = [
   {
     question: "Does importing from Arc delete or modify my Arc profile?",
     answer:
-      "No. Ardia reads your Arc data in read-only mode so your existing Arc setup stays completely untouched while you switch.",
+      "No. Ardia copies the items you select and leaves your Arc profile intact.",
   },
   {
     question: "Can I make Ardia’s sidebar layout match Arc even more closely?",
     answer:
-      "Yes. Ardia ships with Dia’s clean look by default and includes an Arc sidebar layout option right inside Settings, along with moving the address bar into the sidebar.",
+      "Yes. Choose the Arc layout in Settings. You can also move the address bar into the sidebar.",
   },
   {
     question: "How do I bring my tabs and spaces to iPhone or Android?",
@@ -95,10 +95,9 @@ const jsonLd = [
   <main id="main">
     <section class="intro" aria-labelledby="guide-title">
       <div class="wrap">
-        <h1 class="poster" id="guide-title">Import everything from Arc in two minutes.</h1>
+        <h1 class="poster" id="guide-title">Move from Arc to Ardia on Mac</h1>
         <p class="lede">
-          Keep every space, pinned tab, nested folder, favorite, split view, saved password, signed-in cookie, gradient theme,
-          and Air Traffic Control rule when moving from Arc to Ardia.
+          Start on the Mac where you use Arc. Ardia reads the local copy of your sidebar, so you can bring over your spaces without exporting them first.
         </p>
         <div class="cta">
           <DownloadButton location="arc_guide" />
@@ -110,7 +109,7 @@ const jsonLd = [
 
     <section class="block" aria-labelledby="steps-title">
       <div class="wrap">
-        <h2 class="poster" id="steps-title">Step-by-step checklist</h2>
+        <h2 class="poster" id="steps-title">Import your spaces</h2>
         <ol class="steps">
           {
             steps.map((s) => (
@@ -125,7 +124,7 @@ const jsonLd = [
 
     <section class="block" aria-labelledby="map-title">
       <div class="wrap">
-        <h2 class="poster" id="map-title">Exact item-by-item mapping</h2>
+        <h2 class="poster" id="map-title">Where your data goes</h2>
         <div class="table-wrap">
           <table class="cmp">
             <thead>
@@ -153,7 +152,7 @@ const jsonLd = [
 
     <section class="block" aria-labelledby="sync-title">
       <div class="wrap">
-        <h2 class="poster" id="sync-title">Keep your desktop and phone synced</h2>
+        <h2 class="poster" id="sync-title">Sync with your phone</h2>
         <p class="note">
           Once your Arc spaces are in Ardia, turn on end-to-end encrypted Sync through iCloud Drive or any chosen folder. Pair
           with Ardia’s mobile companion apps to replace Arc Search with on-device Browse for Me and Talk to Me.

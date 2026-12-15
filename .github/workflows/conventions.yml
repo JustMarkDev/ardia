@@ -51,6 +51,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
+      - name: Shared video design system
+        run: node apps/videos/scripts/check-design.mjs
       - name: Repository conventions and dated skips
         run: node apps/browser/src/conventions.test.mjs
       - name: Invariants, release scripts, plugins and translator tests

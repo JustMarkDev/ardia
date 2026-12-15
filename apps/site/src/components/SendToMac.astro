@@ -7,7 +7,7 @@ interface Props {
 }
 const { location, main = false } = Astro.props;
 const email = `mailto:?subject=${encodeURIComponent("Ardia for Mac")}&body=${encodeURIComponent(
-  `Download Ardia on your Mac: ${sentLink("email")}`,
+  `Here’s the link to download Ardia for Mac. ${sentLink("email")}`,
 )}`;
 ---
 
@@ -38,7 +38,7 @@ const email = `mailto:?subject=${encodeURIComponent("Ardia for Mac")}&body=${enc
         <rect x="1" y="1" width="12" height="18" rx="2.5" stroke="currentColor" stroke-width="2"></rect>
         <path d="M5.5 15.5h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
       </svg>
-      <span>{main ? "iPhone app" : "Get the iPhone app"}</span>
+      <span>{main ? "Try on iPhone" : "Get the iPhone app"}</span>
       {!main && <span class="btn-meta">TestFlight</span>}
     </a>
     <a
@@ -52,7 +52,7 @@ const email = `mailto:?subject=${encodeURIComponent("Ardia for Mac")}&body=${enc
         <rect x="1" y="1" width="12" height="18" rx="2.5" stroke="currentColor" stroke-width="2"></rect>
         <path d="M5.5 15.5h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
       </svg>
-      <span>{main ? "Android app" : "Get the Android app"}</span>
+      <span>{main ? "Get the APK" : "Get Ardia for Android"}</span>
       {!main && <span class="btn-meta">APK</span>}
     </a>
   </div>

@@ -9,9 +9,9 @@ import { aboutArdiaPage, breadcrumbs } from "../data/jsonLd";
 
 const home = homeUrl(Astro.site);
 const url = new URL("try/", home).href;
-const title = "Try Ardia live · an Arc and Dia alternative you can click";
+const title = "Try Ardia · Interactive browser demo";
 const description =
-  "Click around the real GPUI Ardia sidebar right here: tabs, split view, the command bar and profiles. Free once you’re done kicking the tires.";
+  "Try Ardia in your browser. Switch tabs, explore profiles and open the command bar without installing anything.";
 const jsonLd = [aboutArdiaPage({ home, url, title, description }), breadcrumbs(home, ["Demo", url])];
 ---
 
@@ -20,9 +20,9 @@ const jsonLd = [aboutArdiaPage({ home, url, title, description }), breadcrumbs(h
   <main id="main">
     <section class="intro" aria-labelledby="try-title">
       <div class="wrap">
-        <h1 class="poster" id="try-title"><span class="visually-hidden">Try Ardia in your browser: </span>Kick the tires.</h1>
+        <h1 class="poster" id="try-title">Try Ardia here.</h1>
         <p class="lede">
-          The real GPUI browser chrome, running in this page over WebAssembly. Click a tab, split two side by side, put the tabs on top, open the command bar.
+          Select a tab in the sidebar, open two pages in Split View or move your tabs to the top. The demo runs right in this page.
         </p>
       </div>
     </section>
@@ -31,25 +31,25 @@ const jsonLd = [aboutArdiaPage({ home, url, title, description }), breadcrumbs(h
 
     <section class="what paint edge" data-paint="midmorning" aria-labelledby="what-title">
       <div class="wrap">
-        <h2 class="poster" id="what-title">Arc’s sidebar. Dia’s look.</h2>
+        <h2 class="poster" id="what-title">Inside the desktop app</h2>
         <div class="cols">
           <div class="col">
             <h3>Import from Arc</h3>
             <p>
-              Bring over your spaces, pinned tabs, folders, splits, themes and Air Traffic Control rules in one step. Updates ship most weeks; see the{" "}
+              Keep your spaces, pinned tabs, folders, split views, themes and link routing rules. For the latest changes, see the{" "}
               <a class="link" href={`${base}/release-notes/`}>release notes</a>.
             </p>
           </div>
           <div class="col">
-            <h3>Chromium underneath</h3>
+            <h3>Use your extensions</h3>
             <p>
-              Looks like Dia by default, or Arc in Settings. Sites and Chrome extensions run as expected, with no built-in AI.
+              Ardia runs on Chromium. Install extensions from the Chrome Web Store. uBlock Origin comes built in.
             </p>
           </div>
           <div class="col">
-            <h3>Measured speed</h3>
+            <h3>Compare performance</h3>
             <p>
-              Benchmarked against Dia and Helium on launch, memory, CPU and power. <a class="link" href={`${base}/benchmarks/`}
+              We measured startup time, memory, CPU and power use on the same Mac with Ardia, Dia and Helium. <a class="link" href={`${base}/benchmarks/`}
                 >See the benchmarks</a
               >.
             </p>

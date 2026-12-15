@@ -1,6 +1,6 @@
 """Usage: gen.py <id>
 
-Writes src/videos/<id>/segments.json from scripts/fixes/<id>.json and the captures in $FIXES_SCRATCH.
+Writes src/videos/<id>/segments.ts from scripts/fixes/<id>.json and the captures in $FIXES_SCRATCH.
 The spec's "dropEvents" lists event keys left out of every clip; scripts/fixes/hooks/<id>.py, when it
 exists, finishes each clip with clip(seg, side, clip, video_id) and names spec-only keys in SPEC_ONLY."""
 
@@ -50,11 +50,8 @@ def main():
                 hooks.clip(seg, side, clip, video_id)
             clip["events"] = [e for e in clip["events"] if not any(k in e for k in dropped)]
             entry[side] = clip
-        out.append(entry)
-    dest = os.path.join(VIDEOS, "src", "videos", video_id, "segments.json")
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
-    with open(dest, "w") as f:
-        json.dump(out, f, separators=(",", ":"))
+        out.extend(seg_lib.comparison_segments(entry, PUBLIC))
+    dest = seg_lib.write_segments(video_id, out)
     print(f"{len(out)} segments, {sum(s['length'] for s in out):.1f} s -> {dest}")
 
 
