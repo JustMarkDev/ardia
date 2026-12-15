@@ -893,6 +893,7 @@
   "pageFrame": 4,
   "pageFrameZeroInFullScreen": false,
   "pageFrameZeroWhenTabsHidden": false,
+  "dragWindowFromAnySite": false,
   "pageScrollBars": "system",
   "peekButtons": "top",
   "peekLinksToOtherSites": false,

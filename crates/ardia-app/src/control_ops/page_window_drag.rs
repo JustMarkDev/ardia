@@ -51,7 +51,8 @@ fn probe(c: &AppCoordinator, _connection: u64, params: Value, done: Done) {
     };
     let x = params["x"].as_f64().unwrap_or_default();
     let y = params["y"].as_f64().unwrap_or_default();
-    let code = crate::page_window_drag::hit_test_code(x, y);
+    let code =
+        crate::page_window_drag::hit_test_code(x, y, state.settings.drag_window_from_any_site);
     c.spawn(async move {
         let answer = engine.page_window_drag_hit(engine_tab, press, &code).await;
         done(match answer {
