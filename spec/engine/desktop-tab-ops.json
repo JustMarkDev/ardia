@@ -1,19 +1,6 @@
 {
   "version": 1,
-  "knownWireMismatches": {
-    "setZoom": {
-      "platform": "desktop",
-      "issue": 9781,
-      "pr": 9835,
-      "rustPayloadKeys": [
-        "factor"
-      ],
-      "cppPayloadKeys": [
-        "zoom"
-      ],
-      "reason": "DesktopEngine tab_op_command currently serializes TabCommand::SetZoom with factor while DispatchDesktopTabOp reads zoom; fix is open in #9835 for #9781"
-    }
-  },
+  "knownWireMismatches": {},
   "ops": {
     "actionStates": {
       "rustSource": "crates/ardia-engine/src/desktop.rs:extension_action_states",
@@ -164,7 +151,7 @@
       "platforms": {
         "macos": "supported",
         "linux": "supported",
-        "windows": "tracked"
+        "windows": "supported"
       }
     },
     "closeNow": {
@@ -252,7 +239,7 @@
       "platforms": {
         "macos": "supported",
         "linux": "supported",
-        "windows": "tracked"
+        "windows": "supported"
       }
     },
     "devToolsLayout": {
@@ -327,7 +314,7 @@
       "platforms": {
         "macos": "supported",
         "linux": "supported",
-        "windows": "tracked"
+        "windows": "supported"
       }
     },
     "evaluate": {
@@ -376,7 +363,7 @@
       "platforms": {
         "macos": "supported",
         "linux": "supported",
-        "windows": "tracked"
+        "windows": "supported"
       }
     },
     "executeExtensionAction": {
@@ -468,7 +455,7 @@
       "platforms": {
         "macos": "supported",
         "linux": "supported",
-        "windows": "macOS-only"
+        "windows": "supported"
       }
     },
     "exitFullscreen": {
@@ -487,7 +474,7 @@
       "platforms": {
         "macos": "supported",
         "linux": "supported",
-        "windows": "tracked"
+        "windows": "supported"
       }
     },
     "exitPictureInPicture": {
@@ -506,7 +493,7 @@
       "platforms": {
         "macos": "supported",
         "linux": "supported",
-        "windows": "tracked"
+        "windows": "supported"
       }
     },
     "find": {
@@ -650,8 +637,8 @@
         "payloadKeys": [
           "frame"
         ],
-        "cppIgnoredKeys": [
-          "frame"
+        "optionalPayloadKeys": [
+          "frameId"
         ]
       },
       "macos": {
@@ -664,7 +651,7 @@
       "platforms": {
         "macos": "supported",
         "linux": "supported",
-        "windows": "tracked"
+        "windows": "supported"
       }
     },
     "loadIfNeeded": {
@@ -683,7 +670,7 @@
       "platforms": {
         "macos": "supported",
         "linux": "supported",
-        "windows": "tracked"
+        "windows": "supported"
       }
     },
     "loadUrl": {
@@ -1144,6 +1131,9 @@
         "verb": "tab.op",
         "wireOp": "setZoom",
         "payloadKeys": [
+          "factor"
+        ],
+        "optionalPayloadKeys": [
           "zoom"
         ]
       },
@@ -1157,7 +1147,7 @@
       "platforms": {
         "macos": "supported",
         "linux": "supported",
-        "windows": "tracked"
+        "windows": "supported"
       }
     },
     "shareThisTabInsteadFor": {
@@ -1203,7 +1193,7 @@
       "platforms": {
         "macos": "supported",
         "linux": "supported",
-        "windows": "tracked"
+        "windows": "supported"
       }
     },
     "showCastDialog": {
@@ -1336,7 +1326,7 @@
       "platforms": {
         "macos": "supported",
         "linux": "supported",
-        "windows": "tracked"
+        "windows": "supported"
       }
     },
     "stop": {
@@ -1461,7 +1451,7 @@
       "platforms": {
         "macos": "supported",
         "linux": "supported",
-        "windows": "tracked"
+        "windows": "supported"
       }
     },
     "zoomStep": {
