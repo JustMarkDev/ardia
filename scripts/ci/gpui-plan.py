@@ -6,6 +6,10 @@ from pathlib import Path
 import re
 import runpy
 import subprocess
+try:
+    import tomllib
+except ImportError:
+    tomllib = None
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE = (
@@ -60,12 +64,66 @@ OUTER_CFG = re.compile(r"#\[cfg\(([^\]]+)\)\]")
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 
 
-def cargo_packages():
+def cargo_packages(root=ROOT):
+    root = Path(root).resolve()
+    if tomllib is not None:
+        workspace = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8")).get("workspace", {})
+        excluded = {
+            match.resolve()
+            for pattern in workspace.get("exclude", ())
+            for match in (root.glob(pattern) if any(ch in pattern for ch in "*?[") else [root / pattern])
+        }
+        ws_deps = {}
+        for dep_key, spec in workspace.get("dependencies", {}).items():
+            if isinstance(spec, dict) and spec.get("path"):
+                ws_deps[dep_key] = str((root / spec["path"]).resolve())
+        packages = {}
+        for pattern in workspace.get("members", ()):
+            matches_list = sorted(root.glob(pattern)) if any(ch in pattern for ch in "*?[") else [root / pattern]
+            for member_dir in matches_list:
+                member_dir = member_dir.resolve()
+                manifest = member_dir / "Cargo.toml"
+                if member_dir in excluded or not manifest.is_file():
+                    continue
+                data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+                pkg = data.get("package")
+                if not isinstance(pkg, dict) or "name" not in pkg:
+                    continue
+                dep_paths = set()
+                tables = [
+                    data.get("dependencies", {}),
+                    data.get("dev-dependencies", {}),
+                    data.get("build-dependencies", {}),
+                ]
+                for target_cfg in data.get("target", {}).values():
+                    if isinstance(target_cfg, dict):
+                        tables += [
+                            target_cfg.get("dependencies", {}),
+                            target_cfg.get("dev-dependencies", {}),
+                            target_cfg.get("build-dependencies", {}),
+                        ]
+                for table in tables:
+                    if not isinstance(table, dict):
+                        continue
+                    for dep_key, spec in table.items():
+                        if not isinstance(spec, dict):
+                            continue
+                        if spec.get("path"):
+                            dep_paths.add(str((member_dir / spec["path"]).resolve()))
+                        elif spec.get("workspace"):
+                            ws_key = spec.get("package") or dep_key
+                            if ws_key in ws_deps:
+                                dep_paths.add(ws_deps[ws_key])
+                packages[member_dir.relative_to(root).as_posix()] = {
+                    "name": pkg["name"],
+                    "dependencies": [{"path": path} for path in sorted(dep_paths)],
+                }
+        return packages
     metadata = json.loads(subprocess.check_output(
-        ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"], cwd=ROOT,
+        ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"], cwd=root,
     ))
     return {
-        Path(package["manifest_path"]).parent.relative_to(ROOT).as_posix(): package
+        Path(package["manifest_path"]).parent.relative_to(root).as_posix(): package
         for package in metadata["packages"]
         if package["id"] in metadata["workspace_members"]
     }
@@ -555,6 +613,13 @@ def plan(packages, paths, full=False, changes=None):
         excluded = set().union(*BACKENDS.values()) - BACKENDS[platform]
         return {packages[p]["name"] for p in scope} - excluded
 
+    dirty_all = set().union(*(roots[path] for path in paths)) if paths else set()
+
+    def unify_scope_for(scope):
+        dirty_outside = (dirty_all & packages.keys()) - scope
+        blocked = reverse_closure(packages, dirty_outside) if dirty_outside else set()
+        return (set(packages) - blocked) | scope
+
     selected = affected(paths) if (full or paths) else set()
     linux_scope = affected(path for path in paths if only[path] != "windows") if linux else set()
     macos_scope = affected(path for path in paths if only[path] in (None, "macos")) if macos else set()
@@ -562,14 +627,21 @@ def plan(packages, paths, full=False, changes=None):
         path for path in paths if only[path] == "windows" or "windows" in changes.get(path, ()) or gpui or desktop_harness
     ) if windows else set()
     linux_names = names_for("linux", linux_scope)
+    macos_names = names_for("macos", macos_scope)
     windows_names = names_for("windows", windows_scope)
     if windows:
         windows_names.update(pkg["name"] for pkg in packages.values() if pkg["name"] == "gpui_windows")
+    linux_unify_names = names_for("linux", unify_scope_for(linux_scope)) if linux else set()
+    macos_unify_names = names_for("macos", unify_scope_for(macos_scope)) if macos else set()
+    windows_unify_names = names_for("windows", unify_scope_for(windows_scope)) if windows else set()
     windows_tests = "all" if full or "windows" in native else "focused" if windows else "none"
     return {
         "linux_crates_csv": ",".join(sorted(linux_names)),
-        "macos_crates_csv": ",".join(sorted(names_for("macos", macos_scope))),
+        "linux_unify_crates_csv": ",".join(sorted(linux_unify_names)),
+        "macos_crates_csv": ",".join(sorted(macos_names)),
+        "macos_unify_crates_csv": ",".join(sorted(macos_unify_names)),
         "windows_test_crates_csv": ",".join(sorted(windows_names)),
+        "windows_unify_crates_csv": ",".join(sorted(windows_unify_names)),
         "windows_lint_crates_csv": ",".join(sorted(name for name in windows_names if not name.startswith("gpui"))) or "none",
         "windows_tests": windows_tests,
         "windows_shards": list(range(1, WINDOWS_SHARDS + 1)) if windows_tests == "all" else [1],

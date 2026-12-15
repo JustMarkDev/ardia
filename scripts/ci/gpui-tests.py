@@ -83,6 +83,7 @@ LIBTEST_LIST_SUMMARY = re.compile(r"^(\d+) tests?, \d+ benchmarks?$", re.MULTILI
 MACOS_ATTACHED_HARNESSES = frozenset({("gpui_platform", "attached_macos")})
 WINDOWS_TESTS_MANIFEST = "manifest.json"
 WINDOWS_TESTS_ARCHIVE = "tests.tar.zst"
+HASHED_EXECUTABLE = re.compile(r"^(.+)-([0-9a-f]{16})(\.exe)?$")
 GPUI_WINDOWS_CHECKS = (
     ("window icon", "window_icon::", (), 7),
     ("foreign window shade", "foreign_window_shade::", ("--test-threads=1",), 11),
@@ -167,7 +168,51 @@ def is_local_package(package_id):
     return package_id.startswith("path+file:")
 
 
-def build_all_tests(flags, expected_harnesses=(), *, require_translate_shim=False, runtime=None):
+def prune_stale_executables(active_executables):
+    active_set = set()
+    managed = {}
+    for exe in active_executables:
+        path = Path(exe)
+        match = HASHED_EXECUTABLE.match(path.name)
+        if not match or not path.parent.is_dir():
+            continue
+        resolved = path.resolve()
+        active_set.add(resolved)
+        managed.setdefault(resolved.parent, set()).add((match.group(1), match.group(3) or ""))
+    pruned = 0
+    reclaimed = 0
+    for folder, keys in managed.items():
+        for entry in folder.iterdir():
+            if entry.is_symlink() or not entry.is_file():
+                continue
+            match = HASHED_EXECUTABLE.match(entry.name)
+            if not match:
+                continue
+            if (match.group(1), match.group(3) or "") not in keys:
+                continue
+            resolved = entry.resolve()
+            if resolved in active_set:
+                continue
+            try:
+                reclaimed += entry.stat().st_size
+                entry.unlink()
+                pruned += 1
+            except OSError:
+                pass
+    if pruned:
+        print(f"==> pruned {pruned} stale test executable(s) ({reclaimed / 2**20:.0f} MiB)", flush=True)
+    return pruned, reclaimed
+
+
+def build_all_tests(
+    flags,
+    expected_harnesses=(),
+    *,
+    require_translate_shim=False,
+    runtime=None,
+    runtime_packages=None,
+    active_executables=None,
+):
     command = [
         "cargo", "test", "--locked", "--no-run",
         *cargo_profile_flags(),
@@ -186,6 +231,8 @@ def build_all_tests(flags, expected_harnesses=(), *, require_translate_shim=Fals
         except ValueError:
             continue
         reason = message.get("reason")
+        if reason == "compiler-artifact" and message.get("executable") and active_executables is not None:
+            active_executables.add(Path(message["executable"]))
         if runtime is not None and is_local_package(message.get("package_id", "")):
             if reason == "build-script-executed" and message.get("out_dir"):
                 runtime.add(Path(message["out_dir"]))
@@ -193,7 +240,10 @@ def build_all_tests(flags, expected_harnesses=(), *, require_translate_shim=Fals
                 if "proc-macro" not in (message.get("target") or {}).get("kind", ()):
                     runtime.update(Path(name) for name in message.get("filenames", ()) if name.lower().endswith(".dll"))
                 if message.get("executable"):
-                    runtime.add(Path(message["executable"]))
+                    manifest_path = message.get("manifest_path")
+                    pkg = manifest_names.get(Path(manifest_path).resolve()) if manifest_path else None
+                    if runtime_packages is None or pkg in runtime_packages:
+                        runtime.add(Path(message["executable"]))
         if reason == "build-script-executed":
             package_id = message.get("package_id", "").replace("\\", "/")
             if "/ardia-app#" in package_id or "#ardia-app@" in package_id:
@@ -694,10 +744,24 @@ def harness_job(executables, pair, **options):
     return lambda: run_harness_binary(exe, manifest_dir, capture_output=True, **options)
 
 
-def run_portable(platform, packages, harnesses, *, partition=None):
-    pkg_flags = package_flags(packages, harnesses)
+def run_portable(
+    platform,
+    packages,
+    harnesses,
+    *,
+    partition=None,
+    unify_packages=None,
+    unify_harnesses=(),
+    prune_stale=False,
+):
+    build_packages = sorted(set(packages) | set(unify_packages or ()))
+    build_harnesses = tuple(dict.fromkeys([*harnesses, *unify_harnesses]))
+    pkg_flags = package_flags(build_packages, build_harnesses)
     flags = ["--locked", *pkg_flags, "--lib", "--bins", "--tests"]
-    executables, _ = build_all_tests(pkg_flags, harnesses)
+    active = set() if prune_stale else None
+    executables, _ = build_all_tests(pkg_flags, harnesses, active_executables=active)
+    if prune_stale:
+        prune_stale_executables(active)
     base_filter = standard_nextest_filter(packages)
     _, expected, ignored, identities, _ = list_nextest(
         flags, allowed_packages=set(packages), custom_harnesses=harnesses, filter_expr=base_filter,
@@ -887,13 +951,22 @@ def finish_portable(platform, output, harnesses, expected, ignored, passed, doct
     output.write_text(json.dumps(result, indent=2) + "\n")
 
 
-def run_linux(packages, output, *, run_harnesses=False, shard=(1, 1)):
+def run_linux(packages, output, *, run_harnesses=False, shard=(1, 1), unify_packages=None, prune_stale=False):
     index, count = shard
     first, last = index == 1, index == count
     harnesses = [pair for pair in LINUX_HARNESSES if run_harnesses and pair[0] in packages]
+    extra_packages = set(unify_packages or ()) - set(packages)
+    unify_all = set(packages) | extra_packages
+    unify_harnesses = [pair for pair in LINUX_HARNESSES if pair[0] in unify_all] if extra_packages else ()
     partition = f"count:{index}/{count}" if count > 1 else None
     pkg_flags, executables, expected, ignored, passed, listed = run_portable(
-        "linux", packages, harnesses, partition=partition,
+        "linux",
+        packages,
+        harnesses,
+        partition=partition,
+        unify_packages=unify_packages,
+        unify_harnesses=unify_harnesses,
+        prune_stale=prune_stale,
     )
     print(f"==> linux shard {index}/{count}: {len(expected)} of {len(listed)} tests", flush=True)
     run_here = harnesses if last else []
@@ -906,10 +979,13 @@ def run_linux(packages, output, *, run_harnesses=False, shard=(1, 1)):
         doctests, ignored_doctests = run_lanes(lanes, beside=lambda: run_doctests(pkg_flags))
     else:
         run_lanes(lanes)
+    extra = {"shard": [index, count], "listed": sorted(listed)}
+    if ("gpui_linux", "shadow_knockout") in executables:
+        extra["shadow_knockout_exe"] = str(executables[("gpui_linux", "shadow_knockout")][0])
     finish_portable(
         f"linux {index}/{count}", output, run_here, expected, ignored if first else set(),
         passed, doctests, ignored_doctests,
-        extra={"shard": [index, count], "listed": sorted(listed)},
+        extra=extra,
     )
 
 
@@ -1005,12 +1081,38 @@ def windows_tests_manifest(packages, harnesses, executables, standard, doctests,
     }
 
 
-def build_windows_tests(packages, out_dir, *, run_harnesses=False, root=REPO):
+def build_windows_tests(
+    packages,
+    out_dir,
+    *,
+    run_harnesses=False,
+    root=REPO,
+    unify_packages=None,
+    prune_stale=False,
+):
     focused = run_harnesses == "focused"
     harnesses = windows_harnesses(run_harnesses, packages)
-    pkg_flags = package_flags(packages, harnesses)
+    build_packages = sorted(set(packages) | set(unify_packages or ()))
+    extra_packages = set(build_packages) - set(packages)
+    build_harnesses = windows_harnesses("all", build_packages) if extra_packages else harnesses
+    pkg_flags = package_flags(build_packages, build_harnesses)
+    allowed = set(packages)
+    allowed_harnesses = set(harnesses)
+    runtime_pkgs = allowed | {pkg for pkg, _ in harnesses}
     runtime = set()
-    executables, standard = build_all_tests(pkg_flags, harnesses, runtime=runtime)
+    active = set() if prune_stale else None
+    executables, standard = build_all_tests(
+        pkg_flags,
+        harnesses,
+        runtime=runtime,
+        runtime_packages=runtime_pkgs if extra_packages else None,
+        active_executables=active,
+    )
+    if prune_stale:
+        prune_stale_executables(active)
+    if extra_packages:
+        executables = {pair: val for pair, val in executables.items() if pair in allowed_harnesses or pair[0] in allowed}
+        standard = [entry for entry in standard if entry[0] in allowed or (entry[0], entry[1]) in allowed_harnesses]
     files = runtime_files(runtime | {exe for exe, _ in executables.values()} | {entry[3] for entry in standard})
     out_dir.mkdir(parents=True, exist_ok=True)
     archive = out_dir / WINDOWS_TESTS_ARCHIVE
@@ -1168,15 +1270,27 @@ def headless_lanes(executables, headless):
     return lanes
 
 
-def run_macos(packages, output, *, all_tests=False, run_visual=False, run_attached=False, clippy_target_dir=None):
+def run_macos(
+    packages,
+    output,
+    *,
+    all_tests=False,
+    run_visual=False,
+    run_attached=False,
+    clippy_target_dir=None,
+    unify_packages=None,
+    prune_stale=False,
+):
     harnesses = expected_macos_harnesses(packages, run_visual=run_visual, run_attached=run_attached)
-    pkg_flags = package_flags(packages, harnesses)
+    build_packages = sorted(set(packages) | set(unify_packages or ()))
+    pkg_flags = package_flags(build_packages, harnesses)
     flags = ["--locked", *pkg_flags, "--lib", "--bins", "--tests"]
     beside = clippy_target_dir is not None and (os.cpu_count() or 1) >= CLIPPY_BESIDE_BUILD_MIN_CPUS
     linting = start_clippy(packages, clippy_target_dir) if beside else None
+    active = set() if prune_stale else None
     try:
         executables, _ = build_all_tests(
-            pkg_flags, harnesses, require_translate_shim=("ardia-app" in packages),
+            pkg_flags, harnesses, require_translate_shim=("ardia-app" in packages), active_executables=active,
         )
     finally:
         if linting is not None:
@@ -1189,6 +1303,8 @@ def run_macos(packages, output, *, all_tests=False, run_visual=False, run_attach
                 except KeyboardInterrupt:
                     if failure is KeyboardInterrupt:
                         raise
+    if prune_stale:
+        prune_stale_executables(active)
     if clippy_target_dir is not None and not beside:
         finish_clippy(start_clippy(packages, clippy_target_dir))
     allowed_packages = set(packages)
@@ -1322,6 +1438,8 @@ def main():
     linux_cmd.add_argument("--crates", required=True)
     linux_cmd.add_argument("--harnesses", action="store_true")
     linux_cmd.add_argument("--shard", type=parse_shard, default=(1, 1))
+    linux_cmd.add_argument("--unify-crates", default="")
+    linux_cmd.add_argument("--prune-stale-executables", action="store_true")
 
     windows_cmd = subparsers.add_parser("windows")
     windows_cmd.add_argument("report", type=Path)
@@ -1335,6 +1453,8 @@ def main():
     windows_build_cmd.add_argument("out_dir", type=Path)
     windows_build_cmd.add_argument("--crates", required=True)
     windows_build_cmd.add_argument("--harnesses", nargs="?", const="all", choices=("all", "focused", "platform"))
+    windows_build_cmd.add_argument("--unify-crates", default="")
+    windows_build_cmd.add_argument("--prune-stale-executables", action="store_true")
 
     macos_cmd = subparsers.add_parser("macos")
     macos_cmd.add_argument("report", type=Path)
@@ -1343,6 +1463,8 @@ def main():
     macos_cmd.add_argument("--visual", action="store_true")
     macos_cmd.add_argument("--attached", action="store_true")
     macos_cmd.add_argument("--clippy-target-dir", type=Path)
+    macos_cmd.add_argument("--unify-crates", default="")
+    macos_cmd.add_argument("--prune-stale-executables", action="store_true")
 
     for platform in ("linux", "windows"):
         subparsers.add_parser(f"verify-{platform}").add_argument("reports", type=Path, nargs="+")
@@ -1359,6 +1481,8 @@ def main():
             args.report.resolve(),
             run_harnesses=args.harnesses,
             shard=args.shard,
+            unify_packages=[c for c in args.unify_crates.split(",") if c] or None,
+            prune_stale=args.prune_stale_executables,
         )
     elif args.command == "windows":
         run_windows(
@@ -1374,6 +1498,8 @@ def main():
             [c for c in args.crates.split(",") if c],
             args.out_dir.resolve(),
             run_harnesses=args.harnesses,
+            unify_packages=[c for c in args.unify_crates.split(",") if c] or None,
+            prune_stale=args.prune_stale_executables,
         )
     elif args.command == "macos":
         run_macos(
@@ -1383,6 +1509,8 @@ def main():
             run_visual=args.visual,
             run_attached=args.attached,
             clippy_target_dir=args.clippy_target_dir.resolve() if args.clippy_target_dir else None,
+            unify_packages=[c for c in args.unify_crates.split(",") if c] or None,
+            prune_stale=args.prune_stale_executables,
         )
     elif args.command.startswith("verify-"):
         verify_shards(args.command.removeprefix("verify-"), [path.resolve() for path in args.reports])

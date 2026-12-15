@@ -18,10 +18,10 @@ Linux jobs pin `ubuntu-24.04`, the release Blacksmith's `ubuntu-2404` image mirr
 26.04 now, whose system binaries link libraries the Linux packaging tests don't map (`libselinux.so.1`,
 `libsystemd.so.0`). `ubuntu-latest` and `macos-15` stay allowed for a job that has been checked on them.
 
-In `gpui.yml`, the scope job runs `gpui-tests.test.py` while rustup installs the workspace toolchain.
-The suite's Cargo cache probe builds an offline scratch workspace under the runner's temporary directory
-with the runner's default Cargo. Keep workspace Cargo commands after both tasks succeed, where
-`gpui-plan.py` reads metadata with the pinned toolchain.
+In `gpui.yml`, the scope job runs `gpui-tests.test.py` and then plans crates with `gpui-plan.py`, which parses the
+workspace `Cargo.toml` manifests directly via Python's `tomllib` so `plan` does not install the pinned Rust toolchain.
+The test suite's Cargo cache probe builds an offline scratch workspace under the runner's temporary directory with the
+runner's default Cargo.
 
 Android's Gradle runs use the runner's core count (no fixed `--max-workers`). In `android.yml`, only GitHub-hosted
 Ubuntu 24.04 runners run the shared tuning action and remove unused toolchains when free space falls below 25 GB.
