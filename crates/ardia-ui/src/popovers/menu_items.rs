@@ -749,11 +749,11 @@ fn grouping_items(
             None => MenuItem::new("newGroup", "New Group")
                 .icon(Icon::Folder)
                 .shortcut(hint_when(f.active, state, "newGroupWithTabs"))
-                .msg(store(Action::GroupTabs {
+                .msg(store(Action::SelectTabs {
+                    window: window.id.clone(),
                     tabs: vec![tab.id.clone()],
-                    name: "New Group".into(),
-                    pinned: true,
                 }))
+                .msg(Msg::command("newGroupWithTabs"))
                 .entry(),
         });
     }
@@ -1273,19 +1273,13 @@ pub fn multi_tab_menu(
                     .icon(Icon::Folder)
                     .enabled(!all_tiles)
                     .shortcut(hint_when(!all_tiles, state, "newGroupWithTabs")),
-                vec![store(Action::GroupTabs {
-                    tabs: ids
-                        .iter()
-                        .filter(|id| {
-                            state
-                                .tab(id.as_str())
-                                .is_some_and(|t| !t.pin.as_ref().is_some_and(TabPin::is_tile))
-                        })
-                        .cloned()
-                        .collect(),
-                    name: "New Group".into(),
-                    pinned: true,
-                })],
+                vec![
+                    store(Action::SelectTabs {
+                        window: window.id.clone(),
+                        tabs: ids.clone(),
+                    }),
+                    Msg::command("newGroupWithTabs"),
+                ],
             ),
             move_to,
         ],
