@@ -16,6 +16,7 @@ const ENABLED_FEATURES: &str = "WebContentsDiscard,BrowserInitiatedAutomaticPict
 ImprovedStartupBestEffortDelay:StartupDelayStopOnLoadingTimedOut/true,CPUMeasurementInFreezingPolicy:freezing_visible_protection_time/0s";
 pub const UNFOCUSED_FULL_SCREEN_REFUSAL: &str = "SuppressFullscreenFromUnfocusedView";
 pub const NATIVE_SHARE_PICKER: &str = "UseSCContentSharingPicker";
+pub const MIDDLE_CLICK_AUTOSCROLL: &str = "HeliumMiddleClickAutoscroll";
 pub const ENERGY_SAVER_KEEPS_FULL_FRAME_RATE: &str = "--energy-saver-fps-limit=9001";
 pub const PROFILE_DISK_CACHE_BYTES: u32 = 512 * 1024 * 1024;
 const AUTO_ACCEPT_PREFIXES: &[&str] = &[
@@ -40,6 +41,7 @@ pub struct LaunchOptions {
     pub test_hooks: bool,
     pub tab_freezing: bool,
     pub native_share_picker: bool,
+    pub middle_click_autoscroll: bool,
     pub extra_switches: Vec<String>,
     pub passthrough: Vec<String>,
 }
@@ -92,6 +94,7 @@ impl LaunchOptions {
             test_hooks: false,
             tab_freezing: true,
             native_share_picker: false,
+            middle_click_autoscroll: false,
             extra_switches: Vec::new(),
             passthrough: Vec::new(),
         }
@@ -112,6 +115,9 @@ impl LaunchOptions {
         ];
         if self.native_share_picker {
             args.push(format!("--enable-features={NATIVE_SHARE_PICKER}"));
+        }
+        if self.middle_click_autoscroll {
+            args.push(format!("--enable-features={MIDDLE_CLICK_AUTOSCROLL}"));
         }
         if self.mock_keychain {
             args.push("--use-mock-keychain".into());
@@ -1009,4 +1015,5 @@ mod tests {
     }
 
     mod freezing;
+    mod middle_click_autoscroll;
 }

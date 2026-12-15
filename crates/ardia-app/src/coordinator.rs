@@ -468,6 +468,7 @@ pub struct Bridge {
     pub(crate) page_slot_retries: HashMap<WindowId, std::time::Instant>,
     pub offscreen: crate::control_ops::offscreen::Offscreen,
     pub(crate) gpu_access: crate::gpu_access::GpuAccess,
+    pub(crate) middle_click_autoscroll_kept: Option<bool>,
     pub(crate) windows_installer: Option<(u64, crate::windows_updates::Held)>,
     pub hidden: crate::hidden_windows::HiddenWindows,
     pub confirm_hold: Option<Vec<futures::channel::oneshot::Sender<bool>>>,

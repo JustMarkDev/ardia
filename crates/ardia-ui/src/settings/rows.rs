@@ -414,22 +414,8 @@ impl Row {
     }
 }
 
-pub const APP_ICON_PLACES: &str = if cfg!(target_os = "macos") {
-    "Shown in the Dock and the app switcher."
-} else {
-    "Shown on Ardia's windows, in the taskbar and the app switcher."
-};
-
-pub const AUTO_UPDATE_TITLE: &str = if cfg!(target_os = "linux") {
-    "Download updates automatically"
-} else {
-    "Install updates automatically"
-};
-const AUTO_UPDATE_EXPLAINS: &str = if cfg!(target_os = "linux") {
-    "Downloads updates in the background where Ardia can install them itself."
-} else {
-    "Installs updates on the next restart."
-};
+pub use super::platform_rows::{APP_ICON_PLACES, AUTO_UPDATE_TITLE};
+use super::platform_rows::{AUTO_UPDATE_EXPLAINS, MIDDLE_CLICK_AUTOSCROLL};
 
 const fn row(
     id: &'static str,
@@ -1198,6 +1184,10 @@ pub const ROWS: &[Row] = &[
     row("shortcuts.mouseGestures", Shortcuts, "Clicks", "Mouse gestures", Toggle("mouseGestures"))
         .explains("Hold the right button and draw on a page: ← Back, → Forward, ↑↓ Reload, ↓→ Close Tab, ←↑ Reopen Closed Tab, →↑ New Tab, ↑← and ↑→ switch tabs. A right-click without drawing still opens the menu.")
         .keys("mouse gesture gestures right click drag right drag draw edge vivaldi opera"),
+    row("shortcuts.middleClickAutoscroll", Shortcuts, "Clicks", "Middle-click autoscroll", Toggle("middleClickAutoscroll"))
+        .explains("Press the middle button on a page, then move the pointer to scroll. Click to stop. Takes effect after you quit and reopen Ardia.")
+        .keys("autoscroll auto scroll middle click middle button wheel click scroll pan panning windows linux firefox")
+        .when(MIDDLE_CLICK_AUTOSCROLL, ""),
     row("advanced.showFullUrl", Advanced, "Browsing", "Show full URL in the address bar", Toggle("showFullUrl"))
         .says("Instead of the site alone.")
         .keys("address url https"),
@@ -1782,6 +1772,57 @@ mod tests {
         search_in(row.title, settings, system)
             .iter()
             .any(|hit| hit.id == row.id)
+    }
+
+    #[test]
+    fn middle_click_autoscroll_sits_under_clicks_and_is_found_only_on_macos() {
+        let r = row("shortcuts.middleClickAutoscroll");
+        assert_eq!(
+            (r.pane, r.section, r.title),
+            (Pane::Shortcuts, "Clicks", "Middle-click autoscroll")
+        );
+        assert_eq!(
+            (r.control, r.explained),
+            (Control::Toggle("middleClickAutoscroll"), true)
+        );
+        assert!(
+            r.description
+                .ends_with("Takes effect after you quit and reopen Ardia.")
+        );
+        let place = |id: &str| ROWS.iter().position(|row| row.id == id);
+        assert_eq!(
+            place(r.id),
+            place("shortcuts.mouseGestures").map(|at| at + 1)
+        );
+        let settings = Settings::default();
+        let offered = cfg!(target_os = "macos");
+        for system in [mac_system(), linux_system(), windows_system()] {
+            assert_eq!(r.available_in(&system), offered);
+            assert_eq!(r.shown_in(&settings, &system), offered);
+            for query in [
+                "autoscroll",
+                "middle click autoscroll",
+                "auto scroll",
+                "wheel click",
+                "panning",
+            ] {
+                assert_eq!(
+                    search_in(query, &settings, &system)
+                        .iter()
+                        .any(|hit| hit.id == r.id),
+                    offered,
+                    "{query}"
+                );
+            }
+        }
+        if offered {
+            assert_eq!(
+                search_in("autoscroll", &settings, &mac_system())
+                    .first()
+                    .map(|hit| hit.id),
+                Some(r.id)
+            );
+        }
     }
 
     #[test]

@@ -148,6 +148,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("shortcuts", "must be an object"),
     ("mouseShortcuts", "must be an object"),
     ("mouseGestures", "must be true or false"),
+    ("middleClickAutoscroll", "must be true or false"),
     ("openLinksInLittleArdia", "must be true or false"),
     ("littleArdiaOpensNewTabLinks", "must be true or false"),
     ("littleArdiaShortcutFromAnyApp", "must be true or false"),
@@ -781,15 +782,7 @@ impl crate::coordinator::AppCoordinator {
 }
 
 pub fn launch_load_options(config_dir: &Path) -> LoadOptions {
-    let settings =
-        crate::plugins::folders::read_regular_capped(&config_dir.join(CONFIG_FILE), 1 << 20)
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .and_then(|mut doc| match doc.get_mut("settings")?.take() {
-                Value::Object(settings) => Some(settings),
-                _ => None,
-            })
-            .unwrap_or_default();
+    let settings = crate::plugins::folders::config_file_settings(config_dir);
     let flag = |key: &str| settings.get(key).and_then(Value::as_bool);
     LoadOptions {
         restore_session: flag("restoreSession"),
