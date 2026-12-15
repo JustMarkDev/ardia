@@ -33,7 +33,7 @@
     "crates/ardia-app/src/control_peer.rs": 990,
     "crates/ardia-app/src/control_protocol.rs": 670,
     "crates/ardia-app/src/control_tabs.rs": 973,
-    "crates/ardia-app/src/coordinator.rs": 6353,
+    "crates/ardia-app/src/coordinator.rs": 4923,
     "crates/ardia-app/src/download_mover.rs": 1088,
     "crates/ardia-app/src/events_pump.rs": 3620,
     "crates/ardia-app/src/extensions.rs": 2525,
