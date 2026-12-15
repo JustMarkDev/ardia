@@ -19,6 +19,8 @@ public final class ShellDeckSource: DeckSource {
   private var received: [String: String] = [:]
   private var closedGroups: [[ClosedTab]] = []
   private var reopenedAs: [String: String] = [:]
+  private var groups: [TabGroupEntry] = []
+  private var tidySites: [String: String] = [:]
   public private(set) var spaces: [DeckSpace]
   public private(set) var currentSpaceId: String?
   public var syncOn: Bool
@@ -52,7 +54,8 @@ public final class ShellDeckSource: DeckSource {
       currentSpaceId: currentSpaceId,
       canReopen: !closedGroups.isEmpty,
       syncOn: syncOn,
-      devices: devices
+      devices: devices,
+      groups: TabGroupLayout.scoped(groups, to: tabs.map(\.id))
     )
   }
 
@@ -116,6 +119,7 @@ public final class ShellDeckSource: DeckSource {
     case .moveToSpace(let id, let spaceId):
       guard spaces.contains(where: { $0.id == spaceId }), model.tabs.tabs.contains(where: { $0.id == id && !$0.isPrivate }) else { return false }
       spaceOf[id] = spaceId
+      detach([id])
       return true
     case .move(let id, let before):
       let current = snapshot.tabs.map(\.id)
@@ -130,7 +134,100 @@ public final class ShellDeckSource: DeckSource {
       guard model.tabs.tabs.contains(where: { $0.id == id && !$0.isPrivate }), pinned.contains(id) != isPinned else { return false }
       setPinned(id, isPinned)
       return true
+    case .createGroup(let name, let tabIDs):
+      return createGroup(name: name, tabIDs: tabIDs)
+    case .renameGroup(let id, let name):
+      let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty, let at = groups.firstIndex(where: { $0.id == id }), groups[at].name != trimmed else { return false }
+      groups[at].name = trimmed
+      tidySites[id] = nil
+      return true
+    case .setGroupCollapsed(let id, let collapsed):
+      guard let at = groups.firstIndex(where: { $0.id == id }), groups[at].isCollapsed != collapsed else { return false }
+      groups[at].isCollapsed = collapsed
+      return true
+    case .addToGroup(let id, let tabIDs):
+      guard let group = groups.first(where: { $0.id == id }) else { return false }
+      let live = snapshot.tabs
+      let joining = tabIDs.filter { tabID in
+        !group.tabIDs.contains(tabID) && live.contains { $0.id == tabID && $0.isPrivate == group.isPrivate }
+      }
+      guard !joining.isEmpty else { return false }
+      detach(joining)
+      if let at = groups.firstIndex(where: { $0.id == id }) { groups[at].tabIDs += joining }
+      return true
+    case .removeFromGroups(let tabIDs):
+      return detach(tabIDs)
+    case .ungroup(let id):
+      guard groups.contains(where: { $0.id == id }) else { return false }
+      groups.removeAll { $0.id == id }
+      tidySites[id] = nil
+      return true
+    case .tidy(let tabIDs):
+      return tidy(tabIDs)
     }
+  }
+
+  @discardableResult
+  private func detach(_ tabIDs: [String]) -> Bool {
+    let leaving = Set(tabIDs)
+    var changed = false
+    for at in groups.indices where groups[at].tabIDs.contains(where: leaving.contains) {
+      groups[at].tabIDs.removeAll(where: leaving.contains)
+      changed = true
+    }
+    groups.removeAll { $0.tabIDs.isEmpty }
+    return changed
+  }
+
+  private func createGroup(name: String, tabIDs: [String]) -> Bool {
+    let live = snapshot.tabs
+    let chosen = tabIDs.compactMap { id in live.first { $0.id == id } }
+    guard let first = chosen.first else { return false }
+    let members = chosen.filter { $0.isPrivate == first.isPrivate }.map(\.id)
+    detach(members)
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    groups.append(TabGroupEntry(
+      id: UUID().uuidString,
+      name: trimmed.isEmpty ? TabGroupCopy.suggestedName(host: first.host) : trimmed,
+      isPrivate: first.isPrivate,
+      tabIDs: members
+    ))
+    return true
+  }
+
+  private func tidy(_ tabIDs: [String]) -> Bool {
+    let live = snapshot.tabs
+    let chosen = tabIDs.compactMap { id in live.first { $0.id == id } }
+    var changed = false
+    for isPrivate in [false, true] {
+      let side = chosen.filter { $0.isPrivate == isPrivate }
+      let shown = Set(side.map(\.id))
+      var existing: [String: String] = [:]
+      for group in groups where group.isPrivate == isPrivate && group.tabIDs.contains(where: shown.contains) {
+        if let site = tidySites[group.id] { existing[site] = group.id }
+      }
+      let grouped = Set(groups.flatMap(\.tabIDs))
+      var fresh: [(site: String, ids: [String])] = []
+      for tab in side where !grouped.contains(tab.id) && tab.isWeb && !tab.host.isEmpty {
+        let site = TabGroupCopy.siteKey(host: tab.host)
+        if let id = existing[site], let at = groups.firstIndex(where: { $0.id == id }) {
+          groups[at].tabIDs.append(tab.id)
+          changed = true
+        } else if let at = fresh.firstIndex(where: { $0.site == site }) {
+          fresh[at].ids.append(tab.id)
+        } else {
+          fresh.append((site, [tab.id]))
+        }
+      }
+      for entry in fresh where entry.ids.count >= 2 {
+        let id = UUID().uuidString
+        groups.append(TabGroupEntry(id: id, name: TabGroupCopy.suggestedName(host: entry.site), isPrivate: isPrivate, tabIDs: entry.ids))
+        tidySites[id] = entry.site
+        changed = true
+      }
+    }
+    return changed
   }
 
   private func close(ids: [String]) -> [String] {

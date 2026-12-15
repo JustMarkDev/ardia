@@ -138,6 +138,374 @@ fn a_page_that_never_draws_is_shown_once_the_hold_runs_out(cx: &mut TestAppConte
     crate::sidebar::motion_clock::run_freely();
 }
 
+fn elapse_without_frame(cx: &mut TestAppContext, by: std::time::Duration) {
+    crate::sidebar::motion_clock::advance(by);
+    cx.executor().advance_clock(by);
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_stalled_switch_releases_the_engine_and_restores_input_without_display_ticks(
+    cx: &mut TestAppContext,
+) {
+    let (browser, _, second) = two_pages(cx);
+    let target = view_id(&browser, cx, &second);
+    let window = browser.handle.into();
+    let mut visual = gpui::VisualTestContext::from_window(window, cx);
+    let old_title = visual.window_title();
+    let middle = browser.bounds(cx, "page").expect("page").center();
+    let _ = browser.host.take_finished_tab_switches();
+    browser.host.set_page_frame(second.clone(), cold(21));
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: second.clone(),
+        },
+    );
+    assert_eq!(cx.hit_test_native_view(window, middle), None);
+    assert_eq!(visual.window_title(), old_title);
+
+    elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER);
+    assert_eq!(
+        browser.host.take_finished_tab_switches(),
+        vec![(browser.window.clone(), second)]
+    );
+    assert_eq!(visual.window_title(), old_title);
+    elapse_without_frame(cx, SWITCH_HOLD_MAX - SWITCH_ACTIVATE_AFTER);
+    assert_ne!(visual.window_title(), old_title);
+    assert_eq!(cx.hit_test_native_view(window, middle), Some(target));
+    assert!(browser.host.take_finished_tab_switches().is_empty());
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn a_stalled_switch_shows_a_ready_page_without_display_ticks(cx: &mut TestAppContext) {
+    let (browser, _, second) = two_pages(cx);
+    let target = view_id(&browser, cx, &second);
+    let middle = browser.bounds(cx, "page").expect("page").center();
+    browser.host.set_page_frame(second.clone(), cold(21));
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: second.clone(),
+        },
+    );
+    browser.host.set_page_frame(second, drawn(22));
+    elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER);
+    assert_eq!(
+        cx.hit_test_native_view(browser.handle.into(), middle),
+        Some(target)
+    );
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn a_second_switch_to_the_same_tab_cancels_the_old_deadline(cx: &mut TestAppContext) {
+    let (browser, first, second) = two_pages(cx);
+    let target = view_id(&browser, cx, &second);
+    let middle = browser.bounds(cx, "page").expect("page").center();
+    let window = browser.handle.into();
+    browser.host.set_page_frame(second.clone(), cold(21));
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: second.clone(),
+        },
+    );
+    elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER / 2);
+    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: second.clone(),
+        },
+    );
+    browser.host.set_page_frame(second, drawn(22));
+
+    elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER / 2);
+    assert_eq!(cx.hit_test_native_view(window, middle), None);
+    elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER / 2);
+    assert_eq!(cx.hit_test_native_view(window, middle), Some(target));
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn a_stalled_switch_finishes_the_sidebar_glide_without_a_page_hold(cx: &mut TestAppContext) {
+    use crate::sidebar::active_indicator::{GLIDE_MS, current_vertical_glide};
+
+    let (browser, _, second) = two_pages(cx);
+    let profile = browser
+        .state()
+        .tab(second.as_str())
+        .unwrap()
+        .profile_id
+        .clone();
+    let glide = || current_vertical_glide(browser.window.as_str(), profile.as_str());
+    elapse_without_frame(cx, SWITCH_HOLD_MAX);
+    browser.redraw(cx);
+    browser.host.set_page_frame(second.clone(), drawn(23));
+    browser.act(cx, Action::ActivateTab { tab: second });
+    let start = glide().expect("first sidebar frame");
+    assert!(start.moving);
+    elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER);
+    elapse_without_frame(cx, std::time::Duration::from_millis(GLIDE_MS * 2));
+    let end = glide().expect("last sidebar frame");
+    assert!(!end.moving);
+    assert_ne!(end.top, start.top);
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn a_stalled_switch_finishes_a_glide_that_starts_as_the_page_hold_ends(cx: &mut TestAppContext) {
+    use crate::sidebar::active_indicator::{GLIDE_MS, update_vertical};
+    use crate::sidebar::list_motion::pass;
+    use std::time::Duration;
+
+    let (browser, _, second) = two_pages(cx);
+    let window = browser.window.as_str();
+    elapse_without_frame(cx, SWITCH_HOLD_MAX);
+    browser.redraw(cx);
+    browser.host.set_page_frame(second.clone(), cold(24));
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: second.clone(),
+        },
+    );
+    let late_start = Duration::from_millis(300);
+    elapse_without_frame(cx, late_start);
+    browser.host.set_page_frame(second, drawn(25));
+    browser.redraw(cx);
+    let lane = "late-glide";
+    let (from, to) = (TabId::from("late-from"), TabId::from("late-to"));
+    update_vertical(
+        window,
+        lane,
+        &from,
+        None,
+        Some((0.0, 0.0, 100.0)),
+        true,
+        true,
+    );
+    let started = update_vertical(
+        window,
+        lane,
+        &to,
+        None,
+        Some((80.0, 0.0, 100.0)),
+        true,
+        true,
+    );
+    assert!(started.is_some_and(|glide| glide.moving));
+    let passes_before_glide_end = pass(window);
+
+    elapse_without_frame(cx, SWITCH_HOLD_MAX - late_start);
+    assert_eq!(pass(window), passes_before_glide_end);
+    elapse_without_frame(cx, Duration::from_millis(GLIDE_MS));
+    assert!(
+        pass(window) > passes_before_glide_end,
+        "a glide that ends past the page hold limit still gets its closing frame"
+    );
+    crate::sidebar::motion_clock::run_freely();
+}
+
+fn start_an_unfinished_glide(window: &str, lane: &str) {
+    use crate::sidebar::active_indicator::update_vertical;
+
+    let (from, to) = (
+        TabId::from(format!("{lane}-from")),
+        TabId::from(format!("{lane}-to")),
+    );
+    update_vertical(
+        window,
+        lane,
+        &from,
+        None,
+        Some((0.0, 0.0, 100.0)),
+        true,
+        true,
+    );
+    let started = update_vertical(
+        window,
+        lane,
+        &to,
+        None,
+        Some((80.0, 0.0, 100.0)),
+        true,
+        true,
+    );
+    assert!(started.is_some_and(|glide| glide.moving));
+}
+
+fn switch_whose_sidebar_draws_late(cx: &mut TestAppContext, stale_glide: bool) {
+    use crate::sidebar::active_indicator::{
+        GLIDE_MS, current_vertical_glide, glide_deadline, update_vertical,
+    };
+    use crate::sidebar::list_motion::{pass, row_rect};
+    use std::time::Duration;
+
+    let (browser, first, second) = two_pages(cx);
+    let window = browser.window.as_str();
+    let profile = browser
+        .state()
+        .tab(second.as_str())
+        .unwrap()
+        .profile_id
+        .clone();
+    elapse_without_frame(cx, SWITCH_HOLD_MAX);
+    browser.redraw(cx);
+    if stale_glide {
+        start_an_unfinished_glide(window, "earlier-switch");
+        elapse_without_frame(cx, Duration::from_millis(GLIDE_MS * 2));
+        assert!(
+            glide_deadline(window).is_some_and(|end| end <= crate::sidebar::motion_clock::now()),
+            "an earlier switch left its expired glide recorded"
+        );
+    }
+    browser.host.set_page_frame(second.clone(), drawn(26));
+    cx.update(|cx| cx.set_reduce_motion(true));
+    browser.act(cx, Action::ActivateTab { tab: second });
+    cx.update(|cx| cx.set_reduce_motion(false));
+    elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER + Duration::from_millis(20));
+    let outgoing_row = row_rect(window, &first).expect("the outgoing row is placed");
+    update_vertical(
+        window,
+        profile.as_str(),
+        &first,
+        None,
+        Some(outgoing_row),
+        false,
+        false,
+    );
+    browser.redraw(cx);
+    let start = current_vertical_glide(window, profile.as_str())
+        .expect("the late first sidebar draw starts the glide");
+    assert!(start.moving);
+    let passes_before_glide_end = pass(window);
+
+    elapse_without_frame(cx, Duration::from_millis(GLIDE_MS));
+    assert_eq!(pass(window), passes_before_glide_end);
+    elapse_without_frame(cx, Duration::from_millis(GLIDE_MS));
+    assert!(
+        pass(window) > passes_before_glide_end,
+        "a glide whose first draw lands after the activate deadline still gets its closing frame"
+    );
+    let end = current_vertical_glide(window, profile.as_str()).expect("last sidebar frame");
+    assert!(!end.moving);
+    assert_ne!(end.top, start.top);
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn a_stalled_switch_finishes_a_glide_whose_first_draw_comes_late(cx: &mut TestAppContext) {
+    switch_whose_sidebar_draws_late(cx, false);
+}
+
+#[gpui::test]
+fn a_stalled_switch_finishes_a_late_glide_after_an_earlier_glide_expired(cx: &mut TestAppContext) {
+    switch_whose_sidebar_draws_late(cx, true);
+}
+
+fn switch_without_a_glide_after_an_old_one_expired(cx: &mut TestAppContext) -> Browser {
+    use crate::sidebar::active_indicator::GLIDE_MS;
+    use std::time::Duration;
+
+    let (browser, _, second) = two_pages(cx);
+    elapse_without_frame(cx, SWITCH_HOLD_MAX);
+    browser.redraw(cx);
+    start_an_unfinished_glide(browser.window.as_str(), "earlier-switch");
+    elapse_without_frame(cx, Duration::from_millis(GLIDE_MS * 2));
+    browser.host.set_page_frame(second.clone(), drawn(27));
+    cx.update(|cx| cx.set_reduce_motion(true));
+    browser.act(cx, Action::ActivateTab { tab: second });
+    cx.update(|cx| cx.set_reduce_motion(false));
+    browser
+}
+
+#[gpui::test]
+fn an_expired_glide_from_an_earlier_switch_does_not_redraw_at_the_activate_wake(
+    cx: &mut TestAppContext,
+) {
+    use crate::sidebar::list_motion::pass;
+    use std::time::Duration;
+
+    let browser = switch_without_a_glide_after_an_old_one_expired(cx);
+    let window = browser.window.as_str();
+    let passes_after_switch = pass(window);
+    elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER + Duration::from_millis(20));
+    assert_eq!(
+        pass(window),
+        passes_after_switch,
+        "a glide that ended before the switch began needs no redraw"
+    );
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn a_glide_that_ends_before_its_deferred_check_still_gets_its_closing_frame(
+    cx: &mut TestAppContext,
+) {
+    use crate::sidebar::active_indicator::GLIDE_MS;
+    use crate::sidebar::list_motion::pass;
+    use std::time::Duration;
+
+    let browser = switch_without_a_glide_after_an_old_one_expired(cx);
+    let window = browser.window.as_str();
+    elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER + Duration::from_millis(20));
+    let before_plain_redraw = pass(window);
+    browser.redraw(cx);
+    let plain_redraw = pass(window) - before_plain_redraw;
+
+    start_an_unfinished_glide(window, "stalled-glide");
+    crate::sidebar::motion_clock::advance(Duration::from_millis(GLIDE_MS * 2));
+    let before_stalled_redraw = pass(window);
+    browser.redraw(cx);
+    assert!(
+        pass(window) - before_stalled_redraw > plain_redraw,
+        "a glide that ran out while the frame that started it was stalled still gets its closing frame"
+    );
+
+    let after_closing_frame = pass(window);
+    elapse_without_frame(cx, Duration::from_millis(GLIDE_MS));
+    assert_eq!(pass(window), after_closing_frame);
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn a_stalled_switch_into_a_split_row_finishes_the_sidebar_glide(cx: &mut TestAppContext) {
+    use crate::sidebar::active_indicator::{GLIDE_MS, current_vertical_glide};
+
+    let (browser, first, second) = two_pages(cx);
+    let third = browser.new_tab(cx, "https://third.example/c");
+    browser.act(
+        cx,
+        Action::SplitTabs {
+            tabs: vec![second.clone(), third],
+            orientation: ardia_state::model::Orientation::Horizontal,
+        },
+    );
+    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.redraw(cx);
+    elapse_without_frame(cx, SWITCH_HOLD_MAX);
+    browser.redraw(cx);
+    let profile = browser
+        .state()
+        .tab(second.as_str())
+        .unwrap()
+        .profile_id
+        .clone();
+    let glide = || current_vertical_glide(browser.window.as_str(), profile.as_str());
+    browser.act(cx, Action::ActivateTab { tab: second });
+    let start = glide().expect("first sidebar frame");
+    assert!(start.moving);
+    elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER);
+    elapse_without_frame(cx, std::time::Duration::from_millis(GLIDE_MS * 2));
+    let end = glide().expect("last sidebar frame");
+    assert!(!end.moving);
+    assert_ne!(end.top, start.top);
+    crate::sidebar::motion_clock::run_freely();
+}
+
 #[gpui::test]
 fn a_page_that_was_already_drawing_is_shown_at_once(cx: &mut TestAppContext) {
     let (browser, _, second) = two_pages(cx);

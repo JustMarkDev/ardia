@@ -25,9 +25,9 @@ mod macos {
     use futures::executor::LocalPool;
     use futures::task::LocalSpawnExt;
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyObject, NSObject};
-    use objc2::{AnyThread, DefinedClass, MainThreadMarker, define_class, msg_send};
-    use objc2_foundation::{NSDictionary, NSString};
+    use objc2::runtime::{AnyClass, AnyObject, ClassBuilder, NSObject, Sel};
+    use objc2::{AnyThread, DefinedClass, MainThreadMarker, define_class, msg_send, sel};
+    use objc2_foundation::{NSArray, NSDictionary, NSString};
     use serde_json::Value;
 
     #[derive(Default)]
@@ -92,6 +92,47 @@ mod macos {
             }
         }
     );
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[name = "ArdiaTestAppearanceObserver"]
+        struct AppearanceObserver;
+
+        impl AppearanceObserver {
+            #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+            fn observe(
+                &self,
+                _key: Option<&NSString>,
+                _object: Option<&AnyObject>,
+                _change: Option<&AnyObject>,
+                _context: *mut std::ffi::c_void,
+            ) {
+            }
+        }
+    );
+
+    extern "C-unwind" fn no_windows(_: &AnyObject, _: Sel) -> *mut AnyObject {
+        Retained::autorelease_return(NSArray::<AnyObject>::new()).cast()
+    }
+
+    fn observed_chromium_application() -> (Retained<AnyObject>, Retained<AppearanceObserver>) {
+        let superclass = AnyClass::get(c"NSApplication").unwrap();
+        let mut class = ClassBuilder::new(c"ArdiaTestChromiumApplication", superclass).unwrap();
+        unsafe {
+            class.add_method(
+                sel!(appleScriptWindows),
+                no_windows as extern "C-unwind" fn(_, _) -> _,
+            );
+        }
+        let app: Retained<AnyObject> = unsafe { msg_send![class.register(), sharedApplication] };
+        let observer: Retained<AppearanceObserver> =
+            unsafe { msg_send![AppearanceObserver::alloc(), init] };
+        let key = NSString::from_str("effectiveAppearance");
+        let _: () = unsafe {
+            msg_send![&*app, addObserver: &*observer, forKeyPath: &*key, options: 0usize, context: std::ptr::null_mut::<std::ffi::c_void>()]
+        };
+        (app, observer)
+    }
 
     impl FakeCommand {
         fn new(javascript: Option<&str>) -> Retained<Self> {
@@ -281,6 +322,26 @@ mod macos {
         )
     }
 
+    fn scripting_lists_the_windows_after_the_last_observer_leaves(
+        h: &Harness,
+    ) -> Result<(), String> {
+        let app: Retained<AnyObject> =
+            unsafe { msg_send![AnyClass::get(c"NSApplication").unwrap(), sharedApplication] };
+        let key = NSString::from_str("appleScriptWindows");
+        let windows: Retained<NSArray<AnyObject>> = unsafe { msg_send![&*app, valueForKey: &*key] };
+        let ids: Vec<String> = windows
+            .iter()
+            .map(|window| {
+                let id: Retained<NSString> = unsafe { msg_send![&*window, uniqueID] };
+                id.to_string()
+            })
+            .collect();
+        ensure(
+            ids.iter().any(|id| id == h.window.as_str()),
+            format!("the open window is listed, got {ids:?}"),
+        )
+    }
+
     fn a_missing_parameter_fails_without_suspending(h: &Harness) -> Result<(), String> {
         let tab = h.new_tab();
         let command = FakeCommand::new(None);
@@ -300,9 +361,17 @@ mod macos {
             eprintln!("applescript_main_thread must run on the main thread");
             return 1;
         }
+        let (application, observer) = observed_chromium_application();
         let _ = register();
+        let key = NSString::from_str("effectiveAppearance");
+        let _: () =
+            unsafe { msg_send![&*application, removeObserver: &*observer, forKeyPath: &*key] };
         let harness = Harness::new();
-        let checks: [(&str, Check); 5] = [
+        let checks: [(&str, Check); 6] = [
+            (
+                "scripting_lists_the_windows_after_the_last_observer_leaves",
+                scripting_lists_the_windows_after_the_last_observer_leaves,
+            ),
             (
                 "suspends_then_resumes_on_the_main_thread",
                 suspends_then_resumes_on_the_main_thread,

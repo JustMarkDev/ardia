@@ -557,7 +557,7 @@ fn unique_id_specifier(
 fn app_class() -> Option<&'static AnyClass> {
     unsafe {
         let app: Option<Retained<AnyObject>> = msg_send![class!(NSApplication), sharedApplication];
-        app.map(|app| app.class())
+        app.map(|app| msg_send![&*app, class])
     }
 }
 

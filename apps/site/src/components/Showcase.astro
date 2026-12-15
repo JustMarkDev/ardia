@@ -15,10 +15,10 @@ const demoSrc = `${base}/demo/?embed`;
       <Plate hour="morning" sun={{ x: 0.84, y: 0.16 }} still class="showcase-plate">
         <div class="demo" data-demo style={`--demo-ratio: ${windowShot.width} / ${windowShot.height}`}>
           <p class="label demo-cue">
-            <span>Not a screenshot.</span>
+            <span>Try the sidebar.</span>
             <span class="demo-cue-swap">
-              <span class="demo-nudge"><span class="go-on">Go on, </span><span class="by-pointer">click</span><span class="by-touch">tap</span> a tab</span>
-              <span class="demo-told" aria-hidden="true">Told you.</span>
+              <span class="demo-nudge"><span class="by-pointer">Click</span><span class="by-touch">Tap</span> a tab</span>
+              <span class="demo-told" aria-hidden="true">Try Split View.</span>
             </span>
           </p>
           <div class="demo-poster" data-demo-poster>
@@ -33,7 +33,7 @@ const demoSrc = `${base}/demo/?embed`;
               class="demo-frame"
               src={fullPage ? demoSrc : undefined}
               data-src={fullPage ? undefined : demoSrc}
-              title="Ardia, live: try the sidebar, split view and the command bar"
+              title="Interactive Ardia demo with tabs, Split View and the command bar"
               allow="clipboard-write; fullscreen"
               loading={fullPage ? "eager" : "lazy"}></iframe>
           </div>
@@ -46,7 +46,7 @@ const demoSrc = `${base}/demo/?embed`;
       </div>
     </figure>
     <aside class="band" aria-label="Download" data-download-band hidden>
-      <p class="band-line poster"><span data-band-lead>Done clicking around? </span><span>Get the app.</span></p>
+      <p class="band-line poster"><span data-band-lead>Keep your tabs close. </span><span>Get Ardia.</span></p>
       <DownloadButton location="office-band" />
     </aside>
   </div>
@@ -144,11 +144,6 @@ const demoSrc = `${base}/demo/?embed`;
       display: inline;
     }
     .by-pointer {
-      display: none;
-    }
-  }
-  @media (max-width: 400px) {
-    .go-on {
       display: none;
     }
   }

@@ -8,7 +8,7 @@ struct DeckLayoutTests {
     let grid = DeckGridLayout(geometry: DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62))
     #expect(grid.columns == 2)
     #expect(grid.columnWidth == 165)
-    #expect(grid.corner == 38)
+    #expect(grid.corner == DeckGeometry.Arc.cardCorner)
     #expect(grid.closeCenterInset == 38)
     #expect(grid.top == 118)
     #expect(abs(grid.bottom - 87) < 0.001)
@@ -16,7 +16,7 @@ struct DeckLayoutTests {
 
   @Test func `square phones fall back to an 18 point close inset`() {
     let grid = DeckGridLayout(geometry: DeckGeometry(screen: CGSize(width: 375, height: 667), safeTop: 20))
-    #expect(grid.corner == 0)
+    #expect(grid.corner == DeckGeometry.Arc.cardCorner)
     #expect(grid.closeCenterInset == 18)
   }
 

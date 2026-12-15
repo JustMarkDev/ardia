@@ -102,7 +102,7 @@ fn web_pages_keep_v8s_memory_reducer_unless_a_switch_asks() {
             .cloned()
             .collect()
     };
-    let defaults = "--js-flags=--memory-reducer-gc-count=1 --no-memory-reducer-for-small-heaps";
+    let defaults = "--js-flags=--memory-reducer-gc-count=2 --no-memory-reducer-for-small-heaps";
     for options in [LaunchOptions::new("/tmp/x"), hidden_test_launch()] {
         assert_eq!(js_flags(&options.to_args()), strings(&[defaults]));
     }

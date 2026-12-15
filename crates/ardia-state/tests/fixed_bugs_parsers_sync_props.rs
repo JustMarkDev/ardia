@@ -178,7 +178,7 @@ proptest! {
     }
 
     #[test]
-    fn matching_open_tab_follows_the_default_navigation(
+    fn matching_open_tab_ranks_before_search_or_reopen(
         slug in "[a-z]{4,10}",
     ) {
         let engines = built_in_engines();
@@ -211,8 +211,8 @@ proptest! {
         let search_pos = result.items.iter().position(|s| matches!(s, Suggestion::Search { .. }));
         let tp = tab_pos.expect("open tab suggestion missing");
         let sp = search_pos.expect("search suggestion missing");
-        prop_assert!(tp > 0, "open tab took the default for {}: {:?}", slug, result.items);
-        prop_assert!(sp > 0, "completed navigation missing for {}: {:?}", slug, result.items);
+        prop_assert!(tp == 0, "open tab did not take the default for {}: {:?}", slug, result.items);
+        prop_assert!(tp < sp, "open tab ({}) did not rank before search ({}) for {}: {:?}", tp, sp, slug, result.items);
     }
 
     #[test]

@@ -258,10 +258,10 @@ pub fn memory_saver_level(settings: &Settings) -> &'static str {
     if !settings.memory_saver {
         return "off";
     }
-    let unload = if settings.memory_saver_mode == MemorySaverMode::Maximum {
-        UnloadProfilesAfter::FifteenMinutes
-    } else {
-        UnloadProfilesAfter::Never
+    let unload = match settings.memory_saver_mode {
+        MemorySaverMode::Moderate => UnloadProfilesAfter::OneHour,
+        MemorySaverMode::Balanced => UnloadProfilesAfter::FifteenMinutes,
+        MemorySaverMode::Maximum => UnloadProfilesAfter::FiveMinutes,
     };
     if !settings.load_profiles_when_opened || settings.unload_profiles_after != unload {
         return "custom";
@@ -276,8 +276,9 @@ pub fn memory_saver_level(settings: &Settings) -> &'static str {
 pub fn memory_saver_patch(level: &str) -> Option<SettingsPatch> {
     let unload = match level {
         "off" => return Some(SettingsPatch::new().set("memorySaver", false)),
-        "moderate" | "balanced" => "never",
-        "maximum" => "15m",
+        "moderate" => "1h",
+        "balanced" => "15m",
+        "maximum" => "5m",
         _ => return None,
     };
     Some(

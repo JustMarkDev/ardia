@@ -5,10 +5,13 @@ import SwiftUI
 struct DeckEmptyState: View {
   let side: DeckSide
   let query: String
+  var hasGroups = false
 
   var body: some View {
     if !query.trimmingCharacters(in: .whitespaces).isEmpty {
       ContentUnavailableView(DeckCopy.noResults, systemImage: "magnifyingglass", description: Text(DeckCopy.noResultsMessage(query)))
+    } else if hasGroups {
+      ContentUnavailableView("All Groups Collapsed", systemImage: "square.stack", description: Text("Open More to expand a group."))
     } else {
       VStack(spacing: Spacing.tight) {
         Text(side.isIncognito ? DeckCopy.noIncognitoTabs : DeckCopy.noOpenTabs)

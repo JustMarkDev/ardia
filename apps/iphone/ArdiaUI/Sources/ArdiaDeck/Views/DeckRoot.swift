@@ -95,6 +95,9 @@ public struct DeckRoot: View {
       withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { deck?.moveToSpace(tab, to: space) }
     }
     actions.beginDrag = { [weak deck] tab in deck?.beginDrag(tab.id) }
+    actions.group = { [weak deck] tab, command in
+      withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { deck?.perform(command, for: tab) }
+    }
   }
 
   private func open(_ tab: DeckTab, from frame: CGRect, geometry: DeckGeometry) {

@@ -1459,7 +1459,6 @@ class QuartzGlPipeline {
     mode: GlassMode,
     meadowEl: HTMLCanvasElement,
     outCanvas: HTMLCanvasElement,
-    sampleTone: boolean,
   ): boolean {
     if (!this.hasMeadowTex) return false;
     const rect = host.getBoundingClientRect();
@@ -1472,14 +1471,6 @@ class QuartzGlPipeline {
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const uOrigin = (rect.left - mr.left) / mr.width;
     const vOrigin = (mr.bottom - rect.bottom) / mr.height;
-
-    if (sampleTone && meadowEl.width > 0 && meadowEl.height > 0) {
-      const sx = ((rect.left - mr.left) / mr.width) * meadowEl.width;
-      const sy = ((rect.top - mr.top) / mr.height) * meadowEl.height;
-      const sw = (rect.width / mr.width) * meadowEl.width;
-      const sh = (rect.height / mr.height) * meadowEl.height;
-      this.updateToneFromSource(host, meadowEl, meadowEl.width, meadowEl.height, sx, sy, sw, sh);
-    }
 
     return this.renderQuad(
       rect,
@@ -1839,13 +1830,7 @@ export function initLiquidGlass() {
           sharedPipeline.uploadMeadowDirect(source);
           uploadedShared = true;
         }
-        const ok = sharedPipeline.drawFromMeadowDirect(
-          entry.host,
-          entry.mode,
-          source,
-          entry.canvas,
-          shouldSampleTone || !entry.host.hasAttribute("data-lg-ready"),
-        );
+        const ok = sharedPipeline.drawFromMeadowDirect(entry.host, entry.mode, source, entry.canvas);
         if (ok) entry.host.setAttribute("data-lg-ready", "");
       }
 

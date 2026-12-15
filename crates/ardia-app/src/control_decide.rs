@@ -1426,7 +1426,7 @@ pub enum Gated {
 type Settled = std::rc::Rc<std::cell::RefCell<Option<Option<Opening>>>>;
 
 impl AppCoordinator {
-    fn decide_now_or_later(
+    pub(crate) fn decide_now_or_later(
         &self,
         ask: OpeningAsk,
         later: impl FnOnce(&AppCoordinator, Option<Opening>) + 'static,

@@ -67,7 +67,7 @@ const jsonLd = [
 
 <Base
   title="Ardia release notes · every update, newest first"
-  description={`What’s new, fixed and faster in every Ardia release, from 0.1.0 to ${latest.version}. The Mac browser with Arc’s sidebar ships often, and writes it all down.`}
+  description={`Read about new features, fixes and performance changes in Ardia from version 0.1.0 through ${latest.version}.`}
   jsonLd={jsonLd}
 >
   <link slot="head" rel="expect" blocking="render" href="#masthead-end" />
@@ -114,10 +114,10 @@ const jsonLd = [
       <div class="wrap mast-grid">
         <div class="mast-copy">
           <h1 class="poster title" id="notes-title">
-            <span class="visually-hidden">Ardia release notes: </span>Fresh <br />paint.
+            <span class="visually-hidden">Ardia release notes: </span>What’s <br />new
           </h1>
           <p class="lede">
-            Every update, newest on top. {stable.length} so far, and the app brings you here after each one.
+            Browse {stable.length} stable releases, newest first. Include nightly builds to see what’s in testing.
           </p>
         </div>
         <a class="newest" href={`#${latest.version}`}>
@@ -187,7 +187,7 @@ const jsonLd = [
             nightlyCount > 0 && (
               <p class="nightly-note">
                 <span class="label nightly-tag">Nightly</span>
-                Daily fixes, rough edges included.{" "}
+                Nightlies include changes still in testing.{" "}
                 <a
                   class="link"
                   href={NIGHTLY}
@@ -231,7 +231,7 @@ const jsonLd = [
                   <details class="fold" data-fold>
                     <summary class="label">
                       <span class="fold-open">Read the notes</span>
-                      <span class="fold-close">Fold them back</span>
+                      <span class="fold-close">Hide the notes</span>
                     </summary>
                     <NotesBody html={r.html} video={r.video} />
                   </details>
@@ -245,7 +245,7 @@ const jsonLd = [
 
     <section class="end paint edge" data-paint="sundown" aria-labelledby="end-title">
       <div class="wrap end-inner">
-        <h2 class="poster end-title" id="end-title">That’s all of them.</h2>
+        <h2 class="poster end-title" id="end-title">Ardia from day one.</h2>
         <p class="end-line">Download Ardia for Mac and try it yourself.</p>
         <DownloadButton location="release_notes" class="not-phone sun-btn" />
         <SendToMac location="release_notes" main />

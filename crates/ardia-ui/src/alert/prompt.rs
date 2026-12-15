@@ -43,20 +43,7 @@ impl Focusable for WindowPrompt {
 
 impl Render for WindowPrompt {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = if let Some(Some(view)) = window.root::<crate::settings::SettingsWindowView>() {
-            view.read(cx).look.p
-        } else if let Some(Some(view)) = window.root::<crate::BrowserWindowView>() {
-            view.read(cx).look.p
-        } else if let Some(Some(view)) = window.root::<crate::little_ardia::LittleArdiaWindowView>()
-        {
-            view.read(cx).look.p
-        } else if let Some(Some(view)) = window.root::<crate::import::ImportWindowView>() {
-            view.read(cx).look.p
-        } else if let Some(Some(view)) = window.root::<crate::onboarding::OnboardingWindowView>() {
-            view.read(cx).look.p
-        } else {
-            super::default_palette(window.appearance())
-        };
+        let p = super::window_palette(window, cx);
         if std::mem::take(&mut self.focus_on_open) {
             let focus = self.focus.clone();
             window.defer(cx, move |window, cx| {

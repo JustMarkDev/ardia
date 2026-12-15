@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use ardia_engine::{DownloadItem, Services};
+use ardia_engine::{DownloadItem, EngineTabId, Services, TabInfo};
 use ardia_state::actions::Action;
 use ardia_state::downloads::Download;
-use ardia_state::windows::Popover;
+use ardia_state::windows::{Popover, WindowKind};
 use ardia_state::{BrowserState, WindowId};
 use serde_json::Value;
 
@@ -63,7 +63,11 @@ pub fn downloads_panel_opens_for(
     if before.is_some() && !held {
         return None;
     }
-    let window = state.focus_order.first()?;
+    let window = state.focus_order.iter().find(|window| {
+        state
+            .window(window.as_str())
+            .is_some_and(|w| w.kind != WindowKind::LittleArdia)
+    })?;
     let chrome = &state.window(window.as_str())?.chrome;
     if chrome.popover.is_some()
         || !ardia_state::downloads::download_visible_in(state, listed, window)
@@ -71,6 +75,19 @@ pub fn downloads_panel_opens_for(
         return None;
     }
     Some((window.clone(), held))
+}
+
+pub fn closes_little_on_download(
+    kind: WindowKind,
+    tabs_in_window: usize,
+    other_windows: usize,
+    info: &TabInfo,
+) -> bool {
+    kind == WindowKind::LittleArdia
+        && tabs_in_window == 1
+        && other_windows > 0
+        && !info.closed
+        && (info.committed_url.is_empty() || info.committed_url == "about:blank")
 }
 
 pub fn listed_items(answer: &Value) -> Vec<DownloadItem> {
@@ -159,6 +176,43 @@ impl AppCoordinator {
         );
         self.note_download_for_hooks(&download);
         self.note_downloads_without_windows();
+    }
+
+    pub(crate) fn close_little_page_that_became_download(&self, engine_tab: EngineTabId) {
+        let Some(tab) = self.state_tab(engine_tab) else {
+            return;
+        };
+        let state = self.store().snapshot();
+        let Some(listed) = state.tab(tab.as_str()) else {
+            return;
+        };
+        let Some(kind) = state.window(listed.window_id.as_str()).map(|w| w.kind) else {
+            return;
+        };
+        let tabs = state
+            .tabs
+            .values()
+            .filter(|other| other.window_id == listed.window_id)
+            .count();
+        let others = state
+            .windows
+            .values()
+            .filter(|other| other.kind != WindowKind::LittleArdia)
+            .count();
+        let Some(engine) = self.engine() else {
+            return;
+        };
+        let Ok(info) = engine.tab_info(engine_tab) else {
+            return;
+        };
+        if !closes_little_on_download(kind, tabs, others, &info) {
+            return;
+        }
+        ardia_telemetry::counts::count("little_ardia_download_closed_window");
+        self.dispatch_quietly(Action::CloseTabs {
+            tabs: vec![tab],
+            last_closes_window: true,
+        });
     }
 
     pub(crate) fn open_downloads_panel_for(&self, before: Option<&Download>, incoming: &Download) {
@@ -371,6 +425,43 @@ mod tests {
             None,
             "an update to a listed download doesn't reopen it"
         );
+    }
+
+    #[test]
+    fn the_downloads_panel_skips_a_focused_little_ardia_window() {
+        let (app, window, profile) = panel_app();
+        let little = app
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::LittleArdia,
+                profile: None,
+                url: Some("https://dl.example/file.pdf".into()),
+                frame: None,
+            })
+            .ok()
+            .and_then(|outcome| outcome.window)
+            .expect("Little Ardia");
+        app.dispatch_action(Action::FocusWindow {
+            window: little.clone(),
+        })
+        .expect("focused");
+        see(&app, row("one", &profile, json!({})));
+        assert_eq!(popover(&app, &little), None);
+        assert_eq!(popover(&app, &window), Some(Popover::Downloads));
+    }
+
+    #[test]
+    fn a_lone_blank_little_ardia_tab_closes_when_its_navigation_becomes_a_download() {
+        let blank = TabInfo::default();
+        let loaded = TabInfo {
+            committed_url: "https://page.example/".into(),
+            ..TabInfo::default()
+        };
+        let little = WindowKind::LittleArdia;
+        assert!(closes_little_on_download(little, 1, 1, &blank));
+        assert!(!closes_little_on_download(little, 1, 1, &loaded));
+        assert!(!closes_little_on_download(little, 2, 1, &blank));
+        assert!(!closes_little_on_download(little, 1, 0, &blank));
+        assert!(!closes_little_on_download(WindowKind::Main, 1, 1, &blank));
     }
 
     #[test]

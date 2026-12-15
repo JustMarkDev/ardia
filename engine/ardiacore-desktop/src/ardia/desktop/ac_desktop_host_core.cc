@@ -26,7 +26,9 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
 #include "chrome/browser/ui/unload_controller.h"
+#include "chrome/common/pref_names.h"
 #include "components/performance_manager/public/decorators/page_live_state_decorator.h"
+#include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/version_info/version_info.h"
 #include "content/public/browser/browser_context.h"
@@ -93,6 +95,8 @@ void DesktopHostCore::TabDestroyed(DesktopTabObserver* observer) {
 
 Browser* DesktopHostCore::CreateHostedBrowser(Profile* profile,
                                               TabStripModelObserver* observer) {
+  profile->GetPrefs()->SetBoolean(prefs::kDownloadBubblePartialViewEnabled,
+                                  false);
   Browser* browser = nullptr;
   {
     base::AutoReset<bool> creating(&creating_browser_, true);

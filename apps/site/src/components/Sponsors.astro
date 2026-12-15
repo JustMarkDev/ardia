@@ -34,11 +34,11 @@ const Title = page ? "h1" : "h2";
           {
             page ? (
               <>
-                <span class="visually-hidden">Donate to Ardia: </span>Chip in for <br />the paint.
+                Support <br />Ardia.
               </>
             ) : (
               <>
-                Paid for by <br />a few more.
+                Our <br />sponsors.
               </>
             )
           }
@@ -46,8 +46,7 @@ const Title = page ? "h1" : "h2";
         {
           page && (
             <p class="lede">
-              Ardia is free, open source under GPL-3.0, with no ads, no accounts and no built-in AI. Your support keeps
-              development independent and shipping every week.
+              Ardia is free to use. Contributions help the maintainers cover development costs and keep the project independent.
             </p>
           )
         }
@@ -62,12 +61,12 @@ const Title = page ? "h1" : "h2";
             bare
             labelledBy={page ? "sponsors-title" : undefined}
           >
-            <p slot="note">Give monthly and add a name at checkout. It shows up in the sponsor list within minutes.</p>
+            <p slot="note">To join the sponsor list, choose a monthly gift and enter a display name at checkout.</p>
           </Donate>
         </div>
 
         <div class="support-roster" data-reveal={page ? undefined : ""} style={page ? undefined : "--i: 2"}>
-          {page && <h2 class="poster roster-heading">Paid for by a few more.</h2>}
+          {page && <h2 class="poster roster-heading">Our sponsors</h2>}
           <ul class="companies" role="list">
             {
               COMPANY_SPONSORS.map((sponsor) => (
@@ -100,7 +99,7 @@ const Title = page ? "h1" : "h2";
           <div class="donors">
             <p class="label">Monthly sponsors</p>
             <ul class="names" role="list" aria-label="Monthly sponsors" data-private data-ac-no-capture data-donor-list hidden></ul>
-            <p class="empty" data-donor-empty>This spot is saving a seat for your name.</p>
+            <p class="empty" data-donor-empty>Monthly sponsors can choose to be listed here.</p>
           </div>
         </div>
       </div>

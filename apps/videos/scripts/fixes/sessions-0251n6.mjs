@@ -1,11 +1,11 @@
-import { DARK, PERSONAL, writeSession } from "./sessions-lib.mjs";
+import { DEMO_SETTINGS, PERSONAL, writeSession } from "./sessions-lib.mjs";
 import { titleOf, urlOf } from "./stand-ins.mjs";
 
 const NOW = Date.now();
 const T = (id, site, extra = {}) => ({ id, profileId: "default", url: site ? urlOf(site) : "", title: site ? titleOf(site) : "", lastActiveAt: NOW, createdAt: NOW, ...extra });
 const tile = (id, site, extra = {}) => T(id, site, { pinned: true, pinnedUrl: urlOf(site), ...extra });
 const FRAME = [40, 40, 1500, 960];
-const LOOK = { ...DARK, extendWebsiteColor: false, interfaceScale: 1.5, sidebarWidth: 250, cliControl: true, warnBeforeClosingWindow: false, warnBeforeClosingLastTab: false };
+const LOOK = { ...DEMO_SETTINGS, addressBar: "toolbar", newTabButtonPosition: "bottom", interfaceScale: 1.5, sidebarWidth: 250, cliControl: true, warnBeforeClosingWindow: false, warnBeforeClosingLastTab: false };
 const build = (file, { profiles = [PERSONAL], tabs, active, activeTabIds, frame = FRAME, settings = {} }) =>
   writeSession(file, { profiles, tabs, active, activeTabIds, frame, settings: { ...LOOK, ...settings } });
 

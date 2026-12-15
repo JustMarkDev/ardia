@@ -166,5 +166,15 @@ name = "quit_question_attached"
 path = "tests/quit_question_attached.rs"
 harness = false
 
+[[test]]
+name = "window_layers"
+path = "tests/window_layers.rs"
+harness = false
+
+[[test]]
+name = "native_popover_size"
+path = "tests/native_popover_size.rs"
+harness = false
+
 [lints]
 workspace = true

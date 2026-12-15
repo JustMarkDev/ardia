@@ -123,6 +123,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("showBookmarks", "must be true or false"),
     ("bookmarksBar", "must be always, newTab or never"),
     ("bookmarksImportDismissed", "must be true or false"),
+    ("copyUrlHintsShown", "must be a whole number"),
     ("appearance", "must be auto, light or dark"),
     ("adaptiveDarkMode", "must be true or false"),
     ("adaptiveDarkModeSites", "must be an object"),
@@ -141,6 +142,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("pageFrame", "must be a number from 0 to 12"),
     ("pageFrameZeroInFullScreen", "must be true or false"),
     ("pageFrameZeroWhenTabsHidden", "must be true or false"),
+    ("dragWindowFromAnySite", "must be true or false"),
     (
         "commandBarPlacement",
         "must be field, centred or centredOnClick",

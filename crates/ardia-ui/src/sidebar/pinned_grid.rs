@@ -317,10 +317,11 @@ fn status(
     c: &Chrome,
     tab: &Tab,
     capture: crate::sidebar::tab_badge_motion::CaptureFrame,
+    under_folder_badge: bool,
 ) -> Option<AnyElement> {
     let badges_on = c.state.settings.show_top_app_badges;
     let (box_w, box_h) = row_look::TILE_STATUS_BOX;
-    let (inset_x, inset_y) = row_look::TILE_STATUS_INSET;
+    let corners = row_look::tile_status_corners(under_folder_badge);
     let mute = ardia_state::mute::mute_state(c.state, tab);
     let playing = tab.live.audible || mute.is_some();
     let pip_open = badges_on && c.host.media_pip_open(&tab.id);
@@ -354,10 +355,7 @@ fn status(
             .inset_0()
             .when(pip_frame.visible(), |this| {
                 this.child(
-                    div()
-                        .absolute()
-                        .bottom(px(inset_y))
-                        .left(px(inset_x))
+                    row_look::at_tile_corner(div().absolute(), corners.pip)
                         .w(px(box_w))
                         .h(px(box_h))
                         .flex()
@@ -379,28 +377,26 @@ fn status(
                     c.p.text_secondary,
                 );
                 let badge = if playing {
-                    crate::sidebar::tab_row::speaker_badge(
-                        c,
-                        tab,
-                        crate::sidebar::tab_row::SpeakerBadge {
-                            id: "tile-mute",
-                            size: (box_w, box_h),
-                            radius: row_look::TILE_STATUS_RADIUS,
-                            backing: None,
-                        },
-                        glyph,
+                    row_look::at_tile_corner(
+                        crate::sidebar::tab_row::speaker_badge(
+                            c,
+                            tab,
+                            crate::sidebar::tab_row::SpeakerBadge {
+                                id: "tile-mute",
+                                size: (box_w, box_h),
+                                radius: row_look::TILE_STATUS_RADIUS,
+                                backing: None,
+                            },
+                            glyph,
+                        )
+                        .absolute(),
+                        corners.speaker,
                     )
-                    .absolute()
-                    .bottom(px(inset_y))
-                    .right(px(inset_x))
                     .opacity(speaker_frame.presence)
                     .scale(speaker_frame.scale())
                     .into_any_element()
                 } else {
-                    div()
-                        .absolute()
-                        .bottom(px(inset_y))
-                        .right(px(inset_x))
+                    row_look::at_tile_corner(div().absolute(), corners.speaker)
                         .w(px(box_w))
                         .h(px(box_h))
                         .flex()
@@ -580,7 +576,7 @@ pub(crate) struct TileState {
     pub active: bool,
     pub selected: bool,
     pub bare: bool,
-    pub hover: Option<f32>,
+    pub hover: Option<bool>,
     pub selection: Option<TileLook>,
     pub theme: IconTheme,
     pub glass_group: u64,
@@ -616,7 +612,7 @@ pub(crate) fn tile_face(
     let seat = state.seat;
     let joined = seat.is_some();
     let frame_lit = seat.is_some_and(|seat| seat.open);
-    let tile_fade = state.hover.unwrap_or_default();
+    let tile_lit = state.hover.unwrap_or_default();
     let radius = sidebar::PINNED_TILE_RADIUS;
     let glass = look.glass;
     let ink = style.ink(p);
@@ -642,7 +638,7 @@ pub(crate) fn tile_face(
                     radius,
                     if active && style.mode != SelectedTopApp::Outline {
                         GlassState::Active
-                    } else if tile_fade > 0.5 || selected {
+                    } else if tile_lit || selected {
                         GlassState::Lit
                     } else {
                         GlassState::Rest
@@ -652,8 +648,8 @@ pub(crate) fn tile_face(
             },
         )
         .when_some(
-            if selection.is_none() && !frame_lit && !selected && tile_fade > 0.0 {
-                Some(row_look::mix(rest, hover, tile_fade))
+            if selection.is_none() && !frame_lit && !selected && tile_lit {
+                Some(hover)
             } else {
                 rest
             },
@@ -806,12 +802,7 @@ fn tile(
             row_look::engine_mark(c, tab, side),
         )
     };
-    let (tile_fade, tile_fading) = if tile_glass(c) {
-        let lit = row_look::is_hovered(c.window.id.as_str(), tab.id.as_str());
-        (if lit { 1.0 } else { 0.0 }, false)
-    } else {
-        row_look::hover_fade(c.window.id.as_str(), tab.id.as_str())
-    };
+    let tile_lit = row_look::is_hovered(c.window.id.as_str(), tab.id.as_str());
     let key = c.window.id.as_str().to_owned();
     let begin_drops = drops.clone();
     let id = tab.id.clone();
@@ -842,7 +833,7 @@ fn tile(
             active,
             selected,
             bare,
-            hover: Some(tile_fade),
+            hover: Some(tile_lit),
             selection,
             theme,
             glass_group,
@@ -856,9 +847,6 @@ fn tile(
         move || format!("tile:{}", id.as_str())
     })
     .when(drag::is_dragged(c, &tab.id), |this| this.invisible())
-    .when(tile_fading, |this| {
-        this.child(crate::sidebar::tab_row::frame_pump())
-    })
     .on_mouse_down(MouseButton::Left, move |event, window, cx| {
         if let Some(press) = &folder_press {
             press(event, window, cx);
@@ -1008,7 +996,7 @@ fn tile(
             capture,
         ))
         .children(crate::live::views::tile_badge(c, tab))
-        .children(status(c, tab, capture))
+        .children(status(c, tab, capture, folder.is_some()))
         .when(c.host.agent_holds(&tab.id), |this| {
             this.child(crate::sidebar::tab_row::agent_mark(
                 c,

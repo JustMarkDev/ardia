@@ -24,6 +24,8 @@ public final class DeckModel {
   public private(set) var query = ""
   public var layout: DeckLayoutMode
   public var confirmation: DeckConfirmation?
+  public var groupEditor: DeckGroupEditor?
+  public private(set) var groupRevision = 0
   public private(set) var liftedID: String?
   public private(set) var flights: [DeckFlying] = []
   public let liftOffset: SpringAnimator
@@ -116,10 +118,25 @@ public final class DeckModel {
   }
 
   private func filtered() -> [DeckTab] {
-    snapshot.tabs(on: side).filter { $0.matches(query) }
+    let shown = snapshot.tabs(on: side)
+    let byID = Dictionary(shown.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let searching = isSearching
+    return TabGroupLayout.arranged(shown.map(\.id), groups: snapshot.groups).compactMap { slot in
+      guard var tab = byID[slot.tabID] else { return nil }
+      tab.groupID = slot.group?.id
+      tab.groupName = slot.group?.name
+      if !searching, slot.group?.isCollapsed == true { return nil }
+      return tab.matches(query) ? tab : nil
+    }
   }
 
+  public var groups: [TabGroupEntry] { snapshot.groups(on: side) }
+
   public func enter(focusing selectedID: String?) {
+    if let selectedID, let group = source.snapshot.groups.first(where: { $0.isCollapsed && $0.tabIDs.contains(selectedID) }) {
+      source.perform(.setGroupCollapsed(id: group.id, collapsed: false))
+      groupRevision += 1
+    }
     refresh()
     let ids = tabs.map(\.id)
     let position: CGFloat
@@ -472,6 +489,113 @@ public final class DeckModel {
     spaceShift.animate(to: 0, token: Motion.layout) { [weak self] in
       self?.isSpacePaging = false
     }
+  }
+}
+
+extension DeckModel {
+  @discardableResult
+  private func applyGroups(_ action: DeckAction) -> Bool {
+    guard source.perform(action) else { return false }
+    groupRevision += 1
+    refresh()
+    return true
+  }
+
+  private func undoTidy(_ tidied: [String: String]) {
+    let still = TabGroupLayout.stillTidied(source.snapshot.groups, tidied: tidied)
+    guard !still.isEmpty else { return }
+    removeTabsFromGroups(still)
+  }
+
+  public func requestNewGroup(with tab: DeckTab) {
+    groupEditor = .create(tabIDs: [tab.id], suggested: TabGroupCopy.suggestedName(host: tab.host))
+  }
+
+  public func requestRename(_ group: TabGroupEntry) {
+    groupEditor = .rename(id: group.id, current: group.name)
+  }
+
+  public func commitGroupEditor(_ editor: DeckGroupEditor, name: String) {
+    groupEditor = nil
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    switch editor {
+    case .create(let tabIDs, let suggested):
+      createTabGroup(name: trimmed.isEmpty ? suggested : trimmed, tabIDs: tabIDs)
+    case .rename(let id, _):
+      guard !trimmed.isEmpty else { return }
+      renameTabGroup(id: id, name: trimmed)
+    }
+  }
+
+  public func toggleCollapsed(_ group: TabGroupEntry) {
+    setTabGroupCollapsed(id: group.id, collapsed: !group.isCollapsed)
+  }
+
+  public func perform(_ command: DeckGroupCommand, for tab: DeckTab) {
+    switch command {
+    case .new: requestNewGroup(with: tab)
+    case .add(let id): addTabs([tab.id], toGroup: id)
+    case .remove: removeTabsFromGroups([tab.id])
+    }
+  }
+
+  public func tidy() {
+    tidyTabs(snapshot.tabs(on: side).map(\.id))
+  }
+}
+
+extension DeckModel: TabGrouping {
+  public func tabGroups(among tabIDs: [String]) -> [TabGroupEntry] {
+    _ = groupRevision
+    return TabGroupLayout.scoped(source.snapshot.groups, to: tabIDs)
+  }
+
+  public func createTabGroup(name: String, tabIDs: [String]) {
+    guard applyGroups(.createGroup(name: name, tabIDs: tabIDs)) else {
+      app.toasts.show(Toast(key: "deckGroupCreateFailed", title: TabGroupCopy.createFailed, tone: .warning, outcome: .error))
+      return
+    }
+    app.haptics.play(.commit)
+  }
+
+  public func renameTabGroup(id: String, name: String) {
+    applyGroups(.renameGroup(id: id, name: name))
+  }
+
+  public func setTabGroupCollapsed(id: String, collapsed: Bool) {
+    guard applyGroups(.setGroupCollapsed(id: id, collapsed: collapsed)) else { return }
+    app.haptics.play(.selection)
+  }
+
+  public func addTabs(_ tabIDs: [String], toGroup id: String) {
+    guard applyGroups(.addToGroup(id: id, tabIDs: tabIDs)) else { return }
+    app.haptics.play(.commit)
+  }
+
+  public func removeTabsFromGroups(_ tabIDs: [String]) {
+    applyGroups(.removeFromGroups(tabIDs: tabIDs))
+  }
+
+  public func ungroupTabGroup(id: String) {
+    guard applyGroups(.ungroup(id: id)) else { return }
+    app.haptics.play(.commit)
+  }
+
+  public func tidyTabs(_ tabIDs: [String]) {
+    let before = TabGroupLayout.scoped(source.snapshot.groups, to: tabIDs)
+    let tidied = applyGroups(.tidy(tabIDs: tabIDs))
+    let added = tidied ? TabGroupLayout.newlyGrouped(before: before, after: TabGroupLayout.scoped(source.snapshot.groups, to: tabIDs)) : [:]
+    guard !added.isEmpty else {
+      app.toasts.show(Toast(key: "deckTidy", title: TabGroupCopy.nothingToTidy, systemImage: "sparkles"))
+      return
+    }
+    app.haptics.play(.commit)
+    app.toasts.show(Toast(
+      key: "deckTidy",
+      title: TabGroupCopy.grouped(added.count),
+      systemImage: "sparkles",
+      action: Toast.Action(title: DeckCopy.undo) { [weak self] in self?.undoTidy(added) }
+    ))
   }
 }
 

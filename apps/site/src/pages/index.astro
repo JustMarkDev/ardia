@@ -1,5 +1,5 @@
 ---
-import { homeUrl } from "../data/site";
+import { homeUrl, TAGLINE } from "../data/site";
 import Base from "../layouts/Base.astro";
 import Header from "../components/Header.astro";
 import Hero from "../components/Hero.astro";
@@ -19,7 +19,7 @@ import { organizationJsonLd, softwareAppJsonLd } from "../data/jsonLd";
 
 const home = homeUrl(Astro.site);
 const description =
-  "A free, open-source Chromium browser with Arc’s sidebar, Dia’s polish, built-in uBlock Origin, zero built-in AI, and the ardia CLI for your own agents. For Mac, Windows, Linux, iPhone and Android.";
+  "Ardia is a free, open-source browser with a collapsible sidebar, split views and built-in ad blocking. Bring your tabs from Arc or start fresh.";
 const jsonLd = [
   softwareAppJsonLd(home, description),
   organizationJsonLd(home),
@@ -29,7 +29,7 @@ const jsonLd = [
 ---
 
 <Base
-  title="Ardia · a free Arc alternative on Chromium, with Dia’s polish"
+  title={`Ardia · ${TAGLINE}`}
   description={description}
   jsonLd={jsonLd}
 >

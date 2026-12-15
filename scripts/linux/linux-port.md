@@ -802,7 +802,12 @@ python3 scripts/linux/package.py \
   in place points at `sudo install.sh` or the `.deb`; an AppImage points at the `.deb` (the sandbox helper and the
   AppArmor profile) or at the `sysctl` that allows user namespaces for the reason it found. Only a user who passes
   `--no-sandbox` runs without it: the launcher adds `--ardia-sandbox-decision=Ardia was started with --no-sandbox`, and
-  the shell says so once per launch and counts `launches_without_sandbox`.
+  the shell says so once per launch and counts `launches_without_sandbox`. Before any of that, a first argument that
+  is a command word goes to the `ardia` command: the old install's
+  `${ARDIA_CLI_HOME:-$XDG_DATA_HOME/ardia/cli}/current/bin/ardia`, or else the Command Line plugin's copy at
+  `${ARDIA_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/ardia-gpui}/ProgramsV3/cli/current/bin/ardia`. Where this
+  launcher is the system `ardia`, Ardia links `~/.local/bin/ardia` to the same launcher (`spec/cli.md`), so both
+  PATH orders reach the launcher and the browser still opens bare, for URLs, files, `--incognito` and `--new-window`.
 - **`.deb`.** Installs under `/usr` (`/usr/bin/ardia` links the launcher), with `chrome-sandbox` setuid root, the
   polkit policy and the AppArmor profile; details under Debian package below.
 - **`.rpm`.** The `.deb`'s `/usr` tree with rpm's dependency generator; details under RPM package below.
@@ -1788,6 +1793,11 @@ longer reached from the GPUI app.
   - Dismissing it uses up the departure; another visit and departure are needed to open it again.
   - Private windows never enter it.
   - Chromium keeps audio focus, URL safety, permissions and the single PiP owner.
+  - The GPUI app gives every tab its own hidden `Browser`, so Chromium's tab strip never sees a switch. The app host
+    (`ac_linux_app_host.cc`) answers `g_ardia_linux_tab_shown` from what it last showed (`ShownByHost`), departs a
+    tab it hides or replaces once its page is hidden (`DepartWhenLinuxPageHidden`), and returns it when shown
+    again. Closing or detaching a window never departs. With no in-window player in the GPUI app, the video opens in
+    Chromium's real, Dia-styled PiP window.
 - **Automatic PiP plays inside the window.** When a playing tab goes to the background (a tab switch, Ctrl+T, a new
   tab), its video keeps playing in a floating player drawn inside Ardia's window, over the content card. It never
   maps a toplevel: a Wayland compositor focuses every new toplevel and gives clients no portable way to refuse, so
@@ -2507,6 +2517,13 @@ Mac leaves `source` out too when it doesn't know.
 - **At launch.** The URLs are taken off the command line Chromium starts from (`LinuxLaunchWithoutUrls` keeps the
   program and every switch), so Ardia starts as it does without a link and restores its windows, then gets the links,
   as on the Mac.
+- **`--incognito` and `--new-window` (GPUI app).** The app library adds `--no-startup-window`, so Chromium opens no
+  window of its own for either switch. At launch the app reads them from its launch arguments (`take_launch` in
+  `crates/ardia-app/src/launch_open.rs`): once the restored windows are up, `--incognito` opens an Ardia private window
+  holding all the launch's links, which never reach a regular window or Little Ardia, and `--new-window` with links
+  opens them all in a new window after `tab.opening` decides its first link, as for a link from another app. A second
+  launch with either switch into a running Ardia still opens nothing; that needs the engine to pass them on (#6810,
+  #9596).
 - **Delivery.** Links wait natively (at most 256) until a regular browser window says it listens
   (`ArdiaShell.listenForOpenURLs`, which `openUrls.ts` sends once the shared listener is registered). They go as one
   event to the listening window that was active most recently; private and utility windows are never chosen and

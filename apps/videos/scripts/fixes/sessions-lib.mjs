@@ -1,3 +1,4 @@
+import look from "./demo-look.json" with { type: "json" };
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -10,7 +11,23 @@ export const FRAME = [80, 60, 1360, 860];
 export const PERSONAL = { id: "default", name: "Personal", color: "plum", icon: "🪐" };
 export const WORK = { id: "work", name: "Work", color: "blue", icon: "🔥" };
 export const TRAVEL = { id: "travel", name: "Travel", color: "orange", icon: "✈️" };
-export const DARK = { appearance: "dark", searchSuggestions: false, warnBeforeQuitting: false, sidebarWidth: 260 };
+export const DEMO_SETTINGS = {
+  appearance: "dark",
+  addressBar: "sidebar",
+  balancedTopApps: true,
+  closedTopAppTiles: true,
+  newTabButtonPosition: "top",
+  tabLayout: "sidebar",
+  spacesFollowAppearance: true,
+  glassTintWithTheme: true,
+  glassTintAmount: 0.14,
+  extendWebsiteColor: false,
+  adaptTextToColor: true,
+  sidebarTextContrast: "auto",
+  searchSuggestions: false,
+  warnBeforeQuitting: false,
+  sidebarWidth: 256,
+};
 export const TITLES = {
   moodwall: "moodwall — ideas for everything",
   docpad: "Trip plan — Docpad",
@@ -20,15 +37,15 @@ export const TITLES = {
 };
 export const hostOf = (url) => new URL(url).hostname.split(".")[0];
 
-export function writeSession(file, { profiles = [PERSONAL], tabs, groups, active, activeTabIds, frame = FRAME, windows, windowExtra = {}, settings = DARK, extra = {} }) {
+export function writeSession(file, { profiles = [PERSONAL], tabs, groups, active, activeTabIds, frame = FRAME, windows, windowExtra = {}, settings = DEMO_SETTINGS, extra = {} }) {
   const s = session({
-    profiles,
+    profiles: profiles.map(profile => ({ ...profile, ...look })),
     windows: windows ?? [{ id: "w1", frame, profileId: "default", activeTabIds: activeTabIds ?? { default: active }, ...windowExtra }],
     tabs,
     ...(groups ? { groups } : {}),
   });
   Object.assign(s, extra);
-  s.settings = settings;
+  s.settings = { ...DEMO_SETTINGS, ...settings };
   writeFileSync(join(out, file), JSON.stringify(s, null, 2));
   return s;
 }

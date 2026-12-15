@@ -372,14 +372,28 @@ extern "C" fn view_perform_drag_operation(
     selector: Sel,
     dragging_info: *mut AnyObject,
 ) -> Bool {
-    with_native_target(this, |view| {
+    let performed = with_native_target(this, |view| {
         if implements(view, sel!(performDragOperation:)) {
             unsafe { msg_send![view, performDragOperation: dragging_info] }
         } else {
             Bool::NO
         }
-    })
-    .unwrap_or_else(|| perform_drag_operation(this, selector, dragging_info))
+    });
+    if performed.is_some_and(Bool::as_bool) {
+        activate_for_drop(this);
+    }
+    performed.unwrap_or_else(|| perform_drag_operation(this, selector, dragging_info))
+}
+
+fn activate_for_drop(this: &AnyObject) {
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let _: () = msg_send![app, activateIgnoringOtherApps: true];
+        let window: *mut AnyObject = msg_send![this, window];
+        if !window.is_null() {
+            let _: () = msg_send![window, makeKeyAndOrderFront: std::ptr::null_mut::<AnyObject>()];
+        }
+    }
 }
 
 extern "C" fn view_conclude_drag_operation(

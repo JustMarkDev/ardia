@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use ardia_state::model::TabLayout;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, TabId};
 use ardia_theme::layout::panel;
@@ -8,7 +9,7 @@ use gpui::{
     TestAppContext, point, px,
 };
 
-use super::support::{Browser, handle_of};
+use super::support::{Browser, SteppedClock, handle_of};
 use crate::host_data::{ExtensionPopupView, SidePanelView};
 use crate::sidebar::motion_clock;
 
@@ -115,6 +116,39 @@ fn popup_body(browser: &Browser, cx: &mut TestAppContext) -> Bounds<Pixels> {
         point(card.left() + border, card.top() + border),
         point(card.right() - border, card.bottom() - border),
     )
+}
+
+#[gpui::test]
+fn the_extension_popup_receives_clicks_over_the_new_tab_search_box(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    for layout in [TabLayout::Sidebar, TabLayout::Top] {
+        let browser = Browser::open(cx);
+        browser.act(
+            cx,
+            Action::SetTabLayout {
+                window: Some(browser.window.clone()),
+                layout,
+            },
+        );
+        browser.keys(cx, "cmd-t");
+        browser
+            .host
+            .set_extension_popup(browser.window.clone(), Some(popup((480.0, 500.0))));
+        settle(&browser, cx);
+        assert!(browser.view(cx, |view| view.panel.is_hero()));
+        let search = browser.bounds(cx, "command-panel").expect("New Tab search");
+        let body = popup_body(&browser, cx);
+        assert!(body.intersects(&search));
+        let overlap = body.intersect(&search).center();
+        let view = hosted(&browser, cx, "extension-popup");
+        assert_eq!(reaches(&browser, cx, overlap), Some(view));
+        let exposed = point(search.left() + px(24.0), search.center().y);
+        assert!(!body.contains(&exposed));
+        browser.click_at(cx, exposed);
+        settle(&browser, cx);
+        assert!(browser.bounds(cx, "extension-popup").is_none());
+        assert!(browser.bounds(cx, "command-panel").is_some());
+    }
 }
 
 #[gpui::test]

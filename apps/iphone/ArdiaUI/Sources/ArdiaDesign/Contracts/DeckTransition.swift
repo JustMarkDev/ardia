@@ -23,9 +23,8 @@ nonisolated public struct DeckTransitionPose: Hashable, Sendable {
     )
   }
 
-  public func corner(at progress: CGFloat) -> CGFloat {
-    let t = progress.isFinite ? progress : 0
-    return max(pageCorner + (cardCorner - pageCorner) * t, 0)
+  public func corner(at _: CGFloat) -> CGFloat {
+    max(cardCorner, 0)
   }
 
   public func scale(at progress: CGFloat) -> CGFloat {

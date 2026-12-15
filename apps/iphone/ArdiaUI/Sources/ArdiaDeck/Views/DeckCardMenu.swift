@@ -12,6 +12,7 @@ struct DeckCardMenu: View {
   let onCopy: () -> Void
   let onPin: () -> Void
   let onMove: (DeckSpace) -> Void
+  let onGroup: (DeckGroupCommand) -> Void
   let onClose: () -> Void
 
   var body: some View {
@@ -41,7 +42,33 @@ struct DeckCardMenu: View {
       }
       Divider()
     }
+    DeckCardGroupMenu(tab: tab, groups: snapshot.groups(on: tab.isPrivate ? .incognito : .normal), onGroup: onGroup)
+    Divider()
     Button("Close Tab", systemImage: "xmark", role: .destructive, action: onClose)
+  }
+}
+
+struct DeckCardGroupMenu: View {
+  let tab: DeckTab
+  let groups: [TabGroupEntry]
+  let onGroup: (DeckGroupCommand) -> Void
+
+  var body: some View {
+    Menu {
+      Button(TabGroupCopy.newGroup, systemImage: "plus") { onGroup(.new) }
+      let others = groups.filter { $0.id != tab.groupID }
+      if !others.isEmpty {
+        Divider()
+        ForEach(others) { group in
+          Button(group.name) { onGroup(.add(group.id)) }
+        }
+      }
+    } label: {
+      Label(TabGroupCopy.addToGroup, systemImage: "rectangle.stack.badge.plus")
+    }
+    if tab.groupID != nil {
+      Button(TabGroupCopy.removeFromGroup, systemImage: "rectangle.stack.badge.minus") { onGroup(.remove) }
+    }
   }
 }
 

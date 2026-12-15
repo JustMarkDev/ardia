@@ -840,7 +840,6 @@ impl AppCoordinator {
                 }
                 ran
             }
-            BridgeCommand::App(Command::PlaybackSpeed) if !untargeted => self.step_speed(tab, arg),
             BridgeCommand::App(Command::Downloads) => {
                 self.toggle_popover(need_window()?, Popover::Downloads)
             }

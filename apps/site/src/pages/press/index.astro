@@ -28,7 +28,8 @@ import { oklch } from "../../lib/oklch";
 const home = homeUrl(Astro.site);
 const url = new URL("press/", home).href;
 const title = "Press kit · Ardia";
-const description = "Logos, 2x screenshots, brand facts, colors and official descriptions for Ardia, the free open-source Chromium browser with Arc’s sidebar and Dia’s polish.";
+const description =
+  "Download the Ardia press kit with winter icons, logos, product screenshots, colors and descriptions.";
 const jsonLd = [
   { ...aboutArdiaPage({ home, url, title, description }), "@type": "AboutPage" },
   organizationJsonLd(home),
@@ -49,7 +50,7 @@ const sections = [
 ];
 const rules = [
   "Use the logos as they are. Don’t redraw the hills, recolor them, stretch, rotate, outline or add effects.",
-  "Give the mark room: at least the sun’s width of clear space all around.",
+  "Leave at least the width of the sun around the mark.",
   "Black on light backgrounds, white on dark ones and photos.",
   "Write the name Ardia, with a capital A.",
   "Crop the screenshots as you like, but don’t edit what’s inside the window.",
@@ -61,9 +62,9 @@ const rules = [
   <Header home={`${base}/`} />
   <main id="main" class="press">
     <section class="wrap intro">
-      <h1 class="poster">Take what <br />you need.</h1>
+      <h1 class="poster">Ardia <br />press kit</h1>
       <p class="lede">
-        Logos, screenshots, colors and boilerplate copy for writing about Ardia. For an interview or anything that isn’t here,
+        Download the artwork, screenshots and product descriptions below. For interviews or other requests,
         say hi on <a class="link" href={DISCORD} rel="noopener" data-track="discord_clicked" data-track-location="press">Discord</a> or open an
         issue on <a class="link" href={`${REPO}/issues`} rel="noopener" data-track="github_clicked" data-track-link="issues" data-track-location="press">GitHub</a>.
       </p>
@@ -84,7 +85,7 @@ const rules = [
     <section class="wrap block" id="logo" aria-labelledby="logo-title">
       <header class="block-head">
         <h2 class="poster" id="logo-title">Logo</h2>
-        <p>Two painted hills under a sun. There’s no wordmark: set the name in your own type.</p>
+        <p>The winter mark pairs a gold sun with two alpine ridges. Set Ardia in your own typeface beside the mark.</p>
       </header>
       <div class="block-body">
         <ul class="logos">
@@ -167,7 +168,7 @@ const rules = [
     <section class="wrap block" id="about" aria-labelledby="about-title">
       <header class="block-head">
         <h2 class="poster" id="about-title">About</h2>
-        <p>Copy it as it is, or cut it down.</p>
+        <p>Choose a short description or a longer overview.</p>
       </header>
       <div class="block-body about">
         {
@@ -506,6 +507,7 @@ const rules = [
   }
   .blurb-text {
     max-width: 40em;
+    white-space: pre-line;
   }
   .blurb:first-child .blurb-text {
     font-size: var(--t-lede);

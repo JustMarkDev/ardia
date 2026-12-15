@@ -10,7 +10,7 @@ public final class ResearchPageLoader {
   static let inertRulesIdentifier = "ardia-research-inert"
   static let blockEverything = #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#
 
-  static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1"
+  nonisolated static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1"
 
   private let fetcher: ResearchPageFetcher
   private let refusals: Refusals

@@ -8,4 +8,11 @@ nonisolated public enum DeckAction: Hashable, Sendable {
   case move(id: String, before: String?)
   case selectSpace(id: String)
   case setPinned(id: String, pinned: Bool)
+  case createGroup(name: String, tabIDs: [String])
+  case renameGroup(id: String, name: String)
+  case setGroupCollapsed(id: String, collapsed: Bool)
+  case addToGroup(id: String, tabIDs: [String])
+  case removeFromGroups(tabIDs: [String])
+  case ungroup(id: String)
+  case tidy(tabIDs: [String])
 }

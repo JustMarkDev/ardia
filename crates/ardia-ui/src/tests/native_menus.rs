@@ -795,3 +795,28 @@ fn a_keyed_menu_customizes_only_its_target_and_unmount_restores_native(cx: &mut 
             .any(|c| matches!(c, HostCall::ShowMenu(_)))
     );
 }
+
+#[gpui::test]
+fn a_text_prompt_asked_while_the_browser_window_updates_opens_once_the_update_ends(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    let prompt = crate::host::TextPrompt {
+        title: "Edit Pinned Page".into(),
+        value: "https://a.com/".into(),
+        confirm: "Save".into(),
+        ..Default::default()
+    };
+    let _reply = browser
+        .handle
+        .update(cx, |_, window, cx| {
+            crate::alert::prompt_text(window, cx, &prompt)
+        })
+        .expect("asked");
+    cx.run_until_parked();
+    let shown = browser
+        .handle
+        .update(cx, |_, window, _| window.has_active_prompt())
+        .expect("open");
+    assert!(shown, "the prompt opens in the browser window");
+}

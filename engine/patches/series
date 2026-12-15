@@ -171,6 +171,7 @@ chromium chromium-adaptive-dark-web-content.patch
 chromium chromium-hidden-document-pip-focus.patch
 chromium chromium-extension-tab-opener.patch
 chromium chromium-hidden-window-navigate.patch
+chromium chromium-hosted-link-preview.patch linux
 
 layer engine/chromium
 layer engine/ardiacore mac

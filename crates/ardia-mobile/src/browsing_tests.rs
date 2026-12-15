@@ -369,3 +369,41 @@ fn air_traffic_rules_match_like_the_mac_and_skip_bad_rules() {
         None
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tab_groups_round_trip_through_the_core_and_tidy_keeps_every_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    let tabs = core.tabs();
+    let groups = core.tab_groups();
+    let a = open(&tabs, "https://github.com/a", 1);
+    let b = open(&tabs, "https://github.com/b", 2);
+    let c = open(&tabs, "https://other.example/", 3);
+    let before = groups.revision();
+    let tidied = groups
+        .tidy(vec![a.clone(), b.clone(), c.clone()], 4)
+        .unwrap();
+    assert_eq!((tidied.created, tidied.tabs), (1, 2));
+    assert!(groups.revision() > before);
+    let listed = groups.list();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].tab_ids, vec![a.clone(), b.clone()]);
+    assert!(groups.rename(listed[0].id.clone(), "Code".into()).unwrap());
+    assert!(groups.rename(listed[0].id.clone(), " ".into()).is_err());
+    assert!(groups.set_collapsed(listed[0].id.clone(), true).unwrap());
+    assert!(
+        groups
+            .add_tabs(listed[0].id.clone(), vec![c.clone()])
+            .unwrap()
+    );
+    assert!(groups.remove_tabs(vec![a.clone()]).unwrap());
+    assert!(groups.ungroup(listed[0].id.clone()).unwrap());
+    assert_eq!(groups.list(), []);
+    assert_eq!(tabs.snapshot().open.len(), 3);
+    assert!(
+        groups
+            .create(String::new(), vec!["missing".into()], 5)
+            .is_err()
+    );
+    core.close().await.unwrap();
+}

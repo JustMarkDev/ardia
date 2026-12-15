@@ -1,0 +1,96 @@
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -2750,7 +2750,8 @@
+ std::vector<StatusBubble*> BrowserView::GetStatusBubbles() {
+   std::vector<StatusBubble*> status_bubbles;
+   for (auto* contents_web_view : GetAllVisibleContentsWebViews()) {
+-    if (StatusBubble* bubble = contents_web_view->GetStatusBubble()) {
++    if (auto* bubble = contents_web_view->GetStatusBubble()) {
++      bubble->SetStayInPage(GetIsNormalType() && !GetSupportsTabStrip());
+       status_bubbles.push_back(bubble);
+     }
+   }
+--- a/chrome/browser/ui/views/status_bubble_views.h
++++ b/chrome/browser/ui/views/status_bubble_views.h
+@@ -49,6 +49,7 @@
+   ~StatusBubbleViews() override;
+
+   views::View* base_view() { return base_view_; }
++  void SetStayInPage(bool stay_in_page) { stay_in_page_ = stay_in_page; }
+
+   // Reposition the bubble's popup - as we are using a WS_POPUP for the bubble,
+   // we have to manually position it when the browser window moves.
+@@ -142,6 +143,8 @@
+
+   // Whether the view contains the mouse.
+   bool contains_mouse_ = false;
++  bool stay_in_page_ = false;
++  bool show_at_top_ = false;
+
+   // How vertically offset the bubble is from its root position_.
+   int offset_ = 0;
+--- a/chrome/browser/ui/views/status_bubble_views.cc
++++ b/chrome/browser/ui/views/status_bubble_views.cc
+@@ -321,6 +321,7 @@
+   SetOpacity(0.0);
+   SetText(std::u16string());
+   state_ = BubbleState::kHidden;
++  status_bubble_->show_at_top_ = false;
+   // Don't orderOut: the window on macOS. Doing so for a child window requires
+   // it to be detached/reattached, which may trigger a space switch. Instead,
+   // just leave the window fully transparent and unclickable.
+@@ -722,9 +723,10 @@
+     // TODO(flackr): Get the non-transformed point so that the status bubble
+     // popup window's position is consistent with the base_view_'s window.
+     views::View::ConvertPointToScreen(base_view_, &top_left);
+-    popup_->SetBounds(gfx::Rect(top_left.x() + position_.x(),
+-                                top_left.y() + position_.y(), size_.width(),
+-                                size_.height()));
++    const int y = show_at_top_ ? kWindowMargin - kBubblePaintMargin
++                               : position_.y();
++    popup_->SetBounds(gfx::Rect(top_left.x() + position_.x(), top_left.y() + y,
++                                size_.width(), size_.height()));
+   }
+ }
+
+@@ -836,6 +838,9 @@
+     // If bubble is already in expanded state, shift to adjust to new text
+     // size (shrinking or expanding). Otherwise delay.
+     if (is_expanded_ && !url.is_empty()) {
++      if (stay_in_page_ && contains_mouse_) {
++        AvoidMouse(last_mouse_moved_location_);
++      }
+       ExpandBubble();
+     } else if (url_formatter::FormatUrl(url).length() > url_text_.length()) {
+       task_runner_->PostDelayedTask(
+@@ -868,7 +873,9 @@
+                                      bool left_content) {
+   contains_mouse_ = !left_content;
+   if (left_content) {
+-    RepositionPopup();
++    if (!stay_in_page_) {
++      RepositionPopup();
++    }
+     return;
+   }
+   last_mouse_moved_location_ = location;
+@@ -903,6 +910,19 @@
+   }
+   relative_location.set_y(relative_location.y() -
+                           (top_left.y() + position_.y()));
++
++  if (stay_in_page_) {
++    const int padding = kMousePadding + (show_at_top_ ? 4 : 0);
++    const bool at_top =
++        relative_location.y() > -padding &&
++        relative_location.x() < size_.width() + padding &&
++        location.y() - top_left.y() > base_view_->bounds().height() / 2;
++    if (at_top != show_at_top_) {
++      show_at_top_ = at_top;
++      RepositionPopup();
++    }
++    return;
++  }
+
+   // If the mouse is in a position where we think it would move the
+   // status bubble, figure out where and how the bubble should be moved.

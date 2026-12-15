@@ -38,6 +38,7 @@ struct DeckSurface: View {
       deck.openDropped(urls)
     }
     .modifier(DeckDragSessionEnd(deck: deck))
+    .modifier(DeckGroupEditorAlert(deck: deck))
   }
 
   private var hiddenID: String? {
@@ -87,7 +88,7 @@ struct DeckSurface: View {
         }
       }
       if deck.tabs.isEmpty {
-        DeckEmptyState(side: deck.side, query: deck.query)
+        DeckEmptyState(side: deck.side, query: deck.query, hasGroups: !deck.groups.isEmpty)
           .position(x: geometry.width / 2 + shift, y: geometry.cardCenterY - 64)
           .allowsHitTesting(false)
       }

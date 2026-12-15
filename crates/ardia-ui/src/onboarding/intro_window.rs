@@ -624,7 +624,7 @@ mod tests {
         let target = cx.update(|cx| browser_frame(host.as_ref(), cx)).unwrap();
         assert_eq!(target.bounds, expected);
         let onboarding = cx
-            .update(|cx| crate::open_onboarding_picker(host, cx))
+            .update(|cx| crate::open_onboarding_picker(host, true, cx))
             .unwrap()
             .downcast::<crate::onboarding::OnboardingWindowView>()
             .unwrap();

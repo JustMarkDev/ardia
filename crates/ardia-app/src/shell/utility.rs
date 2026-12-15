@@ -57,9 +57,9 @@ impl Shell {
                 .get(&kind)
                 .is_some_and(|handle| cx.windows().contains(handle))
         {
-            self.show_utility(UtilityWindowKind::Intro, cx);
+            self.show_utility(UtilityWindowKind::Intro, true, cx);
             return;
         }
-        self.show_utility(kind, cx);
+        self.show_utility(kind, true, cx);
     }
 }

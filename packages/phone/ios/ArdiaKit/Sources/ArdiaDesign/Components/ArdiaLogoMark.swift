@@ -49,9 +49,9 @@ enum LogoGeometry {
       .scaledBy(x: scale, y: scale)
       .translatedBy(x: -canvas.minX, y: -canvas.minY)
     return [
-      Shape(path: sun.applying(transform), top: Color(hex: 0xFFCB45), bottom: Color(hex: 0xF5A812)),
-      Shape(path: backHill.applying(transform), top: Color(hex: 0x8DAF63), bottom: Color(hex: 0x5E7D3E)),
-      Shape(path: frontHill.applying(transform), top: Color(hex: 0x17604B), bottom: Color(hex: 0x063528)),
+      Shape(path: sun.applying(transform), top: Color(hex: 0xFCE093), bottom: Color(hex: 0xEAB347)),
+      Shape(path: backHill.applying(transform), top: Color(hex: 0xDFEDFA), bottom: Color(hex: 0x91B9D9)),
+      Shape(path: frontHill.applying(transform), top: Color(hex: 0x225266), bottom: Color(hex: 0x0E2733)),
     ]
   }
 

@@ -66,6 +66,14 @@ impl ProfileId {
             _ => ProfileId::default_profile(),
         }
     }
+
+    pub fn suggestion_source(&self) -> ProfileId {
+        if self.is_incognito() {
+            self.incognito_original()
+        } else {
+            self.clone()
+        }
+    }
 }
 
 pub fn to_base36(mut n: u64) -> String {

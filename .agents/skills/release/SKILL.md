@@ -647,7 +647,15 @@ first.
 
 ### 6b. The before-and-after film (every release, nightlies included)
 
-Each release gets a Remotion film of its fixes: the same clicks on the previous release and on this one, side by side
+Start every nightly and stable film from the approved launch style in [the video design guide](../../../apps/videos/DESIGN.md#approved-launch-style).
+Review the [nightly.6 reference](../../../apps/site/public/release-videos/fixes-0251n6.mp4) before planning the shot.
+Keep one real browser window in the default plum glass theme against a painted landscape. Move continuously
+between wide and detail views. Deliver a 4K60 master. Extend the shared system for new treatments and run
+`pnpm -C apps/videos typecheck`. Show the same action on the previous release and then the current one at matching
+framing. For every visual UI change show matched PNG crops side by side with prominent Before and After labels.
+Never pair videos. Use `stillAt` for the PNG capture time and `showAction` to keep an interaction before the pair.
+Use soft glow or clear glass for the cursor and active control, and show recorded shortcuts at keydown. For the painted version follow the
+Painted nightly section of `apps/videos/README.md`. For Remotion use the paired recording workflow
 (composition `fixes-<id>`, like `fixes-0245n3`; footage in `apps/videos/public/footage/fixes-<id>`, filmed in hidden
 instances, captured by pid). A film is data, never a copied folder. In `apps/videos/scripts/fixes`:
 
@@ -656,13 +664,13 @@ instances, captured by pid). A film is data, never a copied folder. In `apps/vid
 2. `fixes-<id>.json` lists the segments (scene, title, body, cam, lead, tail; `dropEvents` for recorded event kinds the
    film shouldn't draw). Scenes are `scenes/<name>.mjs`; `gpui-run.mjs <scene>…` films them on both GPUI builds
    (`BEFORE_APP`, `AFTER_APP`, the DMGs' apps) with the frame tap, and `film-<id>.sh` runs the whole film
-   (`film-0251n5.sh` is the model; `apps/videos/README.md` › Release films has the runner's traps).
-3. `python3 gen.py fixes-<id>` writes `src/videos/fixes-<id>/segments.json`. A film that needs more than the shared
+   (`film-0251n5.sh` is the model; `apps/videos/README.md` › Archived paired recordings).
+3. `python3 gen.py fixes-<id>` writes `src/videos/fixes-<id>/segments.ts`. Run `pnpm -C apps/videos typecheck` after generation. A film that needs more than the shared
    overlays adds `hooks/fixes-<id>.py` with `clip(seg, side, clip, video_id)`.
-4. `src/videos/fixes-<id>/index.tsx` is six lines: `fixesFilm({ id, release, before, channel, segments })` from
-   `src/lib/fixes-film/Film.tsx`, which draws the intro, cards, panels, pointer, keycaps, dialogs, notes, banners,
-   menus, overlays and outro from the segment data (`fixes-0245n3/index.tsx` is the model). New drawing goes in
-   `src/lib/fixes-film`, driven by a segment field, so every film can use it.
+4. `src/videos/fixes-<id>/index.tsx` calls `productChangelog({ id, release, before, channel, segments })` from
+   `src/templates/ProductChangelog.tsx`, following `apps/videos/DESIGN.md` (continuous product demo changelog flow,
+   Allo + Martian Mono, winter stages, zero slide cards, zero eyebrows/kickers/overlines). New shared drawing goes in
+   `src/components/` or `src/templates/`, driven by segment data.
 
 Once the release is published:
 

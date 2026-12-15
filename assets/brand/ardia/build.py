@@ -1,232 +1,61 @@
-"""Ardia's logo assets from the oil-painted "hills" (source/, picked 2026-10-10). Run from the repo root;
-the results go to output/brand/ardia/final/, then to their slots (see README.md)."""
 from pathlib import Path
-import numpy as np
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-SRC = Path("assets/brand/ardia/source")
+from PIL import Image
+
+from phone_app_icons import MAC, PARTS, SOURCE, SUN, capture_mac_icon, gradient, layer, silhouette
+
 OUT = Path("output/brand/ardia/final")
 OUT.mkdir(parents=True, exist_ok=True)
-LZ = Image.LANCZOS
+LZ = Image.Resampling.LANCZOS
+
+PROFILES = {
+    "plum": ("F7DAEB D09ABA", "905579 4B2B48"),
+    "blue": ("D9EDFF 8BBEE8", "326CA0 163651"),
+    "purple": ("E9E6FF B0AFE9", "6863AB 373260"),
+    "pink": ("FFE6EC EDAAC0", "B35C82 693148"),
+    "red": ("FFE2D9 EEA494", "B45457 612D39"),
+    "orange": ("FFE8D6 F1AF82", "B86141 69372A"),
+    "yellow": ("FFF0CE F6CF83", "A77932 5D4324"),
+    "neutral": ("E7ECF4 ACB7C5", "535E6B 242C35"),
+}
 
 
-def clean_alpha(im, floor=16):
-    """Drop the faint flecks around a cut-out and trim to the art."""
-    im = im.convert("RGBA")
-    a = np.array(im.getchannel("A")).astype(np.int32)
-    a = np.where(a < floor, 0, np.clip((a - floor) * 255 // (255 - floor), 0, 255))
-    im.putalpha(Image.fromarray(a.astype(np.uint8)))
-    return im.crop(im.getbbox())
+def fit(image, size, fraction, bottom=False):
+    side = round(size * fraction)
+    result = Image.new("RGBA", (size, size))
+    result.paste(image.resize((side, side), LZ), ((size - side) // 2, size - side if bottom else (size - side) // 2))
+    return result
 
 
-def rounded_mask(size, box, radius, ss=4):
-    m = Image.new("L", (size * ss, size * ss), 0)
-    ImageDraw.Draw(m).rounded_rectangle([v * ss for v in box], radius * ss, fill=255)
-    return m.resize((size, size), LZ)
-
-
-src = Image.open(SRC / "app-icon.png").convert("RGBA")
-art = src.crop((131, 133, 893, 891))
-parchment = tuple(int(v) for v in np.median(np.array(art)[8:40, 300:460, :3].reshape(-1, 3), axis=0))
-flat = Image.new("RGBA", art.size, parchment + (255,))
-flat.alpha_composite(art)
-square = flat.resize((1024, 1024), LZ)
+native_mac, _ = capture_mac_icon(MAC / "AppIcon.icon")
+tile = Image.open(SOURCE / "app-icon.png").convert("RGBA")
+square = gradient("C5D9EA 9BB9D2")
+square.paste(tile, mask=tile)
 square.save(OUT / "tile-square-1024.png")
-print("parchment", "#%02X%02X%02X" % parchment)
+square.resize((180, 180), LZ).save(OUT / "apple-touch-icon.png")
+for px in (16, 32, 64, 128, 180, 256, 512, 1024):
+    native_mac.resize((px, px), LZ).save(OUT / f"icon-{px}.png")
 
-icon = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
-body = (100, 100, 924, 924)
-mask = rounded_mask(1024, body, 185.4)
-shadow = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
-shadow.putalpha(ImageChops.offset(mask, 0, 10).point(lambda v: v * 0.3).filter(ImageFilter.GaussianBlur(12)))
-icon.alpha_composite(shadow)
-tile = square.resize((824, 824), LZ)
-canvas = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
-canvas.paste(tile, (100, 100))
-canvas.putalpha(mask)
-icon.alpha_composite(canvas)
-icon.save(OUT / "icon-1024.png")
-for px in (16, 32, 64, 128, 180, 256, 512):
-    icon.resize((px, px), LZ).save(OUT / f"icon-{px}.png")
-
-mark = clean_alpha(Image.open(SRC / "mark.png"))
-mark.save(OUT / "mark-trim.png")
-
-
-def fit(im, size, width_frac, bottom=None):
-    w = round(size * width_frac)
-    h = round(im.height * w / im.width)
-    if h > size * width_frac:
-        h = round(size * width_frac)
-        w = round(im.width * h / im.height)
-    small = im.resize((w, h), LZ)
-    c = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    y = (size - h) // 2 if bottom is None else size - h - bottom
-    c.alpha_composite(small, ((size - w) // 2, y))
-    return c
-
-
-for scale in (1, 2, 3):
-    fit(mark, 100 * scale, 0.94, bottom=0).save(OUT / f"ntp-mark{'' if scale == 1 else f'@{scale}x'}.png")
-
-flat_mark = clean_alpha(Image.open(SRC / "mark-small.png"))
-rgb = np.array(flat_mark)[:, :, :3].astype(np.int32)
-alpha = np.array(flat_mark)[:, :, 3]
-r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
-sun = (r > 180) & (g > 140) & (b < 140) & (alpha > 128)
-light = (g > r + 10) & (g > 110) & ~sun & (alpha > 128)
-dark = (alpha > 128) & ~sun & ~light
-
-
-def grow(m, px):
-    return np.array(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(px))) > 127
-
-
-pt = flat_mark.width / 16
-gap = 2 * round(pt * 0.45) + 1
-sy, sx = np.nonzero(sun)
-sun_r = np.sqrt(sun.sum() / np.pi)
-yy, xx = np.mgrid[: sun.shape[0], : sun.shape[1]]
-small_sun = np.hypot(xx - sx.mean(), yy - sy.mean()) <= sun_r - pt * 0.3
-cut = (grow(light, gap) & grow(dark, gap)) | (grow(sun, 2 * round(pt * 0.25) + 1) & ~sun) | (sun & ~small_sun)
-glyph_a = np.where(cut, 0, alpha)
-glyph = Image.new("RGBA", flat_mark.size, (0, 0, 0, 255))
-glyph.putalpha(Image.fromarray(glyph_a.astype(np.uint8)))
+base = [Image.open(MAC / f"AppIcon.icon/Assets/{part}-light.png").convert("RGBA") for part in PARTS]
+mark = Image.open(SOURCE / "mark.png").convert("RGBA")
+bounds = mark.getbbox()
+mark.crop(bounds).save(OUT / "mark-trim.png")
+glyph = silhouette(base)
 glyph = glyph.crop(glyph.getbbox())
-for scale in (1, 2, 3):
-    fit(glyph, 16 * scale, 1.0).save(OUT / f"new-tab-mark{'' if scale == 1 else f'@{scale}x'}.png")
-fit(glyph, 512, 1.0).save(OUT / "new-tab-mark-512.png")
-
-square.convert("RGB").resize((180, 180), LZ).save(OUT / "apple-touch-icon.png")
-print("done")
-
-import sys  # noqa: E402
-
-sys.path.insert(0, str(Path(__file__).parent))
-import hsv_np as hsvlib  # noqa: E402
-
-PROFILE_SWATCHES = {"plum": "#C07A98", "blue": "#4691C3", "purple": "#7873AF", "pink": "#D37B8B", "red": "#C1575C",
-                    "orange": "#D87249", "yellow": "#E3AC38", "neutral": "#8E8E93"}
-SUNS = {"orange": "#FFD873", "yellow": "#FFF1CF"}
-
-
-def tinted_marks(base, names=PROFILE_SWATCHES):
-    a = np.array(base.convert("RGBA")).astype(np.float32) / 255
-    rgb, al = a[..., :3], a[..., 3]
-    h, s, v = np.moveaxis(hsvlib.rgb_to_hsv(rgb), -1, 0)
-
-    scale = base.width / 300
-
-    def soft(mask, median, blur):
-        size = max(3, int(median * scale) // 2 * 2 + 1)
-        img = Image.fromarray((mask * 255).astype(np.uint8)).filter(ImageFilter.MedianFilter(size))
-        return np.array(img.filter(ImageFilter.GaussianBlur(blur))).astype(np.float32) / 255
-
-    sun = soft((h > 0.06) & (h < 0.18) & (s > 0.35) & (v > 0.5), 5, 1.2 * scale)
-    hill = 1 - sun
-    lum = rgb @ np.array([0.2126, 0.7152, 0.0722])
-    solid = (hill > 0.9) & (al > 0.5)
-    lo, hi = np.percentile(lum[solid], 1), np.percentile(lum[solid], 99.5)
-    light_hill = soft((h > 0.15) & (h < 0.33) & (al > 0.5) & (sun < 0.5), 9, 2 * scale)
-    t = np.clip((lum - lo) / (hi - lo) + 0.18 * light_hill - 0.1 * (1 - light_hill), 0, 1)
-
-    def ramp(color):
-        stops = [(0.0, color * 0.4), (0.55, color * 0.78), (1.0, color + (1 - color) * 0.6)]
-        out = np.zeros(t.shape + (3,))
-        for (t0, c0), (t1, c1) in zip(stops, stops[1:]):
-            k = np.clip((t - t0) / (t1 - t0), 0, 1)[..., None]
-            out = np.where(((t >= t0) & (t <= t1))[..., None], c0 + (c1 - c0) * k, out)
-        return out
-
-    sun_lum = np.percentile(lum[sun > 0.9], 70)
-    for name in names:
-        color = hsvlib.to_rgb(PROFILE_SWATCHES[name])
-        if name == "neutral":
-            color = np.full(3, color @ np.array([0.2126, 0.7152, 0.0722]))
-        sun_rgb = rgb if name not in SUNS else np.clip(hsvlib.to_rgb(SUNS[name]) * (lum / sun_lum)[..., None], 0, 1)
-        out = ramp(color) * hill[..., None] + sun_rgb * sun[..., None]
-        yield name, Image.fromarray((np.dstack([np.clip(out, 0, 1), al]) * 255).astype(np.uint8))
-
-
-from scipy import ndimage as nd  # noqa: E402
-
-BACK, FRONT, SUN = 0, 1, 2
-painting = np.array(mark).astype(np.float32) / 255
-known = painting[..., 3] > 0.5
-blobs, _ = nd.label(painting[..., 3] > 0.06)
-hills_blob = blobs == np.bincount(blobs[blobs > 0]).argmax()
-dark = nd.median_filter(hsvlib.rgb_to_hsv(painting[..., :3])[..., 0] > 0.34, 9)
-labels = np.where(hills_blob, np.where(dark, FRONT, BACK), SUN)
-labels = labels[tuple(nd.distance_transform_edt(~known, return_distances=False, return_indices=True))]
-
-
-def fit_mask(m, size):
-    """A layer mask through `fit`'s geometry (0.94 of the width, bottom edge), box-filtered so it doesn't ring."""
-    w = round(size * 0.94)
-    h = round(mark.height * w / mark.width)
-    out = np.zeros((size, size), np.float32)
-    small = Image.fromarray((m * 255).astype(np.uint8)).resize((w, h), Image.BOX)
-    out[size - h:, (size - w) // 2:(size - w) // 2 + w] = np.array(small, np.float32) / 255
-    return out
-
-
-def split_layers(comp, size):
-    """Alphas of the back, front and sun layers, the back hill's own paint, and where it goes on under the front."""
-    a = comp[..., 3]
-    cover = np.clip(a / np.median(a[a > 0.5]), 0, 1)
-    front, sun = fit_mask(labels == FRONT, size), fit_mask(labels == SUN, size)
-    seen = (front < 0.5) & (a > 0.5) & (sun < 0.5)
-    front = nd.grey_dilation(front, size=3)
-    core = nd.binary_erosion(seen, iterations=max(1, round(0.6 * size / 100)))
-    cols = np.nonzero(seen.any(0))[0]
-    top = np.where(seen.any(0), seen.argmax(0), size).astype(np.float32)
-    notch = cols.max()
-    near = np.arange(notch - max(3, round(0.08 * size)), notch + 1)
-    slope = np.polyfit(near, top[near], 1)[0]
-    x = np.arange(size)
-    ridge = np.where(x > notch, top[notch] + slope * (x - notch), top)
-    under = (np.arange(size)[:, None] >= ridge[None, :]) & (x >= cols.min())[None, :]
-    fill = under & (front > 0.998) & (cover > 0.97)
-    back = np.where(fill, a, np.where(cover * front < 0.999, a * (1 - front) / np.maximum(1 - cover * front, 1e-6), 0.0))
-    return back * (1 - sun), a * front * (1 - sun), a * sun, core, fill
-
-
-def spread(values, weight, sigma):
-    """`values` averaged over `weight` and carried out past it (normalized convolution); also returns the weight."""
-    num = nd.gaussian_filter(values * weight[..., None], (sigma, sigma, 0))
-    den = nd.gaussian_filter(weight, sigma)
-    return num / np.maximum(den, 1e-6)[..., None], den
-
-
-def paint_back(comp, core, fill):
-    """The back hill under the front one: its own colour, smoothed and carried on, in the front hill's brushstrokes."""
-    rgb = comp[..., :3]
-    size = rgb.shape[0]
-    colour, _ = spread(rgb, core.astype(np.float32), 0.2 * size)
-    for sigma in (0.08, 0.03):
-        c, den = spread(rgb, core.astype(np.float32), sigma * size)
-        colour = np.where((den > 0.05)[..., None], c, colour)
-    lum = rgb @ np.array([0.2126, 0.7152, 0.0722], np.float32)
-    local, _ = spread(lum[..., None], fill.astype(np.float32), 0.03 * size)
-    strokes = np.clip(lum / np.maximum(local[..., 0], 1e-3), 0.5, 1.6) ** 0.8
-    return np.where(fill[..., None], np.clip(colour * strokes[..., None], 0, 1), rgb)
-
-
-def layer(rgb, alpha):
-    return Image.fromarray((np.dstack([rgb[..., :3], alpha]) * 255).round().astype(np.uint8))
-
+fit(glyph, 512, 1).save(OUT / "new-tab-mark-512.png")
 
 for scale in (1, 2, 3):
     suffix = "" if scale == 1 else f"@{scale}x"
-    base = Image.open(OUT / f"ntp-mark{suffix}.png")
-    back, front, sun, core, fill = split_layers(np.array(base).astype(np.float32) / 255, 100 * scale)
-    variants = [("", base)] + [(f"-{name}", im) for name, im in tinted_marks(base)]
-    for name, im in variants:
-        im.save(OUT / f"ntp-mark{name}{suffix}.png", optimize=True)
-        comp = np.array(im).astype(np.float32) / 255
-        layer(paint_back(comp, core, fill), back).save(OUT / f"ntp-mark{name}-back{suffix}.png", optimize=True)
-        layer(comp, front).save(OUT / f"ntp-mark{name}-front{suffix}.png", optimize=True)
-        layer(comp, sun).save(OUT / f"ntp-mark{name}-sun{suffix}.png", optimize=True)
-    if scale == 3:
-        print("layer tops (pt):", [round(np.nonzero((m > 0.02).any(1))[0].min() / 3, 1) for m in (back, front, sun)])
-print("tinted marks")
+    fit(glyph, 16 * scale, 1).save(OUT / f"new-tab-mark{suffix}.png")
+    for name in ["green", *PROFILES]:
+        parts = base
+        if name != "green":
+            colors = (*PROFILES[name], "FFF1CF FFD581" if name in ("orange", "yellow") else SUN)
+            parts = [layer(part, color) for part, color in zip(PARTS, colors)]
+        prefix = "ntp-mark" if name == "green" else f"ntp-mark-{name}"
+        full = Image.new("RGBA", (100 * scale, 100 * scale))
+        for part, image in zip(PARTS, parts):
+            small = fit(image.crop(bounds), 100 * scale, .94, bottom=True)
+            small.save(OUT / f"{prefix}-{part}{suffix}.png")
+            full.alpha_composite(small)
+        full.save(OUT / f"{prefix}{suffix}.png")

@@ -388,10 +388,10 @@ test("without GPUI_SMOKE_PLAN each check runs the real tool with the smoke's own
     "update-test.sh 0.2.51 0.2.52 appcast.xml 0.2.52 tmp=smoke name=Ardia.app",
     "update-test.sh 0.2.51 0.2.52 appcast.xml 0.2.52 tmp=smoke name=Netnyahoo.app",
   ]);
-  assert.deepEqual(calls.slice(3), [
-    "update-test.sh 0.2.50 0.2.52 appcast.xml 0.2.52 tmp=smoke name=Ardia.app",
-    "carryover.sh 0.2.51 0.2.52 --gpui-update tmp=smoke name=",
+  assert.equal(calls[3], "update-test.sh 0.2.50 0.2.52 appcast.xml 0.2.52 tmp=smoke name=Ardia.app");
+  assert.deepEqual(calls.slice(4).sort(), [
     "carryover.sh 0.2.50 0.2.52 --gpui tmp=smoke name=",
+    "carryover.sh 0.2.51 0.2.52 --gpui-update tmp=smoke name=",
     "signed-carryover.sh 0.2.50 0.2.52 tmp=smoke name=",
   ]);
 });

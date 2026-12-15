@@ -1,5 +1,10 @@
 pub use imp::*;
 
+#[cfg(unix)]
+mod ardia_launcher;
+#[cfg(all(target_os = "linux", test))]
+pub use ardia_launcher::fixtures as launcher_fixtures;
+
 #[cfg(any(windows, test))]
 pub mod cmd {
     pub const MARKER: &str = "@set \"ARDIA_LAUNCHER=";
@@ -199,6 +204,20 @@ mod imp {
             .then_some(path)
     }
 
+    pub fn is_ardia_launcher(path: &Path) -> bool {
+        cfg!(target_os = "linux") && super::ardia_launcher::is_ardia_launcher(path)
+    }
+
+    pub fn browser_launcher(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
+        if !cfg!(target_os = "linux") || name != "ardia" {
+            return None;
+        }
+        dirs.iter()
+            .filter_map(|dir| shadowed(dir, name))
+            .find_map(|path| super::ardia_launcher::launch_script(&path))
+            .or_else(|| super::ardia_launcher::installed_launcher(&std::env::current_exe().ok()?))
+    }
+
     pub fn runnable_name(_path: &Path) -> bool {
         true
     }
@@ -392,6 +411,14 @@ mod imp {
             .chain([".cmd".to_owned()])
             .map(|extension| dir.join(format!("{name}{extension}")))
             .find(|path| path.is_file())
+    }
+
+    pub fn is_ardia_launcher(_path: &Path) -> bool {
+        false
+    }
+
+    pub fn browser_launcher(_dirs: &[PathBuf], _name: &str) -> Option<PathBuf> {
+        None
     }
 
     pub fn without_links(path: &Path) -> bool {

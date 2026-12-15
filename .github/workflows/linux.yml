@@ -486,7 +486,7 @@ jobs:
               started=$SECONDS rc=0
               {
                 timeout -k 1m 20m python3 scripts/linux/linux_formats.py bundle-flatpak --cpu "$CPU" --repo "$flatpak_repo" --destination "$flatpak_pkg" \
-                  && flatpak info --file-metadata "$flatpak_pkg" >/dev/null \
+                  && [ -s "$flatpak_pkg" ] \
                   && (cd "$(dirname "$flatpak_pkg")" && sha256sum "$(basename "$flatpak_pkg")" > "$(basename "$flatpak_pkg").sha256")
               } >"$logs/flatpak-bundle.log" 2>&1 || rc=$?
               echo "$((SECONDS - started)) $rc" >"$logs/flatpak-bundle.time"

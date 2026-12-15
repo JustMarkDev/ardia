@@ -44,6 +44,7 @@ pub mod sync_api;
 pub mod theme_editor;
 pub mod updater_types;
 pub mod window;
+pub mod winter_icon;
 
 #[cfg(test)]
 mod tests;
@@ -54,6 +55,7 @@ use anyhow::Context as _;
 use ardia_state::windows::WindowKind;
 use gpui::{AnyWindowHandle, App, AppContext, px, size};
 
+pub use alert::prompt_text;
 pub use host::{
     AboutInfo, AppIconChoice, ArcThemeChoice, ClearBrowsingData, Confirmation, DevToolsPanel,
     DevToolsTool, DownloadSettings, HostCommand, HostTabView, LoginItemState, NativeMenuItem,
@@ -335,7 +337,7 @@ fn open_import(
 #[cfg(target_os = "macos")]
 pub fn open_intro_window(host: Arc<dyn UiHost>, cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
     if cx.reduce_motion() {
-        return open_onboarding_picker(host, cx);
+        return open_onboarding_picker(host, true, cx);
     }
     onboarding::intro_window::open(host, cx)
 }
@@ -349,19 +351,21 @@ pub fn open_onboarding_window(
     host: Arc<dyn UiHost>,
     cx: &mut App,
 ) -> anyhow::Result<AnyWindowHandle> {
-    open_setup(host, false, cx)
+    open_setup(host, false, true, cx)
 }
 
 pub fn open_onboarding_picker(
     host: Arc<dyn UiHost>,
+    focus: bool,
     cx: &mut App,
 ) -> anyhow::Result<AnyWindowHandle> {
-    open_setup(host, true, cx)
+    open_setup(host, true, focus, cx)
 }
 
 fn open_setup(
     host: Arc<dyn UiHost>,
     picker: bool,
+    focus: bool,
     cx: &mut App,
 ) -> anyhow::Result<AnyWindowHandle> {
     let mut options = utility_options(
@@ -372,6 +376,7 @@ fn open_setup(
         true,
         cx,
     );
+    options.focus = focus;
     if picker && let Some(browser) = onboarding::intro_window::browser_frame(host.as_ref(), cx) {
         options.window_bounds = Some(gpui::WindowBounds::Windowed(browser.bounds));
         options.display_id = Some(browser.display);

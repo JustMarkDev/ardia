@@ -39,6 +39,7 @@ const cli = join(here, "film-flow");
 const EXPECTED_SCENARIOS = [
   "omnibox",
   "sidebar",
+  "sidebar-peek",
   "settings-updates",
   "settings-general",
   "split-view",

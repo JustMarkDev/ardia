@@ -3,6 +3,10 @@ use std::path::{Path, PathBuf};
 
 use ardia_engine::LaunchOptions;
 
+use crate::cli_args::{
+    is_cocoa_default, is_single_dash_launch_window, is_single_dash_user_data_dir,
+};
+
 pub const DATA_DIR_ENV: &str = "ARDIA_DATA_DIR";
 pub const BACKGROUND_ENV: &str = "ARDIA_BACKGROUND";
 pub const MOCK_ENGINE_ENV: &str = "ARDIA_MOCK_ENGINE";
@@ -196,13 +200,6 @@ fn open_url_arg(arg: &str) -> Option<String> {
         return Some(arg.to_owned());
     }
     local_path_to_file_url(arg)
-}
-
-fn is_cocoa_default(arg: &str) -> bool {
-    let mut chars = arg.chars();
-    chars.next() == Some('-')
-        && chars.next().is_some_and(|c| c.is_ascii_alphabetic())
-        && !arg.starts_with("-psn_")
 }
 
 pub const DEV_BUNDLE_ID: &str = "dev.ardia.browser";
@@ -445,10 +442,6 @@ fn named_engine_dir(switch: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-fn is_single_dash_user_data_dir(arg: &str) -> bool {
-    arg == "-user-data-dir" || arg.starts_with("-user-data-dir=")
-}
-
 pub const PIPE_REFUSAL: &str = "\
 Ardia opens a DevTools pipe (--remote-debugging-pipe) only on a scratch data folder, never on your own profile, so \
 Playwright's chromium.launch() and Puppeteer's pipe mode would wait forever here.
@@ -566,7 +559,10 @@ pub fn parse(
                 Err(outcome) => return outcome,
             },
             _ if arg.starts_with("-psn_") => {}
-            _ if arg.starts_with("--") || is_single_dash_user_data_dir(&arg) => {
+            _ if arg.starts_with("--")
+                || is_single_dash_user_data_dir(&arg)
+                || is_single_dash_launch_window(&arg) =>
+            {
                 if let Some(named) = named_engine_dir(&arg) {
                     named_engine = Some(named);
                 }
@@ -1019,6 +1015,24 @@ mod tests {
                 .to_args()
                 .contains(&"--enable-logging=stderr".to_owned())
         );
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn single_dash_launch_window_switches_stay_switches_and_keep_the_next_link() {
+        let home = [("HOME", "/Users/x")];
+        let private = config(&["-incognito", "https://a.test/", "https://b.test/"], &home);
+        assert_eq!(private.switches, ["-incognito"]);
+        assert_eq!(private.open_urls, ["https://a.test/", "https://b.test/"]);
+        let window = config(&["-new-window", "https://c.test/"], &home);
+        assert_eq!(window.switches, ["-new-window"]);
+        assert_eq!(window.open_urls, ["https://c.test/"]);
+        let cocoa = config(
+            &["-NSDocumentRevisionsDebugMode", "YES", "https://d.test/"],
+            &home,
+        );
+        assert!(cocoa.switches.is_empty());
+        assert_eq!(cocoa.open_urls, ["https://d.test/"]);
     }
 
     #[test]

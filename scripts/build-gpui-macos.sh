@@ -602,8 +602,10 @@ if [[ "$brand" == dev ]]; then
   styled_icon=AppIcon-Dev
   run plutil -replace CFBundleName -string "Ardia Dev" "$contents/Info.plist"
   run plutil -replace CFBundleDisplayName -string "Ardia Dev" "$contents/Info.plist"
+  app_name="Ardia Dev"
 else
   styled_icon=AppIcon
+  app_name=Ardia
 fi
 run cp "$crate/resources/Ardia.sdef" "$contents/Resources/Ardia.sdef"
 if [[ $dry -eq 0 ]]; then
@@ -659,6 +661,13 @@ if [[ $bundle_framework -eq 1 ]]; then
     elif ! cp -cR "$framework" "$contents/Frameworks/$framework_name" 2>/dev/null; then
       rm -rf "$contents/Frameworks/$framework_name"
       cp -R "$framework" "$contents/Frameworks/$framework_name"
+    fi
+    if [[ $dry -eq 0 ]]; then
+      for helper in "$contents/Frameworks/$framework_name"/Versions/Current/Helpers/*"Alerts).app"; do
+        [[ -f "$helper/Contents/Info.plist" ]] || continue
+        plutil -replace CFBundleName -string "$app_name" "$helper/Contents/Info.plist"
+        plutil -replace CFBundleDisplayName -string "$app_name" "$helper/Contents/Info.plist"
+      done
     fi
   fi
 fi

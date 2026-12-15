@@ -15,6 +15,10 @@ fi
 data_home=${XDG_DATA_HOME:-}
 [[ "$data_home" == /* ]] || data_home="${HOME:-}/.local/share"
 ardia_command="${ARDIA_CLI_HOME:-$data_home/ardia/cli}/current/bin/ardia"
+if [[ ! -f "$ardia_command" || ! -x "$ardia_command" ]]; then
+  gpui_data_home=${XDG_DATA_HOME:-${HOME:-}/.local/share}
+  ardia_command="${ARDIA_DATA_DIR:-$gpui_data_home/ardia-gpui}/ProgramsV3/cli/current/bin/ardia"
+fi
 command_word='^[abcdefghijklmnopqrstuvwxyz][abcdefghijklmnopqrstuvwxyz0123456789-]*$'
 names_a_command() {
   local argument cli_only=""

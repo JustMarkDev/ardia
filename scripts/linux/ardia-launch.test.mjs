@@ -135,6 +135,31 @@ test("the command is found where its installer puts it", HANDS_OVER, (t) => {
   assert.deepEqual(launch(t, ["notes"], { command: "home", env: { XDG_DATA_HOME: "relative" } }), ["command notes"]);
 });
 
+function pluginCommand(dataDir = "data/ardia-gpui") {
+  return (root) => {
+    const store = join(root, dataDir, "ProgramsV3/cli");
+    executable(join(store, "0.11.0/bin/ardia"), 'printf "plugin %s\\n" "$@"');
+    symlinkSync("0.11.0", join(store, "current"));
+  };
+}
+
+test("without an older command, a command word reaches the Command Line plugin's ardia in Ardia's data folder", HANDS_OVER, (t) => {
+  assert.deepEqual(launch(t, ["tabs"], { command: null, setup: pluginCommand() }), ["plugin tabs"]);
+  assert.deepEqual(launch(t, ["--port", "9222", "browse", "snapshot"], { command: null, setup: pluginCommand() }), ["plugin --port", "plugin 9222", "plugin browse", "plugin snapshot"]);
+  assert.deepEqual(launch(t, ["tabs"], { command: null, setup: pluginCommand("scratch"), env: { ARDIA_DATA_DIR: "ROOT/scratch" } }), ["plugin tabs"]);
+  assert.deepEqual(launch(t, ["tabs"], { command: null, setup: pluginCommand("home/.local/share/ardia-gpui"), env: { XDG_DATA_HOME: "" } }), ["plugin tabs"]);
+});
+
+test("an older command installed the old way still answers before the plugin's copy", HANDS_OVER, (t) => {
+  assert.deepEqual(launch(t, ["tabs"], { setup: pluginCommand() }), ["command tabs"]);
+});
+
+test("with only the plugin's ardia, bare launches, URLs, files and browser switches still open the browser", (t) => {
+  for (const args of [[], ["https://example.com"], ["example.com"], ["page"], ["--incognito"], ["--new-window"], ["--new-window", "https://example.com"], ["--incognito", "tabs"], ["--version"]]) {
+    assert.deepEqual(launch(t, args, { command: null, setup: pluginCommand() }), args.length ? args.map((arg) => `browser ${arg}`) : ["browser"], args.join(" "));
+  }
+});
+
 test("hosts, URLs, switches and files still open in the browser", (t) => {
   for (const argument of ["example.com", "https://example.com", "localhost:3000", "--new-window", "--version", "page"]) {
     assert.deepEqual(launch(t, [argument]), [`browser ${argument}`], argument);

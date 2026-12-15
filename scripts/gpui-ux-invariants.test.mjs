@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { blankFrame, checkNativeForwarding, isGpuiBundle, mainWindow, runScenario, sidebarHeaderButtons, steady, transition, visibleNamed } from "./gpui-ux-invariants.mjs";
+import { blankFrame, checkNativeForwarding, isGpuiBundle, mainWindow, runScenario, sidebarAddressControls, sidebarHeaderButtons, steady, transition, visibleNamed } from "./gpui-ux-invariants.mjs";
 
 const onMac = { skip: process.platform !== "darwin" && "macOS only" };
 
@@ -200,4 +200,34 @@ test("sidebarHeaderButtons keeps narrow-sidebar address controls below a traffic
   ];
   const titles = sidebarHeaderButtons(nodes, 160, 122).map((node) => node.title);
   assert.deepEqual(titles, ["Toggle Sidebar", "Site Controls", "Bookmark This Page"]);
+});
+
+test("sidebarAddressControls finds the leading site control and every configured trailing page action", () => {
+  const site = { role: "AXButton", title: "Connection is not secure", x: 14, y: 84, w: 22, h: 22 };
+  const secureSite = { role: "AXButton", title: "Site Controls", x: 14, y: 84, w: 22, h: 22 };
+  const unrelated = [
+    { role: "AXButton", title: "Toggle Sidebar", x: 10, y: 38, w: 30, h: 30 },
+    { role: "AXButton", title: "Go Back", x: 44, y: 38, w: 24, h: 24 },
+    { role: "AXButton", title: "Edit Address", x: 36, y: 84, w: 90, h: 22 },
+    { role: "AXButton", title: "Copy URL as Markdown (⇧⌥⌘C)", x: 126, y: 84, w: 22, h: 22 },
+  ];
+  for (const title of [
+    "Copy URL (⇧⌘C)",
+    "Copy URL",
+    "Bookmark This Page",
+    "Bookmark This Page (⌘D)",
+    "Edit Bookmark",
+    "Edit Bookmark (⌘D)",
+    "Remove Bookmark",
+    "Share…",
+    "Find on Page",
+    "Find on Page (⌘F)",
+  ]) {
+    const trailing = { role: "AXButton", title, x: 126, y: 84, w: 22, h: 22 };
+    assert.deepEqual(sidebarAddressControls([...unrelated, site, trailing]), { site, trailing });
+  }
+  const copyUrl = { role: "AXButton", title: "Copy URL (⇧⌘C)", x: 126, y: 84, w: 22, h: 22 };
+  assert.deepEqual(sidebarAddressControls([...unrelated, secureSite, copyUrl]), { site: secureSite, trailing: copyUrl });
+  assert.deepEqual(sidebarAddressControls([...unrelated, site]), { site, trailing: undefined });
+  assert.deepEqual(sidebarAddressControls(unrelated), { site: undefined, trailing: undefined });
 });

@@ -829,6 +829,7 @@
   "blockNotificationRequests": false,
   "bookmarksBar": "never",
   "bookmarksImportDismissed": false,
+  "copyUrlHintsShown": 0,
   "borderlessMode": false,
   "busyTabWarnings": true,
   "cleanUpInactiveTabsAfterMinutes": null,
@@ -895,6 +896,7 @@
   "pageFrame": 4,
   "pageFrameZeroInFullScreen": false,
   "pageFrameZeroWhenTabsHidden": false,
+  "dragWindowFromAnySite": false,
   "pageScrollBars": "system",
   "peekButtons": "top",
   "peekLinksToOtherSites": false,
@@ -932,7 +934,7 @@
   "sidebarTextContrast": "auto",
   "sidebarTextSize": "default",
   "sidebarWidth": 233.3046875,
-  "sleepUnusedTabsAfter": "never",
+  "sleepUnusedTabsAfter": "4h",
   "spacesFollowAppearance": true,
   "splitLinkModifier": "altShift",
   "strikeSleepingTabs": false,
@@ -947,7 +949,7 @@
   "tidyTabs": false,
   "topAppFolders": true,
   "undoReopensClosedTab": false,
-  "unloadProfilesAfter": "never",
+  "unloadProfilesAfter": "15m",
   "unreadHiddenSites": [],
   "videoUpscaling": true,
   "warnBeforeClosingLastTab": true,
@@ -1000,7 +1002,9 @@
   "inferred": [
    "hideToolbarWhileScrolling:offByDefault",
    "cmdClickCreatesTabGroup:offByDefault",
-   "tabSwitcherOrder:fromShortcuts"
+   "tabSwitcherOrder:fromShortcuts",
+   "unloadProfilesAfter:15mByDefault",
+   "sleepUnusedTabsAfter:4hByDefault"
   ]
  },
  "splits": [],

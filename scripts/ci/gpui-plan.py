@@ -23,6 +23,7 @@ MAC_ONLY = (
     "crates/ardia-app/tests/native_windows.rs", "crates/ardia-app/tests/webkit_*.rs",
     "crates/ardia-app/tests/applescript_main_thread.rs", "crates/ardia-app/tests/hosted_input.rs",
     "crates/ardia-app/tests/password_popover.rs", "crates/ardia-app/tests/quit_question_attached.rs",
+    "crates/ardia-app/tests/window_layers.rs",
     "crates/ardia-engine/tests/appkit_main_thread.rs", "crates/ardia-engine/tests/framework_load.rs",
     "*/macos/*", "*_macos.rs", "*_mac.rs",
     "*.mm", "*.swift", "scripts/build-gpui-macos*", "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh",

@@ -463,6 +463,127 @@ Log("stop_fn_(now)", 'x', 1'000);
         self.assertIn('const bool was_hidden =\n        !shown_in_browser && old_contents && ShownByHost(old_contents) == false;', replace)
         self.assertIn('} else if (hidden) {\n                NoteTabShownByHost(contents, false);\n              }', replace)
 
+    def test_hosted_link_previews_move_to_the_top_of_the_page(self):
+        patch = (REPO / 'engine/patches/chromium-hosted-link-preview.patch').read_text()
+        self.assertIn('chromium chromium-hosted-link-preview.patch linux',
+                      (REPO / 'engine/patches/series').read_text().splitlines())
+
+        def added_code(marker):
+            hunk, = (part for part in patch.split('\n@@ ')[1:] if marker in part)
+            return ''.join(line[1:] for line in hunk.splitlines(keepends=True)
+                           if line.startswith('+') and not line.startswith('+++'))
+
+        configure = next(line for line in patch.splitlines() if 'bubble->SetStayInPage' in line)
+        probe = r"""
+#include <cassert>
+
+namespace gfx {
+struct Rect { int x, y, width, height; };
+}
+struct Point { int left, top; int x() const { return left; } int y() const { return top; } };
+struct Size { int w = 236; int width() const { return w; } int height() const { return 45; } };
+struct Page { int h = 661; Page bounds() const { return *this; } int height() const { return h; } };
+struct Bubble {
+  Page page;
+  Point top_left{272, 130}, position_{-1, 617};
+  Size size_;
+  gfx::Rect bounds{};
+  bool rtl = false, contains_mouse_ = false;
+  int moves = 0, ordinary_moves = 0;
+""" + added_code('bool stay_in_page_') + added_code('void SetStayInPage') + r"""
+  void SetBounds(gfx::Rect rect) { bounds = rect; ++moves; }
+  void RepositionPopup() {
+    const int kWindowMargin = 8, kBubblePaintMargin = 9;
+    auto* popup_ = this;
+""" + added_code('popup_->SetBounds') + r"""
+  }
+  void HideInstantly() {
+    auto* status_bubble_ = this;
+""" + added_code('status_bubble_->show_at_top_') + r"""
+  }
+  void Exit() {
+    contains_mouse_ = false;
+""" + added_code('if (left_content)') + r"""
+  }
+  void ReplaceExpandedLink(Point last_mouse_moved_location_) {
+""" + added_code('if (is_expanded_ && !url.is_empty())') + r"""
+  }
+  void CheckMove(int x, int y, int expected_y) {
+    contains_mouse_ = true;
+    AvoidMouse({x, y});
+    assert(bounds.y == expected_y);
+  }
+  void AvoidMouse(Point location) {
+    const int kMousePadding = 20;
+    auto* base_view_ = &page;
+    const int x = location.x() - top_left.x();
+    Point relative_location{rtl ? 881 - x : x - position_.x(),
+                            location.y() - top_left.y() - position_.y()};
+""" + added_code('const bool at_top') + r"""
+    ++ordinary_moves;
+  }
+};
+void check(bool normal, bool supports_strip, bool hosted, bool rtl = false) {
+  const auto GetIsNormalType = [=] { return normal; };
+  const auto GetSupportsTabStrip = [=] { return supports_strip; };
+  Bubble preview;
+  auto* bubble = &preview;
+""" + configure[1:] + r"""
+  if (!hosted) {
+    preview.CheckMove(356, 769, 0);
+    assert(preview.ordinary_moves == 1 && !preview.moves);
+    preview.Exit();
+    assert(preview.bounds.y == 747);
+    return;
+  }
+  preview.rtl = rtl;
+  preview.position_.left = rtl ? 646 : -1;
+  const int x = rtl ? 1069 : 356;
+  preview.RepositionPopup();
+  constexpr int top = 129, bottom = 747;
+  preview.CheckMove(x, 727, bottom);
+  preview.CheckMove(x, 728, top);
+  assert(preview.bounds.x == (rtl ? 918 : 271));
+  const int moves = preview.moves;
+  preview.CheckMove(x, 724, top);
+  assert(preview.moves == moves);
+  preview.CheckMove(x, 723, bottom);
+  preview.CheckMove(rtl ? 897 : 527, 769, bottom);
+  preview.CheckMove(rtl ? 898 : 526, 769, top);
+  preview.CheckMove(rtl ? 894 : 530, 769, top);
+  preview.CheckMove(rtl ? 893 : 531, 769, bottom);
+  preview.ReplaceExpandedLink({x, 769});
+  assert(preview.bounds.y == top);
+  const int moves_before_exit = preview.moves;
+  preview.Exit();
+  preview.ReplaceExpandedLink({x, 400});
+  assert(preview.moves == moves_before_exit && preview.bounds.y == top);
+  preview.size_.w = 480;
+  preview.RepositionPopup();
+  assert(preview.bounds.y == top && preview.bounds.width == 480);
+  preview.HideInstantly();
+  preview.size_.w = 236;
+  preview.RepositionPopup();
+  assert(preview.bounds.y == bottom);
+  preview.page.h = 90;
+  preview.position_.top = 46;
+  preview.RepositionPopup();
+  preview.CheckMove(x, 160, 176);
+  assert(!preview.ordinary_moves);
+}
+int main() {
+  check(true, false, true);
+  check(true, false, true, true);
+  check(true, true, false);
+  check(false, false, false);
+}
+"""
+        with tempfile.TemporaryDirectory(prefix='ardia-link-preview-') as directory:
+            binary = Path(directory) / 'preview'
+            subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror',
+                            '-x', 'c++', '-', '-o', str(binary)], input=probe, text=True, check=True, timeout=30)
+            subprocess.run([str(binary)], check=True, timeout=10)
+
     def test_a_hosted_page_draws_no_contents_separator_above_its_page(self):
         patch = (REPO / 'engine/patches/chromium-linux-hosted-browser-windows.patch').read_text()
         self.assertNotIn(

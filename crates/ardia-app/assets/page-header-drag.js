@@ -1,11 +1,12 @@
-((fx, fy) => {
+((fx, fy, anySite) => {
   const viewport = window.visualViewport;
   if (viewport && (viewport.scale !== 1 || viewport.offsetLeft !== 0 || viewport.offsetTop !== 0)) return null;
   const x = fx * innerWidth;
   const y = fy * innerHeight;
   const element = document.elementFromPoint(x, y);
   const layoutElements = new Set(["HTML", "BODY", "DIV", "HEADER", "NAV", "MAIN", "SECTION", "ARTICLE", "ASIDE", "FOOTER"]);
-  if (!element || !layoutElements.has(element.tagName) || document.pointerLockElement) return null;
+  if (!element || document.pointerLockElement) return null;
+  if (!layoutElements.has(element.tagName) && (!anySite || element.matches("img, picture"))) return null;
   const interactive = "a, area, button, input, textarea, select, label, summary, details, dialog, [popover], audio, video, canvas, svg, iframe, object, embed, [tabindex], [draggable], [contenteditable], [aria-controls], [aria-haspopup]";
   const widgetRoles = new Set(["alertdialog", "application", "button", "checkbox", "columnheader", "combobox", "dialog", "grid", "gridcell", "link", "listbox", "menu", "menubar", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "radio", "radiogroup", "rowheader", "scrollbar", "searchbox", "separator", "slider", "spinbutton", "switch", "tab", "tablist", "textbox", "tree", "treegrid", "treeitem"]);
   for (let ancestor = element; ancestor; ancestor = ancestor.parentElement) {
@@ -29,4 +30,4 @@
     }
   }
   return [element, x, y];
-})(__X__, __Y__)
+})(__X__, __Y__, __ANY_SITE__)

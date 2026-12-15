@@ -50,15 +50,15 @@ struct ComponentTokenTests {
     #expect(Typography.style(forReferenceSize: 14) == nil)
   }
 
-  @Test func `deck transition pose interpolates frame, corner and scale`() {
+  @Test func `deck transition pose keeps the card corner while interpolating frame and scale`() {
     let pose = DeckTransitionPose(pageFrame: CGRect(x: 0, y: 0, width: 400, height: 800), cardFrame: CGRect(x: 100, y: 200, width: 200, height: 400), pageCorner: 62, cardCorner: 20)
     #expect(pose.frame(at: 0) == pose.pageFrame)
     #expect(pose.frame(at: 1) == pose.cardFrame)
     #expect(pose.frame(at: 0.5) == CGRect(x: 50, y: 100, width: 300, height: 600))
-    #expect(pose.corner(at: 0.5) == 41)
+    #expect(pose.corner(at: 0.5) == pose.cardCorner)
     #expect(pose.scale(at: 1) == 0.5)
     #expect(pose.frame(at: .nan) == pose.pageFrame)
-    #expect(pose.corner(at: 10) == 0)
+    #expect(pose.corner(at: 10) == pose.cardCorner)
   }
 
   @Test func `search anchor ids match the reference morph ids`() {

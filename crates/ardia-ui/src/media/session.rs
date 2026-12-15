@@ -5,7 +5,6 @@ use ardia_state::tabs::Tab;
 use ardia_state::{BrowserState, ProfileId, TabId, WindowId};
 
 use crate::host_data::MediaCapture;
-pub use crate::media::command::{MediaAction, MediaCommand};
 use serde_json::Value;
 
 pub const SKIP_SECONDS: f64 = 15.0;
@@ -266,6 +265,46 @@ impl FrameReports {
 pub struct Session {
     pub now: NowPlaying,
     pub played_at: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MediaCommand {
+    Play,
+    Pause,
+    Toggle,
+    Next,
+    Previous,
+    SeekBy(f64),
+    SeekTo(f64),
+    SetVolume(f64),
+}
+
+impl MediaCommand {
+    pub fn wire(self) -> (&'static str, f64) {
+        match self {
+            MediaCommand::Play => ("play", 0.0),
+            MediaCommand::Pause => ("pause", 0.0),
+            MediaCommand::Toggle => ("toggle", 0.0),
+            MediaCommand::Next => ("next", 0.0),
+            MediaCommand::Previous => ("previous", 0.0),
+            MediaCommand::SeekBy(seconds) => ("seekBy", seconds),
+            MediaCommand::SeekTo(seconds) => ("seekTo", seconds),
+            MediaCommand::SetVolume(level) => ("volume", level),
+        }
+    }
+
+    pub fn starts_playback(self) -> bool {
+        matches!(self, MediaCommand::Play | MediaCommand::Toggle)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MediaAction {
+    Toggle,
+    Back,
+    Ahead,
+    SeekTo(f64),
+    SetVolume(f64),
 }
 
 pub const VOLUME_STEP: f64 = 0.05;
@@ -752,13 +791,6 @@ impl MediaBook {
                 session.now.position = seconds;
                 session.now.timestamp = now_ms;
                 MediaCommand::SeekTo(seconds)
-            }
-            MediaAction::SetRate(rate) => {
-                let rate = crate::media::speed::playback_rate(rate)?;
-                session.now.position = session.now.position_at(now_ms);
-                session.now.timestamp = now_ms;
-                session.now.rate = rate;
-                MediaCommand::SetRate(rate)
             }
             MediaAction::Back | MediaAction::Ahead if session.now.has_track_controls() => {
                 if action == MediaAction::Back {

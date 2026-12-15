@@ -3,18 +3,12 @@
     {
       "value": {
         "linear-gradient": [
-          "srgb:0.06667,0.18824,0.16471,1.00000",
-          "srgb:0.02745,0.09412,0.07843,1.00000"
+          "srgb:0.10196,0.14902,0.21176,1.00000",
+          "srgb:0.03922,0.06275,0.09804,1.00000"
         ],
         "orientation": {
-          "start": {
-            "x": 0.5,
-            "y": 0
-          },
-          "stop": {
-            "x": 0.5,
-            "y": 1
-          }
+          "start": { "x": 0.5, "y": 0 },
+          "stop": { "x": 0.5, "y": 1 }
         }
       }
     },
@@ -22,18 +16,25 @@
       "appearance": "dark",
       "value": {
         "linear-gradient": [
-          "srgb:0.06667,0.18824,0.16471,1.00000",
-          "srgb:0.02745,0.09412,0.07843,1.00000"
+          "srgb:0.10196,0.14902,0.21176,1.00000",
+          "srgb:0.03922,0.06275,0.09804,1.00000"
         ],
         "orientation": {
-          "start": {
-            "x": 0.5,
-            "y": 0
-          },
-          "stop": {
-            "x": 0.5,
-            "y": 1
-          }
+          "start": { "x": 0.5, "y": 0 },
+          "stop": { "x": 0.5, "y": 1 }
+        }
+      }
+    },
+    {
+      "appearance": "tinted",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.20000,0.23529,0.28235,1.00000",
+          "srgb:0.09020,0.11373,0.14510,1.00000"
+        ],
+        "orientation": {
+          "start": { "x": 0.5, "y": 0 },
+          "stop": { "x": 0.5, "y": 1 }
         }
       }
     }
@@ -41,84 +42,64 @@
   "groups": [
     {
       "name": "sun",
+      "lighting": "individual",
+      "blur-material": 0.42,
       "layers": [
         {
           "name": "sun",
-          "glass": false,
-          "image-name": "sun.png"
+          "glass": true,
+          "image-name": "sun.svg"
         }
       ],
-      "shadow": {
-        "kind": "none",
-        "opacity": 0.5
-      },
-      "specular": false,
-      "translucency": {
-        "enabled": false,
-        "value": 0.5
-      }
+      "shadow": { "kind": "layer-color", "opacity": 0.38 },
+      "specular": true,
+      "translucency": { "enabled": true, "value": 0.38 }
     },
     {
       "name": "front",
+      "lighting": "individual",
+      "blur-material": 0.42,
       "layers": [
         {
           "name": "front",
-          "glass": false,
-          "image-name": "front.png"
+          "glass": true,
+          "image-name": "front.svg"
         }
       ],
-      "shadow": {
-        "kind": "none",
-        "opacity": 0.5
-      },
-      "specular": false,
-      "translucency": {
-        "enabled": false,
-        "value": 0.5
-      }
+      "shadow": { "kind": "layer-color", "opacity": 0.46 },
+      "specular": true,
+      "translucency": { "enabled": true, "value": 0.55 }
     },
     {
       "name": "back",
+      "lighting": "individual",
+      "blur-material": 0.42,
       "layers": [
         {
           "name": "back",
-          "glass": false,
-          "image-name": "back.png"
+          "glass": true,
+          "image-name": "back.svg"
         }
       ],
-      "shadow": {
-        "kind": "none",
-        "opacity": 0.5
-      },
-      "specular": false,
-      "translucency": {
-        "enabled": false,
-        "value": 0.5
-      }
+      "shadow": { "kind": "layer-color", "opacity": 0.3 },
+      "specular": true,
+      "translucency": { "enabled": true, "value": 0.68 }
     },
     {
-      "name": "board",
+      "name": "grid",
       "layers": [
         {
-          "name": "board",
+          "name": "grid",
           "glass": false,
-          "image-name": "board.png"
+          "image-name": "grid.svg"
         }
       ],
-      "shadow": {
-        "kind": "none",
-        "opacity": 0.5
-      },
+      "shadow": { "kind": "none", "opacity": 0 },
       "specular": false,
-      "translucency": {
-        "enabled": false,
-        "value": 0.5
-      }
+      "translucency": { "enabled": false, "value": 0.5 }
     }
   ],
   "supported-platforms": {
-    "squares": [
-      "macOS"
-    ]
+    "squares": ["macOS"]
   }
 }

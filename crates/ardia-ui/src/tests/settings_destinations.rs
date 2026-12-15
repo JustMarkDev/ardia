@@ -348,6 +348,66 @@ fn extension_menus_open_the_extension_detail_and_profile_extensions_section(
 }
 
 #[gpui::test]
+fn bundled_content_blocker_options_open_ardia_filter_lists_not_its_dashboard(
+    cx: &mut TestAppContext,
+) {
+    let (browser, _) = second_profile_browser(cx);
+    let blocker = crate::settings::destination::BUNDLED_CONTENT_BLOCKER_ID;
+    browser.host.set_extensions(vec![ExtensionItem {
+        id: blocker.into(),
+        name: "uBlock Origin".into(),
+        enabled: true,
+        options_url: Some(format!("chrome-extension://{blocker}/dashboard.html")),
+        ..ExtensionItem::default()
+    }]);
+    browser.redraw(cx);
+    let settings = open_settings_for(&browser.host, cx);
+    let tabs_before = browser.state().tabs.len();
+    let options_msgs = browser
+        .handle
+        .read_with(cx, |view, _| {
+            let state = browser.state();
+            let window = state.window(browser.window.as_str()).expect("window");
+            let layout = view.layout.as_ref().expect("layout");
+            let sections = std::rc::Rc::new(crate::sidebar::model::Sections::default());
+            let c = Chrome {
+                drag_source: Default::default(),
+                state: &state,
+                window,
+                active: None,
+                look: &view.look,
+                p: &view.look.p,
+                layout,
+                emit: &view.emit,
+                host: &view.host,
+                ui: &view.ui,
+                rename_input: &view.rename_input,
+                sections: &sections,
+                toast_focus: None,
+            };
+            find_menu_item(&extension_entries(&c, blocker), "options")
+                .msgs
+                .clone()
+        })
+        .expect("open");
+    for msg in options_msgs {
+        send(&browser, cx, msg);
+    }
+    cx.run_until_parked();
+    assert_eq!(browser.state().tabs.len(), tabs_before);
+    assert_eq!(
+        settings.read_with(cx, |v, _| v.pane()).expect("open"),
+        Pane::General
+    );
+    assert_eq!(
+        settings
+            .read_with(cx, |v, _| v.detail().cloned())
+            .expect("open"),
+        Some(Detail::FilterLists)
+    );
+}
+
+#[gpui::test]
 fn autofill_and_settings_commands_open_their_target_subpages(cx: &mut TestAppContext) {
     let (browser, work) = second_profile_browser(cx);
     let settings = open_settings_for(&browser.host, cx);

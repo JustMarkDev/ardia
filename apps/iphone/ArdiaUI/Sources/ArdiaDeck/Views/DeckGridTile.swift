@@ -46,6 +46,11 @@ struct DeckGridTile: View {
               lineWidth: isSelected ? DeckGridLayout.selectedEdge : 0.5
             )
           )
+          .overlay(alignment: .bottomLeading) {
+            if let name = tab.groupName {
+              DeckGroupBadge(name: name)
+            }
+          }
           .background {
             DeckCardShadow(corner: layout.corner, opacity: 0.12, radius: 14, offset: CGSize(width: 0, height: 4))
               .allowsHitTesting(false)
@@ -65,6 +70,7 @@ struct DeckGridTile: View {
           onCopy: { actions.copy(tab) },
           onPin: { actions.pin(tab) },
           onMove: { space in actions.move(tab, space) },
+          onGroup: { command in actions.group(tab, command) },
           onClose: { actions.close(tab) }
         )
       }
@@ -80,7 +86,7 @@ struct DeckGridTile: View {
     .gesture(DeckPanGesture(rule: .horizontal(activation: DeckGridLayout.swipeActivation)) { event in handleSwipe(event) })
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(tab.isPrivate ? DeckCopy.incognitoTab : tab.displayTitle)
-    .accessibilityValue(tab.host)
+    .accessibilityValue(tab.groupName.map { tab.host.isEmpty ? $0 : tab.host + ", " + $0 } ?? tab.host)
     .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     .accessibilityAction { actions.open(tab, faceFrame) }
     .accessibilityAction(named: "Close Tab") { actions.close(tab) }

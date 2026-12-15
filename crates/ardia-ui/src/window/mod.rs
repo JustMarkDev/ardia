@@ -210,10 +210,15 @@ pub const fn chrome_background() -> WindowBackgroundAppearance {
 }
 
 pub const fn floating_kind() -> gpui::WindowKind {
-    if cfg!(target_os = "linux") {
-        gpui::WindowKind::Floating
-    } else {
-        gpui::WindowKind::Normal
+    floating_kind_on(ardia_state::shortcuts::Platform::current())
+}
+
+pub const fn floating_kind_on(platform: ardia_state::shortcuts::Platform) -> gpui::WindowKind {
+    match platform {
+        ardia_state::shortcuts::Platform::Linux => gpui::WindowKind::Floating,
+        ardia_state::shortcuts::Platform::Mac | ardia_state::shortcuts::Platform::Windows => {
+            gpui::WindowKind::Normal
+        }
     }
 }
 
@@ -276,6 +281,21 @@ mod tests {
             assert_eq!(main_app_id(unsafe_id), "ardia");
         }
         assert_eq!(main_app_id(Some(&"a".repeat(256))), "ardia");
+    }
+
+    #[test]
+    fn floating_windows_use_each_desktops_own_way_to_stay_in_front() {
+        use ardia_state::shortcuts::Platform;
+        assert_eq!(
+            floating_kind_on(Platform::Linux),
+            gpui::WindowKind::Floating
+        );
+        assert_eq!(floating_kind_on(Platform::Mac), gpui::WindowKind::Normal);
+        assert_eq!(
+            floating_kind_on(Platform::Windows),
+            gpui::WindowKind::Normal
+        );
+        assert_eq!(floating_kind(), floating_kind_on(Platform::current()));
     }
 
     #[test]

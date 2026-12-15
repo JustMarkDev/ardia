@@ -1,4 +1,4 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::primitives::a11y::Accessible;
@@ -10,9 +10,9 @@ use ardia_state::ntp_extras::{
 };
 use ardia_theme::RgbaColor;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ElementId, Entity, FontWeight, Hsla, Image,
-    ImageFormat, IntoElement, MouseButton, ParentElement, RenderOnce, SharedString, Styled, Window,
-    div, img, linear_color_stop, linear_gradient, prelude::*, rgba,
+    Animation, AnimationExt, AnyElement, App, ElementId, Entity, FontWeight, Hsla, IntoElement,
+    MouseButton, ParentElement, RenderOnce, SharedString, Styled, Window, div, img,
+    linear_color_stop, linear_gradient, prelude::*, rgba,
 };
 
 use crate::host::UiHost;
@@ -24,6 +24,7 @@ use crate::primitives::icons::{Icon, icon};
 use crate::primitives::theme_bridge::hsla;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
+use crate::winter_icon::themed_app_icon_svg;
 
 pub const SLOT_PAD: f32 = 8.0;
 pub const CHECK_IN_WIDTH: f32 = 282.0;
@@ -110,16 +111,6 @@ fn ntp_ink(dark: bool) -> NtpInk {
             scrim: c(0xFFFFFF59),
         }
     }
-}
-
-pub fn app_icon() -> Arc<Image> {
-    static ICON: OnceLock<Arc<Image>> = OnceLock::new();
-    Arc::clone(ICON.get_or_init(|| {
-        Arc::new(Image::from_bytes(
-            ImageFormat::Png,
-            include_bytes!("../../assets/app-icon.png").to_vec(),
-        ))
-    }))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -440,7 +431,11 @@ fn check_in(
             leaving.report = true;
             start_leaving(&click_ui, leaving, window, cx);
         })
-        .child(img(app_icon()).flex_none().size(px(CHECK_IN_ICON)))
+        .child(
+            img(themed_app_icon_svg(layer.accent, layer.dark))
+                .flex_none()
+                .size(px(CHECK_IN_ICON)),
+        )
         .child(
             div()
                 .flex_1()
@@ -822,7 +817,7 @@ fn postcard(
     )
 }
 
-fn postage_stamp() -> AnyElement {
+fn postage_stamp(accent: RgbaColor) -> AnyElement {
     let frame = Hsla::from(rgba(0x1D1B1A33));
     let ring = Hsla::from(rgba(0x1D1B1A59));
     let label = Hsla::from(rgba(0x1D1B1A80));
@@ -838,7 +833,7 @@ fn postage_stamp() -> AnyElement {
                 .border_color(frame)
                 .rounded(px(6.))
                 .bg(gpui::white())
-                .child(img(app_icon()).size(px(54.))),
+                .child(img(themed_app_icon_svg(accent, false)).size(px(54.))),
         )
         .child(
             div()
@@ -882,6 +877,7 @@ fn notes_page(
         .when(split, |this| this.w(gpui::relative(0.46)).h_full())
         .when(!split, |this| this.h(px(150.)).w_full())
         .child(artwork(layer.accent, 6., 46., (0., 0.)));
+    let stamp = postage_stamp(layer.accent);
     let column = div()
         .relative()
         .flex_1()
@@ -889,7 +885,7 @@ fn notes_page(
         .pr(px(8.))
         .flex()
         .flex_col()
-        .child(div().absolute().right_0().top_0().child(postage_stamp()))
+        .child(div().absolute().right_0().top_0().child(stamp))
         .child(
             div()
                 .mr(px(PAGE_GUTTER))

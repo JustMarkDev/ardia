@@ -36,6 +36,8 @@ import com.ardia.mobile.StorageCode
 import com.ardia.mobile.SuggestOptions
 import com.ardia.mobile.SuggestResult
 import com.ardia.mobile.TabAction
+import com.ardia.mobile.TabGroup
+import com.ardia.mobile.TabGroups
 import com.ardia.mobile.Tabs
 import com.ardia.mobile.TabsChange
 import com.ardia.mobile.TabsSnapshot
@@ -56,11 +58,15 @@ class CoreStore private constructor(
     val settings: Settings = core.settings()
     val omnibox: Omnibox = core.omnibox()
     val readingList: ReadingList = core.readingList()
+    val tabGroups: TabGroups = core.tabGroups()
     val version: String = coreVersion()
 
     private val tabsCache = TabsSnapshotCache(tabs)
     private val snapshotState = MutableStateFlow(tabsCache.current())
     val snapshot: StateFlow<TabsSnapshot> = snapshotState.asStateFlow()
+
+    private val groupState = MutableStateFlow(readGroups())
+    val groups: StateFlow<List<TabGroup>> = groupState.asStateFlow()
 
     private val explicitState = MutableStateFlow<Set<SettingKey>>(emptySet())
     val explicitSettings: StateFlow<Set<SettingKey>> = explicitState.asStateFlow()
@@ -121,6 +127,22 @@ class CoreStore private constructor(
     fun refreshTabs() {
         publishSnapshot(tabsCache.current())
         spaceState.value = tabs.spaces()
+        groupState.value = readGroups()
+    }
+
+    private fun readGroups(): List<TabGroup> = runCatching { tabGroups.list() }.getOrDefault(emptyList())
+
+    fun changeGroups(change: (TabGroups) -> Boolean): Boolean = attemptGroups(change) ?: false
+
+    fun <T> attemptGroups(change: (TabGroups) -> T): T? {
+        val result = try {
+            change(tabGroups)
+        } catch (error: CoreException) {
+            Log.w(TAG, "tab groups change failed: $error")
+            null
+        }
+        groupState.value = readGroups()
+        return result
     }
 
     private fun refreshAll() {
@@ -136,6 +158,7 @@ class CoreStore private constructor(
     fun apply(action: TabAction): TabsChange? = try {
         val (change, next) = tabsCache.apply(action, System.currentTimeMillis())
         publishSnapshot(next)
+        groupState.value = readGroups()
         change
     } catch (error: CoreException) {
         Log.w(TAG, "tabs.apply failed: $error")

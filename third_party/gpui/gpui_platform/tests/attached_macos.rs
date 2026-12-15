@@ -122,6 +122,7 @@ mod macos {
         }
         if std::env::args().any(|arg| arg == "--fullscreen-backdrop") {
             a_native_fullscreen_window_uses_an_opaque_backdrop();
+            a_native_fullscreen_window_keeps_behind_window_effects_opaque();
             a_hosted_window_updates_its_backdrop_on_fullscreen_notifications();
             return;
         }
@@ -175,6 +176,7 @@ mod macos {
         hosted_window_scales_and_fades_the_page_beneath();
         hosted_window_leaves_a_full_screen_page_to_its_window();
         a_native_fullscreen_window_uses_an_opaque_backdrop();
+        a_native_fullscreen_window_keeps_behind_window_effects_opaque();
         a_hosted_window_updates_its_backdrop_on_fullscreen_notifications();
         a_full_screen_page_moved_to_another_window_moves_its_placeholder_registration();
         hosted_window_can_be_replaced_at_once();
@@ -4033,12 +4035,34 @@ mod macos {
         TEST_FULLSCREEN.set(true);
         let (window, _) = open_hosted(&platform, 97, &host, None);
         window.set_background_appearance(WindowBackgroundAppearance::LiquidGlass);
+        window.set_keeps_key_appearance(true);
         window.set_backdrop_layer(Some(BackdropLayerSpec::treatment(
             BackdropAppearance::Light,
             gpui::rgba(0xb25b6b5c),
         )));
+        let scale = window.scale_factor();
+        let mut scene = Scene::default();
+        scene.insert_visual_effect(VisualEffectRegion {
+            state: VisualEffectState::FollowsWindowActiveState,
+            ..material_region(scaled(0., 0., 220. * scale, 480. * scale), 1.)
+        });
+        scene.finish();
+        assert!(window.draw(&scene));
+        gpui_macos::wait_for_last_frame(&*window).expect("the hosted frame renders");
+        run_main_queue(0.15);
+        let effect_backing = || {
+            subviews(content)
+                .into_iter()
+                .find(|view| class_name(*view) == "GPUIVisualEffectView")
+                .and_then(effect_backing_fill)
+        };
         assert!(window.is_fullscreen());
         assert!(!blur_shown(), "attaching in full screen hides the blur");
+        assert_eq!(
+            effect_backing().as_deref(),
+            Some([41, 41, 41, 255].as_slice()),
+            "attaching in full screen backs BehindWindow visual effects"
+        );
 
         TEST_FULLSCREEN.set(false);
         notify(c"NSWindowDidExitFullScreenNotification");
@@ -4046,12 +4070,23 @@ mod macos {
             blur_shown(),
             "the host's exit restores the blur without a backdrop update"
         );
+        assert_eq!(
+            effect_backing(),
+            None,
+            "the host's exit clears the visual-effect backing without a redraw"
+        );
         TEST_FULLSCREEN.set(true);
         notify(c"NSWindowDidEnterFullScreenNotification");
         assert!(!blur_shown(), "the host's next entry hides the blur");
+        assert_eq!(
+            effect_backing().as_deref(),
+            Some([41, 41, 41, 255].as_slice()),
+            "the host's next entry restores the visual-effect backing"
+        );
         TEST_FULLSCREEN.set(false);
         notify(c"NSWindowDidExitFullScreenNotification");
         assert!(blur_shown(), "the host's next exit restores the blur");
+        assert_eq!(effect_backing(), None);
 
         drop(window);
         run_main_queue(0.05);
@@ -4064,6 +4099,159 @@ mod macos {
         let current_delegate: *mut AnyObject = unsafe { msg_send![&*host, delegate] };
         assert!(ptr::eq(current_delegate, &*delegate));
         println!("attached_macos: hosted full-screen backdrop check passed");
+    }
+
+    fn effect_backing_fill(effect_view: *mut AnyObject) -> Option<Vec<u8>> {
+        let overlay = subviews(effect_view)
+            .into_iter()
+            .find(|view| class_name(*view) == "GPUIBackdropHostView")?;
+        unsafe {
+            let layer: *mut AnyObject = msg_send![overlay, layer];
+            let layers: *mut AnyObject = msg_send![layer, sublayers];
+            let backing: *mut AnyObject = msg_send![layers, objectAtIndex: 0usize];
+            let hidden: Bool = msg_send![backing, isHidden];
+            let color: *const objc2_core_graphics::CGColor = msg_send![backing, backgroundColor];
+            (!hidden.as_bool() && !color.is_null()).then(|| {
+                let count = objc2_core_graphics::CGColor::number_of_components(Some(&*color));
+                let components = objc2_core_graphics::CGColor::components(Some(&*color));
+                std::slice::from_raw_parts(components, count)
+                    .iter()
+                    .map(|channel| (channel * 255.).round() as u8)
+                    .collect()
+            })
+        }
+    }
+
+    extern "C" fn fullscreen_effect_test_style_mask(this: &AnyObject, _: Sel) -> usize {
+        let superclass = AnyClass::get(c"GPUITestFullscreenEffectWindow")
+            .and_then(AnyClass::superclass)
+            .unwrap();
+        let mask: usize = unsafe { msg_send![super(this, superclass), styleMask] };
+        mask | (usize::from(TEST_FULLSCREEN.get()) << 14)
+    }
+
+    fn a_native_fullscreen_window_keeps_behind_window_effects_opaque() {
+        let platform = MacPlatform::new_attached();
+        let handle = WindowHandle::<Blank>::new(WindowId::from(98)).into();
+        let window = platform.open_window(handle, window_params(None)).unwrap();
+        let ns_window = gpui_ns_window(&*window);
+        window.set_keeps_key_appearance(true);
+        unsafe {
+            let mut subclass =
+                ClassBuilder::new(c"GPUITestFullscreenEffectWindow", (*ns_window).class()).unwrap();
+            subclass.add_method(
+                sel!(styleMask),
+                fullscreen_effect_test_style_mask as extern "C" fn(_, Sel) -> usize,
+            );
+            AnyObject::set_class(&*ns_window, subclass.register());
+        }
+        let content_view: *mut AnyObject = unsafe { msg_send![ns_window, contentView] };
+        let scale = window.scale_factor();
+        let notify = |selector: Sel| unsafe {
+            let responds: Bool = msg_send![ns_window, respondsToSelector: selector];
+            if responds.as_bool() {
+                let _: *mut AnyObject = msg_send![ns_window, performSelector: selector, withObject: ptr::null_mut::<AnyObject>()];
+            }
+        };
+        let draw_effects = |behind_appearance: BackdropAppearance,
+                            material: VisualEffectMaterial| {
+            let mut scene = Scene::default();
+            scene.insert_visual_effect(VisualEffectRegion {
+                id: 11,
+                material,
+                blending: VisualEffectBlending::BehindWindow,
+                state: VisualEffectState::FollowsWindowActiveState,
+                appearance: behind_appearance,
+                ..material_region(scaled(0., 0., 220. * scale, 480. * scale), 1.)
+            });
+            scene.insert_visual_effect(VisualEffectRegion {
+                id: 12,
+                material: VisualEffectMaterial::Raw(29),
+                blending: VisualEffectBlending::WithinWindow,
+                state: VisualEffectState::FollowsWindowActiveState,
+                appearance: BackdropAppearance::Dark,
+                ..material_region(scaled(260. * scale, 0., 160. * scale, 200. * scale), 1.)
+            });
+            scene.finish();
+            assert!(window.draw(&scene));
+            gpui_macos::wait_for_last_frame(&*window).expect("the effect frame renders");
+            run_main_queue(0.15);
+        };
+        let sample = || {
+            let mut behind = None;
+            let mut within = None;
+            for view in subviews(content_view) {
+                if class_name(view) != "GPUIVisualEffectView" {
+                    continue;
+                }
+                let blending: isize = unsafe { msg_send![view, blendingMode] };
+                let fill = effect_backing_fill(view);
+                if blending == 0 {
+                    behind = Some(fill);
+                } else {
+                    within = Some(fill);
+                }
+            }
+            (
+                behind.expect("behind-window effect"),
+                within.expect("within-window effect"),
+            )
+        };
+
+        TEST_FULLSCREEN.set(false);
+        for (appearance, material, grey) in [
+            (
+                BackdropAppearance::Dark,
+                VisualEffectMaterial::Raw(29),
+                41u8,
+            ),
+            (
+                BackdropAppearance::Light,
+                VisualEffectMaterial::Raw(13),
+                235u8,
+            ),
+        ] {
+            draw_effects(appearance, material);
+            assert_eq!(sample(), (None, None), "windowed key keeps live vibrancy");
+
+            notify(sel!(windowWillEnterFullScreen:));
+            TEST_FULLSCREEN.set(true);
+            notify(sel!(windowDidEnterFullScreen:));
+            let expected = Some(vec![grey, grey, grey, 255]);
+            assert_eq!(
+                sample(),
+                (expected.clone(), None),
+                "fullscreen backs BehindWindow while keeping WithinWindow clear"
+            );
+
+            window.set_keeps_key_appearance(false);
+            assert_eq!(
+                sample().0,
+                expected,
+                "resigning key keeps identical backing"
+            );
+            window.set_keeps_key_appearance(true);
+            assert_eq!(sample(), (expected.clone(), None));
+
+            draw_effects(appearance, material);
+            assert_eq!(
+                sample(),
+                (expected, None),
+                "redrawing in fullscreen preserves the opaque backing on frame 1"
+            );
+
+            notify(sel!(windowWillExitFullScreen:));
+            TEST_FULLSCREEN.set(false);
+            notify(sel!(windowDidExitFullScreen:));
+            assert_eq!(
+                sample(),
+                (None, None),
+                "exiting fullscreen restores live blur"
+            );
+        }
+        drop(window);
+        run_main_queue(0.2);
+        println!("attached_macos: native full-screen visual-effect check passed");
     }
 
     fn a_native_fullscreen_window_uses_an_opaque_backdrop() {

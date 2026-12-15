@@ -57,7 +57,7 @@ fn ask(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let Some(reply) = host.prompt_in_window(window_id.clone(), prompt) else {
+    let Some(reply) = host.prompt_in_window(window_id.clone(), prompt, window, cx) else {
         return;
     };
     let emit = emit.clone();
