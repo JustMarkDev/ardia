@@ -1698,6 +1698,51 @@ fn linux_traffic_light_marks_center_in_settings_and_little_ardia(cx: &mut TestAp
     assert_centered_light_marks(little, cx, lights::LITTLE_ARDIA_CENTER, "Little Ardia");
 }
 
+#[gpui::test]
+fn settings_search_rises_into_the_toolbar_row_only_where_no_window_buttons_sit(
+    cx: &mut TestAppContext,
+) {
+    let sharing = super::usage_sharing::sharing_on("settings-search-row");
+    let _linux = DrawnAsLinux::on();
+    let (_host, settings) = super::support::open_settings(cx);
+    let window: gpui::AnyWindowHandle = settings.into();
+    let place = |cx: &mut TestAppContext| {
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.run_until_parked();
+        let search = visual.debug_bounds("settings-search").expect("search");
+        let back = visual.debug_bounds("settings-back").expect("back");
+        (search, back)
+    };
+    let (search, _) = place(cx);
+    assert_eq!(caption_buttons_in(window, cx), 3);
+    assert!(search.top() >= gpui::px(crate::settings::TITLEBAR));
+
+    titled_by_desktop(window, cx, true);
+    assert_eq!(caption_buttons_in(window, cx), 0);
+    let (search, back) = place(cx);
+    assert_eq!(search.center().y, back.center().y);
+    let _ = sharing.taken();
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_click(search.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert!(!sharing.taken().contains_key("window_drags_native"));
+    assert!(
+        settings
+            .update(cx, |view, window, cx| view
+                .search
+                .read(cx)
+                .is_focused(window))
+            .expect("settings stays open")
+    );
+
+    draw_as(Some(Platform::Mac));
+    settings
+        .update(cx, |_, window, _| window.refresh())
+        .expect("settings stays open");
+    let (search, _) = place(cx);
+    assert!(search.top() >= gpui::px(crate::settings::TITLEBAR));
+}
+
 fn check_mac_header(
     row: &Row<'_>,
     cx: &mut TestAppContext,

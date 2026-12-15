@@ -1,5 +1,6 @@
 {
  " {keys} toggles.": " 按 {keys} 切换。",
+ " {keys} toggles it.": " 按 {keys} 可切换。",
  "(no username)": "（无用户名）",
  "0 is borderless.": "设为 0 时无边框。",
  "1 day": "1 天",
@@ -923,7 +924,8 @@
  "Join with Zoom": "通过 Zoom 加入",
  "Joining a call puts its tabs in a group.": "加入通话时，将相关标签页归到一组。",
  "Jump to Selection": "跳到所选内容",
- "Just tabs and the page, no toolbar. ⌃⌘M toggles it.": "只显示标签页和网页，不显示工具栏。⌃⌘M 可切换。",
+ "Just tabs and the page, no toolbar.": "只显示标签页和网页，不显示工具栏。",
+ "Just tabs and the page, no toolbar.{keys}": "只显示标签页和网页，不显示工具栏。{keys}",
  "Keep": "保留",
  "Keep Playing now across profiles": "跨个人资料显示正在播放的内容",
  "Keep Running": "继续运行",

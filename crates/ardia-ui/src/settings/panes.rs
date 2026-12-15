@@ -579,6 +579,21 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
                 ],
             ))
         }
+        "appearance.minimalismMode" => {
+            let platform = Platform::current();
+            let keys = view
+                .state
+                .shortcut_map(platform)
+                .primary("toggleMinimalism")
+                .map(|shortcut| {
+                    crate::i18n::tf(" {keys} toggles it.", &[("keys", &shortcut.format(platform))])
+                })
+                .unwrap_or_default();
+            Some(crate::i18n::tf(
+                "Just tabs and the page, no toolbar.{keys}",
+                &[("keys", &keys)],
+            ))
+        }
         "advanced.programControl" => view.host.program_control_note(),
         "tabs.buttons" if top_tabs(&view.state) => Some("Hide Tabs in the toolbar.".to_owned()),
         "tabs.newTabOpens" if settings.minimalism_mode => Some(

@@ -2267,11 +2267,11 @@ fn dump_live_command_bar_geometry(cx: &mut TestAppContext) {
             settle_frames(&b, cx, 30);
             match probe {
                 "cmd-t-engine-page" => {
-                    b.keys(cx, "ctrl-cmd-m");
+                    b.run(cx, "toggleMinimalism");
                     b.keys(cx, "cmd-t");
                     engine_reports_the_page(&b, cx);
                     b.keys(cx, "escape");
-                    b.keys(cx, "ctrl-cmd-m");
+                    b.run(cx, "toggleMinimalism");
                     b.keys(cx, "cmd-t");
                 }
                 keys => b.keys(cx, keys),

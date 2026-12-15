@@ -11,6 +11,26 @@ use crate::primitives::icons::{Icon, icon};
 use crate::primitives::text_input;
 use crate::primitives::tokens::type_size;
 use crate::scale::px;
+use crate::window::caption_buttons::{WindowFrame, captions, platform};
+
+const SEARCH_HEIGHT: f32 = 28.0;
+const SEARCH_IN_TOOLBAR_ROW: f32 = (super::TITLEBAR - SEARCH_HEIGHT) / 2.0;
+
+pub(super) fn nav_top(window: &Window) -> f32 {
+    let platform = platform();
+    let in_toolbar_row = platform != ardia_state::shortcuts::Platform::Mac
+        && captions(
+            platform,
+            window.is_maximized(),
+            WindowFrame::of(window, window.is_fullscreen()),
+        )
+        .is_empty();
+    if in_toolbar_row {
+        SEARCH_IN_TOOLBAR_ROW
+    } else {
+        super::TITLEBAR
+    }
+}
 
 impl SettingsWindowView {
     fn can_focus_search_with_slash(&self, window: &Window, cx: &App) -> bool {
@@ -92,7 +112,9 @@ impl SettingsWindowView {
                     .child("/")
             });
         field_box(&p)
+            .h(px(SEARCH_HEIGHT))
             .id("settings-search")
+            .occlude()
             .debug_selector(|| "settings-search".into())
             .gap(px(6.))
             .child(icon(Icon::Search, 11., p.text_tertiary))

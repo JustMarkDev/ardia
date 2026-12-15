@@ -1885,7 +1885,7 @@ fn keycap(k: Kit, x: f32, y: f32, label: &str, opacity: f32, scale: f32) -> AnyE
                 .text_size(px(SMALL * s))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(c(t.text_primary))
-                .child(SharedString::from(label.to_owned())),
+                .child(crate::settings::rows::shown_keys(label)),
         )
         .into_any_element()
 }
