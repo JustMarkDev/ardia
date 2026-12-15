@@ -13,6 +13,9 @@ pub const START_DISTANCE: f32 = 4.0;
 pub const START_DOMINANCE: f32 = 1.5;
 pub const CANCEL_DOMINANCE: f32 = 2.0;
 pub const CROSS_INTENT: f32 = 3.0 * START_DISTANCE;
+pub const TOUCHPAD_PIXEL_THRESHOLD: f32 = 24.0;
+const TOUCHPAD_LINE_THRESHOLD: f32 = 0.5;
+pub const LINE_CROSS_INTENT: f32 = 0.15;
 pub const REST: f32 = 0.0005;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -417,9 +420,18 @@ impl SwipePager {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum WheelUnit {
+    #[default]
+    Pixels,
+    Lines,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WheelBurst {
     sum: f32,
+    cross: f32,
+    unit: WheelUnit,
     last: Option<Instant>,
     trigger: Option<Instant>,
     hold_until_quiet: Option<Duration>,
@@ -445,12 +457,77 @@ impl WheelBurst {
             self.last = Some(now);
         } else {
             self.held = false;
+            self.sum = 0.0;
+            self.cross = 0.0;
         }
         streaming
     }
 
-    pub fn keep_holding(&mut self, now: Instant) {
-        self.holding(now);
+    pub fn read_axis(
+        &mut self,
+        along: f32,
+        across: f32,
+        lines: bool,
+        pixel_threshold: f32,
+        now: Instant,
+        accept: impl FnOnce(i32) -> bool,
+    ) -> Option<i32> {
+        if !along.is_finite() || !across.is_finite() {
+            return None;
+        }
+        let Some(quiet) = self.hold_until_quiet else {
+            if along.abs() <= across.abs() * START_DOMINANCE {
+                return None;
+            }
+            return if lines {
+                self.read_line_toward(along, now, accept)
+            } else {
+                self.read_toward(along, pixel_threshold, now, accept)
+            };
+        };
+        if self.holding(now) || self.cooling(now) {
+            return None;
+        }
+        let unit = if lines {
+            WheelUnit::Lines
+        } else {
+            WheelUnit::Pixels
+        };
+        if self
+            .last
+            .is_none_or(|at| now.saturating_duration_since(at) > quiet)
+            || self.unit != unit
+        {
+            self.sum = 0.0;
+            self.cross = 0.0;
+            self.unit = unit;
+        }
+        self.last = Some(now);
+        self.cross += across.abs();
+        self.sum += along;
+        let (threshold, cross_lock) = if lines {
+            (TOUCHPAD_LINE_THRESHOLD, LINE_CROSS_INTENT)
+        } else {
+            (TOUCHPAD_PIXEL_THRESHOLD, CROSS_INTENT)
+        };
+        if self.cross >= cross_lock && self.sum.abs() <= self.cross * START_DOMINANCE {
+            self.sum = 0.0;
+            self.cross = 0.0;
+            self.held = true;
+            return None;
+        }
+        if self.sum.abs() <= threshold || self.sum.abs() <= self.cross * START_DOMINANCE {
+            return None;
+        }
+        let step = if self.sum > 0.0 { -1 } else { 1 };
+        self.sum = 0.0;
+        self.cross = 0.0;
+        self.trigger = Some(now);
+        if !accept(step) {
+            return None;
+        }
+        self.held = true;
+        Some(step)
     }
 
     pub fn read(&mut self, delta: f32, threshold: f32, now: Instant) -> Option<i32> {
@@ -579,5 +656,36 @@ mod tests {
             wheel.read(3.0, 1.0, now + Duration::from_millis(400)),
             Some(-1)
         );
+    }
+
+    #[test]
+    fn held_wheel_axis_lock_holds_through_vertical_stream_until_quiet() {
+        let now = Instant::now();
+        let ms = Duration::from_millis;
+        let mut wheel = WheelBurst::held_until_quiet(WHEEL_QUIET);
+        assert_eq!(
+            wheel.read_axis(f32::NAN, 0.0, false, 1.0, now, |_| true),
+            None
+        );
+        assert_eq!(wheel.read_axis(1.0, -14.0, false, 1.0, now, |_| true), None);
+        for i in 1..=6 {
+            assert_eq!(
+                wheel.read_axis(-10.0, -0.5, false, 1.0, now + ms(8 * i), |_| true),
+                None
+            );
+        }
+        let after_lift = now + ms(48) + WHEEL_QUIET + ms(20);
+        let mut triggered = None;
+        for i in 0..5 {
+            triggered = triggered.or(wheel.read_axis(
+                -8.0,
+                -0.5,
+                false,
+                1.0,
+                after_lift + ms(8 * i),
+                |_| true,
+            ));
+        }
+        assert_eq!(triggered, Some(1));
     }
 }
