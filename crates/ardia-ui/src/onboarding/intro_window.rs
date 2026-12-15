@@ -650,6 +650,45 @@ mod tests {
         assert_eq!(target.scale, settled.scale);
     }
 
+    #[gpui::test]
+    fn the_intro_opens_in_the_onboarding_window_outside_the_picker_frame(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| crate::platform::set(crate::platform::Platform::Windows, cx));
+        let browser = crate::tests::support::Browser::open(cx);
+        let host: Arc<dyn UiHost> = browser.host.clone();
+        let browser_bounds = browser
+            .handle
+            .update(cx, |_, window, _| window.bounds())
+            .unwrap();
+        let intro = cx
+            .update(|cx| crate::open_intro_window(host.clone(), cx))
+            .unwrap()
+            .downcast::<crate::onboarding::OnboardingWindowView>()
+            .unwrap();
+        let (step, bounds) = intro
+            .update(cx, |view, window, _| (view.step(), window.bounds()))
+            .unwrap();
+        assert_eq!(step, crate::onboarding::Step::Intro);
+        assert_ne!(bounds, browser_bounds);
+        cx.run_until_parked();
+        assert!(cx.update(|cx| picker_frame(cx)).is_none());
+        for handle in cx.update(|cx| cx.windows()) {
+            let _ = handle.update(cx, |_, window, _| window.remove_window());
+        }
+        cx.run_until_parked();
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let reduced = cx
+            .update(|cx| crate::open_intro_window(host, cx))
+            .unwrap()
+            .downcast::<crate::onboarding::OnboardingWindowView>()
+            .unwrap();
+        assert_eq!(
+            reduced.update(cx, |view, _, _| view.step()).unwrap(),
+            crate::onboarding::Step::Source
+        );
+    }
+
     #[test]
     fn posters_follow_the_screen_shape() {
         assert_eq!(nearest_poster(16.0 / 9.0), 1);
