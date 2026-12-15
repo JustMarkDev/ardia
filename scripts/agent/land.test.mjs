@@ -316,6 +316,7 @@ test("every reason the gate waits on reads as waiting to land, and every reason 
   const waiting = gate.evaluate({ labels: ["land"], issue: { state: "unknown", detail: "Server Error" }, contexts: [gateCheck("Mac", "build", { status: "IN_PROGRESS", conclusion: "" })], complete: false, labelsComplete: false, suitesComplete: false });
   const failing = gate.evaluate({ labels: ["vouch:trusted", "land"], issue: linkedIssue, contexts: [...gateGreen(), gateCheck("Mac", "build", { id: 3, suiteId: 3, conclusion: "FAILURE" })] });
   assert.ok(waiting.reasons.some((reason) => reason.startsWith("Couldn't check whether it changes UI files")));
+  assert.ok(waiting.reasons.some((reason) => reason.startsWith("Couldn't check whether it changes UI surfaces")));
   const fresh = "2026-11-30T20:01:00Z";
   const waitOnly = setup({ prs: [entry({ gate: "failure", gateReasons: waiting.reasons, labels: ["land"] })], generatedAt: fresh });
   assert.equal(run(["--status", "7"], waitOnly.env).status, 0, waiting.reasons.join(" | "));
@@ -341,4 +342,19 @@ test("a PR that closes no issue needs the agent at once instead of waiting out t
     assert.equal(result.status, 3, result.out);
     assert.match(result.out, /Closes no issue/);
   }
+});
+
+test("a PR blocked on owner UI sign-off needs the agent at once and is never treated as waiting", () => {
+  const verdict = gate.evaluate({
+    labels: ["vouch:trusted", "land"],
+    issue: linkedIssue,
+    visual: { state: "shown" },
+    uiSurface: { state: "needs_approval", files: ["crates/ardia-ui/src/omnibox/view.rs"], signals: ["new_element", "new_chrome_shape"], more: false },
+    contexts: gateGreen(),
+  });
+  assert.equal(verdict.state, "failure");
+  const { env } = setup({ prs: [entry({ gate: verdict.state, gateReasons: verdict.reasons, labels: ["vouch:trusted", "land"] })], generatedAt: "2026-11-30T20:01:00Z" });
+  const result = run(["--watch", "7", "--deadline", "5"], env);
+  assert.equal(result.status, 3, result.out);
+  assert.match(result.out, /Needs owner UI sign-off/);
 });
