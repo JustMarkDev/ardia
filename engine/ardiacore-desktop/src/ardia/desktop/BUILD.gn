@@ -77,9 +77,14 @@ source_set("host") {
     "ac_desktop_window_ops.cc",
     "ac_desktop_window_ops.h",
   ]
-  public_deps = [ "//base" ]
-  deps = [
+  public_deps = [
     ":policies",
+    "//base",
+    "//mojo/public/cpp/bindings",
+    "//services/media_session/public/cpp",
+    "//services/media_session/public/mojom",
+  ]
+  deps = [
     "//base",
     "//chrome/app:command_ids",
     "//chrome/browser",

@@ -400,6 +400,18 @@
       ]
     },
     {
+      "id": "desktop-media:nowPlaying",
+      "source": "page",
+      "guard": "DesktopTabObserver observes Chromium's content::MediaSession and forwards page-supplied metadata, artwork URLs, actions, and playback position to GPUI as a main-frame nowPlaying bridge pageMessage: BuildDesktopNowPlaying truncates title, artist, and album to 1024 UTF-8 code points without splitting multi-byte characters, AllowedArtworkUrl and PickBestArtworkUrl admit only http://, https://, or data:image/ URLs up to 1 MiB, MediaSessionActionName maps only the fixed allowlist of Media Session actions deduplicated and capped at 32, numeric fields drop non-finite values and clamp position within [0, duration], and the origin comes from the primary main frame's browser-verified url::Origin (empty when opaque); GPUI re-sanitizes through NowPlaying::sanitized and fetches remote artwork only through media_artwork",
+      "detected": false,
+      "checks": [
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_media_policy.h#BuildDesktopNowPlaying",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_media_policy.h#AllowedArtworkUrl",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_observer.cc#DesktopTabObserver::EmitNowPlaying",
+        "engine/ardiacore-desktop/tests/test_shared_ops.py#TestDesktopMediaPolicy"
+      ]
+    },
+    {
       "id": "gpui-page-script-listener:fullscreenerror",
       "source": "page",
       "guard": "crates/ardia-engine/src/page_script.js: trusted events only; sends one boolean, read through Document.prototype.hasFocus saved before page code runs",

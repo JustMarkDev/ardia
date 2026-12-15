@@ -146,12 +146,25 @@ namespace base {
 template <typename T>
 T* Unretained(T* ptr) { return ptr; }
 namespace detail {
+template <typename F, typename First, typename... Rest>
+decltype(auto) CallMemberOrFn(F&& fn, First&& first, Rest&&... rest) {
+  if constexpr (requires { first.get(); std::invoke(fn, first.get(), std::forward<Rest>(rest)...); }) {
+    if (auto* p = first.get()) {
+      return std::invoke(fn, p, std::forward<Rest>(rest)...);
+    }
+    return;
+  } else {
+    return std::invoke(fn, std::forward<First>(first), std::forward<Rest>(rest)...);
+  }
+}
 template <typename F, typename Tuple, std::size_t... I, typename... Args>
 decltype(auto) InvokeOnce(F&& fn, Tuple&& tup, std::index_sequence<I...>, Args&&... args) {
   if constexpr (requires { std::move(fn).Run(std::get<I>(std::move(tup))..., std::forward<Args>(args)...); }) {
     return std::move(fn).Run(std::get<I>(std::move(tup))..., std::forward<Args>(args)...);
+  } else if constexpr (sizeof...(I) > 0) {
+    return CallMemberOrFn(fn, std::get<I>(std::move(tup))..., std::forward<Args>(args)...);
   } else {
-    return std::invoke(fn, std::get<I>(std::move(tup))..., std::forward<Args>(args)...);
+    return std::invoke(fn, std::forward<Args>(args)...);
   }
 }
 template <typename F, typename Tuple, std::size_t... I, typename... Args>
@@ -272,7 +285,9 @@ inline std::optional<std::string> WriteJson(ValueView) { return std::string("{}"
     'base/memory/raw_ptr.h': r'''
 #ifndef BASE_MEMORY_RAW_PTR_H_
 #define BASE_MEMORY_RAW_PTR_H_
-template <typename T>
+#include <type_traits>
+struct DisableDanglingPtrDetection {};
+template <typename T, typename Traits = void>
 class raw_ptr {
  public:
   raw_ptr() = default;
@@ -283,9 +298,24 @@ class raw_ptr {
   T& operator*() const { return *p_; }
   explicit operator bool() const { return p_ != nullptr; }
   operator T*() const { return p_; }
+  friend bool operator==(const raw_ptr& a, const raw_ptr& b) { return a.p_ == b.p_; }
+  friend bool operator==(const raw_ptr& a, T* b) { return a.p_ == b; }
+  friend bool operator!=(const raw_ptr& a, T* b) { return a.p_ != b; }
+  friend bool operator==(T* a, const raw_ptr& b) { return a == b.p_; }
+  friend bool operator!=(T* a, const raw_ptr& b) { return a != b.p_; }
  private:
   T* p_ = nullptr;
 };
+namespace std {
+template <typename T, typename Traits, template <class> class TQ, template <class> class UQ>
+struct basic_common_reference<raw_ptr<T, Traits>, T*, TQ, UQ> {
+  using type = T*;
+};
+template <typename T, typename Traits, template <class> class TQ, template <class> class UQ>
+struct basic_common_reference<T*, raw_ptr<T, Traits>, TQ, UQ> {
+  using type = T*;
+};
+}
 #endif
 ''',
     'base/memory/ref_counted_memory.h': r'''
@@ -473,12 +503,36 @@ inline bool StringToInt(std::string_view input, int* output) {
     'base/strings/utf_string_conversions.h': r'''
 #ifndef BASE_STRINGS_UTF_STRING_CONVERSIONS_H_
 #define BASE_STRINGS_UTF_STRING_CONVERSIONS_H_
+#include <cstdint>
 #include <string>
 #include <string_view>
 namespace base {
 inline std::string UTF16ToUTF8(std::u16string_view s) {
   std::string out;
-  for (char16_t c : s) out.push_back(static_cast<char>(c));
+  for (size_t i = 0; i < s.size(); ++i) {
+    uint32_t c = s[i];
+    if (c >= 0xD800 && c <= 0xDBFF && i + 1 < s.size() &&
+        s[i + 1] >= 0xDC00 && s[i + 1] <= 0xDFFF) {
+      c = 0x10000 + ((c - 0xD800) << 10) + (s[++i] - 0xDC00);
+    } else if (c >= 0xD800 && c <= 0xDFFF) {
+      c = 0xFFFD;
+    }
+    if (c < 0x80) {
+      out.push_back(static_cast<char>(c));
+    } else if (c < 0x800) {
+      out.push_back(static_cast<char>(0xC0 | (c >> 6)));
+      out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+    } else if (c < 0x10000) {
+      out.push_back(static_cast<char>(0xE0 | (c >> 12)));
+      out.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+    } else {
+      out.push_back(static_cast<char>(0xF0 | (c >> 18)));
+      out.push_back(static_cast<char>(0x80 | ((c >> 12) & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | ((c >> 6) & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+    }
+  }
   return out;
 }
 inline std::u16string UTF8ToUTF16(std::string_view s) {
@@ -495,6 +549,7 @@ inline std::u16string UTF8ToUTF16(std::string_view s) {
 #include <vector>
 #include "base/functional/callback.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/time/time.h"
 namespace base {
 class SingleThreadTaskRunner {
  public:
@@ -503,6 +558,10 @@ class SingleThreadTaskRunner {
     return &runner;
   }
   bool PostTask(int, OnceClosure task) {
+    tasks_.push_back(std::move(task));
+    return true;
+  }
+  bool PostDelayedTask(int, OnceClosure task, TimeDelta) {
     tasks_.push_back(std::move(task));
     return true;
   }
@@ -527,10 +586,26 @@ class SingleThreadTaskRunner {
 #ifndef BASE_TIME_TIME_H_
 #define BASE_TIME_TIME_H_
 namespace base {
-struct Time { static Time Now() { return {}; } };
-struct TimeTicks { static TimeTicks Now() { return {}; } };
-struct TimeDelta { double s = 0; };
-inline TimeDelta Seconds(double s) { return TimeDelta{s}; }
+inline double g_test_now_ms = 1700000000000.0;
+inline double g_test_ticks_s = 100.0;
+struct TimeDelta {
+  double s = 0;
+  bool max_val = false;
+  static TimeDelta Max() { return TimeDelta{0.0, true}; }
+  double InSecondsF() const { return s; }
+  bool is_max() const { return max_val; }
+  bool is_zero() const { return !max_val && s == 0.0; }
+};
+struct Time {
+  double ms = 0;
+  static Time Now() { return Time{g_test_now_ms}; }
+  double InMillisecondsFSinceUnixEpoch() const { return ms; }
+};
+struct TimeTicks {
+  double s = 0;
+  static TimeTicks Now() { return TimeTicks{g_test_ticks_s}; }
+};
+inline TimeDelta Seconds(double s) { return TimeDelta{s, false}; }
 }
 #endif
 ''',
@@ -653,11 +728,16 @@ struct ValueView {
 #ifndef URL_GURL_H_
 #define URL_GURL_H_
 #include <string>
+#include <string_view>
 class GURL {
  public:
   GURL() = default;
   explicit GURL(std::string s) : spec_(std::move(s)) {}
   const std::string& spec() const { return spec_; }
+  bool is_valid() const { return !spec_.empty(); }
+  bool is_empty() const { return spec_.empty(); }
+  bool IsAboutBlank() const { return spec_ == "about:blank"; }
+  std::string_view host() const { return {}; }
   bool SchemeIsHTTPOrHTTPS() const {
     return spec_.starts_with("http://") || spec_.starts_with("https://");
   }
@@ -665,6 +745,256 @@ class GURL {
  private:
   std::string spec_;
 };
+#endif
+''',
+    'url/origin.h': r'''
+#ifndef URL_ORIGIN_H_
+#define URL_ORIGIN_H_
+#include <string>
+namespace url {
+class Origin {
+ public:
+  Origin() = default;
+  explicit Origin(std::string serialized)
+      : opaque_(serialized.empty()), serialized_(std::move(serialized)) {}
+  bool opaque() const { return opaque_; }
+  std::string Serialize() const { return opaque_ ? "null" : serialized_; }
+ private:
+  bool opaque_ = true;
+  std::string serialized_;
+};
+}
+#endif
+''',
+    'base/containers/flat_map.h': r'''
+#ifndef BASE_CONTAINERS_FLAT_MAP_H_
+#define BASE_CONTAINERS_FLAT_MAP_H_
+#include <map>
+namespace base {
+template <typename K, typename V>
+using flat_map = std::map<K, V>;
+}
+#endif
+''',
+    'ui/gfx/geometry/size.h': r'''
+#ifndef UI_GFX_GEOMETRY_SIZE_H_
+#define UI_GFX_GEOMETRY_SIZE_H_
+namespace gfx {
+class Size {
+ public:
+  Size() = default;
+  Size(int w, int h) : w_(w), h_(h) {}
+  int width() const { return w_; }
+  int height() const { return h_; }
+ private:
+  int w_ = 0;
+  int h_ = 0;
+};
+}
+#endif
+''',
+    'mojo/public/cpp/bindings/receiver.h': r'''
+#ifndef MOJO_PUBLIC_CPP_BINDINGS_RECEIVER_H_
+#define MOJO_PUBLIC_CPP_BINDINGS_RECEIVER_H_
+namespace mojo {
+template <typename T>
+class PendingRemote {
+ public:
+  PendingRemote() = default;
+  explicit PendingRemote(T* impl) : impl_(impl) {}
+  T* impl() const { return impl_; }
+ private:
+  T* impl_ = nullptr;
+};
+template <typename T>
+class Receiver {
+ public:
+  explicit Receiver(T* impl) : impl_(impl) {}
+  bool is_bound() const { return bound_; }
+  void reset() { bound_ = false; }
+  PendingRemote<T> BindNewPipeAndPassRemote() {
+    bound_ = true;
+    return PendingRemote<T>(impl_);
+  }
+ private:
+  T* impl_ = nullptr;
+  bool bound_ = false;
+};
+}
+#endif
+''',
+    'services/media_session/public/cpp/media_metadata.h': r'''
+#ifndef SERVICES_MEDIA_SESSION_PUBLIC_CPP_MEDIA_METADATA_H_
+#define SERVICES_MEDIA_SESSION_PUBLIC_CPP_MEDIA_METADATA_H_
+#include <string>
+namespace media_session {
+struct MediaMetadata {
+  std::u16string title;
+  std::u16string artist;
+  std::u16string album;
+};
+}
+#endif
+''',
+    'services/media_session/public/cpp/media_image.h': r'''
+#ifndef SERVICES_MEDIA_SESSION_PUBLIC_CPP_MEDIA_IMAGE_H_
+#define SERVICES_MEDIA_SESSION_PUBLIC_CPP_MEDIA_IMAGE_H_
+#include <vector>
+#include "ui/gfx/geometry/size.h"
+#include "url/gurl.h"
+namespace media_session {
+struct MediaImage {
+  GURL src;
+  std::vector<gfx::Size> sizes;
+};
+}
+#endif
+''',
+    'services/media_session/public/cpp/media_position.h': r'''
+#ifndef SERVICES_MEDIA_SESSION_PUBLIC_CPP_MEDIA_POSITION_H_
+#define SERVICES_MEDIA_SESSION_PUBLIC_CPP_MEDIA_POSITION_H_
+#include "base/time/time.h"
+namespace media_session {
+class MediaPosition {
+ public:
+  MediaPosition() = default;
+  MediaPosition(double rate, base::TimeDelta duration, base::TimeDelta position,
+                base::TimeTicks updated_at = base::TimeTicks::Now())
+      : rate_(rate), duration_(duration), position_(position), updated_at_(updated_at) {}
+  base::TimeDelta GetPositionAtTime(base::TimeTicks now) const {
+    const double dt = now.s - updated_at_.s;
+    double pos = position_.s + dt * rate_;
+    if (pos < 0.0) pos = 0.0;
+    if (!duration_.is_max() && duration_.s > 0.0 && pos > duration_.s) pos = duration_.s;
+    return base::Seconds(pos);
+  }
+  base::TimeDelta duration() const { return duration_; }
+  double playback_rate() const { return rate_; }
+ private:
+  double rate_ = 1.0;
+  base::TimeDelta duration_;
+  base::TimeDelta position_;
+  base::TimeTicks updated_at_;
+};
+}
+#endif
+''',
+    'services/media_session/public/mojom/media_session.mojom.h': r'''
+#ifndef SERVICES_MEDIA_SESSION_PUBLIC_MOJOM_MEDIA_SESSION_MOJOM_H_
+#define SERVICES_MEDIA_SESSION_PUBLIC_MOJOM_MEDIA_SESSION_MOJOM_H_
+#include <memory>
+#include <optional>
+#include <vector>
+#include "base/containers/flat_map.h"
+#include "services/media_session/public/cpp/media_image.h"
+#include "services/media_session/public/cpp/media_metadata.h"
+#include "services/media_session/public/cpp/media_position.h"
+namespace media_session::mojom {
+enum class MediaSessionAction {
+  kPlay, kPause, kPreviousTrack, kNextTrack, kSeekBackward, kSeekForward,
+  kSkipAd, kStop, kSeekTo, kScrubTo, kEnterPictureInPicture,
+  kExitPictureInPicture, kSwitchAudioDevice, kToggleMicrophone, kToggleCamera,
+  kHangUp, kRaise, kSetMute, kPreviousSlide, kNextSlide,
+  kEnterAutoPictureInPicture, kSaveVideoFrame,
+};
+enum class MediaPlaybackState { kPaused, kPlaying };
+enum class MediaAudioVideoState { kDeprecatedUnknown, kAudioOnly, kAudioVideo, kVideoOnly };
+enum class MediaSessionImageType { kArtwork, kSourceIcon, kChapter };
+struct MediaSession {
+  enum class SuspendType { kSystem, kUI, kContent };
+};
+struct MediaSessionInfo {
+  enum class SessionState { kActive, kDucking, kSuspended, kInactive };
+  SessionState state = SessionState::kInactive;
+  bool is_controllable = false;
+  MediaPlaybackState playback_state = MediaPlaybackState::kPaused;
+  std::optional<std::vector<MediaAudioVideoState>> audio_video_states;
+};
+using MediaSessionInfoPtr = std::unique_ptr<MediaSessionInfo>;
+class MediaSessionObserver {
+ public:
+  virtual ~MediaSessionObserver() = default;
+  virtual void MediaSessionInfoChanged(MediaSessionInfoPtr info) = 0;
+  virtual void MediaSessionMetadataChanged(const std::optional<media_session::MediaMetadata>& metadata) = 0;
+  virtual void MediaSessionActionsChanged(const std::vector<MediaSessionAction>& actions) = 0;
+  virtual void MediaSessionImagesChanged(
+      const base::flat_map<MediaSessionImageType, std::vector<media_session::MediaImage>>& images) = 0;
+  virtual void MediaSessionPositionChanged(const std::optional<media_session::MediaPosition>& position) = 0;
+};
+}
+#endif
+''',
+    'content/public/browser/media_session.h': r'''
+#ifndef CONTENT_PUBLIC_BROWSER_MEDIA_SESSION_H_
+#define CONTENT_PUBLIC_BROWSER_MEDIA_SESSION_H_
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+#include "base/time/time.h"
+#include "mojo/public/cpp/bindings/receiver.h"
+#include "services/media_session/public/mojom/media_session.mojom.h"
+namespace content {
+class WebContents;
+class MediaSession {
+ public:
+  using SuspendType = media_session::mojom::MediaSession::SuspendType;
+  static MediaSession* GetIfExists(WebContents* wc) {
+    auto it = Sessions().find(wc);
+    return it == Sessions().end() ? nullptr : it->second;
+  }
+  static std::map<WebContents*, MediaSession*>& Sessions() {
+    static std::map<WebContents*, MediaSession*> map;
+    return map;
+  }
+  void AddObserver(mojo::PendingRemote<media_session::mojom::MediaSessionObserver> obs) {
+    observers_.push_back(obs.impl());
+  }
+  media_session::mojom::MediaSessionInfoPtr GetMediaSessionInfoSync() {
+    auto out = std::make_unique<media_session::mojom::MediaSessionInfo>();
+    out->state = sync_state_;
+    out->playback_state = sync_playback_;
+    out->is_controllable = sync_controllable_;
+    out->audio_video_states = sync_av_states_;
+    return out;
+  }
+  void Resume(SuspendType) {
+    sync_playback_ = media_session::mojom::MediaPlaybackState::kPlaying;
+    calls_.emplace_back("resume", 0.0);
+  }
+  void Suspend(SuspendType) {
+    sync_playback_ = media_session::mojom::MediaPlaybackState::kPaused;
+    calls_.emplace_back("suspend", 0.0);
+  }
+  void Stop(SuspendType) {
+    if (sync_state_ == media_session::mojom::MediaSessionInfo::SessionState::kInactive) {
+      std::abort();
+    }
+    sync_state_ = media_session::mojom::MediaSessionInfo::SessionState::kInactive;
+    sync_playback_ = media_session::mojom::MediaPlaybackState::kPaused;
+    calls_.emplace_back("stop", 0.0);
+  }
+  void NextTrack() { calls_.emplace_back("next", 0.0); }
+  void PreviousTrack() { calls_.emplace_back("previous", 0.0); }
+  void Seek(base::TimeDelta d) {
+    if (d.is_zero()) {
+      std::abort();
+    }
+    calls_.emplace_back("seek", d.InSecondsF());
+  }
+  void SeekTo(base::TimeDelta d) { calls_.emplace_back("seekTo", d.InSecondsF()); }
+  void EnterPictureInPicture() { ++enter_pip_calls_; }
+  media_session::mojom::MediaSessionInfo::SessionState sync_state_ =
+      media_session::mojom::MediaSessionInfo::SessionState::kInactive;
+  media_session::mojom::MediaPlaybackState sync_playback_ =
+      media_session::mojom::MediaPlaybackState::kPaused;
+  bool sync_controllable_ = true;
+  std::optional<std::vector<media_session::mojom::MediaAudioVideoState>> sync_av_states_;
+  std::vector<media_session::mojom::MediaSessionObserver*> observers_;
+  std::vector<std::pair<std::string, double>> calls_;
+  int enter_pip_calls_ = 0;
+};
+}
 #endif
 ''',
     'ui/base/page_transition_types.h': r'''
@@ -1082,22 +1412,32 @@ class Page {
 #ifndef CONTENT_PUBLIC_BROWSER_RENDER_FRAME_HOST_H_
 #define CONTENT_PUBLIC_BROWSER_RENDER_FRAME_HOST_H_
 #include <string>
+#include <vector>
 #include "base/functional/callback.h"
 #include "content/public/browser/page.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 namespace content {
+class RenderWidgetHost;
 class RenderFrameHost {
  public:
   bool IsRenderFrameLive() const { return live; }
   bool IsActive() const { return true; }
   Page& GetPage() { return page_; }
   const GURL& GetLastCommittedURL() const { return url_; }
+  const url::Origin& GetLastCommittedOrigin() const { return origin_; }
+  RenderFrameHost* GetParentOrOuterDocument() { return nullptr; }
+  RenderWidgetHost* GetRenderWidgetHost() { return nullptr; }
   template <typename Fn>
   void ForEachRenderFrameHost(Fn&& fn) { fn(this); }
-  void ExecuteJavaScriptInIsolatedWorld(const std::u16string&, base::OnceClosure, int) {}
+  void ExecuteJavaScriptInIsolatedWorld(const std::u16string& script, base::OnceClosure, int) {
+    executed_scripts_.push_back(script);
+  }
   bool live = true;
   Page page_;
   GURL url_;
+  url::Origin origin_;
+  std::vector<std::u16string> executed_scripts_;
 };
 }
 #endif
@@ -1156,8 +1496,19 @@ class WebContents {
   RenderFrameHost* GetPrimaryMainFrame() { return &main_frame_; }
   RenderFrameHost* GetFocusedFrame() { return focused_frame_; }
   Visibility GetVisibility() const { return visibility_; }
-  bool WasDiscarded() const { return false; }
+  bool WasDiscarded() const { return discarded_; }
   bool IsFullscreen() const { return false; }
+  bool HasPictureInPictureVideo() const { return pip_video_; }
+  bool HasPictureInPictureDocument() const { return pip_document_; }
+  bool IsLoading() const { return false; }
+  bool ShouldShowLoadingUI() const { return false; }
+  GURL GetVisibleURL() const { return main_frame_.url_; }
+  GURL GetLastCommittedURL() const { return main_frame_.url_; }
+  std::u16string GetTitle() const { return title_; }
+  std::optional<uint32_t> GetThemeColor() const { return std::nullopt; }
+  void UpdateWebContentsVisibility(Visibility v) { visibility_ = v; }
+  void DispatchBeforeUnload(bool) {}
+  void ClosePage() {}
   void ExitFullscreen(bool) {}
   void Stop() {}
   void SetAudioMuted(bool) {}
@@ -1177,6 +1528,10 @@ class WebContents {
   Profile* profile_ = nullptr;
   int tab_id_ = 100;
   Visibility visibility_ = Visibility::HIDDEN;
+  bool discarded_ = false;
+  bool pip_video_ = false;
+  bool pip_document_ = false;
+  std::u16string title_;
   std::string container_;
   bool allow_clone_ = true;
   WebContents* cloned_from_ = nullptr;
@@ -1602,27 +1957,54 @@ inline bool (*g_ardia_extension_install_prompt)(
     'ardia/desktop/ac_desktop_engine_api.h': r'''
 #ifndef ARDIA_DESKTOP_AC_DESKTOP_ENGINE_API_H_
 #define ARDIA_DESKTOP_AC_DESKTOP_ENGINE_API_H_
+#include <cmath>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include "base/values.h"
 namespace ardia::desktop {
 inline std::string SerializeDict(const base::DictValue& dict);
+inline std::string EscapeJsonString(const std::string& s) {
+  std::string out = "\"";
+  for (char c : s) {
+    if (c == '"' || c == '\\') { out.push_back('\\'); out.push_back(c); }
+    else if (c == '\n') out += "\\n";
+    else out.push_back(c);
+  }
+  out.push_back('"');
+  return out;
+}
 inline std::string SerializeVal(const base::Value& v) {
-  if (v.is_string()) return "\"" + v.GetString() + "\"";
+  if (v.is_string()) return EscapeJsonString(v.GetString());
   if (v.is_bool()) return v.GetBool() ? "true" : "false";
   if (v.is_int()) return std::to_string(v.GetInt());
+  if (v.is_double()) {
+    std::ostringstream oss;
+    oss << v.GetDouble();
+    return oss.str();
+  }
   if (v.is_dict()) return SerializeDict(v.GetDict());
   if (v.is_list()) {
     std::string out = "[";
-    for (const auto& item : v.GetList().items_) out += SerializeVal(item) + ",";
+    bool first = true;
+    for (const auto& item : v.GetList().items_) {
+      if (!first) out.push_back(',');
+      first = false;
+      out += SerializeVal(item);
+    }
     return out + "]";
   }
   return "null";
 }
 inline std::string SerializeDict(const base::DictValue& dict) {
   std::string out = "{";
-  for (const auto& [k, v] : dict.entries_) out += "\"" + k + "\":" + SerializeVal(v) + ",";
+  bool first = true;
+  for (const auto& [k, v] : dict.entries_) {
+    if (!first) out.push_back(',');
+    first = false;
+    out += EscapeJsonString(k) + ":" + SerializeVal(v);
+  }
   return out + "}";
 }
 inline std::string SerializeJson(base::ValueView value) {
@@ -1684,9 +2066,17 @@ class DesktopTabObserver {
   bool OnlyShowedOpeningBlank() const { return false; }
   void SendZoom(bool) {}
   void NoteNavigation() { ++note_navigation_calls_; }
+  bool media_session_active() const { return media_active_; }
+  bool media_session_playing() const { return media_active_ && media_playing_; }
+  bool media_session_has_video() const { return media_active_ && media_has_video_; }
+  bool media_session_controllable() const { return media_active_ && media_controllable_; }
   std::string key_;
   std::string profile_name_;
   int note_navigation_calls_ = 0;
+  bool media_active_ = false;
+  bool media_playing_ = false;
+  bool media_has_video_ = false;
+  bool media_controllable_ = false;
 };
 }
 #endif
@@ -1780,6 +2170,8 @@ class DesktopPrivateSessions {
 
 TEST_MAIN = r'''
 #include <cassert>
+#include <cmath>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -1787,6 +2179,7 @@ TEST_MAIN = r'''
 #include "ardia/core/ac_hooks.h"
 #include "ardia/desktop/ac_desktop_engine_ops.h"
 #include "ardia/desktop/ac_desktop_host_core.h"
+#include "ardia/desktop/ac_desktop_media_policy.h"
 #include "ardia/desktop/ac_desktop_tab_calls.h"
 #include "ardia/desktop/ac_desktop_tab_observer.h"
 #include "ardia/desktop/ac_desktop_window_ops.h"
@@ -1804,6 +2197,7 @@ TEST_MAIN = r'''
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "components/autofill/content/browser/content_autofill_client.h"
 #include "components/autofill/content/browser/content_autofill_driver.h"
+#include "content/public/browser/media_session.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "extensions/browser/install_prompt_data.h"
 
@@ -2341,15 +2735,1101 @@ void TestEngineOpsAndInstallPrompt() {
   g_browser_process = nullptr;
 }
 
+void TestDesktopMediaPolicy() {
+  using namespace ardia::desktop_media;
+
+  assert(AllowedArtworkUrl("https://cdn.ardia.test/art.png"));
+  assert(AllowedArtworkUrl("http://cdn.ardia.test/art.png"));
+  assert(AllowedArtworkUrl("data:image/png;base64,AAAA"));
+  assert(!AllowedArtworkUrl(""));
+  assert(!AllowedArtworkUrl("javascript:alert(1)"));
+  assert(!AllowedArtworkUrl("file:///etc/passwd"));
+  assert(!AllowedArtworkUrl("data:text/html,<script>"));
+  assert(!AllowedArtworkUrl("https://" + std::string(kMaxArtworkBytes, 'a')));
+  assert(AllowedArtworkUrl("https://" + std::string(kMaxArtworkBytes - 8, 'a')));
+
+  assert(PickBestArtworkUrl({
+             {"javascript:alert(1)", 999999},
+             {"https://a.test/small.png", 64 * 64},
+             {"https://a.test/big.png", 512 * 512},
+             {"https://a.test/mid.png", 128 * 128},
+         }) == "https://a.test/big.png");
+  assert(PickBestArtworkUrl({
+             {"file:///tmp/a.png", 1000},
+             {"https://a.test/first.png", 0},
+             {"https://a.test/second.png", 0},
+         }) == "https://a.test/first.png");
+  assert(PickBestArtworkUrl({
+             {"https://a.test/unsized.png", 0},
+             {"https://a.test/sized.png", 32 * 32},
+         }) == "https://a.test/sized.png");
+  assert(!PickBestArtworkUrl({{"javascript:x", 100}, {"file:///x", 200}}));
+
+  assert(TruncateUtf8CodePoints(std::string(1050, 'x')).size() == 1024);
+  std::string emojis;
+  for (int i = 0; i < 1030; ++i) emojis += "\xF0\x9F\x8E\xB5";
+  const std::string clipped_emojis = TruncateUtf8CodePoints(emojis);
+  assert(clipped_emojis.size() == 1024 * 4);
+  assert(clipped_emojis.substr(clipped_emojis.size() - 4) == "\xF0\x9F\x8E\xB5");
+  std::string mixed = std::string(1022, 'a') + "\xC3\xA9" + "\xE4\xB8\xAD" + "\xF0\x9F\x8E\xB5";
+  const std::string clipped_mixed = TruncateUtf8CodePoints(mixed);
+  assert(clipped_mixed == std::string(1022, 'a') + "\xC3\xA9" + "\xE4\xB8\xAD");
+  std::string truncated_tail = "hi\xF0\x9F";
+  assert(TruncateUtf8CodePoints(truncated_tail) == "hi");
+
+  assert(MediaSessionActionName(DesktopMediaSessionAction::kPlay) == "play");
+  assert(MediaSessionActionName(DesktopMediaSessionAction::kPause) == "pause");
+  assert(MediaSessionActionName(DesktopMediaSessionAction::kPreviousTrack) == "previoustrack");
+  assert(MediaSessionActionName(DesktopMediaSessionAction::kNextTrack) == "nexttrack");
+  assert(MediaSessionActionName(DesktopMediaSessionAction::kSeekBackward) == "seekbackward");
+  assert(MediaSessionActionName(DesktopMediaSessionAction::kSeekForward) == "seekforward");
+  assert(MediaSessionActionName(DesktopMediaSessionAction::kSkipAd) == "skipad");
+  assert(MediaSessionActionName(DesktopMediaSessionAction::kStop) == "stop");
+  assert(MediaSessionActionName(DesktopMediaSessionAction::kSeekTo) == "seekto");
+  assert(MediaSessionActionName(DesktopMediaSessionAction::kEnterPictureInPicture) == "enterpictureinpicture");
+  assert(MediaSessionActionName(DesktopMediaSessionAction::kExitPictureInPicture) == "exitpictureinpicture");
+  assert(MediaSessionActionName(DesktopMediaSessionAction::kToggleMicrophone) == "togglemicrophone");
+  assert(MediaSessionActionName(DesktopMediaSessionAction::kToggleCamera) == "togglecamera");
+  assert(MediaSessionActionName(DesktopMediaSessionAction::kHangUp) == "hangup");
+  assert(MediaSessionActionName(DesktopMediaSessionAction::kPreviousSlide) == "previousslide");
+  assert(MediaSessionActionName(DesktopMediaSessionAction::kNextSlide) == "nextslide");
+  assert(MediaSessionActionName(DesktopMediaSessionAction::kEnterAutoPictureInPicture) == "enterautopictureinpicture");
+  assert(!MediaSessionActionName(static_cast<DesktopMediaSessionAction>(999)));
+
+  DesktopMediaSessionSample sample;
+  assert(!BuildDesktopNowPlaying(sample));
+  sample.active = true;
+  sample.playing = true;
+  sample.controllable = true;
+  sample.has_video = true;
+  sample.title = "Song";
+  sample.artist = "Artist";
+  sample.album = "Album";
+  sample.artwork = "https://cdn.ardia.test/cover.jpg";
+  sample.position = 12.5;
+  sample.duration = 200.0;
+  sample.playback_rate = 1.5;
+  sample.now_ms = 1700000000000.0;
+  sample.actions = {
+      DesktopMediaSessionAction::kPlay,
+      DesktopMediaSessionAction::kPause,
+      DesktopMediaSessionAction::kPlay,
+      DesktopMediaSessionAction::kNextTrack,
+      static_cast<DesktopMediaSessionAction>(999),
+  };
+  auto built = BuildDesktopNowPlaying(sample);
+  assert(built.has_value());
+  assert(built->title == "Song" && built->artist == "Artist" && built->album == "Album");
+  assert(built->artwork == "https://cdn.ardia.test/cover.jpg");
+  assert(built->playback_state == "playing");
+  assert(built->position == 12.5 && built->duration == 200.0 && built->playback_rate == 1.5);
+  assert(built->timestamp == 1700000000000.0 && built->has_video && built->controllable);
+  assert((built->actions == std::vector<std::string>{"play", "pause", "nexttrack"}));
+
+  DesktopMediaSessionSample clamped = sample;
+  clamped.playing = false;
+  clamped.position = 999.0;
+  clamped.playback_rate = std::numeric_limits<double>::infinity();
+  clamped.artwork = "javascript:bad";
+  auto built_clamped = BuildDesktopNowPlaying(clamped);
+  assert(built_clamped && built_clamped->playback_state == "paused");
+  assert(built_clamped->position == 200.0 && built_clamped->playback_rate == 1.0);
+  assert(!built_clamped->artwork.has_value());
+
+  DesktopMediaSessionSample negative_pos = sample;
+  negative_pos.position = -5.0;
+  negative_pos.duration = 0.0;
+  auto built_neg = BuildDesktopNowPlaying(negative_pos);
+  assert(built_neg && built_neg->position == 0.0 && !built_neg->duration.has_value());
+
+  DesktopMediaSessionSample many = sample;
+  many.actions.clear();
+  for (int i = 0; i < 100; ++i) {
+    many.actions.push_back(static_cast<DesktopMediaSessionAction>(i % 17));
+  }
+  assert(BuildDesktopNowPlaying(many)->actions.size() <= kMaxActions);
+  assert(BuildDesktopNowPlaying(many)->actions.size() == 17);
+
+  assert(SameDesktopNowPlaying(std::nullopt, std::nullopt));
+  assert(!SameDesktopNowPlaying(built, std::nullopt));
+  assert(!SameDesktopNowPlaying(std::nullopt, built));
+  DesktopNowPlaying ticked = *built;
+  ticked.timestamp += 2000.0;
+  ticked.position += 3.0;
+  assert(SameDesktopNowPlaying(built, ticked));
+  DesktopNowPlaying sought = ticked;
+  sought.position = 100.0;
+  assert(!SameDesktopNowPlaying(built, sought));
+  DesktopNowPlaying retitled = *built;
+  retitled.title = "Other";
+  assert(!SameDesktopNowPlaying(built, retitled));
+  DesktopNowPlaying paused_before = *built;
+  paused_before.playback_state = "paused";
+  DesktopNowPlaying paused_later = paused_before;
+  paused_later.timestamp += 5000.0;
+  assert(SameDesktopNowPlaying(paused_before, paused_later));
+
+  assert(ResolveDesktopMediaCommand("play", 0.0, false)->operation == DesktopMediaCommandOp::kResume);
+  assert(ResolveDesktopMediaCommand("pause", std::nullopt, true)->operation == DesktopMediaCommandOp::kSuspend);
+  assert(ResolveDesktopMediaCommand("toggle", std::nullopt, true)->operation == DesktopMediaCommandOp::kSuspend);
+  assert(ResolveDesktopMediaCommand("toggle", std::nullopt, false)->operation == DesktopMediaCommandOp::kResume);
+  assert(ResolveDesktopMediaCommand("next", 0.0, true)->operation == DesktopMediaCommandOp::kNextTrack);
+  assert(ResolveDesktopMediaCommand("previous", 0.0, true)->operation == DesktopMediaCommandOp::kPreviousTrack);
+  assert(ResolveDesktopMediaCommand("stop", 0.0, true)->operation == DesktopMediaCommandOp::kStop);
+  auto seek_by = ResolveDesktopMediaCommand("seekBy", -15.0, true);
+  assert(seek_by && seek_by->operation == DesktopMediaCommandOp::kSeek && seek_by->seconds == -15.0);
+  auto seek_to = ResolveDesktopMediaCommand("seekTo", 42.5, false);
+  assert(seek_to && seek_to->operation == DesktopMediaCommandOp::kSeekTo && seek_to->seconds == 42.5);
+  assert(ResolveDesktopMediaCommand("seekTo", 0.0, false)->seconds == 0.0);
+  auto rate_cmd = ResolveDesktopMediaCommand("rate", 1.5, true);
+  assert(rate_cmd && rate_cmd->operation == DesktopMediaCommandOp::kRate && rate_cmd->seconds == 1.5);
+  auto vol_cmd = ResolveDesktopMediaCommand("volume", 0.5, true);
+  assert(vol_cmd && vol_cmd->operation == DesktopMediaCommandOp::kVolume && vol_cmd->seconds == 0.5);
+  assert(ResolveDesktopMediaCommand("volume", 0.0, true)->seconds == 0.0);
+  assert(ResolveDesktopMediaCommand("volume", 1.0, true)->seconds == 1.0);
+  assert(!ResolveDesktopMediaCommand("volume", -0.01, true));
+  assert(!ResolveDesktopMediaCommand("volume", 1.01, true));
+  assert(!ResolveDesktopMediaCommand("volume", std::nullopt, true));
+  assert(!ResolveDesktopMediaCommand("volume", std::numeric_limits<double>::quiet_NaN(), true));
+  assert(!ResolveDesktopMediaCommand("volume", std::numeric_limits<double>::infinity(), true));
+  assert(!ResolveDesktopMediaCommand("seekTo", -1.0, true));
+  assert(!ResolveDesktopMediaCommand("seekTo", std::nullopt, true));
+  assert(!ResolveDesktopMediaCommand("seekBy", 0.0, true));
+  assert(!ResolveDesktopMediaCommand("seekBy", 1e-9, true));
+  assert(!ResolveDesktopMediaCommand("seekBy", -1e-9, true));
+  assert(!ResolveDesktopMediaCommand("seekBy", std::nullopt, true));
+  assert(!ResolveDesktopMediaCommand("seekBy", std::numeric_limits<double>::quiet_NaN(), true));
+  assert(!ResolveDesktopMediaCommand("seekBy", std::numeric_limits<double>::infinity(), true));
+  assert(!ResolveDesktopMediaCommand("seekBy", 1e12, true));
+  assert(!ResolveDesktopMediaCommand("seekTo", 1e12, true));
+  assert(!ResolveDesktopMediaCommand("play", std::numeric_limits<double>::quiet_NaN(), true));
+  assert(!ResolveDesktopMediaCommand("rate", 0.0, true));
+  assert(!ResolveDesktopMediaCommand("rate", 17.0, true));
+  assert(!ResolveDesktopMediaCommand("rate", std::numeric_limits<double>::quiet_NaN(), true));
+  assert(!ResolveDesktopMediaCommand("unknown", 0.0, true));
+}
+
+void TestEnterPipAndMediaCommands() {
+  Profile profile("/profiles/Default", false);
+  content::WebContents tab(&profile, 50);
+  tab.main_frame_.url_ = GURL("https://watch.ardia.test/video");
+  DesktopTabObserver obs;
+  obs.key_ = "t50";
+  DesktopTabObserver::All()[&tab] = &obs;
+  content::MediaSession session;
+  content::MediaSession::Sessions()[&tab] = &session;
+  DesktopTabCallHooks hooks;
+
+  {
+    PictureInPictureWindowManager::GetInstance()->active_ = nullptr;
+    tab.pip_video_ = true;
+    base::Value out;
+    DesktopTabCallReply r = base::BindOnce([&](base::Value v) { out = std::move(v); });
+    assert(DispatchDesktopTabOp(&tab, "enterPip", base::DictValue(), r, hooks));
+    assert(*out.GetDict().FindString("route") == "session");
+    assert(out.GetDict().FindBool("opened") == true);
+    assert(session.enter_pip_calls_ == 0);
+    tab.pip_video_ = false;
+
+    tab.pip_document_ = true;
+    DesktopTabCallReply r_doc = base::BindOnce([&](base::Value v) { out = std::move(v); });
+    assert(DispatchDesktopTabOp(&tab, "enterPip", base::DictValue(), r_doc, hooks));
+    assert(*out.GetDict().FindString("route") == "session");
+    assert(out.GetDict().FindBool("opened") == true);
+    tab.pip_document_ = false;
+
+    PictureInPictureWindowManager::GetInstance()->active_ = &tab;
+    DesktopTabCallReply r_mgr = base::BindOnce([&](base::Value v) { out = std::move(v); });
+    assert(DispatchDesktopTabOp(&tab, "enterPip", base::DictValue(), r_mgr, hooks));
+    assert(*out.GetDict().FindString("route") == "session");
+    assert(out.GetDict().FindBool("opened") == true);
+    PictureInPictureWindowManager::GetInstance()->active_ = nullptr;
+
+    session.sync_state_ = media_session::mojom::MediaSessionInfo::SessionState::kActive;
+    session.sync_av_states_ = {media_session::mojom::MediaAudioVideoState::kAudioOnly};
+    DesktopTabCallReply r_audio = base::BindOnce([&](base::Value v) { out = std::move(v); });
+    assert(DispatchDesktopTabOp(&tab, "enterPip", base::DictValue(), r_audio, hooks));
+    assert(*out.GetDict().FindString("route") == "none");
+    assert(out.GetDict().FindBool("opened") == false);
+    assert(session.enter_pip_calls_ == 0);
+
+    session.sync_av_states_ = {media_session::mojom::MediaAudioVideoState::kAudioVideo};
+    DesktopTabCallReply r_video = base::BindOnce([&](base::Value v) { out = std::move(v); });
+    assert(DispatchDesktopTabOp(&tab, "enterPip", base::DictValue(), r_video, hooks));
+    assert(*out.GetDict().FindString("route") == "session");
+    assert(out.GetDict().FindBool("opened") == false);
+    assert(session.enter_pip_calls_ == 1);
+
+    session.sync_state_ = media_session::mojom::MediaSessionInfo::SessionState::kInactive;
+    DesktopTabCallReply r_inactive = base::BindOnce([&](base::Value v) { out = std::move(v); });
+    assert(DispatchDesktopTabOp(&tab, "enterPip", base::DictValue(), r_inactive, hooks));
+    assert(*out.GetDict().FindString("route") == "none");
+    assert(out.GetDict().FindBool("opened") == false);
+    assert(session.enter_pip_calls_ == 1);
+  }
+
+  {
+    obs.media_active_ = true;
+    obs.media_playing_ = true;
+    session.sync_state_ = media_session::mojom::MediaSessionInfo::SessionState::kActive;
+    session.sync_playback_ = media_session::mojom::MediaPlaybackState::kPlaying;
+    session.calls_.clear();
+    tab.main_frame_.executed_scripts_.clear();
+
+    RunDesktopMediaCommand(&tab, "toggle", 0.0);
+    RunDesktopMediaCommand(&tab, "toggle", 0.0);
+    RunDesktopMediaCommand(&tab, "play", 0.0);
+    RunDesktopMediaCommand(&tab, "pause", 0.0);
+    RunDesktopMediaCommand(&tab, "next", 0.0);
+    RunDesktopMediaCommand(&tab, "previous", 0.0);
+    RunDesktopMediaCommand(&tab, "seekBy", -15.0);
+    RunDesktopMediaCommand(&tab, "seekTo", 30.5);
+    RunDesktopMediaCommand(&tab, "seekTo", -5.0);
+    RunDesktopMediaCommand(&tab, "seekBy", 0.0);
+    RunDesktopMediaCommand(&tab, "seekBy", 1e-9);
+    RunDesktopMediaCommand(&tab, "seekBy", std::numeric_limits<double>::quiet_NaN());
+
+    assert(tab.main_frame_.executed_scripts_.empty());
+    assert(session.calls_.size() == 8);
+    assert(session.calls_[0].first == "suspend");
+    assert(session.calls_[1].first == "resume");
+    assert(session.calls_[2].first == "resume");
+    assert(session.calls_[3].first == "suspend");
+    assert(session.calls_[4].first == "next");
+    assert(session.calls_[5].first == "previous");
+    assert(session.calls_[6].first == "seek" && session.calls_[6].second == -15.0);
+    assert(session.calls_[7].first == "seekTo" && session.calls_[7].second == 30.5);
+
+    RunDesktopMediaCommand(&tab, "rate", 1.5);
+    assert(tab.main_frame_.executed_scripts_.size() == 1);
+    assert(session.calls_.size() == 8);
+
+    RunDesktopMediaCommand(&tab, "rate", 0.0);
+    assert(tab.main_frame_.executed_scripts_.size() == 1);
+
+    assert(!TryHandleDesktopMediaCommand(&tab, "volume", 0.4));
+    assert(TryHandleDesktopMediaCommand(&tab, "volume", 1.5));
+    RunDesktopMediaCommand(&tab, "volume", 0.4);
+    assert(tab.main_frame_.executed_scripts_.size() == 2);
+    assert(session.calls_.size() == 8);
+    RunDesktopMediaCommand(&tab, "volume", -0.1);
+    assert(tab.main_frame_.executed_scripts_.size() == 2);
+
+    RunDesktopMediaCommand(&tab, "stop", 0.0);
+    assert(session.calls_.size() == 9 && session.calls_[8].first == "stop");
+    assert(obs.media_active_ == true);
+    tab.main_frame_.executed_scripts_.clear();
+    RunDesktopMediaCommand(&tab, "stop", 0.0);
+    assert(session.calls_.size() == 9);
+    assert(tab.main_frame_.executed_scripts_.size() == 1);
+
+    session.sync_state_ = media_session::mojom::MediaSessionInfo::SessionState::kInactive;
+    session.calls_.clear();
+    tab.main_frame_.executed_scripts_.clear();
+    RunDesktopMediaCommand(&tab, "play", 0.0);
+    RunDesktopMediaCommand(&tab, "seekBy", 15.0);
+    RunDesktopMediaCommand(&tab, "next", 0.0);
+    RunDesktopMediaCommand(&tab, "previous", 0.0);
+    assert(session.calls_.empty());
+    assert(tab.main_frame_.executed_scripts_.size() == 2);
+  }
+
+  content::MediaSession::Sessions().clear();
+  DesktopTabObserver::All().clear();
+}
+
 }
 
 int main() {
   TestWindowOps();
   TestTabOps();
   TestEngineOpsAndInstallPrompt();
+  TestDesktopMediaPolicy();
+  TestEnterPipAndMediaCommands();
   return 0;
 }
 '''
+
+
+OBSERVER_EXTRA_STUBS = {
+    'ardia/core/ac_host_visibility.h': r'''
+#ifndef ARDIA_CORE_AC_HOST_VISIBILITY_H_
+#define ARDIA_CORE_AC_HOST_VISIBILITY_H_
+#include <optional>
+namespace content { class WebContents; }
+namespace ardiacore {
+inline std::optional<bool> ShownByHost(content::WebContents*) { return std::nullopt; }
+}
+#endif
+''',
+    'ardia/desktop/ac_desktop_tab_calls.h': r'''
+#ifndef ARDIA_DESKTOP_AC_DESKTOP_TAB_CALLS_H_
+#define ARDIA_DESKTOP_AC_DESKTOP_TAB_CALLS_H_
+namespace content { class WebContents; }
+namespace ardia::desktop {
+inline void TrackDesktopAutofillFocus(content::WebContents*) {}
+}
+#endif
+''',
+    'base/callback_list.h': r'''
+#ifndef BASE_CALLBACK_LIST_H_
+#define BASE_CALLBACK_LIST_H_
+namespace base {
+class CallbackListSubscription {
+ public:
+  explicit operator bool() const { return false; }
+};
+}
+#endif
+''',
+    'base/process/kill.h': r'''
+#ifndef BASE_PROCESS_KILL_H_
+#define BASE_PROCESS_KILL_H_
+namespace base {
+enum TerminationStatus {
+  TERMINATION_STATUS_NORMAL_TERMINATION,
+  TERMINATION_STATUS_ABNORMAL_TERMINATION,
+  TERMINATION_STATUS_PROCESS_CRASHED,
+  TERMINATION_STATUS_STILL_RUNNING,
+};
+}
+#endif
+''',
+    'base/strings/stringprintf.h': r'''
+#ifndef BASE_STRINGS_STRINGPRINTF_H_
+#define BASE_STRINGS_STRINGPRINTF_H_
+#include <cstdio>
+#include <string>
+namespace base {
+template <typename... Args>
+inline std::string StringPrintf(const char* fmt, Args... args) {
+  char buf[128];
+  std::snprintf(buf, sizeof(buf), fmt, args...);
+  return std::string(buf);
+}
+}
+#endif
+''',
+    'chrome/browser/ardia/ac_load_signals.h': r'''
+#ifndef CHROME_BROWSER_ARDIA_AC_LOAD_SIGNALS_H_
+#define CHROME_BROWSER_ARDIA_AC_LOAD_SIGNALS_H_
+#include <optional>
+namespace ardia {
+class LoadSignals {
+ public:
+  struct ProgressStep {
+    std::optional<double> progress;
+    bool progress_before_loading = false;
+    bool loading_changed = false;
+  };
+  bool shows_loading_ui() const { return false; }
+  void NoteLoadingUi(bool) {}
+  bool NoteHistory(bool, bool) { return false; }
+  ProgressStep NoteProgressTick(double, bool) { return {}; }
+};
+}
+#endif
+''',
+    'chrome/browser/ardia/ac_tab_info_shared.h': r'''
+#ifndef AC_TAB_INFO_SHARED_H_
+#define AC_TAB_INFO_SHARED_H_
+#include <string>
+#include "base/values.h"
+#include "url/gurl.h"
+namespace content { class WebContents; }
+namespace ardia {
+inline base::DictValue SecurityInfoFor(content::WebContents*) { return base::DictValue(); }
+inline base::DictValue MediaStateFor(content::WebContents*) { return base::DictValue(); }
+inline std::string OriginOf(const GURL&) { return {}; }
+}
+#endif
+''',
+    'chrome/browser/ui/recently_audible_helper.h': r'''
+#ifndef CHROME_BROWSER_UI_RECENTLY_AUDIBLE_HELPER_H_
+#define CHROME_BROWSER_UI_RECENTLY_AUDIBLE_HELPER_H_
+#include "base/callback_list.h"
+#include "base/functional/callback.h"
+namespace content { class WebContents; }
+class RecentlyAudibleHelper {
+ public:
+  static RecentlyAudibleHelper* FromWebContents(content::WebContents*) { return nullptr; }
+  base::CallbackListSubscription RegisterRecentlyAudibleChangedCallback(base::RepeatingCallback<void(bool)>) {
+    return {};
+  }
+};
+#endif
+''',
+    'components/blocked_content/url_list_manager.h': r'''
+#ifndef COMPONENTS_BLOCKED_CONTENT_URL_LIST_MANAGER_H_
+#define COMPONENTS_BLOCKED_CONTENT_URL_LIST_MANAGER_H_
+#include <cstdint>
+#include "url/gurl.h"
+namespace blocked_content {
+class UrlListManager {
+ public:
+  class Observer {
+   public:
+    virtual ~Observer() = default;
+    virtual void BlockedUrlAdded(int32_t, const GURL&) {}
+  };
+  void AddObserver(Observer*) {}
+  void RemoveObserver(Observer*) {}
+};
+}
+#endif
+''',
+    'components/blocked_content/popup_blocker_tab_helper.h': r'''
+#ifndef COMPONENTS_BLOCKED_CONTENT_POPUP_BLOCKER_TAB_HELPER_H_
+#define COMPONENTS_BLOCKED_CONTENT_POPUP_BLOCKER_TAB_HELPER_H_
+#include <map>
+#include "components/blocked_content/url_list_manager.h"
+namespace content { class WebContents; }
+namespace blocked_content {
+class PopupBlockerTabHelper {
+ public:
+  static PopupBlockerTabHelper* FromWebContents(content::WebContents*) { return nullptr; }
+  UrlListManager* manager() { return &manager_; }
+  const std::map<int32_t, int>& GetBlockedPopupRequests() const { return blocked_; }
+  UrlListManager manager_;
+  std::map<int32_t, int> blocked_;
+};
+}
+#endif
+''',
+    'components/favicon/core/favicon_driver_observer.h': r'''
+#ifndef COMPONENTS_FAVICON_CORE_FAVICON_DRIVER_OBSERVER_H_
+#define COMPONENTS_FAVICON_CORE_FAVICON_DRIVER_OBSERVER_H_
+#include "url/gurl.h"
+namespace gfx { class Image; }
+namespace favicon {
+class FaviconDriver;
+class FaviconDriverObserver {
+ public:
+  enum NotificationIconType { NON_TOUCH_16_DIP };
+  virtual ~FaviconDriverObserver() = default;
+  virtual void OnFaviconUpdated(FaviconDriver*, NotificationIconType, const GURL&, bool, const gfx::Image&) {}
+};
+class FaviconDriver {
+ public:
+  void AddObserver(FaviconDriverObserver*) {}
+  void RemoveObserver(FaviconDriverObserver*) {}
+};
+}
+#endif
+''',
+    'components/favicon/content/content_favicon_driver.h': r'''
+#ifndef COMPONENTS_FAVICON_CONTENT_CONTENT_FAVICON_DRIVER_H_
+#define COMPONENTS_FAVICON_CONTENT_CONTENT_FAVICON_DRIVER_H_
+#include "components/favicon/core/favicon_driver_observer.h"
+namespace content { class WebContents; }
+namespace favicon {
+class ContentFaviconDriver : public FaviconDriver {
+ public:
+  static ContentFaviconDriver* FromWebContents(content::WebContents*) { return nullptr; }
+};
+}
+#endif
+''',
+    'components/find_in_page/find_notification_details.h': r'''
+#ifndef COMPONENTS_FIND_IN_PAGE_FIND_NOTIFICATION_DETAILS_H_
+#define COMPONENTS_FIND_IN_PAGE_FIND_NOTIFICATION_DETAILS_H_
+namespace find_in_page {
+struct FindNotificationDetails {
+  int number_of_matches() const { return 0; }
+  int active_match_ordinal() const { return 0; }
+  bool final_update() const { return true; }
+};
+}
+#endif
+''',
+    'components/find_in_page/find_result_observer.h': r'''
+#ifndef COMPONENTS_FIND_IN_PAGE_FIND_RESULT_OBSERVER_H_
+#define COMPONENTS_FIND_IN_PAGE_FIND_RESULT_OBSERVER_H_
+namespace content { class WebContents; }
+namespace find_in_page {
+class FindTabHelper;
+class FindResultObserver {
+ public:
+  virtual ~FindResultObserver() = default;
+  virtual void OnFindResultAvailable(content::WebContents*) {}
+  virtual void OnFindTabHelperDestroyed(FindTabHelper*) {}
+};
+}
+#endif
+''',
+    'components/find_in_page/find_tab_helper.h': r'''
+#ifndef COMPONENTS_FIND_IN_PAGE_FIND_TAB_HELPER_H_
+#define COMPONENTS_FIND_IN_PAGE_FIND_TAB_HELPER_H_
+#include "components/find_in_page/find_notification_details.h"
+#include "components/find_in_page/find_result_observer.h"
+namespace content { class WebContents; }
+namespace find_in_page {
+class FindTabHelper {
+ public:
+  static FindTabHelper* FromWebContents(content::WebContents*) { return nullptr; }
+  void AddObserver(FindResultObserver*) {}
+  void RemoveObserver(FindResultObserver*) {}
+  const FindNotificationDetails& find_result() const { return details_; }
+  FindNotificationDetails details_;
+};
+}
+#endif
+''',
+    'components/sessions/content/session_tab_helper.h': r'''
+#ifndef COMPONENTS_SESSIONS_CONTENT_SESSION_TAB_HELPER_H_
+#define COMPONENTS_SESSIONS_CONTENT_SESSION_TAB_HELPER_H_
+#include "components/sessions/core/session_id.h"
+#include "content/public/browser/web_contents.h"
+namespace sessions {
+struct SessionTabHelper {
+  static SessionID IdForTab(content::WebContents* wc) { return SessionID(wc ? wc->tab_id_ : -1); }
+};
+}
+#endif
+''',
+    'components/zoom/zoom_controller.h': r'''
+#ifndef COMPONENTS_ZOOM_ZOOM_CONTROLLER_H_
+#define COMPONENTS_ZOOM_ZOOM_CONTROLLER_H_
+namespace content { class WebContents; }
+namespace zoom {
+class ZoomObserver;
+class ZoomController {
+ public:
+  struct ZoomChangedEventData {
+    content::WebContents* web_contents = nullptr;
+  };
+  static ZoomController* FromWebContents(content::WebContents*) { return nullptr; }
+  static double GetZoomLevelForWebContents(content::WebContents*) { return 0.0; }
+  void AddObserver(ZoomObserver*) {}
+  void RemoveObserver(ZoomObserver*) {}
+};
+}
+#endif
+''',
+    'components/zoom/zoom_observer.h': r'''
+#ifndef COMPONENTS_ZOOM_ZOOM_OBSERVER_H_
+#define COMPONENTS_ZOOM_ZOOM_OBSERVER_H_
+#include "components/zoom/zoom_controller.h"
+namespace zoom {
+class ZoomObserver {
+ public:
+  virtual ~ZoomObserver() = default;
+  virtual void OnZoomChanged(const ZoomController::ZoomChangedEventData&) {}
+  virtual void OnZoomControllerDestroyed(ZoomController*) {}
+};
+}
+#endif
+''',
+    'content/public/browser/navigation_entry.h': r'''
+#ifndef CONTENT_PUBLIC_BROWSER_NAVIGATION_ENTRY_H_
+#define CONTENT_PUBLIC_BROWSER_NAVIGATION_ENTRY_H_
+#include "url/gurl.h"
+namespace content {
+class NavigationEntry {
+ public:
+  explicit NavigationEntry(GURL u = {}) : url(std::move(u)) {}
+  bool IsInitialEntry() const { return false; }
+  int GetUniqueID() const { return 1; }
+  const GURL& GetURL() const { return url; }
+  GURL url;
+};
+}
+#endif
+''',
+    'content/public/browser/navigation_controller.h': r'''
+#ifndef CONTENT_PUBLIC_BROWSER_NAVIGATION_CONTROLLER_H_
+#define CONTENT_PUBLIC_BROWSER_NAVIGATION_CONTROLLER_H_
+#include <memory>
+#include <vector>
+#include "content/public/browser/navigation_entry.h"
+#include "ui/base/page_transition_types.h"
+#include "url/gurl.h"
+namespace content {
+enum class RestoreType { kRestored };
+enum class ReloadType { NORMAL, BYPASSING_CACHE };
+class NavigationController {
+ public:
+  int GetEntryCount() const { return 0; }
+  NavigationEntry* GetLastCommittedEntry() const { return nullptr; }
+  bool CanGoBack() const { return false; }
+  bool CanGoForward() const { return false; }
+};
+}
+#endif
+''',
+    'content/public/browser/navigation_handle.h': r'''
+#ifndef CONTENT_PUBLIC_BROWSER_NAVIGATION_HANDLE_H_
+#define CONTENT_PUBLIC_BROWSER_NAVIGATION_HANDLE_H_
+#include <cstdint>
+#include "net/base/net_errors.h"
+#include "net/http/http_response_headers.h"
+#include "url/gurl.h"
+namespace content {
+class NavigationEntry;
+class NavigationHandle {
+ public:
+  bool IsInPrimaryMainFrame() const { return true; }
+  bool HasCommitted() const { return false; }
+  bool IsSameDocument() const { return false; }
+  bool IsDownload() const { return false; }
+  bool IsErrorPage() const { return false; }
+  int64_t GetNavigationId() const { return 0; }
+  NavigationEntry* GetNavigationEntry() const { return nullptr; }
+  const GURL& GetURL() const { return url_; }
+  const net::HttpResponseHeaders* GetResponseHeaders() const { return nullptr; }
+  net::Error GetNetErrorCode() const { return net::OK; }
+  GURL url_;
+};
+}
+#endif
+''',
+    'content/public/browser/render_process_host.h': r'''
+#ifndef CONTENT_PUBLIC_BROWSER_RENDER_PROCESS_HOST_H_
+#define CONTENT_PUBLIC_BROWSER_RENDER_PROCESS_HOST_H_
+namespace content {
+class RenderProcessHost {
+ public:
+  int GetDeprecatedID() const { return 1; }
+  bool IsInitializedAndNotDead() const { return true; }
+  void Shutdown(int) {}
+};
+}
+#endif
+''',
+    'content/public/browser/render_widget_host.h': r'''
+#ifndef CONTENT_PUBLIC_BROWSER_RENDER_WIDGET_HOST_H_
+#define CONTENT_PUBLIC_BROWSER_RENDER_WIDGET_HOST_H_
+#include "content/public/browser/render_process_host.h"
+#include "third_party/blink/public/common/input/web_input_event.h"
+#include "third_party/blink/public/mojom/input/input_event_result.mojom-shared.h"
+namespace content {
+class RenderWidgetHostObserver;
+class RenderWidgetHost {
+ public:
+  class InputEventObserver {
+   public:
+    virtual ~InputEventObserver() = default;
+    virtual void OnInputEventAck(const RenderWidgetHost&, blink::mojom::InputEventResultSource,
+                                 blink::mojom::InputEventResultState, const blink::WebInputEvent&) {}
+  };
+  static RenderWidgetHost* FromID(int, int) { return nullptr; }
+  RenderProcessHost* GetProcess() { return &proc_; }
+  int GetRoutingID() const { return 1; }
+  void AddInputEventObserver(InputEventObserver*) {}
+  void RemoveInputEventObserver(InputEventObserver*) {}
+  void AddObserver(RenderWidgetHostObserver*) {}
+  void RemoveObserver(RenderWidgetHostObserver*) {}
+  RenderProcessHost proc_;
+};
+}
+#endif
+''',
+    'content/public/browser/render_widget_host_observer.h': r'''
+#ifndef CONTENT_PUBLIC_BROWSER_RENDER_WIDGET_HOST_OBSERVER_H_
+#define CONTENT_PUBLIC_BROWSER_RENDER_WIDGET_HOST_OBSERVER_H_
+namespace content {
+class RenderWidgetHost;
+class RenderWidgetHostObserver {
+ public:
+  virtual ~RenderWidgetHostObserver() = default;
+  virtual void RenderWidgetHostDestroyed(RenderWidgetHost*) {}
+};
+}
+#endif
+''',
+    'content/public/browser/weak_document_ptr.h': r'''
+#ifndef CONTENT_PUBLIC_BROWSER_WEAK_DOCUMENT_PTR_H_
+#define CONTENT_PUBLIC_BROWSER_WEAK_DOCUMENT_PTR_H_
+namespace content {
+class RenderFrameHost;
+class WeakDocumentPtr {
+ public:
+  RenderFrameHost* AsRenderFrameHostIfValid() const { return nullptr; }
+};
+}
+#endif
+''',
+    'content/public/browser/web_contents_observer.h': r'''
+#ifndef CONTENT_PUBLIC_BROWSER_WEB_CONTENTS_OBSERVER_H_
+#define CONTENT_PUBLIC_BROWSER_WEB_CONTENTS_OBSERVER_H_
+#include <algorithm>
+#include "base/process/kill.h"
+#include "content/public/browser/visibility.h"
+#include "content/public/browser/web_contents.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
+namespace content {
+class MediaSession;
+class NavigationEntry;
+class NavigationHandle;
+struct PrunedDetails {};
+struct Referrer {};
+class RenderFrameHost;
+class RenderWidgetHost;
+class WebContentsObserver {
+ public:
+  explicit WebContentsObserver(WebContents* wc) : wc_(wc) { if (wc_) wc_->AddObserver(this); }
+  virtual ~WebContentsObserver() { if (wc_) wc_->RemoveObserver(this); }
+  virtual void OnVisibilityChanged(Visibility) {}
+  virtual void DidStartNavigation(NavigationHandle*) {}
+  virtual void DidFinishNavigation(NavigationHandle*) {}
+  virtual void DidOpenRequestedURL(WebContents*, RenderFrameHost*, const GURL&, const Referrer&,
+                                   WindowOpenDisposition, ui::PageTransition, bool, bool) {}
+  virtual void DidStartLoading() {}
+  virtual void DidStopLoading() {}
+  virtual void LoadProgressChanged(double) {}
+  virtual void TitleWasSet(NavigationEntry*) {}
+  virtual void DidChangeThemeColor() {}
+  virtual void DidChangeVisibleSecurityState() {}
+  virtual void NavigationListPruned(const PrunedDetails&) {}
+  virtual void NavigationEntriesDeleted() {}
+  virtual void OnAudioStateChanged(bool) {}
+  virtual void DidUpdateAudioMutingState(bool) {}
+  virtual void MediaPictureInPictureChanged(bool) {}
+  virtual void MediaSessionCreated(MediaSession*) {}
+  virtual void OnWebContentsFocused(RenderWidgetHost*) {}
+  virtual void PrimaryMainFrameRenderProcessGone(base::TerminationStatus) {}
+  virtual void WasDiscarded() {}
+  virtual void OnPageScaleFactorChanged(float) {}
+  virtual void DidToggleFullscreenModeForTab(bool, bool) {}
+  virtual void WebContentsDestroyed() {}
+  virtual void BeforeUnloadFired(bool) {}
+  virtual void RenderFrameCreated(RenderFrameHost*) {}
+  virtual void RenderFrameHostChanged(RenderFrameHost*, RenderFrameHost*) {}
+  WebContents* web_contents() const { return wc_; }
+  void ClearWebContents() { wc_ = nullptr; }
+ private:
+  WebContents* wc_ = nullptr;
+};
+inline void WebContents::RemoveObserver(WebContentsObserver* o) {
+  observers_.erase(std::remove(observers_.begin(), observers_.end(), o), observers_.end());
+}
+}
+#endif
+''',
+    'content/public/common/result_codes.h': '#pragma once\nnamespace content { constexpr int RESULT_CODE_HUNG = 1; }\n',
+    'net/base/net_errors.h': r'''
+#ifndef NET_BASE_NET_ERRORS_H_
+#define NET_BASE_NET_ERRORS_H_
+#include <string>
+namespace net {
+enum Error { OK = 0 };
+inline std::string ErrorToShortString(Error) { return "OK"; }
+}
+#endif
+''',
+    'net/http/http_response_headers.h': r'''
+#ifndef NET_HTTP_HTTP_RESPONSE_HEADERS_H_
+#define NET_HTTP_HTTP_RESPONSE_HEADERS_H_
+namespace net {
+class HttpResponseHeaders {
+ public:
+  int response_code() const { return 200; }
+};
+}
+#endif
+''',
+    'third_party/blink/public/common/input/web_input_event.h': r'''
+#ifndef THIRD_PARTY_BLINK_PUBLIC_COMMON_INPUT_WEB_INPUT_EVENT_H_
+#define THIRD_PARTY_BLINK_PUBLIC_COMMON_INPUT_WEB_INPUT_EVENT_H_
+namespace blink {
+class WebInputEvent {
+ public:
+  enum class Type { kRawKeyDown };
+  static constexpr int kKeyModifiers = 1;
+  Type GetType() const { return Type::kRawKeyDown; }
+  int GetModifiers() const { return 0; }
+};
+}
+#endif
+''',
+    'third_party/blink/public/common/input/web_keyboard_event.h': r'''
+#ifndef THIRD_PARTY_BLINK_PUBLIC_COMMON_INPUT_WEB_KEYBOARD_EVENT_H_
+#define THIRD_PARTY_BLINK_PUBLIC_COMMON_INPUT_WEB_KEYBOARD_EVENT_H_
+#include "third_party/blink/public/common/input/web_input_event.h"
+namespace blink {
+class WebKeyboardEvent : public WebInputEvent {
+ public:
+  int windows_key_code = 0;
+};
+}
+#endif
+''',
+    'third_party/blink/public/common/page/page_zoom.h': r'''
+#ifndef THIRD_PARTY_BLINK_PUBLIC_COMMON_PAGE_PAGE_ZOOM_H_
+#define THIRD_PARTY_BLINK_PUBLIC_COMMON_PAGE_PAGE_ZOOM_H_
+namespace blink {
+inline double ZoomLevelToZoomFactor(double z) { return 1.0 + z; }
+inline double ZoomFactorToZoomLevel(double f) { return f; }
+}
+#endif
+''',
+    'third_party/blink/public/mojom/input/input_event_result.mojom-shared.h': r'''
+#ifndef THIRD_PARTY_BLINK_PUBLIC_MOJOM_INPUT_INPUT_EVENT_RESULT_MOJOM_SHARED_H_
+#define THIRD_PARTY_BLINK_PUBLIC_MOJOM_INPUT_INPUT_EVENT_RESULT_MOJOM_SHARED_H_
+namespace blink::mojom {
+enum class InputEventResultSource { kUnknown };
+enum class InputEventResultState { kNotConsumed, kNoConsumerExists, kConsumed };
+}
+#endif
+''',
+    'third_party/skia/include/core/SkColor.h': r'''
+#ifndef THIRD_PARTY_SKIA_INCLUDE_CORE_SKCOLOR_H_
+#define THIRD_PARTY_SKIA_INCLUDE_CORE_SKCOLOR_H_
+#include <cstdint>
+using SkColor = uint32_t;
+inline int SkColorGetR(SkColor c) { return (c >> 16) & 0xFF; }
+inline int SkColorGetG(SkColor c) { return (c >> 8) & 0xFF; }
+inline int SkColorGetB(SkColor c) { return c & 0xFF; }
+#endif
+''',
+    'ui/base/window_open_disposition.h': '#pragma once\nenum class WindowOpenDisposition { NEW_FOREGROUND_TAB };\n',
+    'ui/events/keycodes/keyboard_codes.h': '#pragma once\nnamespace ui { constexpr int VKEY_ESCAPE = 0x1B; }\n',
+}
+
+OBSERVER_TEST_MAIN = r'''
+#include <cassert>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "ardia/desktop/ac_desktop_tab_observer.h"
+#include "base/functional/bind.h"
+#include "base/time/time.h"
+#include "content/public/browser/media_session.h"
+#include "content/public/browser/web_contents.h"
+
+namespace content {
+WebContents::~WebContents() {
+  auto list = observers_;
+  observers_.clear();
+  for (auto* o : list) {
+    o->WebContentsDestroyed();
+    o->ClearWebContents();
+  }
+}
+}
+
+namespace {
+
+using namespace ardia::desktop;
+using media_session::mojom::MediaAudioVideoState;
+using media_session::mojom::MediaPlaybackState;
+using media_session::mojom::MediaSessionAction;
+using media_session::mojom::MediaSessionImageType;
+using media_session::mojom::MediaSessionInfo;
+
+struct SentEvent {
+  std::string topic;
+  base::DictValue payload;
+};
+
+media_session::mojom::MediaSessionInfoPtr MakeInfo(
+    MediaSessionInfo::SessionState state,
+    MediaPlaybackState playback,
+    bool controllable,
+    std::vector<MediaAudioVideoState> av_states) {
+  auto info = std::make_unique<MediaSessionInfo>();
+  info->state = state;
+  info->playback_state = playback;
+  info->is_controllable = controllable;
+  info->audio_video_states = std::move(av_states);
+  return info;
+}
+
+void TestDesktopTabObserverMediaSession() {
+  std::vector<SentEvent> sent;
+  auto make_delegate = [&]() {
+    DesktopTabObserverDelegate d;
+    d.send = base::BindRepeating([&](std::string_view topic, base::DictValue payload) {
+      sent.push_back({std::string(topic), std::move(payload)});
+    });
+    return d;
+  };
+
+  auto wc = std::make_unique<content::WebContents>(nullptr, 1);
+  wc->main_frame_.url_ = GURL("https://watch.ardia.test/v/1");
+  wc->main_frame_.origin_ = url::Origin("https://watch.ardia.test");
+
+  DesktopTabObserver* obs = DesktopTabObserver::Attach(wc.get(), "t1", make_delegate());
+  assert(obs != nullptr);
+  assert(!obs->media_session_active());
+  assert(!obs->media_session_playing());
+  assert(!obs->media_session_has_video());
+  assert(!obs->media_session_controllable());
+
+  content::MediaSession session;
+  content::MediaSession::Sessions()[wc.get()] = &session;
+  obs->MediaSessionCreated(&session);
+  assert(session.observers_.size() == 1);
+  assert(session.observers_[0] == obs);
+
+  obs->MediaSessionInfoChanged(MakeInfo(
+      MediaSessionInfo::SessionState::kInactive,
+      MediaPlaybackState::kPaused, false, {}));
+  assert(sent.empty());
+
+  base::g_test_now_ms = 1700000000000.0;
+  base::g_test_ticks_s = 100.0;
+  obs->MediaSessionInfoChanged(MakeInfo(
+      MediaSessionInfo::SessionState::kActive,
+      MediaPlaybackState::kPlaying, true, {MediaAudioVideoState::kAudioVideo}));
+  assert(obs->media_session_active());
+  assert(obs->media_session_playing());
+  assert(obs->media_session_has_video());
+  assert(obs->media_session_controllable());
+  assert(sent.size() == 1);
+  assert(sent[0].topic == "bridge");
+  assert(*sent[0].payload.FindString("event") == "pageMessage");
+  assert(*sent[0].payload.FindString("key") == "t1");
+  assert(*sent[0].payload.FindString("kind") == "nowPlaying");
+  assert(*sent[0].payload.FindString("frame") == "");
+  assert(sent[0].payload.FindBool("main") == true);
+  assert(*sent[0].payload.FindString("origin") == "https://watch.ardia.test");
+  const std::string& first_json = *sent[0].payload.FindString("json");
+  assert(first_json.find("\"playbackState\":\"playing\"") != std::string::npos);
+  assert(first_json.find("\"hasVideo\":true") != std::string::npos);
+  assert(first_json.find("\"controllable\":true") != std::string::npos);
+
+  obs->MediaSessionInfoChanged(MakeInfo(
+      MediaSessionInfo::SessionState::kActive,
+      MediaPlaybackState::kPlaying, true, {MediaAudioVideoState::kAudioVideo}));
+  assert(sent.size() == 1);
+
+  media_session::MediaMetadata meta;
+  meta.title = u"Live \U0001F3B5 Stream";
+  meta.artist = u"Creator";
+  meta.album = u"Show";
+  obs->MediaSessionMetadataChanged(meta);
+  assert(sent.size() == 2);
+  const std::string& meta_json = *sent[1].payload.FindString("json");
+  assert(meta_json.find("\"title\":\"Live \xF0\x9F\x8E\xB5 Stream\"") != std::string::npos);
+  assert(meta_json.find("\"artist\":\"Creator\"") != std::string::npos);
+  assert(meta_json.find("\"album\":\"Show\"") != std::string::npos);
+
+  obs->MediaSessionActionsChanged({
+      MediaSessionAction::kPlay,
+      MediaSessionAction::kPause,
+      MediaSessionAction::kPlay,
+      MediaSessionAction::kNextTrack,
+      MediaSessionAction::kRaise,
+  });
+  assert(sent.size() == 3);
+  const std::string& actions_json = *sent[2].payload.FindString("json");
+  assert(actions_json.find("\"actions\":[\"play\",\"pause\",\"nexttrack\"]") != std::string::npos);
+
+  base::flat_map<MediaSessionImageType, std::vector<media_session::MediaImage>> images;
+  images[MediaSessionImageType::kArtwork] = {
+      {GURL("javascript:alert(1)"), {gfx::Size(1024, 1024)}},
+      {GURL("https://img.ardia.test/small.png"), {gfx::Size(64, 64)}},
+      {GURL("https://img.ardia.test/large.png"), {gfx::Size(512, 512)}},
+  };
+  obs->MediaSessionImagesChanged(images);
+  assert(sent.size() == 4);
+  assert(sent[3].payload.FindString("json")->find("\"artwork\":\"https://img.ardia.test/large.png\"") != std::string::npos);
+
+  obs->MediaSessionPositionChanged(
+      media_session::MediaPosition(1.0, base::Seconds(180.0), base::Seconds(10.0), base::TimeTicks{100.0}));
+  assert(sent.size() == 5);
+  assert(sent[4].payload.FindString("json")->find("\"duration\":180") != std::string::npos);
+
+  base::g_test_now_ms += 2000.0;
+  base::g_test_ticks_s += 2.0;
+  obs->MediaSessionPositionChanged(
+      media_session::MediaPosition(1.0, base::Seconds(180.0), base::Seconds(12.0), base::TimeTicks{102.0}));
+  assert(sent.size() == 5);
+
+  obs->MediaSessionPositionChanged(
+      media_session::MediaPosition(1.0, base::Seconds(180.0), base::Seconds(90.0), base::TimeTicks{102.0}));
+  assert(sent.size() == 6);
+  assert(sent[5].payload.FindString("json")->find("\"position\":90") != std::string::npos);
+
+  DesktopTabObserver::Attach(wc.get(), "t1-renamed", make_delegate());
+  assert(sent.size() == 7);
+  assert(*sent[6].payload.FindString("key") == "t1-renamed");
+
+  obs->MediaSessionInfoChanged(MakeInfo(
+      MediaSessionInfo::SessionState::kInactive,
+      MediaPlaybackState::kPaused, false, {}));
+  assert(!obs->media_session_active());
+  assert(!obs->media_session_playing());
+  assert(!obs->media_session_has_video());
+  assert(sent.size() == 8);
+  assert(*sent[7].payload.FindString("kind") == "nowPlaying");
+  assert(*sent[7].payload.FindString("json") == "null");
+
+  obs->MediaSessionInfoChanged(MakeInfo(
+      MediaSessionInfo::SessionState::kInactive,
+      MediaPlaybackState::kPaused, false, {}));
+  assert(sent.size() == 8);
+
+  wc->main_frame_.origin_ = url::Origin();
+  obs->MediaSessionInfoChanged(MakeInfo(
+      MediaSessionInfo::SessionState::kActive,
+      MediaPlaybackState::kPlaying, true, {MediaAudioVideoState::kVideoOnly}));
+  assert(sent.size() == 9);
+  assert(*sent[8].payload.FindString("origin") == "");
+
+  obs->PrimaryMainFrameRenderProcessGone(base::TERMINATION_STATUS_NORMAL_TERMINATION);
+  assert(obs->media_session_active());
+  assert(sent.size() == 9);
+
+  obs->PrimaryMainFrameRenderProcessGone(base::TERMINATION_STATUS_PROCESS_CRASHED);
+  assert(!obs->media_session_active());
+  assert(sent.size() == 11);
+  assert(sent[9].topic == "bridge" && *sent[9].payload.FindString("json") == "null");
+  assert(sent[10].topic == "tab" && *sent[10].payload.FindString("name") == "crashed");
+
+  obs->MediaSessionInfoChanged(MakeInfo(
+      MediaSessionInfo::SessionState::kActive,
+      MediaPlaybackState::kPlaying, true, {MediaAudioVideoState::kAudioOnly}));
+  assert(obs->media_session_active() && !obs->media_session_has_video());
+  assert(sent.size() == 12);
+
+  obs->WasDiscarded();
+  assert(!obs->media_session_active());
+  assert(sent.size() == 14);
+  assert(sent[12].topic == "bridge" && *sent[12].payload.FindString("json") == "null");
+  assert(sent[13].topic == "tab" && *sent[13].payload.FindString("name") == "discarded");
+
+  auto pre = std::make_unique<content::WebContents>(nullptr, 2);
+  content::MediaSession pre_session;
+  content::MediaSession::Sessions()[pre.get()] = &pre_session;
+  DesktopTabObserver* pre_obs = DesktopTabObserver::Attach(pre.get(), "t2", make_delegate());
+  assert(pre_obs != nullptr);
+  assert(pre_session.observers_.size() == 1);
+  assert(pre_session.observers_[0] == pre_obs);
+
+  wc.reset();
+  pre.reset();
+  content::MediaSession::Sessions().clear();
+}
+
+}
+
+int main() {
+  TestDesktopTabObserverMediaSession();
+  return 0;
+}
+'''
+
+
+def _sanitizer_flags(compiler, scratch):
+    probe_cc = pathlib.Path(scratch, 'san_probe.cc')
+    probe_bin = pathlib.Path(scratch, 'san_probe')
+    probe_cc.write_text('int main() { return 0; }\n')
+    flags = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer']
+    built = subprocess.run(
+        [compiler, '-std=c++20', *flags, str(probe_cc), '-o', str(probe_bin)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if built.returncode != 0:
+        return []
+    ran = subprocess.run([str(probe_bin)], capture_output=True, text=True, timeout=30)
+    return flags if ran.returncode == 0 else []
 
 
 @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
@@ -2365,11 +3845,13 @@ class SharedDesktopOpsTests(unittest.TestCase):
             main_cc = pathlib.Path(scratch, 'main.cc')
             main_cc.write_text(TEST_MAIN)
             binary = pathlib.Path(scratch, 'shared_ops_test')
+            sanitizers = _sanitizer_flags(compiler, scratch)
             built = subprocess.run(
                 [
                     compiler,
                     '-std=c++20',
                     '-O1',
+                    *sanitizers,
                     '-Wall',
                     '-Wextra',
                     '-Werror',
@@ -2381,6 +3863,51 @@ class SharedDesktopOpsTests(unittest.TestCase):
                     str(DESKTOP / 'ac_desktop_window_ops.cc'),
                     str(DESKTOP / 'ac_desktop_engine_ops.cc'),
                     str(DESKTOP / 'ac_desktop_tab_calls.cc'),
+                    str(main_cc),
+                    '-o',
+                    str(binary),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+
+    def test_desktop_tab_observer_media_session_with_sanitizers(self):
+        compiler = os.environ.get('CXX', 'c++')
+        with tempfile.TemporaryDirectory(prefix='ardia-desktop-media-obs-') as scratch:
+            stubs = pathlib.Path(scratch, 'stubs')
+            combined = {
+                k: v
+                for k, v in STUB_HEADERS.items()
+                if k != 'ardia/desktop/ac_desktop_tab_observer.h'
+            }
+            combined.update(OBSERVER_EXTRA_STUBS)
+            for rel, content in combined.items():
+                path = stubs / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content)
+            main_cc = pathlib.Path(scratch, 'observer_main.cc')
+            main_cc.write_text(OBSERVER_TEST_MAIN)
+            binary = pathlib.Path(scratch, 'desktop_media_observer_test')
+            sanitizers = _sanitizer_flags(compiler, scratch)
+            built = subprocess.run(
+                [
+                    compiler,
+                    '-std=c++20',
+                    '-O1',
+                    *sanitizers,
+                    '-Wall',
+                    '-Wextra',
+                    '-Werror',
+                    '-Wno-unused-parameter',
+                    '-I',
+                    str(stubs),
+                    '-I',
+                    str(SOURCE),
+                    str(DESKTOP / 'ac_desktop_tab_observer.cc'),
                     str(main_cc),
                     '-o',
                     str(binary),
