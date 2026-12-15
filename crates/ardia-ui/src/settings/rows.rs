@@ -1087,6 +1087,10 @@ pub const ROWS: &[Row] = &[
         .says("Keep the frame, or remove it.")
         .keys("fullscreen full screen borderless edge to edge zero none frame inset margin zero in full screen auto hide autohide sidebar tabs hidden")
         .when(When::Framed, "Set Frame around the page above 0"),
+    row("appearance.dragWindowFromAnySite", Appearance, "Page frame", "Drag the window from the top of any site", Toggle("dragWindowFromAnySite"))
+        .explains("Drag a blank part of a site's own toolbar to move the window. Links, buttons and text work as usual.")
+        .keys("drag window move window website header site toolbar top of page title bar reposition")
+        .when(if cfg!(target_os = "macos") { When::Always } else { When::Unavailable }, ""),
     row("appearance.tabCornerRadius", Appearance, "Page frame", "Tab corners", Control::Custom(C::TabCorners))
         .says("How round tab corners are. 10 pt is Dia's.")
         .keys("corner corners radius rounded round square tab shape tab corners rounded tabs pill"),
@@ -1369,14 +1373,18 @@ fn shown_forms(english: &'static str) -> [&'static str; 2] {
     [english, crate::i18n::t(english)]
 }
 
-fn row_fields(row: &Row) -> [[&'static str; 2]; 5] {
+fn row_texts(row: &Row) -> [&'static str; 5] {
     [
-        shown_forms(row.title),
-        shown_forms(row.section),
-        shown_forms(row.pane.title()),
-        shown_forms(row.keywords),
-        shown_forms(row.description),
+        row.title,
+        row.section,
+        row.pane.title(),
+        row.keywords,
+        row.description,
     ]
+}
+
+fn row_fields(row: &Row) -> [[&'static str; 2]; 5] {
+    row_texts(row).map(shown_forms)
 }
 
 pub fn tier(row: &Row, query: &str) -> Option<u8> {
@@ -1492,14 +1500,7 @@ type RowWords = [Vec<String>; 5];
 fn row_words_in(locale: crate::i18n::Locale) -> Vec<RowWords> {
     ROWS.iter()
         .map(|row| {
-            [
-                row.title,
-                row.section,
-                row.pane.title(),
-                row.keywords,
-                row.description,
-            ]
-            .map(|field| {
+            row_texts(row).map(|field| {
                 let mut found: Vec<String> = words(field).collect();
                 if let Some(local) = crate::i18n::lookup(locale, field) {
                     found.extend(words(local));

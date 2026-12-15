@@ -1356,6 +1356,15 @@
   "synced": true
  },
  {
+  "key": "dragWindowFromAnySite",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "commandBarPlacement",
   "schema": {
    "type": "string",

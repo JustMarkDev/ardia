@@ -119,6 +119,7 @@
   "minimalismMode": false,
   "pageFrameZeroInFullScreen": false,
   "pageFrameZeroWhenTabsHidden": false,
+  "dragWindowFromAnySite": false,
   "commandBarPlacement": "field",
   "commandBarStart": {},
   "pressMotion": "still",

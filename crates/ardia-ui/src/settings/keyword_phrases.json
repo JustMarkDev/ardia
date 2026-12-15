@@ -114,6 +114,7 @@
   "appearance.bookmarksBar": ["bookmarks bar", "favorites bar", "favourites bar", "toolbar", "hide bookmarks", "show bookmarks", "show bookmarks bar", "bookmark button", "star", "bookmarks menu", "copy url", "arc", "no bookmarks"],
   "appearance.pageFrame": ["border", "borderless", "edge to edge", "margin", "inset", "padding", "rounded corners", "corner radius", "frame", "gap", "full bleed", "arc", "compact", "no borders", "frameless", "borderless mode"],
   "appearance.fullScreenFrame": ["fullscreen", "full screen", "borderless", "edge to edge", "zero", "none", "frame", "inset", "margin", "zero in full screen", "auto hide", "autohide", "sidebar", "tabs hidden", "zero in full screen when tabs are hidden"],
+  "appearance.dragWindowFromAnySite": ["drag window", "move window", "website header", "site toolbar", "top of page", "title bar", "reposition"],
   "appearance.tabCornerRadius": ["corner", "corners", "radius", "rounded", "round", "square", "tab shape", "tab corners", "rounded tabs", "pill"],
   "automations.calendarAccess": ["connect calendar", "google calendar", "outlook", "icloud"],
   "automations.meetingAlert": ["reminder", "join", "popup", "show next meeting alert"],
