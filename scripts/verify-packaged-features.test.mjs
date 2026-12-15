@@ -28,6 +28,7 @@ import {
   UBO_ID,
   spawnPlan,
   checkExtensionsPage,
+  checkSettingsPage,
   classify,
   gapOf,
   connectControl,
@@ -53,6 +54,8 @@ import {
   permanentControlError,
   pollUntil,
   runFeatureChecks,
+  SETTINGS_PROBE,
+  stillLoading,
   seedSession,
   startFixture,
   WINDOWS_FAMILY_SCRIPT,
@@ -233,6 +236,8 @@ test("Settings needs the localized bundle to render its main view", () => {
   assert.equal(judgeSettingsPage({ ...rendered, main: false }).ok, false);
   assert.equal(judgeSettingsPage({ ...rendered, readyState: "loading" }).ok, false);
   assert.equal(judgeSettingsPage({ ...rendered, url: "about:blank" }).ok, false);
+  const errored = judgeSettingsPage({ ...rendered, errorPage: true });
+  assert.deepEqual([errored.ok, errored.detail], [false, "url chrome://settings/, readyState complete, settings-main rendered, an error page"]);
 });
 
 test("Linux package roots, runtimes and launchers identify the same resource pack", () => {
@@ -760,7 +765,7 @@ async function silentDevtools({ targets = [{ id: "t1", type: "page", url: "about
           continue;
         }
         const results = { "Target.createTarget": { targetId: "t1" }, "Target.closeTarget": { success: true }, "Page.enable": {}, "Inspector.enable": {}, "Page.navigate": { frameId: "f1" }, ...answers };
-        if (method in results) socket.write(frame(JSON.stringify({ id, result: results[method] })));
+        if (method in results) socket.write(frame(JSON.stringify({ id, result: typeof results[method] === "function" ? results[method](seen) : results[method] })));
       }
     });
   });
@@ -795,6 +800,17 @@ function runProbe(manager) {
   const document = { title: "Extensions", readyState: "complete", querySelector: (selector) => (selector === "extensions-manager" ? manager : null) };
   return vm.runInNewContext(EXTENSIONS_PROBE, { document, location: { href: "chrome://extensions/" } });
 }
+
+test("the Settings page probe reports a Chromium error page so it fails instead of being retried", () => {
+  const settingsDocument = (errorNode) => ({ readyState: "complete", querySelector: (selector) => (selector === "#main-frame-error, .neterror" ? errorNode : null) });
+  const errorFrame = element("div", [], null, { id: "main-frame-error" });
+  const neterror = vm.runInNewContext(SETTINGS_PROBE, { document: settingsDocument(errorFrame), location: { href: "chrome://settings/" } });
+  const chromeError = vm.runInNewContext(SETTINGS_PROBE, { document: settingsDocument(null), location: { href: "chrome-error://chromewebdata/" } });
+  const blank = vm.runInNewContext(SETTINGS_PROBE, { document: settingsDocument(null), location: { href: "chrome://settings/" } });
+  assert.deepEqual([neterror.errorPage, chromeError.errorPage, blank.errorPage], [true, true, false]);
+  assert.equal(judgeSettingsPage(neterror).ok, false);
+  assert.equal(stillLoading({ ...chromeError, readyState: "interactive" }), false);
+});
 
 test("the extensions page probe reads text and items through nested shadow roots", () => {
   const items = element("extensions-item-list", [], fragment([text("No extensions found"), element("extensions-item", [], fragment([text("Dark Reader")]))]));
@@ -985,6 +1001,87 @@ test("a connected DevTools page that stops answering Runtime.evaluate can't hold
     rmSync(out, { recursive: true, force: true });
   }
 });
+
+const opened = (seen) => seen.filter((method) => method === "Target.createTarget").length;
+const shot = { "Page.captureScreenshot": { data: "" } };
+
+test("only a WebUI page that hasn't finished loading or shown an error page counts as still loading", () => {
+  assert.equal(stillLoading({ readyState: "interactive" }), true);
+  assert.equal(stillLoading({ readyState: "loading", errorPage: false }), true);
+  assert.equal(stillLoading({ readyState: "complete" }), false);
+  assert.equal(stillLoading({ readyState: "interactive", errorPage: true }), false);
+  assert.equal(stillLoading(undefined), false);
+});
+
+test("a WebUI page still loading when its wait ends is opened again within the shared deadline", async () => {
+  const rendered = { url: "chrome://settings/", readyState: "complete", main: true };
+  const loading = { url: "chrome://settings/", readyState: "interactive", main: false };
+  const devtools = await silentDevtools({ answers: { ...shot, "Runtime.evaluate": (seen) => ({ result: { value: opened(seen) > 1 ? rendered : loading } }) } });
+  const out = mkdtempSync(join(tmpdir(), "features-out-"));
+  try {
+    const verdict = await checkSettingsPage({ cdpPort: devtools.port, out, deadline: Date.now() + 8000, attemptMs: 400, retryMs: 50 });
+    assert.equal(verdict.ok, true, verdict.detail);
+    assert.equal(opened(devtools.seen), 2);
+  } finally {
+    await devtools.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("a WebUI page that never finishes loading fails at the shared deadline as still loading", async () => {
+  const loading = { url: "chrome://settings/", readyState: "interactive", main: false };
+  const devtools = await silentDevtools({ answers: { ...shot, "Runtime.evaluate": { result: { value: loading } } } });
+  const out = mkdtempSync(join(tmpdir(), "features-out-"));
+  const started = Date.now();
+  try {
+    const verdict = await checkSettingsPage({ cdpPort: devtools.port, out, deadline: started + 1500, attemptMs: 300, retryMs: 50 });
+    assert.deepEqual([verdict.ok, verdict.detail], [false, "url chrome://settings/, readyState interactive, settings-main missing"]);
+    assert.ok(opened(devtools.seen) > 1, `opened ${opened(devtools.seen)} pages`);
+    assert.ok(Date.now() - started < 4000, `took ${Date.now() - started} ms`);
+  } finally {
+    await devtools.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+for (const [label, page, check] of [
+  ["a loaded Settings page without settings-main", { url: "chrome://settings/", readyState: "complete", main: false }, checkSettingsPage],
+  ["an extensions error page", { url: "chrome-error://chromewebdata/", readyState: "interactive", manager: false, errorPage: true }, checkExtensionsPage],
+  ["a Settings error page", { url: "chrome-error://chromewebdata/", readyState: "interactive", main: false, errorPage: true }, checkSettingsPage],
+]) {
+  test(`${label} fails at once instead of being opened again`, async () => {
+    const devtools = await silentDevtools({ answers: { ...shot, "Runtime.evaluate": { result: { value: page } } } });
+    const out = mkdtempSync(join(tmpdir(), "features-out-"));
+    try {
+      const verdict = await check({ cdpPort: devtools.port, out, deadline: Date.now() + 8000, attemptMs: 300, retryMs: 50 });
+      assert.deepEqual([verdict.ok, verdict.final], [false, true]);
+      assert.equal(opened(devtools.seen), 1);
+    } finally {
+      await devtools.close();
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+}
+
+for (const [label, page, check] of [
+  ["a Settings error page", { url: "chrome-error://chromewebdata/", readyState: "interactive", main: false, errorPage: true }, checkSettingsPage],
+  ["an extensions error page", { url: "chrome-error://chromewebdata/", readyState: "interactive", manager: false, errorPage: true }, checkExtensionsPage],
+]) {
+  test(`${label} ends its wait on the first probe instead of polling until the attempt times out`, async () => {
+    const devtools = await silentDevtools({ answers: { ...shot, "Runtime.evaluate": { result: { value: page } } } });
+    const out = mkdtempSync(join(tmpdir(), "features-out-"));
+    const started = Date.now();
+    try {
+      const verdict = await check({ cdpPort: devtools.port, out, deadline: started + 30_000, attemptMs: 20_000, retryMs: 50 });
+      assert.deepEqual([verdict.ok, verdict.final], [false, true]);
+      assert.equal(devtools.seen.filter((method) => method === "Runtime.evaluate").length, 1);
+      assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
+    } finally {
+      await devtools.close();
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+}
 
 test("the extensions page probe ends at the shared deadline with no extra floor", async () => {
   const out = mkdtempSync(join(tmpdir(), "features-out-"));

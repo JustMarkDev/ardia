@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Fetches the Ardia-*.dmg out of a CI run's release artifact into <dir> and prints its path.
+# Fetches the Ardia-*.dmg out of a CI run's release-dmg artifact (or, for runs before the DMG got its own
+# artifact, the release artifact) into <dir> and prints its path.
 #
 #   scripts/release/candidate-dmg.sh <run id> <dir> [--repo <owner/name>]
 #
@@ -20,20 +21,29 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$run" ] && [ -n "$dir" ] || usage
 mkdir -p "$dir"
-fetched="$(node "$here/artifact-entry-fetch.mjs" --run "$run" --repo "$repo" --artifact release --match 'Ardia-*.dmg' --out "$dir")"
-rc=$?
-if [ "$rc" -eq 0 ] && [ -s "$fetched" ]; then
-  printf '%s\n' "$fetched"
-  exit 0
-fi
-echo "candidate-dmg: the range fetch didn't apply (exit $rc); downloading run $run's whole release artifact" >&2
+artifacts=(release-dmg release)
+for artifact in "${artifacts[@]}"; do
+  fetched="$(node "$here/artifact-entry-fetch.mjs" --run "$run" --repo "$repo" --artifact "$artifact" --match 'Ardia-*.dmg' --out "$dir")"
+  rc=$?
+  if [ "$rc" -eq 0 ] && [ -s "$fetched" ]; then
+    printf '%s\n' "$fetched"
+    exit 0
+  fi
+  echo "candidate-dmg: the range fetch from run $run's $artifact artifact didn't apply (exit $rc)" >&2
+done
 whole="$(mktemp -d "$dir/whole.XXXXXX")" || exit 10
 trap 'rm -rf "$whole"' EXIT
-gh run download "$run" -R "$repo" -n release -D "$whole" >&2 || { echo "candidate-dmg: couldn't download run $run's release artifact" >&2; exit 10; }
 shopt -s nullglob
-dmgs=("$whole"/Ardia-*.dmg)
-shopt -u nullglob
-[ -s "${dmgs[0]:-}" ] || { echo "candidate-dmg: run $run's release artifact has no Ardia-*.dmg" >&2; exit 10; }
-target="$dir/$(basename "${dmgs[0]}")"
-mv -f "${dmgs[0]}" "$target" || exit 10
-printf '%s\n' "$target"
+for artifact in "${artifacts[@]}"; do
+  echo "candidate-dmg: downloading run $run's whole $artifact artifact" >&2
+  gh run download "$run" -R "$repo" -n "$artifact" -D "$whole/$artifact" >&2 || { echo "candidate-dmg: couldn't download run $run's $artifact artifact" >&2; continue; }
+  dmgs=("$whole/$artifact"/Ardia-*.dmg)
+  if [ -s "${dmgs[0]:-}" ]; then
+    target="$dir/$(basename "${dmgs[0]}")"
+    mv -f "${dmgs[0]}" "$target" || exit 10
+    printf '%s\n' "$target"
+    exit 0
+  fi
+  echo "candidate-dmg: run $run's $artifact artifact has no Ardia-*.dmg" >&2
+done
+exit 10

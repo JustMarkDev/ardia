@@ -656,26 +656,37 @@ export const EXTENSIONS_PROBE = `(() => {
   };
 })()`;
 
-const SETTINGS_PROBE = `({
+export const SETTINGS_PROBE = `({
   url: location.href,
   readyState: document.readyState,
   main: Boolean(document.querySelector("settings-ui")?.shadowRoot?.querySelector("settings-main")?.shadowRoot?.childElementCount),
+  errorPage: Boolean(document.querySelector("#main-frame-error, .neterror")) || /^chrome-error:/.test(location.href),
 })`;
 
 export function judgeSettingsPage(probe) {
   if (!probe) return unanswered("chrome://settings never answered DevTools");
-  const { url, readyState, main } = probe;
-  const ok = url === "chrome://settings/" && readyState === "complete" && main;
-  return { ok, detail: `url ${url}, readyState ${readyState}, settings-main ${main ? "rendered" : "missing"}` };
+  const { url, readyState, main, errorPage } = probe;
+  const ok = url === "chrome://settings/" && readyState === "complete" && main && !errorPage;
+  return { ok: Boolean(ok), detail: `url ${url}, readyState ${readyState}, settings-main ${main ? "rendered" : "missing"}${errorPage ? ", an error page" : ""}` };
+}
+
+export const WEBUI_ATTEMPT_MS = 45_000;
+
+export function stillLoading(probe) {
+  return Boolean(probe) && probe.readyState !== "complete" && !probe.errorPage;
 }
 
 export function checkExtensionsPage(options) {
   return checkWebUIPage(options, "extensions", EXTENSIONS_PROBE, judgeExtensionsPage);
 }
 
-async function checkWebUIPage({ cdpPort, out, deadline, open = openPage }, host, expression, judge) {
+export function checkSettingsPage(options) {
+  return checkWebUIPage(options, "settings", SETTINGS_PROBE, judgeSettingsPage);
+}
+
+async function checkWebUIPage({ cdpPort, out, deadline, open = openPage, attemptMs = WEBUI_ATTEMPT_MS, retryMs = 1000 }, host, expression, judge) {
   const url = `chrome://${host}`;
-  return attempt(deadline, 1000, async () => {
+  return attempt(deadline, retryMs, async () => {
     const page = await open(cdpPort, deadline);
     let crash = null;
     let navigating = false;
@@ -690,9 +701,9 @@ async function checkWebUIPage({ cdpPort, out, deadline, open = openPage }, host,
       await page.navigate(url);
       if (crash) return crash;
       const probe = await pollUntil(() => page.evaluate(expression), {
-        timeoutMs: left(deadline, 20_000),
+        timeoutMs: left(deadline, attemptMs),
         everyMs: 250,
-        settled: (value) => value?.readyState === "complete" && judge(value).ok,
+        settled: (value) => Boolean(value?.errorPage) || (value?.readyState === "complete" && judge(value).ok),
         fatal: () => Boolean(crash),
       });
       if (crash) return crash;
@@ -700,7 +711,7 @@ async function checkWebUIPage({ cdpPort, out, deadline, open = openPage }, host,
       const verdict = judge(probe.value);
       if (verdict.ok) return verdict;
       const file = await screenshot(page.session, join(out, `features-${host}.page.png`), deadline);
-      return crash ?? { ...verdict, final: true, screenshot: file };
+      return crash ?? { ...verdict, final: !stillLoading(probe.value), screenshot: file };
     } catch (error) {
       if (crash) return crash;
       throw error;
@@ -759,7 +770,7 @@ export async function runFeatureChecks({ control, cdpPort, platform, out, app = 
       settle("copy.platform", fromStatus((value) => judgeCopy(value.syncCopy, platform))),
       settle("extensions.listed", () => checkExtensionsListed({ control, cdpPort, deadline })),
       settle("extensions.page", () => checkExtensionsPage({ cdpPort, out, deadline })),
-      settle("settings.page", () => checkWebUIPage({ cdpPort, out, deadline }, "settings", SETTINGS_PROBE, judgeSettingsPage)),
+      settle("settings.page", () => checkSettingsPage({ cdpPort, out, deadline })),
     ]);
   } finally {
     await fixture.close();

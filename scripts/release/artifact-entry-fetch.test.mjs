@@ -346,7 +346,7 @@ function runBash(args, env) {
   });
 }
 
-async function fakeGitHub(zipServer, { failFirst = 0, zipFailures = [] } = {}) {
+async function fakeGitHub(zipServer, { failFirst = 0, zipFailures = [], listed = "release" } = {}) {
   const seen = [];
   const zipAnswers = [...zipFailures];
   const server = http.createServer((req, res) => {
@@ -354,9 +354,9 @@ async function fakeGitHub(zipServer, { failFirst = 0, zipFailures = [] } = {}) {
     if (seen.length <= failFirst) return res.writeHead(502).end();
     if (req.url.endsWith("/zip") && zipAnswers.length) return res.writeHead(zipAnswers.shift()).end();
     if (req.headers.authorization !== "Bearer test-token") return res.writeHead(401).end();
-    if (req.url.startsWith("/repos/o/r/actions/runs/77/artifacts?name=release")) {
+    if (req.url.startsWith("/repos/o/r/actions/runs/77/artifacts?name=")) {
       res.writeHead(200, { "content-type": "application/json" });
-      return res.end(JSON.stringify({ artifacts: [{ id: 9, name: "release", expired: true }, { id: 5, name: "release", expired: false }, { id: 6, name: "release-linux", expired: false }] }));
+      return res.end(JSON.stringify({ artifacts: [{ id: 9, name: listed, expired: true }, { id: 5, name: listed, expired: false }, { id: 6, name: "release-linux", expired: false }] }));
     }
     if (req.url === "/repos/o/r/actions/artifacts/5/zip") return res.writeHead(302, { location: zipServer.url() }).end();
     res.writeHead(404).end();
@@ -435,39 +435,46 @@ test("the CLI exits 3 for the fallback cases and 1 for a corrupt download", asyn
   }
 });
 
-function ghStub(dir) {
+function ghStub(dir, listed) {
   const bin = join(dir, "bin");
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${join(dir, "gh-calls")}"\nwhile [ $# -gt 0 ]; do [ "$1" = -D ] && out="$2"; shift; done\nmkdir -p "$out"\nprintf 'whole' > "$out/${DMG_NAME}"\nprintf 'sparkle' > "$out/Ardia.zip"\n`);
+  writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${join(dir, "gh-calls")}"\nwhile [ $# -gt 0 ]; do [ "$1" = -n ] && name="$2"; [ "$1" = -D ] && out="$2"; shift; done\n[ "$name" = "${listed}" ] || { echo "no artifact matches $name" >&2; exit 1; }\nmkdir -p "$out"\nprintf 'whole' > "$out/${DMG_NAME}"\nprintf 'sparkle' > "$out/Ardia.zip"\n`);
   chmodSync(join(bin, "gh"), 0o755);
   return bin;
 }
 
 test("candidate-dmg.sh takes the range path when it applies and falls back to gh run download when it doesn't", async () => {
-  for (const [label, zip, expectGh] of [["stored", STORED, false], ["deflated", DEFLATED, true]]) {
-    const dir = mkdtempSync(join(work, `candidate-${label}-`));
-    const bin = ghStub(dir);
-    mkdirSync(join(dir, "artifact"));
-    writeFileSync(join(dir, "artifact", DMG_NAME), "stale from an earlier attempt");
-    const zipServer = await serve(zip);
-    const github = await fakeGitHub(zipServer);
-    try {
-      const run = await runBash(["77", join(dir, "artifact"), "--repo", "o/r"], { PATH: `${bin}:${process.env.PATH}`, GITHUB_API_URL: github.api, GH_TOKEN: "test-token" });
-      assert.equal(run.status, 0, `${label}: ${run.stderr}`);
-      assert.equal(run.stdout.trim(), join(dir, "artifact", DMG_NAME), label);
-      const calls = existsSync(join(dir, "gh-calls")) ? readFileSync(join(dir, "gh-calls"), "utf8") : "";
-      if (expectGh) {
-        assert.match(calls, /^run download 77 -R o\/r -n release -D .*artifact\/whole\.\w+$/m, label);
-        assert.match(run.stderr, /the range fetch didn't apply \(exit 3\)/);
-        assert.equal(readFileSync(run.stdout.trim(), "utf8"), "whole");
-        assert.deepEqual(readdirSync(join(dir, "artifact")), [DMG_NAME]);
-      } else {
-        assert.equal(calls, "", label);
-        assert.ok(readFileSync(run.stdout.trim()).equals(DMG), label);
+  for (const listed of ["release-dmg", "release"]) {
+    for (const [method, zip, expectGh] of [["stored", STORED, false], ["deflated", DEFLATED, true]]) {
+      const label = `${listed} ${method}`;
+      const dir = mkdtempSync(join(work, `candidate-${listed}-${method}-`));
+      const bin = ghStub(dir, listed);
+      mkdirSync(join(dir, "artifact"));
+      writeFileSync(join(dir, "artifact", DMG_NAME), "stale from an earlier attempt");
+      const zipServer = await serve(zip);
+      const github = await fakeGitHub(zipServer, { listed });
+      try {
+        const run = await runBash(["77", join(dir, "artifact"), "--repo", "o/r"], { PATH: `${bin}:${process.env.PATH}`, GITHUB_API_URL: github.api, GH_TOKEN: "test-token" });
+        assert.equal(run.status, 0, `${label}: ${run.stderr}`);
+        assert.equal(run.stdout.trim(), join(dir, "artifact", DMG_NAME), label);
+        const lookups = github.seen.filter((entry) => entry.url.includes("/runs/77/artifacts?")).map((entry) => new URL(entry.url, "http://x").searchParams.get("name"));
+        assert.equal(lookups[0], "release-dmg", label);
+        if (listed === "release") assert.match(run.stderr, /range fetch from run 77's release-dmg artifact didn't apply \(exit 3\)/, label);
+        const calls = existsSync(join(dir, "gh-calls")) ? readFileSync(join(dir, "gh-calls"), "utf8") : "";
+        if (expectGh) {
+          const names = [...calls.matchAll(/^run download 77 -R o\/r -n (\S+) -D .*artifact\/whole\.\w+\/\1$/gm)].map((match) => match[1]);
+          assert.deepEqual(names, listed === "release" ? ["release-dmg", "release"] : ["release-dmg"], label);
+          assert.match(run.stderr, new RegExp(`range fetch from run 77's ${listed} artifact didn't apply \\(exit 3\\)`), label);
+          assert.equal(readFileSync(run.stdout.trim(), "utf8"), "whole");
+          assert.deepEqual(readdirSync(join(dir, "artifact")), [DMG_NAME]);
+        } else {
+          assert.equal(calls, "", label);
+          assert.ok(readFileSync(run.stdout.trim()).equals(DMG), label);
+        }
+      } finally {
+        await github.close();
+        await zipServer.close();
       }
-    } finally {
-      await github.close();
-      await zipServer.close();
     }
   }
 });
@@ -480,8 +487,9 @@ test("candidate-dmg.sh exits 10 when the fallback artifact has no DMG either", a
   chmodSync(join(bin, "gh"), 0o755);
   const run = await runBash(["77", join(dir, "artifact")], { PATH: `${bin}:${process.env.PATH}`, GITHUB_API_URL: "http://127.0.0.1:9", GH_TOKEN: "test-token" });
   assert.equal(run.status, 10, run.stderr);
+  assert.match(run.stderr, /couldn't resolve run 77's release-dmg artifact after 3 tries/);
   assert.match(run.stderr, /couldn't resolve run 77's release artifact after 3 tries/);
   assert.deepEqual(readdirSync(join(dir, "artifact")), []);
-  assert.match(run.stderr, /the range fetch didn't apply \(exit 3\)/);
-  assert.match(run.stderr, /has no Ardia-\*\.dmg/);
+  assert.match(run.stderr, /run 77's release-dmg artifact has no Ardia-\*\.dmg/);
+  assert.match(run.stderr, /run 77's release artifact has no Ardia-\*\.dmg/);
 });
