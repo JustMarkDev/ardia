@@ -28,6 +28,29 @@ nonisolated enum ViewMapping {
     return SpaceLink(id: key, url: url, title: title, host: display.hostUnicode.isEmpty ? display.host : display.hostUnicode)
   }
 
+  static func pinnedNodes(_ sections: [ViewPinnedSection], depth: Int = 0) -> [SpaceNode] {
+    guard depth < SpaceNode.mostDepth else { return [] }
+    return sections.map { section in
+      switch section {
+      case .tab(let tab):
+        SpaceNode(link: link(tab.url, title: tab.title, key: "tab-\(tab.key)"))
+      case .group(let group):
+        SpaceNode(id: "group-\(group.key)", title: group.name, children: pinnedNodes(group.items, depth: depth + 1))
+      }
+    }
+  }
+
+  static func bookmarkNodes(_ items: [ViewBookmark], depth: Int = 0) -> [SpaceNode] {
+    guard depth < SpaceNode.mostDepth else { return [] }
+    return items.map { item in
+      if let url = item.url {
+        SpaceNode(link: link(url, title: item.title, key: item.key))
+      } else {
+        SpaceNode(id: item.key, title: item.title, children: bookmarkNodes(item.children ?? [], depth: depth + 1))
+      }
+    }
+  }
+
   static func spaces(view: SyncView?, health: SyncHealth, currentSpace: String?) -> SpacesState {
     let sync: SpacesSync =
       switch health {
@@ -51,7 +74,7 @@ nonisolated enum ViewMapping {
       }
       return SpacePage(
         id: profile.syncId, name: profile.name, symbol: profile.icon, look: LiveDeckSource.look(for: profile.color), pinned: pinned, folders: folders,
-        devices: devices)
+        pinnedTabs: pinnedNodes(profile.pinned.sections), bookmarks: bookmarkNodes(profile.bookmarks), devices: devices)
     }
     return SpacesState(sync: sync, pages: pages, currentId: currentSpace ?? view.profiles.first(where: \.isDefault)?.syncId)
   }

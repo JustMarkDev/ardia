@@ -190,6 +190,7 @@ struct DuoSidebar: View {
 
   private var moreMenu: some View {
     Menu {
+      Button("Spaces", systemImage: "laptopcomputer") { present(.spaces) }
       Button("History", systemImage: "clock") { present(.library(.history)) }
       Button("Bookmarks", systemImage: "book") { present(.library(.bookmarks)) }
       Button("Downloads", systemImage: "arrow.down.circle") { present(.library(.downloads)) }
