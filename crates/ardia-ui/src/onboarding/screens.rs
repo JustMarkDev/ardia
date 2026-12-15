@@ -1174,7 +1174,6 @@ impl OnboardingWindowView {
         match self.flow.current(&fcx) {
             Some(QuestionId::Source) if self.setup_code.is_some() => {}
             Some(QuestionId::Source) if self.flow.source.is_none() => self.skip(true, window, cx),
-            Some(QuestionId::Pins) => self.skip(true, window, cx),
             Some(QuestionId::Default) => self.skip(false, window, cx),
             Some(QuestionId::Outro) | None => {}
             Some(_) => self.forward(window, cx),
