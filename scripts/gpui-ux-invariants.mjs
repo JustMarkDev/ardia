@@ -41,6 +41,16 @@ export function sidebarHeaderButtons(nodes, width, tileY) {
   return nodes.filter((node) => node.role === "AXButton" && node.x >= 0 && node.x < width && node.y < tileY && node.w > 0);
 }
 
+const sidebarSiteControl = /^(Connection|Site Controls)/;
+const sidebarTrailingAction = /^(Copy URL|Bookmark This Page|Edit Bookmark|Remove Bookmark|Share…|Find on Page)(?: \(|$)/;
+
+export function sidebarAddressControls(sidebarButtons) {
+  return {
+    site: sidebarButtons.find((node) => sidebarSiteControl.test(node.title ?? "")),
+    trailing: sidebarButtons.find((node) => sidebarTrailingAction.test(node.title ?? "")),
+  };
+}
+
 export function mainWindow(windows, expectedFrame = null) {
   const candidates = windows.filter((window) =>
     window.role !== "AXApplication" &&
@@ -361,10 +371,9 @@ async function checkWidth(instance, probe, width, fixture, data, runFull, failur
   const sidebarButtons = sidebarHeaderButtons(main().nodes, width, tile.y);
   assert.ok(sidebarButtons.length >= 3, "the accessibility tree must expose the sidebar header buttons");
   for (const button of sidebarButtons) assert.ok(button.x + button.w <= width + 2, `sidebar header exceeds ${width}pt: ${JSON.stringify(button)}`);
-  const site = sidebarButtons.find((node) => /^(Connection|Site Controls)/.test(node.title));
-  const bookmark = sidebarButtons.find((node) => /^(Bookmark This Page|Remove Bookmark)/.test(node.title));
-  assert.ok(site && bookmark && site.y === bookmark.y, "expected both address controls in the sidebar field");
-  assert.ok(bookmark.x - (site.x + site.w) >= 76, "the address retains at least 76pt between its controls");
+  const { site, trailing } = sidebarAddressControls(sidebarButtons);
+  assert.ok(site && trailing && site.y === trailing.y, "expected both address controls in the sidebar field");
+  assert.ok(trailing.x - (site.x + site.w) >= 76, "the address retains at least 76pt between its controls");
   console.log(`PASS  sidebar bounds and usable address width at ${width}pt`);
   await recordCheck(failures, `toolbar bounds at ${width}pt`, async () => {
     await rpc("settings.set", { values: { addressBar: "toolbar" } });
