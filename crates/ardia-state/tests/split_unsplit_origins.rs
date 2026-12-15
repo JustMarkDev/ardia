@@ -809,3 +809,24 @@ fn remote_pin_edit_and_unsplit_reach_the_origin_with_another_mirror_open() {
         );
     }
 }
+
+#[test]
+fn unsplitting_a_tab_pulled_from_down_the_list_returns_it_to_its_place() {
+    let mut w = World::new();
+    let win = window_at(&mut w, "https://home.test/");
+    let a = open_bg(&mut w, &win, "https://a.test/");
+    let b = open_bg(&mut w, &win, "https://b.test/");
+    let c = open_bg(&mut w, &win, "https://c.test/");
+    let order_before = w.order(&win);
+
+    w.act(Action::SplitTabs {
+        tabs: vec![a.clone(), c],
+        orientation: Orientation::Horizontal,
+    });
+    let split = split_id_of(&w, &a);
+    assert_ne!(w.order(&win), order_before);
+    w.act(Action::Unsplit { split });
+    check_invariants(&w.state);
+    assert_eq!(w.order(&win), order_before);
+    assert!(w.state.split_of(b.as_str()).is_none());
+}

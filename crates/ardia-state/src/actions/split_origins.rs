@@ -46,6 +46,18 @@ impl Tx<'_> {
         if same_lane {
             return None;
         }
+        self.pane_origin_snapshot(tab_id)
+    }
+
+    pub(super) fn pane_origin_snapshot(&self, tab_id: &TabId) -> Option<PaneOrigin> {
+        let tab = self.s.tabs.get(tab_id)?;
+        let mut group_ids: Vec<GroupId> = Vec::new();
+        if let Some(inner) = self.s.group_of(tab_id.as_str()) {
+            let mut chain = groups::ancestors(&self.s.groups, inner.id.as_str());
+            chain.reverse();
+            chain.push(inner.id.clone());
+            group_ids = chain;
+        }
         let w = self.s.windows.get(&tab.window_id)?;
         let index = w.tab_ids.iter().position(|t| t == tab_id)?;
         let before = index.checked_sub(1).and_then(|i| w.tab_ids.get(i)).cloned();
