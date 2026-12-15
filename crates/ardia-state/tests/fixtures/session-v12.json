@@ -829,6 +829,7 @@
   "blockNotificationRequests": false,
   "bookmarksBar": "never",
   "bookmarksImportDismissed": false,
+  "copyUrlHintsShown": 0,
   "borderlessMode": false,
   "busyTabWarnings": true,
   "cleanUpInactiveTabsAfterMinutes": null,

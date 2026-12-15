@@ -106,6 +106,9 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   to Copy Link on pages with no site origin, and `share` also off the Mac, which has the only share sheet.
   Copy Link, Share and Find on Page act on an open Peek, as their commands do. Both layouts (toolbar and
   sidebar address bar) follow it.
+- `copyUrlHintsShown` counts how many times the Copy URL shortcut hint has shown after copying the address from the bar. The
+  hint shows 3 times, then copying only says "Copied URL". This Mac only, not synced; set it to 3 or more to turn the hint
+  off, or 0 to see it again.
 - Unknown keys inside `settings` are reported and ignored. Other top-level keys are ignored.
 
 ### Address bar providers

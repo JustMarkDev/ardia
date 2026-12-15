@@ -433,14 +433,10 @@ impl LittleArdiaWindowView {
         if !self.panel.take_page_url_copied() {
             return;
         }
-        let state = self.host.store().snapshot();
-        if let Some(hint) =
-            crate::popovers::toast::copy_url_hint(&state, crate::sidebar::motion_clock::now_ms())
-        {
-            ardia_telemetry::counts::count("copy_url_shortcut_hints");
+        if let Some(toast) = crate::popovers::copy_url_feedback::after_copy(&*self.host) {
             self.host.dispatch(Action::PushToast {
                 window: self.window_id.clone(),
-                toast: hint,
+                toast,
             });
         }
     }

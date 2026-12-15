@@ -1174,6 +1174,16 @@
   "synced": false
  },
  {
+  "key": "copyUrlHintsShown",
+  "schema": {
+   "type": "integer",
+   "minimum": 0
+  },
+  "default": 0,
+  "writable": true,
+  "synced": false
+ },
+ {
   "key": "appearance",
   "schema": {
    "type": "string",
