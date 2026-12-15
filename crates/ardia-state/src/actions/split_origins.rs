@@ -46,10 +46,9 @@ impl Tx<'_> {
         let tab = self.s.tabs.get(tab_id)?;
         let mut group_ids: Vec<GroupId> = Vec::new();
         if let Some(inner) = self.s.group_of(tab_id.as_str()) {
-            let mut chain = groups::ancestors(&self.s.groups, inner.id.as_str());
-            chain.reverse();
-            chain.push(inner.id.clone());
-            group_ids = chain;
+            group_ids = groups::ancestors(&self.s.groups, inner.id.as_str());
+            group_ids.reverse();
+            group_ids.push(inner.id.clone());
         }
         let w = self.s.windows.get(&tab.window_id)?;
         let index = w.tab_ids.iter().position(|t| t == tab_id)?;
