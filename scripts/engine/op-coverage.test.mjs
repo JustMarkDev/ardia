@@ -355,7 +355,18 @@ function extractRustRouting() {
       anyEngineProfileOps.add(camel(match[1]));
     }
   }
-  return { tabMethodMap, directTabCallMap, rustUnsupported, anyEngineProfileOps };
+  const linuxOnlyRustOps = new Set();
+  for (const fn of extractFnBlocks(desktopCode)) {
+    if (!/self\.backend\(\)\s*!=\s*EngineBackend::Linux[\s\S]*?EngineError::Unsupported/.test(fn.body)) {
+      continue;
+    }
+    const scope = inferRustScope(fn.body);
+    if (!scope) continue;
+    for (const match of fn.body.matchAll(/"op"\s*:\s*"([A-Za-z0-9_]+)"/g)) {
+      linuxOnlyRustOps.add(`${scope}.${match[1]}`);
+    }
+  }
+  return { tabMethodMap, directTabCallMap, rustUnsupported, anyEngineProfileOps, linuxOnlyRustOps };
 }
 
 function extractSharedDesktopCpp() {
@@ -568,7 +579,17 @@ function extractWindowsHandledOps(routing, shared) {
   ]);
   const callTabBody = braceBlock(host, /Host::CallTab\([^)]*\)\s*\{/, "Windows Host::CallTab");
   const callTabMethodBody = braceBlock(tabCalls, /bool CallTabMethod\([^)]*\)\s*\{/, "Windows CallTabMethod");
-  const hooks = new Set([...callTabMethodBody.matchAll(/\bhooks\.([a-z0-9_]+)\s*=/g)].map((m) => m[1]));
+  const buildHooksBody = /BuildTabCallHooks\([^)]*\)\s*\{/.test(tabCalls)
+    ? braceBlock(tabCalls, /BuildTabCallHooks\([^)]*\)\s*\{/, "Windows BuildTabCallHooks")
+    : "";
+  const hooksFrom = (body) =>
+    new Set([
+      ...[...body.matchAll(/\bhooks\.([a-z0-9_]+)\s*=/g)].map((m) => m[1]),
+      ...(body.includes("BuildTabCallHooks(")
+        ? [...buildHooksBody.matchAll(/\bhooks\.([a-z0-9_]+)\s*=/g)].map((m) => m[1])
+        : []),
+    ]);
+  const hooks = hooksFrom(callTabMethodBody);
   const kMethodsBlock = braceBlock(tabCalls, /constexpr NamedMethod kMethods\[\]\s*=\s*\{/, "Windows kMethods");
   const tabCallReachable = hasVerbCall("tab.call", "CallTab(");
   const callTabMethodReachable = hasVerbCall("tab.call", "CallTabMethod(");
@@ -596,9 +617,13 @@ function extractWindowsHandledOps(routing, shared) {
     if (hostInfoKeys.has("keepAlive")) handled.add("engine.keepAliveState");
   }
   if (speaksV2 && verbBlocks.has("engine.op")) {
-    const engineOpFn = /(?:void|bool)\s+(\w*EngineOp)\([^)]*\)\s*\{/.exec(allWinCpp);
+    const engineOpFn = /(?:void|bool)\s+(?:[A-Za-z0-9_]+::)?(\w*EngineOp)\([^)]*\)\s*\{/.exec(allWinCpp);
     if (engineOpFn && hasVerbCall("engine.op", `${engineOpFn[1]}(`)) {
-      const body = braceBlock(allWinCpp, /(?:void|bool)\s+\w*EngineOp\([^)]*\)\s*\{/, "Windows EngineOp");
+      const body = braceBlock(
+        allWinCpp,
+        new RegExp(`(?:void|bool)\\s+(?:[A-Za-z0-9_]+::)?${engineOpFn[1]}\\([^)]*\\)\\s*\\{`),
+        "Windows EngineOp",
+      );
       for (const op of parseIfOps(body, "op").keys()) {
         if (!HOST_INFO_ONLY_ENGINE_OPS.has(op)) handled.add(`engine.${op}`);
       }
@@ -637,9 +662,13 @@ function extractWindowsHandledOps(routing, shared) {
   for (const w of ["placeTab", "setActiveProfile", "prepareProfile", "close"]) handled.add(`window.${w}`);
   if (verbBlocks.has("tab.show")) handled.add("window.activateTab");
   if (speaksV2 && verbBlocks.has("window.op")) {
-    const windowOpFn = /(?:void|bool)\s+(\w*WindowOp)\([^)]*\)\s*\{/.exec(allWinCpp);
+    const windowOpFn = /(?:void|bool)\s+(?:[A-Za-z0-9_]+::)?(\w*WindowOp)\([^)]*\)\s*\{/.exec(allWinCpp);
     if (windowOpFn && hasVerbCall("window.op", `${windowOpFn[1]}(`)) {
-      const body = braceBlock(allWinCpp, /(?:void|bool)\s+\w*WindowOp\([^)]*\)\s*\{/, "Windows WindowOp");
+      const body = braceBlock(
+        allWinCpp,
+        new RegExp(`(?:void|bool)\\s+(?:[A-Za-z0-9_]+::)?${windowOpFn[1]}\\([^)]*\\)\\s*\\{`),
+        "Windows WindowOp",
+      );
       for (const op of parseIfOps(body, "op").keys()) handled.add(`window.${op}`);
       if (body.includes("DispatchDesktopWindowOp(")) {
         for (const op of shared.windowOps.keys()) handled.add(`window.${op}`);
@@ -674,21 +703,29 @@ function extractWindowsHandledOps(routing, shared) {
     }
   }
   if (speaksV2 && verbBlocks.has("tab.op")) {
-    const tabOpFn = /(?:void|bool)\s+(\w*TabOp)\([^)]*\)\s*\{/.exec(allWinCpp);
+    const tabOpFn = /(?:void|bool)\s+(?:[A-Za-z0-9_]+::)?(\w*TabOp)\([^)]*\)\s*\{/.exec(allWinCpp);
     if (tabOpFn && hasVerbCall("tab.op", `${tabOpFn[1]}(`)) {
-      const body = braceBlock(allWinCpp, /(?:void|bool)\s+\w*TabOp\([^)]*\)\s*\{/, "Windows TabOp");
+      const body = braceBlock(
+        allWinCpp,
+        new RegExp(`(?:void|bool)\\s+(?:[A-Za-z0-9_]+::)?${tabOpFn[1]}\\([^)]*\\)\\s*\\{`),
+        "Windows TabOp",
+      );
       const winTabOps = parseIfOps(body, "op");
       if (winTabOps.has("executeJavaScript")) handled.add("tab.executeJavaScriptInFrame");
       for (const op of winTabOps.keys()) {
         if (!isTabCallOnlyOp(op, routing)) handled.add(`tab.${op}`);
       }
-      if (body.includes("DispatchDesktopTabOp(")) {
+      const callTabOpBody = body.includes("CallTabOp(")
+        ? braceBlock(tabCalls, /bool CallTabOp\([^)]*\)\s*\{/, "Windows CallTabOp")
+        : "";
+      const tabOpHooks = callTabOpBody ? hooksFrom(callTabOpBody) : hooks;
+      if (body.includes("DispatchDesktopTabOp(") || callTabOpBody.includes("DispatchDesktopTabOp(")) {
         const execJsMeta = shared.tabOps.get("executeJavaScript");
-        if (execJsMeta && hooksSatisfied(execJsMeta.hookReqs, hooks)) {
+        if (execJsMeta && hooksSatisfied(execJsMeta.hookReqs, tabOpHooks)) {
           handled.add("tab.executeJavaScriptInFrame");
         }
         for (const [op, meta] of shared.tabOps) {
-          if (!isTabCallOnlyOp(op, routing) && hooksSatisfied(meta.hookReqs, hooks)) {
+          if (!isTabCallOnlyOp(op, routing) && hooksSatisfied(meta.hookReqs, tabOpHooks)) {
             handled.add(`tab.${op}`);
           }
         }
@@ -696,6 +733,7 @@ function extractWindowsHandledOps(routing, shared) {
     }
   }
   for (const op of routing.rustUnsupported) handled.delete(op);
+  for (const op of routing.linuxOnlyRustOps) handled.delete(op);
   return { apiVersion, handled };
 }
 

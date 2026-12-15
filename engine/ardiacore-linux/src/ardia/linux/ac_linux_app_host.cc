@@ -24,6 +24,7 @@
 #include "ardia/core/ac_launch_switches.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
 #include "ardia/desktop/ac_desktop_engine_ops.h"
+#include "ardia/desktop/ac_desktop_extension_view.h"
 #include "ardia/desktop/ac_desktop_host_core.h"
 #include "ardia/desktop/ac_desktop_profile_ops.h"
 #include "ardia/desktop/ac_desktop_tab_calls.h"
@@ -31,7 +32,6 @@
 #include "ardia/desktop/ac_desktop_window_ops.h"
 #include "ardia/linux/ac_linux_app_core.h"
 #include "ardia/linux/ac_linux_app_call.h"
-#include "ardia/linux/ac_linux_app_extension_view.h"
 #include "ardia/linux/ac_linux_app_launch_policy.h"
 #include "ardia/linux/ac_linux_component_extension_policy.h"
 #include "ardia/linux/ac_linux_extension_service.h"
@@ -194,8 +194,8 @@ using AppTabObserver = ardia::desktop::DesktopTabObserver;
 
 namespace {
 
-using linux_app::AppExtensionView;
-using linux_app::AppExtensionViewKind;
+using AppExtensionView = ardia::desktop::DesktopExtensionView;
+using AppExtensionViewKind = ardia::desktop::DesktopExtensionViewKind;
 using linux_app::AppLifecycle;
 using linux_app::AppPhase;
 using linux_app::AsksAppForPageShortcut;
@@ -2418,7 +2418,6 @@ class LinuxAppHost : public BrowserCollectionObserver,
     const std::optional<int> which =
         args.contains("which") ? OptionalIntArg(args, "which")
                                 : std::optional<int>(0);
-    base::DictValue result;
     if (which && *which == 0) {
       Browser* browser = BrowserOf(contents);
       const uint64_t handle =
@@ -2430,14 +2429,13 @@ class LinuxAppHost : public BrowserCollectionObserver,
         if (auto found = hosted_.find(browser); found != hosted_.end()) {
           found->second.app_owned_placement = true;
         }
+        base::DictValue result;
         result.Set("handle", FormatDecimalUint64(handle));
-      } else {
-        result.Set("handle", base::Value());
+        std::move(reply).Run(base::Value(std::move(result)));
+        return;
       }
-    } else {
-      result.Set("handle", base::Value());
     }
-    std::move(reply).Run(base::Value(std::move(result)));
+    std::move(reply).Run(base::Value());
   }
 
   ardia::desktop::DesktopTabCallHooks TabCallHooks() {
@@ -2826,13 +2824,24 @@ class LinuxAppHost : public BrowserCollectionObserver,
       reply.SendDict(base::DictValue().Set("tab", base::Value()));
       return;
     }
+    ardia::desktop::DesktopExtensionViewOptions options;
+    if (IsRunningOnWayland()) {
+      options.configure_params =
+          base::BindOnce([](views::Widget::InitParams* params) {
+            params->wayland_app_id = kHostedPageWindowClass;
+          });
+      options.before_widget_close =
+          base::BindOnce([](gfx::NativeWindow window) {
+            linux_app::DetachWaylandNative(window);
+          });
+    }
     std::unique_ptr<AppExtensionView> view = AppExtensionView::Open(
         browser, url, kind,
-        IsRunningOnWayland() ? kHostedPageWindowClass : nullptr,
         base::BindRepeating(&LinuxAppHost::ExtensionViewResized,
                             weak_factory_.GetWeakPtr(), key),
         base::BindOnce(&LinuxAppHost::ExtensionViewClosed,
-                       weak_factory_.GetWeakPtr(), key));
+                       weak_factory_.GetWeakPtr(), key),
+        std::move(options));
     if (!view) {
       reply.SendDict(base::DictValue().Set("tab", base::Value()));
       return;
@@ -2988,21 +2997,18 @@ class LinuxAppHost : public BrowserCollectionObserver,
                            WaylandSurfaceOfNative(native)))
                      : X11WindowOfNative(native))
               : 0;
-      base::DictValue result;
       if (handle != 0) {
+        base::DictValue result;
         result.Set("handle", FormatDecimalUint64(handle));
-      } else {
-        result.Set("handle", base::Value());
+        reply.SendDict(std::move(result));
+        return;
       }
-      reply.SendDict(std::move(result));
+      reply.SendValue(base::Value());
       return;
     }
     if (op == "hasLiveFrame") {
-      content::RenderFrameHost* frame =
-          hosted.view->contents()
-              ? hosted.view->contents()->GetPrimaryMainFrame()
-              : nullptr;
-      reply.SendValue(base::Value(frame && frame->IsRenderFrameLive()));
+      reply.SendValue(base::Value(
+          ardia::desktop::HasLiveDesktopFrame(hosted.view->contents(), args)));
       return;
     }
     reply.SendError("unsupported");

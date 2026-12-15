@@ -19,6 +19,8 @@ void QuitAppWithExitCode(int exit_code);
 
 const char* TestGateDecision();
 
+bool KeepAliveActive();
+
 }
 
 #endif

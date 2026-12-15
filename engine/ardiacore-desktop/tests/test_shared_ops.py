@@ -485,6 +485,21 @@ class ScopedObservation {
 }
 #endif
 ''',
+    'base/strings/strcat.h': r'''
+#ifndef BASE_STRINGS_STRCAT_H_
+#define BASE_STRINGS_STRCAT_H_
+#include <initializer_list>
+#include <string>
+#include <string_view>
+namespace base {
+inline std::string StrCat(std::initializer_list<std::string_view> pieces) {
+  std::string out;
+  for (std::string_view piece : pieces) out.append(piece);
+  return out;
+}
+}
+#endif
+''',
     'base/strings/string_number_conversions.h': r'''
 #ifndef BASE_STRINGS_STRING_NUMBER_CONVERSIONS_H_
 #define BASE_STRINGS_STRING_NUMBER_CONVERSIONS_H_
@@ -1408,12 +1423,28 @@ class Page {
 }
 #endif
 ''',
+    'content/public/browser/global_routing_id.h': r'''
+#ifndef CONTENT_PUBLIC_BROWSER_GLOBAL_ROUTING_ID_H_
+#define CONTENT_PUBLIC_BROWSER_GLOBAL_ROUTING_ID_H_
+namespace content {
+struct ChildProcessId {
+  int value = 0;
+  int GetUnsafeValue() const { return value; }
+};
+struct GlobalRenderFrameHostId {
+  ChildProcessId child_id;
+  int frame_routing_id = 0;
+};
+}
+#endif
+''',
     'content/public/browser/render_frame_host.h': r'''
 #ifndef CONTENT_PUBLIC_BROWSER_RENDER_FRAME_HOST_H_
 #define CONTENT_PUBLIC_BROWSER_RENDER_FRAME_HOST_H_
 #include <string>
 #include <vector>
 #include "base/functional/callback.h"
+#include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/page.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -1421,6 +1452,7 @@ namespace content {
 class RenderWidgetHost;
 class RenderFrameHost {
  public:
+  GlobalRenderFrameHostId GetGlobalId() const { return id; }
   bool IsRenderFrameLive() const { return live; }
   bool IsActive() const { return true; }
   Page& GetPage() { return page_; }
@@ -1433,6 +1465,7 @@ class RenderFrameHost {
   void ExecuteJavaScriptInIsolatedWorld(const std::u16string& script, base::OnceClosure, int) {
     executed_scripts_.push_back(script);
   }
+  GlobalRenderFrameHostId id;
   bool live = true;
   Page page_;
   GURL url_;
