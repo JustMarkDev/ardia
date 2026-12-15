@@ -825,6 +825,8 @@ pub struct MetalRenderer {
     headless_render_target: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
     #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
     headless_target_info: Option<(usize, usize, MTLPixelFormat)>,
+    #[cfg(any(test, feature = "test-support"))]
+    last_command_buffer: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
     frame_tap: Option<frame_tap::FrameTap>,
 }
 
@@ -1192,6 +1194,8 @@ impl MetalRenderer {
             headless_render_target: None,
             #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
             headless_target_info: None,
+            #[cfg(any(test, feature = "test-support"))]
+            last_command_buffer: None,
             frame_tap,
         })
     }
@@ -1438,6 +1442,10 @@ impl MetalRenderer {
                 command_buffer.presentDrawable(ProtocolObject::from_ref(&**drawable));
             }
             command_buffer.commit();
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.last_command_buffer = Some(command_buffer.clone());
         }
         Some(command_buffer)
     }
@@ -1964,6 +1972,14 @@ impl MetalRenderer {
             unsafe { objc2::msg_send![blocker_object, encodeWaitForEvent: &*event, value: 1u64] };
         blocker.commit();
         Ok(GpuQueueStall(event))
+    }
+
+    #[allow(missing_docs)]
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn take_last_command_buffer(
+        &mut self,
+    ) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+        self.last_command_buffer.take()
     }
 
     #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
