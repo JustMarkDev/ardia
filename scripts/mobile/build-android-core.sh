@@ -83,19 +83,35 @@ if [[ -z "$ndk" ]]; then
   ndk="$sdk/ndk/$ndk_version"
 fi
 
+windows=0
 case "$(uname -s)" in
   Darwin) host_tag=darwin-x86_64 ;;
   Linux) host_tag=linux-x86_64 ;;
-  *) echo "error: building the Android core needs macOS or Linux" >&2; exit 1 ;;
+  MINGW*|MSYS*|CYGWIN*) host_tag=windows-x86_64; windows=1 ;;
+  *) echo "error: building the Android core needs macOS, Linux or Windows (Git Bash)" >&2; exit 1 ;;
 esac
+exe=""
+native_path() {
+  if [[ $windows -eq 1 ]]; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
+}
+if [[ $windows -eq 1 ]]; then
+  if ! command -v cygpath >/dev/null 2>&1; then
+    echo "error: building the Android core on Windows needs Git Bash" >&2
+    exit 1
+  fi
+  exe=".exe"
+  ndk="$(native_path "$ndk")"
+fi
+root_prefix="$(native_path "$root")"
 toolchain="$ndk/toolchains/llvm/prebuilt/$host_tag"
 
 ndk_revision=""
 if [[ -f "$ndk/source.properties" ]]; then
   ndk_revision="$(sed -n 's/^Pkg.Revision *= *//p' "$ndk/source.properties")"
 fi
+clang_check="$toolchain/bin/clang$exe"
 if [[ $check -eq 0 && ${#abis[@]} -gt 0 ]]; then
-  if [[ ! -x "$toolchain/bin/clang" ]]; then
+  if [[ ! -x "$clang_check" ]]; then
     echo "error: no Android NDK at $ndk. Install it with: sdkmanager \"ndk;$ndk_version\"" >&2
     exit 1
   fi
@@ -105,11 +121,13 @@ if [[ $check -eq 0 && ${#abis[@]} -gt 0 ]]; then
 fi
 
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
+target_prefix_dir="$(native_path "$target_dir")"
 work="${TMPDIR:-/tmp}/ardia-android-core.$$"
 host_triple="$(rustc -vV | sed -n 's/^host: //p')"
 case "$host_triple" in
-  *-apple-darwin) host_lib=libardia_mobile.dylib ;;
-  *) host_lib=libardia_mobile.so ;;
+  *-apple-darwin) host_lib=libardia_mobile.dylib; host_depfile=libardia_mobile.d ;;
+  *-windows-*) host_lib=ardia_mobile.dll; host_depfile=ardia_mobile.d ;;
+  *) host_lib=libardia_mobile.so; host_depfile=libardia_mobile.d ;;
 esac
 lock="$module/.core.lock"
 locked=0
@@ -121,38 +139,42 @@ trap cleanup EXIT
 
 pidless_lock_grace=10
 
-try_acquire_lock() {
-  local script
-  script='
-    lock="$1"; pid="$2"; grace="$3"
-    if mkdir "$lock" 2>/dev/null; then
-      printf "%s\n" "$pid" > "$lock/pid" && exit 0
-      rm -rf "$lock" 2>/dev/null || true
-      exit 1
-    fi
-    holder="$(cat "$lock/pid" 2>/dev/null || true)"
-    stale=1
-    if [[ -n "$holder" ]]; then
-      ! kill -0 "$holder" 2>/dev/null && stale=0
-    else
-      modified="$(stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null || true)"
-      if [[ "$modified" =~ ^[0-9]+$ ]] && (( $(date +%s) - modified >= grace )); then
-        stale=0
-      fi
-    fi
-    if [[ $stale -eq 0 ]] && rm -rf "$lock" 2>/dev/null && mkdir "$lock" 2>/dev/null; then
-      printf "%s\n" "$pid" > "$lock/pid" && exit 0
-      rm -rf "$lock" 2>/dev/null || true
-    fi
-    exit 1
-  '
-  if command -v flock >/dev/null 2>&1; then
-    flock -w 10 "$lock.break" bash -c "$script" _ "$lock" "$$" "$pidless_lock_grace"
-  elif command -v lockf >/dev/null 2>&1; then
-    lockf -s -t 10 "$lock.break" bash -c "$script" _ "$lock" "$$" "$pidless_lock_grace"
-  else
-    mkdir "$lock" 2>/dev/null && printf "%s\n" "$$" > "$lock/pid"
+pid_alive() {
+  [[ -n "$1" ]] || return 1
+  kill -0 "$1" 2>/dev/null
+}
+
+stale_lock() {
+  local dir="$1" holder modified
+  holder="$(cat "$dir/pid" 2>/dev/null || true)"
+  if [[ -n "$holder" ]]; then
+    if pid_alive "$holder"; then return 1; fi
+    return 0
   fi
+  modified="$(stat -c %Y "$dir" 2>/dev/null || stat -f %m "$dir" 2>/dev/null || true)"
+  if [[ "$modified" =~ ^[0-9]+$ ]] && (( $(date +%s) - modified >= pidless_lock_grace )); then return 0; fi
+  return 1
+}
+
+try_acquire_lock() {
+  if mkdir "$lock" 2>/dev/null; then
+    printf '%s\n' "$$" > "$lock/pid" && return 0
+    rm -rf "$lock" 2>/dev/null || true
+    return 1
+  fi
+  stale_lock "$lock" || return 1
+  if ! mkdir "$lock.break" 2>/dev/null; then
+    if stale_lock "$lock.break"; then rm -rf "$lock.break" 2>/dev/null || true; fi
+    return 1
+  fi
+  printf '%s\n' "$$" > "$lock.break/pid" 2>/dev/null || true
+  if stale_lock "$lock"; then rm -rf "$lock" 2>/dev/null || true; fi
+  rm -rf "$lock.break" 2>/dev/null || true
+  if mkdir "$lock" 2>/dev/null; then
+    printf '%s\n' "$$" > "$lock/pid" && return 0
+    rm -rf "$lock" 2>/dev/null || true
+  fi
+  return 1
 }
 
 acquire_lock() {
@@ -171,7 +193,7 @@ source_hash() {
   cd "$root"
   local crates
   crates="$(cargo tree --locked -p ardia-mobile -p ardia-uniffi-bindgen --target all -e normal,build --prefix none \
-    --format '{p}' | sed -n "s|.*(\\($root/[^)]*\\)).*|\\1|p" | sed "s|^$root/||" | LC_ALL=C sort -u)"
+    --format '{p}' | tr '\\' '/' | sed -n "s|.*(\\($root_prefix/[^)]*\\).*|\\1|p" | sed "s|^$root_prefix/||" | LC_ALL=C sort -u)"
   if [[ -z "$crates" ]]; then
     echo "error: cargo tree listed no local crates for ardia-mobile" >&2
     return 1
@@ -195,9 +217,9 @@ source_hash() {
 }
 
 record_inputs() {
-  local target_prefix="${target_dir#"$root"/}/"
+  local target_prefix="${target_prefix_dir#"$root_prefix"/}/"
   for depfile in "$@"; do
-    head -1 "$depfile" | sed 's/^[^:]*: *//' | tr ' ' '\n' | sed -n "s|^$root/||p"
+    head -1 "$depfile" | tr '\\' '/' | sed -E 's|^([A-Za-z]:/)?[^:]*: *||' | tr ' ' '\n' | sed -n "s|^$root_prefix/||p"
   done | grep -v "^$target_prefix" | LC_ALL=C sort -u > "$out/stamps/inputs.tmp" || true
   mv "$out/stamps/inputs.tmp" "$out/stamps/inputs"
 }
@@ -252,9 +274,10 @@ if [[ ${#todo[@]} -eq 0 && $build_host -eq 0 && $build_kotlin -eq 0 ]]; then
 fi
 
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+cargo_home_prefix="$(native_path "$cargo_home")"
 export SOURCE_DATE_EPOCH=0
 export CARGO_INCREMENTAL=0
-export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$root=/ardia --remap-path-prefix=$cargo_home=/cargo"
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$root_prefix=/ardia --remap-path-prefix=$cargo_home_prefix=/cargo"
 mkdir -p "$work" "$out/stamps"
 cd "$root"
 depfiles=()
@@ -265,16 +288,31 @@ for abi in ${todo[@]+"${todo[@]}"}; do
   if ! rustup target list --installed 2>/dev/null | grep -Fx "$triple" >/dev/null; then
     scripts/ci/rustup.sh target add "$triple"
   fi
-  cc="$toolchain/bin/$(clang_for "$triple")"
+  if [[ $windows -eq 1 ]]; then
+    linker="$toolchain/bin/$(clang_for "$triple").cmd"
+    cc="$toolchain/bin/clang$exe"
+    cxx="$toolchain/bin/clang++$exe"
+    ar="$toolchain/bin/llvm-ar$exe"
+    ranlib="$toolchain/bin/llvm-ranlib$exe"
+    cflags="--target=${triple}${min_sdk} -ffile-prefix-map=$ndk=/ndk -ffile-prefix-map=$cargo_home_prefix=/cargo -ffile-prefix-map=$target_prefix_dir=/target -ffile-prefix-map=$root_prefix=/ardia"
+  else
+    linker="$toolchain/bin/$(clang_for "$triple")"
+    cc="$linker"
+    cxx="$cc++"
+    ar="$toolchain/bin/llvm-ar"
+    ranlib="$toolchain/bin/llvm-ranlib"
+    cflags="-ffile-prefix-map=$ndk=/ndk -ffile-prefix-map=$cargo_home_prefix=/cargo -ffile-prefix-map=$target_prefix_dir=/target -ffile-prefix-map=$root_prefix=/ardia"
+  fi
   upper="$(tr 'a-z-' 'A-Z_' <<<"$triple")"
   lower="${triple//-/_}"
   env \
-    "CARGO_TARGET_${upper}_LINKER=$cc" \
+    "CARGO_TARGET_${upper}_LINKER=$linker" \
     "CC_${lower}=$cc" \
-    "CXX_${lower}=$cc++" \
-    "AR_${lower}=$toolchain/bin/llvm-ar" \
-    "RANLIB_${lower}=$toolchain/bin/llvm-ranlib" \
-    "CFLAGS_${lower}=-ffile-prefix-map=$ndk=/ndk -ffile-prefix-map=$cargo_home=/cargo -ffile-prefix-map=$target_dir=/target -ffile-prefix-map=$root=/ardia" \
+    "CXX_${lower}=$cxx" \
+    "AR_${lower}=$ar" \
+    "RANLIB_${lower}=$ranlib" \
+    "CFLAGS_${lower}=$cflags" \
+    "CXXFLAGS_${lower}=$cflags" \
     cargo rustc --locked --profile mobile --target "$triple" -p ardia-mobile --lib --crate-type cdylib -- \
       -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-soname,libardia_mobile.so
   built="$target_dir/$triple/mobile/libardia_mobile.so"
@@ -291,7 +329,7 @@ if [[ $build_host -eq 1 ]]; then
   mkdir -p "$out/host"
   cp "$target_dir/$host_triple/debug/$host_lib" "$out/host/$host_lib.tmp"
   mv "$out/host/$host_lib.tmp" "$out/host/$host_lib"
-  depfiles+=("$target_dir/$host_triple/debug/libardia_mobile.d")
+  depfiles+=("$target_dir/$host_triple/debug/$host_depfile")
   stamped+=(host)
   echo "host $host_lib"
 fi
@@ -309,8 +347,12 @@ if [[ $build_kotlin -eq 1 ]]; then
     exit 1
   fi
   cargo build --locked -p ardia-uniffi-bindgen --bin uniffi-bindgen
-  "$target_dir/debug/uniffi-bindgen" generate --language kotlin --no-format \
-    --config "$module/uniffi.toml" --out-dir "$work/kotlin" "$source_lib"
+  bindgen="$target_dir/debug/uniffi-bindgen$exe"
+  bindgen_config="$(native_path "$module/uniffi.toml")"
+  bindgen_out="$(native_path "$work/kotlin")"
+  bindgen_lib="$(native_path "$source_lib")"
+  "$bindgen" generate --language kotlin --no-format \
+    --config "$bindgen_config" --out-dir "$bindgen_out" "$bindgen_lib"
   [[ -f "$work/kotlin/com/ardia/mobile/ardia_mobile.kt" ]] || { echo "error: uniffi-bindgen wrote no Kotlin" >&2; exit 1; }
   rm -rf "$out/kotlin"
   mv "$work/kotlin" "$out/kotlin"

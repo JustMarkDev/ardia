@@ -9,6 +9,9 @@ From the repository root, run `cd apps/android`, then
 `./gradlew :app:assembleDebug :app:testDebugUnitTest :ardia-mobile:testDebugUnitTest`.
 Use `-Pardia.core.abis=arm64-v8a` for a phone or `-Pardia.core.abis=x86_64` for an Intel emulator.
 `-PardiaBuildRoot=<absolute-directory>` redirects Gradle output.
+On Windows, run the Gradle command from Git Bash with the pinned NDK installed. Gradle finds
+`Git\bin\bash.exe` in the usual Program Files locations or uses `ARDIA_BASH`, and the core build uses the
+NDK's `windows-x86_64` toolchain.
 
 The engine and app share Kotlin sources, the design module (`ardia-design`), the launcher, system and shortcut
 resources (`res-launcher`, `res-system`, `res-shortcuts`) and the development key from `packages/phone/android`.
