@@ -78,6 +78,7 @@
   "tabs.shareTabsAcrossWindows": ["arc", "multiple windows", "same tabs", "sync windows", "shared sidebar", "unpinned"],
   "tabs.ctrlTab": ["ctrl tab", "control tab", "alt tab", "tab switcher", "switch tabs", "switching tabs", "recent tabs", "recently used", "last tab", "previous tab", "next tab", "cycle tabs", "mru", "in order", "order", "tabbing", "arc", "dia", "chrome"],
   "tabs.tabSwitcherView": ["tab switcher", "switcher", "compact list", "list", "thumbnails", "previews", "page previews", "pictures", "overlay", "hud", "none", "ctrl tab", "control tab"],
+  "tabs.slidingTabHighlight": ["sliding tab indicator", "tab indicator", "selected tab", "active tab", "animation", "tab animation", "motion", "glide", "slide"],
   "tabs.afterClosingTab": ["close tab", "closing", "closing tab", "closing a tab", "tab closing", "tab close", "after closing", "after close", "close behavior", "close behaviour", "cmd w", "next tab", "previous tab", "tab above", "tab to the left", "tab below", "tab to the right", "neighbour", "neighbor", "adjacent", "adjacent tab", "last used", "previously active", "focus", "select", "activate", "mru", "arc", "chrome", "firefox"],
   "tabs.openLinksInLittleArdia": ["little ardia", "little arc", "arc", "little window", "small window", "mini window", "external links", "links from other apps", "open links", "discord", "slack", "mail", "messages"],
   "tabs.littleArdiaOpensNewTabLinks": ["target blank", "new tab", "links", "inside", "little ardia", "load right there", "behind", "command click"],

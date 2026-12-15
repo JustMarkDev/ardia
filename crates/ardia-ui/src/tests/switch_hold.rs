@@ -47,6 +47,13 @@ fn painted(browser: &Browser, cx: &mut TestAppContext) -> Vec<(NativeViewId, f32
 fn two_pages(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
     crate::sidebar::motion_clock::step_by_hand();
     let browser = Browser::open(cx);
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("slidingTabHighlight", true),
+            from_sync: false,
+        },
+    );
     let first = browser.new_tab(cx, "https://first.example/a");
     let second = browser.new_tab(cx, "https://second.example/b");
     browser
@@ -252,6 +259,37 @@ fn a_stalled_switch_finishes_the_sidebar_glide_without_a_page_hold(cx: &mut Test
     let end = glide().expect("last sidebar frame");
     assert!(!end.moving);
     assert_ne!(end.top, start.top);
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn the_selected_tab_highlight_moves_at_once_by_default(cx: &mut TestAppContext) {
+    use crate::sidebar::active_indicator::current_vertical_glide;
+
+    assert!(!ardia_state::settings::Settings::default().sliding_tab_highlight);
+    let (browser, _, second) = two_pages(cx);
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("slidingTabHighlight", false),
+            from_sync: false,
+        },
+    );
+    let profile = browser
+        .state()
+        .tab(second.as_str())
+        .unwrap()
+        .profile_id
+        .clone();
+    elapse_without_frame(cx, SWITCH_HOLD_MAX);
+    browser.redraw(cx);
+    browser.host.set_page_frame(second.clone(), drawn(23));
+    browser.act(cx, Action::ActivateTab { tab: second });
+    browser.redraw(cx);
+    assert_eq!(
+        current_vertical_glide(browser.window.as_str(), profile.as_str()),
+        None
+    );
     crate::sidebar::motion_clock::run_freely();
 }
 

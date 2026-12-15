@@ -897,6 +897,7 @@
   "pageFrameZeroInFullScreen": false,
   "pageFrameZeroWhenTabsHidden": false,
   "dragWindowFromAnySite": false,
+  "slidingTabHighlight": false,
   "pageScrollBars": "system",
   "peekButtons": "top",
   "peekLinksToOtherSites": false,
