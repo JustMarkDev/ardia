@@ -89,6 +89,10 @@ fn live_folder_parts_survive_another_app_rendering_the_same_folder(cx: &mut Test
     assert!(reopened.bounds(cx, "live-folder-header").is_none());
 }
 
+fn open_focused_picker(host: Arc<dyn UiHost>, cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
+    crate::open_onboarding_picker(host, true, cx)
+}
+
 struct Win<'a, V: 'static> {
     host: Arc<MockUiHost>,
     handle: WindowHandle<V>,
@@ -1361,7 +1365,7 @@ fn onboarding_keeps_the_selected_style_on_later_preview_controls(cx: &mut TestAp
     use crate::onboarding::flow::QuestionId;
 
     let _clock = SteppedClock::start();
-    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, crate::open_onboarding_picker);
+    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, open_focused_picker);
     let previous = crate::look::liquid_glass_available();
     crate::look::note_liquid_glass_available(true);
     for source in [Source::Chrome, Source::Arc] {
@@ -1402,7 +1406,7 @@ fn onboarding_previews_follow_the_checked_radio_across_pointer_moves(cx: &mut Te
     use crate::onboarding::mock::preview_for;
 
     let _clock = SteppedClock::start();
-    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, crate::open_onboarding_picker);
+    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, open_focused_picker);
     let previous = crate::look::liquid_glass_available();
     crate::look::note_liquid_glass_available(true);
     let groups: &[(QuestionId, &str, &[&str])] = &[
@@ -1488,7 +1492,7 @@ fn onboarding_continue_stays_under_the_pointer_when_back_becomes_available(
 ) {
     use crate::onboarding::flow::{QuestionId, SetupMode};
     let _clock = SteppedClock::start();
-    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, crate::open_onboarding_picker);
+    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, open_focused_picker);
     for mode in [SetupMode::Quick, SetupMode::Custom] {
         o.update(|v, _, cx| {
             v.flow.go_to(Step::Source, 0);
@@ -1529,7 +1533,7 @@ fn onboarding_actions_and_section_gaps_stay_aligned_through_both_flows(cx: &mut 
     let mut o = Win::<OnboardingWindowView>::open_with(
         cx,
         |h| h.set_official_plugins(Some(cli), None),
-        crate::open_onboarding_picker,
+        open_focused_picker,
     );
     let previous = crate::look::liquid_glass_available();
     crate::look::note_liquid_glass_available(true);
@@ -1586,7 +1590,7 @@ fn onboarding_actions_and_section_gaps_stay_aligned_through_both_flows(cx: &mut 
 fn onboarding_setup_code_keeps_the_primary_action_in_place(cx: &mut TestAppContext) {
     use crate::onboarding::setup_code::{SetupChoices, encode};
     let _clock = SteppedClock::start();
-    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, crate::open_onboarding_picker);
+    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, open_focused_picker);
     o.settle();
     let next = o.bounds("onboarding-next").unwrap();
     o.click("onboarding-setup-code-link");
@@ -1616,7 +1620,7 @@ fn onboarding_card_glass_follows_the_inside_of_the_border(cx: &mut TestAppContex
     use super::support::MacGlass;
 
     let _clock = SteppedClock::start();
-    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, crate::open_onboarding_picker);
+    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, open_focused_picker);
     o.update(|v, _, cx| {
         v.look.glass = false;
         cx.notify();
@@ -1656,7 +1660,7 @@ fn onboarding_setup_thumb_slides_inside_the_track_and_respects_reduced_motion(
     cx: &mut TestAppContext,
 ) {
     let _clock = SteppedClock::start();
-    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, crate::open_onboarding_picker);
+    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, open_focused_picker);
     o.update(|_, _, cx| cx.set_reduce_motion(false));
     o.settle();
     let track = o.bounds("onboarding-setup-mode").unwrap();
@@ -1687,7 +1691,7 @@ fn onboarding_setup_mode_changes_the_next_question_without_resetting_the_browser
 ) {
     use crate::onboarding::flow::QuestionId;
     let _clock = SteppedClock::start();
-    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, crate::open_onboarding_picker);
+    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, open_focused_picker);
     o.update(|v, _, cx| {
         v.flow.choose_source(Some(Source::Chrome));
         cx.notify();
@@ -1716,7 +1720,7 @@ fn onboarding_setup_mode_changes_the_next_question_without_resetting_the_browser
 #[gpui::test]
 fn onboarding_import_exposes_only_the_selected_browser_during_fades(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
-    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, crate::open_onboarding_picker);
+    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, open_focused_picker);
     o.update(|v, w, cx| {
         v.tiles = crate::onboarding::source::source_tiles_on(
             false,
@@ -1755,7 +1759,7 @@ fn onboarding_import_exposes_only_the_selected_browser_during_fades(cx: &mut Tes
 #[gpui::test]
 fn onboarding_picker_keeps_the_header_still_while_switching_browsers(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
-    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, crate::open_onboarding_picker);
+    let mut o = Win::<OnboardingWindowView>::open_with(cx, |_| {}, open_focused_picker);
     o.settle();
     let lights = o.bounds("onboarding-preview-lights").unwrap();
     let page = o.bounds("onboarding-import-page").unwrap();

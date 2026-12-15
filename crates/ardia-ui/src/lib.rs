@@ -335,7 +335,7 @@ fn open_import(
 
 pub fn open_intro_window(host: Arc<dyn UiHost>, cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
     if cx.reduce_motion() {
-        return open_onboarding_picker(host, cx);
+        return open_onboarding_picker(host, true, cx);
     }
     onboarding::intro_window::open(host, cx)
 }
@@ -344,19 +344,21 @@ pub fn open_onboarding_window(
     host: Arc<dyn UiHost>,
     cx: &mut App,
 ) -> anyhow::Result<AnyWindowHandle> {
-    open_setup(host, false, cx)
+    open_setup(host, false, true, cx)
 }
 
 pub fn open_onboarding_picker(
     host: Arc<dyn UiHost>,
+    focus: bool,
     cx: &mut App,
 ) -> anyhow::Result<AnyWindowHandle> {
-    open_setup(host, true, cx)
+    open_setup(host, true, focus, cx)
 }
 
 fn open_setup(
     host: Arc<dyn UiHost>,
     picker: bool,
+    focus: bool,
     cx: &mut App,
 ) -> anyhow::Result<AnyWindowHandle> {
     let mut options = utility_options(
@@ -367,6 +369,7 @@ fn open_setup(
         true,
         cx,
     );
+    options.focus = focus;
     if let Some(browser) = onboarding::intro_window::browser_frame(host.as_ref(), cx) {
         options.window_bounds = Some(gpui::WindowBounds::Windowed(browser.bounds));
         options.display_id = Some(browser.display);

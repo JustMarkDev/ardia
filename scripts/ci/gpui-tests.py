@@ -45,6 +45,7 @@ MACOS_HARNESSES = {
         "webkit_exit_teardown",
         "webkit_native",
         "webkit_tab_stores",
+        "window_layers",
     ),
     "ardia-engine": (
         "appkit_main_thread",

@@ -372,6 +372,7 @@ impl LittleArdiaWindowView {
         }
         self.removed = true;
         crate::omnibox::motion::forget_window(self.window_id.as_str());
+        crate::sidebar::strip_drag::note_window_floating(&self.window_id, false);
         self.natives.release_all(self.gpui_window, cx);
         self.host.unregister_gpui_window(self.window_id.clone());
     }
