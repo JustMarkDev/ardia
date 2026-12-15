@@ -39,6 +39,7 @@ MACOS_HARNESSES = {
     "ardia-app": (
         "applescript_main_thread",
         "hosted_input",
+        "native_popover_size",
         "native_windows",
         "password_popover",
         "quit_question_attached",
