@@ -1079,21 +1079,13 @@ impl BrowserState {
         self.bookmarks.get(&self.engine_profile(profile))
     }
 
-    pub fn suggestion_source(profile: &ProfileId) -> ProfileId {
-        if profile.is_incognito() {
-            profile.incognito_original()
-        } else {
-            profile.clone()
-        }
-    }
-
     pub fn suggestion_history(&self, profile: &ProfileId) -> Option<&Arc<History>> {
-        self.history_of(&Self::suggestion_source(profile))
+        self.history_of(&profile.suggestion_source())
             .filter(|_| self.settings.command_bar_history)
     }
 
     pub fn suggestion_bookmarks(&self, profile: &ProfileId) -> Option<&Arc<BookmarkTree>> {
-        self.bookmarks_of(&Self::suggestion_source(profile))
+        self.bookmarks_of(&profile.suggestion_source())
             .filter(|_| self.settings.show_bookmarks)
     }
 
