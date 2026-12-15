@@ -269,6 +269,9 @@ always the replacement identity.
   reader, zoom, desktop site, print, summarize) plus `pageInfo`. `WebTab` implements it.
 - `TabSnapshotProviding` (`TabSnapshots.swift`): `snapshot(for:)` and a `revision` that bumps on change. Injected as
   `tabSnapshots`. Backed by `TabSnapshotStore` in `Caches/TabSnapshots`. Private snapshots stay in memory.
+- `TabGrouping` (`ArdiaShell/Contracts`): local tab groups and Tidy Tabs for the deck and the Duo sidebar, injected as
+  `tabGrouping` and implemented by `DeckModel`. Groups live in the core (`tab_groups`, `tab_group_members`); private
+  groups stay in memory, nothing syncs, and Tidy only files loose tabs into new groups or groups Tidy made earlier.
 - `PageMenuSource` (`ArdiaShell/Contracts`): the page menu's data, implemented by `LivePageMenuSource`. `refresh()`
   runs when the sheet opens and loads what facts can't read synchronously (Reading List membership).
 

@@ -9,6 +9,7 @@ nonisolated public struct DeckSnapshot: Hashable, Sendable {
   public var syncOn: Bool
   public var devices: [String]
   public var canUnpin: Bool
+  public var groups: [TabGroupEntry]
 
   public init(
     tabs: [DeckTab] = [],
@@ -18,7 +19,8 @@ nonisolated public struct DeckSnapshot: Hashable, Sendable {
     canReopen: Bool = false,
     syncOn: Bool = false,
     devices: [String] = [],
-    canUnpin: Bool = true
+    canUnpin: Bool = true,
+    groups: [TabGroupEntry] = []
   ) {
     self.tabs = tabs
     self.selectedId = selectedId
@@ -28,6 +30,11 @@ nonisolated public struct DeckSnapshot: Hashable, Sendable {
     self.syncOn = syncOn
     self.devices = devices
     self.canUnpin = canUnpin
+    self.groups = groups
+  }
+
+  public func groups(on side: DeckSide, space: String? = nil) -> [TabGroupEntry] {
+    TabGroupLayout.scoped(groups, to: tabs(on: side, space: space).map(\.id))
   }
 
   public var currentSpace: DeckSpace? {

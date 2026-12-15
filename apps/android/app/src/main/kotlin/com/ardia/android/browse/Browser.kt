@@ -346,6 +346,7 @@ class Browser(
         closeTransient()
         searchState.value = null
         frozenSwipeState.value = null
+        expandGroupOf(store.snapshot.value.selectedId)
         surfaceState.value = Surface.Deck
         engine.show(null)
     }
