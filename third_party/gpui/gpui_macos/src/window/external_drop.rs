@@ -378,12 +378,11 @@ extern "C" fn view_perform_drag_operation(
         } else {
             Bool::NO
         }
-    })
-    .unwrap_or_else(|| perform_drag_operation(this, selector, dragging_info));
-    if performed.as_bool() {
+    });
+    if performed.is_some_and(Bool::as_bool) {
         activate_for_drop(this);
     }
-    performed
+    performed.unwrap_or_else(|| perform_drag_operation(this, selector, dragging_info))
 }
 
 fn activate_for_drop(this: &AnyObject) {
