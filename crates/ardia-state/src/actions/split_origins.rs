@@ -28,19 +28,12 @@ impl Tx<'_> {
         {
             return None;
         }
-        let mut group_ids: Vec<GroupId> = Vec::new();
-        if let Some(inner) = self.s.group_of(tab_id.as_str()) {
-            let mut chain = groups::ancestors(&self.s.groups, inner.id.as_str());
-            chain.reverse();
-            chain.push(inner.id.clone());
-            group_ids = chain;
-        }
         let lead_row = lead.pin.as_ref().is_some_and(TabPin::is_row);
         let tab_row = tab.pin.as_ref().is_some_and(TabPin::is_row);
         let lead_group = (!lead_row)
             .then(|| self.s.group_of(anchor.as_str()).map(|g| &g.id))
             .flatten();
-        let tab_group = group_ids.last();
+        let tab_group = self.s.group_of(tab_id.as_str()).map(|g| &g.id);
         let same_lane =
             (lead_row && tab_row) || (!lead_row && tab.pin.is_none() && lead_group == tab_group);
         if same_lane {
