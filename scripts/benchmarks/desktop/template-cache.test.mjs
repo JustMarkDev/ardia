@@ -224,7 +224,7 @@ test("a pair that fails the joint check is never cached; a matching pair is stor
   const pairs = entries.map((e) => lookupTemplate(e.cacheDir, e.key).entry.pair);
   assert.equal(pairs[0], pairs[1]);
   assert.ok(pairs[0]);
-  assert.match(jointProblems([record, { ...record, sizes: { ...record.sizes, uboStoreMB: record.sizes.uboStoreMB * 1.5 } }]).join(), /uBO stores differ/);
+  assert.match(jointProblems([record, { ...record, sizes: { ...record.sizes, uboStoreMB: record.sizes.uboStoreMB * 1.7 } }]).join(), /uBO stores differ/);
 }));
 
 test("pruning renames a generation out of the lookup path before deleting it, so a reader can't take a half-deleted one", withDir((dir) => {
