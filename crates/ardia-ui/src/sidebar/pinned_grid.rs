@@ -317,10 +317,11 @@ fn status(
     c: &Chrome,
     tab: &Tab,
     capture: crate::sidebar::tab_badge_motion::CaptureFrame,
+    under_folder_badge: bool,
 ) -> Option<AnyElement> {
     let badges_on = c.state.settings.show_top_app_badges;
     let (box_w, box_h) = row_look::TILE_STATUS_BOX;
-    let (inset_x, inset_y) = row_look::TILE_STATUS_INSET;
+    let corners = row_look::tile_status_corners(under_folder_badge);
     let mute = ardia_state::mute::mute_state(c.state, tab);
     let playing = tab.live.audible || mute.is_some();
     let pip_open = badges_on && c.host.media_pip_open(&tab.id);
@@ -354,10 +355,7 @@ fn status(
             .inset_0()
             .when(pip_frame.visible(), |this| {
                 this.child(
-                    div()
-                        .absolute()
-                        .bottom(px(inset_y))
-                        .left(px(inset_x))
+                    row_look::at_tile_corner(div().absolute(), corners.pip)
                         .w(px(box_w))
                         .h(px(box_h))
                         .flex()
@@ -379,28 +377,26 @@ fn status(
                     c.p.text_secondary,
                 );
                 let badge = if playing {
-                    crate::sidebar::tab_row::speaker_badge(
-                        c,
-                        tab,
-                        crate::sidebar::tab_row::SpeakerBadge {
-                            id: "tile-mute",
-                            size: (box_w, box_h),
-                            radius: row_look::TILE_STATUS_RADIUS,
-                            backing: None,
-                        },
-                        glyph,
+                    row_look::at_tile_corner(
+                        crate::sidebar::tab_row::speaker_badge(
+                            c,
+                            tab,
+                            crate::sidebar::tab_row::SpeakerBadge {
+                                id: "tile-mute",
+                                size: (box_w, box_h),
+                                radius: row_look::TILE_STATUS_RADIUS,
+                                backing: None,
+                            },
+                            glyph,
+                        )
+                        .absolute(),
+                        corners.speaker,
                     )
-                    .absolute()
-                    .bottom(px(inset_y))
-                    .right(px(inset_x))
                     .opacity(speaker_frame.presence)
                     .scale(speaker_frame.scale())
                     .into_any_element()
                 } else {
-                    div()
-                        .absolute()
-                        .bottom(px(inset_y))
-                        .right(px(inset_x))
+                    row_look::at_tile_corner(div().absolute(), corners.speaker)
                         .w(px(box_w))
                         .h(px(box_h))
                         .flex()
@@ -1008,7 +1004,7 @@ fn tile(
             capture,
         ))
         .children(crate::live::views::tile_badge(c, tab))
-        .children(status(c, tab, capture))
+        .children(status(c, tab, capture, folder.is_some()))
         .when(c.host.agent_holds(&tab.id), |this| {
             this.child(crate::sidebar::tab_row::agent_mark(
                 c,

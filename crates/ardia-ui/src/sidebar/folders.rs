@@ -201,6 +201,7 @@ pub(crate) fn mosaic<T, G: IntoElement>(
 
 pub fn folder_badge(color: gpui::Hsla) -> AnyElement {
     div()
+        .debug_selector(|| "folder-badge".into())
         .absolute()
         .right(px(BADGE_INSET.0))
         .bottom(px(BADGE_INSET.1))

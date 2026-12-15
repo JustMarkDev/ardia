@@ -16,6 +16,9 @@ use crate::primitives::theme_bridge::hsla;
 use crate::scale::px;
 use crate::window::chrome::Chrome;
 
+mod tile_corners;
+pub use tile_corners::*;
+
 pub const CONTAINER_TINT_ALPHA: f32 = 0.14;
 pub const CONTAINER_GLOSS_ALPHA: f32 = 0.26;
 pub const CONTAINER_LINE_WIDTH: f32 = 3.0;
@@ -28,11 +31,6 @@ pub const CLOSE_GLYPH: f32 = 13.0;
 pub const SPACE_XXS: f32 = 2.0;
 pub const SPACE_XS: f32 = 4.0;
 pub const SPACE_M: f32 = 8.0;
-pub const TILE_STATUS_SPEAKER: f32 = 9.5;
-pub const TILE_STATUS_PIP: f32 = 8.0;
-pub const TILE_STATUS_BOX: (f32, f32) = (14.0, 12.0);
-pub const TILE_STATUS_INSET: (f32, f32) = (5.0, 4.0);
-pub const TILE_STATUS_RADIUS: f32 = 4.0;
 pub const TILE_SELECTION_STROKE: f32 = 3.0;
 pub const SELECTED_ROW_SHADOW_Y: f32 = 0.5;
 
