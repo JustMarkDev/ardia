@@ -278,3 +278,50 @@ fn new_group_from_a_menu_whose_tab_closed_groups_nothing(cx: &mut TestAppContext
     assert_eq!(browser.state().groups.len(), groups);
     assert_eq!(renaming(&browser, cx), None);
 }
+
+struct DrawnAsLinux;
+
+impl Drop for DrawnAsLinux {
+    fn drop(&mut self) {
+        crate::window::caption_buttons::draw_as(None);
+    }
+}
+
+#[gpui::test]
+fn the_in_app_menu_renames_a_pinned_group_in_a_peeking_auto_hidden_sidebar(
+    cx: &mut TestAppContext,
+) {
+    crate::window::caption_buttons::draw_as(Some(ardia_state::shortcuts::Platform::Linux));
+    let _linux = DrawnAsLinux;
+    let browser = Browser::open(cx);
+    let a = browser.new_tab(cx, "https://a.example/");
+    let b = browser.new_tab(cx, "https://b.example/");
+    browser.settle_rows(cx);
+    let trip = group(&browser, cx, &[&a, &b], "Trip", true);
+    browser.keys(cx, "cmd-s");
+    browser
+        .handle
+        .update(cx, |view, _, _| view.dock.snap(0.0))
+        .expect("open");
+    browser.redraw(cx);
+    browser
+        .handle
+        .update(cx, |view, window, cx| {
+            view.handle(crate::msg::Msg::EdgeHover(false), window, cx);
+            view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
+            view.peek.snap(1.0);
+        })
+        .expect("open");
+    browser.redraw(cx);
+    assert!(!browser.state().sidebar_shown(browser.window.as_str()));
+    assert!(super::support::peeking(&browser));
+    let header = header_over(&browser, cx, &a);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_down(header.center(), MouseButton::Right, Modifiers::none());
+    visual.simulate_mouse_up(header.center(), MouseButton::Right, Modifiers::none());
+    visual.run_until_parked();
+    browser.redraw(cx);
+    browser.click(cx, "menu-rename");
+    browser.redraw(cx);
+    rename_in_place(&browser, cx, &trip, "Holiday");
+}
