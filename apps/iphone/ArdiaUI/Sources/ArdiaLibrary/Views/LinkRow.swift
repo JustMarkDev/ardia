@@ -6,6 +6,7 @@ import SwiftUI
 struct LinkRow<Subtitle: View>: View {
   let title: String
   let url: String?
+  var image: Image? = nil
   @ViewBuilder let subtitle: Subtitle
 
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -14,7 +15,7 @@ struct LinkRow<Subtitle: View>: View {
   var body: some View {
     let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.tight)) : AnyLayout(HStackLayout(spacing: Spacing.small))
     layout {
-      Favicon(image: nil, pageURL: url, size: min(icon, 40))
+      Favicon(image: image, pageURL: url, size: min(icon, 40))
       VStack(alignment: .leading, spacing: 2) {
         Text(title)
           .font(.body)

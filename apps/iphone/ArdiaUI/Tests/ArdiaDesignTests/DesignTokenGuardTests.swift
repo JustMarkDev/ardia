@@ -13,7 +13,7 @@ nonisolated struct DesignTokenGuardTests {
     "ArdiaDeck/Views/DeckBottomBar.swift": 3,
     "ArdiaDeck/Views/DeckCardHeader.swift": 2,
     "ArdiaDeck/Views/DeckHeaderRow.swift": 2,
-    "ArdiaLibrary/Views/SpacesSheet.swift": 2,
+    "ArdiaLibrary/Views/SpacesSheet.swift": 1,
     "ArdiaOnboarding/Steps/DefaultBrowserStepIcon.swift": 2,
     "ArdiaPageMenu/Views/NavCapsule.swift": 1,
     "ArdiaPageMenu/Views/PageMenuTiles.swift": 1,

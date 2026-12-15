@@ -91,7 +91,7 @@ nonisolated public struct ShellState: Hashable, Sendable {
 
   private mutating func present(_ presentation: Presentation) {
     if presentation == current { return }
-    guard isPresenting else {
+    guard isPresenting || pending != nil else {
       show(presentation)
       return
     }

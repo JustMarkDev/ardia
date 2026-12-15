@@ -65,20 +65,31 @@ nonisolated public enum StartBackdrop: Hashable, Sendable, Codable {
 }
 
 nonisolated public struct StartPreferences: Hashable, Sendable, Codable {
-  public var hidden: Set<StartSection>
+  public var shown: Set<StartSection>
   public var backdrop: StartBackdrop
 
-  public init(hidden: Set<StartSection> = [], backdrop: StartBackdrop = .space) {
-    self.hidden = hidden
+  public init(shown: Set<StartSection> = [], backdrop: StartBackdrop = .space) {
+    self.shown = shown
     self.backdrop = backdrop
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case shown
+    case backdrop
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    shown = try container.decodeIfPresent(Set<StartSection>.self, forKey: .shown) ?? []
+    backdrop = try container.decodeIfPresent(StartBackdrop.self, forKey: .backdrop) ?? .space
   }
 
   public static let standard = StartPreferences()
 
-  public func shows(_ section: StartSection) -> Bool { !hidden.contains(section) }
+  public func shows(_ section: StartSection) -> Bool { shown.contains(section) }
 
-  public mutating func set(_ section: StartSection, shown: Bool) {
-    if shown { hidden.remove(section) } else { hidden.insert(section) }
+  public mutating func set(_ section: StartSection, shown isShown: Bool) {
+    if isShown { shown.insert(section) } else { shown.remove(section) }
   }
 
   public var shownSections: [StartSection] { StartSection.allCases.filter(shows) }

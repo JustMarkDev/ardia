@@ -104,10 +104,10 @@ struct DeckTransitionTests {
     #expect((transition.pose?.cardFrame.minY ?? 0) < card.minY)
   }
 
-  @Test func `the card corner scales with the card`() {
+  @Test func `the pulled page lands on the deck card's own corner`() {
     transition.beginPull(tabID: "a", pageFrame: CGRect(x: 0, y: 0, width: 402, height: 874), pageCorner: 62)
     let corner = transition.pose?.cardCorner ?? 0
-    #expect(abs(corner - 20 * card.width / 402) < 0.001)
+    #expect(corner == DeckGeometry.Arc.cardCorner)
     #expect(transition.pose?.corner(at: 0) == 62)
   }
 

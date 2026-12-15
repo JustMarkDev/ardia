@@ -55,9 +55,10 @@ struct StartShelfTests {
   @Test func `incognito and searching clear the shelves`() async {
     let source = FakeShelfSource([.bookmarks: [item("b")]])
     let model = StartShelfModel()
-    await model.load(from: source, sections: StartPreferences.standard.visibleSections(incognito: false, searching: false))
+    let preferences = StartPreferences(shown: Set(StartSection.allCases))
+    await model.load(from: source, sections: preferences.visibleSections(incognito: false, searching: false))
     #expect(model.shown(StartSection.allCases) == [.bookmarks])
-    await model.load(from: source, sections: StartPreferences.standard.visibleSections(incognito: true, searching: false))
+    await model.load(from: source, sections: preferences.visibleSections(incognito: true, searching: false))
     #expect(model.items.isEmpty)
     await model.load(from: nil, sections: [.bookmarks])
     #expect(model.items.isEmpty)

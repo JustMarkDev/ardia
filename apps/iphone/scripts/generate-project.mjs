@@ -211,6 +211,8 @@ const PRODUCTS_GROUP = id("group", "products");
 const PACKAGE_REF = id("package", "ArdiaUI");
 const CORE_PACKAGE_REF = id("package", "ArdiaMobileCore");
 const RUNTIME_PACKAGE_REF = id("package", "ArdiaRuntime");
+const SITE_ICONS_REF = id("folder", "site-icons");
+const SITE_ICONS_BUILD_FILE = id("buildfile", "Ardia", "site-icons");
 const sections = new Map();
 const add = (isa, objectId, body) => {
   if (!sections.has(isa)) sections.set(isa, []);
@@ -256,7 +258,8 @@ for (const target of targets) {
   const resources = id("phase", target.name, "resources");
   add("PBXSourcesBuildPhase", sources, "buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; ");
   add("PBXFrameworksBuildPhase", frameworks, `buildActionMask = 2147483647; files = (${frameworkFiles.map((file) => `${file.buildFile}, `).join("")}); runOnlyForDeploymentPostprocessing = 0; `);
-  add("PBXResourcesBuildPhase", resources, "buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; ");
+  const resourceFiles = target.name === "Ardia" ? [SITE_ICONS_BUILD_FILE] : [];
+  add("PBXResourcesBuildPhase", resources, `buildActionMask = 2147483647; files = (${resourceFiles.map((file) => `${file}, `).join("")}); runOnlyForDeploymentPostprocessing = 0; `);
   const phases = [sources, frameworks, resources];
   if (target.checksCore) {
     const check = id("phase", target.name, "check-core");
@@ -305,8 +308,10 @@ const configGroup = id("syncgroup", "Config");
 add("PBXFileSystemSynchronizedRootGroup", configGroup, 'path = Config; sourceTree = "<group>"; ');
 const scriptsGroup = id("syncgroup", "scripts");
 add("PBXFileSystemSynchronizedRootGroup", scriptsGroup, 'path = scripts; sourceTree = "<group>"; ');
+add("PBXFileReference", SITE_ICONS_REF, 'lastKnownFileType = folder; name = "site-icons"; path = "../../crates/ardia-ui/assets/site-icons"; sourceTree = SOURCE_ROOT; ');
+add("PBXBuildFile", SITE_ICONS_BUILD_FILE, `fileRef = ${SITE_ICONS_REF}; `);
 add("PBXGroup", PRODUCTS_GROUP, `children = (${targets.map((target) => `${target.productRef}, `).join("")}); name = Products; sourceTree = "<group>"; `);
-add("PBXGroup", MAIN_GROUP, `children = (${[...targets.map((target) => target.group), configGroup, scriptsGroup, PRODUCTS_GROUP].map((value) => `${value}, `).join("")}); sourceTree = "<group>"; `);
+add("PBXGroup", MAIN_GROUP, `children = (${[...targets.map((target) => target.group), configGroup, scriptsGroup, SITE_ICONS_REF, PRODUCTS_GROUP].map((value) => `${value}, `).join("")}); sourceTree = "<group>"; `);
 add("XCLocalSwiftPackageReference", PACKAGE_REF, "relativePath = ArdiaUI; ");
 add("XCLocalSwiftPackageReference", CORE_PACKAGE_REF, "relativePath = ../../packages/mobile-core; ");
 add("XCLocalSwiftPackageReference", RUNTIME_PACKAGE_REF, "relativePath = ArdiaRuntime; ");

@@ -67,6 +67,8 @@ struct ShellStateTests {
     #expect(state.sheet == .pageMenu)
     state.handle(.present(.share(url: "https://ardia.dev/")))
     #expect(state.sheet == nil)
+    state.handle(.present(.share(url: "https://ardia.dev/")))
+    #expect(state.sheet == nil)
     #expect(state.pending == .sheet(.share(url: "https://ardia.dev/")))
     state.handle(.sheetDismissed)
     #expect(state.sheet == .share(url: "https://ardia.dev/"))

@@ -397,10 +397,11 @@ private struct DeckPose: ViewModifier {
     let progress = transition?.progress ?? 0
     let moves = pose != nil && !reduceMotion && screen.width > 0
     let frame = moves ? pose?.frame(at: progress) ?? CGRect(origin: .zero, size: screen) : CGRect(origin: .zero, size: screen)
-    let radius = moves ? pose?.corner(at: progress) ?? 0 : 0
+    let scale = moves ? frame.width / screen.width : 1
+    let radius = moves ? (pose?.corner(at: progress) ?? 0) / max(scale, 0.01) : 0
     content
       .clipShape(.rect(cornerRadius: radius, style: .continuous))
-      .scaleEffect(moves ? frame.width / screen.width : 1, anchor: .topLeading)
+      .scaleEffect(scale, anchor: .topLeading)
       .offset(x: frame.minX, y: frame.minY)
       .opacity(pose != nil && reduceMotion ? Double(1 - min(max(progress, 0), 1)) : 1)
   }

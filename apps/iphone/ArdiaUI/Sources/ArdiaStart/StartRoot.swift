@@ -7,13 +7,11 @@ public struct StartRoot: View {
   @Environment(\.colorScheme) private var scheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.haptics) private var haptics
-  @Environment(\.glassClarity) private var clarity
   @Environment(\.startShelf) private var shelfSource
   @Environment(\.startPreferences) private var injectedPreferences
   @State private var dropTargeted = false
   @State private var shelf = StartShelfModel()
   @State private var localPreferences = StartPreferencesStore()
-  @State private var customizing = false
 
   private var syncEnabled: Bool { model.isSyncEnabled() }
   private let reopenClosedTab: (() -> Void)?
@@ -75,17 +73,6 @@ public struct StartRoot: View {
         .animation(contentFade, value: searching)
         .allowsHitTesting(!searching)
         .accessibilityHidden(searching)
-        if !incognito {
-          customizeButton
-            .padding(.top, proxy.safeAreaInsets.top + Spacing.tight)
-            .padding(.trailing, sides.trailing)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            .opacity(searching ? 0 : 1)
-            .animation(contentFade, value: searching)
-            .allowsHitTesting(!searching)
-            .accessibilityHidden(searching)
-            .transition(.opacity)
-        }
         StartBar(
           leading: StartLeading.choose(hasTabs: hasTabs, syncEnabled: syncEnabled),
           plusWidth: StartPlusWidth.width(span: screen.width - sides.leading - sides.trailing, control: BarInsets.control, gap: insets.gap),
@@ -123,27 +110,12 @@ public struct StartRoot: View {
       guard !shelfKey.sheetOpen else { return }
       await shelf.load(from: shelfSource, sections: shelfKey.sections)
     }
-    .sheet(isPresented: $customizing) {
-      StartCustomizeSheet(store: preferences, spaceLook: model.spaceLook)
-    }
   }
 
   private var mark: some View {
     StartAppIcon(incognito: incognito) { openSearch(anchor: nil) }
       .scaleEffect(dropTargeted && !reduceMotion ? StartDrop.targetScale : 1)
       .animation(Motion.snap.animation(reduceMotion: reduceMotion), value: dropTargeted)
-  }
-
-  private var customizeButton: some View {
-    Button("Customize Start Page", systemImage: "slider.horizontal.3") { customizing = true }
-      .labelStyle(.iconOnly)
-      .textRole(.supporting)
-      .foregroundStyle(.secondary)
-      .frame(width: HitTarget.minimum, height: HitTarget.minimum)
-      .contentShape(.circle)
-      .buttonStyle(.ardiaGlyphOnGlass)
-      .materializedGlass(!searching, clarity.glass.interactive(), in: .circle, clarity: clarity)
-      .accessibilityShowsLargeContentViewer()
   }
 
   private func openShelfItem(_ section: StartSection, _ item: StartShelfItem) {

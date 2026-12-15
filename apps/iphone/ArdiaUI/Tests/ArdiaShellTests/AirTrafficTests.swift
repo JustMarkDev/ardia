@@ -221,15 +221,21 @@ struct AirTrafficRoutingTests {
   }
 }
 
+nonisolated struct LegacyStartPreferences: Codable {
+  var hidden: Set<StartSection>
+  var backdrop: StartBackdrop
+}
+
 struct StartPreferencesTests {
-  @Test func `every section shows by default on the space backdrop`() {
+  @Test func `no section shows by default on the space backdrop`() {
     let preferences = StartPreferences.standard
-    #expect(preferences.shownSections == [.readingList, .bookmarks, .history])
+    #expect(preferences.shownSections.isEmpty)
+    #expect(preferences.visibleSections(incognito: false, searching: false).isEmpty)
     #expect(preferences.backdrop == .space)
   }
 
   @Test func `sections hide in incognito and while searching`() {
-    let preferences = StartPreferences(hidden: [.history])
+    let preferences = StartPreferences(shown: [.readingList, .bookmarks])
     #expect(preferences.visibleSections(incognito: false, searching: false) == [.readingList, .bookmarks])
     #expect(preferences.visibleSections(incognito: true, searching: false).isEmpty)
     #expect(preferences.visibleSections(incognito: false, searching: true).isEmpty)
@@ -238,13 +244,23 @@ struct StartPreferencesTests {
   @Test func `choices persist across launches`() throws {
     let defaults = try freshDefaults()
     let store = StartPreferencesStore(defaults: defaults)
-    store.set(.bookmarks, shown: false)
+    store.set(.history, shown: true)
+    store.set(.readingList, shown: true)
     store.setBackdrop(.preset(.green))
     let reloaded = StartPreferencesStore(defaults: defaults)
     #expect(reloaded.preferences.shownSections == [.readingList, .history])
     #expect(reloaded.preferences.backdrop == .preset(.green))
     reloaded.reset()
     #expect(StartPreferencesStore(defaults: defaults).preferences == .standard)
+  }
+
+  @Test func `saved preferences from before opt in show no sections but keep the backdrop`() throws {
+    let defaults = try freshDefaults()
+    let legacy = try JSONEncoder().encode(LegacyStartPreferences(hidden: [], backdrop: .preset(.blue)))
+    defaults.set(legacy, forKey: StartPreferencesStore.defaultsKey)
+    let preferences = StartPreferencesStore(defaults: defaults).preferences
+    #expect(preferences.shownSections.isEmpty)
+    #expect(preferences.backdrop == .preset(.blue))
   }
 
   @Test func `damaged preferences fall back to the default`() throws {

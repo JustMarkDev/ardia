@@ -55,8 +55,9 @@ nonisolated public enum DeckPull {
     return reach >= 0 ? min(velocity, reach) : max(velocity, reach)
   }
 
-  public static func rise(shrink: CGFloat, reach: CGFloat) -> CGFloat {
-    max(shrink - 1, 0) * reach
+  public static func resistance(shrink: CGFloat) -> CGFloat {
+    guard shrink > 1 else { return 1 }
+    return min(max(1 - (shrink - 1) / overshoot, 0), 1)
   }
 
   public static func barLift(progress: CGFloat, reach: CGFloat, rise: CGFloat) -> CGFloat {

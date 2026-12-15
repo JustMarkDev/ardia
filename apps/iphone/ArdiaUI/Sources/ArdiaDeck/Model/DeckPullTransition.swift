@@ -82,17 +82,20 @@ public final class DeckPullTransition: DeckTransition {
   public func beginPull(tabID: String, pageFrame: CGRect, pageCorner: CGFloat) {
     let caught = self.tabID == tabID && basePose != nil
     let held = caught ? animator.stop() : 0
-    rise.stop()
+    let lifted = caught ? rise.stop() : 0
     reveal.stop()
     if !caught {
       barHanded = false
       animator.set(0)
-      rise.set(0)
       reveal.set(0)
       aim(tabID: tabID, pageFrame: pageFrame, pageCorner: pageCorner)
     } else if target == nil, let basePose {
       target = DeckPull.Target(screen: basePose.pageFrame.size, card: basePose.cardFrame, corner: basePose.cardCorner, screenCorner: basePose.pageCorner)
-      animator.set(held)
+    }
+    if lifted == 0 || reduceMotion {
+      rise.set(0)
+    } else {
+      rise.animate(to: 0, token: DeckPull.follow) { [weak self] in self?.finishWhenSettled() }
     }
     travelLead = target.map { DeckPull.travel(forShrink: CGFloat(held), pull: $0.pull) } ?? 0
     isArmed = DeckPullDecision.isArmed(travel: travelLead, wasArmed: false)
@@ -102,20 +105,17 @@ public final class DeckPullTransition: DeckTransition {
   public func updatePull(travel: CGFloat, velocity: CGFloat) {
     guard case .pulling = phase, let target else { return }
     let total = travel + travelLead
-    let shrink = DeckPull.shrink(travel: total, pull: target.pull)
-    follow(held: Double(min(shrink, 1)), lift: Double(DeckPull.rise(shrink: shrink, reach: target.reach)))
+    follow(Double(DeckPull.shrink(travel: total, pull: target.pull)))
     let armed = DeckPullDecision.isArmed(travel: total, wasArmed: isArmed)
     if armed != isArmed { isArmed = armed }
   }
 
-  private func follow(held: Double, lift: Double) {
+  private func follow(_ shrink: Double) {
     if reduceMotion {
-      animator.set(held)
-      rise.set(lift)
-      return
+      animator.set(shrink)
+    } else {
+      animator.animate(to: shrink, token: DeckPull.follow)
     }
-    animator.animate(to: held, token: DeckPull.follow)
-    if lift != rise.target { rise.animate(to: lift, token: DeckPull.follow) }
   }
 
   @discardableResult
@@ -123,51 +123,45 @@ public final class DeckPullTransition: DeckTransition {
     guard case .pulling(let id) = phase, let target else { return .page }
     let total = travel + travelLead
     let lands = DeckPullDecision.lands(travel: total, velocityY: velocity)
-    let speed = DeckPull.speed(velocityY: velocity, pull: target.pull)
+    let shown = CGFloat(animator.presented)
+    let speed = DeckPull.speed(velocityY: velocity, pull: target.pull) * DeckPull.resistance(shrink: shown)
     isArmed = false
     travelLead = 0
     if lands {
       phase = .landingInDeck(tabID: id)
       if reduceMotion {
-        rise.ease(to: 0, duration: Motion.fadeDuration) { [weak self] in self?.finishWhenSettled() }
         reveal.ease(to: 1, duration: Motion.fadeDuration) { [weak self] in self?.finishWhenSettled() }
         animator.ease(to: 1, duration: Motion.fadeDuration) { [weak self] in self?.finishWhenSettled() }
       } else {
-        let lifted = CGFloat(rise.presented) / max(target.reach, 1)
-        let liftSpeed = lifted > 0 ? DeckPull.landingVelocity(shrink: 1 + lifted, velocity: speed) * target.reach : 0
-        rise.animate(to: 0, velocity: Double(liftSpeed), token: DeckPull.land) { [weak self] in self?.finishWhenSettled() }
         reveal.animate(to: 1, velocity: 0, token: DeckPull.land) { [weak self] in self?.finishWhenSettled() }
-        let carried = DeckPull.landingVelocity(shrink: CGFloat(animator.presented), velocity: speed)
+        let carried = DeckPull.landingVelocity(shrink: shown, velocity: speed)
         animator.animate(to: 1, velocity: Double(carried), token: DeckPull.land) { [weak self] in self?.finishWhenSettled() }
       }
       return .deck
     }
-    returnToPage(id: id, speed: speed, reach: target.reach)
+    returnToPage(id: id, speed: speed)
     return .page
   }
 
   public func hurryLanding() {
     guard case .landingInDeck = phase else { return }
-    rise.animate(to: 0, velocity: 0, token: DeckPull.hurry) { [weak self] in self?.finishWhenSettled() }
     reveal.animate(to: 1, velocity: 0, token: DeckPull.hurry) { [weak self] in self?.finishWhenSettled() }
     animator.animate(to: 1, velocity: 0, token: DeckPull.hurry) { [weak self] in self?.finishWhenSettled() }
   }
 
   public func cancelPull() {
     guard case .pulling(let id) = phase else { return }
-    returnToPage(id: id, speed: 0, reach: target?.reach ?? 0)
+    returnToPage(id: id, speed: 0)
   }
 
-  private func returnToPage(id: String, speed: CGFloat, reach: CGFloat) {
+  private func returnToPage(id: String, speed: CGFloat) {
     phase = .returningToPage(tabID: id)
     isArmed = false
     travelLead = 0
     if reduceMotion {
-      rise.ease(to: 0, duration: Motion.fadeDuration) { [weak self] in self?.finishWhenSettled() }
       reveal.ease(to: 0, duration: Motion.fadeDuration) { [weak self] in self?.finishWhenSettled() }
       animator.ease(to: 0, duration: Motion.fadeDuration) { [weak self] in self?.finishWhenSettled() }
     } else {
-      rise.animate(to: 0, velocity: rise.presented > 0 ? Double(speed * reach) : 0, token: DeckPull.back) { [weak self] in self?.finishWhenSettled() }
       reveal.animate(to: 0, velocity: 0, token: DeckPull.back) { [weak self] in self?.finishWhenSettled() }
       animator.animate(to: 0, velocity: Double(speed), token: DeckPull.back) { [weak self] in self?.finishWhenSettled() }
     }
@@ -180,9 +174,14 @@ public final class DeckPullTransition: DeckTransition {
   public func openCard(tabID: String, cardFrame: CGRect, cardCorner: CGFloat, completion: (() -> Void)?) {
     let page = CGRect(origin: .zero, size: screen == .zero ? cardFrame.size : screen)
     let continuing = self.tabID == tabID && phase != .idle
-    let carried = continuing ? animator.velocity : 0
-    let start = continuing ? animator.stop() : 1
-    let lift = continuing ? rise.stop() : 0
+    let reach = target?.reach ?? 0
+    let moving = continuing ? animator.velocity : 0
+    let stopped = continuing ? animator.stop() : 1
+    let over = max(stopped - 1, 0)
+    let start = stopped - over
+    let carried = over > 0 ? 0 : moving
+    let lift = (continuing ? CGFloat(rise.stop()) : 0) + CGFloat(over) * reach
+    let liftSpeed = over > 0 ? moving * Double(reach) : 0
     basePose = DeckTransitionPose(pageFrame: page, cardFrame: cardFrame, pageCorner: screenCorner, cardCorner: cardCorner)
     target = nil
     travelLead = 0
@@ -190,7 +189,7 @@ public final class DeckPullTransition: DeckTransition {
     phase = .openingCard(tabID: tabID)
     barHanded = false
     animator.set(start)
-    rise.set(lift)
+    rise.set(Double(lift))
     reveal.set(1)
     let done: () -> Void = { [weak self] in
       completion?()
@@ -200,7 +199,7 @@ public final class DeckPullTransition: DeckTransition {
       rise.ease(to: 0, duration: Motion.fadeDuration)
       animator.ease(to: 0, duration: Motion.fadeDuration, completion: done)
     } else {
-      rise.animate(to: 0, token: Motion.layout)
+      rise.animate(to: 0, velocity: liftSpeed, token: Motion.layout)
       animator.animate(to: 0, velocity: Motion.layout.landingVelocity(carried, from: start, to: 0), token: Motion.layout, completion: done)
     }
   }
@@ -218,6 +217,10 @@ public final class DeckPullTransition: DeckTransition {
   }
 
   private func finishWhenSettled() {
+    switch phase {
+    case .landingInDeck, .returningToPage: break
+    case .idle, .pulling, .openingCard: return
+    }
     guard !animator.isAnimating, !rise.isAnimating, !reveal.isAnimating else { return }
     finish()
   }
@@ -230,8 +233,7 @@ public final class DeckPullTransition: DeckTransition {
   private func aim(tabID: String, pageFrame: CGRect, pageCorner: CGFloat) {
     let screenSize = screen == .zero ? pageFrame.size : screen
     let card = cardFrameFor(tabID) ?? fallbackCard(in: screenSize)
-    let scale = pageFrame.width > 0 ? card.width / pageFrame.width : 1
-    let target = DeckPull.Target(screen: screenSize, card: card, corner: DeckGeometry.Arc.cardCorner * scale, screenCorner: pageCorner)
+    let target = DeckPull.Target(screen: screenSize, card: card, corner: DeckGeometry.Arc.cardCorner, screenCorner: pageCorner)
     self.target = target
     basePose = DeckTransitionPose(pageFrame: pageFrame, cardFrame: card, pageCorner: pageCorner, cardCorner: target.corner)
     refreshBar()

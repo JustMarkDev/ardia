@@ -83,6 +83,10 @@ struct SettingsActions {
     Task { _ = await services.run(command) }
   }
 
+  func open(_ route: SheetRoute) {
+    model?.send(.present(route))
+  }
+
   func runAndWait(_ command: SettingsCommand) async -> Bool {
     guard let services else { return false }
     return await services.run(command)

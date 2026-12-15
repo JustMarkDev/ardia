@@ -17,6 +17,7 @@
 		510894662467AC982336F9CE = {isa = PBXBuildFile; productRef = CB9BFCE16DDC0CF380C90488; };
 		670C0ACA2E54BCC4ED7EE6EC = {isa = PBXBuildFile; productRef = 384FF9C003DAA006B889A2EB; };
 		685472C2B77529E37B65F40F = {isa = PBXBuildFile; productRef = B6FB5C14AF7D7C15BDA6AA3D; };
+		6CBC2ACD35C906F532CCD016 = {isa = PBXBuildFile; fileRef = 0C79A8D8ADF9654676B09BEE; };
 		7249A3400DAD34A301DDC66E = {isa = PBXBuildFile; fileRef = 3883E3B74717CA15BD3047B1; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		793436A712CC6CCEB99DB6A6 = {isa = PBXBuildFile; productRef = 3A135F606140535D7561E578; };
 		7D5E6D2F171C64B9F3765CF8 = {isa = PBXBuildFile; productRef = 4B98A03FA9FA2E75F7364071; };
@@ -46,6 +47,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		0C79A8D8ADF9654676B09BEE = {isa = PBXFileReference; lastKnownFileType = folder; name = "site-icons"; path = "../../crates/ardia-ui/assets/site-icons"; sourceTree = SOURCE_ROOT; };
 		3883E3B74717CA15BD3047B1 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ArdiaWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A7FAB32B968FB9207AF0A7E6 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Ardia.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AB665A1481CA13A6B31D53D4 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ArdiaOpen.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -69,7 +71,7 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		664F835B1ED89846DAB355B5 = {isa = PBXGroup; children = (CF4E9F881684EB1AA7B5023E, 721A6791D77A52B818CB6B65, 764B7A8527FAD96E02F0DE36, 3C67B0C73B77773AFDE4851B, 822B40FB1A2468E7A2FAA3A3, 5AFC3157472F0E98314FE4F4, BEAD8915881B60FC177E63AB, ); sourceTree = "<group>"; };
+		664F835B1ED89846DAB355B5 = {isa = PBXGroup; children = (CF4E9F881684EB1AA7B5023E, 721A6791D77A52B818CB6B65, 764B7A8527FAD96E02F0DE36, 3C67B0C73B77773AFDE4851B, 822B40FB1A2468E7A2FAA3A3, 5AFC3157472F0E98314FE4F4, 0C79A8D8ADF9654676B09BEE, BEAD8915881B60FC177E63AB, ); sourceTree = "<group>"; };
 		BEAD8915881B60FC177E63AB = {isa = PBXGroup; children = (A7FAB32B968FB9207AF0A7E6, E70E1DABB337AE13B1A30E87, AB665A1481CA13A6B31D53D4, 3883E3B74717CA15BD3047B1, ); name = Products; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
@@ -248,7 +250,7 @@
 /* Begin PBXResourcesBuildPhase section */
 		2B342D8010D0B47D283B4148 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		627143E2CE84118F7389CB85 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		86676DD8EDBA100C97446C2C = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		86676DD8EDBA100C97446C2C = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (6CBC2ACD35C906F532CCD016, ); runOnlyForDeploymentPostprocessing = 0; };
 		E244BC26F4A50119FD7484A4 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 

@@ -59,7 +59,7 @@ struct DeckSurface: View {
             thumbnails: thumbnails,
             hiddenID: hiddenID,
             openingID: openingTab?.id,
-            openingProgress: transition.progress,
+            openingProgress: openingTab == nil ? 0 : transition.progress,
             tuckReveal: transition.tuckReveal,
             shift: shift,
             morph: morph,
