@@ -4,7 +4,7 @@ import Observation
 
 @Observable
 public final class PageState {
-  public let tabID: String
+  public internal(set) var tabID: String
   public let isPrivate: Bool
 
   public internal(set) var url: URL?

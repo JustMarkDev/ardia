@@ -198,6 +198,16 @@ UI
   chain per tab (`zapWrites`); the navigation read waits for it and rereads when an edit lands meanwhile, and a failed
   read (`nil`) keeps the current selectors.
 
+- Peek is the first item of a link's long-press menu. It opens the link live (scroll, taps, forms, alerts, downloads) in a
+  card over the page (`PeekStage`, `WebSession+Peek.swift`); the page underneath never moves. The card is a real
+  `WebTab` marked `isPeek`: it uses the source tab's data store, so a private Peek stays in the private session, and it
+  commits nothing to history or saved state while it is a Peek. Close (×, the dim, a pull down on the header, Escape)
+  discards it. Open as Tab grows the card to the page frame, opens a tab with its address and hands that same `WebTab`
+  to the new tab id (`adoptPeek`), so the page keeps its state and does not reload; only then is its visit committed.
+  Selecting another tab, closing the source tab, leaving the page surface or opening search closes it. A Peek's own
+  link menu has no Peek item. On Duo the card sits inside the page card (`PeekMetrics.duoMargin`) and Open as Tab
+  grows to that card; a fold change keeps the Peek and lays it out again.
+
 Security (every external input is untrusted)
 - Every URL from typing, pasting, links, intents, widgets, extensions or sync goes through `validate_external_url`
   in `ardia-omnibox`. Typed or pasted `data:`, `blob:` and `file:` are blocked at the top level, and `javascript:`

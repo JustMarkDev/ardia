@@ -115,6 +115,8 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
     val settingsOpen by browser.settingsOpen.collectAsState()
     val pageMenu by browser.pageMenuOpen.collectAsState()
     val linkMenu by browser.linkMenu.collectAsState()
+    val peek by browser.peek.collectAsState()
+    val peekRequest = peek?.page?.request?.collectAsState()?.value
     val reader by browser.reading.reader.collectAsState()
     val research by browser.reading.research.collectAsState()
     val summary by browser.reading.summary.collectAsState()
@@ -142,7 +144,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
         val covered = settingsOpen || library != null || archive || !onboarded
         val browsing = surface == Surface.Browsing
         val readingCovers = research != null || (browsing && page != null && (reader?.pageId == page?.id || summary?.pageId == page?.id))
-        val pageCovers = browsing && (pageMenu || fullscreen != null || request != null)
+        val pageCovers = browsing && (pageMenu || fullscreen != null || request != null || peek != null)
         val miniPlayer = rememberMiniPlayer(browser, covered || search != null || linkMenu != null || readingCovers || pageCovers)
         val under = when {
             covered -> null
@@ -153,6 +155,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
         Box(Modifier.fillMaxSize().background(scheme.surface).then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
             AnimatedContent(
                 targetState = surface,
+                modifier = if (browsing && peek != null) Modifier.clearAndSetSemantics {} else Modifier,
                 transitionSpec = { fadeIn(tween(150, easing = EmphasizedDecelerate)) togetherWith fadeOut(tween(100, easing = EmphasizedAccelerate)) },
                 label = "surface",
             ) { shown ->
@@ -163,12 +166,15 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
                 }
             }
             MiniPlayerHost(browser, miniPlayer, surface)
+            PeekLayer(browser, browsing)
             search?.let { SearchSheet(browser, it) }
             val tab = selected
             if (pageMenu && tab != null && surface == Surface.Browsing) PageMenuSheet(browser, tab, page)
             linkMenu?.let { LinkMenuSheet(browser, it) }
             if (request != null && surface == Surface.Browsing) PageRequestDialog(request, chooseFiles)
             if (request == null && surface == Surface.Browsing && !covered) page?.let { UntrustedCertificatePrompt(it, dismissedCertificates) }
+            if (peekRequest != null && surface == Surface.Browsing) PageRequestDialog(peekRequest, chooseFiles)
+            if (peekRequest == null && surface == Surface.Browsing && !covered) peek?.page?.let { UntrustedCertificatePrompt(it, dismissedCertificates) }
             DownloadConfirmHost(browser)
             ReadingOverlays(browser.reading, page, browsing = surface == Surface.Browsing)
             SnackbarHost(

@@ -41,7 +41,7 @@ public struct BrowsingRoot: View {
         fontScale: Typography.fontScale(for: dynamicTypeSize)
       )
       if let core = model.selectedTab {
-        surface(core: core, geometry: geometry, safeTop: proxy.safeAreaInsets.top)
+        surface(core: core, geometry: geometry, safe: proxy.safeAreaInsets)
           .frame(width: screen.width, height: screen.height)
           .ignoresSafeArea()
       } else {
@@ -70,13 +70,17 @@ public struct BrowsingRoot: View {
       session.parkLive()
     }
     .onChange(of: model.shell.surface) { _, surface in
-      if surface != .browsing { frozenOrder = nil }
+      if surface != .browsing {
+        frozenOrder = nil
+        session.closePeek()
+      }
     }
     .task { await runLaunchScript() }
   }
 
   @ViewBuilder
-  private func surface(core: CoreTab, geometry: BarGeometry, safeTop: CGFloat) -> some View {
+  private func surface(core: CoreTab, geometry: BarGeometry, safe: EdgeInsets) -> some View {
+    let safeTop = safe.top
     let tab = session.tab(for: core)
     let page = tab.state
     let presentation = BarFoldInput(
@@ -143,6 +147,10 @@ public struct BrowsingRoot: View {
         .zIndex(5)
       PagerCatcher(pager: pager) { event in barEvent(event, core: core, line: line, index: index, geometry: geometry) }
         .zIndex(6)
+      if let peek = session.peek, peek.sourceID == core.id {
+        peekStage(peek, geometry: geometry, safe: safe, bottomInset: bottomInset)
+          .zIndex(7)
+      }
     }
     .modifier(LoginOfferPill(tab: tab, bottomPadding: geometry.screen.height - geometry.row.minY + 10))
     .modifier(PageRequestPresenter(page: page))
@@ -175,6 +183,22 @@ public struct BrowsingRoot: View {
         ? geometry.screen.height - geometry.pill(width: 0).minY
         : geometry.toastAnchorBottom)
     }
+  }
+
+  private func peekStage(_ peek: PagePeek, geometry: BarGeometry, safe: EdgeInsets, bottomInset: CGFloat) -> some View {
+    let region = CGRect(origin: .zero, size: geometry.screen)
+    let displayCorner = geometry.insets.displayCorner?.radius
+    return PeekStage(
+      peek: peek,
+      session: session,
+      region: region,
+      card: PeekMetrics.cardFrame(region: region, insets: safe, margin: PeekMetrics.margin),
+      corner: PeekMetrics.corner(outer: displayCorner, margin: PeekMetrics.margin),
+      tabCorner: displayCorner ?? 0,
+      tabTopInset: safe.top,
+      tabBottomInset: bottomInset
+    )
+    .id(peek.id)
   }
 
   private func pageStack(tab: WebTab, line: [CoreTab], index: Int, geometry: BarGeometry, safeTop: CGFloat, bottomInset: CGFloat) -> some View {

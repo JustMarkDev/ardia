@@ -42,6 +42,10 @@ struct DuoBrowsing: View {
         .placed(toolbar)
         zapBar(card: card, bottomInset: max(card.maxY - (screen.height - insets.bottom), 0))
           .accessibilityHidden(sidebar.isShown && fold == nil)
+        if let peek = session.peek, let shownTab, peek.sourceID == shownTab.id {
+          peekStage(peek, card: card, edge: edge, bottomInset: max(card.maxY - (screen.height - insets.bottom), 0))
+            .accessibilityHidden(sidebar.isShown && fold == nil)
+        }
         if let fold {
           DuoSidebar(variant: .panel, close: {})
             .padding(.bottom, insets.bottom)
@@ -71,6 +75,9 @@ struct DuoBrowsing: View {
     .onChange(of: model.selectedTab?.id, initial: true) { _, _ in
       if let selected = model.selectedTab, selected.hasPage { _ = session.show(selected, owner: liveOwner) }
     }
+    .onChange(of: shownTab?.id) { _, id in
+      if let peek = session.peek, peek.sourceID != id { session.closePeek() }
+    }
     .onChange(of: model.shell.search != nil) { _, searching in
       if searching { show(false) }
     }
@@ -90,6 +97,21 @@ struct DuoBrowsing: View {
   private var incognito: Bool { model.selectedTab?.isPrivate ?? model.isIncognito }
 
   private var shownPage: WebTab? { shownTab.flatMap { session.existingTab($0.id) } }
+
+  private func peekStage(_ peek: PagePeek, card: CGRect, edge: DuoMetrics.CardEdge, bottomInset: CGFloat) -> some View {
+    let margin = PeekMetrics.duoMargin
+    return PeekStage(
+      peek: peek,
+      session: session,
+      region: card,
+      card: PeekMetrics.cardFrame(region: card, insets: EdgeInsets(top: 0, leading: 0, bottom: bottomInset, trailing: 0), margin: margin),
+      corner: PeekMetrics.corner(outer: edge.radius, margin: margin),
+      tabCorner: edge.radius,
+      tabTopInset: DuoMetrics.toolbarClearance,
+      tabBottomInset: 0
+    )
+    .id(peek.id)
+  }
 
   private func zapBar(card: CGRect, bottomInset: CGFloat) -> some View {
     let tab = shownPage
