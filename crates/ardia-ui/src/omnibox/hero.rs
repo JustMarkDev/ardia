@@ -390,7 +390,7 @@ impl BrowserWindowView {
                 let profile = self
                     .state
                     .window(self.window_id.as_str())
-                    .map(|w| w.profile_id.clone())
+                    .map(|w| w.profile_id.suggestion_source())
                     .unwrap_or_else(|| self.state.last_active_profile());
                 self.host.dispatch(Action::RemoveHistory { profile, url });
                 let state = self.host.store().snapshot();

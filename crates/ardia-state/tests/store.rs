@@ -789,3 +789,27 @@ fn dropping_first_subscriber_preserves_registration_order() {
     let _ = new_tab(&store, &window, "order.example");
     assert_eq!(*order.lock(), vec!["B", "C", "D"]);
 }
+
+#[test]
+fn a_private_window_suggests_from_its_original_profiles_history_without_owning_any() {
+    let mut w = common::World::new();
+    let original = w.default_profile();
+    let private = ardia_state::ids::ProfileId::incognito(&WindowId::new("w-private"), &original);
+    let engine = w.state.engine_profile(&original);
+    let history = Arc::new(ardia_state::history::History::from_entries([
+        ardia_state::history::HistoryEntry {
+            url: "https://seen.example/".into(),
+            title: "Seen".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: common::T0,
+            visit_times: Vec::new(),
+        },
+    ]));
+    Arc::make_mut(&mut w.state.history).insert(engine, Arc::clone(&history));
+
+    let shown = w.state.suggestion_history(&private).unwrap();
+    assert!(Arc::ptr_eq(shown, &history));
+    assert!(w.state.history_of(&private).is_none());
+    assert!(w.state.suggestion_redirects(&private).is_empty());
+}

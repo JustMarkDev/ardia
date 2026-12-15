@@ -460,7 +460,7 @@ impl LittleArdiaWindowView {
                 if let Some(profile) = self
                     .state
                     .window(self.window_id.as_str())
-                    .map(|w| w.profile_id.clone())
+                    .map(|w| w.profile_id.suggestion_source())
                 {
                     self.host.dispatch(Action::RemoveHistory { profile, url });
                     let next_state = self.host.store().snapshot();

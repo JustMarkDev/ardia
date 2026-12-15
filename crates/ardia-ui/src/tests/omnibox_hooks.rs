@@ -219,6 +219,34 @@ fn a_private_window_never_looks_up_hook_providers(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn removing_a_suggestion_in_a_private_window_removes_it_from_the_original_history(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open_kind(cx, WindowKind::Incognito, |_| {});
+    let original = super::support::profile_of(&browser).incognito_original();
+    let seen = || {
+        browser
+            .state()
+            .history_of(&original)
+            .is_some_and(|history| !history.is_empty())
+    };
+    browser.act(
+        cx,
+        Action::RecordVisit {
+            profile: original.clone(),
+            url: "https://seen.example/".into(),
+            title: "Seen".into(),
+            favicon: None,
+        },
+    );
+    assert!(seen());
+    browser.keys(cx, "cmd-l");
+    browser.typed(cx, "seen");
+    browser.click(cx, "suggestion-remove-0");
+    assert!(!seen());
+}
+
+#[gpui::test]
 fn little_ardia_shows_global_hook_rows(cx: &mut TestAppContext) {
     cx.update(crate::bind_global_keybindings);
     let host = MockUiHost::fresh();
