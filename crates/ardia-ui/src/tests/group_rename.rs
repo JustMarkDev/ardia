@@ -165,3 +165,116 @@ fn escape_keeps_the_group_name(cx: &mut TestAppContext) {
     assert_eq!(renaming(&browser, cx), None);
     assert_eq!(name(&browser, &trip), "Trip");
 }
+
+#[gpui::test]
+fn the_in_app_group_menu_renames_a_two_tab_group(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let a = browser.new_tab(cx, "https://a.example/");
+    let b = browser.new_tab(cx, "https://b.example/");
+    browser.settle_rows(cx);
+    let trip = group(&browser, cx, &[&a, &b], "Trip", false);
+    let header = header_over(&browser, cx, &a);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_down(header.center(), MouseButton::Right, Modifiers::none());
+    visual.simulate_mouse_up(header.center(), MouseButton::Right, Modifiers::none());
+    visual.run_until_parked();
+    browser.redraw(cx);
+    browser.click(cx, "menu-rename");
+    browser.redraw(cx);
+    rename_in_place(&browser, cx, &trip, "Holiday");
+}
+
+#[gpui::test]
+fn new_group_from_the_selection_menu_opens_its_rename(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let a = browser.new_tab(cx, "https://a.example/");
+    let b = browser.new_tab(cx, "https://b.example/");
+    browser.settle_rows(cx);
+    browser.act(
+        cx,
+        Action::SelectTabs {
+            window: browser.window.clone(),
+            tabs: vec![a.clone(), b.clone()],
+        },
+    );
+    browser.redraw(cx);
+    let row = tab_row(&browser, cx, &b);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
+    visual.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::none());
+    visual.run_until_parked();
+    browser.redraw(cx);
+    browser.click(cx, "menu-newGroup");
+    browser.redraw(cx);
+    let made = browser
+        .state()
+        .groups
+        .values()
+        .find(|g| g.tab_ids.contains(&a) && g.tab_ids.contains(&b))
+        .map(|g| g.id.clone())
+        .expect("the new group");
+    rename_in_place(&browser, cx, &made, "Trip");
+}
+
+#[gpui::test]
+fn new_group_from_a_tab_menu_groups_that_tab_and_opens_its_rename(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let a = browser.new_tab(cx, "https://a.example/");
+    let b = browser.new_tab(cx, "https://b.example/");
+    browser.settle_rows(cx);
+    assert_eq!(browser.active(), b);
+    let row = tab_row(&browser, cx, &a);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
+    visual.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::none());
+    visual.run_until_parked();
+    browser.redraw(cx);
+    browser.click(cx, "menu-moveTo");
+    browser.redraw(cx);
+    browser.click(cx, "menu-newGroup");
+    browser.redraw(cx);
+    let made = browser
+        .state()
+        .groups
+        .values()
+        .find(|g| g.tab_ids.contains(&a))
+        .map(|g| g.id.clone())
+        .expect("the new group");
+    assert!(
+        !browser
+            .state()
+            .group(made.as_str())
+            .unwrap()
+            .tab_ids
+            .contains(&b)
+    );
+    rename_in_place(&browser, cx, &made, "Reading");
+}
+
+#[gpui::test]
+fn new_group_from_a_menu_whose_tab_closed_groups_nothing(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let a = browser.new_tab(cx, "https://a.example/");
+    let b = browser.new_tab(cx, "https://b.example/");
+    browser.settle_rows(cx);
+    assert_eq!(browser.active(), b);
+    let groups = browser.state().groups.len();
+    browser.host.hold_menus();
+    let row = tab_row(&browser, cx, &a);
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
+    visual.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::none());
+    visual.run_until_parked();
+    browser.act(
+        cx,
+        Action::CloseTabs {
+            tabs: vec![a.clone()],
+            last_closes_window: false,
+        },
+    );
+    assert!(browser.host.resolve_menu(Some("newGroup".into())));
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(browser.state().groups.len(), groups);
+    assert_eq!(renaming(&browser, cx), None);
+}
