@@ -442,6 +442,7 @@ impl BrowserWindowView {
                 Some((native, Arc::clone(&self.sidebar_edge.sink))),
             );
         }
+        self.sidebar_edge.peek.note_drawn();
         let pointer = PointerWatch {
             holding,
             band: reveal_band(dragging),
@@ -491,9 +492,7 @@ impl BrowserWindowView {
                 crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
             }
             let reduce = self.reduce_motion(cx);
-            let arc =
-                self.state.effective_layout(self.window_id.as_str()) == EffectiveLayout::ArcSidebar;
-            let (duration, curve) = crate::window::motion::peek_move(wanted, arc);
+            let (duration, curve) = crate::window::motion::PEEK_MOVE;
             if !reduce {
                 window.hold_interactive_motion();
             }

@@ -4451,7 +4451,7 @@ impl PeekState {
         let Some(at) = self.moved_at else {
             return to;
         };
-        let (length, curve) = crate::window::motion::peek_move(self.out, false);
+        let (length, curve) = crate::window::motion::PEEK_MOVE;
         let t = now.saturating_duration_since(at).as_secs_f32() / length.as_secs_f32();
         self.from + (to - self.from) * curve.apply(t)
     }
@@ -4462,7 +4462,7 @@ impl PeekState {
 
     pub fn sliding(&self, now: std::time::Instant) -> bool {
         self.moved_at.is_some_and(|at| {
-            now.saturating_duration_since(at) < crate::window::motion::peek_move(self.out, false).0
+            now.saturating_duration_since(at) < crate::window::motion::PEEK_MOVE.0
         })
     }
 }
