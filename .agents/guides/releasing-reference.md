@@ -37,7 +37,7 @@ GitHub Actions. Each has these assets:
 Each version's notes are a file in the repo, `apps/site/src/content/release-notes/<version>.md` (how to write one:
 `apps/site/src/content/release-notes/README.md`). The GitHub release, the update dialog and the website's
 `https://ardia.dev/release-notes` all come from it. The first launch after an update opens
-`/release-notes#<version>` in a new tab (`apps/browser/src/state/releaseNotes/releaseNotesPage.ts`), so the site has to be
+`/release-notes#<version>` in a new tab (`crates/ardia-app/src/ntp_extras.rs`, `crates/ardia-app/src/boot.rs`, `crates/ardia-app/src/coordinator.rs`), so the site has to be
 deployed with the new entry by the time the update reaches people.
 
 ## Channels
@@ -364,8 +364,7 @@ The first stable release after that creates `ardia-bin` on the AUR. To create it
 `scripts/linux/arch/publish-aur.sh <the latest stable> --package <its tarball>` with `AUR_SSH_KEY_FILE` set to the key.
 
 The script refuses what `release.sh` refuses: a missing notes file or one whose frontmatter doesn't read, a
-`version.env`'s `ARDIA_VERSION` other than `<version>`, and uncommitted changes (here under `apps/browser`, `apps/desktop`,
-`plugins`, `packages`, `engine` or `scripts/linux`). It uses the exact Linux engine for HEAD's Linux engine key
+`version.env`'s `ARDIA_VERSION` other than `<version>`, and uncommitted changes in its release inputs (`version.env`, `crates`, `third_party/gpui`, `Cargo.toml`, `Cargo.lock`, `packages/core-rs`, `engine`, `scripts/linux`, `apps/cli/install.sh`, `apps/browser/official-plugins.json`, `scripts/release/official-plugins.py`). It uses the exact Linux engine for HEAD's Linux engine key
 (`engine/engine-key.sh --platform linux`), published in ardia-browser/ardia. Without one the `linux` job fails and the macOS release
 ships alone; build the engine, then run `scripts/linux/release.sh <version>` on a Linux machine at the release commit
 and the `gh release upload` command it prints. A nightly and a stable go the same way.

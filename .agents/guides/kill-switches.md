@@ -1,71 +1,34 @@
 # Kill switches
 
-A speed change people can feel ships behind a switch, so a release that turns out slow or broken on some Macs can be
-backed out without another build. `apps/browser/src/platform/killSwitches.ts` is the registry; `apps/site/public/switches.json`
-(served at `https://ardia.dev/switches.json`) says which are off.
+**Remote back-out is not currently wired in the GPUI desktop app.** The legacy React Native desktop switch registry that fetched and applied `apps/site/public/switches.json` (`https://ardia.dev/switches.json`) was removed with that app (git history keeps it on `release/legacy-desktop`). No GPUI crate consumes `ArdiaShell.fetchKillSwitches` or `switches-cache.json`, and engine `SwitchOn` / `SwitchOverride` (`engine/ardiacore/src/ardia/core/ac_launch_switches.cc`, `engine/ardiacore-linux/src/ardia/core/ac_launch_switches_linux.cc`) reads only launch-time `--ardia-switches` / `ARDIA_SWITCHES` overrides, never the site file. Deploying `false` to `apps/site/public/switches.json` therefore does **not** disable a switch in the current desktop app until a GPUI consumer is implemented and wired up.
 
 ## Rules
 
-- **At most 9 switches live** (`MAX_SWITCHES`; 8 until 2026-11-16, raised by one for `peekGenie`, the first switch guarding a private macOS API rather than a speed change, pending the owner's OK). `killSwitches.test.mjs` fails above the cap, and for any switch past its
-  `removeBy` date: delete the switch and its old path, or move the date and say why in the commit.
-- Every switch is **on by default**, has an `owner` (an area) and an `about` line, and falls back to the behaviour from
-  before the change when off, with a unit test of both paths.
-- A switch is **`live`** when it's read where it's used (each call, never held in state), so a value that arrives mid-launch
-  applies at once. Otherwise it's read once at launch and a change applies at the next one.
-- Reads are synchronous (`switchOn(name)`) and never re-render anything.
+When wiring a launch-time switch or reintroducing a remote kill-switch consumer:
 
-## The file
+- **Bounded count and expiry:** keep at most 9 live switches, each with an `owner`, an `about` line and a `removeBy` date. Delete a switch and its old path once its `removeBy` date arrives, or move the date and say why in the commit.
+- Every switch is **on by default** and falls back to the behaviour from before the change when off, with tests covering both paths.
+- A switch is **`live`** when it is read at each use rather than cached in state, so a fetched value applies immediately; otherwise it is read once at launch and applies on the next launch.
+- Reads are synchronous and never trigger a re-render.
+
+## The file and request (not yet consumed by GPUI)
+
+`apps/site/public/switches.json` (served at `https://ardia.dev/switches.json`), the Linux host's `ArdiaShell.fetchKillSwitches` route (`engine/ardiacore-linux/src/ardia/linux/ac_linux_updates_policy.h`) and the disclosure in `crates/ardia-ui/src/settings/whats_sent.json` remain from the legacy registry design:
 
 ```json
-{ "version": 1, "switches": { "newTabPrewarm": false } }
+{ "version": 1, "switches": { "exampleSwitch": false } }
 ```
 
-Only names the app knows and booleans count; anything else is ignored. Leaving a switch out means on (the cache follows
-the file, not the first answer). Editing the file is a site deploy (`pnpm -C apps/site run deploy`: an owner-approved
-public action like any other).
-
-## The request
-
-Once a launch, after the first window, and only where the update check runs too (an updater that's set up, automatic
-checks on: `killSwitchesLaunch.ts`). A plain GET of the static file: no cookies (`credentials: "omit"`), no headers of ours,
-no query string, no ID, a 5 s timeout, 4 KB at most. The answer is cached in the data dir (`switches-cache.json`) and used
-offline; a failed or odd answer leaves the cache as it was. The same file goes to everyone, so it can't tell one Mac from
-another. Disclosed in Settings › What's Sent (“Even with sharing off”) and next to the update check in Settings › General
-(`state/telemetry/copy.ts`, `switchFile`).
+Only names the app knows and booleans count; anything else is ignored. Leaving a switch out means on. Editing `apps/site/public/switches.json` is a site deploy (`pnpm -C apps/site run deploy`: an owner-approved public action like any other), and will have no effect on GPUI builds until the app fetches and applies it (at most once per launch while automatic update checks are on, plain GET with no cookies, custom headers, query string or ID, 5 s timeout, 4 KB cap, cached in `switches-cache.json`).
 
 ## For a bench or a test instance
 
-`ARDIA_SWITCHES="newTabPrewarm=off,lazySidebarRows=off"` sets a launch's values over everything else, in every build.
-`ArdiaLaunchConfig` parses it once; native code asks it (`switchOn:`, `experimentOn:`), JS through
-`platform/launchConfig.ts`, and the engine's browser process gets it as `--ardia-switches`. A test instance has no
-updater, so it never fetches.
+`ARDIA_SWITCHES="name=off,other=on"` overrides switches for a launch. Engine launch code reads `--ardia-switches` / `ARDIA_SWITCHES` (`engine/ardiacore/src/ardia/core/ac_launch_switches.h`, `engine/ardiacore/src/ardia/core/ac_launch_switches.cc`, `engine/ardiacore-linux/src/ardia/core/ac_launch_switches_linux.cc`, `scripts/windows/engine/src/ardia/win/main.cc`), and benchmark harnesses forward it via `scripts/lib/launchEnv.mjs` and `scripts/benchmarks/desktop/launch-env.mjs`. Test instances never fetch remote switches.
 
-## The switches (see `SWITCHES` for owners and dates)
+## Experiments
 
-| Switch | Off means | Live |
-|---|---|---|
-| `newTabPrewarm` | a New Tab page's tab is made by Enter, as before the prewarm | yes |
-| `lazySidebarRows` | a launch mounts 64 rows per page and every profile page at once | no |
-| `updatePrewarm` | a staged update installs without the hidden first run, at quit or at once from Install and Relaunch (read natively: `UpdatePrewarm.swift`) | yes |
-| `launchTab` | session.json keeps no launch hint and a launch claims nothing: the restored page loads once its window's content mounts, and the early window stays off | no |
-| `lazyProfiles` | a launch loads every profile and its extensions, as with Settings › Advanced › Load profiles when opened off (`state/profiles/profileLoading.ts`) | no |
-| `sidebarSlide` | hiding or showing the sidebar jumps instead of sliding (it stays mounted either way); with the address bar in the sidebar, a hidden sidebar's bar moves to a toolbar on the card and the peek is Dia's | yes |
-| `sidebarSlideLean` | every step of the slide lays the traffic lights out (AppKit then rewalks the window's views); read natively, once a launch: `ChromeWindows.swift` | no |
-| `serverWindowDrag` | the title-bar band stays Chromium's, so every window drag is our pointer-following loop (no macOS tiling or edge snapping), placed through AppKit's constrain with none of its re-fits held; read natively, once a launch: `ServerWindowDrag.swift`, `WindowMove.swift` | no |
-
-## Experiments (off by default; `EXPERIMENTS`)
-
-A change still being tried, off for everyone until `ARDIA_SWITCHES` turns it on for a launch. Experiments have an owner
-and a `removeBy` like the switches, don't count against the 8, and the site's switches.json can't name them.
-
-| Experiment | On means |
-|---|---|
-| `serverWindowDragAllOpen` | with `serverWindowDrag`, every view in the titlebar band is left open to window moves (`ServerWindowDrag.swift`) |
-| `dragRegionEveryMount` | with `serverWindowDrag`, every React Native mount rebuilds each window's title-bar drag region 0.1 s later, as before #1682; off, a mount rebuilds only the window whose title bar the pointer is in and leaves the others for the pointer's arrival (read natively, once a launch: `ServerWindowDrag.swift`) |
-
-The environment-only switches of 2026-10-17 to 10-20 (`ARDIA_EARLY_WINDOW_FIRST`, `ARDIA_SCROLL_FULL_RATE`,
-`ARDIA_WALLET_PASSES`, …) shipped their default in 0.2.40 and are gone with their other branch.
+An experiment under evaluation stays off by default until `ARDIA_SWITCHES` turns it on for a launch. Like switches, experiments carry an owner and `removeBy` date, and `apps/site/public/switches.json` never names them.
 
 ## Staged rollout
 
-A release can also reach people in steps: `scripts/release.sh <version> --phased <seconds>` and the release skill's step 5b.
+Because remote switch back-out is unavailable in the current GPUI app, use staged rollouts (`scripts/release.sh <version> --phased <seconds>` and the `release` skill's staged rollout steps) to limit blast radius for risky releases.
