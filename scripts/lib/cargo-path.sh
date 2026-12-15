@@ -43,6 +43,11 @@ ardia_rustc_version() {
 ardia_use_rustup_toolchain() {
   local cargo_bin
   cargo_bin=$(cd "${1:-.}" && rustup which cargo) || { echo "error: rustup couldn't name the cargo of the toolchain pinned for ${1:-$PWD}" >&2; return 1; }
+  if command -v cygpath >/dev/null 2>&1; then
+    case "$cargo_bin" in
+      [A-Za-z]:*) cargo_bin=$(cygpath -u "$cargo_bin") ;;
+    esac
+  fi
   if [[ $cargo_bin != */* || ! -x $cargo_bin ]]; then
     echo "error: rustup which cargo gave '$cargo_bin', not an executable" >&2
     return 1
