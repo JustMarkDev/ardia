@@ -14,4 +14,9 @@ public nonisolated protocol CoreServices: AnyObject, Sendable {
   func close() async
   func events() -> AsyncStream<CoreEvent>
   var omnibox: (any OmniboxServices)? { get }
+  var isOpening: Bool { get }
+}
+
+extension CoreServices {
+  nonisolated public var isOpening: Bool { false }
 }

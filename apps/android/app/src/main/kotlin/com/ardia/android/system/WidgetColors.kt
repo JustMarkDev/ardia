@@ -2,6 +2,7 @@ package com.ardia.android.system
 
 import androidx.compose.ui.graphics.Color
 import com.ardia.design.ProfileLook
+import com.ardia.design.WidgetPalette
 
 data class WidgetColors(
     val backdrop: List<Color>,
@@ -24,7 +25,7 @@ data class WidgetColors(
         const val LIGHT_SOFTENING = 0.72f
         const val DARK_SOFTENING = 0.55f
         const val LAUNCHER_RESOLVES_FROM_SDK = 31
-        val INK_ON_LIGHT = Color(0xE60E0F10)
+        val INK_ON_LIGHT = WidgetPalette.inkOnLight
 
         fun resolver(sdkInt: Int): Resolver = if (sdkInt >= LAUNCHER_RESOLVES_FROM_SDK) Resolver.Launcher else Resolver.App
 
@@ -45,9 +46,9 @@ data class WidgetColors(
                 ink = ink,
                 capsule = blend(under, ink, CAPSULE_SHARE),
                 label = if (dark) Color.White else Color.Black,
-                secondaryLabel = if (dark) Color(0x99EBEBF5) else Color(0x993C3C43),
-                accent = if (dark) Color(0xFF0A84FF) else Color(0xFF007AFF),
-                monogramFill = if (dark) Color(0x29787880) else Color(0x14787880),
+                secondaryLabel = WidgetPalette.secondaryLabel.resolve(dark),
+                accent = WidgetPalette.accent.resolve(dark),
+                monogramFill = WidgetPalette.monogramFill.resolve(dark),
             )
         }
 

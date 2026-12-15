@@ -30,19 +30,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -82,7 +76,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.ardia.android.browse.Browser
-import com.ardia.android.browse.LibrarySection
 import com.ardia.android.browse.parseTone
 import com.ardia.android.theme.LocalAppDark
 import com.ardia.android.theme.LocalMaterialDesign
@@ -101,6 +94,17 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import com.ardia.design.Corners
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.input.pointer.positionChange
+import com.ardia.android.browse.SearchOrigin
+import com.ardia.design.LocalReduceMotion
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 
 data class DeckGeometry(
     val width: Float,
@@ -268,64 +272,75 @@ fun TabDeck(browser: Browser) {
 
 @Composable
 private fun DeckCards(browser: Browser, tabs: List<Tab>, g: DeckGeometry, selectedId: String?, pictureRevision: Long) {
-    val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
-    val last = (tabs.size - 1).coerceAtLeast(0).toFloat()
+    val reduceMotion = LocalReduceMotion.current
+    val count = tabs.size
+    val last = (count - 1).coerceAtLeast(0).toFloat()
     val start = tabs.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 }?.toFloat() ?: last
     val scroll = remember { Animatable(start) }
     val lifts = remember { mutableStateMapOf<String, Float>() }
-    LaunchedEffect(tabs.size) {
+    LaunchedEffect(count) {
         if (scroll.value > last) scroll.snapTo(last)
     }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .pointerInput(tabs.size, g) {
-                val tracker = VelocityTracker()
-                detectHorizontalDragGestures(
-                    onDragStart = { tracker.resetTracking() },
-                    onDragEnd = {
-                        val velocity = tracker.calculateVelocity().x
-                        val target = (scroll.value - velocity / g.spacing * 0.25f).roundToInt().toFloat().coerceIn(0f, last)
-                        scope.launch { scroll.animateTo(target, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow), -velocity / g.spacing) }
-                    },
-                    onDragCancel = { scope.launch { scroll.animateTo(scroll.value.roundToInt().toFloat().coerceIn(0f, last)) } },
-                    onHorizontalDrag = { change, amount ->
-                        tracker.addPosition(change.uptimeMillis, change.position)
-                        change.consume()
-                        val next = scroll.value - amount / g.spacing
-                        val bounded = when {
-                            next < 0f -> next * 0.35f
-                            next > last -> last + (next - last) * 0.35f
-                            else -> next
-                        }
-                        scope.launch { scroll.snapTo(bounded) }
+    val mounted by remember(count, g) {
+        derivedStateOf { (0 until count).filter { DeckPhysics.mounted(it - scroll.value, g.leading(it - scroll.value), g.width) } }
+    }
+    Box(Modifier.fillMaxSize().deckScroll(scroll, g, count, reduceMotion)) {
+        mounted.forEach { index ->
+            val tab = tabs[index]
+            key(tab.id) {
+                DeckCard(
+                    browser = browser,
+                    tab = tab,
+                    g = g,
+                    relative = { index - scroll.value },
+                    isLast = index == count - 1,
+                    z = index.toFloat(),
+                    pictureRevision = pictureRevision,
+                    lift = lifts[tab.id] ?: 0f,
+                    onLift = { lifts[tab.id] = it },
+                    onOpen = { browser.showTab(tab.id) },
+                    onClose = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        lifts.remove(tab.id)
+                        browser.closeTab(tab.id)
                     },
                 )
-            },
-    ) {
-        tabs.forEachIndexed { index, tab ->
-            key(tab.id) {
-                val relative = index - scroll.value
-                if (relative > -8f && g.leading(relative) < g.width) {
-                    DeckCard(
-                        browser = browser,
-                        tab = tab,
-                        g = g,
-                        relative = relative,
-                        isLast = index == tabs.size - 1,
-                        z = index.toFloat(),
-                        pictureRevision = pictureRevision,
-                        lift = lifts[tab.id] ?: 0f,
-                        onLift = { lifts[tab.id] = it },
-                        onOpen = { browser.showTab(tab.id) },
-                        onClose = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            lifts.remove(tab.id)
-                            browser.closeTab(tab.id)
-                        },
-                    )
-                }
+            }
+        }
+    }
+}
+
+private fun Modifier.deckScroll(scroll: Animatable<Float, *>, g: DeckGeometry, count: Int, reduceMotion: Boolean): Modifier = pointerInput(count, g, reduceMotion) {
+    coroutineScope {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            var dx = 0f
+            val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                change.consume()
+                dx = over
+            } ?: return@awaitEachGesture
+            val from = scroll.value
+            val tracker = VelocityTracker()
+            val targets = Channel<Float>(Channel.CONFLATED)
+            val follower = launch { for (target in targets) scroll.snapTo(target) }
+            tracker.addPosition(down.uptimeMillis, Offset.Zero)
+            tracker.addPosition(drag.uptimeMillis, Offset(dx, 0f))
+            targets.trySend(DeckPhysics.scrollDuringDrag(from, dx, g.spacing, count))
+            val finished = horizontalDrag(drag.id) { change ->
+                val step = change.positionChange().x
+                change.consume()
+                dx += step
+                tracker.addPosition(change.uptimeMillis, Offset(dx, 0f))
+                targets.trySend(DeckPhysics.scrollDuringDrag(from, dx, g.spacing, count))
+            }
+            targets.close()
+            val velocity = if (finished) tracker.calculateVelocity().x else 0f
+            launch {
+                follower.join()
+                val target = DeckPhysics.settleTarget(scroll.value, velocity, g.spacing, count).toFloat()
+                val initial = if (reduceMotion) 0f else DeckPhysics.settleVelocity(velocity, g.spacing)
+                scroll.animateTo(target, DeckPhysics.settleSpec(reduceMotion), initial)
             }
         }
     }
@@ -386,7 +401,7 @@ private fun GridTile(browser: Browser, tab: Tab, g: TabGridGeometry, selected: B
     }
     val title = tab.title.ifBlank { shownHost(tab.url).ifBlank { "Untitled Tab" } }
     val tone = parseTone(tab.themeColor)?.let { Color(it) }
-    val corner = RoundedCornerShape(g.corner.dp)
+    val corner = Corners.of(g.corner.dp)
     Column(
         modifier
             .width(g.columnWidth.dp)
@@ -488,7 +503,7 @@ private fun GridTile(browser: Browser, tab: Tab, g: TabGridGeometry, selected: B
 @Composable
 private fun GridNewTab(g: TabGridGeometry, incognito: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val corner = RoundedCornerShape(g.corner.dp)
+    val corner = Corners.of(g.corner.dp)
     Column(modifier.width(g.columnWidth.dp), verticalArrangement = Arrangement.spacedBy(TabGridGeometry.CELL_SPACING.dp)) {
         Spacer(Modifier.height(TabGridGeometry.HEADER.dp))
         Box(
@@ -497,6 +512,7 @@ private fun GridNewTab(g: TabGridGeometry, incognito: Boolean, modifier: Modifie
                 .clip(corner)
                 .background(scheme.surfaceContainerHigh)
                 .border(1.dp, scheme.outlineVariant.copy(alpha = 0.5f), corner)
+                .searchAnchor(SearchOrigin.Deck)
                 .clickable(onClick = onClick)
                 .semantics { contentDescription = if (incognito) "New Incognito Tab" else "New Tab" },
             contentAlignment = Alignment.Center,
@@ -511,7 +527,7 @@ private fun DeckCard(
     browser: Browser,
     tab: Tab,
     g: DeckGeometry,
-    relative: Float,
+    relative: () -> Float,
     isLast: Boolean,
     z: Float,
     pictureRevision: Long,
@@ -523,8 +539,8 @@ private fun DeckCard(
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val left = g.leading(relative)
-    val visible = min(g.visible(relative, isLast), max(0f, g.width - left - with(density) { 16.dp.toPx() }))
+    val edge = with(density) { 16.dp.toPx() }
+    val visible = { relative().let { r -> min(g.visible(r, isLast), max(0f, g.width - g.leading(r) - edge)) } }
     val liftOffset = remember(tab.id) { Animatable(lift) }
     var picture by remember(tab.id) { mutableStateOf<ImageBitmap?>(browser.pictures.cached(tab.id)) }
     LaunchedEffect(tab.snapshotFile, pictureRevision) {
@@ -534,31 +550,24 @@ private fun DeckCard(
     val cardHeight = with(density) { g.cardHeight.toDp() }
     val headerHeight = 20.dp
     val headerGap = 8.dp
-    val fade = (1f + liftOffset.value / with(density) { 160.dp.toPx() }).coerceIn(0f, 1f)
+    val fadeReach = with(density) { 160.dp.toPx() }
     val title = tab.title.ifBlank { shownHost(tab.url).ifBlank { "Untitled Tab" } }
     val tone = parseTone(tab.themeColor)?.let { Color(it) }
     Box(
         Modifier
-            .offset { IntOffset(left.roundToInt(), (g.cardTop + liftOffset.value).roundToInt() - with(density) { (headerHeight + headerGap).roundToPx() }) }
+            .offset { IntOffset(g.leading(relative()).roundToInt(), (g.cardTop + liftOffset.value).roundToInt() - (headerHeight + headerGap).roundToPx()) }
             .zIndex(z)
-            .graphicsLayer { alpha = fade },
+            .graphicsLayer { alpha = (1f + liftOffset.value / fadeReach).coerceIn(0f, 1f) },
     ) {
         Column {
-            DeckHeader(
-                tab = tab,
-                title = title,
-                visible = with(density) { visible.toDp() },
-                width = cardWidth,
-                height = headerHeight,
-                onClose = onClose,
-            )
+            DeckHeader(tab = tab, title = title, visible = visible, width = cardWidth, height = headerHeight, onClose = onClose)
             Spacer(Modifier.height(headerGap))
             Box(
                 Modifier
                     .size(cardWidth, cardHeight)
                     .graphicsLayer {
-                        shadowElevation = with(density) { 10.dp.toPx() }
-                        shape = RoundedCornerShape(16.dp)
+                        shadowElevation = 10.dp.toPx()
+                        shape = Corners.field
                         clip = true
                     }
                     .background(tone ?: scheme.surfaceContainerLow)
@@ -602,13 +611,16 @@ private fun DeckCard(
 }
 
 @Composable
-private fun DeckHeader(tab: Tab, title: String, visible: Dp, width: Dp, height: Dp, onClose: () -> Unit) {
+private fun DeckHeader(tab: Tab, title: String, visible: () -> Float, width: Dp, height: Dp, onClose: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val closeShown = visible >= Bar.touchTarget + 24.dp
-    val titleAlpha = ((visible - Bar.touchTarget).value / 60f).coerceIn(0f, 1f)
+    val density = LocalDensity.current
+    val touch = with(density) { Bar.touchTarget.toPx() }
+    val closeFrom = with(density) { (Bar.touchTarget + 24.dp).toPx() }
+    val titleReach = with(density) { 60.dp.toPx() }
+    val closeShown by remember(closeFrom) { derivedStateOf { visible() >= closeFrom } }
     Box(Modifier.width(width).height(height)) {
         Row(
-            modifier = Modifier.width(visible).height(height).padding(start = 4.dp),
+            modifier = Modifier.layoutWidth { visible() }.height(height).padding(start = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -621,7 +633,7 @@ private fun DeckHeader(tab: Tab, title: String, visible: Dp, width: Dp, height: 
             }
             Text(
                 title,
-                modifier = Modifier.weight(1f).graphicsLayer { alpha = titleAlpha },
+                modifier = Modifier.weight(1f).graphicsLayer { alpha = ((visible() - touch) / titleReach).coerceIn(0f, 1f) },
                 style = MaterialType.labelLarge,
                 color = scheme.onSurface,
                 maxLines = 1,
@@ -632,7 +644,7 @@ private fun DeckHeader(tab: Tab, title: String, visible: Dp, width: Dp, height: 
         if (closeShown) {
             Box(
                 Modifier
-                    .offset(x = visible - Bar.touchTarget, y = (height - Bar.touchTarget) / 2)
+                    .offset { IntOffset((visible() - touch).roundToInt(), ((height - Bar.touchTarget) / 2).roundToPx()) }
                     .size(Bar.touchTarget)
                     .clip(CircleShape)
                     .pointerInput(tab.id) { detectTapGestures(onTap = { onClose() }) }
@@ -658,52 +670,6 @@ fun TabFace(tab: Tab, title: String, tone: Color?) {
             Favicon(tab.faviconUrl, tab.url, 40.dp)
             Text(title, style = MaterialType.titleSmall, color = scheme.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             Text(shownHost(tab.url), style = MaterialType.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1)
-        }
-    }
-}
-
-@Composable
-private fun DeckTopBar(browser: Browser, incognito: Boolean) {
-    val scheme = MaterialTheme.colorScheme
-    var menu by remember { mutableStateOf(false) }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .height(Bar.topAppBar)
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            if (incognito) "Incognito" else "Tabs",
-            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-            style = MaterialType.titleMedium,
-            color = scheme.onSurface,
-            maxLines = 1,
-        )
-        Box {
-            BarIconButton(ArdiaSymbols.ellipsis, "More", { menu = true }, modifier = Modifier.graphicsLayer { rotationZ = 90f })
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = RoundedCornerShape(16.dp)) {
-                DropdownMenuItem(text = { Text("Archive") }, leadingIcon = { Symbol(ArdiaSymbols.archivebox) }, onClick = { menu = false; browser.openArchive() })
-                HorizontalDivider()
-                DropdownMenuItem(text = { Text("History") }, leadingIcon = { Symbol(ArdiaSymbols.clockArrowCirclepath) }, onClick = { menu = false; browser.openLibrary(LibrarySection.History) })
-                DropdownMenuItem(text = { Text("Bookmarks") }, leadingIcon = { Symbol(ArdiaSymbols.folderFill) }, onClick = { menu = false; browser.openLibrary(LibrarySection.Bookmarks) })
-                DropdownMenuItem(text = { Text("Downloads") }, leadingIcon = { Symbol(ArdiaSymbols.arrowDownCircleFill) }, onClick = { menu = false; browser.openLibrary(LibrarySection.Downloads) })
-                HorizontalDivider()
-                DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Symbol(ArdiaSymbols.gearshape) }, onClick = { menu = false; browser.openSettings() })
-            }
-        }
-    }
-}
-
-@Composable
-private fun DeckEmpty(searching: Boolean, incognito: Boolean, onArchive: () -> Unit, modifier: Modifier = Modifier) {
-    val scheme = MaterialTheme.colorScheme
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(if (searching) "No Results" else if (incognito) "No Incognito Tabs" else "No Open Tabs", style = MaterialType.titleLarge, color = scheme.onSurface, textAlign = TextAlign.Center)
-        if (!searching) {
-            Text("Tabs you open appear here. Inactive tabs move to the Archive.", style = MaterialType.bodyMedium, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center)
-            if (!incognito) TextButton(onClick = onArchive) { Text("Open Archive", style = MaterialType.labelLarge, color = scheme.primary) }
         }
     }
 }

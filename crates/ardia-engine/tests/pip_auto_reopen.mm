@@ -386,6 +386,105 @@ static void VideoControlsDuringHide() {
   [gShownWindows removeObject:window];
 }
 
+static void PipTheUserOpenedStaysOpenOnReturn(NSString *kind, BOOL appAsked) {
+  NSWindow *browser = Window(NSWindow.class, NSMakeRect(0, 0, 800, 600));
+  gMeetWindow = browser;
+  ArdiaCoreTab *tab = MeetTabIn(browser);
+  UserIn(YES, browser, YES);
+  ardia_pip::NoteHostShown(tab, YES);
+  if (appAsked) {
+    ardia_pip::NoteHostShown(tab, NO);
+    ardia_pip::BeginPictureInPictureRequest(tab);
+  }
+  NSWindow *pip = DocumentWindow();
+  if ([kind isEqual:@"video"]) {
+    [pip.contentView.subviews.firstObject removeFromSuperview];
+    pip.hasShadow = YES;
+  }
+  ardia_pip::TabChangedPictureInPicture(tab, @{@"active" : @YES, @"kind" : kind});
+  if (!appAsked) ardia_pip::NoteHostShown(tab, NO);
+  TakeCalls();
+  ardia_pip::NoteHostShown(tab, YES);
+  printf("%-8s opened=%s\n", kind.UTF8String, appAsked ? "app-asked" : "on-tab");
+  Expect([TakeCalls() isEqual:@[ @"shown" ]],
+         appAsked ? "PiP the app asked for stays open when the user comes back to its tab"
+                  : "PiP opened on the tab stays open when the user comes back to it");
+  ardia_pip::TabChangedPictureInPicture(tab, @{@"active" : @NO, @"kind" : kind, @"closedBy" : @"app"});
+  [[ArdiaPiPController forWindow:pip] detach];
+  [gShownWindows removeObject:browser];
+  [gShownWindows removeObject:pip];
+  TakeCalls();
+}
+
+static NSWindow *PipWindowOf(NSString *kind) {
+  NSWindow *pip = DocumentWindow();
+  if ([kind isEqual:@"video"]) {
+    [pip.contentView.subviews.firstObject removeFromSuperview];
+    pip.hasShadow = YES;
+  }
+  return pip;
+}
+
+static void ReturnToTabAfterEntryWhileAway(NSString *kind, BOOL autoOn, NSString *request, BOOL closes, const char *what) {
+  NSWindow *browser = Window(NSWindow.class, NSMakeRect(0, 0, 800, 600));
+  gMeetWindow = browser;
+  ArdiaCoreTab *tab = MeetTabIn(browser);
+  ardia_pip::NoteAutoPictureInPicture(autoOn);
+  UserIn(YES, browser, YES);
+  ardia_pip::NoteHostShown(tab, YES);
+  ardia_pip::NoteHostShown(tab, NO);
+  if (request.length) {
+    ACPiPStamp *stamp = ardia_pip::BeginPictureInPictureRequest(tab);
+    ardia_pip::EndPictureInPictureRequest(tab, stamp, ![request isEqual:@"failed"]);
+    NSDate *giveUp = [NSDate dateWithTimeIntervalSinceNow:3];
+    while ([request isEqual:@"late"] && [ACPiPSource existingForTab:tab].requestStamp == stamp && giveUp.timeIntervalSinceNow > 0)
+      [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+  }
+  NSWindow *pip = PipWindowOf(kind);
+  ardia_pip::TabChangedPictureInPicture(tab, @{@"active" : @YES, @"kind" : kind});
+  TakeCalls();
+  ardia_pip::NoteHostShown(tab, YES);
+  printf("%-8s auto=%s request=%s\n", kind.UTF8String, autoOn ? "on" : "off", request.length ? request.UTF8String : "none");
+  Expect([TakeCalls() isEqual:closes ? @[ @"shown", @"exit" ] : @[ @"shown" ]], what);
+  ardia_pip::TabChangedPictureInPicture(tab, @{@"active" : @NO, @"kind" : kind, @"closedBy" : @"app"});
+  [[ArdiaPiPController forWindow:pip] detach];
+  ardia_pip::NoteAutoPictureInPicture(YES);
+  [gShownWindows removeObject:browser];
+  [gShownWindows removeObject:pip];
+  TakeCalls();
+}
+
+static void RequestInSightThenEntryAfterTabSwitch(NSString *kind, BOOL autoOn) {
+  NSWindow *browser = Window(NSWindow.class, NSMakeRect(0, 0, 800, 600));
+  gMeetWindow = browser;
+  ArdiaCoreTab *tab = MeetTabIn(browser);
+  ardia_pip::NoteAutoPictureInPicture(autoOn);
+  UserIn(YES, browser, YES);
+  ardia_pip::NoteHostShown(tab, YES);
+  ACPiPStamp *stamp = ardia_pip::BeginPictureInPictureRequest(tab);
+  ardia_pip::EndPictureInPictureRequest(tab, stamp, YES);
+  ardia_pip::NoteHostShown(tab, NO);
+  NSWindow *pip = PipWindowOf(kind);
+  Focus(YES, pip, NSWindowDidBecomeKeyNotification, pip);
+  ardia_pip::TabChangedPictureInPicture(tab, @{@"active" : @YES, @"kind" : kind, @"auto" : @(autoOn)});
+  TakeCalls();
+  printf("%-8s auto=%s request=in-sight key=%s\n", kind.UTF8String, autoOn ? "on" : "off",
+         NSApp.keyWindow == browser ? "browser" : NSApp.keyWindow == pip ? "PiP" : "other");
+  Expect(NSApp.keyWindow == (autoOn ? browser : pip),
+         autoOn ? "automatic PiP after an unanswered request on a visible tab leaves the browser key"
+                : "with automatic PiP off, PiP requested on a visible tab and entered after a tab switch keeps the keyboard");
+  ardia_pip::NoteHostShown(tab, YES);
+  Expect([TakeCalls() isEqual:autoOn ? @[ @"shown", @"exit" ] : @[ @"shown" ]],
+         autoOn ? "a request the page left unanswered on a visible tab does not keep a later automatic PiP open on return"
+                : "with automatic PiP off, PiP requested on a visible tab stays open on return");
+  ardia_pip::TabChangedPictureInPicture(tab, @{@"active" : @NO, @"kind" : kind, @"closedBy" : @"app"});
+  [[ArdiaPiPController forWindow:pip] detach];
+  ardia_pip::NoteAutoPictureInPicture(YES);
+  [gShownWindows removeObject:browser];
+  [gShownWindows removeObject:pip];
+  TakeCalls();
+}
+
 int main() {
   @autoreleasepool {
     gEmitted = [NSMutableArray array];
@@ -404,6 +503,17 @@ int main() {
     for (NSString *kind in @[ @"video", @"document" ]) {
       SwitchingTabsKeepsTheBrowserKey(kind, NO);
       SwitchingTabsKeepsTheBrowserKey(kind, YES);
+      PipTheUserOpenedStaysOpenOnReturn(kind, NO);
+      PipTheUserOpenedStaysOpenOnReturn(kind, YES);
+      ReturnToTabAfterEntryWhileAway(kind, NO, nil, NO,
+                                     "with automatic PiP off, PiP the user opened before switching tabs stays open on return");
+      ReturnToTabAfterEntryWhileAway(kind, YES, nil, YES, "automatic PiP that opened while the user was away closes on return");
+      ReturnToTabAfterEntryWhileAway(kind, YES, @"late", NO,
+                                     "PiP the app asked for stays open on return when the page opens it after the request window");
+      ReturnToTabAfterEntryWhileAway(kind, YES, @"failed", YES,
+                                     "a request the page turned down does not keep a later automatic PiP open on return");
+      RequestInSightThenEntryAfterTabSwitch(kind, YES);
+      RequestInSightThenEntryAfterTabSwitch(kind, NO);
     }
     VideoControlsDuringHide();
     printf("%d failed\n", gFailures);

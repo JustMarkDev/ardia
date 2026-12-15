@@ -1,11 +1,12 @@
 #if os(iOS)
+  import ArdiaDesign
   import SwiftUI
 
   struct WidgetGallery: View {
     var body: some View {
       ScrollView {
-        VStack(spacing: 20) {
-          HStack(spacing: 20) {
+        VStack(spacing: Spacing.medium) {
+          HStack(spacing: Spacing.medium) {
             tile(width: 158, height: 158) {
               SearchWidgetContent(size: .small, showsBackground: true, key: nil)
             } background: {
@@ -37,7 +38,7 @@
           } background: {
             WidgetPalette.plainBackground
           }
-          HStack(spacing: 20) {
+          HStack(spacing: Spacing.medium) {
             tile(width: 158, height: 158) {
               RecentTabsWidgetContent(snapshot: SystemDemo.phoneTabs, size: .small, key: nil)
             } background: {
@@ -65,7 +66,7 @@
             WidgetPalette.plainBackground
           }
         }
-        .padding(.vertical, 24)
+        .padding(.vertical, Spacing.large)
         .frame(maxWidth: .infinity)
       }
       .background(Color(uiColor: .systemGray5))
@@ -78,18 +79,18 @@
       @ViewBuilder background: () -> Background
     ) -> some View {
       content()
-        .padding(16)
+        .padding(Spacing.page)
         .frame(width: width, height: height)
         .background { background() }
-        .clipShape(.rect(cornerRadius: 22, style: .continuous))
-        .containerShape(.rect(cornerRadius: 22, style: .continuous))
+        .clipShape(.rect(cornerRadius: Radius.panel, style: .continuous))
+        .containerShape(.rect(cornerRadius: Radius.panel, style: .continuous))
     }
   }
 
   struct LockScreenGallery: View {
     var body: some View {
-      VStack(spacing: 24) {
-        HStack(spacing: 24) {
+      VStack(spacing: Spacing.large) {
+        HStack(spacing: Spacing.large) {
           SearchLockScreenCircular(isVoice: false, key: nil).frame(width: 72, height: 72)
           SearchLockScreenCircular(isVoice: true, key: nil).frame(width: 72, height: 72)
         }
@@ -100,9 +101,9 @@
           state: DownloadActivityAttributes.ContentState(bytes: 3_400_000, total: 8_000_000),
           isStale: false
         )
-        .padding(16)
-        .background(.regularMaterial, in: .rect(cornerRadius: 22, style: .continuous))
-        .padding(.horizontal, 16)
+        .padding(Spacing.page)
+        .background(.regularMaterial, in: .rect(cornerRadius: Radius.panel, style: .continuous))
+        .padding(.horizontal, Spacing.page)
       }
       .foregroundStyle(.white)
       .frame(maxWidth: .infinity, maxHeight: .infinity)

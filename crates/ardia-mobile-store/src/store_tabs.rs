@@ -6,7 +6,7 @@ use ardia_omnibox::safety::{LONGEST_TITLE, clamp_text, is_clean_id, is_clean_url
 
 use crate::{
     Delta, IncomingTab, LONGEST_TAB_STATE, OpenRequest, SharedTab, Store, StoreError, StoreEvent,
-    StoreResult, Tab, TabAction, TabOrigin, TabPatch, TabSpaces, TabsData, TabsOutcome,
+    StoreResult, Tab, TabAction, TabOrigin, TabPatch, TabSpaces, TabsData, TabsDeck, TabsOutcome,
     TabsSnapshot, check_id, check_url, history, ids, navigation, rows, tabs,
 };
 
@@ -402,6 +402,19 @@ impl Store {
     }
 
     #[must_use]
+    pub fn deck(&self) -> TabsDeck {
+        let data = self.tabs.read();
+        TabsDeck {
+            revision: self.revision.load(Ordering::Acquire),
+            order: data.deck_order(),
+            selected_id: data.selected_id.clone(),
+            can_reopen: !data.undo.is_empty(),
+            spaces: data.spaces.clone(),
+            archived_count: data.archived_count,
+        }
+    }
+
+    #[must_use]
     pub fn spaces(&self) -> TabSpaces {
         self.tabs.read().spaces.clone()
     }
@@ -492,6 +505,32 @@ impl Store {
         let words = history::search_words(query);
         self.db
             .read(|conn| rows::archive_page(conn, before, &words, space.as_ref(), limit))
+    }
+
+    pub fn reopen_closed_tab(&self, id: &str, now: i64) -> StoreResult<TabsOutcome> {
+        check_id(id)?;
+        let (outcome, changed) = {
+            let mut data = self.tabs.write();
+            let mut delta = Delta::default();
+            let reopened = data.reopen_closed(id, now, &mut delta);
+            self.commit_delta(&data, delta, None, reopened, false)?
+        };
+        Ok(self.emit_if_changed(outcome, changed))
+    }
+
+    pub fn close_duplicate_tabs(&self, now: i64) -> StoreResult<TabsOutcome> {
+        let (outcome, changed) = {
+            let mut data = self.tabs.write();
+            let mut delta = Delta::default();
+            data.close_duplicates(now, &mut delta);
+            self.commit_delta(&data, delta, None, Vec::new(), false)?
+        };
+        Ok(self.emit_if_changed(outcome, changed))
+    }
+
+    #[must_use]
+    pub fn duplicate_tab_ids(&self) -> Vec<String> {
+        self.tabs.read().duplicate_ids()
     }
 
     #[must_use]

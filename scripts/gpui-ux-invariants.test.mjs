@@ -4,9 +4,25 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { blankFrame, isGpuiBundle, mainWindow, runScenario, steady, transition } from "./gpui-ux-invariants.mjs";
+import { blankFrame, checkNativeForwarding, isGpuiBundle, mainWindow, runScenario, sidebarHeaderButtons, steady, transition, visibleNamed } from "./gpui-ux-invariants.mjs";
 
 const onMac = { skip: process.platform !== "darwin" && "macOS only" };
+
+test("a queued cursor update alone cannot pass the promoted page check", async () => {
+  const status = { activeTab: "fixture-page", cursorUpdates: 0 };
+  const replies = [status, { queued: 1 }, status, { ...status, cursorUpdates: 1 }];
+  const calls = [];
+  await checkNativeForwarding(async (method, params) => {
+    calls.push([method, params]);
+    return replies.shift();
+  });
+  assert.deepEqual(calls, [
+    ["status", undefined],
+    ["input", { window: "fixture-window", type: "cursorUpdate" }],
+    ["status", undefined],
+    ["status", undefined],
+  ]);
+});
 
 test("isGpuiBundle accepts local ardia builds and packaged GPUI release bundles only", onMac, () => {
   const dir = mkdtempSync(join(tmpdir(), "ac-gpui-bundle-"));
@@ -24,6 +40,19 @@ test("isGpuiBundle accepts local ardia builds and packaged GPUI release bundles 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a sidebar row is found by name even when the window carries the active tab's title", () => {
+  const nodes = [
+    { role: "AXWindow", title: "Fixture pin", label: "", value: "", x: 0, y: 0, w: 980, h: 680 },
+    { role: "AXButton", title: "Fixture pin", label: "", value: "", x: 9, y: 160, w: 0, h: 0 },
+    { role: "AXButton", title: "Fixture drag", label: "", value: "", x: 9, y: 333, w: 172, h: 34 },
+    { role: "AXButton", title: "Fixture pin", label: "", value: "", x: 9, y: 176, w: 172, h: 34 },
+  ];
+  assert.deepEqual(visibleNamed(nodes, "Fixture pin"), nodes[3]);
+  assert.deepEqual(visibleNamed(nodes, "Fixture drag"), nodes[2]);
+  assert.equal(visibleNamed(nodes.slice(0, 1), "Fixture pin"), undefined);
+  assert.equal(visibleNamed(undefined, "Fixture pin"), undefined);
 });
 
 test("one white, black or transparent compositor frame counts as a flash", () => {
@@ -159,4 +188,16 @@ test("steady waits for a drag's source and target to rest in the same snapshot",
   assert.deepEqual(from, source);
   assert.deepEqual(onto, targets.at(-1));
   assert.ok(clock.now() >= 160 + 250);
+});
+
+test("sidebarHeaderButtons keeps narrow-sidebar address controls below a traffic-light caption row and excludes Top Apps", () => {
+  const nodes = [
+    { role: "AXButton", title: "Toggle Sidebar", x: 10, y: 38, w: 30, h: 30 },
+    { role: "AXButton", title: "Site Controls", x: 14, y: 84, w: 22, h: 22 },
+    { role: "AXButton", title: "Bookmark This Page", x: 126, y: 84, w: 22, h: 22 },
+    { role: "AXButton", title: "Fixture tile", x: 10, y: 122, w: 72, h: 40 },
+    { role: "AXButton", title: "Toolbar Action", x: 240, y: 18, w: 28, h: 28 },
+  ];
+  const titles = sidebarHeaderButtons(nodes, 160, 122).map((node) => node.title);
+  assert.deepEqual(titles, ["Toggle Sidebar", "Site Controls", "Bookmark This Page"]);
 });

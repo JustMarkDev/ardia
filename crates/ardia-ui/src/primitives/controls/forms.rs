@@ -1445,33 +1445,7 @@ impl RenderOnce for PopUp {
 }
 
 fn plain_width_of_widest(choices: &[SharedString], window: &mut Window) -> Option<f32> {
-    use pop_up_metrics as m;
-    if choices.is_empty() {
-        return None;
-    }
-    let font = window.text_style().font();
-    let widest = choices
-        .iter()
-        .map(|choice| {
-            let run = gpui::TextRun {
-                len: choice.len(),
-                font: font.clone(),
-                color: gpui::black(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let shaped = window.text_system().shape_line(
-                choice.clone(),
-                px(type_size::body()),
-                std::slice::from_ref(&run),
-                None,
-            );
-            crate::scale::points(shaped.width).ceil()
-        })
-        .reduce(f32::max)?;
-    let insets = spacing(space::S + space::XS + space::XXS);
-    Some((widest + insets + m::PLAIN_GLYPH_BOX.0).min(m::PLAIN_MAX_WIDTH))
+    super::popup_width::plain_width_of_widest(choices, window)
 }
 
 impl PopUp {
@@ -1556,8 +1530,8 @@ fn pressing(
     cx: &mut App,
 ) -> (gpui::Stateful<gpui::Div>, Interaction) {
     let state = press_state(&key, window, cx);
-    let shown = resolve_interaction(&state, |_, _| false, true, window, cx);
-    (track_press(element, &state, scale, cx), shown)
+    let shown = resolve_interaction(&state, scale, |_, _| false, true, window, cx);
+    (track_press(element, &state), shown)
 }
 
 pub mod field_metrics {

@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -33,7 +33,6 @@ struct Slot {
 pub(super) struct PaneParts {
     slots: RefCell<HashMap<SharedString, Slot>>,
     active: Cell<Option<Instant>>,
-    live: Cell<bool>,
     pub(super) stirred: Cell<bool>,
 }
 
@@ -66,14 +65,11 @@ impl PaneParts {
         self.active.set(Some(crate::sidebar::motion_clock::now()));
     }
 
-    pub(super) fn set_live(&self, live: bool) -> bool {
-        let live = live
-            && self
-                .active
-                .get()
-                .is_some_and(|at| crate::sidebar::motion_clock::since(at) < ACTIVE_FOR);
-        self.live.set(live);
-        live
+    pub(super) fn is_live(&self, live: bool) -> bool {
+        live && self
+            .active
+            .get()
+            .is_some_and(|at| crate::sidebar::motion_clock::since(at) < ACTIVE_FOR)
     }
 
     fn prune(&self, stamp: u64) {
@@ -225,26 +221,6 @@ pub fn on_reuse(hook: impl FnOnce() -> ReuseHook) {
     }
 }
 
-pub(crate) fn sidebar_part(
-    c: &Chrome,
-    key: impl Into<SharedString>,
-    deps: u64,
-    live: bool,
-    build: impl Fn(&Chrome) -> AnyElement + 'static,
-) -> AnyElement {
-    part_keyed_by(c, key, deps, false, live, build)
-}
-
-pub(crate) fn tab_keyed_part(
-    c: &Chrome,
-    key: impl Into<SharedString>,
-    tab_deps: u64,
-    live: bool,
-    build: impl Fn(&Chrome) -> AnyElement + 'static,
-) -> AnyElement {
-    part_keyed_by(c, key, tab_deps, true, live, build)
-}
-
 pub(crate) fn tab_deps<'a>(
     tabs: impl IntoIterator<Item = &'a std::sync::Arc<ardia_state::tabs::Tab>>,
 ) -> u64 {
@@ -256,11 +232,10 @@ pub(crate) fn tab_deps<'a>(
     hasher.finish()
 }
 
-fn part_keyed_by(
+pub(crate) fn sidebar_part(
     c: &Chrome,
     key: impl Into<SharedString>,
     deps: u64,
-    tab_keyed: bool,
     live: bool,
     build: impl Fn(&Chrome) -> AnyElement + 'static,
 ) -> AnyElement {
@@ -286,7 +261,6 @@ fn part_keyed_by(
         props,
         stamp,
         deps,
-        tab_keyed,
         live,
         inline,
         build: Some(Box::new(build)),
@@ -296,7 +270,6 @@ fn part_keyed_by(
 }
 
 pub struct Part {
-    parts: Weak<PaneParts>,
     props: Option<Rc<ChromeProps>>,
     deps: u64,
     build: Option<Build>,
@@ -308,9 +281,8 @@ pub struct Part {
 }
 
 impl Part {
-    fn new(parts: Weak<PaneParts>) -> Self {
+    fn new() -> Self {
         Part {
-            parts,
             props: None,
             deps: 0,
             build: None,
@@ -326,9 +298,6 @@ impl Part {
 impl Render for Part {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
-        if let Some(parts) = self.parts.upgrade().filter(|parts| parts.live.get()) {
-            parts.note_activity();
-        }
         let (Some(props), Some(build)) = (self.props.clone(), self.build.as_ref()) else {
             return div().into_any_element();
         };
@@ -366,7 +335,6 @@ struct PartElement {
     props: Rc<ChromeProps>,
     stamp: u64,
     deps: u64,
-    tab_keyed: bool,
     live: bool,
     inline: bool,
     build: Option<Build>,
@@ -380,7 +348,7 @@ impl PartElement {
             return slot.entity.clone();
         }
         let parts = Rc::downgrade(&self.parts);
-        let entity = cx.new(|_| Part::new(parts.clone()));
+        let entity = cx.new(|_| Part::new());
         let _stir_watch = cx.observe(&entity, move |_, _| {
             if let Some(parts) = parts.upgrade() {
                 parts.stirred.set(true);
@@ -412,7 +380,19 @@ impl Element for PartElement {
         let entity = self.entity(cx);
         let props = Rc::clone(&self.props);
         if self.inline {
-            entity.update(cx, |part, _| part.props = None);
+            entity.update(cx, |part, _| {
+                if part.deps != self.deps
+                    || self.live
+                    || part
+                        .props
+                        .as_ref()
+                        .is_some_and(|old| !old.same_for_parts(&props))
+                {
+                    part.size = None;
+                }
+                part.props = Some(Rc::clone(&props));
+                part.build = None;
+            });
             let build = self.build.take();
             let mut element = in_inline_part(|| {
                 let contents = build.map(|build| props.with_window(window, |c, _| build(&c.ink())));
@@ -434,18 +414,15 @@ impl Element for PartElement {
             });
             return (layout, ());
         }
-        let (deps, live, tab_keyed) = (self.deps, self.live, self.tab_keyed);
+        let (deps, live) = (self.deps, self.live);
         let build = self.build.take();
         let part_id = entity.entity_id();
         let (cached_size, renders) = entity.update(cx, |part, _| {
-            let reshaped = part.props.as_ref().is_none_or(|old| {
-                !Rc::ptr_eq(old, &props)
-                    && !if tab_keyed {
-                        old.same_for_tab_keyed_parts(&props)
-                    } else {
-                        old.same_for_parts(&props)
-                    }
-            }) || part.deps != deps;
+            let reshaped = part
+                .props
+                .as_ref()
+                .is_none_or(|old| !Rc::ptr_eq(old, &props) && !old.same_for_parts(&props))
+                || part.deps != deps;
             part.props = Some(props);
             part.deps = deps;
             part.build = build;
@@ -554,6 +531,18 @@ impl Element for PartElement {
 mod hole_tests {
     use super::*;
 
+    #[test]
+    fn resting_the_pointer_does_not_renew_pane_activity() {
+        let _clock = crate::tests::support::SteppedClock::start();
+        let parts = PaneParts::default();
+        parts.note_activity();
+        crate::sidebar::motion_clock::advance(ACTIVE_FOR / 2);
+        assert!(parts.is_live(true));
+        assert!(!parts.is_live(false));
+        crate::sidebar::motion_clock::advance(ACTIVE_FOR / 2);
+        assert!(!parts.is_live(true));
+    }
+
     #[gpui::test]
     fn a_hole_marks_every_part_it_was_built_in_so_none_of_them_is_cached(
         cx: &mut gpui::TestAppContext,
@@ -572,7 +561,7 @@ mod hole_tests {
         );
         let parts = Rc::new(PaneParts::default());
         let slot = |used: u64, cx: &mut gpui::TestAppContext| {
-            let entity = cx.new(|_| Part::new(Rc::downgrade(&parts)));
+            let entity = cx.new(|_| Part::new());
             let id = entity.entity_id();
             let _stir_watch = cx.update(|cx| cx.observe(&entity, |_, _| {}));
             let slot = Slot {

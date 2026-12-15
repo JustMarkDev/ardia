@@ -142,14 +142,11 @@ impl ChromeProps {
         Arc::ptr_eq(&self.state, c.state) && self.same_chrome(c)
     }
 
-    pub(crate) fn same_for_tab_keyed_parts(&self, other: &Self) -> bool {
-        self.source.matches(&other.chrome())
+    pub(crate) fn same_for_parts(&self, other: &Self) -> bool {
+        self.sections.structural_generation == other.sections.structural_generation
+            && self.source.matches(&other.chrome())
             && self.active.as_ref().map(|tab| &tab.id) == other.active.as_ref().map(|tab| &tab.id)
             && page_details_only(&self.state, &other.state)
-    }
-
-    pub(crate) fn same_for_parts(&self, other: &Self) -> bool {
-        self.same_chrome(&other.chrome()) && self.state.same_apart_from_library(&other.state)
     }
 
     pub fn chrome(&self) -> Chrome<'_> {
@@ -230,15 +227,23 @@ impl<S: PaneSpec> Pane<S> {
         }
     }
 
-    fn accept(&mut self, source: &Chrome, spec: &S) -> bool {
-        let same = self
-            .props
-            .as_ref()
-            .is_some_and(|(props, old)| old == spec && props.matches(source));
-        if !same {
-            self.props = Some((Rc::new(ChromeProps::of(source)), spec.clone()));
+    fn accept(&mut self, source: &Chrome, spec: &S, keep_background: bool) -> bool {
+        let previous = self.props.as_ref().filter(|(_, old)| old == spec);
+        if previous.is_some_and(|(props, _)| props.matches(source)) {
+            return false;
         }
-        !same
+        let reusable = keep_background
+            && previous.is_some_and(|(props, _)| {
+                props.source.matches(source)
+                    && page_details_only(&props.state, source.state)
+                    && super::browser_window::shown_pages_unchanged(
+                        &props.state,
+                        source.state,
+                        &source.window.id,
+                    )
+            });
+        self.props = Some((Rc::new(ChromeProps::of(source)), spec.clone()));
+        !reusable
     }
 }
 
@@ -372,9 +377,21 @@ impl<S: PaneSpec> PaneSlot<S> {
     }
 
     pub fn place(&mut self, source: &Chrome, spec: &S, cx: &mut App) -> AnyElement {
-        let changed = self.entity.update(cx, |pane, _| pane.accept(source, spec));
+        self.place_inner(source, spec, false, cx)
+    }
+
+    fn place_inner(
+        &mut self,
+        source: &Chrome,
+        spec: &S,
+        keep_background: bool,
+        cx: &mut App,
+    ) -> AnyElement {
+        let changed = self
+            .entity
+            .update(cx, |pane, _| pane.accept(source, spec, keep_background));
         let notified = std::mem::take(&mut self.notified);
-        let live = self.parts.set_live(self.live);
+        let live = self.parts.is_live(self.live);
         let stirred = self.parts.stirred.take();
         let fresh = draws_fresh_now(self.entity.entity_id(), live, stirred, changed, notified);
         let view = if fresh {
@@ -496,7 +513,11 @@ pub fn draw_sidebar(
     window: &mut Window,
     _: &mut App,
 ) -> AnyElement {
-    crate::sidebar::docked_sidebar(c, window, spec.rect)
+    if c.layout.sidebar.is_some() {
+        crate::sidebar::docked_sidebar(c, window, spec.rect)
+    } else {
+        crate::sidebar::sidebar_body(c, window)
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -517,6 +538,17 @@ pub struct CardSpec {
     pub developer_bar: bool,
     pub collapsed_toolbar: bool,
     pub share_tab: Option<TabId>,
+}
+
+impl PaneSlot<CardSpec> {
+    pub(super) fn place_card(
+        &mut self,
+        source: &Chrome,
+        spec: &CardSpec,
+        cx: &mut App,
+    ) -> AnyElement {
+        self.place_inner(source, spec, true, cx)
+    }
 }
 
 pub fn draw_card(c: &Chrome, spec: &CardSpec, window: &mut Window, cx: &mut App) -> AnyElement {

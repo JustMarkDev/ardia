@@ -170,15 +170,14 @@ pub fn backdrop_pixels(
 }
 
 thread_local! {
-    static PREVIEW_CACHE: std::cell::RefCell<Option<(String, bool, Arc<gpui::Image>)>> =
+    static PREVIEW_CACHE: std::cell::RefCell<Option<(ardia_theme::ThemeLook, bool, Arc<gpui::Image>)>> =
         const { std::cell::RefCell::new(None) };
 }
 
 fn backdrop_image(theme: &ProfileTheme, dark: bool) -> Arc<gpui::Image> {
-    let key = theme.look.to_value().to_string();
     PREVIEW_CACHE.with(|cache| {
         if let Some((cached, cached_dark, image)) = cache.borrow().as_ref()
-            && *cached == key
+            && *cached == theme.look
             && *cached_dark == dark
         {
             return Arc::clone(image);
@@ -190,7 +189,7 @@ fn backdrop_image(theme: &ProfileTheme, dark: bool) -> Arc<gpui::Image> {
             gpui::ImageFormat::Bmp,
             shared::bmp(width, height, &pixels),
         ));
-        *cache.borrow_mut() = Some((key, dark, Arc::clone(&image)));
+        *cache.borrow_mut() = Some((theme.look.clone(), dark, Arc::clone(&image)));
         image
     })
 }
@@ -463,7 +462,6 @@ pub fn swatches(
     profile: &ProfileId,
     chosen: Option<ProfileColor>,
     edited: Option<Hsla>,
-    hovered: Option<ProfileColor>,
 ) -> AnyElement {
     div()
         .id("theme-color")
@@ -473,21 +471,14 @@ pub fn swatches(
         .gap(px(SWATCH_GAP))
         .children(ProfileColor::ALL.into_iter().map(|color| {
             let selected = chosen == Some(color);
-            let hover = hovered == Some(color);
+            let group = SharedString::new_static(color.key());
             let ring = match edited {
                 Some(accent) if selected => accent,
                 _ => hsla(color.spec().swatch),
             };
-            let disc = if selected {
-                SWATCH - 12.0
-            } else if hover {
-                SWATCH - 6.0
-            } else {
-                SWATCH - 8.0
-            };
-            let hover_emit = emit.clone();
             div()
                 .id(SharedString::from(format!("preset:{}", color.key())))
+                .group(group.clone())
                 .a11y(
                     Role::RadioButton,
                     preset_label(color, selected && edited.is_some()),
@@ -512,22 +503,15 @@ pub fn swatches(
                 })
                 .child(
                     div()
-                        .size(px(disc))
+                        .id("disc")
+                        .size(px(if selected { SWATCH - 12. } else { SWATCH - 8. }))
                         .rounded_full()
                         .bg(ring)
-                        .opacity(if hover || selected { 1.0 } else { 0.85 }),
+                        .when(!selected, |this| {
+                            this.opacity(0.85)
+                                .group_hover(group, |style| style.size(px(SWATCH - 6.)).opacity(1.))
+                        }),
                 )
-                .on_hover(move |inside, window, cx| {
-                    hover_emit.send(
-                        Msg::Command(SharedString::from(format!(
-                            "settings:swatchHover:{}:{}",
-                            if *inside { "in" } else { "out" },
-                            color.key()
-                        ))),
-                        window,
-                        cx,
-                    )
-                })
                 .on_click(emit.click(Msg::Store(Action::UpdateProfile {
                     profile: profile.clone(),
                     patch: ProfilePatch {
@@ -600,6 +584,17 @@ mod tests {
         assert_eq!(pixels[middle + 3], 255);
         let plain = backdrop_pixels(&theme.look, true, w, h);
         assert_eq!(pixels, plain);
+    }
+
+    #[test]
+    fn preview_reuses_only_the_same_look_and_appearance() {
+        let mut theme = shared::preset_starting_theme(ProfileColor::Green.spec().swatch);
+        let light = backdrop_image(&theme, false);
+        assert!(Arc::ptr_eq(&light, &backdrop_image(&theme, false)));
+        let dark = backdrop_image(&theme, true);
+        assert!(!Arc::ptr_eq(&light, &dark));
+        theme.look.intensity += 0.01;
+        assert!(!Arc::ptr_eq(&dark, &backdrop_image(&theme, true)));
     }
 
     #[test]

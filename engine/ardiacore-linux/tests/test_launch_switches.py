@@ -205,6 +205,7 @@ inline constexpr char kHideCrashRestoreBubble[] = "hide-crash-restore-bubble";
 inline constexpr char kProcessType[] = "type";
 inline constexpr char kEnableFeatures[] = "enable-features";
 inline constexpr char kGpuProcess[] = "gpu-process";
+inline constexpr char kDiskCacheSize[] = "disk-cache-size";
 }
 '''
 
@@ -230,7 +231,7 @@ int main(int argc, char** argv) {
   const std::string scenario = argv[1];
   const std::string_view example_experiment = "example";
   auto* command = base::CommandLine::ForCurrentProcess();
-  const bool raw_mode = scenario == "app-library-data-dir" || scenario.starts_with("launch-args");
+  const bool raw_mode = scenario == "app-library-data-dir" || scenario.starts_with("launch-args") || scenario == "disk-cache-size-raw";
   if (raw_mode) {
     if (scenario == "launch-args-emulated") base::proc_cmdline.append("/media/rosetta/rosetta", 23);
     if (scenario == "launch-args-foreign") base::proc_cmdline.append("other", 6);
@@ -286,11 +287,23 @@ int main(int argc, char** argv) {
   assert(!config.At("switches").dict->At("newTabPrewarm").boolean);
   if (scenario == "defaults") {
     assert(!ardiacore::TestFlag("mediaRouteProvider"));
-    assert(command->GetSwitchValueASCII("disable-features") == "DevToolsAcceptDebuggingConnections");
+    assert(command->GetSwitchValueASCII("disable-features") ==
+           "DevToolsAcceptDebuggingConnections,MemoryMeasurementInFreezingPolicy");
     assert(command->SwitchCount("disable-features") == 1);
+    assert(command->GetSwitchValueASCII("disk-cache-size") == "536870912");
+    assert(command->SwitchCount("disk-cache-size") == 1);
     assert(!ardiacore::BackgroundInstance());
     assert(!config.At("isolated").boolean);
     assert(config.At("instance").dict->values.empty());
+  } else if (scenario == "frozen-memory-poll") {
+    const char* expected_disabled = std::getenv("FIXTURE_DISABLED_FEATURES");
+    const char* expected_enabled = std::getenv("FIXTURE_ENABLED_FEATURES");
+    assert(expected_disabled != nullptr);
+    assert(expected_enabled != nullptr);
+    assert(command->GetSwitchValueASCII("disable-features") == std::string(expected_disabled));
+    assert(command->SwitchCount("disable-features") == 1);
+    assert(command->GetSwitchValueASCII("enable-features") == std::string(expected_enabled));
+    assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "test-cast-sink") {
     assert(ardiacore::TestFlag("mediaRouteProvider"));
     assert(!ardiacore::TestFlag("reauth"));
@@ -324,26 +337,38 @@ int main(int argc, char** argv) {
     assert(config.At("instance").dict->At("downloadsDir").text == "/tmp/cli");
     assert(!config.At("isolated").boolean);
   } else if (scenario == "approval") {
-    assert(command->GetSwitchValueASCII("disable-features") == "Example,DevToolsAcceptDebuggingConnections");
+    assert(command->GetSwitchValueASCII("disable-features") ==
+           "DevToolsAcceptDebuggingConnections:x,DevToolsAcceptDebuggingConnections,"
+           "MemoryMeasurementInFreezingPolicy");
     assert(command->SwitchCount("disable-features") == 1);
+    assert(command->GetSwitchValueASCII("enable-features") ==
+           "V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
+           "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads");
+    assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "user-features") {
     assert(command->GetSwitchValueASCII("disable-features") ==
-           "HardwareMediaKeyHandling,DevToolsAcceptDebuggingConnections");
+           "HardwareMediaKeyHandling,DevToolsAcceptDebuggingConnections,"
+           "MemoryMeasurementInFreezingPolicy");
     assert(command->SwitchCount("disable-features") == 1);
     ardiacore::MergeLinuxFeatures(command, "enable-features",
                                   "BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard");
     ardiacore::MergeLinuxFeatures(command, "enable-features", "WebContentsDiscard, WebUICodeCache");
     assert(command->GetSwitchValueASCII("enable-features") ==
-           "Example,BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,WebUICodeCache");
+           "Example,V8ConcurrentSparkplug<Trial,V8ConcurrentSparkplugHighPriorityThreads,"
+           "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
+           "BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,WebUICodeCache");
     assert(command->SwitchCount("enable-features") == 1);
     ardiacore::MergeLinuxFeatures(command, "disable-features", "HardwareMediaKeyHandling");
     assert(command->GetSwitchValueASCII("disable-features") ==
-           "HardwareMediaKeyHandling,DevToolsAcceptDebuggingConnections");
+           "HardwareMediaKeyHandling,DevToolsAcceptDebuggingConnections,"
+           "MemoryMeasurementInFreezingPolicy");
     assert(command->SwitchCount("disable-features") == 1);
     ardiacore::MergeLinuxFeatures(command, "force-fieldtrials", "");
     assert(!command->HasSwitch("force-fieldtrials") && command->SwitchCount("force-fieldtrials") == 0);
   } else if (scenario == "child") {
     assert(!command->HasSwitch("disable-features"));
+    assert(!command->HasSwitch("enable-features"));
+    assert(!command->HasSwitch("disk-cache-size"));
     assert(!ardiacore::BackgroundInstance());
     assert(!ardiacore::SwitchOverride(example_experiment).value_or(false));
     assert(config.At("instance").dict->values.empty());
@@ -407,6 +432,8 @@ int main(int argc, char** argv) {
     assert(expected != nullptr);
     assert(command->GetSwitchValueNative("ardia-data-dir") == std::string(expected));
     assert(command->GetSwitchValueNative("user-data-dir") == std::string(expected) + "/Chromium");
+    assert(command->GetSwitchValueASCII("disk-cache-size") == "536870912");
+    assert(command->SwitchCount("disk-cache-size") == 1);
     assert(ardiacore::hand_off_data_dir == std::string(expected));
     assert(!ardiacore::hand_off_argv.empty());
     assert(ardiacore::hand_off_argv.front() == "ardia");
@@ -419,6 +446,12 @@ int main(int argc, char** argv) {
     const char* expected = std::getenv("FIXTURE_LAUNCH_ARGS");
     assert(expected != nullptr);
     assert(joined == expected);
+  } else if (scenario == "disk-cache-size" || scenario == "disk-cache-size-raw") {
+    const char* expected = std::getenv("FIXTURE_DISK_CACHE_SIZE");
+    assert(expected != nullptr);
+    assert(command->HasSwitch("disk-cache-size"));
+    assert(command->GetSwitchValueASCII("disk-cache-size") == std::string(expected));
+    assert(command->SwitchCount("disk-cache-size") == 1);
   } else if (scenario == "app-library-inactive") {
     assert(!ardiacore::LinuxAppLibraryMode());
   } else {
@@ -485,6 +518,13 @@ class LaunchSwitchTests(unittest.TestCase):
 
     def test_production_defaults_and_disabled_prewarm(self):
         self.run_case('defaults')
+
+    def test_disk_cache_size_defaults_to_512_mb_and_preserves_explicit_override(self):
+        self.run_case('disk-cache-size', environment={'FIXTURE_DISK_CACHE_SIZE': '536870912'})
+        self.run_case('disk-cache-size', 'disk-cache-size=1048576', environment={'FIXTURE_DISK_CACHE_SIZE': '1048576'})
+        self.run_case('disk-cache-size', 'disk-cache-size=0', environment={'FIXTURE_DISK_CACHE_SIZE': '0'})
+        self.run_case('disk-cache-size', 'disk-cache-size', environment={'FIXTURE_DISK_CACHE_SIZE': ''})
+        self.run_case('disk-cache-size-raw', '--', '--disk-cache-size=1048576', environment={'FIXTURE_DISK_CACHE_SIZE': '536870912'})
 
     def test_environment_allowlist_and_real_root_isolation(self):
         self.run_case('environment', f'user-data-dir={self.alias}', environment={'ARDIA_BACKGROUND': '1', 'ARDIA_SWITCHES': 'example=on,newTabPrewarm=on', 'ARDIA_INSTANCE': 'unknown=secret,reauth=grant,downloadsDir=/tmp/downloads,updateFeed=secret'})
@@ -555,10 +595,115 @@ class LaunchSwitchTests(unittest.TestCase):
         self.run_case('package', f'user-data-dir={self.user}', environment={'FIXTURE_EXE_DIR': str(real), 'ARDIA_PACKAGE_DIR': 'relative/dir', 'FIXTURE_PACKAGE_DIR': str(real), 'FIXTURE_VERSION': '1.0.0'})
 
     def test_chrome_inspect_approval_mode_never_replaces_the_control_server(self):
-        self.run_case('approval', 'disable-features=Example')
+        self.run_case('approval', 'disable-features=DevToolsAcceptDebuggingConnections:x')
+
+    def test_frozen_tab_memory_poll_stays_disabled_unless_explicitly_enabled(self):
+        v8 = (
+            'V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,'
+            'V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads'
+        )
+        for enable_entry in (
+            'MemoryMeasurementInFreezingPolicy',
+            'MemoryMeasurementInFreezingPolicy:p/1',
+            'MemoryMeasurementInFreezingPolicy<Trial',
+            'MemoryMeasurementInFreezingPolicy <Trial',
+            'MemoryMeasurementInFreezingPolicy.Group:p/1',
+            '*MemoryMeasurementInFreezingPolicy',
+        ):
+            self.run_case(
+                'frozen-memory-poll',
+                f'enable-features=Example,{enable_entry}',
+                'disable-features=HardwareMediaKeyHandling',
+                environment={
+                    'FIXTURE_DISABLED_FEATURES': 'HardwareMediaKeyHandling,DevToolsAcceptDebuggingConnections',
+                    'FIXTURE_ENABLED_FEATURES': f'Example,{enable_entry},{v8}',
+                },
+            )
+        self.run_case(
+            'frozen-memory-poll',
+            'enable-features=MemoryMeasurementInFreezingPolicy',
+            'enable-features=Example',
+            environment={
+                'FIXTURE_DISABLED_FEATURES': 'DevToolsAcceptDebuggingConnections',
+                'FIXTURE_ENABLED_FEATURES': f'MemoryMeasurementInFreezingPolicy,Example,{v8}',
+            },
+        )
+        self.run_case(
+            'frozen-memory-poll',
+            'disable-features=* DevToolsAcceptDebuggingConnections',
+            'enable-features=* MemoryMeasurementInFreezingPolicy',
+            environment={
+                'FIXTURE_DISABLED_FEATURES': (
+                    '* DevToolsAcceptDebuggingConnections,'
+                    'DevToolsAcceptDebuggingConnections,'
+                    'MemoryMeasurementInFreezingPolicy'
+                ),
+                'FIXTURE_ENABLED_FEATURES': f'* MemoryMeasurementInFreezingPolicy,{v8}',
+            },
+        )
+        self.run_case(
+            'frozen-memory-poll',
+            'disable-features=MemoryMeasurementInFreezingPolicy <Trial,DevToolsAcceptDebuggingConnections <Trial',
+            environment={
+                'FIXTURE_DISABLED_FEATURES': (
+                    'MemoryMeasurementInFreezingPolicy <Trial,'
+                    'DevToolsAcceptDebuggingConnections <Trial,'
+                    'DevToolsAcceptDebuggingConnections,'
+                    'MemoryMeasurementInFreezingPolicy'
+                ),
+                'FIXTURE_ENABLED_FEATURES': v8,
+            },
+        )
+        self.run_case(
+            'frozen-memory-poll',
+            'disable-features=\u00c9xample',
+            'ENABLE-FEATURES=MemoryMeasurementInFreezingPolicy',
+            environment={
+                'FIXTURE_DISABLED_FEATURES': (
+                    'DevToolsAcceptDebuggingConnections,'
+                    'MemoryMeasurementInFreezingPolicy'
+                ),
+                'FIXTURE_ENABLED_FEATURES': v8,
+            },
+        )
+        self.run_case(
+            'frozen-memory-poll',
+            'enable-features=MemoryMeasurementInFreezingPolicyExtra',
+            environment={
+                'FIXTURE_DISABLED_FEATURES': 'DevToolsAcceptDebuggingConnections,MemoryMeasurementInFreezingPolicy',
+                'FIXTURE_ENABLED_FEATURES': f'MemoryMeasurementInFreezingPolicyExtra,{v8}',
+            },
+        )
+        self.run_case(
+            'frozen-memory-poll',
+            'disable-features=MemoryMeasurementInFreezingPolicy<Trial',
+            environment={
+                'FIXTURE_DISABLED_FEATURES': 'MemoryMeasurementInFreezingPolicy<Trial,DevToolsAcceptDebuggingConnections',
+                'FIXTURE_ENABLED_FEATURES': v8,
+            },
+        )
+        self.run_case(
+            'frozen-memory-poll',
+            'disable-features=MemoryMeasurementInFreezingPolicy:x',
+            environment={
+                'FIXTURE_DISABLED_FEATURES': (
+                    'MemoryMeasurementInFreezingPolicy:x,'
+                    'DevToolsAcceptDebuggingConnections,MemoryMeasurementInFreezingPolicy'
+                ),
+                'FIXTURE_ENABLED_FEATURES': v8,
+            },
+        )
+        self.run_case(
+            'frozen-memory-poll',
+            'enable-features=DevToolsAcceptDebuggingConnections',
+            environment={
+                'FIXTURE_DISABLED_FEATURES': 'DevToolsAcceptDebuggingConnections,MemoryMeasurementInFreezingPolicy',
+                'FIXTURE_ENABLED_FEATURES': f'DevToolsAcceptDebuggingConnections,{v8}',
+            },
+        )
 
     def test_a_user_disabled_feature_survives_ardias_feature_switches_in_one_switch_each(self):
-        self.run_case('user-features', 'disable-features=HardwareMediaKeyHandling', 'enable-features=Example',
+        self.run_case('user-features', 'disable-features=HardwareMediaKeyHandling', 'enable-features=Example,V8ConcurrentSparkplug<Trial',
                       'disable-features=HardwareMediaKeyHandling,DevToolsAcceptDebuggingConnections')
 
     def test_chromes_startup_features_stay_one_switch_without_repeats_across_relaunches(self):

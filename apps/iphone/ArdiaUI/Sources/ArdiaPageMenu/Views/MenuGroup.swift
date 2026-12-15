@@ -98,6 +98,9 @@ struct MenuRow: View {
     case .siteSettings: openSite()
     case .openInApp: run(.openInApp)
     case .openInDefaultBrowser: run(.openInDefaultBrowser)
+    case .readingList: run(.toggleReadingList)
+    case .hideDistractingItems: run(.hideDistractingItems)
+    case .showHiddenItems: run(.showHiddenItems)
     case .contentBlockers, .sendToDevices: break
     }
   }

@@ -1274,7 +1274,7 @@ pub fn pinned_list(
     let sink = crate::live::feed::sink_for(&c.window.id, c.emit, c.host);
     let window = c.window.id.as_str();
     let everything = crate::sidebar::drag::needs_every_row(window);
-    let moving = crate::sidebar::motion_rows(c);
+    let mut moving = crate::sidebar::motion_rows(c);
     let items: Vec<crate::primitives::virtual_list::VirtualItem> = slots
         .iter()
         .map(|&slot| {
@@ -1305,7 +1305,7 @@ pub fn pinned_list(
         .items(items)
         .gap(ardia_theme::layout::sidebar::row_gap())
         .keep(crate::sidebar::active_entry_key(c))
-        .keep(moving.keys)
+        .keep(std::mem::take(&mut moving.keys))
         .keep(room_holder)
         .viewport_hint(viewport_hint)
         .render_all(everything)
@@ -1314,7 +1314,7 @@ pub fn pinned_list(
             let slot = slots[ix];
             if slot < pinned.len() {
                 crate::sidebar::model::with_folded_pin_kept(kept_id, || {
-                    crate::sidebar::group_list::entry(c, &pinned[slot])
+                    crate::sidebar::group_list::entry(c, &pinned[slot], &moving)
                 })
             } else {
                 let (folder, data) = &folders[usize::MAX - slot];
@@ -1324,7 +1324,18 @@ pub fn pinned_list(
                 let block = crate::window::parts::sidebar_part(
                     c,
                     SharedString::from(format!("live-folder:{}", folder.id)),
-                    (now_millis() / 1000) as u64,
+                    (now_millis() / 1000) as u64
+                        ^ crate::window::parts::tab_deps(
+                            c.window
+                                .tab_ids
+                                .iter()
+                                .filter_map(|id| c.state.tabs.get(id))
+                                .filter(|tab| {
+                                    tab.live_item
+                                        .as_ref()
+                                        .is_some_and(|item| item.folder_id == folder.id)
+                                }),
+                        ),
                     crate::sidebar::tab_row::list_in_motion(c),
                     move |c| live_folder_block(c, &folder, &data, &sink),
                 );

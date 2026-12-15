@@ -9,26 +9,49 @@
 
 #include "ardia/desktop/ac_desktop_engine_api.h"
 #include "ardia/desktop/ac_desktop_host_core.h"
+#include "ardia/desktop/ac_desktop_media_policy.h"
 #include "ardia/desktop/ac_desktop_sleep_core.h"
 #include "ardia/desktop/ac_desktop_tab_observer.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/json/json_writer.h"
+#include "base/location.h"
 #include "base/memory/weak_ptr.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
+#include "chrome/app/chrome_command_ids.h"
+#include "chrome/browser/ardia/ac_devtools_call_shared.h"
 #include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/ardia/ac_page_commands.h"
 #include "chrome/browser/ardia/ac_tab_info_shared.h"
 #include "chrome/browser/devtools/devtools_toggle_action.h"
 #include "chrome/browser/devtools/devtools_window.h"
+#include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/resource_coordinator/lifecycle_unit_state.mojom.h"
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
 #include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/chrome_isolated_world_ids.h"
+#include "components/autofill/content/browser/content_autofill_client.h"
+#include "components/autofill/content/browser/content_autofill_driver.h"
+#include "components/autofill/core/browser/foundations/autofill_driver.h"
+#include "components/autofill/core/browser/foundations/autofill_manager.h"
+#include "components/autofill/core/browser/foundations/scoped_autofill_managers_observation.h"
+#include "components/autofill/core/common/aliases.h"
+#include "components/autofill/core/common/unique_ids.h"
 #include "components/zoom/zoom_controller.h"
+#include "content/public/browser/global_routing_id.h"
+#include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/page.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_user_data.h"
+#include "services/media_session/public/mojom/media_session.mojom.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
@@ -45,6 +68,174 @@ void ReplyOk(DesktopTabCallReply& reply) {
   ReplyDict(reply, OkDict());
 }
 
+void CallTabDevTools(content::WebContents* contents,
+                     const base::DictValue& args,
+                     DesktopTabCallReply& reply) {
+  const std::string method = StringArg(args, "method");
+  const std::optional<double> timeout = args.FindDouble("timeoutSeconds");
+  if (method.empty() || !timeout || !std::isfinite(*timeout) ||
+      *timeout <= 0.0) {
+    ReplyDict(reply, ErrorDict("devToolsCall needs a method and a positive "
+                               "timeoutSeconds"));
+    return;
+  }
+  const base::DictValue* params = args.FindDict("params");
+  ardia::CallDevTools(
+      contents, method, params ? params->Clone() : base::DictValue(),
+      base::Seconds(*timeout),
+      base::BindOnce(
+          [](DesktopTabCallReply done, std::optional<base::DictValue> result,
+             std::optional<std::string> error) {
+            if (!result) {
+              std::move(done).Run(base::Value(
+                  ErrorDict(error.value_or("the DevTools call failed"))));
+              return;
+            }
+            base::DictValue answer;
+            answer.Set("result", std::move(*result));
+            std::move(done).Run(base::Value(std::move(answer)));
+          },
+          std::move(reply)));
+}
+
+bool SessionHasVideo(const media_session::mojom::MediaSessionInfo& info) {
+  if (!info.audio_video_states) {
+    return false;
+  }
+  return std::ranges::any_of(
+      *info.audio_video_states,
+      [](media_session::mojom::MediaAudioVideoState state) {
+        return state ==
+                   media_session::mojom::MediaAudioVideoState::kAudioVideo ||
+               state ==
+                   media_session::mojom::MediaAudioVideoState::kVideoOnly;
+      });
+}
+
+bool SessionIsActive(const media_session::mojom::MediaSessionInfoPtr& info) {
+  return info &&
+         info->state !=
+             media_session::mojom::MediaSessionInfo::SessionState::kInactive;
+}
+
+class DesktopFocusedField
+    : public content::WebContentsUserData<DesktopFocusedField>,
+      public autofill::AutofillManager::Observer {
+ public:
+  DesktopFocusedField(const DesktopFocusedField&) = delete;
+  DesktopFocusedField& operator=(const DesktopFocusedField&) = delete;
+  ~DesktopFocusedField() override = default;
+
+  bool Trigger(autofill::AutofillSuggestionTriggerSource source) {
+    autofill::AutofillManager* manager = manager_.get();
+    content::RenderFrameHost* frame = GetWebContents().GetFocusedFrame();
+    auto* driver =
+        frame ? autofill::ContentAutofillDriver::GetForRenderFrameHost(frame)
+              : nullptr;
+    if (!manager || !driver || !driver->IsActive() ||
+        driver->GetFrameToken() != field_.frame_token) {
+      return false;
+    }
+    static_cast<autofill::AutofillDriver*>(driver)
+        ->RendererShouldTriggerSuggestions(field_, source);
+    return true;
+  }
+
+ private:
+  friend class content::WebContentsUserData<DesktopFocusedField>;
+
+  DesktopFocusedField(content::WebContents* web_contents,
+                      autofill::ContentAutofillClient* client)
+      : content::WebContentsUserData<DesktopFocusedField>(*web_contents) {
+    observation_.Observe(
+        client, autofill::ScopedAutofillManagersObservation::
+                    InitializationPolicy::kObservePreexistingManagers);
+  }
+
+  void OnAutofillManagerStateChanged(
+      autofill::AutofillManager& manager,
+      autofill::AutofillManager::LifecycleState,
+      autofill::AutofillManager::LifecycleState new_state) override {
+    if (manager_ &&
+        (new_state ==
+             autofill::AutofillManager::LifecycleState::kPendingReset ||
+         new_state ==
+             autofill::AutofillManager::LifecycleState::kPendingDeletion) &&
+        (manager_.get() == &manager ||
+         manager.driver().GetFrameToken() == field_.frame_token)) {
+      manager_.reset();
+    }
+  }
+  void OnBeforeFocusOnFormField(autofill::AutofillManager& manager,
+                                autofill::FormGlobalId,
+                                autofill::FieldGlobalId field) override {
+    Focused(manager, field);
+  }
+  void OnBeforeAskForValuesToFill(autofill::AutofillManager& manager,
+                                  autofill::FormGlobalId,
+                                  autofill::FieldGlobalId field,
+                                  const autofill::FormData&) override {
+    Focused(manager, field);
+  }
+  void OnBeforeFocusOnNonFormField(
+      autofill::AutofillManager& manager) override {
+    if (manager_.get() == &manager) {
+      manager_.reset();
+    }
+  }
+
+  void Focused(autofill::AutofillManager& manager,
+               autofill::FieldGlobalId field) {
+    manager_ = manager.GetWeakPtr();
+    field_ = field;
+  }
+
+  base::WeakPtr<autofill::AutofillManager> manager_;
+  autofill::FieldGlobalId field_;
+  autofill::ScopedAutofillManagersObservation observation_{this};
+
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(DesktopFocusedField);
+
+std::string FrameIdOf(content::RenderFrameHost* frame) {
+  const content::GlobalRenderFrameHostId id = frame->GetGlobalId();
+  return base::StrCat({base::NumberToString(id.child_id.GetUnsafeValue()), ":",
+                       base::NumberToString(id.frame_routing_id)});
+}
+
+std::string RequestedFrameId(const base::DictValue& args) {
+  if (const std::string* frame = args.FindString("frame")) {
+    return *frame;
+  }
+  if (const std::string* frame_id = args.FindString("frameId")) {
+    return *frame_id;
+  }
+  return std::string();
+}
+
+}
+
+bool HasLiveDesktopFrame(content::WebContents* contents,
+                         const base::DictValue& args) {
+  content::RenderFrameHost* main =
+      contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!main) {
+    return false;
+  }
+  const std::string frame_id = RequestedFrameId(args);
+  if (frame_id.empty()) {
+    return main->IsRenderFrameLive();
+  }
+  content::RenderFrameHost* target = nullptr;
+  main->ForEachRenderFrameHost([&](content::RenderFrameHost* frame) {
+    if (!target && frame->GetPage().IsPrimary() &&
+        FrameIdOf(frame) == frame_id) {
+      target = frame;
+    }
+  });
+  return target && target->IsRenderFrameLive();
 }
 
 bool WakeDesktopTabIfSleeping(content::WebContents* contents) {
@@ -53,6 +244,31 @@ bool WakeDesktopTabIfSleeping(content::WebContents* contents) {
   }
   contents->GetController().LoadIfNecessary();
   return true;
+}
+
+void TrackDesktopAutofillFocus(content::WebContents* contents) {
+  auto* client =
+      contents ? autofill::ContentAutofillClient::FromWebContents(contents)
+               : nullptr;
+  if (client && !DesktopFocusedField::FromWebContents(contents)) {
+    DesktopFocusedField::CreateForWebContents(contents, client);
+  }
+}
+
+bool ShowDesktopAutofillSuggestions(content::WebContents* contents,
+                                    bool passwords) {
+  if (!contents) {
+    return false;
+  }
+  TrackDesktopAutofillFocus(contents);
+  auto* focused = DesktopFocusedField::FromWebContents(contents);
+  return focused &&
+         focused->Trigger(
+             passwords
+                 ? autofill::AutofillSuggestionTriggerSource::
+                       kManualFallbackPasswords
+                 : autofill::AutofillSuggestionTriggerSource::
+                       kFormControlElementClicked);
 }
 
 void EvaluateDesktopTabScript(
@@ -265,6 +481,16 @@ bool DispatchDesktopTabCall(content::WebContents* contents,
                              hooks.evaluate_requires_live_frame);
     return true;
   }
+  if (method == "mediaCommand") {
+    if (hooks.media_command) {
+      hooks.media_command.Run(contents, args, std::move(reply));
+      return true;
+    }
+    RunDesktopMediaCommand(contents, StringArg(args, "action"),
+                           args.FindDouble("seconds"));
+    ReplyOk(reply);
+    return true;
+  }
   return false;
 }
 
@@ -293,9 +519,15 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
     return true;
   }
   if (op == "setZoom") {
-    if (auto factor = args.FindDouble("zoom"); factor && *factor > 0.0) {
-      ardia::SetZoomInPage(contents, blink::ZoomFactorToZoomLevel(*factor));
+    std::optional<double> factor = args.FindDouble("factor");
+    if (!factor) {
+      factor = args.FindDouble("zoom");
     }
+    if (!factor || !std::isfinite(*factor) || *factor <= 0.0) {
+      ReplyDict(reply, ErrorDict("bad arguments"));
+      return true;
+    }
+    ardia::SetZoomInPage(contents, blink::ZoomFactorToZoomLevel(*factor));
     ReplyOk(reply);
     return true;
   }
@@ -322,8 +554,7 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
     return true;
   }
   if (op == "hasLiveFrame") {
-    content::RenderFrameHost* frame = contents->GetPrimaryMainFrame();
-    std::move(reply).Run(base::Value(frame && frame->IsRenderFrameLive()));
+    std::move(reply).Run(base::Value(HasLiveDesktopFrame(contents, args)));
     return true;
   }
   if (op == "discard" || op == "unloadKeepingHistory") {
@@ -355,7 +586,186 @@ bool DispatchDesktopTabOp(content::WebContents* contents,
     std::move(reply).Run(base::Value(WakeDesktopTabIfSleeping(contents)));
     return true;
   }
+  if (op == "devToolsCall") {
+    CallTabDevTools(contents, args, reply);
+    return true;
+  }
+  if (op == "enterPip") {
+    PictureInPictureWindowManager* manager =
+        PictureInPictureWindowManager::GetInstance();
+    const bool already_open =
+        contents->HasPictureInPictureVideo() ||
+        contents->HasPictureInPictureDocument() ||
+        (manager && manager->GetWebContents() == contents);
+    base::DictValue result;
+    if (already_open) {
+      result.Set("route", "session");
+      result.Set("opened", true);
+    } else {
+      content::MediaSession* session =
+          content::MediaSession::GetIfExists(contents);
+      const media_session::mojom::MediaSessionInfoPtr info =
+          session ? session->GetMediaSessionInfoSync() : nullptr;
+      if (session && SessionIsActive(info) && SessionHasVideo(*info)) {
+        session->EnterPictureInPicture();
+        result.Set("route", "session");
+        result.Set("opened", false);
+      } else {
+        result.Set("route", "none");
+        result.Set("opened", false);
+      }
+    }
+    ReplyDict(reply, std::move(result));
+    return true;
+  }
+  if (op == "exitPictureInPicture") {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(
+            [](base::WeakPtr<content::WebContents> tab) {
+              PictureInPictureWindowManager* manager =
+                  PictureInPictureWindowManager::GetInstance();
+              if (tab && manager && manager->GetWebContents() == tab.get()) {
+                manager->ExitPictureInPicture();
+              }
+            },
+            contents->GetWeakPtr()));
+    ReplyOk(reply);
+    return true;
+  }
+  if (op == "exitExclusiveAccess") {
+    Browser* browser = DesktopHostCore::BrowserOf(contents);
+    ExclusiveAccessManager* manager =
+        browser ? ExclusiveAccessManager::From(browser) : nullptr;
+    if (manager) {
+      manager->OnTabDeactivated(contents);
+    }
+    ReplyOk(reply);
+    return true;
+  }
+  if (op == "executeChromeCommand") {
+    const std::optional<int> command = OptionalIntArg(args, "command");
+    bool ran = false;
+    if (command) {
+      if (*command == IDC_INSTALL_PWA) {
+        if (Browser* browser = DesktopHostCore::BrowserOf(contents)) {
+          TabStripModel* model = browser->GetTabStripModel();
+          const int index = model->GetIndexOfWebContents(contents);
+          if (index != TabStripModel::kNoTab &&
+              index != model->active_index()) {
+            model->ActivateTabAt(index);
+          }
+        }
+      }
+      ran = ardia::ExecuteChromeCommand(contents, *command);
+    }
+    std::move(reply).Run(base::Value(ran));
+    return true;
+  }
+  if (op == "showAutofillSuggestions") {
+    const bool shown = ShowDesktopAutofillSuggestions(
+        contents, args.FindBool("passwords").value_or(false));
+    std::move(reply).Run(base::Value(shown));
+    return true;
+  }
   return false;
+}
+
+bool TryHandleDesktopMediaCommand(content::WebContents* contents,
+                                  std::string_view action,
+                                  std::optional<double> seconds) {
+  if (!contents || action.empty()) {
+    return true;
+  }
+  content::MediaSession* session =
+      content::MediaSession::GetIfExists(contents);
+  const media_session::mojom::MediaSessionInfoPtr info =
+      session ? session->GetMediaSessionInfoSync() : nullptr;
+  const bool session_active = SessionIsActive(info);
+  const bool session_playing =
+      session_active &&
+      info->playback_state ==
+          media_session::mojom::MediaPlaybackState::kPlaying;
+  const std::optional<desktop_media::DesktopMediaCommandPlan> plan =
+      desktop_media::ResolveDesktopMediaCommand(action, seconds,
+                                                session_playing);
+  if (!plan) {
+    return true;
+  }
+  if (plan->operation == desktop_media::DesktopMediaCommandOp::kRate ||
+      plan->operation == desktop_media::DesktopMediaCommandOp::kVolume) {
+    return false;
+  }
+  if (session && session_active) {
+    using SuspendType = media_session::mojom::MediaSession::SuspendType;
+    switch (plan->operation) {
+      case desktop_media::DesktopMediaCommandOp::kResume:
+        session->Resume(SuspendType::kUI);
+        return true;
+      case desktop_media::DesktopMediaCommandOp::kSuspend:
+        session->Suspend(SuspendType::kUI);
+        return true;
+      case desktop_media::DesktopMediaCommandOp::kStop:
+        session->Stop(SuspendType::kUI);
+        return true;
+      case desktop_media::DesktopMediaCommandOp::kNextTrack:
+        session->NextTrack();
+        return true;
+      case desktop_media::DesktopMediaCommandOp::kPreviousTrack:
+        session->PreviousTrack();
+        return true;
+      case desktop_media::DesktopMediaCommandOp::kSeek: {
+        const base::TimeDelta delta = base::Seconds(plan->seconds);
+        if (!delta.is_zero()) {
+          session->Seek(delta);
+        }
+        return true;
+      }
+      case desktop_media::DesktopMediaCommandOp::kSeekTo:
+        session->SeekTo(base::Seconds(plan->seconds));
+        return true;
+      case desktop_media::DesktopMediaCommandOp::kRate:
+      case desktop_media::DesktopMediaCommandOp::kVolume:
+        break;
+    }
+  }
+  return plan->operation == desktop_media::DesktopMediaCommandOp::kNextTrack ||
+         plan->operation ==
+             desktop_media::DesktopMediaCommandOp::kPreviousTrack;
+}
+
+void RunDesktopMediaCommand(content::WebContents* contents,
+                            std::string_view action,
+                            std::optional<double> seconds) {
+  if (TryHandleDesktopMediaCommand(contents, action, seconds)) {
+    return;
+  }
+  base::DictValue command;
+  command.Set("action", action);
+  command.Set("seconds",
+              seconds && std::isfinite(*seconds) ? *seconds : 0.0);
+  const std::optional<std::string> json = base::WriteJson(command);
+  if (!json) {
+    return;
+  }
+  content::RenderFrameHost* main = contents->GetPrimaryMainFrame();
+  if (!main) {
+    return;
+  }
+  const std::u16string script =
+      base::UTF8ToUTF16(desktop_media::MediaCommandScript(*json));
+  main->ForEachRenderFrameHost([&script](content::RenderFrameHost* frame) {
+    if (!frame->GetPage().IsPrimary() || !frame->IsRenderFrameLive() ||
+        !frame->IsActive()) {
+      return;
+    }
+    const GURL& url = frame->GetLastCommittedURL();
+    if (!url.SchemeIsHTTPOrHTTPS() && !url.SchemeIsFile()) {
+      return;
+    }
+    frame->ExecuteJavaScriptInIsolatedWorld(
+        script, base::NullCallback(), ISOLATED_WORLD_ID_CHROME_INTERNAL);
+  });
 }
 
 }

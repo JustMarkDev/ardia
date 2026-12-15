@@ -36,6 +36,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)seenNow;
 - (BOOL)heldUntilBack;
 - (void)holdAutoPictureInPictureAfterEnd:(BOOL)appAsked;
+- (void)noteAppAsked:(BOOL)asked;
 @end
 
 @interface ACPiPLaunch : NSObject
@@ -89,6 +90,7 @@ void VideoEntered(ACPiPSource *_Nonnull view, NSString *_Nonnull host, ACPiPStam
 void DocumentEntered(ACPiPSource *_Nonnull view, ACPiPStamp *_Nonnull stamp);
 BOOL TabRequestedActivation(ACPiPSource *_Nonnull view, BOOL chromePictureInPicture, BOOL *_Nonnull fromOtherApp);
 void Install();
+void NoteAutoPictureInPicture(BOOL enabled);
 void NoteHostShown(ArdiaCoreTab *_Nullable tab, BOOL shown);
 void NoteMediaFrame(ArdiaCoreTab *_Nullable tab, NSString *_Nonnull frame, BOOL main);
 void TabChangedPictureInPicture(ArdiaCoreTab *_Nonnull tab, NSDictionary *_Nonnull state);

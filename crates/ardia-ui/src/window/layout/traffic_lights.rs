@@ -1,7 +1,7 @@
-use super::{ChromeLayout, LayoutInput, WindowFrame, caption_row_height};
+use super::{ChromeLayout, LayoutInput};
 use crate::chrome_slots::SlotId;
 use crate::window::browser_window::BrowserWindowView;
-use crate::window::caption_buttons::{CAPTION_ROW_HEIGHT, platform};
+use crate::window::caption_buttons::platform;
 use ardia_state::model::EffectiveLayout;
 use ardia_state::shortcuts::Platform;
 use ardia_theme::layout::sidebar;
@@ -21,22 +21,6 @@ pub(super) fn placement(
         Some(center)
     } else {
         sidebar_spot
-    }
-}
-
-pub(super) fn sidebar_row(arc: bool, field: bool, width: f32, frame: WindowFrame) -> f32 {
-    let nav_row = field
-        || (arc
-            && ardia_theme::theme_look::address_field_bottom()
-            && !ardia_theme::theme_look::hides("navButtons"));
-    if nav_row
-        && !frame.full_screen
-        && platform() == Platform::Mac
-        && crate::sidebar::header::needs_lights_row(width)
-    {
-        CAPTION_ROW_HEIGHT
-    } else {
-        caption_row_height(arc, frame)
     }
 }
 

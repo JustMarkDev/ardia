@@ -17,8 +17,9 @@ nonisolated public struct MediaReport: Hashable, Sendable {
   public var position: Double
   public var rate: Double
   public var isVideo: Bool
+  public var inPictureInPicture: Bool
 
-  public init(state: State, title: String, artist: String, duration: Double?, position: Double, rate: Double, isVideo: Bool) {
+  public init(state: State, title: String, artist: String, duration: Double?, position: Double, rate: Double, isVideo: Bool, inPictureInPicture: Bool = false) {
     self.state = state
     self.title = title
     self.artist = artist
@@ -26,12 +27,13 @@ nonisolated public struct MediaReport: Hashable, Sendable {
     self.position = position
     self.rate = rate
     self.isVideo = isVideo
+    self.inPictureInPicture = inPictureInPicture
   }
 
   public static func shown(_ report: MediaReport, replacing current: MediaReport?) -> MediaReport? {
     switch report.state {
     case .ended: nil
-    case .paused: current == nil ? nil : report
+    case .paused: current == nil && !report.inPictureInPicture ? nil : report
     case .playing: report
     }
   }
@@ -50,7 +52,8 @@ nonisolated public struct MediaReport: Hashable, Sendable {
       duration: duration,
       position: position,
       rate: rate,
-      isVideo: (fields["video"] as? Bool) ?? false
+      isVideo: (fields["video"] as? Bool) ?? false,
+      inPictureInPicture: (fields["pip"] as? Bool) ?? false
     )
   }
 
@@ -83,6 +86,10 @@ nonisolated public enum MediaCommand: String, Hashable, Sendable {
   case skipBack
   case skipForward
   case pictureInPicture
+  case pauseUnlessFloating
+  case pauseUnlessFloatingOrFullScreen
+
+  var needsVideo: Bool { self == .pictureInPicture }
 }
 
 nonisolated public enum MediaChange: Hashable, Sendable {

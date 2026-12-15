@@ -65,6 +65,7 @@ pub(crate) const HOVER_FREEZE_SLOP: f32 = 16.;
 /// it has moved since.
 pub(crate) struct HoverFreeze {
     last_wheel: Option<Instant>,
+    timer_pending: bool,
     /// Where the pointer was at the last wheel event.
     anchor: Option<Point<Pixels>>,
     /// Whether the pointer has moved farther than [`HOVER_FREEZE_SLOP`] from
@@ -224,6 +225,7 @@ impl Default for HoverFreeze {
     fn default() -> Self {
         Self {
             last_wheel: None,
+            timer_pending: false,
             anchor: None,
             moved: false,
             released: false,
@@ -249,17 +251,35 @@ pub(crate) fn note_wheel(window: &mut Window, cx: &mut App, event: &ScrollEvent)
     freeze.anchor = Some(mouse_position);
     freeze.last_wheel = Some(Instant::now());
     freeze.fingers = freeze.fingers.after(event.touch_phase, event.delta);
+    if freeze.timer_pending {
+        return;
+    }
+    freeze.timer_pending = true;
     window
         .spawn(cx, async move |cx| {
-            cx.background_executor()
-                .timer(HOVER_FREEZE + Duration::from_millis(10))
-                .await;
-            cx.update(|window, _| {
-                if !frozen(window) {
-                    window.refresh();
-                }
-            })
-            .ok();
+            let mut delay = HOVER_FREEZE;
+            loop {
+                cx.background_executor()
+                    .timer(delay + Duration::from_millis(10))
+                    .await;
+                let Ok(Some(remaining)) = cx.update(|window, _| {
+                    let held = frozen(window);
+                    let freeze = &mut window.fast_layers.hover_freeze;
+                    if held && freeze.fingers != Fingers::Scrolling {
+                        return freeze
+                            .last_wheel
+                            .map(|at| HOVER_FREEZE.saturating_sub(at.elapsed()));
+                    }
+                    freeze.timer_pending = false;
+                    if !held {
+                        window.refresh();
+                    }
+                    None
+                }) else {
+                    break;
+                };
+                delay = remaining;
+            }
         })
         .detach();
 }

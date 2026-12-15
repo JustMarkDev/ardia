@@ -24,6 +24,10 @@ nonisolated public struct DeckHeaderLayout: Hashable, Sendable {
     available = max(visible - Self.inset - Self.trailing, 0)
   }
 
+  public func shifted(by dx: CGFloat) -> DeckHeaderLayout {
+    DeckHeaderLayout(cardLeft: left - Self.inset + dx, visible: available + Self.inset + Self.trailing)
+  }
+
   public var closeReveal: CGFloat {
     min(max((available - Self.closeShownFrom) / Self.iconFade + 1, 0), 1)
   }

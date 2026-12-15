@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
@@ -67,12 +66,15 @@ import com.ardia.android.ui.BarIconButton
 import com.ardia.android.ui.Symbol
 import com.ardia.browser.ReadableContent
 import com.ardia.design.ArdiaSymbols
+import com.ardia.design.Corners
+import com.ardia.design.Radius
+import com.ardia.design.ReaderPalette
 
 class ReaderInk(val background: Color, val ink: Color, val secondary: Color) {
     companion object {
-        val light = ReaderInk(Color(0xFFFFFFFF), Color(0xFF1C1C1E), Color(0x991C1C1E))
-        val sepia = ReaderInk(Color(0xFFF8F1E3), Color(0xFF4F321C), Color(0x994F321C))
-        val dark = ReaderInk(Color(0xFF121214), Color(0xFFE3E3E6), Color(0x99E3E3E6))
+        val light = ReaderInk(ReaderPalette.lightPage, ReaderPalette.lightInk, ReaderPalette.lightSecondary)
+        val sepia = ReaderInk(ReaderPalette.sepiaPage, ReaderPalette.sepiaInk, ReaderPalette.sepiaSecondary)
+        val dark = ReaderInk(ReaderPalette.darkPage, ReaderPalette.darkInk, ReaderPalette.darkSecondary)
 
         fun of(theme: ReaderTheme): ReaderInk = when (theme) {
             ReaderTheme.Light -> light
@@ -86,7 +88,7 @@ private object ReaderLayout {
     val maxWidth = 680.dp
     val side = 24.dp
     val headerGap = 8.dp
-    val leadRadius = 12.dp
+    val leadRadius = Radius.tile
     const val LINE_HEIGHT = 1.52f
     const val TITLE_SCALE = 1.55f
     const val TITLE_LINE = 1.2f
@@ -241,7 +243,7 @@ private fun LeadImage(url: String) {
         bitmap = loaded,
         contentDescription = null,
         contentScale = ContentScale.Crop,
-        modifier = Modifier.padding(top = 8.dp).fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(ReaderLayout.leadRadius)),
+        modifier = Modifier.padding(top = 8.dp).fillMaxWidth().aspectRatio(aspect).clip(Corners.of(ReaderLayout.leadRadius)),
     )
 }
 

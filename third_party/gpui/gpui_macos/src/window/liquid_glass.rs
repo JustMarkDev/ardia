@@ -139,8 +139,8 @@ type Binds<V, K, P> = dyn Fn(&PoolEntry<V, K, P>, &K, &P) -> bool;
 pub(super) trait PoolOps<V, P> {
     fn create(&mut self) -> V;
     fn apply(&mut self, view: &V, placement: &P, previous: Option<&P>);
-    fn is_placed(&mut self, _view: &V, _placement: &P) -> bool {
-        true
+    fn placement_parent(&self, _placement: &P) -> *const NSView {
+        ptr::null()
     }
     fn show(&mut self, view: &V);
     fn hide(&mut self, view: &V);
@@ -151,8 +151,29 @@ struct PoolEntry<V, K, P> {
     view: V,
     key: Option<K>,
     applied: Option<P>,
+    placed_parent: *const NSView,
     shown: bool,
     idle_syncs: u32,
+}
+
+impl<V, K, P: Clone + PartialEq> PoolEntry<V, K, P> {
+    fn place(&mut self, placement: &P, ops: &mut impl PoolOps<V, P>) {
+        let parent = ops.placement_parent(placement);
+        let same_parent = self.placed_parent == parent;
+        if !same_parent || self.applied.as_ref() != Some(placement) {
+            ops.apply(
+                &self.view,
+                placement,
+                if same_parent {
+                    self.applied.as_ref()
+                } else {
+                    None
+                },
+            );
+            self.applied = Some(placement.clone());
+            self.placed_parent = parent;
+        }
+    }
 }
 
 pub(super) struct Pool<V, K, P> {
@@ -168,6 +189,15 @@ impl<V, K, P> Default for Pool<V, K, P> {
 }
 
 impl<V: Clone, K: PoolKey, P: Clone + PartialEq> Pool<V, K, P> {
+    fn in_order(&self, wanted: &[(K, P)]) -> bool {
+        self.entries.len() == wanted.len()
+            && self
+                .entries
+                .iter()
+                .zip(wanted)
+                .all(|(entry, (key, _))| entry.shown && entry.key.as_ref() == Some(key))
+    }
+
     fn bind(&self, wanted: &[(K, P)]) -> (Vec<Option<usize>>, Vec<bool>) {
         let mut used = vec![false; self.entries.len()];
         let mut slots = vec![None; wanted.len()];
@@ -209,6 +239,18 @@ impl<V: Clone, K: PoolKey, P: Clone + PartialEq> Pool<V, K, P> {
     }
 
     pub(super) fn changes_where(&self, wanted: &[(K, P)], moved: impl Fn(&P, &P) -> bool) -> bool {
+        if self.in_order(wanted) {
+            return self
+                .entries
+                .iter()
+                .zip(wanted)
+                .any(|(entry, (_, placement))| {
+                    entry
+                        .applied
+                        .as_ref()
+                        .is_none_or(|previous| moved(previous, placement))
+                });
+        }
         let (slots, used) = self.bind(wanted);
         slots.iter().zip(wanted).any(|(slot, (_, placement))| {
             slot.is_none_or(|index| {
@@ -227,6 +269,17 @@ impl<V: Clone, K: PoolKey, P: Clone + PartialEq> Pool<V, K, P> {
     }
 
     pub(super) fn sync(&mut self, wanted: &[(K, P)], ops: &mut impl PoolOps<V, P>) -> Vec<V> {
+        if self.in_order(wanted) {
+            return self
+                .entries
+                .iter_mut()
+                .zip(wanted)
+                .map(|(entry, (_, placement))| {
+                    entry.place(placement, ops);
+                    entry.view.clone()
+                })
+                .collect();
+        }
         let (mut slots, mut used) = self.bind(wanted);
         for slot in &mut slots {
             if slot.is_none() {
@@ -234,6 +287,7 @@ impl<V: Clone, K: PoolKey, P: Clone + PartialEq> Pool<V, K, P> {
                     view: ops.create(),
                     key: None,
                     applied: None,
+                    placed_parent: ptr::null(),
                     shown: false,
                     idle_syncs: 0,
                 });
@@ -256,13 +310,7 @@ impl<V: Clone, K: PoolKey, P: Clone + PartialEq> Pool<V, K, P> {
         let mut views = Vec::with_capacity(wanted.len());
         for ((key, placement), index) in wanted.iter().zip(slots.into_iter().flatten()) {
             let entry = &mut self.entries[index];
-            if entry.applied.as_ref() == Some(placement) && !ops.is_placed(&entry.view, placement) {
-                entry.applied = None;
-            }
-            if entry.applied.as_ref() != Some(placement) {
-                ops.apply(&entry.view, placement, entry.applied.as_ref());
-                entry.applied = Some(placement.clone());
-            }
+            entry.place(placement, ops);
             if !entry.shown {
                 ops.show(&entry.view);
                 entry.shown = true;
@@ -1195,11 +1243,8 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
         view
     }
 
-    fn is_placed(&mut self, view: &Retained<NSView>, placement: &GlassPlacement) -> bool {
-        match self.slot(placement) {
-            Some(slot) => is_subview(slot, view),
-            None => is_subview(self.host, view),
-        }
+    fn placement_parent(&self, placement: &GlassPlacement) -> *const NSView {
+        self.slot(placement).unwrap_or(self.host)
     }
 
     fn apply(
@@ -1344,8 +1389,8 @@ impl PoolOps<GroupView, GroupPlacement> for GroupOps<'_> {
         }
     }
 
-    fn is_placed(&mut self, group: &GroupView, _placement: &GroupPlacement) -> bool {
-        is_below(self.host, &group.clip, self.gpui_view)
+    fn placement_parent(&self, _: &GroupPlacement) -> *const NSView {
+        self.host
     }
 
     fn apply(
@@ -1531,21 +1576,41 @@ fn layer_of(view: &NSView) -> Option<Retained<AnyObject>> {
     unsafe { msg_send![view, layer] }
 }
 
-fn clip_mask(placement: &GlassPlacement) -> Option<Retained<AnyObject>> {
+pub(super) fn mask_layer(parent: &AnyObject, shaped: bool) -> Retained<AnyObject> {
+    unsafe {
+        let existing: Option<Retained<AnyObject>> = msg_send![parent, mask];
+        let expected = if shaped {
+            class!(CAShapeLayer)
+        } else {
+            class!(CALayer)
+        };
+        if let Some(mask) = existing
+            && mask.class() == expected
+        {
+            let children: Option<Retained<AnyObject>> = msg_send![&*mask, sublayers];
+            if children.is_none() {
+                return mask;
+            }
+        }
+        msg_send![expected, layer]
+    }
+}
+
+fn clip_mask(layer: &AnyObject, placement: &GlassPlacement) -> Option<Retained<AnyObject>> {
     if !placement.holes.is_empty() {
         let [_, _, width, height] = placement.frame;
         let pieces = placement.shown_pieces();
         let path = pieces_path(&pieces);
         return Some(unsafe {
             let path: *const CGPath = &**path;
-            let mask: Retained<AnyObject> = msg_send![class!(CAShapeLayer), layer];
+            let mask = mask_layer(layer, true);
             let _: () = msg_send![&*mask, setFrame: rect([0., 0., width, height])];
             let _: () = msg_send![&*mask, setPath: path];
             mask
         });
     }
     placement.clip.map(|clip| unsafe {
-        let mask = new_layer();
+        let mask = mask_layer(layer, false);
         let _: () = msg_send![&*mask, setFrame: rect(clip)];
         set_layer_color(&mask, Some(&NSColor::blackColor()));
         mask
@@ -1583,7 +1648,7 @@ fn set_clip(view: &NSView, placement: &GlassPlacement) {
     };
     let mask = match placement.triangle {
         Some(corners) => Some(triangle_mask(placement, corners)),
-        None => clip_mask(placement),
+        None => clip_mask(&layer, placement),
     };
     unsafe {
         match mask {
@@ -1597,17 +1662,17 @@ fn set_clip(view: &NSView, placement: &GlassPlacement) {
     }
 }
 
-const TINT_LAYER: &str = "gpui.glass.tint";
+#[cfg(test)]
 const BACKING_LAYER: &str = "gpui.glass.backing";
 
-fn named_sublayer(layer: &AnyObject, name: &str) -> Option<Retained<AnyObject>> {
-    let name = NSString::from_str(name);
+fn backing_sublayer(layer: &AnyObject) -> Option<Retained<AnyObject>> {
+    let name = objc2_foundation::ns_string!("gpui.glass.backing");
     let sublayers: Option<Retained<objc2_foundation::NSArray<AnyObject>>> =
         unsafe { msg_send![layer, sublayers] };
     sublayers.and_then(|sublayers| {
         sublayers.iter().find(|sublayer| {
             let sublayer_name: Option<Retained<NSString>> = unsafe { msg_send![&**sublayer, name] };
-            sublayer_name.is_some_and(|sublayer_name| sublayer_name.isEqualToString(&name))
+            sublayer_name.is_some_and(|sublayer_name| sublayer_name.isEqualToString(name))
         })
     })
 }
@@ -1619,7 +1684,7 @@ fn back_glass(view: &NSView, placement: &GlassPlacement) {
     let Some(layer) = layer_of(view) else {
         return;
     };
-    let existing = named_sublayer(&layer, BACKING_LAYER);
+    let existing = backing_sublayer(&layer);
     let Some(backing) = placement.backing else {
         if let Some(existing) = existing {
             let _: () = unsafe { msg_send![&*existing, removeFromSuperlayer] };
@@ -1628,7 +1693,7 @@ fn back_glass(view: &NSView, placement: &GlassPlacement) {
     };
     let under = existing.unwrap_or_else(|| unsafe {
         let under = new_layer();
-        let _: () = msg_send![&*under, setName: &*NSString::from_str(BACKING_LAYER)];
+        let _: () = msg_send![&*under, setName: objc2_foundation::ns_string!("gpui.glass.backing")];
         let _: () = msg_send![&*layer, insertSublayer: &*under, atIndex: 0u32];
         under
     });
@@ -1676,22 +1741,22 @@ fn style_glass(view: &NSView, placement: &GlassPlacement) {
     };
     unsafe {
         let _: () = msg_send![&*layer, setCornerRadius: placement.corner_radius];
-        let _: () = msg_send![&*layer, setCornerCurve: &*NSString::from_str("continuous")];
+        let _: () = msg_send![&*layer, setCornerCurve: objc2_foundation::ns_string!("continuous")];
         let _: () = msg_send![&*layer, setMasksToBounds: Bool::new(placement.corner_radius > 0.)];
-        let name = NSString::from_str(TINT_LAYER);
+        let name = objc2_foundation::ns_string!("gpui.glass.tint");
         let sublayers: Option<Retained<objc2_foundation::NSArray<AnyObject>>> =
             msg_send![&*layer, sublayers];
         let existing = sublayers.and_then(|sublayers| {
             sublayers.iter().find(|sublayer| {
                 let sublayer_name: Option<Retained<NSString>> = msg_send![&**sublayer, name];
-                sublayer_name.is_some_and(|sublayer_name| sublayer_name.isEqualToString(&name))
+                sublayer_name.is_some_and(|sublayer_name| sublayer_name.isEqualToString(name))
             })
         });
         let tint_layer = match existing {
             Some(existing) => existing,
             None => {
                 let tint_layer = new_layer();
-                let _: () = msg_send![&*tint_layer, setName: &*name];
+                let _: () = msg_send![&*tint_layer, setName: name];
                 let _: () = msg_send![&*layer, addSublayer: &*tint_layer];
                 tint_layer
             }

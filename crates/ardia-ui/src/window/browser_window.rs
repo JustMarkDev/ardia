@@ -3,6 +3,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub(super) use super::card_change::{shown_page_ids_in, shown_pages_unchanged};
+
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use ardia_state::model::{EffectiveLayout, SidebarSide};
@@ -1014,6 +1016,10 @@ impl BrowserWindowView {
         let tab_details_only =
             changed && !library_only && crate::window::panes::page_details_only(&self.state, &next);
         let shown_before = changed.then(|| self.shown_page_ids());
+        let redraw_card = !tab_details_only
+            || shown_before
+                .as_ref()
+                .is_none_or(|shown| !super::card_change::same_page_tabs(&self.state, &next, shown));
         self.state = next;
         if changed
             && topics.intersects(
@@ -1259,7 +1265,9 @@ impl BrowserWindowView {
         self.restore_page_focus(window, cx);
         self.restore_focus_after_peek(window, cx);
         if quiet {
-            self.card_pane.invalidate(cx);
+            if redraw_card {
+                self.card_pane.invalidate(cx);
+            }
         } else if library_only {
             ardia_telemetry::counts::count("window_library_updates_kept_parts");
             self.sidebar_state = None;
@@ -1271,7 +1279,9 @@ impl BrowserWindowView {
             self.sidebar_state = None;
             self.sidebar_pane.redraw_keeping_parts(cx);
             self.strip_pane.redraw_keeping_parts(cx);
-            self.card_pane.invalidate(cx);
+            if redraw_card {
+                self.card_pane.invalidate(cx);
+            }
         } else {
             self.sidebar_state = None;
             cx.notify();
@@ -6086,13 +6096,18 @@ impl BrowserWindowView {
             ..chrome
         };
         let pointer = crate::scale::logical_point(window.mouse_position());
-        let sidebar_view = layout.sidebar.map(|rect| {
+        let mut place_sidebar = |rect: Rect| {
             self.sidebar_pane
                 .set_live(rect.contains(pointer.0, pointer.1));
             self.sidebar_pane
                 .place(&sidebar_chrome, &SidebarSpec { rect }, cx)
-        });
-        let card_view = self.card_pane.place(
+        };
+        let sidebar_view = layout.sidebar.map(&mut place_sidebar);
+        let floating_body = layout
+            .peek
+            .filter(|_| !root_replaced && layout.sidebar.is_none())
+            .map(place_sidebar);
+        let card_view = self.card_pane.place_card(
             &chrome,
             &CardSpec {
                 card,
@@ -6537,6 +6552,7 @@ impl BrowserWindowView {
                     &chrome,
                     window,
                     rect,
+                    floating_body,
                     self.holds_key_appearance(cx),
                     peek_controls,
                     self.backdrop.panel_fallback(window),
@@ -6844,22 +6860,5 @@ pub(crate) fn drop_tab_actions(
     }
     if before.as_ref() != Some(&tab) {
         move_to_before(dispatch);
-    }
-}
-
-fn shown_page_ids_in(state: &BrowserState, window_id: &WindowId) -> Vec<TabId> {
-    if let Some(full) = state.fullscreen_tab(window_id.as_str()) {
-        return vec![full.id.clone()];
-    }
-    let Some(active) = state.active_tab(window_id.as_str()) else {
-        return Vec::new();
-    };
-    match state.split_of(active.id.as_str()) {
-        Some(split) => split
-            .tab_ids()
-            .iter()
-            .filter_map(|id| state.tab(id.as_str()).map(|tab| tab.id.clone()))
-            .collect(),
-        None => vec![active.id.clone()],
     }
 }

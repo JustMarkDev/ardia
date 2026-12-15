@@ -338,25 +338,33 @@ impl Store {
     }
 
     pub fn set_setting(&self, key: SettingKey, value: &SettingValue) -> StoreResult<()> {
-        let stored = {
+        self.update_setting(key, |_| Ok((Some(value.clone()), ())))
+    }
+
+    pub fn update_setting<T>(
+        &self,
+        key: SettingKey,
+        change: impl FnOnce(&settings::Settings) -> StoreResult<(Option<SettingValue>, T)>,
+    ) -> StoreResult<T> {
+        let out = {
             let mut settings = self.settings.write();
+            let (next, out) = change(&settings)?;
+            let Some(next) = next else {
+                return Ok(out);
+            };
             let before = settings.get(key);
             let was_explicit = settings.is_explicit(key);
-            let stored = settings.set(key, value)?;
+            let stored = settings.set(key, &next)?;
             if settings.get(key) == before && was_explicit == stored.is_some() {
-                None
-            } else {
-                Some(stored)
+                return Ok(out);
             }
+            self.db
+                .writer()
+                .enqueue(move |tx| settings::write_setting(tx, key, stored.as_deref()))?;
+            out
         };
-        let Some(stored) = stored else {
-            return Ok(());
-        };
-        self.db
-            .writer()
-            .enqueue(move |tx| settings::write_setting(tx, key, stored.as_deref()))?;
         self.emit(StoreEvent::SettingsChanged { keys: vec![key] });
-        Ok(())
+        Ok(out)
     }
 
     pub fn outbox_was_applied(&self, id: &str) -> StoreResult<bool> {

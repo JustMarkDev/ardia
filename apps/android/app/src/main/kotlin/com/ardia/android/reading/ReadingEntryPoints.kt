@@ -17,18 +17,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +36,7 @@ import com.ardia.android.ui.Symbol
 import com.ardia.browser.BrowserUrl
 import com.ardia.browser.Page
 import com.ardia.design.ArdiaSymbols
+import com.ardia.design.Corners
 
 @Composable
 fun ReadingOverlays(reading: Reading, page: Page?, browsing: Boolean) {
@@ -95,7 +91,7 @@ fun BrowseForMeRow(query: String, isPrivate: Boolean, onBrowse: () -> Unit, modi
     Row(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(Corners.card)
             .background(scheme.secondaryContainer)
             .clickable(onClick = onBrowse)
             .heightIn(min = 56.dp)
@@ -114,81 +110,5 @@ fun BrowseForMeRow(query: String, isPrivate: Boolean, onBrowse: () -> Unit, modi
                 overflow = TextOverflow.Ellipsis,
             )
         }
-    }
-}
-
-@Composable
-fun ReadingSettings(reading: Reading) {
-    val scheme = MaterialTheme.colorScheme
-    val summariesOn by reading.choices.summariesOn.collectAsState()
-    val writer by reading.choices.writer.collectAsState()
-    val cloud by reading.cloud.collectAsState()
-    val cloudConnected = cloud?.isConnected?.collectAsState()?.value == true
-    var readiness by remember { mutableStateOf<ModelReadiness?>(null) }
-    LaunchedEffect(reading) { readiness = reading.modelReadiness() }
-    SettingsCard {
-        SettingsLine(
-            title = "Pinch to Summarize",
-            detail = "Pinch in on a page, or use Summarize Page in the menu, for a short summary.",
-            onClick = { reading.turnSummaries(!summariesOn) },
-        ) { Switch(checked = summariesOn, onCheckedChange = reading::turnSummaries) }
-    }
-    Text("Write summaries with", modifier = Modifier.padding(start = 32.dp, top = 16.dp, bottom = 8.dp), style = MaterialType.titleSmall, color = scheme.primary)
-    SettingsCard {
-        SettingsLine(title = "This phone", detail = modelDetail(reading.model.name, readiness), enabled = summariesOn, onClick = { reading.chooseWriter(SummaryWriterChoice.OnDevice) }) {
-            RadioButton(selected = writer == SummaryWriterChoice.OnDevice, onClick = { reading.chooseWriter(SummaryWriterChoice.OnDevice) }, enabled = summariesOn)
-        }
-        SettingsLine(
-            title = "ChatGPT",
-            detail = if (cloudConnected) "Uses your ChatGPT plan. Incognito pages still stay on this phone unless you ask." else "Connect ChatGPT to use your plan.",
-            enabled = summariesOn && cloudConnected,
-            onClick = { reading.chooseWriter(SummaryWriterChoice.ChatGPT) },
-        ) {
-            RadioButton(selected = writer == SummaryWriterChoice.ChatGPT, onClick = { reading.chooseWriter(SummaryWriterChoice.ChatGPT) }, enabled = summariesOn && cloudConnected)
-        }
-    }
-    Text(
-        "When no model can write, Ardia shows the page’s own key lines instead. Browse for Me reads pages without your cookies or logins.",
-        modifier = Modifier.padding(horizontal = 32.dp, vertical = 12.dp),
-        style = MaterialType.bodySmall,
-        color = scheme.onSurfaceVariant,
-    )
-}
-
-private fun modelDetail(name: String, readiness: ModelReadiness?): String = when (readiness) {
-    null -> "Checking $name…"
-    ModelReadiness.Ready -> "$name is ready. Nothing leaves the phone."
-    is ModelReadiness.Missing -> if (readiness.isDownloading) "$name is downloading. Until then, you’ll see the page’s key lines." else "${readiness.reason}. You’ll see the page’s key lines instead."
-}
-
-@Composable
-private fun SettingsCard(content: @Composable () -> Unit) {
-    Column(
-        Modifier
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLowest),
-    ) { content() }
-}
-
-@Composable
-private fun SettingsLine(title: String, detail: String?, enabled: Boolean = true, onClick: () -> Unit, trailing: @Composable () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    val alpha = if (enabled) 1f else 0.38f
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(enabled = enabled, onClick = onClick)
-            .heightIn(min = if (detail != null) 72.dp else 56.dp)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialType.bodyLarge, color = scheme.onSurface.copy(alpha = alpha))
-            if (detail != null) Text(detail, style = MaterialType.bodyMedium, color = scheme.onSurfaceVariant.copy(alpha = alpha))
-        }
-        trailing()
     }
 }

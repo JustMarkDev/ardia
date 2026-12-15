@@ -62,6 +62,18 @@ type Stayed = Rc<dyn Fn(&AppCoordinator)>;
 type PageIdentity = (u64, Option<u64>);
 const MODE_SWITCH_ROUNDS: u32 = 16;
 
+struct SwitchPlan {
+    engine: PageEngine,
+    navigation: Option<u64>,
+    document: Option<u64>,
+    save_rule: Option<Option<PageEngine>>,
+    unsaved: Option<LocalBoxFuture<'static, bool>>,
+    window: WindowId,
+    check_work: bool,
+    routed: Option<RoutedHere>,
+    stayed: Option<Stayed>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct EngineOffer {
     pub site: String,
@@ -1831,15 +1843,18 @@ impl AppCoordinator {
                 let moved = me
                     .run_switch(
                         &tab,
-                        engine,
                         &url,
-                        (navigation, document),
-                        save_rule,
-                        unsaved,
-                        window,
-                        check_work,
-                        routed,
-                        stayed,
+                        SwitchPlan {
+                            engine,
+                            navigation,
+                            document,
+                            save_rule,
+                            unsaved,
+                            window,
+                            check_work,
+                            routed,
+                            stayed,
+                        },
                     )
                     .await;
                 me.bridge.lock().webkit.switching.remove(&tab);
@@ -1849,20 +1864,18 @@ impl AppCoordinator {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn run_switch(
-        self: &Arc<Self>,
-        tab: &TabId,
-        engine: PageEngine,
-        url: &str,
-        (navigation, document): (Option<u64>, Option<u64>),
-        save_rule: Option<Option<PageEngine>>,
-        unsaved: Option<LocalBoxFuture<'static, bool>>,
-        window: WindowId,
-        check_work: bool,
-        routed: Option<RoutedHere>,
-        stayed: Option<Stayed>,
-    ) -> bool {
+    async fn run_switch(self: &Arc<Self>, tab: &TabId, url: &str, plan: SwitchPlan) -> bool {
+        let SwitchPlan {
+            engine,
+            navigation,
+            document,
+            save_rule,
+            unsaved,
+            window,
+            check_work,
+            routed,
+            stayed,
+        } = plan;
         let holds = self.mode_still_holds();
         let still: Rc<dyn Fn() -> bool> = {
             let me = Arc::downgrade(self);

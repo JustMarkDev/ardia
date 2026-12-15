@@ -104,6 +104,9 @@ pub enum Action {
         window: WindowId,
         peeking: bool,
     },
+    SetLastTabKeepsWindow {
+        keeps: bool,
+    },
     SetTabLayout {
         window: Option<WindowId>,
         layout: TabLayout,

@@ -38,6 +38,10 @@ nonisolated public struct RGB: Hashable, Sendable, CustomStringConvertible {
     RGB(red: Double(red.byte) / 255, green: Double(green.byte) / 255, blue: Double(blue.byte) / 255)
   }
 
+  public var hexValue: UInt32 {
+    (UInt32(red.byte) << 16) | (UInt32(green.byte) << 8) | UInt32(blue.byte)
+  }
+
   public var hexString: String {
     String(format: "#%02X%02X%02X", red.byte, green.byte, blue.byte)
   }

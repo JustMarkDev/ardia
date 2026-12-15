@@ -12,6 +12,7 @@ process-wide-view-state crates/ardia-ui/src/primitives/favicon.rs::TONES a bound
 process-wide-view-state crates/ardia-ui/src/primitives/symbol_glyphs.rs::MASKS a cache keyed by its inputs
 process-wide-view-state crates/ardia-ui/src/primitives/symbol_glyphs.rs::IMAGES a cache keyed by its inputs
 process-wide-view-state crates/ardia-ui/src/primitives/symbol_glyphs.rs::NAMES a cache keyed by its inputs
+process-wide-view-state crates/ardia-ui/src/primitives/symbol_glyphs.rs::HAS_RENAMES tracks whether NAMES has any entries
 process-wide-view-state crates/ardia-ui/src/primitives/symbol_glyphs.rs::PNG_MASKS a cache keyed by its inputs
 process-wide-view-state crates/ardia-ui/src/primitives/symbol_glyphs.rs::PNG_IMAGES a cache keyed by its inputs
 process-wide-view-state crates/ardia-ui/src/primitives/symbol_glyphs.rs::GAINED a cache keyed by its inputs

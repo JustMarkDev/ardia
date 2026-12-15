@@ -106,11 +106,14 @@ jobs:
       crates: ${{ steps.scope.outputs.crates }}
       crates_csv: ${{ steps.scope.outputs.crates_csv }}
       linux_crates_csv: ${{ steps.scope.outputs.linux_crates_csv }}
+      linux_unify_crates_csv: ${{ steps.scope.outputs.linux_unify_crates_csv }}
       windows_lint_crates_csv: ${{ steps.scope.outputs.windows_lint_crates_csv }}
       windows_tests: ${{ steps.draft.outputs.macos == 'true' && steps.scope.outputs.windows_tests || 'none' }}
       windows_test_crates_csv: ${{ steps.scope.outputs.windows_test_crates_csv }}
+      windows_unify_crates_csv: ${{ steps.scope.outputs.windows_unify_crates_csv }}
       windows_shards: ${{ steps.scope.outputs.windows_shards }}
       macos_crates_csv: ${{ steps.scope.outputs.macos_crates_csv }}
+      macos_unify_crates_csv: ${{ steps.scope.outputs.macos_unify_crates_csv }}
       full: ${{ steps.scope.outputs.full }}
       run_linux_portable: ${{ steps.scope.outputs.run_linux_portable }}
       run_linux_os: ${{ steps.scope.outputs.run_linux_os }}
@@ -122,6 +125,8 @@ jobs:
       macos_visual: ${{ steps.scope.outputs.macos_visual }}
       macos_attached: ${{ steps.scope.outputs.macos_attached }}
     steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -159,12 +164,7 @@ jobs:
         env:
           FULL_CI: ${{ steps.draft.outputs.full_ci }}
         run: |
-          python3 -IB scripts/ci/gpui-tests.test.py &
-          tests=$!
-          install_status=0
-          scripts/ci/rustup.sh toolchain install --profile minimal || install_status=$?
-          wait "$tests"
-          if [ "$install_status" != 0 ]; then exit "$install_status"; fi
+          python3 -IB scripts/ci/gpui-tests.test.py
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$FULL_CI" != true ]; then
             git rev-parse --verify HEAD^2 >/dev/null
             python3 -I scripts/ci/gpui-plan.py --base HEAD^1
@@ -200,21 +200,55 @@ jobs:
           components: clippy rustfmt
           linux_packages: "true"
           use_mold: "true"
-      - name: Rustfmt
-        run: scripts/gpui-checks.sh fmt
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
-      - name: Pattern lint
+      - name: Rustfmt, pattern lint, and Clippy
+        env:
+          FULL: ${{ needs.plan.outputs.full }}
+          RUN_CLIPPY: ${{ needs.plan.outputs.run_linux_portable }}
         run: |
-          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/ast-grep" @ast-grep/cli@0.51.3
-          PATH="$RUNNER_TEMP/ast-grep/node_modules/.bin:$PATH" scripts/gpui-checks.sh lint
-      - name: Check workspace
-        if: needs.plan.outputs.full == 'true'
-        run: scripts/gpui-checks.sh check
-      - name: Clippy
-        if: needs.plan.outputs.run_linux_portable == 'true'
-        run: scripts/gpui-checks.sh --crates "$GPUI_CRATES" clippy
+          set -euo pipefail
+          logs=$(mktemp -d "$RUNNER_TEMP/gpui-lint.XXXXXX")
+          (
+            scripts/gpui-checks.sh fmt
+          ) >"$logs/fmt.log" 2>&1 &
+          fmt_pid=$!
+          (
+            npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/ast-grep" @ast-grep/cli@0.51.3
+            PATH="$RUNNER_TEMP/ast-grep/node_modules/.bin:$PATH" scripts/gpui-checks.sh lint
+          ) >"$logs/lint.log" 2>&1 &
+          lint_pid=$!
+          clippy_rc=0
+          if [ "$RUN_CLIPPY" = true ]; then
+            if [ "$FULL" = true ] && [ "$GPUI_CRATES" != none ] && [ -n "$GPUI_CRATES" ]; then
+              IFS=, read -r -a crates <<<"$GPUI_CRATES"
+              excludes=()
+              for crate in "${crates[@]}"; do
+                excludes+=(--exclude "$crate")
+              done
+              cargo check --locked --workspace --all-targets ${excludes[@]+"${excludes[@]}"} || clippy_rc=$?
+            elif [ "$FULL" = true ]; then
+              scripts/gpui-checks.sh check || clippy_rc=$?
+            fi
+            if [ "$clippy_rc" = 0 ]; then
+              scripts/gpui-checks.sh --crates "$GPUI_CRATES" clippy || clippy_rc=$?
+            fi
+          elif [ "$FULL" = true ]; then
+            scripts/gpui-checks.sh check || clippy_rc=$?
+          fi
+          fmt_rc=0
+          wait "$fmt_pid" || fmt_rc=$?
+          lint_rc=0
+          wait "$lint_pid" || lint_rc=$?
+          echo "::group::Rustfmt"
+          cat "$logs/fmt.log"
+          echo "::endgroup::"
+          echo "::group::Pattern lint"
+          cat "$logs/lint.log"
+          echo "::endgroup::"
+          rm -rf "$logs"
+          [ "$fmt_rc" = 0 ] && [ "$lint_rc" = 0 ] && [ "$clippy_rc" = 0 ]
       - uses: ./.github/actions/rust-cache-save
         if: needs.plan.outputs.run_linux_portable == 'true'
         with:
@@ -235,6 +269,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+      CARGO_PROFILE_TEST_CODEGEN_UNITS: "128"
       GPUI_TEST_PROFILE: --config profile.test.package.gpui.opt-level=1 --config profile.test.package.ardia-ui.opt-level=1
       GPUI_CRATES: ${{ needs.plan.outputs.linux_crates_csv }}
     steps:
@@ -264,16 +299,27 @@ jobs:
           REFUSAL_DIALOG_SHOT: ${{ runner.temp }}/refusal-dialog.png
           REPORT: ${{ runner.temp }}/linux-1.json
           HARNESSES: ${{ needs.plan.outputs.run_linux_os == 'true' && '--harnesses' || '' }}
+          UNIFY_CRATES: ${{ steps.env.outputs.main_lock_hit == 'true' && needs.plan.outputs.full != 'true' && needs.plan.outputs.linux_unify_crates_csv || '' }}
+          PRUNE_STALE: ${{ steps.env.outputs.save == 'true' && needs.plan.outputs.full == 'true' && '--prune-stale-executables' || '' }}
         run: |
           exec dbus-run-session -- bash -e <<'BASH'
           printf ardia-ci | gnome-keyring-daemon --unlock --components=secrets >/dev/null
-          exec python3 -I scripts/ci/gpui-tests.py linux "$REPORT" --crates "$GPUI_CRATES" ${HARNESSES:+"$HARNESSES"} --shard 1/1
+          args=(linux "$REPORT" --crates "$GPUI_CRATES" --shard 1/1)
+          [ -n "$HARNESSES" ] && args+=("$HARNESSES")
+          [ -n "$UNIFY_CRATES" ] && args+=(--unify-crates "$UNIFY_CRATES")
+          [ -n "$PRUNE_STALE" ] && args+=("$PRUNE_STALE")
+          exec python3 -I scripts/ci/gpui-tests.py "${args[@]}"
           BASH
       - name: Linux shadow knockout
         if: needs.plan.outputs.run_linux_os == 'true' && contains(format(',{0},', needs.plan.outputs.linux_crates_csv), ',gpui_linux,')
         run: |
-          read -ra profile <<<"$GPUI_TEST_PROFILE"
-          cargo test --locked "${profile[@]}" -p gpui_linux --test shadow_knockout 2>&1 | tee "$RUNNER_TEMP/linux-shadow-knockout.log"
+          exe=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("shadow_knockout_exe", ""))' "$RUNNER_TEMP/linux-1.json")
+          if [ -n "$exe" ] && [ -x "$exe" ]; then
+            "$exe" 2>&1 | tee "$RUNNER_TEMP/linux-shadow-knockout.log"
+          else
+            read -ra profile <<<"$GPUI_TEST_PROFILE"
+            cargo test --locked "${profile[@]}" -p gpui_linux --test shadow_knockout 2>&1 | tee "$RUNNER_TEMP/linux-shadow-knockout.log"
+          fi
           grep -q "test result: ok. 2 passed" "$RUNNER_TEMP/linux-shadow-knockout.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -345,6 +391,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+      CARGO_PROFILE_TEST_CODEGEN_UNITS: "128"
       GPUI_TEST_PROFILE: --config profile.test.package.gpui.opt-level=1 --config profile.test.package.ardia-ui.opt-level=1
       GPUI_CRATES: ${{ needs.plan.outputs.macos_crates_csv }}
     steps:
@@ -413,11 +460,15 @@ jobs:
           ALL_TESTS: ${{ needs.plan.outputs.macos_all_tests == 'true' && '--all-tests' || '' }}
           VISUAL: ${{ needs.plan.outputs.macos_visual == 'true' && '--visual' || '' }}
           ATTACHED: ${{ needs.plan.outputs.macos_attached == 'true' && '--attached' || '' }}
+          UNIFY_CRATES: ${{ steps.env.outputs.main_lock_hit == 'true' && needs.plan.outputs.full != 'true' && needs.plan.outputs.macos_unify_crates_csv || '' }}
+          PRUNE_STALE: ${{ steps.env.outputs.save == 'true' && needs.plan.outputs.full == 'true' && '--prune-stale-executables' || '' }}
         run: |
           args=(macos "$RUNNER_TEMP/macos.json" --crates "$GPUI_CRATES" --clippy-target-dir "$RUNNER_TEMP/clippy-target")
           [ -n "$ALL_TESTS" ] && args+=("$ALL_TESTS")
           [ -n "$VISUAL" ] && args+=("$VISUAL")
           [ -n "$ATTACHED" ] && args+=("$ATTACHED")
+          [ -n "$UNIFY_CRATES" ] && args+=(--unify-crates "$UNIFY_CRATES")
+          [ -n "$PRUNE_STALE" ] && args+=("$PRUNE_STALE")
           python3 -I scripts/ci/gpui-tests.py "${args[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -451,6 +502,7 @@ jobs:
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_CODEGEN_UNITS: "128"
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
@@ -500,7 +552,7 @@ jobs:
             xattr -d com.apple.quarantine Ardia-$HEAD_SHA.dmg
           EOF
           for attempt in 1 2 3; do
-            hdiutil create -quiet -volname "$volume" -srcfolder "$RUNNER_TEMP/gpui-app/Ardia.app" -srcfolder "$readme" -ov -format UDZO "$DMG" && break
+            hdiutil create -quiet -volname "$volume" -srcfolder "$RUNNER_TEMP/gpui-app/Ardia.app" -srcfolder "$readme" -ov -format UDZO -imagekey zlib-level=1 "$DMG" && break
             [ "$attempt" = 3 ] && { echo "::error::hdiutil create failed 3 times"; exit 1; }
             echo "::warning::hdiutil create failed on attempt $attempt, retrying"
             sleep $((attempt * 5))
@@ -547,12 +599,21 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/tune-runner
-      - name: Cross-compile tools for cargo-xwin
+      - name: Start cross-compile tools install for cargo-xwin
         run: |
+          set -euo pipefail
           echo "XWIN_CACHE_DIR=$RUNNER_TEMP/cargo-xwin" >> "$GITHUB_ENV"
-          if ! command -v clang-cl >/dev/null 2>&1 || ! command -v lld-link >/dev/null 2>&1 || ! command -v llvm-lib >/dev/null 2>&1 || ! command -v llvm-rc >/dev/null 2>&1; then
-            scripts/linux/apt-install.sh clang lld llvm
-          fi
+          log="$RUNNER_TEMP/xwin-tools.log"
+          status="$RUNNER_TEMP/xwin-tools.status"
+          rm -f "$log" "$status" "$status.part"
+          nohup bash -c '
+            rc=0
+            if ! command -v clang-cl >/dev/null 2>&1 || ! command -v lld-link >/dev/null 2>&1 || ! command -v llvm-lib >/dev/null 2>&1 || ! command -v llvm-rc >/dev/null 2>&1; then
+              scripts/linux/apt-install.sh clang lld llvm >"$1" 2>&1 || rc=$?
+            fi
+            printf "%s\n" "$rc" >"$2.part"
+            mv "$2.part" "$2"
+          ' xwin-tools "$log" "$status" >/dev/null 2>&1 </dev/null &
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
         with:
           tool: cargo-xwin@0.23.1
@@ -566,11 +627,42 @@ jobs:
         with:
           cache_prefix: gpui-lint-windows-xwin-v1
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          cache_path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+            ${{ runner.temp }}/cargo-xwin
           components: clippy
           target: x86_64-pc-windows-msvc
+      - name: Wait for cross-compile tools
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/xwin-tools.log"
+          status="$RUNNER_TEMP/xwin-tools.status"
+          deadline=$((SECONDS + 600))
+          until [ -f "$status" ] || (( SECONDS > deadline )); do sleep 1; done
+          [ -f "$log" ] && cat "$log"
+          if [ ! -f "$status" ]; then
+            echo "::error::cross-compile tools install did not finish in 10 minutes"
+            exit 1
+          fi
+          rc=$(cat "$status")
+          if [ "$rc" != 0 ]; then
+            echo "::error::cross-compile tools install failed with exit code $rc"
+            exit 1
+          fi
       - name: Check workspace
         if: needs.plan.outputs.full == 'true'
-        run: cargo xwin check --locked --workspace --all-targets --target x86_64-pc-windows-msvc
+        run: |
+          excludes=()
+          if [ "$GPUI_CRATES" != none ] && [ -n "$GPUI_CRATES" ]; then
+            IFS=, read -r -a crates <<<"$GPUI_CRATES"
+            for crate in "${crates[@]}"; do
+              excludes+=(--exclude "$crate")
+            done
+          fi
+          cargo xwin check --locked --workspace --all-targets --target x86_64-pc-windows-msvc ${excludes[@]+"${excludes[@]}"}
       - name: Clippy
         run: |
           if [ "$GPUI_CRATES" = none ] || [ -z "$GPUI_CRATES" ]; then
@@ -594,6 +686,12 @@ jobs:
           lock: ${{ steps.env.outputs.lock }}
           save: ${{ steps.env.outputs.save }}
           main_scope: ${{ steps.env.outputs.main_scope }}
+          cache_path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+            ${{ runner.temp }}/cargo-xwin
 
   windows-build:
     name: GPUI Windows (x64) build
@@ -607,6 +705,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+      CARGO_PROFILE_TEST_CODEGEN_UNITS: "128"
       GPUI_CRATES: ${{ needs.plan.outputs.windows_test_crates_csv }}
       HARNESSES: ${{ needs.plan.outputs.windows_tests }}
     defaults:
@@ -637,7 +736,14 @@ jobs:
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           use_lld: "true"
       - name: Build the tests once, pack them and run the doctests
-        run: python -I scripts/ci/gpui-tests.py windows-build "$RUNNER_TEMP/gpui-windows-tests" --crates "$GPUI_CRATES" --harnesses "$HARNESSES"
+        env:
+          UNIFY_CRATES: ${{ steps.env.outputs.main_lock_hit == 'true' && needs.plan.outputs.full != 'true' && needs.plan.outputs.windows_unify_crates_csv || '' }}
+          PRUNE_STALE: ${{ steps.env.outputs.save == 'true' && needs.plan.outputs.full == 'true' && '--prune-stale-executables' || '' }}
+        run: |
+          extra=()
+          [ -n "$UNIFY_CRATES" ] && extra+=(--unify-crates "$UNIFY_CRATES")
+          [ -n "$PRUNE_STALE" ] && extra+=("$PRUNE_STALE")
+          python -I scripts/ci/gpui-tests.py windows-build "$RUNNER_TEMP/gpui-windows-tests" --crates "$GPUI_CRATES" --harnesses "$HARNESSES" ${extra[@]+"${extra[@]}"}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: gpui-windows-tests
@@ -808,6 +914,9 @@ jobs:
           check_job "GPUI lint (Windows)" "$NEED_WINDOWS_LINT" "$WINDOWS_LINT_RESULT"
           check_job "GPUI Windows shards" true "$WINDOWS_SHARDS_RESULT"
           exit "$failed"
+      - name: Parallel checkout
+        if: needs.plan.outputs.run_macos == 'true'
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: needs.plan.outputs.run_macos == 'true'
         with:

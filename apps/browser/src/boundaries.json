@@ -400,6 +400,18 @@
       ]
     },
     {
+      "id": "desktop-media:nowPlaying",
+      "source": "page",
+      "guard": "DesktopTabObserver observes Chromium's content::MediaSession and forwards page-supplied metadata, artwork URLs, actions, and playback position to GPUI as a main-frame nowPlaying bridge pageMessage: BuildDesktopNowPlaying truncates title, artist, and album to 1024 UTF-8 code points without splitting multi-byte characters, AllowedArtworkUrl and PickBestArtworkUrl admit only http://, https://, or data:image/ URLs up to 1 MiB, MediaSessionActionName maps only the fixed allowlist of Media Session actions deduplicated and capped at 32, numeric fields drop non-finite values and clamp position within [0, duration], and the origin comes from the primary main frame's browser-verified url::Origin (empty when opaque); GPUI re-sanitizes through NowPlaying::sanitized and fetches remote artwork only through media_artwork",
+      "detected": false,
+      "checks": [
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_media_policy.h#BuildDesktopNowPlaying",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_media_policy.h#AllowedArtworkUrl",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_observer.cc#DesktopTabObserver::EmitNowPlaying",
+        "engine/ardiacore-desktop/tests/test_shared_ops.py#TestDesktopMediaPolicy"
+      ]
+    },
+    {
       "id": "gpui-page-script-listener:fullscreenerror",
       "source": "page",
       "guard": "crates/ardia-engine/src/page_script.js: trusted events only; sends one boolean, read through Document.prototype.hasFocus saved before page code runs",
@@ -1508,13 +1520,16 @@
     {
       "id": "phone-page:androidCertificateTrust",
       "source": "page",
-      "guard": "Android's base-config permits HTTP and trusts system and user-installed CAs for normal and Incognito WebViews and native clients using platform trust. The domain-config requires HTTPS and system CAs only for Ardia telemetry, OpenAI and ChatGPT accounts, Google Drive sync and GitHub releases, including subdomains, in both WebViews and native clients. Android verifies chains, hostnames and validity. WebViewPageClient cancels reported SSL errors.",
+      "guard": "Android's base-config permits HTTP and trusts system and user-installed CAs for normal and Incognito WebViews and native clients using platform trust. The domain-config requires HTTPS and system CAs only for Ardia telemetry, OpenAI and ChatGPT accounts, Google Drive sync and GitHub releases, including subdomains, in both WebViews and native clients. Android verifies chains, hostnames and validity. WebViewPageClient cancels reported SSL errors unless the error URL's normalized host and port and the leaf certificate's SHA-256 fingerprint match an in-memory session exception for that tab's normal or Incognito side (approved only after Show Details and a refusal-token-bound Visit Website confirmation); when letting a match through it clears WebView's host-wide SSL preferences so other ports and certificates still hit onReceivedSslError and get default cancellation, marks the host as insecure for the session, and drops Incognito exceptions when private browsing ends.",
       "checks": [
         "apps/phone/android/app/src/main/AndroidManifest.xml#android:networkSecurityConfig",
         "apps/phone/android/app/src/main/res/xml/network_security_config.xml#trust-anchors",
         "apps/phone/android/app/src/main/res/xml/network_security_config.xml#domain-config",
         "apps/phone/scripts/android-network-security.test.mjs#trustSources",
-        "packages/phone/android/src/main/java/com/ardia/browser/WebViewPageClients.kt#override fun onReceivedSslError"
+        "packages/phone/android/src/main/java/com/ardia/browser/WebViewPageClients.kt#override fun onReceivedSslError",
+        "packages/phone/android/src/main/java/com/ardia/browser/CertificateExceptions.kt#fun letsThrough",
+        "packages/phone/android/src/main/java/com/ardia/browser/CertificateExceptions.kt#fun forgetPrivate",
+        "packages/phone/android/src/test/java/com/ardia/browser/CertificateExceptionsTest.kt#fun aSiteIsLetThroughOnlyWithTheCertificateItWasRefusedWith"
       ],
       "detected": false
     },
@@ -3191,12 +3206,14 @@
     {
       "id": "extension:windows-bundled-component",
       "source": "extension",
-      "guard": "Windows GPUI host: profile.op loadComponentExtension (profile_ops.cc, ac_desktop_profile_ops.cc) runs every file read on the thread pool (BundledComponentExtension): it loads a component extension only from a folder whose final path, after junctions and symlinks are resolved with GetFinalPathNameByHandleW (FinalPath), sits inside the final path of the launcher's Resources\\Extensions folder, compared case-insensitively with \\\\?\\ prefixes removed (InsideFolder); its manifest.json must resolve to a file directly in that folder (IsManifestOf), be at most 1 MiB, parse, and carry a \"key\" that ParsePEMKeyBytes reads and GenerateId turns into a valid extension id (ManifestWithUsableKey). Once the profile's extension system is ready (FinishLoadDesktopComponentExtension), the UI thread validates with Extension::Create(REQUIRE_KEY) and hands the parsed manifest to ComponentLoader::AddOrReplace(base::DictValue, root) (chromium-component-loader-parsed-manifest.patch, Linux and Windows), so Chromium never rereads manifest.json or reaches its CHECK on a missing or broken key. It never loads into a private profile or one shutting down, and any other op answers unsupported. profile_op_policy_test.cc unit-tests the containment and manifest rules",
+      "guard": "Windows GPUI host: profile.op loadComponentExtension (profile_ops.cc, ac_desktop_profile_ops.cc) runs every file read on the thread pool (BundledComponentExtension): it loads a component extension only from a folder whose final path, after junctions and symlinks are resolved with GetFinalPathNameByHandleW (FinalPath), sits inside the final path of the launcher's Resources\\Extensions folder, compared case-insensitively with \\\\?\\ prefixes removed (InsideFolder); its manifest.json must resolve to a file directly in that folder (IsManifestOf), be at most 1 MiB, parse, and carry a \"key\" that ParsePEMKeyBytes reads and GenerateId turns into a valid extension id (ManifestWithUsableKey). Once the profile's extension system is ready (FinishLoadDesktopComponentExtension), the UI thread validates with Extension::Create(REQUIRE_KEY) and hands the parsed manifest to ComponentLoader::AddOrReplace(base::DictValue, root) (chromium-component-loader-parsed-manifest.patch, Linux and Windows), so Chromium never rereads manifest.json or reaches its CHECK on a missing or broken key. It never loads into a private profile or one shutting down, and any op outside DispatchDesktopProfileOp answers unsupported. profile_op_policy_test.cc unit-tests the containment and manifest rules",
       "checks": [
         "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#BundledComponentExtension",
         "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#ManifestWithUsableKey",
         "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#FinishLoadDesktopComponentExtension",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#DispatchDesktopProfileOp",
         "scripts/windows/engine/src/ardia/win/profile_ops.cc#FinalPath",
+        "scripts/windows/engine/src/ardia/win/profile_ops.cc#RunProfileOp",
         "scripts/windows/engine/src/ardia/win/profile_op_policy.h#InsideFolder",
         "scripts/windows/engine/src/ardia/win/profile_op_policy.h#IsManifestOf",
         "scripts/windows/engine/tests/profile_op_policy_test.cc#TestContainment",
@@ -3347,7 +3364,7 @@
       "source": "plugin",
       "guard": "Action bindings require chrome, a declared command and an eligible event. Replacements require UI Overrides. Dispatch uses the live command registry, respects private windows and Safe Mode and leaves recovery commands native. Page registrations require an exact owner and page name in replace mode.",
       "checks": [
-        "crates/ardia-app/src/plugins/v3/host/chrome.rs#action_ctx.manifest.capabilities.chrome",
+        "crates/ardia-app/src/plugins/v3/host/chrome.rs#.has(super::super::capabilities::Capability::Chrome)",
         "crates/ardia-app/src/plugins/v3/manifest.rs#fn check_page(",
         "crates/ardia-ui/src/plugins/hooks.rs#pub fn supported(",
         "crates/ardia-ui/src/plugins/hooks.rs#pub fn dispatch("
@@ -3712,6 +3729,28 @@
       "detected": false
     },
     {
+      "id": "mobile-core:hiddenElements",
+      "source": "page",
+      "guard": "Hide-distracting-item selectors come from page markup the user picked, so the phone core stores one only after clean_selector trims it, caps it at 512 bytes, allows printable ASCII only, refuses { } ; < \\ ` @ and comment markers, and requires balanced quotes, brackets and parentheses so a stored selector can never close a CSS rule or a style element; hosts are normalized like Adaptive Dark sites, each host keeps at most 100 selectors and the table at most 5000",
+      "checks": [
+        "crates/ardia-mobile-store/src/hidden_elements.rs#pub fn clean_selector(",
+        "crates/ardia-mobile-store/src/hidden_elements.rs#pub const MOST_SELECTORS_PER_HOST",
+        "crates/ardia-mobile-store/src/hidden_elements.rs#fn selectors_that_could_break_out_of_a_rule_are_refused("
+      ],
+      "detected": false
+    },
+    {
+      "id": "mobile-core:readingList",
+      "source": "page",
+      "guard": "Reading list entries keep only clean http(s) URLs under the URL length cap with no control or bidi characters, titles pass through clean_title, and the list keeps the newest 5000 entries",
+      "checks": [
+        "crates/ardia-mobile-store/src/reading_list.rs#fn checked_url(",
+        "crates/ardia-mobile-store/src/reading_list.rs#pub const MOST_READING_ITEMS",
+        "crates/ardia-mobile-store/tests/sites.rs#fn the_reading_list_adds_marks_and_removes_pages("
+      ],
+      "detected": false
+    },
+    {
       "id": "mobile-core:downloadNames",
       "source": "page",
       "guard": "Download records store the file name only after clean_file_name strips bidi and invisible format characters, path separators and control characters and caps it at 255 bytes; MIME types and failure codes must be short printable ASCII, the source URL is length capped and control free, and only the last 20 failed records are kept",
@@ -3904,6 +3943,37 @@
       "checks": [
         "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#configuration.preferences.isElementFullscreenEnabled = true",
         "packages/phone/ios/PageWatcher.swift#let now = state == .enteringFullscreen || state == .inFullscreen"
+      ],
+      "detected": false
+    },
+    {
+      "id": "native:open-at-login",
+      "source": "native",
+      "guard": "Open Ardia at login isolates scratch and ARDIA_DATA_DIR instances via login_item_isolated so test instances return NotRegistered and never touch the user's login item. On Linux, linux_autostart_dir requires an absolute XDG_CONFIG_HOME or HOME, linux_escape_exec rejects non-absolute paths and control characters before applying Desktop Entry Exec and string escaping, linux_set_open_at_login_in writes to a uniquely named O_CREAT|O_EXCL|O_NOFOLLOW staging file in the autostart folder and atomically renames it into ardia.desktop, and linux_login_item_in bounds reads at 64 KiB and honors Hidden=true and X-GNOME-Autostart-enabled=false. On Windows, windows_run_command accepts only absolute executable paths free of quotes, trailing slashes and control characters for HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run value Ardia, and windows_run_value_matches verifies the stored command against the current executable.",
+      "checks": [
+        "crates/ardia-app/src/system_probe/mod.rs#login_item_isolated",
+        "crates/ardia-app/src/system_probe/linux_login.rs#linux_autostart_dir",
+        "crates/ardia-app/src/system_probe/linux_login.rs#linux_escape_exec",
+        "crates/ardia-app/src/system_probe/linux_login.rs#linux_set_open_at_login_in",
+        "crates/ardia-app/src/system_probe/windows_login.rs#windows_run_command",
+        "crates/ardia-app/src/system_probe/windows_login.rs#windows_run_value_matches"
+      ],
+      "detected": false
+    },
+    {
+      "id": "desktop:profile-ops-flags-and-icon-fetch",
+      "source": "page",
+      "guard": "Desktop GPUI profile.op (ac_desktop_profile_ops.cc, shared by Linux and Windows) validates profile directory names through ParseDesktopProfile before any lookup, restricts setFlag to IsKnownDesktopProfileFlag (passwordsOffered, addressesAutofilled, cardsAutofilled, preloadPages) with a boolean value, refuses off-the-record targets on load, and on fetchIcon validates maxBytes (OptionalMaxBytesArg, capped at SimpleURLLoader::kMaxBoundedStringDownloadSize), allows only HTTP/HTTPS URLs with CredentialsMode::kOmit, cancels on profile destruction via ProfileObserver and shutdown, sniffs image MIME types and SVG root markup (IsIconBody), and decodes AVIF and WebP bodies asynchronously through Chromium's sandboxed ImageDecoderImpl before downscaling to 512 px and re-encoding to PNG off the UI thread (EncodeDecodedBitmap, rejecting empty/null bitmaps, dimensions above kMaxDecodedIconSide = 4096 px, and PNG outputs over max_bytes_) rather than returning raw AVIF or WebP bytes. Windows EngineCall (api.cc) only normalizes absolute profile paths whose basename is Default or a canonical Ardia profile encoding",
+      "checks": [
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#IsKnownDesktopProfileFlag",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#OptionalMaxBytesArg",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#IsIconBody",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#EncodeDecodedBitmap",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_profile_ops.cc#DispatchDesktopProfileOp",
+        "engine/ardiacore-desktop/tests/test_desktop_layer.py#test_profile_info_set_flag_warm_spare_load_and_fetch_icon_policy",
+        "engine/ardiacore-desktop/tests/test_desktop_layer.py#test_fetch_icon_avif_transcode_and_lifecycle",
+        "scripts/windows/engine/src/ardia/win/api.cc#NameOfProfilePath",
+        "scripts/windows/engine/tests/test_profile_path_normalization.py#test_canonical_windows_profile_directory_encoding"
       ],
       "detected": false
     }

@@ -54,7 +54,7 @@ struct DeckSearchField: View {
     HStack(spacing: Spacing.tight) {
       Image(systemName: "magnifyingglass")
         .font(.system(size: 14, weight: .medium))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.primary)
         .accessibilityHidden(true)
       TextField(DeckCopy.searchTabs, text: $text)
         .font(.callout)
@@ -68,11 +68,11 @@ struct DeckSearchField: View {
           text = ""
         } label: {
           Image(systemName: "xmark.circle.fill")
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.primary)
             .frame(width: HitTarget.minimum, height: HitTarget.minimum)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.ardiaGlyphOnGlass)
         .accessibilityLabel("Clear Text")
       }
     }
@@ -151,9 +151,29 @@ struct DeckPlusButton: View {
       Button("New Incognito Tab", systemImage: "eyes") { onNewTab(true) }
     }
     if deck.snapshot.canReopen {
-      Button("Reopen Closed Tab", systemImage: "arrow.uturn.backward") { deck.undoClose(refocus: nil) }
+      Button("Reopen Last Closed Tab", systemImage: "arrow.uturn.backward") { deck.undoClose(refocus: nil) }
+    }
+    if !incognito, !deck.recentlyClosed.isEmpty {
+      Menu {
+        ForEach(deck.recentlyClosed) { tab in
+          Button {
+            withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { deck.reopenClosed(tab) }
+          } label: {
+            Text(tab.displayTitle)
+            if !tab.host.isEmpty, tab.host != tab.displayTitle { Text(tab.host) }
+          }
+          .accessibilityHint("Reopens this tab.")
+        }
+      } label: {
+        Label("Recently Closed Tabs", systemImage: "clock.arrow.circlepath")
+      }
     }
     Divider()
+    if !incognito, deck.duplicateCount > 0 {
+      Button(TabCleanupCopy.closeDuplicates(deck.duplicateCount), systemImage: "square.on.square") {
+        withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { deck.closeDuplicates() }
+      }
+    }
     if incognito {
       if deck.hasIncognitoTabs {
         Button("Close Incognito Tabs", systemImage: "xmark", role: .destructive) { deck.requestCloseIncognito() }

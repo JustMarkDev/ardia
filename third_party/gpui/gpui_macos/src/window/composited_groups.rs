@@ -159,6 +159,7 @@ struct CompositedLayer {
     in_use: DrawablesInUse,
     acquisition: Acquisition,
     applied: Option<ContainerPlacement>,
+    placed_parent: *const NSView,
     prepared: u64,
 }
 
@@ -200,14 +201,14 @@ impl CompositedLayer {
             in_use: DrawablesInUse::default(),
             acquisition: Acquisition::default(),
             applied: None,
+            placed_parent: std::ptr::null(),
             prepared: 0,
         }
     }
 
     fn place(&mut self, placement: ContainerPlacement, host: &NSView, gpui_view: &NSView) {
-        if unsafe { self.container.superview() }
-            .is_none_or(|superview| !std::ptr::eq(&*superview, host))
-        {
+        if !std::ptr::eq(self.placed_parent, host) {
+            self.placed_parent = host;
             host.addSubview_positioned_relativeTo(
                 &self.container,
                 NSWindowOrderingMode::Above,
@@ -242,6 +243,7 @@ impl CompositedLayer {
         if unsafe { self.container.superview() }.is_some() {
             self.container.removeFromSuperview();
         }
+        self.placed_parent = std::ptr::null();
         self.applied = None;
     }
 }
@@ -398,6 +400,9 @@ pub(super) fn prepare(
     scene: &Scene,
     acquire: impl FnOnce(&[CompositedGroup]) -> Vec<GroupLayer>,
 ) -> Prepared {
+    if scene.groups.is_empty() {
+        return Prepared::none();
+    }
     let groups = scene.composited_groups();
     if groups.is_empty() {
         return Prepared::none();

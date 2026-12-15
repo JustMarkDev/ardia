@@ -10,10 +10,10 @@ on:
         options: [status, dry-run, upload, device, public-link, listing, app-store, add-tester, expire, certificate]
         default: status
       app:
-        description: dry-run, upload, device, listing and app-store modes only. expo archives and preflights apps/phone; native archives and preflights the SwiftUI app in apps/iphone under the shipping identity (apps/iphone/Config/release-contract.json)
+        description: dry-run, upload, device, listing and app-store modes only. native archives and preflights the SwiftUI app in apps/iphone under the shipping identity (apps/iphone/Config/release-contract.json); expo archives and preflights apps/phone
         type: choice
-        options: [expo, native]
-        default: expo
+        options: [native, expo]
+        default: native
       build:
         description: Build number (empty takes the one after the highest uploaded)
         type: string
@@ -47,7 +47,7 @@ on:
         type: string
         default: ""
       version:
-        description: Device build version. Leave empty to use ARDIA_VERSION in version.env for a USB build or apps/iphone/Config/release-version for TestFlight and the App Store, which refuse any other.
+        description: Device build version. Leave empty to use apps/iphone/Config/release-version (TestFlight and the App Store refuse any other).
         type: string
         default: ""
   workflow_call:
@@ -57,7 +57,7 @@ on:
         required: true
       app:
         type: string
-        default: expo
+        default: native
       version:
         type: string
         default: ""
@@ -358,16 +358,19 @@ jobs:
           node-version: 24
           cache: pnpm
           cache-dependency-path: apps/phone/pnpm-lock.yaml
-      - if: inputs.mode != 'device'
-        name: Use the pinned iPhone version
+      - name: Use the pinned iPhone version
         run: |
           set -euo pipefail
           pinned="$(node apps/iphone/scripts/asc.mjs version)"
-          if [ -n "$RELEASE_VERSION" ] && [ "$RELEASE_VERSION" != "$pinned" ]; then
-            echo "::error::Leave version empty for TestFlight. This workflow uses $pinned from apps/iphone/Config/release-version (apps/phone/ARCHITECTURE.md)."
-            exit 1
+          if [ "$MODE" = device ]; then
+            [ -n "$RELEASE_VERSION" ] || echo "RELEASE_VERSION=$pinned" >> "$GITHUB_ENV"
+          else
+            if [ -n "$RELEASE_VERSION" ] && [ "$RELEASE_VERSION" != "$pinned" ]; then
+              echo "::error::Leave version empty for TestFlight. This workflow uses $pinned from apps/iphone/Config/release-version (apps/phone/ARCHITECTURE.md)."
+              exit 1
+            fi
+            echo "RELEASE_VERSION=$pinned" >> "$GITHUB_ENV"
           fi
-          echo "RELEASE_VERSION=$pinned" >> "$GITHUB_ENV"
       - name: Toolchain
         run: xcodebuild -version
       - name: The app to archive
@@ -461,7 +464,7 @@ jobs:
           [ -n "$build" ] || build="$(node apps/iphone/scripts/asc.mjs next-build)"
           if [ "$MODE" = device ] && [ -z "$BUILD_INPUT" ]; then build="$build.$GITHUB_RUN_NUMBER"; [ "$GITHUB_RUN_ATTEMPT" = 1 ] || build="$build.$GITHUB_RUN_ATTEMPT"; fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
-          echo "### Ardia for iPhone ${RELEASE_VERSION:-from version.env}, build $build ($MODE)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Ardia for iPhone $RELEASE_VERSION, build $build ($MODE)" >> "$GITHUB_STEP_SUMMARY"
       - if: inputs.mode == 'device'
         name: Register the iPhone
         env:

@@ -31,6 +31,11 @@ nonisolated public enum PageMenuSync: Hashable, Sendable {
   case paired(devices: [SendDevice], isPinned: Bool)
 }
 
+nonisolated public enum PageMenuReadingList: Hashable, Sendable {
+  case notOffered
+  case offered(isSaved: Bool)
+}
+
 nonisolated public struct SiteFacts: Hashable, Sendable {
   public var host: String
   public var nightShade: Bool
@@ -73,6 +78,9 @@ nonisolated public struct PageMenuFacts: Hashable, Sendable {
   public var sync: PageMenuSync
   public var site: SiteFacts
   public var hasApp = false
+  public var canHideItems = false
+  public var hiddenItemCount = 0
+  public var readingList: PageMenuReadingList = .notOffered
 
   public init(
     url: String,
@@ -144,11 +152,19 @@ nonisolated public enum PageMenuAction: Hashable, Sendable {
   case setDesktopSite(Bool)
   case revoke(SitePermissionKind)
   case allSiteSettings
+  case hideDistractingItems
+  case showHiddenItems
+  case toggleReadingList
 }
 
 public protocol PageMenuSource: AnyObject, Observable {
   var facts: PageMenuFacts? { get }
   func perform(_ action: PageMenuAction)
+  func refresh() async
+}
+
+extension PageMenuSource {
+  public func refresh() async {}
 }
 
 nonisolated extension EnvironmentValues {

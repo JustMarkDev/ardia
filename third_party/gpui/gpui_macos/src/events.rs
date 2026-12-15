@@ -11,7 +11,7 @@ use crate::{
 };
 use core_foundation::data::{CFDataGetBytePtr, CFDataRef};
 use core_graphics::event::CGKeyCode;
-use objc2::{msg_send, runtime::AnyObject};
+use objc2::{msg_send, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::{
     NSDeleteFunctionKey, NSDownArrowFunctionKey, NSEndFunctionKey, NSEvent, NSEventModifierFlags,
     NSEventPhase, NSEventType, NSF1FunctionKey, NSF2FunctionKey, NSF3FunctionKey, NSF4FunctionKey,
@@ -26,7 +26,7 @@ use objc2_app_kit::{
     NSUpArrowFunctionKey,
 };
 use objc2_foundation::NSRect;
-use std::{borrow::Cow, ffi::c_void, time::Duration};
+use std::{cell::RefCell, ffi::c_void, time::Duration};
 
 pub(crate) const ESCAPE_KEY: u16 = 0x1b;
 
@@ -44,63 +44,75 @@ const SHIFT_TAB_KEY: u32 = 0x19;
 const BACKSPACE_KEY_EQUIVALENT: u32 = 0x08;
 const DELETE_KEY_EQUIVALENT: u32 = 0x7f;
 
-pub(crate) fn key_to_menu_equivalent(key: &str) -> Cow<'_, str> {
-    let code = match key {
-        "space" => SPACE_KEY,
-        "backspace" => BACKSPACE_KEY_EQUIVALENT,
-        "escape" => u32::from(ESCAPE_KEY),
-        "up" => NSUpArrowFunctionKey,
-        "down" => NSDownArrowFunctionKey,
-        "left" => NSLeftArrowFunctionKey,
-        "right" => NSRightArrowFunctionKey,
-        "pageup" => NSPageUpFunctionKey,
-        "pagedown" => NSPageDownFunctionKey,
-        "home" => NSHomeFunctionKey,
-        "end" => NSEndFunctionKey,
-        "delete" => DELETE_KEY_EQUIVALENT,
-        "insert" => NSHelpFunctionKey,
-        "f1" => NSF1FunctionKey,
-        "f2" => NSF2FunctionKey,
-        "f3" => NSF3FunctionKey,
-        "f4" => NSF4FunctionKey,
-        "f5" => NSF5FunctionKey,
-        "f6" => NSF6FunctionKey,
-        "f7" => NSF7FunctionKey,
-        "f8" => NSF8FunctionKey,
-        "f9" => NSF9FunctionKey,
-        "f10" => NSF10FunctionKey,
-        "f11" => NSF11FunctionKey,
-        "f12" => NSF12FunctionKey,
-        "f13" => NSF13FunctionKey,
-        "f14" => NSF14FunctionKey,
-        "f15" => NSF15FunctionKey,
-        "f16" => NSF16FunctionKey,
-        "f17" => NSF17FunctionKey,
-        "f18" => NSF18FunctionKey,
-        "f19" => NSF19FunctionKey,
-        "f20" => NSF20FunctionKey,
-        "f21" => NSF21FunctionKey,
-        "f22" => NSF22FunctionKey,
-        "f23" => NSF23FunctionKey,
-        "f24" => NSF24FunctionKey,
-        "f25" => NSF25FunctionKey,
-        "f26" => NSF26FunctionKey,
-        "f27" => NSF27FunctionKey,
-        "f28" => NSF28FunctionKey,
-        "f29" => NSF29FunctionKey,
-        "f30" => NSF30FunctionKey,
-        "f31" => NSF31FunctionKey,
-        "f32" => NSF32FunctionKey,
-        "f33" => NSF33FunctionKey,
-        "f34" => NSF34FunctionKey,
-        "f35" => NSF35FunctionKey,
-        _ => return Cow::Borrowed(key),
-    };
-    Cow::Owned(String::from_utf16(&[code as u16]).unwrap())
+pub(crate) fn key_to_menu_equivalent(key: &str) -> &str {
+    macro_rules! equivalent {
+        ($code:expr) => {{
+            const ENCODED: ([u8; 4], usize) = {
+                let mut bytes = [0; 4];
+                let len = char::from_u32($code).unwrap().encode_utf8(&mut bytes).len();
+                (bytes, len)
+            };
+            std::str::from_utf8(&ENCODED.0[..ENCODED.1]).unwrap()
+        }};
+    }
+    match key {
+        "space" => equivalent!(SPACE_KEY),
+        "backspace" => equivalent!(BACKSPACE_KEY_EQUIVALENT),
+        "escape" => equivalent!(ESCAPE_KEY as u32),
+        "up" => equivalent!(NSUpArrowFunctionKey),
+        "down" => equivalent!(NSDownArrowFunctionKey),
+        "left" => equivalent!(NSLeftArrowFunctionKey),
+        "right" => equivalent!(NSRightArrowFunctionKey),
+        "pageup" => equivalent!(NSPageUpFunctionKey),
+        "pagedown" => equivalent!(NSPageDownFunctionKey),
+        "home" => equivalent!(NSHomeFunctionKey),
+        "end" => equivalent!(NSEndFunctionKey),
+        "delete" => equivalent!(DELETE_KEY_EQUIVALENT),
+        "insert" => equivalent!(NSHelpFunctionKey),
+        "f1" => equivalent!(NSF1FunctionKey),
+        "f2" => equivalent!(NSF2FunctionKey),
+        "f3" => equivalent!(NSF3FunctionKey),
+        "f4" => equivalent!(NSF4FunctionKey),
+        "f5" => equivalent!(NSF5FunctionKey),
+        "f6" => equivalent!(NSF6FunctionKey),
+        "f7" => equivalent!(NSF7FunctionKey),
+        "f8" => equivalent!(NSF8FunctionKey),
+        "f9" => equivalent!(NSF9FunctionKey),
+        "f10" => equivalent!(NSF10FunctionKey),
+        "f11" => equivalent!(NSF11FunctionKey),
+        "f12" => equivalent!(NSF12FunctionKey),
+        "f13" => equivalent!(NSF13FunctionKey),
+        "f14" => equivalent!(NSF14FunctionKey),
+        "f15" => equivalent!(NSF15FunctionKey),
+        "f16" => equivalent!(NSF16FunctionKey),
+        "f17" => equivalent!(NSF17FunctionKey),
+        "f18" => equivalent!(NSF18FunctionKey),
+        "f19" => equivalent!(NSF19FunctionKey),
+        "f20" => equivalent!(NSF20FunctionKey),
+        "f21" => equivalent!(NSF21FunctionKey),
+        "f22" => equivalent!(NSF22FunctionKey),
+        "f23" => equivalent!(NSF23FunctionKey),
+        "f24" => equivalent!(NSF24FunctionKey),
+        "f25" => equivalent!(NSF25FunctionKey),
+        "f26" => equivalent!(NSF26FunctionKey),
+        "f27" => equivalent!(NSF27FunctionKey),
+        "f28" => equivalent!(NSF28FunctionKey),
+        "f29" => equivalent!(NSF29FunctionKey),
+        "f30" => equivalent!(NSF30FunctionKey),
+        "f31" => equivalent!(NSF31FunctionKey),
+        "f32" => equivalent!(NSF32FunctionKey),
+        "f33" => equivalent!(NSF33FunctionKey),
+        "f34" => equivalent!(NSF34FunctionKey),
+        "f35" => equivalent!(NSF35FunctionKey),
+        _ => key,
+    }
 }
 
 fn read_modifiers(native_event: &NSEvent) -> Modifiers {
-    let modifiers = native_event.modifierFlags();
+    modifiers_from_flags(native_event.modifierFlags())
+}
+
+fn modifiers_from_flags(modifiers: NSEventModifierFlags) -> Modifiers {
     let control = modifiers.contains(NSEventModifierFlags::Control);
     let alt = modifiers.contains(NSEventModifierFlags::Option);
     let shift = modifiers.contains(NSEventModifierFlags::Shift);
@@ -142,12 +154,20 @@ pub(crate) unsafe fn platform_input_from_native(
     native_event: *mut AnyObject,
     view_frame: Option<NSRect>,
 ) -> Option<PlatformInput> {
+    let native_event_ref = unsafe { native_event.cast::<NSEvent>().as_ref() }?;
+    let event_type = native_event_ref.r#type();
+    unsafe { platform_input_with_gesture_phase(native_event, event_type, view_frame) }
+        .map(|(input, _)| input)
+}
+
+pub(crate) unsafe fn platform_input_with_gesture_phase(
+    native_event: *mut AnyObject,
+    event_type: NSEventType,
+    view_frame: Option<NSRect>,
+) -> Option<(PlatformInput, Option<crate::GesturePhase>)> {
     unsafe {
         let native_event = native_event.cast::<NSEvent>().as_ref()?;
-        let event_type = native_event.r#type();
 
-        // Filter out event types that aren't in the NSEventType enum.
-        // See https://github.com/servo/cocoa-rs/issues/155#issuecomment-323482792 for details.
         match event_type.0 {
             0 | 21 | 32 | 33 | 35 | 36 | 37 => {
                 return None;
@@ -157,23 +177,31 @@ pub(crate) unsafe fn platform_input_from_native(
 
         match event_type {
             NSEventType::FlagsChanged => {
-                Some(PlatformInput::ModifiersChanged(ModifiersChangedEvent {
-                    modifiers: read_modifiers(native_event),
-                    capslock: Capslock {
-                        on: native_event
-                            .modifierFlags()
-                            .contains(NSEventModifierFlags::CapsLock),
-                    },
-                }))
+                let flags = native_event.modifierFlags();
+                Some((
+                    PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+                        modifiers: modifiers_from_flags(flags),
+                        capslock: Capslock {
+                            on: flags.contains(NSEventModifierFlags::CapsLock),
+                        },
+                    }),
+                    None,
+                ))
             }
-            NSEventType::KeyDown => Some(PlatformInput::KeyDown(KeyDownEvent {
-                keystroke: parse_keystroke(native_event),
-                is_held: native_event.isARepeat(),
-                prefer_character_input: false,
-            })),
-            NSEventType::KeyUp => Some(PlatformInput::KeyUp(KeyUpEvent {
-                keystroke: parse_keystroke(native_event),
-            })),
+            NSEventType::KeyDown => Some((
+                PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke: parse_keystroke(native_event),
+                    is_held: native_event.isARepeat(),
+                    prefer_character_input: false,
+                }),
+                None,
+            )),
+            NSEventType::KeyUp => Some((
+                PlatformInput::KeyUp(KeyUpEvent {
+                    keystroke: parse_keystroke(native_event),
+                }),
+                None,
+            )),
             NSEventType::LeftMouseDown
             | NSEventType::RightMouseDown
             | NSEventType::OtherMouseDown => {
@@ -183,20 +211,22 @@ pub(crate) unsafe fn platform_input_from_native(
                     2 => MouseButton::Middle,
                     3 => MouseButton::Navigate(NavigationDirection::Back),
                     4 => MouseButton::Navigate(NavigationDirection::Forward),
-                    // Other mouse buttons aren't tracked currently
                     _ => return None,
                 };
                 view_frame.map(|view_frame| {
-                    PlatformInput::MouseDown(MouseDownEvent {
-                        button,
-                        position: convert_mouse_position(
-                            native_event.locationInWindow(),
-                            view_frame,
-                        ),
-                        modifiers: read_modifiers(native_event),
-                        click_count: native_event.clickCount() as usize,
-                        first_mouse: false,
-                    })
+                    (
+                        PlatformInput::MouseDown(MouseDownEvent {
+                            button,
+                            position: convert_mouse_position(
+                                native_event.locationInWindow(),
+                                view_frame,
+                            ),
+                            modifiers: read_modifiers(native_event),
+                            click_count: native_event.clickCount() as usize,
+                            first_mouse: false,
+                        }),
+                        None,
+                    )
                 })
             }
             NSEventType::LeftMouseUp | NSEventType::RightMouseUp | NSEventType::OtherMouseUp => {
@@ -206,20 +236,22 @@ pub(crate) unsafe fn platform_input_from_native(
                     2 => MouseButton::Middle,
                     3 => MouseButton::Navigate(NavigationDirection::Back),
                     4 => MouseButton::Navigate(NavigationDirection::Forward),
-                    // Other mouse buttons aren't tracked currently
                     _ => return None,
                 };
 
                 view_frame.map(|view_frame| {
-                    PlatformInput::MouseUp(MouseUpEvent {
-                        button,
-                        position: convert_mouse_position(
-                            native_event.locationInWindow(),
-                            view_frame,
-                        ),
-                        modifiers: read_modifiers(native_event),
-                        click_count: native_event.clickCount() as usize,
-                    })
+                    (
+                        PlatformInput::MouseUp(MouseUpEvent {
+                            button,
+                            position: convert_mouse_position(
+                                native_event.locationInWindow(),
+                                view_frame,
+                            ),
+                            modifiers: read_modifiers(native_event),
+                            click_count: native_event.clickCount() as usize,
+                        }),
+                        None,
+                    )
                 })
             }
             NSEventType::Pressure => {
@@ -227,22 +259,24 @@ pub(crate) unsafe fn platform_input_from_native(
                 let pressure = native_event.pressure();
 
                 view_frame.map(|view_frame| {
-                    PlatformInput::MousePressure(MousePressureEvent {
-                        stage: match stage {
-                            1 => PressureStage::Normal,
-                            2 => PressureStage::Force,
-                            _ => PressureStage::Zero,
-                        },
-                        pressure,
-                        modifiers: read_modifiers(native_event),
-                        position: convert_mouse_position(
-                            native_event.locationInWindow(),
-                            view_frame,
-                        ),
-                    })
+                    (
+                        PlatformInput::MousePressure(MousePressureEvent {
+                            stage: match stage {
+                                1 => PressureStage::Normal,
+                                2 => PressureStage::Force,
+                                _ => PressureStage::Zero,
+                            },
+                            pressure,
+                            modifiers: read_modifiers(native_event),
+                            position: convert_mouse_position(
+                                native_event.locationInWindow(),
+                                view_frame,
+                            ),
+                        }),
+                        None,
+                    )
                 })
             }
-            // Some mice (like Logitech MX Master) send navigation buttons as swipe events
             NSEventType::Swipe => {
                 let navigation_direction = match native_event.phase() {
                     NSEventPhase::Ended => match native_event.deltaX() {
@@ -255,22 +289,26 @@ pub(crate) unsafe fn platform_input_from_native(
 
                 match navigation_direction {
                     Some(direction) => view_frame.map(|view_frame| {
-                        PlatformInput::MouseDown(MouseDownEvent {
-                            button: MouseButton::Navigate(direction),
-                            position: convert_mouse_position(
-                                native_event.locationInWindow(),
-                                view_frame,
-                            ),
-                            modifiers: read_modifiers(native_event),
-                            click_count: 1,
-                            first_mouse: false,
-                        })
+                        (
+                            PlatformInput::MouseDown(MouseDownEvent {
+                                button: MouseButton::Navigate(direction),
+                                position: convert_mouse_position(
+                                    native_event.locationInWindow(),
+                                    view_frame,
+                                ),
+                                modifiers: read_modifiers(native_event),
+                                click_count: 1,
+                                first_mouse: false,
+                            }),
+                            None,
+                        )
                     }),
                     _ => None,
                 }
             }
             NSEventType::Magnify => view_frame.map(|view_frame| {
-                let phase = match native_event.phase() {
+                let native_phase = native_event.phase();
+                let phase = match native_phase {
                     NSEventPhase::MayBegin | NSEventPhase::Began => TouchPhase::Started,
                     NSEventPhase::Ended => TouchPhase::Ended,
                     NSEventPhase::Cancelled => TouchPhase::Cancelled,
@@ -279,16 +317,24 @@ pub(crate) unsafe fn platform_input_from_native(
 
                 let magnification = native_event.magnification() as f32;
 
-                PlatformInput::Pinch(PinchEvent {
-                    position: convert_mouse_position(native_event.locationInWindow(), view_frame),
-                    delta: magnification,
-                    modifiers: read_modifiers(native_event),
-                    phase,
-                    timestamp: timestamp_from_secs(native_event.timestamp()),
-                })
+                (
+                    PlatformInput::Pinch(PinchEvent {
+                        position: convert_mouse_position(
+                            native_event.locationInWindow(),
+                            view_frame,
+                        ),
+                        delta: magnification,
+                        modifiers: read_modifiers(native_event),
+                        phase,
+                        timestamp: timestamp_from_secs(native_event.timestamp()),
+                    }),
+                    Some(crate::GesturePhase::from_bits(native_phase.0 as u64, 0)),
+                )
             }),
             NSEventType::ScrollWheel => view_frame.map(|view_frame| {
-                let phase = match native_event.phase() {
+                let native_phase = native_event.phase();
+                let native_momentum = native_event.momentumPhase();
+                let phase = match native_phase {
                     NSEventPhase::MayBegin | NSEventPhase::Began => TouchPhase::Started,
                     NSEventPhase::Ended => TouchPhase::Ended,
                     _ => TouchPhase::Moved,
@@ -305,17 +351,27 @@ pub(crate) unsafe fn platform_input_from_native(
                     ScrollDelta::Lines(raw_data)
                 };
 
-                PlatformInput::Scroll(ScrollEvent {
-                    position: convert_mouse_position(native_event.locationInWindow(), view_frame),
-                    delta,
-                    touch_phase: phase,
-                    modifiers: read_modifiers(native_event),
-                    source: ScrollSource::Pointer,
-                    gesture_phase: scroll_phase(native_event.phase()),
-                    momentum_phase: scroll_phase(native_event.momentumPhase()),
-                    direction_inverted_from_device: native_event.isDirectionInvertedFromDevice(),
-                    timestamp: timestamp_from_secs(native_event.timestamp()),
-                })
+                (
+                    PlatformInput::Scroll(ScrollEvent {
+                        position: convert_mouse_position(
+                            native_event.locationInWindow(),
+                            view_frame,
+                        ),
+                        delta,
+                        touch_phase: phase,
+                        modifiers: read_modifiers(native_event),
+                        source: ScrollSource::Pointer,
+                        gesture_phase: scroll_phase(native_phase),
+                        momentum_phase: scroll_phase(native_momentum),
+                        direction_inverted_from_device: native_event
+                            .isDirectionInvertedFromDevice(),
+                        timestamp: timestamp_from_secs(native_event.timestamp()),
+                    }),
+                    Some(crate::GesturePhase::from_bits(
+                        native_phase.0 as u64,
+                        native_momentum.0 as u64,
+                    )),
+                )
             }),
             NSEventType::LeftMouseDragged
             | NSEventType::RightMouseDragged
@@ -326,35 +382,49 @@ pub(crate) unsafe fn platform_input_from_native(
                     2 => MouseButton::Middle,
                     3 => MouseButton::Navigate(NavigationDirection::Back),
                     4 => MouseButton::Navigate(NavigationDirection::Forward),
-                    // Other mouse buttons aren't tracked currently
                     _ => return None,
                 };
 
                 view_frame.map(|view_frame| {
+                    (
+                        PlatformInput::MouseMove(MouseMoveEvent {
+                            pressed_button: Some(pressed_button),
+                            position: convert_mouse_position(
+                                native_event.locationInWindow(),
+                                view_frame,
+                            ),
+                            modifiers: read_modifiers(native_event),
+                        }),
+                        None,
+                    )
+                })
+            }
+            NSEventType::MouseMoved => view_frame.map(|view_frame| {
+                (
                     PlatformInput::MouseMove(MouseMoveEvent {
-                        pressed_button: Some(pressed_button),
                         position: convert_mouse_position(
                             native_event.locationInWindow(),
                             view_frame,
                         ),
+                        pressed_button: None,
                         modifiers: read_modifiers(native_event),
-                    })
-                })
-            }
-            NSEventType::MouseMoved => view_frame.map(|view_frame| {
-                PlatformInput::MouseMove(MouseMoveEvent {
-                    position: convert_mouse_position(native_event.locationInWindow(), view_frame),
-                    pressed_button: None,
-                    modifiers: read_modifiers(native_event),
-                })
+                    }),
+                    None,
+                )
             }),
             NSEventType::MouseExited => view_frame.map(|view_frame| {
-                PlatformInput::MouseExited(MouseExitEvent {
-                    position: convert_mouse_position(native_event.locationInWindow(), view_frame),
+                (
+                    PlatformInput::MouseExited(MouseExitEvent {
+                        position: convert_mouse_position(
+                            native_event.locationInWindow(),
+                            view_frame,
+                        ),
 
-                    pressed_button: None,
-                    modifiers: read_modifiers(native_event),
-                })
+                        pressed_button: None,
+                        modifiers: read_modifiers(native_event),
+                    }),
+                    None,
+                )
             }),
             _ => None,
         }
@@ -362,12 +432,11 @@ pub(crate) unsafe fn platform_input_from_native(
 }
 
 fn parse_keystroke(native_event: &NSEvent) -> Keystroke {
-    let characters = unsafe {
+    let first_char = unsafe {
         let characters: *mut AnyObject = msg_send![native_event, charactersIgnoringModifiers];
-        characters.to_str().to_string()
+        characters.to_str().chars().next().map(u32::from)
     };
     let mut key_char = None;
-    let first_char = characters.chars().next().map(|ch| u32::from(ch as u16));
     let modifiers = native_event.modifierFlags();
 
     let control = modifiers.contains(NSEventModifierFlags::Control);
@@ -443,65 +512,47 @@ fn parse_keystroke(native_event: &NSEvent) -> Keystroke {
         Some(NSF34FunctionKey) => "f34".to_string(),
         Some(NSF35FunctionKey) => "f35".to_string(),
         _ => {
-            // Cases to test when modifying this:
-            //
-            //           qwerty key | none | cmd   | cmd-shift
-            // * Armenian         s | ս    | cmd-s | cmd-shift-s  (layout is non-ASCII, so we use cmd layout)
-            // * Dvorak+QWERTY    s | o    | cmd-s | cmd-shift-s  (layout switches on cmd)
-            // * Ukrainian+QWERTY s | с    | cmd-s | cmd-shift-s  (macOS reports cmd-s instead of cmd-S)
-            // * Czech            7 | ý    | cmd-ý | cmd-7        (layout has shifted numbers)
-            // * Norwegian        7 | 7    | cmd-7 | cmd-/        (macOS reports cmd-shift-7 instead of cmd-/)
-            // * Russian          7 | 7    | cmd-7 | cmd-&        (shift-7 is . but when cmd is down, should use cmd layout)
-            // * German QWERTZ    ; | ö    | cmd-ö | cmd-Ö        (Zed's shift special case only applies to a-z)
-            //
-            let mut chars_ignoring_modifiers =
-                chars_for_modified_key(native_event.keyCode(), NO_MOD);
-            let mut chars_with_shift = chars_for_modified_key(native_event.keyCode(), SHIFT_MOD);
-            let always_use_cmd_layout = always_use_command_layout();
+            let code = native_event.keyCode();
+            KeyboardLayout::with_current(|layout| {
+                let translate = |key, mods| {
+                    layout
+                        .as_ref()
+                        .map_or_else(String::new, |layout| layout.translate(key, mods))
+                };
+                let command_layout = command
+                    || layout
+                        .as_ref()
+                        .is_some_and(|layout| layout.non_ascii_with_ascii_cmd);
+                let base = translate(code, if command_layout { CMD_MOD } else { NO_MOD });
+                let consume_shift = shift && !base.bytes().all(|c| c.is_ascii_lowercase());
+                let key = if consume_shift {
+                    shift = false;
+                    if command_layout {
+                        let both = translate(code, CMD_MOD | SHIFT_MOD);
+                        if both != base {
+                            both
+                        } else if base.bytes().any(|c| c.is_ascii_lowercase()) {
+                            base.to_ascii_uppercase()
+                        } else {
+                            translate(code, SHIFT_MOD)
+                        }
+                    } else {
+                        translate(code, SHIFT_MOD)
+                    }
+                } else {
+                    base
+                };
 
-            // Handle Dvorak+QWERTY / Russian / Armenian
-            if command || always_use_cmd_layout {
-                let chars_with_cmd = chars_for_modified_key(native_event.keyCode(), CMD_MOD);
-                let chars_with_both =
-                    chars_for_modified_key(native_event.keyCode(), CMD_MOD | SHIFT_MOD);
-
-                // We don't do this in the case that the shifted command key generates
-                // the same character as the unshifted command key (Norwegian, e.g.)
-                if chars_with_both != chars_with_cmd {
-                    chars_with_shift = chars_with_both;
-
-                // Handle edge-case where cmd-shift-s reports cmd-s instead of
-                // cmd-shift-s (Ukrainian, etc.)
-                } else if chars_with_cmd.to_ascii_uppercase() != chars_with_cmd {
-                    chars_with_shift = chars_with_cmd.to_ascii_uppercase();
+                if !control && !command && !function {
+                    key_char = Some(if !alt && !command_layout && !shift {
+                        key.clone()
+                    } else {
+                        let mods = if physical_shift { SHIFT_MOD } else { NO_MOD };
+                        translate(code, if alt { mods | OPTION_MOD } else { mods })
+                    });
                 }
-                chars_ignoring_modifiers = chars_with_cmd;
-            }
-
-            if !control && !command && !function {
-                let mut mods = NO_MOD;
-                if shift {
-                    mods |= SHIFT_MOD;
-                }
-                if alt {
-                    mods |= OPTION_MOD;
-                }
-
-                key_char = Some(chars_for_modified_key(native_event.keyCode(), mods));
-            }
-
-            if shift
-                && chars_ignoring_modifiers
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase())
-            {
-                chars_ignoring_modifiers
-            } else if shift {
-                shift = false;
-                chars_with_shift
-            } else {
-                chars_ignoring_modifiers
-            }
+                key
+            })
         }
     };
 
@@ -519,81 +570,110 @@ fn parse_keystroke(native_event: &NSEvent) -> Keystroke {
     }
 }
 
-fn always_use_command_layout() -> bool {
-    if chars_for_modified_key(0, NO_MOD).is_ascii() {
-        return false;
-    }
-
-    chars_for_modified_key(0, CMD_MOD).is_ascii()
-}
-
 const NO_MOD: u32 = 0;
 const CMD_MOD: u32 = 1;
 const SHIFT_MOD: u32 = 2;
 const OPTION_MOD: u32 = 8;
 
-fn chars_for_modified_key(code: CGKeyCode, modifiers: u32) -> String {
-    // Values from: https://github.com/phracker/MacOSX-SDKs/blob/master/MacOSX10.6.sdk/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/HIToolbox.framework/Versions/A/Headers/Events.h#L126
-    // shifted >> 8 for UCKeyTranslate
-    const CG_SPACE_KEY: u16 = 49;
-    // https://github.com/phracker/MacOSX-SDKs/blob/master/MacOSX10.6.sdk/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/CarbonCore.framework/Versions/A/Headers/UnicodeUtilities.h#L278
-    #[allow(non_upper_case_globals)]
-    const kUCKeyActionDown: u16 = 0;
-    #[allow(non_upper_case_globals)]
-    const kUCKeyTranslateNoDeadKeysMask: u32 = 0;
+struct KeyboardLayout {
+    _source: Retained<AnyObject>,
+    data: *const c_void,
+    keyboard_type: u32,
+    non_ascii_with_ascii_cmd: bool,
+}
 
-    let keyboard_type = unsafe { LMGetKbdType() as u32 };
-    const BUFFER_SIZE: usize = 4;
-    let mut dead_key_state = 0;
-    let mut buffer: [u16; BUFFER_SIZE] = [0; BUFFER_SIZE];
-    let mut buffer_size: usize = 0;
+thread_local! {
+    static CACHED_KEYBOARD_LAYOUT: RefCell<Option<Option<KeyboardLayout>>> =
+        const { RefCell::new(None) };
+}
 
-    let keyboard = unsafe { TISCopyCurrentKeyboardLayoutInputSource() };
-    if keyboard.is_null() {
-        return "".to_string();
+pub(crate) fn invalidate_keyboard_layout_cache() {
+    CACHED_KEYBOARD_LAYOUT.with(|cache| {
+        *cache.borrow_mut() = None;
+    });
+}
+
+impl KeyboardLayout {
+    fn with_current<R>(f: impl FnOnce(&Option<Self>) -> R) -> R {
+        CACHED_KEYBOARD_LAYOUT.with(|cache| {
+            let mut slot = cache.borrow_mut();
+            let layout = slot.get_or_insert_with(Self::load_current);
+            f(layout)
+        })
     }
-    let layout_data = unsafe {
-        TISGetInputSourceProperty(keyboard, kTISPropertyUnicodeKeyLayoutData as *const c_void)
-            as CFDataRef
-    };
-    if layout_data.is_null() {
+
+    fn load_current() -> Option<Self> {
         unsafe {
-            let _: () = msg_send![keyboard, release];
+            let source = Retained::from_raw(TISCopyCurrentKeyboardLayoutInputSource())?;
+            let data = TISGetInputSourceProperty(
+                Retained::as_ptr(&source).cast_mut(),
+                kTISPropertyUnicodeKeyLayoutData as *const c_void,
+            ) as CFDataRef;
+            if data.is_null() {
+                return None;
+            }
+            let mut layout = Self {
+                _source: source,
+                data: CFDataGetBytePtr(data).cast(),
+                keyboard_type: LMGetKbdType() as u32,
+                non_ascii_with_ascii_cmd: false,
+            };
+            layout.non_ascii_with_ascii_cmd =
+                !layout.translates_to_ascii(0, NO_MOD) && layout.translates_to_ascii(0, CMD_MOD);
+            Some(layout)
         }
-        return "".to_string();
     }
-    let keyboard_layout = unsafe { CFDataGetBytePtr(layout_data) };
 
-    unsafe {
-        UCKeyTranslate(
-            keyboard_layout as *const c_void,
-            code,
-            kUCKeyActionDown,
-            modifiers,
-            keyboard_type,
-            kUCKeyTranslateNoDeadKeysMask,
-            &mut dead_key_state,
-            BUFFER_SIZE,
-            &mut buffer_size as *mut usize,
-            &mut buffer as *mut u16,
-        );
-        if dead_key_state != 0 {
+    fn translate_utf16(&self, code: CGKeyCode, modifiers: u32, buffer: &mut [u16; 4]) -> usize {
+        const CG_SPACE_KEY: u16 = 49;
+        const KEY_ACTION_DOWN: u16 = 0;
+        const TRANSLATE_FLAGS: u32 = 0;
+
+        let mut dead_key_state = 0;
+        let mut buffer_size: usize = 0;
+
+        unsafe {
             UCKeyTranslate(
-                keyboard_layout as *const c_void,
-                CG_SPACE_KEY,
-                kUCKeyActionDown,
+                self.data,
+                code,
+                KEY_ACTION_DOWN,
                 modifiers,
-                keyboard_type,
-                kUCKeyTranslateNoDeadKeysMask,
+                self.keyboard_type,
+                TRANSLATE_FLAGS,
                 &mut dead_key_state,
-                BUFFER_SIZE,
+                buffer.len(),
                 &mut buffer_size as *mut usize,
-                &mut buffer as *mut u16,
+                buffer.as_mut_ptr(),
             );
+            if dead_key_state != 0 {
+                UCKeyTranslate(
+                    self.data,
+                    CG_SPACE_KEY,
+                    KEY_ACTION_DOWN,
+                    modifiers,
+                    self.keyboard_type,
+                    TRANSLATE_FLAGS,
+                    &mut dead_key_state,
+                    buffer.len(),
+                    &mut buffer_size as *mut usize,
+                    buffer.as_mut_ptr(),
+                );
+            }
         }
-        let _: () = msg_send![keyboard, release];
+        buffer_size
     }
-    String::from_utf16(&buffer[..buffer_size]).unwrap_or_default()
+
+    fn translates_to_ascii(&self, code: CGKeyCode, modifiers: u32) -> bool {
+        let mut buffer = [0u16; 4];
+        let len = self.translate_utf16(code, modifiers, &mut buffer);
+        buffer[..len].iter().all(|&unit| unit < 0x80)
+    }
+
+    fn translate(&self, code: CGKeyCode, modifiers: u32) -> String {
+        let mut buffer = [0u16; 4];
+        let len = self.translate_utf16(code, modifiers, &mut buffer);
+        String::from_utf16(&buffer[..len]).unwrap_or_default()
+    }
 }
 
 #[cfg(test)]
@@ -601,6 +681,25 @@ mod tests {
     use super::*;
     use objc2::{class, rc::autoreleasepool};
     use objc2_foundation::{NSPoint, NSSize};
+
+    #[test]
+    fn menu_keys_borrow_named_codes_and_dynamic_text() {
+        for (key, code) in [
+            ("space", SPACE_KEY),
+            ("delete", DELETE_KEY_EQUIVALENT),
+            ("backspace", BACKSPACE_KEY_EQUIVALENT),
+            ("up", NSUpArrowFunctionKey),
+            ("f1", NSF1FunctionKey),
+            ("f35", NSF35FunctionKey),
+        ] {
+            assert_eq!(
+                key_to_menu_equivalent(key).chars().collect::<Vec<_>>(),
+                [char::from_u32(code).unwrap()]
+            );
+        }
+        let text = String::from("ö");
+        assert_eq!(key_to_menu_equivalent(&text).as_ptr(), text.as_ptr());
+    }
 
     const SCROLL_EVENT_UNIT_PIXEL: u32 = 0;
 

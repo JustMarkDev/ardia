@@ -503,11 +503,13 @@ impl AppCoordinator {
         self.carry_site_while(
             binding,
             site,
-            to,
+            site_data::CarryRoute {
+                to,
+                cause: site_data::CarryCause::Sync,
+            },
             origin,
             Some(still),
             priority,
-            site_data::CarryCause::Sync,
         )
     }
 

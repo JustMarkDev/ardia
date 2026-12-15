@@ -173,15 +173,8 @@ impl TabGroup {
             && json::string_list(fields.get("tabIds"))
     }
 
-    pub fn info(&self) -> ClosedGroupInfo {
-        ClosedGroupInfo {
-            id: self.id.clone(),
-            name: self.name.clone(),
-            icon: self.icon.clone(),
-            color: self.color,
-            pinned: self.pinned,
-            extra: Fields::new(),
-        }
+    pub fn dissolves_when_alone(&self) -> bool {
+        self.auto_ungroup && self.pinned_opener_id.is_none() && !self.pinned
     }
 }
 
@@ -202,6 +195,12 @@ pub struct ClosedGroupInfo {
         deserialize_with = "json::true_flag"
     )]
     pub pinned: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "json::is_false",
+        deserialize_with = "json::true_flag"
+    )]
+    pub auto_ungroup: bool,
     #[serde(flatten)]
     pub extra: Fields,
 }
@@ -682,14 +681,9 @@ pub fn leave_groups_keeping(
             .filter(|t| !gone.contains(*t))
             .cloned()
             .collect();
-        let floor = if group.auto_ungroup && group.pinned_opener_id.is_none() {
-            1
-        } else {
-            0
-        };
         if tab_ids.len() == group.tab_ids.len() {
             next.insert(id.clone(), Arc::clone(group));
-        } else if tab_ids.len() > floor {
+        } else if tab_ids.len() > usize::from(group.dissolves_when_alone()) {
             let mut kept = (**group).clone();
             kept.tab_ids = tab_ids;
             next.insert(id.clone(), Arc::new(kept));

@@ -24,8 +24,8 @@ import Testing
     #expect(PageMenuLayout.tileColumns(available: width, captions: PageMenuTile.allCases.map(\.title), fontScale: scale) == expected)
   }
 
-  @Test func plainPageShowsBlockersAndSiteSettings() {
-    #expect(PageMenuLayout.groups(for: facts()) == [[.contentBlockers(isOn: true, blocked: 0), .siteSettings]])
+  @Test func plainPageShowsSiteSettings() {
+    #expect(PageMenuLayout.groups(for: facts()) == [[.siteSettings]])
   }
 
   @Test func oneDeviceSendsDirectlyAndSeveralOfferAMenu() {
@@ -131,10 +131,79 @@ import Testing
   @Test func openInAppPrecedesDefaultBrowserWhenThePageHasAnApp() {
     #expect(!PageMenuLayout.groups(for: facts()).flatMap(\.self).contains(.openInApp))
     let groups = PageMenuLayout.groups(for: facts { $0.hasApp = true; $0.offersDefaultBrowser = true })
-    #expect(groups == [[.contentBlockers(isOn: true, blocked: 0), .openInApp, .openInDefaultBrowser, .siteSettings]])
+    #expect(groups == [[.openInApp, .openInDefaultBrowser, .siteSettings]])
     #expect(PageMenuLayout.groups(for: facts { $0.hasApp = true; $0.isPrivate = true }).flatMap(\.self).contains(.openInApp))
     #expect(!PageMenuLayout.groups(for: facts { $0.hasApp = true; $0.isWebPage = false }).flatMap(\.self).contains(.openInApp))
     #expect(PageMenuLayout.closesMenu(.openInApp))
+  }
+
+  @Test func hideDistractingItemsShowsOnlyWhenThePageCanHideItems() {
+    #expect(!PageMenuLayout.groups(for: facts()).flatMap(\.self).contains(.hideDistractingItems))
+    let rows = PageMenuLayout.groups(for: facts { $0.canHideItems = true }).flatMap(\.self)
+    #expect(rows == [.hideDistractingItems, .siteSettings])
+    #expect(PageMenuRow.hideDistractingItems.title == "Hide Distracting Items")
+    #expect(PageMenuLayout.groups(for: facts { $0.canHideItems = true; $0.isPrivate = true }).flatMap(\.self).contains(.hideDistractingItems))
+    #expect(PageMenuLayout.groups(for: facts { $0.canHideItems = true; $0.isWebPage = false }).isEmpty)
+  }
+
+  @Test func hideDistractingItemsSitsBesideShowHiddenItemsInEveryLayout() {
+    let rows = PageMenuLayout.groups(for: facts { $0.canHideItems = true; $0.hiddenItemCount = 2 }).flatMap(\.self)
+    #expect(rows == [.hideDistractingItems, .showHiddenItems(count: 2), .siteSettings])
+  }
+
+  @Test func hideDistractingItemsStartsAfterTheMenuCloses() {
+    #expect(PageMenuLayout.closesMenu(.hideDistractingItems))
+    #expect(PageMenuLayout.runsAfterDismissal(.hideDistractingItems))
+  }
+
+  @Test func showHiddenItemsAppearsWithItsCountOnlyWhenSomethingIsHidden() {
+    #expect(!PageMenuLayout.groups(for: facts { $0.canHideItems = true }).flatMap(\.self).contains(.showHiddenItems(count: 0)))
+    let rows = PageMenuLayout.groups(for: facts { $0.canHideItems = true; $0.hiddenItemCount = 3 }).flatMap(\.self)
+    #expect(rows == [.hideDistractingItems, .showHiddenItems(count: 3), .siteSettings])
+    #expect(PageMenuRow.showHiddenItems(count: 3).title == "Show Hidden Items (3)")
+    #expect(PageMenuLayout.closesMenu(.showHiddenItems))
+    #expect(!PageMenuLayout.runsAfterDismissal(.showHiddenItems))
+  }
+
+  @Test func readingListRowFollowsWhetherThePageIsSaved() {
+    #expect(!PageMenuLayout.groups(for: facts()).flatMap(\.self).contains(.readingList(isSaved: false)))
+    let add = PageMenuLayout.groups(for: facts { $0.readingList = .offered(isSaved: false) }).flatMap(\.self)
+    #expect(add == [.readingList(isSaved: false), .siteSettings])
+    #expect(PageMenuRow.readingList(isSaved: false).title == "Add to Reading List")
+    let remove = PageMenuLayout.groups(for: facts { $0.readingList = .offered(isSaved: true) }).flatMap(\.self)
+    #expect(remove.contains(.readingList(isSaved: true)))
+    #expect(PageMenuRow.readingList(isSaved: true).title == "Remove from Reading List")
+  }
+
+  @Test func privateAndStartPagesNeverOfferTheReadingList() {
+    #expect(!PageMenuLayout.groups(for: facts { $0.readingList = .offered(isSaved: false); $0.isPrivate = true }).flatMap(\.self).contains(.readingList(isSaved: false)))
+    #expect(PageMenuLayout.groups(for: facts { $0.readingList = .offered(isSaved: false); $0.isWebPage = false }).isEmpty)
+  }
+
+  @Test func readingListKeepsTheMenuOpenWithInlineFeedback() {
+    #expect(!PageMenuLayout.closesMenu(.toggleReadingList))
+    #expect(PageMenuLayout.readingListFeedback(wasSaved: false) == "Saved to Reading List")
+    #expect(PageMenuLayout.readingListFeedback(wasSaved: true) == "Removed from Reading List")
+    #expect(PageMenuLayout.isSavedForLater(facts { $0.readingList = .offered(isSaved: true) }))
+    #expect(!PageMenuLayout.isSavedForLater(facts { $0.readingList = .notOffered }))
+  }
+
+  @Test func demoSourceTogglesTheReadingListAndClearsHiddenItems() {
+    let source = DemoPageMenuSource(facts: facts { $0.readingList = .offered(isSaved: false); $0.hiddenItemCount = 2 })
+    source.perform(.toggleReadingList)
+    #expect(source.facts.map(PageMenuLayout.isSavedForLater) == true)
+    source.perform(.showHiddenItems)
+    #expect(source.facts?.hiddenItemCount == 0)
+  }
+
+  @Test func everythingOrdersTheNewRowsBeforeSiteSettings() {
+    let rows = PageMenuLayout.groups(for: facts {
+      $0.readingList = .offered(isSaved: false)
+      $0.translateOffered = true
+      $0.canHideItems = true
+      $0.hiddenItemCount = 1
+    }).flatMap(\.self)
+    #expect(rows == [.readingList(isSaved: false), .translate(language: nil), .hideDistractingItems, .showHiddenItems(count: 1), .siteSettings])
   }
 
   @Test func nightShadeKeepsTheMenuOpen() {

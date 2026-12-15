@@ -66,6 +66,7 @@ chromium chromium-helium-search-assets-off.patch
 chromium chromium-helium-bangs-off.patch
 chromium chromium-helium-web-push-off.patch
 chromium chromium-helium-translate-providers-off.patch
+chromium chromium-spellcheck-dictionary-downloads.patch linux,win
 chromium chromium-helium-rlz-for-cdm-storage-id.patch
 chromium chromium-helium-ntp-third-party.patch
 chromium chromium-helium-context-menu-cast.patch

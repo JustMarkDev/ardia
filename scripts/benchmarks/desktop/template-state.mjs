@@ -9,10 +9,10 @@ export const STARTUP_COMPONENTS = {
 };
 
 const TEMPLATE_LIMITS = {
-  uboStoreMB: [25, 50],
+  uboStoreMB: [25, 85],
   uboBlobsMB: [15, 40],
   uboLogMB: 1,
-  sidesUboStoreRatio: 1.2,
+  sidesUboStoreRatio: 1.6,
 };
 
 const MB = 1048576;

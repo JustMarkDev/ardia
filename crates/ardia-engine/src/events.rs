@@ -46,6 +46,9 @@ pub enum EngineEvent {
         tab: Option<EngineTabId>,
         prompt: ExtensionInstallPrompt,
     },
+    ExtensionInstallDismissed {
+        request_id: String,
+    },
     ExtensionInstallFailed {
         tab: Option<EngineTabId>,
         message: String,
@@ -560,6 +563,7 @@ impl EngineEvent {
             PermissionRequested { .. }
                 | PermissionDismissed { .. }
                 | ExtensionInstallPrompt { .. }
+                | ExtensionInstallDismissed { .. }
                 | ExternalAppRequest { .. }
                 | DeviceChooser { .. }
                 | CastDialog { .. }
@@ -683,11 +687,7 @@ impl OpenPrompts {
 
     fn evict_over_bytes(&mut self) {
         while self.bytes > OPEN_PROMPT_BYTES {
-            let Some(oldest) = self
-                .open
-                .iter()
-                .position(|(open, _, _, _)| open.evictable())
-            else {
+            let Some(oldest) = self.open.iter().position(|e| e.0.evictable()) else {
                 break;
             };
             self.remove(oldest);
@@ -716,13 +716,16 @@ impl OpenPrompts {
         use EngineEvent::*;
         match event {
             PermissionDismissed { request_id } => {
-                self.settle(&PromptKey::Permission(request_id.clone()));
+                drop(self.settle(&PromptKey::Permission(request_id.clone())))
+            }
+            ExtensionInstallDismissed { request_id } => {
+                drop(self.settle(&PromptKey::ExtensionInstall(request_id.clone())))
             }
             DeviceChooser { chooser, .. } if !chooser.open => {
-                self.settle(&PromptKey::DeviceChooser(chooser.id));
+                drop(self.settle(&PromptKey::DeviceChooser(chooser.id)))
             }
             CastDialog { dialog, .. } if !dialog.open => {
-                self.settle(&PromptKey::CastDialog(dialog.id));
+                drop(self.settle(&PromptKey::CastDialog(dialog.id)))
             }
             DocumentCommitted { tab } => self.retain(|open| {
                 !(open.tab() == Some(*tab) && matches!(open, ExternalAppRequest { .. }))
@@ -745,14 +748,8 @@ impl OpenPrompts {
                     }
                     self.settle(&key);
                     if self.open.len() >= OPEN_PROMPT_LIMIT {
-                        match self
-                            .open
-                            .iter()
-                            .position(|(open, _, _, _)| open.evictable())
-                        {
-                            Some(oldest) => {
-                                self.remove(oldest);
-                            }
+                        match self.open.iter().position(|e| e.0.evictable()) {
+                            Some(oldest) => drop(self.remove(oldest)),
                             None if key != PromptKey::Terminate => {
                                 log::warn!(
                                     "the open prompt ledger is full of unanswered confirmations; {key:?} isn't held for a resync"

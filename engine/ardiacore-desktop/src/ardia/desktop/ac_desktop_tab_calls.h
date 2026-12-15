@@ -33,6 +33,7 @@ struct DesktopTabCallHooks {
   DesktopTabPlatformOp execute_javascript;
   DesktopTabPlatformOp set_frozen;
   DesktopTabPlatformOp discard;
+  DesktopTabPlatformOp media_command;
   DesktopTabPlatformOp native_view;
   DesktopTabPlatformOp execute_extension_action;
   DesktopTabPlatformOp action_states;
@@ -63,6 +64,17 @@ void EvaluateDesktopTabScript(content::WebContents* contents,
                               const DesktopScriptEvaluator& evaluator,
                               bool require_live_frame = true);
 bool WakeDesktopTabIfSleeping(content::WebContents* contents);
+bool TryHandleDesktopMediaCommand(content::WebContents* contents,
+                                  std::string_view action,
+                                  std::optional<double> seconds);
+bool HasLiveDesktopFrame(content::WebContents* contents,
+                         const base::DictValue& args);
+void RunDesktopMediaCommand(content::WebContents* contents,
+                            std::string_view action,
+                            std::optional<double> seconds);
+void TrackDesktopAutofillFocus(content::WebContents* contents);
+bool ShowDesktopAutofillSuggestions(content::WebContents* contents,
+                                    bool passwords);
 
 }
 

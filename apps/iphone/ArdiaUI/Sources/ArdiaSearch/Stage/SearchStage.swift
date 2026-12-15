@@ -16,6 +16,8 @@ struct SearchStage: View {
   let model: AppModel
   let session: SearchSession
   let rider: KeyboardRider
+  let commandBar: Bool
+  @Environment(\.screenSpace) private var screenSpace
 
   @State private var query: SearchQuery
   @State private var phase = MorphPhase.anchored
@@ -37,10 +39,11 @@ struct SearchStage: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.colorScheme) private var scheme
 
-  init(model: AppModel, session: SearchSession, rider: KeyboardRider) {
+  init(model: AppModel, session: SearchSession, rider: KeyboardRider, commandBar: Bool = false) {
     self.model = model
     self.session = session
     self.rider = rider
+    self.commandBar = commandBar
     let page = session.anchor == .address ? model.selectedTab.flatMap { tab in
       tab.hasPage ? SearchContext.CurrentPage(url: tab.url, title: tab.title, tabID: tab.id) : nil
     } : nil
@@ -64,21 +67,17 @@ struct SearchStage: View {
       ZStack(alignment: .bottom) {
         backdrop
         GlassEffectContainer(spacing: GlassTokens.barMergeSpacing) {
-          let field = SearchGeometry.fieldFrame(container: proxy.size, height: fieldHeight, bottomInset: 0)
+          let bar = commandBarPlacement(container: proxy)
+          let field = bar.map { CGRect(x: $0.left, y: $0.top, width: $0.width, height: fieldHeight) }
+            ?? SearchGeometry.fieldFrame(container: proxy.size, height: fieldHeight, bottomInset: 0)
           ZStack(alignment: .topLeading) {
-            SearchCompanion(
-              query: query,
-              allowsPins: phase != .anchored,
-              menusLive: phase == .open && companionShown,
-              width: proxy.size.width,
-              fontScale: fontScale,
-              rowActions: rowActions,
-              pinActions: SearchPinActions(open: openPin, copyLink: copy, share: share),
-              close: { close(fromDrag: false) }
-            )
-              .opacity(companionShown ? companionOpacity(height: proxy.size.height) : 0)
-              .padding(.top, proxy.safeAreaInsets.top)
-              .frame(width: proxy.size.width, height: max(field.minY - SearchGeometry.fieldKeyboardGap, 0))
+            if let bar {
+              commandPanel(bar, field: field, height: proxy.size.height)
+            } else {
+              companion(width: proxy.size.width, height: proxy.size.height, opensDownward: false)
+                .padding(.top, proxy.safeAreaInsets.top)
+                .frame(width: proxy.size.width, height: max(field.minY - SearchGeometry.fieldKeyboardGap, 0))
+            }
             fieldBar(height: proxy.size.height)
               .modifier(MorphFrame(from: SearchGeometry.leadFrame(anchor: anchorFrame, field: field), to: field, progress: morph))
           }
@@ -111,7 +110,48 @@ struct SearchStage: View {
       query.update(text)
       if query.context.currentPage != nil { selectAllToken += 1 }
     }
+    .onChange(of: query.scope) { was, now in
+      if was == nil, now != nil { model.haptics.play(.selection) }
+    }
     .task { await query.start() }
+  }
+
+  private func commandBarPlacement(container proxy: GeometryProxy) -> DuoMetrics.CommandBarPlacement? {
+    guard commandBar else { return nil }
+    let insets = EdgeInsets(top: screenSpace.safeInsets.top, leading: proxy.safeAreaInsets.leading, bottom: 0, trailing: proxy.safeAreaInsets.trailing)
+    return DuoMetrics.commandBarPlacement(width: proxy.size.width, insets: insets, keyboardTop: proxy.size.height, stageTop: proxy.frame(in: .global).minY)
+  }
+
+  private func companion(width: CGFloat, height: CGFloat, opensDownward: Bool) -> some View {
+    SearchCompanion(
+      query: query,
+      allowsPins: phase != .anchored,
+      menusLive: phase == .open && companionShown,
+      width: width,
+      fontScale: fontScale,
+      opensDownward: opensDownward,
+      rowActions: rowActions,
+      pinActions: SearchPinActions(open: openPin, copyLink: copy, share: share),
+      close: { close(fromDrag: false) }
+    )
+    .opacity(companionShown ? companionOpacity(height: height) : 0)
+  }
+
+  private func commandPanel(_ bar: DuoMetrics.CommandBarPlacement, field: CGRect, height: CGFloat) -> some View {
+    let rise = DuoMetrics.commandBarRise(companionShown ? 1 : 0, reduceMotion: reduceMotion)
+    let panel = RoundedRectangle(cornerRadius: Radius.panel, style: .continuous)
+    let below = max(bar.maxHeight - field.height - SearchGeometry.fieldKeyboardGap, 0)
+    return companion(width: bar.width, height: height, opensDownward: true)
+      .frame(width: bar.width, height: below)
+      .padding(.top, field.height + SearchGeometry.fieldKeyboardGap)
+      .background {
+        panel.fill(Material.searchBackdrop(clarity: searchClarity))
+      }
+      .clipShape(panel)
+      .scaleEffect(rise.scale, anchor: .top)
+      .opacity(rise.opacity)
+      .frame(width: bar.width, height: bar.maxHeight, alignment: .top)
+      .position(x: bar.left + bar.width / 2, y: bar.top + bar.maxHeight / 2)
   }
 
   private var backdrop: some View {
@@ -209,12 +249,22 @@ struct SearchStage: View {
   private var fieldControls: SearchFieldControls {
     SearchFieldControls(
       field: SearchFieldActions(
-        change: { text, deletion in query.update(text, isDeletion: deletion) },
+        change: { text, edit in query.update(text, isDeletion: edit == .deleted, isPaste: edit == .pasted) },
         submit: { apply(query.commitTyped()) },
         escape: { close(fromDrag: false) },
-        arrow: { up in query.moveHighlight(up: up) },
+        arrow: { up in query.moveHighlight(up: up, rowsBelowField: commandBar) },
         accept: { query.acceptCompletion() },
-        dismissCompletion: { query.dismissCompletion() }
+        dismissCompletion: { query.dismissCompletion() },
+        acceptScope: {
+          guard query.acceptOfferedScope() else { return false }
+          wantsFocus = true
+          return true
+        },
+        leaveScope: {
+          guard query.leaveScope() else { return false }
+          wantsFocus = true
+          return true
+        }
       ),
       clear: {
         query.update("", isDeletion: true)
@@ -393,9 +443,11 @@ struct SearchStage: View {
     }
   }
 
-  private func openPin(_ url: String) {
-    guard let validated = try? model.core.validateExternalUrl(url, source: .sync) else { return apply(.refused) }
-    apply(.open(validated, incognito: false))
+  private func openPin(_ link: PinnedLink) {
+    if model.pinnedTab(for: link) == nil {
+      guard let validated = try? model.core.validateExternalUrl(link.url, source: .sync), validated.kind == .web else { return apply(.refused) }
+    }
+    depart { _ = model.openPinned(link) }
   }
 
   private func copy(_ value: String) {

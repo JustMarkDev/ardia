@@ -7,7 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -43,6 +42,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
+import com.ardia.design.Corners
 
 object Bar {
     val height = 64.dp
@@ -157,7 +157,7 @@ fun Favicon(iconUrl: String?, pageUrl: String?, size: Dp = 16.dp, live: ImageBit
     }
     val shown = live ?: image
     if (shown != null) {
-        Image(bitmap = shown, contentDescription = null, modifier = Modifier.size(size).clip(RoundedCornerShape(size / 5)))
+        Image(bitmap = shown, contentDescription = null, modifier = Modifier.size(size).clip(Corners.of(size / 5)))
     } else {
         Monogram(pageUrl, size)
     }

@@ -65,6 +65,11 @@ public enum LibraryDemo {
       BookmarkNode(id: "bm-6", parentId: "folder-reading", title: sites[1].1, url: sites[1].0, host: host(sites[1].0)),
       BookmarkNode(id: "bm-7", parentId: "folder-reading", title: sites[9].1, url: sites[9].0, host: host(sites[9].0)),
     ]
+    let readingList = [6, 1, 9, 3].enumerated().map { order, index in
+      ReadingListEntry(
+        url: sites[index].0, title: sites[index].1, host: host(sites[index].0), addedAt: now.addingTimeInterval(-Double(order + 1) * 5 * hour),
+        readAt: order == 3 ? now.addingTimeInterval(-hour) : nil)
+    }
     let downloads = [
       DownloadItem(id: "dl-0", fileName: "Ardia-Design-Review.pdf", mimeType: "application/pdf", expectedBytes: 8_400_000, receivedBytes: 5_100_000, state: .running, startedAt: now.addingTimeInterval(-40)),
       DownloadItem(id: "dl-1", fileName: "holiday-photos.zip", expectedBytes: 240_000_000, receivedBytes: 12_000_000, state: .failed, failure: "Network connection lost", startedAt: now.addingTimeInterval(-hour)),
@@ -86,6 +91,7 @@ public enum LibraryDemo {
       archived: archived,
       visits: visits,
       bookmarks: bookmarks,
+      readingList: readingList,
       downloads: downloads,
       spaces: syncOff ? SpacesState(sync: .off) : SpacesState(sync: .on(attention: nil), pages: pages, currentId: "home")
     )

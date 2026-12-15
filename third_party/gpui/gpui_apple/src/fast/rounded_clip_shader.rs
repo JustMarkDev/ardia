@@ -4,11 +4,6 @@
 pub fn source(source: &str) -> String {
     let mut source = source.to_owned();
     for name in [
-        "quad_fragment",
-        "shadow_fragment",
-        "underline_fragment",
-        "monochrome_sprite_fragment",
-        "polychrome_sprite_fragment",
         "path_tile_fragment",
         "surface_fragment",
         "native_view_fragment",
@@ -34,7 +29,7 @@ pub fn source(source: &str) -> String {
         let body = &source[body_start + 1..body_end];
         let body = mask_returns(body);
         source.replace_range(body_start + 1..body_end, &body);
-        source.insert_str(signature_end, ", constant FastRoundedClip *fast_clip_shapes [[buffer(28)]], constant uint &fast_clip_enabled [[buffer(29)]]");
+        source.insert_str(signature_end, ", constant FastRoundedClip *fast_clip_shapes [[buffer(28), function_constant(HAS_ROUNDED_CLIPS)]], constant uint &fast_clip_enabled [[buffer(29), function_constant(HAS_ROUNDED_CLIPS)]]");
     }
     let helper = r#"
 struct FastRoundedClip {
@@ -91,7 +86,7 @@ fn mask_returns(body: &str) -> String {
                 .find(';')
                 .expect("fragment return semicolon");
         result.push_str(&remaining[..start]);
-        result.push_str(&format!("return fast_rounded_clip_color({}, input.position.xy, fast_clip_shapes, fast_clip_enabled, false);", &remaining[start + 7..end]));
+        result.push_str(&format!("{{ float4 value = {}; if (HAS_ROUNDED_CLIPS) value = fast_rounded_clip_color(value, input.position.xy, fast_clip_shapes, fast_clip_enabled, false); return value; }}", &remaining[start + 7..end]));
         remaining = &remaining[end + 1..];
     }
     result.push_str(remaining);

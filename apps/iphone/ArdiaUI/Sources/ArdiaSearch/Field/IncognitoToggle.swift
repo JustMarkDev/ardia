@@ -15,7 +15,7 @@ struct IncognitoToggle: View {
       if isOn, showsWord {
         Text("Incognito")
           .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255).opacity(0.55))
+          .foregroundStyle(IncognitoColors.toggleWord.color)
           .lineLimit(1)
           .fixedSize()
           .onTapGesture(perform: flip)
@@ -28,7 +28,7 @@ struct IncognitoToggle: View {
           .frame(width: HitTarget.minimum, height: HitTarget.minimum)
           .contentShape(.rect)
       }
-      .buttonStyle(.plain)
+      .buttonStyle(.ardiaGlyphOnGlass)
       .accessibilityLabel("Incognito")
       .accessibilityValue(isOn ? "On" : "Off")
       .accessibilityAddTraits(.isToggle)

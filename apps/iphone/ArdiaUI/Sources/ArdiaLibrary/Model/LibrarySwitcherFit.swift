@@ -1,3 +1,4 @@
+import ArdiaShell
 import Foundation
 
 nonisolated public enum LibrarySwitcherFit {
@@ -21,6 +22,8 @@ nonisolated public enum LibrarySwitcherFit {
   public static let toolbarEdges: Double = 32
   public static let toolbarTrailing: Double = 128
   public static let toolbarGap: Double = 16
+
+  public static var segmentCount: Int { LibrarySection.allCases.count }
 
   public static func nameScale(_ fontScale: Double) -> Double {
     min(max(fontScale, 1), nameScaleCap)

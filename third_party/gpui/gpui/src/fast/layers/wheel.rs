@@ -29,7 +29,7 @@
 //! Nor does a container's own listener notify for a wheel that cannot move
 //! its content.
 
-use collections::FxHashMap;
+use smallvec::SmallVec;
 
 use crate::fast::layers::COMPILED;
 use crate::{App, EntityId, PlatformInput, Window};
@@ -40,8 +40,7 @@ pub(crate) struct WheelDispatch(Option<Before>);
 
 struct Before {
     changes: u64,
-    notifies: FxHashMap<EntityId, u64>,
-    scroll_notifies: FxHashMap<EntityId, u64>,
+    counts: SmallVec<[(EntityId, u64, u64); 4]>,
 }
 
 /// Notes where the counts stand as `event` begins to be dispatched, if it is
@@ -53,8 +52,36 @@ pub(crate) fn begin_dispatch(window: &mut Window, cx: &App, event: &PlatformInpu
         && !window.fast_layers.layers.is_empty())
     .then(|| Before {
         changes: crate::fast::dependencies::change_count(cx),
-        notifies: crate::fast::layers::invalidate::watched_notifies(),
-        scroll_notifies: window.fast_layers.scrolls.scroll_notifies.clone(),
+        counts: {
+            let layers = &window.fast_layers;
+            let scrolls = &layers.scrolls.scroll_notifies;
+            let mut counts = SmallVec::<[(EntityId, u64, u64); 4]>::new();
+            for layer in layers.layers.values() {
+                let Some(view) = layer
+                    .input
+                    .owner
+                    .as_ref()
+                    .and_then(crate::fast::splice::view_entity)
+                else {
+                    continue;
+                };
+                if counts.iter().any(|&(id, _, _)| id == view) {
+                    continue;
+                }
+                if layer.policy.owner_notifies_since(view).is_none() {
+                    counts = crate::fast::layers::invalidate::watched_notifies()
+                        .into_iter()
+                        .map(|(view, notified)| {
+                            (view, notified, scrolls.get(&view).copied().unwrap_or(0))
+                        })
+                        .collect();
+                    break;
+                }
+                let notified = crate::fast::layers::invalidate::OwnerWatch::new(view).notifies();
+                counts.push((view, notified, scrolls.get(&view).copied().unwrap_or(0)));
+            }
+            counts
+        },
     });
     window.fast_layers.wheel = WheelDispatch(before);
 }
@@ -70,16 +97,18 @@ pub(crate) fn end_dispatch(window: &mut Window, cx: &App) {
         return;
     }
     let scroll_notifies = &mut window.fast_layers.scrolls.scroll_notifies;
-    for (view, notifies) in crate::fast::layers::invalidate::watched_notifies() {
-        let Some(notified_before) = before.notifies.get(&view) else {
+    for (view, notified_before, scrolled_before) in before.counts {
+        let Some(scrolls) = scroll_notifies.get_mut(&view) else {
             continue;
         };
-        let scrolled_before = before.scroll_notifies.get(&view).copied().unwrap_or(0);
-        let scrolls = scroll_notifies.get(&view).copied().unwrap_or(0);
+        if *scrolls <= scrolled_before {
+            continue;
+        }
+        let notifies = crate::fast::layers::invalidate::OwnerWatch::new(view).notifies();
         let scrolled = scrolls.saturating_sub(scrolled_before);
-        let notified = notifies.saturating_sub(*notified_before);
+        let notified = notifies.saturating_sub(notified_before);
         if scrolled > 0 && notified > scrolled {
-            scroll_notifies.insert(view, scrolls + notified - scrolled);
+            *scrolls += notified - scrolled;
         }
     }
 }

@@ -14,8 +14,7 @@ use ardia_theme::{
     DockFill, DockGlyph, DockRing, DockSelection, IconTheme, SelectionStyle, dock_selection,
 };
 use gpui::{
-    AnyElement, FontWeight, Hsla, IntoElement, MouseButton, ParentElement, SharedString, Styled,
-    div, prelude::*,
+    AnyElement, FontWeight, Hsla, IntoElement, MouseButton, ParentElement, Styled, div, prelude::*,
 };
 
 use ardia_state::settings::{MinimalismPinnedIcons, SelectedTopApp};
@@ -35,7 +34,7 @@ use crate::sidebar::folders::{self, TileCell};
 use crate::sidebar::hover_card;
 use crate::sidebar::pinned_split::{self, SplitSeat, seat_rounded};
 use crate::sidebar::row_look;
-use crate::sidebar::tab_row::{drag_payload, row_id};
+use crate::sidebar::tab_row::{drag_payload, row_id, row_key};
 use crate::window::chrome::{Chrome, TabDrag};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1219,7 +1218,7 @@ fn folder_tile(
     let hover_redraw = crate::window::panes::redraw_part();
     let hover_window = key.clone();
     folder_face(
-        SharedString::from(format!("folder-tile:{}", folder.id)).into(),
+        row_id("folder-tile", &folder.id),
         width,
         c.look,
         TileStyle::of(c),
@@ -1364,7 +1363,7 @@ pub fn folder_rings(
 fn folder_drop_ring(c: &Chrome, head: &TabId, shown: f32) -> AnyElement {
     let tokens = row_look::tokens_of(c);
     div()
-        .id(gpui::SharedString::from(format!("folder-drop-ring:{head}")))
+        .id(row_id("folder-drop-ring", head.as_str()))
         .debug_selector(|| "folder-drop-ring".into())
         .absolute()
         .left(px(-FOLDER_RING_OUTSET))
@@ -1592,14 +1591,16 @@ pub fn pinned_grid(
             ^ glass_group.rotate_left(13)
             ^ scale.bits().rotate_left(23)
             ^ seat_bits.rotate_left(31);
-        let cell_owned = (*cell).clone();
-        let drops_owned = drops.clone();
-        let tile_key = SharedString::from(format!("tile:{}", cell_owned.key()));
+        let (cell_owned, drops_owned) = ((*cell).clone(), drops.clone());
+        let tile_key = match cell {
+            TileCell::Tab(t) => row_key("tile", t.id.as_str()),
+            TileCell::Folder { folder, .. } => row_key("tile:folder", &folder.id),
+        };
         let element = div()
             .flex_none()
             .w(px(width))
             .h(px(sidebar::pinned_tile_height()))
-            .child(crate::window::parts::tab_keyed_part(
+            .child(crate::window::parts::sidebar_part(
                 c,
                 tile_key,
                 tile_deps,

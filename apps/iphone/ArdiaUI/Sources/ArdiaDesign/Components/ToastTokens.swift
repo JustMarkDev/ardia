@@ -24,7 +24,6 @@ nonisolated public enum ToastTokens {
   public static let dismissProjection: CGFloat = 40
   public static let projectionFactor: CGFloat = 0.499
   public static let upwardResistance: CGFloat = 0.25
-  public static let textCrossfade = 0.15
 
   public static let plate = SchemeColor(light: RGBA(.white, alpha: 0.97), dark: RGBA(red: 38, green: 38, blue: 40, alpha: 0.97))
   public static let border = SchemeColor(light: RGBA(.black, alpha: 0.1), dark: RGBA(.white, alpha: 0.1))

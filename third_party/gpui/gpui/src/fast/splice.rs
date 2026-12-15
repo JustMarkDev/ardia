@@ -72,41 +72,32 @@ impl<V: View> ViewElement<V> {
 /// What it takes to build a view again on its own, where it was drawn.
 pub(crate) struct Rebuild {
     view: AnyView,
-    /// The layout key its element was requested under, which its own key,
-    /// and the keys of its nodes, are derived from.
     parent_layout_key: u64,
     text_style_stack: TextStyleStack,
     element_offset: Point<Pixels>,
     rem_size: Pixels,
-    /// The style it is laid out at, when it is a cached view.
-    cached_style: Option<StyleRefinement>,
+    cached_style: Option<Box<StyleRefinement>>,
+    image_cache_stack: SmallVec<[crate::AnyImageCache; 1]>,
 }
 
 impl Rebuild {
-    /// The layout key the view's element was requested under.
     pub(crate) fn parent_layout_key(&self) -> u64 {
         self.parent_layout_key
     }
 
-    /// Whether the view is a cached view.
     pub(crate) fn is_cached(&self) -> bool {
         self.cached_style.is_some()
     }
 }
 
 impl Window {
-    /// How the view whose [`RebuildHandle`] is `handle` can be built again on
-    /// its own, from here, if it can: its element was requested under
-    /// `parent_layout_key`, and nothing it inherits is out of reach.
+    #[allow(clippy::borrowed_box)]
     pub(crate) fn rebuild_here(
         &self,
         handle: &RebuildHandle,
-        cached_style: Option<&StyleRefinement>,
+        cached_style: Option<&Box<StyleRefinement>>,
         parent_layout_key: Option<u64>,
     ) -> Option<Rebuild> {
-        if !self.image_cache_stack.is_empty() {
-            return None;
-        }
         Some(Rebuild {
             view: handle.0.clone()?,
             parent_layout_key: parent_layout_key?,
@@ -114,6 +105,7 @@ impl Window {
             element_offset: self.element_offset(),
             rem_size: self.current_rem_size(),
             cached_style: cached_style.cloned(),
+            image_cache_stack: self.image_cache_stack.iter().cloned().collect(),
         })
     }
 }
@@ -212,58 +204,66 @@ enum GapLayout {
 pub(crate) struct Splice {
     previous: usize,
     entity_updates: u64,
+    writes_at_layout: u64,
     gaps: Vec<Gap>,
-    /// This frame's layout claims, with each rebuilt gap replacing its old
-    /// keys and element states. Absent if a gap introduced transient nodes.
     layout: Option<Rc<RetainedLayout>>,
-    /// When a gap was laid out differently from last frame, the layouts the
-    /// view's own nodes had then, which have to come out of this frame's
-    /// layout the same for it to be drawn around the gap. See
-    /// [`Window::splice_layout_holds`].
     held: Vec<(LayoutId, taffy::Layout)>,
 }
 
 impl Splice {
-    /// The record last frame's view is drawn again from.
     pub(crate) fn previous(&self) -> usize {
         self.previous
     }
 }
 
-/// What [`Window::splice_prepaint`] leaves for [`Window::splice_paint`].
 pub(crate) struct SplicedPrepaint {
     previous: usize,
-    /// Its record in this frame.
     index: usize,
+    writes_at_layout: u64,
+    entity_updates: u64,
     gaps: Vec<Gap>,
-    /// The records copied along with it, in this frame, each with the
-    /// stretch of last frame's range, between gaps, it was copied from.
     copied: Vec<(usize, usize)>,
 }
 
 impl SplicedPrepaint {
-    /// Its record in this frame.
     pub(crate) fn index(&self) -> usize {
         self.index
     }
 }
 
-/// What the window inherits at some point of the element tree, set aside while
-/// a nested view is built where it was.
+#[derive(Default)]
+pub(crate) struct SpliceScratch {
+    gaps: Vec<Gap>,
+    held: Vec<(LayoutId, taffy::Layout)>,
+    text: Option<TextStyleStack>,
+    dispatch: OpenDispatchCopy,
+    copied: Vec<(usize, usize)>,
+    masks: Vec<ContentMask<Pixels>>,
+    offsets: Vec<Point<Pixels>>,
+    segments: Vec<(PaintIndex, PaintIndex)>,
+    hovers: Vec<(HitboxId, bool)>,
+    image_caches: Vec<crate::AnyImageCache>,
+    kept_keys: Vec<u64>,
+}
+
+enum SavedElementIds {
+    Pushed(usize),
+    Replaced(Box<crate::window::ElementIdStack>),
+}
+
 struct Inherited {
-    element_id_stack: crate::window::ElementIdStack,
+    element_id_stack: SavedElementIds,
     text_style_stack: TextStyleStack,
     content_mask_stack: Vec<ContentMask<Pixels>>,
     element_offset_stack: Vec<Point<Pixels>>,
-    rem_size_override_stack: SmallVec<[Pixels; 8]>,
+    rem_size_override_stack: Option<SmallVec<[Pixels; 8]>>,
+    image_cache_stack: Option<Vec<crate::AnyImageCache>>,
     element_opacity: f32,
     composition_surface: crate::fast::composition::GapSurface,
     popup_band: crate::fast::beyond_window::bands::GapBand,
 }
 
 impl Window {
-    /// Puts the window where the view with id `id` was drawn last frame,
-    /// returning what to put back with [`Window::leave_gap`].
     fn enter_gap(
         &mut self,
         id: &GlobalElementId,
@@ -274,48 +274,90 @@ impl Window {
         popup_band: u32,
     ) -> Inherited {
         let parent_ids = &id.ids[..id.ids.len() - 1];
+        let element_id_stack = if parent_ids.starts_with(&self.element_id_stack) {
+            let pushed = parent_ids.len() - self.element_id_stack.len();
+            for id in &parent_ids[self.element_id_stack.len()..] {
+                self.element_id_stack.push(id.clone());
+            }
+            SavedElementIds::Pushed(pushed)
+        } else {
+            let mut stack = crate::window::ElementIdStack::default();
+            for id in parent_ids {
+                stack.push(id.clone());
+            }
+            SavedElementIds::Replaced(Box::new(mem::replace(&mut self.element_id_stack, stack)))
+        };
+        let rem_size_override_stack = if self.current_rem_size() == rebuild.rem_size {
+            None
+        } else {
+            Some(mem::replace(
+                &mut self.rem_size_override_stack,
+                SmallVec::from_slice(&[rebuild.rem_size]),
+            ))
+        };
+        let image_cache_stack =
+            if self.image_cache_stack.is_empty() && rebuild.image_cache_stack.is_empty() {
+                None
+            } else {
+                let mut image_caches = mem::take(&mut self.splice_scratch.image_caches);
+                image_caches.extend(rebuild.image_cache_stack.iter().cloned());
+                Some(mem::replace(&mut self.image_cache_stack, image_caches))
+            };
+        let scratch = &mut self.splice_scratch;
+        let mut text = scratch.text.take().unwrap_or_default();
+        text.clone_from(&rebuild.text_style_stack);
+        let mut masks = mem::take(&mut scratch.masks);
+        masks.push(content_mask);
+        let mut offsets = mem::take(&mut scratch.offsets);
+        offsets.push(rebuild.element_offset);
         Inherited {
             composition_surface: crate::fast::composition::enter_gap(self, composition_surface),
             popup_band: crate::fast::beyond_window::bands::enter_gap(self, popup_band),
-            element_id_stack: mem::replace(&mut self.element_id_stack, {
-                let mut stack = crate::window::ElementIdStack::default();
-                for id in parent_ids {
-                    stack.push(id.clone());
-                }
-                stack
-            }),
-            text_style_stack: mem::replace(
-                &mut self.text_style_stack,
-                rebuild.text_style_stack.clone(),
-            ),
-            content_mask_stack: mem::replace(&mut self.content_mask_stack, vec![content_mask]),
-            element_offset_stack: mem::replace(
-                &mut self.element_offset_stack,
-                vec![rebuild.element_offset],
-            ),
-            rem_size_override_stack: mem::replace(
-                &mut self.rem_size_override_stack,
-                SmallVec::from_slice(&[rebuild.rem_size]),
-            ),
+            element_id_stack,
+            text_style_stack: mem::replace(&mut self.text_style_stack, text),
+            content_mask_stack: mem::replace(&mut self.content_mask_stack, masks),
+            element_offset_stack: mem::replace(&mut self.element_offset_stack, offsets),
+            rem_size_override_stack,
+            image_cache_stack,
             element_opacity: mem::replace(&mut self.element_opacity, opacity),
         }
     }
 
     fn leave_gap(&mut self, inherited: Inherited) {
-        self.element_id_stack = inherited.element_id_stack;
-        self.text_style_stack = inherited.text_style_stack;
-        self.content_mask_stack = inherited.content_mask_stack;
-        self.element_offset_stack = inherited.element_offset_stack;
-        self.rem_size_override_stack = inherited.rem_size_override_stack;
+        match inherited.element_id_stack {
+            SavedElementIds::Pushed(count) => {
+                for _ in 0..count {
+                    self.element_id_stack.pop();
+                }
+            }
+            SavedElementIds::Replaced(stack) => {
+                self.element_id_stack = *stack;
+            }
+        }
+        let scratch = &mut self.splice_scratch;
+        scratch.text = Some(mem::replace(
+            &mut self.text_style_stack,
+            inherited.text_style_stack,
+        ));
+        scratch.masks = mem::replace(&mut self.content_mask_stack, inherited.content_mask_stack);
+        scratch.masks.clear();
+        scratch.offsets = mem::replace(
+            &mut self.element_offset_stack,
+            inherited.element_offset_stack,
+        );
+        scratch.offsets.clear();
+        if let Some(image_caches) = inherited.image_cache_stack {
+            scratch.image_caches = mem::replace(&mut self.image_cache_stack, image_caches);
+            scratch.image_caches.clear();
+        }
+        if let Some(rem_size_override_stack) = inherited.rem_size_override_stack {
+            self.rem_size_override_stack = rem_size_override_stack;
+        }
         self.element_opacity = inherited.element_opacity;
         crate::fast::composition::leave_gap(self, inherited.composition_surface);
         crate::fast::beyond_window::bands::leave_gap(self, inherited.popup_band);
     }
 
-    /// Lays out the view `id`, dirty only because views nested in it are, as
-    /// it was laid out last frame, with those views built again at their own
-    /// nodes, if it can be: nothing it read itself changed, it is hovered as
-    /// it was, and the nested views ask for the layout they had.
     pub(crate) fn splice_layout(&mut self, id: &GlobalElementId, cx: &mut App) -> Option<Splice> {
         if self.refreshing
             || cx.has_active_drag()
@@ -345,9 +387,7 @@ impl Window {
             return None;
         }
 
-        // The outermost dirty views nested in it are the gaps. Every view
-        // around a dirty one is dirty too, so a clean one holds none.
-        let mut gaps = Vec::new();
+        let mut gaps = SmallVec::<[usize; 8]>::new();
         let mut index = previous + 1;
         while index <= previous + record.nested {
             let nested = &records[index];
@@ -358,11 +398,6 @@ impl Window {
                 {
                     return None;
                 }
-                // A splice skips the ancestor's prepaint. If that prepaint
-                // places a separate layout root, rebuilding a gap under it
-                // would leave its new measurements outside the layout pass.
-                // Fall back before claiming nodes or building any gaps so
-                // the ancestor can lay out and place that root itself.
                 if !self
                     .layout_engine
                     .as_ref()
@@ -379,12 +414,6 @@ impl Window {
             return None;
         }
 
-        // Deferred views are prepainted after their ancestors have closed
-        // their records, so they are not among the nested gaps above. Their
-        // reads belong to the ancestor's dependencies, but not its own reads.
-        // Copying a deferred draw outside the rebuilt gaps could therefore
-        // replay a dirty view. Rebuild the ancestor to reach those draws;
-        // deferred draws inside a gap are safe because that gap rebuilds them.
         let mut deferred_cursor = record.prepaint_range.start.deferred_draws_index;
         for &gap in &gaps {
             let range = &records[gap].prepaint_range;
@@ -397,42 +426,83 @@ impl Window {
             return None;
         }
 
-        let mut kept = kept_keys(
-            &layout.keys,
-            gaps.iter()
-                .map(|&gap| records[gap].layout.as_ref().unwrap().keys.as_slice()),
-            &mut self.retained_state.splice_keys,
-        );
-        let mut element_states = kept_element_states(
-            &layout.element_states,
-            gaps.iter().map(|&gap| {
-                records[gap]
-                    .layout
-                    .as_ref()
-                    .unwrap()
-                    .element_states
-                    .as_slice()
-            }),
-        );
-        // Capture before rebuilding gaps; changes made while they render must
-        // still invalidate the ancestor's aggregate on the next frame.
+        let gap_key_slices: SmallVec<[&[u64]; 8]> = gaps
+            .iter()
+            .map(|&gap| records[gap].layout.as_ref().unwrap().keys.as_slice())
+            .collect();
+        let kept_tail = tail_gap_start(&layout.keys, &gap_key_slices);
+        let mut scratch_kept = if kept_tail.is_none() {
+            let mut buf = mem::take(&mut self.splice_scratch.kept_keys);
+            kept_unique_keys_into(
+                &layout.keys,
+                &gap_key_slices,
+                &mut self.retained_state.splice_keys,
+                &mut buf,
+            );
+            buf
+        } else {
+            Vec::new()
+        };
+        drop(gap_key_slices);
+
+        let any_gap_element_states = gaps.iter().any(|&gap| {
+            !records[gap]
+                .layout
+                .as_ref()
+                .unwrap()
+                .element_states
+                .is_empty()
+        });
+        let mut owned_element_states = if any_gap_element_states {
+            Some(kept_element_states(
+                &layout.element_states,
+                gaps.iter().map(|&gap| {
+                    records[gap]
+                        .layout
+                        .as_ref()
+                        .unwrap()
+                        .element_states
+                        .as_slice()
+                }),
+            ))
+        } else {
+            None
+        };
+
         let entity_updates = cx.entities.access_log.update_generation();
+        let writes_at_layout = cx.entities.write_generation();
         let previous_layout = layout.clone();
+        let kept_slice = match kept_tail {
+            Some(tail_start) => &previous_layout.keys[..tail_start],
+            None => scratch_kept.as_slice(),
+        };
         let engine = self.layout_engine.as_mut().unwrap();
         let transient_before = engine.transient_count();
-        if !engine.try_keep_retained(&kept) {
+        if !engine.try_keep_retained(kept_slice) {
+            if kept_tail.is_none() {
+                scratch_kept.clear();
+                self.splice_scratch.kept_keys = scratch_kept;
+            }
             return None;
         }
 
-        // A gap laid out differently from last frame, at the node it had,
-        // changes only what is inside it unless the view's own nodes come out
-        // of layout differently too, which is checked once layout is
-        // computed. A gap at another node changes the view's own tree.
-        let mut built = Vec::with_capacity(gaps.len());
+        let mut built = mem::take(&mut self.splice_scratch.gaps);
+        built.reserve(gaps.len());
         let mut unchanged = true;
         let mut same_roots = true;
         for gap in gaps {
-            let (gap, gap_layout) = self.lay_out_gap(gap, cx)?;
+            let Some((gap, gap_layout)) = self.lay_out_gap(gap, cx) else {
+                self.layout_engine
+                    .as_mut()
+                    .unwrap()
+                    .release_kept(kept_slice);
+                self.stash_gaps(built);
+                if kept_tail.is_none() {
+                    scratch_kept.clear();
+                    self.splice_scratch.kept_keys = scratch_kept;
+                }
+                return None;
+            };
             built.push(gap);
             match gap_layout {
                 GapLayout::Unchanged => {}
@@ -444,48 +514,97 @@ impl Window {
             }
         }
         if !same_roots || self.fonts_stale() {
-            // The view around them is built after all; the views built so
-            // far are taken over by their elements there, not built twice.
-            self.layout_engine.as_mut().unwrap().release_kept(&kept);
+            self.layout_engine
+                .as_mut()
+                .unwrap()
+                .release_kept(kept_slice);
             self.stash_gaps(built);
+            if kept_tail.is_none() {
+                scratch_kept.clear();
+                self.splice_scratch.kept_keys = scratch_kept;
+            }
             return None;
         }
 
+        let kept_states_slice = owned_element_states
+            .as_deref()
+            .unwrap_or(&previous_layout.element_states);
         self.next_frame
             .accessed_element_states
-            .extend(element_states.iter().cloned());
+            .extend(kept_states_slice.iter().cloned());
         cx.replay_dependencies(&self.rendered_frame.retained.records[previous].dependencies);
-        let held = if unchanged {
-            Vec::new()
-        } else {
-            self.layout_engine.as_ref().unwrap().retained_layouts(&kept)
-        };
-        // The next idle frame keeps this snapshot without walking the gaps.
-        // Last frame's keys would lose any newly created nodes (and retain
-        // removed element states) even though their scene is still replayed.
-        for gap in &built {
-            kept.extend_from_slice(&gap.claimed);
-            element_states.extend_from_slice(&gap.element_states);
+        let mut held = Vec::new();
+        if !unchanged {
+            held = mem::take(&mut self.splice_scratch.held);
+            self.layout_engine
+                .as_ref()
+                .unwrap()
+                .retained_layouts(kept_slice, &mut held);
         }
-        let layout = (self.layout_engine.as_ref().unwrap().transient_count() == transient_before)
-            .then(|| {
-                if kept == previous_layout.keys && element_states == previous_layout.element_states
+
+        let transient_unchanged =
+            self.layout_engine.as_ref().unwrap().transient_count() == transient_before;
+        let layout = if transient_unchanged {
+            let rebuilt_has_states = built.iter().any(|gap| !gap.element_states.is_empty());
+            let keys_unchanged = match kept_tail {
+                Some(tail_start) => {
+                    built_claimed_matches(&previous_layout.keys[tail_start..], &built)
+                }
+                None => false,
+            };
+            let states_unchanged = owned_element_states.is_none() && !rebuilt_has_states;
+            if keys_unchanged && states_unchanged {
+                Some(previous_layout)
+            } else {
+                let mut keys = match kept_tail {
+                    Some(tail_start) => {
+                        let extra: usize = built.iter().map(|gap| gap.claimed.len()).sum();
+                        let mut v = Vec::with_capacity(tail_start + extra);
+                        v.extend_from_slice(&previous_layout.keys[..tail_start]);
+                        v
+                    }
+                    None => {
+                        let extra: usize = built.iter().map(|gap| gap.claimed.len()).sum();
+                        let mut v = Vec::with_capacity(scratch_kept.len() + extra);
+                        v.extend_from_slice(&scratch_kept);
+                        v
+                    }
+                };
+                for gap in &built {
+                    keys.extend_from_slice(&gap.claimed);
+                }
+                let mut element_states = owned_element_states
+                    .take()
+                    .unwrap_or_else(|| previous_layout.element_states.clone());
+                for gap in &built {
+                    element_states.extend_from_slice(&gap.element_states);
+                }
+                if keys == previous_layout.keys && element_states == previous_layout.element_states
                 {
-                    previous_layout
+                    Some(previous_layout)
                 } else {
-                    Rc::new(RetainedLayout {
+                    Some(Rc::new(RetainedLayout {
                         root: previous_layout.root,
-                        keys: kept,
+                        keys,
                         element_states,
                         text_style: previous_layout.text_style.clone(),
                         rem_size: previous_layout.rem_size,
                         parent_layout_key: previous_layout.parent_layout_key,
-                    })
+                    }))
                 }
-            });
+            }
+        } else {
+            None
+        };
+
+        if kept_tail.is_none() {
+            scratch_kept.clear();
+            self.splice_scratch.kept_keys = scratch_kept;
+        }
         Some(Splice {
             previous,
             entity_updates,
+            writes_at_layout,
             gaps: built,
             layout,
             held,
@@ -536,7 +655,7 @@ impl Window {
             return None;
         }
 
-        let mut gaps = Vec::new();
+        let mut gaps = SmallVec::<[usize; 8]>::new();
         let mut index = previous + 1;
         while index <= previous + record.nested {
             let nested = &records[index];
@@ -571,6 +690,7 @@ impl Window {
         }
 
         let entity_updates = cx.entities.access_log.update_generation();
+        let writes_at_layout = cx.entities.write_generation();
         let gaps = gaps
             .into_iter()
             .map(|gap| self.cached_gap(gap, cx))
@@ -578,6 +698,7 @@ impl Window {
         Some(Splice {
             previous,
             entity_updates,
+            writes_at_layout,
             gaps,
             layout,
             held: Vec::new(),
@@ -763,15 +884,10 @@ impl Window {
         Some((gap.prebuilt, gap.layout_id))
     }
 
-    /// Hands the views [`Window::splice_layout`] built over to their elements,
-    /// for a view that has to be built after all.
     pub(crate) fn abandon_splice(&mut self, splice: Splice) {
         self.stash_gaps(splice.gaps);
     }
 
-    /// Prepaints the view `id` that [`Window::splice_layout`] laid out: last
-    /// frame's prepaint, copied around the gaps, and the gaps prepainted where
-    /// they were.
     pub(crate) fn splice_prepaint(
         &mut self,
         id: &GlobalElementId,
@@ -783,24 +899,33 @@ impl Window {
             mut gaps,
             layout,
             entity_updates,
-            ..
+            writes_at_layout,
+            mut held,
         } = splice;
-        let writes_now = cx.entities.write_generation();
+        if held.capacity() > self.splice_scratch.held.capacity() {
+            held.clear();
+            self.splice_scratch.held = held;
+        }
         let source = &self.rendered_frame.retained;
         let record = &source.records[previous];
         let prepaint_range = record.prepaint_range.clone();
         let last = previous + record.nested;
-        let kept_layout_keys = kept_keys(
-            &record.layout_keys,
-            gaps.iter()
-                .map(|gap| &*source.records[gap.record].layout_keys),
-            &mut self.retained_state.splice_keys,
-        );
-        let mut own = copy_record(record, prepaint_range.clone(), 0);
+        let kept_layout_keys = if record.layout_keys.is_empty() {
+            Vec::new()
+        } else {
+            kept_keys(
+                &record.layout_keys,
+                gaps.iter()
+                    .map(|gap| &*source.records[gap.record].layout_keys),
+                &mut self.retained_state.splice_keys,
+            )
+        };
+        let mut own = copy_record(record, prepaint_range.clone(), 0, Some(writes_at_layout));
         own.layout = layout;
-        // Painted by `splice_paint`, if at all.
         own.paint = PaintStatus::Unpainted;
-        self.keep_retained_layout(&kept_layout_keys);
+        if !kept_layout_keys.is_empty() {
+            self.keep_retained_layout(&kept_layout_keys);
+        }
         self.layout_engine
             .as_mut()
             .unwrap()
@@ -815,8 +940,8 @@ impl Window {
         self.retained_state.subtree_stack.push(id.clone());
 
         let start = self.prepaint_index();
-        let mut dispatch = OpenDispatchCopy::default();
-        let mut copied = Vec::new();
+        let mut dispatch = mem::take(&mut self.splice_scratch.dispatch);
+        let mut copied = mem::take(&mut self.splice_scratch.copied);
         let mut cursor = prepaint_range.start.clone();
         let mut next_record = previous + 1;
         for segment in 0..gaps.len() {
@@ -828,12 +953,14 @@ impl Window {
             let rebuild = gap_record.rebuild.clone().unwrap();
             let gap_id = gap_record.id.clone();
 
+            let seg_range = cursor.clone()..gap_range.start.clone();
             let segment_start = self.prepaint_index();
-            let removed_states = self.copy_prepaint_segment(
-                cursor.clone()..gap_range.start.clone(),
-                &gaps,
-                &mut dispatch,
-            );
+            let removed_states =
+                self.copy_prepaint_segment(seg_range.clone(), &gaps, &mut dispatch);
+            let segment_end = self.prepaint_index();
+            if segment_end == seg_range.end.shifted(&seg_range.start, &segment_start) {
+                crate::fast::layers::reuse::follow_prepaint(self, &seg_range, &segment_start);
+            }
             self.copy_records(
                 next_record..gap.record,
                 &cursor,
@@ -843,10 +970,6 @@ impl Window {
                 &mut copied,
             );
 
-            // The gap hangs off the dispatch node it hung off last frame: its
-            // element's own node, which its element pushed before the view
-            // began and which was copied with the stretch before it. Pushing
-            // another would nest the gap one node deeper every frame.
             let parent =
                 self.rendered_frame.dispatch_tree.nodes[gap_range.start.dispatch_tree_index].parent;
             dispatch.unwind_to(parent, &mut self.next_frame.dispatch_tree);
@@ -861,7 +984,6 @@ impl Window {
                 context.composition_surface,
                 context.popup_band,
             );
-            // What its element's prepaint does, inside the view around it.
             let bounds = gap
                 .bounds
                 .unwrap_or_else(|| self.layout_bounds(gap.layout_id));
@@ -892,9 +1014,13 @@ impl Window {
             next_record = gap.record + gap_nested + 1;
         }
         let segment = gaps.len();
+        let seg_range = cursor.clone()..prepaint_range.end;
         let segment_start = self.prepaint_index();
-        let removed_states =
-            self.copy_prepaint_segment(cursor.clone()..prepaint_range.end, &gaps, &mut dispatch);
+        let removed_states = self.copy_prepaint_segment(seg_range.clone(), &gaps, &mut dispatch);
+        let segment_end = self.prepaint_index();
+        if segment_end == seg_range.end.shifted(&seg_range.start, &segment_start) {
+            crate::fast::layers::reuse::follow_prepaint(self, &seg_range, &segment_start);
+        }
         self.copy_records(
             next_record..last + 1,
             &cursor,
@@ -904,6 +1030,8 @@ impl Window {
             &mut copied,
         );
         dispatch.close(&mut self.next_frame.dispatch_tree);
+        dispatch.stretches.clear();
+        self.splice_scratch.dispatch = dispatch;
         let end = self.prepaint_index();
 
         self.retained_state.subtree_stack.pop();
@@ -912,26 +1040,34 @@ impl Window {
         target.open.pop();
         let nested = target.records.len() - index - 1;
 
-        // The gaps' layout keys, dependencies and hovers are this frame's.
         let mut layout_keys = kept_layout_keys;
-        // What the view read itself was checked before it was spliced, so it
-        // is up to date with every write so far.
-        let mut dependencies = self.rendered_frame.retained.records[previous]
-            .dependencies
-            .written_up_to(writes_now);
-        // Advance only the aggregate; each view keeps its own read checkpoint.
+        let previous_record = &self.rendered_frame.retained.records[previous];
+        let mut dependencies = if copied.is_empty() {
+            previous_record.dependencies.written_up_to(writes_at_layout)
+        } else {
+            let mut deps = previous_record.dependencies.clone();
+            deps.replace_writes(
+                previous_record
+                    .own_dependencies
+                    .written_up_to(writes_at_layout)
+                    .writes,
+            );
+            for &(copy_index, _) in &copied {
+                deps.union_writes(&target.records[copy_index].dependencies);
+            }
+            deps
+        };
         dependencies.updates = entity_updates;
         for gap in &gaps {
             let gap_id = &self.rendered_frame.retained.records[gap.record].id;
             if let Some(&gap_index) = target.by_id.get(gap_id) {
                 let gap_record = &target.records[gap_index];
-                layout_keys.extend(gap_record.layout_keys.iter().copied());
+                if !gap_record.layout_keys.is_empty() {
+                    layout_keys.extend(gap_record.layout_keys.iter().copied());
+                }
                 dependencies = dependencies.union(&gap_record.dependencies);
             }
         }
-        // The union only grows: a view that is spliced frame after frame would
-        // keep every entity the views in it ever read, and replay them all on
-        // every frame. Those that were released cannot change, so they go.
         let previous_dependencies = &self.rendered_frame.retained.records[previous].dependencies;
         if !dependencies.shares_entities_with(previous_dependencies) {
             dependencies = dependencies.without_released_entities(cx);
@@ -939,12 +1075,16 @@ impl Window {
         let record = &mut target.records[index];
         record.prepaint_range = start..end;
         record.nested = nested;
-        record.layout_keys = layout_keys.into();
+        if !layout_keys.is_empty() || !record.layout_keys.is_empty() {
+            record.layout_keys = layout_keys.into();
+        }
         record.dependencies = dependencies;
 
         ViewPrepaint::Spliced(SplicedPrepaint {
             previous,
             index,
+            writes_at_layout,
+            entity_updates,
             gaps,
             copied,
         })
@@ -1037,6 +1177,7 @@ impl Window {
     /// `from` on to `to`, into this frame inside the spliced view `anchor`,
     /// adding to `copied` where they went and `segment`, for their paint to
     /// be shifted by it.
+    #[allow(clippy::too_many_arguments)]
     fn copy_records(
         &mut self,
         records: Range<usize>,
@@ -1055,7 +1196,6 @@ impl Window {
             let mut prepaint_range = record.prepaint_range.start.shifted(from, to)
                 ..record.prepaint_range.end.shifted(from, to);
             if !removed_states.is_empty() {
-                // Each boundary loses only accesses removed before it.
                 prepaint_range.start.accessed_element_states_index -= removed_states
                     .partition_point(|&removed| {
                         removed < record.prepaint_range.start.accessed_element_states_index
@@ -1071,7 +1211,7 @@ impl Window {
             {
                 copied_hits.push(entity);
             }
-            let mut copy = copy_record(record, prepaint_range, anchor);
+            let mut copy = copy_record(record, prepaint_range, anchor, None);
             if !painted {
                 copy.paint = PaintStatus::Unpainted;
             }
@@ -1082,8 +1222,6 @@ impl Window {
         }
     }
 
-    /// Paints the view [`Window::splice_prepaint`] prepainted: last frame's
-    /// paint, copied around the gaps, and the gaps painted where they were.
     pub(crate) fn splice_paint(
         &mut self,
         id: &GlobalElementId,
@@ -1093,6 +1231,8 @@ impl Window {
         let SplicedPrepaint {
             previous,
             index,
+            writes_at_layout,
+            entity_updates,
             gaps,
             copied,
         } = spliced;
@@ -1101,13 +1241,13 @@ impl Window {
         let own_hovers = record.own_hovers.clone();
 
         self.retained_state.subtree_stack.push(id.clone());
-        // The gaps' hovers are nested in this view's.
         self.retained_state
             .open_paints
             .push(OpenPaint { nested: Vec::new() });
         let hovers_start = self.retained_state.hover_dependencies.len();
         let start = self.paint_index();
-        let mut segments: Vec<(PaintIndex, PaintIndex)> = Vec::with_capacity(gaps.len() + 1);
+        let mut segments = mem::take(&mut self.splice_scratch.segments);
+        segments.reserve(gaps.len() + 1);
         let mut cursor = paint_range.start.clone();
         for gap in gaps.iter_mut() {
             let gap_record = &self.rendered_frame.retained.records[gap.record];
@@ -1116,8 +1256,16 @@ impl Window {
             let rebuild = gap_record.rebuild.clone().unwrap();
             let gap_id = gap_record.id.clone();
 
-            segments.push((cursor.clone(), self.paint_index()));
-            self.reuse_paint(cursor.clone()..gap_range.start.clone());
+            let seg_range = cursor.clone()..gap_range.start.clone();
+            let seg_start = self.paint_index();
+            segments.push((cursor.clone(), seg_start.clone()));
+            self.reuse_paint(seg_range.clone());
+            let seg_end = self.paint_index();
+            if seg_end == seg_range.end.shifted(&seg_range.start, &seg_start)
+                && self.scene_replay_drift.is_empty()
+            {
+                crate::fast::layers::reuse::follow_paint(self, &seg_range, &seg_start);
+            }
             let inherited = self.enter_gap(
                 &gap_id,
                 &rebuild,
@@ -1126,7 +1274,6 @@ impl Window {
                 context.composition_surface,
                 context.popup_band,
             );
-            // What its element's paint does, inside the view around it.
             let element_id = gap.element_id();
             if let Some((node, prepaint)) = gap.prepainted.as_mut() {
                 self.element_id_stack.push(element_id);
@@ -1143,12 +1290,51 @@ impl Window {
             self.leave_gap(inherited);
             cursor = gap_range.end;
         }
-        segments.push((cursor.clone(), self.paint_index()));
-        self.reuse_paint(cursor..paint_range.end);
+        let seg_range = cursor.clone()..paint_range.end;
+        let seg_start = self.paint_index();
+        segments.push((cursor, seg_start.clone()));
+        self.reuse_paint(seg_range.clone());
+        let seg_end = self.paint_index();
+        if seg_end == seg_range.end.shifted(&seg_range.start, &seg_start)
+            && self.scene_replay_drift.is_empty()
+        {
+            crate::fast::layers::reuse::follow_paint(self, &seg_range, &seg_start);
+        }
         let end = self.paint_index();
 
-        // The records copied along with it land where their stretch did.
-        let mut copied_hovers: Vec<(HitboxId, bool)> = Vec::new();
+        let previous_record = &self.rendered_frame.retained.records[*previous];
+        let mut dependencies = if copied.is_empty() {
+            previous_record
+                .dependencies
+                .written_up_to(*writes_at_layout)
+        } else {
+            let mut deps = previous_record.dependencies.clone();
+            deps.replace_writes(
+                previous_record
+                    .own_dependencies
+                    .written_up_to(*writes_at_layout)
+                    .writes,
+            );
+            for &(copy_index, _) in copied.iter() {
+                deps.union_writes(&self.next_frame.retained.records[copy_index].dependencies);
+            }
+            deps
+        };
+        dependencies.updates = *entity_updates;
+        for gap in gaps.iter() {
+            let gap_id = &self.rendered_frame.retained.records[gap.record].id;
+            if let Some(&gap_index) = self.next_frame.retained.by_id.get(gap_id) {
+                let gap_record = &self.next_frame.retained.records[gap_index];
+                dependencies = dependencies.union(&gap_record.dependencies);
+            }
+        }
+        let previous_dependencies = &self.rendered_frame.retained.records[*previous].dependencies;
+        if !dependencies.shares_entities_with(previous_dependencies) {
+            dependencies = dependencies.without_released_entities(cx);
+        }
+
+        let mut hovers = mem::take(&mut self.splice_scratch.hovers);
+        hovers.extend_from_slice(&own_hovers);
         for &(copy, segment) in copied.iter() {
             let (from, to) = &segments[segment];
             let record = &mut self.next_frame.retained.records[copy];
@@ -1156,28 +1342,41 @@ impl Window {
                 record.paint_range = record.paint_range.start.shifted(from, to)
                     ..record.paint_range.end.shifted(from, to);
                 record.paint = PaintStatus::Painted { source: None };
-                copied_hovers.extend_from_slice(&record.hover_dependencies);
+                hovers.extend_from_slice(&record.hover_dependencies);
             }
         }
 
-        // Its hovers: its own, the copied records', and the gaps' new ones,
-        // which painting them added.
-        let gap_hovers = &self.retained_state.hover_dependencies[hovers_start..];
-        let mut hovers =
-            Vec::with_capacity(own_hovers.len() + copied_hovers.len() + gap_hovers.len());
-        hovers.extend_from_slice(&own_hovers);
-        hovers.extend_from_slice(&copied_hovers);
-        hovers.extend_from_slice(gap_hovers);
+        let copied_end = hovers.len();
+        hovers.extend_from_slice(&self.retained_state.hover_dependencies[hovers_start..]);
+        let hover_dependencies = if hovers.as_slice()
+            == &*self.rendered_frame.retained.records[*previous].hover_dependencies
+        {
+            self.rendered_frame.retained.records[*previous]
+                .hover_dependencies
+                .clone()
+        } else {
+            hovers.as_slice().into()
+        };
         let record = &mut self.next_frame.retained.records[*index];
         record.paint_range = start..end;
         record.paint = PaintStatus::Painted { source: None };
-        record.hover_dependencies = hovers.into();
+        record.hover_dependencies = hover_dependencies;
+        record.dependencies = dependencies;
         self.retained_state.open_paints.pop();
         self.retained_state.subtree_stack.pop();
 
-        // As for a view drawn from last frame, a hover found changed only now
-        // builds it on the next frame.
-        if !(self.hovers_unchanged(&own_hovers) && self.hovers_unchanged(&copied_hovers)) {
+        let unchanged = self.hovers_unchanged(&hovers[..copied_end]);
+        copied.clear();
+        self.splice_scratch.copied = mem::take(copied);
+        hovers.clear();
+        self.splice_scratch.hovers = hovers;
+        segments.clear();
+        self.splice_scratch.segments = segments;
+        gaps.clear();
+        if gaps.capacity() > self.splice_scratch.gaps.capacity() {
+            self.splice_scratch.gaps = mem::take(gaps);
+        }
+        if !unchanged {
             self.retained_state
                 .subtrees_dirty_next_frame
                 .extend(self.retained_state.subtree_stack.iter().cloned());
@@ -1186,7 +1385,6 @@ impl Window {
                 .insert(id.clone());
             self.request_animation_frame();
         }
-        // The views around it depend on its hovers too, but not as their own.
         self.retained_state
             .hover_dependencies
             .truncate(hovers_start);
@@ -1275,6 +1473,7 @@ fn copy_record(
     record: &RetainedSubtree,
     prepaint_range: Range<PrepaintStateIndex>,
     anchor: usize,
+    writes_now: Option<u64>,
 ) -> RetainedSubtree {
     RetainedSubtree {
         id: record.id.clone(),
@@ -1283,10 +1482,22 @@ fn copy_record(
         paint: PaintStatus::Pending { anchor },
         nested: record.nested,
         context: record.context.clone(),
-        dependencies: record.dependencies.clone(),
-        own_dependencies: record.own_dependencies.clone(),
+        dependencies: match writes_now {
+            Some(writes_now) => record.dependencies.written_up_to(writes_now),
+            None => record.dependencies.clone(),
+        },
+        own_dependencies: match writes_now {
+            Some(writes_now) => record.own_dependencies.written_up_to(writes_now),
+            None => record.own_dependencies.clone(),
+        },
         render_offset_reads: record.render_offset_reads.clone(),
-        render_dependencies: record.render_dependencies.clone(),
+        render_dependencies: match writes_now {
+            Some(writes_now) => record
+                .render_dependencies
+                .as_ref()
+                .map(|render| render.written_up_to(writes_now)),
+            None => record.render_dependencies.clone(),
+        },
         hover_dependencies: record.hover_dependencies.clone(),
         own_hovers: record.own_hovers.clone(),
         layout_keys: record.layout_keys.clone(),
@@ -1382,12 +1593,137 @@ pub(crate) fn kept_element_states<'a>(
     element_states: &[(GlobalElementId, std::any::TypeId)],
     gaps: impl Iterator<Item = &'a [(GlobalElementId, std::any::TypeId)]>,
 ) -> Vec<(GlobalElementId, std::any::TypeId)> {
+    if element_states.is_empty() {
+        return Vec::new();
+    }
     let in_gaps: FxHashSet<&(GlobalElementId, std::any::TypeId)> = gaps.flatten().collect();
     element_states
         .iter()
         .filter(|state| !in_gaps.contains(state))
         .cloned()
         .collect()
+}
+
+fn tail_gap_start(keys: &[u64], gaps: &[&[u64]]) -> Option<usize> {
+    let tail_len: usize = gaps.iter().map(|gap| gap.len()).sum();
+    if tail_len > keys.len() {
+        return None;
+    }
+    let start = keys.len() - tail_len;
+    let mut cursor = start;
+    for gap in gaps {
+        if &keys[cursor..cursor + gap.len()] != *gap {
+            return None;
+        }
+        cursor += gap.len();
+    }
+    let prefix = &keys[..start];
+    let tail = &keys[start..];
+    if !prefix.is_empty()
+        && !tail.is_empty()
+        && (prefix.len().saturating_mul(tail.len()) > 256
+            || prefix.iter().any(|key| tail.contains(key)))
+    {
+        return None;
+    }
+    Some(start)
+}
+
+fn built_claimed_matches(tail: &[u64], built: &[Gap]) -> bool {
+    let total: usize = built.iter().map(|gap| gap.claimed.len()).sum();
+    if total != tail.len() {
+        return false;
+    }
+    let mut cursor = 0;
+    for gap in built {
+        let len = gap.claimed.len();
+        if &tail[cursor..cursor + len] != gap.claimed.as_slice() {
+            return false;
+        }
+        cursor += len;
+    }
+    true
+}
+
+fn kept_unique_keys_into(
+    keys: &[u64],
+    gaps: &[&[u64]],
+    scratch: &mut FxHashSet<u64>,
+    out: &mut Vec<u64>,
+) {
+    out.clear();
+    let mut outside: SmallVec<[Range<usize>; 4]> = SmallVec::new();
+    let mut cursor = 0;
+    let mut in_stretches = true;
+    for gap in gaps {
+        let Some(&first) = gap.first() else {
+            continue;
+        };
+        let start = keys[cursor..]
+            .iter()
+            .position(|&key| key == first)
+            .map(|offset| cursor + offset);
+        match start {
+            Some(start) if keys.get(start..start + gap.len()) == Some(*gap) => {
+                if start > cursor {
+                    outside.push(cursor..start);
+                }
+                cursor = start + gap.len();
+            }
+            _ => {
+                in_stretches = false;
+                break;
+            }
+        }
+    }
+    let gap_total: usize = gaps.iter().map(|gap| gap.len()).sum();
+    if in_stretches {
+        if cursor < keys.len() {
+            outside.push(cursor..keys.len());
+        }
+        if outside.is_empty() {
+            return;
+        }
+        let len: usize = outside.iter().map(Range::len).sum();
+        out.reserve(len);
+        if gap_total <= 16 {
+            let mut small = SmallVec::<[u64; 16]>::new();
+            for gap in gaps {
+                small.extend_from_slice(gap);
+            }
+            out.extend(
+                outside
+                    .iter()
+                    .flat_map(|range| keys[range.clone()].iter().copied())
+                    .filter(|key| !small.contains(key)),
+            );
+            return;
+        }
+        scratch.clear();
+        scratch.extend(gaps.iter().flat_map(|gap| gap.iter().copied()));
+        out.extend(
+            outside
+                .iter()
+                .flat_map(|range| keys[range.clone()].iter().copied())
+                .filter(|key| !scratch.contains(key)),
+        );
+        scratch.clear();
+        return;
+    }
+    if gap_total <= 16 {
+        let mut small = SmallVec::<[u64; 16]>::new();
+        for gap in gaps {
+            small.extend_from_slice(gap);
+        }
+        out.reserve(keys.len());
+        out.extend(keys.iter().copied().filter(|key| !small.contains(key)));
+        return;
+    }
+    scratch.clear();
+    scratch.extend(gaps.iter().flat_map(|gap| gap.iter().copied()));
+    out.reserve(keys.len());
+    out.extend(keys.iter().copied().filter(|key| !scratch.contains(key)));
+    scratch.clear();
 }
 
 pub(crate) fn kept_keys<'a>(
@@ -1399,7 +1735,9 @@ pub(crate) fn kept_keys<'a>(
     let mut outside: SmallVec<[Range<usize>; 4]> = SmallVec::new();
     let mut cursor = 0;
     let mut in_stretches = true;
+    let mut gap_total = 0usize;
     for gap in gaps.clone() {
+        gap_total += gap.len();
         let Some(&first) = gap.first() else {
             continue;
         };
@@ -1421,23 +1759,47 @@ pub(crate) fn kept_keys<'a>(
         }
     }
 
-    if !in_stretches {
-        scratch.extend(gaps.flatten().copied());
-        let kept = keys
-            .iter()
-            .copied()
-            .filter(|key| !scratch.contains(key))
-            .collect();
-        scratch.clear();
-        return kept;
-    }
     if cursor < keys.len() {
         outside.push(cursor..keys.len());
     }
-    if outside.is_empty() {
+    if in_stretches && outside.is_empty() {
         return Vec::new();
     }
-    // A key outside the stretches may still be a gap's, recorded twice.
+    let mut kept = Vec::with_capacity(keys.len());
+    if !in_stretches {
+        let gap_total: usize = gaps.clone().map(|gap| gap.len()).sum();
+        if gap_total <= 16 {
+            let mut small = SmallVec::<[u64; 16]>::new();
+            for gap in gaps {
+                small.extend_from_slice(gap);
+            }
+            kept.extend(keys.iter().copied().filter(|key| !small.contains(key)));
+            return kept;
+        }
+        scratch.extend(gaps.flatten().copied());
+        kept.extend(keys.iter().copied().filter(|key| !scratch.contains(key)));
+        scratch.clear();
+        return kept;
+    }
+    if gap_total <= 16 {
+        let mut small = SmallVec::<[u64; 16]>::new();
+        for gap in gaps {
+            small.extend_from_slice(gap);
+        }
+        kept.extend(
+            outside
+                .iter()
+                .flat_map(|range| keys[range.clone()].iter().copied())
+                .filter(|key| !small.contains(key)),
+        );
+        return kept;
+    }
+    if outside.iter().map(Range::len).sum::<usize>() > keys.len() / 2 {
+        scratch.extend(gaps.flatten().copied());
+        kept.extend(keys.iter().copied().filter(|key| !scratch.contains(key)));
+        scratch.clear();
+        return kept;
+    }
     scratch.extend(
         outside
             .iter()
@@ -1449,11 +1811,746 @@ pub(crate) fn kept_keys<'a>(
             break;
         }
     }
-    let kept = outside
-        .iter()
-        .flat_map(|range| keys[range.clone()].iter().copied())
-        .filter(|key| scratch.contains(key))
-        .collect();
+    kept.extend(
+        outside
+            .iter()
+            .flat_map(|range| keys[range.clone()].iter().copied())
+            .filter(|key| scratch.contains(key)),
+    );
     scratch.clear();
     kept
+}
+
+#[cfg(test)]
+mod dashboard_splice_tests {
+    use crate::TextAlign;
+    use crate::{
+        App, AppContext as _, Bounds, Context, CursorStyle, Element, ElementId,
+        ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId,
+        InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, MouseButton, PaintQuad,
+        ParentElement as _, Pixels, Point, Render, ShapedLine, SharedString,
+        StatefulInteractiveElement as _, Style, Styled as _, TestAppContext, TextRun,
+        UTF16Selection, Window, div, fill, hsla, img, point, px, relative, rgb, rgba, size, white,
+    };
+    use std::{
+        cell::Cell,
+        ops::Range,
+        path::PathBuf,
+        rc::Rc,
+        sync::atomic::{AtomicU64, Ordering},
+        time::Instant,
+    };
+
+    struct BenchTextInput {
+        focus_handle: FocusHandle,
+        content: SharedString,
+        placeholder: SharedString,
+        selected_range: Range<usize>,
+        last_layout: Option<ShapedLine>,
+        last_bounds: Option<Bounds<Pixels>>,
+        renders: Rc<Cell<usize>>,
+    }
+
+    impl BenchTextInput {
+        fn new(initial: &str, renders: Rc<Cell<usize>>, cx: &mut Context<Self>) -> Self {
+            let end = initial.len();
+            Self {
+                focus_handle: cx.focus_handle(),
+                content: initial.to_string().into(),
+                placeholder: SharedString::default(),
+                selected_range: end..end,
+                last_layout: None,
+                last_bounds: None,
+                renders,
+            }
+        }
+
+        fn type_char(&mut self, ch: &str, cx: &mut Context<Self>) {
+            let end = self.selected_range.end;
+            let mut next = self.content[..self.selected_range.start].to_owned();
+            next.push_str(ch);
+            next.push_str(&self.content[end..]);
+            let cursor = self.selected_range.start + ch.len();
+            self.content = next.into();
+            self.selected_range = cursor..cursor;
+            cx.notify();
+        }
+
+        fn backspace(&mut self, cx: &mut Context<Self>) {
+            if self.content.is_empty() {
+                return;
+            }
+            let prev = self.content[..self.selected_range.end]
+                .char_indices()
+                .next_back()
+                .map_or(0, |(idx, _)| idx);
+            let mut next = self.content[..prev].to_owned();
+            next.push_str(&self.content[self.selected_range.end..]);
+            self.content = next.into();
+            self.selected_range = prev..prev;
+            cx.notify();
+        }
+    }
+
+    impl Focusable for BenchTextInput {
+        fn focus_handle(&self, _: &App) -> FocusHandle {
+            self.focus_handle.clone()
+        }
+    }
+
+    impl EntityInputHandler for BenchTextInput {
+        fn text_for_range(
+            &mut self,
+            range_utf16: Range<usize>,
+            actual_range: &mut Option<Range<usize>>,
+            _: &mut Window,
+            _: &mut Context<Self>,
+        ) -> Option<String> {
+            let start = range_utf16.start.min(self.content.len());
+            let end = range_utf16.end.min(self.content.len());
+            *actual_range = Some(start..end);
+            Some(self.content[start..end].to_string())
+        }
+
+        fn selected_text_range(
+            &mut self,
+            _: bool,
+            _: &mut Window,
+            _: &mut Context<Self>,
+        ) -> Option<UTF16Selection> {
+            Some(UTF16Selection {
+                range: self.selected_range.clone(),
+                reversed: false,
+            })
+        }
+
+        fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+            None
+        }
+
+        fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+
+        fn replace_text_in_range(
+            &mut self,
+            range_utf16: Option<Range<usize>>,
+            new_text: &str,
+            _: &mut Window,
+            cx: &mut Context<Self>,
+        ) {
+            let range = range_utf16.unwrap_or_else(|| self.selected_range.clone());
+            let mut next = self.content[..range.start].to_owned();
+            next.push_str(new_text);
+            next.push_str(&self.content[range.end..]);
+            let cursor = range.start + new_text.len();
+            self.content = next.into();
+            self.selected_range = cursor..cursor;
+            cx.notify();
+        }
+
+        fn replace_and_mark_text_in_range(
+            &mut self,
+            range_utf16: Option<Range<usize>>,
+            new_text: &str,
+            _: Option<Range<usize>>,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) {
+            self.replace_text_in_range(range_utf16, new_text, window, cx);
+        }
+
+        fn bounds_for_range(
+            &mut self,
+            range_utf16: Range<usize>,
+            bounds: Bounds<Pixels>,
+            _: &mut Window,
+            _: &mut Context<Self>,
+        ) -> Option<Bounds<Pixels>> {
+            let last_layout = self.last_layout.as_ref()?;
+            Some(Bounds::from_corners(
+                point(
+                    bounds.left() + last_layout.x_for_index(range_utf16.start),
+                    bounds.top(),
+                ),
+                point(
+                    bounds.left() + last_layout.x_for_index(range_utf16.end),
+                    bounds.bottom(),
+                ),
+            ))
+        }
+
+        fn character_index_for_point(
+            &mut self,
+            point: Point<Pixels>,
+            _: &mut Window,
+            _: &mut Context<Self>,
+        ) -> Option<usize> {
+            let line_point = self.last_bounds?.localize(&point)?;
+            let last_layout = self.last_layout.as_ref()?;
+            last_layout.index_for_x(point.x - line_point.x)
+        }
+    }
+
+    struct BenchTextElement {
+        input: Entity<BenchTextInput>,
+    }
+
+    struct BenchPrepaintState {
+        line: Option<ShapedLine>,
+        cursor: Option<PaintQuad>,
+        selection: Option<PaintQuad>,
+    }
+
+    impl Element for BenchTextElement {
+        type RequestLayoutState = ();
+        type PrepaintState = BenchPrepaintState;
+
+        fn id(&self) -> Option<ElementId> {
+            None
+        }
+
+        fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+            None
+        }
+
+        fn request_layout(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            window: &mut Window,
+            cx: &mut App,
+        ) -> (LayoutId, Self::RequestLayoutState) {
+            let mut style = Style::default();
+            style.size.width = relative(1.).into();
+            style.size.height = window.line_height().into();
+            (window.request_layout(style, [], cx), ())
+        }
+
+        fn prepaint(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            bounds: Bounds<Pixels>,
+            _: &mut Self::RequestLayoutState,
+            window: &mut Window,
+            cx: &mut App,
+        ) -> Self::PrepaintState {
+            let input = self.input.read(cx);
+            let content = input.content.clone();
+            let selected_range = input.selected_range.clone();
+            let cursor = selected_range.end;
+            let style = window.text_style();
+            let (display_text, text_color) = if content.is_empty() {
+                (input.placeholder.clone(), hsla(0., 0., 0., 0.2))
+            } else {
+                (content, style.color)
+            };
+            let runs = vec![TextRun {
+                len: display_text.len(),
+                font: style.font(),
+                color: text_color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            }];
+            let font_size = style.font_size.to_pixels(window.rem_size());
+            let line = window
+                .text_system()
+                .shape_line(display_text, font_size, &runs, None);
+            let cursor_pos = line.x_for_index(cursor);
+            let (selection, cursor) = if selected_range.is_empty() {
+                (
+                    None,
+                    Some(fill(
+                        Bounds::new(
+                            point(bounds.left() + cursor_pos, bounds.top()),
+                            size(px(2.), bounds.bottom() - bounds.top()),
+                        ),
+                        crate::blue(),
+                    )),
+                )
+            } else {
+                (
+                    Some(fill(
+                        Bounds::from_corners(
+                            point(
+                                bounds.left() + line.x_for_index(selected_range.start),
+                                bounds.top(),
+                            ),
+                            point(
+                                bounds.left() + line.x_for_index(selected_range.end),
+                                bounds.bottom(),
+                            ),
+                        ),
+                        rgba(0x3311ff30),
+                    )),
+                    None,
+                )
+            };
+            BenchPrepaintState {
+                line: Some(line),
+                cursor,
+                selection,
+            }
+        }
+
+        fn paint(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            bounds: Bounds<Pixels>,
+            _: &mut Self::RequestLayoutState,
+            prepaint: &mut Self::PrepaintState,
+            window: &mut Window,
+            cx: &mut App,
+        ) {
+            let focus_handle = self.input.read(cx).focus_handle.clone();
+            window.handle_input(
+                &focus_handle,
+                ElementInputHandler::new(bounds, self.input.clone()),
+                cx,
+            );
+            if let Some(selection) = prepaint.selection.take() {
+                window.paint_quad(selection);
+            }
+            let Some(line) = prepaint.line.take() else {
+                return;
+            };
+            if line
+                .paint(
+                    bounds.origin,
+                    window.line_height(),
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                )
+                .is_err()
+            {
+                return;
+            }
+            if focus_handle.is_focused(window)
+                && let Some(cursor) = prepaint.cursor.take()
+            {
+                window.paint_quad(cursor);
+            }
+            self.input.update(cx, |input, _| {
+                input.last_layout = Some(line);
+                input.last_bounds = Some(bounds);
+            });
+        }
+    }
+
+    impl Render for BenchTextInput {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
+            div()
+                .w_full()
+                .h(px(32.))
+                .border_1()
+                .border_color(rgb(0xaaaaaa))
+                .flex()
+                .key_context("TextInput")
+                .track_focus(&self.focus_handle(cx))
+                .cursor(CursorStyle::IBeam)
+                .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, _| {}))
+                .on_mouse_up(MouseButton::Left, cx.listener(|_, _, _, _| {}))
+                .on_mouse_up_out(MouseButton::Left, cx.listener(|_, _, _, _| {}))
+                .on_mouse_move(cx.listener(|_, _, _, _| {}))
+                .bg(rgb(0xeeeeee))
+                .text_color(rgb(0x202124))
+                .line_height(px(22.))
+                .text_size(px(14.))
+                .child(
+                    div()
+                        .h(px(30.))
+                        .w_full()
+                        .p(px(4.))
+                        .bg(white())
+                        .child(BenchTextElement { input: cx.entity() }),
+                )
+        }
+    }
+
+    struct BenchDashboard {
+        notes: Entity<BenchTextInput>,
+        refresh_count: usize,
+        enabled: bool,
+        image_paths: Vec<PathBuf>,
+        renders: Rc<Cell<usize>>,
+    }
+
+    impl Render for BenchDashboard {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
+            div()
+                .size_full()
+                .bg(rgb(0xffffff))
+                .flex()
+                .flex_col()
+                .text_color(rgb(0x202124))
+                .child(
+                    div()
+                        .h(px(70.))
+                        .flex_shrink_0()
+                        .px(px(24.))
+                        .flex()
+                        .items_center()
+                        .text_size(px(22.))
+                        .child("Project dashboard"),
+                )
+                .child(
+                    div()
+                        .h(px(56.))
+                        .flex_shrink_0()
+                        .px(px(24.))
+                        .flex()
+                        .items_center()
+                        .gap(px(32.))
+                        .child(div().w(px(360.)).h(px(40.)).child(self.notes.clone()))
+                        .child(
+                            div()
+                                .id("refresh")
+                                .w(px(160.))
+                                .h(px(40.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(rgb(0xe5e7eb))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.refresh_count += 1;
+                                    cx.notify();
+                                }))
+                                .child("Refresh"),
+                        )
+                        .child(
+                            div()
+                                .id("toggle")
+                                .ml(px(16.))
+                                .w(px(160.))
+                                .h(px(40.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(rgb(if self.enabled { 0xc8e6c9 } else { 0xe5e7eb }))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.enabled = !this.enabled;
+                                    cx.notify();
+                                }))
+                                .child(if self.enabled { "Enabled" } else { "Disabled" }),
+                        ),
+                )
+                .child(
+                    div()
+                        .h(px(54.))
+                        .flex_shrink_0()
+                        .px(px(24.))
+                        .flex()
+                        .items_center()
+                        .text_size(px(13.))
+                        .text_color(rgb(0x555555))
+                        .child(format!(
+                            "Status: {} | Refresh count: {}",
+                            if self.enabled { "enabled" } else { "disabled" },
+                            self.refresh_count
+                        )),
+                )
+                .child(
+                    div()
+                        .id("project-list")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .px(px(24.))
+                        .children((1..=1000).map(|number| {
+                            let path = self.image_paths[(number - 1) % self.image_paths.len()].clone();
+                            div()
+                                .h(px(92.))
+                                .w_full()
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .gap(px(16.))
+                                .border_b_1()
+                                .border_color(rgb(0xdddddd))
+                                .px(px(8.))
+                                .child(img(path).size(px(64.)))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(6.))
+                                        .child(div().text_size(px(16.)).child(format!("Project {number}")))
+                                        .child(
+                                            div()
+                                                .text_size(px(13.))
+                                                .text_color(rgb(0x666666))
+                                                .child(format!(
+                                                    "Project {number} includes planning notes, recent activity, and team status."
+                                                )),
+                                        ),
+                                )
+                        })),
+                )
+        }
+    }
+
+    struct TempPngDir(PathBuf);
+
+    impl Drop for TempPngDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_test_pngs(count: usize) -> (TempPngDir, Vec<PathBuf>) {
+        static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("gpui-splice-dashboard-{}-{id}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let mut paths = Vec::with_capacity(count);
+        for index in 0..count {
+            let path = dir.join(format!("dashboard-{index}.png"));
+            let image = image::RgbaImage::from_pixel(
+                64,
+                64,
+                image::Rgba([(index * 23) as u8, (index * 47) as u8, 180, 255]),
+            );
+            image.save(&path).expect("save png");
+            paths.push(path);
+        }
+        (TempPngDir(dir), paths)
+    }
+
+    #[crate::test]
+    fn dashboard_text_input_splices_clean_parent_and_survives_idle_frames(cx: &mut TestAppContext) {
+        let (_dir, paths) = write_test_pngs(10);
+        let parent_renders = Rc::new(Cell::new(0));
+        let input_renders = Rc::new(Cell::new(0));
+        let window = cx.add_window({
+            let parent_renders = parent_renders.clone();
+            let input_renders = input_renders.clone();
+            move |window, cx| {
+                window.viewport_size = size(px(1000.), px(700.));
+                let notes = cx.new(|cx| BenchTextInput::new("Project notes", input_renders, cx));
+                BenchDashboard {
+                    notes,
+                    refresh_count: 0,
+                    enabled: true,
+                    image_paths: paths,
+                    renders: parent_renders,
+                }
+            }
+        });
+        let any_window: crate::AnyWindowHandle = window.into();
+        let dashboard = window.entity(cx).unwrap();
+        let notes = cx.read(|cx| dashboard.read(cx).notes.clone());
+
+        cx.update_window(any_window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(any_window, |_, window, cx| {
+            let focus = notes.read(cx).focus_handle.clone();
+            focus.focus(window, cx);
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+        cx.update_window(any_window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+
+        let baseline_parent_renders = parent_renders.get();
+        let baseline_input_renders = input_renders.get();
+
+        let mut typing_us = Vec::with_capacity(40);
+        for step in 0..40 {
+            let elapsed = cx
+                .update_window(any_window, |_, window, cx| {
+                    notes.update(cx, |input, cx| {
+                        if step % 2 == 0 {
+                            input.type_char("a", cx);
+                        } else {
+                            input.backspace(cx);
+                        }
+                    });
+                    let start = Instant::now();
+                    window.draw(cx).clear(cx);
+                    start.elapsed().as_micros()
+                })
+                .unwrap();
+            typing_us.push(elapsed);
+        }
+        typing_us.sort_unstable();
+        let parent_after_typing = parent_renders.get() - baseline_parent_renders;
+        let input_after_typing = input_renders.get() - baseline_input_renders;
+
+        let before_idle = parent_renders.get();
+        let idle_us = cx
+            .update_window(any_window, |_, window, cx| {
+                let start = Instant::now();
+                window.draw(cx).clear(cx);
+                start.elapsed().as_micros()
+            })
+            .unwrap();
+        let idle_after_splice_parent_renders = parent_renders.get() - before_idle;
+
+        let spliced_scene = cx
+            .update_window(any_window, |_, window, _| window.describe_rendered_frame())
+            .unwrap();
+        cx.update_window(any_window, |_, window, cx| {
+            window.forget_retained_state();
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+        let full_redraw_scene = cx
+            .update_window(any_window, |_, window, _| window.describe_rendered_frame())
+            .unwrap();
+
+        let mut refresh_us = Vec::with_capacity(10);
+        let refresh_renders_before = parent_renders.get();
+        for _ in 0..10 {
+            let elapsed = cx
+                .update_window(any_window, |_, window, cx| {
+                    dashboard.update(cx, |this, cx| {
+                        this.refresh_count += 1;
+                        cx.notify();
+                    });
+                    let start = Instant::now();
+                    window.draw(cx).clear(cx);
+                    start.elapsed().as_micros()
+                })
+                .unwrap();
+            refresh_us.push(elapsed);
+        }
+        let refresh_renders = parent_renders.get() - refresh_renders_before;
+        refresh_us.sort_unstable();
+
+        assert_eq!(spliced_scene, full_redraw_scene);
+        assert_eq!(parent_after_typing, 0);
+        assert_eq!(input_after_typing, 40);
+        assert_eq!(idle_after_splice_parent_renders, 0);
+        assert_eq!(refresh_renders, 10);
+        let _ = (idle_us, &typing_us, &refresh_us);
+        if std::env::var_os("GPUI_BENCH_SPLICE").is_some() {
+            eprintln!(
+                "SPLICE_BENCH: typing_min={}us typing_median={}us typing_p95={}us idle={}us refresh_median={}us refresh_p95={}us",
+                typing_us[0],
+                typing_us[typing_us.len() / 2],
+                typing_us[typing_us.len() * 95 / 100],
+                idle_us,
+                refresh_us[refresh_us.len() / 2],
+                refresh_us[refresh_us.len() * 95 / 100],
+            );
+        }
+    }
+
+    #[crate::test]
+    fn clean_parent_splices_child_inside_image_cache_element(cx: &mut TestAppContext) {
+        let parent_renders = Rc::new(Cell::new(0));
+        let input_renders = Rc::new(Cell::new(0));
+        let cache_loads = Rc::new(Cell::new(0));
+        struct SpyImageCache {
+            loads: Rc<Cell<usize>>,
+        }
+        impl crate::ImageCache for SpyImageCache {
+            fn load(
+                &mut self,
+                _: &crate::Resource,
+                _: &mut Window,
+                _: &mut App,
+            ) -> Option<
+                std::result::Result<std::sync::Arc<crate::RenderImage>, crate::ImageCacheError>,
+            > {
+                self.loads.set(self.loads.get() + 1);
+                None
+            }
+        }
+        struct ImageChild {
+            step: usize,
+            notes: Entity<BenchTextInput>,
+        }
+        impl Render for ImageChild {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .w(px(360.))
+                    .h(px(40.))
+                    .child(self.notes.clone())
+                    .child(
+                        crate::img(crate::ImageSource::Resource(crate::Resource::Embedded(
+                            format!("splice-test-{}.png", self.step).into(),
+                        )))
+                        .w(px(16.))
+                        .h(px(16.)),
+                    )
+            }
+        }
+        struct CachedImageParent {
+            cache: Entity<SpyImageCache>,
+            child: Entity<ImageChild>,
+            renders: Rc<Cell<usize>>,
+        }
+        impl Render for CachedImageParent {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.renders.set(self.renders.get() + 1);
+                crate::image_cache(self.cache.clone())
+                    .size_full()
+                    .child(div().w(px(360.)).h(px(40.)).child(self.child.clone()))
+            }
+        }
+        let window = cx.add_window({
+            let parent_renders = parent_renders.clone();
+            let input_renders = input_renders.clone();
+            let cache_loads = cache_loads.clone();
+            move |window, cx| {
+                window.viewport_size = size(px(800.), px(600.));
+                let notes = cx.new(|cx| BenchTextInput::new("hello", input_renders, cx));
+                CachedImageParent {
+                    cache: cx.new(|_| SpyImageCache { loads: cache_loads }),
+                    child: cx.new(|_| ImageChild { step: 0, notes }),
+                    renders: parent_renders,
+                }
+            }
+        });
+        let any_window: crate::AnyWindowHandle = window.into();
+        let parent = window.entity(cx).unwrap();
+        let child = cx.read(|cx| parent.read(cx).child.clone());
+        let notes = cx.read(|cx| child.read(cx).notes.clone());
+        cx.update_window(any_window, |_, window, cx| {
+            let focus = notes.read(cx).focus_handle.clone();
+            focus.focus(window, cx);
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+        let baseline = parent_renders.get();
+        let loads_before = cache_loads.get();
+        assert!(loads_before > 0);
+        for step in 1..=6 {
+            cx.update_window(any_window, |_, window, cx| {
+                child.update(cx, |child, cx| {
+                    child.step = step;
+                    cx.notify();
+                });
+                notes.update(cx, |input, cx| {
+                    if step % 2 == 0 {
+                        input.type_char("x", cx);
+                    } else {
+                        input.backspace(cx);
+                    }
+                });
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+        }
+        cx.update_window(any_window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+        assert_eq!(parent_renders.get(), baseline);
+        assert!(cache_loads.get() > loads_before);
+    }
 }

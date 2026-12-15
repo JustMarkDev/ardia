@@ -42,6 +42,71 @@ struct SearchQueryTests {
     #expect(sleeper.durations.allSatisfy { $0 == SearchTiming.localDebounce })
   }
 
+  @Test func `a warm local hit fills rows and completion on the keystroke without the debounce`() {
+    let omnibox = FakeOmnibox(remote: false, warm: true, completion: { $0 == "git" ? "hub.com" : "" })
+    let query = makeQuery(omnibox: omnibox)
+    query.update("git")
+    #expect(query.rows.map(\.queryText) == ["git"])
+    #expect(query.completion == "hub.com")
+    #expect(omnibox.warmCalls.map(\.query) == ["git"])
+    #expect(omnibox.calls.isEmpty)
+    #expect(sleeper.durations.isEmpty)
+    #expect(query.publishedGenerations.count == 1)
+  }
+
+  @Test func `a warm hit on delete never completes inline`() {
+    let omnibox = FakeOmnibox(remote: false, warm: true, completion: { _ in "hub.com" })
+    let query = makeQuery(omnibox: omnibox)
+    query.update("git")
+    query.update("gi", isDeletion: true)
+    #expect(query.completion.isEmpty)
+    #expect(omnibox.warmCalls.last?.options.preventInline == true)
+    #expect(sleeper.durations.isEmpty)
+  }
+
+  @Test func `a cold miss falls back to the debounced core query`() async {
+    let omnibox = FakeOmnibox(remote: false, warm: false)
+    let query = makeQuery(omnibox: omnibox)
+    query.update("swi")
+    #expect(omnibox.warmCalls.map(\.query) == ["swi"])
+    #expect(query.rows.isEmpty)
+    await settle { sleeper.pending == 1 }
+    #expect(sleeper.durations == [SearchTiming.localDebounce])
+    sleeper.advance()
+    await settle { !query.rows.isEmpty }
+    #expect(omnibox.calls.map(\.query) == ["swi"])
+  }
+
+  @Test func `a warm hit still waits the remote debounce before fetching`() async {
+    let omnibox = FakeOmnibox(remote: true, warm: true)
+    let fetcher = FakeFetcher()
+    let query = makeQuery(omnibox: omnibox, fetcher: fetcher)
+    query.update("swift")
+    #expect(query.rows.compactMap(\.queryText) == ["swift"])
+    await settle { sleeper.pending == 1 }
+    #expect(sleeper.durations == [SearchTiming.remoteDebounce])
+    #expect(fetcher.requests.isEmpty)
+    sleeper.advance()
+    await settle { query.rows.count == 3 }
+    #expect(query.rows.compactMap(\.queryText) == ["swift", "alpha", "beta"])
+    #expect(fetcher.requests.count == 1)
+  }
+
+  @Test func `typing over a warm hit cancels its pending remote fetch`() async {
+    let omnibox = FakeOmnibox(remote: true, warm: true)
+    let fetcher = FakeFetcher()
+    let query = makeQuery(omnibox: omnibox, fetcher: fetcher)
+    query.update("swif")
+    await settle { sleeper.pending == 1 }
+    query.update("swift")
+    #expect(query.rows.compactMap(\.queryText) == ["swift"])
+    await settle { sleeper.pending == 1 && sleeper.durations.count == 2 }
+    sleeper.advance()
+    await settle { query.rows.count == 3 }
+    #expect(fetcher.requests.count == 1)
+    #expect(fetcher.requests.first?.0.absoluteString.hasSuffix("swift") == true)
+  }
+
   @Test func `new text cancels the suggestion still running in the core`() async {
     let omnibox = FakeOmnibox(remote: false)
     omnibox.hold("swi")
@@ -397,6 +462,29 @@ struct SearchQueryTests {
       return
     }
     #expect(url.url.hasSuffix("q=alpha"))
+  }
+
+  @Test func `under the command bar the rows hang below the field, so Down walks into them and Up walks back out`() async {
+    let query = makeQuery(omnibox: FakeOmnibox(remote: true))
+    query.update("swift")
+    await settle { sleeper.pending == 1 }
+    sleeper.advance()
+    await settle { sleeper.pending == 1 }
+    sleeper.advance()
+    await settle { query.rows.count == 3 }
+    query.moveHighlight(up: true, rowsBelowField: true)
+    #expect(query.highlighted == nil)
+    query.moveHighlight(up: false, rowsBelowField: true)
+    #expect(query.highlighted == 0)
+    query.moveHighlight(up: false, rowsBelowField: true)
+    query.moveHighlight(up: false, rowsBelowField: true)
+    query.moveHighlight(up: false, rowsBelowField: true)
+    #expect(query.highlighted == 2)
+    query.moveHighlight(up: true, rowsBelowField: true)
+    #expect(query.highlighted == 1)
+    query.moveHighlight(up: true, rowsBelowField: true)
+    query.moveHighlight(up: true, rowsBelowField: true)
+    #expect(query.highlighted == nil)
   }
 
   @Test func `a calculator row copies its value`() {

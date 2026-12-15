@@ -15,6 +15,8 @@ on:
       - "packages/ardiacore/prebuilt-engines-linux-arm64.tsv"
       - "scripts/windows/engine/**"
       - "crates/ardia-engine/src/page_script.js"
+      - "crates/ardia-engine/src/launch.rs"
+      - "packages/ardiacore/ios/page_script.js"
       - "apps/browser/assets/offline-game/**"
       - "apps/browser/assets/offline-game-pipeline/**"
       - ".github/workflows/windows-engine-inputs.yml"
@@ -72,6 +74,10 @@ jobs:
         run: python3 scripts/windows/engine/series_win_test.py
       - name: Background launches suppress startup dialogs
         run: python3 -m unittest discover -s scripts/windows/engine -p startup_background_test.py
+      - name: Windows launch switches cap each profile's disk cache unless overridden
+        run: python3 -m unittest discover -s scripts/windows/engine/tests -p test_launch_switches.py
+      - name: Windows EngineCall accepts only canonical encoded profile directory paths
+        run: python3 -m unittest discover -s scripts/windows/engine/tests -p test_profile_path_normalization.py
       - name: prebuilt.json and each carried prebuilt row key their engine's source commit
         run: python3 scripts/windows/engine/prebuilt_test.py
       - name: A bundled component extension loads only from inside the launcher's Extensions folder
@@ -86,10 +92,16 @@ jobs:
         run: |
           c++ -std=c++20 -Wall -Wextra -Werror -I scripts/windows/engine/src scripts/windows/engine/tests/page_theme_test.cc -o "$RUNNER_TEMP/page_theme_test"
           "$RUNNER_TEMP/page_theme_test"
+      - name: Windows launches merge the V8 high-priority thread features into --enable-features once, after the launcher's own
+        run: |
+          c++ -std=c++20 -Wall -Wextra -Werror -I scripts/windows/engine/src scripts/windows/engine/tests/launch_features_test.cc -o "$RUNNER_TEMP/launch_features_test"
+          "$RUNNER_TEMP/launch_features_test"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
       - name: The Windows theme sampler reports site colours the way the Mac page script does
         run: node --test scripts/windows/engine/tests/page_theme_script.test.mjs
+      - name: macOS, Linux and every Windows launch path enable the same V8 high-priority thread features
+        run: node --test scripts/windows/engine/tests/launch_features.test.mjs
       - name: The macOS and Linux keys of this tree and of the published engines' revisions are the two-platform code's
         run: node --test --test-name-pattern="two-platform code" engine/engine-key.test.mjs

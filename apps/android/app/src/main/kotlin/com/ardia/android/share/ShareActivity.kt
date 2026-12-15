@@ -44,7 +44,7 @@ class ShareActivity : ComponentActivity() {
         val snapshot = SystemStore.shared(this).loadSnapshot()
         val app = applicationContext
         val model = session.model ?: ShareSheetModel(
-            page = sharedPage(intent),
+            initialPage = sharedPage(intent),
             snapshot = snapshot,
             scope = ShareSends.scope,
             open = { link -> session.shown?.get()?.let { openInMain(it, link) } ?: false },
@@ -52,6 +52,7 @@ class ShareActivity : ComponentActivity() {
             finish = { session.shown?.get()?.finish() },
             cancel = { session.shown?.get()?.finish() },
             syncOffered = IncomingLinks.syncOffered(this),
+            openInSpace = { url, space -> session.shown?.get()?.let { openInSpace(it, url, space) } ?: false },
         ).also { session.model = it }
         setContent {
             ArdiaTheme(darkTheme = isSystemInDarkTheme(), look = snapshot.look) {
@@ -72,6 +73,16 @@ class ShareActivity : ComponentActivity() {
             }
             return try {
                 context.startActivity(handoff)
+                true
+            } catch (missing: ActivityNotFoundException) {
+                false
+            }
+        }
+
+        internal fun openInSpace(context: Context, url: String, spaceId: String): Boolean {
+            if (!BrowserUrl.isWeb(url) || !IncomingLinks.fits(url) || !IncomingLinks.isCleanId(spaceId)) return false
+            return try {
+                context.startActivity(IncomingLinks.openIntentFor(context, url).putExtra(IncomingLinks.SPACE_EXTRA, spaceId))
                 true
             } catch (missing: ActivityNotFoundException) {
                 false

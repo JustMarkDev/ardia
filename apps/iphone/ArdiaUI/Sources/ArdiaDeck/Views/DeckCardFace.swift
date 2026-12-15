@@ -74,7 +74,7 @@ struct PlainCardFace: View {
     .background(PlainCardFace.fill)
   }
 
-  static let fill = SchemeColor(light: RGBA(.white), dark: RGBA(hex: 0x1C1C1E)).color
+  static let fill = ColorRoles.cardSurface.color
 }
 
 struct IncognitoCardFace: View {

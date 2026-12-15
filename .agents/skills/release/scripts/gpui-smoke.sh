@@ -20,6 +20,8 @@ usage="usage: gpui-smoke.sh <dist> <version>
   - neither: nothing to check.
   GPUI_SMOKE_PLAN=1 runs the identity and channel checks and prints each update, delta and carry-over check as a
   PLAN line naming the builds it would run on, without running them.
+  GPUI_SMOKE_SCOPE=carryover checks migration from the signed notarize.zip before stapling.
+  GPUI_SMOKE_SCOPE=updates checks the final appcast, zip and deltas. The default runs both.
   Test copies only, in a fake home; never the real data or /Applications/Ardia.app."
 dist="${1:?$usage}"
 version="${2:?$usage}"
@@ -49,13 +51,20 @@ step() {
 
 zip="$dist/Ardia-$version.zip"
 feed="$dist/appcast.xml"
-[ -f "$zip" ] && [ -f "$feed" ] || die "no $zip or $feed"
+scope="${GPUI_SMOKE_SCOPE:-all}"
+case "$scope" in
+  carryover) zip="$dist/notarize.zip" ;;
+  updates | all) [ -f "$feed" ] || die "no $feed" ;;
+  *) die "unknown GPUI_SMOKE_SCOPE $scope" ;;
+esac
+[ -f "$zip" ] || die "no $zip"
 mkdir -p "$work/new" && ditto -x -k "$zip" "$work/new"
 new="$(ls -d "$work/new"/*.app | awk 'NR == 1')"
 [ -d "$new" ] || die "$zip holds no app"
 swiftc -O "$here/ed25519.swift" -o "$work/ed25519" 2>/dev/null
 
 new_kind="$(kind "$new")"
+[ "$scope" = all ] || [ "$new_kind" = gpui ] || die "split smoke requires a GPUI candidate"
 track="$(channel_of "$version")" || exit 1
 against=nightly
 [ "$new_kind" = react-native ] || against="$track"
@@ -173,34 +182,37 @@ PY
 if [ "$new_kind" = gpui ]; then
   update_from="$previous"
   same_identity "$update_from" "$new" "the GPUI app"
-  item_channel="$(python3 -I "$here/appcast.py" channel "$feed" "$version")" || item_channel=""
-  [ "$item_channel" = "$track" ] && ok=1 || ok=0
-  check "the GPUI app's appcast item is on the $track channel" "$ok" "${item_channel:-no item}"
-  if [ "${GPUI_SMOKE_PLAN:-0}" = 1 ]; then
-    for installed_as in Ardia.app Netnyahoo.app; do
-      echo "      an install named $installed_as"
-      UPDATE_TEST_INSTALLED_NAME="$installed_as" step update-test.sh "$update_from" "$new" "$feed" "$version" || status=1
-    done
-    step delta-test.sh "$update_from" "$dist" "$version" || status=1
-  else
-    mkdir -p "$work/parallel-smoke"
-    UPDATE_TEST_INSTALLED_NAME=Ardia.app UPDATE_TEST_BUNDLE_ID=com.ardia.browser.updatetest.ardia step update-test.sh "$update_from" "$new" "$feed" "$version" >"$work/parallel-smoke/ardia.log" 2>&1 &
-    u_ardia=$!
-    UPDATE_TEST_INSTALLED_NAME=Netnyahoo.app UPDATE_TEST_BUNDLE_ID=com.ardia.browser.updatetest.netnyahoo step update-test.sh "$update_from" "$new" "$feed" "$version" >"$work/parallel-smoke/netnyahoo.log" 2>&1 &
-    u_net=$!
-    step delta-test.sh "$update_from" "$dist" "$version" >"$work/parallel-smoke/delta.log" 2>&1 &
-    u_delta=$!
-    u_ardia_rc=0 u_net_rc=0 u_delta_rc=0
-    wait "$u_ardia" || u_ardia_rc=$?
-    wait "$u_net" || u_net_rc=$?
-    wait "$u_delta" || u_delta_rc=$?
-    echo "      an install named Ardia.app"
-    cat "$work/parallel-smoke/ardia.log"
-    echo "      an install named Netnyahoo.app"
-    cat "$work/parallel-smoke/netnyahoo.log"
-    cat "$work/parallel-smoke/delta.log"
-    [ "$u_ardia_rc" = 0 ] && [ "$u_net_rc" = 0 ] && [ "$u_delta_rc" = 0 ] || status=1
+  if [ "$scope" != carryover ]; then
+    item_channel="$(python3 -I "$here/appcast.py" channel "$feed" "$version")" || item_channel=""
+    [ "$item_channel" = "$track" ] && ok=1 || ok=0
+    check "the GPUI app's appcast item is on the $track channel" "$ok" "${item_channel:-no item}"
+    if [ "${GPUI_SMOKE_PLAN:-0}" = 1 ]; then
+      for installed_as in Ardia.app Netnyahoo.app; do
+        echo "      an install named $installed_as"
+        UPDATE_TEST_INSTALLED_NAME="$installed_as" step update-test.sh "$update_from" "$new" "$feed" "$version" || status=1
+      done
+      step delta-test.sh "$update_from" "$dist" "$version" || status=1
+    else
+      mkdir -p "$work/parallel-smoke"
+      UPDATE_TEST_INSTALLED_NAME=Ardia.app UPDATE_TEST_BUNDLE_ID=com.ardia.browser.updatetest.ardia step update-test.sh "$update_from" "$new" "$feed" "$version" >"$work/parallel-smoke/ardia.log" 2>&1 &
+      u_ardia=$!
+      UPDATE_TEST_INSTALLED_NAME=Netnyahoo.app UPDATE_TEST_BUNDLE_ID=com.ardia.browser.updatetest.netnyahoo step update-test.sh "$update_from" "$new" "$feed" "$version" >"$work/parallel-smoke/netnyahoo.log" 2>&1 &
+      u_net=$!
+      step delta-test.sh "$update_from" "$dist" "$version" >"$work/parallel-smoke/delta.log" 2>&1 &
+      u_delta=$!
+      u_ardia_rc=0 u_net_rc=0 u_delta_rc=0
+      wait "$u_ardia" || u_ardia_rc=$?
+      wait "$u_net" || u_net_rc=$?
+      wait "$u_delta" || u_delta_rc=$?
+      echo "      an install named Ardia.app"
+      cat "$work/parallel-smoke/ardia.log"
+      echo "      an install named Netnyahoo.app"
+      cat "$work/parallel-smoke/netnyahoo.log"
+      cat "$work/parallel-smoke/delta.log"
+      [ "$u_ardia_rc" = 0 ] && [ "$u_net_rc" = 0 ] && [ "$u_delta_rc" = 0 ] || status=1
+    fi
   fi
+  if [ "$scope" = updates ] && [ "$track" = nightly ]; then exit "$status"; fi
   react_native=""
   newest_stable_kind=""
   if [ "$previous_kind" = react-native ]; then
@@ -232,10 +244,11 @@ if [ "$new_kind" = gpui ]; then
       fi
     done <<<"$stable_rows"
   fi
-  if [ -n "$react_native" ] && [ "$react_native" != "$update_from" ] && [ "$track" = stable ]; then
+  if [ "$scope" != carryover ] && [ -n "$react_native" ] && [ "$react_native" != "$update_from" ] && [ "$track" = stable ]; then
     same_identity "$react_native" "$new" "the GPUI app over the React Native stable"
     UPDATE_TEST_INSTALLED_NAME=Ardia.app step update-test.sh "$react_native" "$new" "$feed" "$version" || status=1
   fi
+  if [ "$scope" = updates ]; then exit "$status"; fi
   if [ "$previous_kind" = gpui ] && [ "$newest_stable_kind" = gpui ]; then
     echo "      the newest $track$([ "$track" = stable ] || echo " and the newest stable") are GPUI builds: data also comes from the newest $track, $(info "$update_from" CFBundleShortVersionString)"
     step carryover.sh "$update_from" "$new" --gpui-update || status=1

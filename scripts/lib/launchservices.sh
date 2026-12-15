@@ -2,14 +2,15 @@
 
 ardia_ls_usage() {
   cat <<'EOF'
-usage: scripts/lib/launchservices.sh forget <app or dir>... | sweep [--dry-run] | reclaim
+usage: scripts/lib/launchservices.sh forget [--strict] <app or dir>... | sweep [--dry-run] | reclaim
 
 Keeps scratch Ardia.app copies out of macOS LaunchServices, so an https link or OAuth callback opens the installed
 /Applications/Ardia.app instead of a test copy a script unpacked, signed, mounted or launched.
 
-  forget <path>...   unregister every .app at or under each path (never one in /Applications or ~/Applications),
+  forget [--strict] <path>...
+                     unregister every .app at or under each path (never one in /Applications or ~/Applications),
                      then re-register the installed app; call it from a script's EXIT trap before it deletes
-                     its scratch folder
+                     its scratch folder; --strict exits non-zero if unregister or reclaim fails
   sweep [--dry-run]  unregister every com.ardia.browser bundle LaunchServices knows under ~/ardia-scratch, /tmp,
                      /private/tmp, the per-user temp folders or a target/ folder, then re-register the installed app;
                      --dry-run only lists them
@@ -72,7 +73,11 @@ ardia_ls_reclaim() {
 }
 
 ardia_ls_forget() {
-  local tool path app
+  local strict=0 status=0 tool path app
+  if [ "${1:-}" = "--strict" ]; then
+    strict=1
+    shift
+  fi
   tool="$(ardia_ls_tool)"
   [ -x "$tool" ] || return 0
   for path in "$@"; do
@@ -80,10 +85,18 @@ ardia_ls_forget() {
     while IFS= read -r -d '' app; do
       [ -n "$app" ] || continue
       ardia_ls_protected "$app" && continue
-      "$tool" -u "$app" >/dev/null 2>&1 || true
+      if ! "$tool" -u "$app" >/dev/null 2>&1; then
+        [ "$strict" = 1 ] && printf 'failed to unregister %s\n' "$app" >&2
+        status=1
+      fi
     done < <(ardia_ls_bundles "$path")
   done
-  ardia_ls_reclaim || true
+  if ! ardia_ls_reclaim; then
+    [ "$strict" = 1 ] && printf 'failed to register %s\n' "$(ardia_ls_installed)" >&2
+    status=1
+  fi
+  [ "$strict" = 1 ] && return "$status"
+  return 0
 }
 
 ardia_ls_scratch_path() {

@@ -916,6 +916,11 @@ struct Claimed {
     rejected: Vec<(Arc<PendingSlot>, InstallCallback)>,
 }
 
+struct PrewarmTarget {
+    staged: StagedApp,
+    copy: StagedCopy,
+}
+
 impl Prewarmer {
     const fn new() -> Self {
         Self::with_group_teardown(GROUP_TEARDOWN)
@@ -1166,8 +1171,7 @@ impl Prewarmer {
         }
         attempt.note_started();
         self.launch(
-            staged,
-            copy,
+            PrewarmTarget { staged, copy },
             claimed.attempt,
             claimed.generation,
             verifier,
@@ -1367,17 +1371,16 @@ impl Prewarmer {
         });
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn launch(
         &'static self,
-        staged: StagedApp,
-        copy: StagedCopy,
+        target: PrewarmTarget,
         tried: Arc<Attempt>,
         generation: u64,
         verifier: Verifier,
         timeout: Duration,
         unregister_with: Option<PathBuf>,
     ) {
+        let PrewarmTarget { staged, copy } = target;
         let env = self
             .env
             .get()

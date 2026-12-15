@@ -50,10 +50,10 @@ import Testing
 @Suite struct SettingsRoutesTests {
   @Test func rootRowsFollowOffersInThreeGroups() {
     let all = SettingsRootRow.groups(SettingsOffers(experimental: true)).map { $0.map(\.page) }
-    #expect(all == [[.general, .passwords, .tabs], [.appearance, .search, .pictureInPicture], [.siteSettings, .experimental]])
+    #expect(all == [[.general, .passwords, .tabs], [.appearance, .search, .pictureInPicture], [.siteSettings, .airTraffic, .experimental]])
     #expect(SettingsRootRow.rows(SettingsOffers(experimental: true)).map(\.page) == all.flatMap(\.self))
     let bare = SettingsRootRow.groups(SettingsOffers(sync: false, pictureInPicture: false)).map { $0.map(\.page) }
-    #expect(bare == [[.general, .tabs], [.appearance, .search], [.siteSettings]])
+    #expect(bare == [[.general, .tabs], [.appearance, .search], [.siteSettings, .airTraffic]])
     #expect(SettingsPage.siteSettings.title == "Site Settings")
     #expect(SettingsPage(name: "notifications") == .notifications)
     #expect(NotificationsState().kinds(SettingsOffers(sync: false)) == [.downloads])

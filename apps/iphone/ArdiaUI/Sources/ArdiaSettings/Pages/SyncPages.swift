@@ -78,7 +78,7 @@ struct SyncPage: View {
   }
 
   private func feature(_ systemImage: String, _ title: String) -> some View {
-    HStack(alignment: .firstTextBaseline, spacing: 12) {
+    HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
       Image(systemName: systemImage)
         .font(.body.weight(.semibold))
         .foregroundStyle(.blue)
@@ -326,7 +326,7 @@ struct ScannerCover: View {
               .font(.subheadline.weight(.medium))
               .foregroundStyle(.white)
               .padding(.horizontal, 14)
-              .padding(.vertical, 8)
+              .padding(.vertical, Spacing.tight)
               .background(.red.opacity(0.85), in: .capsule)
           }
           Spacer()

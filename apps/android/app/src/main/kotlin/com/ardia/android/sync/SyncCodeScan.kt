@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +41,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ardia.android.theme.MaterialType
 import com.ardia.design.ArdiaSymbols
+import com.ardia.design.Corners
 import com.ardia.settings.CameraAccess
 import com.ardia.settings.CameraAccessCheck
 import com.ardia.settings.QrCameraSession
@@ -86,7 +86,7 @@ fun SyncCodeScanner(sync: AndroidSync, onDone: () -> Unit) {
                     Modifier
                         .align(Alignment.Center)
                         .size(248.dp)
-                        .border(3.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(28.dp)),
+                        .border(3.dp, Color.White.copy(alpha = 0.9f), Corners.panel),
                 )
             }
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {

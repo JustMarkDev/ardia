@@ -110,7 +110,7 @@ pub(crate) fn copy_nodes(
     }
     let end = target.nodes.len();
     if end > start {
-        let mut chain = Vec::new();
+        let mut chain = smallvec::SmallVec::<[DispatchNodeId; 16]>::new();
         let mut node = Some(DispatchNodeId(end - 1));
         while let Some(id) = node.filter(|id| id.0 >= start) {
             chain.push(id);

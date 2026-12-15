@@ -78,9 +78,9 @@ struct DownloadIndicator: View {
       Image(systemName: "exclamationmark")
         .symbolEffect(.wiggle, value: state)
         .font(.system(size: size.ring * 0.55, weight: .bold))
-        .foregroundStyle(RGBA(RGB(hex: 0x1C1C1E)).color)
+        .foregroundStyle(ColorRoles.warningGlyph.style)
         .frame(width: size.ring * 0.75, height: size.ring * 0.75)
-        .background(SchemeColor(light: RGBA(hex: 0xF5B335), dark: RGBA(hex: 0xFFB224)).style, in: .rect(cornerRadius: size.ring * 0.75 * 4.5 / 16))
+        .background(ColorRoles.warningTile.style, in: .rect(cornerRadius: size.ring * 0.75 * 4.5 / 16))
     case .none:
       EmptyView()
     }

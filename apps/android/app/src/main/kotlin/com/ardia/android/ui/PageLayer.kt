@@ -26,14 +26,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -60,18 +64,10 @@ import com.ardia.mobile.BarFoldPolicy
 import com.ardia.mobile.BarPresentation
 import com.ardia.mobile.BarSurfaceState
 import com.ardia.mobile.ScrollDirection as MobileScrollDirection
-import com.ardia.mobile.ScrollOfferInput
-import com.ardia.mobile.ScrollTrackerState
 import com.ardia.mobile.SettingKey
 import com.ardia.mobile.SettingValue
 import com.ardia.mobile.barPresentation
 import com.ardia.mobile.displayUrl
-import com.ardia.mobile.scrollTrackerInitial
-import com.ardia.mobile.scrollTrackerMoveAnchor
-import com.ardia.mobile.scrollTrackerOffer
-import com.ardia.mobile.scrollTrackerReset
-import com.ardia.mobile.scrollTrackerResized
-import com.ardia.mobile.scrollTrackerSnapTo
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
@@ -84,7 +80,8 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView) {
     val pictureRevision by browser.pictures.revision.collectAsState()
     val reduceMotion = LocalReduceMotion.current
     val pager = rememberTabSwipeController()
-    val line = remember(snapshot, selected?.isPrivate) {
+    val frozenSwipe by browser.frozenSwipe.collectAsState()
+    val line = remember(snapshot, selected?.isPrivate, frozenSwipe) {
         selected?.let { browser.swipeLine(it.isPrivate) }.orEmpty()
     }
     val index = remember(line, selected?.id) {
@@ -92,11 +89,14 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView) {
     }
     val left = if (index > 0) line[index - 1] else null
     val right = if (index >= 0 && index + 1 < line.size) line[index + 1] else null
-    pager.currentTabId = selected?.id
-    pager.left = left
-    pager.right = right
-    pager.reduceMotion = reduceMotion
-    pager.onWarm = browser::warmTab
+    val warm = remember(browser) { { id: String -> browser.warmTab(id) } }
+    SideEffect {
+        pager.currentTabId = selected?.id
+        pager.left = left
+        pager.right = right
+        pager.reduceMotion = reduceMotion
+        pager.onWarm = warm
+    }
     LaunchedEffect(selected?.id) {
         pager.yieldToSelection(selected?.id)
     }
@@ -126,14 +126,24 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView) {
         }
     }
     val settling = pager.settlingTab
-    val offset = pager.offset.value
-    val width = pager.width
-    val activeDrag = settling == null && (pager.dragging || kotlin.math.abs(offset) > 0.5f)
-    val outgoing = if (activeDrag) {
-        TabSwipePhysics.outgoingPose(offset, width, left != null, right != null, rubberLimit, reduceMotion)
+    val hasLeft = left != null
+    val hasRight = right != null
+    val activeDrag by remember(pager) {
+        derivedStateOf { pager.settlingTab == null && (pager.dragging || abs(pager.offset.value) > 0.5f) }
+    }
+    val dragSide by remember(pager) {
+        derivedStateOf {
+            val offset = pager.offset.value
+            if (offset > 0f) -1 else if (offset < 0f) 1 else 0
+        }
+    }
+    fun outgoing(): OutgoingPose = if (activeDrag) {
+        TabSwipePhysics.outgoingPose(pager.offset.value, pager.width, hasLeft, hasRight, rubberLimit, reduceMotion)
     } else {
         OutgoingPose(0f, 1f, 0f)
     }
+    fun incoming(cardSide: Int): IncomingPose =
+        TabSwipePhysics.incomingPose(cardSide, pager.offset.value, pager.width, hasLeft, hasRight, reduceMotion)
     Box(
         Modifier
             .fillMaxSize()
@@ -144,50 +154,52 @@ fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView) {
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    translationX = outgoing.x
-                    scaleX = outgoing.scale
-                    scaleY = outgoing.scale
+                    val pose = outgoing()
+                    translationX = pose.x
+                    scaleX = pose.scale
+                    scaleY = pose.scale
                 },
         ) {
             PageLayer(browser, page)
-            if (outgoing.dim > 0.005f) {
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = outgoing.dim)))
+            if (activeDrag) {
+                Box(
+                    Modifier.fillMaxSize().drawBehind {
+                        val dim = outgoing().dim
+                        if (dim > 0.005f) drawRect(Color.Black.copy(alpha = dim))
+                    },
+                )
             }
         }
         if (settling != null) {
             TabSwipeCard(browser, settling, pictureRevision)
         } else if (activeDrag) {
-            if (left != null && offset > 0f) {
-                val pose = TabSwipePhysics.incomingPose(-1, offset, width, true, right != null, reduceMotion)
-                if (pose.alpha > 0.005f) {
-                    TabSwipeCard(
-                        browser = browser,
-                        tab = left,
-                        pictureRevision = pictureRevision,
-                        edgeShadowSide = -1,
-                        edgeShadowAlpha = pose.shadow,
-                        modifier = Modifier.graphicsLayer {
-                            translationX = pose.x
-                            alpha = pose.alpha
-                        },
-                    )
-                }
+            if (left != null && dragSide == -1) {
+                TabSwipeCard(
+                    browser = browser,
+                    tab = left,
+                    pictureRevision = pictureRevision,
+                    edgeShadowSide = -1,
+                    edgeShadowAlpha = { incoming(-1).shadow },
+                    modifier = Modifier.graphicsLayer {
+                        val pose = incoming(-1)
+                        translationX = pose.x
+                        alpha = if (pose.alpha > 0.005f) pose.alpha else 0f
+                    },
+                )
             }
-            if (right != null && offset < 0f) {
-                val pose = TabSwipePhysics.incomingPose(1, offset, width, left != null, true, reduceMotion)
-                if (pose.alpha > 0.005f) {
-                    TabSwipeCard(
-                        browser = browser,
-                        tab = right,
-                        pictureRevision = pictureRevision,
-                        edgeShadowSide = 1,
-                        edgeShadowAlpha = pose.shadow,
-                        modifier = Modifier.graphicsLayer {
-                            translationX = pose.x
-                            alpha = pose.alpha
-                        },
-                    )
-                }
+            if (right != null && dragSide == 1) {
+                TabSwipeCard(
+                    browser = browser,
+                    tab = right,
+                    pictureRevision = pictureRevision,
+                    edgeShadowSide = 1,
+                    edgeShadowAlpha = { incoming(1).shadow },
+                    modifier = Modifier.graphicsLayer {
+                        val pose = incoming(1)
+                        translationX = pose.x
+                        alpha = if (pose.alpha > 0.005f) pose.alpha else 0f
+                    },
+                )
             }
         }
         BrowsingBar(browser, page, miniPlayer, pager)
@@ -262,101 +274,9 @@ fun barModel(browser: Browser, state: PageState, tabUrl: String, tabFavicon: Str
     )
 }
 
-class ScrollFoldTracker(thresholdDp: Double = 24.0, resizeSettleMs: Long = 1_000L) {
-    private var state: ScrollTrackerState = scrollTrackerInitial(thresholdDp, resizeSettleMs)
-    private var lastOffset = Double.NaN
-    private var lastTimeMs = Long.MIN_VALUE
-    private var lastViewportHeight: Double? = null
-    private var awaitingPostNavigationScroll = false
-
-    val direction: MobileScrollDirection
-        get() = state.direction
-
-    fun noteViewportHeight(viewportHeightDp: Double, nowMs: Long) {
-        if (viewportHeightDp <= 0.0) return
-        val prev = lastViewportHeight
-        if (prev != null && abs(viewportHeightDp - prev) > 0.5) {
-            state = scrollTrackerResized(state, nowMs)
-        }
-        lastViewportHeight = viewportHeightDp
-    }
-
-    fun offer(
-        offsetDp: Double,
-        atEnd: Boolean,
-        nowMs: Long,
-        contentHeightDp: Double = 0.0,
-        viewportHeightDp: Double = 0.0,
-    ): MobileScrollDirection {
-        noteViewportHeight(viewportHeightDp, nowMs)
-        val velocity = if (lastOffset.isFinite() && lastTimeMs != Long.MIN_VALUE) {
-            val dtMs = nowMs - lastTimeMs
-            if (dtMs in 1..250) (offsetDp - lastOffset) * 1000.0 / dtMs.toDouble() else 0.0
-        } else {
-            0.0
-        }
-        lastOffset = offsetDp
-        lastTimeMs = nowMs
-        state = scrollTrackerOffer(
-            state,
-            ScrollOfferInput(
-                offset = offsetDp,
-                contentHeight = contentHeightDp,
-                viewportHeight = if (contentHeightDp > 0.0) viewportHeightDp else 0.0,
-                velocity = velocity,
-                atEnd = atEnd,
-                unfoldAtEnd = true,
-                nowMs = nowMs,
-            ),
-        ).state
-        return state.direction
-    }
-
-    fun sample(
-        offsetDp: Double,
-        atEnd: Boolean,
-        engineDirection: MobileScrollDirection,
-        nowMs: Long,
-        viewportHeightDp: Double = 0.0,
-    ): MobileScrollDirection {
-        noteViewportHeight(viewportHeightDp, nowMs)
-        if (awaitingPostNavigationScroll && offsetDp > state.threshold && engineDirection == MobileScrollDirection.UP) {
-            snapTo(offsetDp)
-            return MobileScrollDirection.UP
-        }
-        if (lastOffset.isFinite() && abs(offsetDp - lastOffset) < 0.01) {
-            if (atEnd || engineDirection == MobileScrollDirection.UP) {
-                snapTo(offsetDp)
-                return MobileScrollDirection.UP
-            }
-            state = state.copy(direction = MobileScrollDirection.DOWN, anchor = offsetDp)
-            lastOffset = offsetDp
-            lastTimeMs = Long.MIN_VALUE
-            return MobileScrollDirection.DOWN
-        }
-        awaitingPostNavigationScroll = false
-        return offer(offsetDp = offsetDp, atEnd = atEnd, nowMs = nowMs)
-    }
-
-    fun snapTo(offsetDp: Double) {
-        state = scrollTrackerSnapTo(state, offsetDp)
-        lastOffset = offsetDp
-        lastTimeMs = Long.MIN_VALUE
-    }
-
-    fun moveAnchor(offsetDp: Double) {
-        state = scrollTrackerMoveAnchor(state, offsetDp)
-        lastOffset = offsetDp
-        lastTimeMs = Long.MIN_VALUE
-    }
-
-    fun reset() {
-        state = scrollTrackerReset(state)
-        lastOffset = Double.NaN
-        lastTimeMs = Long.MIN_VALUE
-        lastViewportHeight = null
-        awaitingPostNavigationScroll = true
-    }
+class ScrollMemo(start: Long) {
+    var seen: Long = start
+    var observed: Long = start
 }
 
 fun browsingBarPresentation(
@@ -392,15 +312,15 @@ fun BrowsingBar(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, pager
     val state = page?.state?.collectAsState()?.value ?: PageState(url = tab.url, title = tab.title)
     val fullscreen = page?.fullscreen?.collectAsState()?.value
     val webView = page?.view?.collectAsState()?.value as? WebView
-    val density = LocalDensity.current.density
-    val line = if (tab.isPrivate) snapshot.privates else snapshot.open.filter { !it.isPrivate }
+    val density by rememberUpdatedState(LocalDensity.current.density)
+    val line = remember(snapshot, tab.id) { if (tab.isPrivate) snapshot.privates else snapshot.open.filter { !it.isPrivate } }
     val model = barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, line.size)
     val collapses = (settings[SettingKey.COLLAPSE_BOTTOM_BAR] as? SettingValue.Bool)?.v1 ?: true
-    val scrolled = page?.scrollRevision?.collectAsState()?.value ?: 0L
-    var expandedAt by remember(tab.id) { mutableStateOf(-1L) }
     val scrollTracker = remember(tab.id) { ScrollFoldTracker() }
-    var observedScroll by remember(tab.id) { mutableStateOf(scrolled) }
+    val scrollMemo = remember(tab.id) { ScrollMemo(page?.scrollRevision?.value ?: 0L) }
+    var pillTapped by remember(tab.id) { mutableStateOf(false) }
     val engineDirection = if (state.scrollDirection == ScrollDirection.Down) MobileScrollDirection.DOWN else MobileScrollDirection.UP
+    val currentEngineDirection by rememberUpdatedState(engineDirection)
     var trackedDirection by remember(tab.id) { mutableStateOf(engineDirection) }
     var trackingRoot by remember(tab.id) { mutableStateOf(false) }
     LaunchedEffect(tab.id, state.navigationGeneration) {
@@ -408,25 +328,33 @@ fun BrowsingBar(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, pager
         trackedDirection = MobileScrollDirection.UP
         trackingRoot = false
     }
-    LaunchedEffect(tab.id, scrolled, webView) {
-        val web = webView ?: return@LaunchedEffect
-        val offsetDp = web.scrollY.toDouble() / density.toDouble()
-        val viewportHeightDp = web.height.toDouble() / density.toDouble()
-        val nowMs = SystemClock.uptimeMillis()
-        if (scrolled == observedScroll) {
-            scrollTracker.noteViewportHeight(viewportHeightDp, nowMs)
-            scrollTracker.moveAnchor(offsetDp)
-            return@LaunchedEffect
+    LaunchedEffect(tab.id, page, webView) {
+        val revisions = page?.scrollRevision ?: return@LaunchedEffect
+        revisions.collect { revision ->
+            if (revision != scrollMemo.seen) {
+                scrollMemo.seen = revision
+                if (pillTapped) pillTapped = false
+            }
+            val web = webView ?: return@collect
+            val offsetDp = web.scrollY.toDouble() / density.toDouble()
+            val viewportHeightDp = web.height.toDouble() / density.toDouble()
+            val nowMs = SystemClock.uptimeMillis()
+            if (revision == scrollMemo.observed) {
+                scrollTracker.noteViewportHeight(viewportHeightDp, nowMs)
+                scrollTracker.moveAnchor(offsetDp)
+                return@collect
+            }
+            scrollMemo.observed = revision
+            if (!trackingRoot) trackingRoot = true
+            val next = scrollTracker.sample(
+                offsetDp = offsetDp,
+                atEnd = !web.canScrollVertically(1),
+                engineDirection = currentEngineDirection,
+                nowMs = nowMs,
+                viewportHeightDp = viewportHeightDp,
+            )
+            if (next != trackedDirection) trackedDirection = next
         }
-        observedScroll = scrolled
-        trackingRoot = true
-        trackedDirection = scrollTracker.sample(
-            offsetDp = offsetDp,
-            atEnd = !web.canScrollVertically(1),
-            engineDirection = engineDirection,
-            nowMs = nowMs,
-            viewportHeightDp = viewportHeightDp,
-        )
     }
     val scrollDirection = if (trackingRoot) trackedDirection else engineDirection
     val presentation = browsingBarPresentation(
@@ -435,13 +363,15 @@ fun BrowsingBar(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, pager
         fullscreen = fullscreen != null,
         finding = finding,
         failed = state.failure != null,
-        pillTapped = expandedAt == scrolled,
+        pillTapped = pillTapped,
         atTop = state.isScrolledToTop,
     )
     if (presentation == BarPresentation.HIDDEN && !finding) return
     val collapsed = presentation == BarPresentation.FOLDED
     ReportBarCollapsed(browser, collapsed)
-    val recent = line.filter { it.id != tab.id }.sortedByDescending { it.lastActiveMs }.take(5).map { it.id to it.title.ifBlank { shownHost(it.url) } }
+    val recent = remember(snapshot, tab.id) {
+        line.filter { it.id != tab.id }.sortedByDescending { it.lastActiveMs }.take(5).map { it.id to it.title.ifBlank { shownHost(it.url) } }
+    }
     MaterialTheme(colorScheme = LocalBarLook.current.scheme ?: MaterialTheme.colorScheme) {
         Box(Modifier.fillMaxSize()) {
             BarPlace {
@@ -469,7 +399,7 @@ fun BrowsingBar(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, pager
                                 modifier = modifier,
                             )
                         },
-                        onExpand = { expandedAt = scrolled },
+                        onExpand = { pillTapped = true },
                         onMenu = browser::openPageMenu,
                         beside = { MiniPlayerBeside(browser, miniPlayer, visible = collapsed) },
                         onStep = browser::step,

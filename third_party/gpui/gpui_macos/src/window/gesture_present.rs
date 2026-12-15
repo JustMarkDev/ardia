@@ -16,24 +16,9 @@ use gpui::{
     DispatchEventResult, FrameRequestSource, PlatformFrameSignal, PlatformInput,
     RequestFrameOptions,
 };
-use objc2::{msg_send, runtime::AnyObject};
-use objc2_app_kit::{NSEventPhase, NSEventType};
+use objc2::runtime::AnyObject;
 use parking_lot::{Mutex, MutexGuard};
 use std::{rc::Rc, sync::atomic::Ordering};
-
-fn gesture_phase(native_event: *mut AnyObject) -> Option<GesturePhase> {
-    let event_type: NSEventType = unsafe { msg_send![native_event, type] };
-    let momentum = match event_type {
-        NSEventType::ScrollWheel => {
-            let momentum: NSEventPhase = unsafe { msg_send![native_event, momentumPhase] };
-            momentum
-        }
-        NSEventType::Magnify => NSEventPhase::None,
-        _ => return None,
-    };
-    let phase: NSEventPhase = unsafe { msg_send![native_event, phase] };
-    Some(GesturePhase::from_bits(phase.0 as u64, momentum.0 as u64))
-}
 
 fn metal_frames(state: &MacWindowState) -> Option<Rc<MetalFrames>> {
     match &state.frame_source {
@@ -42,16 +27,12 @@ fn metal_frames(state: &MacWindowState) -> Option<Rc<MetalFrames>> {
     }
 }
 
-/// Dispatches `event`, read from `native_event`, to GPUI with the window's
-/// lock released, then presents it if it moves a gesture. A scroll or pinch is
-/// timed for the latency log. An event AppKit delivers while another is being
-/// dispatched is dropped, returning `None`, as GPUI doesn't dispatch events
-/// reentrantly.
 pub(super) fn dispatch_event(
     window_state: &Rc<Mutex<MacWindowState>>,
     mut lock: MutexGuard<'_, MacWindowState>,
     native_event: *mut AnyObject,
     event: PlatformInput,
+    gesture_phase: Option<GesturePhase>,
 ) -> Option<DispatchEventResult> {
     let mut callback = lock.event_callback.take()?;
     let metal_frames = metal_frames(&lock);
@@ -65,7 +46,7 @@ pub(super) fn dispatch_event(
     if let Some(metal_frames) = &metal_frames {
         metal_frames.end_dispatch(result.invalidated);
     }
-    if let Some(phase) = gesture_phase(native_event) {
+    if let Some(phase) = gesture_phase {
         after_dispatch(window_state, phase);
     }
     Some(result)
@@ -123,11 +104,7 @@ pub(super) fn schedule_immediate(
 }
 
 pub(super) fn refresh_interval(state: &MacWindowState) -> f64 {
-    let screen: *mut AnyObject = unsafe { msg_send![state.native_window, screen] };
-    if screen.is_null() {
-        return 0.0;
-    }
-    unsafe { msg_send![screen, minimumRefreshInterval] }
+    state.cached_refresh_interval()
 }
 
 fn draw(window_state: &Rc<Mutex<MacWindowState>>, metal_frames: &MetalFrames) {
@@ -142,6 +119,9 @@ fn draw(window_state: &Rc<Mutex<MacWindowState>>, metal_frames: &MetalFrames) {
     let mut lock = window_state.lock();
     if lock.closed.load(Ordering::Acquire) || lock.keeps_drawables_parked() {
         lock.exit_gesture_mode();
+        return;
+    }
+    if !lock.can_draw_acquired(&drawable) {
         return;
     }
     let Some(mut callback) = lock.request_frame_callback.take() else {
@@ -194,15 +174,14 @@ pub(super) fn schedule_tick(window_state: &Rc<Mutex<MacWindowState>>, metal_fram
     let background_executor = lock.background_executor.clone();
     drop(lock);
     let window_state = Rc::downgrade(window_state);
-    foreground_executor
-        .spawn(async move {
-            background_executor.timer(delay).await;
-            layout_writes::after_callbacks().await;
-            if let Some(window_state) = window_state.upgrade() {
-                tick(&window_state);
-            }
-        })
-        .detach();
+    let timer = foreground_executor.spawn(async move {
+        background_executor.timer(delay).await;
+        layout_writes::after_callbacks().await;
+        if let Some(window_state) = window_state.upgrade() {
+            tick(&window_state);
+        }
+    });
+    metal_frames.set_gesture_timer(timer);
 }
 
 fn tick(window_state: &Rc<Mutex<MacWindowState>>) {

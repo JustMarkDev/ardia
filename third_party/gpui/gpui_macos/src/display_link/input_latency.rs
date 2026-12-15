@@ -244,11 +244,12 @@ pub fn report_presentation(
     file: Option<&Mutex<File>>,
     sink: Option<&LatencySink>,
 ) {
-    let Some(line) = latency_line(presented.input, presented.presented_time, presented.frame)
-    else {
+    if presented.presented_time <= 0.0 || !presented.presented_time.is_finite() {
         return;
-    };
-    if let Some(file) = file {
+    }
+    if let Some(file) = file
+        && let Some(line) = latency_line(presented.input, presented.presented_time, presented.frame)
+    {
         let mut file = file.lock().unwrap_or_else(PoisonError::into_inner);
         file.write_all(line.as_bytes()).ok();
     }
@@ -587,5 +588,30 @@ mod tests {
             "a frame presented outside a display link has no target"
         );
         assert_eq!(latency_line(scroll, 0.0, on_time), None, "never presented");
+    }
+
+    #[test]
+    fn sink_only_presentation_filters_invalid_times() {
+        let sink = LatencySink::new(|| {});
+        for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            report_presentation(
+                PresentedInput {
+                    input: input(InputKind::Scroll, 10.0),
+                    presented_time: invalid,
+                    frame: frame(10.004, Some(10.0125)),
+                },
+                None,
+                Some(&sink),
+            );
+        }
+        assert!(sink.take().is_empty());
+
+        let valid = PresentedInput {
+            input: input(InputKind::Scroll, 10.0),
+            presented_time: 10.0125,
+            frame: frame(10.004, Some(10.0125)),
+        };
+        report_presentation(valid, None, Some(&sink));
+        assert_eq!(sink.take(), [valid]);
     }
 }

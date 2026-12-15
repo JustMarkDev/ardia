@@ -39,6 +39,10 @@ pub fn svg() -> Svg {
 }
 
 impl Svg {
+    pub(crate) fn is_pure_inline_svg(&self) -> bool {
+        self.external_path.is_none() && self.transformation.is_none()
+    }
+
     /// Set the path to the SVG file for this element.
     pub fn path(mut self, path: impl Into<SharedString>) -> Self {
         self.path = Some(path.into());
@@ -55,10 +59,14 @@ impl Svg {
     /// The SVG will be rendered directly from the provided bytes.
     pub fn data(mut self, data: &[u8]) -> Self {
         // Generate a unique deterministic path based on the data hash for caching
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let mut hasher = collections::FxHasher::default();
         data.hash(&mut hasher);
         let hash = hasher.finish();
-        let path = SharedString::from(format!("__binary_svg__{}", hash));
+        let mut path = *b"__binary_svg__0000000000000000";
+        for (index, digit) in path.iter_mut().rev().take(16).enumerate() {
+            *digit = b"0123456789abcdef"[((hash >> (index * 4)) & 15) as usize];
+        }
+        let path = SharedString::new(std::str::from_utf8(&path).unwrap());
         self.data = Some(Arc::from(data));
         self.data_path = Some(path);
         self

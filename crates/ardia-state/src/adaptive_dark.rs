@@ -64,22 +64,20 @@ pub fn toggle_site_patch(
     state: &BrowserState,
     url: &str,
 ) -> Result<(SettingsPatch, bool), ToggleSiteError> {
-    let site = site_of(url).ok_or(ToggleSiteError::InvalidSite)?;
-    let on = !chosen_for(state, url);
     let settings = &state.settings;
-    if on != settings.adaptive_dark_mode
-        && !settings.adaptive_dark_mode_sites.contains_key(&site)
-        && settings.adaptive_dark_mode_sites.len() >= MAX_SITES
-    {
-        return Err(ToggleSiteError::LimitReached);
-    }
+    let toggle = ardia_browsing_core::adaptive_dark::toggle_site(
+        url,
+        settings.adaptive_dark_mode,
+        settings.adaptive_dark_mode_sites.len(),
+        |site| settings.adaptive_dark_mode_sites.get(site).copied(),
+    )?;
     let sites = sites_with(
         &settings.adaptive_dark_mode_sites,
-        &site,
-        on,
+        &toggle.site,
+        toggle.on,
         settings.adaptive_dark_mode,
     );
-    Ok((SettingsPatch::new().set(SITES_KEY, sites), on))
+    Ok((SettingsPatch::new().set(SITES_KEY, sites), toggle.on))
 }
 
 pub(crate) fn normalize_sites(sites: IndexMap<String, bool>) -> IndexMap<String, bool> {

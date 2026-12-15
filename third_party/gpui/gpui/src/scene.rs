@@ -127,6 +127,76 @@ impl SceneSnapshot {
     }
 }
 
+const MAX_DIRTY_TILE_BUFFERS: usize = 8;
+const MAX_DIRTY_TILE_BUFFER_CAP: usize = 1024;
+const SCENE_TRIM_WINDOW: u8 = 8;
+const SCENE_TRIM_MIN_CAP: usize = 256;
+
+#[derive(Default)]
+struct SceneTrimTracker {
+    clears: u8,
+    aux_used_mask: u16,
+    paint_operations: usize,
+    quads: usize,
+    monochrome_sprites: usize,
+    subpixel_sprites: usize,
+    polychrome_sprites: usize,
+    shadows: usize,
+    paths: usize,
+    underlines: usize,
+    pending_layers: usize,
+    layer_stack: usize,
+}
+
+fn shrink_if_unused<T>(vec: &mut Vec<T>, mask: u16, bit: u16) {
+    if mask & bit == 0 && vec.capacity() > 0 {
+        vec.shrink_to(0);
+    }
+}
+
+fn trim_vec<T>(vec: &mut Vec<T>, peak: usize) {
+    if peak == 0 {
+        if vec.capacity() > 0 {
+            vec.shrink_to(0);
+        }
+        return;
+    }
+    let floor = peak.saturating_mul(2).max(SCENE_TRIM_MIN_CAP);
+    if vec.capacity() > floor.saturating_mul(2) {
+        vec.shrink_to(floor);
+    }
+}
+
+fn trim_deque<T>(deque: &mut VecDeque<T>, peak: usize) {
+    if peak == 0 {
+        if deque.capacity() > 0 {
+            deque.shrink_to(0);
+        }
+        return;
+    }
+    let floor = peak.saturating_mul(2).max(SCENE_TRIM_MIN_CAP);
+    if deque.capacity() > floor.saturating_mul(2) {
+        deque.shrink_to(floor);
+    }
+}
+
+pub(super) fn sort_small_by_order<T>(slice: &mut [T], key: fn(&T) -> DrawOrder) {
+    if slice.len() > 32 {
+        if !slice.is_sorted_by_key(|item| key(item)) {
+            slice.sort_by_key(key);
+        }
+        return;
+    }
+    for i in 1..slice.len() {
+        let k = key(&slice[i]);
+        let mut j = i;
+        while j > 0 && key(&slice[j - 1]) > k {
+            slice.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+}
+
 #[derive(Default)]
 #[expect(missing_docs)]
 pub struct Scene {
@@ -166,13 +236,109 @@ pub struct Scene {
     pub(crate) fast_rounded_clip: crate::fast::rounded_clip::SceneClips,
     pub(crate) fast_quad_pieces: Option<smallvec::SmallVec<[Quad; 5]>>,
     pub layers: crate::fast::layers::scene::SceneLayers,
+    dirty_tile_buffers: Vec<Vec<crate::TileCoord>>,
     pub(crate) fast_popups: crate::fast::beyond_window::bands::ScenePopups,
+    trim_tracker: SceneTrimTracker,
 }
 
 #[expect(missing_docs)]
 impl Scene {
+    #[allow(dead_code)]
+    pub(crate) fn copy_dirty_tiles(&mut self, tiles: &[crate::TileCoord]) -> Vec<crate::TileCoord> {
+        if tiles.is_empty() {
+            return Vec::new();
+        }
+        let mut buffer = self.dirty_tile_buffers.pop().unwrap_or_default();
+        buffer.extend_from_slice(tiles);
+        buffer
+    }
+
     pub fn clear(&mut self) {
+        self.trim_tracker.paint_operations = self
+            .trim_tracker
+            .paint_operations
+            .max(self.paint_operations.len());
+        self.trim_tracker.quads = self.trim_tracker.quads.max(self.quads.len());
+        self.trim_tracker.monochrome_sprites = self
+            .trim_tracker
+            .monochrome_sprites
+            .max(self.monochrome_sprites.len());
+        self.trim_tracker.subpixel_sprites = self
+            .trim_tracker
+            .subpixel_sprites
+            .max(self.subpixel_sprites.len());
+        self.trim_tracker.polychrome_sprites = self
+            .trim_tracker
+            .polychrome_sprites
+            .max(self.polychrome_sprites.len());
+        self.trim_tracker.shadows = self.trim_tracker.shadows.max(self.shadows.len());
+        self.trim_tracker.paths = self.trim_tracker.paths.max(self.paths.len());
+        self.trim_tracker.underlines = self.trim_tracker.underlines.max(self.underlines.len());
+        self.trim_tracker.pending_layers = self
+            .trim_tracker
+            .pending_layers
+            .max(self.pending_layers.len());
+        self.trim_tracker.layer_stack = self.trim_tracker.layer_stack.max(self.layer_stack.len());
+        let mut aux_mask = 0u16;
+        if !self.fallbacks.is_empty() {
+            aux_mask |= 1 << 0;
+        }
+        if !self.group_frosts.is_empty() {
+            aux_mask |= 1 << 1;
+        }
+        if !self.animations.is_empty() {
+            aux_mask |= 1 << 2;
+        }
+        if !self.surfaces.is_empty() {
+            aux_mask |= 1 << 3;
+        }
+        if !self.native_views.is_empty() {
+            aux_mask |= 1 << 4;
+        }
+        if !self.liquid_glass_regions.is_empty() {
+            aux_mask |= 1 << 5;
+        }
+        if !self.visual_effect_regions.is_empty() {
+            aux_mask |= 1 << 6;
+        }
+        if !self.groups.is_empty() {
+            aux_mask |= 1 << 7;
+        }
+        if !self.adopted_native_views.is_empty() {
+            aux_mask |= 1 << 8;
+        }
+        if !self.native_holes.is_empty() {
+            aux_mask |= 1 << 9;
+        }
+        if !self.lifted_glass_backings.is_empty() {
+            aux_mask |= 1 << 10;
+        }
+        if !self.lifted_glass.is_empty() {
+            aux_mask |= 1 << 11;
+        }
+        if !self.attached_in_order.is_empty() {
+            aux_mask |= 1 << 12;
+        }
+        self.trim_tracker.aux_used_mask |= aux_mask;
+        self.trim_tracker.clears = self.trim_tracker.clears.saturating_add(1);
+
+        for frame in &mut self.layers.frames {
+            if frame.dirty_tiles.capacity() > 0 {
+                let mut tiles = std::mem::take(&mut frame.dirty_tiles);
+                if self.dirty_tile_buffers.len() < MAX_DIRTY_TILE_BUFFERS
+                    && tiles.capacity() <= MAX_DIRTY_TILE_BUFFER_CAP
+                {
+                    tiles.clear();
+                    self.dirty_tile_buffers.push(tiles);
+                }
+            }
+        }
         self.client_corner_radii = Corners::default();
+        if self.fast_rounded_clip.compiled {
+            self.fast_rounded_clip
+                .trees
+                .recycle(&mut self.layers.frames);
+        }
         crate::fast::rounded_clip::clear(self);
         self.paint_operations.clear();
         self.primitive_bounds.clear();
@@ -207,6 +373,43 @@ impl Scene {
         self.group_frosts.clear();
         self.liquid_glass_paints = 0;
         self.capture = None;
+
+        if self.trim_tracker.clears >= SCENE_TRIM_WINDOW {
+            self.trim_buffers();
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn trim_buffers(&mut self) {
+        let peaks = std::mem::take(&mut self.trim_tracker);
+        trim_vec(&mut self.paint_operations, peaks.paint_operations);
+        trim_vec(&mut self.quads, peaks.quads);
+        trim_vec(&mut self.monochrome_sprites, peaks.monochrome_sprites);
+        trim_vec(&mut self.subpixel_sprites, peaks.subpixel_sprites);
+        trim_vec(&mut self.polychrome_sprites, peaks.polychrome_sprites);
+        trim_vec(&mut self.shadows, peaks.shadows);
+        trim_vec(&mut self.paths, peaks.paths);
+        trim_vec(&mut self.underlines, peaks.underlines);
+        trim_deque(&mut self.pending_layers, peaks.pending_layers);
+        trim_vec(&mut self.layer_stack, peaks.layer_stack);
+        let mask = peaks.aux_used_mask;
+        shrink_if_unused(&mut self.fallbacks, mask, 1 << 0);
+        shrink_if_unused(&mut self.group_frosts, mask, 1 << 1);
+        shrink_if_unused(&mut self.animations, mask, 1 << 2);
+        shrink_if_unused(&mut self.surfaces, mask, 1 << 3);
+        shrink_if_unused(&mut self.native_views, mask, 1 << 4);
+        shrink_if_unused(&mut self.liquid_glass_regions, mask, 1 << 5);
+        shrink_if_unused(&mut self.visual_effect_regions, mask, 1 << 6);
+        shrink_if_unused(&mut self.groups, mask, 1 << 7);
+        shrink_if_unused(&mut self.adopted_native_views, mask, 1 << 8);
+        shrink_if_unused(&mut self.native_holes, mask, 1 << 9);
+        shrink_if_unused(&mut self.lifted_glass_backings, mask, 1 << 10);
+        shrink_if_unused(&mut self.lifted_glass, mask, 1 << 11);
+        shrink_if_unused(&mut self.attached_in_order, mask, 1 << 12);
+        if self.dirty_tile_buffers.len() > MAX_DIRTY_TILE_BUFFERS {
+            self.dirty_tile_buffers.truncate(MAX_DIRTY_TILE_BUFFERS);
+        }
     }
 
     pub(crate) fn collect_live_atlas_tiles(
@@ -430,9 +633,9 @@ impl Scene {
         self.fade_ramps.pop();
     }
 
-    /// Calls `insert` with what `primitive` becomes under the active scale
-    /// and fades.
-    fn apply_paint_effects(&self, primitive: Primitive, mut insert: impl FnMut(Primitive)) {
+    #[cold]
+    #[inline(never)]
+    fn apply_paint_effects(&self, primitive: Primitive, insert: &mut dyn FnMut(Primitive)) {
         let mut transformed = SmallVec::<[Primitive; 2]>::new();
         match self.paint_transform {
             Some(transform) => transform.apply(primitive, &mut |piece| transformed.push(piece)),
@@ -448,12 +651,12 @@ impl Scene {
                 }
                 pieces = faded;
             }
-            pieces.into_iter().for_each(&mut insert);
+            for piece in pieces {
+                insert(piece);
+            }
         }
     }
 
-    /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
-    /// sprite's color is taken as its color before the animation's alpha.
     pub(crate) fn insert_animated_sprite(
         &mut self,
         mut sprite: MonochromeSprite,
@@ -469,7 +672,7 @@ impl Scene {
             None => animation,
         };
         let mut pieces = SmallVec::<[MonochromeSprite; 1]>::new();
-        self.apply_paint_effects(sprite.into(), |piece| {
+        self.apply_paint_effects(sprite.into(), &mut |piece| {
             if let Primitive::MonochromeSprite(sprite) = piece {
                 pieces.push(sprite);
             }
@@ -626,8 +829,16 @@ impl Scene {
             // fast: the painted primitive keeps its draw order too (fast::layers reads it).
             if let PaintOperation::Primitive(primitive) = &mut self.paint_operations[index] {
                 crate::fast::scene::set_draw_order(primitive, order);
-                let primitive = primitive.clone();
-                self.push_primitive(primitive, order);
+                match primitive {
+                    Primitive::Quad(quad) => self.quads.push(*quad),
+                    Primitive::MonochromeSprite(sprite) => self.monochrome_sprites.push(*sprite),
+                    Primitive::SubpixelSprite(sprite) => self.subpixel_sprites.push(*sprite),
+                    Primitive::PolychromeSprite(sprite) => self.polychrome_sprites.push(*sprite),
+                    _ => {
+                        let primitive = primitive.clone();
+                        self.push_primitive(primitive, order);
+                    }
+                }
             }
         }
     }
@@ -703,13 +914,25 @@ impl Scene {
         }
     }
 
+    #[inline]
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
-        let Some(primitive) = crate::fast::scene::quad_piece(self, primitive.into()) else {
+        let primitive = primitive.into();
+        if self.fast_quad_pieces.is_none() && !self.effects_active() {
+            self.try_insert_primitive(primitive);
+            return;
+        }
+        self.insert_with_effects(primitive);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn insert_with_effects(&mut self, primitive: Primitive) {
+        let Some(primitive) = crate::fast::scene::quad_piece(self, primitive) else {
             return;
         };
         if self.capture.is_some() {
             let mut pieces = SmallVec::<[Primitive; 1]>::new();
-            self.apply_paint_effects(primitive, |piece| pieces.push(piece));
+            self.apply_paint_effects(primitive, &mut |piece| pieces.push(piece));
             if let Some(capture) = &mut self.capture {
                 capture.extend(
                     pieces
@@ -724,7 +947,7 @@ impl Scene {
             return;
         }
         let mut pieces = SmallVec::<[Primitive; 1]>::new();
-        self.apply_paint_effects(primitive, |piece| pieces.push(piece));
+        self.apply_paint_effects(primitive, &mut |piece| pieces.push(piece));
         for piece in pieces {
             self.try_insert_primitive(piece);
         }
@@ -759,6 +982,8 @@ impl Scene {
         self.insert_liquid_glass_or(region, None, Some(frost));
     }
 
+    #[cold]
+    #[inline(never)]
     pub(crate) fn insert_liquid_glass_or(
         &mut self,
         region: LiquidGlassRegion,
@@ -940,7 +1165,7 @@ impl Scene {
     }
 
     /// Returns whether the primitive was kept, rather than clipped away.
-    fn try_insert_primitive(&mut self, mut primitive: Primitive) -> bool {
+    fn try_insert_primitive(&mut self, primitive: Primitive) -> bool {
         let clipped_bounds = primitive.clipped_bounds();
         if clipped_bounds.is_empty() {
             return false;
@@ -975,8 +1200,8 @@ impl Scene {
                 clipped_bounds,
                 self.paint_operations.len(),
             );
-            crate::fast::scene::set_draw_order(&mut primitive, order);
-            self.push_primitive(primitive.clone(), order);
+            self.push_ordered(primitive, order);
+            return true;
         }
         self.paint_operations
             .push(PaintOperation::Primitive(primitive));
@@ -1011,20 +1236,45 @@ impl Scene {
     }
 
     /// Pushes a primitive painted at `order` to its batch and the paint operations.
+    #[inline]
     pub(crate) fn fast_push_painted(&mut self, primitive: &Primitive, order: DrawOrder) {
-        let mut primitive = primitive.clone();
-        crate::fast::scene::set_draw_order(&mut primitive, order);
-        match &primitive {
-            Primitive::Quad(quad) => self.quads.push(*quad),
-            Primitive::MonochromeSprite(sprite) => self.monochrome_sprites.push(*sprite),
-            Primitive::SubpixelSprite(sprite) => self.subpixel_sprites.push(*sprite),
-            Primitive::PolychromeSprite(sprite) => self.polychrome_sprites.push(*sprite),
-            _ => self.push_primitive(primitive.clone(), order),
+        match primitive {
+            Primitive::Quad(q) => self.fast_push_quad(*q, order),
+            Primitive::MonochromeSprite(sprite) => {
+                let sprite = MonochromeSprite { order, ..*sprite };
+                self.monochrome_sprites.push(sprite);
+                self.paint_operations
+                    .push(PaintOperation::Primitive(Primitive::MonochromeSprite(
+                        sprite,
+                    )));
+            }
+            Primitive::SubpixelSprite(sprite) => {
+                let sprite = SubpixelSprite { order, ..*sprite };
+                self.subpixel_sprites.push(sprite);
+                self.paint_operations
+                    .push(PaintOperation::Primitive(Primitive::SubpixelSprite(sprite)));
+            }
+            Primitive::PolychromeSprite(sprite) => {
+                let sprite = PolychromeSprite { order, ..*sprite };
+                self.polychrome_sprites.push(sprite);
+                self.paint_operations
+                    .push(PaintOperation::Primitive(Primitive::PolychromeSprite(
+                        sprite,
+                    )));
+            }
+            _ => self.push_ordered(primitive.clone(), order),
         }
+    }
+
+    #[inline]
+    fn push_ordered(&mut self, mut primitive: Primitive, order: DrawOrder) {
+        crate::fast::scene::set_draw_order(&mut primitive, order);
+        self.push_primitive(primitive.clone(), order);
         self.paint_operations
             .push(PaintOperation::Primitive(primitive));
     }
 
+    #[inline]
     pub(crate) fn fast_push_quad(&mut self, quad: Quad, order: DrawOrder) {
         let quad = Quad { order, ..quad };
         self.quads.push(quad);
@@ -1108,7 +1358,22 @@ impl Scene {
                 }
             }
             if plain && let PaintOperation::Primitive(Primitive::Quad(quad)) = operation {
-                quads.push(self, *quad);
+                if quads.is_empty()
+                    && !matches!(operations.get(next),
+                    Some(PaintOperation::Primitive(Primitive::Quad(other))) if other.bounds == quad.bounds)
+                {
+                    let bounds = quad.bounds.intersect(&quad.content_mask.bounds);
+                    if !bounds.is_empty() {
+                        let order = crate::fast::beyond_window::bands::order(
+                            self,
+                            bounds,
+                            self.paint_operations.len(),
+                        );
+                        self.fast_push_quad(*quad, order);
+                    }
+                } else {
+                    quads.push(self, *quad);
+                }
                 continue;
             }
             quads.flush(self);
@@ -1154,6 +1419,8 @@ impl Scene {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(crate) fn replay_snapshot_translated(
         &mut self,
         snapshot: &SceneSnapshot,
@@ -1193,8 +1460,9 @@ impl Scene {
             fallback.map(|items| {
                 let mut out = Vec::with_capacity(items.len());
                 for item in items {
-                    scene
-                        .apply_paint_effects(map_snapshot_primitive(item), |piece| out.push(piece));
+                    scene.apply_paint_effects(map_snapshot_primitive(item), &mut |piece| {
+                        out.push(piece)
+                    });
                 }
                 out
             })
@@ -1253,15 +1521,14 @@ impl Scene {
         debug_assert!(self.layer_stack.is_empty(), "unbalanced scene layers");
         debug_assert!(self.open_groups.is_empty(), "unbalanced scene groups");
         crate::fast::scene::sort_in_drawing_order(self);
-        self.native_views
-            .sort_by_key(|native_view| native_view.order);
+        sort_small_by_order(&mut self.native_views, |native_view| native_view.order);
         self.keep_first_painted_native_views();
-        self.liquid_glass_regions.sort_by_key(|region| region.order);
-        self.visual_effect_regions
-            .sort_by_key(|region| region.order);
-        self.groups.sort_by_key(|group| group.order);
-        self.adopted_native_views
-            .sort_by_key(|native_view| native_view.order);
+        sort_small_by_order(&mut self.liquid_glass_regions, |region| region.order);
+        sort_small_by_order(&mut self.visual_effect_regions, |region| region.order);
+        sort_small_by_order(&mut self.groups, |group| group.order);
+        sort_small_by_order(&mut self.adopted_native_views, |native_view| {
+            native_view.order
+        });
         self.order_attached_native_views();
 
         // Sorting moved the sprites, so animations learn where theirs ended up.
@@ -1467,6 +1734,16 @@ impl Primitive {
 
     #[inline] // fast: also read by fast::scene
     pub(crate) fn clipped_bounds(&self) -> Bounds<ScaledPixels> {
+        match self {
+            Primitive::Quad(q) => return q.bounds.intersect(&q.content_mask.bounds),
+            Primitive::MonochromeSprite(s) if s.transformation == TransformationMatrix::unit() => {
+                return s.bounds.intersect(&s.content_mask.bounds);
+            }
+            Primitive::SubpixelSprite(s) if s.transformation == TransformationMatrix::unit() => {
+                return s.bounds.intersect(&s.content_mask.bounds);
+            }
+            _ => {}
+        }
         self.transformation()
             .transform_bounds(*self.bounds())
             .intersect(&self.content_mask().bounds)
@@ -1521,7 +1798,7 @@ struct BatchIterator<'a> {
 
 impl<'a> BatchIterator<'a> {
     fn next_batch(&mut self) -> Option<SceneBatch> {
-        let mut orders_and_kinds = [
+        let orders_and_kinds = [
             (
                 self.shadows_iter.peek().map(|s| s.order),
                 PrimitiveKind::Shadow,
@@ -1558,29 +1835,34 @@ impl<'a> BatchIterator<'a> {
                 PrimitiveKind::NativeView,
             ),
         ];
-        orders_and_kinds.sort_by_key(|(order, kind)| (order.unwrap_or(u32::MAX), *kind));
-
-        let first = orders_and_kinds[0];
-        let second = orders_and_kinds[1];
+        let mut first = None;
+        let mut second = None;
+        for (order, kind) in orders_and_kinds {
+            let Some(order) = order else { continue };
+            let key = (order, kind);
+            if first.is_none_or(|min| key < min) {
+                second = first;
+                first = Some(key);
+            } else if second.is_none_or(|min| key < min) {
+                second = Some(key);
+            }
+        }
         let next_group = self.groups_iter.as_mut().and_then(|groups| {
             groups
                 .peek()
                 .map(|group| (group.order, PrimitiveKind::Group))
         });
-        let first_key = first.0.map(|order| (order, first.1));
+
         if let Some(group_key) = next_group
-            && first_key.is_none_or(|first_key| group_key < first_key)
+            && first.is_none_or(|first_key| group_key < first_key)
         {
             let index = self.groups_start;
             self.groups_start += 1;
             self.groups_iter.as_mut()?.next();
             return Some(SceneBatch::Group(index));
         }
-        let (batch_kind, mut max_order_and_kind) = if first.0.is_some() {
-            (first.1, (second.0.unwrap_or(u32::MAX), second.1))
-        } else {
-            return None;
-        };
+        let (_, batch_kind) = first?;
+        let mut max_order_and_kind = second.unwrap_or((u32::MAX, batch_kind));
         if let Some(group_key) = next_group
             && group_key < max_order_and_kind
         {

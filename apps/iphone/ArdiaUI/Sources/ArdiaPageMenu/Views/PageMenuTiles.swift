@@ -48,7 +48,7 @@ private struct TileButton: View {
           .clipShape(.rect(cornerRadius: PageMenuLayout.tileCorner, style: .continuous))
         Text(tile.title)
           .font(.caption.weight(.medium))
-          .foregroundStyle(.secondary)
+          .foregroundStyle(isEnabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
           .multilineTextAlignment(.center)
           .lineLimit(unlimited ? nil : 2)
           .fixedSize(horizontal: false, vertical: true)
@@ -56,7 +56,7 @@ private struct TileButton: View {
       }
       .contentShape(.rect)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.ardiaFilled)
     .disabled(!isEnabled)
     .accessibilityLabel(Text(tile.title))
   }

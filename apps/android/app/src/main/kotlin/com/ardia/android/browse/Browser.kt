@@ -35,6 +35,7 @@ import com.ardia.mobile.Tab
 import com.ardia.mobile.TabAction
 import com.ardia.mobile.TabOrigin
 import com.ardia.mobile.TabPatch
+import com.ardia.mobile.TabSpaces
 import com.ardia.mobile.TabsSnapshot
 import com.ardia.mobile.Transition
 import com.ardia.phone.NativePictureInPicture
@@ -59,7 +60,7 @@ enum class SearchOrigin { Start, Page, Deck }
 
 data class SearchSession(val origin: SearchOrigin, val text: String, val editsTabId: String?, val serial: Long)
 
-enum class LibrarySection { History, Bookmarks, Downloads }
+enum class LibrarySection { History, Bookmarks, ReadingList, Downloads }
 
 data class LinkMenu(val tabId: String, val target: PressTarget)
 
@@ -112,6 +113,8 @@ class Browser(
     val blocking: AndroidBlocking = AndroidBlocking(context, store, scope).also { it.attach(engine) }
 
     val nowPlaying: NowPlaying = NowPlaying(engine, scope, ::showTab)
+
+    val airTraffic: AirTrafficStore = AirTrafficStore.live(context)
 
     private val barCollapsedState = MutableStateFlow(false)
     val barCollapsed: StateFlow<Boolean> = barCollapsedState.asStateFlow()
@@ -289,6 +292,11 @@ class Browser(
     }
 
     fun showTab(id: String) {
+        frozenSwipeState.value = null
+        showTabKeepingLine(id)
+    }
+
+    private fun showTabKeepingLine(id: String) {
         val tab = tab(id) ?: return
         if (store.snapshot.value.selectedId != id) store.apply(TabAction.Select(id))
         incognitoState.value = tab.isPrivate
@@ -320,6 +328,7 @@ class Browser(
         }
         closeTransient()
         searchState.value = null
+        frozenSwipeState.value = null
         surfaceState.value = Surface.Deck
         engine.show(null)
     }
@@ -434,7 +443,7 @@ class Browser(
         showTab(id)
     }
 
-    fun openTab(url: String, origin: TabOrigin, isPrivate: Boolean, select: Boolean = true, after: String? = store.snapshot.value.selectedId): String? {
+    fun openTab(url: String, origin: TabOrigin, isPrivate: Boolean, select: Boolean = true, after: String? = store.snapshot.value.selectedId, spaceId: String? = null): String? {
         val insertAfter = if (!isPrivate && tab(after)?.isPrivate == true) null else after
         val request = OpenRequest(
             url = url,
@@ -443,7 +452,7 @@ class Browser(
             isPrivate = isPrivate,
             after = insertAfter,
             selecting = select,
-            spaceId = null,
+            spaceId = spaceId.takeUnless { isPrivate },
             received = null,
             pinnedKey = null,
         )
@@ -458,8 +467,19 @@ class Browser(
     }
 
     fun openFromApp(url: String) {
-        val id = openTab(url, TabOrigin.SHARE, isPrivate = false)
+        val route = airTraffic.route(url)
+        val spaceId = (route as? AirTrafficRoute.Space)?.spaceId?.takeIf(::enterSpace)
+        val id = openTab(url, TabOrigin.SHARE, isPrivate = route == AirTrafficRoute.Incognito, spaceId = spaceId)
         openedFromApp = id
+    }
+
+    private fun enterSpace(id: String): Boolean {
+        val spaces = store.spaces.value
+        if (spaces.none { it.id == id }) return false
+        val fallback = spaces.firstOrNull { it.isDefault } ?: spaces.first()
+        runCatching { store.tabs.setSpaces(TabSpaces(current = id, defaultId = fallback.id, known = spaces.map { it.id })) }
+        store.refreshTabs()
+        return true
     }
 
     fun closeTab(id: String) {
@@ -481,6 +501,7 @@ class Browser(
         store.apply(if (privately) TabAction.CloseAllPrivate else TabAction.CloseAll)
         ids.forEach { forgetPage(it); pictures.forget(it) }
         if (privately) {
+            downloads.forgetPrivate()
             reading.privateBrowsingEnded()
             incognitoState.value = false
         }
@@ -490,6 +511,7 @@ class Browser(
         val ids = store.snapshot.value.privates.map { it.id }
         store.apply(TabAction.CloseAllPrivate)
         ids.forEach { forgetPage(it); pictures.forget(it) }
+        downloads.forgetPrivate()
         reading.privateBrowsingEnded()
         incognitoState.value = false
         if (surfaceState.value == Surface.Browsing) showDeck()
@@ -524,9 +546,13 @@ class Browser(
         store.apply(TabAction.Move(id, before))
     }
 
+    private val frozenSwipeState = MutableStateFlow<List<String>?>(null)
+    val frozenSwipe = frozenSwipeState.asStateFlow()
+
     fun swipeLine(privately: Boolean): List<Tab> {
         val snapshot = store.snapshot.value
-        return (if (privately) snapshot.privates else snapshot.open.filter { !it.isPrivate }).sortedBy { it.position }
+        val live = runCatching { store.tabs.deckOrder() }.getOrDefault(snapshot.open + snapshot.privates).filter { it.isPrivate == privately }
+        return SwipeLine.frozen(live, frozenSwipeState.value) { it.id }
     }
 
     fun warmTab(id: String) {
@@ -559,7 +585,8 @@ class Browser(
         val next = line.getOrNull(index + delta) ?: return
         val previous = shownPageState.value
         previous?.let(::capture)
-        showTab(next.id)
+        frozenSwipeState.value = line.map { it.id }
+        showTabKeepingLine(next.id)
         if (previous != null) scope.launch { saveState(previous) }
     }
 
@@ -745,7 +772,7 @@ class Browser(
         }
     }
 
-    private fun forgetPage(id: String) {
+    internal fun forgetPage(id: String) {
         reading.pageClosed(id)
         nowPlaying.forget(id)
         engine.existing(id)?.let { NativePictureInPicture.endFullscreen(it.fullscreen.value, "its page closed") }
@@ -822,7 +849,7 @@ class Browser(
                 commit(id, page, navigation, event.url, event.title, transitionOf(event.kind))
             }
             is PageEvent.OpenWindow -> openPopup(page, event.popup)
-            is PageEvent.Download -> downloads.start(event.download)
+            is PageEvent.Download -> downloads.ask(event.download)
             is PageEvent.LongPress -> linkMenuState.value = LinkMenu(id, event.target)
             PageEvent.CloseRequested -> closeTab(id)
             is PageEvent.ExternalAppMissing -> notice("No app can open this link")

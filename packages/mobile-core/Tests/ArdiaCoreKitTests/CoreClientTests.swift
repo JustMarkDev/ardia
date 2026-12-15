@@ -122,6 +122,13 @@ struct CoreClientTests {
             canGoForward: false,
             committedMs: now
         ))
+        try await client.close()
+        let reopened = try await CoreClient.open(CoreConfig.standard(
+            dataDirectory: directory.appending(path: "Core", directoryHint: .isDirectory),
+            appGroupDirectory: nil,
+            legacyExpoDatabase: nil,
+            checkIntegrity: true
+        ))
         let options = SuggestOptions(
             limit: 8,
             nowMs: now,
@@ -130,13 +137,13 @@ struct CoreClientTests {
             preventInline: false,
             remote: RemoteSuggestions(queries: [], sites: [])
         )
-        let result = try await client.suggest("swif", options: options)
+        let result = try await reopened.suggest("swif", options: options)
         #expect(result.items.contains { if case .page(_, let url, _, _, _, _, _) = $0 { url == "https://swift.org/" } else { false } })
-        let warm = try #require(client.suggestWarm("swif", options: options))
+        let warm = try #require(reopened.suggestWarm("swif", options: options))
         #expect(warm == result)
-        #expect(try await client.suggest("swif", options: options) == result)
-        try await client.close()
-        #expect(client.suggestWarm("swif", options: options) == nil)
+        #expect(try await reopened.suggest("swif", options: options) == result)
+        try await reopened.close()
+        #expect(reopened.suggestWarm("swif", options: options) == nil)
     }
 }
 

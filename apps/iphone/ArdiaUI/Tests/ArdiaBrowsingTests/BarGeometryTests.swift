@@ -44,6 +44,18 @@ import Testing
     #expect(geometry.pill(width: 120, shift: 12).minX == 153)
   }
 
+  @Test func `the folded pill and the mini player beside it center together as one group`() {
+    #expect(BarGeometry.pillShift(besideShowing: false) == 0)
+    for width in [CGFloat(10), 120, 900] {
+      let pill = geometry.pill(width: width, shift: BarGeometry.pillShift(besideShowing: true))
+      let beside = geometry.beside(pillWidth: width)
+      #expect(beside.minX - pill.maxX == BarGeometry.besideGap)
+      #expect(beside.width == BarGeometry.besideWidth)
+      #expect(beside.midY == pill.midY)
+      #expect(abs((pill.minX + beside.maxX) / 2 - geometry.screen.width / 2) < 0.001)
+    }
+  }
+
   @Test func `landscape safe areas push the row inward`() {
     let wide = BarGeometry(screen: CGSize(width: 874, height: 402), safeLeading: 62, safeTrailing: 62)
     #expect(wide.row.minX == 62 + wide.insets.edge)
@@ -115,14 +127,14 @@ import Testing
     (CGFloat(-100), CGFloat(0), 3, 0),
     (-250, 0, 3, 1),
     (-60, -1200, 3, 1),
-    (-100, -4000, 3, 2),
+    (-100, -4000, 3, 1),
     (-100, -4000, 1, 1),
-    (-2000, -4000, 9, 3),
+    (-2000, -4000, 9, 1),
     (-300, 2000, 3, 0),
     (-300, 4000, 3, 0),
-    (120, 4000, 3, -2),
+    (120, 4000, 3, -1),
   ])
-  func `a release lands where its momentum carries it, never back past where the drag began`(
+  func `a release moves at most one tab, like Expo, and never back past where the drag began`(
     offset: CGFloat, velocity: CGFloat, after: Int, steps: Int
   ) {
     #expect(PagerPhysics.landing(offset: offset, velocity: velocity, stride: 414, before: 3, after: after) == steps)
@@ -147,6 +159,7 @@ import Testing
     #expect(pager.value == 164)
     #expect(pager.before == 2 && pager.after == 2)
     #expect(pager.nearest == 0 && pager.isMoving)
+    #expect(pager.origin == -1)
   }
 
   @Test func `catching a settling swipe and flicking again keeps going tab by tab`() {
@@ -161,6 +174,21 @@ import Testing
     }
     #expect(selected == 3)
     #expect(pager.before == 3 && pager.after == 1)
+  }
+
+  @Test func `catching a settling swipe hands the receding role to the new page once it passes home`() {
+    let pager = BarPager(now: { 0 })
+    pager.configure(stride: 414, before: 0, after: 3)
+    pager.begin()
+    pager.drag(-250)
+    #expect(pager.end(velocity: 0) == 1)
+    #expect(pager.origin == -1)
+    pager.hold()
+    pager.begin()
+    pager.drag(-100)
+    #expect(pager.origin == -1)
+    pager.drag(-200)
+    #expect(pager.origin == 0)
   }
 
   @Test func `a swipe that does not commit settles back on the same tab`() {

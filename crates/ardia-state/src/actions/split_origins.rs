@@ -241,9 +241,17 @@ impl Tx<'_> {
             return false;
         }
         entries.sort_by_key(|(_, origin)| std::cmp::Reverse(origin.index));
-        for (tab_id, origin) in entries {
-            self.restore_single_origin(window, &tab_id, &origin);
+        for (tab_id, origin) in &entries {
+            self.restore_single_origin(window, tab_id, origin);
         }
+        let holding: Vec<GroupId> = self
+            .s
+            .groups
+            .values()
+            .filter(|g| entries.iter().any(|(t, _)| g.tab_ids.contains(t)))
+            .map(|g| g.id.clone())
+            .collect();
+        self.dissolve_lone_groups(&holding);
         self.reorder_window(window);
         true
     }

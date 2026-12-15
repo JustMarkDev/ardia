@@ -41,6 +41,11 @@ const COMPATIBLE: &[&str] = &[
      WHEN NEW.origin = 'sent' AND NEW.received_key IS NOT NULL BEGIN \
      INSERT OR IGNORE INTO received_tabs(receipt) VALUES (NEW.received_key); \
      DELETE FROM received_tabs WHERE id <= (SELECT MAX(id) FROM received_tabs) - 8192; END",
+    "CREATE TABLE IF NOT EXISTS reading_list (url TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, \
+     added_ms INTEGER NOT NULL, read_ms INTEGER) STRICT",
+    "CREATE INDEX IF NOT EXISTS reading_list_added ON reading_list(added_ms)",
+    "CREATE TABLE IF NOT EXISTS hidden_elements (host TEXT NOT NULL, selector TEXT NOT NULL, \
+     added_ms INTEGER NOT NULL, PRIMARY KEY (host, selector)) STRICT",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

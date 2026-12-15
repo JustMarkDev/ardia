@@ -1020,4 +1020,16 @@ mod tests {
         assert!(audio_offered(Some(SourceKind::Window), Some(&offer)));
         assert!(!audio_offered(None, Some(&offer)));
     }
+
+    #[test]
+    fn share_glyphs_draw_without_sf_symbols() {
+        for name in [
+            "display",
+            "macwindow",
+            "rectangle.inset.filled",
+            "rectangle.inset.filled.and.person.filled",
+        ] {
+            crate::icon_picker::symbols::assert_draws_own_bundled_glyph(name);
+        }
+    }
 }

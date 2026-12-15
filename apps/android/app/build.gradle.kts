@@ -165,6 +165,7 @@ val sharePhoneSources = tasks.register<SharePhoneSources>("sharePhoneSources") {
             "talk/TalkToMe.kt",
             "talk/TalkToMeVoice.kt",
             "talk/TalkVoiceDownload.kt",
+            "talk/TalkVoiceFiles.kt",
             "talk/TalkVoiceFolder.kt",
             "talk/TalkVoiceHttp.kt",
             "talk/TalkVoicePack.kt",
@@ -377,7 +378,9 @@ android {
             isMinifyEnabled = false
         }
         getByName("release") {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (!storeUpgrade) signingConfig = signingConfigs.getByName("debug")
         }
     }

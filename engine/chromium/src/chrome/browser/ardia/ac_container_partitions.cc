@@ -2,13 +2,14 @@
 
 #include "chrome/browser/ardia/ac_container_partitions.h"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <set>
 #include <utility>
 #include <vector>
 
-#include "base/barrier_closure.h"
+#include "base/barrier_callback.h"
 #include "base/containers/span.h"
 #include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
@@ -16,6 +17,7 @@
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/weak_ptr.h"
+#include "base/no_destructor.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
@@ -29,6 +31,7 @@
 #include "content/public/browser/storage_partition_config.h"
 #include "content/public/browser/web_contents.h"
 #include "crypto/hash.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "services/network/public/mojom/clear_data_filter.mojom.h"
 #include "services/network/public/mojom/cookie_manager.mojom.h"
 #include "services/network/public/mojom/network_context.mojom.h"
@@ -100,33 +103,63 @@ std::unique_ptr<content::BrowsingDataFilterBuilder> SiteFilter(
   return filter;
 }
 
+void ReportAllSucceeded(base::OnceCallback<void(bool)> done,
+                        std::vector<bool> outcomes) {
+  std::move(done).Run(std::ranges::find(outcomes, false) == outcomes.end());
+}
+
+void IgnoreOutcome(base::OnceClosure done, bool) {
+  std::move(done).Run();
+}
+
 void ClearPartition(content::StoragePartition* partition,
                     uint32_t mask,
                     bool cache,
                     base::Time begin,
                     base::Time end,
                     const std::string& domain,
-                    base::OnceClosure done) {
+                    base::OnceCallback<void(bool)> done) {
   const std::unique_ptr<content::BrowsingDataFilterBuilder> filter =
       SiteFilter(domain);
-  base::RepeatingClosure barrier = base::BarrierClosure(
-      (mask ? 1 : 0) + (cache ? 2 : 0), std::move(done));
+  base::RepeatingCallback<void(bool)> barrier = base::BarrierCallback<bool>(
+      (mask ? 1 : 0) + (cache ? 2 : 0),
+      base::BindOnce(&ReportAllSucceeded, std::move(done)));
   if (mask) {
     partition->ClearData(mask, filter.get(), {},
                          filter ? filter->BuildCookieDeletionFilter()
                                 : network::mojom::CookieDeletionFilter::New(),
-                         false, begin, end, barrier);
+                         false, begin, end, base::BindOnce(barrier, true));
   }
   if (cache) {
     partition->GetNetworkContext()->ClearHttpCache(
         begin, end, filter ? filter->BuildNetworkServiceFilter() : nullptr,
-        barrier);
+        mojo::WrapCallbackWithDropHandler(base::BindOnce(barrier, true),
+                                          base::BindOnce(barrier, false)));
     partition->ClearCodeCaches(
         begin, end,
         filter ? filter->BuildUrlFilter()
                : base::RepeatingCallback<bool(const GURL&)>(),
-        barrier);
+        base::BindOnce(barrier, true));
   }
+}
+
+using ObliteratingPartition = std::pair<base::FilePath, std::string>;
+
+std::multiset<ObliteratingPartition>& ObliteratingPartitions() {
+  static base::NoDestructor<std::multiset<ObliteratingPartition>> obliterating;
+  return *obliterating;
+}
+
+bool IsObliterating(Profile* profile, const std::string& domain) {
+  return ObliteratingPartitions().contains({profile->GetPath(), domain});
+}
+
+void FinishObliterating(ObliteratingPartition obliterated,
+                        base::OnceCallback<void(bool)> done,
+                        std::vector<bool> outcomes) {
+  std::multiset<ObliteratingPartition>& obliterating = ObliteratingPartitions();
+  obliterating.erase(obliterating.find(obliterated));
+  ReportAllSucceeded(std::move(done), std::move(outcomes));
 }
 
 std::vector<std::string> ContainerDomainsOnDisk(base::FilePath root) {
@@ -147,10 +180,10 @@ void ClearContainerDomains(base::WeakPtr<Profile> profile,
                            bool clear_cache,
                            base::Time begin,
                            std::string site_domain,
-                           base::OnceClosure done,
+                           base::OnceCallback<void(bool)> done,
                            std::vector<std::string> on_disk) {
   if (!profile) {
-    std::move(done).Run();
+    std::move(done).Run(false);
     return;
   }
   std::set<std::string> domains(on_disk.begin(), on_disk.end());
@@ -161,22 +194,29 @@ void ClearContainerDomains(base::WeakPtr<Profile> profile,
           domains.insert(domain);
         }
       });
+  std::erase_if(domains, [&profile](const std::string& domain) {
+    return IsObliterating(profile.get(), domain);
+  });
   if (domains.empty()) {
-    std::move(done).Run();
+    std::move(done).Run(true);
     return;
   }
-  base::RepeatingClosure barrier =
-      base::BarrierClosure(domains.size(), std::move(done));
+  base::RepeatingCallback<void(bool)> barrier = base::BarrierCallback<bool>(
+      domains.size(), base::BindOnce(&ReportAllSucceeded, std::move(done)));
   for (const std::string& domain : domains) {
     content::StoragePartition* partition =
         profile->GetStoragePartition(DomainConfig(profile.get(), domain));
     if (!partition) {
-      barrier.Run();
+      barrier.Run(false);
       continue;
     }
     ClearPartition(partition, mask, clear_cache, begin, base::Time::Max(),
                    site_domain, barrier);
   }
+}
+
+bool IsBareAboutBlank(const GURL& url) {
+  return url.IsAboutBlank() && !url.has_query() && !url.has_ref();
 }
 
 }
@@ -223,8 +263,10 @@ scoped_refptr<content::SiteInstance> ContainerSiteInstance(
   if (!config) {
     return nullptr;
   }
-  return content::SiteInstance::CreateForFixedStoragePartition(profile, url,
-                                                               *config);
+  return content::SiteInstance::CreateForFixedStoragePartition(
+      profile,
+      content::SiteInstance::ShouldAssignSiteForURL(url) ? url : GURL(),
+      *config);
 }
 
 std::unique_ptr<content::WebContents> NewContainerContents(
@@ -238,6 +280,9 @@ std::unique_ptr<content::WebContents> NewContainerContents(
   }
   std::unique_ptr<content::WebContents> contents = content::WebContents::Create(
       content::WebContents::CreateParams(profile, site_instance.get()));
+  if (IsBareAboutBlank(url)) {
+    return contents;
+  }
   content::NavigationController::LoadURLParams load(url);
   load.transition_type = ui::PAGE_TRANSITION_TYPED;
   contents->GetController().LoadURLWithParams(load);
@@ -322,20 +367,20 @@ void ClearContainer(Profile* profile,
     return;
   }
   ClearPartition(partition, request.mask, request.cache, request.begin,
-                 request.end, request.domain,
-                 base::BindOnce(std::move(done), true));
+                 request.end, request.domain, std::move(done));
 }
 
-void ClearContainerPartitions(Profile* profile,
-                              uint64_t remover_mask,
-                              base::Time begin,
-                              const std::string& domain,
-                              base::OnceClosure done) {
+void ClearContainerPartitionsWithOutcome(
+    Profile* profile,
+    uint64_t remover_mask,
+    base::Time begin,
+    const std::string& domain,
+    base::OnceCallback<void(bool)> done) {
   const uint32_t mask = PartitionMaskFor(remover_mask);
   const bool clear_cache =
       (remover_mask & content::BrowsingDataRemover::DATA_TYPE_CACHE) != 0;
   if (!profile || profile->IsOffTheRecord() || (!mask && !clear_cache)) {
-    std::move(done).Run();
+    std::move(done).Run(true);
     return;
   }
   const base::FilePath root =
@@ -347,6 +392,16 @@ void ClearContainerPartitions(Profile* profile,
                      clear_cache, begin, domain, std::move(done)));
 }
 
+void ClearContainerPartitions(Profile* profile,
+                              uint64_t remover_mask,
+                              base::Time begin,
+                              const std::string& domain,
+                              base::OnceClosure done) {
+  ClearContainerPartitionsWithOutcome(
+      profile, remover_mask, begin, domain,
+      base::BindOnce(&IgnoreOutcome, std::move(done)));
+}
+
 void DeleteContainerPartition(Profile* profile,
                               std::string_view container,
                               base::OnceCallback<void(bool)> done) {
@@ -356,18 +411,23 @@ void DeleteContainerPartition(Profile* profile,
     std::move(done).Run(false);
     return;
   }
-  base::RepeatingClosure finished =
-      base::BarrierClosure(2, base::BindOnce(std::move(done), true));
+  ObliteratingPartition obliterating(profile->GetPath(),
+                                     config->partition_domain());
+  ObliteratingPartitions().insert(obliterating);
+  base::RepeatingCallback<void(bool)> finished = base::BarrierCallback<bool>(
+      2, base::BindOnce(&FinishObliterating, std::move(obliterating),
+                        std::move(done)));
   content::StoragePartition* loaded =
       profile->GetStoragePartition(*config, false);
   if (loaded) {
     ClearPartition(loaded, 0, true, base::Time(), base::Time::Max(),
                    std::string(), finished);
   } else {
-    finished.Run();
+    finished.Run(true);
   }
-  profile->AsyncObliterateStoragePartition(config->partition_domain(),
-                                           base::DoNothing(), finished);
+  profile->AsyncObliterateStoragePartition(
+      config->partition_domain(), base::DoNothing(),
+      base::BindOnce(finished, true));
 }
 
 }

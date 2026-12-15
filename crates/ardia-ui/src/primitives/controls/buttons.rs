@@ -121,8 +121,8 @@ fn interactive(
     instant: bool,
 ) -> (Stateful<Div>, Interaction) {
     let state = press_state(&id, window, cx);
-    let interaction = resolve_interaction(&state, shown, instant, window, cx);
-    let element = track_press(div().id(id), &state, press_scale, cx)
+    let interaction = resolve_interaction(&state, press_scale, shown, instant, window, cx);
+    let element = track_press(div().id(id), &state)
         .child(crate::primitives::hover_fill::bounds_probe(&state));
     (element, interaction)
 }
@@ -1561,6 +1561,7 @@ pub struct KeyCap {
     editing: bool,
     empty: bool,
     hovered: bool,
+    hover_group: Option<SharedString>,
     scale: f32,
     p: Palette,
 }
@@ -1572,6 +1573,7 @@ impl KeyCap {
             editing: false,
             empty: false,
             hovered: false,
+            hover_group: None,
             scale: 1.0,
             p: *p,
         }
@@ -1584,6 +1586,11 @@ impl KeyCap {
 
     pub fn empty(mut self, empty: bool) -> Self {
         self.empty = empty;
+        self
+    }
+
+    pub fn hover_group(mut self, group: SharedString) -> Self {
+        self.hover_group = Some(group);
         self
     }
 
@@ -1643,6 +1650,13 @@ impl RenderOnce for KeyCap {
             .text_color(ink)
             .whitespace_nowrap()
             .child(self.keys)
+            .map(|cap| match self.hover_group {
+                Some(group) if !self.editing => cap
+                    .id("key-cap")
+                    .group_hover(group, |style| style.bg(self.p.control_hover))
+                    .into_any_element(),
+                _ => cap.into_any_element(),
+            })
     }
 }
 

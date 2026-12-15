@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -50,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.ardia.android.theme.MaterialType
 import com.ardia.android.ui.MaterialSymbols
 import com.ardia.design.ArdiaSymbols
+import com.ardia.design.Corners
 import com.ardia.mobile.DeviceKind
 import com.ardia.mobile.ViewDevice
 import kotlinx.coroutines.delay
@@ -73,13 +73,6 @@ fun syncStatusWords(state: SyncState, now: Long = System.currentTimeMillis()): S
 fun syncProblemTitle(state: SyncState): String = if (state.usesDrive) "Reconnect Google Drive" else "Choose Your Sync Folder Again"
 
 private val SyncState.usesDrive: Boolean get() = pairing?.usesDrive == true
-
-@Composable
-fun SyncSettingsRow(sync: AndroidSync, onOpen: () -> Unit) {
-    val state by sync.state.collectAsState()
-    val now by rememberMinuteClock()
-    SyncRow("Sync with your Mac", syncStatusWords(state, now), ArdiaSymbols.macbookAndIphone, onClick = onOpen)
-}
 
 @Composable
 fun SyncSettingsPage(sync: AndroidSync) {
@@ -336,7 +329,7 @@ private fun SyncGroup(title: String? = null, content: @Composable () -> Unit) {
         Modifier
             .padding(horizontal = 16.dp, vertical = 4.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(Corners.card)
             .background(MaterialTheme.colorScheme.surfaceBright),
     ) { content() }
 }

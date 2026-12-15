@@ -5,8 +5,6 @@ import android.app.Activity
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.res.Configuration
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
 import android.os.Handler
@@ -71,6 +69,7 @@ class DevelopmentWebViewEngine(
     @Volatile
     private var privateJar: PrivateJar? = null
     private val sessionEndListeners = java.util.concurrent.CopyOnWriteArrayList<(String) -> Unit>()
+    internal val certificateExceptions = CertificateExceptions().also { exceptions -> sessionEndListeners += { exceptions.forgetPrivate() } }
     private var profilesPrepared = false
     internal var privateSession = 0
         private set
@@ -482,11 +481,7 @@ class DevelopmentWebViewEngine(
         }
     }
 
-    internal fun isOnline(): Boolean {
-        val connectivity = appContext.getSystemService(ConnectivityManager::class.java) ?: return true
-        val capabilities = connectivity.getNetworkCapabilities(connectivity.activeNetwork) ?: return false
-        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
+    internal fun isOnline(): Boolean = appContext.reachesInternet()
 
     internal fun isGranted(origin: String, permission: SitePermission, isPrivate: Boolean): Boolean {
         val key = grantKey(origin, permission)

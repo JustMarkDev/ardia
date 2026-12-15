@@ -9,6 +9,7 @@ fn main() {
 #[cfg(target_os = "macos")]
 mod macos {
     mod layout_cycle;
+    mod native_hits;
 
     use gpui::{
         BackdropAppearance, BackdropGradient, BackdropGradients, BackdropLayerSpec, Bounds,
@@ -146,6 +147,10 @@ mod macos {
             }
             return;
         }
+        if std::env::args().any(|arg| arg == "--native-hits") {
+            native_hits::run();
+            return;
+        }
         layout_observation_hooks_appkits_crash_handler();
         attached_launch_leaves_the_host_application_alone(app, &host_delegate);
         a11y_window_teardown_preserves_kvo_observers();
@@ -159,6 +164,7 @@ mod macos {
         windows_keep_key_appearance_while_the_app_is_inactive();
         hosted_window_composites_glass_in_paint_order();
         hosted_window_stacks_a_fading_material_between_the_page_and_glass();
+        native_hits::run();
         hosted_window_routes_input_through_its_host();
         hosted_window_forwards_drags_to_the_page_beneath();
         hosted_window_drags_text_and_files_out();
@@ -744,6 +750,11 @@ mod macos {
                 "GPUINativeViewContainer"
             ]
         );
+        unsafe {
+            let hit: *const AnyObject =
+                msg_send![content_view, hitTest: Point { x: 400., y: 300. }];
+            assert_eq!(hit, Retained::as_ptr(&page));
+        }
         window.set_native_view_corner_radius(page_id, px(40.).into());
         draw(true);
         let mut expected = vec!["GPUIBackdropBlurView"; 4];
@@ -4697,6 +4708,7 @@ mod macos {
     fn material_motion_submits_on_the_first_display_link_callback() {
         check_material_onset(false);
         check_material_onset(true);
+        occlusion_during_material_onset_clears_transactional_presentation();
     }
 
     fn check_material_onset(composited: bool) {
@@ -4745,8 +4757,68 @@ mod macos {
         );
         assert_eq!(onset.get(), Some((true, true, true, true)));
         assert!(run_main_queue_until(|| in_gesture_mode(&*window)));
+        assert_eq!(
+            window.debug_state()["renderer"]["commit_request_pending"],
+            false
+        );
         assert!(run_main_queue_until(|| !in_gesture_mode(&*window)));
         assert_eq!(window.debug_state()["frame_source"]["attached"], true);
+        set_host_visible(&host, false);
+    }
+
+    fn occlusion_during_material_onset_clears_transactional_presentation() {
+        let platform = MacPlatform::new_attached();
+        let host = display_link_host();
+        let (window, _) = open_hosted(&platform, 102, &host, None);
+        let window: Rc<dyn PlatformWindow> = window.into();
+        if window.debug_state()["frame_source"]["gesture_present"] != true {
+            return;
+        }
+        window.set_background_appearance(WindowBackgroundAppearance::LiquidGlass);
+        set_host_visible(&host, true);
+        let occluded_after_onset = Rc::new(Cell::new(None));
+        window.on_request_frame(Box::new({
+            let window = Rc::downgrade(&window);
+            let host = host.clone();
+            let occluded_after_onset = occluded_after_onset.clone();
+            move |options| {
+                if occluded_after_onset.get().is_some() || options.target_presented_at.is_none() {
+                    return;
+                }
+                let window = window.upgrade().unwrap();
+                let mut scene = Scene::default();
+                scene.insert_liquid_glass(region(1, scaled(40., 40., 400., 200.), None));
+                scene.finish();
+                let drew = window.draw(&scene);
+                let before_hide = window.debug_state();
+                set_host_visible(&host, false);
+                let after_hide = window.debug_state();
+                occluded_after_onset.set(Some((
+                    drew,
+                    before_hide["renderer"]["presents_with_transaction"] == true,
+                    after_hide["renderer"]["presents_with_transaction"] == false,
+                    after_hide["frame_source"]["gesture_mode"] == false,
+                )));
+            }
+        }));
+        window.frame_waker().unwrap()();
+        assert!(
+            run_main_queue_until(|| occluded_after_onset.get().is_some()),
+            "no display link update: {}",
+            window.debug_state()
+        );
+        assert_eq!(
+            occluded_after_onset.get(),
+            Some((true, true, true, true)),
+            "occluding during material onset must clear transactional presentation: {}",
+            window.debug_state()
+        );
+        set_host_visible(&host, true);
+        assert!(run_main_queue_until(|| {
+            let state = window.debug_state();
+            state["frame_source"]["attached"] == true
+                && state["renderer"]["presents_with_transaction"] == false
+        }));
         set_host_visible(&host, false);
     }
 

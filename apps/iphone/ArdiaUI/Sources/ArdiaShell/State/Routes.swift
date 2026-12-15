@@ -10,6 +10,7 @@ nonisolated public enum Surface: String, Hashable, Sendable, Codable, CaseIterab
 nonisolated public enum LibrarySection: String, Hashable, Sendable, Codable, CaseIterable {
   case history
   case bookmarks
+  case readingList
   case downloads
 }
 

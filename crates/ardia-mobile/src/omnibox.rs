@@ -13,7 +13,7 @@ use ardia_omnibox::suggest::{
 };
 use ardia_omnibox::url::{InputKind as InnerKind, classify, resolve_input};
 use ardia_omnibox::{Millis, TabId};
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::cancel::CancelToken;
 use crate::core::Inner;
@@ -186,7 +186,7 @@ impl Default for Pending {
 pub(crate) struct OmniboxState {
     config: RwLock<Config>,
     bangs: RwLock<Option<Arc<Bangs>>>,
-    index: RwLock<Option<Arc<IncrementalIndex>>>,
+    index: RwLock<Option<IncrementalIndex>>,
     build_lock: Mutex<()>,
     pending: Mutex<Pending>,
     scheduled: AtomicBool,
@@ -214,6 +214,11 @@ impl OmniboxState {
             closed: AtomicBool::new(false),
             core: OnceLock::new(),
         }
+    }
+
+    pub(crate) fn engines(&self) -> (Vec<SearchEngine>, SearchEngine) {
+        let config = self.config.read();
+        (config.engines.clone(), config.engine.clone())
     }
 
     pub(crate) fn attach(&self, core: &Arc<Inner>) {
@@ -254,6 +259,11 @@ impl OmniboxState {
     #[cfg(test)]
     pub(crate) fn lock_build(&self) -> parking_lot::MutexGuard<'_, ()> {
         self.build_lock.lock()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn index_is(&self, other: &IncrementalIndex) -> bool {
+        self.index.read().as_ref() == Some(other)
     }
 
     pub(crate) fn close(&self) {
@@ -317,7 +327,7 @@ fn page_row(row: &HistoryRow) -> PageRow<'_> {
     }
 }
 
-fn build_index(inner: &Inner) -> CoreResult<IncrementalIndex> {
+pub(crate) fn build_index(inner: &Inner) -> CoreResult<IncrementalIndex> {
     let history = inner.store.history_summary(INDEXED_HISTORY)?;
     let marks = inner.store.bookmark_urls(INDEXED_BOOKMARKS)?;
     Ok(IncrementalIndex::build(
@@ -332,23 +342,33 @@ fn build_index(inner: &Inner) -> CoreResult<IncrementalIndex> {
     ))
 }
 
-fn patched_index(
-    inner: &Inner,
-    mut index: Arc<IncrementalIndex>,
-    urls: &[String],
-) -> CoreResult<Arc<IncrementalIndex>> {
-    let limit = usize::try_from(INDEXED_HISTORY).unwrap_or(usize::MAX);
-    let patched = Arc::make_mut(&mut index);
-    for url in urls {
-        let row = inner.store.history_summary_of(url)?;
-        if !patched.update_history(url, row.as_ref().map(page_row), limit) {
-            return Ok(Arc::new(build_index(inner)?));
-        }
-    }
-    Ok(index)
+type IndexSlot<'a> = RwLockWriteGuard<'a, Option<IncrementalIndex>>;
+
+fn installed(inner: &Inner, index: IncrementalIndex) -> IndexSlot<'_> {
+    let mut slot = inner.omnibox.index.write();
+    *slot = Some(index);
+    slot
 }
 
-pub(crate) fn refresh_index(inner: &Inner) -> CoreResult<Arc<IncrementalIndex>> {
+fn patched<'a>(inner: &'a Inner, urls: &[String]) -> CoreResult<IndexSlot<'a>> {
+    let rows = urls
+        .iter()
+        .map(|url| Ok((url.as_str(), inner.store.history_summary_of(url)?)))
+        .collect::<CoreResult<Vec<_>>>()?;
+    let limit = usize::try_from(INDEXED_HISTORY).unwrap_or(usize::MAX);
+    let mut slot = inner.omnibox.index.write();
+    if let Some(index) = slot.as_mut()
+        && rows
+            .iter()
+            .all(|(url, row)| index.update_history(url, row.as_ref().map(page_row), limit))
+    {
+        return Ok(slot);
+    }
+    drop(slot);
+    Ok(installed(inner, build_index(inner)?))
+}
+
+fn refreshed(inner: &Inner) -> CoreResult<RwLockReadGuard<'_, Option<IncrementalIndex>>> {
     let state = &inner.omnibox;
     let _build = state.build_lock.lock();
     state.scheduled.store(false, Ordering::Release);
@@ -356,14 +376,13 @@ pub(crate) fn refresh_index(inner: &Inner) -> CoreResult<Arc<IncrementalIndex>> 
         return Err(CoreError::Closed);
     }
     let pending = std::mem::take(&mut *state.pending.lock());
-    let existing = state.index.read().clone();
-    let next = match (existing, pending) {
-        (Some(index), Pending::Pages(urls)) if urls.is_empty() => return Ok(index),
-        (Some(index), Pending::Pages(urls)) => patched_index(inner, index, &urls),
-        _ => build_index(inner).map(Arc::new),
+    let warm = state.index.read().is_some();
+    let slot = match pending {
+        Pending::Pages(urls) if warm => patched(inner, &urls),
+        _ => build_index(inner).map(|index| installed(inner, index)),
     };
-    let next = match next {
-        Ok(next) => next,
+    let slot = match slot {
+        Ok(slot) => slot,
         Err(error) => {
             *state.index.write() = None;
             *state.pending.lock() = Pending::Rebuild;
@@ -373,19 +392,26 @@ pub(crate) fn refresh_index(inner: &Inner) -> CoreResult<Arc<IncrementalIndex>> 
     if state.closed.load(Ordering::Acquire) {
         return Err(CoreError::Closed);
     }
-    *state.index.write() = Some(Arc::clone(&next));
-    Ok(next)
+    Ok(RwLockWriteGuard::downgrade(slot))
 }
 
-pub(crate) fn current_index(inner: &Inner) -> CoreResult<Arc<IncrementalIndex>> {
+pub(crate) fn refresh_index(inner: &Inner) -> CoreResult<()> {
+    refreshed(inner).map(drop)
+}
+
+fn with_index<R>(inner: &Inner, read: impl FnOnce(&IncrementalIndex) -> R) -> CoreResult<R> {
     let state = &inner.omnibox;
     if state.closed.load(Ordering::Acquire) {
         return Err(CoreError::Closed);
     }
-    if let Some(index) = state.index.read().as_ref() {
-        return Ok(Arc::clone(index));
+    {
+        let slot = state.index.read();
+        if let Some(index) = slot.as_ref() {
+            return Ok(read(index));
+        }
     }
-    refresh_index(inner)
+    let slot = refreshed(inner)?;
+    slot.as_ref().map(read).ok_or(CoreError::Closed)
 }
 
 #[uniffi::export]
@@ -511,11 +537,13 @@ impl Omnibox {
         if state.closed.load(Ordering::Acquire) || self.inner.worker.ensure_open().is_err() {
             return None;
         }
-        let Some(index) = state.index.read().clone() else {
+        let slot = state.index.try_read()?;
+        let Some(index) = slot.as_ref() else {
+            drop(slot);
             state.schedule();
             return None;
         };
-        Some(suggest_with_index(&self.inner, &query, &options, &index))
+        Some(suggest_with_index(&self.inner, &query, &options, index))
     }
 
     pub async fn suggest(
@@ -528,11 +556,12 @@ impl Omnibox {
         self.inner
             .worker
             .run_cancellable(cancel, move |token| {
-                let index = current_index(&inner)?;
-                if token.is_cancelled() {
-                    return Err(CoreError::Cancelled);
-                }
-                Ok(suggest_with_index(&inner, &query, &options, &index))
+                with_index(&inner, |index| {
+                    if token.is_cancelled() {
+                        return Err(CoreError::Cancelled);
+                    }
+                    Ok(suggest_with_index(&inner, &query, &options, index))
+                })?
             })
             .await
     }

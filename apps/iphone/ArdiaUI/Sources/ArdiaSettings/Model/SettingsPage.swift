@@ -25,6 +25,7 @@ nonisolated public enum SettingsPage: Hashable, Sendable {
   case licenses
   case whatsSent
   case notifications
+  case airTraffic
 
   public init?(name: String) {
     switch name {
@@ -51,6 +52,7 @@ nonisolated public enum SettingsPage: Hashable, Sendable {
     case "licenses": self = .licenses
     case "whatsSent": self = .whatsSent
     case "notifications": self = .notifications
+    case "airTraffic": self = .airTraffic
     default: return nil
     }
   }
@@ -81,6 +83,7 @@ nonisolated public enum SettingsPage: Hashable, Sendable {
     case .licenses: String(localized: "Open Source Licenses")
     case .whatsSent: String(localized: "What’s Sent")
     case .notifications: String(localized: "Notifications")
+    case .airTraffic: String(localized: "Air Traffic Control")
     }
   }
 
@@ -118,6 +121,7 @@ nonisolated public struct SettingsRootRow: Hashable, Sendable, Identifiable {
       ],
       [
         SettingsRootRow(page: .siteSettings, systemImage: "globe", tint: "teal"),
+        SettingsRootRow(page: .airTraffic, systemImage: "airplane", tint: "deepBlue"),
         SettingsRootRow(page: .experimental, systemImage: "sparkles", tint: "purple"),
       ],
     ]

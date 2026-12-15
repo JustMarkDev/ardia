@@ -899,13 +899,11 @@ impl Shell {
                 }
             }
         };
-        if let Some(role) = crate::window_roles::browser_role(kind) {
-            let _ = handle.update(cx, |_, native_window, _| {
-                if let Some(native) = crate::window_frames::utility_native(native_window) {
-                    crate::window_roles::float_for_window_managers(native, role);
-                }
-            });
-        }
+        let _ = handle.update(cx, |_, native_window, _| {
+            if let Some(native) = crate::window_frames::utility_native(native_window) {
+                crate::window_roles::describe_browser_window(native, kind);
+            }
+        });
         self.coordinator
             .register_gpui_window(window.clone(), handle);
         #[cfg(target_os = "macos")]

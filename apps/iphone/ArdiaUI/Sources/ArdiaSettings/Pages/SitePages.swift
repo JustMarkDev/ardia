@@ -1,14 +1,26 @@
 #if os(iOS)
 import ArdiaDesign
+import ArdiaShell
 import SwiftUI
 
 struct SiteSettingsRootPage: View {
   let services: any SettingsServices
   @Environment(\.settingsActions) private var actions
+  @Environment(\.pageMenuSource) private var pageMenu
   @State private var revoking: SitePermissionRow?
+  @State private var heldBlockers: Bool?
+
+  private var siteFacts: PageMenuFacts? {
+    guard var facts = pageMenu?.facts, facts.isWebPage else { return nil }
+    if let heldBlockers { facts.blockersOn = heldBlockers }
+    return facts
+  }
 
   var body: some View {
     Form {
+      if let facts = siteFacts {
+        thisSiteSection(facts)
+      }
       Section(String(localized: "Content Blocking")) {
         Toggle(String(localized: "Block Ads"), isOn: services.binding(.blockingAds))
         Toggle(String(localized: "Block Trackers"), isOn: services.binding(.blockingTrackers))
@@ -58,6 +70,8 @@ struct SiteSettingsRootPage: View {
       }
     }
     .settingsChrome(SettingsPage.siteSettings.title)
+    .onChange(of: pageMenu?.facts?.blockersOn) { _, _ in heldBlockers = nil }
+    .onChange(of: services.trustedHosts) { _, _ in heldBlockers = nil }
     .confirmationDialog(revoking?.host ?? "", isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }), titleVisibility: .visible, presenting: revoking) { row in
       ForEach(row.kinds, id: \.self) { kind in
         Button(String(localized: "Revoke \(SettingsCopy.permissionSummary([kind]))"), role: .destructive) { actions.run(.revoke(host: row.host, kind: kind)) }
@@ -67,6 +81,98 @@ struct SiteSettingsRootPage: View {
       }
     } message: { row in
       Text("Allowed: \(SettingsCopy.permissionSummary(row.kinds))")
+    }
+  }
+
+  @ViewBuilder
+  private func thisSiteSection(_ facts: PageMenuFacts) -> some View {
+    let site = facts.site
+    let steps = site.zoomSteps.sorted()
+    let zoomOutTarget = steps.last { $0 < site.zoomPercent } ?? steps.first ?? site.zoomPercent
+    let zoomInTarget = steps.first { $0 > site.zoomPercent } ?? steps.last ?? site.zoomPercent
+    let canZoomOut = zoomOutTarget < site.zoomPercent
+    let canZoomIn = zoomInTarget > site.zoomPercent
+    Section(site.host) {
+      Toggle(isOn: Binding(get: { facts.blockersOn }, set: { on in
+        heldBlockers = on
+        pageMenu?.perform(.setBlockers(on))
+      })) {
+        HStack(spacing: Spacing.small) {
+          SettingsIconTile(systemImage: facts.blockersOn ? "hand.raised.fill" : "hand.raised.slash.fill", tint: SettingsTint.red)
+          VStack(alignment: .leading, spacing: 2) {
+            Text(String(localized: "Content Blockers"))
+              .foregroundStyle(.primary)
+            if facts.blockersOn, facts.blockedCount > 0 {
+              Text("\(facts.blockedCount.formatted()) blocked")
+                .font(.footnote)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+            }
+          }
+        }
+      }
+      .tint(ColorRoles.settingsSwitchTint)
+
+      Toggle(isOn: Binding(get: { site.nightShade }, set: { pageMenu?.perform(.setNightShade($0)) })) {
+        HStack(spacing: Spacing.small) {
+          SettingsIconTile(systemImage: "moon.fill", tint: SettingsTint.indigo)
+          Text(String(localized: "Night Shade"))
+            .foregroundStyle(.primary)
+        }
+      }
+      .tint(ColorRoles.settingsSwitchTint)
+
+      HStack(spacing: Spacing.small) {
+        SettingsIconTile(systemImage: "textformat.size", tint: SettingsTint.blue)
+        Text(String(localized: "Page Zoom"))
+          .foregroundStyle(.primary)
+        Spacer(minLength: Spacing.tight)
+        HStack(spacing: 0) {
+          Button { pageMenu?.perform(.setZoom(percent: zoomOutTarget)) } label: {
+            Image(systemName: "minus")
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(canZoomOut ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+              .frame(width: 34, height: 32)
+              .contentShape(.rect)
+          }
+          .buttonStyle(.ardiaGlyphOnGlass)
+          .disabled(!canZoomOut)
+          .accessibilityLabel(Text("Zoom Out"))
+
+          Button { pageMenu?.perform(.setZoom(percent: 100)) } label: {
+            Text(site.zoomPercent.formatted(.percent.scale(1)))
+              .font(.subheadline.weight(.medium))
+              .monospacedDigit()
+              .foregroundStyle(.primary)
+              .frame(minWidth: 48, minHeight: 32)
+              .contentShape(.rect)
+          }
+          .buttonStyle(.ardiaGlyphOnGlass)
+          .accessibilityLabel(Text("Reset Zoom"))
+          .accessibilityValue(Text(site.zoomPercent.formatted(.percent.scale(1))))
+
+          Button { pageMenu?.perform(.setZoom(percent: zoomInTarget)) } label: {
+            Image(systemName: "plus")
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(canZoomIn ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+              .frame(width: 34, height: 32)
+              .contentShape(.rect)
+          }
+          .buttonStyle(.ardiaGlyphOnGlass)
+          .disabled(!canZoomIn)
+          .accessibilityLabel(Text("Zoom In"))
+        }
+        .background(Color(.tertiarySystemFill), in: Capsule())
+      }
+
+      Toggle(isOn: Binding(get: { site.desktopSite }, set: { pageMenu?.perform(.setDesktopSite($0)) })) {
+        HStack(spacing: Spacing.small) {
+          SettingsIconTile(systemImage: "desktopcomputer", tint: SettingsTint.neutral)
+          Text(String(localized: "Desktop Site"))
+            .foregroundStyle(.primary)
+        }
+      }
+      .tint(ColorRoles.settingsSwitchTint)
     }
   }
 }

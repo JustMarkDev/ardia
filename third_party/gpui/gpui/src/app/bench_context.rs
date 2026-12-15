@@ -1,5 +1,5 @@
 use std::{
-    cell::{OnceCell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     future::Future,
     rc::Rc,
     sync::{
@@ -52,6 +52,13 @@ pub fn bench_platform(
 ) -> Rc<dyn Platform> {
     thread_local! {
         static DISPATCHER: OnceCell<Arc<ThreadedDispatcher>> = const { OnceCell::new() };
+        static RENDERER_WARMED: Cell<bool> = const { Cell::new(false) };
+    }
+    if let Some(factory) = headless_renderer_factory.as_ref()
+        && !RENDERER_WARMED.with(Cell::get)
+    {
+        RENDERER_WARMED.with(|warmed| warmed.set(true));
+        let _ = factory();
     }
     let dispatcher = DISPATCHER.with(|cell| {
         cell.get_or_init(|| Arc::new(ThreadedDispatcher::new()))

@@ -4,16 +4,16 @@ import CoreGraphics
 nonisolated enum SearchGeometry {
   static let fieldBaseHeight: CGFloat = 47.5
   static let fieldMinimumHeight: CGFloat = 45
-  static let fieldSideInset: CGFloat = 16
-  static let fieldKeyboardGap: CGFloat = 8
+  static let fieldSideInset: CGFloat = Spacing.page
+  static let fieldKeyboardGap: CGFloat = Spacing.tight
   static let fieldLeading: CGFloat = 20.5
-  static let fieldTrailing: CGFloat = 8
-  static let accessorySpacing: CGFloat = 8
+  static let fieldTrailing: CGFloat = Spacing.tight
+  static let accessorySpacing: CGFloat = Spacing.tight
   static let accessoryGlyph: CGFloat = 20 * SymbolSlot.pointsPerSide
-  static let clearGap: CGFloat = 8
-  static let voiceLead: CGFloat = 12
-  static let companionTop: CGFloat = 8
-  static let rowsSide: CGFloat = 16
+  static let clearGap: CGFloat = Spacing.tight
+  static let voiceLead: CGFloat = Spacing.small
+  static let companionTop: CGFloat = Spacing.tight
+  static let rowsSide: CGFloat = Spacing.page
   static let tuckDrop: CGFloat = 36
   static let hostLeading: CGFloat = 13
   static let noAnchorWidthShare: CGFloat = 0.6

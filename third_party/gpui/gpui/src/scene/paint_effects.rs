@@ -363,7 +363,9 @@ impl PaintTransform {
     /// smaller scale, except on quads, whose rounded corners turn into path
     /// fills of their elliptical shape. Monochrome and subpixel sprites
     /// stretch through their matrix.
-    pub(crate) fn apply(&self, primitive: Primitive, insert: &mut impl FnMut(Primitive)) {
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn apply(&self, primitive: Primitive, insert: &mut dyn FnMut(Primitive)) {
         if self.rotates() {
             self.apply_turned(primitive, insert);
             return;
@@ -445,7 +447,7 @@ impl PaintTransform {
     /// shapes. Shadows, polychrome sprites and surfaces have no way to turn
     /// on the GPU, so they stay upright, scaled about where their center
     /// moves to. Content masks become the bounds of their turned rectangles.
-    fn apply_turned(&self, primitive: Primitive, insert: &mut impl FnMut(Primitive)) {
+    fn apply_turned(&self, primitive: Primitive, insert: &mut dyn FnMut(Primitive)) {
         match primitive {
             Primitive::Shadow(mut shadow) => {
                 let knocked_out = shadow
@@ -516,7 +518,7 @@ impl PaintTransform {
     }
 
     /// Inserts path fills of `quad`'s transformed background and border ring.
-    fn fill_quad(&self, quad: Quad, insert: &mut impl FnMut(Primitive)) {
+    fn fill_quad(&self, quad: Quad, insert: &mut dyn FnMut(Primitive)) {
         let content_mask = self.content_mask(quad.content_mask);
         if !quad.background.is_transparent() {
             let background = self.turned_background(quad.background);
@@ -868,11 +870,13 @@ impl FadeRamp {
 
     /// Calls `insert` with what is left of `primitive` under the fade, cut
     /// every `step` device pixels or atlas texels.
+    #[cold]
+    #[inline(never)]
     pub(crate) fn apply(
         &self,
         primitive: Primitive,
         step: usize,
-        insert: &mut impl FnMut(Primitive),
+        insert: &mut dyn FnMut(Primitive),
     ) {
         #[cfg(test)]
         let insert = &mut |piece: Primitive| {
@@ -1039,7 +1043,7 @@ impl TileSlicer {
         ramp: &FadeRamp,
         step: usize,
         primitive: Primitive,
-        insert: &mut impl FnMut(Primitive),
+        insert: &mut dyn FnMut(Primitive),
     ) {
         let (low, high) = FadeRamp::range(&self.bounds, ramp.axis);
         let texels = self.texels(ramp.axis);

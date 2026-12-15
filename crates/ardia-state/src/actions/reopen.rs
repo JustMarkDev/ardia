@@ -486,6 +486,7 @@ impl Tx<'_> {
                         w.tab_ids.insert(at.min(w.tab_ids.len()), id.clone());
                     }
                 }
+                None if info.auto_ungroup && !info.pinned => {}
                 None => {
                     let gid = if self.s.groups.contains_key(&info.id) {
                         self.ids.group()

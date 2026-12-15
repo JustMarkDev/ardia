@@ -18,6 +18,7 @@ _gn_args=(
   clang_use_chrome_plugins=false
   enable_precompiled_headers=false
   safe_browsing_mode=0
+  safe_browsing_use_unrar=false
   enable_reporting=false
   disable_fieldtrial_testing_config=true
   enable_hangout_services_extension=false
@@ -35,6 +36,8 @@ _gn_args=(
   enable_downgrade_processing=false
   enable_resource_allowlist_generation=false
   optimize_webui=true
+  enable_webui_generate_code_cache=false
+  enable_pdf_save_to_drive=false
   'branding_file_path="//chrome/app/theme/ardia/BRANDING"'
 )
 if [[ "$AC_TARGET_OS" == linux ]]; then

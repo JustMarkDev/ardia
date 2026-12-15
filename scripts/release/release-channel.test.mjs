@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,4 +63,74 @@ test("the usage and the hand-off name both channels and the stable perf gate", (
   assert.doesNotMatch(text, /nightly only/);
   assert.match(text, /<major>\.<minor>\.<patch> is a stable/);
   assert.match(text, /\[ "\$channel" = stable \] && \[ "\$rc" = 0 \] && \[ "\$arch" = arm64 \] && echo "Stable: gate it with scripts\/benchmarks\/desktop\/stable-gate\.sh/);
+});
+
+test("codesign prepares the exact notary submission and packaging waits for both stapled outputs", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "release-split-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const path of ["bin", "scripts/lib", "scripts/release", "engine", "apps/site/src/content/release-notes"]) {
+    mkdirSync(join(dir, path), { recursive: true });
+  }
+  for (const path of ["release.sh", "lib/releases.sh", "lib/paths.sh", "lib/launchservices.sh", "release/lib.sh", "release/notarize.sh"]) {
+    copyFileSync(join(root, "scripts", path), join(dir, "scripts", path));
+  }
+  const stub = (path, body) => writeFileSync(join(dir, path), "#!/usr/bin/env bash\nset -eu\n" + body + "\n", { mode: 0o755 });
+  const sha = "a".repeat(40);
+  const dist = join(dir, "dist/0.2.52-rc");
+  mkdirSync(join(dist, "Ardia.xcarchive/Products/Applications/Ardia.app/Contents/Frameworks/Chromium Framework.framework"), { recursive: true });
+  writeFileSync(join(dist, "provenance.txt"), "gpui port " + sha + "\n");
+  writeFileSync(join(dir, "key"), "fixture");
+  stub("bin/node", 'while [ $# -gt 0 ]; do if [ "$1" = --values-out ]; then printf "release_build=150\\nmin_macos=14\\n" > "$2"; fi; shift; done');
+  stub("bin/git", 'if [ "$3" = show ]; then echo "abc engine-abc hash"; fi');
+  stub("bin/plutil", "echo gpui");
+  stub("bin/security", 'echo "1) ABC Developer ID Application"');
+  stub("bin/curl", "exit 0");
+  stub("bin/ditto", 'echo signed > "$5"');
+  stub("bin/xcrun", [
+    'case "$1 $2" in',
+    '  "notarytool history") ;;',
+    '  "notarytool submit") grep -qx signed "$3"; echo "id: test" ;;',
+    '  "notarytool wait") echo "status: Accepted" ;;',
+    '  "stapler staple") touch "$3.ticket" ;;',
+    '  *) exit 1 ;;',
+    'esac',
+  ].join("\n"));
+  stub("engine/engine-key.sh", "echo abc");
+  stub("scripts/release/engine-checks.sh", "port_build_matches() { :; }\nchromium_version_of() { echo 150.0.0.0; }\ncommitted_chromium_matches() { :; }\nframework_is_published_engine() { :; }");
+  stub("scripts/release/export-sign.sh", 'cp -R "$2/Products/Applications" "$1/export"');
+  stub("scripts/release/verify.sh", 'test -d "$1"');
+  stub("scripts/lib/pack-symbols.sh", 'echo packed > "$4"; echo uuid > "$5"');
+  stub("scripts/release/notes.sh", 'echo "$*"');
+  stub("scripts/release/package.sh", [
+    'test -f "$1/export/Ardia.app.ticket"',
+    'case "$4" in',
+    '  --zip-only) echo signed > "$1/Ardia-$2.zip" ;;',
+    '  --dmg-only) echo signed > "$1/Ardia-$2.dmg"; if [ "$FAIL_DMG" = 1 ]; then exit 1; fi ;;',
+    'esac',
+  ].join("\n"));
+  stub("scripts/release/appcast.sh", 'test -s "$1/Ardia-$2.zip"; echo feed > "$1/appcast.xml"');
+  const phase = (name, extra = {}) => spawnSync("bash", [join(dir, "scripts/release.sh"), "0.2.52", "--rc", "--phase", name], {
+    encoding: "utf8", timeout: 30_000,
+    env: { PATH: join(dir, "bin") + ":" + process.env.PATH, HOME: dir, GPUI_PORT_SHA: sha, RELEASE_ENGINE_FLOOR: "150.0.0.0", RELEASE_PROVISIONING_PROFILE: "fixture", SPARKLE_BIN: dir, FAIL_DMG: "0", ...extra },
+  });
+  const signed = phase("codesign");
+  assert.equal(signed.status, 0, signed.stdout + signed.stderr);
+  assert.equal(readFileSync(join(dist, "notarize.zip"), "utf8"), "signed\n");
+  rmSync(join(dir, "bin/ditto"));
+  stub("bin/ditto", "exit 1");
+  rmSync(join(dist, "Ardia.xcarchive"), { recursive: true });
+  const keys = { SPARKLE_KEY_FILE: join(dir, "key") };
+  const updates = phase("package", { ...keys, RELEASE_BUILD_INPUT: join(dir, "old-build"), RELEASE_SKIP_DMG: "1" });
+  assert.equal(updates.status, 0, updates.stdout + updates.stderr);
+  assert.ok(existsSync(join(dist, "appcast.xml")));
+  assert.ok(!existsSync(join(dist, "Ardia-0.2.52.dmg")));
+  assert.equal(readFileSync(join(dist, "notarize.zip"), "utf8"), "signed\n");
+  const packaged = phase("package", keys);
+  assert.equal(packaged.status, 0, packaged.stdout + packaged.stderr);
+  assert.ok(existsSync(join(dist, "Ardia-0.2.52.dmg.ticket")));
+  assert.match(readFileSync(join(dist, "release-notes.md"), "utf8"), /--notarized/);
+  assert.equal(readFileSync(join(dist, "notarize.zip"), "utf8"), "signed\n");
+  const failed = phase("package", { ...keys, FAIL_DMG: "1" });
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stderr, /building or notarizing Ardia-0.2.52.dmg failed/);
 });

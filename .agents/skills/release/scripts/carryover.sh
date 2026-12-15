@@ -33,6 +33,11 @@ trap cleanup EXIT
 copy() {
   ditto "$1" "$2"
   /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $test_id" "$2/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Delete :SUFeedURL" "$2/Contents/Info.plist" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Delete :SUEnableAutomaticChecks" "$2/Contents/Info.plist" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Delete :SUAutomaticallyUpdate" "$2/Contents/Info.plist" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :SUEnableAutomaticChecks bool false" "$2/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Add :SUAutomaticallyUpdate bool false" "$2/Contents/Info.plist"
   codesign --force --deep --sign - "$2" 2>/dev/null
 }
 copy "$old" "$work/old/Ardia.app"

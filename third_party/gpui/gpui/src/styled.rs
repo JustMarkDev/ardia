@@ -1,9 +1,16 @@
+#[cfg(debug_assertions)]
+use crate::style::STYLE_BIT_DEBUG;
 use crate::{
     self as gpui, AbsoluteLength, AlignContent, AlignItems, AlignSelf, BorderStyle, CursorStyle,
     DefiniteLength, Display, Fill, FlexDirection, FlexWrap, Font, FontFeatures, FontStyle,
     FontWeight, GridPlacement, GridTemplate, GridTemplateMinSize, Hsla, JustifyContent, Length,
     SharedString, StrikethroughStyle, StyleRefinement, TextAlign, TextOverflow,
     TextStyleRefinement, UnderlineStyle, WhiteSpace, px, relative, rems,
+    style::{
+        STYLE_BIT_ALIGN, STYLE_BIT_BACKGROUND, STYLE_BIT_BORDER, STYLE_BIT_DISPLAY, STYLE_BIT_FLEX,
+        STYLE_BIT_GRID, STYLE_BIT_MIN_MAX_SIZE, STYLE_BIT_OPACITY, STYLE_BIT_OVERFLOW,
+        STYLE_BIT_SHADOW, STYLE_BIT_TEXT, STYLE_BIT_TRANSFORM,
+    },
 };
 pub use gpui_macros::{
     border_style_methods, box_shadow_style_methods, cursor_style_methods, margin_style_methods,
@@ -23,6 +30,14 @@ pub trait Styled: Sized {
     /// Returns a reference to the style memory of this element.
     fn style(&mut self) -> &mut StyleRefinement;
 
+    #[doc(hidden)]
+    #[inline(always)]
+    fn style_with_mask(&mut self, mask: u32) -> &mut StyleRefinement {
+        let style = self.style();
+        style.present |= mask;
+        style
+    }
+
     gpui_macros::style_helpers!();
     gpui_macros::visibility_style_methods!();
     gpui_macros::margin_style_methods!();
@@ -36,28 +51,28 @@ pub trait Styled: Sized {
     /// Sets the display type of the element to `block`.
     /// [Docs](https://tailwindcss.com/docs/display)
     fn block(mut self) -> Self {
-        self.style().display = Some(Display::Block);
+        self.style_with_mask(STYLE_BIT_DISPLAY).display = Some(Display::Block);
         self
     }
 
     /// Sets the display type of the element to `flex`.
     /// [Docs](https://tailwindcss.com/docs/display)
     fn flex(mut self) -> Self {
-        self.style().display = Some(Display::Flex);
+        self.style_with_mask(STYLE_BIT_DISPLAY).display = Some(Display::Flex);
         self
     }
 
     /// Sets the display type of the element to `grid`.
     /// [Docs](https://tailwindcss.com/docs/display)
     fn grid(mut self) -> Self {
-        self.style().display = Some(Display::Grid);
+        self.style_with_mask(STYLE_BIT_DISPLAY).display = Some(Display::Grid);
         self
     }
 
     /// Sets the display type of the element to `none`.
     /// [Docs](https://tailwindcss.com/docs/display)
     fn hidden(mut self) -> Self {
-        self.style().display = Some(Display::None);
+        self.style_with_mask(STYLE_BIT_DISPLAY).display = Some(Display::None);
         self
     }
 
@@ -66,7 +81,7 @@ pub trait Styled: Sized {
     /// This will only affect the layout of the element when overflow for this element is set to
     /// `Overflow::Scroll`.
     fn scrollbar_width(mut self, width: impl Into<AbsoluteLength>) -> Self {
-        self.style().scrollbar_width = Some(width.into());
+        self.style_with_mask(STYLE_BIT_OVERFLOW).scrollbar_width = Some(width.into());
         self
     }
 
@@ -151,239 +166,243 @@ pub trait Styled: Sized {
     /// Sets the flex direction of the element to `column`.
     /// [Docs](https://tailwindcss.com/docs/flex-direction#column)
     fn flex_col(mut self) -> Self {
-        self.style().flex_direction = Some(FlexDirection::Column);
+        self.style_with_mask(STYLE_BIT_FLEX).flex_direction = Some(FlexDirection::Column);
         self
     }
 
     /// Sets the flex direction of the element to `column-reverse`.
     /// [Docs](https://tailwindcss.com/docs/flex-direction#column-reverse)
     fn flex_col_reverse(mut self) -> Self {
-        self.style().flex_direction = Some(FlexDirection::ColumnReverse);
+        self.style_with_mask(STYLE_BIT_FLEX).flex_direction = Some(FlexDirection::ColumnReverse);
         self
     }
 
     /// Sets the flex direction of the element to `row`.
     /// [Docs](https://tailwindcss.com/docs/flex-direction#row)
     fn flex_row(mut self) -> Self {
-        self.style().flex_direction = Some(FlexDirection::Row);
+        self.style_with_mask(STYLE_BIT_FLEX).flex_direction = Some(FlexDirection::Row);
         self
     }
 
     /// Sets the flex direction of the element to `row-reverse`.
     /// [Docs](https://tailwindcss.com/docs/flex-direction#row-reverse)
     fn flex_row_reverse(mut self) -> Self {
-        self.style().flex_direction = Some(FlexDirection::RowReverse);
+        self.style_with_mask(STYLE_BIT_FLEX).flex_direction = Some(FlexDirection::RowReverse);
         self
     }
 
     /// Sets the element to allow a flex item to grow and shrink as needed, ignoring its initial size.
     /// [Docs](https://tailwindcss.com/docs/flex#flex-1)
     fn flex_1(mut self) -> Self {
-        self.style().flex_grow = Some(1.);
-        self.style().flex_shrink = Some(1.);
-        self.style().flex_basis = Some(relative(0.).into());
+        let style = self.style_with_mask(STYLE_BIT_FLEX);
+        style.flex_grow = Some(1.);
+        style.flex_shrink = Some(1.);
+        style.flex_basis = Some(relative(0.).into());
         self
     }
 
     /// Sets the element to allow a flex item to grow and shrink, taking into account its initial size.
     /// [Docs](https://tailwindcss.com/docs/flex#auto)
     fn flex_auto(mut self) -> Self {
-        self.style().flex_grow = Some(1.);
-        self.style().flex_shrink = Some(1.);
-        self.style().flex_basis = Some(Length::Auto);
+        let style = self.style_with_mask(STYLE_BIT_FLEX);
+        style.flex_grow = Some(1.);
+        style.flex_shrink = Some(1.);
+        style.flex_basis = Some(Length::Auto);
         self
     }
 
     /// Sets the element to allow a flex item to shrink but not grow, taking into account its initial size.
     /// [Docs](https://tailwindcss.com/docs/flex#initial)
     fn flex_initial(mut self) -> Self {
-        self.style().flex_grow = Some(0.);
-        self.style().flex_shrink = Some(1.);
-        self.style().flex_basis = Some(Length::Auto);
+        let style = self.style_with_mask(STYLE_BIT_FLEX);
+        style.flex_grow = Some(0.);
+        style.flex_shrink = Some(1.);
+        style.flex_basis = Some(Length::Auto);
         self
     }
 
     /// Sets the element to prevent a flex item from growing or shrinking.
     /// [Docs](https://tailwindcss.com/docs/flex#none)
     fn flex_none(mut self) -> Self {
-        self.style().flex_grow = Some(0.);
-        self.style().flex_shrink = Some(0.);
-        self.style().flex_basis = Some(Length::Auto);
+        let style = self.style_with_mask(STYLE_BIT_FLEX);
+        style.flex_grow = Some(0.);
+        style.flex_shrink = Some(0.);
+        style.flex_basis = Some(Length::Auto);
         self
     }
 
     /// Sets the initial size of flex items for this element.
     /// [Docs](https://tailwindcss.com/docs/flex-basis)
     fn flex_basis(mut self, basis: impl Into<Length>) -> Self {
-        self.style().flex_basis = Some(basis.into());
+        self.style_with_mask(STYLE_BIT_FLEX).flex_basis = Some(basis.into());
         self
     }
 
     /// Sets the flex item's grow factor.
     /// [Docs](https://tailwindcss.com/docs/flex-grow)
     fn flex_grow(mut self, grow: f32) -> Self {
-        self.style().flex_grow = Some(grow);
+        self.style_with_mask(STYLE_BIT_FLEX).flex_grow = Some(grow);
         self
     }
 
     /// Disables flex item growth (flex-grow: 0).
     /// [Docs](https://tailwindcss.com/docs/flex-grow#dont-grow)
     fn flex_grow_0(mut self) -> Self {
-        self.style().flex_grow = Some(0.);
+        self.style_with_mask(STYLE_BIT_FLEX).flex_grow = Some(0.);
         self
     }
 
     /// Enables flex item growth (flex-grow: 1).
     /// [Docs](https://tailwindcss.com/docs/flex-grow#grow-1)
     fn flex_grow_1(mut self) -> Self {
-        self.style().flex_grow = Some(1.);
+        self.style_with_mask(STYLE_BIT_FLEX).flex_grow = Some(1.);
         self
     }
 
     /// Sets the flex item's shrink factor.
     /// [Docs](https://tailwindcss.com/docs/flex-shrink)
     fn flex_shrink(mut self, shrink: f32) -> Self {
-        self.style().flex_shrink = Some(shrink);
+        self.style_with_mask(STYLE_BIT_FLEX).flex_shrink = Some(shrink);
         self
     }
 
     /// Disables flex item shrinking (flex-shrink: 0).
     /// [Docs](https://tailwindcss.com/docs/flex-shrink#dont-shrink)
     fn flex_shrink_0(mut self) -> Self {
-        self.style().flex_shrink = Some(0.);
+        self.style_with_mask(STYLE_BIT_FLEX).flex_shrink = Some(0.);
         self
     }
 
     /// Enables flex item shrinking (flex-shrink: 1).
     /// [Docs](https://tailwindcss.com/docs/flex-shrink#shrink-1)
     fn flex_shrink_1(mut self) -> Self {
-        self.style().flex_shrink = Some(1.);
+        self.style_with_mask(STYLE_BIT_FLEX).flex_shrink = Some(1.);
         self
     }
 
     /// Sets the element to allow flex items to wrap.
     /// [Docs](https://tailwindcss.com/docs/flex-wrap#wrap-normally)
     fn flex_wrap(mut self) -> Self {
-        self.style().flex_wrap = Some(FlexWrap::Wrap);
+        self.style_with_mask(STYLE_BIT_FLEX).flex_wrap = Some(FlexWrap::Wrap);
         self
     }
 
     /// Sets the element wrap flex items in the reverse direction.
     /// [Docs](https://tailwindcss.com/docs/flex-wrap#wrap-reversed)
     fn flex_wrap_reverse(mut self) -> Self {
-        self.style().flex_wrap = Some(FlexWrap::WrapReverse);
+        self.style_with_mask(STYLE_BIT_FLEX).flex_wrap = Some(FlexWrap::WrapReverse);
         self
     }
 
     /// Sets the element to prevent flex items from wrapping, causing inflexible items to overflow the container if necessary.
     /// [Docs](https://tailwindcss.com/docs/flex-wrap#dont-wrap)
     fn flex_nowrap(mut self) -> Self {
-        self.style().flex_wrap = Some(FlexWrap::NoWrap);
+        self.style_with_mask(STYLE_BIT_FLEX).flex_wrap = Some(FlexWrap::NoWrap);
         self
     }
 
     /// Sets the element to align flex items to the start of the container's cross axis.
     /// [Docs](https://tailwindcss.com/docs/align-items#start)
     fn items_start(mut self) -> Self {
-        self.style().align_items = Some(AlignItems::FlexStart);
+        self.style_with_mask(STYLE_BIT_ALIGN).align_items = Some(AlignItems::FlexStart);
         self
     }
 
     /// Sets the element to align flex items to the end of the container's cross axis.
     /// [Docs](https://tailwindcss.com/docs/align-items#end)
     fn items_end(mut self) -> Self {
-        self.style().align_items = Some(AlignItems::FlexEnd);
+        self.style_with_mask(STYLE_BIT_ALIGN).align_items = Some(AlignItems::FlexEnd);
         self
     }
 
     /// Sets the element to align flex items along the center of the container's cross axis.
     /// [Docs](https://tailwindcss.com/docs/align-items#center)
     fn items_center(mut self) -> Self {
-        self.style().align_items = Some(AlignItems::Center);
+        self.style_with_mask(STYLE_BIT_ALIGN).align_items = Some(AlignItems::Center);
         self
     }
 
     /// Sets the element to align flex items along the baseline of the container's cross axis.
     /// [Docs](https://tailwindcss.com/docs/align-items#baseline)
     fn items_baseline(mut self) -> Self {
-        self.style().align_items = Some(AlignItems::Baseline);
+        self.style_with_mask(STYLE_BIT_ALIGN).align_items = Some(AlignItems::Baseline);
         self
     }
 
     /// Sets the element to stretch flex items to fill the available space along the container's cross axis.
     /// [Docs](https://tailwindcss.com/docs/align-items#stretch)
     fn items_stretch(mut self) -> Self {
-        self.style().align_items = Some(AlignItems::Stretch);
+        self.style_with_mask(STYLE_BIT_ALIGN).align_items = Some(AlignItems::Stretch);
         self
     }
 
     /// Sets how this specific element is aligned along the container's cross axis.
     /// [Docs](https://tailwindcss.com/docs/align-self#start)
     fn self_start(mut self) -> Self {
-        self.style().align_self = Some(AlignSelf::Start);
+        self.style_with_mask(STYLE_BIT_ALIGN).align_self = Some(AlignSelf::Start);
         self
     }
 
     /// Sets this element to align against the end of the container's cross axis.
     /// [Docs](https://tailwindcss.com/docs/align-self#end)
     fn self_end(mut self) -> Self {
-        self.style().align_self = Some(AlignSelf::End);
+        self.style_with_mask(STYLE_BIT_ALIGN).align_self = Some(AlignSelf::End);
         self
     }
 
     /// Sets this element to align against the start of the container's cross axis.
     /// [Docs](https://tailwindcss.com/docs/align-self#start)
     fn self_flex_start(mut self) -> Self {
-        self.style().align_self = Some(AlignSelf::FlexStart);
+        self.style_with_mask(STYLE_BIT_ALIGN).align_self = Some(AlignSelf::FlexStart);
         self
     }
 
     /// Sets this element to align against the end of the container's cross axis.
     /// [Docs](https://tailwindcss.com/docs/align-self#end)
     fn self_flex_end(mut self) -> Self {
-        self.style().align_self = Some(AlignSelf::FlexEnd);
+        self.style_with_mask(STYLE_BIT_ALIGN).align_self = Some(AlignSelf::FlexEnd);
         self
     }
 
     /// Sets this element to align along the center of the container's cross axis.
     /// [Docs](https://tailwindcss.com/docs/align-self#center)
     fn self_center(mut self) -> Self {
-        self.style().align_self = Some(AlignSelf::Center);
+        self.style_with_mask(STYLE_BIT_ALIGN).align_self = Some(AlignSelf::Center);
         self
     }
 
     /// Sets this element to align along the baseline of the container's cross axis.
     /// [Docs](https://tailwindcss.com/docs/align-self#baseline)
     fn self_baseline(mut self) -> Self {
-        self.style().align_self = Some(AlignSelf::Baseline);
+        self.style_with_mask(STYLE_BIT_ALIGN).align_self = Some(AlignSelf::Baseline);
         self
     }
 
     /// Sets this element to stretch to fill the available space along the container's cross axis.
     /// [Docs](https://tailwindcss.com/docs/align-self#stretch)
     fn self_stretch(mut self) -> Self {
-        self.style().align_self = Some(AlignSelf::Stretch);
+        self.style_with_mask(STYLE_BIT_ALIGN).align_self = Some(AlignSelf::Stretch);
         self
     }
 
     /// Sets the element to justify flex items against the start of the container's main axis.
     /// [Docs](https://tailwindcss.com/docs/justify-content#start)
     fn justify_start(mut self) -> Self {
-        self.style().justify_content = Some(JustifyContent::Start);
+        self.style_with_mask(STYLE_BIT_ALIGN).justify_content = Some(JustifyContent::Start);
         self
     }
 
     /// Sets the element to justify flex items against the end of the container's main axis.
     /// [Docs](https://tailwindcss.com/docs/justify-content#end)
     fn justify_end(mut self) -> Self {
-        self.style().justify_content = Some(JustifyContent::End);
+        self.style_with_mask(STYLE_BIT_ALIGN).justify_content = Some(JustifyContent::End);
         self
     }
 
     /// Sets the element to justify flex items along the center of the container's main axis.
     /// [Docs](https://tailwindcss.com/docs/justify-content#center)
     fn justify_center(mut self) -> Self {
-        self.style().justify_content = Some(JustifyContent::Center);
+        self.style_with_mask(STYLE_BIT_ALIGN).justify_content = Some(JustifyContent::Center);
         self
     }
 
@@ -391,7 +410,7 @@ pub trait Styled: Sized {
     /// such that there is an equal amount of space between each item.
     /// [Docs](https://tailwindcss.com/docs/justify-content#space-between)
     fn justify_between(mut self) -> Self {
-        self.style().justify_content = Some(JustifyContent::SpaceBetween);
+        self.style_with_mask(STYLE_BIT_ALIGN).justify_content = Some(JustifyContent::SpaceBetween);
         self
     }
 
@@ -399,7 +418,7 @@ pub trait Styled: Sized {
     /// that there is an equal amount of space on each side of each item.
     /// [Docs](https://tailwindcss.com/docs/justify-content#space-around)
     fn justify_around(mut self) -> Self {
-        self.style().justify_content = Some(JustifyContent::SpaceAround);
+        self.style_with_mask(STYLE_BIT_ALIGN).justify_content = Some(JustifyContent::SpaceAround);
         self
     }
 
@@ -409,35 +428,35 @@ pub trait Styled: Sized {
     /// each item when using justify-around.
     /// [Docs](https://tailwindcss.com/docs/justify-content#space-evenly)
     fn justify_evenly(mut self) -> Self {
-        self.style().justify_content = Some(JustifyContent::SpaceEvenly);
+        self.style_with_mask(STYLE_BIT_ALIGN).justify_content = Some(JustifyContent::SpaceEvenly);
         self
     }
 
     /// Sets the element to pack content items in their default position as if no align-content value was set.
     /// [Docs](https://tailwindcss.com/docs/align-content#normal)
     fn content_normal(mut self) -> Self {
-        self.style().align_content = None;
+        self.style_with_mask(STYLE_BIT_ALIGN).align_content = None;
         self
     }
 
     /// Sets the element to pack content items in the center of the container's cross axis.
     /// [Docs](https://tailwindcss.com/docs/align-content#center)
     fn content_center(mut self) -> Self {
-        self.style().align_content = Some(AlignContent::Center);
+        self.style_with_mask(STYLE_BIT_ALIGN).align_content = Some(AlignContent::Center);
         self
     }
 
     /// Sets the element to pack content items against the start of the container's cross axis.
     /// [Docs](https://tailwindcss.com/docs/align-content#start)
     fn content_start(mut self) -> Self {
-        self.style().align_content = Some(AlignContent::FlexStart);
+        self.style_with_mask(STYLE_BIT_ALIGN).align_content = Some(AlignContent::FlexStart);
         self
     }
 
     /// Sets the element to pack content items against the end of the container's cross axis.
     /// [Docs](https://tailwindcss.com/docs/align-content#end)
     fn content_end(mut self) -> Self {
-        self.style().align_content = Some(AlignContent::FlexEnd);
+        self.style_with_mask(STYLE_BIT_ALIGN).align_content = Some(AlignContent::FlexEnd);
         self
     }
 
@@ -445,7 +464,7 @@ pub trait Styled: Sized {
     /// such that there is an equal amount of space between each item.
     /// [Docs](https://tailwindcss.com/docs/align-content#space-between)
     fn content_between(mut self) -> Self {
-        self.style().align_content = Some(AlignContent::SpaceBetween);
+        self.style_with_mask(STYLE_BIT_ALIGN).align_content = Some(AlignContent::SpaceBetween);
         self
     }
 
@@ -453,7 +472,7 @@ pub trait Styled: Sized {
     /// such that there is an equal amount of space on each side of each item.
     /// [Docs](https://tailwindcss.com/docs/align-content#space-around)
     fn content_around(mut self) -> Self {
-        self.style().align_content = Some(AlignContent::SpaceAround);
+        self.style_with_mask(STYLE_BIT_ALIGN).align_content = Some(AlignContent::SpaceAround);
         self
     }
 
@@ -461,28 +480,28 @@ pub trait Styled: Sized {
     /// such that there is an equal amount of space between each item.
     /// [Docs](https://tailwindcss.com/docs/align-content#space-evenly)
     fn content_evenly(mut self) -> Self {
-        self.style().align_content = Some(AlignContent::SpaceEvenly);
+        self.style_with_mask(STYLE_BIT_ALIGN).align_content = Some(AlignContent::SpaceEvenly);
         self
     }
 
     /// Sets the element to allow content items to fill the available space along the container's cross axis.
     /// [Docs](https://tailwindcss.com/docs/align-content#stretch)
     fn content_stretch(mut self) -> Self {
-        self.style().align_content = Some(AlignContent::Stretch);
+        self.style_with_mask(STYLE_BIT_ALIGN).align_content = Some(AlignContent::Stretch);
         self
     }
 
     /// Sets the aspect ratio of the element.
     /// [Docs](https://tailwindcss.com/docs/aspect-ratio)
     fn aspect_ratio(mut self, ratio: f32) -> Self {
-        self.style().aspect_ratio = Some(ratio);
+        self.style_with_mask(STYLE_BIT_MIN_MAX_SIZE).aspect_ratio = Some(ratio);
         self
     }
 
     /// Sets the aspect ratio of the element to 1/1 – equal width and height.
     /// [Docs](https://tailwindcss.com/docs/aspect-ratio)
     fn aspect_square(mut self) -> Self {
-        self.style().aspect_ratio = Some(1.0);
+        self.style_with_mask(STYLE_BIT_MIN_MAX_SIZE).aspect_ratio = Some(1.0);
         self
     }
 
@@ -492,25 +511,25 @@ pub trait Styled: Sized {
         F: Into<Fill>,
         Self: Sized,
     {
-        self.style().background = Some(fill.into());
+        self.style_with_mask(STYLE_BIT_BACKGROUND).background = Some(fill.into());
         self
     }
 
     #[allow(missing_docs)]
     fn continuous_corners(mut self) -> Self {
-        self.style().border_style = Some(BorderStyle::Continuous);
+        self.style_with_mask(STYLE_BIT_BORDER).border_style = Some(BorderStyle::Continuous);
         self
     }
 
     /// Sets the border style of the element.
     fn border_dashed(mut self) -> Self {
-        self.style().border_style = Some(BorderStyle::Dashed);
+        self.style_with_mask(STYLE_BIT_BORDER).border_style = Some(BorderStyle::Dashed);
         self
     }
 
     /// Returns a mutable reference to the text style that has been configured on this element.
     fn text_style(&mut self) -> &mut TextStyleRefinement {
-        let style: &mut StyleRefinement = self.style();
+        let style: &mut StyleRefinement = self.style_with_mask(STYLE_BIT_TEXT);
         &mut style.text
     }
 
@@ -750,19 +769,19 @@ pub trait Styled: Sized {
 
     /// Sets the opacity of this element and its children.
     fn opacity(mut self, opacity: f32) -> Self {
-        self.style().opacity = Some(opacity);
+        self.style_with_mask(STYLE_BIT_OPACITY).opacity = Some(opacity);
         self
     }
 
     #[allow(missing_docs)]
     fn opacity_group(mut self) -> Self {
-        self.style().opacity_group = Some(true);
+        self.style_with_mask(STYLE_BIT_OPACITY).opacity_group = Some(true);
         self
     }
 
     #[allow(missing_docs)]
     fn shadow_outside_only(mut self) -> Self {
-        self.style().shadow_outside_only = Some(true);
+        self.style_with_mask(STYLE_BIT_SHADOW).shadow_outside_only = Some(true);
         self
     }
 
@@ -774,7 +793,7 @@ pub trait Styled: Sized {
     /// keeps that state between frames so the element is drawn and hit-tested
     /// alike. Without an id, those styles still paint colors.
     fn scale(mut self, scale: f32) -> Self {
-        self.style().scale = Some(scale);
+        self.style_with_mask(STYLE_BIT_TRANSFORM).scale = Some(scale);
         self
     }
 
@@ -784,7 +803,7 @@ pub trait Styled: Sized {
     /// both axes on top. See [`crate::Window::with_transform_xy`] for how
     /// each kind of primitive stretches.
     fn scale_xy(mut self, x: f32, y: f32) -> Self {
-        self.style().scale_xy = Some((x, y));
+        self.style_with_mask(STYLE_BIT_TRANSFORM).scale_xy = Some((x, y));
         self
     }
 
@@ -794,13 +813,13 @@ pub trait Styled: Sized {
     /// surfaces and native views don't turn: they stay upright, scaled about
     /// where their center moves to. See [`crate::Window::with_transform`].
     fn rotate(mut self, angle: impl Into<crate::Radians>) -> Self {
-        self.style().rotation = Some(angle.into());
+        self.style_with_mask(STYLE_BIT_TRANSFORM).rotation = Some(angle.into());
         self
     }
 
     /// Sets the grid columns of this element.
     fn grid_cols(mut self, cols: u16) -> Self {
-        self.style().grid_cols = Some(GridTemplate {
+        self.style_with_mask(STYLE_BIT_GRID).grid_cols = Some(GridTemplate {
             repeat: cols,
             min_size: GridTemplateMinSize::Zero,
         });
@@ -810,7 +829,7 @@ pub trait Styled: Sized {
     /// Sets the grid columns with min-content minimum sizing.
     /// Unlike grid_cols, it won't shrink to width 0 in AvailableSpace::MinContent constraints.
     fn grid_cols_min_content(mut self, cols: u16) -> Self {
-        self.style().grid_cols = Some(GridTemplate {
+        self.style_with_mask(STYLE_BIT_GRID).grid_cols = Some(GridTemplate {
             repeat: cols,
             min_size: GridTemplateMinSize::MinContent,
         });
@@ -819,7 +838,7 @@ pub trait Styled: Sized {
 
     /// Sets the grid columns with max-content maximum sizing for content-based column widths.
     fn grid_cols_max_content(mut self, cols: u16) -> Self {
-        self.style().grid_cols = Some(GridTemplate {
+        self.style_with_mask(STYLE_BIT_GRID).grid_cols = Some(GridTemplate {
             repeat: cols,
             min_size: GridTemplateMinSize::MaxContent,
         });
@@ -828,7 +847,7 @@ pub trait Styled: Sized {
 
     /// Sets the grid rows of this element.
     fn grid_rows(mut self, rows: u16) -> Self {
-        self.style().grid_rows = Some(GridTemplate {
+        self.style_with_mask(STYLE_BIT_GRID).grid_rows = Some(GridTemplate {
             repeat: rows,
             min_size: GridTemplateMinSize::Zero,
         });
@@ -838,7 +857,7 @@ pub trait Styled: Sized {
     /// Sets the grid rows with min-content minimum sizing.
     /// Unlike grid_rows, it won't shrink to height 0 in AvailableSpace::MinContent constraints.
     fn grid_rows_min_content(mut self, rows: u16) -> Self {
-        self.style().grid_rows = Some(GridTemplate {
+        self.style_with_mask(STYLE_BIT_GRID).grid_rows = Some(GridTemplate {
             repeat: rows,
             min_size: GridTemplateMinSize::MinContent,
         });
@@ -847,7 +866,7 @@ pub trait Styled: Sized {
 
     /// Sets the grid rows with max-content maximum sizing for content-based row heights.
     fn grid_rows_max_content(mut self, rows: u16) -> Self {
-        self.style().grid_rows = Some(GridTemplate {
+        self.style_with_mask(STYLE_BIT_GRID).grid_rows = Some(GridTemplate {
             repeat: rows,
             min_size: GridTemplateMinSize::MaxContent,
         });
@@ -856,84 +875,84 @@ pub trait Styled: Sized {
 
     /// Sets the column start of this element.
     fn col_start(mut self, start: i16) -> Self {
-        let grid_location = self.style().grid_location_mut();
+        let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
         grid_location.column.start = GridPlacement::Line(start);
         self
     }
 
     /// Sets the column start of this element to auto.
     fn col_start_auto(mut self) -> Self {
-        let grid_location = self.style().grid_location_mut();
+        let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
         grid_location.column.start = GridPlacement::Auto;
         self
     }
 
     /// Sets the column end of this element.
     fn col_end(mut self, end: i16) -> Self {
-        let grid_location = self.style().grid_location_mut();
+        let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
         grid_location.column.end = GridPlacement::Line(end);
         self
     }
 
     /// Sets the column end of this element to auto.
     fn col_end_auto(mut self) -> Self {
-        let grid_location = self.style().grid_location_mut();
+        let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
         grid_location.column.end = GridPlacement::Auto;
         self
     }
 
     /// Sets the column span of this element.
     fn col_span(mut self, span: u16) -> Self {
-        let grid_location = self.style().grid_location_mut();
+        let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
         grid_location.column = GridPlacement::Span(span)..GridPlacement::Span(span);
         self
     }
 
     /// Sets the row span of this element.
     fn col_span_full(mut self) -> Self {
-        let grid_location = self.style().grid_location_mut();
+        let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
         grid_location.column = GridPlacement::Line(1)..GridPlacement::Line(-1);
         self
     }
 
     /// Sets the row start of this element.
     fn row_start(mut self, start: i16) -> Self {
-        let grid_location = self.style().grid_location_mut();
+        let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
         grid_location.row.start = GridPlacement::Line(start);
         self
     }
 
     /// Sets the row start of this element to "auto"
     fn row_start_auto(mut self) -> Self {
-        let grid_location = self.style().grid_location_mut();
+        let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
         grid_location.row.start = GridPlacement::Auto;
         self
     }
 
     /// Sets the row end of this element.
     fn row_end(mut self, end: i16) -> Self {
-        let grid_location = self.style().grid_location_mut();
+        let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
         grid_location.row.end = GridPlacement::Line(end);
         self
     }
 
     /// Sets the row end of this element to "auto"
     fn row_end_auto(mut self) -> Self {
-        let grid_location = self.style().grid_location_mut();
+        let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
         grid_location.row.end = GridPlacement::Auto;
         self
     }
 
     /// Sets the row span of this element.
     fn row_span(mut self, span: u16) -> Self {
-        let grid_location = self.style().grid_location_mut();
+        let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
         grid_location.row = GridPlacement::Span(span)..GridPlacement::Span(span);
         self
     }
 
     /// Sets the row span of this element.
     fn row_span_full(mut self) -> Self {
-        let grid_location = self.style().grid_location_mut();
+        let grid_location = self.style_with_mask(STYLE_BIT_GRID).grid_location_mut();
         grid_location.row = GridPlacement::Line(1)..GridPlacement::Line(-1);
         self
     }
@@ -941,14 +960,14 @@ pub trait Styled: Sized {
     /// Draws a debug border around this element.
     #[cfg(debug_assertions)]
     fn debug(mut self) -> Self {
-        self.style().debug = Some(true);
+        self.style_with_mask(STYLE_BIT_DEBUG).debug = Some(true);
         self
     }
 
     /// Draws a debug border on all conforming elements below this element.
     #[cfg(debug_assertions)]
     fn debug_below(mut self) -> Self {
-        self.style().debug_below = Some(true);
+        self.style_with_mask(STYLE_BIT_DEBUG).debug_below = Some(true);
         self
     }
 }

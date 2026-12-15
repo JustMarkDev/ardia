@@ -4,6 +4,7 @@ import SwiftUI
 nonisolated public enum Typography {
   public static func style(forReferenceSize size: CGFloat) -> Font.TextStyle? {
     switch size {
+    case 34: .largeTitle
     case 28: .title
     case 22: .title2
     case 20: .title3
@@ -37,6 +38,79 @@ nonisolated public enum Typography {
 
   public static func fontScale(for size: DynamicTypeSize) -> CGFloat {
     bodyPoints(for: size) / 17
+  }
+}
+
+nonisolated public enum TextRole: String, CaseIterable, Sendable {
+  case hero
+  case display
+  case heading
+  case title
+  case label
+  case body
+  case supporting
+  case caption
+  case tiny
+  case badge
+
+  public var style: Font.TextStyle {
+    switch self {
+    case .hero: .largeTitle
+    case .display: .title
+    case .heading: .title2
+    case .title: .title3
+    case .label, .body: .body
+    case .supporting: .subheadline
+    case .caption: .footnote
+    case .tiny: .caption
+    case .badge: .caption2
+    }
+  }
+
+  public var weight: Font.Weight {
+    switch self {
+    case .hero: .bold
+    case .display, .heading, .title, .label, .badge: .semibold
+    case .tiny: .medium
+    case .body, .supporting, .caption: .regular
+    }
+  }
+
+  public var referenceSize: CGFloat {
+    switch self {
+    case .hero: 34
+    case .display: 28
+    case .heading: 22
+    case .title: 20
+    case .label, .body: 17
+    case .supporting: 15
+    case .caption: 13
+    case .tiny: 12
+    case .badge: 11
+    }
+  }
+
+  public var font: Font { .system(style, weight: weight) }
+
+  public var title: String {
+    switch self {
+    case .hero: String(localized: "Hero")
+    case .display: String(localized: "Display")
+    case .heading: String(localized: "Heading")
+    case .title: String(localized: "Title")
+    case .label: String(localized: "Label")
+    case .body: String(localized: "Body")
+    case .supporting: String(localized: "Supporting")
+    case .caption: String(localized: "Caption")
+    case .tiny: String(localized: "Tiny")
+    case .badge: String(localized: "Badge")
+    }
+  }
+}
+
+nonisolated extension View {
+  public func textRole(_ role: TextRole) -> some View {
+    font(role.font)
   }
 }
 

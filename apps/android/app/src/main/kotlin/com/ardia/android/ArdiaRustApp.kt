@@ -2,10 +2,12 @@ package com.ardia.android
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
+import android.view.Choreographer
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.DownloadCenter
 import com.ardia.android.browse.TabPictures
@@ -26,6 +28,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 
 sealed interface Launch {
     data object Opening : Launch
@@ -33,15 +39,20 @@ sealed interface Launch {
     data class Failed(val reason: String) : Launch
 }
 
+private const val FIRST_FRAME_WAIT_MS = 500L
+
 class ArdiaRustApp : Application(), SyncOwner {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val launchState = MutableStateFlow<Launch>(Launch.Opening)
     val launch: StateFlow<Launch> = launchState.asStateFlow()
     private val syncState = MutableStateFlow<AndroidSync?>(null)
     val sync: StateFlow<AndroidSync?> = syncState.asStateFlow()
+    private val settledState = MutableStateFlow(false)
+    val settled: StateFlow<Boolean> = settledState.asStateFlow()
+    internal val pendingIntent = MutableStateFlow<Intent?>(null)
 
     override suspend fun awaitSync(): AndroidSync? {
-        launch.first { it !is Launch.Opening }
+        settled.first { it }
         return syncState.value
     }
 
@@ -52,9 +63,10 @@ class ArdiaRustApp : Application(), SyncOwner {
     }
 
     fun open() {
+        settledState.value = false
         launchState.value = Launch.Opening
         scope.launch {
-            launchState.value = try {
+            val browser = try {
                 val store = CoreStore.open(this@ArdiaRustApp, scope)
                 store.start()
                 val engine = DevelopmentWebViewEngine(this@ArdiaRustApp, AppLinkPreferences(store))
@@ -62,26 +74,56 @@ class ArdiaRustApp : Application(), SyncOwner {
                 val browser = Browser(this@ArdiaRustApp, store, engine, downloads, TabPictures(this@ArdiaRustApp), scope)
                 engine.warmUp()
                 browser.start()
-                NativeTelemetry.start(this@ArdiaRustApp, store, scope)
-                if (store.expoUpgrade.expoDataLeftBehind) {
-                    browser.notice("Ardia couldn’t import your previous browser data. The original files are still on this phone.")
-                }
-                val deviceName = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
-                val sync = AndroidSync(this@ArdiaRustApp, store, scope, deviceName)
-                syncState.value = sync
-                SyncProcessWatch(sync).attach()
-                SystemEntryPoints.watch(this@ArdiaRustApp, store, sync, scope)
-                scope.launch {
-                    sync.received.collect { notices -> browser.notice(if (notices.size == 1) "Tab from ${notices[0].device}" else "${notices.size} tabs from your devices") }
-                }
-                scope.launch { store.maintain() }
-                AppUpdates.start(this@ArdiaRustApp, scope, browser::openSettings)
-                Launch.Ready(browser)
+                browser
             } catch (error: Throwable) {
                 Log.e("ArdiaRust", "core failed to open", error)
-                Launch.Failed(error.message ?: error.javaClass.simpleName)
+                launchState.value = Launch.Failed(error.message ?: error.javaClass.simpleName)
+                settledState.value = true
+                return@launch
+            }
+            launchState.value = Launch.Ready(browser)
+            try {
+                awaitFirstFrames()
+                settle(browser)
+            } catch (error: Throwable) {
+                Log.e("ArdiaRust", "post-launch setup failed", error)
+            } finally {
+                settledState.value = true
             }
         }
+    }
+
+    private suspend fun awaitFirstFrames() {
+        withTimeoutOrNull(FIRST_FRAME_WAIT_MS) {
+            val choreographer = Choreographer.getInstance()
+            repeat(2) {
+                suspendCancellableCoroutine { cont ->
+                    val callback = Choreographer.FrameCallback { if (cont.isActive) cont.resume(Unit) }
+                    choreographer.postFrameCallback(callback)
+                    cont.invokeOnCancellation { choreographer.removeFrameCallback(callback) }
+                }
+            }
+        }
+    }
+
+    private suspend fun settle(browser: Browser) {
+        val store = browser.store
+        NativeTelemetry.start(this, store, scope)
+        if (store.expoUpgrade.expoDataLeftBehind) {
+            browser.notice("Ardia couldn’t import your previous browser data. The original files are still on this phone.")
+        }
+        val deviceName = withContext(Dispatchers.IO) {
+            Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
+        } ?: Build.MODEL
+        val sync = AndroidSync(this, store, scope, deviceName)
+        syncState.value = sync
+        SyncProcessWatch(sync).attach()
+        SystemEntryPoints.watch(this, store, sync, scope)
+        scope.launch {
+            sync.received.collect { notices -> browser.notice(if (notices.size == 1) "Tab from ${notices[0].device}" else "${notices.size} tabs from your devices") }
+        }
+        scope.launch { store.maintain() }
+        AppUpdates.start(this, scope, browser::openSettings)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

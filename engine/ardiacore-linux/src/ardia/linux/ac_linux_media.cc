@@ -4,6 +4,7 @@
 #include <cmath>
 #include <tuple>
 
+#include "ardia/desktop/ac_desktop_media_policy.h"
 #include "base/strings/utf_string_conversions.h"
 
 namespace ardiacore {
@@ -203,7 +204,14 @@ std::optional<LinuxMediaCommand> ParseLinuxMediaCommand(const base::ListValue& a
   else if (name == "seekBy") action = LinuxMediaAction::kSeekBy;
   else if (name == "seekTo") action = LinuxMediaAction::kSeekTo;
   else if (name == "stop") action = LinuxMediaAction::kStop;
+  else if (name == "rate") action = LinuxMediaAction::kRate;
   if (!action) return std::nullopt;
+  if (*action == LinuxMediaAction::kRate) {
+    if (args.size() != 2 || !Finite(args[1])) return std::nullopt;
+    const double rate = args[1].GetDouble();
+    if (!ardia::desktop_media::IsValidPlaybackRate(rate)) return std::nullopt;
+    return LinuxMediaCommand{*action, rate};
+  }
   const bool seeks = *action == LinuxMediaAction::kSeekBy || *action == LinuxMediaAction::kSeekTo;
   if (args.size() == 2 && !args[1].is_none() && !Finite(args[1])) return std::nullopt;
   if (!seeks) return LinuxMediaCommand{*action, 0};
@@ -225,6 +233,7 @@ LinuxSessionCall ResolveLinuxMediaCommand(const LinuxMediaCommand& command, bool
     case LinuxMediaAction::kSeekBy: return {LinuxSessionOperation::kSeek, command.seconds};
     case LinuxMediaAction::kSeekTo: return {LinuxSessionOperation::kSeekTo, command.seconds};
     case LinuxMediaAction::kStop: return {LinuxSessionOperation::kStop};
+    case LinuxMediaAction::kRate: return {LinuxSessionOperation::kRate, command.seconds};
   }
   return {LinuxSessionOperation::kSuspend};
 }

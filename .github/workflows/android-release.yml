@@ -10,10 +10,10 @@ on:
         options: [dry-run, draft]
         default: dry-run
       app:
-        description: expo builds the Expo app in apps/phone; native builds the Compose and Rust app in apps/android as the same package, signed with the same key, so it installs over the Expo app as an update
+        description: native builds the Compose and Rust app in apps/android as the same package, signed with the same key, so it installs over the Expo app as an update; expo builds the legacy Expo app in apps/phone
         type: choice
-        options: [expo, native]
-        default: expo
+        options: [native, expo]
+        default: native
       commit:
         description: The commit to build (empty takes the head of the ref the run is dispatched on)
         type: string

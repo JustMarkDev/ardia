@@ -2,9 +2,9 @@ use std::{
     cell::{Cell, Ref, RefCell, RefMut},
     ffi::c_void,
     ptr::NonNull,
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use calloop::ping::Ping;
@@ -139,7 +139,6 @@ pub struct WaylandWindowState {
     hovered: bool,
     redraw_requested: bool,
     presentation: PresentationState,
-    pending_frame_callback: Option<wl_callback::WlCallback>,
     in_progress_configure: Option<InProgressConfigure>,
     resize_throttle: bool,
     interactive_resize: bool,
@@ -561,6 +560,7 @@ pub struct WaylandWindowStatePtr {
     state: Rc<RefCell<WaylandWindowState>>,
     callbacks: Rc<RefCell<Callbacks>>,
     frame_loop: Rc<Cell<FrameLoop>>,
+    frame_callbacks: Rc<RefCell<FrameCallbacks<wl_callback::WlCallback>>>,
     frame_ping: Ping,
     native_views: Rc<super::WaylandNativeViews>,
 }
@@ -658,7 +658,6 @@ impl WaylandWindowState {
             hovered: false,
             redraw_requested: false,
             presentation: PresentationState::Unpresented,
-            pending_frame_callback: None,
             in_progress_window_controls: None,
             window_controls: WindowControls::default(),
             client_inset: None,
@@ -785,6 +784,215 @@ enum FrameLoop {
     Scheduled,
     RetryScheduled,
     Parked,
+}
+
+const FRAME_CALLBACK_TIMEOUT: Duration = Duration::from_millis(250);
+const INACTIVE_FRAME_CALLBACK_TIMEOUT: Duration = Duration::from_millis(1250);
+
+impl WaylandWindowState {
+    fn frame_timeout(&self) -> Option<Duration> {
+        frame_timeout(
+            self.visibility,
+            self.active,
+            self.presentation,
+            self.renderer.as_ref()?.present_mode(),
+        )
+    }
+}
+
+fn frame_timeout(
+    visibility: WindowVisibility,
+    active: bool,
+    presentation: PresentationState,
+    mode: wgpu::PresentMode,
+) -> Option<Duration> {
+    if !visibility.is_visible()
+        || presentation != PresentationState::Presented
+        || mode != wgpu::PresentMode::Mailbox
+    {
+        return None;
+    }
+    Some(if active {
+        FRAME_CALLBACK_TIMEOUT
+    } else {
+        INACTIVE_FRAME_CALLBACK_TIMEOUT
+    })
+}
+
+struct FrameCallbacks<T> {
+    pending: Option<T>,
+    delayed: Option<T>,
+    requested: Option<Instant>,
+    timer: Weak<Instant>,
+}
+
+impl<T> Default for FrameCallbacks<T> {
+    fn default() -> Self {
+        Self {
+            pending: None,
+            delayed: None,
+            requested: None,
+            timer: Weak::new(),
+        }
+    }
+}
+
+impl<T: PartialEq> FrameCallbacks<T> {
+    fn demand(&mut self, now: Instant, timeout: Duration) -> Option<(Duration, Rc<Instant>)> {
+        if self.delayed.is_some() || self.pending.is_none() {
+            return None;
+        }
+        let deadline = *self.requested.get_or_insert(now) + timeout;
+        if self.timer.upgrade().is_some_and(|armed| *armed <= deadline) {
+            return None;
+        }
+        let timer = Rc::new(deadline);
+        self.timer = Rc::downgrade(&timer);
+        Some((deadline.saturating_duration_since(now), timer))
+    }
+
+    fn should_wake(&self, timer: &Rc<Instant>) -> bool {
+        self.requested.is_some() && self.timer.ptr_eq(&Rc::downgrade(timer))
+    }
+
+    fn recover(&mut self, now: Instant, timeout: Option<Duration>) -> bool {
+        let Some(timeout) = timeout else {
+            self.requested = None;
+            return false;
+        };
+        if self.requested.is_none_or(|start| now < start + timeout) {
+            return false;
+        }
+        self.requested = None;
+        self.delayed = self.pending.take();
+        true
+    }
+
+    fn done(&mut self, callback: &T) -> bool {
+        if self.pending.as_ref() != Some(callback) && self.delayed.as_ref() != Some(callback) {
+            return false;
+        }
+        self.pending = None;
+        self.delayed = None;
+        self.requested = None;
+        true
+    }
+}
+
+#[cfg(test)]
+mod frame_callback_tests {
+    use super::{
+        FRAME_CALLBACK_TIMEOUT as TIMEOUT, FrameCallbacks, Instant, PresentationState,
+        WindowVisibility, frame_timeout, wgpu::PresentMode,
+    };
+
+    fn pending() -> FrameCallbacks<u32> {
+        FrameCallbacks {
+            pending: Some(1),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn only_new_demand_can_trigger_one_extra_present() {
+        let now = Instant::now();
+        let mut callbacks = pending();
+        assert!(!callbacks.recover(now, Some(TIMEOUT)));
+        let (delay, timer) = callbacks.demand(now, TIMEOUT).unwrap();
+        assert_eq!(delay, TIMEOUT);
+        let deadline = now + delay;
+        assert!(callbacks.demand(deadline, TIMEOUT).is_none());
+        drop(timer);
+        assert!(callbacks.recover(deadline, Some(TIMEOUT)));
+        callbacks.pending = Some(2);
+        assert!(callbacks.demand(deadline, TIMEOUT).is_none());
+        assert!(!callbacks.recover(deadline + delay, Some(TIMEOUT)));
+    }
+
+    #[test]
+    fn either_callback_resumes_pacing_and_the_other_cannot_clear_a_new_request() {
+        let now = Instant::now();
+        for (first, late) in [(1, 2), (2, 1)] {
+            let mut callbacks = pending();
+            drop(callbacks.demand(now, TIMEOUT));
+            assert!(callbacks.recover(now + TIMEOUT, Some(TIMEOUT)));
+            callbacks.pending = Some(2);
+            assert!(callbacks.done(&first));
+            callbacks.pending = Some(3);
+            assert!(!callbacks.done(&late));
+            assert!(callbacks.done(&3));
+        }
+    }
+
+    #[test]
+    fn reusing_or_dropping_a_timer_preserves_the_next_deadline() {
+        let now = Instant::now();
+        let half = TIMEOUT / 2;
+        let mut callbacks = pending();
+        let (_, timer) = callbacks.demand(now, TIMEOUT).unwrap();
+        assert!(callbacks.done(&1));
+        callbacks.pending = Some(2);
+        assert!(callbacks.demand(now + half, TIMEOUT).is_none());
+        drop(timer);
+        let wake = now + TIMEOUT;
+        assert!(!callbacks.recover(wake, Some(TIMEOUT)));
+        let (remaining, refused) = callbacks.demand(wake, TIMEOUT).unwrap();
+        assert_eq!(remaining, half);
+        drop(refused);
+        assert_eq!(callbacks.demand(wake, TIMEOUT).unwrap().0, remaining);
+        assert!(callbacks.recover(wake + half, Some(TIMEOUT)));
+    }
+
+    #[test]
+    fn focus_replaces_a_later_wake_without_restarting_the_wait() {
+        let now = Instant::now();
+        let mut callbacks = pending();
+        let (_, inactive) = callbacks
+            .demand(now, super::INACTIVE_FRAME_CALLBACK_TIMEOUT)
+            .unwrap();
+        let (remaining, focused) = callbacks.demand(now + TIMEOUT / 2, TIMEOUT).unwrap();
+        assert_eq!(remaining, TIMEOUT / 2);
+        assert!(!callbacks.should_wake(&inactive));
+        assert!(callbacks.should_wake(&focused));
+        assert!(callbacks.recover(now + TIMEOUT, Some(TIMEOUT)));
+        assert!(!callbacks.should_wake(&focused));
+    }
+
+    #[test]
+    fn only_visible_mailbox_windows_can_recover_after_a_successful_present() {
+        let visible = WindowVisibility::Visible;
+        let hidden = WindowVisibility::Hidden;
+        let presented = PresentationState::Presented;
+        let mailbox = PresentMode::Mailbox;
+        assert_eq!(
+            frame_timeout(visible, true, presented, PresentMode::Fifo),
+            None
+        );
+        assert_eq!(frame_timeout(hidden, true, presented, mailbox), None);
+        assert_eq!(
+            frame_timeout(visible, true, presented.failed(), mailbox),
+            None
+        );
+        assert_eq!(
+            frame_timeout(visible, true, presented, mailbox),
+            Some(TIMEOUT)
+        );
+    }
+
+    #[test]
+    fn losing_focus_extends_the_wait_and_suspension_cancels_it() {
+        let visible = WindowVisibility::Visible;
+        let presented = PresentationState::Presented;
+        let inactive = frame_timeout(visible, false, presented, PresentMode::Mailbox);
+        let now = Instant::now();
+        let mut callbacks = pending();
+        drop(callbacks.demand(now, TIMEOUT));
+        assert!(!callbacks.recover(now + TIMEOUT, inactive));
+        assert!(callbacks.requested.is_some());
+        assert!(!callbacks.recover(now + TIMEOUT, None));
+        assert!(callbacks.requested.is_none());
+        assert!(callbacks.done(&1));
+    }
 }
 
 pub(crate) struct WaylandWindow(pub WaylandWindowStatePtr);
@@ -960,6 +1168,7 @@ impl WaylandWindow {
             )?)),
             callbacks: Rc::new(RefCell::new(Callbacks::default())),
             frame_loop: Rc::new(Cell::new(FrameLoop::Unconfigured)),
+            frame_callbacks: Rc::default(),
             frame_ping,
             native_views,
         });
@@ -1150,7 +1359,7 @@ impl WaylandWindowStatePtr {
     }
 
     fn complete_frame(&self) {
-        let mut state = self.state.borrow_mut();
+        let state = self.state.borrow();
 
         let frame_loop = self.frame_loop.get();
         if frame_loop == FrameLoop::AwaitingCallback {
@@ -1164,10 +1373,12 @@ impl WaylandWindowStatePtr {
             if frame_loop == FrameLoop::PresentationFailed
                 && state.presentation == PresentationState::RetryAfterPresent
             {
-                if state.pending_frame_callback.is_none() {
-                    let callback = state.surface.frame(&state.globals.qh, state.surface.id());
-                    state.pending_frame_callback = Some(callback);
-                }
+                self.frame_callbacks
+                    .borrow_mut()
+                    .pending
+                    .get_or_insert_with(|| {
+                        state.surface.frame(&state.globals.qh, state.surface.id())
+                    });
                 state.surface.commit();
                 self.frame_loop.set(FrameLoop::AwaitingCallback);
                 return;
@@ -1193,16 +1404,72 @@ impl WaylandWindowStatePtr {
         self.frame_loop.set(FrameLoop::Parked);
     }
 
-    pub fn frame_callback_fired(&self, signal_at: Option<Instant>) {
+    pub fn frame_callback_fired(
+        &self,
+        callback: &wl_callback::WlCallback,
+        signal_at: Option<Instant>,
+    ) {
         // Another wl_surface commit may have carried this callback while a retry
         // timer owned the render-loop wakeup.
-        self.state.borrow_mut().pending_frame_callback = None;
-        if self.frame_loop.get() == FrameLoop::AwaitingCallback {
+        if self.frame_callbacks.borrow_mut().done(callback)
+            && self.frame_loop.get() == FrameLoop::AwaitingCallback
+        {
             self.frame(signal_at, FrameRequestSource::NativeCallback);
         }
     }
 
+    fn requested_frame_timeout(&self) -> Option<Duration> {
+        let Ok(state) = self.state.try_borrow() else {
+            return Some(FRAME_CALLBACK_TIMEOUT);
+        };
+        state.frame_timeout()
+    }
+
+    fn arm_frame_timeout(&self) {
+        let Some(host) = self.native_views.host() else {
+            return;
+        };
+        let Some(timeout) = self.requested_frame_timeout() else {
+            return;
+        };
+        let Some((delay, timer)) = self
+            .frame_callbacks
+            .borrow_mut()
+            .demand(Instant::now(), timeout)
+        else {
+            return;
+        };
+        let callbacks = Rc::downgrade(&self.frame_callbacks);
+        let ping = self.frame_ping.clone();
+        host.post_task(
+            delay,
+            Box::new(move || {
+                if let Some(callbacks) = callbacks.upgrade()
+                    && callbacks.borrow().should_wake(&timer)
+                {
+                    ping.ping();
+                }
+            }),
+        );
+    }
+
     pub fn scheduled_frame_fired(&self) {
+        if self.frame_loop.get() == FrameLoop::AwaitingCallback
+            && self.frame_callbacks.borrow().requested.is_some()
+        {
+            let state = self.state.borrow();
+            let timeout = state.frame_timeout();
+            drop(state);
+            if self
+                .frame_callbacks
+                .borrow_mut()
+                .recover(Instant::now(), timeout)
+            {
+                self.frame_loop.set(FrameLoop::Scheduled);
+            } else if timeout.is_some() {
+                self.arm_frame_timeout();
+            }
+        }
         if self.frame_loop.get() == FrameLoop::Scheduled {
             // Stamped when the frame turn starts rather than when it was
             // scheduled, as display-driven signals are on other platforms:
@@ -1237,8 +1504,7 @@ impl WaylandWindowStatePtr {
             FrameLoop::Ticking => {
                 self.frame_loop.set(FrameLoop::RescheduleRequested);
             }
-            // A wake is already armed: a ping or retry timer is in flight, or a
-            // presented buffer guarantees a compositor frame callback.
+            FrameLoop::AwaitingCallback => self.arm_frame_timeout(),
             _ => {}
         }
     }
@@ -1830,6 +2096,9 @@ impl WaylandWindowStatePtr {
     pub fn set_focused(&self, focus: bool) {
         crate::fast::popup_host::wayland::activated(self, focus);
         self.state.borrow_mut().active = focus;
+        if focus && self.frame_callbacks.borrow().requested.is_some() {
+            self.arm_frame_timeout();
+        }
         let callback = self.callbacks.borrow_mut().active_status_change.take();
         if let Some(mut fun) = callback {
             fun(focus);
@@ -2344,10 +2613,11 @@ impl PlatformWindow for WaylandWindow {
         }
         // Surface state changed during this GPUI tick is included in this presentation.
         state.redraw_requested = false;
-        if state.pending_frame_callback.is_none() {
-            let callback = state.surface.frame(&state.globals.qh, state.surface.id());
-            state.pending_frame_callback = Some(callback);
-        }
+        self.0
+            .frame_callbacks
+            .borrow_mut()
+            .pending
+            .get_or_insert_with(|| state.surface.frame(&state.globals.qh, state.surface.id()));
         let scale = state.scale;
         let surface = &state.surface;
         let globals = &state.globals;

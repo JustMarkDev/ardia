@@ -63,7 +63,7 @@ public struct SettingsRoot: View {
     ToolbarItem(placement: .confirmationAction) {
       Button(String(localized: "Done")) { model.send(.dismissSheet) }
         .fontWeight(.semibold)
-        .tint(.blue)
+        .tint(ColorRoles.formAccent.color)
     }
     .sharedBackgroundVisibility(.hidden)
   }
@@ -81,6 +81,10 @@ struct SettingsActions {
     }
     if case .openInNewTab = command { model?.send(.dismissSheet) }
     Task { _ = await services.run(command) }
+  }
+
+  func open(_ route: SheetRoute) {
+    model?.send(.present(route))
   }
 
   func runAndWait(_ command: SettingsCommand) async -> Bool {
@@ -124,6 +128,7 @@ struct SettingsPageView: View {
     case .licenses: LicensesPage()
     case .whatsSent: WhatsSentPage(syncs: services.offers.sync)
     case .notifications: NotificationsPage(services: services)
+    case .airTraffic: AirTrafficPage()
     }
   }
 }
@@ -151,8 +156,8 @@ struct SettingsHome: View {
     .settingsChrome(String(localized: "Settings"))
   }
 
-  static let sectionSpacing: CGFloat = 12
-  static let rowExtraHeight: CGFloat = 4
+  static let sectionSpacing: CGFloat = Spacing.small
+  static let rowExtraHeight: CGFloat = Spacing.hairline
 
   private func link(_ row: SettingsRootRow) -> some View {
     NavigationLink(value: row.page) {
@@ -175,7 +180,7 @@ struct SyncCard: View {
         Text("Sync With Mac").font(.headline)
         Text(line.text)
           .font(.subheadline)
-          .foregroundStyle(line.isWarning ? AnyShapeStyle(WarningInk()) : AnyShapeStyle(.secondary))
+          .foregroundStyle(line.isWarning ? AnyShapeStyle(ColorRoles.warningInk.style) : AnyShapeStyle(.secondary))
           .contentTransition(.opacity)
       }
     }

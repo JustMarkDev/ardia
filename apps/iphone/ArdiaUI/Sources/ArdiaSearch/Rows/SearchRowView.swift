@@ -7,8 +7,8 @@ nonisolated enum RowMetrics {
   static let leadingInset: CGFloat = 23.5
   static let trailingInset: CGFloat = 10
   static let verticalInset: CGFloat = 10
-  static let corner: CGFloat = 12
-  static let leading: CGFloat = 20
+  static let corner: CGFloat = Radius.row
+  static let leading: CGFloat = Spacing.medium
   static let symbolSize: CGFloat = 19 * SymbolSlot.pointsPerSide
   static let trailingGlyph: CGFloat = 15
 }
@@ -20,7 +20,7 @@ nonisolated enum SymbolSlot {
 nonisolated enum SearchInk {
   static let primary = ColorRoles.barInk
   static let secondary = ColorRoles.barSecondaryInk
-  static let tertiary = SchemeColor(light: RGBA(.black, alpha: 0.3), dark: RGBA(.white, alpha: 0.3))
+  static let tertiary = ColorRoles.tertiaryInk
   static let rowIcon = ColorRoles.rowIconInk
 
   static func color(_ role: SchemeColor, scheme: ColorScheme, incognito: Bool) -> Color {
@@ -66,7 +66,7 @@ struct SearchRowView: View, Equatable {
           .foregroundStyle(.secondary)
           .frame(width: HitTarget.minimum, height: HitTarget.minimum)
           .contentShape(.rect)
-          .buttonStyle(.plain)
+          .buttonStyle(.ardiaGlyphOnGlass)
       }
     }
   }
@@ -75,7 +75,7 @@ struct SearchRowView: View, Equatable {
     HStack(alignment: .center, spacing: RowMetrics.spacing) {
       leading
         .frame(width: RowMetrics.leading, height: RowMetrics.leading)
-      HStack(alignment: .firstTextBaseline, spacing: 8) {
+      HStack(alignment: .firstTextBaseline, spacing: Spacing.tight) {
         titleText
           .font(.body)
           .foregroundStyle(ink(SearchInk.primary))

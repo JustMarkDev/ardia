@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{ErrorKind, Write as _};
+use std::io::{ErrorKind, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -129,19 +129,51 @@ fn identity(_meta: &fs::Metadata) -> u64 {
     0
 }
 
+fn header_stamp(path: &Path, limit: usize) -> Option<u64> {
+    let mut file = fs::File::open(path).ok()?;
+    let mut buffer = [0u8; 100];
+    let wanted = limit.min(buffer.len());
+    let mut total = 0;
+    while total < wanted {
+        let Some(slice) = buffer.get_mut(total..wanted) else {
+            break;
+        };
+        match file.read(slice) {
+            Ok(0) => break,
+            Ok(read) => total += read,
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in buffer.get(..total)? {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    Some(hash)
+}
+
 pub(super) fn family_stamp(source: &Path) -> Option<String> {
     let mut parts = vec![
         format!("v{EXPO_SCHEMA_VERSION}"),
         source.to_string_lossy().into_owned(),
     ];
-    for suffix in ["", "-wal", "-journal"] {
-        match fs::symlink_metadata(sibling(source, suffix)) {
-            Ok(meta) if meta.file_type().is_file() => parts.push(format!(
-                "{suffix}:{}:{}:{}",
-                meta.len(),
-                since_epoch(meta.modified().ok()?)?,
-                identity(&meta)
-            )),
+    for (suffix, header_bytes) in [("", 100usize), ("-wal", 32usize), ("-journal", 0usize)] {
+        let path = sibling(source, suffix);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_file() => {
+                let header = if header_bytes > 0 {
+                    format!(":{:016x}", header_stamp(&path, header_bytes)?)
+                } else {
+                    String::new()
+                };
+                parts.push(format!(
+                    "{suffix}:{}:{}:{}{header}",
+                    meta.len(),
+                    since_epoch(meta.modified().ok()?)?,
+                    identity(&meta)
+                ));
+            }
             Err(error) if error.kind() == ErrorKind::NotFound => parts.push(format!("{suffix}:-")),
             Ok(_) | Err(_) => return None,
         }

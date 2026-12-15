@@ -60,6 +60,7 @@ nonisolated public enum Motion {
   public static let snap = SpringToken(response: 0.2, damping: 1)
   public static let press = SpringToken(response: 0.1, damping: 1)
   public static let pressRelease = SpringToken(response: 0.24, damping: 1)
+  public static let stage = SpringToken(response: 0.5, damping: 1)
 
   public static let pressMinimumHold: Duration = .milliseconds(90)
   public static let pressSlop: CGFloat = 10
@@ -68,6 +69,10 @@ nonisolated public enum Motion {
   public static let fade = Animation.easeOut(duration: fadeDuration)
   public static let depart = CurveToken(0.2, 0, 0, 1, duration: 0.2)
   public static let contentHide = CurveToken(0.2, 0, 0, 1, duration: 0.36)
+  public static let glyphOut = CurveToken(0.42, 0, 1, 1, duration: 0.15)
+  public static let glyphIn = CurveToken(0.42, 0, 0.58, 1, duration: 0.22)
+  public static let contentOut = CurveToken(0, 0, 0.58, 1, duration: 0.1)
+  public static let crossfade = CurveToken(0.42, 0, 0.58, 1, duration: fadeDuration)
   public static let glassMaterialize = Animation.spring(duration: 0.3, bounce: 0)
 
   public static func relativeVelocity(_ velocity: Double, over distance: Double) -> Double {

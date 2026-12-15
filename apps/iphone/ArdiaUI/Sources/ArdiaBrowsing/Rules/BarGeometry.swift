@@ -7,6 +7,8 @@ nonisolated public struct BarGeometry: Hashable, Sendable {
   public static let pillHitHeight: CGFloat = 44
   public static let foldScale: CGFloat = 0.62
   public static let pageSlotAboveBar: CGFloat = 12
+  public static let besideWidth: CGFloat = 64
+  public static let besideGap: CGFloat = 8
 
   public let screen: CGSize
   public let insets: BarInsets
@@ -64,6 +66,15 @@ nonisolated public struct BarGeometry: Hashable, Sendable {
   public func pill(width contentWidth: CGFloat, shift: CGFloat = 0) -> CGRect {
     let width = min(max(contentWidth, Self.pillHeight), Self.pillMaxWidth)
     return CGRect(x: (screen.width - width) / 2 + shift, y: screen.height - insets.bottom - Self.pillHeight, width: width, height: Self.pillHeight)
+  }
+
+  public static func pillShift(besideShowing: Bool) -> CGFloat {
+    besideShowing ? -(besideWidth + besideGap) / 2 : 0
+  }
+
+  public func beside(pillWidth: CGFloat) -> CGRect {
+    let pill = pill(width: pillWidth, shift: Self.pillShift(besideShowing: true))
+    return CGRect(x: pill.maxX + Self.besideGap, y: pill.minY, width: Self.besideWidth, height: Self.pillHeight)
   }
 
   public var sideSlide: CGFloat { control + gap }

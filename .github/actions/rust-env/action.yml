@@ -46,6 +46,8 @@ outputs:
     value: ${{ steps.key.outputs.main_scope }}
   save:
     value: ${{ steps.policy.outputs.save }}
+  main_lock_hit:
+    value: ${{ steps.policy.outputs.main_lock_hit }}
 runs:
   using: composite
   steps:
@@ -185,6 +187,10 @@ runs:
       run: |
         set -euo pipefail
         save=false
+        main_lock_hit=false
+        if [[ "$MATCHED" == "$BASE-main-$LOCK-"* ]]; then
+          main_lock_hit=true
+        fi
         why="the exact key is already saved"
         if [ "$HIT" != true ]; then
           case "$EVENT" in
@@ -218,6 +224,7 @@ runs:
         fi
         echo "Cargo cache: restored ${MATCHED:-nothing}; save=$save ($why)"
         echo "save=$save" >> "$GITHUB_OUTPUT"
+        echo "main_lock_hit=$main_lock_hit" >> "$GITHUB_OUTPUT"
     - id: packages
       if: runner.os == 'Linux' && inputs.linux_packages == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9

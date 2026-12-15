@@ -1,4 +1,5 @@
 #if os(iOS)
+  import ArdiaDesign
   import SwiftUI
 
   struct ShareTargetRow<Mark: View>: View {
@@ -10,7 +11,7 @@
     private var markSide: CGFloat { min(side, 44) }
 
     var body: some View {
-      HStack(spacing: 12) {
+      HStack(spacing: Spacing.small) {
         mark
           .font(.system(size: markSide * 0.55, weight: .semibold))
           .foregroundStyle(.tint)

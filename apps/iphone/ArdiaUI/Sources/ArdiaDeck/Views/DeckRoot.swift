@@ -72,6 +72,8 @@ public struct DeckRoot: View {
     let deck = controller.deck
     transition.screen = CGSize(width: geometry.width, height: geometry.height)
     transition.screenCorner = geometry.screenCorner
+    transition.barTop = geometry.insets.barTopFromBottom
+    transition.spacesInBar = { [weak deck] in deck?.snapshot.syncOn ?? false }
     transition.reduceMotion = reduceMotion
     transition.cardFrameFor = { [weak deck] id in
       guard let deck else { return nil }

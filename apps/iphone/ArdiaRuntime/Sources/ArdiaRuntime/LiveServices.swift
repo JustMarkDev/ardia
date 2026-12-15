@@ -115,6 +115,7 @@ public final class LiveServices {
     started = true
     SyncBackground.coordinator = sync
     web.loginVault = vault
+    web.hiddenElements = LiveHiddenElements(runtime: runtime)
     web.sites = sites
     web.opensAppLinks = { [weak settings] in settings?.choice(.appLinks, as: AppLinks.self) == .app }
     web.background = SystemBackgroundWork()

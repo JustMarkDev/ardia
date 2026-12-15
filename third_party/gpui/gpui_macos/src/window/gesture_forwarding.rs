@@ -11,7 +11,7 @@ use super::{
     native_views::{hit_test_native_view, native_view_under_press},
     window_state_of,
 };
-use crate::events::platform_input_from_native;
+use crate::events::platform_input_with_gesture_phase;
 use block2::RcBlock;
 use objc2::{msg_send, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::{NSEvent, NSEventMask, NSEventPhase, NSEventType};
@@ -226,16 +226,16 @@ fn pass_gesture_to_gpui(window_state: &Rc<Mutex<MacWindowState>>, event: &NSEven
         return false;
     };
     let native_event = event as *const NSEvent as *mut AnyObject;
-    let Some(input) =
-        (unsafe { platform_input_from_native(native_event, Some(lock.view_frame())) })
-    else {
+    let Some((input, phase)) = (unsafe {
+        platform_input_with_gesture_phase(native_event, event.r#type(), Some(lock.view_frame()))
+    }) else {
         return false;
     };
     if lock.event_callback.is_none() {
         return false;
     }
     lock.cursor_visible.store(true, Ordering::Relaxed);
-    gesture_present::dispatch_event(window_state, lock, native_event, input)
+    gesture_present::dispatch_event(window_state, lock, native_event, input, phase)
         .is_some_and(|result| !result.propagate)
 }
 

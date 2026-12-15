@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
@@ -50,6 +49,7 @@ import com.ardia.android.ui.SettingsNavRow
 import com.ardia.android.ui.SettingsPickerRow
 import com.ardia.android.ui.SettingsToggleRow
 import com.ardia.design.ArdiaSymbols
+import com.ardia.design.Corners
 import com.ardia.talk.TalkToMe
 import com.ardia.talk.TalkToMeVoice
 import com.ardia.talk.TalkVoiceFolder
@@ -247,7 +247,7 @@ private fun SettingsGroupScope.downloadRows(talk: TalkToMe, download: TalkToMeVo
                         Text("Downloading Voice", modifier = Modifier.weight(1f), style = MaterialType.bodyLarge, color = scheme.onSurface)
                         Text(percent, style = MaterialType.bodyLarge, color = scheme.onSurfaceVariant)
                     }
-                    Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))) {
+                    Box(Modifier.fillMaxWidth().height(4.dp).clip(Corners.pill)) {
                         LinearProgressIndicator(progress = { download.fraction.toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(4.dp))
                     }
                 }

@@ -34,9 +34,4 @@ object Monogram {
         }
         return hash
     }
-
-    fun tintHex(host: String?): Long {
-        if (host == null) return NEUTRAL
-        return palette[(hash(host) % palette.size.toUInt()).toInt()]
-    }
 }

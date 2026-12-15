@@ -16,10 +16,14 @@ use serde_json::{Value, json};
 
 use super::telemetry::{self, SiteDataSkip};
 
+mod drm_storage;
 mod merge;
 #[cfg(target_os = "macos")]
 pub mod native;
 
+pub use drm_storage::{
+    DrmStorageKind, classify_drm_storage, foreign_webkit_drm_entries, plan_origin_storage_carry,
+};
 pub use merge::{
     CarryCause, Merged, SiteReach, SourceWins, merge_into, merge_site_cookies, merge_site_storage,
 };
@@ -75,6 +79,7 @@ pub struct PageCookie {
 pub struct StorageChange {
     pub set: StorageItems,
     pub remove: Vec<String>,
+    pub remove_if: StorageItems,
 }
 
 pub fn fingerprint_of(text: &str) -> String {

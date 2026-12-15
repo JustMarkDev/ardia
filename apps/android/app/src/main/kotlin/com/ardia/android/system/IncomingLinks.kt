@@ -26,7 +26,7 @@ data class LinkState(
 )
 
 sealed interface LinkAction {
-    data class OpenUrl(val url: String, val source: LinkSource) : LinkAction
+    data class OpenUrl(val url: String, val source: LinkSource, val spaceId: String? = null) : LinkAction
     data class SearchNow(val query: String) : LinkAction
     data class Tray(val query: String, val incognito: Boolean = false) : LinkAction
     data object Voice : LinkAction
@@ -39,6 +39,7 @@ sealed interface LinkAction {
 object IncomingLinks {
     const val SOURCE_EXTRA = "com.ardia.SOURCE"
     const val COUNT_EXTRA = "com.ardia.COUNT"
+    const val SPACE_EXTRA = "com.ardia.SPACE"
     const val SHORTCUT_ACTIVITY = "com.ardia.browser.android.system.ShortcutActivity"
     const val LONGEST_LINK = 32 * 1024
     private const val LONGEST_QUERY = 2048
@@ -52,6 +53,10 @@ object IncomingLinks {
         val end = if (Character.isHighSurrogate(text[limit - 1])) limit - 1 else limit
         return text.substring(0, end)
     }
+
+    fun isCleanId(id: String): Boolean = id.length <= LONGEST_ID && cleanId.matches(id)
+
+    fun spaceFor(source: LinkSource, requested: String?): String? = requested?.takeIf { source.trusted && isCleanId(it) }
 
     fun sharedSearch(text: String): SystemLink.Search = SystemLink.Search(clamp(text, LONGEST_QUERY))
 
@@ -75,10 +80,10 @@ object IncomingLinks {
 
     private val tileCounts = setOf(Counted.SearchTileTaps, Counted.VoiceTileTaps, Counted.IncognitoTileTaps)
 
-    fun actionFor(link: SystemLink, source: LinkSource, state: LinkState): LinkAction = when (link) {
+    fun actionFor(link: SystemLink, source: LinkSource, state: LinkState, spaceId: String? = null): LinkAction = when (link) {
         is SystemLink.Open -> {
             val url = link.url.trim()
-            if (BrowserUrl.isWeb(url) && fits(url)) LinkAction.OpenUrl(url, source) else LinkAction.None
+            if (BrowserUrl.isWeb(url) && fits(url)) LinkAction.OpenUrl(url, source, spaceFor(source, spaceId)) else LinkAction.None
         }
         is SystemLink.Search -> {
             val query = link.query?.trim()?.let { clamp(it, LONGEST_QUERY) }?.trim().orEmpty()
@@ -91,7 +96,7 @@ object IncomingLinks {
         SystemLink.VoiceSearch -> if (source.trusted) LinkAction.Voice else LinkAction.Tray("")
         SystemLink.Incognito -> LinkAction.Tray("", incognito = source.trusted)
         is SystemLink.Tab -> when {
-            link.id.length > LONGEST_ID || !cleanId.matches(link.id) -> LinkAction.None
+            !isCleanId(link.id) -> LinkAction.None
             state.incognitoShown && !source.trusted -> LinkAction.None
             state.isOpenTab(link.id) -> LinkAction.ShowTab(link.id)
             else -> LinkAction.None

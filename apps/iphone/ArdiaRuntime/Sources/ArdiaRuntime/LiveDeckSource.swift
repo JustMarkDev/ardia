@@ -10,7 +10,6 @@ public final class LiveDeckSource: DeckSource {
   @ObservationIgnored private let runtime: CoreRuntime
   @ObservationIgnored private weak var model: AppModel?
   @ObservationIgnored private let wallClockMs: () -> Int64
-  @ObservationIgnored private var closedCounts: [Int] = []
   @ObservationIgnored private var cached: (key: SnapshotKey, snapshot: DeckSnapshot)?
   @ObservationIgnored private var hosts: [String: String] = [:]
   public private(set) var currentSpaceId: String?
@@ -72,14 +71,14 @@ public final class LiveDeckSource: DeckSource {
   }
 
   private func makeSnapshot(_ client: CoreClient) -> DeckSnapshot {
-    let core = client.tabs.snapshot()
+    let deck = client.tabs.deckSnapshot()
     let mobileSpaces = client.tabs.spaces()
     let spaces = mobileSpaces.map(Self.space)
     let fallback = mobileSpaces.first(where: \.isCurrent)?.id ?? mobileSpaces.first(where: \.isDefault)?.id ?? spaces.first?.id
     let current = spaces.contains(where: { $0.id == currentSpaceId }) ? currentSpaceId : fallback
     let defaultId = mobileSpaces.first(where: \.isDefault)?.id ?? spaces.first?.id
     let known = Set(spaces.map(\.id))
-    let order = client.tabs.deckOrder()
+    let order = deck.order
     hosts = Dictionary(order.map { ($0.url, hosts[$0.url] ?? Self.host(of: $0.url)) }, uniquingKeysWith: { first, _ in first })
     let ordered = order.map { tab in
       var deckTab = Self.tab(tab, host: hosts[tab.url] ?? "")
@@ -88,17 +87,15 @@ public final class LiveDeckSource: DeckSource {
     }
     return DeckSnapshot(
       tabs: ordered,
-      selectedId: core.selectedId,
+      selectedId: deck.selectedId,
       spaces: spaces,
       currentSpaceId: current,
-      canReopen: core.canReopen,
+      canReopen: deck.canReopen,
       syncOn: syncOn,
       devices: devices,
       canUnpin: false
     )
   }
-
-  public func lastClosedCount() -> Int { closedCounts.last ?? 0 }
 
   public func currentID(for id: String) -> String { id }
 
@@ -121,22 +118,16 @@ public final class LiveDeckSource: DeckSource {
       } else if !normal.isEmpty {
         changed = run(.archive(ids: normal, undoable: true)) || changed
       }
-      if !normal.isEmpty { closedCounts.append(normal.count) }
       return finish(changed)
     case .closeAll:
       let count = model.tabs.tabs.filter { !$0.isPrivate }.count
       var changed = run(.closeAllPrivate)
-      if count > 0 {
-        changed = run(.closeAll) || changed
-        closedCounts.append(count)
-      }
+      if count > 0 { changed = run(.closeAll) || changed }
       return finish(changed)
     case .closeAllPrivate:
       return finish(run(.closeAllPrivate))
     case .reopenLastClosed:
-      let changed = run(.reopenLastClosed)
-      if changed, !closedCounts.isEmpty { closedCounts.removeLast() }
-      return finish(changed)
+      return finish(run(.reopenLastClosed))
     case .moveToSpace(let id, let spaceId):
       return finish(run(.moveToSpace(id: id, spaceId: spaceId)))
     case .move(let id, let before):
@@ -192,10 +183,34 @@ public final class LiveDeckSource: DeckSource {
 
   public func recentlyClosed(limit: Int = 20) -> [DeckTab] {
     let closed = runtime.client?.tabs.recentlyClosed(limit: UInt32(clamping: max(0, limit))) ?? []
-    return closed.map { Self.tab($0, host: hosts[$0.url] ?? Self.host(of: $0.url)) }
+    return closed.filter { !$0.isPrivate }.map { Self.tab($0, host: hosts[$0.url] ?? Self.host(of: $0.url)) }
   }
 
   public func restoreClosed(id: String) -> Bool {
     finish(run(.restoreArchived(id: id)))
+  }
+
+  @discardableResult
+  public func reopenClosed(ids: [String], selecting: String?) -> Bool {
+    var changed = false
+    let now = wallClockMs()
+    for id in ids {
+      let reopened = try? runtime.changeTabs { try $0.tabs.reopenClosedTab(id: id, nowMs: now) }
+      if let reopened, !reopened.reopenedIds.isEmpty { changed = true }
+    }
+    guard changed else { return false }
+    if let selecting { _ = run(.select(id: selecting)) }
+    return finish(true)
+  }
+
+  public func duplicateTabIDs() -> [String] {
+    runtime.client?.tabs.duplicateTabIds() ?? []
+  }
+
+  public func closeDuplicates() -> [String] {
+    let now = wallClockMs()
+    guard let change = try? runtime.changeTabs({ try $0.tabs.closeDuplicateTabs(nowMs: now) }) else { return [] }
+    _ = finish(true)
+    return change.endedPageIds
   }
 }

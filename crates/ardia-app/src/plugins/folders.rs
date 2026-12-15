@@ -367,6 +367,17 @@ pub fn read_regular_capped(path: &Path, limit: u64) -> Result<String, ReadProble
     String::from_utf8(bytes).map_err(|_| ReadProblem::Unreadable)
 }
 
+pub fn config_file_settings(config_dir: &Path) -> serde_json::Map<String, Value> {
+    read_regular_capped(&config_dir.join(super::defaults::CONFIG_FILE), 1 << 20)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|mut doc| match doc.get_mut("settings")?.take() {
+            Value::Object(settings) => Some(settings),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

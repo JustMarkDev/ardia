@@ -191,7 +191,7 @@ struct ThemePad: View {
       let side = min(proxy.size.width, proxy.size.height)
       ZStack {
         Circle().fill(AngularGradient(colors: Self.hues, center: .center))
-        Circle().fill(RadialGradient(colors: [Color(white: 0.6), Color(white: 0.6, opacity: 0)], center: .center, startRadius: 0, endRadius: side / 2))
+        Circle().fill(RadialGradient(colors: [ColorRoles.themePadCenter.color, ColorRoles.themePadCenter.color.opacity(0)], center: .center, startRadius: 0, endRadius: side / 2))
         ForEach(0..<count, id: \.self) { index in
           Circle()
             .fill(RGBA(stops[index].color).color)

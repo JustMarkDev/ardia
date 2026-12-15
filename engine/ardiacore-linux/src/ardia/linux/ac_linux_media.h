@@ -109,7 +109,7 @@ class LinuxMediaReporter {
   LinuxMediaState state_;
 };
 
-enum class LinuxMediaAction { kPlay, kPause, kToggle, kNext, kPrevious, kSeekBy, kSeekTo, kStop };
+enum class LinuxMediaAction { kPlay, kPause, kToggle, kNext, kPrevious, kSeekBy, kSeekTo, kStop, kRate };
 
 struct LinuxMediaCommand {
   LinuxMediaAction action;
@@ -118,7 +118,7 @@ struct LinuxMediaCommand {
 
 std::optional<LinuxMediaCommand> ParseLinuxMediaCommand(const base::ListValue& args);
 
-enum class LinuxSessionOperation { kResume, kSuspend, kNextTrack, kPreviousTrack, kSeek, kSeekTo, kStop };
+enum class LinuxSessionOperation { kResume, kSuspend, kNextTrack, kPreviousTrack, kSeek, kSeekTo, kStop, kRate };
 
 struct LinuxSessionCall {
   LinuxSessionOperation operation;

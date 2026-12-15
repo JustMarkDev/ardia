@@ -63,9 +63,11 @@ pub(super) fn renders_dark(view: &NSView) -> bool {
     unsafe {
         let appearance: Retained<AnyObject> = msg_send![view, effectiveAppearance];
         let dark: &NSString = NSAppearanceNameDarkAqua;
-        let names = NSArray::from_slice(&[NSAppearanceNameAqua, dark]);
-        let best: Option<Retained<NSString>> =
-            msg_send![&*appearance, bestMatchFromAppearancesWithNames: &*names];
+        thread_local! {
+            static NAMES: Retained<NSArray<NSString>> = unsafe { NSArray::from_slice(&[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]) };
+        }
+        let best: Option<Retained<NSString>> = NAMES
+            .with(|names| msg_send![&*appearance, bestMatchFromAppearancesWithNames: &**names]);
         best.is_some_and(|best| *best == *dark)
     }
 }
@@ -118,6 +120,8 @@ pub(super) struct LayerStack {
     pub(super) overlay_gradient: Retained<AnyObject>,
     pub(super) gradient_group: Retained<AnyObject>,
     pub(super) grain: Retained<AnyObject>,
+    last_content: Option<LayerContent>,
+    last_scale: f64,
     grain_key: Option<(GrainTexture, u32, u64, bool)>,
     backing_fill: Cell<Option<Rgba>>,
 }
@@ -496,6 +500,8 @@ impl LayerStack {
             overlay_gradient,
             gradient_group,
             grain,
+            last_content: None,
+            last_scale: 0.,
             grain_key: None,
             backing_fill: Cell::new(None),
         }
@@ -548,18 +554,26 @@ impl LayerStack {
     }
 
     pub(super) fn set_content(&mut self, content: &LayerContent, scale_factor: f64) {
-        unsafe {
-            let _: () = msg_send![&*self.gradient_group, setOpacity: content.group_opacity];
-            set_layer_color(
-                &self.base,
-                content.tint.map(|tint| ns_color(tint, false)).as_deref(),
-            );
-            set_gradient(&self.gradient, content.base.as_ref(), content.display_p3);
-            set_gradient(
-                &self.overlay_gradient,
-                content.overlay.as_ref(),
-                content.display_p3,
-            );
+        let changed = self.last_content.as_ref() != Some(content);
+        if !changed && self.last_scale == scale_factor {
+            return;
+        }
+        self.last_scale = scale_factor;
+        if changed {
+            self.last_content = Some(*content);
+            unsafe {
+                let _: () = msg_send![&*self.gradient_group, setOpacity: content.group_opacity];
+                set_layer_color(
+                    &self.base,
+                    content.tint.map(|tint| ns_color(tint, false)).as_deref(),
+                );
+                set_gradient(&self.gradient, content.base.as_ref(), content.display_p3);
+                set_gradient(
+                    &self.overlay_gradient,
+                    content.overlay.as_ref(),
+                    content.display_p3,
+                );
+            }
         }
         let grain = content.grain;
         let grain_key = (
@@ -638,14 +652,11 @@ unsafe fn set_gradient(layer: &AnyObject, gradient: Option<&BackdropGradient>, d
 }
 
 fn gradient_color(color: Rgba, display_p3: bool) -> Option<impl Deref<Target = CGColor>> {
-    let name = unsafe {
-        if display_p3 {
-            kCGColorSpaceExtendedDisplayP3
-        } else {
-            kCGColorSpaceExtendedSRGB
-        }
-    };
-    let space = CGColorSpace::with_name(Some(name))?;
+    type Space = Option<Box<dyn Deref<Target = CGColorSpace>>>;
+    thread_local! {
+        static SRGB: Space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceExtendedSRGB })).map(|space| Box::new(space) as _);
+        static P3: Space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceExtendedDisplayP3 })).map(|space| Box::new(space) as _);
+    }
     let finite = |value: f32| {
         if value.is_finite() {
             f64::from(value)
@@ -659,7 +670,9 @@ fn gradient_color(color: Rgba, display_p3: bool) -> Option<impl Deref<Target = C
         finite(color.b),
         finite(color.a).clamp(0., 1.),
     ];
-    unsafe { CGColor::new(Some(&space), components.as_ptr()) }
+    let space = if display_p3 { &P3 } else { &SRGB };
+    space
+        .with(|space| unsafe { CGColor::new(Some(space.as_deref()?.deref()), components.as_ptr()) })
 }
 
 fn gradient_points(angle: f32, width: f64, height: f64) -> ([f64; 2], [f64; 2]) {

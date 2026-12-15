@@ -176,7 +176,7 @@ mod any_view {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let view = view.clone().downcast::<V>().unwrap();
+        let view = view.entity.clone().downcast::<V>().unwrap();
         // Record the view's Render type name so the accessibility debug dump can
         // attribute nodes to the view that produced them.
         #[cfg(debug_assertions)]
@@ -262,7 +262,7 @@ impl<T: Render> Entity<T> {
 pub struct ViewElement<V: View> {
     pub(crate) view: Option<V>,
     pub(crate) entity_id: Option<EntityId>,
-    pub(crate) cached_style: Option<StyleRefinement>,
+    pub(crate) cached_style: Option<Box<StyleRefinement>>,
     pub(crate) rebuild: crate::fast::splice::RebuildHandle,
     #[cfg(feature = "profiler")]
     pub(crate) view_type_name: &'static str,
@@ -305,7 +305,7 @@ impl<V: View> ViewElement<V> {
     /// Reach this through [`Entity::cached`] or [`AnyView::cached`], which are
     /// entity-backed by construction.
     pub(crate) fn cached(mut self, style: StyleRefinement) -> Self {
-        self.cached_style = Some(style);
+        self.cached_style = Some(Box::new(style));
         self
     }
 }

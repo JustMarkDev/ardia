@@ -902,7 +902,6 @@ impl LiveState {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn apply_fetch(
         &mut self,
         folder: &str,

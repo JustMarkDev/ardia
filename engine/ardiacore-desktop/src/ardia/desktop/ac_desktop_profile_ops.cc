@@ -1,20 +1,26 @@
 #include "ardia/desktop/ac_desktop_profile_ops.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
 
 #include "ardia/desktop/ac_desktop_paths.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
+#include "base/base64.h"
 #include "base/base_paths.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/logging.h"
+#include "base/memory/weak_ptr.h"
 #include "base/one_shot_event.h"
 #include "base/path_service.h"
+#include "base/scoped_observation.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/supports_user_data.h"
 #include "base/task/single_thread_task_runner.h"
@@ -23,14 +29,37 @@
 #include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/extensions/component_loader.h"
+#include "chrome/browser/image_fetcher/image_decoder_impl.h"
+#include "chrome/browser/preloading/preloading_prefs.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_destroyer.h"
+#include "chrome/browser/profiles/profile_observer.h"
+#include "components/autofill/core/common/autofill_prefs.h"
 #include "components/crx_file/id_util.h"
+#include "components/password_manager/core/common/password_manager_pref_names.h"
+#include "components/prefs/pref_service.h"
+#include "content/public/browser/spare_render_process_host_manager.h"
+#include "content/public/browser/storage_partition.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/extension_system.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/mojom/manifest.mojom-shared.h"
+#include "net/base/mime_sniffer.h"
+#include "net/base/net_errors.h"
+#include "net/http/http_response_headers.h"
+#include "net/traffic_annotation/network_traffic_annotation.h"
+#include "services/network/public/cpp/resource_request.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "services/network/public/cpp/simple_url_loader.h"
+#include "services/network/public/mojom/url_response_head.mojom.h"
+#include "skia/ext/image_operations.h"
+#include "third_party/blink/public/common/mime_util/mime_util.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "ui/gfx/codec/png_codec.h"
+#include "ui/gfx/geometry/size.h"
+#include "ui/gfx/image/image.h"
+#include "url/gurl.h"
 
 namespace ardia::desktop {
 
@@ -437,6 +466,663 @@ std::optional<uint64_t> IssuedPrivateToken(std::string_view name) {
   return token;
 }
 
+bool BoolPref(Profile* profile, const char* name) {
+  const PrefService* prefs = profile ? profile->GetPrefs() : nullptr;
+  const PrefService::Preference* pref =
+      prefs ? prefs->FindPreference(name) : nullptr;
+  return !pref || !pref->GetValue()->is_bool() || pref->GetValue()->GetBool();
+}
+
+void SetBoolPref(Profile* profile, const char* name, bool value) {
+  PrefService* prefs = profile ? profile->GetPrefs() : nullptr;
+  if (prefs && prefs->FindPreference(name)) {
+    prefs->SetBoolean(name, value);
+  }
+}
+
+bool PreloadPagesPref(Profile* profile) {
+  const PrefService* prefs = profile ? profile->GetPrefs() : nullptr;
+  return prefs && prefetch::GetPreloadPagesState(*prefs) !=
+                      prefetch::PreloadPagesState::kNoPreloading;
+}
+
+void SetPreloadPagesPref(Profile* profile, bool preload) {
+  PrefService* prefs = profile ? profile->GetPrefs() : nullptr;
+  if (prefs) {
+    prefetch::SetPreloadPagesState(
+        prefs, preload ? prefetch::PreloadPagesState::kStandardPreloading
+                       : prefetch::PreloadPagesState::kNoPreloading);
+  }
+}
+
+bool IsKnownDesktopProfileFlag(std::string_view flag) {
+  return flag == "passwordsOffered" || flag == "addressesAutofilled" ||
+         flag == "cardsAutofilled" || flag == "preloadPages";
+}
+
+bool ApplyDesktopProfileFlag(Profile* profile,
+                             std::string_view flag,
+                             bool on) {
+  if (flag == "passwordsOffered") {
+    SetBoolPref(profile, password_manager::prefs::kCredentialsEnableService,
+                on);
+    return true;
+  }
+  if (flag == "addressesAutofilled") {
+    SetBoolPref(profile, autofill::prefs::kAutofillProfileEnabled, on);
+    return true;
+  }
+  if (flag == "cardsAutofilled") {
+    SetBoolPref(profile, autofill::prefs::kAutofillCreditCardEnabled, on);
+    return true;
+  }
+  if (flag == "preloadPages") {
+    SetPreloadPagesPref(profile, on);
+    return true;
+  }
+  return false;
+}
+
+base::DictValue DesktopProfileInfoDict(Profile* profile,
+                                       const base::FilePath& fallback_path,
+                                       bool off_the_record,
+                                       bool destroyed) {
+  Profile* live = (!profile || destroyed) ? nullptr : profile;
+  base::DictValue result;
+  result.Set(
+      "name",
+      ardia::desktop_paths::Text(profile ? profile->GetBaseName()
+                                         : fallback_path.BaseName()));
+  result.Set(
+      "path",
+      ardia::desktop_paths::Text(profile ? profile->GetPath() : fallback_path));
+  result.Set("offTheRecord", off_the_record);
+  result.Set("destroyed", destroyed);
+  result.Set(
+      "passwordsOffered",
+      BoolPref(live, password_manager::prefs::kCredentialsEnableService));
+  result.Set("addressesAutofilled",
+             BoolPref(live, autofill::prefs::kAutofillProfileEnabled));
+  result.Set("cardsAutofilled",
+             BoolPref(live, autofill::prefs::kAutofillCreditCardEnabled));
+  result.Set("preloadPages", PreloadPagesPref(live));
+  return result;
+}
+
+Profile* LoadedDesktopProfile(std::string_view name,
+                              const ParsedDesktopProfile& parsed,
+                              ProfileManager* manager) {
+  if (!manager) {
+    return nullptr;
+  }
+  const base::FilePath path = DesktopProfilePath(manager, parsed);
+  if (parsed.off_the_record) {
+    if (DesktopPrivateSessions::Get()->IsReleased(name)) {
+      return nullptr;
+    }
+    Profile* loaded = manager->GetProfileByPath(path);
+    Profile* otr = loaded ? loaded->GetPrimaryOTRProfile(false) : nullptr;
+    if (otr && DesktopPrivateSessions::Get()->IsEnding(otr)) {
+      return nullptr;
+    }
+    return otr;
+  }
+  return manager->GetProfileByPath(path);
+}
+
+void FinishDesktopProfileLoad(
+    DesktopProfileOpReply done,
+    base::RepeatingCallback<bool()> is_shutting_down,
+    Profile* profile) {
+  if (is_shutting_down && is_shutting_down.Run()) {
+    std::move(done).Run(ErrorDict("Ardia is quitting"));
+    return;
+  }
+  if (!profile || profile->ShutdownStarted()) {
+    std::move(done).Run(ErrorDict("the profile did not load"));
+    return;
+  }
+  std::move(done).Run(OkDict());
+}
+
+constexpr base::TimeDelta kIconFetchTimeout = base::Seconds(30);
+constexpr uint64_t kMaxIconBytesArg = 1ULL << 40;
+constexpr int kMaxDecodedIconSide = 4096;
+
+constexpr net::NetworkTrafficAnnotationTag kIconFetchTrafficAnnotation =
+    net::DefineNetworkTrafficAnnotation("ardia_icon_fetch", R"(
+      semantics {
+        sender: "Ardia favicons"
+        description:
+          "Downloads the favicon of a page the browser shows without a live "
+          "tab (a restored or unloaded tab, a bookmark, a history entry)."
+        trigger: "The sidebar, bookmarks or history list a page with no icon."
+        data: "None: no cookies or credentials are sent."
+        destination: WEBSITE
+      }
+      policy {
+        cookies_allowed: NO
+        setting: "None."
+        policy_exception_justification: "Not implemented."
+      })");
+
+base::DictValue NoIconDict() {
+  base::DictValue result;
+  result.Set("bytes", false);
+  return result;
+}
+
+std::optional<size_t> OptionalMaxBytesArg(const base::DictValue& args) {
+  if (std::optional<int> value = args.FindInt("maxBytes")) {
+    if (*value < 0) {
+      return std::nullopt;
+    }
+    return static_cast<size_t>(*value);
+  }
+  if (std::optional<double> value = args.FindDouble("maxBytes")) {
+    if (!std::isfinite(*value) || *value < 0.0 ||
+        std::trunc(*value) != *value ||
+        *value > static_cast<double>(kMaxIconBytesArg)) {
+      return std::nullopt;
+    }
+    const uint64_t whole = static_cast<uint64_t>(*value);
+    return static_cast<size_t>(
+        std::min<uint64_t>(whole, std::numeric_limits<size_t>::max()));
+  }
+  return std::nullopt;
+}
+
+bool IsAvif(std::string_view body) {
+  if (body.size() < 16 || body.substr(4, 4) != "ftyp") {
+    return false;
+  }
+  const size_t box = std::min<size_t>(
+      body.size(), (size_t{static_cast<uint8_t>(body[0])} << 24) |
+                       (size_t{static_cast<uint8_t>(body[1])} << 16) |
+                       (size_t{static_cast<uint8_t>(body[2])} << 8) |
+                       size_t{static_cast<uint8_t>(body[3])});
+  for (size_t at = 8; at + 4 <= box; at += at == 8 ? 8 : 4) {
+    const std::string_view brand = body.substr(at, 4);
+    if (brand == "avif" || brand == "avis") {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool IsSvgSpace(char c) {
+  return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f';
+}
+
+bool DecodeUtf8CodePoint(std::string_view text, size_t* index, uint32_t* cp) {
+  if (*index >= text.size()) {
+    return false;
+  }
+  const unsigned char b0 = static_cast<unsigned char>(text[*index]);
+  if (b0 < 0x80) {
+    *cp = b0;
+    ++(*index);
+    return true;
+  }
+  if ((b0 & 0xE0) == 0xC0) {
+    if (*index + 1 >= text.size()) {
+      return false;
+    }
+    const unsigned char b1 = static_cast<unsigned char>(text[*index + 1]);
+    if ((b1 & 0xC0) != 0x80) {
+      return false;
+    }
+    const uint32_t value = ((b0 & 0x1Fu) << 6) | (b1 & 0x3Fu);
+    if (value < 0x80) {
+      return false;
+    }
+    *cp = value;
+    *index += 2;
+    return true;
+  }
+  if ((b0 & 0xF0) == 0xE0) {
+    if (*index + 2 >= text.size()) {
+      return false;
+    }
+    const unsigned char b1 = static_cast<unsigned char>(text[*index + 1]);
+    const unsigned char b2 = static_cast<unsigned char>(text[*index + 2]);
+    if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80) {
+      return false;
+    }
+    const uint32_t value =
+        ((b0 & 0x0Fu) << 12) | ((b1 & 0x3Fu) << 6) | (b2 & 0x3Fu);
+    if (value < 0x800 || (value >= 0xD800 && value <= 0xDFFF)) {
+      return false;
+    }
+    *cp = value;
+    *index += 3;
+    return true;
+  }
+  if ((b0 & 0xF8) == 0xF0) {
+    if (*index + 3 >= text.size()) {
+      return false;
+    }
+    const unsigned char b1 = static_cast<unsigned char>(text[*index + 1]);
+    const unsigned char b2 = static_cast<unsigned char>(text[*index + 2]);
+    const unsigned char b3 = static_cast<unsigned char>(text[*index + 3]);
+    if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80 || (b3 & 0xC0) != 0x80) {
+      return false;
+    }
+    const uint32_t value = ((b0 & 0x07u) << 18) | ((b1 & 0x3Fu) << 12) |
+                           ((b2 & 0x3Fu) << 6) | (b3 & 0x3Fu);
+    if (value < 0x10000 || value > 0x10FFFF) {
+      return false;
+    }
+    *cp = value;
+    *index += 4;
+    return true;
+  }
+  return false;
+}
+
+bool IsXmlNcNameStartChar(uint32_t cp) {
+  return (cp >= 'A' && cp <= 'Z') || cp == '_' || (cp >= 'a' && cp <= 'z') ||
+         (cp >= 0xC0 && cp <= 0xD6) || (cp >= 0xD8 && cp <= 0xF6) ||
+         (cp >= 0xF8 && cp <= 0x2FF) || (cp >= 0x370 && cp <= 0x37D) ||
+         (cp >= 0x37F && cp <= 0x1FFF) || (cp >= 0x200C && cp <= 0x200D) ||
+         (cp >= 0x2070 && cp <= 0x218F) || (cp >= 0x2C00 && cp <= 0x2FEF) ||
+         (cp >= 0x3001 && cp <= 0xD7FF) || (cp >= 0xF900 && cp <= 0xFDCF) ||
+         (cp >= 0xFDF0 && cp <= 0xFFFD) || (cp >= 0x10000 && cp <= 0xEFFFF);
+}
+
+bool IsXmlNcNameChar(uint32_t cp) {
+  return IsXmlNcNameStartChar(cp) || cp == '-' || cp == '.' ||
+         (cp >= '0' && cp <= '9') || cp == 0xB7 ||
+         (cp >= 0x0300 && cp <= 0x036F) || (cp >= 0x203F && cp <= 0x2040);
+}
+
+bool IsXmlNcName(std::string_view text) {
+  if (text.empty()) {
+    return false;
+  }
+  size_t index = 0;
+  uint32_t cp = 0;
+  if (!DecodeUtf8CodePoint(text, &index, &cp) || !IsXmlNcNameStartChar(cp)) {
+    return false;
+  }
+  while (index < text.size()) {
+    if (!DecodeUtf8CodePoint(text, &index, &cp) || !IsXmlNcNameChar(cp)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+char AsciiLower(char c) {
+  return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+}
+
+bool StartsWithAsciiIgnoreCase(std::string_view text, std::string_view prefix) {
+  if (text.size() < prefix.size()) {
+    return false;
+  }
+  for (size_t i = 0; i < prefix.size(); ++i) {
+    if (AsciiLower(text[i]) != AsciiLower(prefix[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool EqualsAsciiIgnoreCase(std::string_view text, std::string_view expected) {
+  return text.size() == expected.size() &&
+         StartsWithAsciiIgnoreCase(text, expected);
+}
+
+bool SkipSvgDoctype(std::string_view body, size_t* pos) {
+  size_t i = *pos + 9;
+  char quote = '\0';
+  int brackets = 0;
+  for (; i < body.size(); ++i) {
+    const char c = body[i];
+    if (quote != '\0') {
+      if (c == quote) {
+        quote = '\0';
+      }
+      continue;
+    }
+    if (brackets > 0) {
+      const std::string_view sub = body.substr(i);
+      if (sub.starts_with("<!--")) {
+        const size_t end = body.find("-->", i + 4);
+        if (end == std::string_view::npos) {
+          return false;
+        }
+        i = end + 2;
+        continue;
+      }
+      if (sub.starts_with("<?")) {
+        const size_t end = body.find("?>", i + 2);
+        if (end == std::string_view::npos) {
+          return false;
+        }
+        i = end + 1;
+        continue;
+      }
+    }
+    if (c == '\'' || c == '"') {
+      quote = c;
+    } else if (c == '[') {
+      ++brackets;
+    } else if (c == ']' && brackets > 0) {
+      --brackets;
+    } else if (c == '>' && brackets == 0) {
+      *pos = i + 1;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool HasClosedSvgStartTag(std::string_view rest, size_t after_name) {
+  if (after_name >= rest.size()) {
+    return false;
+  }
+  const char boundary = rest[after_name];
+  if (boundary == '>') {
+    return true;
+  }
+  if (boundary == '/') {
+    return after_name + 1 < rest.size() && rest[after_name + 1] == '>';
+  }
+  if (!IsSvgSpace(boundary)) {
+    return false;
+  }
+  char quote = '\0';
+  for (size_t i = after_name + 1; i < rest.size(); ++i) {
+    const char c = rest[i];
+    if (quote != '\0') {
+      if (c == quote) {
+        quote = '\0';
+      }
+      continue;
+    }
+    if (c == '\'' || c == '"') {
+      quote = c;
+    } else if (c == '>') {
+      return true;
+    } else if (c == '<') {
+      return false;
+    }
+  }
+  return false;
+}
+
+bool IsSvg(std::string_view body) {
+  size_t pos = 0;
+  if (body.size() >= 3 && body.starts_with("\xEF\xBB\xBF")) {
+    pos = 3;
+  }
+  while (pos < body.size()) {
+    while (pos < body.size() && IsSvgSpace(body[pos])) {
+      ++pos;
+    }
+    const std::string_view rest = body.substr(pos);
+    if (rest.starts_with("<!--")) {
+      const size_t end = body.find("-->", pos + 4);
+      if (end == std::string_view::npos) {
+        return false;
+      }
+      pos = end + 3;
+      continue;
+    }
+    if (rest.starts_with("<?")) {
+      const size_t end = body.find("?>", pos + 2);
+      if (end == std::string_view::npos) {
+        return false;
+      }
+      pos = end + 2;
+      continue;
+    }
+    if (StartsWithAsciiIgnoreCase(rest, "<!doctype") && rest.size() > 9 &&
+        (IsSvgSpace(rest[9]) || rest[9] == '[' || rest[9] == '>')) {
+      if (!SkipSvgDoctype(body, &pos)) {
+        return false;
+      }
+      continue;
+    }
+    break;
+  }
+  const std::string_view rest = body.substr(pos);
+  if (rest.size() < 5 || rest[0] != '<') {
+    return false;
+  }
+  size_t name_end = 1;
+  while (name_end < rest.size() && !IsSvgSpace(rest[name_end]) &&
+         rest[name_end] != '>' && rest[name_end] != '/') {
+    ++name_end;
+  }
+  const std::string_view tag_name = rest.substr(1, name_end - 1);
+  const size_t colon = tag_name.find(':');
+  if (colon == std::string_view::npos) {
+    if (!EqualsAsciiIgnoreCase(tag_name, "svg")) {
+      return false;
+    }
+  } else {
+    const std::string_view prefix = tag_name.substr(0, colon);
+    const std::string_view local = tag_name.substr(colon + 1);
+    if (!IsXmlNcName(prefix) || !EqualsAsciiIgnoreCase(local, "svg")) {
+      return false;
+    }
+  }
+  return HasClosedSvgStartTag(rest, name_end);
+}
+
+bool IsIconBody(std::string_view body, const std::string& mime_type) {
+  if (body.empty()) {
+    return false;
+  }
+  if (mime_type == "image/svg+xml" && IsSvg(body)) {
+    return true;
+  }
+  if (IsAvif(body)) {
+    return blink::IsSupportedImageMimeType("image/avif");
+  }
+  if (body.starts_with(std::string_view("\x00\x00\x02\x00", 4))) {
+    return true;
+  }
+  std::string sniffed;
+  return net::SniffMimeTypeFromLocalData(body, &sniffed) &&
+         (sniffed == "image/png" || sniffed == "image/jpeg" ||
+          sniffed == "image/gif" || sniffed == "image/webp" ||
+          sniffed == "image/x-icon" || sniffed == "image/bmp");
+}
+
+class DesktopIconFetch : public ProfileObserver {
+ public:
+  static void Start(Profile* profile,
+                    const GURL& url,
+                    size_t max_bytes,
+                    DesktopProfileOpReply done,
+                    base::RepeatingCallback<bool()> is_shutting_down) {
+    (new DesktopIconFetch(profile, max_bytes, std::move(done),
+                          std::move(is_shutting_down)))
+        ->Load(profile, url);
+  }
+
+  DesktopIconFetch(const DesktopIconFetch&) = delete;
+  DesktopIconFetch& operator=(const DesktopIconFetch&) = delete;
+  ~DesktopIconFetch() override = default;
+
+ private:
+  DesktopIconFetch(Profile* profile,
+                   size_t max_bytes,
+                   DesktopProfileOpReply done,
+                   base::RepeatingCallback<bool()> is_shutting_down)
+      : max_bytes_(max_bytes),
+        done_(std::move(done)),
+        is_shutting_down_(std::move(is_shutting_down)) {
+    observation_.Observe(profile);
+  }
+
+  void Load(Profile* profile, const GURL& url) {
+    content::StoragePartition* partition = profile->GetDefaultStoragePartition();
+    scoped_refptr<network::SharedURLLoaderFactory> factory =
+        partition ? partition->GetURLLoaderFactoryForBrowserProcess() : nullptr;
+    if (!factory) {
+      Finish(NoIconDict());
+      return;
+    }
+    auto request = std::make_unique<network::ResourceRequest>();
+    request->url = url;
+    request->method = "GET";
+    request->credentials_mode = network::mojom::CredentialsMode::kOmit;
+    request->destination = network::mojom::RequestDestination::kImage;
+    loader_ = network::SimpleURLLoader::Create(std::move(request),
+                                               kIconFetchTrafficAnnotation);
+    loader_->SetTimeoutDuration(kIconFetchTimeout);
+    loader_->DownloadToString(
+        factory.get(),
+        base::BindOnce(&DesktopIconFetch::OnLoaded, base::Unretained(this)),
+        max_bytes_);
+  }
+
+  void OnLoaded(std::optional<std::string> body) {
+    const network::mojom::URLResponseHead* head =
+        loader_ ? loader_->ResponseInfo() : nullptr;
+    const bool ok = !(is_shutting_down_ && is_shutting_down_.Run()) &&
+                    loader_ && loader_->NetError() == net::OK && body && head &&
+                    head->headers && head->headers->response_code() == 200 &&
+                    IsIconBody(*body, head->mime_type);
+    loader_.reset();
+    if (!ok) {
+      Finish(NoIconDict());
+      return;
+    }
+    if (NeedsTranscode(*body)) {
+      decoder_.DecodeImage(
+          *body, gfx::Size(), nullptr,
+          base::BindOnce(&DesktopIconFetch::OnDecoded, base::Unretained(this)));
+      return;
+    }
+    base::DictValue result;
+    result.Set("bytes", true);
+    result.Set("data", base::Base64Encode(*body));
+    Finish(std::move(result));
+  }
+
+  static bool NeedsTranscode(std::string_view body) {
+    if (IsAvif(body)) {
+      return true;
+    }
+    return body.size() >= 12 && body.starts_with("RIFF") &&
+           body.substr(8, 4) == "WEBP";
+  }
+
+  static base::DictValue EncodeDecodedBitmap(SkBitmap bitmap,
+                                             size_t max_bytes) {
+    constexpr int kMaxTranscodedIconSide = 512;
+    SkBitmap target = std::move(bitmap);
+    if (target.width() > kMaxTranscodedIconSide ||
+        target.height() > kMaxTranscodedIconSide) {
+      const double scale =
+          static_cast<double>(kMaxTranscodedIconSide) /
+          static_cast<double>(std::max(target.width(), target.height()));
+      const int scaled_width = std::max(
+          1, static_cast<int>(std::lround(target.width() * scale)));
+      const int scaled_height = std::max(
+          1, static_cast<int>(std::lround(target.height() * scale)));
+      target = skia::ImageOperations::Resize(
+          target, skia::ImageOperations::RESIZE_BEST, scaled_width,
+          scaled_height);
+      if (target.isNull() || target.empty() || target.drawsNothing()) {
+        return NoIconDict();
+      }
+    }
+    const std::optional<std::vector<uint8_t>> png =
+        gfx::PNGCodec::EncodeBGRASkBitmap(target, false);
+    if (!png || png->empty() || png->size() > max_bytes) {
+      return NoIconDict();
+    }
+    base::DictValue result;
+    result.Set("bytes", true);
+    result.Set("data", base::Base64Encode(*png));
+    return result;
+  }
+
+  void OnDecoded(const gfx::Image& image) {
+    if ((is_shutting_down_ && is_shutting_down_.Run()) || image.IsEmpty()) {
+      FinishDeferred(NoIconDict());
+      return;
+    }
+    SkBitmap bitmap = image.AsBitmap();
+    if (bitmap.isNull() || bitmap.empty() || bitmap.drawsNothing() ||
+        bitmap.width() <= 0 || bitmap.height() <= 0 ||
+        bitmap.width() > kMaxDecodedIconSide ||
+        bitmap.height() > kMaxDecodedIconSide) {
+      FinishDeferred(NoIconDict());
+      return;
+    }
+    bitmap.setImmutable();
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, {base::TaskPriority::USER_VISIBLE},
+        base::BindOnce(&DesktopIconFetch::EncodeDecodedBitmap,
+                       std::move(bitmap), max_bytes_),
+        base::BindOnce(&DesktopIconFetch::OnEncoded,
+                       weak_factory_.GetWeakPtr()));
+  }
+
+  void OnEncoded(base::DictValue result) {
+    if (is_shutting_down_ && is_shutting_down_.Run()) {
+      Finish(NoIconDict());
+      return;
+    }
+    Finish(std::move(result));
+  }
+
+  void FinishDeferred(base::DictValue result) {
+    observation_.Reset();
+    weak_factory_.InvalidateWeakPtrs();
+    DesktopProfileOpReply done = std::move(done_);
+    base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE,
+                                                                  this);
+    if (done) {
+      std::move(done).Run(std::move(result));
+    }
+  }
+
+  void OnProfileWillBeDestroyed(Profile*) override {
+    Finish(NoIconDict());
+  }
+
+  void Finish(base::DictValue result) {
+    observation_.Reset();
+    weak_factory_.InvalidateWeakPtrs();
+    DesktopProfileOpReply done = std::move(done_);
+    delete this;
+    if (done) {
+      std::move(done).Run(std::move(result));
+    }
+  }
+
+  const size_t max_bytes_;
+  DesktopProfileOpReply done_;
+  base::RepeatingCallback<bool()> is_shutting_down_;
+  std::unique_ptr<network::SimpleURLLoader> loader_;
+  ImageDecoderImpl decoder_;
+  base::ScopedObservation<Profile, ProfileObserver> observation_{this};
+  base::WeakPtrFactory<DesktopIconFetch> weak_factory_{this};
+};
+
+void StartDesktopIconFetch(GURL target,
+                           size_t max_bytes,
+                           DesktopProfileOpReply done,
+                           base::RepeatingCallback<bool()> is_shutting_down,
+                           Profile* profile) {
+  if ((is_shutting_down && is_shutting_down.Run()) || !profile ||
+      profile->ShutdownStarted()) {
+    std::move(done).Run(NoIconDict());
+    return;
+  }
+  DesktopIconFetch::Start(profile, target, max_bytes, std::move(done),
+                          std::move(is_shutting_down));
+}
+
 }
 
 void DispatchDesktopProfileOp(const base::DictValue& args,
@@ -444,6 +1130,123 @@ void DispatchDesktopProfileOp(const base::DictValue& args,
                               DesktopProfileOpOptions options) {
   const std::string op = StringArg(args, "op");
   const std::string profile = StringArg(args, "profile");
+  if (op == "load") {
+    const std::optional<ParsedDesktopProfile> parsed =
+        ParseDesktopProfile(profile, options.profile_directory);
+    if (!parsed || parsed->off_the_record) {
+      std::move(done).Run(ErrorDict("bad arguments"));
+      return;
+    }
+    ResolveDesktopProfile(
+        profile, false,
+        base::BindOnce(&FinishDesktopProfileLoad, std::move(done),
+                       std::move(options.is_shutting_down)),
+        std::move(options.profile_directory));
+    return;
+  }
+  if (op == "info") {
+    const std::optional<ParsedDesktopProfile> parsed =
+        ParseDesktopProfile(profile, options.profile_directory);
+    if (!parsed) {
+      std::move(done).Run(ErrorDict("bad arguments"));
+      return;
+    }
+    ProfileManager* manager =
+        g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    if (!manager) {
+      std::move(done).Run(ErrorDict("profile not loaded"));
+      return;
+    }
+    const base::FilePath path = DesktopProfilePath(manager, *parsed);
+    if (parsed->off_the_record) {
+      if (DesktopPrivateSessions::Get()->IsReleased(profile)) {
+        std::move(done).Run(DesktopProfileInfoDict(nullptr, path, true, true));
+        return;
+      }
+      Profile* original = manager->GetProfileByPath(path);
+      if (!original) {
+        std::move(done).Run(ErrorDict("profile not loaded"));
+        return;
+      }
+      Profile* otr = original->GetPrimaryOTRProfile(false);
+      if (otr && DesktopPrivateSessions::Get()->IsEnding(otr)) {
+        std::move(done).Run(DesktopProfileInfoDict(otr, path, true, true));
+        return;
+      }
+      Profile* active = otr ? otr : original;
+      std::move(done).Run(DesktopProfileInfoDict(
+          active, path, true, active->ShutdownStarted()));
+      return;
+    }
+    Profile* loaded = manager->GetProfileByPath(path);
+    if (!loaded) {
+      std::move(done).Run(ErrorDict("profile not loaded"));
+      return;
+    }
+    std::move(done).Run(DesktopProfileInfoDict(loaded, path, false,
+                                               loaded->ShutdownStarted()));
+    return;
+  }
+  if (op == "setFlag") {
+    const std::optional<ParsedDesktopProfile> parsed =
+        ParseDesktopProfile(profile, options.profile_directory);
+    const std::string* flag = args.FindString("flag");
+    const std::optional<bool> on = args.FindBool("on");
+    if (!parsed || !flag || !IsKnownDesktopProfileFlag(*flag) || !on) {
+      std::move(done).Run(ErrorDict("bad arguments"));
+      return;
+    }
+    ProfileManager* manager =
+        g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    Profile* target = LoadedDesktopProfile(profile, *parsed, manager);
+    if (!target || target->ShutdownStarted()) {
+      std::move(done).Run(ErrorDict("profile not loaded"));
+      return;
+    }
+    ApplyDesktopProfileFlag(target, *flag, *on);
+    std::move(done).Run(OkDict());
+    return;
+  }
+  if (op == "warmSpareRenderer") {
+    const std::optional<ParsedDesktopProfile> parsed =
+        ParseDesktopProfile(profile, options.profile_directory);
+    if (!parsed) {
+      std::move(done).Run(ErrorDict("bad arguments"));
+      return;
+    }
+    ProfileManager* manager =
+        g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    Profile* target = LoadedDesktopProfile(profile, *parsed, manager);
+    if (!target || target->ShutdownStarted()) {
+      std::move(done).Run(ErrorDict("profile not loaded"));
+      return;
+    }
+    content::SpareRenderProcessHostManager::Get().WarmupSpare(target);
+    std::move(done).Run(OkDict());
+    return;
+  }
+  if (op == "fetchIcon") {
+    const std::optional<ParsedDesktopProfile> parsed =
+        ParseDesktopProfile(profile, options.profile_directory);
+    const std::optional<size_t> max_bytes = OptionalMaxBytesArg(args);
+    if (!parsed || !max_bytes) {
+      std::move(done).Run(ErrorDict("bad arguments"));
+      return;
+    }
+    const GURL target(StringArg(args, "url"));
+    if (!target.SchemeIsHTTPOrHTTPS() || *max_bytes == 0) {
+      std::move(done).Run(NoIconDict());
+      return;
+    }
+    const size_t limit = std::min<size_t>(
+        *max_bytes, network::SimpleURLLoader::kMaxBoundedStringDownloadSize);
+    ResolveDesktopProfile(
+        profile, false,
+        base::BindOnce(&StartDesktopIconFetch, target, limit, std::move(done),
+                       std::move(options.is_shutting_down)),
+        std::move(options.profile_directory));
+    return;
+  }
   if (op == "clearBrowsingData" || op == "container_clear" ||
       op == "container_delete") {
     const std::optional<ParsedDesktopProfile> parsed =

@@ -53,6 +53,7 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         if self.tab_containers.get() == Some(true) {
             Ok(())
         } else {
+            self.shared.note_unsupported_op();
             Err(EngineError::Unsupported(
                 "tab containers with this engine host",
             ))

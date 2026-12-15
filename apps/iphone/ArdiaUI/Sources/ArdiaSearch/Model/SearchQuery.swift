@@ -34,6 +34,8 @@ public final class SearchQuery {
   public private(set) var incognito: Bool
   public private(set) var pasteOffer: PasteOffer?
   public private(set) var idle = OmniboxIdle.empty
+  public private(set) var scope: OmniboxScope?
+  public private(set) var offeredScope: OmniboxScope?
   public var highlighted: Int?
 
   @ObservationIgnored public private(set) var remoteFetches = 0
@@ -48,6 +50,7 @@ public final class SearchQuery {
   @ObservationIgnored private let nowMs: () -> Int64
   @ObservationIgnored private var work: Task<Void, Never>?
   @ObservationIgnored private var generation = 0
+  @ObservationIgnored private var scopeFrom = ""
 
   public init(
     core: any CoreServices,
@@ -72,9 +75,13 @@ public final class SearchQuery {
 
   public var trimmedText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-  public var showsPins: Bool { !incognito && context.currentPage == nil && trimmedText.isEmpty && !idle.pins.isEmpty }
+  public var showsPins: Bool { !incognito && scope == nil && context.currentPage == nil && trimmedText.isEmpty && !idle.pins.isEmpty }
 
-  public var showsIncognitoCaption: Bool { incognito && trimmedText.isEmpty && rows.isEmpty }
+  public var showsIncognitoCaption: Bool { incognito && scope == nil && trimmedText.isEmpty && rows.isEmpty }
+
+  public var placeholder: String {
+    scope.map { String(localized: "Search \($0.name)") } ?? SearchFieldCopy.placeholder
+  }
 
   public var engineName: String { omnibox.currentEngine().name }
 
@@ -84,18 +91,65 @@ public final class SearchQuery {
     let loaded = await loadedIdle
     idle = loaded
     pasteOffer = offer
-    if trimmedText.isEmpty { rows = idleRows() }
+    if scope == nil, trimmedText.isEmpty { rows = idleRows() }
   }
 
-  public func update(_ newText: String, isDeletion: Bool = false) {
+  public func update(_ newText: String, isDeletion: Bool = false, isPaste: Bool = false) {
     let clamped = SearchInput.clamp(newText, toUTF8: SearchInput.longestQuery)
+    if scope == nil, !isDeletion, !isPaste, let keyword = SearchScopeEntry.keywordBySpace(typed: text, next: clamped), let found = omnibox.keywordScope(keyword) {
+      enter(found, from: clamped)
+      return
+    }
     let wasIdle = trimmedText.isEmpty
     let carried = InlineCompletion.carry(completion, from: text, to: clamped, isDeletion: isDeletion)
     text = clamped
     if wasIdle, !trimmedText.isEmpty { rows = [] }
     highlighted = nil
-    completion = carried
+    completion = scope == nil ? carried : ""
     refresh(preventInline: isDeletion)
+    reoffer()
+  }
+
+  @discardableResult
+  public func acceptOfferedScope() -> Bool {
+    guard scope == nil, let offeredScope else { return false }
+    enter(offeredScope, from: text + completion)
+    return true
+  }
+
+  @discardableResult
+  public func leaveScope() -> Bool {
+    guard scope != nil else { return false }
+    let restored = scopeFrom
+    scope = nil
+    scopeFrom = ""
+    text = ""
+    completion = ""
+    update(restored, isDeletion: true)
+    return true
+  }
+
+  private func enter(_ found: OmniboxScope, from: String) {
+    work?.cancel()
+    work = nil
+    generation += 1
+    scope = found
+    scopeFrom = from
+    offeredScope = nil
+    text = ""
+    completion = ""
+    highlighted = nil
+    rows = []
+  }
+
+  private func reoffer() {
+    let typed = trimmedText
+    guard scope == nil, !typed.isEmpty, !SearchInput.isBlocked(typed) else {
+      if offeredScope != nil { offeredScope = nil }
+      return
+    }
+    let next = omnibox.offeredScope(typed: text, completion: completion)
+    if next != offeredScope { offeredScope = next }
   }
 
   @discardableResult
@@ -110,6 +164,7 @@ public final class SearchQuery {
     guard !completion.isEmpty else { return false }
     completion = ""
     refresh(preventInline: true)
+    reoffer()
     return true
   }
 
@@ -126,9 +181,10 @@ public final class SearchQuery {
     generation += 1
   }
 
-  public func moveHighlight(up: Bool) {
+  public func moveHighlight(up: Bool, rowsBelowField: Bool = false) {
     guard !rows.isEmpty else { return }
-    switch (highlighted, up) {
+    let away = rowsBelowField ? !up : up
+    switch (highlighted, away) {
     case (nil, true): highlighted = 0
     case (nil, false): break
     case (let index?, true): highlighted = min(index + 1, rows.count - 1)
@@ -139,6 +195,7 @@ public final class SearchQuery {
 
   public func commitTyped() -> SearchOutcome {
     if let highlighted, rows.indices.contains(highlighted) { return commit(rows[highlighted]) }
+    if let scope { return openScoped(scope, query: SearchInput.typed(text)) }
     let full = SearchInput.typed(text + completion)
     guard !full.isEmpty else { return .nothing }
     return open(text: full, source: .typed)
@@ -177,10 +234,27 @@ public final class SearchQuery {
     do throws(CoreError) {
       try await omnibox.forgetSearch(query)
       idle.recentSearches.removeAll { $0 == query }
-      if trimmedText.isEmpty { rows = idleRows() }
+      if scope == nil, trimmedText.isEmpty { rows = idleRows() }
     } catch {
       return
     }
+  }
+
+  private func openScoped(_ scope: OmniboxScope, query: String) -> SearchOutcome {
+    guard !query.isEmpty else { return .nothing }
+    guard let target = scopedURL(scope, query: query) else { return .refused }
+    return validate(target, source: .typed).map { .open($0, incognito: incognito) } ?? .refused
+  }
+
+  private func scopedURL(_ scope: OmniboxScope, query: String) -> String? {
+    guard !SearchInput.isBlocked(query), let url = omnibox.scopedSearchURL(scope, query: query), !SearchInput.isBlocked(url) else { return nil }
+    return url
+  }
+
+  private func scopedRows(_ scope: OmniboxScope) -> [SearchRow] {
+    let typed = SearchInput.typed(text)
+    guard !typed.isEmpty, let url = scopedURL(scope, query: typed) else { return [] }
+    return [SearchRow(id: "scoped:" + typed, kind: .query(text: typed, url: url, bangEngine: scope.name, remembered: false))]
   }
 
   private func open(text: String, source: UrlSource) -> SearchOutcome {
@@ -206,10 +280,27 @@ public final class SearchQuery {
     generation += 1
     let current = generation
     let query = text
+    if let scope {
+      completion = ""
+      rows = scopedRows(scope)
+      work = nil
+      return
+    }
     if trimmedText.isEmpty {
       completion = ""
       rows = idleRows()
       work = nil
+      return
+    }
+    if let warm = omnibox.suggestWarm(query, options: options(preventInline: preventInline, remote: .none)) {
+      publish(warm, query: query, generation: current)
+      guard remoteText(for: query) != nil else {
+        work = nil
+        return
+      }
+      work = Task { [weak self] in
+        try? await self?.fetchRemote(query: query, generation: current, preventInline: preventInline)
+      }
       return
     }
     work = Task { [weak self] in
@@ -223,21 +314,25 @@ public final class SearchQuery {
       let local = try await omnibox.suggest(query, options: options(preventInline: preventInline, remote: .none))
       guard current == generation, !Task.isCancelled else { return }
       publish(local, query: query, generation: current)
-      guard let suggestable = remoteText(for: query), let request = omnibox.remoteRequest(suggestable), let url = URL(string: request) else { return }
-      try await sleep(SearchTiming.remoteDebounce)
-      guard current == generation, !incognito else { return }
-      remoteFetches += 1
-      let body = try await fetcher.fetch(url, limit: SearchTiming.longestRemoteBody, timeout: SearchTiming.remoteTimeout)
-      try Task.checkCancellation()
-      guard body.count <= SearchTiming.longestRemoteBody, current == generation, !incognito else { return }
-      let remote = omnibox.parseRemote(body)
-      guard !remote.isEmpty else { return }
-      let merged = try await omnibox.suggest(query, options: options(preventInline: preventInline || completion.isEmpty, remote: remote))
-      guard current == generation, !Task.isCancelled, !incognito else { return }
-      publish(merged, query: query, generation: current)
+      try await fetchRemote(query: query, generation: current, preventInline: preventInline)
     } catch {
       return
     }
+  }
+
+  private func fetchRemote(query: String, generation current: Int, preventInline: Bool) async throws {
+    guard let suggestable = remoteText(for: query), let request = omnibox.remoteRequest(suggestable), let url = URL(string: request) else { return }
+    try await sleep(SearchTiming.remoteDebounce)
+    guard current == generation, !incognito else { return }
+    remoteFetches += 1
+    let body = try await fetcher.fetch(url, limit: SearchTiming.longestRemoteBody, timeout: SearchTiming.remoteTimeout)
+    try Task.checkCancellation()
+    guard body.count <= SearchTiming.longestRemoteBody, current == generation, !incognito else { return }
+    let remote = omnibox.parseRemote(body)
+    guard !remote.isEmpty else { return }
+    let merged = try await omnibox.suggest(query, options: options(preventInline: preventInline || completion.isEmpty, remote: remote))
+    guard current == generation, !Task.isCancelled, !incognito else { return }
+    publish(merged, query: query, generation: current)
   }
 
   private func remoteText(for query: String) -> String? {
@@ -277,6 +372,7 @@ public final class SearchQuery {
     }
     rows = Array(built.prefix(SearchTiming.typedLimit))
     if let highlighted, !rows.indices.contains(highlighted) { self.highlighted = nil }
+    reoffer()
   }
 
   private func offersBrowseForMe(_ typed: String) -> Bool {
@@ -309,6 +405,13 @@ public final class SearchQuery {
       idleRows += idle.macTabs.map { SearchRow(id: "mac:" + $0.url, kind: .macTab(url: $0.url, title: $0.title, device: $0.device)) }
     }
     return lowest + idleRows.prefix(SearchTiming.idleLimit)
+  }
+}
+
+nonisolated public enum SearchScopeEntry {
+  public static func keywordBySpace(typed: String, next: String) -> String? {
+    guard !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, typed.last?.isWhitespace == false, next == typed + " " else { return nil }
+    return typed
   }
 }
 

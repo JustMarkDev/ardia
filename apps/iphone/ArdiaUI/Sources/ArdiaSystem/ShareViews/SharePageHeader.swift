@@ -1,4 +1,5 @@
 #if os(iOS)
+  import ArdiaDesign
   import SwiftUI
   import UIKit
 
@@ -8,7 +9,7 @@
     @ScaledMetric(relativeTo: .body) private var side: CGFloat = 40
 
     var body: some View {
-      HStack(alignment: .top, spacing: 16) {
+      HStack(alignment: .top, spacing: Spacing.page) {
         Group {
           if let icon {
             icon.resizable().interpolation(.high).scaledToFit()
@@ -36,7 +37,7 @@
       }
       .accessibilityElement(children: .combine)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(16)
+      .padding(Spacing.page)
       .containerShape(.rect(cornerRadius: 26, style: .continuous))
     }
   }

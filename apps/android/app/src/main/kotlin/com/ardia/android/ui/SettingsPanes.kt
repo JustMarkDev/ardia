@@ -240,8 +240,10 @@ internal fun SearchPane(browser: Browser, open: (SettingsPane) -> Unit) {
     val engineId = settingText(browser, SettingKey.SEARCH_ENGINE, "google")
     val suggestions = settingFlag(browser, SettingKey.SEARCH_SUGGESTIONS, true)
     val engineName = remember(engineId) { browser.store.omnibox.currentEngine().name }
+    val siteCount = remember { runCatching { browser.store.omnibox.siteSearches().size }.getOrDefault(0) }
     SettingsGroup(header = "Search engine") {
         item { SettingsNavRow("Search engine", value = engineName) { open(SettingsPane.SearchEngine) } }
+        item { SettingsNavRow(SiteSearchWords.title, value = SiteSearchWords.count(siteCount)) { open(SettingsPane.CustomSiteSearches) } }
         item {
             SettingsToggleRow("Search suggestions", suggestions, detail = "Suggestions from your search engine as you type.") {
                 browser.store.setFlag(SettingKey.SEARCH_SUGGESTIONS, it)

@@ -22,6 +22,8 @@ screen-capture = ["gpui/screen-capture", "gpui_macos/screen-capture", "gpui_wind
 runtime_shaders = ["gpui_macos/runtime_shaders", "gpui_ios/runtime_shaders"]
 wayland = ["gpui_linux/wayland"]
 x11 = ["gpui_linux/x11"]
+svg = ["gpui/svg"]
+image-formats = ["gpui/image-formats"]
 
 [[test]]
 name = "attached_macos"
@@ -36,14 +38,28 @@ name = "attached_linux"
 harness = false
 required-features = ["x11"]
 
+[[bench]]
+name = "turbo"
+harness = false
+required-features = ["bench-support", "font-kit"]
+
+[[bench]]
+name = "coffee_gauntlet"
+harness = false
+required-features = ["bench-support", "font-kit"]
+
+[[bench]]
+name = "awagy_gauntlet"
+harness = false
+required-features = ["bench-support", "font-kit"]
+
 [dependencies]
 anyhow = "1.0.86"
 gpui = { path = "../gpui", default-features = false }
 
 [dev-dependencies]
-bench_metrics = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba" }
-criterion = { version = "0.8.2", features = ["html_reports"] }
 gpui = { path = "../gpui", default-features = false, features = ["test-support"] }
+image = { version = "0.25.1", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui_macos = { path = "../gpui_macos", default-features = false, features = ["font-kit", "test-support"] }

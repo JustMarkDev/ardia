@@ -132,10 +132,25 @@ fn the_zen_tiling_shell_manifest_replaces_the_window_root_with_live_tab_panes() 
     assert_eq!(parsed.id, ZEN);
     assert_eq!(parsed.main.as_deref(), Some("src/main.ts"));
     let caps = &parsed.capabilities;
-    assert!(caps.window_root, "it asks to replace the whole window");
-    assert!(caps.tab_viewport, "it asks to show live tabs in its panes");
-    assert!(caps.ui_overrides && caps.chrome && caps.tabs && caps.shortcuts);
-    assert!(caps.process.is_none() && !caps.cdp && !caps.private_windows);
+    assert!(
+        caps.has(manifest::Capability::WindowRoot),
+        "it asks to replace the whole window"
+    );
+    assert!(
+        caps.has(manifest::Capability::TabViewport),
+        "it asks to show live tabs in its panes"
+    );
+    assert!(
+        caps.has(manifest::Capability::UiOverrides)
+            && caps.has(manifest::Capability::Chrome)
+            && caps.has(manifest::Capability::Tabs)
+            && caps.has(manifest::Capability::Shortcuts)
+    );
+    assert!(
+        caps.process.is_none()
+            && !caps.has(manifest::Capability::Cdp)
+            && !caps.has(manifest::Capability::PrivateWindows)
+    );
     assert!(parsed.docks.is_empty());
     assert_eq!(parsed.slots.len(), 1);
     let root = &parsed.slots[0];

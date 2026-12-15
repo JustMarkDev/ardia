@@ -21,6 +21,6 @@ struct OnboardingSecondaryButton: View {
         .foregroundStyle(tone == .accent ? AnyShapeStyle(RGBA(accent.ink).color) : AnyShapeStyle(.primary))
         .frame(maxWidth: .infinity, minHeight: OnboardingLayout.secondaryHeight)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.ardiaFilled)
   }
 }

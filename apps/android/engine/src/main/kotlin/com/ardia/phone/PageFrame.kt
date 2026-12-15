@@ -55,12 +55,6 @@ class PageFrame(context: Context) : FrameLayout(context) {
             gestures.pullToRefresh = value
         }
 
-    var loginChipBottomRoomDp: Int
-        get() = fillChip.bottomRoomDp
-        set(value) {
-            fillChip.bottomRoomDp = value
-        }
-
     var onSwipedPastBack: (() -> Unit)? = null
         set(value) {
             field = value

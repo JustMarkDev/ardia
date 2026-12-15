@@ -45,6 +45,8 @@ interface Page : AutoCloseable {
 
     fun goForward(): Boolean
 
+    fun visitDespiteCertificate(token: String): Boolean = false
+
     fun find(text: String)
 
     fun findNext()

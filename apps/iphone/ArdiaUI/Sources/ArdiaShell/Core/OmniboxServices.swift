@@ -123,6 +123,63 @@ public nonisolated struct OmniboxIdle: Hashable, Sendable {
   public static let empty = OmniboxIdle()
 }
 
+public nonisolated enum OmniboxScopeKind: Hashable, Sendable {
+  case engine
+  case site
+  case history
+  case provider
+}
+
+public nonisolated struct OmniboxScope: Hashable, Sendable {
+  public var kind: OmniboxScopeKind
+  public var name: String
+  public var host: String
+  public var url: String
+  public var engineId: String?
+  public var customSiteId: String?
+  public var brandColor: String?
+
+  public init(
+    kind: OmniboxScopeKind, name: String, host: String, url: String, engineId: String? = nil, customSiteId: String? = nil,
+    brandColor: String? = nil
+  ) {
+    self.kind = kind
+    self.name = name
+    self.host = host
+    self.url = url
+    self.engineId = engineId
+    self.customSiteId = customSiteId
+    self.brandColor = brandColor
+  }
+}
+
+public nonisolated struct OmniboxSiteSearch: Hashable, Sendable, Identifiable {
+  public var id: String
+  public var name: String
+  public var keyword: String
+  public var url: String
+  public var host: String
+  public var brandColor: String?
+
+  public init(id: String, name: String, keyword: String, url: String, host: String, brandColor: String? = nil) {
+    self.id = id
+    self.name = name
+    self.keyword = keyword
+    self.url = url
+    self.host = host
+    self.brandColor = brandColor
+  }
+}
+
+public nonisolated enum OmniboxSiteSearchSave: Hashable, Sendable {
+  case saved(OmniboxSiteSearch)
+  case refused(String)
+}
+
+public nonisolated enum OmniboxSiteSearchCopy {
+  public static let unavailable = String(localized: "Site searches aren’t available right now.")
+}
+
 public nonisolated protocol OmniboxServices: AnyObject, Sendable {
   var remoteSuggestionsEnabled: Bool { get }
   func classify(_ text: String) -> OmniboxInput
@@ -130,9 +187,28 @@ public nonisolated protocol OmniboxServices: AnyObject, Sendable {
   func currentEngine() -> OmniboxEngine
   func remoteRequest(_ query: String) -> String?
   func parseRemote(_ body: Data) -> OmniboxRemote
+  func suggestWarm(_ query: String, options: OmniboxSuggestOptions) -> OmniboxResult?
   func suggest(_ query: String, options: OmniboxSuggestOptions) async throws(CoreError) -> OmniboxResult
   func idle(limit: Int) async -> OmniboxIdle
   func forgetSearch(_ query: String) async throws(CoreError)
+  func siteSearches() -> [OmniboxSiteSearch]
+  func saveSiteSearch(id: String?, name: String, keyword: String, url: String, brandColor: String) throws(CoreError) -> OmniboxSiteSearchSave
+  func removeSiteSearch(id: String) throws(CoreError) -> Bool
+  func keywordScope(_ text: String) -> OmniboxScope?
+  func offeredScope(typed: String, completion: String) -> OmniboxScope?
+  func scopedSearchURL(_ scope: OmniboxScope, query: String) -> String?
+}
+
+nonisolated extension OmniboxServices {
+  public func suggestWarm(_ query: String, options: OmniboxSuggestOptions) -> OmniboxResult? { nil }
+  public func siteSearches() -> [OmniboxSiteSearch] { [] }
+  public func saveSiteSearch(id: String?, name: String, keyword: String, url: String, brandColor: String) throws(CoreError) -> OmniboxSiteSearchSave {
+    .refused(OmniboxSiteSearchCopy.unavailable)
+  }
+  public func removeSiteSearch(id: String) throws(CoreError) -> Bool { false }
+  public func keywordScope(_ text: String) -> OmniboxScope? { nil }
+  public func offeredScope(typed: String, completion: String) -> OmniboxScope? { nil }
+  public func scopedSearchURL(_ scope: OmniboxScope, query: String) -> String? { nil }
 }
 
 extension CoreServices {

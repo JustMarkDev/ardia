@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
@@ -67,6 +67,8 @@ import com.ardia.android.media.holds
 import com.ardia.android.theme.MaterialType
 import com.ardia.browser.PageMediaSessionItem
 import com.ardia.design.ArdiaSymbols
+import com.ardia.design.Corners
+import com.ardia.design.Radius
 import com.ardia.mobile.SettingKey
 import com.ardia.mobile.SettingValue
 import com.ardia.mobile.Tab
@@ -86,6 +88,7 @@ private object MiniPlayerSize {
     val besideGap = 8.dp
     val besideArt = 22.dp
     val besideArtRadius = 6.dp
+    val besideRadius = 11.dp
     val besideButton = 30.dp
     val besideGlyph = 14.dp
     val glyph = 22.dp
@@ -207,7 +210,7 @@ private fun MiniPlayerCard(browser: Browser, media: PageMediaSessionItem, skipSe
                         },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Artwork(media, tab, MiniPlayerSize.art, RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp, topEnd = MiniPlayerSize.artRadius, bottomEnd = MiniPlayerSize.artRadius))
+                    Artwork(media, tab, MiniPlayerSize.art, Corners.leading(Radius.card, MiniPlayerSize.artRadius))
                     Column(Modifier.weight(1f).padding(start = 10.dp, end = 4.dp)) {
                         Text(lines.title, style = MaterialType.titleSmall, fontWeight = FontWeight.SemiBold, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (lines.detail.isNotEmpty()) Text(lines.detail, style = MaterialType.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -252,7 +255,7 @@ fun MiniPlayerBeside(browser: Browser, view: MiniPlayerView, visible: Boolean) {
                             .padding(end = 4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Artwork(media, tab, MiniPlayerSize.besideArt, RoundedCornerShape(topStart = 11.dp, bottomStart = 11.dp, topEnd = MiniPlayerSize.besideArtRadius, bottomEnd = MiniPlayerSize.besideArtRadius))
+                        Artwork(media, tab, MiniPlayerSize.besideArt, Corners.leading(MiniPlayerSize.besideRadius, MiniPlayerSize.besideArtRadius))
                     }
                     ControlButton(
                         if (media.playing) ArdiaSymbols.pauseFill else ArdiaSymbols.playFill,
@@ -267,7 +270,7 @@ fun MiniPlayerBeside(browser: Browser, view: MiniPlayerView, visible: Boolean) {
 }
 
 @Composable
-private fun Artwork(media: PageMediaSessionItem, tab: Tab?, size: Dp, shape: RoundedCornerShape) {
+private fun Artwork(media: PageMediaSessionItem, tab: Tab?, size: Dp, shape: Shape) {
     val scheme = MaterialTheme.colorScheme
     val art = MiniPlayerRules.artwork(media)
     var image by remember(art) { mutableStateOf<ImageBitmap?>(art?.let(FaviconCache::cached)) }

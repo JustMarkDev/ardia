@@ -506,10 +506,10 @@ test("app-store lists what App Review still needs and submits nothing", () => {
 
 test("preflight refuses a missing export compliance answer, privacy manifest or default browser entitlement before any request", () => {
   const ios = mkdtempSync(join(tmpdir(), "asc-ios-"));
-  mkdirSync(join(ios, "Ardia"));
+  mkdirSync(join(ios, "App"));
   mkdirSync(join(ios, "Config"));
   const plist = (body) => `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n${body}\n</dict>\n</plist>\n`;
-  writeFileSync(join(ios, "Ardia", "Info.plist"), plist("\t<key>CFBundleVersion</key>\n\t<string>1</string>"));
+  writeFileSync(join(ios, "Config", "Ardia-Info.plist"), plist("\t<key>CFBundleVersion</key>\n\t<string>1</string>"));
   writeFileSync(join(ios, "Config", "Ardia-DefaultBrowser.entitlements"), plist(""));
   const bare = appStore(appStoreState(), [], ios);
   assert.equal(bare.code, 1);
@@ -521,15 +521,15 @@ test("preflight refuses a missing export compliance answer, privacy manifest or 
   assert.match(bare.err, /first-iphone-only-build must hold one line with a build number/);
   assert.deepEqual(bare.writes, []);
   assert.deepEqual(bare.tokens, [], "no request, not even a read, before preflight refuses");
-  writeFileSync(join(ios, "Ardia", "Info.plist"), plist("\t<key>ITSAppUsesNonExemptEncryption</key>\n\t<false/>"));
-  writeFileSync(join(ios, "PrivacyInfo.xcprivacy"), plist(""));
+  writeFileSync(join(ios, "Config", "Ardia-Info.plist"), plist("\t<key>ITSAppUsesNonExemptEncryption</key>\n\t<false/>"));
+  writeFileSync(join(ios, "App", "PrivacyInfo.xcprivacy"), plist(""));
   mkdirSync(join(ios, "Ardia.xcodeproj"));
   writeFileSync(join(ios, "Ardia.xcodeproj", "project.pbxproj"), readFileSync(join(fakeIosDir('"1,2"'), "Ardia.xcodeproj", "project.pbxproj")));
   writeFileSync(join(ios, "Config", "release-version"), "1.0.1\n");
   writeFileSync(join(ios, "Config", "first-iphone-only-build"), "1\n");
   const unsigned = spawnSync(process.execPath, [script, "preflight", "--no-default-browser", "--ios-dir", ios], { encoding: "utf8", env: { ...process.env, ASC_KEY: "", ASC_KEY_ID: "", ASC_ISSUER: "" } });
   assert.equal(unsigned.status, 0, unsigned.stderr);
-  assert.match(unsigned.stdout, /preflight passed for the expo app: [^\n]*version 1\.0\.1 from build 1, for iPhone and iPad/);
+  assert.match(unsigned.stdout, /preflight passed for the native app: [^\n]*version 1\.0\.1 from build 1, for iPhone and iPad/);
   const signed = spawnSync(process.execPath, [script, "preflight", "--ios-dir", ios], { encoding: "utf8" });
   assert.equal(signed.status, 1);
   assert.match(signed.stderr, /--no-default-browser/);
@@ -539,15 +539,15 @@ test("preflight refuses a missing export compliance answer, privacy manifest or 
   assert.match(repo.stdout, new RegExp(`version ${pinned.replaceAll(".", "\\.")} from build \\d+, for iPhone\n`));
 });
 
-function fakeNativeDir({ appFamily, projectFamily = "1", apps = 1 } = {}) {
+function fakeNativeDir({ appFamily, projectFamily = "1", apps = 1, version = "1.0.1", firstBuild = 1 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "asc-native-"));
   for (const sub of ["App", "Config", "Ardia.xcodeproj"]) mkdirSync(join(dir, sub));
   const plist = (body) => `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n${body}\n</dict>\n</plist>\n`;
   writeFileSync(join(dir, "Config", "Ardia-Info.plist"), plist("\t<key>ITSAppUsesNonExemptEncryption</key>\n\t<false/>"));
   writeFileSync(join(dir, "App", "PrivacyInfo.xcprivacy"), plist(""));
   writeFileSync(join(dir, "Config", "Ardia-DefaultBrowser.entitlements"), plist("\t<key>com.apple.developer.web-browser</key>\n\t<true/>"));
-  writeFileSync(join(dir, "Config", "release-version"), "1.0.1\n");
-  writeFileSync(join(dir, "Config", "first-iphone-only-build"), "1\n");
+  writeFileSync(join(dir, "Config", "release-version"), `${version}\n`);
+  writeFileSync(join(dir, "Config", "first-iphone-only-build"), `${firstBuild}\n`);
   const id = (n) => n.toString(16).toUpperCase().padStart(24, "0");
   const config = (n, name, settings) =>
     `\t\t${id(n)} = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = {\n${settings.map((line) => `\t\t\t\t${line}\n`).join("")}\t\t\t};\n\t\t\tname = ${name};\n\t\t};\n`;
@@ -586,7 +586,7 @@ test("preflight --app native reads the SwiftUI app's own Info.plist, privacy man
   const twoApps = preflight(fakeNativeDir({ apps: 2 }));
   assert.equal(twoApps.status, 1, "two application targets leave the shipping one ambiguous");
   assert.match(twoApps.stderr, /TARGETED_DEVICE_FAMILY/);
-  const expoShaped = fakeIosDir("1");
+  const expoShaped = fakeExpoDir("1");
   const wrongLayout = preflight(expoShaped);
   assert.equal(wrongLayout.status, 1);
   assert.match(wrongLayout.stderr, /Config\/Ardia-Info\.plist is missing/);
@@ -598,14 +598,14 @@ test("preflight --app native reads the SwiftUI app's own Info.plist, privacy man
 });
 
 test("both apps in the repo pass preflight and share one version pin and first build from apps/iphone/Config", () => {
-  const native = spawnSync(process.execPath, [script, "preflight", "--app", "native"], { encoding: "utf8" });
+  const native = spawnSync(process.execPath, [script, "preflight"], { encoding: "utf8" });
   assert.equal(native.status, 0, native.stderr);
   const pinned = readFileSync(fileURLToPath(new URL("../Config/release-version", import.meta.url)), "utf8").trim();
   const floor = readFileSync(fileURLToPath(new URL("../Config/first-iphone-only-build", import.meta.url)), "utf8").trim();
   assert.match(native.stdout, new RegExp(`^preflight passed for the native app: .*version ${pinned.replaceAll(".", "\\.")} from build ${floor}, for iPhone\n$`));
-  const expo = spawnSync(process.execPath, [script, "preflight"], { encoding: "utf8" });
+  const expo = spawnSync(process.execPath, [script, "preflight", "--app", "expo"], { encoding: "utf8" });
   assert.equal(expo.status, 0, expo.stderr);
-  assert.match(expo.stdout, /^preflight passed for the expo app: /, "expo stays the default until the shipping app changes");
+  assert.match(expo.stdout, /^preflight passed for the expo app: /);
   assert.equal(expo.stdout.replace("expo", "native"), native.stdout);
 });
 
@@ -804,6 +804,10 @@ test("app-store counts only screenshots whose upload has finished", () => {
 });
 
 function fakeIosDir(family, version = "1.0.1", firstBuild = 1) {
+  return fakeNativeDir({ projectFamily: family, version, firstBuild });
+}
+
+function fakeExpoDir(family, version = "1.0.1", firstBuild = 1) {
   const ios = mkdtempSync(join(tmpdir(), "asc-ios-"));
   mkdirSync(join(ios, "Ardia"));
   mkdirSync(join(ios, "Config"));

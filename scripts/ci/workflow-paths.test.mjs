@@ -271,7 +271,7 @@ test("gpui.yml uploads a dmg of the selected macOS bundle and GPUI crates requir
   const text = workflow("gpui.yml");
   const bundle = text.match(/^  bundle:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
   assert.ok(bundle, "gpui.yml has a bundle job");
-  assert.match(bundle, /hdiutil create -quiet -volname "\$volume" -srcfolder "\$RUNNER_TEMP\/gpui-app\/Ardia\.app" -srcfolder "\$readme" -ov -format UDZO "\$DMG"/);
+  assert.match(bundle, /hdiutil create -quiet -volname "\$volume" -srcfolder "\$RUNNER_TEMP\/gpui-app\/Ardia\.app" -srcfolder "\$readme" -ov -format UDZO -imagekey zlib-level=1 "\$DMG"/);
   assert.match(bundle, /^          volume="Ardia-PR-\$PR"$/m);
   assert.match(bundle, /^          built=\$\(git rev-parse HEAD\)\n/m, "the README names the merge commit the checkout built, not only the head");
   assert.match(bundle, /^          Ardia Dev for pull request \$PR: built from \$built, its head$/m);
@@ -365,19 +365,92 @@ test("gpui.yml builds the Windows tests once, runs them in shards by the plan's 
   }
 });
 
-test("GPUI scope requires both the harness tests and the pinned toolchain before planning", () => {
+test("GPUI scope requires the harness tests to pass before planning without downloading rustup", () => {
   const scope = workflow("gpui.yml").split("\n      - id: scope\n")[1].match(/        run: \|\n((?: {10}[^\n]*\n)+)/)[1];
+  assert.doesNotMatch(scope, /rustup\.sh/, "gpui-plan.py reads Cargo.toml directly with tomllib");
   const commands = [
-    'function scripts/ci/rustup.sh { return "$INSTALL_STATUS"; }',
     'python3() { if [ "$2" = scripts/ci/gpui-tests.test.py ]; then return "$TEST_STATUS"; fi; echo "$*"; }',
     scope,
   ].join("\n");
-  for (const [install, tests] of [[0, 0], [0, 2], [3, 0], [3, 2]]) {
+  for (const tests of [0, 2]) {
     const result = spawnSync("bash", ["-eo", "pipefail", "-c", commands], {
-      encoding: "utf8", env: { GITHUB_EVENT_NAME: "push", INSTALL_STATUS: String(install), TEST_STATUS: String(tests) },
+      encoding: "utf8", env: { GITHUB_EVENT_NAME: "push", TEST_STATUS: String(tests) },
     });
-    assert.equal(result.status === 0, !install && !tests, result.stderr);
-    assert.equal(result.stdout.trim(), install || tests ? "" : "-I scripts/ci/gpui-plan.py --full");
+    assert.equal(result.status === 0, !tests, result.stderr);
+    assert.equal(result.stdout.trim(), tests ? "" : "-I scripts/ci/gpui-plan.py --full");
+  }
+});
+
+test("GPUI lint (Linux) runs fmt, pattern lint and clippy in parallel and fails when any one fails", () => {
+  const step = workflow("gpui.yml").split("\n      - name: Rustfmt, pattern lint, and Clippy\n")[1].match(/        run: \|\n((?: {10}[^\n]*\n)+)/)[1];
+  const harness = [
+    'npm() { return 0; }',
+    'cargo() { echo "cargo $*"; return "$CHECK_RC"; }',
+    'function scripts/gpui-checks.sh {',
+    '  case "$*" in',
+    '    fmt) echo "fmt-out"; return "$FMT_RC" ;;',
+    '    lint) echo "lint-out"; return "$LINT_RC" ;;',
+    '    *clippy*) echo "clippy-out"; return "$CLIPPY_RC" ;;',
+    '    check) echo "check-out"; return "$CHECK_RC" ;;',
+    '  esac',
+    '}',
+    step,
+  ].join("\n");
+  for (const [fmt, lint, check, clippy] of [[0, 0, 0, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) {
+    const tmp = mkdtempSync(join(tmpdir(), "gpui-lint-test-"));
+    try {
+      const result = spawnSync("bash", ["-eo", "pipefail", "-c", harness], {
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH,
+          RUNNER_TEMP: tmp,
+          FULL: "true",
+          RUN_CLIPPY: "true",
+          GPUI_CRATES: "ardia-state,ardia-ui",
+          FMT_RC: String(fmt),
+          LINT_RC: String(lint),
+          CHECK_RC: String(check),
+          CLIPPY_RC: String(clippy),
+        },
+      });
+      const ok = !fmt && !lint && !check && !clippy;
+      assert.equal(result.status === 0, ok, result.stdout + result.stderr);
+      assert.match(result.stdout, /fmt-out/);
+      assert.match(result.stdout, /lint-out/);
+      assert.match(result.stdout, /cargo check --locked --workspace --all-targets --exclude ardia-state --exclude ardia-ui/);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+  for (const [full, runClippy, expectCheck, expectClippy] of [
+    ["false", "true", false, true],
+    ["false", "false", false, false],
+    ["true", "false", true, false],
+  ]) {
+    const tmp = mkdtempSync(join(tmpdir(), "gpui-lint-mode-"));
+    try {
+      const result = spawnSync("bash", ["-eo", "pipefail", "-c", harness], {
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH,
+          RUNNER_TEMP: tmp,
+          FULL: full,
+          RUN_CLIPPY: runClippy,
+          GPUI_CRATES: runClippy === "true" ? "ardia-state" : "none",
+          FMT_RC: "0",
+          LINT_RC: "0",
+          CHECK_RC: "0",
+          CLIPPY_RC: "0",
+        },
+      });
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.match(result.stdout, /fmt-out/);
+      assert.match(result.stdout, /lint-out/);
+      assert.equal(/check-out|cargo check/.test(result.stdout), expectCheck, result.stdout);
+      assert.equal(/clippy-out/.test(result.stdout), expectClippy, result.stdout);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   }
 });
 

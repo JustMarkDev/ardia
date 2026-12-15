@@ -26,7 +26,7 @@ enum class NetworkFailure {
 sealed interface PageLoadFailure {
     data object Crashed : PageLoadFailure
 
-    data class Network(val reason: NetworkFailure) : PageLoadFailure
+    data class Network(val reason: NetworkFailure, val visitToken: String? = null) : PageLoadFailure
 
     fun title(context: Context): String = context.getString(
         when {
@@ -52,4 +52,6 @@ sealed interface PageLoadFailure {
     )
 
     val retriesWhenOnline: Boolean get() = this is Network && reason == NetworkFailure.Offline
+
+    val certificateVisitToken: String? get() = (this as? Network)?.takeIf { it.reason == NetworkFailure.NotPrivate }?.visitToken?.takeIf { it.isNotEmpty() }
 }

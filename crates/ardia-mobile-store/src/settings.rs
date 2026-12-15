@@ -1,5 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
+use ardia_browsing_core::adaptive_dark;
+use ardia_omnibox::site_search::{CustomSiteSearch, custom_site_searches_from};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use crate::error::{StoreError, StoreResult};
@@ -115,6 +117,35 @@ fn id_list(raw: &str) -> bool {
     })
 }
 
+pub const LONGEST_SITE_SEARCHES: usize = 256 * 1024;
+
+#[must_use]
+pub fn adaptive_dark_sites_from(raw: &str) -> Option<BTreeMap<String, bool>> {
+    let sites: BTreeMap<String, bool> = serde_json::from_str(raw).ok()?;
+    (sites.len() <= adaptive_dark::MAX_SITES
+        && sites
+            .keys()
+            .all(|site| adaptive_dark::normalize_site(site).as_deref() == Some(site.as_str())))
+    .then_some(sites)
+}
+
+fn adaptive_dark_sites(raw: &str) -> bool {
+    adaptive_dark_sites_from(raw).is_some()
+}
+
+#[must_use]
+pub fn custom_site_searches_of(raw: &str) -> Option<Vec<CustomSiteSearch>> {
+    if raw.len() > LONGEST_SITE_SEARCHES {
+        return None;
+    }
+    let sites: Vec<CustomSiteSearch> = serde_json::from_str(raw).ok()?;
+    (custom_site_searches_from(&sites) == sites).then_some(sites)
+}
+
+fn custom_site_searches(raw: &str) -> bool {
+    custom_site_searches_of(raw).is_some()
+}
+
 fn engine_id(raw: &str) -> bool {
     ardia_omnibox::safety::is_clean_id(raw)
 }
@@ -126,10 +157,12 @@ fn language_code(raw: &str) -> bool {
 settings! {
     AutoArchiveInterval = "tabs.autoArchiveInterval", Kind::Choice(AUTO_ARCHIVE), SettingValue::Text("day".into());
     NightShade = "browsing.nightShade", Kind::Choice(NIGHT_SHADE), SettingValue::Text("disabled".into());
+    AdaptiveDarkSites = "browsing.adaptiveDarkSites", Kind::Pattern(adaptive_dark_sites), SettingValue::Text("{}".into());
     SwipeNavigation = "browsing.swipeNavigation", Kind::Choice(SWIPE), SettingValue::Text("screenEdges".into());
     AppLinks = "browsing.appLinks", Kind::Choice(APP_LINKS), SettingValue::Text("app".into());
     SearchSuggestions = "browsing.searchSuggestions", Kind::Flag, SettingValue::Bool(true);
     SearchEngine = "browsing.searchEngine", Kind::Pattern(engine_id), SettingValue::Text("google".into());
+    CustomSiteSearches = "search.customSiteSearches", Kind::Pattern(custom_site_searches), SettingValue::Text("[]".into());
     CollapseBottomBar = "settings.collapseBottomBar", Kind::OptionalFlag, SettingValue::Bool(true);
     AutoOpenKeyboard = "settings.autoOpenKeyboard", Kind::Flag, SettingValue::Bool(false);
     FinishedOnboarding = "settings.finishedOnboarding", Kind::Flag, SettingValue::Bool(false);
@@ -421,6 +454,33 @@ mod tests {
                 .as_deref(),
             Some("390x844=336")
         );
+    }
+
+    #[test]
+    fn adaptive_dark_sites_and_site_searches_only_take_clean_lists() {
+        assert_eq!(
+            SettingKey::AdaptiveDarkSites.parse(r#"{"a.example":true,"b.example":false}"#),
+            Some(SettingValue::Text(
+                r#"{"a.example":true,"b.example":false}"#.into()
+            ))
+        );
+        assert_eq!(
+            SettingKey::AdaptiveDarkSites.parse(r#"{"A.example":true}"#),
+            None
+        );
+        assert_eq!(SettingKey::AdaptiveDarkSites.parse(r#"{"a b":true}"#), None);
+        assert_eq!(
+            SettingKey::AdaptiveDarkSites.parse(r#"{"a.example":1}"#),
+            None
+        );
+        let good =
+            r#"[{"id":"s1","name":"Docs","keyword":"docs","url":"https://docs.example/?q=%s"}]"#;
+        assert!(SettingKey::CustomSiteSearches.parse(good).is_some());
+        let shouting = good.replace("\"docs\"", "\"DOCS\"");
+        assert_eq!(SettingKey::CustomSiteSearches.parse(&shouting), None);
+        let script = good.replace("https://docs.example/?q=%s", "javascript:%s");
+        assert_eq!(SettingKey::CustomSiteSearches.parse(&script), None);
+        assert_eq!(SettingKey::CustomSiteSearches.parse("{}"), None);
     }
 
     #[test]

@@ -1,4 +1,5 @@
 #if os(iOS)
+  import ArdiaDesign
   import SwiftUI
 
   public struct ShareSheetView: View {
@@ -80,10 +81,10 @@
         }
       }
       .listStyle(.insetGrouped)
-      .listSectionSpacing(16)
-      .contentMargins(.top, 8, for: .scrollContent)
+      .listSectionSpacing(Spacing.page)
+      .contentMargins(.top, Spacing.tight, for: .scrollContent)
       .allowsHitTesting(!model.isFinished)
-      .animation(.snappy(duration: 0.3), value: model.done)
+      .animation(Motion.handoff.animation, value: model.done)
     }
 
     @ViewBuilder

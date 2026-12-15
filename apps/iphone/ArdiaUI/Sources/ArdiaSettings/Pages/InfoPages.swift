@@ -9,7 +9,7 @@ struct DefaultBrowserPage: View {
   var body: some View {
     let isDefault = services.offers.isDefaultBrowser
     ScrollView {
-      VStack(spacing: 24) {
+      VStack(spacing: Spacing.large) {
         VStack(spacing: Spacing.tight) {
           Text(isDefault ? String(localized: "Ardia Is Your Default Browser") : String(localized: "Make Ardia Your Default Browser"))
             .font(.title2.bold())
@@ -23,12 +23,12 @@ struct DefaultBrowserPage: View {
             step(String(localized: "1. Open Ardia in Settings")) { SettingsIconTile(systemImage: "gearshape.fill", tint: SettingsTint.neutral) }
             Divider().padding(.leading, 56)
             step(String(localized: "2. Tap Default Browser App")) {
-              Image(systemName: "hand.point.up.left.fill").font(.body).foregroundStyle(.tint).frame(width: 29)
+              Image(systemName: "hand.point.up.left.fill").font(.body).foregroundStyle(.tint).frame(width: SettingsIconTile.side)
             }
             Divider().padding(.leading, 56)
-            step(String(localized: "3. Select Ardia")) { AppIconImage(side: 29) }
+            step(String(localized: "3. Select Ardia")) { AppIconImage(side: SettingsIconTile.side) }
           }
-          .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 16, style: .continuous))
+          .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: Radius.card, style: .continuous))
           Button { actions.run(.openDefaultBrowserSettings) } label: {
             Text("Open Ardia in Settings").font(.body.weight(.semibold)).frame(maxWidth: .infinity)
           }
@@ -37,21 +37,21 @@ struct DefaultBrowserPage: View {
           .buttonBorderShape(.capsule)
         }
       }
-      .padding(.horizontal, 20)
-      .padding(.top, 24)
-      .padding(.bottom, 32)
+      .padding(.horizontal, Spacing.medium)
+      .padding(.top, Spacing.large)
+      .padding(.bottom, Spacing.section)
     }
     .settingsChrome(SettingsPage.defaultBrowser.title)
   }
 
   private func step(_ title: String, @ViewBuilder icon: () -> some View) -> some View {
     HStack(spacing: 15) {
-      icon().frame(width: 29)
+      icon().frame(width: SettingsIconTile.side)
       Text(title)
       Spacer(minLength: 0)
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 4)
+    .padding(.horizontal, Spacing.page)
+    .padding(.vertical, Spacing.hairline)
     .frame(minHeight: 52)
     .accessibilityElement(children: .combine)
   }
@@ -91,6 +91,7 @@ struct PasswordsPage: View {
 struct AboutPage: View {
   let services: any SettingsServices
   @Environment(\.settingsActions) private var actions
+  @Environment(\.designSystemGallery) private var designSystemGallery
 
   var body: some View {
     Form {
@@ -112,6 +113,11 @@ struct AboutPage: View {
       }
       Section {
         NavigationLink(SettingsPage.licenses.title, value: SettingsPage.licenses)
+      }
+      if let designSystemGallery {
+        Section(String(localized: "Debug")) {
+          NavigationLink(String(localized: "Design System")) { designSystemGallery.view() }
+        }
       }
     }
     .settingsChrome(SettingsPage.about.title)

@@ -26,6 +26,7 @@ import com.ardia.mobile.Downloads
 import com.ardia.mobile.History
 import com.ardia.mobile.LogLevel
 import com.ardia.mobile.Omnibox
+import com.ardia.mobile.ReadingList
 import com.ardia.mobile.SearchConfig
 import com.ardia.mobile.SettingKey
 import com.ardia.mobile.SettingValue
@@ -54,6 +55,7 @@ class CoreStore private constructor(
     val downloads: Downloads = core.downloads()
     val settings: Settings = core.settings()
     val omnibox: Omnibox = core.omnibox()
+    val readingList: ReadingList = core.readingList()
     val version: String = coreVersion()
 
     private val tabsCache = TabsSnapshotCache(tabs)
@@ -76,6 +78,13 @@ class CoreStore private constructor(
 
     private val downloadState = MutableStateFlow(0L)
     val downloadRevision: StateFlow<Long> = downloadState.asStateFlow()
+
+    private val readingState = MutableStateFlow(0L)
+    val readingRevision: StateFlow<Long> = readingState.asStateFlow()
+
+    fun noteReadingListChanged() {
+        readingState.value += 1
+    }
 
     private val problemState = MutableStateFlow<StorageCode?>(null)
     val storageProblem: StateFlow<StorageCode?> = problemState.asStateFlow()
@@ -121,6 +130,7 @@ class CoreStore private constructor(
         historyState.value += 1
         bookmarkState.value += 1
         downloadState.value += 1
+        readingState.value += 1
     }
 
     fun apply(action: TabAction): TabsChange? = try {

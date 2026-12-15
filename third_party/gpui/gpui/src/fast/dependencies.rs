@@ -12,35 +12,105 @@ use smallvec::SmallVec;
 
 use crate::{App, Context, Entity, EntityId, EntityMap, ListOffset};
 
-/// The app's side of recording what retained subtrees read: when each global
-/// last changed, and what was read while a recording is open.
 #[derive(Default)]
 pub(crate) struct AppDependencies {
-    /// Counts the changes to globals, each of which is stamped into
-    /// `global_changed_at`, so a retained subtree can tell whether a global
-    /// it read has changed since it was built.
     global_generation: u64,
     global_changed_at: TypeIdHashMap<u64>,
-    /// Every global read while a recording is open. See
-    /// [`App::begin_recording_dependencies`].
     global_read_log: Rc<RefCell<Vec<TypeId>>>,
-    /// Every [`StateVersion`] read while a recording is open, with the
-    /// version it was at.
     state_read_log: Rc<RefCell<Vec<(StateVersion, u64)>>>,
-    /// For each open recording, innermost last, the stretches of the logs that
-    /// recordings nested in it, or dependencies replayed into it, took up:
-    /// what it read through a nested subtree rather than itself.
-    nested: Vec<Vec<LogRanges>>,
-    /// Room to sort what a recording read in before it is interned, kept from
-    /// one recording to the next.
+    nested_ranges: Vec<LogRanges>,
+    nested_starts: Vec<usize>,
     scratch_entities: Vec<EntityId>,
     scratch_globals: Vec<TypeId>,
-    /// The lists of entities and globals retained subtrees read. See
-    /// [`Interned`].
+    scratch_states: Vec<(StateVersion, u64)>,
     interned_entities: Interned<EntityId>,
     interned_globals: Interned<TypeId>,
-    /// The list of no versioned state, which most subtrees read.
-    no_states: Option<Rc<[(StateVersion, u64)]>>,
+    interned_states: InternedStates,
+}
+
+struct InternedStates {
+    lists: Vec<Rc<[(StateVersion, u64)]>>,
+    empty: Rc<[(StateVersion, u64)]>,
+    scratch_unique: Vec<(StateVersion, u64)>,
+    scratch_seen: FxHashSet<usize>,
+}
+
+impl Default for InternedStates {
+    fn default() -> Self {
+        Self {
+            lists: Vec::new(),
+            empty: Rc::from(Vec::new()),
+            scratch_unique: Vec::new(),
+            scratch_seen: FxHashSet::default(),
+        }
+    }
+}
+
+impl InternedStates {
+    fn get(&mut self, states: &[(StateVersion, u64)]) -> Rc<[(StateVersion, u64)]> {
+        if states.is_empty() {
+            return self.empty.clone();
+        }
+        self.scratch_unique.clear();
+        if states.len() <= 8 {
+            for (state, version) in states {
+                if !self
+                    .scratch_unique
+                    .iter()
+                    .any(|(other, _)| other.id() == state.id())
+                {
+                    self.scratch_unique.push((state.clone(), *version));
+                }
+            }
+        } else {
+            self.scratch_seen.clear();
+            for (state, version) in states {
+                if self.scratch_seen.insert(state.id()) {
+                    self.scratch_unique.push((state.clone(), *version));
+                }
+            }
+        }
+        let unique = self.scratch_unique.as_slice();
+        let mut reusable_slot = None;
+        for (idx, list) in self.lists.iter().enumerate() {
+            if list.len() == unique.len()
+                && list
+                    .iter()
+                    .zip(unique.iter())
+                    .all(|((a, av), (b, bv))| a.id() == b.id() && av == bv)
+            {
+                let hit = list.clone();
+                self.scratch_unique.clear();
+                return hit;
+            }
+            if reusable_slot.is_none()
+                && list.len() == unique.len()
+                && Rc::strong_count(list) == 1
+                && Rc::weak_count(list) == 0
+            {
+                reusable_slot = Some(idx);
+            }
+        }
+        if let Some(idx) = reusable_slot {
+            if let Some(slice) = Rc::get_mut(&mut self.lists[idx]) {
+                slice.clone_from_slice(unique);
+                let hit = self.lists[idx].clone();
+                self.scratch_unique.clear();
+                return hit;
+            }
+        }
+        if self.lists.len() >= 64 {
+            self.lists.retain(|list| Rc::strong_count(list) > 1);
+            if self.lists.len() >= 128 {
+                let drop_count = self.lists.len() / 2;
+                self.lists.drain(..drop_count);
+            }
+        }
+        let list: Rc<[(StateVersion, u64)]> = Rc::from(unique);
+        self.lists.push(list.clone());
+        self.scratch_unique.clear();
+        list
+    }
 }
 
 /// Lists of what retained subtrees read, each kept once and shared by every
@@ -247,12 +317,9 @@ impl App {
         self.dependencies.global_changed(TypeId::of::<T>());
     }
 
-    /// Starts recording what is read from here on — the entities accessed and
-    /// the globals read — for a subtree that is drawn again from what it drew
-    /// while none of it changes. Recordings nest; each sees everything read
-    /// while it is open, including what nested ones saw.
     pub(crate) fn begin_recording_dependencies(&mut self) -> DependencyRecording {
-        self.dependencies.nested.push(Vec::new());
+        let start = self.dependencies.nested_ranges.len();
+        self.dependencies.nested_starts.push(start);
         ReadLogs::share(&self.entities.access_log, &self.dependencies);
         DependencyRecording {
             entities: self.entities.begin_recording(),
@@ -265,14 +332,13 @@ impl App {
         }
     }
 
-    /// Ends `recording`, returning what was read while it was open: all of
-    /// it, and what was read outside the recordings nested in it.
     pub(crate) fn finish_recording_dependencies(
         &mut self,
         recording: DependencyRecording,
     ) -> RecordedDependencies {
         let log = &mut self.dependencies;
-        let nested = log.nested.pop().unwrap_or_default();
+        let nested_start = log.nested_starts.pop().unwrap_or(log.nested_ranges.len());
+        let nested = &log.nested_ranges[nested_start..];
         let ranges = LogRanges {
             entities: recording.entities..self.entities.access_log.len(),
             globals: recording.globals..log.global_read_log.borrow().len(),
@@ -292,15 +358,20 @@ impl App {
             scratch.extend_from_slice(&access_log[ranges.entities.clone()]);
             sort_unique(scratch);
             let entities = log.interned_entities.get(scratch);
-            scratch.clear();
-            outside(
-                &access_log,
-                &ranges.entities,
-                nested.iter().map(|n| &n.entities),
-                scratch,
-            );
-            sort_unique(scratch);
-            (entities, log.interned_entities.get(scratch))
+            let own_entities = if nested.iter().all(|n| n.entities.is_empty()) {
+                entities.clone()
+            } else {
+                scratch.clear();
+                outside(
+                    &access_log,
+                    &ranges.entities,
+                    nested.iter().map(|n| &n.entities),
+                    scratch,
+                );
+                sort_unique(scratch);
+                log.interned_entities.get(scratch)
+            };
+            (entities, own_entities)
         };
         let (globals, own_globals) = {
             let globals_log = log.global_read_log.borrow();
@@ -309,40 +380,46 @@ impl App {
             scratch.extend_from_slice(&globals_log[ranges.globals.clone()]);
             sort_unique(scratch);
             let globals = log.interned_globals.get(scratch);
-            scratch.clear();
-            outside(
-                &globals_log,
-                &ranges.globals,
-                nested.iter().map(|n| &n.globals),
-                scratch,
-            );
-            sort_unique(scratch);
-            (globals, log.interned_globals.get(scratch))
+            let own_globals = if nested.iter().all(|n| n.globals.is_empty()) {
+                globals.clone()
+            } else {
+                scratch.clear();
+                outside(
+                    &globals_log,
+                    &ranges.globals,
+                    nested.iter().map(|n| &n.globals),
+                    scratch,
+                );
+                sort_unique(scratch);
+                log.interned_globals.get(scratch)
+            };
+            (globals, own_globals)
         };
-        let no_states = log
-            .no_states
-            .get_or_insert_with(|| Rc::from(Vec::new()))
-            .clone();
         let (states, own_states) = {
             let states_log = log.state_read_log.borrow();
-            let states = dedup_states(&states_log[ranges.states.clone()], &no_states);
-            let own_states = if ranges.states.is_empty() {
-                no_states
-            } else {
-                let mut own = Vec::new();
-                outside(
-                    &states_log,
-                    &ranges.states,
-                    nested.iter().map(|n| &n.states),
-                    &mut own,
-                );
-                dedup_states(&own, &no_states)
-            };
+            let states = log.interned_states.get(&states_log[ranges.states.clone()]);
+            let own_states =
+                if ranges.states.is_empty() || nested.iter().all(|n| n.states.is_empty()) {
+                    states.clone()
+                } else {
+                    let scratch = &mut log.scratch_states;
+                    scratch.clear();
+                    outside(
+                        &states_log,
+                        &ranges.states,
+                        nested.iter().map(|n| &n.states),
+                        scratch,
+                    );
+                    let result = log.interned_states.get(scratch);
+                    scratch.clear();
+                    result
+                };
             (states, own_states)
         };
+        log.nested_ranges.truncate(nested_start);
         self.entities.close_recording(recording.entities);
-        if let Some(parent) = self.dependencies.nested.last_mut() {
-            parent.push(ranges);
+        if !self.dependencies.nested_starts.is_empty() {
+            self.dependencies.nested_ranges.push(ranges);
         }
         if !self.entities.is_recording() {
             self.dependencies.global_read_log.borrow_mut().clear();
@@ -356,8 +433,6 @@ impl App {
                 globals,
                 states,
                 offset_reads,
-                // As of when the recording began, so that a global written
-                // while it was open, after being read, counts as changed.
                 generation: recording.generation,
                 updates: recording.updates,
                 writes: writes.clone(),
@@ -374,19 +449,17 @@ impl App {
         }
     }
 
-    /// What `recording`, the innermost recording open, saw read so far
-    /// outside the recordings nested in it: what a view read itself while its
-    /// `render` ran, when taken as `render` returns, before the elements it
-    /// built are laid out and the views nested in them render. When it built a
-    /// list, only what it read before it built the last one counts (see
-    /// [`crate::fast::layers::invalidate::list_built`]).
     pub(crate) fn dependencies_so_far(
         &mut self,
         recording: &DependencyRecording,
     ) -> RenderDependencies {
         let log = &mut self.dependencies;
-        let empty = Vec::new();
-        let nested = log.nested.last().unwrap_or(&empty);
+        let nested_start = log
+            .nested_starts
+            .last()
+            .copied()
+            .unwrap_or(log.nested_ranges.len());
+        let nested = &log.nested_ranges[nested_start..];
         let mut entities_range = recording.entities..self.entities.access_log.len();
         let mut globals_range = recording.globals..log.global_read_log.borrow().len();
         let mut states_range = recording.states..log.state_read_log.borrow().len();
@@ -432,18 +505,25 @@ impl App {
             sort_unique(scratch);
             log.interned_globals.get(scratch)
         };
-        let no_states = log
-            .no_states
-            .get_or_insert_with(|| Rc::from(Vec::new()))
-            .clone();
-        let mut own_states = Vec::new();
-        outside(
-            &log.state_read_log.borrow(),
-            &states_range,
-            nested.iter().map(|n| &n.states),
-            &mut own_states,
-        );
-        let states = dedup_states(&own_states, &no_states);
+        let states = if states_range.is_empty() {
+            log.interned_states.empty.clone()
+        } else if nested.iter().all(|n| n.states.is_empty()) {
+            let states_log = log.state_read_log.borrow();
+            log.interned_states.get(&states_log[states_range])
+        } else {
+            let states_log = log.state_read_log.borrow();
+            let scratch = &mut log.scratch_states;
+            scratch.clear();
+            outside(
+                &states_log,
+                &states_range,
+                nested.iter().map(|n| &n.states),
+                scratch,
+            );
+            let result = log.interned_states.get(scratch);
+            scratch.clear();
+            result
+        };
         RenderDependencies {
             entities,
             globals,
@@ -455,8 +535,6 @@ impl App {
         }
     }
 
-    /// Tells the window, and any recording that is open, that `dependencies`
-    /// were read again, as they are when a subtree built from them is reused.
     pub(crate) fn replay_dependencies(&mut self, dependencies: &RenderDependencies) {
         let start = LogRanges {
             entities: self.entities.access_log.len()..0,
@@ -479,16 +557,14 @@ impl App {
                 .extend(dependencies.states.iter().cloned());
             let offset_reads =
                 crate::fast::layers::invalidate::replay_offset_reads(&dependencies.offset_reads);
-            // Read through the subtree being reused, not by the recording
-            // it is reused in.
             let ranges = LogRanges {
                 entities: start.entities.start..self.entities.access_log.len(),
                 globals: start.globals.start..self.dependencies.global_read_log.borrow_mut().len(),
                 states: start.states.start..self.dependencies.state_read_log.borrow_mut().len(),
                 offset_reads,
             };
-            if let Some(open) = self.dependencies.nested.last_mut() {
-                open.push(ranges);
+            if !self.dependencies.nested_starts.is_empty() {
+                self.dependencies.nested_ranges.push(ranges);
             }
         }
     }
@@ -911,14 +987,30 @@ impl Writes {
                 .any(|(began, finished)| written_at > *began && written_at <= *finished)
     }
 
-    fn union(&self, other: &Self) -> Self {
-        let mut own = self.own.clone();
-        own.extend_from_slice(&other.own);
-        Writes {
-            from: self.from.min(other.from),
-            to: self.to.max(other.to),
-            own,
+    pub(crate) fn union(&self, other: &Self) -> Self {
+        let from = self.from.min(other.from);
+        let to = self.to.max(other.to);
+        let mut own = SmallVec::<[(u64, u64); 2]>::new();
+        for &(began, finished) in self.own.iter().chain(other.own.iter()) {
+            if finished > began && finished > from {
+                own.push((began.max(from), finished));
+            }
         }
+        if own.len() > 1 {
+            own.sort_unstable_by_key(|&(began, finished)| (began, finished));
+            let mut write = 0usize;
+            for read in 1..own.len() {
+                let (began, finished) = own[read];
+                if began <= own[write].1 {
+                    own[write].1 = own[write].1.max(finished);
+                } else {
+                    write += 1;
+                    own[write] = (began, finished);
+                }
+            }
+            own.truncate(write + 1);
+        }
+        Writes { from, to, own }
     }
 }
 
@@ -1209,25 +1301,20 @@ pub(crate) fn merge_sorted<T: Ord + Copy>(a: &Rc<[T]>, b: &Rc<[T]>) -> Rc<[T]> {
     merged.into()
 }
 
-/// `states` once each, at the earliest version read, so that a change in
-/// between still counts.
-///
-/// A subtree that reads none shares `none`.
-fn dedup_states(
-    states: &[(StateVersion, u64)],
-    none: &Rc<[(StateVersion, u64)]>,
-) -> Rc<[(StateVersion, u64)]> {
-    if states.is_empty() {
-        return none.clone();
-    }
-    unique_states(states)
-}
-
 /// `states` once each, at the earliest version read, in the order first read.
 ///
 /// Repeats are found by hashing: a subtree's reads include those of every
 /// subtree nested in it, and looking back over them is quadratic.
 fn unique_states(states: &[(StateVersion, u64)]) -> Rc<[(StateVersion, u64)]> {
+    if states.len() <= 8 {
+        let mut unique = SmallVec::<[(StateVersion, u64); 8]>::new();
+        for (state, version) in states {
+            if !unique.iter().any(|(other, _)| other.id() == state.id()) {
+                unique.push((state.clone(), *version));
+            }
+        }
+        return Rc::from(unique.as_slice());
+    }
     let mut seen = FxHashSet::with_capacity_and_hasher(states.len(), Default::default());
     states
         .iter()
@@ -1282,6 +1369,14 @@ impl RenderDependencies {
         }
     }
 
+    pub(crate) fn replace_writes(&mut self, writes: Writes) {
+        self.writes = writes;
+    }
+
+    pub(crate) fn union_writes(&mut self, other: &Self) {
+        self.writes = self.writes.union(&other.writes);
+    }
+
     /// These dependencies without the entities that have been released,
     /// which cannot change any more.
     pub(crate) fn without_released_entities(mut self, cx: &App) -> Self {
@@ -1317,8 +1412,17 @@ impl RenderDependencies {
                 ..self.clone()
             };
         }
-        let states = if other.states.is_empty() {
+        let states = if other.states.is_empty()
+            || Rc::ptr_eq(&self.states, &other.states)
+            || (self.states.len().saturating_mul(other.states.len()) <= 256
+                && other
+                    .states
+                    .iter()
+                    .all(|(b, _)| self.states.iter().any(|(a, _)| a.id() == b.id())))
+        {
             self.states.clone()
+        } else if self.states.is_empty() {
+            other.states.clone()
         } else {
             let mut states = self.states.to_vec();
             states.extend_from_slice(&other.states);

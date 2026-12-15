@@ -11,8 +11,15 @@ public final class DeckModel {
   @ObservationIgnored public let app: AppModel
   public let scroll: SpringAnimator
   public let spaceShift: SpringAnimator
-  public private(set) var snapshot: DeckSnapshot
+  public private(set) var snapshot: DeckSnapshot {
+    didSet {
+      publishScope()
+      reloadClosedAndDuplicates()
+    }
+  }
   public private(set) var tabs: [DeckTab] = []
+  public private(set) var recentlyClosed: [DeckTab] = []
+  public private(set) var duplicateCount = 0
   public private(set) var side: DeckSide = .normal
   public private(set) var query = ""
   public var layout: DeckLayoutMode
@@ -45,7 +52,11 @@ public final class DeckModel {
     liftOffset = SpringAnimator(0, scale: 100, now: now)
     snapshot = source.snapshot
     tabs = filtered()
+    publishScope()
+    reloadClosedAndDuplicates()
   }
+
+  public static let recentlyClosedLimit = 10
 
   public var isSearching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -60,6 +71,18 @@ public final class DeckModel {
   }
 
   public var hasIncognitoTabs: Bool { snapshot.privateCount > 0 }
+
+  private func reloadClosedAndDuplicates() {
+    let closed = source.recentlyClosed(limit: Self.recentlyClosedLimit).filter { !$0.isPrivate }
+    if closed != recentlyClosed { recentlyClosed = closed }
+    let duplicates = source.duplicateTabIDs().count
+    if duplicates != duplicateCount { duplicateCount = duplicates }
+  }
+
+  private func publishScope() {
+    let scope = snapshot.spaceScope(core: app.tabs.tabs)
+    if app.spaceScope != scope { app.spaceScope = scope }
+  }
 
   public func refresh() {
     let wasIDs = tabs.map(\.id)
@@ -256,14 +279,11 @@ public final class DeckModel {
   }
 
   private func close(_ id: String, settling: Bool) {
-    let wasFocused = focusedTab?.id
     let wasIDs = tabs.map(\.id)
     let wasScroll = CGFloat(scroll.value)
-    let isPrivate = snapshot.tabs.first { $0.id == id }?.isPrivate ?? false
     guard source.perform(.close(ids: [id])) else { return }
     refresh()
     if settling { settleAfterRemoval(was: wasIDs, wasScroll: wasScroll) }
-    if !isPrivate { offerUndo(count: 1, refocus: wasFocused) }
   }
 
   public func requestCloseAll() {
@@ -295,23 +315,8 @@ public final class DeckModel {
   }
 
   private func closeAll() {
-    let wasFocused = focusedTab?.id
-    let normal = snapshot.tabs(on: .normal).count
     guard source.perform(.closeAll) else { return }
     refresh()
-    if normal > 0, snapshot.canReopen {
-      offerUndo(count: source.lastClosedCount(), refocus: wasFocused)
-    }
-  }
-
-  private func offerUndo(count: Int, refocus: String?) {
-    let toast = Toast(
-      key: "deckClosed",
-      title: DeckCopy.closedTabs(count),
-      systemImage: "checkmark",
-      action: Toast.Action(title: DeckCopy.undo) { [weak self] in self?.undoClose(refocus: refocus) }
-    )
-    app.toasts.show(toast)
   }
 
   public func undoClose(refocus: String?) {
@@ -326,6 +331,39 @@ public final class DeckModel {
     if let target, let index = tabs.firstIndex(where: { $0.id == target }) {
       scroll.set(Double(index))
     }
+  }
+
+  public func reopenClosed(_ tab: DeckTab) {
+    guard source.reopenClosed(ids: [tab.id], selecting: nil) else { return }
+    app.haptics.play(.commit)
+    if side.isIncognito { switchSide(to: .normal, animated: false) }
+    let target = source.currentID(for: tab.id)
+    let restoredSpace = source.snapshot.tabs.first { $0.id == target }?.spaceId
+    if let space = snapshot.spaces.first(where: { $0.id == restoredSpace }) { selectSpace(space) }
+    refresh()
+    if let index = tabs.firstIndex(where: { $0.id == target }) {
+      scroll.animate(to: Double(index), token: Motion.layout)
+    }
+  }
+
+  public func closeDuplicates() {
+    let selected = app.tabs.selectedId
+    let closed = source.closeDuplicates()
+    guard !closed.isEmpty else { return }
+    app.haptics.play(.impact)
+    refresh()
+    app.toasts.show(Toast(
+      key: "deckDuplicates",
+      title: TabCleanupCopy.closedDuplicates(closed.count),
+      systemImage: "square.on.square",
+      action: Toast.Action(title: DeckCopy.undo) { [weak self] in self?.undoCloseDuplicates(closed, selecting: selected) }
+    ))
+  }
+
+  public func undoCloseDuplicates(_ ids: [String], selecting selected: String?) {
+    guard source.reopenClosed(ids: ids, selecting: selected) else { return }
+    if side.isIncognito { switchSide(to: .normal, animated: false) }
+    refresh()
   }
 
   public func moveToSpace(_ tab: DeckTab, to space: DeckSpace) {
@@ -434,5 +472,13 @@ public final class DeckModel {
     spaceShift.animate(to: 0, token: Motion.layout) { [weak self] in
       self?.isSpacePaging = false
     }
+  }
+}
+
+extension DeckModel: TabCleanup {
+  public var duplicateTabCount: Int { source.duplicateTabIDs().count }
+
+  public func closeDuplicateTabs() {
+    closeDuplicates()
   }
 }

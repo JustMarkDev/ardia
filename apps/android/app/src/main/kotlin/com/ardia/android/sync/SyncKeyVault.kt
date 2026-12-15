@@ -143,11 +143,6 @@ class SyncKeyVault(private val directory: File, private val alias: String = ALIA
 
     fun delete(deviceId: String): Boolean = !SyncPairing.isDeviceId(deviceId) || DurableFile.remove(file(deviceId))
 
-    fun isGone(deviceId: String): Boolean = read(deviceId).let {
-        if (it is SyncKeyRead.Found) Arrays.fill(it.entropy, 0)
-        it == SyncKeyRead.Missing || it == SyncKeyRead.Damaged
-    }
-
     private fun file(deviceId: String) = File(directory, "key-$deviceId.sealed")
 
     private fun aad(deviceId: String) = "ardia-sync-key:v1:$deviceId".toByteArray(Charsets.UTF_8)

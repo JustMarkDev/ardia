@@ -144,15 +144,18 @@ impl GesturePresenter {
         self.clock.observe(committed, presented);
     }
 
+    pub(super) fn deadline(&self) -> f64 {
+        let idle = self.last_event + IDLE_TIMEOUT;
+        self.finished_at
+            .map_or(idle, |finished| idle.min(finished + ENDING_GRACE))
+    }
+
     /// Checks whether the gesture is over, leaving gesture mode if so.
     pub fn tick(&mut self, now: f64) -> GestureTransition {
         if !self.active {
             return GestureTransition::Stay;
         }
-        let finished = self
-            .finished_at
-            .is_some_and(|finished_at| now - finished_at >= ENDING_GRACE);
-        if finished || now - self.last_event >= IDLE_TIMEOUT {
+        if now >= self.deadline() {
             self.active = false;
             GestureTransition::Exit
         } else {

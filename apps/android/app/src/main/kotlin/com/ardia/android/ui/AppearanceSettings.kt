@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -76,6 +75,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import com.ardia.design.Corners
 
 internal const val CUSTOM_CHOICE = "custom"
 
@@ -193,7 +193,7 @@ private fun InterfaceSpecimen(id: String, label: String, choice: ThemeChoice, se
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Box(Modifier.fillMaxWidth().border(2.dp, if (selected) uiScheme.primary else Color.Transparent, RoundedCornerShape(13.dp)).padding(4.dp)) {
+        Box(Modifier.fillMaxWidth().border(2.dp, if (selected) uiScheme.primary else Color.Transparent, Corners.field).padding(4.dp)) {
             SpecimenDeck(id == "material", scheme, backdrop)
             if (selected) {
                 Box(Modifier.padding(4.dp).size(16.dp).clip(CircleShape).background(uiScheme.primary), contentAlignment = Alignment.Center) {
@@ -207,7 +207,7 @@ private fun InterfaceSpecimen(id: String, label: String, choice: ThemeChoice, se
 
 @Composable
 private fun SpecimenDeck(material: Boolean, scheme: ColorScheme, backdrop: List<Color>) {
-    Canvas(Modifier.fillMaxWidth().aspectRatio(0.82f).clip(RoundedCornerShape(9.dp))) {
+    Canvas(Modifier.fillMaxWidth().aspectRatio(0.82f).clip(Corners.tile)) {
         drawRect(Brush.verticalGradient(backdrop))
         val side = size.width * 0.1f
         val cardWidth = (size.width - side * 3) / 2
@@ -504,7 +504,7 @@ internal fun ThemePane(browser: Browser, choice: ThemeChoice, syncEnabled: Boole
 
 @Composable
 private fun ThemePreview(theme: StoredTheme) {
-    ThemeDrawingBackdrop(theme, Modifier.fillMaxWidth().padding(12.dp).height(120.dp).clip(RoundedCornerShape(14.dp)))
+    ThemeDrawingBackdrop(theme, Modifier.fillMaxWidth().padding(12.dp).height(120.dp).clip(Corners.tile))
 }
 
 @Composable
@@ -562,7 +562,7 @@ private fun LightnessBar(theme: StoredTheme, index: Int, enabled: Boolean, onCha
     val steps = (0..6).map { LookRgb.fromHsl(hsl.hue, hsl.saturation, it / 6.0).color }
     var shown by remember(stop.lightness) { mutableStateOf(stop.lightness.toFloat()) }
     Box(Modifier.fillMaxWidth().height(36.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.fillMaxWidth().height(24.dp).clip(RoundedCornerShape(12.dp)).background(Brush.horizontalGradient(steps)))
+        Box(Modifier.fillMaxWidth().height(24.dp).clip(Corners.tile).background(Brush.horizontalGradient(steps)))
         Slider(
             value = shown,
             onValueChange = {

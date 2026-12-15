@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.ardia.appmodel.SystemLink
 import com.ardia.android.system.SystemDevice
+import com.ardia.android.system.SystemPhoneSpace
+import com.ardia.android.system.SystemShareSpace
 import com.ardia.android.system.SystemSnapshot
 import com.ardia.android.system.SystemTab
 import com.ardia.android.system.IncomingLinks
@@ -23,6 +25,7 @@ data class SharedPage(val url: String?, val title: String, val text: String?) {
     companion object {
         private val link = Regex("(?i)\\bhttps?://[^\\s<>\"]+")
         private const val TRAILING = ".,;:!?'\""
+        const val MOST_LINKS = 20
 
         fun from(text: String?, subject: String?): SharedPage {
             val clean = text?.trim()?.ifEmpty { null }
@@ -33,8 +36,14 @@ data class SharedPage(val url: String?, val title: String, val text: String?) {
             return SharedPage(url, title, clean)
         }
 
-        fun firstLink(text: String): String? {
-            val found = link.find(text)?.value ?: return null
+        fun firstLink(text: String): String? = link.find(text)?.value?.let(::trimmed)
+
+        fun allLinks(text: String?, limit: Int = MOST_LINKS): List<String> {
+            if (text.isNullOrEmpty()) return emptyList()
+            return link.findAll(text).mapNotNull { trimmed(it.value) }.distinct().take(limit).toList()
+        }
+
+        private fun trimmed(found: String): String? {
             var end = found.length
             while (end > 0) {
                 val last = found[end - 1]
@@ -54,7 +63,7 @@ data class SharedPage(val url: String?, val title: String, val text: String?) {
 
 @Stable
 class ShareSheetModel(
-    val page: SharedPage,
+    initialPage: SharedPage,
     val snapshot: SystemSnapshot,
     private val scope: CoroutineScope,
     private val open: (SystemLink) -> Boolean,
@@ -62,6 +71,7 @@ class ShareSheetModel(
     private val finish: () -> Unit,
     val cancel: () -> Unit,
     private val syncOffered: Boolean = true,
+    private val openInSpace: (String, String) -> Boolean = { _, _ -> false },
 ) {
     sealed interface Phase {
         data object Ready : Phase
@@ -81,6 +91,9 @@ class ShareSheetModel(
 
     var phase: Phase by mutableStateOf(Phase.Ready)
         private set
+    var page: SharedPage by mutableStateOf(initialPage)
+        private set
+    val links: List<String> = SharedPage.allLinks(initialPage.text).takeIf { it.size > 1 }.orEmpty()
     var completions by mutableIntStateOf(0)
         private set
     var failures by mutableIntStateOf(0)
@@ -90,12 +103,30 @@ class ShareSheetModel(
 
     val opensPage: Boolean get() = page.url != null
 
-    val shareSpaces = if (syncOffered && snapshot.isSyncEnabled && page.url != null) snapshot.shareSpaces else emptyList()
-    var selectedSpaceId by mutableStateOf(snapshot.selectedSpaceId ?: shareSpaces.firstOrNull()?.id)
+    private val syncs: Boolean get() = syncOffered && snapshot.isSyncEnabled && page.url != null
+
+    val shareSpaces: List<SystemShareSpace> get() = if (syncs) snapshot.shareSpaces else emptyList()
+    var selectedSpaceId by mutableStateOf(snapshot.selectedSpaceId?.takeIf { id -> snapshot.shareSpaces.any { it.id == id } } ?: snapshot.shareSpaces.firstOrNull()?.id)
         private set
 
+    val macSpaces: List<SystemShareSpace> get() = shareSpaces.filter { space -> space.targets.any { it.isMac } }
+
+    val selectedSpaceName: String? get() = shareSpaces.firstOrNull { it.id == selectedSpaceId }?.name
+
+    val phoneSpaces: List<SystemPhoneSpace> get() = if (syncs && snapshot.phoneSpaces.size > 1) snapshot.phoneSpaces else emptyList()
+
+    fun chooseLink(url: String) {
+        if (phase == Phase.Ready && url in links) page = page.copy(url = url, title = if (page.title == page.text) "" else page.title)
+    }
+
+    fun addToPhoneSpace(id: String) {
+        val url = page.url ?: return
+        if (phase != Phase.Ready || phoneSpaces.none { it.id == id }) return
+        if (openInSpace(url, id)) finish() else confirm(Message.CouldNotOpen, succeeded = false)
+    }
+
     val sendTargets: List<SystemDevice>
-        get() = if (syncOffered && snapshot.isSyncEnabled && page.url != null) {
+        get() = if (syncs) {
             shareSpaces.firstOrNull { it.id == selectedSpaceId }?.targets ?: snapshot.sendTargets
         } else emptyList()
 

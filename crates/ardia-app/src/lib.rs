@@ -86,6 +86,7 @@ pub mod instance;
 pub mod internal_pages;
 pub mod intro_music;
 pub mod ipc;
+mod last_tab_policy;
 pub mod last_window;
 pub mod launch_journey;
 pub mod launch_open;
@@ -116,6 +117,7 @@ pub mod menu_marks;
 pub mod menu_swatch;
 pub mod menu_test;
 pub mod menu_tracking;
+pub mod middle_click_autoscroll;
 pub mod mouse_gestures;
 pub mod mouse_shortcuts;
 #[cfg(windows)]

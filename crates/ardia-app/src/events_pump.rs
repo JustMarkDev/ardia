@@ -21,6 +21,7 @@ use crate::favicons;
 use crate::maps::ProfileOwner;
 use crate::tab_offers::is_chromium_new_tab_page;
 use ardia_ui::UiHost;
+use ardia_ui::host_data::HostTopics;
 
 pub const SHUTDOWN_FLUSH: Duration = Duration::from_secs(2);
 const VISIT_TITLE_COALESCE: Duration = Duration::from_secs(5);
@@ -594,8 +595,7 @@ impl AppCoordinator {
 
     pub(crate) fn page_pressed_in(&self, window: WindowId) {
         self.bridge.lock().page_presses.insert(window);
-        self.signal
-            .emit(ardia_ui::host_data::HostTopics::PAGE_PRESSED);
+        self.signal.emit(HostTopics::PAGE_PRESSED);
     }
 
     pub(crate) fn state_window(&self, window: EngineWindowId) -> Option<WindowId> {
@@ -1210,11 +1210,7 @@ impl AppCoordinator {
             EngineEvent::DevToolsChanged { tab, open, .. } => {
                 if let Some(state_tab) = self.state_tab(tab) {
                     let window = self.window_of(&state_tab);
-                    self.bridge
-                        .lock()
-                        .runtime_mut(&state_tab)
-                        .engine
-                        .devtools_open = open;
+                    self.devtools_changed(&state_tab, open);
                     self.forget_devtools_view(tab);
                     if let Some(window) = window {
                         self.touch(window);
@@ -1383,8 +1379,13 @@ impl AppCoordinator {
                 ardia_telemetry::counts::count("extension_install_prompts");
                 self.note_password_app_prompt(profile, tab, prompt);
                 self.bridge.lock().prompts.hold(event);
-                self.signal
-                    .emit(ardia_ui::host_data::HostTopics::EXTENSIONS);
+                self.signal.emit(HostTopics::EXTENSIONS);
+            }
+            EngineEvent::ExtensionInstallDismissed { request_id } => {
+                let key = PromptKey::ExtensionInstall(request_id);
+                if self.bridge.lock().prompts.release(&key).is_some() {
+                    self.signal.emit(HostTopics::EXTENSIONS);
+                }
             }
             EngineEvent::ExtensionInstallFailed { message, .. } => {
                 self.notify(ToastKind::Error, message);
@@ -3500,22 +3501,21 @@ impl AppCoordinator {
             return;
         };
         let open = engine.open_prompts_stamped();
-        let still_asked: std::collections::HashSet<String> = open
+        let still_asked: HashSet<String> = open
             .iter()
             .filter_map(|(event, _)| open_request_id(event))
             .collect();
-        let (dropped, republished) = {
+        let (cleared, republished) = {
             let mut bridge = self.bridge.lock();
-            let dropped = bridge.prompts.clear_requests(&still_asked, |id| {
+            let cleared = bridge.prompts.clear_requests(&still_asked, |id| {
                 id.starts_with("wk-") || still_asked.contains(id)
             });
-            let mut tabs: std::collections::HashSet<TabId> =
-                dropped.iter().map(|(tab, _, _)| tab.clone()).collect();
-            tabs.extend(bridge.prompts.tabs());
-            (dropped, tabs)
+            let mut tabs: HashSet<TabId> = bridge.prompts.tabs().into_iter().collect();
+            tabs.extend(cleared.closed.iter().map(|(tab, _, _)| tab.clone()));
+            (cleared, tabs)
         };
         let mut external_apps = Vec::new();
-        for (_, id, kind) in dropped {
+        for (_, id, kind) in cleared.closed {
             match kind {
                 crate::prompts::RequestKind::Permission => {
                     crate::control_decide::forget_permission(&id);
@@ -3606,6 +3606,9 @@ impl AppCoordinator {
             }
         }
         self.apply_counted_events(held);
+        if cleared.dropped_installs && !self.bridge.lock().prompts.has_extension_installs() {
+            self.signal.emit(HostTopics::EXTENSIONS);
+        }
         self.mark_dirty();
     }
 

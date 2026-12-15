@@ -2418,7 +2418,8 @@ NSDictionary<NSString *, EngineOp> *EngineOps() {
         return nil;
       },
       @"setPagesPickDisplayMedia" : ENGINE_VOID([E setPagesPickDisplayMedia:Flag(a, @"enabled")]),
-      @"setAutoPictureInPicture" : ENGINE_VOID([E setAutoPictureInPicture:Flag(a, @"enabled")]),
+      @"setAutoPictureInPicture" : ENGINE_VOID(ardia_pip::NoteAutoPictureInPicture(Flag(a, @"enabled"));
+                                               [E setAutoPictureInPicture:Flag(a, @"enabled")]),
       @"setPictureInPictureClosePausesVideo" : ENGINE_VOID([E setPictureInPictureClosePausesVideo:Flag(a, @"pauses")]),
       @"setVideoUpscaling" : ENGINE_VOID([E setVideoUpscaling:Flag(a, @"enabled")]),
       @"setVideoUpscalingTestConditions" : ^id(ArdiaCoreEngine *, NSDictionary *a) {

@@ -2522,7 +2522,7 @@ delegate_noop!(WaylandClientStatePtr: ignore wp_single_pixel_buffer_manager_v1::
 impl Dispatch<WlCallback, ObjectId> for WaylandClientStatePtr {
     fn event(
         state: &mut WaylandClientStatePtr,
-        _: &wl_callback::WlCallback,
+        callback: &wl_callback::WlCallback,
         event: wl_callback::Event,
         surface_id: &ObjectId,
         _: &Connection,
@@ -2538,7 +2538,7 @@ impl Dispatch<WlCallback, ObjectId> for WaylandClientStatePtr {
         // The callback's timestamp uses a clock the protocol leaves unspecified,
         // so frame timing measures from receipt, as the other platforms do.
         if let wl_callback::Event::Done { .. } = event {
-            window.frame_callback_fired(PlatformFrameSignal::capture(Instant::now));
+            window.frame_callback_fired(callback, PlatformFrameSignal::capture(Instant::now));
         }
     }
 }

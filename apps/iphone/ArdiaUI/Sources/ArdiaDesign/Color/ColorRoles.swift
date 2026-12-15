@@ -100,8 +100,22 @@ nonisolated public enum ColorRoles {
   public static let warningTile = SchemeColor(RGBA(hex: 0xFFB224))
   public static let warningGlyph = SchemeColor(RGBA(hex: 0x1C1C1E))
   public static let rowIconInk = SchemeColor(light: RGBA(.black, alpha: 0.42), dark: RGBA(.white, alpha: 0.5))
+  public static let tertiaryInk = SchemeColor(light: RGBA(.black, alpha: 0.3), dark: RGBA(.white, alpha: 0.3))
+  public static let warningInk = SchemeColor(light: RGBA(red: 184, green: 89, blue: 0), dark: RGBA(red: 255, green: 158, blue: 10))
+  public static let appIconFill = RGBA(hex: 0xF8F3E1)
   public static let loadingLineIncognito = SchemeColor(light: RGBA(hex: 0x1C1C1E), dark: RGBA(hex: 0xF2F2F7))
   public static let settingsSwitchTint = Color.green
+  public static let cardSurface = SchemeColor(light: RGBA(.white), dark: RGBA(hex: 0x1C1C1E))
+  public static let canvasSurface = SchemeColor(light: RGBA(.white), dark: RGBA(.black))
+  public static let groupedCanvasSurface = SchemeColor(light: RGBA(hex: 0xF2F2F7), dark: RGBA(.black))
+  public static let subtitleInk = SchemeColor(light: RGBA(red: 60, green: 60, blue: 67, alpha: 0.88), dark: RGBA(red: 235, green: 235, blue: 245, alpha: 0.8))
+  public static let brandAccent = SchemeColor(light: RGBA(hex: 0x0F182C), dark: RGBA(hex: 0xDCCBD8))
+  public static let onBrandAccent = SchemeColor(light: RGBA(.white), dark: RGBA(hex: 0x0F182C))
+  public static let previewDarkPage = RGBA(RGB(red: 0.11, green: 0.11, blue: 0.11))
+  public static let previewPlaceholderStrong = RGBA(RGB(red: 0.85, green: 0.85, blue: 0.85))
+  public static let previewPlaceholderMuted = RGBA(RGB(red: 0.3, green: 0.3, blue: 0.3))
+  public static let classicBarSurface = SchemeColor(light: RGBA(RGB(red: 0.96, green: 0.96, blue: 0.96)), dark: RGBA(RGB(red: 0.17, green: 0.17, blue: 0.17)))
+  public static let themePadCenter = RGBA(RGB(red: 0.6, green: 0.6, blue: 0.6))
 }
 
 nonisolated public enum IncognitoColors {

@@ -59,7 +59,8 @@ struct DeckSurface: View {
             thumbnails: thumbnails,
             hiddenID: hiddenID,
             openingID: openingTab?.id,
-            openingProgress: transition.progress,
+            openingProgress: openingTab == nil ? 0 : transition.progress,
+            tuckReveal: transition.tuckReveal,
             shift: shift,
             morph: morph,
             actions: actions
@@ -185,10 +186,15 @@ private struct DeckChromeLayer: View {
 
   var body: some View {
     let chrome = chromeOpacity
-    DeckChrome(deck: deck, geometry: geometry, onIncognito: onIncognito, onNewTab: onNewTab)
-      .opacity(chrome)
+    let bar = barOpacity
+    DeckChrome(deck: deck, geometry: geometry, onIncognito: onIncognito, onNewTab: onNewTab, headerOpacity: chrome, barOpacity: bar)
       .allowsHitTesting(chrome > 0.99)
       .accessibilityHidden(chrome < 0.99)
+  }
+
+  private var barOpacity: CGFloat {
+    guard let bar = transition.bar else { return chromeOpacity }
+    return bar.handed ? 1 : 0
   }
 
   private var chromeOpacity: CGFloat {
@@ -254,12 +260,19 @@ struct DeckOpeningCard: View {
   let progress: CGFloat
   let thumbnails: TabThumbnails
 
+  @Environment(\.displayScale) private var displayScale
+
   var body: some View {
     let frame = pose.frame(at: progress)
-    DeckCardFace(tab: tab, thumbnails: thumbnails, pixelWidth: Int(pose.pageFrame.width * 3))
+    let corner = pose.corner(at: progress)
+    DeckCardFace(tab: tab, thumbnails: thumbnails, pixelWidth: Int(pose.pageFrame.width * displayScale))
       .frame(width: frame.width, height: frame.height)
-      .clipShape(RoundedRectangle(cornerRadius: pose.corner(at: progress), style: .continuous))
-      .shadow(color: .black.opacity(0.16 * Double(progress)), radius: 18, x: -2, y: 4)
+      .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+      .background {
+        DeckCardShadow(corner: corner, opacity: DeckCardShadow.opacity * Float(progress))
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+      }
       .position(x: frame.midX, y: frame.midY)
       .allowsHitTesting(false)
       .accessibilityHidden(true)

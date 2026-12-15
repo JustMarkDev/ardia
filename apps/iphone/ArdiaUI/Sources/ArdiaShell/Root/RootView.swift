@@ -15,6 +15,7 @@ public struct RootView: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.deckTransition) private var deckTransition
+  @Environment(\.colorScheme) private var colorScheme
   @State private var restored = false
   @State private var container = ContainerGeometry(screen: .zero, insets: EdgeInsets())
 
@@ -28,6 +29,10 @@ public struct RootView: View {
       if !model.shell.isOnboarding {
         surface
           .zIndex(0)
+      }
+      if !model.shell.isOnboarding {
+        features.miniPlayer()
+          .zIndex(0.5)
       }
       if model.shell.search != nil && !model.shell.isOnboarding {
         features.search()
@@ -43,6 +48,7 @@ public struct RootView: View {
       }
     }
     .animation(isDeckMoving ? nil : Motion.fade, value: model.shell.surface)
+    .animation(Motion.fade, value: model.holdsStartForHydration)
     .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: model.shell.search != nil)
     .overlayPreferenceValue(SearchAnchorPreferenceKey.self) { sources in
       GeometryReader { proxy in
@@ -91,13 +97,21 @@ public struct RootView: View {
       model.protectedDataWillBecomeUnavailable()
     }
     #endif
-    .task {
-      if !restored {
-        model.restore(ShellRestoration.decode(storedShell))
-        restored = true
-      }
-      await model.listen()
+    .onAppear {
+      guard !restored else { return }
+      model.restore(ShellRestoration.decode(storedShell))
+      restored = true
+      model.handle(.resync)
     }
+    .task { await model.listen() }
+    .task { await releaseHydrationHold() }
+  }
+
+  private func releaseHydrationHold() async {
+    guard model.awaitingHydration else { return }
+    try? await Task.sleep(for: AppModel.hydrationWait)
+    guard !Task.isCancelled else { return }
+    model.stopAwaitingHydration()
   }
 
   private var isDeckMoving: Bool {
@@ -110,8 +124,15 @@ public struct RootView: View {
     let layered = isDeckMoving && current != .start
     return ZStack {
       if current == .start {
-        features.start()
-          .transition(.opacity)
+        if model.holdsStartForHydration {
+          SpaceGradient(look: model.spaceLook, incognito: model.isIncognito, dark: colorScheme == .dark)
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
+            .transition(.opacity)
+        } else {
+          features.start()
+            .transition(.opacity)
+        }
       }
       if current == .deck || layered {
         features.deck()

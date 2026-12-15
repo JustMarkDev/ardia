@@ -35,8 +35,7 @@ foreign-types = "0.5"
 futures = "0.3.34"
 gpui_apple = { path = "../gpui_apple" }
 gpui_util = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba" }
-image = { version = "0.25.1", default-features = false, features = [ "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "rayon", "tga", "tiff", "webp", ] }
-itertools = "0.14.0"
+image = { version = "0.25.1", default-features = false }
 log = { version = "0.4", default-features = false, features = ["std"] }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAlert", "NSAppearance", "NSApplication", "NSButton", "NSCell", "NSColor", "NSControl", "NSCursor", "NSDocumentController", "NSDragging", "NSDraggingItem", "NSEvent", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSScroller", "NSTrackingArea", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace", "block2", "objc2-core-foundation", "objc2-uniform-type-identifiers"] }
@@ -52,11 +51,10 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 parking_lot = "0.12.1"
 raw-window-handle = "0.6"
 scheduler = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba" }
-semver = { version = "1.0", features = ["serde"] }
-serde_json = { version = "1.0.144", features = ["preserve_order", "raw_value"] }
+serde_json = "1.0.144"
 smallvec = { version = "1.6", features = ["union", "const_new"] }
 strum = { version = "0.28", features = ["derive"] }
-uuid = { version = "1.1", features = ["serde"] }
+uuid = "1.1"
 
 # The macOS test-only window implementation depends on test-only APIs from both
 # GPUI and the extracted renderer. A dependency does not inherit this crate's
@@ -66,6 +64,7 @@ gpui = { path = "../gpui", default-features = false, features = ["test-support"]
 gpui_apple = { path = "../gpui_apple", features = ["test-support", "font-kit"] }
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std"] }
 objc2-core-video = { version = "=0.3.2", default-features = false, features = ["CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
+uuid = { version = "1.1", features = ["v4"] }
 
 [lints.cargo]
 missing_lints_inheritance = "allow"

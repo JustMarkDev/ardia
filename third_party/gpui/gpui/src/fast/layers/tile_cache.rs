@@ -40,6 +40,9 @@ pub struct LayerTileCache<T> {
     tiles: FxHashMap<(LayerKey, TileCoord), Tile<T>>,
     layers: FxHashMap<LayerKey, SeenLayer>,
     pool: Vec<T>,
+    planned: FxHashSet<(usize, TileCoord)>,
+    indices: FxHashMap<LayerKey, usize>,
+    dirty: FxHashSet<TileCoord>,
     frame: u64,
     budget_bytes: u64,
 }
@@ -50,6 +53,9 @@ impl<T> Default for LayerTileCache<T> {
             tiles: FxHashMap::default(),
             layers: FxHashMap::default(),
             pool: Vec::new(),
+            planned: FxHashSet::default(),
+            indices: FxHashMap::default(),
+            dirty: FxHashSet::default(),
             frame: 0,
             budget_bytes: DEFAULT_BUDGET_BYTES,
         }
@@ -86,7 +92,8 @@ impl<T: LayerTileTexture> LayerTileCache<T> {
     ) -> Vec<(usize, TileCoord)> {
         self.frame += 1;
         let frame = self.frame;
-        let mut planned = FxHashSet::default();
+        let planned = &mut self.planned;
+        planned.clear();
 
         for layer in &layers.frames {
             let seen = self.layers.entry(layer.key).or_insert(SeenLayer {
@@ -100,7 +107,9 @@ impl<T: LayerTileTexture> LayerTileCache<T> {
             let previous = seen.generation;
             let consecutive = previous.wrapping_add(1) == layer.generation;
             seen.generation = layer.generation;
-            let dirty: FxHashSet<TileCoord> = layer.dirty_tiles.iter().copied().collect();
+            let dirty = &mut self.dirty;
+            dirty.clear();
+            dirty.extend(layer.dirty_tiles.iter().copied());
             for ((key, coord), tile) in &mut self.tiles {
                 if *key != layer.key {
                     continue;
@@ -118,7 +127,8 @@ impl<T: LayerTileTexture> LayerTileCache<T> {
             }
         }
 
-        let mut indices = FxHashMap::default();
+        let indices = &mut self.indices;
+        indices.clear();
         for (index, layer) in layers.frames.iter().enumerate() {
             indices.insert(layer.key, index);
         }
@@ -145,8 +155,8 @@ impl<T: LayerTileTexture> LayerTileCache<T> {
             }
         }
 
-        let mut planned: Vec<(usize, TileCoord)> = planned.into_iter().collect();
-        planned.sort();
+        let mut planned: Vec<(usize, TileCoord)> = planned.drain().collect();
+        planned.sort_unstable();
         for &(index, coord) in &planned {
             let layer = &layers.frames[index];
             let tile = self.tiles.entry((layer.key, coord)).or_insert(Tile {
@@ -168,30 +178,21 @@ impl<T: LayerTileTexture> LayerTileCache<T> {
 
     fn drop_unseen_layers(&mut self) {
         let frame = self.frame;
-        let gone: Vec<LayerKey> = self
-            .layers
-            .iter()
-            .filter(|(_, seen)| seen.last_frame + LAYER_KEEP_FRAMES < frame)
-            .map(|(key, _)| *key)
-            .collect();
-        if gone.is_empty() {
-            return;
-        }
-        for key in &gone {
-            self.layers.remove(key);
-        }
-        let released: Vec<(LayerKey, TileCoord)> = self
-            .tiles
-            .keys()
-            .filter(|(key, _)| gone.contains(key))
-            .copied()
-            .collect();
-        for key in released {
-            if let Some(texture) = self.tiles.remove(&key).and_then(|tile| tile.texture)
-                && self.pool.len() < POOL_LIMIT
-            {
-                self.pool.push(texture);
-            }
+        let count = self.layers.len();
+        self.layers
+            .retain(|_, seen| seen.last_frame + LAYER_KEEP_FRAMES >= frame);
+        if self.layers.len() != count {
+            self.tiles.retain(|(key, _), tile| {
+                if self.layers.contains_key(key) {
+                    return true;
+                }
+                if self.pool.len() < POOL_LIMIT
+                    && let Some(texture) = tile.texture.take()
+                {
+                    self.pool.push(texture);
+                }
+                false
+            });
         }
     }
 

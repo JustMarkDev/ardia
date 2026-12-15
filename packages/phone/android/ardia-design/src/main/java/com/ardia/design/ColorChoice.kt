@@ -27,8 +27,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 object ColorChoice {
-    const val PREFERENCE_KEY = "settings.color"
-
     val side = 26.dp
     val ringGap = 3.dp
     val ringWidth = 2.dp
@@ -96,21 +94,5 @@ fun MatchMyMacRow(colorChoice: String?, look: ProfileLook, onColorChoice: (Strin
         },
     ) {
         SettingsRowLabel(stringResource(R.string.ardia_match_my_mac), ArdiaSymbols.macbook, SettingsTint.neutral)
-    }
-}
-
-@Composable
-fun ColorChoiceRows(
-    look: ProfileLook,
-    colorChoice: String?,
-    syncEnabled: Boolean,
-    onColorChoice: (String?) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(modifier) {
-        SettingsRow(showsDivider = syncEnabled) {
-            ColorChoiceRow(look, onChoose = { onColorChoice(ColorChoice.choiceFor(it)) }, modifier = Modifier.fillMaxWidth())
-        }
-        if (syncEnabled) MatchMyMacRow(colorChoice, look, onColorChoice)
     }
 }

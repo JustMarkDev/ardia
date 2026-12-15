@@ -2,17 +2,22 @@
 
 #include <windows.h>
 
+#include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "ardia/desktop/ac_desktop_engine_api.h"
 #include "ardia/desktop/ac_desktop_profile_ops.h"
+#include "ardia/win/ac_calls.h"
+#include "ardia/win/private_sessions.h"
 #include "ardia/win/profile_op_policy.h"
 #include "ardia/win/profiles.h"
 #include "base/base_paths.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/json/json_reader.h"
 #include "base/path_service.h"
 #include "base/win/scoped_handle.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
@@ -61,14 +66,21 @@ std::optional<base::FilePath> BundledExtensionsFolder() {
       launcher.DirName().Append(L"Resources").Append(L"Extensions"));
 }
 
+void ProfileServiceReplied(void* context, const char* json) {
+  std::unique_ptr<Reply> reply(static_cast<Reply*>(context));
+  if (!reply || !*reply) {
+    return;
+  }
+  std::optional<base::DictValue> result = base::JSONReader::ReadDict(
+      json && *json ? json : "{}", base::JSON_PARSE_RFC);
+  std::move(*reply).Run(result ? std::move(*result) : Error("bad reply"));
+}
+
 }
 
 void RunProfileOp(base::DictValue args, Reply reply) {
-  const std::string* op = args.FindString("op");
-  if (!op || *op != "loadComponentExtension") {
-    std::move(reply).Run(ardia::desktop::ErrorDict("unsupported"));
-    return;
-  }
+  PrivateSessions::Get();
+  auto shared_reply = std::make_shared<Reply>(std::move(reply));
   ardia::desktop::DesktopProfileOpOptions options;
   options.bundled_folder = base::BindOnce(&BundledExtensionsFolder);
   options.canonical_path = base::BindRepeating(&CanonicalPath);
@@ -85,10 +97,39 @@ void RunProfileOp(base::DictValue args, Reply reply) {
         return base::FilePath::CompareEqualIgnoreCase(a.value(), b.value());
       });
   options.profile_directory = ProfileDirectoryMapping();
+  options.release_session = base::BindRepeating([](std::string_view profile) {
+    PrivateSessions::Get()->Release(std::string(profile), true,
+                                    ProfileDirectoryMapping());
+  });
+  options.service_call = base::BindRepeating(
+      [](std::shared_ptr<Reply> shared_reply, std::string_view service,
+         const std::string& directory, const std::string& arguments) {
+        ac_engine_call_t call = FindEngineCall(service);
+        if (!call) {
+          if (*shared_reply) {
+            std::move(*shared_reply).Run(Error("unknown call"));
+          }
+          return;
+        }
+        if (!*shared_reply) {
+          return;
+        }
+        call(directory.c_str(), arguments.c_str(), &ProfileServiceReplied,
+             new Reply(std::move(*shared_reply)));
+      },
+      shared_reply);
   options.is_shutting_down =
       base::BindRepeating(&browser_shutdown::HasShutdownStarted);
-  ardia::desktop::DispatchDesktopProfileOp(args, std::move(reply),
-                                           std::move(options));
+  ardia::desktop::DispatchDesktopProfileOp(
+      args,
+      base::BindOnce(
+          [](std::shared_ptr<Reply> shared_reply, base::DictValue result) {
+            if (*shared_reply) {
+              std::move(*shared_reply).Run(std::move(result));
+            }
+          },
+          shared_reply),
+      std::move(options));
 }
 
 }

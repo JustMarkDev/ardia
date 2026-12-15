@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -62,10 +61,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.ardia.android.browse.SearchOrigin
 import com.ardia.design.ArdiaSymbols
 import com.ardia.android.theme.LocalBarLook
 import com.ardia.android.theme.MaterialType
 import kotlin.math.abs
+import com.ardia.design.Corners
 
 val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
@@ -185,14 +186,14 @@ fun PageBar(
                     modifier = Modifier
                         .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
                         .height(20.dp)
-                        .border(2.dp, scheme.onSurfaceVariant, RoundedCornerShape(4.dp))
+                        .border(2.dp, scheme.onSurfaceVariant, Corners.control)
                         .padding(horizontal = 2.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(tabCountLabel(model.tabCount), style = MaterialType.labelSmall, color = scheme.onSurfaceVariant)
                 }
             }
-            DropdownMenu(expanded = tabsMenu, onDismissRequest = { tabsMenu = false }, shape = RoundedCornerShape(16.dp)) {
+            DropdownMenu(expanded = tabsMenu, onDismissRequest = { tabsMenu = false }, shape = Corners.field) {
                 recentTabs.forEach { (id, title) ->
                     DropdownMenuItem(text = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }, onClick = {
                         tabsMenu = false
@@ -214,6 +215,7 @@ fun PageBar(
             modifier = Modifier
                 .weight(1f)
                 .height(Bar.field)
+                .searchAnchor(SearchOrigin.Page)
                 .clip(CircleShape)
                 .background(scheme.surfaceContainerHigh)
                 .then(
@@ -408,7 +410,7 @@ fun DeckBar(
             ) {
                 IncognitoMark(Bar.icon, if (incognito) scheme.primary else scheme.onSurfaceVariant, closed = incognito)
             }
-            DropdownMenu(expanded = incognitoMenu, onDismissRequest = { incognitoMenu = false }, shape = RoundedCornerShape(16.dp)) {
+            DropdownMenu(expanded = incognitoMenu, onDismissRequest = { incognitoMenu = false }, shape = Corners.field) {
                 DropdownMenuItem(text = { Text("Close Incognito Tabs", color = scheme.error) }, leadingIcon = { Symbol(ArdiaSymbols.xmark, tint = scheme.error) }, onClick = {
                     incognitoMenu = false
                     onCloseIncognito()
@@ -445,6 +447,7 @@ fun DeckBar(
             Box(
                 Modifier
                     .size(Bar.touchTarget)
+                    .searchAnchor(SearchOrigin.Deck)
                     .clip(CircleShape)
                     .then(barLook.plusTint?.let { Modifier.background(it) } ?: Modifier)
                     .combinedClickable(onClick = onNewTab, onLongClick = {
@@ -459,7 +462,7 @@ fun DeckBar(
             DropdownMenu(
                 expanded = plusMenu,
                 onDismissRequest = { plusMenu = false },
-                shape = RoundedCornerShape(16.dp),
+                shape = Corners.field,
                 containerColor = plusMenuFill(),
             ) {
                 if (incognito) {

@@ -39,6 +39,7 @@ data class PageState(
     val blockedRequests: Int = 0,
     val isLive: Boolean = false,
     val loadCompletions: Long = 0,
+    val visibleCommits: Long = 0,
     val navigationGeneration: Long = 0,
 ) {
     val host: String? get() = url?.let(BrowserUrl::host)

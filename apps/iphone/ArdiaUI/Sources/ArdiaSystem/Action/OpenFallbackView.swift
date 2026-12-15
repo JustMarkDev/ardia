@@ -1,4 +1,5 @@
 #if os(iOS)
+  import ArdiaDesign
   import SwiftUI
   import UIKit
 
@@ -23,7 +24,7 @@
     }
 
     private var card: some View {
-      VStack(spacing: 20) {
+      VStack(spacing: Spacing.medium) {
         ArdiaLogoMark()
           .frame(width: 64, height: 52)
         Text(fallback.message)
@@ -37,10 +38,10 @@
             .frame(maxWidth: .infinity, minHeight: 50)
         }
         .buttonStyle(.glassProminent)
-        .tint(Color.adaptive(light: 0x0F182C, dark: 0xDCCBD8))
-        .foregroundStyle(Color.adaptive(light: 0xFFFFFF, dark: 0x0F182C))
+        .tint(ColorRoles.brandAccent.color)
+        .foregroundStyle(ColorRoles.onBrandAccent.color)
       }
-      .padding(24)
+      .padding(Spacing.large)
       .frame(maxWidth: .infinity)
       .background {
         UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32, style: .continuous)

@@ -1145,8 +1145,20 @@ pub struct ManagerPlugin {
     pub built_in: bool,
 }
 
-pub fn manager_plugins(view: &SettingsWindowView) -> Vec<ManagerPlugin> {
-    host_manager_plugins(view.host.as_ref())
+pub fn manager_plugins(view: &SettingsWindowView) -> &[ManagerPlugin] {
+    view.sub
+        .memo
+        .frame
+        .manager_plugins
+        .get_or_init(|| host_manager_plugins(view.host.as_ref()))
+}
+
+fn sharing_profiles(view: &SettingsWindowView, profile: &ProfileId) -> std::rc::Rc<Vec<ProfileId>> {
+    view.sub
+        .memo
+        .frame
+        .sharing
+        .get(profile.clone(), |id| sharing_data(&view.state, id))
 }
 
 pub fn host_manager_plugins(host: &dyn UiHost) -> Vec<ManagerPlugin> {
@@ -1211,14 +1223,13 @@ pub fn sharing_data(state: &BrowserState, profile: &ProfileId) -> Vec<ProfileId>
 }
 
 pub fn stored_choice(state: &BrowserState, profile: &ProfileId) -> Option<String> {
-    sharing_data(state, profile)
-        .into_iter()
-        .filter_map(|id| {
-            state
-                .profiles
-                .get(&id)
-                .and_then(|p| p.password_manager.clone())
-        })
+    shared_choice(state, &sharing_data(state, profile)).map(str::to_owned)
+}
+
+fn shared_choice<'a>(state: &'a BrowserState, sharing: &[ProfileId]) -> Option<&'a str> {
+    sharing
+        .iter()
+        .filter_map(|id| state.profiles.get(id)?.password_manager.as_deref())
         .find(|choice| is_choice(choice))
 }
 
@@ -1364,8 +1375,8 @@ pub fn profiles_using(view: &SettingsWindowView, name: &str) -> Vec<String> {
         .iter()
         .filter_map(|id| {
             let profile = view.state.profiles.get(id)?;
-            let stored = stored_choice(&view.state, id);
-            (effective_choice(stored.as_deref(), &plugins) == wanted).then(|| profile.name.clone())
+            let stored = shared_choice(&view.state, &sharing_profiles(view, id));
+            (effective_choice(stored, plugins) == wanted).then(|| profile.name.clone())
         })
         .collect()
 }
@@ -1375,16 +1386,17 @@ pub fn password_manager_description(
     profile: &ProfileId,
 ) -> Option<String> {
     let plugins = manager_plugins(view);
-    let stored = stored_choice(&view.state, profile);
-    let effective = effective_choice(stored.as_deref(), &plugins);
-    let stored_plugin = stored_plugin(view, stored.as_deref());
-    let sharing: Vec<String> = sharing_data(&view.state, profile)
-        .into_iter()
-        .filter(|id| id != profile)
-        .filter_map(|id| view.state.profiles.get(&id).map(|p| p.name.clone()))
+    let profiles = sharing_profiles(view, profile);
+    let stored = shared_choice(&view.state, &profiles);
+    let effective = effective_choice(stored, plugins);
+    let stored_plugin = stored_plugin(view, stored);
+    let sharing: Vec<String> = profiles
+        .iter()
+        .filter(|id| *id != profile)
+        .filter_map(|id| view.state.profiles.get(id).map(|p| p.name.clone()))
         .collect();
     let parts: Vec<String> = [
-        unavailable_note(stored.as_deref(), &effective, stored_plugin.as_ref()),
+        unavailable_note(stored, &effective, stored_plugin.as_ref()),
         shared_choice_note(&sharing),
     ]
     .into_iter()
@@ -1395,8 +1407,8 @@ pub fn password_manager_description(
 
 pub fn handed_over(view: &SettingsWindowView, profile: &ProfileId) -> Option<String> {
     let plugins = manager_plugins(view);
-    let stored = stored_choice(&view.state, profile);
-    handed_over_note(&effective_choice(stored.as_deref(), &plugins), &plugins)
+    let stored = shared_choice(&view.state, &sharing_profiles(view, profile));
+    handed_over_note(&effective_choice(stored, plugins), plugins)
 }
 
 pub fn kept_off_by_extensions_note(names: &[&str]) -> Option<String> {
@@ -1465,15 +1477,10 @@ pub fn passwords_kept_off_note(view: &SettingsWindowView, profile: &ProfileId) -
 pub fn password_manager_popup(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement {
     let p = view.look.p;
     let plugins = manager_plugins(view);
-    let stored = stored_choice(&view.state, profile);
-    let effective = effective_choice(stored.as_deref(), &plugins);
-    let stored_plugin = stored_plugin(view, stored.as_deref());
-    let (value, options) = manager_options(
-        &plugins,
-        stored.as_deref(),
-        &effective,
-        stored_plugin.as_ref(),
-    );
+    let stored = shared_choice(&view.state, &sharing_profiles(view, profile));
+    let effective = effective_choice(stored, plugins);
+    let stored_plugin = stored_plugin(view, stored);
+    let (value, options) = manager_options(plugins, stored, &effective, stored_plugin.as_ref());
     let label = options
         .iter()
         .find(|(choice, _, _)| *choice == value)

@@ -52,25 +52,24 @@ impl Chunk {
         }
     }
 
+    #[inline(always)]
     fn allocate(&mut self, layout: alloc::Layout) -> Option<NonNull<u8>> {
-        // Compute the allocation bounds in integer address space so that the
-        // bounds check happens before any pointer offsetting. Offsetting a
-        // pointer past the end of its allocation is undefined behavior even if
-        // the result is never dereferenced (as happens on the chunk-spill
-        // path), so `ptr::add` cannot be used until we know the result stays
-        // in bounds. `checked_add` also handles the documented case where
-        // `align_offset` returns `usize::MAX`.
         let base = self.offset.addr();
-        let aligned_addr = base.checked_add(self.offset.align_offset(layout.align()))?;
+        let mask = layout.align() - 1;
+        let aligned_addr = base.checked_add(mask)? & !mask;
         let next_addr = aligned_addr.checked_add(layout.size())?;
 
         if next_addr <= self.end.addr() {
             let aligned = self.offset.with_addr(aligned_addr);
             self.offset = self.offset.with_addr(next_addr);
-            NonNull::new(aligned)
+            Some(unsafe { NonNull::new_unchecked(aligned) })
         } else {
             None
         }
+    }
+
+    fn capacity(&self) -> usize {
+        unsafe { self.end.offset_from_unsigned(self.start) }
     }
 
     fn reset(&mut self) {
@@ -78,13 +77,27 @@ impl Chunk {
     }
 }
 
+const INITIAL_CHUNK_SIZE: usize = 16 * 1024;
+const REGULAR_CHUNK_CAP: usize = 256 * 1024;
+const TRIM_WINDOW: u8 = 8;
+const LOW_WATER_STREAK: u8 = 2;
+const MIN_ELEMENTS_TRIM_CAP: usize = 256;
+
 pub struct Arena {
     chunks: Vec<Chunk>,
     elements: Vec<ArenaElement>,
-    valid: Rc<Cell<bool>>,
+    generation: Rc<Cell<u64>>,
+    current_generation: u64,
     current_chunk_index: usize,
     chunk_size: NonZeroUsize,
     scope_depth: usize,
+    used_chunks: usize,
+    peak_used_chunks: usize,
+    peak_elements: usize,
+    clears_since_trim: u8,
+    low_water_streak: u8,
+    low_water_peak_chunks: usize,
+    low_water_peak_elements: usize,
 }
 
 impl Drop for Arena {
@@ -97,17 +110,25 @@ impl Arena {
     pub fn new(chunk_size: usize) -> Self {
         let chunk_size = NonZeroUsize::try_from(chunk_size).unwrap();
         Self {
-            chunks: vec![Chunk::new(chunk_size)],
+            chunks: Vec::new(),
             elements: Vec::new(),
-            valid: Rc::new(Cell::new(true)),
+            generation: Rc::new(Cell::new(0)),
+            current_generation: 0,
             current_chunk_index: 0,
             chunk_size,
             scope_depth: 0,
+            used_chunks: 0,
+            peak_used_chunks: 0,
+            peak_elements: 0,
+            clears_since_trim: 0,
+            low_water_streak: 0,
+            low_water_peak_chunks: 0,
+            low_water_peak_elements: 0,
         }
     }
 
     pub fn capacity(&self) -> usize {
-        self.chunks.len() * self.chunk_size.get()
+        self.chunks.iter().map(Chunk::capacity).sum()
     }
 
     /// Marks the start of a scope (e.g. a window draw) whose allocations must stay
@@ -148,13 +169,63 @@ impl Arena {
     }
 
     fn force_clear(&mut self) {
-        self.valid.set(false);
-        self.valid = Rc::new(Cell::new(true));
+        self.current_generation = self
+            .current_generation
+            .checked_add(1)
+            .expect("arena generation exhausted");
+        self.generation.set(self.current_generation);
+        crate::element::advance_global_id_epoch();
+        let elements_used = self.elements.len();
         self.elements.clear();
-        for chunk_index in 0..=self.current_chunk_index {
-            self.chunks[chunk_index].reset();
+        for chunk in self.chunks.iter_mut().take(self.used_chunks) {
+            chunk.reset();
         }
+        let used = self.used_chunks;
         self.current_chunk_index = 0;
+        self.used_chunks = 0;
+
+        self.peak_used_chunks = self.peak_used_chunks.max(used);
+        self.peak_elements = self.peak_elements.max(elements_used);
+        self.clears_since_trim = self.clears_since_trim.saturating_add(1);
+
+        if used * 2 < self.chunks.len() {
+            self.low_water_streak = self.low_water_streak.saturating_add(1);
+            self.low_water_peak_chunks = self.low_water_peak_chunks.max(used);
+            self.low_water_peak_elements = self.low_water_peak_elements.max(elements_used);
+        } else {
+            self.low_water_streak = 0;
+            self.low_water_peak_chunks = 0;
+            self.low_water_peak_elements = 0;
+        }
+
+        let trim_target = if self.low_water_streak >= LOW_WATER_STREAK {
+            Some((self.low_water_peak_chunks, self.low_water_peak_elements))
+        } else if self.clears_since_trim >= TRIM_WINDOW {
+            Some((self.peak_used_chunks, self.peak_elements))
+        } else {
+            None
+        };
+
+        if let Some((keep_chunks, keep_elements)) = trim_target {
+            let keep = keep_chunks.min(self.chunks.len());
+            if keep < self.chunks.len() {
+                self.chunks.truncate(keep);
+            }
+            if keep == 0 && self.elements.capacity() > 0 {
+                self.elements.shrink_to(0);
+            } else if self.elements.capacity()
+                > keep_elements.saturating_mul(2).max(MIN_ELEMENTS_TRIM_CAP)
+            {
+                self.elements
+                    .shrink_to(keep_elements.max(MIN_ELEMENTS_TRIM_CAP / 2));
+            }
+            self.peak_used_chunks = 0;
+            self.peak_elements = 0;
+            self.clears_since_trim = 0;
+            self.low_water_streak = 0;
+            self.low_water_peak_chunks = 0;
+            self.low_water_peak_elements = 0;
+        }
     }
 
     #[inline(always)]
@@ -172,36 +243,79 @@ impl Arena {
         }
 
         let layout = alloc::Layout::new::<T>();
-        let current_chunk = &mut self.chunks[self.current_chunk_index];
-        let ptr = if let Some(ptr) = current_chunk.allocate(layout) {
+        let ptr = if let Some(current_chunk) = self.chunks.get_mut(self.current_chunk_index)
+            && let Some(ptr) = current_chunk.allocate(layout)
+        {
+            if self.used_chunks == 0 {
+                self.used_chunks = 1;
+            }
             ptr.as_ptr()
         } else {
             self.allocate_next_chunk(layout)
         };
 
         unsafe { inner_writer(ptr.cast(), f) };
-        self.elements.push(ArenaElement {
-            value: ptr,
-            drop: drop::<T>,
-        });
+        if std::mem::needs_drop::<T>() {
+            self.elements.push(ArenaElement {
+                value: ptr,
+                drop: drop::<T>,
+            });
+        }
 
         ArenaBox {
             ptr: ptr.cast(),
-            valid: self.valid.clone(),
+            generation: self.generation.clone(),
+            allocated_at: self.current_generation,
         }
+    }
+
+    fn next_chunk_size(&self, layout: alloc::Layout) -> NonZeroUsize {
+        let max_chunk = self.chunk_size.get();
+        let needed = layout
+            .size()
+            .saturating_add(layout.align().saturating_sub(1));
+        let size = if max_chunk <= INITIAL_CHUNK_SIZE {
+            max_chunk
+        } else {
+            let cap = max_chunk.min(REGULAR_CHUNK_CAP);
+            let prev = self.chunks.last().map_or(0, Chunk::capacity);
+            let progressive = if prev == 0 {
+                INITIAL_CHUNK_SIZE
+            } else {
+                prev.saturating_mul(2).min(cap)
+            };
+            progressive.max(needed).min(max_chunk)
+        };
+        NonZeroUsize::new(size).unwrap_or(self.chunk_size)
     }
 
     #[inline(never)]
     fn allocate_next_chunk(&mut self, layout: alloc::Layout) -> *mut u8 {
-        self.current_chunk_index += 1;
-        if self.current_chunk_index >= self.chunks.len() {
-            self.chunks.push(Chunk::new(self.chunk_size));
-            assert_eq!(self.current_chunk_index, self.chunks.len() - 1);
-            log::trace!(
-                "increased element arena capacity to {}kb",
-                self.capacity() / 1024,
+        if layout.size() > self.chunk_size.get() {
+            panic!(
+                "Arena chunk_size of {} is too small to allocate {} bytes",
+                self.chunk_size,
+                layout.size()
             );
         }
+        if !self.chunks.is_empty() {
+            self.current_chunk_index += 1;
+            while self.current_chunk_index < self.chunks.len() {
+                if let Some(pointer) = self.chunks[self.current_chunk_index].allocate(layout) {
+                    self.used_chunks = self.used_chunks.max(self.current_chunk_index + 1);
+                    return pointer.as_ptr();
+                }
+                self.current_chunk_index += 1;
+            }
+        }
+        let next_size = self.next_chunk_size(layout);
+        self.chunks.push(Chunk::new(next_size));
+        self.current_chunk_index = self.chunks.len() - 1;
+        self.used_chunks = self.chunks.len();
+        log::trace!(
+            "increased element arena capacity to {}kb",
+            self.capacity() / 1024,
+        );
         let current_chunk = &mut self.chunks[self.current_chunk_index];
         if let Some(pointer) = current_chunk.allocate(layout) {
             pointer.as_ptr()
@@ -217,7 +331,8 @@ impl Arena {
 
 pub struct ArenaBox<T: ?Sized> {
     ptr: *mut T,
-    valid: Rc<Cell<bool>>,
+    allocated_at: u64,
+    generation: Rc<Cell<u64>>,
 }
 
 impl<T: ?Sized> ArenaBox<T> {
@@ -225,17 +340,23 @@ impl<T: ?Sized> ArenaBox<T> {
     pub fn map<U: ?Sized>(mut self, f: impl FnOnce(&mut T) -> &mut U) -> ArenaBox<U> {
         ArenaBox {
             ptr: f(&mut self),
-            valid: self.valid,
+            generation: self.generation,
+            allocated_at: self.allocated_at,
         }
     }
 
-    #[track_caller]
+    #[inline(always)]
     fn validate(&self) {
-        assert!(
-            self.valid.get(),
-            "attempted to dereference an ArenaRef after its Arena was cleared"
-        );
+        if self.generation.get() != self.allocated_at {
+            arena_cleared_panic();
+        }
     }
+}
+
+#[cold]
+#[inline(never)]
+fn arena_cleared_panic() -> ! {
+    panic!("attempted to dereference an ArenaRef after its Arena was cleared");
 }
 
 impl<T: ?Sized> Deref for ArenaBox<T> {
@@ -341,6 +462,15 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "after its Arena was cleared")]
+    fn stale_after_arena_drop() {
+        let mut arena = Arena::new(64);
+        let value = arena.alloc(|| 42);
+        drop(arena);
+        let _ = *value;
+    }
+
+    #[test]
     fn test_clear_deferred_while_scope_active() {
         struct DropCounter(Rc<Cell<usize>>);
         impl Drop for DropCounter {
@@ -387,7 +517,7 @@ mod tests {
         let value = arena.alloc(|| 1u64);
         assert_eq!(*value, 1);
         arena.clear();
-        assert!(!value.valid.get());
+        assert_ne!(value.generation.get(), value.allocated_at);
     }
 
     #[test]
@@ -397,5 +527,33 @@ mod tests {
         arena.begin_scope();
         arena.end_scope();
         arena.end_scope();
+    }
+
+    #[test]
+    fn test_arena_lazy_progressive_and_trim() {
+        let mut arena = Arena::new(1024 * 1024);
+        assert_eq!(arena.capacity(), 0);
+        arena.alloc(|| 1u64);
+        assert_eq!(arena.capacity(), INITIAL_CHUNK_SIZE);
+
+        for _ in 0..800 {
+            arena.alloc(|| [0u8; 1024]);
+        }
+        let peak_cap = arena.capacity();
+        assert!(peak_cap >= 800 * 1024);
+
+        arena.clear();
+        assert_eq!(arena.capacity(), peak_cap);
+
+        arena.alloc(|| 2u64);
+        arena.clear();
+        arena.alloc(|| 3u64);
+        arena.clear();
+        assert_eq!(arena.capacity(), INITIAL_CHUNK_SIZE);
+
+        for _ in 0..TRIM_WINDOW {
+            arena.clear();
+        }
+        assert_eq!(arena.capacity(), 0);
     }
 }

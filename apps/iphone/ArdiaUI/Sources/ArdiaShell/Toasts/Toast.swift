@@ -84,6 +84,10 @@ extension Toast {
     Toast(key: "no-open-tabs", title: "No Open Tabs", systemImage: "square.on.square")
   }
 
+  public static func spaceUnavailable() -> Toast {
+    Toast(key: "space-unavailable", title: "Couldn’t find that Space", detail: "Opened here instead. Check your Air Traffic rules.", tone: .warning, length: .long, outcome: .warning)
+  }
+
   public static func downloadFailed(file: String, detail: String) -> Toast {
     Toast(key: "download-failed:" + file, title: "Couldn’t download \(file)", detail: detail, tone: .warning, length: .long, outcome: .error)
   }

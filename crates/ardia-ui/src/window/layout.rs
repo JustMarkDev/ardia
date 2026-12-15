@@ -382,7 +382,7 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
         full_screen: input.full_screen,
         titled_by_desktop: input.titled_by_desktop,
     };
-    let caption_row = traffic_lights::sidebar_row(arc, sidebar_field, sidebar_width, window_frame);
+    let caption_row = caption_row_height(arc, window_frame);
     let header = if arc {
         sidebar::HEADER + caption_row
     } else {

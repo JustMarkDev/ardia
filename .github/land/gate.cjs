@@ -1,3 +1,5 @@
+const uiSurface = require("./ui-surface.cjs");
+
 const GATE = "Land gate";
 const GATE_WORKFLOW = "Land";
 const ACTIONS_APP = "github-actions";
@@ -12,12 +14,14 @@ const GREPTILE_CHECK = "Greptile Review";
 const HOLD = "hold";
 const LAND = "land";
 const GREPTILE_WAIVED = "greptile-waived";
+const UI_APPROVED = "ui-approved";
 const UNVOUCHED = "vouch:unvouched";
 const DENOUNCED = "vouch:denounced";
 const LABEL_SPECS = [
   { name: LAND, color: "0e8a16", description: "The author says this PR is done: the Land gate may pass and auto-merge may land it" },
   { name: HOLD, color: "d93f0b", description: "Don't merge yet: the Land gate fails while this label is on" },
   { name: GREPTILE_WAIVED, color: "ededed", description: "Land without a Greptile review of the head" },
+  { name: UI_APPROVED, color: "5319e7", description: "Owner signed off on new or changed UI chrome or Settings controls — never added by agents" },
 ];
 const FAILED_CONCLUSIONS = new Set(["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"]);
 const FAILED_STATES = new Set(["FAILURE", "ERROR"]);
@@ -39,6 +43,8 @@ const GATE_UNCONFIRMED = "The Land gate hasn't written this verdict on the head 
 const NO_PROOF = "Missing before/after visual proof for UI changes";
 const ONE_SIDE = "Only one screenshot for UI changes";
 const PROOF_UNCHECKED = "Couldn't check whether it changes UI files";
+const UI_SURFACE_NEEDS_APPROVAL = "Needs owner UI sign-off";
+const UI_SURFACE_UNCHECKED = "Couldn't check whether it changes UI surfaces";
 const UNPAGED = "GitHub said more changed files follow but gave no cursor that reaches them";
 const FILE_PAGE = 100;
 const FILE_PAGES = 10;
@@ -124,6 +130,10 @@ const LIST_QUERY = `query($owner: String!, $name: String!, $cursor: String) {
 
 const FILES_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid baseRefOid files(first: ${FILE_PAGE}, after: $after) { totalCount pageInfo { hasNextPage endCursor } nodes { path } } } }
+}`;
+
+const PULL_REVISIONS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid baseRefOid } }
 }`;
 
 const HEAD_PULLS_QUERY = `query($owner: String!, $name: String!, $sha: GitObjectID!) {
@@ -705,8 +715,118 @@ async function resolveVisual(github, repo, pull, visualCache) {
   return { ...pull, visual: { state: "unknown", detail } };
 }
 
-async function resolveFacts(github, repo, pull, issueCache, visualCache) {
-  return resolveVisual(github, repo, await resolveIssue(github, repo, pull, issueCache), visualCache);
+async function resolveFacts(github, repo, pull, issueCache, visualCache, uiSurfaceCache) {
+  const withIssue = await resolveIssue(github, repo, pull, issueCache);
+  const withVisual = await resolveVisual(github, repo, withIssue, visualCache);
+  return resolveUiSurface(github, repo, withVisual, uiSurfaceCache);
+}
+
+function uiSurfaceFacts(node) {
+  if (isVisualExempt(node)) return { state: "exempt" };
+  if (labelNames(node).includes(UI_APPROVED)) return { state: "approved" };
+  const files = node && node.files;
+  if (!files || !Array.isArray(files.nodes)) return { state: "unknown", detail: "its changed files weren't read" };
+  if (files.nodes.some((file) => file && uiSurface.isDesktopUiSurfaceFile(file.path))) return { state: "lookup" };
+  if (!files.nodes.every(Boolean)) return { state: "unknown", detail: HIDDEN_FILES };
+  const count = files.nodes.length;
+  const total = Number.isInteger(files.totalCount) ? files.totalCount : null;
+  const info = files.pageInfo;
+  if (!info) return total !== null && total <= count ? { state: "unneeded" } : { state: "unknown", detail: "its changed files past the first page weren't listed" };
+  if (!info.hasNextPage) return total === null || count >= total ? { state: "unneeded" } : { state: "unknown", detail: "GitHub returned fewer changed files than it counted" };
+  if (typeof info.endCursor !== "string" || !info.endCursor) return { state: "unknown", detail: UNPAGED };
+  return { state: "lookup" };
+}
+
+function cachedUiSurface(cache, key) {
+  if (!cache || !key) return null;
+  const entry = cache instanceof Map ? cache.get(key) : Object.hasOwn(cache, key) ? cache[key] : null;
+  if (!entry) return null;
+  if (entry.state === "clean" || entry.state === "unneeded") return { state: entry.state };
+  if (entry.state === "needs_approval") return { state: "needs_approval", files: entry.files || [], more: Boolean(entry.more), signals: entry.signals || [] };
+  if (entry.state === "overLimit" || entry.state === "truncated") return { state: "unknown", detail: entry.detail };
+  return null;
+}
+
+async function resolveUiSurface(github, repo, pull, uiSurfaceCache) {
+  if (!pull || !pull.uiSurface || pull.uiSurface.state !== "lookup") return pull;
+  if (isVisualExempt(pull)) return { ...pull, uiSurface: { state: "exempt" } };
+  if (labelNames(pull).includes(UI_APPROVED)) return { ...pull, uiSurface: { state: "approved" } };
+  if (!shouldPageVisual(pull)) return { ...pull, uiSurface: { state: "unknown", detail: "its UI surface check waits until it is vouched and ready to land" } };
+  const baseOid = pull.baseOid || pull.baseRefOid || "";
+  const cacheKey = pull.head && baseOid ? `${pull.number}:${pull.head}:${baseOid}` : "";
+  const hit = cachedUiSurface(uiSurfaceCache, cacheKey);
+  if (hit) return { ...pull, uiSurface: hit };
+  if (!github || typeof github.paginate !== "function" || !github.rest || !github.rest.pulls || typeof github.rest.pulls.listFiles !== "function") {
+    return { ...pull, uiSurface: { state: "unknown", detail: "GitHub's pull request files API wasn't available" } };
+  }
+  let pages = 0;
+  let overLimit = false;
+  let files;
+  try {
+    files = await github.paginate(
+      github.rest.pulls.listFiles,
+      { owner: repo.owner, repo: repo.repo, pull_number: pull.number, per_page: FILE_PAGE },
+      (response, done) => {
+        pages += 1;
+        const data = Array.isArray(response && response.data) ? response.data : [];
+        const link = response && response.headers && typeof response.headers.link === "string" ? response.headers.link : "";
+        const hasNext = link ? /rel="next"/.test(link) : data.length >= FILE_PAGE;
+        if (pages >= FILE_PAGES && hasNext) {
+          overLimit = true;
+          done();
+        }
+        return data;
+      },
+    );
+  } catch (error) {
+    return { ...pull, uiSurface: { state: "unknown", detail: String((error && error.message) || error).slice(0, 200) } };
+  }
+  if (!Array.isArray(files)) return { ...pull, uiSurface: { state: "unknown", detail: "its changed files weren't read" } };
+  let verified = false;
+  if (typeof github.graphql === "function") {
+    let current;
+    try {
+      const data = await github.graphql(PULL_REVISIONS_QUERY, { owner: repo.owner, name: repo.repo, number: pull.number });
+      current = data && data.repository && data.repository.pullRequest;
+    } catch (error) {
+      return { ...pull, uiSurface: { state: "unknown", detail: String((error && error.message) || error).slice(0, 200) } };
+    }
+    if (!current || (pull.head && current.headRefOid !== pull.head) || (baseOid && current.baseRefOid !== baseOid)) {
+      return { ...pull, uiSurface: { state: "unknown", detail: "its head or base moved while its UI diff was read" } };
+    }
+    verified = true;
+  }
+  const cacheTarget = verified ? cacheKey : "";
+  const result = uiSurface.analyzeFiles(files);
+  if (result.state === "needs_approval") {
+    const listed = result.files.slice(0, NAMED_FILES);
+    const entry = { state: "needs_approval", files: listed, more: result.files.length > NAMED_FILES, signals: result.signals };
+    storeVisual(uiSurfaceCache, cacheTarget, entry);
+    return { ...pull, uiSurface: entry };
+  }
+  if (result.state === "unknown") {
+    storeVisual(uiSurfaceCache, cacheTarget, { state: "truncated", detail: result.detail });
+    return { ...pull, uiSurface: { state: "unknown", detail: result.detail } };
+  }
+  if (overLimit) {
+    const detail = `it changes more than ${FILE_PAGE * FILE_PAGES} files`;
+    storeVisual(uiSurfaceCache, cacheTarget, { state: "overLimit", detail });
+    return { ...pull, uiSurface: { state: "unknown", detail } };
+  }
+  storeVisual(uiSurfaceCache, cacheTarget, { state: result.state });
+  return { ...pull, uiSurface: { state: result.state } };
+}
+
+function uiSurfaceReason(surface) {
+  if (surface && ["approved", "clean", "unneeded", "exempt"].includes(surface.state)) return {};
+  if (!surface || surface.state === "unknown" || surface.state === "lookup") {
+    const detail = surface && surface.state === "unknown" ? surface.detail : "its UI diff wasn't inspected";
+    return { wait: `${UI_SURFACE_UNCHECKED}: ${detail}` };
+  }
+  const named = (surface.files || []).map(safeCode).join(", ");
+  const where = named ? ` in ${named}${surface.more ? " and more" : ""}` : "";
+  const signals = (surface.signals || []).length ? ` (${surface.signals.join(", ")})` : "";
+  return { fail: `${UI_SURFACE_NEEDS_APPROVAL} (\`${UI_APPROVED}\` label): adds or moves visible UI chrome or Settings controls${where}${signals} — a bug-fix issue or label never waives UI design review` };
 }
 
 function safeCode(text) {
@@ -725,7 +845,7 @@ function visualReason(visual) {
   return { fail: `${NO_PROOF} (attach a before/after video or screenshots in the PR body)${changes}` };
 }
 
-function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], complete = true, labelsComplete = true, suitesComplete = true, issue = null, visual = null }) {
+function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], complete = true, labelsComplete = true, suitesComplete = true, issue = null, visual = null, uiSurface: surface = null }) {
   const names = new Set(labels);
   const failures = [];
   const waits = [];
@@ -735,6 +855,9 @@ function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], co
   const shows = visualReason(visual);
   if (shows.fail) failures.push(shows.fail);
   if (shows.wait) waits.push(shows.wait);
+  const uiSignOff = uiSurfaceReason(surface);
+  if (uiSignOff.fail) failures.push(uiSignOff.fail);
+  if (uiSignOff.wait) waits.push(uiSignOff.wait);
   if (names.has(HOLD)) failures.push(`On hold: remove the \`${HOLD}\` label to land`);
   if (!names.has(LAND)) failures.push(`Not in the merge queue: its author adds the \`${LAND}\` label (\`scripts/agent/land <pr>\`) once it's done`);
   if (names.has(DENOUNCED)) failures.push("The author is denounced");
@@ -860,6 +983,7 @@ function toPull(node, contexts, complete) {
     complete: complete && contexts.every(Boolean),
     issue: issueFacts(node),
     visual: visualFacts(node),
+    uiSurface: uiSurfaceFacts(node),
   };
 }
 
@@ -873,8 +997,8 @@ function pullFromSweepNode(node) {
   return toPull(node, connection.nodes.map(normalizeContext), true);
 }
 
-async function readPull(github, repo, number, issueCache, visualCache) {
-  return resolveFacts(github, repo, await readPullContexts(github, repo, number), issueCache, visualCache);
+async function readPull(github, repo, number, issueCache, visualCache, uiSurfaceCache) {
+  return resolveFacts(github, repo, await readPullContexts(github, repo, number), issueCache, visualCache, uiSurfaceCache);
 }
 
 async function readPullContexts(github, repo, number) {
@@ -887,7 +1011,10 @@ async function readPullContexts(github, repo, number) {
     if (!node) return null;
     if (pull && (node.headRefOid !== pull.headRefOid || (pull.baseRefOid && node.baseRefOid !== pull.baseRefOid))) {
       const moved = toPull(pull, contexts, false);
-      if (pull.baseRefOid && node.baseRefOid !== pull.baseRefOid) moved.visual = { state: "unknown", detail: "its base moved while its checks were read" };
+      if (pull.baseRefOid && node.baseRefOid !== pull.baseRefOid) {
+        moved.visual = { state: "unknown", detail: "its base moved while its checks were read" };
+        moved.uiSurface = { state: "unknown", detail: "its base moved while its checks were read" };
+      }
       return moved;
     }
     pull = pull || node;
@@ -990,9 +1117,10 @@ async function sweep(github, repo, core, { now = Date.now(), dispatch }) {
   };
   const issueCache = new Map();
   const visualCache = new Map();
+  const uiSurfaceCache = new Map();
   const unchanged = async (pull) => {
     if (!pull) return false;
-    const resolved = await resolveFacts(github, repo, pull, issueCache, visualCache);
+    const resolved = await resolveFacts(github, repo, pull, issueCache, visualCache, uiSurfaceCache);
     return gatePlan(evaluate(resolved), latestGateRun(resolved.contexts)).action === "none";
   };
   let cursor = null;
@@ -1025,7 +1153,7 @@ async function sweep(github, repo, core, { now = Date.now(), dispatch }) {
       if (!node || !node.autoMergeRequest || seenHeads.has(node.headRefOid)) continue;
       seenHeads.add(node.headRefOid);
       try {
-        if (await unchanged(await readPull(github, repo, node.number, issueCache, visualCache))) continue;
+        if (await unchanged(await readPull(github, repo, node.number, issueCache, visualCache, uiSurfaceCache))) continue;
       } catch (error) {
         if (core) core.warning(`#${node.number} couldn't be read (${error.message}), so its own run reads it again`);
       }
@@ -1094,6 +1222,9 @@ module.exports = {
   HOLD,
   LAND,
   GREPTILE_WAIVED,
+  UI_APPROVED,
+  UI_SURFACE_NEEDS_APPROVAL,
+  UI_SURFACE_UNCHECKED,
   LABEL_SPECS,
   SWEEP_DAYS,
   CONTEXT_FIELDS,
@@ -1111,6 +1242,8 @@ module.exports = {
   visualProof,
   visualFacts,
   resolveVisual,
+  uiSurfaceFacts,
+  resolveUiSurface,
   resolveFacts,
   normalizeContext,
   normalizeSuite,

@@ -67,6 +67,8 @@ struct ShellStateTests {
     #expect(state.sheet == .pageMenu)
     state.handle(.present(.share(url: "https://ardia.dev/")))
     #expect(state.sheet == nil)
+    state.handle(.present(.share(url: "https://ardia.dev/")))
+    #expect(state.sheet == nil)
     #expect(state.pending == .sheet(.share(url: "https://ardia.dev/")))
     state.handle(.sheetDismissed)
     #expect(state.sheet == .share(url: "https://ardia.dev/"))
@@ -115,6 +117,18 @@ struct ShellStateTests {
   func `transient sheets are not restored`(route: SheetRoute) {
     #expect(!route.isRestorable)
     #expect(ShellRestoration(surface: .start, sheet: route, onboardingStep: nil).sheet == nil)
+  }
+
+  @Test func `presenting site settings from page menu hands off cleanly`() {
+    var state = ShellState(surface: .browsing)
+    state.handle(.present(.pageMenu))
+    #expect(state.sheet == .pageMenu)
+
+    state.handle(.present(.settings(page: "siteSettings")))
+    #expect(state.sheet == nil)
+
+    state.handle(.sheetDismissed)
+    #expect(state.sheet == .settings(page: "siteSettings"))
   }
 
   @Test func `restoration round trips and rejects junk`() throws {

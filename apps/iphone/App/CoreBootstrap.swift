@@ -14,7 +14,8 @@ enum CoreBootstrap {
     }
     CoreLogBridge.install()
     let runtime = CoreRuntime()
-    Task(priority: .userInitiated) {
+    let log = Self.log
+    Task.detached(priority: .userInitiated) {
       let report = await runtime.open(paths: paths)
       LaunchTrace.mark("core-open", printing: tracing)
       switch report.phase {

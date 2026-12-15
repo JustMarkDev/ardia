@@ -98,11 +98,15 @@ struct DeckCardContent: View, Equatable {
           ReceivedBadge(device: device)
         }
       }
+      .background {
+        DeckCardShadow(corner: corner)
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+      }
       .modifier(DeckMorph(id: tab.id, namespace: morph))
       .contentShape(.dragPreview, shape)
       .modifier(DeckLinkDrag(tab: tab, actions: actions))
       .pressEffect(.filled, isPressed: isPressed)
-      .shadow(color: .black.opacity(0.16), radius: 18, x: -2, y: 4)
   }
 }
 
@@ -169,8 +173,8 @@ struct ReceivedBadge: View {
     Label("From Your Mac", systemImage: "laptopcomputer")
       .font(.caption2.weight(.semibold))
       .labelStyle(.titleAndIcon)
-      .padding(.horizontal, 8)
-      .padding(.vertical, 4)
+      .padding(.horizontal, Spacing.tight)
+      .padding(.vertical, Spacing.hairline)
       .foregroundStyle(RGBA(SpaceInk.accent(for: app.spaceLook, dark: scheme == .dark).onFill).color)
       .background(RGBA(SpaceInk.accent(for: app.spaceLook, dark: scheme == .dark).fill).color, in: .capsule)
       .padding(10)

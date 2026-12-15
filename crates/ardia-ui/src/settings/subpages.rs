@@ -779,9 +779,12 @@ fn passwords_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement 
 
 fn addresses_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement {
     let p = view.look.p;
-    let list =
-        value(view, SettingsQuery::Addresses(profile.clone())).map(|v| data::addresses_of(&v));
-    let rows: Vec<AnyElement> = match &list {
+    let list = view.sub.memo.addresses.get(
+        view.host.as_ref(),
+        SettingsQuery::Addresses(profile.clone()),
+        |value| value.as_ref().map(data::addresses_of),
+    );
+    let rows: Vec<AnyElement> = match list.as_ref() {
         Some(list) if list.is_empty() => vec![
             row("addresses-none", &p)
                 .title_line("No saved addresses")
@@ -841,8 +844,12 @@ fn now_year_month() -> (i32, u32) {
 fn cards_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement {
     let p = view.look.p;
     let (year, month) = now_year_month();
-    let list = value(view, SettingsQuery::Cards(profile.clone())).map(|v| data::cards_of(&v));
-    let rows: Vec<AnyElement> = match &list {
+    let list = view.sub.memo.cards.get(
+        view.host.as_ref(),
+        SettingsQuery::Cards(profile.clone()),
+        |value| value.as_ref().map(data::cards_of),
+    );
+    let rows: Vec<AnyElement> = match list.as_ref() {
         Some(list) if list.is_empty() => vec![
             row("cards-none", &p)
                 .title_line("No saved cards")
@@ -988,17 +995,7 @@ fn sites_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement {
         )),
         (None, None) => {}
     }
-    let zooms = view.sub.memo.zooms.get(
-        view.host.as_ref(),
-        SettingsQuery::Zooms(profile.clone()),
-        |value| {
-            Listed::new(
-                value.as_ref().map(data::zooms_of).unwrap_or_default(),
-                |(host, _)| format!("zoom:{host}"),
-                |_| DESCRIBED_ROW_ESTIMATE,
-            )
-        },
-    );
+    let zooms = zoom_levels(view, profile);
     if !zooms.rows.is_empty() {
         out.push(header(&p, "Zoom levels", None, None));
         out.push(grouped_list(
@@ -1025,17 +1022,32 @@ fn sites_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement {
     div().children(out).into_any_element()
 }
 
+fn zoom_levels(
+    view: &SettingsWindowView,
+    profile: &ProfileId,
+) -> std::rc::Rc<Listed<(String, f64)>> {
+    view.sub.memo.zooms.get(
+        view.host.as_ref(),
+        SettingsQuery::Zooms(profile.clone()),
+        |value| {
+            Listed::new(
+                value.as_ref().map(data::zooms_of).unwrap_or_default(),
+                |(host, _)| format!("zoom:{host}"),
+                |_| DESCRIBED_ROW_ESTIMATE,
+            )
+        },
+    )
+}
+
 fn site_page(view: &SettingsWindowView, profile: &ProfileId, origin: &str) -> AnyElement {
     let p = view.look.p;
     let host = data::site_label(origin);
-    let settings = value(
-        view,
+    let settings = view.sub.memo.site.get(
+        view.host.as_ref(),
         SettingsQuery::Site(profile.clone(), origin.to_owned()),
+        |value| value.as_ref().map(data::site_settings_of),
     );
-    let shown = settings
-        .as_ref()
-        .map(data::site_settings_of)
-        .unwrap_or_default();
+    let shown = settings.as_deref().unwrap_or_default();
     let block_autoplay = view.state.settings.block_autoplay_everywhere;
     let mut rows: Vec<AnyElement> = Vec::new();
     if settings.is_some() && shown.is_empty() {
@@ -1045,7 +1057,7 @@ fn site_page(view: &SettingsWindowView, profile: &ProfileId, origin: &str) -> An
                 .into_any_element(),
         );
     }
-    for setting in &shown {
+    for setting in shown {
         let current = if setting.is_default {
             "default"
         } else {
@@ -1081,11 +1093,8 @@ fn site_page(view: &SettingsWindowView, profile: &ProfileId, origin: &str) -> An
             .into_any_element(),
         );
     }
-    let zoom = value(view, SettingsQuery::Zooms(profile.clone()))
-        .map(|v| data::zooms_of(&v))
-        .unwrap_or_default()
-        .into_iter()
-        .find(|(zoom_host, _)| *zoom_host == host);
+    let zooms = zoom_levels(view, profile);
+    let zoom = zooms.rows.iter().find(|(zoom_host, _)| *zoom_host == host);
     let status = view
         .sub
         .site_status
@@ -1097,7 +1106,7 @@ fn site_page(view: &SettingsWindowView, profile: &ProfileId, origin: &str) -> An
         this_site.push(
             row("site-zoom", &p)
                 .title_line("Zoom")
-                .description(data::percent(level))
+                .description(data::percent(*level))
                 .child(button(
                     view,
                     "site-zoom-reset",
@@ -1493,6 +1502,7 @@ pub fn installed_extensions_list(view: &SettingsWindowView, profile: &ProfileId)
         return div().into_any_element();
     };
     virtual_list(format!("settings:extensions:{profile}"), &view.scroll)
+        .notify_owner()
         .items_with(listed.revision, listed.items.len(), |ix| {
             listed.items[ix].clone()
         })

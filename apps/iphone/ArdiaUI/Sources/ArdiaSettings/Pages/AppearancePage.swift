@@ -7,6 +7,7 @@ struct AppearancePage: View {
   let services: any SettingsServices
   @Environment(AppModel.self) private var model
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Environment(\.startPreferences) private var startPreferences
   @State private var clarityDraft: GlassClarity?
 
   var body: some View {
@@ -18,7 +19,7 @@ struct AppearancePage: View {
     Form {
       Section {
         AppearancePreview(look: look, style: style, clarity: clarity, matchesPage: services.bool(.barMatchesPage))
-          .padding(.vertical, 4)
+          .padding(.vertical, Spacing.hairline)
       }
       Section(String(localized: "Color")) {
         SwatchGrid(services: services, selected: services.selectedSwatch(shown: look)) { choice in
@@ -74,6 +75,9 @@ struct AppearancePage: View {
       } header: {
         Text("Light or Dark")
       }
+      if let startPreferences {
+        StartPageSections(store: startPreferences, spaceLook: look)
+      }
       if services.offers.appIcons {
         Section {
           NavigationLink(value: SettingsPage.appIcon) {
@@ -83,6 +87,89 @@ struct AppearancePage: View {
       }
     }
     .settingsChrome(SettingsPage.appearance.title)
+  }
+}
+
+struct StartPageSections: View {
+  let store: StartPreferencesStore
+  let spaceLook: SpaceLook
+
+  var body: some View {
+    Section {
+      StartBackdropGrid(store: store, spaceLook: spaceLook)
+    } header: {
+      Text("Start Page")
+    } footer: {
+      Text("Space follows the colors of the Space you’re in.")
+    }
+    Section {
+      ForEach(StartSection.allCases) { section in
+        Toggle(isOn: shown(section)) {
+          Label(section.title, systemImage: section.systemImage)
+        }
+      }
+    } header: {
+      Text("Start Page Sections")
+    } footer: {
+      Text("Sections stay hidden in Incognito and while you search.")
+    }
+  }
+
+  private func shown(_ section: StartSection) -> Binding<Bool> {
+    Binding(
+      get: { store.preferences.shows(section) },
+      set: { shown in withAnimation(Motion.snap.animation) { store.set(section, shown: shown) } }
+    )
+  }
+}
+
+struct StartBackdropGrid: View {
+  let store: StartPreferencesStore
+  let spaceLook: SpaceLook
+  @Environment(\.colorScheme) private var scheme
+  @ScaledMetric(relativeTo: .caption) private var swatch: CGFloat = 60
+
+  var body: some View {
+    LazyVGrid(columns: [GridItem(.adaptive(minimum: swatch), spacing: Spacing.small)], spacing: Spacing.small) {
+      ForEach(StartBackdrop.curated, id: \.self) { backdrop in
+        choice(backdrop)
+      }
+    }
+    .padding(.vertical, Spacing.tight)
+    .sensoryFeedback(.selection, trigger: store.preferences.backdrop)
+  }
+
+  private func choice(_ backdrop: StartBackdrop) -> some View {
+    let selected = store.preferences.backdrop == backdrop
+    let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+    return Button {
+      withAnimation(Motion.snap.animation) { store.setBackdrop(backdrop) }
+    } label: {
+      VStack(spacing: Spacing.hairline) {
+        SpaceGradient(look: backdrop.look(space: spaceLook), incognito: false, dark: scheme == .dark)
+          .frame(height: swatch)
+          .clipShape(shape)
+          .overlay {
+            shape.strokeBorder(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator), lineWidth: selected ? Spacing.scale[2] : Spacing.scale[1])
+          }
+          .overlay {
+            if backdrop == .space {
+              Image(systemName: "square.stack.3d.up")
+                .textRole(.caption)
+                .foregroundStyle(.primary)
+                .padding(Spacing.hairline)
+                .background(.thinMaterial, in: .circle)
+            }
+          }
+        Text(backdrop.title)
+          .textRole(.tiny)
+          .foregroundStyle(selected ? .primary : .secondary)
+          .lineLimit(1)
+      }
+    }
+    .buttonStyle(.ardiaFilled)
+    .accessibilityLabel(Text(backdrop.title))
+    .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
   }
 }
 
@@ -144,7 +231,7 @@ struct SwatchGrid: View {
 
   var body: some View {
     let presets = SpacePreset.allCases
-    Grid(horizontalSpacing: 0, verticalSpacing: 4) {
+    Grid(horizontalSpacing: 0, verticalSpacing: Spacing.hairline) {
       GridRow {
         ForEach(presets.prefix(5), id: \.self) { swatch($0) }
       }
@@ -153,7 +240,7 @@ struct SwatchGrid: View {
         if services.themes != nil { customSwatch }
       }
     }
-    .padding(.vertical, 4)
+    .padding(.vertical, Spacing.hairline)
     .sensoryFeedback(.selection, trigger: selected)
   }
 
@@ -180,7 +267,7 @@ struct SwatchGrid: View {
       Swatch(fill: fill, ring: ring, isSelected: selected == id)
         .frame(maxWidth: .infinity)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.ardiaFilled)
     .accessibilityLabel(Text(label))
     .accessibilityAddTraits(selected == id ? .isSelected : [])
   }
@@ -211,15 +298,15 @@ struct StylePictures: View {
   let pick: (InterfaceStyle) -> Void
 
   var body: some View {
-    HStack(spacing: 16) {
+    HStack(spacing: Spacing.page) {
       ForEach(InterfaceStyle.allCases) { style in
         Button { pick(style) } label: {
-          VStack(spacing: 8) {
+          VStack(spacing: Spacing.tight) {
             StyleThumb(style: style, look: look)
               .frame(height: 96)
-              .clipShape(.rect(cornerRadius: 12, style: .continuous))
+              .clipShape(.rect(cornerRadius: Radius.control, style: .continuous))
               .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.separator, lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(.separator, lineWidth: 0.5)
               }
               .padding(3)
               .overlay {
@@ -241,12 +328,12 @@ struct StylePictures: View {
           .frame(maxWidth: .infinity)
           .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.ardiaFilled)
         .accessibilityLabel(Text(style.title))
         .accessibilityAddTraits(selected == style ? [.isSelected, .isButton] : .isButton)
       }
     }
-    .padding(.vertical, 8)
+    .padding(.vertical, Spacing.tight)
     .sensoryFeedback(.selection, trigger: selected)
   }
 }
@@ -258,17 +345,17 @@ struct StyleThumb: View {
   var body: some View {
     VStack(spacing: 0) {
       VStack(alignment: .leading, spacing: 5) {
-        Capsule().fill(Color(white: 0.85)).frame(width: 70, height: 6)
+        Capsule().fill(ColorRoles.previewPlaceholderStrong.color).frame(width: 70, height: 6)
         Capsule().fill(RGBA(look.swatch).color.opacity(0.45)).frame(width: 90, height: 6)
-        Capsule().fill(Color(white: 0.3)).frame(width: 75, height: 6)
+        Capsule().fill(ColorRoles.previewPlaceholderMuted.color).frame(width: 75, height: 6)
       }
       .padding(10)
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-      .background(Color(white: 0.11))
+      .background(ColorRoles.previewDarkPage.color)
       Capsule()
-        .fill(style == .glass ? RGBA(look.swatch).color.mix(with: .black, by: 0.4) : Color(white: 0.17))
+        .fill(style == .glass ? RGBA(look.swatch).color.mix(with: .black, by: 0.4) : ColorRoles.classicBarSurface.dark.color)
         .frame(height: 20)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, Spacing.tight)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
         .background(RGBA(look.swatch).color)
@@ -286,7 +373,7 @@ struct AppearancePreview: View {
 
   var body: some View {
     let pageDark = colorScheme == .light
-    let page = pageDark ? Color(white: 0.11) : Color.white
+    let page = pageDark ? ColorRoles.previewDarkPage.color : Color.white
     let ink = pageDark ? Color.white : Color.black
     VStack(spacing: 0) {
       VStack(alignment: .leading, spacing: 10) {
@@ -296,17 +383,17 @@ struct AppearancePreview: View {
         Capsule().fill(RGBA(look.swatch).color.opacity(0.45)).frame(width: 290, height: 8)
         Capsule().fill(ink.opacity(0.16)).frame(width: 215, height: 8)
       }
-      .padding(16)
+      .padding(Spacing.page)
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .background(page)
       MiniBar(style: style, clarity: clarity, tint: RGBA(look.swatch).color, dark: matchesPage ? pageDark : colorScheme == .dark)
-        .padding(12)
+        .padding(Spacing.small)
         .frame(height: 72)
         .frame(maxWidth: .infinity)
         .background(RGBA(look.swatch).color)
     }
     .frame(height: 184)
-    .clipShape(.rect(cornerRadius: 16, style: .continuous))
+    .clipShape(.rect(cornerRadius: Radius.card, style: .continuous))
     .accessibilityElement()
     .accessibilityLabel(Text(label))
     .accessibilityAddTraits(.isImage)
@@ -328,7 +415,7 @@ struct MiniBar: View {
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   var body: some View {
-    HStack(spacing: 8) {
+    HStack(spacing: Spacing.tight) {
       circle("chevron.left")
       HStack(spacing: 6) {
         Image(systemName: "lock.fill").font(.system(size: 10))
@@ -336,7 +423,7 @@ struct MiniBar: View {
         Spacer(minLength: 0)
         Image(systemName: "ellipsis").font(.system(size: 13))
       }
-      .padding(.horizontal, 12)
+      .padding(.horizontal, Spacing.small)
       .frame(height: 46)
       .background { surface(Capsule()) }
       circle("plus")
@@ -362,7 +449,7 @@ struct MiniBar: View {
           if !reduceTransparency { shape.fill(clarity.veilColor(dark: dark)) }
         }
     case .classic:
-      shape.fill(dark ? Color(white: 0.17) : Color(white: 0.96))
+      shape.fill(ColorRoles.classicBarSurface.resolved(for: dark ? .dark : .light).color)
     }
   }
 }
@@ -417,7 +504,7 @@ struct AppIconChoiceButton: View {
   let action: () -> Void
   @ScaledMetric(relativeTo: .body) private var side: CGFloat = 60
 
-  private static let ringGap: CGFloat = 4
+  private static let ringGap: CGFloat = Spacing.hairline
 
   private func artwork(tile: CGFloat) -> some View {
     let inner = RoundedRectangle(cornerRadius: tile * 0.225, style: .continuous)
@@ -430,7 +517,7 @@ struct AppIconChoiceButton: View {
       .overlay { inner.strokeBorder(.separator, lineWidth: 0.5) }
       .padding(Self.ringGap)
       .overlay { outer.strokeBorder(.tint, lineWidth: 2.5).opacity(isSelected ? 1 : 0) }
-      .animation(.snappy(duration: 0.2), value: isSelected)
+      .animation(Motion.snap.animation, value: isSelected)
   }
 
   var body: some View {
@@ -446,7 +533,7 @@ struct AppIconChoiceButton: View {
       .frame(maxWidth: .infinity)
       .contentShape(.rect)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.ardiaFilled)
     .accessibilityLabel(Text(icon.summary))
     .accessibilityAddTraits(isSelected ? .isSelected : [])
   }

@@ -1,0 +1,151 @@
+SPDX-License-Identifier: GPL-3.0-only
+Changes code from Helium's helium/core/reenable-spellcheck-downloads.patch (GPL-3.0, The Helium Authors).
+
+Helium routes Hunspell .bdic dictionary downloads through helium::GetSpellcheckURL, gated on ShouldAccessServices.
+Ardia keeps Helium services disabled for good (chromium-helium-branding.patch), so every dictionary URL became the
+unresolvable services-disabled.qjz9zk placeholder and spell check downloads always failed on Linux and for
+non-OS-dictionary languages on Windows. Gate dictionary downloads on Chromium's browser.enable_spellchecking pref
+instead and fetch dictionaries from Chromium's own redirector.gvt1.com/edgedl/chrome/dict/ server. Defer Hunspell
+dictionary loading while browser.enable_spellchecking is false, cancel pending in-flight dictionary checks or downloads
+when browser.enable_spellchecking is turned off, refresh LanguageSettingsPrivateDelegate's dictionary observers on
+browser.enable_spellchecking changes so active Settings listeners stay attached when LoadDictionaries recreates
+dictionaries, and load or retry missing dictionaries when browser.enable_spellchecking is enabled so re-enabling spell
+check with an unchanged language list downloads dictionaries cleanly instead of exhausting Chromium's single download
+attempt against the dummy URL. Linux and Windows only (macOS uses AppKit).
+
+--- a/components/helium_services/helium_services_helpers.cc
++++ b/components/helium_services/helium_services_helpers.cc
+@@ -87,8 +87,10 @@
+ }
+ 
+ bool ShouldAccessDictionaryService(const PrefService& prefs) {
+-    return ShouldAccessServices(prefs) &&
+-            prefs.GetBoolean(prefs::kHeliumSpellcheckEnabled);
++    const PrefService::Preference* enabled =
++        prefs.FindPreference("browser.enable_spellchecking");
++    return enabled && enabled->GetValue() &&
++           enabled->GetValue()->GetIfBool().value_or(false);
+ }
+ 
+ bool ShouldFetchBangs(const PrefService& prefs) {
+@@ -138,7 +140,7 @@
+         return GetDummyURL();
+     }
+ 
+-    return GetServicesBaseURL(prefs).Resolve("/dict/");
++    return GURL("https://redirector.gvt1.com/edgedl/chrome/dict/");
+ }
+ 
+ GURL GetBrowserUpdateURL(const PrefService& prefs) {
+--- a/chrome/browser/spellchecker/spellcheck_service.cc
++++ b/chrome/browser/spellchecker/spellcheck_service.cc
+@@ -78,6 +78,13 @@
+   return profiles::IsRegularUserProfile(Profile::FromBrowserContext(context));
+ }
+ 
++absl::flat_hash_set<const SpellcheckService*>&
++DeferredDictionaryLoadServices() {
++  static base::NoDestructor<absl::flat_hash_set<const SpellcheckService*>>
++      services;
++  return *services;
++}
++
+ }  // namespace
+ 
+ // TODO(rlp): I do not like globals, but keeping these for now during
+@@ -189,8 +196,35 @@
+                           base::Unretained(this)));
+   pref_change_registrar_.Add(
+       spellcheck::prefs::kSpellCheckEnable,
+-      base::BindRepeating(&SpellcheckService::InitForAllRenderers,
+-                          base::Unretained(this)));
++      base::BindRepeating(
++          [](SpellcheckService* service) {
++            if (service->pref_change_registrar_.prefs()->GetBoolean(
++                    spellcheck::prefs::kSpellCheckEnable)) {
++              const bool deferred_load =
++                  DeferredDictionaryLoadServices().erase(service) > 0;
++              for (const auto& dictionary : service->hunspell_dictionaries_) {
++                if (dictionary->IsReady() ||
++                    dictionary->IsDownloadInProgress()) {
++                  continue;
++                }
++                if (dictionary->IsDownloadFailure()) {
++                  dictionary->RetryDownloadDictionary(service->context_.get());
++                } else if (deferred_load) {
++                  dictionary->Load();
++                }
++              }
++            } else if (!DeferredDictionaryLoadServices().contains(service)) {
++              for (const auto& dictionary : service->hunspell_dictionaries_) {
++                if (!dictionary->IsReady() &&
++                    !dictionary->IsDownloadFailure()) {
++                  service->LoadDictionaries();
++                  break;
++                }
++              }
++            }
++            service->InitForAllRenderers();
++          },
++          base::Unretained(this)));
+ 
+   custom_dictionary_ =
+       std::make_unique<SpellcheckCustomDictionary>(context_->GetPath());
+@@ -238,6 +272,7 @@
+ }
+ 
+ SpellcheckService::~SpellcheckService() {
++  DeferredDictionaryLoadServices().erase(this);
+   // Remove pref observers
+   pref_change_registrar_.RemoveAll();
+ }
+@@ -579,6 +614,8 @@
+     dictionaries.insert(dictionary_value.GetString());
+   }
+ 
++  const bool spellcheck_enabled =
++      prefs->GetBoolean(spellcheck::prefs::kSpellCheckEnable);
+   for (const std::string& dictionary : dictionaries) {
+     // The spellcheck language passed to platform APIs may differ from the
+     // accept language.
+@@ -599,8 +636,15 @@
+         std::make_unique<SpellcheckHunspellDictionary>(
+             dictionary, platform_spellcheck_language, context_, this));
+     hunspell_dictionaries_.back()->AddObserver(this);
+-    hunspell_dictionaries_.back()->Load();
++    if (spellcheck_enabled) {
++      hunspell_dictionaries_.back()->Load();
++    }
+   }
++  if (spellcheck_enabled || hunspell_dictionaries_.empty()) {
++    DeferredDictionaryLoadServices().erase(this);
++  } else {
++    DeferredDictionaryLoadServices().insert(this);
++  }
+ 
+ #if BUILDFLAG(IS_WIN)
+   if (RecordSpellingConfigurationMetrics(context_)) {
+--- a/chrome/browser/extensions/api/language_settings_private/language_settings_private_delegate.cc
++++ b/chrome/browser/extensions/api/language_settings_private/language_settings_private_delegate.cc
+@@ -267,15 +267,21 @@
+         base::BindRepeating(
+             &LanguageSettingsPrivateDelegate::OnSpellcheckDictionariesChanged,
+             base::Unretained(this)));
++    pref_change_registrar_.Add(
++        spellcheck::prefs::kSpellCheckEnable,
++        base::BindRepeating(
++            &LanguageSettingsPrivateDelegate::OnSpellcheckDictionariesChanged,
++            base::Unretained(this)));
+     // Observe the dictionary of custom words.
+     if (custom_dictionary_) {
+       custom_dictionary_->AddObserver(this);
+     }
+   } else if (!should_listen && listening_spellcheck_) {
+     // Stop observing any dictionaries that still exist.
+     RemoveDictionaryObservers();
+     hunspell_dictionaries_.clear();
+     pref_change_registrar_.Remove(spellcheck::prefs::kSpellCheckDictionaries);
++    pref_change_registrar_.Remove(spellcheck::prefs::kSpellCheckEnable);
+     if (custom_dictionary_) {
+       custom_dictionary_->RemoveObserver(this);
+     }

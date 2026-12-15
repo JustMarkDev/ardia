@@ -91,6 +91,13 @@ struct DeckGeometryTests {
     #expect(DeckGeometry.initialScroll(count: 60) == 58)
   }
 
+  @Test func `opening from a page centers that page's card, even the last one, like Expo`() {
+    #expect(DeckGeometry.openingScroll(index: 2, count: 3) == 2)
+    #expect(DeckGeometry.openingScroll(index: 0, count: 3) == 0)
+    #expect(DeckGeometry.openingScroll(index: 0, count: 1) == 0)
+    #expect(DeckGeometry.openingScroll(index: 5, count: 3) == 2)
+  }
+
   @Test func `closing keeps focus on the same tab and clamps trailing removals`() {
     let was = ["a", "b", "c", "d", "e"]
     #expect(DeckGeometry.scrollAfterChange(was: was, next: ["a", "c", "d", "e"], scroll: 3) == 2)

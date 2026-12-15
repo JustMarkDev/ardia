@@ -173,6 +173,8 @@ class PageViewModule : Module() {
 
         AsyncFunction("goForward") { pageId: String -> PhonePages.require(pageId).goForward() }.runOnQueue(Queues.MAIN)
 
+        AsyncFunction("visitDespiteCertificate") { pageId: String, token: String -> PhonePages.require(pageId).visitDespiteCertificate(token) }.runOnQueue(Queues.MAIN)
+
         AsyncFunction("find") { pageId: String, text: String -> PhonePages.find(pageId, text) }.runOnQueue(Queues.MAIN)
 
         AsyncFunction("findNext") { pageId: String -> PhonePages.require(pageId).findNext() }.runOnQueue(Queues.MAIN)

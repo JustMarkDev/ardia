@@ -19,7 +19,6 @@
     "appearance/Look",
     "appearance/Page frame",
     "appearance/Size and text",
-    "appearance/Switching tabs",
     "appearance/Toolbar",
     "appearance/Window buttons",
     "automations/Calendar",
@@ -49,6 +48,7 @@
     "tabs/Layout",
     "tabs/Links",
     "tabs/New tabs",
+    "tabs/Switching tabs",
     "tabs/Tabs and Top Apps"
   ],
   "settingsLinks": [
@@ -154,5 +154,46 @@
     "zoomIn ⌘=",
     "zoomOut ⌘-",
     "zoomReset ⌘0"
-  ]
+  ],
+  "clippySuppressions": {
+    "too_many_arguments": {
+      "crates/ardia-app/src/plugins/programs.rs": 1,
+      "crates/ardia-app/src/scroll_zoom.rs": 1,
+      "crates/ardia-state/src/shared_folders.rs": 1,
+      "crates/ardia-sync/src/adapters/extensions.rs": 1,
+      "crates/ardia-sync/src/lib.rs": 2,
+      "crates/ardia-ui/src/bookmarks_bar/menus.rs": 1,
+      "crates/ardia-ui/src/bookmarks_bar/mod.rs": 3,
+      "crates/ardia-ui/src/bookmarks_bar/popup.rs": 1,
+      "crates/ardia-ui/src/content/toolbar.rs": 1,
+      "crates/ardia-ui/src/live/views.rs": 2,
+      "crates/ardia-ui/src/media/mini_player.rs": 1,
+      "crates/ardia-ui/src/media/share.rs": 1,
+      "crates/ardia-ui/src/media/sidebar_player.rs": 2,
+      "crates/ardia-ui/src/ntp/personalize.rs": 1,
+      "crates/ardia-ui/src/omnibox/mod.rs": 1,
+      "crates/ardia-ui/src/onboarding/mock.rs": 2,
+      "crates/ardia-ui/src/onboarding/parts.rs": 5,
+      "crates/ardia-ui/src/pages/bookmarks.rs": 1,
+      "crates/ardia-ui/src/popovers/toast.rs": 3,
+      "crates/ardia-ui/src/settings/panes.rs": 1,
+      "crates/ardia-ui/src/sidebar/drag.rs": 2,
+      "crates/ardia-ui/src/sidebar/pager.rs": 1,
+      "crates/ardia-ui/src/sidebar/pinned_grid.rs": 1,
+      "crates/ardia-ui/src/sidebar/tab_strip.rs": 1,
+      "crates/ardia-ui/src/theme_editor.rs": 1,
+      "crates/ardia-ui/src/window/caption_buttons.rs": 2,
+      "crates/ardia-webkit/src/downloads.rs": 1,
+      "crates/ardia-webkit/src/site_data/merge.rs": 2
+    },
+    "missing_safety_doc": {
+      "crates/ardia-app-host/src/lib.rs": 1,
+      "crates/ardia-engine/src/desktop.rs": 2,
+      "crates/ardia-engine/src/engine_api.rs": 1,
+      "crates/ardia-engine/src/linux.rs": 1,
+      "crates/ardia-engine/src/loader.rs": 3,
+      "crates/ardia-engine/src/macos/mod.rs": 9,
+      "crates/ardia-engine/src/windows.rs": 1
+    }
+  }
 }

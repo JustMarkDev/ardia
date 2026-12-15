@@ -1,14 +1,15 @@
+import ArdiaDesign
 import ArdiaShell
 import CoreGraphics
 import Foundation
 
 nonisolated public enum PageMenuLayout {
-  public static let padding: CGFloat = 12
-  public static let spacing: CGFloat = 12
-  public static let sheetCorner: CGFloat = 38
-  public static let groupCorner: CGFloat = 16
-  public static let tileCorner: CGFloat = 18
-  public static let capsuleTopCorner: CGFloat = sheetCorner - padding
+  public static let padding: CGFloat = Spacing.small
+  public static let spacing: CGFloat = Spacing.small
+  public static let sheetCorner: CGFloat = Radius.sheet
+  public static let groupCorner: CGFloat = Radius.card
+  public static let tileCorner: CGFloat = Radius.card
+  public static let capsuleTopCorner: CGFloat = Radius.concentric(outer: Radius.sheet, inset: Spacing.small)
   static let captionPointSize: CGFloat = 12
   static let characterWidth: CGFloat = 0.55
 
@@ -44,7 +45,6 @@ nonisolated public enum PageMenuLayout {
     guard facts.isWebPage else { return [] }
     var rows: [PageMenuRow] = []
     if facts.offersPasswords { rows.append(.fillPassword) }
-    rows.append(.contentBlockers(isOn: facts.blockersOn, blocked: facts.blockedCount))
     if facts.hasApp { rows.append(.openInApp) }
     if facts.offersDefaultBrowser { rows.append(.openInDefaultBrowser) }
     if facts.summarizeOffered, !facts.isLoading { rows.append(.summarize) }
@@ -55,9 +55,12 @@ nonisolated public enum PageMenuLayout {
         rows.append(.sendToDevices(devices))
       }
     }
+    if !facts.isPrivate, case .offered(let isSaved) = facts.readingList { rows.append(.readingList(isSaved: isSaved)) }
     if facts.translateOffered { rows.append(.translate(language: facts.translateLanguage)) }
     if facts.canPrint, !facts.shareOffersPrint { rows.append(.print) }
     if !facts.isPrivate, !facts.isLoading, facts.canAddToHomeScreen { rows.append(.addToHomeScreen) }
+    if facts.canHideItems { rows.append(.hideDistractingItems) }
+    if facts.hiddenItemCount > 0 { rows.append(.showHiddenItems(count: facts.hiddenItemCount)) }
     rows.append(.siteSettings)
     return [rows]
   }
@@ -77,16 +80,19 @@ nonisolated public enum PageMenuLayout {
 
   public static func closesMenu(_ action: PageMenuAction) -> Bool {
     switch action {
-    case .stop, .copyLink, .togglePin, .setNightShade, .setZoom, .revoke: false
+    case .stop, .copyLink, .togglePin, .setNightShade, .setZoom, .revoke, .toggleReadingList: false
     case .back, .forward, .reload, .editAddress, .reader, .find, .share, .summarize, .send, .setBlockers, .fillPassword,
-      .translate, .print, .addToHomeScreen, .openInApp, .openInDefaultBrowser, .setDesktopSite, .allSiteSettings:
+      .translate, .print, .addToHomeScreen, .openInApp, .openInDefaultBrowser, .setDesktopSite, .allSiteSettings,
+      .hideDistractingItems, .showHiddenItems:
       true
     }
   }
 
   public static func runsAfterDismissal(_ action: PageMenuAction) -> Bool {
     switch action {
-    case .reader, .find, .share, .print, .summarize, .fillPassword, .editAddress, .allSiteSettings, .addToHomeScreen: true
+    case .reader, .find, .share, .print, .summarize, .fillPassword, .editAddress, .allSiteSettings, .addToHomeScreen,
+      .hideDistractingItems:
+      true
     default: false
     }
   }
@@ -107,12 +113,17 @@ nonisolated public enum PageMenuLayout {
     return sorted.last { $0 < percent } ?? sorted.first ?? percent
   }
 
-  public static func zoomLabel(_ percent: Int) -> String {
-    percent.formatted(.percent.scale(1))
-  }
-
   public static func pinFeedback(wasPinned: Bool) -> String {
     wasPinned ? String(localized: "Already Pinned to Mac") : String(localized: "Pinned to Mac")
+  }
+
+  public static func readingListFeedback(wasSaved: Bool) -> String {
+    wasSaved ? String(localized: "Removed from Reading List") : String(localized: "Saved to Reading List")
+  }
+
+  public static func isSavedForLater(_ facts: PageMenuFacts) -> Bool {
+    if case .offered(let isSaved) = facts.readingList { return isSaved }
+    return false
   }
 
   public static func pinNeedsSync(_ facts: PageMenuFacts) -> Bool {

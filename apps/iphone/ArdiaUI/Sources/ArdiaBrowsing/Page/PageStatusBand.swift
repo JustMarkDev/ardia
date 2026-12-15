@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import ArdiaDesign
 import ArdiaWeb
 import SwiftUI
 
@@ -18,7 +19,7 @@ struct PageStatusBand: View {
       .fill(color.map { Color(rgb: $0) } ?? .clear)
       .frame(height: height)
       .frame(maxHeight: .infinity, alignment: .top)
-      .animation(.easeOut(duration: 0.2), value: color)
+      .animation(Motion.fade, value: color)
       .allowsHitTesting(false)
       .accessibilityHidden(true)
   }

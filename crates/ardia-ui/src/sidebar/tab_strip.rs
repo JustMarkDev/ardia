@@ -2438,11 +2438,15 @@ fn dock_face_glyph(c: &Chrome, tab: &Tab, active: bool) -> AnyElement {
     if !crate::sidebar::tile_letters::shows_tile_letters(c.state, tab) {
         let favicon = c.tile_favicon(tab);
         let lift = row_look::favicon_lift(c.look, &favicon);
+        let marks = row_look::row_marks(c.state, tab);
         let id = tab.id.clone();
         return div()
             .debug_selector(move || format!("strip-pin-icon:{id}"))
             .flex_none()
             .relative()
+            .when(marks.icon_dimmed(), |this| {
+                this.opacity(marks.icon_opacity(&lift))
+            })
             .children(row_look::favicon_chip(&lift, FAVICON))
             .child(render_favicon(&favicon, FAVICON, c.p))
             .into_any_element();
@@ -2454,12 +2458,20 @@ fn dock_face_glyph(c: &Chrome, tab: &Tab, active: bool) -> AnyElement {
         tokens.quiet_text
     };
     let id = tab.id.clone();
+    let asleep_id = tab.id.clone();
     div()
         .debug_selector(move || format!("strip-pin-letters:{id}"))
         .text_size(px(dock_letter_size()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(c.p.text_tab.opacity(alpha))
-        .child(crate::sidebar::tile_letters::tab_letters_face(tab))
+        .child(
+            div()
+                .when(tab.page.is_asleep() && !active, |this| {
+                    this.debug_selector(move || format!("strip-pin-letters-asleep:{asleep_id}"))
+                        .opacity(crate::sidebar::pinned_grid::ASLEEP_LETTER)
+                })
+                .child(crate::sidebar::tile_letters::tab_letters_face(tab)),
+        )
         .into_any_element()
 }
 
@@ -2807,7 +2819,16 @@ fn strip_mosaic(c: &Chrome, members: &[Arc<Tab>]) -> AnyElement {
             div()
                 .flex_none()
                 .size(px(STRIP_MOSAIC_CELL))
-                .child(render_favicon(&c.tile_favicon(tab), STRIP_MOSAIC_CELL, c.p))
+                .debug_selector({
+                    let id = tab.id.clone();
+                    move || format!("strip-mosaic-icon:{}", id.as_str())
+                })
+                .child(crate::sidebar::member_icon::member_icon(
+                    c,
+                    tab,
+                    row_look::row_marks(c.state, tab),
+                    STRIP_MOSAIC_CELL,
+                ))
         }))
         .into_any_element()
 }
@@ -3243,20 +3264,47 @@ fn strip_group_width(state: &ardia_state::BrowserState, id: &GroupId) -> f32 {
     )
 }
 
+#[derive(Debug)]
+pub(super) struct StripRows {
+    entries: Vec<Entry>,
+    ids: Vec<TabId>,
+}
+
+impl StripRows {
+    fn new(c: &Chrome) -> Self {
+        let entries = strip_entries(c.state, c.window.id.as_str());
+        let ids: Vec<TabId> = entries
+            .iter()
+            .flat_map(|e| match e {
+                Entry::Dock(_) => Vec::new(),
+                Entry::Group { members, .. } => members.iter().flat_map(Member::tabs).collect(),
+                Entry::Member(m) => m.tabs(),
+            })
+            .collect();
+        Self { entries, ids }
+    }
+}
+
 fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let now = crate::sidebar::motion_clock::now();
     let window_id = c.window.id.as_str();
-    let entries = strip_entries(c.state, window_id);
-    let needs_set: HashSet<TabId> = title_needs(c.state, window_id).into_iter().collect();
+    let rows = c.sections.strip.get_or_init(|| Arc::new(StripRows::new(c)));
+    let entries = &rows.entries;
+    let strip_ids = &rows.ids;
     let mode = crate::sidebar::strip_modes::list_mode(c.state, window_id);
     let even = mode != ardia_state::settings::TabStripMode::Classic;
     let genius = mode == ardia_state::settings::TabStripMode::Genius;
+    let needs_set: HashSet<TabId> = if even {
+        HashSet::new()
+    } else {
+        title_needs(c.state, window_id).into_iter().collect()
+    };
     let active = c
         .active
         .map(|t| t.id.clone())
         .unwrap_or_else(|| TabId::new(""));
     let mut probes: Vec<(String, f32)> = Vec::new();
-    for e in &entries {
+    for e in entries {
         if let Entry::Group { id, members, .. } = e {
             probes.push((group_name(c.state, id), 12.0));
             for m in members {
@@ -3272,14 +3320,6 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let flare = if frame.floating { 0.0 } else { FLARE };
     let left = frame.left;
     let page_width = (frame.width - left - frame.right).max(0.0);
-    let strip_ids: Vec<TabId> = entries
-        .iter()
-        .flat_map(|e| match e {
-            Entry::Dock(_) => Vec::new(),
-            Entry::Group { members, .. } => members.iter().flat_map(Member::tabs).collect(),
-            Entry::Member(m) => m.tabs(),
-        })
-        .collect();
     let pointer_in = crate::sidebar::strip_motion::with(&c.window.id, |m| m.hovered);
     let folded: HashSet<TabId> = {
         let titled = |_: &TabId| true;
@@ -3295,14 +3335,14 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                 crate::sidebar::strip_modes::FoldInput {
                     genius,
                     hovered: pointer_in,
-                    entries: &entries,
-                    ids: &strip_ids,
+                    entries,
+                    ids: strip_ids,
                     page_width,
                     active: &active,
                 },
                 || {
                     crate::sidebar::strip_modes::folded_sleepers(
-                        &entries,
+                        entries,
                         &active,
                         page_width,
                         &all_titled,
@@ -3332,24 +3372,17 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
         needs_title: &needs,
         new_tab_room: room_for_new_tab,
     };
-    let count: usize = entries
-        .iter()
-        .map(|e| match e {
-            Entry::Dock(_) => 0,
-            Entry::Group { members, .. } => members.iter().map(|m| m.tabs().len()).sum(),
-            Entry::Member(m) => m.tabs().len(),
-        })
-        .sum();
+    let count = strip_ids.len();
     let (was_count, was_width, seeded) =
         crate::sidebar::strip_motion::with(&c.window.id, |m| (m.count, m.page_width, m.seeded));
     let held = crate::sidebar::strip_motion::with(&c.window.id, |m| m.hold(count));
     let fit = if even {
         crate::sidebar::strip_modes::EVEN_FIT
     } else {
-        strip_fit(&entries, &active, page_width, &measures)
+        strip_fit(entries, &active, page_width, &measures)
     };
     let layout = layout_strip(
-        &entries,
+        entries,
         &active,
         page_width,
         &measures,
@@ -3431,7 +3464,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                 })
                 .collect();
             crate::sidebar::strip_modes::group_member_spans(
-                &entries,
+                entries,
                 &slot_spans,
                 &active,
                 layout.widths,
@@ -3622,7 +3655,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     if crate::sidebar::strip_drag::active(&c.window.id) {
         crate::sidebar::strip_drag::note_strip(
             &c.window.id,
-            drag_geometry.snapshot(c.state, &entries, &layout.slots),
+            drag_geometry.snapshot(c.state, entries, &layout.slots),
         );
     }
     let local_hidden = crate::sidebar::strip_drag::local_hidden_slot(&c.window.id);
@@ -3650,7 +3683,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     };
     let members = if even {
         crate::sidebar::strip_modes::group_member_spans(
-            &entries,
+            entries,
             &spans,
             &active,
             layout.widths,
@@ -3852,7 +3885,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             );
         }
     };
-    for e in &entries {
+    for e in entries {
         let off_screen = cull
             && !matches!(e, Entry::Dock(_))
             && local_hidden != Some(slot_index)
@@ -3960,8 +3993,9 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     }
     if !crate::sidebar::strip_drag::active(&c.window.id) {
         let state = Arc::clone(c.state);
+        let rows = Arc::clone(rows);
         crate::sidebar::strip_drag::defer_strip(&c.window.id, move || {
-            drag_geometry.snapshot(&state, &entries, &layout.slots)
+            drag_geometry.snapshot(&state, &rows.entries, &layout.slots)
         });
     }
     let (glow, running) = crate::sidebar::strip_motion::with(&c.window.id, |m| {

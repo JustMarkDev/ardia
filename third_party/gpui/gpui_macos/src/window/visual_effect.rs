@@ -22,7 +22,9 @@ use objc2_app_kit::{
     NSVisualEffectState, NSVisualEffectView, NSWindowOrderingMode,
 };
 use objc2_core_graphics::{CGMutablePath, CGPath};
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+#[cfg(test)]
+use objc2_foundation::NSString;
+use objc2_foundation::{NSPoint, NSRect, NSSize};
 use std::{
     cell::RefCell,
     ptr,
@@ -186,12 +188,17 @@ impl EffectMask {
         let Some(layer) = layer else {
             return;
         };
-        let circular = NSString::from_str("circular");
+        let circular = objc2_foundation::ns_string!("circular");
         let cut = (!holes.is_empty()).then(|| {
             let pieces = pieces_around(self.shown(size), holes.iter().copied());
             let [width, height] = size;
+            let layer = &layer;
             move |frame_origin: [f64; 2]| unsafe {
-                let cut: Retained<AnyObject> = msg_send![class!(CAShapeLayer), layer];
+                let cut: Retained<AnyObject> = if matches!(self, Self::Shaped { .. }) {
+                    msg_send![class!(CAShapeLayer), layer]
+                } else {
+                    super::liquid_glass::mask_layer(layer, true)
+                };
                 let [x, y] = frame_origin;
                 let _: () = msg_send![&*cut, setFrame: rect([x, y, width, height])];
                 let path = pieces_path(&pieces);
@@ -243,7 +250,7 @@ impl EffectMask {
                 }
             };
             let _: () = msg_send![&*layer, setCornerRadius: radius];
-            let _: () = msg_send![&*layer, setCornerCurve: &*circular];
+            let _: () = msg_send![&*layer, setCornerCurve: circular];
             let _: () = msg_send![&*layer, setMaskedCorners: corners];
             let _: () = msg_send![&*layer, setMasksToBounds: Bool::new(radius > 0.)];
             let _: () = msg_send![&*layer, setMask: mask.as_deref()];
@@ -619,7 +626,9 @@ impl PoolOps<EffectView, EffectPlacement> for EffectOps<'_> {
     ) {
         let view = &effect_view.view;
         let parent = self.parent(placement);
-        if unsafe { view.superview() }.is_none_or(|superview| !std::ptr::eq(&*superview, parent)) {
+        let reparent =
+            unsafe { view.superview() }.is_none_or(|superview| !std::ptr::eq(&*superview, parent));
+        if reparent {
             match self.container(placement) {
                 Some(container) => container.view.addSubview_positioned_relativeTo(
                     view,
@@ -684,12 +693,19 @@ impl PoolOps<EffectView, EffectPlacement> for EffectOps<'_> {
                     .is_some_and(|window| super::backdrop_looks_key_window(&window)),
             );
         }
-        self.changed.push(view.clone());
+        if reparent
+            || previous.is_none_or(|old| {
+                old.frame != placement.frame
+                    || old.mask != placement.mask
+                    || old.holes != placement.holes
+            })
+        {
+            self.changed.push(view.clone());
+        }
     }
 
-    fn is_placed(&mut self, view: &EffectView, placement: &EffectPlacement) -> bool {
-        let parent = self.parent(placement);
-        unsafe { view.view.superview() }.is_some_and(|superview| std::ptr::eq(&*superview, parent))
+    fn placement_parent(&self, placement: &EffectPlacement) -> *const NSView {
+        self.parent(placement)
     }
 
     fn show(&mut self, view: &EffectView) {

@@ -25,15 +25,18 @@ pub mod bookmarks;
 pub mod db;
 pub mod downloads;
 pub mod error;
+pub mod hidden_elements;
 pub mod history;
 pub mod ids;
 pub mod legacy;
 pub mod navigation;
 pub mod outbox;
+pub mod reading_list;
 pub mod rows;
 pub mod schema;
 pub mod settings;
 mod store_library;
+mod store_sites;
 mod store_tabs;
 pub mod tabs;
 mod writer;
@@ -138,6 +141,16 @@ pub struct TabsSnapshot {
     pub archived_count: u64,
     pub can_reopen: bool,
     pub spaces: TabSpaces,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TabsDeck {
+    pub revision: u64,
+    pub order: Vec<Tab>,
+    pub selected_id: Option<String>,
+    pub can_reopen: bool,
+    pub spaces: TabSpaces,
+    pub archived_count: u64,
 }
 
 pub struct Store {

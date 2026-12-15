@@ -353,8 +353,6 @@ class AndroidSync(
 
     val canSend: Boolean get() = session != null
 
-    val pairedOnDisk: Boolean get() = pairingStore.file.exists()
-
     suspend fun send(url: String, title: String, toDeviceId: String, profileSyncId: String, key: String = UUID.randomUUID().toString().lowercase()): Boolean {
         val current = session ?: return false
         return try {

@@ -5,9 +5,10 @@ use crate::{
 };
 
 use crate::asset_cache::CachedLoad;
+use collections::FxHashMap;
 use refineable::Refineable;
 use smallvec::SmallVec;
-use std::{collections::HashMap, fmt, sync::Arc};
+use std::{fmt, sync::Arc};
 
 /// An image cache element, all its child img elements will use the cache specified by this element.
 /// Note that this could as simple as passing an `Entity<T: ImageCache>`
@@ -63,7 +64,9 @@ mod any_image_cache {
         cx: &mut App,
     ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
         let image_cache = image_cache.clone().downcast::<I>().unwrap();
-        image_cache.update(cx, |image_cache, cx| image_cache.load(resource, window, cx))
+        crate::fast::dependencies::query(&image_cache, cx, |image_cache, cx| {
+            image_cache.load(resource, window, cx)
+        })
     }
 }
 
@@ -128,9 +131,12 @@ impl Element for ImageCacheElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        for child in &mut self.children {
-            child.prepaint(window, cx);
-        }
+        let image_cache = self.image_cache_provider.provide(window, cx);
+        window.with_image_cache(Some(image_cache), |window| {
+            for child in &mut self.children {
+                child.prepaint(window, cx);
+            }
+        });
     }
 
     fn paint(
@@ -211,7 +217,7 @@ impl<T: ImageCache> ImageCacheProvider for Entity<T> {
 }
 
 /// An implementation of ImageCache, that uses an LRU caching strategy to unload images when the cache is full
-pub struct RetainAllImageCache(HashMap<u64, ImageCacheItem>);
+pub struct RetainAllImageCache(FxHashMap<u64, ImageCacheItem>);
 
 impl fmt::Debug for RetainAllImageCache {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -225,13 +231,9 @@ impl RetainAllImageCache {
     /// Create a new image cache.
     #[inline]
     pub fn new(cx: &mut App) -> Entity<Self> {
-        let e = cx.new(|_cx| RetainAllImageCache(HashMap::new()));
+        let e = cx.new(|_cx| RetainAllImageCache(FxHashMap::default()));
         cx.observe_release(&e, |image_cache, cx| {
-            for (_, item) in std::mem::replace(&mut image_cache.0, HashMap::new()) {
-                if let Some(Ok(image)) = item.get() {
-                    cx.drop_image(image, None);
-                }
-            }
+            image_cache.clear_entries(None, cx);
         })
         .detach();
         e
@@ -247,7 +249,9 @@ impl RetainAllImageCache {
         cx: &mut App,
     ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
         let hash = hash(source);
-
+        if let Some(item) = self.0.get(&hash) {
+            return item.use_image(window);
+        }
         self.0
             .entry(hash)
             .or_insert_with(|| ImageCacheItem::new(source, cx))
@@ -256,9 +260,13 @@ impl RetainAllImageCache {
 
     /// Clear the image cache.
     pub fn clear(&mut self, window: &mut Window, cx: &mut App) {
-        for (_, item) in std::mem::replace(&mut self.0, HashMap::new()) {
+        self.clear_entries(Some(window), cx);
+    }
+
+    fn clear_entries(&mut self, mut window: Option<&mut Window>, cx: &mut App) {
+        for item in std::mem::take(&mut self.0).into_values() {
             if let Some(Ok(image)) = item.get() {
-                cx.drop_image(image, Some(window));
+                cx.drop_image(image, window.as_deref_mut());
             }
         }
     }

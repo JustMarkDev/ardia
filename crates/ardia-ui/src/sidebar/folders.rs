@@ -15,12 +15,12 @@ use gpui::{
 use crate::msg::Msg;
 use crate::primitives::a11y::Accessible;
 use crate::primitives::fade_label::fade_label;
-use crate::primitives::favicon::render_favicon;
 use crate::primitives::icons::{Icon, icon};
 use crate::scale::{points, px};
 use crate::sidebar::drag_motion::{ROOM_OMEGA, Slide};
 use crate::sidebar::motion_clock;
 use crate::sidebar::tab_row::row_id;
+use crate::sidebar::{member_icon, row_look};
 use crate::window::chrome::Chrome;
 
 pub const PANEL_GAP: f32 = 6.0;
@@ -156,11 +156,25 @@ pub fn shown_folder_tab(c: &Chrome, members: &[Arc<Tab>]) -> Option<Arc<Tab>> {
 
 pub fn folder_mosaic(c: &Chrome, members: &[Arc<Tab>], width: f32) -> AnyElement {
     mosaic(members, width, |tab| {
-        render_favicon(&c.tile_favicon(tab), MOSAIC_CELL, c.p)
+        div()
+            .debug_selector({
+                let id = tab.id.clone();
+                move || format!("folder-mosaic-icon:{}", id.as_str())
+            })
+            .child(member_icon::member_icon(
+                c,
+                tab,
+                row_look::row_marks(c.state, tab),
+                MOSAIC_CELL,
+            ))
     })
 }
 
-pub(crate) fn mosaic<T>(members: &[T], width: f32, glyph: impl Fn(&T) -> AnyElement) -> AnyElement {
+pub(crate) fn mosaic<T, G: IntoElement>(
+    members: &[T],
+    width: f32,
+    glyph: impl Fn(&T) -> G,
+) -> AnyElement {
     div()
         .w(px(width))
         .h(px(sidebar::pinned_tile_height()))
@@ -362,6 +376,11 @@ pub fn folder_hover_key(folder: &str) -> String {
 fn member_row(c: &Chrome, tab: &Arc<Tab>) -> AnyElement {
     let p = *c.p;
     let active = c.is_active(&tab.id);
+    let hover_key = c.window.id.as_str().to_owned();
+    let hover_item = format!("folder-member:{}", tab.id.as_str());
+    let hovered = row_look::is_hovered(&hover_key, &hover_item);
+    let marks = row_look::shown_marks(c.state, tab, active, hovered);
+    let redraw = crate::window::panes::redraw_here();
     let emit = c.emit.clone();
     let menu_emit = c.emit.clone();
     let id = tab.id.clone();
@@ -387,6 +406,9 @@ fn member_row(c: &Chrome, tab: &Arc<Tab>) -> AnyElement {
             this.hover(move |style| style.bg(p.tab_hover))
                 .active(move |style| style.bg(p.tab_pressed))
         })
+        .on_hover(move |hovered, window, cx| {
+            row_look::set_hovered(&hover_key, &hover_item, *hovered, redraw, window, cx)
+        })
         .on_click(move |_, window, cx| {
             close_folder_panel();
             emit.send(
@@ -410,14 +432,22 @@ fn member_row(c: &Chrome, tab: &Arc<Tab>) -> AnyElement {
                 cx,
             );
         })
-        .child(render_favicon(
-            &c.tile_favicon(tab),
-            c.look.icon_points(sidebar::ROW_FAVICON),
-            c.p,
-        ))
+        .child(
+            div()
+                .debug_selector({
+                    let id = tab.id.clone();
+                    move || format!("folder-member-icon:{}", id.as_str())
+                })
+                .child(member_icon::member_icon(
+                    c,
+                    tab,
+                    marks,
+                    c.look.icon_points(sidebar::ROW_FAVICON),
+                )),
+        )
         .child(fade_label(
             crate::window::chrome::tab_title(tab),
-            if active { p.text } else { p.text_tab },
+            marks.title_ink(if active { p.text } else { p.text_tab }),
             c.points(13.),
         ))
         .into_any_element()

@@ -8,7 +8,7 @@ use ardia_mobile_store::legacy::ImportOutcome;
 use ardia_mobile_store::navigation::{NavigationCommit, NavigationOutcome, TabNavigation};
 use ardia_mobile_store::rows::ArchiveCursor;
 use ardia_mobile_store::{
-    Store, StoreEvent, Tab, TabAction, TabSpaces, TabsOutcome, TabsSnapshot, now_ms,
+    Store, StoreEvent, Tab, TabAction, TabSpaces, TabsDeck, TabsOutcome, TabsSnapshot, now_ms,
 };
 
 use crate::cancel::CancelToken;
@@ -188,7 +188,7 @@ fn listener(hub: &Arc<EventHub>, omnibox: &Arc<OmniboxState>) -> ardia_mobile_st
 
 #[derive(uniffi::Object)]
 pub struct Core {
-    inner: Arc<Inner>,
+    pub(crate) inner: Arc<Inner>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -406,6 +406,11 @@ impl Tabs {
     #[must_use]
     pub fn deck_order(&self) -> Vec<Tab> {
         self.inner.store.deck_order()
+    }
+
+    #[must_use]
+    pub fn deck_snapshot(&self) -> TabsDeck {
+        self.inner.store.deck()
     }
 
     pub fn apply(&self, action: TabAction, now_ms: i64) -> CoreResult<TabsChange> {

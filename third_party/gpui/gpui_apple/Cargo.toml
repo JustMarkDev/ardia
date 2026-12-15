@@ -14,7 +14,7 @@ default = []
 bench-support = ["gpui/bench-support"]
 test-support = ["gpui/test-support"]
 runtime_shaders = []
-font-kit = ["dep:font-kit", "dep:core-text", "dep:objc2-core-text", "dep:pathfinder_geometry"]
+font-kit = ["dep:font-kit", "dep:core-graphics", "dep:core-text", "dep:objc2-core-text", "dep:pathfinder_geometry"]
 
 [dependencies]
 gpui = { path = "../gpui", default-features = false }
@@ -26,14 +26,14 @@ block2 = "0.6"
 collections = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba", version = "0.1.0" }
 core-foundation = "0.10"
 core-foundation-sys = "0.8.6"
-core-graphics = "0.24"
+core-graphics = { version = "0.24", optional = true }
 core-text = { version = "21", optional = true }
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "block2"] }
 etagere = "0.2"
 futures = "0.3.34"
 font-kit = { git = "https://github.com/zed-industries/font-kit", rev = "94b0f28166665e8fd2f53ff6d268a14955c82269", package = "zed-font-kit", version = "0.14.1-zed", default-features = false, optional = true, features = ["source"] }
 gpui_util = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba" }
-image = { version = "0.25.1", default-features = false, features = [ "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "rayon", "tga", "tiff", "webp", ] }
+image = { version = "0.25.1", default-features = false }
 libc = "0.2"
 log = { version = "0.4", default-features = false, features = ["std"] }
 mach2 = "0.6"

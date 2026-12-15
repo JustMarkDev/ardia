@@ -24,6 +24,8 @@ data class SystemDevice(val id: String, val name: String, val kind: String) {
 
 data class SystemShareSpace(val id: String, val name: String, val targets: List<SystemDevice>)
 
+data class SystemPhoneSpace(val id: String, val name: String)
+
 data class SystemDeviceTabs(val device: SystemDevice, val tabs: List<SystemTab>)
 
 data class SystemSnapshot(
@@ -36,6 +38,7 @@ data class SystemSnapshot(
     val version: Int = CURRENT_VERSION,
     val selectedSpaceId: String? = null,
     val shareSpaces: List<SystemShareSpace> = emptyList(),
+    val phoneSpaces: List<SystemPhoneSpace> = emptyList(),
 ) {
     val look: ProfileLook get() = ProfileLook.of(color, gradient, darkGradient)
 
@@ -55,6 +58,7 @@ data class SystemSnapshot(
         put("shareSpaces", JSONArray(shareSpaces.map { space ->
             JSONObject().put("id", space.id).put("name", space.name).put("targets", JSONArray(space.targets.map(::device)))
         }))
+        put("phoneSpaces", JSONArray(phoneSpaces.map { space -> JSONObject().put("id", space.id).put("name", space.name) }))
     }.toString()
 
     companion object {
@@ -79,6 +83,7 @@ data class SystemSnapshot(
                 shareSpaces = json.optJSONArray("shareSpaces").objects().map { space ->
                     SystemShareSpace(space.getString("id"), space.getString("name"), space.optJSONArray("targets").objects().map(::device))
                 },
+                phoneSpaces = json.optJSONArray("phoneSpaces").objects().map { space -> SystemPhoneSpace(space.getString("id"), space.getString("name")) },
             )
         }.getOrNull()
 

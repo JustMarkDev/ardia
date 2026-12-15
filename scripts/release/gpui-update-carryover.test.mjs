@@ -69,14 +69,17 @@ function stubbedCarryover(fail = "") {
   const app = (name, version) => {
     const contents = join(dir, name, "Ardia.app", "Contents");
     mkdirSync(contents, { recursive: true });
-    writeFileSync(join(contents, "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.ardia.browser</string><key>CFBundleShortVersionString</key><string>${version}</string><key>ArdiaMacApp</key><string>gpui</string></dict></plist>`);
+    writeFileSync(join(contents, "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.ardia.browser</string><key>CFBundleShortVersionString</key><string>${version}</string><key>ArdiaMacApp</key><string>gpui</string><key>SUFeedURL</key><string>https://ardia.dev/appcast.xml</string><key>SUEnableAutomaticChecks</key><true/><key>SUAutomaticallyUpdate</key><true/></dict></plist>`);
     return join(dir, name, "Ardia.app");
   };
   const log = join(dir, "calls.log");
   mkdirSync(join(dir, "bin"));
   writeFileSync(join(dir, "bin", "node"), `#!/bin/sh
 version="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$3/Contents/Info.plist")"
-printf '%s %s %s %s\\n' "$2" "$version" "$(basename "$7")" "$(basename "$8")" >> ${JSON.stringify(log)}
+feed="$(/usr/libexec/PlistBuddy -c "Print :SUFeedURL" "$3/Contents/Info.plist" 2>/dev/null || echo none)"
+auto="$(/usr/libexec/PlistBuddy -c "Print :SUEnableAutomaticChecks" "$3/Contents/Info.plist" 2>/dev/null || echo none)"
+install="$(/usr/libexec/PlistBuddy -c "Print :SUAutomaticallyUpdate" "$3/Contents/Info.plist" 2>/dev/null || echo none)"
+printf '%s %s %s %s %s %s %s\\n' "$2" "$version" "$(basename "$7")" "$(basename "$8")" "$feed" "$auto" "$install" >> ${JSON.stringify(log)}
 case " $STUB_FAIL " in *" $2-nofile "*) exit 1 ;; esac
 printf '{}' > "$8"
 case " $STUB_FAIL " in *" $2 "*) exit 1 ;; esac
@@ -94,12 +97,16 @@ exit 0
 test("carryover.sh --gpui-update hands each phase's file to the next, on the previous, the new, then the previous build", { skip: process.platform !== "darwin" && "needs a Mac" }, () => {
   const ok = stubbedCarryover();
   assert.equal(ok.run.status, 0, ok.run.stdout + ok.run.stderr);
-  assert.deepEqual(ok.calls, ["create 0.2.51 - created.json", "read 0.2.52 created.json used.json", "back 0.2.51 used.json back.json"]);
+  assert.deepEqual(ok.calls, [
+    "create 0.2.51 - created.json none false false",
+    "read 0.2.52 created.json used.json none false false",
+    "back 0.2.51 used.json back.json none false false",
+  ]);
   assert.match(ok.run.stdout, /PASS {2}no crash report from either build/);
 
   const lost = stubbedCarryover("create-nofile");
   assert.equal(lost.run.status, 1, lost.run.stdout + lost.run.stderr);
-  assert.deepEqual(lost.calls, ["create 0.2.51 - created.json"]);
+  assert.deepEqual(lost.calls, ["create 0.2.51 - created.json none false false"]);
   assert.match(lost.run.stdout, /FAIL {2}the previous GPUI build left no data to carry over/);
 
   const unread = stubbedCarryover("read");

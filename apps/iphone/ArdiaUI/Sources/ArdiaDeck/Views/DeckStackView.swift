@@ -10,6 +10,7 @@ struct DeckStackView: View {
   let hiddenID: String?
   let openingID: String?
   let openingProgress: CGFloat
+  let tuckReveal: CGFloat?
   let shift: CGFloat
   let morph: Namespace.ID?
   let actions: DeckCardActions
@@ -24,6 +25,7 @@ struct DeckStackView: View {
         hiddenID: hiddenID,
         openingID: openingID,
         openingProgress: openingProgress,
+        tuckReveal: tuckReveal,
         shift: shift,
         morph: morph,
         actions: actions
@@ -58,6 +60,7 @@ private struct DeckStackCards: View {
   let hiddenID: String?
   let openingID: String?
   let openingProgress: CGFloat
+  let tuckReveal: CGFloat?
   let shift: CGFloat
   let morph: Namespace.ID?
   let actions: DeckCardActions
@@ -66,6 +69,7 @@ private struct DeckStackCards: View {
     let tabs = deck.tabs
     let range = geometry.mountedRange(scroll: CGFloat(deck.scroll.value), count: tabs.count)
     let openingIndex = openingID.flatMap { id in tabs.firstIndex { $0.id == id } }
+    let pulledIndex = hiddenID.flatMap { id in tabs.firstIndex { $0.id == id } }
     ForEach(range, id: \.self) { index in
       let tab = tabs[index]
       DeckCardSlot(
@@ -78,12 +82,18 @@ private struct DeckStackCards: View {
         isHidden: tab.id == hiddenID || tab.id == openingID,
         slide: shift + (openingIndex.map { index > $0 ? (1 - openingProgress) * geometry.width : 0 } ?? 0),
         headerFade: openingID == nil ? 1 : min(max((openingProgress - 0.7) / 0.3, 0), 1),
+        tuck: tuckReveal.flatMap { reveal in pulledIndex.flatMap { $0 == index ? nil : DeckCardTuck(behindIndex: $0, reveal: reveal) } },
         morph: morph,
         actions: actions
       )
       .id(tab.id)
     }
   }
+}
+
+private struct DeckCardTuck {
+  let behindIndex: Int
+  let reveal: CGFloat
 }
 
 private struct DeckCardSlot: View {
@@ -96,19 +106,28 @@ private struct DeckCardSlot: View {
   let isHidden: Bool
   let slide: CGFloat
   let headerFade: CGFloat
+  let tuck: DeckCardTuck?
   let morph: Namespace.ID?
   let actions: DeckCardActions
 
   var body: some View {
-    let relative = CGFloat(index) - CGFloat(deck.scroll.value)
+    let scroll = CGFloat(deck.scroll.value)
+    let relative = CGFloat(index) - scroll
     let lift: CGFloat = deck.liftedID == tab.id ? CGFloat(deck.liftOffset.value) : 0
+    let slot = geometry.cardFrame(relative, lift: lift).offsetBy(dx: slide, dy: 0)
+    let slotScale = geometry.pileScale(relative)
+    let tucked = tuck.map { tuck in
+      DeckPull.tuck(behind: geometry.cardFrame(CGFloat(tuck.behindIndex) - scroll).offsetBy(dx: slide, dy: 0), slot: slot, slotScale: slotScale, reveal: tuck.reveal)
+    }
+    let scale = tucked?.scale ?? slotScale
+    let frame = tucked.map { CGRect(x: $0.center.x - geometry.cardWidth * $0.scale / 2, y: $0.center.y - geometry.cardHeight * $0.scale / 2, width: geometry.cardWidth * $0.scale, height: geometry.cardHeight * $0.scale) } ?? slot
     DeckCardView(
       tab: tab,
       placement: DeckCardPlacement(
-        frame: geometry.cardFrame(relative, lift: lift).offsetBy(dx: slide, dy: 0),
-        scale: geometry.pileScale(relative),
-        header: geometry.header(relative, isLast: isLast),
-        headerOpacity: DeckHeaderLayout.liftFade(lift) * headerFade,
+        frame: frame,
+        scale: scale,
+        header: geometry.header(relative, isLast: isLast).shifted(by: frame.minX - slot.minX),
+        headerOpacity: DeckHeaderLayout.liftFade(lift) * headerFade * (tuck.map { min(max($0.reveal, 0), 1) } ?? 1),
         zIndex: Double(index)
       ),
       size: CGSize(width: geometry.cardWidth, height: geometry.cardHeight),

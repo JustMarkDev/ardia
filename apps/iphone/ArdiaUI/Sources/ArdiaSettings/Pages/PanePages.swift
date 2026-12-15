@@ -1,5 +1,6 @@
 #if os(iOS)
 import ArdiaDesign
+import ArdiaShell
 import SwiftUI
 
 extension SettingsStorage {
@@ -80,6 +81,22 @@ struct TabsPage: View {
         }
         .pickerStyle(.menu)
         .tint(.secondary)
+        Button {
+          actions.open(.archive)
+        } label: {
+          HStack {
+            Text("Archived Tabs")
+              .foregroundStyle(.primary)
+            Spacer()
+            Image(systemName: "chevron.forward")
+              .font(.footnote.weight(.semibold))
+              .foregroundStyle(.tertiary)
+              .accessibilityHidden(true)
+          }
+          .contentShape(.rect)
+        }
+        .tint(.primary)
+        .accessibilityHint(Text("Opens your archived tabs"))
       }
       Section {
         Button(String(localized: "Export Open Tabs")) { actions.run(.exportTabs) }
@@ -116,6 +133,8 @@ struct PictureInPicturePage: View {
 
 struct SearchPage: View {
   let services: any SettingsServices
+  @Environment(AppModel.self) private var model
+  @State private var siteSearchCount = 0
 
   var body: some View {
     Form {
@@ -125,8 +144,25 @@ struct SearchPage: View {
         }
         Toggle(String(localized: "Search Engine Suggestions"), isOn: services.binding(.searchSuggestions))
       }
+      Section {
+        NavigationLink {
+          CustomSiteSearchesPage(core: model.core)
+        } label: {
+          LabeledContent(SiteSearchCopy.title, value: SiteSearchCopy.summary(siteSearchCount))
+        }
+      } footer: {
+        Text(SiteSearchCopy.footer)
+      }
+    }
+    .onAppear(perform: countSiteSearches)
+    .task {
+      for await event in model.core.events() where SiteSearchList.reloads(on: event) { countSiteSearches() }
     }
     .settingsChrome(SettingsPage.search.title)
+  }
+
+  private func countSiteSearches() {
+    siteSearchCount = model.core.omnibox?.siteSearches().count ?? 0
   }
 }
 

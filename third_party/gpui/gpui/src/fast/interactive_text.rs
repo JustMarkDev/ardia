@@ -36,8 +36,8 @@
 //! within the line.
 
 use crate::{
-    App, Bounds, CursorStyle, EntityId, Hitbox, HitboxBehavior, Pixels, TextLayout, Window,
-    WrapBoundary, WrappedLineLayout, point, size,
+    Bounds, CursorStyle, Hitbox, HitboxBehavior, Pixels, TextLayout, Window, WrapBoundary,
+    WrappedLineLayout, point, size,
 };
 use std::ops::Range;
 
@@ -99,17 +99,6 @@ pub(crate) fn insert_clickable_hitboxes(
 pub(crate) fn set_clickable_cursor(hitboxes: &ClickableHitboxes, window: &mut Window) {
     for hitbox in &hitboxes.0 {
         window.set_cursor_style(CursorStyle::PointingHand, hitbox);
-    }
-}
-
-/// Notifies `view`, which an interactive text is painted in, that the index
-/// under the pointer changed, when the text has a hover listener: what the
-/// listener did with it may change what the view renders. Upstream notifies
-/// it for every interactive text, for its paint to set the hand again; the
-/// hand is set by hitboxes here, and the paint does not depend on the index.
-pub(crate) fn notify_hovered_index(has_hover_listener: bool, view: EntityId, cx: &mut App) {
-    if has_hover_listener {
-        cx.notify(view);
     }
 }
 

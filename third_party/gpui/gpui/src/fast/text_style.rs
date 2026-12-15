@@ -1,22 +1,86 @@
-//! The window's text style stack, which remembers the styles it resolves.
-
-use crate::{TextAlign, TextStyle, TextStyleRefinement, Window};
+use crate::{AbsoluteLength, TextAlign, TextStyle, TextStyleRefinement, Window};
 use refineable::Refineable;
 use std::{cell::RefCell, rc::Rc};
 
-/// The text style refinements pushed while drawing, as `Window` keeps them,
-/// and the text styles they resolve to.
-///
-/// Every text element asks for the text style in effect where it is, which
-/// refines the default style by every refinement on the stack, and gets a
-/// copy of its own. Elements under the same refinements, like the cells of a
-/// table, all ask for the same style, so the style resolved at each depth is
-/// kept until the stack changes there, and handed out as an `Rc`.
+const MAX_FONT_SIZE_CACHE: usize = 16;
+const MAX_FULL_CACHE: usize = 32;
+
+struct TextStyleCache {
+    default_style: Rc<TextStyle>,
+    font_size: Vec<(Rc<TextStyle>, AbsoluteLength, Rc<TextStyle>)>,
+    font_size_cursor: usize,
+    full: Vec<(Rc<TextStyle>, TextStyleRefinement, Rc<TextStyle>)>,
+    full_cursor: usize,
+}
+
+impl Default for TextStyleCache {
+    fn default() -> Self {
+        Self {
+            default_style: Rc::new(TextStyle::default()),
+            font_size: Vec::with_capacity(MAX_FONT_SIZE_CACHE),
+            font_size_cursor: 0,
+            full: Vec::with_capacity(MAX_FULL_CACHE),
+            full_cursor: 0,
+        }
+    }
+}
+
+impl TextStyleCache {
+    fn resolve_font_size(&mut self, parent: &Rc<TextStyle>, size: AbsoluteLength) -> Rc<TextStyle> {
+        for (p, s, resolved) in &self.font_size {
+            if Rc::ptr_eq(p, parent) && *s == size {
+                return resolved.clone();
+            }
+        }
+        let mut next = (**parent).clone();
+        next.font_size = size;
+        let resolved = Rc::new(next);
+        if self.font_size.len() < MAX_FONT_SIZE_CACHE {
+            self.font_size
+                .push((parent.clone(), size, resolved.clone()));
+        } else {
+            self.font_size[self.font_size_cursor] = (parent.clone(), size, resolved.clone());
+            self.font_size_cursor = (self.font_size_cursor + 1) % MAX_FONT_SIZE_CACHE;
+        }
+        resolved
+    }
+
+    fn resolve_full(
+        &mut self,
+        parent: &Rc<TextStyle>,
+        refinement: &TextStyleRefinement,
+    ) -> Rc<TextStyle> {
+        for (p, r, resolved) in &self.full {
+            if Rc::ptr_eq(p, parent) && r == refinement {
+                return resolved.clone();
+            }
+        }
+        let mut next = (**parent).clone();
+        next.refine(refinement);
+        let resolved = Rc::new(next);
+        if self.full.len() < MAX_FULL_CACHE {
+            self.full
+                .push((parent.clone(), refinement.clone(), resolved.clone()));
+        } else {
+            self.full[self.full_cursor] = (parent.clone(), refinement.clone(), resolved.clone());
+            self.full_cursor = (self.full_cursor + 1) % MAX_FULL_CACHE;
+        }
+        resolved
+    }
+}
+
+thread_local! {
+    static TEXT_STYLE_CACHE: RefCell<TextStyleCache> = RefCell::new(TextStyleCache::default());
+}
+
+#[derive(Clone)]
+enum TextStyleEntry {
+    FontSize(AbsoluteLength),
+    Full(TextStyleRefinement),
+}
+
 pub(crate) struct TextStyleStack {
-    refinements: Vec<TextStyleRefinement>,
-    /// `resolved[i]`, when known, is the default text style refined by the
-    /// first `i` refinements. It always holds one more entry than
-    /// `refinements`.
+    refinements: Vec<TextStyleEntry>,
     resolved: RefCell<Vec<Option<Rc<TextStyle>>>>,
 }
 
@@ -46,11 +110,19 @@ impl Clone for TextStyleStack {
 }
 
 impl TextStyleStack {
+    #[inline]
     pub(crate) fn push(&mut self, refinement: TextStyleRefinement) {
-        self.refinements.push(refinement);
+        self.refinements.push(TextStyleEntry::Full(refinement));
         self.resolved.get_mut().push(None);
     }
 
+    #[inline]
+    pub(crate) fn push_font_size(&mut self, font_size: AbsoluteLength) {
+        self.refinements.push(TextStyleEntry::FontSize(font_size));
+        self.resolved.get_mut().push(None);
+    }
+
+    #[inline]
     pub(crate) fn len(&self) -> usize {
         self.refinements.len()
     }
@@ -62,8 +134,7 @@ impl TextStyleStack {
         }
     }
 
-    /// Pops the refinement pushed last, dropping it where it lies rather
-    /// than handing it back: nothing wants it, and it is 200-odd bytes.
+    #[inline]
     pub(crate) fn pop(&mut self) {
         if let Some(depth) = self.refinements.len().checked_sub(1) {
             self.refinements.truncate(depth);
@@ -76,33 +147,36 @@ impl TextStyleStack {
         self.resolved.get_mut().truncate(1);
     }
 
-    /// The default text style refined by every refinement on the stack, as
-    /// [`Window::text_style`] returns it.
     pub(crate) fn resolve(&self) -> Rc<TextStyle> {
         let mut resolved = self.resolved.borrow_mut();
         let depth = self.refinements.len();
         if let Some(style) = &resolved[depth] {
             return style.clone();
         }
-        // `Rc::make_mut` clones the known style straight into the new
-        // style's allocation, where a clone refined and then wrapped would be
-        // copied twice more.
-        let (mut style, from) = match resolved[..depth].iter().rposition(|style| style.is_some()) {
-            Some(known) => (resolved[known].clone().unwrap(), known),
-            None => (Rc::new(TextStyle::default()), 0),
-        };
-        let refined = Rc::make_mut(&mut style);
-        for refinement in &self.refinements[from..] {
-            refined.refine(refinement);
-        }
-        resolved[depth] = Some(style.clone());
-        style
+        TEXT_STYLE_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let (mut style, from) =
+                match resolved[..depth].iter().rposition(|style| style.is_some()) {
+                    Some(known) => (resolved[known].clone().unwrap(), known),
+                    None => {
+                        let base = cache.default_style.clone();
+                        resolved[0] = Some(base.clone());
+                        (base, 0)
+                    }
+                };
+            for (offset, entry) in self.refinements[from..].iter().enumerate() {
+                style = match entry {
+                    TextStyleEntry::FontSize(size) => cache.resolve_font_size(&style, *size),
+                    TextStyleEntry::Full(refinement) => cache.resolve_full(&style, refinement),
+                };
+                resolved[from + offset + 1] = Some(style.clone());
+            }
+            style
+        })
     }
 }
 
 impl TextStyleStack {
-    /// The `text_align` of [`Self::resolve`]'s style, without resolving the
-    /// rest of it: the refinement pushed last that sets it decides it.
     pub(crate) fn text_align(&self) -> TextAlign {
         let depth = self.refinements.len();
         if let Some(style) = &self.resolved.borrow()[depth] {
@@ -111,27 +185,23 @@ impl TextStyleStack {
         self.refinements
             .iter()
             .rev()
-            .find_map(|refinement| refinement.text_align)
-            // As `TextStyle::default()` has it.
+            .find_map(|entry| match entry {
+                TextStyleEntry::FontSize(_) => None,
+                TextStyleEntry::Full(refinement) => refinement.text_align,
+            })
             .unwrap_or_default()
     }
 }
 
-/// The text style in effect, as [`Window::text_style`] returns it, without
-/// copying it.
 #[inline]
 pub(crate) fn text_style(window: &Window) -> Rc<TextStyle> {
     window.text_style_stack.resolve()
 }
 
-/// What painting a text element reads of the text style in effect.
 pub(crate) struct TextPaintStyle {
     pub(crate) text_align: TextAlign,
 }
 
-/// The part of the text style in effect that painting text reads. Resolving
-/// the whole style for it, once for every text element painted, cost more
-/// than painting a short one.
 #[inline]
 pub(crate) fn text_paint_style(window: &Window) -> TextPaintStyle {
     TextPaintStyle {

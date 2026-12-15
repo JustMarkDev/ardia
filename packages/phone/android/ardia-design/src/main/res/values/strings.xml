@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="ardia_new_tab">New Tab</string>
+    <string name="ardia_busy">Loading</string>
     <string name="ardia_loading_page">Loading %1$s</string>
     <string name="ardia_your_mac">Your Mac</string>
     <string name="ardia_step_done">Step %1$d, done</string>

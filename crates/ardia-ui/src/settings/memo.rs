@@ -131,6 +131,9 @@ impl<T> Listed<T> {
 
 #[derive(Default)]
 pub(crate) struct FrameCache {
+    pub(crate) manager_plugins: OnceCell<Vec<super::extras::ManagerPlugin>>,
+    pub(crate) sharing: Memo<ardia_state::ProfileId, Vec<ardia_state::ProfileId>>,
+    pub(crate) hide_tabs: OnceCell<Option<super::panes::ShortcutEntry>>,
     pub(crate) blocker: OnceCell<Option<crate::site::model::ContentBlockerView>>,
 }
 
@@ -147,6 +150,10 @@ type ShortcutRows = Vec<crate::settings::panes::ResolvedShortcut>;
 #[derive(Default)]
 pub(crate) struct Memos {
     pub(crate) frame: FrameCache,
+    pub(crate) profile_stats: Memo<(u64, ardia_state::ProfileId), String>,
+    pub(crate) addresses: ValueMemo<Option<Vec<super::data::SavedAddress>>>,
+    pub(crate) cards: ValueMemo<Option<Vec<super::data::SavedCard>>>,
+    pub(crate) site: ValueMemo<Option<Vec<super::data::SiteSetting>>>,
     pub(crate) passwords: ValueMemo<PasswordRows>,
     pub(crate) passwords_shown: Memo<(Same<PasswordRows>, String), Listed<usize>>,
     pub(crate) never_saved: ValueMemo<Listed<String>>,
@@ -156,6 +163,10 @@ pub(crate) struct Memos {
     pub(crate) password_keepers: ValueMemo<Vec<String>>,
     pub(crate) hidden: ValueMemo<Listed<crate::settings::general_subpages::HiddenHost>>,
     pub(crate) whats_sent: Memo<(), Listed<crate::settings::general_subpages::SentPiece>>,
+    pub(crate) shortcut_map: Memo<
+        (SameArc<Settings>, SameArc<Vec<ardia_state::ProfileId>>),
+        ardia_state::shortcuts::ShortcutMap,
+    >,
     pub(crate) shortcuts: Memo<ShortcutInputs, ShortcutRows>,
     pub(crate) shortcuts_shown: Memo<
         (
@@ -205,6 +216,7 @@ pub(crate) fn grouped_list<T>(
     mut row: impl FnMut(usize) -> AnyElement,
 ) -> AnyElement {
     let list = virtual_list(key, scroll)
+        .notify_owner()
         .items_with(listed.revision, listed.items.len(), |ix| {
             listed.items[ix].clone()
         })

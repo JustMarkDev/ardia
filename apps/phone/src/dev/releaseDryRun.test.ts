@@ -47,13 +47,13 @@ test("TestFlight dry runs and uploads build one pinned version, and the desktop 
   const pin = read("../../../iphone/Config/release-version");
   assert.match(pin, /^\d+\.\d+\.\d+\n$/, "one committed pin");
   assert.doesNotMatch(workflow, /TESTFLIGHT_VERSION/, "the workflow keeps no copy of the pin");
-  const pinStep = workflow.match(/- if: inputs\.mode != 'device'\n\s+name: Use the pinned iPhone version\n[\s\S]*?>> "\$GITHUB_ENV"\n/)?.[0] ?? "";
-  assert.ok(pinStep.length > 0, "USB builds skip the pin");
+  const pinStep = workflow.match(/- name: Use the pinned iPhone version\n[\s\S]*?(?=\n      - )/)?.[0] ?? "";
+  assert.ok(pinStep.length > 0, "the workflow resolves the pinned iPhone version");
   const releaseJob = workflow.indexOf("\n  release:\n");
   assert.ok(workflow.indexOf(pinStep) > workflow.indexOf("actions/setup-node", releaseJob), "the pin is read once Node is set up");
   assert.match(pinStep, /pinned="\$\(node apps\/iphone\/scripts\/asc\.mjs version\)"/, "it reads the pin with asc.mjs's one parser");
-  assert.match(pinStep, /if \[ -n "\$RELEASE_VERSION" \] && \[ "\$RELEASE_VERSION" != "\$pinned" \]; then[\s\S]*?exit 1/, "any other version is refused");
-  assert.match(pinStep, /echo "RELEASE_VERSION=\$pinned" >> "\$GITHUB_ENV"/, "the archive gets the pin");
+  assert.match(pinStep, /if \[ "\$MODE" = device \]; then\n\s+\[ -n "\$RELEASE_VERSION" \] \|\| echo "RELEASE_VERSION=\$pinned" >> "\$GITHUB_ENV"/, "device builds default to the pin while allowing an override");
+  assert.match(pinStep, /if \[ -n "\$RELEASE_VERSION" \] && \[ "\$RELEASE_VERSION" != "\$pinned" \]; then[\s\S]*?exit 1\n\s+fi\n\s+echo "RELEASE_VERSION=\$pinned" >> "\$GITHUB_ENV"/, "any other non-device version is refused and the archive gets the pin");
   assert.match(script, /if \[ "\$upload" = 1 \]; then\n  pinned="\$\(node "\$asc" version\)"[\s\S]*?\[ "\$release_version" = "\$pinned" \] \|\| die[\s\S]*?\[ "\$build" -ge "\$firstBuild" \] \|\| die/, "release-ios uploads only the pin, from the first iPhone-only build on");
   assert.match(workflow, /if: inputs\.mode == 'upload' && inputs\.public_testers\n\s+run: \|\n\s+echo "::error::/, "an upload with public testers is still refused");
   const release = read("../../../../.github/workflows/release.yml");

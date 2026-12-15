@@ -13,6 +13,8 @@ nonisolated public enum SettingsKey: String, CaseIterable, Sendable {
   case nightShade = "browsing.nightShade"
   case swipeNavigation = "browsing.swipeNavigation"
   case appLinks = "browsing.appLinks"
+  case pageBorder = "browsing.pageBorder"
+  case pageCornerRadius = "browsing.pageCornerRadius"
   case searchSuggestions = "browsing.searchSuggestions"
   case searchEngine = "browsing.searchEngine"
   case collapseBottomBar = "settings.collapseBottomBar"
@@ -43,6 +45,8 @@ nonisolated public enum SettingsKey: String, CaseIterable, Sendable {
     case .nightShade: .text(NightShadeMode.disabled.rawValue)
     case .swipeNavigation: .text(SwipeNavigation.screenEdges.rawValue)
     case .appLinks: .text(AppLinks.app.rawValue)
+    case .pageBorder: .bool(true)
+    case .pageCornerRadius: .number(16)
     case .searchSuggestions: .bool(true)
     case .searchEngine: .text("google")
     case .collapseBottomBar: .bool(true)

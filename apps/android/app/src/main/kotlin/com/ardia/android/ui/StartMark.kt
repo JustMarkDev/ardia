@@ -12,7 +12,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -50,6 +49,7 @@ import com.ardia.design.ArdiaSpring
 import com.ardia.design.SwiftEasing
 import kotlinx.coroutines.launch
 import kotlin.math.tanh
+import com.ardia.design.Corners
 
 private val settleSpring = ArdiaSpring(response = 0.55f, dampingFraction = 0.5f)
 private val liftSpring = ArdiaSpring(response = 0.18f, dampingFraction = 1f)
@@ -124,7 +124,7 @@ fun StartMark(incognito: Boolean, ink: Color, reduceMotion: Boolean, enabled: Bo
 
 @Composable
 private fun StartAppIcon(side: Dp) {
-    val shape = RoundedCornerShape(side * StartLayout.LOGO_CORNER)
+    val shape = Corners.of(side * StartLayout.LOGO_CORNER)
     Image(
         painter = painterResource(R.drawable.start_app_icon),
         contentDescription = null,

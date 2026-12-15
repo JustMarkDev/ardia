@@ -81,9 +81,20 @@
 +      base::StartsWith(source_partition->GetConfig().partition_domain(),
 +                       "ardia-container-")) {
 +    initial_site_instance_for_new_contents =
-+        content::SiteInstance::CreateForFixedStoragePartition(
-+            params.browser->GetProfile(), url, source_partition->GetConfig());
++        tab_util::GetSiteInstanceForNewTab(params.browser->GetProfile(), url,
++                                           source_partition->GetConfig());
 +  }
  
    WebContents::CreateParams create_params(
        params.browser->GetProfile(), initial_site_instance_for_new_contents);
+--- a/content/browser/browsing_instance.cc
++++ b/content/browser/browsing_instance.cc
+@@ -79,7 +79,7 @@
+   // `instance` is for a guest, we should always set the site to ensure that it
+   // carries guest information contained within SiteInfo.
+   if (SiteInstanceImpl::ShouldAssignSiteForUrlInfo(url_info) ||
+-      isolation_context_.is_guest()) {
++      isolation_context_.is_guest() || is_fixed_storage_partition_) {
+     if (base::FeatureList::IsEnabled(features::kPrecomputeSiteInfo)) {
+       instance->SetSiteInfoAndOriginalUrl(site_info, url_info.url);
+     } else {

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -35,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import com.ardia.android.theme.MaterialType
 import com.ardia.android.ui.Symbol
 import com.ardia.design.ArdiaSymbols
+import com.ardia.design.Corners
 import com.ardia.research.EarListening
 import com.ardia.research.ListeningOutput
 import com.ardia.talk.TalkToMe
@@ -68,7 +68,7 @@ fun ListenBar(session: BrowseForMe, talk: TalkToMe, modifier: Modifier = Modifie
     val output = (state as? EarListening.State.Playing)?.output ?: (state as? EarListening.State.Paused)?.output
     val aloud = state == EarListening.State.Playing(ListeningOutput.Speaker)
     val fraction by animateFloatAsState(bar.fraction.toFloat().coerceIn(0f, 1f), tween(250, easing = LinearEasing), label = "listened")
-    val shape = RoundedCornerShape(28.dp)
+    val shape = Corners.panel
     Box(modifier.fillMaxWidth().widthIn(max = 680.dp).clip(shape).background(scheme.surfaceContainerHigh, shape)) {
         Box(Modifier.matchParentSize()) {
             Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(scheme.primary.copy(alpha = 0.18f)))

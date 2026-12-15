@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -42,6 +41,7 @@ import com.ardia.android.ui.Bar
 import com.ardia.android.ui.BarIconButton
 import com.ardia.android.ui.Symbol
 import com.ardia.design.ArdiaSymbols
+import com.ardia.design.Corners
 
 fun copyText(context: Context, label: String, text: String) {
     val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
@@ -67,8 +67,8 @@ fun SummaryCard(session: PageSummary, onClose: () -> Unit, modifier: Modifier = 
             Modifier
                 .widthIn(max = 560.dp)
                 .fillMaxWidth()
-                .shadow(8.dp, RoundedCornerShape(28.dp))
-                .clip(RoundedCornerShape(28.dp))
+                .shadow(8.dp, Corners.panel)
+                .clip(Corners.panel)
                 .background(scheme.surfaceContainerHigh)
                 .semantics { paneTitle = "Page Summary" }
                 .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 12.dp),

@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +43,7 @@ import com.ardia.android.ui.BarIconButton
 import com.ardia.android.ui.Monogram
 import com.ardia.android.ui.Symbol
 import com.ardia.design.ArdiaSymbols
+import com.ardia.design.Corners
 import com.ardia.research.ResearchAnswer
 
 @Composable
@@ -168,7 +168,7 @@ private fun Sources(session: BrowseForMe, reading: Reading) {
             val highlighted = number != null && number in cited
             Row(
                 Modifier
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(Corners.field)
                     .background(if (highlighted) scheme.secondaryContainer else scheme.surfaceContainerHigh)
                     .clickable(enabled = number != null) { reading.openCited(session, url) }
                     .heightIn(min = 36.dp)

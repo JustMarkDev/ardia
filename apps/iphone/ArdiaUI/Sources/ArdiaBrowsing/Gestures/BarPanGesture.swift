@@ -4,7 +4,7 @@ import UIKit
 
 enum BarPanEvent {
   case touched
-  case began(BarGestureKind)
+  case began(BarGestureKind, slop: CGSize)
   case changed(translation: CGSize, velocity: CGSize)
   case ended(translation: CGSize, velocity: CGSize)
   case cancelled
@@ -65,7 +65,7 @@ struct BarPanGesture: UIGestureRecognizerRepresentable {
     case .began:
       recognizer.didRecognize = true
       coordinator.slop = raw
-      onEvent(.began(coordinator.kind))
+      onEvent(.began(coordinator.kind, slop: CGSize(width: raw.x, height: raw.y)))
       onEvent(.changed(translation: .zero, velocity: velocity))
     case .changed:
       onEvent(.changed(translation: travel(raw, slop: coordinator.slop), velocity: velocity))

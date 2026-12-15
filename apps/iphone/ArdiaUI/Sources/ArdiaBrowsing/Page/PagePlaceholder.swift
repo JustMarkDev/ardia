@@ -52,7 +52,7 @@ struct PagePlaceholder: View {
     let dark = themed.map { PageTone.luminance(red: $0.red, green: $0.green, blue: $0.blue) <= 0.55 }
     let ink: Color? = dark.map { $0 ? .white.opacity(0.92) : .black.opacity(0.85) }
     let hostInk: Color? = dark.map { $0 ? .white.opacity(0.6) : .black.opacity(0.55) }
-    return VStack(spacing: 12) {
+    return VStack(spacing: Spacing.small) {
       Favicon(image: nil, pageURL: page.url?.absoluteString, size: FaviconSize.placeholder)
         .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
       if !page.title.isEmpty, page.title != page.barHost {
@@ -67,7 +67,7 @@ struct PagePlaceholder: View {
         .lineLimit(1)
         .foregroundStyle(hostInk ?? .secondary)
     }
-    .padding(.horizontal, 32)
+    .padding(.horizontal, Spacing.section)
   }
 }
 #endif

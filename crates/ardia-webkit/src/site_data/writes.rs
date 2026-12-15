@@ -2,6 +2,30 @@ use super::*;
 
 pub type MutationSubmitted = Rc<dyn Fn()>;
 
+pub fn write_script(change: &StorageChange) -> String {
+    let set = serde_json::to_string(&change.set).unwrap_or_else(|_| "[]".into());
+    let remove = serde_json::to_string(&change.remove).unwrap_or_else(|_| "[]".into());
+    let remove_if = serde_json::to_string(&change.remove_if).unwrap_or_else(|_| "[]".into());
+    format!(
+        r#"const set = JSON.parse({});
+const remove = JSON.parse({});
+const removeIf = JSON.parse({});
+let count = 0;
+for (const [key, value] of set) {{
+  try {{ localStorage.setItem(key, value); count++; }} catch {{}}
+}}
+for (const key of remove) {{ localStorage.removeItem(key); count++; }}
+for (const [key, expected] of removeIf) {{
+  if (localStorage.getItem(key) === expected) localStorage.removeItem(key);
+  count++;
+}}
+return JSON.stringify(count);"#,
+        serde_json::Value::String(set),
+        serde_json::Value::String(remove),
+        serde_json::Value::String(remove_if),
+    )
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WebKitWritten {
     pub landed_cookies: Option<Base>,
@@ -52,7 +76,7 @@ pub async fn write_webkit_storage<F: Future<Output = u64>>(
         if !still() {
             break;
         }
-        let wanted = (change.set.len() + change.remove.len()) as u64;
+        let wanted = (change.set.len() + change.remove.len() + change.remove_if.len()) as u64;
         if wanted == 0 {
             continue;
         }

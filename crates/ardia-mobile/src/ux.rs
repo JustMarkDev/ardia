@@ -1,7 +1,6 @@
 pub use ardia_mobile_ux::{
-    BarFoldInput, BarFoldPolicy, BarGestureKind, BarPresentation, BarSurfaceState, DeckPullSample,
-    PagerConfig, PagerLanding, PagerSample, ScrollDirection, ScrollOfferInput, ScrollOfferResult,
-    ScrollTrackerState,
+    BarFoldInput, BarFoldPolicy, BarGestureKind, BarPresentation, BarSurfaceState, PagerConfig,
+    PagerLanding, ScrollDirection, ScrollOfferInput, ScrollOfferResult, ScrollTrackerState,
 };
 
 #[uniffi::remote(Enum)]
@@ -86,28 +85,11 @@ pub struct PagerConfig {
 }
 
 #[uniffi::remote(Record)]
-pub struct PagerSample {
-    pub offset: f64,
-    pub nearest: i32,
-    pub visible_low: i32,
-    pub visible_high: i32,
-    pub is_armed: bool,
-}
-
-#[uniffi::remote(Record)]
 pub struct PagerLanding {
     pub steps: i32,
     pub rebased_offset: f64,
     pub before: i32,
     pub after: i32,
-}
-
-#[uniffi::remote(Record)]
-pub struct DeckPullSample {
-    pub shrink: f64,
-    pub progress: f64,
-    pub rise: f64,
-    pub is_armed: bool,
 }
 
 #[uniffi::export]
@@ -211,18 +193,6 @@ pub fn pager_drag(
 
 #[uniffi::export]
 #[must_use]
-pub fn pager_sample(
-    offset: f64,
-    stride: f64,
-    before: i32,
-    after: i32,
-    active: bool,
-) -> PagerSample {
-    ardia_mobile_ux::pager_sample(offset, stride, before, after, active)
-}
-
-#[uniffi::export]
-#[must_use]
 pub fn pager_end(
     offset: f64,
     velocity: f64,
@@ -232,28 +202,4 @@ pub fn pager_end(
     config: PagerConfig,
 ) -> PagerLanding {
     ardia_mobile_ux::pager_end(offset, velocity, stride, before, after, config)
-}
-
-#[uniffi::export]
-#[must_use]
-pub fn deck_pull_update(travel: f64, pull: f64, reach: f64, was_armed: bool) -> DeckPullSample {
-    ardia_mobile_ux::deck_pull_update(travel, pull, reach, was_armed)
-}
-
-#[uniffi::export]
-#[must_use]
-pub fn deck_pull_lands(travel: f64, velocity_y: f64, was_armed: bool) -> bool {
-    ardia_mobile_ux::deck_pull_lands(travel, velocity_y, was_armed)
-}
-
-#[uniffi::export]
-#[must_use]
-pub fn deck_pull_travel_for_shrink(shrink: f64, pull: f64) -> f64 {
-    ardia_mobile_ux::deck_pull_travel_for_shrink(shrink, pull)
-}
-
-#[uniffi::export]
-#[must_use]
-pub fn deck_pull_speed(velocity_y: f64, pull: f64) -> f64 {
-    ardia_mobile_ux::deck_pull_speed(velocity_y, pull)
 }

@@ -12,7 +12,6 @@ struct LibraryView: View {
   @State private var hasFiles = false
   @State private var width: CGFloat = 0
 
-  @Environment(AppModel.self) private var app
   @Environment(LibraryStore.self) private var store
   @Environment(\.dismiss) private var dismiss
 
@@ -27,6 +26,7 @@ struct LibraryView: View {
         switch section {
         case .history: HistoryList()
         case .bookmarks: BookmarksList(parent: nil, title: nil)
+        case .readingList: ReadingListView()
         case .downloads: DownloadsList(version: downloadsVersion)
         }
       }
@@ -41,17 +41,10 @@ struct LibraryView: View {
             LibrarySwitcher(section: $section, budget: CGFloat(LibrarySwitcherFit.toolbarBudget(windowWidth: Double(width))))
           }
         }
-        ToolbarItem(placement: .primaryAction) {
-          Menu {
-            if section == .downloads {
-              Button("Delete All…", systemImage: "trash", role: .destructive) { confirmingDeleteDownloads = true }
-                .disabled(!hasFiles)
-            }
-            Button("Clear Browsing Data", systemImage: "trash.circle") {
-              app.send(.present(.settings(page: "clearData")))
-            }
-          } label: {
-            Label("More", systemImage: "ellipsis")
+        if section == .downloads {
+          ToolbarItem(placement: .primaryAction) {
+            Button("Delete All", systemImage: "trash", role: .destructive) { confirmingDeleteDownloads = true }
+              .disabled(!hasFiles)
           }
         }
         ToolbarItem(placement: .confirmationAction) {
@@ -89,6 +82,7 @@ extension LibrarySection {
     switch self {
     case .history: String(localized: "History")
     case .bookmarks: String(localized: "Bookmarks")
+    case .readingList: String(localized: "Reading List")
     case .downloads: String(localized: "Downloads")
     }
   }
@@ -97,6 +91,7 @@ extension LibrarySection {
     switch self {
     case .history: "clock"
     case .bookmarks: "book"
+    case .readingList: "eyeglasses"
     case .downloads: "arrow.down.circle"
     }
   }

@@ -26,6 +26,7 @@ use crate::metal_renderer::{InstanceBufferPool, MetalRenderer};
 
 const TILE: u32 = 512;
 
+#[allow(clippy::chunks_exact_to_as_chunks)]
 #[path = "../../../../gpui/src/fast/rounded_clip_fixtures.rs"]
 mod rounded_clip_tests;
 
@@ -120,6 +121,131 @@ fn rounded_overflow_mask_cost(cx: &mut gpui::TestAppContext) {
                 Vec::new()
             });
         }
+    }
+}
+
+#[test]
+fn interleaved_glyphs_and_quads_match_general_batch_order() {
+    let Some(mut harness) = Harness::new() else {
+        return;
+    };
+    let mut scene = Scene::default();
+    let tile = glyph_tile(&harness, 4);
+    let extent = device_size(36, 16);
+    scene.insert_primitive(quad(sp(0., 0., 36., 16.), rgba(0x0000ffff).into()));
+    for x in [0., 10., 20.] {
+        let bounds = sp(x, 0., 16., 16.);
+        scene.insert_primitive(MonochromeSprite {
+            order: 0,
+            animation: Default::default(),
+            tile,
+            bounds,
+            content_mask: no_mask(),
+            color: rgba(0xffffffff).into(),
+            transformation: TransformationMatrix::unit(),
+        });
+        scene.insert_primitive(quad(bounds, rgba(0xff000080).into()));
+    }
+    scene.insert_primitive(quad(sp(11., 0., 3., 16.), rgba(0x00ff00ff).into()));
+    scene.finish();
+    let merged = harness.render(&scene, extent);
+    assert_eq!(pixel(&merged, 36, 12, 6), [0, 255, 0, 255]);
+    assert!(pixel(&merged, 36, 5, 0)[1] > 0);
+    scene.underlines.push(Underline {
+        order: u32::MAX - 1,
+        pad: 0,
+        bounds: sp(0., 16., 36., 1.),
+        content_mask: no_mask(),
+        color: rgba(0xffffffff).into(),
+        thickness: ScaledPixels(1.),
+        wavy: false.into(),
+    });
+    assert_same_pixels(&merged, &harness.render(&scene, extent), 36);
+}
+
+#[test]
+fn mixed_primitives_share_one_draw_until_the_ninth_color_texture() {
+    let Some(mut harness) = Harness::new() else {
+        return;
+    };
+    for (images, expected_draws) in [(8, 1), (10, 2)] {
+        let mut scene = Scene::default();
+        let bounds = sp(0., 0., 120., 16.);
+        let glyph = glyph_tile(&harness, 3);
+        scene.insert_primitive(Shadow {
+            order: 0,
+            blur_radius: ScaledPixels(1.),
+            bounds,
+            shape_bounds: bounds,
+            content_mask: no_mask(),
+            corner_radii: Default::default(),
+            shape_corner_radii: Default::default(),
+            color: rgba(0x00000080).into(),
+            inset: false.into(),
+            knockout: 0,
+        });
+        scene.insert_primitive(quad(bounds, rgba(0x0000ffff).into()));
+        for index in 0..images {
+            let x = (index * 10) as f32;
+            let bounds = sp(x, 0., 10., 16.);
+            scene.insert_primitive(MonochromeSprite {
+                order: 0,
+                animation: Default::default(),
+                tile: glyph,
+                bounds,
+                content_mask: no_mask(),
+                color: rgba(0xffffffff).into(),
+                transformation: TransformationMatrix::unit(),
+            });
+            scene.insert_primitive(quad(bounds, rgba(0x00ff0080).into()));
+            let key = AtlasKey::Image(RenderImageParams {
+                image_id: ImageId(1000 + index),
+                frame_index: 0,
+                half_float: false,
+            });
+            let tile = harness
+                .renderer
+                .sprite_atlas()
+                .get_or_insert_with(key, &mut || {
+                    Ok(Some((
+                        device_size(257, 2),
+                        Cow::Owned([0, 12, 20 * index as u8, 255].repeat(514)),
+                    )))
+                })
+                .unwrap()
+                .unwrap();
+            scene.insert_primitive(PolychromeSprite {
+                order: 0,
+                pad: 0,
+                tile,
+                bounds,
+                content_mask: no_mask(),
+                grayscale: false.into(),
+                opacity: 1.,
+                corner_radii: Default::default(),
+            });
+            scene.insert_primitive(Underline {
+                order: 0,
+                pad: 0,
+                bounds: sp(x, 0., 10., 2.),
+                content_mask: no_mask(),
+                color: rgba(0xff8800ff).into(),
+                thickness: ScaledPixels(2.),
+                wavy: false.into(),
+            });
+        }
+        scene.finish();
+        crate::metal_renderer::UBER_DRAWS.set(0);
+        let pixels = harness.render(&scene, device_size(120, 16));
+        assert_eq!(crate::metal_renderer::UBER_DRAWS.get(), expected_draws);
+        for index in 0..images {
+            assert_eq!(
+                pixel(&pixels, 120, index * 10 + 5, 8),
+                [20 * index as u8, 12, 0, 255]
+            );
+            assert_eq!(pixel(&pixels, 120, index * 10 + 5, 1), [255, 136, 0, 255]);
+        }
+        assert_eq!(pixel(&pixels, 120, 110, 8), [0, 0, 255, 255]);
     }
 }
 

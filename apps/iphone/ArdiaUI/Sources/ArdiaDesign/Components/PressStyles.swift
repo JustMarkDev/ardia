@@ -36,7 +36,7 @@ public struct ArdiaPressStyle: ButtonStyle {
   }
 
   public func makeBody(configuration: Configuration) -> some View {
-    configuration.label.pressEffect(kind, isPressed: configuration.isPressed, highlighted: highlighted)
+    configuration.label.loadingLabel().pressEffect(kind, isPressed: configuration.isPressed, highlighted: highlighted)
   }
 }
 

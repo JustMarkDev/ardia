@@ -1,0 +1,633 @@
+{
+  "linuxApiVersion": 2,
+  "windowsApiVersion": 2,
+  "linux": {
+    "engine.allowDesktopCapture": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Desktop capture source approval is not wired in LinuxAppHost::DispatchEngineOp"
+    },
+    "engine.askBeforeTerminating": {
+      "status": "macOS-only",
+      "reason": "macOS NSApplicationDelegate::applicationShouldTerminate hook; desktop hosts run quit confirmation via app.quit"
+    },
+    "engine.beginTracing": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Engine tracing start op is not wired in LinuxAppHost::DispatchEngineOp"
+    },
+    "engine.closeCastDialog": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Cast dialog dismissal op is not wired in LinuxAppHost::DispatchEngineOp"
+    },
+    "engine.closeNativeDisplaySource": {
+      "status": "macOS-only",
+      "reason": "macOS ScreenCaptureKit native display picker stream teardown"
+    },
+    "engine.desktopCaptureAudio": {
+      "status": "macOS-only",
+      "reason": "macOS ScreenCaptureKit system audio capture capability query"
+    },
+    "engine.deviceChooserAction": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "WebUSB/Bluetooth/HID device chooser action op is not wired in LinuxAppHost::DispatchEngineOp"
+    },
+    "engine.endTracing": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Engine tracing stop op is not wired in LinuxAppHost::DispatchEngineOp"
+    },
+    "engine.holdTabsForCli": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "CLI tab sleep hold op is not wired in LinuxAppHost::DispatchEngineOp"
+    },
+    "engine.isTracing": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Engine tracing state query is not wired in LinuxAppHost::DispatchEngineOp"
+    },
+    "engine.nativeDisplayPicker": {
+      "status": "macOS-only",
+      "reason": "macOS ScreenCaptureKit SCContentSharingPicker availability query"
+    },
+    "engine.pagesPickDisplayMedia": {
+      "status": "macOS-only",
+      "reason": "macOS ScreenCaptureKit display media picker policy query"
+    },
+    "engine.pictureInPictureCloses": {
+      "status": "tracked",
+      "issue": 8567,
+      "reason": "Picture-in-Picture close counter query is not wired in LinuxAppHost::DispatchEngineOp"
+    },
+    "engine.reservedShortcutsChanged": {
+      "status": "tracked",
+      "issue": 6739,
+      "reason": "Reserved keyboard shortcut notification op is not wired in LinuxAppHost::DispatchEngineOp"
+    },
+    "engine.resolveCloseWithDownloads": {
+      "status": "tracked",
+      "issue": 6739,
+      "reason": "Close-with-active-downloads confirmation op is not wired in LinuxAppHost::DispatchEngineOp"
+    },
+    "engine.resolveExternalApp": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "External app launch prompt resolution op is not wired in LinuxAppHost::DispatchEngineOp"
+    },
+    "engine.resolvePermission": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Site permission prompt resolution op is not wired in LinuxAppHost::DispatchEngineOp"
+    },
+    "engine.selectDevice": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Device chooser selection op is not wired in LinuxAppHost::DispatchEngineOp"
+    },
+    "engine.setPageScript": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Dynamic page script update op is not wired in LinuxAppHost::DispatchEngineOp"
+    },
+    "engine.setPagesPickDisplayMedia": {
+      "status": "macOS-only",
+      "reason": "macOS ScreenCaptureKit display media picker policy setter"
+    },
+    "engine.setVideoUpscaling": {
+      "status": "macOS-only",
+      "reason": "macOS MetalFX video upscaling toggle"
+    },
+    "engine.setVideoUpscalingTestConditions": {
+      "status": "macOS-only",
+      "reason": "macOS MetalFX video upscaling test hook"
+    },
+    "engine.startCasting": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Media Router start casting op is not wired in LinuxAppHost::DispatchEngineOp"
+    },
+    "engine.stopCasting": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Media Router stop casting op is not wired in LinuxAppHost::DispatchEngineOp"
+    },
+    "engine.terminateCastRoute": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Media Router terminate cast route op is not wired in LinuxAppHost::DispatchEngineOp"
+    },
+    "engine.testChooserEvents": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Test chooser event log query is not wired in LinuxAppHost::DispatchEngineOp"
+    },
+    "engine.testExternalLaunches": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Test external launch log query is not wired in LinuxAppHost::DispatchEngineOp"
+    },
+    "engine.videoUpscalingState": {
+      "status": "macOS-only",
+      "reason": "macOS MetalFX video upscaling state query"
+    },
+    "profile.delete": {
+      "status": "tracked",
+      "issue": 6645,
+      "reason": "Profile deletion op is not wired in DispatchDesktopProfileOp"
+    },
+    "profile.holdNavigationsUntilRulesetsOf": {
+      "status": "tracked",
+      "issue": 6645,
+      "reason": "DeclarativeNetRequest startup navigation hold op is not wired in DispatchDesktopProfileOp"
+    },
+    "profile.releaseNavigationHold": {
+      "status": "tracked",
+      "issue": 6645,
+      "reason": "Navigation hold release op is not wired in DispatchDesktopProfileOp"
+    },
+    "profile.releaseNavigationHoldReady": {
+      "status": "tracked",
+      "issue": 6645,
+      "reason": "Navigation hold ready release op is not wired in DispatchDesktopProfileOp"
+    },
+    "profile.sleepIdleProfile": {
+      "status": "tracked",
+      "issue": 6645,
+      "reason": "Idle profile sleep op is not wired in DispatchDesktopProfileOp"
+    },
+    "profile.unloadIdleProfile": {
+      "status": "tracked",
+      "issue": 6645,
+      "reason": "Idle profile unload op is not wired in DispatchDesktopProfileOp"
+    },
+    "profile.watchCastRoutes": {
+      "status": "tracked",
+      "issue": 6645,
+      "reason": "Media Router cast route observer op is not wired in DispatchDesktopProfileOp"
+    },
+    "tab.askBeforeLeaving": {
+      "status": "tracked",
+      "issue": 6739,
+      "reason": "beforeunload confirmation op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.autofillPrompt": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Autofill prompt query op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.callFrame": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Subframe page-script message op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.callPage": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Main-frame page-script message op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.coverPage": {
+      "status": "macOS-only",
+      "reason": "macOS NSView ACPageCover transition snapshot overlay"
+    },
+    "tab.deliverHeldPageMessages": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Deferred page message flush op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.devToolsLayout": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Docked DevTools split layout query op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.executeJavaScriptInFrame": {
+      "status": "tracked",
+      "issue": 9795,
+      "reason": "Frame-targeted executeJavaScript falls through to tab.op executeJavaScript which is not wired in DispatchDesktopTabOp"
+    },
+    "tab.grantUserActivation": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Frame user-activation grant op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.noteInShownSlot": {
+      "status": "macOS-only",
+      "reason": "macOS ArdiaCoreTab hosted NSView slot visibility hint"
+    },
+    "tab.openPopupWindow": {
+      "status": "macOS-only",
+      "reason": "macOS ABPopupWindow AppKit popup sheet host"
+    },
+    "tab.passwordPrompt": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Password prompt query op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.resolveAutofillPrompt": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Autofill prompt resolution op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.resolvePasswordPrompt": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Password prompt resolution op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.resolveUnresponsive": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Unresponsive renderer wait/kill handler is not wired in LinuxAppHost::DispatchTabCall or DispatchDesktopTabCall"
+    },
+    "tab.setContentsBackgroundColor": {
+      "status": "macOS-only",
+      "reason": "macOS AppKit NSView WebContents background color override"
+    },
+    "tab.setPageColor": {
+      "status": "macOS-only",
+      "reason": "macOS AppKit backdrop tint on ArdiaCoreTab page container"
+    },
+    "tab.setTemporary": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Temporary tab marker op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.setTemporarySource": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Temporary tab opener association op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.shareThisTabInsteadFor": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Tab capture source handoff op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.showCastDialog": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Cast dialog open op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.stopCapture": {
+      "status": "tracked",
+      "issue": 5077,
+      "reason": "Active screen/tab capture stop op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.uncoverPage": {
+      "status": "macOS-only",
+      "reason": "macOS NSView ACPageCover transition overlay removal"
+    },
+    "window.setActedFullScreen": {
+      "status": "macOS-only",
+      "reason": "macOS AppKit full-screen presentation state for ArdiaCoreWindow"
+    },
+    "window.showInactive": {
+      "status": "macOS-only",
+      "reason": "macOS NSWindow::orderFrontRegardless inactive window presentation"
+    }
+  },
+  "windows": {
+    "engine.allowDesktopCapture": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Desktop capture source approval is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.answerTerminate": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Quit confirmation answer op is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.askBeforeTerminating": {
+      "status": "macOS-only",
+      "reason": "macOS NSApplicationDelegate::applicationShouldTerminate hook; desktop hosts run quit confirmation via app.quit"
+    },
+    "engine.beginTracing": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Engine tracing start op is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.closeCastDialog": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Cast dialog dismissal op is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.closeNativeDisplaySource": {
+      "status": "macOS-only",
+      "reason": "macOS ScreenCaptureKit native display picker stream teardown"
+    },
+    "engine.desktopCaptureAudio": {
+      "status": "macOS-only",
+      "reason": "macOS ScreenCaptureKit system audio capture capability query"
+    },
+    "engine.deviceChooserAction": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "WebUSB/Bluetooth/HID device chooser action op is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.endTracing": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Engine tracing stop op is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.holdTabsForCli": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "CLI tab sleep hold op is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.isTracing": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Engine tracing state query is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.nativeDisplayPicker": {
+      "status": "macOS-only",
+      "reason": "macOS ScreenCaptureKit SCContentSharingPicker availability query"
+    },
+    "engine.pagesPickDisplayMedia": {
+      "status": "macOS-only",
+      "reason": "macOS ScreenCaptureKit display media picker policy query"
+    },
+    "engine.pictureInPictureCloses": {
+      "status": "tracked",
+      "issue": 8567,
+      "reason": "Picture-in-Picture close counter query is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.readClipboardText": {
+      "status": "linux-only",
+      "reason": "Linux Wayland/X11 clipboard bridge in Chromium; Windows reads the clipboard natively in GPUI"
+    },
+    "engine.reservedShortcutsChanged": {
+      "status": "tracked",
+      "issue": 6739,
+      "reason": "Reserved keyboard shortcut notification op is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.resolveCloseWithDownloads": {
+      "status": "tracked",
+      "issue": 6739,
+      "reason": "Close-with-active-downloads confirmation op is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.resolveExtensionInstall": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Extension install prompt resolution op is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.resolveExternalApp": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "External app launch prompt resolution op is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.resolvePermission": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Site permission prompt resolution op is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.selectDevice": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Device chooser selection op is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.setAutoPictureInPicture": {
+      "status": "tracked",
+      "issue": 8567,
+      "reason": "Auto Picture-in-Picture toggle is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.setPageScript": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Dynamic page script update op is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.setPagesPickDisplayMedia": {
+      "status": "macOS-only",
+      "reason": "macOS ScreenCaptureKit display media picker policy setter"
+    },
+    "engine.setPictureInPictureClosePausesVideo": {
+      "status": "tracked",
+      "issue": 8567,
+      "reason": "Picture-in-Picture close-pauses-video toggle is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.setVideoUpscaling": {
+      "status": "macOS-only",
+      "reason": "macOS MetalFX video upscaling toggle"
+    },
+    "engine.setVideoUpscalingTestConditions": {
+      "status": "macOS-only",
+      "reason": "macOS MetalFX video upscaling test hook"
+    },
+    "engine.startCasting": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Media Router start casting op is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.stopCasting": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Media Router stop casting op is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.terminateCastRoute": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Media Router terminate cast route op is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.testChooserEvents": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Test chooser event log query is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.testExternalLaunches": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Test external launch log query is not wired in Windows Host::DispatchEngineOp"
+    },
+    "engine.videoUpscalingState": {
+      "status": "macOS-only",
+      "reason": "macOS MetalFX video upscaling state query"
+    },
+    "profile.container_clear": {
+      "status": "tracked",
+      "issue": 9792,
+      "reason": "Windows Host::Info does not advertise tabContainers support yet"
+    },
+    "profile.container_delete": {
+      "status": "tracked",
+      "issue": 9792,
+      "reason": "Windows Host::Info does not advertise tabContainers support yet"
+    },
+    "profile.delete": {
+      "status": "tracked",
+      "issue": 7540,
+      "reason": "Profile deletion op is not wired in DispatchDesktopProfileOp"
+    },
+    "profile.holdNavigationsUntilRulesetsOf": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "DeclarativeNetRequest startup navigation hold op is not wired in DispatchDesktopProfileOp"
+    },
+    "profile.releaseNavigationHold": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Navigation hold release op is not wired in DispatchDesktopProfileOp"
+    },
+    "profile.releaseNavigationHoldReady": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Navigation hold ready release op is not wired in DispatchDesktopProfileOp"
+    },
+    "profile.sleepIdleProfile": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Idle profile sleep op is not wired in DispatchDesktopProfileOp"
+    },
+    "profile.unloadIdleProfile": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Idle profile unload op is not wired in DispatchDesktopProfileOp"
+    },
+    "profile.watchCastRoutes": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Media Router cast route observer op is not wired in DispatchDesktopProfileOp"
+    },
+    "tab.askBeforeLeaving": {
+      "status": "tracked",
+      "issue": 6739,
+      "reason": "beforeunload confirmation op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.autofillPrompt": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Autofill prompt query op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.callFrame": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Subframe page-script message op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.callPage": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Main-frame page-script message op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.coverPage": {
+      "status": "macOS-only",
+      "reason": "macOS NSView ACPageCover transition snapshot overlay"
+    },
+    "tab.deliverHeldPageMessages": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Deferred page message flush op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.devToolsLayout": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Docked DevTools split layout query op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.executeJavaScriptInFrame": {
+      "status": "tracked",
+      "issue": 7459,
+      "reason": "Frame-targeted executeJavaScript falls through to tab.op executeJavaScript which is not wired in DispatchDesktopTabOp"
+    },
+    "tab.grantUserActivation": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Frame user-activation grant op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.nativeView": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Windows Host::DispatchExtensionViewOp handles nativeView for extension views; normal tabs do not wire hooks.native_view"
+    },
+    "tab.noteInShownSlot": {
+      "status": "macOS-only",
+      "reason": "macOS ArdiaCoreTab hosted NSView slot visibility hint"
+    },
+    "tab.openPopupWindow": {
+      "status": "macOS-only",
+      "reason": "macOS ABPopupWindow AppKit popup sheet host"
+    },
+    "tab.passwordPrompt": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Password prompt query op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.resolveAutofillPrompt": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Autofill prompt resolution op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.resolvePasswordPrompt": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Password prompt resolution op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.setContentsBackgroundColor": {
+      "status": "macOS-only",
+      "reason": "macOS AppKit NSView WebContents background color override"
+    },
+    "tab.setPageColor": {
+      "status": "macOS-only",
+      "reason": "macOS AppKit backdrop tint on ArdiaCoreTab page container"
+    },
+    "tab.setTemporary": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Temporary tab marker op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.setTemporarySource": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Temporary tab opener association op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.shareThisTabInsteadFor": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Tab capture source handoff op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.showCastDialog": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Cast dialog open op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.stopCapture": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Active screen/tab capture stop op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.uncoverPage": {
+      "status": "macOS-only",
+      "reason": "macOS NSView ACPageCover transition overlay removal"
+    },
+    "tab.unloadKeepingHistory": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Windows Discard explicitly returns outcome unsupported when unload is true"
+    },
+    "window.chromeWindowId": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Chrome window id query is not wired in Windows Host::DispatchWindowOp"
+    },
+    "window.duplicateTab": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Duplicate tab op is not wired in Windows Host::DispatchWindowOp"
+    },
+    "window.executeChromeCommand": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Window Chrome command op is not wired in Windows Host::DispatchWindowOp"
+    },
+    "window.restoreTab": {
+      "status": "tracked",
+      "issue": 6646,
+      "reason": "Restore tab op is not wired in Windows Host::DispatchWindowOp"
+    },
+    "window.setActedFullScreen": {
+      "status": "macOS-only",
+      "reason": "macOS AppKit full-screen presentation state for ArdiaCoreWindow"
+    },
+    "window.showInactive": {
+      "status": "macOS-only",
+      "reason": "macOS NSWindow::orderFrontRegardless inactive window presentation"
+    }
+  }
+}
