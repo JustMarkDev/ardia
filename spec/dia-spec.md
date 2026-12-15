@@ -281,7 +281,8 @@ Regular rows on the 37 pt pitch; the same for "+ New Tab" and ⌘T, and for the 
   1) over 0.10 s, opacity 1 → 0.
 - Ardia (`sidebar/ListMotion.tsx`): the same, for every top-level list entry (rows, splits, group blocks, the + row)
   and inside an expanded group, whose box grows or shrinks with its rows (a tab added as the group's last row: the box
-  takes its height at once and what is below the group slides instead); several closes at once fade together. The row
+  takes its height at once and what is below the group slides instead). Unlike Dia, a closed row leaves at once with
+  no fade, and the rows below slide up into its place (2026-12-16, #10230). The row
   just under a new one is clipped at the new row's bottom edge while it slides, which gives Dia's look over our
   translucent selected fill. Hover is checked again after every layout (react-native-macos patch, `RCTView.m`), so it
   follows the final layout during the slide. Collapsed groups, pins and moves between windows don't animate.

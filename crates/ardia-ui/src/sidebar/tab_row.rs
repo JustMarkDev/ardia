@@ -934,9 +934,6 @@ fn keyed_row_wrapper(
     });
     let collapse = room.hidden.then(|| room.collapse.unwrap_or(0.0));
     let drops = DropContext::new(c);
-    let ghosts = (key == &tab.id && drops.first_row() == Some(&tab.id))
-        .then(|| list_motion::ghosts_under(c.window.id.as_str(), &tab.id))
-        .flatten();
     div()
         .id(row_id("tabwrap", key.as_str()))
         .flex_none()
@@ -1019,7 +1016,6 @@ fn keyed_row_wrapper(
                 div()
                     .id(row_id("tabslide", key.as_str()))
                     .relative()
-                    .children(ghosts)
                     .child(row)
                     .when_some(
                         list_motion::appearing(c.window.id.as_str(), key),
@@ -1072,24 +1068,6 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
     let hovered = row_look::is_hovered(c.window.id.as_str(), tab.id.as_str());
     let marks = row_look::shown_marks(c.state, tab, active, hovered);
     let lift = row_look::favicon_lift(c.look, &favicon);
-    list_motion::note_row(
-        c.window.id.as_str(),
-        &tab.id,
-        list_motion::RowSnap {
-            title: title.clone(),
-            favicon: favicon.clone(),
-            indent,
-            hovered,
-            ink: row_look::title_color(c, false),
-            hover: c.p.tab_hover,
-            icon_size: row_look::icon_size(c),
-            lift,
-            title_size: row_look::title_size(c),
-            icon_ink: c.p.icon,
-            palette: *c.p,
-            container,
-        },
-    );
     let drops = DropContext::new(c);
     let split_half = drag::split_half(c, &tab.id);
     let row = div()
