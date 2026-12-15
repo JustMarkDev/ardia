@@ -109,6 +109,7 @@ interface CellTable {
   shape: WebGLTexture;
   stroke: WebGLTexture;
   framebuffer: WebGLFramebuffer;
+  verified: boolean;
 }
 
 interface Targets {
@@ -587,7 +588,9 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   const ensureCellTable = (dpr: number) => {
     if (cellTablesOff) return null;
     const { width, height } = canvas;
-    if (cellTable && cellTable.canvasWidth === width && cellTable.canvasHeight === height && cellTable.dpr === dpr) return cellTable;
+    if (cellTable && cellTable.canvasWidth === width && cellTable.canvasHeight === height && cellTable.dpr === dpr) {
+      return cellTable.verified ? cellTable : null;
+    }
     releaseCellTable();
     const cellSize = STROKE_CELL_PX * dpr;
     const columns = Math.ceil(width / cellSize) + CELL_MARGIN * 2 + 1;
@@ -595,13 +598,23 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     const shape = floatTarget(columns, rows);
     const stroke = floatTarget(columns, rows);
     const framebuffer = createFramebuffer(gl, [shape, stroke]);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    cellTable = { canvasWidth: width, canvasHeight: height, dpr, columns, rows, shape, stroke, framebuffer, verified: false };
+    return null;
+  };
+
+  const verifyCellTable = () => {
+    if (!cellTable || cellTable.verified) return;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, cellTable.framebuffer);
     const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    cellTable = { canvasWidth: width, canvasHeight: height, dpr, columns, rows, shape, stroke, framebuffer };
-    if (complete) return cellTable;
+    if (complete) {
+      cellTable.verified = true;
+      needsRender = true;
+      return;
+    }
     releaseCellTable();
     cellTablesOff = true;
-    return null;
   };
 
   const grassArea = (aspect: number) => {
@@ -1377,13 +1390,15 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
 
   const gpuBehind = () => {
     if (!inFlight) return false;
-    if (gl.getSyncParameter(inFlight, gl.SYNC_STATUS) !== gl.SIGNALED && heldFrames < MAX_HELD_FRAMES) {
+    const drained = gl.getSyncParameter(inFlight, gl.SYNC_STATUS) === gl.SIGNALED;
+    if (!drained && heldFrames < MAX_HELD_FRAMES) {
       heldFrames++;
       return true;
     }
     gl.deleteSync(inFlight);
     inFlight = null;
     heldFrames = 0;
+    if (drained) verifyCellTable();
     return false;
   };
 
