@@ -115,6 +115,13 @@ test("real dev packaging copies Assets.car and AppIcon-Dev.icns and sets both ic
   assert.equal(plistValue(app, "CFBundleIconName"), "AppIcon-Dev");
 });
 
+test("the bundler names the engine's Alerts helpers after the app, so the notification prompt does not say Chromium", onMac, () => {
+  const script = readFileSync(bundler, "utf8");
+  assert.match(script, /\*"Alerts\)\.app"/);
+  assert.match(script, /plutil -replace CFBundleName -string "\$app_name" "\$helper\/Contents\/Info\.plist"/);
+  assert.match(script, /plutil -replace CFBundleDisplayName -string "\$app_name" "\$helper\/Contents\/Info\.plist"/);
+});
+
 test("when actool fails, release packaging keeps the flat AppIcon.icns and drops Assets.car", onMac, (t) => {
   const { app, stderr } = realPackage(t, ["--brand", "release"], { failActool: true });
   const resources = join(app, "Contents/Resources");
