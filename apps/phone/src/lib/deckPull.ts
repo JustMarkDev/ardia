@@ -126,7 +126,7 @@ export function pullPagePose(target: PullTarget, shrink: number): PagePose {
     x: lerp(target.screenWidth / 2, target.centerX, held),
     y: lerp(target.screenHeight / 2, target.centerY, held) - Math.max(shrink - 1, 0) * target.reach,
     scale: lerp(1, target.width / Math.max(target.screenWidth, 1), held),
-    corner: lerp(target.screenCorner, target.corner, held),
+    corner: target.corner,
   };
 }
 

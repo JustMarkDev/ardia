@@ -57,7 +57,8 @@ export function TabGrid({ tabs, selectedId, geometry: g, reduceMotion, shown = t
   const columns = tabGridColumns(g.width - insets.side * 2, tabGridLayout.edge);
   const aspect = g.width / Math.max(g.height, 1);
   const faceHeight = columns.width / Math.max(aspect, 0.01);
-  const corner = tabGridCorner(g.screenCorner, tabGridLayout.edge, columns.width, faceHeight);
+  const closeCorner = tabGridCorner(g.screenCorner, tabGridLayout.edge, columns.width, faceHeight);
+  const corner = Math.min(g.cardCorner, Math.max(Math.min(columns.width, faceHeight) / 2, 0));
   const viewportTop = insets.top - tabGridLayout.topFade;
   const metrics = useMemo<TabGridMetrics>(
     () => ({ columns: columns.count, columnWidth: columns.width, columnSpacing: tabGridLayout.edge, side: insets.side, topPadding: tabGridCloseSlot.topPadding, bottomInset: insets.bottom, headerHeight: tabGridCloseSlot.side, headerGap: tabGridCloseSlot.cellSpacing, faceHeight, rowSpacing: tabGridCloseSlot.rowSpacing }),
@@ -322,6 +323,7 @@ export function TabGrid({ tabs, selectedId, geometry: g, reduceMotion, shown = t
         index={index}
         metrics={metrics}
         corner={corner}
+        closeCorner={closeCorner}
         aspect={aspect}
         reduceMotion={reduceMotion}
         lifted={tab.id === drag?.id}
@@ -395,6 +397,7 @@ type TileProps = {
   index: number;
   metrics: TabGridMetrics;
   corner: number;
+  closeCorner: number;
   aspect: number;
   reduceMotion: boolean;
   lifted: boolean;
@@ -410,7 +413,7 @@ type TileProps = {
   onMoveStep?: (id: string, delta: -1 | 1) => void;
 };
 
-const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, corner, aspect, reduceMotion, lifted, dragging, canMoveEarlier, canMoveLater, leaving, covering, drag, onOpen, onLeave, onGone, onMoveStep }: TileProps) {
+const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, corner, closeCorner, aspect, reduceMotion, lifted, dragging, canMoveEarlier, canMoveLater, leaving, covering, drag, onOpen, onLeave, onGone, onMoveStep }: TileProps) {
   const theme = useTheme();
   const tone = shownTone(useHeldPageTone(tab.id), tab.themeColorHex);
   const picture = useHeldDeckPicture(tab, selected);
@@ -532,7 +535,7 @@ const TabGridTile = memo(function TabGridTile({ tab, selected, index, metrics, c
   };
   const moveEarlier = onMoveStep && canMoveEarlier ? () => onMoveStep(id, -1) : undefined;
   const moveLater = onMoveStep && canMoveLater ? () => onMoveStep(id, 1) : undefined;
-  const closeAt = tabGridCloseCenter(corner, tabGridLayout.closePlate) - tabGridCloseSlot.side / 2;
+  const closeAt = tabGridCloseCenter(closeCorner, tabGridLayout.closePlate) - tabGridCloseSlot.side / 2;
   return (
     <GestureDetector gesture={pan}>
       <Animated.View

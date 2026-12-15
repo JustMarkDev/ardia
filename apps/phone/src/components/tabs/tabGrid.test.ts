@@ -521,9 +521,9 @@ function setupTabGrid(options: { platform?: "ios" | "android"; dragAvailable?: b
   return { mod, host, layoutMod, placeMod, deckPullLib, deckPullState, hapticsLog, springs, timings, scrolledTo, pans, animatedStyles, sharedValues, renderGrid, renderTile, TabDropView, CardMenu, Pressable, Tappable };
 }
 
-const portraitGeometry = { safeTop: 59, height: 874, width: 402, barCenterY: 810, safeSide: 0, screenCorner: 55 };
-const landscapeGeometry = { safeTop: 0, height: 402, width: 874, barCenterY: 360, safeSide: 62, screenCorner: 55 };
-const duoGeometry = { safeTop: 24, height: 720, width: 540, barCenterY: 660, safeSide: 0, screenCorner: 20 };
+const portraitGeometry = { safeTop: 59, height: 874, width: 402, barCenterY: 810, safeSide: 0, screenCorner: 55, cardCorner: 20 };
+const landscapeGeometry = { safeTop: 0, height: 402, width: 874, barCenterY: 360, safeSide: 62, screenCorner: 55, cardCorner: 20 };
+const duoGeometry = { safeTop: 24, height: 720, width: 540, barCenterY: 660, safeSide: 0, screenCorner: 20, cardCorner: 20 };
 
 test("high-frequency grid reflow and crossfade springs are critically damped with overshoot clamping", () => {
   const { layoutMod } = setupTabGrid();
