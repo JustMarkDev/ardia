@@ -1,6 +1,6 @@
 --- a/content/browser/renderer_host/render_widget_host_impl.cc
 +++ b/content/browser/renderer_host/render_widget_host_impl.cc
-@@ -4765,6 +4765,59 @@ void RenderWidgetHostImpl::CompositorMetricRecorder::TryToRecordMetrics() {
+@@ -4797,6 +4797,59 @@ void RenderWidgetHostImpl::CompositorMetricRecorder::TryToRecordMetrics() {
    }
  }
  

@@ -1,7 +1,7 @@
 diff --git a/third_party/blink/renderer/core/html/media/html_video_element.cc b/third_party/blink/renderer/core/html/media/html_video_element.cc
 --- a/third_party/blink/renderer/core/html/media/html_video_element.cc
 +++ b/third_party/blink/renderer/core/html/media/html_video_element.cc
-@@ -422,8 +422,13 @@ void HTMLVideoElement::UpdatePictureInPictureAvailability() {
+@@ -425,8 +425,13 @@ void HTMLVideoElement::UpdatePictureInPictureAvailability() {
      return;
    }
  
@@ -16,7 +16,7 @@ diff --git a/third_party/blink/renderer/core/html/media/html_video_element.cc b/
    }
  }
  
-@@ -1294,7 +1299,7 @@ void HTMLVideoElement::AttributeChanged(
+@@ -1297,7 +1302,7 @@ void HTMLVideoElement::AttributeChanged(
  
    UpdatePictureInPictureAvailability();
  

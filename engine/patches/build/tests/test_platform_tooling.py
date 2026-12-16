@@ -593,6 +593,27 @@ class HeliumTests(unittest.TestCase):
                     with self.assertRaisesRegex(helium.StageError, 'submodule does not match'):
                         helium.stage_pins(ctx)
 
+    def test_copy_resources_expands_globs_and_rejects_empty_matches(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            res = root / 'res'
+            tree = root / 'tree'
+            (res).mkdir()
+            (res / 'stub.png').write_bytes(b'stub')
+            for rel in ('a/default_100_percent/sub/x.png', 'a/default_200_percent/sub/y.png'):
+                target = tree / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b'orig')
+            listing = root / 'resources.txt'
+            listing.write_text('stub.png a/default_*_percent/**/*.png\n')
+            ctx = argparse.Namespace(tree=tree)
+            self.assertEqual(helium.copy_resources(ctx, listing, [res]), 2)
+            self.assertEqual((tree / 'a/default_100_percent/sub/x.png').read_bytes(), b'stub')
+            self.assertEqual((tree / 'a/default_200_percent/sub/y.png').read_bytes(), b'stub')
+            listing.write_text('stub.png a/missing/*.png\n')
+            with self.assertRaisesRegex(helium.StageError, 'no matching files in the tree'):
+                helium.copy_resources(ctx, listing, [res])
+
 
 class PackagingTests(unittest.TestCase):
     def test_packaged_gpui_library_sits_beside_binary_and_runtime_files_survive(self):

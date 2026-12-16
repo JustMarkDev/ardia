@@ -1,6 +1,6 @@
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -869,6 +869,11 @@
+@@ -871,6 +871,11 @@
  using web_app::ChromeContentBrowserClientIsolatedWebAppsPart;
  #endif
  
@@ -12,7 +12,7 @@
  namespace {
  
  const char kAIManagerUserDataKey[] = "ai_manager";
-@@ -1152,6 +1157,14 @@
+@@ -1154,6 +1159,14 @@
      NOTREACHED();
    }
  

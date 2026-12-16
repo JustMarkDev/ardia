@@ -13,22 +13,23 @@ autopush driver, whatever the feature says. The driver's code stays and compiles
  }
  
  bool ShouldAccessPushService(const PrefService& prefs) {
--  return ShouldAccessServices(prefs) &&
+-  return ShouldAccessServices(prefs) && HasAcceptedSchema(prefs, 3) &&
 -         prefs.GetBoolean(prefs::kHeliumWebPushEnabled);
 +  return false;
  }
  
- GURL GetExtensionUpdateURL(const PrefService& prefs) {
+ bool ShouldAccessConnectivityCheck(const PrefService& prefs) {
 --- a/components/helium_services/helium_services_helpers.h
 +++ b/components/helium_services/helium_services_helpers.h
-@@ -18,7 +18,7 @@ const char kHeliumDefaultOrigin[] =
+@@ -18,8 +18,8 @@ const char kHeliumDefaultOrigin[] =
  const char kHeliumDummyOrigin[] =
      "https://services-disabled.qjz9zk";
  
 -const char kHeliumDefaultPushServer[] = "wss://push.helium.computer/";
 +const char kHeliumDefaultPushServer[] = "wss://services-disabled.qjz9zk/";
  
- bool ShouldAccessServices(const PrefService& prefs);
+ const char kHeliumConnectivityCheckURL[] =
+     "https://services-disabled.qjz9zk/connectivitycheck";
  
 --- a/chrome/browser/gcm/gcm_profile_service_factory.cc
 +++ b/chrome/browser/gcm/gcm_profile_service_factory.cc

@@ -9,7 +9,7 @@ no page text leaves the renderer. The provider code stays and compiles.
 
 --- a/components/translate/core/browser/translation_provider.cc
 +++ b/components/translate/core/browser/translation_provider.cc
-@@ -109,8 +109,7 @@
+@@ -123,8 +123,7 @@
  }
  
  bool HasTranslationProvider() {

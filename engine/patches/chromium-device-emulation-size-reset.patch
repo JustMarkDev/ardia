@@ -1,7 +1,7 @@
 diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser/web_contents/web_contents_impl.cc
 --- a/content/browser/web_contents/web_contents_impl.cc
 +++ b/content/browser/web_contents/web_contents_impl.cc
-@@ -12526,9 +12526,6 @@
+@@ -12613,9 +12613,6 @@
  void WebContentsImpl::ClearDeviceEmulationSize() {
    OPTIONAL_TRACE_EVENT0("content", "WebContentsImpl::ClearDeviceEmulationSize");
    RenderWidgetHostView* rwhv = GetPrimaryMainFrame()->GetView();

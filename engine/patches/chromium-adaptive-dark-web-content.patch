@@ -1,6 +1,6 @@
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -861,6 +861,9 @@
+@@ -863,6 +863,9 @@
  using extensions::Manifest;
  using extensions::mojom::APIPermissionID;
  #endif
@@ -10,7 +10,7 @@
  
  #if BUILDFLAG(ENABLE_PLUGINS)
  using plugins::ChromeContentBrowserClientPluginsPart;
-@@ -4236,6 +4239,10 @@
+@@ -4238,6 +4241,10 @@
                : blink::mojom::PreferredColorScheme::kLight;
      }
    }
@@ -21,7 +21,7 @@
    return {preferred_color_scheme, preferred_root_scrollbar_color_scheme};
  }
  
-@@ -5160,6 +5167,11 @@
+@@ -5162,6 +5169,11 @@
  
    web_prefs->is_xslt_deprecation_banner_suppressed =
        prefs->GetBoolean(prefs::kXSLTDeprecationBannerSuppressed);
@@ -33,7 +33,7 @@
  }
  
  bool ChromeContentBrowserClientParts::OverrideWebPreferencesAfterNavigation(
-@@ -5248,6 +5260,12 @@
+@@ -5250,6 +5262,12 @@
        web_prefs->preferred_color_scheme != old_preferred_color_scheme ||
        web_prefs->preferred_root_scrollbar_color_scheme !=
            old_preferred_root_scrollbar_color_scheme;

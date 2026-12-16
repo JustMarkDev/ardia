@@ -1,7 +1,7 @@
 diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
 --- a/chrome/BUILD.gn
 +++ b/chrome/BUILD.gn
-@@ -1321,6 +1321,7 @@
+@@ -1335,6 +1335,7 @@
        "//chrome/browser:startup_data",
        "//chrome/browser/lifetime",
        "//chrome/browser/mac",

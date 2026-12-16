@@ -1,6 +1,6 @@
 --- a/content/browser/renderer_host/render_widget_host_view_base.cc
 +++ b/content/browser/renderer_host/render_widget_host_view_base.cc
-@@ -192,8 +192,49 @@
+@@ -209,8 +209,49 @@
    }
  
    return true;
@@ -50,7 +50,7 @@
  void RenderWidgetHostViewBase::CopyMainAndPopupFromSurface(
      base::WeakPtr<RenderWidgetHostImpl> main_host,
      base::WeakPtr<DelegatedFrameHost> main_frame_host,
-@@ -253,19 +294,34 @@
+@@ -270,19 +311,34 @@
  
    const gfx::Point offset_dips =
        PointAtOffsetFromOrigin(secondary_location - parent_location);
@@ -89,7 +89,7 @@
           bool is_copy_request_secure, base::TimeDelta timeout,
           const content::CopyFromSurfaceResult& main_result) {
          RenderWidgetHostViewBase* main_view =
-@@ -293,6 +349,7 @@
+@@ -310,6 +366,7 @@
              [](base::OnceCallback<void(const content::CopyFromSurfaceResult&)>
                     final_callback,
                 const gfx::Vector2d offset,
@@ -97,7 +97,7 @@
                 const content::CopyFromSurfaceResult& main_result,
                 const content::CopyFromSurfaceResult& popup_result) {
                // If main_result is not available, there is nothing to combine
-@@ -306,18 +363,27 @@
+@@ -323,18 +380,27 @@
                  // Draw secondary image into main_image only if secondary_image
                  // is valid.
                  SkCanvas canvas(main_result->bitmap, SkSurfaceProps{});
@@ -129,7 +129,7 @@
            popup_frame_host->CopyFromCompositingSurface(
                popup_subrect, dst_size, is_copy_request_secure, timeout,
                std::move(popup_done_callback));
-@@ -327,7 +393,7 @@
+@@ -344,7 +410,7 @@
            CHECK(
                base::FeatureList::IsEnabled(blink::features::kUnboundedElement),
                base::NotFatalUntil::M158);
@@ -138,7 +138,7 @@
            // TODO(crbug.com/390329792): Plumb `is_copy_request_secure` to
            // `UnboundedSurfaceWindow::CopyFromSurface` if needed.
            unbounded_window->CopyFromSurface(popup_subrect, dst_size, timeout,
-@@ -335,8 +401,9 @@
+@@ -352,8 +418,9 @@
            return;
          }
        },

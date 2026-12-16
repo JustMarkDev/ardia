@@ -1,6 +1,6 @@
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -7027,6 +7027,10 @@
+@@ -7036,6 +7036,10 @@
    }
  }
  
@@ -11,7 +11,7 @@
  void ChromeContentBrowserClient::WillCreateURLLoaderFactory(
      content::BrowserContext* browser_context,
      content::RenderFrameHost* frame,
-@@ -7105,6 +7109,9 @@
+@@ -7114,6 +7118,9 @@
          MaybeProxyRequest(browser_context, isolation_info, factory_builder);
      glic::GlicSubresourceProxyingURLLoaderFactory::MaybeProxyRequest(
          frame, factory_builder);

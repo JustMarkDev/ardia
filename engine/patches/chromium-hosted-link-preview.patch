@@ -1,6 +1,6 @@
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -2750,7 +2750,8 @@
+@@ -2209,7 +2209,8 @@
  std::vector<StatusBubble*> BrowserView::GetStatusBubbles() {
    std::vector<StatusBubble*> status_bubbles;
    for (auto* contents_web_view : GetAllVisibleContentsWebViews()) {
@@ -39,7 +39,7 @@
    // Don't orderOut: the window on macOS. Doing so for a child window requires
    // it to be detached/reattached, which may trigger a space switch. Instead,
    // just leave the window fully transparent and unclickable.
-@@ -722,9 +723,10 @@
+@@ -732,9 +733,10 @@
      // TODO(flackr): Get the non-transformed point so that the status bubble
      // popup window's position is consistent with the base_view_'s window.
      views::View::ConvertPointToScreen(base_view_, &top_left);
@@ -53,7 +53,7 @@
    }
  }
 
-@@ -836,6 +838,9 @@
+@@ -846,6 +848,9 @@
      // If bubble is already in expanded state, shift to adjust to new text
      // size (shrinking or expanding). Otherwise delay.
      if (is_expanded_ && !url.is_empty()) {
@@ -63,7 +63,7 @@
        ExpandBubble();
      } else if (url_formatter::FormatUrl(url).length() > url_text_.length()) {
        task_runner_->PostDelayedTask(
-@@ -868,7 +873,9 @@
+@@ -878,7 +883,9 @@
                                       bool left_content) {
    contains_mouse_ = !left_content;
    if (left_content) {
@@ -74,7 +74,7 @@
      return;
    }
    last_mouse_moved_location_ = location;
-@@ -903,6 +910,19 @@
+@@ -913,6 +920,19 @@
    }
    relative_location.set_y(relative_location.y() -
                            (top_left.y() + position_.y()));
