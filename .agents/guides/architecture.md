@@ -30,6 +30,7 @@ Engine files live in `engine/ardiacore/src/ardia/core` (desktop calls through `c
 | Concern | Engine | Desktop (GPUI) |
 | --- | --- | --- |
 | Windows, tab ownership | `ac_browser.h` (`WindowHost` in `ac_window_host*.mm`, `ACWebContentsDelegate` in `ac_web_contents_delegate.mm`, `TabBridge` in `ac_tab_bridge*.mm`), `ac_browser_window*.mm` | `crates/ardia-app/src/coordinator.rs`, `crates/ardia-app/src/tab_lifecycle.rs` |
+| Profile lifetime | `ac_window_host.mm` `HoldActiveProfile`: a regular profile's empty Chromium `Browser` closes with its last tab, so each user `WindowHost` holds a `kBrowserWindow` `ScopedProfileKeepAlive` for its active profile, or Chromium's `DestroyProfileOnBrowserClose` unloads the profile and stops its extension service workers; idle unload, profile deletion and engine shutdown release it with `WindowHost::ReleaseProfileKeepAlives` (`engine/patches/build/tests/test_browser_lifetime.py`) | `crates/ardia-app/src/idle_profiles.rs` |
 | Tab activation | `ardiacore_window.mm` `-activateTab:`, `ac_window_host_tabs.mm` `ActiveTabChanged` | `crates/ardia-app/src/coordinator.rs`, `crates/ardia-engine/src/commands.rs` |
 | Focus guard (hidden instances) | `ac_window_host.mm` (`WindowHost` activation) | `crates/ardia-app/src/cli.rs`, `crates/ardia-app/src/boot.rs` |
 | Fullscreen | `ac_browser_window_exclusive_access.mm` (`ExclusiveAccessContext`), `ac_window_host_tabs.mm` `FullscreenChanged` | `crates/ardia-app/src/acted_full_screen.rs`, `crates/ardia-app/src/full_screen_menu_bar.rs` |

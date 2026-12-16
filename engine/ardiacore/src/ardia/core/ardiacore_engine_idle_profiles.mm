@@ -198,6 +198,7 @@ base::expected<IdleBrowsers, const char*> IdleBrowsersOf(
     return @"busy";
   }
   base::WeakPtr<Profile> weak = chrome_profile->GetWeakPtr();
+  ardiacore::WindowHost::ReleaseProfileKeepAlives(chrome_profile);
   for (const base::WeakPtr<BrowserWindowInterface>& window : *idle) {
     if (window) {
       static_cast<Browser*>(window.get())->GetWindow()->Close();

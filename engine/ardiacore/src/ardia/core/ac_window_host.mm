@@ -5,7 +5,10 @@
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
 #include "base/task/single_thread_task_runner.h"
+#include "chrome/browser/browser_process.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
+#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
+#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/browser.h"
@@ -367,6 +370,7 @@ void WindowHost::SetActiveProfile(Profile* profile) {
   Browser* old_browser =
       active_profile_ ? ExistingBrowserFor(active_profile()) : nullptr;
   active_profile_ = profile ? profile->GetWeakPtr() : base::WeakPtr<Profile>();
+  HoldActiveProfile();
   VideoUpscalingInputsChanged();
   if (old_browser) {
     BrowserActiveStateManager::From(old_browser)->DidBecomeInactive();
@@ -376,6 +380,46 @@ void WindowHost::SetActiveProfile(Profile* profile) {
                          : ExistingBrowserFor(profile);
   if (browser) {
     NoteHostActivated(browser);
+  }
+}
+
+void WindowHost::set_internal(bool internal) {
+  internal_ = internal;
+  HoldActiveProfile();
+}
+
+void WindowHost::HoldActiveProfile() {
+  Profile* profile = active_profile();
+  if (internal_ || widget_close_allowed_ || !profile ||
+      profile->IsOffTheRecord() || IsProfileDying(profile) ||
+      IsProfileDeleting(profile) || !g_browser_process ||
+      g_browser_process->IsShuttingDown()) {
+    active_profile_keep_alive_.reset();
+    return;
+  }
+  if (HoldsProfileKeepAlive(profile)) {
+    return;
+  }
+  active_profile_keep_alive_ = ScopedProfileKeepAlive::TryAcquire(
+      profile, ProfileKeepAliveOrigin::kBrowserWindow);
+}
+
+bool WindowHost::HoldsProfileKeepAlive(const Profile* profile) const {
+  return profile && active_profile_keep_alive_ &&
+         active_profile_keep_alive_->profile() == profile;
+}
+
+void WindowHost::ReleaseProfileKeepAlives(const Profile* profile) {
+  for (WindowHost* host : All()) {
+    if (host->HoldsProfileKeepAlive(profile)) {
+      host->active_profile_keep_alive_.reset();
+    }
+  }
+}
+
+void WindowHost::ReleaseAllProfileKeepAlives() {
+  for (WindowHost* host : All()) {
+    host->active_profile_keep_alive_.reset();
   }
 }
 

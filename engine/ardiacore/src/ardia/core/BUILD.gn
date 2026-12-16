@@ -187,6 +187,7 @@ source_set("core") {
     "//chrome/browser/permissions/system",
     "//chrome/browser/preloading:prefs",
     "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles/keep_alive",
     "//chrome/browser/printing",
     "//chrome/browser/sessions",
     "//chrome/browser/ui:recently_audible_helper",

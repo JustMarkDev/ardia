@@ -218,6 +218,7 @@ void OnEngineShuttingDown() {
   NotifyShutdownWillBegin(NO);
   CloseAllExtensionViews();
   WindowHost::CloseBrowserlessWindows();
+  WindowHost::ReleaseAllProfileKeepAlives();
   [g_delegate engineWillShutDown];
 }
 
@@ -416,6 +417,7 @@ extern "C" __attribute__((visibility("default"))) int ArdiaCoreMain(
     return;
   }
   ardiacore::NoteProfileDeleting(chrome_profile);
+  ardiacore::WindowHost::ReleaseProfileKeepAlives(chrome_profile);
   base::WeakPtr<Profile> weak = chrome_profile->GetWeakPtr();
   const base::FilePath path = chrome_profile->GetPath();
   manager->GetDeleteProfileHelper().MaybeScheduleProfileForDeletion(

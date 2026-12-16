@@ -7,6 +7,7 @@
 #include "chrome/browser/download/download_core_service.h"
 #include "chrome/browser/download/download_core_service_factory.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
+#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -206,6 +207,7 @@ void WindowHost::FinishWidgetClose(bool immediate) {
     return;
   }
   widget_close_allowed_ = true;
+  active_profile_keep_alive_.reset();
   __attribute__((objc_precise_lifetime)) ArdiaCoreWindow* owner = owner_ref_;
   owner_ref_ = nil;
   if (widget_) {
