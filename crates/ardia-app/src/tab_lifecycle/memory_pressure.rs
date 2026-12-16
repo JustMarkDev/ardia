@@ -158,7 +158,7 @@ impl AppCoordinator {
         bridge: &crate::coordinator::Bridge,
         state: &BrowserState,
     ) -> bool {
-        cfg!(target_os = "macos")
+        cfg!(any(target_os = "macos", windows))
             && state.settings.memory_saver
             && Self::awake_tab_count(bridge, state) > sleep_floor(state.settings.memory_saver_mode)
     }
@@ -246,7 +246,9 @@ impl AppCoordinator {
             bridge.lifecycle.memory_trim.pending = false;
             bridge.lifecycle.memory_trim.last_at = Some(Instant::now());
         }
+        self.effect(crate::coordinator::ShellEffect::TrimMemory);
         let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
+            crate::system_state::trim_process_memory();
             return;
         };
         let reply = engine.call_service("ac_memory_trim", "", "{}");
@@ -254,6 +256,7 @@ impl AppCoordinator {
             if let Err(problem) = reply.await {
                 log::debug!("memory trim didn't run: {problem}");
             }
+            crate::system_state::trim_process_memory();
         });
     }
 

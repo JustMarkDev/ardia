@@ -605,24 +605,9 @@ pub fn section_label(
     bottom: f32,
     accessory: Option<AnyElement>,
 ) -> AnyElement {
-    let p = c.p;
-    let label = div()
-        .truncate()
-        .text_size(px(type_size::caption()))
-        .line_height(px(line_height::caption()))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.text_secondary)
-        .child(title);
-    div()
-        .px(px(panel::INSET))
-        .pt(px(top))
-        .pb(px(bottom))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(space::S))
-        .child(label.flex_1())
-        .children(accessory)
+    crate::primitives::controls::section_label(title, c.p)
+        .spacing(top, bottom)
+        .when_some(accessory, |label, accessory| label.accessory(accessory))
         .into_any_element()
 }
 

@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Check tab groups",
+  "version": "1.0",
+  "action": { "default_title": "Next tab group check" },
+  "background": { "service_worker": "worker.js" },
+  "permissions": ["tabGroups", "storage"]
+}

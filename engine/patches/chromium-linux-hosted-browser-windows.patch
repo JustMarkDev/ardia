@@ -84,7 +84,7 @@
  
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -479,6 +479,36 @@
+@@ -475,6 +475,36 @@
    return browser && g_ardia_linux_borderless_frame(browser);
  }
  
@@ -121,7 +121,7 @@
  namespace {
  
  bool ArdiaLinuxBackgroundInstance() {
-@@ -1152,6 +1182,11 @@
+@@ -1123,6 +1153,11 @@
    auto multi_contents_view = std::make_unique<MultiContentsView>(
        this, std::make_unique<MultiContentsViewDelegateImpl>(*browser_));
    multi_contents_view_ = AddChildView(std::move(multi_contents_view));

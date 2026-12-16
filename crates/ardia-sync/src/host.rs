@@ -8,6 +8,120 @@ use ardia_state::{BrowserState, BrowserStore, ProfileId};
 use serde_json::Value;
 
 use super::COMPUTER_TITLE;
+#[cfg(target_os = "macos")]
+use super::OS_NAME;
+
+#[cfg(any(windows, test))]
+pub(crate) fn format_windows_os_version(build: u32, display_version: Option<&str>) -> String {
+    let base = if build >= 22_000 {
+        "Windows 11"
+    } else if build > 0 {
+        "Windows 10"
+    } else {
+        "Windows"
+    };
+    match display_version.map(str::trim).filter(|v| !v.is_empty()) {
+        Some(ver) => format!("{base} {ver}"),
+        None => base.to_owned(),
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn parse_linux_os_release(contents: &str) -> Option<String> {
+    let mut name = None;
+    for line in contents.lines() {
+        let Some((key, raw)) = line.trim().split_once('=') else {
+            continue;
+        };
+        let value = raw.trim().trim_matches('"').trim_matches('\'').trim();
+        if value.is_empty() {
+            continue;
+        }
+        if key == "PRETTY_NAME" {
+            return Some(format_linux_os_label(value));
+        }
+        if key == "NAME" && name.is_none() {
+            name = Some(format_linux_os_label(value));
+        }
+    }
+    name
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn format_linux_os_label(distro: &str) -> String {
+    if distro.to_ascii_lowercase().starts_with("linux") {
+        distro.to_owned()
+    } else {
+        format!("Linux ({distro})")
+    }
+}
+
+pub(crate) fn os_label() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut buffer = [0u8; 64];
+        let mut size = buffer.len();
+        let ok = unsafe {
+            libc::sysctlbyname(
+                c"kern.osproductversion".as_ptr(),
+                buffer.as_mut_ptr().cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        } == 0;
+        if ok {
+            let text = String::from_utf8_lossy(&buffer[..size])
+                .trim_end_matches('\0')
+                .trim()
+                .to_owned();
+            return (!text.is_empty()).then(|| format!("{OS_NAME} {text}"));
+        }
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        let key = windows_registry::LOCAL_MACHINE
+            .open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+            .ok();
+        let build = key
+            .as_ref()
+            .and_then(|k| k.get_string("CurrentBuildNumber").ok())
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .unwrap_or(0);
+        let display = key
+            .as_ref()
+            .and_then(|k| k.get_string("DisplayVersion").ok());
+        Some(format_windows_os_version(build, display.as_deref()))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(contents) = std::fs::read_to_string("/etc/os-release")
+            && let Some(parsed) = parse_linux_os_release(&contents)
+        {
+            return Some(parsed);
+        }
+        Some("Linux".to_owned())
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+    {
+        None
+    }
+}
+
+pub(crate) fn ordinary_default_folder() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        crate::cloud_folders::default_windows_sync_folder()
+    }
+    #[cfg(not(windows))]
+    {
+        let home = std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_default();
+        crate::vault::icloud_default_folder(&home)
+    }
+}
 
 pub fn device_name() -> String {
     #[cfg(target_os = "linux")]
@@ -19,6 +133,12 @@ pub fn device_name() -> String {
             && !name.is_empty()
         {
             return name.to_owned();
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(name) = windows_computer_name() {
+            return name;
         }
     }
     #[cfg(target_os = "macos")]
@@ -38,6 +158,32 @@ pub fn device_name() -> String {
         }
     }
     format!("This {COMPUTER_TITLE}")
+}
+
+#[cfg(windows)]
+fn windows_computer_name() -> Option<String> {
+    use windows_sys::Win32::System::SystemInformation::{
+        COMPUTER_NAME_FORMAT, ComputerNameDnsHostname, ComputerNamePhysicalNetBIOS,
+        GetComputerNameExW,
+    };
+
+    fn query(format: COMPUTER_NAME_FORMAT) -> Option<String> {
+        let mut len = 0u32;
+        let _ = unsafe { GetComputerNameExW(format, std::ptr::null_mut(), &mut len) };
+        if len == 0 || len > 1024 {
+            return None;
+        }
+        let mut buf = vec![0u16; len as usize];
+        let mut cap = len;
+        if unsafe { GetComputerNameExW(format, buf.as_mut_ptr(), &mut cap) } == 0 {
+            return None;
+        }
+        let text = String::from_utf16_lossy(&buf[..(cap as usize).min(buf.len())]);
+        let trimmed = text.trim_end_matches('\0').trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    }
+
+    query(ComputerNameDnsHostname).or_else(|| query(ComputerNamePhysicalNetBIOS))
 }
 
 pub type MainJob = Box<dyn FnOnce(&dyn MainThread) + Send>;

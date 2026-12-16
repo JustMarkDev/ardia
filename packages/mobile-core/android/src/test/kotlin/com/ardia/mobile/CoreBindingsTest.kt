@@ -49,7 +49,7 @@ class CoreBindingsTest {
         assertNotNull(opened)
         assertEquals(opened!!.id, change.selectedId)
         assertEquals(listOf("https://example.com/"), core.tabs().snapshot().open.map { it.url })
-        assertEquals(CoreEvent.TabsChanged(change.revision), withTimeout(10_000) { events.next() })
+        assertEquals(CoreEvent.TabsChanged(change.revision, null), withTimeout(10_000) { events.next() })
         core.shutdown()
         assertNull(withTimeout(10_000) { events.next() })
     }

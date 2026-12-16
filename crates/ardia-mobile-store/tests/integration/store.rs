@@ -1,5 +1,6 @@
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ardia_mobile_store::history::{Transition, VisitInput};
 use ardia_mobile_store::legacy::ImportOutcome;
@@ -7,7 +8,7 @@ use ardia_mobile_store::navigation::NavigationCommit;
 use ardia_mobile_store::outbox::{self, OutboxAction};
 use ardia_mobile_store::{
     DATABASE_FILE, OpenRequest, SettingKey, SettingValue, Store, StoreError, StoreEvent, TabAction,
-    TabOrigin,
+    TabOrigin, TabSpaces,
 };
 use parking_lot::Mutex;
 use rusqlite::Connection;
@@ -684,4 +685,65 @@ fn write_behind_commits_persist_after_flush_without_id_collisions() {
         .unwrap();
     assert!(third.visit_id.unwrap() > id2);
     reopened.close().unwrap();
+}
+
+#[test]
+fn a_snapshot_never_pairs_new_spaces_with_the_revision_before_them() {
+    struct StopReaders<'a>(&'a AtomicBool);
+
+    impl Drop for StopReaders<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = open_store(dir.path());
+    let spaces = |current: &str| TabSpaces {
+        current: Some(current.to_owned()),
+        default_id: Some("space-a".to_owned()),
+        known: vec!["space-a".to_owned(), "space-b".to_owned()],
+    };
+    let start = store.revision();
+    let done = AtomicBool::new(false);
+    let check_snapshot = || {
+        let snapshot = store.snapshot();
+        let calls = snapshot.revision - start;
+        let expected = if calls.is_multiple_of(2) {
+            "space-b"
+        } else {
+            "space-a"
+        };
+        assert_eq!(
+            snapshot.spaces.current.as_deref(),
+            Some(expected),
+            "after {calls} writes"
+        );
+        calls
+    };
+    store.set_spaces(spaces("space-a")).unwrap();
+    std::thread::scope(|scope| {
+        let done = &done;
+        let _stop = StopReaders(done);
+        for _ in 0..3 {
+            let (ready, observed) = std::sync::mpsc::channel();
+            scope.spawn(move || {
+                assert_eq!(check_snapshot(), 1);
+                ready.send(()).unwrap();
+                while !done.load(Ordering::Acquire) {
+                    check_snapshot();
+                }
+            });
+            observed.recv().unwrap();
+        }
+        for call in 1..20_000_u32 {
+            let current = if call.is_multiple_of(2) {
+                "space-a"
+            } else {
+                "space-b"
+            };
+            store.set_spaces(spaces(current)).unwrap();
+        }
+    });
+    assert_eq!(store.revision(), start + 20_000);
 }

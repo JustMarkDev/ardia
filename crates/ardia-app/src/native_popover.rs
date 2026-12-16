@@ -19,6 +19,10 @@ mod swift {
         fn ardia_popover_update(json: *const c_char);
         fn ardia_popover_close();
         fn ardia_popover_downloads_size(json: *const c_char, width: *mut f64, height: *mut f64);
+        fn ardia_popover_downloads_open_work(
+            icons_read_on_main: *mut isize,
+            rows_built: *mut isize,
+        );
     }
 
     extern "C" fn event(context: *mut c_void, text: *const c_char) {
@@ -62,6 +66,15 @@ mod swift {
         unsafe { ardia_popover_downloads_size(c_text(json).as_ptr(), &mut width, &mut height) };
         (width, height)
     }
+
+    pub fn downloads_open_work() -> super::OpenWork {
+        let (mut icons, mut rows) = (0, 0);
+        unsafe { ardia_popover_downloads_open_work(&mut icons, &mut rows) };
+        super::OpenWork {
+            file_icons_read_on_main: usize::try_from(icons).unwrap_or(0),
+            rows_built: usize::try_from(rows).unwrap_or(0),
+        }
+    }
 }
 
 #[cfg(popover_shim)]
@@ -93,5 +106,21 @@ pub fn downloads_panel_size(json: &str) -> Option<(f64, f64)> {
 
 #[cfg(not(popover_shim))]
 pub fn downloads_panel_size(_json: &str) -> Option<(f64, f64)> {
+    None
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpenWork {
+    pub file_icons_read_on_main: usize,
+    pub rows_built: usize,
+}
+
+#[cfg(popover_shim)]
+pub fn downloads_open_work() -> Option<OpenWork> {
+    Some(swift::downloads_open_work())
+}
+
+#[cfg(not(popover_shim))]
+pub fn downloads_open_work() -> Option<OpenWork> {
     None
 }

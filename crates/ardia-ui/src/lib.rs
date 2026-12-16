@@ -176,7 +176,7 @@ pub fn open_little_ardia_window(
         resizable: true,
         deep_color: false,
     });
-    options.kind = window::floating_kind();
+    options.kind = window::little_ardia_kind(host.opens_as_child_popup(&target.window_id), cx);
     options.window_decorations = Some(window::client_frame::wanted_decorations(
         state.settings.window_buttons,
     ));

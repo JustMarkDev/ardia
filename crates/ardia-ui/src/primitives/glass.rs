@@ -157,9 +157,75 @@ pub fn liquid_glass_shell(corner: f32, tint: gpui::Hsla) -> Div {
         )
 }
 
+pub fn glass_surface_on(
+    el: gpui::Stateful<gpui::Div>,
+    role: GlassRole,
+    tint: gpui::Hsla,
+) -> gpui::Stateful<gpui::Div> {
+    el.glass_surface(role.style(tint))
+}
+
+pub fn glass_surface_styled(
+    el: gpui::Stateful<gpui::Div>,
+    style: gpui::GlassSurfaceStyle,
+) -> gpui::Stateful<gpui::Div> {
+    el.glass_surface(style)
+}
+
+pub fn paint_regular_glass_plate(
+    id: Option<&gpui::GlobalElementId>,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    corner_radius: gpui::Pixels,
+    tint: Rgba,
+    window: &mut gpui::Window,
+) -> bool {
+    if !window.composites_liquid_glass() {
+        return false;
+    }
+    window.paint_liquid_glass(gpui::PaintLiquidGlass {
+        id: crate::primitives::glass_states::glass_id(id),
+        bounds,
+        corner_radius,
+        tint: Some(tint),
+        style: LiquidGlassStyle::Regular,
+        group_id: None,
+        alpha: 1.0,
+        triangle: None,
+    });
+    true
+}
+
+pub fn paint_theme_backdrop(
+    id: Option<&gpui::GlobalElementId>,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    corner_radii: gpui::Corners<gpui::Pixels>,
+    material: gpui::VisualEffectMaterial,
+    appearance: gpui::BackdropAppearance,
+    layers: gpui::VisualEffectLayers,
+    window: &mut gpui::Window,
+) -> bool {
+    if !window.composites_visual_effects() {
+        return false;
+    }
+    window.paint_visual_effect(gpui::PaintVisualEffect {
+        id: crate::primitives::glass_states::glass_id(id),
+        bounds,
+        corner_radii,
+        material,
+        blending: gpui::VisualEffectBlending::WithinWindow,
+        state: gpui::VisualEffectState::Active,
+        emphasized: true,
+        appearance,
+        layers: Some(std::sync::Arc::new(layers)),
+        triangle: None,
+    });
+    true
+}
+
 #[cfg(any(debug_assertions, feature = "preview"))]
 pub(crate) fn glass_reference(radius: f32) -> gpui::AnyElement {
     liquid_glass()
+        .id("glass-reference")
         .absolute()
         .inset_0()
         .corner_radius(px(radius))
@@ -170,6 +236,7 @@ pub(crate) fn glass_reference(radius: f32) -> gpui::AnyElement {
 #[cfg(any(debug_assertions, feature = "preview"))]
 pub(crate) fn merging_glass(radius: f32, tint: gpui::Hsla, group: u64) -> gpui::AnyElement {
     liquid_glass()
+        .id(("merging-glass", group))
         .absolute()
         .inset_0()
         .rounded(px(radius))
@@ -181,6 +248,7 @@ pub(crate) fn merging_glass(radius: f32, tint: gpui::Hsla, group: u64) -> gpui::
 
 pub fn regular_glass_fill(radius: f32) -> gpui::AnyElement {
     liquid_glass()
+        .id("regular-glass-fill")
         .absolute()
         .inset_0()
         .rounded(px(radius))
@@ -194,17 +262,16 @@ pub fn clear_glass_plate(
     alpha: f32,
     tint: Rgba,
 ) -> gpui::AnyElement {
-    let glass = liquid_glass()
+    let key = id.unwrap_or_else(|| SharedString::new_static("clear-glass-plate"));
+    liquid_glass()
+        .id(key)
         .alpha(alpha)
         .absolute()
         .inset_0()
         .corner_radius(px(radius))
         .style(LiquidGlassStyle::Clear)
-        .tint(tint);
-    match id {
-        Some(name) => glass.id(name).into_any_element(),
-        None => glass.into_any_element(),
-    }
+        .tint(tint)
+        .into_any_element()
 }
 
 pub fn vibrancy_backdrop(
@@ -470,6 +537,7 @@ pub fn widget_glass(fill: RgbaColor, dark: bool, radius: f32, available: bool) -
     }
     div().absolute().inset_0().rounded(px(radius)).child(
         liquid_glass()
+            .id("widget-glass")
             .absolute()
             .inset_0()
             .corner_radius(px(radius))

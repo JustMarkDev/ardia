@@ -22,13 +22,15 @@ use ardia_state::{BrowserState, BrowserStore, ProfileId, TabId, WindowId};
 use serde_json::Value;
 use tempfile::{TempDir, tempdir};
 
+use super::SyncEngine;
+#[cfg(unix)]
+use super::TurnOnError;
 use super::adapters::DeviceDetails;
 use super::keys::{FileKeyStore, KeyStore};
 use super::store::{Durable, RealFs};
 #[cfg(unix)]
 use super::vault::Ubiquity;
 use super::vault::{PlainFolders, Vault};
-use super::{SyncEngine, TurnOnError};
 
 #[cfg(target_os = "linux")]
 #[test]
@@ -306,18 +308,30 @@ impl Mac {
 
 #[test]
 #[cfg(windows)]
-fn windows_sync_turn_on_refused_and_vault_chain_states() {
+fn windows_sync_turns_on_pairs_and_handles_vault_chain_states() {
     use super::vault::{ChainStatus, NewFolderError};
     let root = tmp();
     let sub = |n: &str| root.path().join(n);
 
-    let empty = sub("turn-on");
-    fs::create_dir(&empty).unwrap();
+    let shared = sub("turn-on");
+    fs::create_dir(&shared).unwrap();
     let a = mac("Windows PC");
-    let err = TurnOnError::Folder(super::SYNC_FOLDERS_UNSUPPORTED.to_owned());
-    assert_eq!(a.engine.turn_on(&pstr(&empty)), Err(err));
-    assert!(!a.engine.enabled() && a.engine.recovery_words().is_none());
-    assert_eq!(fs::read_dir(&empty).unwrap().count(), 0);
+    let b = mac("Mac Studio");
+    let path = pstr(&shared);
+    a.engine.turn_on(&path).unwrap();
+    assert!(a.engine.enabled());
+    let words = a.engine.recovery_words().expect("words").join(" ");
+    a.engine.run_cycle_now(false, false);
+    b.engine.enter_phrase(&path, &words).unwrap();
+    b.engine.run_cycle_now(false, false);
+    a.engine.run_cycle_now(false, false);
+    assert_eq!(b.engine.published().view.devices.len(), 2);
+    assert!(!super::device_name().trim().is_empty());
+    assert!(
+        super::host::os_label()
+            .as_deref()
+            .is_some_and(|os| os.starts_with("Windows"))
+    );
 
     let staged = sub("Staged");
     let (keys, vault) = vault_at(&staged, 11);
@@ -1366,4 +1380,34 @@ fn a_legacy_icloud_folder_counts_as_chosen_only_when_it_holds_sync_data() {
         assert_eq!(populated.path, path, "{name}");
         assert!(populated.has_sync_data, "{name}");
     }
+}
+
+#[test]
+fn windows_and_linux_os_version_helpers_format_cleanly() {
+    for (build, display, expected) in [
+        (26_100, Some("24H2"), "Windows 11 24H2"),
+        (22_000, None, "Windows 11"),
+        (19_045, Some("22H2"), "Windows 10 22H2"),
+        (0, None, "Windows"),
+    ] {
+        assert_eq!(
+            super::host::format_windows_os_version(build, display),
+            expected
+        );
+    }
+    assert_eq!(
+        super::host::parse_linux_os_release(
+            "NAME=\"Ubuntu\"\nPRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\n"
+        ),
+        Some("Linux (Ubuntu 24.04.1 LTS)".to_owned())
+    );
+    assert_eq!(
+        super::host::format_linux_os_label("Linux Mint 22"),
+        "Linux Mint 22"
+    );
+    assert_eq!(
+        super::host::parse_linux_os_release("NAME=Arch Linux\n"),
+        Some("Linux (Arch Linux)".to_owned())
+    );
+    assert_eq!(super::host::parse_linux_os_release("ID=custom\n"), None);
 }

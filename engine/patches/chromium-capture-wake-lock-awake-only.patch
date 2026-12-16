@@ -1,7 +1,7 @@
 diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser/web_contents/web_contents_impl.cc
 --- a/content/browser/web_contents/web_contents_impl.cc
 +++ b/content/browser/web_contents/web_contents_impl.cc
-@@ -2878,7 +2878,7 @@
+@@ -2903,7 +2903,7 @@
      }
    }
  

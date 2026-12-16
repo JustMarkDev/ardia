@@ -72,16 +72,33 @@ pub fn utility_layer(floating_window_open: bool) -> WindowLayer {
     }
 }
 
-pub fn keep_above_other_apps(window: NativeWindowHandle) -> bool {
+pub fn keep_above_other_apps(window: &mut gpui::Window) -> bool {
     #[cfg(target_os = "macos")]
-    {
-        mac::keep_above_other_apps(window.0.cast())
+    if let Some(native) = crate::window_frames::utility_native(window) {
+        return mac::keep_above_other_apps(native.0.cast());
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = window;
-        false
+    window.set_keep_on_top(true)
+}
+
+pub fn toggle_keep_on_top(window: &mut gpui::Window) -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    if crate::window_frames::utility_native(window).is_some() {
+        return crate::app_commands::native::toggle_keep_on_top(window);
     }
+    let on = !window.is_kept_on_top();
+    window.set_keep_on_top(on).then_some(on)
+}
+
+pub fn utility_keeps_on_top(
+    kind: UtilityWindowKind,
+    kept_on_top: bool,
+    floating_browser_open: bool,
+) -> Option<bool> {
+    if kind == UtilityWindowKind::Intro {
+        return None;
+    }
+    let wanted = utility_layer(floating_browser_open) == WindowLayer::AboveOtherApps;
+    (kept_on_top != wanted).then_some(wanted)
 }
 
 pub fn utility_level(
@@ -96,23 +113,23 @@ pub fn utility_level(
     (current != wanted).then_some(wanted)
 }
 
-fn floats_above_other_apps(window: NativeWindowHandle) -> bool {
+fn floats_above_other_apps(window: &mut gpui::Window) -> bool {
     #[cfg(target_os = "macos")]
-    {
-        mac::floats_above_other_apps(window.0.cast())
+    if let Some(native) = crate::window_frames::utility_native(window) {
+        return mac::floats_above_other_apps(native.0.cast());
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = window;
-        false
-    }
+    window.is_kept_on_top()
 }
 
-fn settle_utility_level(window: NativeWindowHandle, kind: UtilityWindowKind, floating: bool) {
+fn settle_utility_level(window: &mut gpui::Window, kind: UtilityWindowKind, floating: bool) {
     #[cfg(target_os = "macos")]
-    mac::settle_utility_level(window.0.cast(), kind, floating);
-    #[cfg(not(target_os = "macos"))]
-    let _ = (window, kind, floating);
+    if let Some(native) = crate::window_frames::utility_native(window) {
+        mac::settle_utility_level(native.0.cast(), kind, floating);
+        return;
+    }
+    if let Some(on) = utility_keeps_on_top(kind, window.is_kept_on_top(), floating) {
+        window.set_keep_on_top(on);
+    }
 }
 
 thread_local! {
@@ -129,12 +146,11 @@ pub fn mark_browser_window(
     let layer = browser_layer(kind);
     let kept = handle
         .update(cx, |_, native_window, _| {
-            let native = crate::window_frames::utility_native(native_window)?;
-            describe_browser_window(native, kind);
-            Some(layer == WindowLayer::AboveOtherApps && keep_above_other_apps(native))
+            if let Some(native) = crate::window_frames::utility_native(native_window) {
+                describe_browser_window(native, kind);
+            }
+            layer == WindowLayer::AboveOtherApps && keep_above_other_apps(native_window)
         })
-        .ok()
-        .flatten()
         .unwrap_or(false);
     if kept {
         ardia_ui::sidebar::strip_drag::note_window_floating(window, true);
@@ -166,9 +182,7 @@ fn browser_windows(coordinator: &AppCoordinator) -> Vec<gpui::AnyWindowHandle> {
 pub fn floating_browser_open(coordinator: &AppCoordinator, cx: &mut gpui::App) -> bool {
     browser_windows(coordinator).into_iter().any(|handle| {
         handle
-            .update(cx, |_, window, _| {
-                crate::window_frames::utility_native(window).is_some_and(floats_above_other_apps)
-            })
+            .update(cx, |_, window, _| floats_above_other_apps(window))
             .unwrap_or(false)
     })
 }
@@ -185,9 +199,7 @@ fn settle_utilities(floating: bool, cx: &mut gpui::App) {
         .filter(|(handle, kind)| {
             handle
                 .update(cx, |_, window, _| {
-                    if let Some(native) = crate::window_frames::utility_native(window) {
-                        settle_utility_level(native, *kind, floating);
-                    }
+                    settle_utility_level(window, *kind, floating)
                 })
                 .is_err()
         })
@@ -481,6 +493,37 @@ mod tests {
         assert_eq!(browser_layer(WindowKind::Main), WindowLayer::Normal);
         assert_eq!(browser_layer(WindowKind::Incognito), WindowLayer::Normal);
         assert_eq!(WindowLayer::Normal.level(), 0);
+    }
+
+    #[test]
+    fn utilities_keep_on_top_only_while_a_kept_on_top_browser_window_is_open() {
+        for kind in [
+            UtilityWindowKind::Settings,
+            UtilityWindowKind::Import,
+            UtilityWindowKind::Onboarding,
+            UtilityWindowKind::PluginInspector,
+        ] {
+            assert_eq!(
+                utility_keeps_on_top(kind, false, true),
+                Some(true),
+                "{kind:?}"
+            );
+            assert_eq!(utility_keeps_on_top(kind, true, true), None, "{kind:?}");
+            assert_eq!(
+                utility_keeps_on_top(kind, true, false),
+                Some(false),
+                "{kind:?}"
+            );
+            assert_eq!(utility_keeps_on_top(kind, false, false), None, "{kind:?}");
+        }
+        for kept in [true, false] {
+            for floating in [true, false] {
+                assert_eq!(
+                    utility_keeps_on_top(UtilityWindowKind::Intro, kept, floating),
+                    None
+                );
+            }
+        }
     }
 
     #[test]

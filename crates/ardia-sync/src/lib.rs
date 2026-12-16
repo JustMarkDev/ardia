@@ -1,5 +1,7 @@
 pub mod adapters;
 pub mod choices;
+#[cfg(any(windows, test))]
+mod cloud_folders;
 pub mod commits;
 mod drive;
 pub mod host;
@@ -8,6 +10,8 @@ pub mod links;
 pub mod oauth;
 pub mod outside;
 pub mod owner_check;
+#[cfg(windows)]
+mod owner_check_windows;
 pub mod pin_choices;
 pub mod profile_sync;
 pub mod remote_tab;
@@ -16,6 +20,7 @@ pub mod store;
 pub mod summary;
 pub mod telemetry_events;
 pub mod vault;
+mod vault_cloud;
 
 #[cfg(all(test, unix))]
 mod crash_tests;
@@ -164,8 +169,6 @@ struct TestHooks {
     monotonic: Option<fn() -> f64>,
 }
 
-const SYNC_FOLDERS_UNSUPPORTED: &str = "Sync folders need Ardia on macOS or Linux for now.";
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnOnError {
     Unavailable,
@@ -285,9 +288,10 @@ fn is_drive(path: &str) -> bool {
 }
 
 pub fn this_device_details(version: String) -> DeviceDetails {
-    let version = Some(version);
-    let os = os_version().map(|v| format!("{OS_NAME} {v}"));
-    DeviceDetails { version, os }
+    DeviceDetails {
+        version: Some(version),
+        os: host::os_label(),
+    }
 }
 
 impl SyncEngine {
@@ -2068,9 +2072,6 @@ impl SyncEngine {
     }
 
     pub fn turn_on(&self, folder: &str) -> Result<(), TurnOnError> {
-        if cfg!(windows) {
-            return Err(TurnOnError::Folder(SYNC_FOLDERS_UNSUPPORTED.to_owned()));
-        }
         let device = ardia_state::sync_engine::sync_core::new_file_id()
             .map_err(|_| TurnOnError::Unavailable)?;
         let entropy = ardia_state::sync_engine::sync_core::phrase::generate_entropy()
@@ -2698,32 +2699,6 @@ impl SyncEngine {
     }
 }
 
-fn os_version() -> Option<String> {
-    #[cfg(target_os = "macos")]
-    {
-        let name = c"kern.osproductversion";
-        let mut buffer = [0u8; 64];
-        let mut size = buffer.len();
-        let ok = unsafe {
-            libc::sysctlbyname(
-                name.as_ptr(),
-                buffer.as_mut_ptr().cast(),
-                &mut size,
-                std::ptr::null_mut(),
-                0,
-            )
-        } == 0;
-        if ok {
-            let text = String::from_utf8_lossy(&buffer[..size])
-                .trim_end_matches('\0')
-                .trim()
-                .to_owned();
-            return (!text.is_empty()).then_some(text);
-        }
-    }
-    None
-}
-
 enum FolderLoss {
     Back,
     Gone(ChainStatus),
@@ -2900,10 +2875,7 @@ fn merge_back(doc: &mut SyncDoc, mut meta: SyncDoc) {
 }
 
 pub fn ordinary_default_folder() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    vault::icloud_default_folder(&home)
+    host::ordinary_default_folder()
 }
 
 fn writable(path: &Path) -> bool {

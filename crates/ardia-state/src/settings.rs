@@ -123,8 +123,9 @@ pub const DEFAULT_PAGE_ZOOM_STOPS: [(u16, f64); 11] = [
 pub const MAX_LAUNCH_ACTIONS: usize = 20;
 pub const COMMAND_BAR_START_MAX_TABS: u64 = 50;
 
-const LOCAL_ONLY_KEYS: [&str; 18] = [
+const LOCAL_ONLY_KEYS: [&str; 19] = [
     "cliControl",
+    "cliPrivateWindows",
     "allowJavaScriptFromAppleEvents",
     "extensionSearchEngines",
     "defaultProfileId",
@@ -449,6 +450,7 @@ settings! {
     window_buttons: "windowButtons" => WindowButtons = WindowButtons::Native, any, false;
     glass_tint_with_theme: "glassTintWithTheme" => bool = false, any, true;
     glass_tint_amount: "glassTintAmount" => f64 = 0.8, fraction, true;
+    app_icon_tint_with_theme: "appIconTintWithTheme" => bool = true, any, false;
     fade_unloaded_tabs: "fadeUnloadedTabs" => bool = false, any, true;
     strike_sleeping_tabs: "strikeSleepingTabs" => bool = false, any, true;
     warn_before_closing_tab_group: "warnBeforeClosingTabGroup" => bool = true, any, true;
@@ -464,6 +466,7 @@ settings! {
     show_full_url: "showFullUrl" => bool = false, any, true;
     allow_javascript_from_apple_events: "allowJavaScriptFromAppleEvents" => bool = false, any, false;
     cli_control: "cliControl" => bool = true, any, false;
+    cli_private_windows: "cliPrivateWindows" => bool = false, any, false;
     show_cli_pill: "showCliPill" => bool = true, any, true;
     show_bookmarks: "showBookmarks" => bool = true, any, true;
     bookmarks_bar: "bookmarksBar" => BookmarksBar = BookmarksBar::Never, any, true;
@@ -879,8 +882,17 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 152);
-        assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 18);
+        assert_eq!(SETTINGS.len(), 154);
+        assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
+    }
+
+    #[test]
+    fn a_config_file_can_never_let_programs_into_private_windows() {
+        assert!(
+            !Settings::info("cliPrivateWindows")
+                .expect("a setting")
+                .config_file
+        );
     }
 
     #[test]

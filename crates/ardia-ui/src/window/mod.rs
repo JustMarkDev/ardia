@@ -226,6 +226,47 @@ pub const fn floating_kind_on(platform: ardia_state::shortcuts::Platform) -> gpu
     }
 }
 
+pub const WAYLAND_COMPOSITOR: &str = "Wayland";
+
+pub fn little_ardia_kind(child_popup: bool, cx: &App) -> gpui::WindowKind {
+    little_ardia_kind_on(
+        ardia_state::shortcuts::Platform::current(),
+        cx.compositor_name() == WAYLAND_COMPOSITOR,
+        child_popup,
+    )
+}
+
+pub const fn little_ardia_kind_on(
+    platform: ardia_state::shortcuts::Platform,
+    wayland: bool,
+    child_popup: bool,
+) -> gpui::WindowKind {
+    match platform {
+        ardia_state::shortcuts::Platform::Linux if wayland || child_popup => {
+            gpui::WindowKind::Floating
+        }
+        _ => gpui::WindowKind::Normal,
+    }
+}
+
+pub fn offers_keep_on_top_button(cx: &App) -> bool {
+    offers_keep_on_top_button_on(
+        ardia_state::shortcuts::Platform::current(),
+        cx.compositor_name() == WAYLAND_COMPOSITOR,
+    )
+}
+
+pub const fn offers_keep_on_top_button_on(
+    platform: ardia_state::shortcuts::Platform,
+    wayland: bool,
+) -> bool {
+    match platform {
+        ardia_state::shortcuts::Platform::Mac => false,
+        ardia_state::shortcuts::Platform::Windows => true,
+        ardia_state::shortcuts::Platform::Linux => !wayland,
+    }
+}
+
 pub fn window_options(spec: WindowSpec) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(spec.bounds)),
@@ -300,6 +341,42 @@ mod tests {
             gpui::WindowKind::Normal
         );
         assert_eq!(floating_kind(), floating_kind_on(Platform::current()));
+    }
+
+    #[test]
+    fn little_ardia_is_a_regular_window_that_keep_on_top_can_pin_and_its_popups_are_its_dialogs() {
+        use Platform::{Linux, Mac, Windows};
+        use ardia_state::shortcuts::Platform;
+        use gpui::WindowKind::{Floating, Normal};
+        assert_eq!(little_ardia_kind_on(Linux, false, false), Normal);
+        assert_eq!(
+            little_ardia_kind_on(Linux, false, true),
+            Floating,
+            "an extension or page popup opened from Little Ardia on X11 is a dialog of the window in front, so it never opens behind Little Ardia"
+        );
+        assert_eq!(little_ardia_kind_on(Linux, true, false), Floating);
+        assert_eq!(little_ardia_kind_on(Linux, true, true), Floating);
+        for platform in [Mac, Windows] {
+            for wayland in [false, true] {
+                for child_popup in [false, true] {
+                    assert_eq!(
+                        little_ardia_kind_on(platform, wayland, child_popup),
+                        Normal,
+                        "{platform:?}"
+                    );
+                }
+            }
+        }
+        assert!(offers_keep_on_top_button_on(Windows, false));
+        assert!(offers_keep_on_top_button_on(Linux, false));
+        assert!(
+            !offers_keep_on_top_button_on(Linux, true),
+            "Wayland has no protocol to keep a window above other apps"
+        );
+        assert!(
+            !offers_keep_on_top_button_on(Mac, false),
+            "the Mac keeps Keep Window on Top in its Window menu"
+        );
     }
 
     #[test]

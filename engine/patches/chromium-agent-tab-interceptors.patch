@@ -55,7 +55,7 @@
  namespace content {
  
  namespace {
-@@ -10055,11 +10058,15 @@ void WebContentsImpl::RunFileChooser(
+@@ -10121,11 +10124,15 @@ void WebContentsImpl::RunFileChooser(
    absl::Cleanup cancel_chooser = [&listener] {
      listener->FileSelectionCanceled();
    };

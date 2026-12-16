@@ -16,6 +16,7 @@
 #include "ardia/linux/ac_linux_extensions.h"
 #include "ardia/win/autoplay.h"
 #include "ardia/win/context_menu.h"
+#include "ardia/win/extension_view_policy.h"
 #include "ardia/win/frame_view.h"
 #include "ardia/win/hooks.h"
 #include "ardia/win/main.h"
@@ -71,9 +72,12 @@
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/events/event.h"
+#include "ui/events/event_target.h"
 #include "ui/events/types/event_type.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/views/widget/desktop_aura/desktop_native_widget_aura.h"
+#include "ui/views/widget/widget.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
 #include "url/gurl.h"
 
@@ -88,6 +92,7 @@ constexpr base::TimeDelta kOfferDeadline = base::Seconds(30);
 constexpr base::TimeDelta kTestOfferDeadline = base::Seconds(4);
 constexpr UINT_PTR kParentSubclass = 0xA2D1A;
 constexpr UINT_PTR kPageSubclass = 0xA2D1B;
+constexpr UINT_PTR kExtensionViewSubclass = 0xA2D1C;
 constexpr int kRoundedWindowCorner = 8;
 
 uint64_t ParentId(HWND parent) {
@@ -157,6 +162,76 @@ void MakeBareExtensionView(HWND window) {
   ::SetWindowPos(window, nullptr, kParkedAt, kParkedAt, 0, 0,
                  SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
                      SWP_FRAMECHANGED);
+}
+
+static_assert(extension_view_policy::kSetFocus == WM_SETFOCUS);
+static_assert(extension_view_policy::kKillFocus == WM_KILLFOCUS);
+
+bool HostedAsChild(HWND window) {
+  return (::GetWindowLongPtrW(window, GWL_STYLE) & WS_CHILD) != 0;
+}
+
+LRESULT CALLBACK ExtensionViewProcedure(HWND window,
+                                        UINT message,
+                                        WPARAM w_param,
+                                        LPARAM l_param,
+                                        UINT_PTR id,
+                                        DWORD_PTR data) {
+  if (message == WM_NCDESTROY) {
+    ::RemoveWindowSubclass(window, &ExtensionViewProcedure, id);
+    return ::DefSubclassProc(window, message, w_param, l_param);
+  }
+  const extension_view_policy::Step step =
+      extension_view_policy::StepFor(message, HostedAsChild(window));
+  const LRESULT result = ::DefSubclassProc(window, message, w_param, l_param);
+  if (step == extension_view_policy::Step::kActivate ||
+      step == extension_view_policy::Step::kDeactivate) {
+    Host::Get()->ExtensionViewFocusChanged(
+        window, step == extension_view_policy::Step::kActivate);
+  }
+  return result;
+}
+
+class ExtensionViewPressFocus : public ui::EventHandler {
+ public:
+  void OnMouseEvent(ui::MouseEvent* event) override {
+    if (event->type() == ui::EventType::kMousePressed) {
+      TakeFocusFor(event);
+    }
+  }
+
+  void OnTouchEvent(ui::TouchEvent* event) override {
+    if (event->type() == ui::EventType::kTouchPressed) {
+      TakeFocusFor(event);
+    }
+  }
+
+ private:
+  static void TakeFocusFor(ui::Event* event) {
+    aura::Window* target = static_cast<aura::Window*>(event->target());
+    if (!target || !target->GetHost()) {
+      return;
+    }
+    HWND window = target->GetHost()->GetAcceleratedWidget();
+    if (window && extension_view_policy::TakesFocusOnPress(
+                      HostedAsChild(window), ::GetFocus() == window)) {
+      ::SetFocus(window);
+    }
+  }
+};
+
+ExtensionViewPressFocus* PressFocus() {
+  static base::NoDestructor<ExtensionViewPressFocus> handler;
+  return handler.get();
+}
+
+int PopupMaxWidthIn(HWND parent) {
+  RECT client = {};
+  if (!parent || !::GetClientRect(parent, &client)) {
+    return extension_view_policy::kPopupMaxWidth;
+  }
+  return extension_view_policy::PopupMaxWidth(
+      client.right - client.left, ::GetDpiForWindow(parent) / 96.0);
 }
 
 void SetOwner(HWND window, HWND owner) {
@@ -1156,8 +1231,17 @@ void Host::FinishOpenExtensionView(
   }
   if (HWND hwnd = WindowOfNative(view->native_window())) {
     MakeBareExtensionView(hwnd);
+    ::SetWindowSubclass(hwnd, &ExtensionViewProcedure, kExtensionViewSubclass,
+                        0);
     view->ShowInactive();
   }
+  if (aura::Window* root = view->native_window()
+                               ? view->native_window()->GetRootWindow()
+                               : nullptr) {
+    root->AddPreTargetHandler(PressFocus(),
+                              ui::EventTarget::Priority::kSystem);
+  }
+  view->SetMaximumWidth(PopupMaxWidthIn(parent));
   const int tab = TabState::TabIdOf(view->contents());
   HostedExtensionView& hosted = extension_views_[key];
   hosted.view = std::move(view);
@@ -1220,6 +1304,38 @@ void Host::ExtensionViewClosed(const std::string& key) {
                   .Set("key", closed_key)
                   .Set("name", "windowClose")
                   .Set("data", base::DictValue()));
+}
+
+void Host::ExtensionViewFocusChanged(HWND window, bool focused) {
+  for (auto& entry : extension_views_) {
+    ardia::desktop::DesktopExtensionView* view = entry.second.view.get();
+    if (!view || WindowOfNative(view->native_window()) != window) {
+      continue;
+    }
+    const std::string key = entry.first;
+    if (views::DesktopNativeWidgetAura* desktop =
+            views::DesktopNativeWidgetAura::ForWindow(view->native_window())) {
+      desktop->HandleActivationChanged(focused);
+    }
+    if (!focused) {
+      return;
+    }
+    auto still = extension_views_.find(key);
+    if (still != extension_views_.end() && still->second.view &&
+        ::GetFocus() == window) {
+      still->second.view->contents()->Focus();
+    }
+    return;
+  }
+}
+
+void Host::FitExtensionViewsTo(HWND parent) {
+  const int width = PopupMaxWidthIn(parent);
+  for (auto& entry : extension_views_) {
+    if (entry.second.parent == parent && entry.second.view) {
+      entry.second.view->SetMaximumWidth(width);
+    }
+  }
 }
 
 void Host::CloseExtensionViewsOf(HWND parent) {
@@ -1586,6 +1702,7 @@ void Host::Place(HWND window, const Hosted& hosted) {
 }
 
 void Host::ParentMoved(HWND parent) {
+  FitExtensionViewsTo(parent);
   for (auto& entry : hosted_) {
     const Hosted& hosted = entry.second;
     if (hosted.parent != parent || hosted.shown.empty()) {

@@ -19,6 +19,7 @@ fn push_examples(state: ButtonState, p: &Palette, cx: &Context<Gallery>) -> Div 
         ("Primary", "Save", ButtonKind::Primary),
         ("Destructive", "Remove", ButtonKind::Destructive),
         ("Link", "View details", ButtonKind::Link),
+        ("Destructive link", "Delete", ButtonKind::DestructiveLink),
     ];
     let controls = row()
         .justify_around()

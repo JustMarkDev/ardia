@@ -38,12 +38,53 @@ final class DownloadRow {
   }
 }
 
+final class FileIcons {
+  static let shared = FileIcons()
+
+  private let drawn = NSCache<NSString, NSImage>()
+  private var kinds: [String: NSImage] = [:]
+  private let queue = DispatchQueue(label: "com.ardia.popovers.file-icons", qos: .userInitiated)
+  private(set) var readOnMain = 0
+
+  func kind(of name: String) -> NSImage {
+    let ext = (name as NSString).pathExtension.lowercased()
+    if let known = kinds[ext] { return known }
+    let image = NSWorkspace.shared.icon(for: UTType(filenameExtension: ext) ?? .data)
+    kinds[ext] = image
+    return image
+  }
+
+  func show(_ path: String, in view: NSImageView) {
+    let key = path as NSString
+    if let known = drawn.object(forKey: key) {
+      view.image = known
+      return
+    }
+    queue.async { [weak view] in
+      let image = self.read(path)
+      DispatchQueue.main.async {
+        self.drawn.setObject(image, forKey: key)
+        view?.image = image
+      }
+    }
+  }
+
+  private func read(_ path: String) -> NSImage {
+    if Thread.isMainThread { readOnMain += 1 }
+    return NSWorkspace.shared.icon(forFile: path)
+  }
+}
+
 final class DownloadsPanel {
   static let listLimit: CGFloat = 368
+  static let firstRows = 12
+  static let laterRows = 16
+  private(set) static var rowsBuiltBeforeShowing = 0
 
   private(set) var body: DownloadsBody
   private var rows: [String: DownloadRow] = [:]
   private var structure: String
+  private var generation = 0
   let press: (String) -> Void
   let secondary: (String) -> Void
 
@@ -71,6 +112,7 @@ final class DownloadsPanel {
   func makeController(glass: Bool) -> NSViewController {
     structure = Self.structure(of: body)
     rows = [:]
+    generation += 1
     let header = makeHeader()
     let list = makeList()
     let all = ClosureButton(title: "Show All Downloads")
@@ -101,13 +143,18 @@ final class DownloadsPanel {
       host.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
       return host
     }
-    let built = body.items.map(makeRow)
+    let built = body.items.prefix(Self.firstRows).map(makeRow)
     built.forEach { rows[$0.0.id] = $0.1 }
+    Self.rowsBuiltBeforeShowing = built.count
     let stack = verticalStack(built.map { $0.1.view }, spacing: 2)
     stack.arrangedSubviews.forEach { fillWidth($0, of: stack) }
-    stack.layoutSubtreeIfNeeded()
-    let height = stack.fittingSize.height
-    guard height > Self.listLimit else { return stack }
+    let later = body.items.dropFirst(Self.firstRows).map(\.id)
+    if later.isEmpty {
+      stack.layoutSubtreeIfNeeded()
+      guard stack.fittingSize.height > Self.listLimit else { return stack }
+    } else {
+      appendLater(later, to: stack, generation: generation)
+    }
     let scroll = NSScrollView()
     scroll.translatesAutoresizingMaskIntoConstraints = false
     scroll.drawsBackground = false
@@ -129,13 +176,28 @@ final class DownloadsPanel {
     return scroll
   }
 
-  private func fileIcon(_ item: DownloadItem) -> NSImage {
-    if item.exists, !item.path.isEmpty, FileManager.default.fileExists(atPath: item.path) {
-      return NSWorkspace.shared.icon(forFile: item.path)
+  private func appendLater(_ ids: [String], to stack: NSStackView, generation: Int) {
+    DispatchQueue.main.async { [weak self, weak stack] in
+      guard let self, let stack, self.generation == generation else { return }
+      let current = Dictionary(self.body.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+      for id in ids.prefix(Self.laterRows) {
+        guard let item = current[id] else { continue }
+        let (_, row) = self.makeRow(item)
+        self.rows[id] = row
+        stack.addArrangedSubview(row.view)
+        fillWidth(row.view, of: stack)
+      }
+      let rest = Array(ids.dropFirst(Self.laterRows))
+      if !rest.isEmpty { self.appendLater(rest, to: stack, generation: generation) }
     }
-    let ext = (item.name as NSString).pathExtension
-    let type = UTType(filenameExtension: ext) ?? .data
-    return NSWorkspace.shared.icon(for: type)
+  }
+
+  private func fileIcon(_ item: DownloadItem) -> NSImageView {
+    let view = NSImageView(image: FileIcons.shared.kind(of: item.name))
+    if item.exists, !item.path.isEmpty {
+      FileIcons.shared.show(item.path, in: view)
+    }
+    return view
   }
 
   private func rowButton(symbol: String, tip: String, id: String) -> ClosureButton {
@@ -153,7 +215,7 @@ final class DownloadsPanel {
   }
 
   private func makeRow(_ item: DownloadItem) -> (DownloadItem, DownloadRow) {
-    let icon = NSImageView(image: fileIcon(item))
+    let icon = fileIcon(item)
     icon.translatesAutoresizingMaskIntoConstraints = false
     icon.alphaValue = item.exists ? 1 : 0.45
     NSLayoutConstraint.activate([

@@ -99,6 +99,7 @@
   "appearance.selectedTabGlow": ["glow", "shadow", "halo", "highlight", "selected tab", "active tab"],
   "appearance.selectedTopApp": ["ring", "outline", "outlined", "border", "fill", "filled", "top apps", "pinned tile", "pinned tab", "selected tile", "active tile", "white ring", "classic"],
   "appearance.appIcon": ["dock icon", "taskbar icon", "window icon", "logo"],
+  "appearance.appIconTintWithTheme": ["dock icon colour", "dock icon color", "tinted app icon", "profile colour icon", "neutral icon", "untinted icon"],
   "appearance.windowButtons": ["window controls", "title bar", "titlebar", "close button", "minimize", "maximize", "traffic lights", "gnome", "kde", "native", "decorations", "linux", "hidden", "none", "tiling", "i3", "sway", "hyprland", "button layout", "desktop", "top left", "mac", "full screen", "menu button", "header"],
   "appearance.interfaceScale": ["scale", "scaling", "ui scale", "ui size", "interface scale", "zoom", "zoom interface", "fractional scaling", "1440p", "4k", "high resolution", "retina", "bigger", "smaller", "larger", "display", "monitor", "density", "accessibility", "low vision"],
   "appearance.defaultPageZoom": ["page zoom", "default zoom", "zoom level", "web page size", "page size", "text size", "bigger", "smaller", "larger", "accessibility", "low vision"],
@@ -164,6 +165,7 @@
   "advanced.enginesDiffer": ["cookies", "site data", "sign in", "logged out", "separate sign-ins", "extensions", "ad blocker", "ublock", "content blocker", "passkey", "webauthn", "icloud keychain", "passwords app", "security key", "passkeys", "widevine", "streaming", "webkit limitations", "limitations", "not supported", "unsupported", "passkeys", "security keys", "picture in picture", "client hints", "midi", "casting", "chromecast", "chrome.debugger", "webrequest", "removeparam", "about engines", "how automatic works"],
   "advanced.programControl": ["control", "cli", "automation", "agent", "stop", "turn control back on", "devtools", "remote debugging", "control pill", "let the ardia command control ardia", "programs you run", "open", "read", "logins", "ardia command"],
   "advanced.ardiaCommand": ["cli", "command line", "terminal", "shell", "install", "the ardia command", "devtools", "automation", "remote debugging", "let the ardia command control ardia"],
+  "advanced.cliPrivateWindows": ["private", "incognito", "window", "cli", "ardia command", "agent", "private browsing", "session", "open private windows", "programs"],
   "advanced.showCliPill": ["cli", "control pill", "is controlling", "agent", "claude code", "codex", "hide", "dismiss", "turn off", "banner", "indicator", "stop"],
   "advanced.automationRules": ["hooks", "hooks.json", "approve", "launchActions", "address bar providers", "rules"]
 }

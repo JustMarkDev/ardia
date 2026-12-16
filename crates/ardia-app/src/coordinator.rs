@@ -209,6 +209,7 @@ pub enum ShellEffect {
     MinimizeAll,
     ArrangeInFront,
     ToggleLittleSearch,
+    TrimMemory,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -466,6 +467,7 @@ pub struct Bridge {
     pub(crate) placed_slots:
         HashMap<WindowId, HashMap<EngineTabId, crate::reconcile::SlotPlacement>>,
     pub(crate) page_slot_retries: HashMap<WindowId, std::time::Instant>,
+    pub(crate) busy_adoption_retry: bool,
     pub offscreen: crate::control_ops::offscreen::Offscreen,
     pub(crate) gpu_access: crate::gpu_access::GpuAccess,
     pub(crate) middle_click_autoscroll_kept: Option<bool>,
@@ -478,6 +480,7 @@ pub struct Bridge {
     pub tab_switches: HashMap<WindowId, TabSwitchTicket>,
     pub tab_switch_generation: u64,
     pub strip_follow: crate::strip_follow::StripFollow,
+    pub(crate) chromium_groups: crate::chromium_groups::ChromiumGroups,
     pub window_profiles: HashMap<WindowId, ProfileId>,
     pub profile_switch_refocus: HashMap<WindowId, (ProfileId, TabId)>,
     pub default_page_zoom: HashMap<(EngineProfileId, u64), u64>,
@@ -535,6 +538,7 @@ pub struct Bridge {
     pub popups: HashMap<WindowId, crate::extensions::PopupEntry>,
     pub popup_tabs: HashMap<EngineTabId, WindowId>,
     pub engine_made_unshown: HashSet<WindowId>,
+    pub engine_popups: HashSet<WindowId>,
     pub side_panels: HashMap<WindowId, crate::extensions::SidePanelEntry>,
     pub pin_dialogs: HashSet<WindowId>,
     pub media: crate::media::MediaState,
@@ -716,14 +720,16 @@ impl std::fmt::Debug for AppCoordinator {
 }
 
 fn event_needs_reconcile(event: &ardia_engine::EngineEvent) -> bool {
-    !matches!(
-        event,
-        ardia_engine::EngineEvent::PageScroll { .. }
-            | ardia_engine::EngineEvent::PageOverscroll { .. }
-            | ardia_engine::EngineEvent::StatusText { .. }
-            | ardia_engine::EngineEvent::ProgressChanged { .. }
-            | ardia_engine::EngineEvent::PageMessage { .. }
-    )
+    use ardia_engine::EngineEvent;
+    match event {
+        EngineEvent::PageScroll { .. }
+        | EngineEvent::PageOverscroll { .. }
+        | EngineEvent::StatusText { .. }
+        | EngineEvent::ProgressChanged { .. }
+        | EngineEvent::PageMessage { .. } => false,
+        EngineEvent::Service(service) => !service.is_tab_strip(),
+        _ => true,
+    }
 }
 
 fn noop_poll(task: &mut LocalTask) -> Poll<()> {
@@ -1470,6 +1476,10 @@ impl AppCoordinator {
         self.menu_revision.load(Ordering::Acquire)
     }
 
+    pub fn reconcile_runs(&self) -> u64 {
+        self.reconcile_runs.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn note_menu_change(&self) {
         self.menu_revision.fetch_add(1, Ordering::AcqRel);
     }
@@ -1669,6 +1679,10 @@ impl AppCoordinator {
         self.started.load(Ordering::Acquire)
     }
 
+    pub fn has_pending_work(&self) -> bool {
+        !self.feed.is_idle() || !self.jobs.lock().is_empty() || self.dirty.load(Ordering::Acquire)
+    }
+
     pub fn pump(&self) -> PumpReport {
         let mut report = PumpReport::default();
         if !self.side.is_owner() {
@@ -1724,10 +1738,7 @@ impl AppCoordinator {
             self.load_engine_bookmarks();
             crate::sync_engine::ui_bridge::engine(self);
         }
-        let busy = !self.feed.is_idle()
-            || !self.jobs.lock().is_empty()
-            || self.dirty.load(Ordering::Acquire);
-        if busy {
+        if self.has_pending_work() {
             self.wake();
         }
         report.refresh = self.touched.lock().drain().collect();
@@ -3441,6 +3452,10 @@ impl UiHost for AppCoordinator {
         &self.store
     }
 
+    fn opens_as_child_popup(&self, window: &WindowId) -> bool {
+        self.bridge.lock().engine_popups.contains(window)
+    }
+
     fn dispatch(&self, action: Action) {
         if let Action::SetPopover {
             window,
@@ -5109,6 +5124,15 @@ impl UiHost for AppCoordinator {
         if let Some(manager) = self.plugins_v3() {
             manager.cancel_official_install(&name);
         }
+    }
+
+    fn official_install_progress(
+        &self,
+        name: String,
+    ) -> Option<ardia_ui::host::OfficialInstallPhase> {
+        self.plugins_v3()
+            .filter(|manager| manager.installing_official(&name))
+            .map(|_| ardia_ui::host::OfficialInstallPhase::Installing)
     }
 
     fn linked_programs(&self, plugin: String) -> Vec<ardia_ui::host::LinkedProgram> {

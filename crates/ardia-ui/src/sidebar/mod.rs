@@ -662,7 +662,7 @@ fn field_load(c: &Chrome, tab: &ardia_state::tabs::Tab) -> AnyElement {
             progress: tab.live.progress,
             width,
             height: ARC_FIELD_ROW,
-            color: crate::content::toolbar::field_load_color(c),
+            color: crate::content::toolbar::field_load_color_on(c, c.p.card),
             radius: row_look::chrome_radius(),
         })
         .into_any_element()
@@ -1269,51 +1269,61 @@ fn page(c: &Chrome, profile: &ProfileId, page_height: f32, top_apps_anchored: bo
         ))
         .child(
             div()
-                .id(SharedString::from(format!("sidebar-list:{key}")))
-                .debug_selector(|| "sidebar-list".into())
+                .relative()
                 .flex_1()
                 .min_h_0()
-                .mx(px(-sidebar::INSET - side_room))
-                .px(px(sidebar::INSET + side_room))
-                .mt(px(-glow_room))
-                .pt(px(glow_room))
                 .flex()
                 .flex_col()
-                .overflow_y_scroll()
-                .restrict_scroll_to_axis()
-                .track_scroll(&handle)
                 .child(
                     div()
-                        .flex_none()
+                        .id(SharedString::from(format!("sidebar-list:{key}")))
+                        .debug_selector(|| "sidebar-list".into())
+                        .flex_1()
+                        .min_h_0()
+                        .mx(px(-sidebar::INSET - side_room))
+                        .px(px(sidebar::INSET + side_room))
+                        .mt(px(-glow_room))
+                        .pt(px(glow_room))
                         .flex()
                         .flex_col()
-                        .children(drag::pin_slot_gap(c))
-                        .when(has_tiles && !fixed, |this| {
-                            this.child(crate::window::parts::inline_while(scrolling, || {
-                                tile_grid(c, profile, inner, drag::GridPlace::Scrolling)
-                            }))
-                        })
-                        .child(crate::window::parts::inline_while(scrolling, || {
-                            rows(
-                                c,
-                                sections,
-                                profile,
-                                !docked,
-                                has_tiles.then_some(fixed),
-                                (&key, &handle),
-                                (page_height - player_height).max(0.0),
-                            )
-                        }))
-                        .children(
-                            (*profile == c.window.profile_id)
-                                .then(|| clean_up_upsell::upsell(c))
-                                .flatten(),
-                        ),
+                        .overflow_y_scroll()
+                        .restrict_scroll_to_axis()
+                        .track_scroll(&handle)
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .flex_col()
+                                .children(drag::pin_slot_gap(c))
+                                .when(has_tiles && !fixed, |this| {
+                                    this.child(crate::window::parts::inline_while(
+                                        scrolling,
+                                        || tile_grid(c, profile, inner, drag::GridPlace::Scrolling),
+                                    ))
+                                })
+                                .child(crate::window::parts::inline_while(scrolling, || {
+                                    rows(
+                                        c,
+                                        sections,
+                                        profile,
+                                        !docked,
+                                        has_tiles.then_some(fixed),
+                                        (&key, &handle),
+                                        (page_height - player_height).max(0.0),
+                                    )
+                                }))
+                                .children(
+                                    (*profile == c.window.profile_id)
+                                        .then(|| clean_up_upsell::upsell(c))
+                                        .flatten(),
+                                ),
+                        )
+                        .child(empty_area(c, &key, docked))
+                        .when(docked, |this| {
+                            this.child(div().flex_none().h(px(DOCKED_LIST_PAD)))
+                        }),
                 )
-                .child(empty_area(c, &key, docked))
-                .when(docked, |this| {
-                    this.child(div().flex_none().h(px(DOCKED_LIST_PAD)))
-                }),
+                .children(selected_pill::selected_row_pill(c, inner)),
         )
         .child(edge_slot(bottom_line, -sidebar::SCROLL_EDGE_LINE))
         .children(crate::media::sidebar_player::sidebar_player(
@@ -1738,7 +1748,6 @@ fn pages(
         let offset = slot.map_or(0.0, |slot| (slot as f32 - position) * width);
         let slot_key = format!("{}:{profile}", c.window.id);
         let handle = scroll_edge::handle(&slot_key);
-        crate::sidebar::selected_pill::note_page_left(&slot_key, offset);
         let folding =
             crate::sidebar::group_list::fold_deficit(c.state, c.window.id.as_str(), &profile)
                 .map(f32::to_bits);

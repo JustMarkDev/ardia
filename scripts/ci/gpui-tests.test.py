@@ -746,7 +746,7 @@ class RunnerTest(unittest.TestCase):
         with patch.object(gpui, "list_libtests", side_effect=lambda exe, _m, *, ignored=False: listings[exe, ignored]):
             linux_jobs, linux_expected, _ = gpui.linux_libtest_jobs(standard, ["ardia-app"])
         self.assertEqual(win_expected, linux_expected)
-        self.assertEqual(gpui.libtest_test_weight("adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced"), 20)
+        self.assertEqual(gpui.libtest_test_weight("adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced"), 500)
         for label, jobs in (("windows", win_jobs), ("linux", linux_jobs)):
             by_name = {name: job for job in jobs for name in job.names}
             for prefix in ("race_lab::", "adopt::tests::", "shutdown_exit::"):
@@ -754,7 +754,7 @@ class RunnerTest(unittest.TestCase):
                 self.assertTrue(matched, label)
                 for name in matched:
                     self.assertEqual(by_name[name].names, [name], f"{label}: {name}")
-            self.assertEqual(by_name["adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced"].weight, 20)
+            self.assertEqual(by_name["adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced"].weight, 500)
             self.assertFalse(by_name["adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced"].race)
             if label == "windows":
                 self.assertTrue(all(by_name[f"race_lab::{k}"].race for k in "abcde"))
@@ -820,6 +820,32 @@ class RunnerTest(unittest.TestCase):
         weights = [sum(job.weight for job in shard) for shard in shards]
         self.assertLessEqual(max(weights) - min(weights), 12)
         self.assertEqual(gpui.shard_libtest_jobs(jobs, 1, 1), jobs)
+        initial = gpui.windows_shard_initial_loads(gpui.WINDOWS_HARNESSES, ["ardia-app", "gpui_windows"], 5)
+        self.assertEqual(initial, [720, 360, 120, 120, 0])
+        control_job = gpui.LibtestJob(
+            "ardia-app",
+            "ardia_app",
+            app,
+            self.scratch,
+            ["race_lab::control_writes::class6_a_reply_only_writes_while_its_request_is_still_the_latest"],
+            race=True,
+        )
+        adopt_job = gpui.LibtestJob(
+            "ardia-app",
+            "ardia_app",
+            app,
+            self.scratch,
+            ["adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced"],
+        )
+        self.assertEqual(control_job.weight, 900)
+        self.assertEqual(adopt_job.weight, 500)
+        weighted = [
+            gpui.shard_libtest_jobs([control_job, adopt_job, *jobs], index, 5, initial_loads=initial)
+            for index in range(1, 6)
+        ]
+        self.assertIn(control_job, weighted[4])
+        self.assertNotIn(adopt_job, weighted[4])
+        self.assertEqual(sum(len(shard) for shard in weighted), len(jobs) + 2)
 
     def test_libtest_jobs_run_everything_before_reporting_every_failure(self):
         jobs = [gpui.LibtestJob("p", "t", Path("x.exe"), self.scratch, [name]) for name in ("a", "b", "c")]
@@ -1109,7 +1135,8 @@ class RunnerTest(unittest.TestCase):
             reports.append(self.run_windows_shard(jobs, (index, 3), ran))
         dealt = [names for shard in ran for names in shard]
         self.assertEqual(sorted(map(tuple, dealt)), sorted(tuple(job.names) for job in jobs))
-        self.assertTrue(all(shard for shard in ran))
+        self.assertLessEqual(len(reports[0]["passed"]), len(reports[1]["passed"]))
+        self.assertLessEqual(len(reports[0]["passed"]), len(reports[2]["passed"]))
         passed = [set(report["passed"]) for report in reports]
         self.assertEqual(set().union(*passed), every_test)
         self.assertEqual(sum(map(len, passed)), len(every_test))

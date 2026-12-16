@@ -533,6 +533,80 @@ fn a_custom_home_page_in_a_new_window_meets_tab_opening() {
     assert!(!url.contains("blocked.test"), "{url}");
 }
 
+#[test]
+fn a_container_window_keeps_the_tab_opening_gate_on_its_first_page() {
+    let _scope = ControlScope::isolated();
+    let _quiet = crate::telemetry::test_client::quiet_unless_counting();
+    let f = Fixture::new("container-gate");
+    f.subscribe(json!([]));
+    f.settings(SettingsPatch::new().set("newTabUrl", "https://blocked.test/home"));
+    let home = ardia_state::new_tab_home::home_url(&f.app.store().snapshot().settings)
+        .expect("a home page");
+    let opened = f
+        .app
+        .answer_control(
+            "windows.create",
+            &json!({ "url": home, "container": "Work" }),
+        )
+        .expect("a window still opens");
+    f.pump();
+    let state = f.app.store().snapshot();
+    let window = opened["id"].as_str().expect("an id");
+    let first = state
+        .window(window)
+        .and_then(|w| w.tab_ids.first().cloned())
+        .and_then(|tab| state.tab(tab.as_str()).cloned())
+        .expect("a first tab");
+    assert!(!first.url.contains("blocked.test"), "{}", first.url);
+    assert!(
+        first
+            .container_id
+            .as_ref()
+            .is_some_and(|c| c.as_str().ends_with("-work")),
+        "{:?}",
+        first.container_id
+    );
+}
+
+#[test]
+fn a_container_window_asks_tab_opening_as_a_new_window_s_home_page_does() {
+    let _scope = ControlScope::isolated();
+    let _quiet = crate::telemetry::test_client::quiet_unless_counting();
+    let f = Fixture::new("container-ask");
+    f.hold_clock();
+    f.subscribe(json!([]));
+    f.settings(SettingsPatch::new().set("newTabUrl", "https://ask.test/home"));
+    let home = ardia_state::new_tab_home::home_url(&f.app.store().snapshot().settings)
+        .expect("a home page");
+    let opened = f
+        .app
+        .answer_control(
+            "windows.create",
+            &json!({ "url": home, "container": "Work" }),
+        )
+        .expect("a window opens while the hook decides");
+    let _ = f.wait_for(Duration::from_secs(3), |_| !f.decides().is_empty());
+    let asked = f.decides().first().cloned().expect("asked");
+    assert_eq!(asked["event"], "tab.opening", "{asked}");
+    assert_eq!(asked["data"]["via"], "newTab", "{asked}");
+    assert!(asked["data"]["windowId"].is_null(), "{asked}");
+    assert!(asked["data"]["tabId"].is_null(), "{asked}");
+    crate::control_decide::answer(
+        f.connection,
+        &json!({"decide": asked["decide"], "answer": {"cancel": true}}),
+    )
+    .expect("answered");
+    f.pump();
+    let state = f.app.store().snapshot();
+    let first = state
+        .window(opened["id"].as_str().expect("an id"))
+        .and_then(|w| w.tab_ids.first().cloned())
+        .and_then(|tab| state.tab(tab.as_str()).cloned())
+        .expect("a first tab");
+    assert!(!first.url.contains("ask.test"), "{}", first.url);
+    assert!(first.container_id.is_some(), "the tab keeps its container");
+}
+
 fn share_a_group(f: &Fixture) -> (ardia_state::GroupId, TabId) {
     let store = f.app.store();
     let state = store.snapshot();

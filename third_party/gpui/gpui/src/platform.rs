@@ -520,6 +520,9 @@ pub trait Platform: 'static {
     /// Desktop platforms never invoke this.
     fn on_memory_warning(&self, _callback: Box<dyn FnMut()>) {}
 
+    #[allow(missing_docs)]
+    fn trim_memory(&self) {}
+
     /// The platform's gesture recognition services, if it provides any
     /// beyond gpui's portable recognizers. See
     /// [`PlatformGestures`](crate::PlatformGestures).
@@ -1580,6 +1583,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         false
     }
     fn set_edited(&mut self, _edited: bool) {}
+    fn set_keep_on_top(&self, _on: bool) -> bool {
+        false
+    }
+    fn is_kept_on_top(&self) -> bool {
+        false
+    }
     fn set_document_path(&self, _path: Option<&std::path::Path>) {}
     fn toggle_simple_fullscreen(&self) {}
     fn is_simple_fullscreen(&self) -> bool {

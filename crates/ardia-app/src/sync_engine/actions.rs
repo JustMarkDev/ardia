@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,7 +20,12 @@ fn image(png: Option<Vec<u8>>) -> SyncAnswer {
 
 fn disclose<T>(engine: &SyncEngine, reveal: impl FnOnce(Vec<String>) -> Option<T>) -> Option<T> {
     let words = engine.recovery_words()?;
-    if !owner_check::confirm(owner_check::REASON) {
+    #[cfg(target_os = "linux")]
+    let confirmed =
+        owner_check::confirm_with_evaluator(owner_check::REASON, platform::confirm_owner);
+    #[cfg(not(target_os = "linux"))]
+    let confirmed = owner_check::confirm(owner_check::REASON);
+    if !confirmed {
         return None;
     }
     reveal(words)
@@ -142,48 +146,58 @@ pub fn run(engine: &ActionContext, action: SyncAction) -> SyncAnswer {
             } else {
                 recovery_kit::PDF_NAME
             };
-            let Some(target) = platform::save_panel(engine, name, text) else {
-                return SyncAnswer::Path(None);
+            let target = match platform::save_panel(engine, name, text) {
+                Ok(Some(path)) => path,
+                Ok(None) => return SyncAnswer::Path(None),
+                Err(problem) => return SyncAnswer::Failed(problem),
             };
-            let written = disclose(engine, |words| {
+            let outcome = disclose(engine, |words| {
                 let bytes = if text {
                     recovery_kit::text(&words, &kit_date(), &kit_device()).into_bytes()
                 } else {
                     recovery_kit::pdf(&words, &kit_date(), &kit_device())
                 };
-                recovery_kit::write_atomic(&PathBuf::from(&target), &bytes)
-                    .ok()
-                    .map(|_| target.clone())
+                if bytes.is_empty() {
+                    return Some(Err("Couldn't generate the recovery kit.".into()));
+                }
+                Some(
+                    recovery_kit::write_atomic(&target, &bytes)
+                        .map(|()| target.to_string_lossy().into_owned())
+                        .map_err(|problem| format!("Couldn't save the recovery kit: {problem}")),
+                )
             });
-            SyncAnswer::Path(written)
+            match outcome {
+                Some(Ok(path)) => SyncAnswer::Path(Some(path)),
+                Some(Err(problem)) => SyncAnswer::Failed(problem),
+                None => SyncAnswer::Path(None),
+            }
         }
         SyncAction::CopyRecoveryKit => SyncAnswer::Flag(
             disclose(engine, |words| {
-                let path = recovery_kit::write_temporary_kit(&recovery_kit::pdf(
-                    &words,
-                    &kit_date(),
-                    &kit_device(),
-                ))
-                .ok()?;
-                platform::copy_file(engine, &path).then_some(())
+                let pdf = recovery_kit::pdf(&words, &kit_date(), &kit_device());
+                if pdf.is_empty() {
+                    return None;
+                }
+                let kit = recovery_kit::TempKit::new(recovery_kit::write_temporary_kit(&pdf).ok()?);
+                platform::copy_file(engine, kit).then_some(())
             })
             .is_some(),
         ),
         SyncAction::ShareRecoveryKit => SyncAnswer::Flag(
             disclose(engine, |words| {
-                let path = recovery_kit::write_temporary_kit(&recovery_kit::pdf(
-                    &words,
-                    &kit_date(),
-                    &kit_device(),
-                ))
-                .ok()?;
-                platform::share_file(engine, &path).then_some(())
+                let pdf = recovery_kit::pdf(&words, &kit_date(), &kit_device());
+                if pdf.is_empty() {
+                    return None;
+                }
+                let kit = recovery_kit::TempKit::new(recovery_kit::write_temporary_kit(&pdf).ok()?);
+                platform::share_file(engine, kit).then_some(())
             })
             .is_some(),
         ),
         SyncAction::CopyRecoveryPhrase => SyncAnswer::Flag(
             disclose(engine, |words| {
-                platform::copy_concealed(engine, &words.join(" ")).then_some(())
+                platform::copy_concealed(engine, &zeroize::Zeroizing::new(words.join(" ")))
+                    .then_some(())
             })
             .is_some(),
         ),
@@ -233,7 +247,7 @@ pub fn phrase_problem(answer: &SyncAnswer) -> Option<&PhraseProblem> {
 
 #[cfg(target_os = "macos")]
 pub mod platform {
-    use std::path::Path;
+    use std::path::PathBuf;
     use std::sync::mpsc;
 
     use block2::RcBlock;
@@ -330,8 +344,12 @@ pub mod platform {
         })
     }
 
-    pub fn save_panel(engine: &SyncEngine, name: &'static str, text: bool) -> Option<String> {
-        panel_answer(engine, move |sender| {
+    pub fn save_panel(
+        engine: &SyncEngine,
+        name: &'static str,
+        text: bool,
+    ) -> Result<Option<PathBuf>, String> {
+        Ok(panel_answer(engine, move |sender| {
             let Some(class) = AnyClass::get(c"NSSavePanel") else {
                 let _ = sender.send(None);
                 return;
@@ -362,6 +380,7 @@ pub mod platform {
                 let _: () = msg_send![&*panel, beginWithCompletionHandler: &*block];
             }
         })
+        .map(PathBuf::from))
     }
 
     fn pasteboard() -> Option<Retained<AnyObject>> {
@@ -389,36 +408,44 @@ pub mod platform {
             .unwrap_or(false)
     }
 
-    pub fn copy_file(engine: &SyncEngine, path: &Path) -> bool {
-        let path = path.to_string_lossy().into_owned();
+    pub fn copy_file(engine: &SyncEngine, mut kit: super::recovery_kit::TempKit) -> bool {
         engine
             .host()
             .on_main(crate::sync_engine::host::MAIN_TIMEOUT, move |_| {
+                let Some(path) = kit.path().map(|p| p.to_string_lossy().into_owned()) else {
+                    return false;
+                };
                 let (Some(board), Some(url)) = (pasteboard(), file_url(&path)) else {
                     return false;
                 };
                 let Some(items) = array(&[Retained::as_ptr(&url)]) else {
                     return false;
                 };
-                unsafe {
+                let ok: bool = unsafe {
                     let _: isize = msg_send![&*board, clearContents];
                     msg_send![&*board, writeObjects: &*items]
+                };
+                if ok {
+                    kit.keep();
                 }
+                ok
             })
             .unwrap_or(false)
     }
 
-    pub fn share_file(engine: &SyncEngine, path: &Path) -> bool {
+    pub fn share_file(engine: &SyncEngine, mut kit: super::recovery_kit::TempKit) -> bool {
         if owner_check::background() {
             log::info!(
                 "[sync] sharing the recovery kit in a hidden instance; not showing the picker"
             );
             return false;
         }
-        let path = path.to_string_lossy().into_owned();
         engine
             .host()
             .on_main(crate::sync_engine::host::MAIN_TIMEOUT, move |_| unsafe {
+                let Some(path) = kit.path().map(|p| p.to_string_lossy().into_owned()) else {
+                    return false;
+                };
                 let Some(app_class) = AnyClass::get(c"NSApplication") else { return false };
                 let app: *mut AnyObject = msg_send![app_class, sharedApplication];
                 if app.is_null() {
@@ -439,6 +466,7 @@ pub mod platform {
                 let point: NSPoint = msg_send![view, convertPoint: mouse, fromView: std::ptr::null::<AnyObject>()];
                 const MIN_Y: usize = 1;
                 let _: () = msg_send![&*picker, showRelativeToRect: NSRect::new(point, NSSize::new(0.0, 0.0)), ofView: view, preferredEdge: MIN_Y];
+                kit.keep();
                 true
             })
             .unwrap_or(false)
@@ -485,7 +513,7 @@ pub mod platform {
 
 #[cfg(not(target_os = "macos"))]
 pub mod platform {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use super::ActionContext;
 
@@ -518,57 +546,94 @@ pub mod platform {
         }
     }
 
-    pub fn save_panel(_engine: &ActionContext, _name: &'static str, _text: bool) -> Option<String> {
-        None
+    pub fn save_panel(
+        engine: &ActionContext,
+        name: &'static str,
+        _text: bool,
+    ) -> Result<Option<PathBuf>, String> {
+        let host = engine.host();
+        let Some(reply) = engine.on_main(move |app| {
+            let picked = app.choose_path(crate::path_picker::PathRequest::save(name));
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            app.spawn(async move {
+                if let Ok(result) = picked.await {
+                    let _ = tx.send(result);
+                }
+            });
+            rx
+        }) else {
+            return Ok(None);
+        };
+        loop {
+            match reply.recv_timeout(std::time::Duration::from_millis(100)) {
+                Ok(Ok(path)) => return Ok(path),
+                Ok(Err(problem)) => {
+                    log::warn!("recovery kit save panel failed: {problem}");
+                    return Err(format!("Couldn't open the save dialog: {problem}"));
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            if host.quitting() || host.app_shutting_down() {
+                return Ok(None);
+            }
+        }
     }
 
+    #[cfg(windows)]
+    pub fn copy_concealed(engine: &ActionContext, text: &str) -> bool {
+        let text = zeroize::Zeroizing::new(text.to_owned());
+        engine
+            .on_main(move |_| clipboard::copy_concealed(&text))
+            .unwrap_or(false)
+    }
+
+    #[cfg(not(windows))]
     pub fn copy_concealed(_engine: &ActionContext, _text: &str) -> bool {
         false
     }
 
-    pub fn copy_file(_engine: &ActionContext, _path: &Path) -> bool {
+    #[cfg(windows)]
+    pub fn copy_file(engine: &ActionContext, mut kit: super::recovery_kit::TempKit) -> bool {
+        engine
+            .on_main(move |_| {
+                let ok = kit.path().is_some_and(clipboard::copy_file);
+                if ok {
+                    kit.keep();
+                }
+                ok
+            })
+            .unwrap_or(false)
+    }
+
+    #[cfg(not(windows))]
+    pub fn copy_file(_engine: &ActionContext, _kit: super::recovery_kit::TempKit) -> bool {
         false
     }
 
-    pub fn share_file(_engine: &ActionContext, _path: &Path) -> bool {
+    pub fn share_file(_engine: &ActionContext, _kit: super::recovery_kit::TempKit) -> bool {
         false
     }
 
     pub fn reveal(path: &str) {
-        let path = Path::new(path);
-        if !path.is_absolute() || !path.is_dir() {
+        if !Path::new(path).is_dir() {
+            log::warn!("the sync folder is not a directory");
             return;
         }
-        #[cfg(target_os = "linux")]
-        {
-            let mut open = std::process::Command::new("/usr/bin/xdg-open");
-            open.arg(path);
-            if let Ok(mut child) = crate::spawn::spawn(&mut open) {
-                let _ = crate::counted::thread_under(
-                    "reveal-folder",
-                    crate::counted::token(),
-                    move || {
-                        let _ = child.wait();
-                    },
-                );
-            }
+        if !crate::native_ui::shell::reveal_path(path) {
+            log::warn!("the sync folder could not be shown");
         }
-        #[cfg(windows)]
-        {
-            use std::os::windows::ffi::OsStrExt;
-            use windows_sys::Win32::UI::Shell::ShellExecuteW;
-            let path: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
-            unsafe {
-                ShellExecuteW(
-                    std::ptr::null_mut(),
-                    std::ptr::null(),
-                    path.as_ptr(),
-                    std::ptr::null(),
-                    std::ptr::null(),
-                    1,
-                )
-            };
-        }
+    }
+
+    #[cfg(windows)]
+    mod clipboard;
+
+    #[cfg(target_os = "linux")]
+    mod linux_reauth;
+
+    #[cfg(target_os = "linux")]
+    pub fn confirm_owner(reason: &str) -> bool {
+        linux_reauth::confirm_owner(reason)
     }
 
     pub fn open_url(url: &str) {

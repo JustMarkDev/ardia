@@ -825,6 +825,12 @@ pub fn arrange_in_front(cx: &mut gpui::App) {
     }
 }
 
+pub fn minimize_all(cx: &mut gpui::App) {
+    for handle in cx.windows() {
+        let _ = handle.update(cx, |_, window, _| window.minimize_window());
+    }
+}
+
 pub fn show_about_panel(background: bool) {
     #[cfg(target_os = "macos")]
     if !background {

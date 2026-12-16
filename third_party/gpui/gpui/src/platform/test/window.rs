@@ -29,6 +29,7 @@ pub(crate) struct TestWindowState {
     pub(crate) title: Option<String>,
     icon: Option<Arc<RgbaImage>>,
     pub(crate) edited: bool,
+    pub(crate) kept_on_top: bool,
     pub(crate) document_path: Option<std::path::PathBuf>,
     platform: Weak<TestPlatform>,
     // TODO: Replace with `Rc`
@@ -149,6 +150,7 @@ impl TestWindow {
             title: Default::default(),
             icon: params.icon.clone(),
             edited: false,
+            kept_on_top: false,
             document_path: None,
             should_close_handler: None,
             close_callback: None,
@@ -782,6 +784,15 @@ impl PlatformWindow for TestWindow {
 
     fn set_edited(&mut self, edited: bool) {
         self.0.lock().edited = edited;
+    }
+
+    fn set_keep_on_top(&self, on: bool) -> bool {
+        self.0.lock().kept_on_top = on;
+        true
+    }
+
+    fn is_kept_on_top(&self) -> bool {
+        self.0.lock().kept_on_top
     }
 
     fn set_document_path(&self, path: Option<&std::path::Path>) {

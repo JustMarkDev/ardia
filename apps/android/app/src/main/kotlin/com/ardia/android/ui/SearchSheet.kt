@@ -236,8 +236,8 @@ fun SearchSheet(browser: Browser, session: SearchSession, progress: Animatable<F
                     translationY = if (reduceMotion) 0f else SearchMorph.riseOffset(progress.value, size.height)
                     alpha = progress.value.coerceIn(0f, 1f)
                 }
-                .fillMaxWidth()
                 .widthIn(max = 720.dp)
+                .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
             shape = Corners.top(Radius.panel),

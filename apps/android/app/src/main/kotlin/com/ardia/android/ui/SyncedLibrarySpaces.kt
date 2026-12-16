@@ -29,8 +29,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -299,12 +297,12 @@ private class LinkActions(
 
 @Composable
 private fun LinkMenu(expanded: Boolean, url: String, title: String, pinnedKey: String?, actions: LinkActions, onDismiss: () -> Unit) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, shape = Corners.field) {
-        DropdownMenuItem(text = { Text("Open") }, leadingIcon = { Symbol(ArdiaSymbols.arrowUpForward) }, onClick = { onDismiss(); actions.open(url, title, pinnedKey) })
-        DropdownMenuItem(text = { Text("Open in New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { onDismiss(); actions.openInBackground(url, title, pinnedKey) })
+    ExpressiveMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        menuItem(text = { Text("Open") }, leadingIcon = { Symbol(ArdiaSymbols.arrowUpForward) }, onClick = { onDismiss(); actions.open(url, title, pinnedKey) })
+        menuItem(text = { Text("Open in New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { onDismiss(); actions.openInBackground(url, title, pinnedKey) })
         if (isWebUrl(url)) {
-            DropdownMenuItem(text = { Text("Copy Link") }, leadingIcon = { Symbol(ArdiaSymbols.docOnDoc) }, onClick = { onDismiss(); actions.copy(url) })
-            DropdownMenuItem(text = { Text("Share") }, leadingIcon = { Symbol(ArdiaSymbols.squareAndArrowUp) }, onClick = { onDismiss(); actions.share(url, title) })
+            menuItem(text = { Text("Copy Link") }, leadingIcon = { Symbol(ArdiaSymbols.docOnDoc) }, onClick = { onDismiss(); actions.copy(url) })
+            menuItem(text = { Text("Share") }, leadingIcon = { Symbol(ArdiaSymbols.squareAndArrowUp) }, onClick = { onDismiss(); actions.share(url, title) })
         }
     }
 }
@@ -419,10 +417,10 @@ private fun PinnedTile(tile: ViewPinnedTile, modifier: Modifier, menu: String?, 
             Text(title, style = MaterialType.labelSmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (folder != null) {
-            DropdownMenu(expanded = menu == key, onDismissRequest = { onMenu(null) }, shape = Corners.field) {
+            ExpressiveMenu(expanded = menu == key, onDismissRequest = { onMenu(null) }) {
                 folder.forEach { inner ->
                     val innerTitle = remoteTitle(inner.title, inner.url)
-                    DropdownMenuItem(
+                    menuItem(
                         text = { Text(innerTitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         leadingIcon = { TileIcon(inner.icon, inner.url, 20.dp) },
                         onClick = {

@@ -17,8 +17,6 @@ use http_client::{AsyncBody, Request, Response};
 
 use crate::coordinator::{AppCoordinator, HostedWindow, ShellEffect};
 
-const FIRST_FRAME_TURN: std::time::Duration = std::time::Duration::from_millis(1);
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShellMode {
     Hosted,
@@ -188,6 +186,7 @@ pub struct Shell {
 mod downloads;
 #[cfg(target_os = "macos")]
 mod menu;
+mod pump;
 mod utility;
 
 pub(crate) const INPUT_WINDOWS: [&str; 4] = [
@@ -701,34 +700,29 @@ impl Shell {
             }
             ShellEffect::ScreenLocked => crate::screen_lock::locked(&self.coordinator, cx),
             ShellEffect::ToggleKeepOnTop { window } => {
+                let flipped = self.coordinator.gpui_window(&window).and_then(|handle| {
+                    handle
+                        .update(cx, |_, native_window, _| {
+                            let flipped = crate::window_roles::toggle_keep_on_top(native_window);
+                            native_window.refresh();
+                            flipped
+                        })
+                        .ok()
+                        .flatten()
+                });
+                if let Some(floating) = flipped {
+                    ardia_ui::sidebar::strip_drag::note_window_floating(&window, floating);
+                    crate::window_roles::restack_utilities(&self.coordinator, cx);
+                } else {
+                    log::debug!("{window} can't be kept on top on this desktop");
+                }
                 #[cfg(target_os = "macos")]
-                {
-                    let flipped = self.coordinator.gpui_window(&window).and_then(|handle| {
-                        handle
-                            .update(cx, |_, window, _| {
-                                crate::app_commands::native::toggle_keep_on_top(window)
-                            })
-                            .ok()
-                            .flatten()
-                    });
-                    if let Some(floating) = flipped {
-                        ardia_ui::sidebar::strip_drag::note_window_floating(&window, floating);
-                        crate::window_roles::restack_utilities(&self.coordinator, cx);
-                    } else {
-                        log::debug!("{window} has no native window to keep on top");
-                    }
-                    self.sync_menu(cx);
-                }
-                #[cfg(not(target_os = "macos"))]
-                let _ = window;
+                self.sync_menu(cx);
             }
-            ShellEffect::MinimizeAll => {
-                for handle in cx.windows() {
-                    let _ = handle.update(cx, |_, window, _| window.minimize_window());
-                }
-            }
+            ShellEffect::MinimizeAll => crate::app_commands::minimize_all(cx),
             ShellEffect::ArrangeInFront => crate::app_commands::arrange_in_front(cx),
             ShellEffect::ToggleLittleSearch => self.toggle_little_search(cx),
+            ShellEffect::TrimMemory => cx.trim_memory(),
             ShellEffect::ShowAbout => {
                 crate::app_commands::show_about_panel(self.coordinator.config().background)
             }
@@ -1715,7 +1709,7 @@ pub const WINDOWS_APP_NAME: &str = "Ardia";
 pub fn install(
     cx: &mut App,
     coordinator: Arc<AppCoordinator>,
-    mut wakes: UnboundedReceiver<()>,
+    wakes: UnboundedReceiver<()>,
     mode: ShellMode,
 ) {
     #[cfg(target_os = "windows")]
@@ -1799,28 +1793,8 @@ pub fn install(
     coordinator.show_windows_before_tabs();
     coordinator.start();
     let opened_first = shell.run_pump(cx);
-    cx.spawn(async move |cx| {
-        if opened_first {
-            cx.background_executor().timer(FIRST_FRAME_TURN).await;
-        }
-        loop {
-            if cx.update(|cx| shell.run_pump(cx)) {
-                cx.background_executor().timer(FIRST_FRAME_TURN).await;
-                continue;
-            }
-            #[cfg(target_os = "macos")]
-            let awake = shell
-                .wait_for_pump(&mut wakes, |shell| cx.update(|cx| shell.sync_menu(cx)))
-                .await;
-            #[cfg(not(target_os = "macos"))]
-            let awake = futures::StreamExt::next(&mut wakes).await.is_some();
-            if !awake {
-                break;
-            }
-            while wakes.try_recv().is_ok() {}
-        }
-    })
-    .detach();
+    cx.spawn(async move |cx| pump::keep_pumping(shell, wakes, opened_first, cx).await)
+        .detach();
 }
 
 fn prewarm_ui_fonts(cx: &App) {
@@ -2870,6 +2844,74 @@ mod tests {
                 "You have 1 download in progress. If you {verb} now, this download will be cancelled."
             )
         );
+    }
+
+    #[gpui::test]
+    fn a_pump_that_stays_busy_gives_the_platform_a_turn_before_pumping_again(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        const BUSY_JOBS: usize = 1_000;
+        fn keep_busy(app: &super::AppCoordinator, runs: Arc<AtomicUsize>) {
+            if runs.fetch_add(1, Ordering::SeqCst) < BUSY_JOBS {
+                app.post(move |app| keep_busy(app, runs));
+            }
+        }
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let app = crate::tab_lifecycle::tests::World::new(0).app;
+        for _ in 0..12 {
+            if app.pump().rounds == 0 {
+                break;
+            }
+        }
+        app.take_effects();
+        let (sender, wakes) = futures::channel::mpsc::unbounded();
+        let backlog = sender.clone();
+        app.set_waker(move || {
+            let _ = sender.unbounded_send(());
+        });
+        let shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
+        let runs = Arc::new(AtomicUsize::new(0));
+        keep_busy(&app, runs.clone());
+        cx.spawn(
+            |mut cx| async move { super::pump::keep_pumping(shell, wakes, false, &mut cx).await },
+        )
+        .detach();
+        let other_turn = Arc::new(AtomicBool::new(false));
+        let seen = other_turn.clone();
+        cx.spawn(|_| async move { seen.store(true, Ordering::SeqCst) })
+            .detach();
+        cx.run_until_parked();
+        let first = runs.load(Ordering::SeqCst);
+        assert!(
+            other_turn.load(Ordering::SeqCst) && first < BUSY_JOBS,
+            "a pump that ends busy yields before pumping again, so other main-thread work runs ({first} busy jobs ran first)"
+        );
+        let first_backlog = backlog.len();
+        let mut before = first;
+        for _ in 0..3 {
+            cx.executor().advance_clock(super::pump::PLATFORM_TURN);
+            cx.run_until_parked();
+            let after = runs.load(Ordering::SeqCst);
+            assert!(
+                after > before && after - before < BUSY_JOBS,
+                "each turn pumps once more and yields again ({before} then {after})"
+            );
+            assert!(
+                backlog.len() <= first_backlog,
+                "busy turns drain the wakes they already served ({} queued, {first_backlog} after the first turn)",
+                backlog.len()
+            );
+            before = after;
+        }
+        drop(backlog);
+        app.set_waker(|| {});
+        runs.store(BUSY_JOBS, Ordering::SeqCst);
+        cx.executor().advance_clock(super::pump::PLATFORM_TURN);
+        cx.run_until_parked();
     }
 
     #[cfg(target_os = "macos")]

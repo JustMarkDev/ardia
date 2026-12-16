@@ -31,8 +31,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -83,7 +81,6 @@ import com.ardia.mobile.TabSpaces
 import com.ardia.mobile.ViewProfile
 import com.ardia.mobile.spaceTheme
 import kotlinx.coroutines.launch
-import com.ardia.design.Corners
 
 private data class StartLeading(val glyph: ImageVector, val label: String, val onPress: () -> Unit)
 
@@ -334,15 +331,15 @@ private fun StartButtons(
             ) {
                 Symbol(StartGlyphs.add, size = StartLayout.plusGlyph, tint = ink, modifier = Modifier.startPress(pressed))
             }
-            DropdownMenu(expanded = menu && !searching, onDismissRequest = { menu = false }, shape = Corners.field, containerColor = plusMenuFill()) {
+            ExpressiveMenu(expanded = menu && !searching, onDismissRequest = { menu = false }, containerColor = plusMenuFill()) {
                 if (incognito) {
-                    DropdownMenuItem(text = { Text("New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { menu = false; browser.newRegularTab() })
-                    DropdownMenuItem(text = { Text("New Incognito Tab") }, leadingIcon = { Symbol(ArdiaSymbols.eyes) }, onClick = { menu = false; browser.newTab() })
+                    menuItem(text = { Text("New Tab") }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { menu = false; browser.newRegularTab() })
+                    menuItem(text = { Text("New Incognito Tab") }, leadingIcon = { Symbol(ArdiaSymbols.eyes) }, onClick = { menu = false; browser.newTab() })
                 } else {
-                    DropdownMenuItem(text = { Text("New Incognito Tab") }, leadingIcon = { Symbol(ArdiaSymbols.eyes) }, onClick = { menu = false; browser.newIncognitoTab() })
+                    menuItem(text = { Text("New Incognito Tab") }, leadingIcon = { Symbol(ArdiaSymbols.eyes) }, onClick = { menu = false; browser.newIncognitoTab() })
                 }
                 if (canReopen) {
-                    DropdownMenuItem(text = { Text("Reopen Closed Tab") }, leadingIcon = { Symbol(ArdiaSymbols.arrowUturnBackward) }, onClick = { menu = false; browser.reopenLastClosed() })
+                    menuItem(text = { Text("Reopen Closed Tab") }, leadingIcon = { Symbol(ArdiaSymbols.arrowUturnBackward) }, onClick = { menu = false; browser.reopenLastClosed() })
                 }
             }
         }

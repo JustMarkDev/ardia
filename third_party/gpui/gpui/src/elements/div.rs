@@ -5734,7 +5734,8 @@ impl Interactivity {
                 let (scale, rotation) = self.prepainted_transform;
                 let transform =
                     window.push_transform(bounds.center(), scale.unwrap_or((1., 1.)), rotation);
-                window.with_opacity_or_glass_surface(&style, bounds, |window| {
+                let glass_id = global_id.map(GlobalElementId::path_hash);
+                window.with_opacity_or_glass_surface(glass_id, &style, bounds, |window| {
                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
                         if window.fast_layers.painting.is_some()
                             && let Some(hitbox) = hitbox

@@ -1,6 +1,6 @@
 --- a/chrome/BUILD.gn
 +++ b/chrome/BUILD.gn
-@@ -139,6 +139,13 @@ if (!is_android && !is_mac) {
+@@ -140,6 +140,13 @@ if (!is_android && !is_mac) {
      data = [ "$root_out_dir/resources.pak" ]
      data_deps = []
  

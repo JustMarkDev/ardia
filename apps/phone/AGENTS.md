@@ -48,6 +48,7 @@ On Android, missing on iPhone:
 
 | Feature | iPhone today |
 |---|---|
+| Page-matched toolbar tray and viewport lift for fixed bottom controls and sheets (#10653) | The native iPhone app reserves space using toolbar geometry. It has no page-driven tray signal. |
 | Open in App row in the page menu (#8377) | not shown; iOS has no API to check whether a universal-link app is installed without opening it |
 | Sync through Google Drive (#6549) | iCloud Drive sync |
 | The page's own player kept by the mini player while embedded frames crowd its 8-frame and 16-token bounds (#6377) | the entry updated longest ago is dropped, main frame or not |

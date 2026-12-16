@@ -96,6 +96,7 @@ const SPECS: &[OpSpec] = &[
             ("after", Kind::Ref),
             ("pin", Kind::PinAs),
             ("activate", Kind::Bool),
+            ("container", Kind::Text),
         ],
     },
     OpSpec {

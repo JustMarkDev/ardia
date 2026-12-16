@@ -369,6 +369,12 @@ pub(crate) fn install_service_sink(set_sink: AcEngineSetEventSink, bus: EventBus
     unsafe { set_sink(Some(service_event), SERVICE_SINK.context()) };
 }
 
+impl ServiceEvent {
+    pub fn is_tab_strip(&self) -> bool {
+        self.topic == "tabs.strip"
+    }
+}
+
 pub fn decode_service_event(topic: &str, json: &str) -> EngineEvent {
     let payload: Value =
         serde_json::from_str(json).unwrap_or_else(|_| Value::Object(Default::default()));
@@ -668,6 +674,15 @@ pub(crate) mod tests {
             ServiceArgs::empty(),
         );
         assert!(matches!(block_on(reply), Err(EngineError::BadArgument(_))));
+    }
+
+    #[test]
+    fn tab_group_membership_changes_survive_event_pressure() {
+        let event = decode_service_event(
+            "tabs.strip",
+            r#"{"window":17,"tabs":[{"tab":2,"group":null}],"groups":[]}"#,
+        );
+        assert!(!event.is_droppable());
     }
 
     #[test]

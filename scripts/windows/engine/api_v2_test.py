@@ -93,6 +93,32 @@ class WindowsApiV2Tests(unittest.TestCase):
         self.assertIn('DesktopExtensionView::Open(', finish)
         self.assertLess(finish.index('MakeBareExtensionView('), finish.index('view->ShowInactive()'))
 
+        self.assertLess(finish.index('MakeBareExtensionView('),
+                        finish.index('::SetWindowSubclass(hwnd, &ExtensionViewProcedure'))
+        self.assertIn('view->SetMaximumWidth(PopupMaxWidthIn(parent))', finish)
+
+        procedure = method_body(self.host, 'LRESULT CALLBACK ExtensionViewProcedure(')
+        self.assertIn('HostedAsChild(window)', procedure)
+        self.assertNotIn('::SetFocus(', procedure)
+        self.assertIn('AddPreTargetHandler(PressFocus(),', finish)
+        self.assertIn('ui::EventTarget::Priority::kSystem', finish)
+        take_focus = method_body(self.host, '  static void TakeFocusFor(ui::Event* event) {')
+        self.assertLess(take_focus.index('TakesFocusOnPress('), take_focus.index('::SetFocus(window)'))
+        self.assertLess(procedure.rindex('::DefSubclassProc(window, message'),
+                        procedure.index('ExtensionViewFocusChanged('))
+        self.assertIn('::RemoveWindowSubclass(window, &ExtensionViewProcedure, id)', procedure)
+
+        focus_changed = method_body(self.host, 'void Host::ExtensionViewFocusChanged(')
+        self.assertIn('DesktopNativeWidgetAura::ForWindow(', focus_changed)
+        self.assertLess(focus_changed.index('HandleActivationChanged(focused)'),
+                        focus_changed.index('contents()->Focus()'))
+
+        moved = method_body(self.host, 'void Host::ParentMoved(')
+        self.assertIn('FitExtensionViewsTo(parent)', moved)
+        fit = method_body(self.host, 'void Host::FitExtensionViewsTo(')
+        self.assertIn('SetMaximumWidth(width)', fit)
+        self.assertIn('EnableAutoResize(kPopupMinimum, maximum_size_)', self.extension_view)
+
         detach = method_body(self.host, 'void Host::DetachWindow(')
         self.assertLess(detach.index('UnwatchParent(window)'), detach.index('CloseExtensionViewsOf(window)'))
         self.assertLess(detach.index('CloseExtensionViewsOf(window)'), detach.index('for (auto& entry : hosted_)'))

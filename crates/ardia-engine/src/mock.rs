@@ -1827,6 +1827,11 @@ impl BrowserEngine for MockBrowserEngine {
             if state.opening_tabs.contains_key(&tab) {
                 return Err(EngineError::failed("that tab is still opening"));
             }
+            if let Some(forced) = state.forced_adoptions.get(&tab).copied()
+                && forced != Adoption::Adopted
+            {
+                return Ok(forced);
+            }
             let from = state.tab(tab)?.window;
             if from == Some(window) {
                 Adoption::Adopted
@@ -3072,6 +3077,12 @@ mod tests {
         assert_eq!(
             block_on(engine.call_service("ac_nope", "", "{}")),
             Err(EngineError::MissingService("ac_nope".into()))
+        );
+        assert!(
+            !engine
+                .calls()
+                .iter()
+                .any(|call| matches!(call, MockCall::Service { name, .. } if name == "ac_nope"))
         );
         assert!(matches!(
             block_on(engine.call_service("system", "", "{}")),

@@ -72,6 +72,7 @@ class DesktopExtensionView : public extensions::ExtensionView,
   gfx::NativeWindow native_window() const;
   views::Widget* widget() const;
   void ShowInactive();
+  void SetMaximumWidth(int width);
 
   gfx::NativeView GetNativeView() override;
   void ResizeDueToAutoResize(content::WebContents* web_contents,
@@ -122,6 +123,7 @@ class DesktopExtensionView : public extensions::ExtensionView,
   base::OnceClosure closed_;
   base::OnceCallback<void(gfx::NativeWindow)> before_widget_close_;
   gfx::Size preferred_size_;
+  gfx::Size maximum_size_;
   std::unique_ptr<views::WidgetDelegate> delegate_;
   std::unique_ptr<views::Widget> widget_;
   raw_ptr<views::WebView> web_view_ = nullptr;

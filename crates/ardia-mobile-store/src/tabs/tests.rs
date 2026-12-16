@@ -174,6 +174,49 @@ fn private_tabs_never_reach_the_delta() {
 }
 
 #[test]
+fn live_updates_patch_open_and_private_tabs_but_never_the_archive() {
+    let (mut data, a, b, _) = three();
+    let (private, _) = open(&mut data, "https://p.example/", 4, true, None);
+    let mut close = Delta::default();
+    data.archive = Some(Vec::new());
+    data.archive_tabs(std::slice::from_ref(&b.id), false, 5, &mut close);
+    let archived = data
+        .archive
+        .iter()
+        .flatten()
+        .find(|t| t.id == b.id)
+        .cloned();
+    assert!(archived.is_some());
+    let patch = TabPatch {
+        title: Some("Live".into()),
+        ..TabPatch::default()
+    };
+    let mut delta = Delta::default();
+    assert!(data.update_live(&b.id, &patch, &mut delta).is_none());
+    assert!(delta.is_empty());
+    assert_eq!(
+        data.archive
+            .iter()
+            .flatten()
+            .find(|t| t.id == b.id)
+            .cloned(),
+        archived
+    );
+    let (changed, tab) = data.update_live(&a.id, &patch, &mut delta).unwrap();
+    assert!(changed);
+    assert_eq!(tab.title, "Live");
+    assert_eq!(
+        delta.put.iter().map(|t| &t.title).collect::<Vec<_>>(),
+        ["Live"]
+    );
+    let (changed, tab) = data.update_live(&private.id, &patch, &mut delta).unwrap();
+    assert!(changed && tab.is_private);
+    assert_eq!(delta.put.len(), 1);
+    let (changed, _) = data.update_live(&a.id, &patch, &mut delta).unwrap();
+    assert!(!changed);
+}
+
+#[test]
 fn same_values_change_nothing() {
     let (mut data, a, _, _) = three();
     let mut delta = Delta::default();

@@ -1,15 +1,15 @@
 package com.ardia.android.ui
 
 import android.app.Activity
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,22 +35,29 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.ardia.android.ArdiaRustApp
 import com.ardia.android.Launch
 import com.ardia.android.browse.Browser
+import com.ardia.android.browse.selected
 import com.ardia.android.browse.Surface
+import com.ardia.android.browse.parseTone
 import com.ardia.android.reading.ReadingOverlays
 import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.android.theme.ArdiaRustTheme
@@ -58,11 +66,14 @@ import com.ardia.android.theme.MaterialType
 import com.ardia.android.theme.SyncedLook
 import com.ardia.android.theme.ThemeChoice
 import com.ardia.android.theme.appearanceOf
+import com.ardia.android.theme.materialYouOn
 import com.ardia.browser.PageRequest
 import com.ardia.design.ArdiaLogoMark
 import com.ardia.design.LocalReduceMotion
+import com.ardia.design.Radius
 import com.ardia.mobile.SettingKey
 import com.ardia.mobile.SettingValue
+import com.ardia.mobile.Tab
 
 @Composable
 fun AppRoot(app: ArdiaRustApp, chooseFiles: (PageRequest) -> Unit) {
@@ -112,8 +123,16 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
     val synced = syncedLook(browser)
     val surface by browser.surface.collectAsState()
     val incognito by browser.incognito.collectAsState()
-    val selected by browser.selectedTab.collectAsState()
-    val page by browser.shownPage.collectAsState()
+    val snapshot by browser.snapshot.collectAsState()
+    val selected = snapshot.selected()
+    var previousSurface by remember(browser) { mutableStateOf(surface) }
+    val deckTransition = rememberDeckTransitionController()
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current
+    val statusBarPx = WindowInsets.statusBars.getTop(density).toFloat()
+    val navBarPx = WindowInsets.navigationBars.getBottom(density).toFloat()
+    val shownPage by browser.shownPage.collectAsState()
+    val page = shownPage?.takeIf { surface != Surface.Browsing || it.id == snapshot.selectedId }
     val search by browser.search.collectAsState()
     val searchProgress = remember(search?.serial) { Animatable(0f) }
     val library by browser.library.collectAsState()
@@ -130,7 +149,8 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
     val values by browser.store.settingValues.collectAsState()
     val onboarded = (values[SettingKey.FINISHED_ONBOARDING] as? SettingValue.Bool)?.v1 ?: false
     val request = page?.request?.collectAsState()?.value
-    val pageTone = page?.state?.collectAsState()?.value?.let { it.themeColor ?: it.backgroundColor }
+    val pageState = page?.state?.collectAsState()?.value
+    val pageTone = pageState?.let { it.themeColor ?: it.backgroundColor } ?: parseTone(selected?.themeColor)
     val fullscreen = page?.fullscreen?.collectAsState()?.value
     val privateContext = when (surface) {
         Surface.Browsing -> selected?.isPrivate == true
@@ -151,24 +171,123 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
         val browsing = surface == Surface.Browsing
         val readingCovers = research != null || (browsing && page != null && (reader?.pageId == page?.id || summary?.pageId == page?.id))
         val pageCovers = browsing && (pageMenu || fullscreen != null || request != null || peek != null)
-        val miniPlayer = rememberMiniPlayer(browser, covered || search != null || linkMenu != null || readingCovers || pageCovers)
+        val overlayVisible = covered || search != null || linkMenu != null || readingCovers || pageCovers
+        val miniPlayer = rememberMiniPlayer(browser, overlayVisible)
+        val activeDeck = deckTransition.active
+        val deckProgress = deckTransition.currentProgress()
+        val pageUnderStatus = when (activeDeck?.phase) {
+            DeckTransitionPhase.EnteringDeck -> deckProgress < 0.5f
+            DeckTransitionPhase.OpeningTab -> deckProgress <= 0.5f
+            DeckTransitionPhase.SettlingTab -> true
+            null -> surface == Surface.Browsing
+        }
         val under = when {
             covered -> null
-            surface == Surface.Browsing -> pageTone?.let { Color(it) } ?: scheme.surface
+            pageUnderStatus -> pageTone?.let { Color(it) } ?: scheme.surface
             else -> scheme.surface
         }
-        SystemBarInk(lightIcons = under?.let { it.luminance() < 0.5f } ?: dark)
-        Box(Modifier.fillMaxSize().background(scheme.surface).then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
-            AnimatedContent(
-                targetState = surface,
-                modifier = if (browsing && peek != null) Modifier.clearAndSetSemantics {} else Modifier,
-                transitionSpec = { fadeIn(tween(150, easing = EmphasizedDecelerate)) togetherWith fadeOut(tween(100, easing = EmphasizedAccelerate)) },
-                label = "surface",
-            ) { shown ->
-                when (shown) {
-                    Surface.Browsing -> BrowsingSurface(browser, page, miniPlayer)
-                    Surface.Deck -> TabDeck(browser)
-                    Surface.Start -> StartScreen(browser, searchProgress.asState())
+        val lightIcons = under?.let { it.luminance() < 0.5f } ?: dark
+        val docked = browsing && pageState?.hasBottomBar == true
+        val trayColor = (pageState?.trayBackground() ?: pageTone)?.let { Color(it) }
+        val showTray = docked && !covered && !pageCovers && !readingCovers && search == null && linkMenu == null
+        var lastTrayColor by remember { mutableStateOf(trayColor) }
+        if (showTray) lastTrayColor = trayColor
+        val reduceMotion = LocalReduceMotion.current
+        val trayAlpha by animateFloatAsState(
+            targetValue = if (showTray) 1f else 0f,
+            animationSpec = when {
+                reduceMotion -> tween(0)
+                showTray -> tween(240, easing = Emphasized)
+                else -> tween(420, easing = FastOutSlowInEasing)
+            },
+            label = "trayInk",
+        )
+        val activeTrayColor = if (showTray) trayColor else lastTrayColor
+        val readerVisible = browsing && reader != null && reader?.pageId == page?.id
+        if (!readerVisible) {
+            val navigationBackground = when {
+                activeTrayColor == null || trayAlpha == 0f -> under
+                showTray -> activeTrayColor
+                else -> lerp(under ?: scheme.surface, activeTrayColor, trayAlpha)
+            }
+            SystemBarInk(lightIcons, navigationBackground?.let { it.luminance() < 0.5f } ?: lightIcons)
+        }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(scheme.surface)
+                .onSizeChanged { rootSize = it }
+                .then(if (covered) Modifier.clearAndSetSemantics {} else Modifier),
+        ) {
+            if (previousSurface == Surface.Browsing && surface == Surface.Deck && !deckTransition.isEnteringDeck && !reduceMotion && rootSize.width > 0 && rootSize.height > 0) {
+                val leavingTab = selected
+                if (leavingTab != null && browser.visibleTabs(incognito).any { it.id == leavingTab.id }) {
+                    val pageFrame = DeckRect(0f, 0f, rootSize.width.toFloat(), rootSize.height.toFloat())
+                    val grid = (values[SettingKey.DECK_GRID] as? SettingValue.Bool)?.v1 == true && !materialYouOn(values)
+                    val (cardFrame, cardCornerDp, cardElevationDp) = if (grid) {
+                        val g = TabGridGeometry.of(with(density) { rootSize.width.toDp().value }, with(density) { rootSize.height.toDp().value })
+                        val tileW = with(density) { g.columnWidth.dp.toPx() }
+                        val tileH = with(density) { g.faceHeight.dp.toPx() }
+                        Triple(DeckRect((rootSize.width - tileW) / 2f, (rootSize.height - tileH) / 2f, tileW, tileH), g.corner, 6f)
+                    } else {
+                        val bandTop = statusBarPx + with(density) { (Bar.topAppBar + 8.dp + 20.dp).toPx() }
+                        val bandBottom = rootSize.height - (navBarPx + with(density) { (Bar.inset + Bar.height + 16.dp).toPx() })
+                        val g = DeckGeometry.of(rootSize.width.toFloat(), rootSize.height.toFloat(), bandTop, bandBottom, statusBarPx, density.density)
+                        Triple(DeckRect(g.focusLeading, g.cardTop, g.cardWidth, g.cardHeight), Radius.field.value, 10f)
+                    }
+                    deckTransition.prepareEnterDeck(leavingTab, pageFrame, cardFrame, cardCornerDp, cardElevationDp)
+                }
+            } else if (surface == Surface.Start) {
+                deckTransition.cancel()
+            } else if (surface == Surface.Browsing && deckTransition.active != null && !deckTransition.isHandling(selected?.id)) {
+                deckTransition.cancel()
+            }
+            SideEffect { previousSurface = surface }
+            val activeTransition = deckTransition.active
+            LaunchedEffect(activeTransition?.serial) {
+                val current = activeTransition ?: return@LaunchedEffect
+                deckTransition.syncTo(current)
+                when (current.phase) {
+                    DeckTransitionPhase.EnteringDeck -> {
+                        deckTransition.progress.animateTo(1f, DeckTransitionController.MotionSpring)
+                        deckTransition.finish(current.serial)
+                    }
+                    DeckTransitionPhase.OpeningTab -> {
+                        deckTransition.progress.animateTo(0f, DeckTransitionController.MotionSpring)
+                        deckTransition.markExpanded(current.serial)
+                        awaitWebViewDrawn(browser.shownPage, current.tab.id)
+                        deckTransition.overlayAlpha.animateTo(0f, DeckTransitionController.SettleFade)
+                        deckTransition.finish(current.serial)
+                    }
+                    DeckTransitionPhase.SettlingTab -> Unit
+                }
+            }
+            val openTabFromDeck: (Tab, DeckRect, Float, Float) -> Unit = { tab, cardFrame, cardCornerDp, cardElevationDp ->
+                if (!reduceMotion && rootSize.width > 0 && rootSize.height > 0) {
+                    val pageFrame = DeckRect(0f, 0f, rootSize.width.toFloat(), rootSize.height.toFloat())
+                    deckTransition.startOpenTab(tab, pageFrame, cardFrame, cardCornerDp, cardElevationDp)
+                }
+                browser.showTab(tab.id)
+            }
+            Box(Modifier.fillMaxSize().then(if (browsing && peek != null) Modifier.clearAndSetSemantics {} else Modifier)) {
+                if (surface == Surface.Browsing) {
+                    BrowsingSurface(browser, page, miniPlayer, deckTransition, trayColor)
+                }
+                if (surface == Surface.Deck || deckTransition.keepDeckVisible) {
+                    TabDeck(
+                        browser = browser,
+                        exiting = surface == Surface.Browsing,
+                        overlayVisible = overlayVisible,
+                        transition = deckTransition,
+                        onOpenTab = openTabFromDeck,
+                    )
+                }
+                AnimatedVisibility(
+                    visible = surface == Surface.Start,
+                    enter = fadeIn(tween(150, easing = EmphasizedDecelerate)),
+                    exit = fadeOut(tween(100, easing = EmphasizedAccelerate)),
+                ) {
+                    StartScreen(browser, searchProgress.asState())
                 }
             }
             MiniPlayerHost(browser, miniPlayer, surface)
@@ -231,12 +350,15 @@ internal fun BrowserOverlay(visible: Boolean, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SystemBarInk(lightIcons: Boolean) {
+private fun SystemBarInk(lightIcons: Boolean, lightNavigationIcons: Boolean) {
     val view = LocalView.current
+    var applied by remember(view) { mutableStateOf<Pair<Boolean, Boolean>?>(null) }
     SideEffect {
+        if (applied == (lightIcons to lightNavigationIcons)) return@SideEffect
         val window = (view.context as? Activity)?.window ?: return@SideEffect
         val controller = WindowCompat.getInsetsController(window, view)
         controller.isAppearanceLightStatusBars = !lightIcons
-        controller.isAppearanceLightNavigationBars = !lightIcons
+        controller.isAppearanceLightNavigationBars = !lightNavigationIcons
+        applied = lightIcons to lightNavigationIcons
     }
 }

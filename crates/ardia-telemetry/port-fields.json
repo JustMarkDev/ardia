@@ -416,6 +416,8 @@
     "usage_counts.plugin_programs_left_to_ardia_launcher": "Times installing or updating Command Line wrote a link to Ardia's Linux browser launcher. Unchanged links do not count. Zero on macOS and Windows.",
     "usage_counts.plugin_start_ms": "Milliseconds starting plugins took on the main thread at launch, before Plugins v3 discovers and starts plugins in the background",
     "usage_counts.plugin_v3_migrated": "Official plugins whose enabled and approved state Ardia carried over from their manifest 2 copy to their manifest 3 copy, without granting any opt-in access",
+    "usage_counts.plugin_v3_official_auto_update_failed": "Launches where Ardia tried to update an installed official manifest 3 plugin on its own to the version its catalog pins and the download or install failed, so the earlier copy stayed",
+    "usage_counts.plugin_v3_official_auto_updated": "Installed official manifest 3 plugins Ardia updated on its own at launch to the version its catalog pins, after the download matched the pinned SHA-256",
     "usage_counts.plugin_v3_official_cancelled": "Official manifest 3 plugin installs Ardia stopped before anything was put in place because the person cancelled or skipped them",
     "usage_counts.plugin_v3_official_installed": "Official manifest 3 plugin packages Ardia installed or updated after their download matched the SHA-256 its catalog pins",
     "usage_counts.plugin_v3_official_refused": "Official manifest 3 plugin downloads Ardia refused before unpacking because their SHA-256 didn't match the one its catalog pins",

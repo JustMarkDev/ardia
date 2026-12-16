@@ -474,6 +474,8 @@ use Control::{Button, Cards as CardChoice, Checklist, Link, Note, Popup, Segment
 use Custom as C;
 use Pane::{Advanced, Appearance, Automations, General, Plugins, Profiles, Shortcuts, Tabs};
 
+pub const CLI_PRIVATE_WINDOWS_LINE: &str = "A program can open a private window only it can see, which closes when it disconnects. It shares sign-ins with your other private windows.";
+
 pub const CONTROL_PILL_LINE: &str =
     "While a program controls Ardia, a pill at the bottom of the page shows its icon and Stop.";
 const NEEDS_SIDEBAR: &str = "Use vertical tabs to change this";
@@ -1035,6 +1037,10 @@ pub const ROWS: &[Row] = &[
         .says(APP_ICON_PLACES)
         .keys("dock icon taskbar icon window icon logo")
         .when(When::AppIcons, ""),
+    row("appearance.appIconTintWithTheme", Appearance, "Look", "Tint the Default icon with the profile color", Toggle("appIconTintWithTheme"))
+        .explains("Off keeps the Default icon as it ships, whichever profile is active.")
+        .keys("dock icon app icon tint colour color profile theme winter neutral untinted space")
+        .when(if cfg!(target_os = "macos") { When::AppIcons } else { When::Unavailable }, ""),
     row("appearance.interfaceScale", Appearance, "Size and text", "Interface size", Control::Custom(C::InterfaceSize))
         .says("Resizes Ardia, not web pages.")
         .keys("scale scaling ui scale ui size interface scale zoom zoom interface fractional scaling 1440p 4k high resolution retina bigger smaller larger display monitor density accessibility low vision"),
@@ -1261,6 +1267,10 @@ pub const ROWS: &[Row] = &[
     row("advanced.programControl", Advanced, "Automation", "Let programs control Ardia", Toggle("cliControl"))
         .explains("Programs like the ardia command can act in your signed-in pages.")
         .keys("control cli automation agent stop turn control back on devtools remote debugging control pill let the ardia command control ardia programs you run open read logins ardia command")
+        .when(When::NoOfficialCli, ""),
+    row("advanced.cliPrivateWindows", Advanced, "Automation", "Let programs open private windows", Toggle("cliPrivateWindows"))
+        .explains(CLI_PRIVATE_WINDOWS_LINE)
+        .keys("private incognito window cli ardia command agent private browsing session open private windows programs")
         .when(When::NoOfficialCli, ""),
     row("advanced.showCliPill", Advanced, "Automation", "Show the control pill", Toggle("showCliPill"))
         .explains(CONTROL_PILL_LINE)
@@ -1980,6 +1990,37 @@ mod tests {
                     .all(|hit| hit.id != app_icon.id),
                 "{query}"
             );
+        }
+    }
+
+    #[test]
+    fn the_winter_icon_tint_toggle_sits_under_the_app_icon_and_only_where_the_dock_icon_tints() {
+        let settings = Settings::default();
+        let tint = row("appearance.appIconTintWithTheme");
+        assert_eq!(tint.control, Toggle("appIconTintWithTheme"));
+        let position = |id: &str| ROWS.iter().position(|row| row.id == id).unwrap();
+        assert_eq!(
+            position("appearance.appIconTintWithTheme"),
+            position("appearance.appIcon") + 1
+        );
+        assert_eq!(
+            tint.shown_in(&settings, &mac_system()),
+            cfg!(target_os = "macos")
+        );
+        let without_choices = System {
+            app_icons: false,
+            ..mac_system()
+        };
+        assert!(!tint.available_in(&without_choices));
+        if cfg!(target_os = "macos") {
+            for query in ["dock icon color", "winter", "tint app icon"] {
+                assert!(
+                    search_in(query, &settings, &mac_system())
+                        .iter()
+                        .any(|hit| hit.id == tint.id),
+                    "{query}"
+                );
+            }
         }
     }
 

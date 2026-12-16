@@ -239,7 +239,7 @@
     "crates/ardia-ui/src/primitives/text_editing.rs": 624,
     "crates/ardia-ui/src/primitives/text_input.rs": 3910,
     "crates/ardia-ui/src/primitives/virtual_list.rs": 897,
-    "crates/ardia-ui/src/profiles/layer.rs": 765,
+    "crates/ardia-ui/src/profiles/layer.rs": 778,
     "crates/ardia-ui/src/report/sheet.rs": 857,
     "crates/ardia-ui/src/settings/automations/rules.rs": 771,
     "crates/ardia-ui/src/settings/data.rs": 1017,

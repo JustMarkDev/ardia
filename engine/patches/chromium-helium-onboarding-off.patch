@@ -29,7 +29,7 @@ font, which isn't shipped.
 -components/helium_onboarding/helium_onboarding_strings.grdp
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -2271,7 +2271,6 @@ source_set("browser") {
+@@ -2272,7 +2272,6 @@ source_set("browser") {
      "//chrome/browser/web_applications/mojom:mojom_web_apps_enum",
      "//chrome/common",
      "//chrome/common/request_header_integrity:buildflags",
@@ -123,9 +123,9 @@ font, which isn't shipped.
  #include "chrome/browser/ui/webui/regional_capabilities_internals/regional_capabilities_internals_ui.h"
 --- a/chrome/chrome_paks.gni
 +++ b/chrome/chrome_paks.gni
-@@ -498,13 +498,11 @@ template("chrome_extra_paks") {
+@@ -471,13 +471,11 @@
+     if (!is_android && !is_chromeos) {
        sources += [
-         "$root_gen_dir/chrome/default_browser_modal_resources.pak",
          "$root_gen_dir/chrome/profile_picker_resources.pak",
 -        "$root_gen_dir/components/helium_onboarding/resources/helium_onboarding_generated.pak",
        ]

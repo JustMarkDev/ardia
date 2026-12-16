@@ -2,11 +2,17 @@ package com.ardia.android.core
 
 import com.ardia.mobile.Core
 import com.ardia.mobile.CoreConfig
+import com.ardia.mobile.CoreEvent
+import com.ardia.mobile.EventStream
+import com.ardia.mobile.NavigationCommit
 import com.ardia.mobile.OpenRequest
 import com.ardia.mobile.TabAction
 import com.ardia.mobile.TabOrigin
 import com.ardia.mobile.TabPatch
+import com.ardia.mobile.TabsSnapshot
+import com.ardia.mobile.Transition
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -115,5 +121,92 @@ class TabsSnapshotCacheTest {
         invalidateDuringSnapshot = true
         assertEquals(tabs.snapshot(), cache.current())
         assertNull(cache.cached)
+    }
+
+    @Test
+    fun aCommitChangePatchesTheCacheWithoutAFullRead() = runBlocking {
+        val core = Core.open(config(folder.root))
+        val tabs = core.tabs()
+        val events = core.events()
+        var snapshotReads = 0
+        val cache = TabsSnapshotCache({ tabs.revision() }, { snapshotReads += 1; tabs.snapshot() }, { action, nowMs -> tabs.apply(action, nowMs) })
+        cache.current()
+        val a = checkNotNull(cache.apply(open("https://a.example/"), 1L).first.opened).id
+        val reads = snapshotReads
+        val outcome = tabs.commitNavigation(commit(a, "https://a.example/next", 2L))
+        val change = checkNotNull(events.tabsChanged(outcome.revision).change)
+        val patched = checkNotNull(cache.patch(change))
+        assertEquals(tabs.snapshot(), patched)
+        assertEquals(tabs.snapshot(), cache.current())
+        assertEquals(reads, snapshotReads)
+
+        assertNull(cache.patch(change))
+        assertEquals(patched, cache.cached)
+        assertNull(cache.patch(change.copy(revision = change.revision + 2uL)))
+        assertNull(cache.cached)
+        assertEquals(tabs.snapshot(), cache.current())
+        assertEquals(reads + 1, snapshotReads)
+        core.shutdown()
+    }
+
+    @Test
+    fun aPublicCommitPatchesACacheHoldingAPrivateTabAndAPrivateCommitForcesAFullRead() = runBlocking {
+        val core = Core.open(config(folder.root))
+        val tabs = core.tabs()
+        val events = core.events()
+        var snapshotReads = 0
+        val cache = TabsSnapshotCache({ tabs.revision() }, { snapshotReads += 1; tabs.snapshot() }, { action, nowMs -> tabs.apply(action, nowMs) })
+        val a = checkNotNull(cache.apply(open("https://a.example/"), 1L).first.opened).id
+        val p = checkNotNull(cache.apply(open("https://private.example/", isPrivate = true), 2L).first.opened).id
+        assertEquals(listOf(p), checkNotNull(cache.cached).privates.map { it.id })
+        val reads = snapshotReads
+
+        val publicCommit = tabs.commitNavigation(commit(a, "https://a.example/next", 3L))
+        val patched = checkNotNull(cache.patch(checkNotNull(events.tabsChanged(publicCommit.revision).change)))
+        assertEquals(tabs.snapshot(), patched)
+        assertEquals(listOf(p), patched.privates.map { it.id })
+        assertEquals(reads, snapshotReads)
+
+        val privateCommit = tabs.commitNavigation(commit(p, "https://private.example/next", 4L))
+        assertNull(events.tabsChanged(privateCommit.revision).change)
+        assertEquals(tabs.snapshot(), cache.current())
+        assertEquals(reads + 1, snapshotReads)
+        core.shutdown()
+    }
+
+    @Test
+    fun aNewerChangelessEventAheadOfAnOlderCommitStillEndsAtAFullRead() = runBlocking {
+        val core = Core.open(config(folder.root))
+        val tabs = core.tabs()
+        val events = core.events()
+        var snapshotReads = 0
+        val cache = TabsSnapshotCache({ tabs.revision() }, { snapshotReads += 1; tabs.snapshot() }, { action, nowMs -> tabs.apply(action, nowMs) })
+        val a = checkNotNull(cache.apply(open("https://a.example/"), 1L).first.opened).id
+        val primed = checkNotNull(cache.cached)
+
+        val older = events.tabsChanged(tabs.commitNavigation(commit(a, "https://a.example/next", 2L)).revision)
+        val newer = events.tabsChanged(tabs.apply(open("https://sync.example/", selecting = false, origin = TabOrigin.SYNC), 3L).revision)
+        assertEquals(primed.revision + 2uL, newer.revision)
+        assertNull(newer.change)
+        assertEquals(primed, cache.cached)
+        val reads = snapshotReads
+
+        fun deliver(event: CoreEvent.TabsChanged): TabsSnapshot = event.change?.let(cache::patch) ?: cache.current()
+        deliver(newer)
+        val settled = deliver(older)
+        assertEquals(tabs.snapshot(), settled)
+        assertEquals(tabs.snapshot(), cache.current())
+        assertEquals(reads + 1, snapshotReads)
+        core.shutdown()
+    }
+
+    private fun commit(tabId: String, url: String, committedMs: Long) =
+        NavigationCommit(tabId, 1uL, url, "Next", null, Transition.LINK, canGoBack = true, canGoForward = false, committedMs = committedMs)
+
+    private suspend fun EventStream.tabsChanged(revision: ULong): CoreEvent.TabsChanged {
+        while (true) {
+            val event = checkNotNull(withTimeout(10_000) { next() })
+            if (event is CoreEvent.TabsChanged && event.revision == revision) return event
+        }
     }
 }

@@ -596,23 +596,27 @@ pub fn style(look: &crate::look::Look, glass: bool) -> AnyElement {
         .flex()
         .gap(px(space::M))
         .p(px(space::XS))
-        .children((0..3).map(move |index| {
+        .children((0..3usize).map(move |index| {
             let tile_div = div()
+                .id(("mini-window-glass-tile", index))
                 .relative()
                 .flex_1()
                 .h(px(30.))
                 .rounded(px(TILE_RADIUS));
             if glass && look.glass {
-                tile_div.glass_surface(gpui::GlassSurfaceStyle {
-                    tint: Some(
-                        crate::primitives::glass::GlassRole::Control.tint(if index == 0 {
-                            tint
-                        } else {
-                            p.glass_panel_tint
-                        }),
-                    ),
-                    ..Default::default()
-                })
+                crate::primitives::glass::glass_surface_styled(
+                    tile_div,
+                    gpui::GlassSurfaceStyle {
+                        tint: Some(
+                            crate::primitives::glass::GlassRole::Control.tint(if index == 0 {
+                                tint
+                            } else {
+                                p.glass_panel_tint
+                            }),
+                        ),
+                        ..Default::default()
+                    },
+                )
             } else if glass {
                 let state = if index == 0 {
                     crate::primitives::glass::GlassState::Active

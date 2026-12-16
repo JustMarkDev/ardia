@@ -1,7 +1,7 @@
 diff --git a/content/browser/renderer_host/render_widget_host_impl.cc b/content/browser/renderer_host/render_widget_host_impl.cc
 --- a/content/browser/renderer_host/render_widget_host_impl.cc
 +++ b/content/browser/renderer_host/render_widget_host_impl.cc
-@@ -193,6 +193,9 @@ using blink::WebKeyboardEvent;
+@@ -194,6 +194,9 @@ using blink::WebKeyboardEvent;
  using blink::WebMouseEvent;
  using blink::WebMouseWheelEvent;
  
@@ -11,7 +11,7 @@ diff --git a/content/browser/renderer_host/render_widget_host_impl.cc b/content/
  namespace content {
  namespace {
  
-@@ -699,7 +702,9 @@ void RenderWidgetHostImpl::SendScreenRects() {
+@@ -700,7 +703,9 @@ void RenderWidgetHostImpl::SendScreenRects() {
    if (waiting_for_screen_rects_ack_) {
      return;
    }

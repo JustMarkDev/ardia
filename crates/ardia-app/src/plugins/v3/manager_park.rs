@@ -158,6 +158,8 @@ impl Manager {
         self.stop_locked(id, false);
         self.discover_locked();
         telemetry::note(Event::Reloaded);
-        self.start_or_retire(id)
+        let started = self.start_or_retire(id);
+        self.env.changed();
+        started
     }
 }

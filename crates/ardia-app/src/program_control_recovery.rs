@@ -254,7 +254,7 @@ const WRITERS: &[(&str, &str)] = &[
         "the Settings switch, the person's own choice",
     ),
     (
-        "ardia-app/src/config_settings.rs",
+        "ardia-app/src/config_settings/excluded.rs",
         "names cliControl only to refuse it from config.json",
     ),
 ];

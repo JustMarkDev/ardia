@@ -1573,6 +1573,16 @@
       "detected": false
     },
     {
+      "id": "phone-page:bottomControlsChanged",
+      "source": "frame",
+      "guard": "Android accepts only the exact bottomControlsChanged signal from the current WebView's main frame. The signal supplies no layout values. One pending check per page re-reads the current web document after 100 ms and discards stale navigation results.",
+      "checks": [
+        "packages/phone/android/src/main/java/com/ardia/browser/WebViewPage.kt#isMainFrame && web === webView && !bottomCheckPending",
+        "packages/phone/android/src/main/java/com/ardia/browser/WebViewPage.kt#mutableState.value.navigationGeneration != generation"
+      ],
+      "detected": false
+    },
+    {
       "id": "phone-page:scrollCapture",
       "source": "page",
       "guard": "Android's system screenshot asks the page view for Capture more through View.setScrollCaptureCallback; the callback is a Java adapter (PageScrollCallback) that hands every system argument on as nullable, because Android's ScrollCaptureConnection can pass a null signal or session to a tile request and Kotlin's non-null parameter check crashed the app on it, and PageScrollCapture answers a request without its session or area with an empty rect. The search offers the page only when PageView.capturableWebView finds a bound, non-private page on an http(s) address with no page summary over it, fully opaque, unscaled, filling at least half the window and frontmost at its centre by React Native's own touch hit test, and only when the read-only ZOOMED probe answers exactly 0 within 400 ms; anything else answers an empty rect, so private tabs (which on Android 13+ carry no FLAG_SECURE) and covered or zoomed pages give no Capture more. The page's size comes only from the WebView (contentHeight times scale): ScrollCapturePlan.pageHeight takes a finite value no smaller than one screen and bounded, ScrollCapturePlan.scrollFor leaves tiles inside the screen that was taken unscrolled and clamps every other scroll to the page, and ScrollCapturePlan.tile draws only rows that are both inside the page and on screen at the scroll the view reports, in long arithmetic so no system-sent area can overflow. The session marks the document with a token on window under a per-session Symbol.for key and treats it as the same document exactly while that token is there: every scroll runs in the same script as the check (SCROLL sets scrollTop with scroll-behavior forced to auto on the scrolling and root elements, never through the page's window.scrollTo; MARK refuses a pinch-zoomed page before marking it), HIDE_FIXED (which walks open shadow roots too) and SHOW_FIXED check it the same way and keep each changed element and its original style attribute in a list under the token, never a DOM attribute, so a page can't plant a marker that makes cleanup touch its own elements; a missing token ends the session as failed and cleanup leaves the new document's scroll alone; every script waits at most 2 s and its answer is used only as an integer. JS counts the native outcome only through scrollCaptureCount, a fixed map that the shared hostile list maps to nothing. Nothing is published without a check right at the present: the host must still offer the same page and OWNS must still find the token, after every wait and for a repeated tile too, or the tile answers empty and the session ends and restores the page; syncAndDraw's lost-surface, stopped-context and dropped-frame flags are refused (ScrollCapturePlan.presented), with one retry",
@@ -2182,11 +2192,13 @@
     {
       "id": "rust-socket-area:apply",
       "source": "socket",
-      "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and each method's schema check (control_methods::params_problem, control_tabs::schema_problem, control_ops::parse_ops) refuses wrong types and unknown fields before dispatch; URLs pass openable_url (http, https, file, about:blank and listed ardia pages)",
+      "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and each method's schema check (control_methods::params_problem, control_tabs::schema_problem, control_ops::parse_ops) refuses wrong types and unknown fields before dispatch; URLs pass openable_url (http, https, file, about:blank and listed ardia pages); open's container is checked text and resolves only to a container of the destination profile (targets::container_arg), refusing an unknown or ambiguous one before any tab opens",
       "checks": [
         "crates/ardia-app/src/control_protocol.rs#pub fn parse_request",
         "crates/ardia-app/src/ipc.rs#pub(crate) fn control_admits",
-        "crates/ardia-app/src/control_ops.rs#pub fn openable_url"
+        "crates/ardia-app/src/control_ops.rs#pub fn openable_url",
+        "crates/ardia-app/src/control_ops/targets.rs#pub fn container_arg",
+        "crates/ardia-app/tests/integration/socket_methods/cli_containers_private.rs#apply_open_puts_tabs_in_a_container_named_by_id_or_name"
       ],
       "count": 1
     },
@@ -2268,7 +2280,7 @@
     {
       "id": "rust-socket-area:windows",
       "source": "socket",
-      "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and control_ops::table checks each method's params against its SocketMethod schema (schema::schema_problem) before it runs, for methods that answer later too (ipc answer_parsed checks control_admits and SocketMethod::checked before a Run::Later method starts), refusing wrong types, out-of-range numbers and unknown fields; ids resolve only to tabs, windows and profiles the ardia command may use (targets::tab_of, window_of, profile_arg) and URLs pass openable_url; open_window (launch_open) takes private and up to 64 strings, resolved like typed input and then held to admit_incoming_url (launch_window_target)",
+      "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and control_ops::table checks each method's params against its SocketMethod schema (schema::schema_problem) before it runs, for methods that answer later too (ipc answer_parsed checks control_admits and SocketMethod::checked before a Run::Later method starts), refusing wrong types, out-of-range numbers and unknown fields; ids resolve only to tabs, windows and profiles the ardia command may use (targets::tab_of, window_of, profile_arg) and URLs pass openable_url; open_window (launch_open) takes private and up to 64 strings, resolved like typed input and then held to admit_incoming_url (launch_window_target); windows.create's container (and apply's open container) is 1 to 200 characters and resolves only to a container of the window's own non-private profile, by exact id first and then by one unambiguous case-insensitive name (targets::container_arg), refusing an unknown or ambiguous one before anything opens; windows.create's private is refused unless the person turned on cliPrivateWindows in Settings (it isn't writable from settings.set or config.json), and the private window it opens belongs to the opening connection alone (PRIVATE_OWNERS): every other connection still finds no such window, only the owner may close it with windows.close, and it closes when that connection ends (close_private_windows_of)",
       "checks": [
         "crates/ardia-app/src/control_protocol.rs#pub fn parse_request",
         "crates/ardia-app/src/ipc.rs#pub(crate) fn control_admits",
@@ -2277,7 +2289,10 @@
         "crates/ardia-app/src/control_ops/targets.rs#pub fn tab_of",
         "crates/ardia-app/src/control_ops.rs#pub fn openable_url",
         "crates/ardia-app/tests/integration/socket_methods.rs#hostile_params_never_reach_a_handler_unchecked",
-        "crates/ardia-app/src/launch_open.rs#a_launch_window_refuses_scripts_and_bad_params_without_opening_anything"
+        "crates/ardia-app/src/launch_open.rs#a_launch_window_refuses_scripts_and_bad_params_without_opening_anything",
+        "crates/ardia-app/src/control_ops/targets.rs#pub fn container_arg",
+        "crates/ardia-app/tests/integration/socket_methods/cli_containers_private.rs#a_private_window_is_refused_until_the_person_allows_it",
+        "crates/ardia-app/tests/integration/socket_methods/cli_containers_private.rs#a_private_window_belongs_to_the_connection_that_opened_it"
       ],
       "count": 13
     },
@@ -2472,9 +2487,10 @@
         "crates/ardia-app/src/ipc.rs#pub(crate) fn control_admits",
         "crates/ardia-app/src/control_ops/table.rs#pub fn checked",
         "crates/ardia-app/src/control_ops/schema.rs#hostile_inputs_never_panic_the_schema_check",
-        "crates/ardia-app/src/control_ops.rs#pub fn openable_url"
+        "crates/ardia-app/src/control_ops.rs#pub fn openable_url",
+        "crates/ardia-app/tests/integration/socket_methods/cli_containers_private.rs#profiles_containers_lists_only_the_named_profile_s_containers"
       ],
-      "count": 7
+      "count": 8
     },
     {
       "id": "rust-socket-area:search",
@@ -3986,6 +4002,19 @@
         "engine/ardiacore-desktop/tests/test_desktop_layer.py#test_fetch_icon_avif_transcode_and_lifecycle",
         "scripts/windows/engine/src/ardia/win/api.cc#NameOfProfilePath",
         "scripts/windows/engine/tests/test_profile_path_normalization.py#test_canonical_windows_profile_directory_encoding"
+      ],
+      "detected": false
+    },
+    {
+      "id": "sync-cloud-folders:discover",
+      "source": "other-app",
+      "guard": "Windows cloud-folder auto-discovery reads OneDrive, iCloud Drive, and Google DriveFS paths from Windows registry keys and Dropbox info.json under RoamingAppData and LocalAppData; read_dropbox_info_roots checks symlink_metadata for a regular file capped at 64 KiB (DROPBOX_INFO_LIMIT), and validated_cloud_root and google_drive_mount_candidates reject empty, >4096-byte, control-byte, relative, or parent-traversal (..) paths before probing only for existing directories or Ardia Sync vaults",
+      "checks": [
+        "crates/ardia-sync/src/cloud_folders.rs#read_dropbox_info_roots",
+        "crates/ardia-sync/src/cloud_folders.rs#parse_dropbox_info_roots",
+        "crates/ardia-sync/src/cloud_folders.rs#google_drive_mount_candidates",
+        "crates/ardia-sync/src/cloud_folders.rs#validated_cloud_root",
+        "crates/ardia-sync/src/cloud_folders.rs#dropbox_info_parser_bounds_size_and_rejects_traversal_and_control_bytes"
       ],
       "detected": false
     }

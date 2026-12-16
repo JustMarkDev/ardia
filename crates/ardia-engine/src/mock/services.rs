@@ -12,6 +12,9 @@ impl MockBrowserEngine {
         secret: bool,
     ) -> EngineResult<Value> {
         let name = ServiceName::new(name)?;
+        if !name.is_registered() {
+            return Err(EngineError::MissingService(name.as_str().to_owned()));
+        }
         if name.is_secret() && !secret {
             return Err(EngineError::bad_argument(format!(
                 "{} carries secrets: use call_service_secret",

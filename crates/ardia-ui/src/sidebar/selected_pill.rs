@@ -6,12 +6,11 @@ use crate::scale::px;
 use ardia_state::TabId;
 use ardia_theme::layout::sidebar;
 use gpui::{
-    AnchoredPositionMode, AnyElement, IntoElement, MouseButton, ParentElement, Pixels, Styled,
-    anchored, deferred, div, point, prelude::*,
+    AnyElement, ElementId, IntoElement, MouseButton, ParentElement, Pixels, SharedString, Styled,
+    div, point, prelude::*,
 };
 
 use crate::primitives::favicon::render_favicon;
-use crate::primitives::glass::{GlassShadowSize, glass_shadow};
 use crate::primitives::glass_states::{
     GLASS_CONTROL_GROUP, GlassBacking, GlassStates, stateful_glass,
 };
@@ -190,27 +189,6 @@ struct PillState {
     selected: Option<TabId>,
     quiet_until: Option<Instant>,
     woken_for: Option<Instant>,
-    page_left: Option<f32>,
-    painted_page_left: Option<f32>,
-    resting_top: Option<f32>,
-}
-
-pub fn note_page_left(slot_key: &str, left: f32) {
-    PILLS.with(|cell| {
-        let mut pills = cell.borrow_mut();
-        let state = pills.entry(slot_key.to_owned()).or_default();
-        state.painted_page_left = state.page_left.or(Some(left));
-        state.page_left = Some(left);
-    });
-}
-
-fn page_bounds(slot_key: &str) -> (f32, f32) {
-    PILLS.with(|cell| {
-        cell.borrow()
-            .get(slot_key)
-            .and_then(|state| Some((state.page_left?, state.painted_page_left?)))
-            .unwrap_or((0.0, 0.0))
-    })
 }
 
 crate::window::forget::window_state! {
@@ -350,7 +328,7 @@ pub fn active_on_page(c: &Chrome, slot_key: &str, active: Option<&TabId>) -> boo
     .is_some()
 }
 
-pub fn selected_row_pill(c: &Chrome) -> Option<AnyElement> {
+pub fn selected_row_pill(c: &Chrome, inner: f32) -> Option<AnyElement> {
     let window_key = c.window.id.as_str().to_owned();
     let pill_key = page_key(c);
     let handle = scroll_edge::handle(&pill_key);
@@ -429,34 +407,14 @@ pub fn selected_row_pill(c: &Chrome) -> Option<AnyElement> {
     let pose = transition.pose(now, still);
     let running = transition.running(now, still);
     let width = PAD_LEFT + ICON + ICON_GAP + ARROW + PAD_RIGHT;
-    let (page_left, painted_left) = page_bounds(&pill_key);
-    let view_left = f32::from(view.origin.x) + (page_left - painted_left) * scale;
-    let stationary_left = f32::from(view.origin.x) - painted_left * scale;
-    let view_width = f32::from(view.size.width);
-    let clip_left = view_left.max(stationary_left);
-    let clip_width =
-        ((view_left + view_width).min(stationary_left + view_width) - clip_left).max(0.0);
-    let x = view_left + (view_width - width * scale) / 2.0 - clip_left;
-    let live_top = f32::from(view.origin.y)
-        + match side {
-            Side::Above => GAP * scale,
-            Side::Below => f32::from(view.size.height) - (GAP + HEIGHT) * scale,
-        };
-    let resting_top = PILLS.with(|cell| {
-        let mut pills = cell.borrow_mut();
-        let state = pills.entry(pill_key.clone()).or_default();
-        if transition.entering || state.resting_top.is_none() {
-            state.resting_top = Some(live_top);
-        }
-        state.resting_top.unwrap_or(live_top)
-    });
-    let y = resting_top - f32::from(view.origin.y) + pose.travel * scale;
+    let x = (inner - width) / 2.0;
     let marks = row_look::row_marks(c.state, &tab);
     let favicon = c.favicon(&tab);
     let reveal_handle = handle;
     let reveal_key = window_key;
     let reveal_tab = listed.unwrap_or_else(|| tab.id.clone());
-    let face = pill_face("selected-row-pill", side, c.look, &favicon, marks)
+    let pill_id = ElementId::Name(SharedString::from(format!("selected-row-pill:{pill_key}")));
+    let face = pill_face_with_id(pill_id, "selected-row-pill", side, c.look, &favicon, marks)
         .when(c.layout.sidebar.is_none(), |this| {
             this.on_drop::<crate::bookmarks_bar::BarDrag>(
                 crate::bookmarks_bar::drop_on_floating_sidebar(c),
@@ -471,40 +429,34 @@ pub fn selected_row_pill(c: &Chrome) -> Option<AnyElement> {
         })
         .when(running, |d| d.child(crate::sidebar::tab_row::frame_pump()))
         .children(quiet_wake);
-    Some(
-        deferred(
-            anchored()
-                .position_mode(AnchoredPositionMode::Window)
-                .position(point(gpui::px(0.), gpui::px(0.)))
-                .child(
-                    div()
-                        .w(gpui::px(c.layout.width * scale))
-                        .h(gpui::px(c.layout.height * scale))
-                        .child(
-                            div()
-                                .absolute()
-                                .left(gpui::px(clip_left))
-                                .top(view.origin.y)
-                                .w(gpui::px(clip_width))
-                                .h(view.size.height)
-                                .overflow_hidden()
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .left(gpui::px(x))
-                                        .top(gpui::px(y))
-                                        .child(face),
-                                ),
-                        ),
-                ),
-        )
-        .with_priority(1)
-        .into_any_element(),
-    )
+    let placed = div().absolute().left(px(x));
+    let placed = match side {
+        Side::Above => placed.top(px(GAP + pose.travel)),
+        Side::Below => placed.bottom(px(GAP - pose.travel)),
+    };
+    Some(placed.child(face).into_any_element())
 }
 
 pub(crate) fn pill_face(
     id: &'static str,
+    side: Side,
+    look: &crate::look::Look,
+    favicon: &crate::primitives::favicon::Favicon,
+    marks: row_look::RowMarks,
+) -> gpui::Stateful<gpui::Div> {
+    pill_face_with_id(
+        ElementId::Name(SharedString::new_static(id)),
+        id,
+        side,
+        look,
+        favicon,
+        marks,
+    )
+}
+
+fn pill_face_with_id(
+    element_id: ElementId,
+    selector: &'static str,
     side: Side,
     look: &crate::look::Look,
     favicon: &crate::primitives::favicon::Favicon,
@@ -522,12 +474,12 @@ pub(crate) fn pill_face(
     let lift = row_look::favicon_lift_on(look, favicon, row_look::surfaces_under(look, &[fill]));
     let arrow_ink = if look.glass { p.text } else { p.icon };
     div()
-        .id(id)
+        .id(element_id)
         .a11y_button(match side {
             Side::Below => "Scroll down to the selected tab",
             Side::Above => "Scroll up to the selected tab",
         })
-        .debug_selector(move || id.into())
+        .debug_selector(move || selector.into())
         .relative()
         .occlude()
         .h(px(HEIGHT))
@@ -535,15 +487,12 @@ pub(crate) fn pill_face(
         .pr(px(PAD_RIGHT))
         .rounded(px(radius))
         .when(look.glass, |this| {
-            this.group(GLASS_CONTROL_GROUP)
-                .shadow(glass_shadow(GlassShadowSize::Control))
-                .shadow_outside_only()
-                .child(stateful_glass(
-                    look,
-                    radius,
-                    GlassStates::TILE,
-                    GlassBacking::Native,
-                ))
+            this.group(GLASS_CONTROL_GROUP).child(stateful_glass(
+                look,
+                radius,
+                GlassStates::TILE,
+                GlassBacking::Native,
+            ))
         })
         .when(!look.glass, |this| {
             this.bg(fill)

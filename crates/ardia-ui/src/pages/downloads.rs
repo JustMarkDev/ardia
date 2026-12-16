@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -6,9 +5,9 @@ use std::sync::Arc;
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use ardia_engine::DownloadCommand;
-use ardia_state::downloads::{Download, DownloadList, DownloadState, FileIdentity, TrashRequest};
+use ardia_state::downloads::{Download, DownloadList, DownloadState, TrashRequest};
 use ardia_state::windows::WindowKind;
-use ardia_state::{Action, BrowserState, DownloadId, TabId, WindowId};
+use ardia_state::{Action, BrowserState, TabId, WindowId};
 use ardia_theme::layout::panel;
 use ardia_theme::tokens::icon_button;
 use gpui::{
@@ -165,11 +164,6 @@ crate::window::forget::window_state! {
     static SHOWN: HashMap<WindowId, ShownMemo>;
 }
 
-thread_local! {
-    static EXISTS: RefCell<HashMap<String, Option<FileIdentity>>> = RefCell::new(HashMap::new());
-    static FINISHED: RefCell<Vec<(DownloadId, String)>> = const { RefCell::new(Vec::new()) };
-}
-
 pub fn shown_downloads(state: &BrowserState, window: &WindowId) -> ShownDownloads {
     let scope = window_scope(state, window);
     SHOWN.with(|cell| {
@@ -207,6 +201,9 @@ pub fn shown_downloads(state: &BrowserState, window: &WindowId) -> ShownDownload
         {
             recheck_when_finished_changed(&state.downloads);
         }
+        for download in shown.items.iter() {
+            known_file(download);
+        }
         memos.retain(|id, _| state.window(id.as_str()).is_some());
         memos.insert(
             window.clone(),
@@ -220,66 +217,18 @@ pub fn shown_downloads(state: &BrowserState, window: &WindowId) -> ShownDownload
     })
 }
 
+pub use super::download_files::{
+    MenuScope, after_file_probe, file_exists, forget_menu_requests, probe_files_after_draw,
+    recheck_file, recheck_files, trash_request,
+};
+use super::download_files::{known_file, recheck_when_finished_changed};
+
 pub fn newest_draggable_download(state: &BrowserState, window: &WindowId) -> Option<Download> {
     shown_downloads(state, window)
         .items
         .first()
         .filter(|download| crate::primitives::file_drag::draggable_download(download))
         .cloned()
-}
-
-pub fn recheck_files() {
-    EXISTS.with(|cell| cell.borrow_mut().clear());
-    crate::primitives::file_drag::forget_verdicts();
-}
-
-fn recheck_when_finished_changed(list: &DownloadList) {
-    let finished: Vec<(DownloadId, String)> = list
-        .items()
-        .iter()
-        .filter(|download| download.state == DownloadState::Finished)
-        .map(|download| (download.id.clone(), download.path.clone()))
-        .collect();
-    let changed = FINISHED.with(|cell| {
-        let mut known = cell.borrow_mut();
-        let changed = *known != finished;
-        if changed {
-            *known = finished;
-        }
-        changed
-    });
-    if changed {
-        recheck_files();
-    }
-}
-
-pub fn recheck_file(path: &str) {
-    EXISTS.with(|cell| cell.borrow_mut().remove(path));
-    crate::primitives::file_drag::forget_verdict(std::path::Path::new(path));
-}
-
-pub fn file_exists(download: &Download) -> bool {
-    download.state != DownloadState::Finished || seen_file(download).is_some()
-}
-
-fn seen_file(download: &Download) -> Option<FileIdentity> {
-    if download.state != DownloadState::Finished || download.path.is_empty() {
-        return None;
-    }
-    EXISTS.with(|cell| {
-        if let Some(found) = cell.borrow().get(&download.path) {
-            return *found;
-        }
-        let seen = FileIdentity::of(&download.path);
-        cell.borrow_mut().insert(download.path.clone(), seen);
-        seen
-    })
-}
-
-pub fn trash_request(download: &Download) -> Option<TrashRequest> {
-    seen_file(download).map(|_| TrashRequest {
-        download: download.clone(),
-    })
 }
 
 pub fn trash_download(host: &dyn UiHost, request: TrashRequest, cx: &mut App) {
@@ -456,6 +405,7 @@ impl Ctx {
     }
 
     fn close_menu(&self, cx: &mut App) {
+        forget_menu_requests(MenuScope::Page);
         self.ui.update(cx, |ui, cx| {
             ui.menu = None;
             cx.notify();
@@ -886,7 +836,26 @@ fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
 }
 
 fn open_download_menu(ctx: &Ctx, download: &Download, at: Point<Pixels>, cx: &mut App) {
-    recheck_file(&download.path);
+    let ctx = ctx.clone();
+    let shown = download.clone();
+    after_file_probe(download, MenuScope::Page, cx, move |cx| {
+        let still_here = ctx
+            .host
+            .store()
+            .snapshot()
+            .active_tab(ctx.window.as_str())
+            .is_some_and(|tab| {
+                tab.id == ctx.tab
+                    && super::InternalPage::of(&tab.url)
+                        .is_some_and(|page| page.kind() == super::PageKind::Downloads)
+            });
+        if still_here {
+            show_download_menu(&ctx, &shown, at, cx)
+        }
+    });
+}
+
+fn show_download_menu(ctx: &Ctx, download: &Download, at: Point<Pixels>, cx: &mut App) {
     let items = download_menu(
         download,
         file_exists(download),
@@ -994,6 +963,7 @@ fn download_menu_popover(ctx: &Ctx, download: &Download, at: Point<Pixels>) -> A
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pages::download_files::settle_file_probes_now;
     use ardia_state::DownloadId;
 
     fn download(state: DownloadState) -> Download {
@@ -1092,11 +1062,15 @@ mod tests {
         );
         state.downloads = Arc::new(DownloadList::from_saved(vec![done.clone(), active.clone()]));
         shown_downloads(&state, &window);
+        file_exists(&done);
+        settle_file_probes_now();
         assert!(!file_exists(&done));
         std::fs::write(&path, b"x").expect("the file");
         active.received += 1.0;
         state.downloads = Arc::new(DownloadList::from_saved(vec![done.clone(), active.clone()]));
         shown_downloads(&state, &window);
+        file_exists(&done);
+        settle_file_probes_now();
         assert!(
             !file_exists(&done),
             "a progress tick doesn't look at the disk again"
@@ -1106,10 +1080,47 @@ mod tests {
         state.downloads = Arc::new(DownloadList::from_saved(vec![done.clone(), active, second]));
         shown_downloads(&state, &window);
         assert!(
+            !file_exists(&done),
+            "the row keeps what it knew while the disk is looked at off the UI thread"
+        );
+        settle_file_probes_now();
+        assert!(
             file_exists(&done),
             "a newly finished download checks the files again"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn drawing_a_finished_download_never_looks_at_the_disk() {
+        let mut gone = download(DownloadState::Finished);
+        gone.id = DownloadId::new("gone");
+        gone.path = std::env::temp_dir()
+            .join(format!("ardia-never-there-{}.zip", std::process::id()))
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            file_exists(&gone),
+            "a file nobody has looked for yet draws as present"
+        );
+        assert_eq!(
+            download_status(&gone, file_exists(&gone)),
+            format_bytes(gone.total)
+        );
+        assert!(trash_request(&gone).is_some());
+        settle_file_probes_now();
+        assert!(
+            !file_exists(&gone),
+            "the background probe strikes a missing file through"
+        );
+        assert_eq!(download_status(&gone, file_exists(&gone)), "Deleted");
+        assert!(trash_request(&gone).is_none());
+        let mut nowhere = gone;
+        nowhere.path.clear();
+        assert!(
+            !file_exists(&nowhere),
+            "a finished download without a path has no file"
+        );
     }
 
     #[test]

@@ -258,7 +258,9 @@ impl OmniboxState {
 
     #[cfg(test)]
     pub(crate) fn lock_build(&self) -> parking_lot::MutexGuard<'_, ()> {
-        self.build_lock.lock()
+        let build = self.build_lock.lock();
+        drop(self.index.write());
+        build
     }
 
     #[cfg(test)]

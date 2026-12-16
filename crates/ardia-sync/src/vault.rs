@@ -1145,16 +1145,7 @@ fn resource(
     unsafe { Retained::retain(value) }
 }
 
-pub fn ubiquity() -> Arc<dyn Ubiquity> {
-    #[cfg(target_os = "macos")]
-    {
-        Arc::new(ICloudFolders)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        Arc::new(PlainFolders)
-    }
-}
+pub use crate::vault_cloud::ubiquity;
 
 pub fn clock_now() -> i64 {
     now_ms()

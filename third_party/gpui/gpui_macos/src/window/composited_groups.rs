@@ -131,7 +131,12 @@ pub(super) struct ChildGlass {
 }
 
 impl ChildGlass {
-    fn on(region: &LiquidGlassRegion, pixels: PixelRect, scale_factor: f64) -> Self {
+    fn on(
+        region: &LiquidGlassRegion,
+        pixels: PixelRect,
+        stage_origin: [f64; 2],
+        scale_factor: f64,
+    ) -> Self {
         let points = |value: f32| f64::from(value) / scale_factor;
         let width = points(region.bounds.size.width.0);
         let height = points(region.bounds.size.height.0);
@@ -139,8 +144,10 @@ impl ChildGlass {
         Self {
             id: region.id,
             frame: [
-                points(region.bounds.origin.x.0) - f64::from(pixels.x) / scale_factor,
-                f64::from(pixels.height) / scale_factor - top - height,
+                points(region.bounds.origin.x.0)
+                    - f64::from(pixels.x) / scale_factor
+                    - stage_origin[0],
+                f64::from(pixels.height) / scale_factor - top - height - stage_origin[1],
                 width,
                 height,
             ],
@@ -154,6 +161,23 @@ impl ChildGlass {
     }
 }
 
+fn surface_frame_in_container(
+    surface: &gpui::NativeGlassSurface,
+    pixels: PixelRect,
+    scale_factor: f64,
+) -> [f64; 4] {
+    let points = |value: f32| f64::from(value) / scale_factor;
+    let width = points(surface.bounds.size.width.0);
+    let height = points(surface.bounds.size.height.0);
+    let top = points(surface.bounds.origin.y.0) - f64::from(pixels.y) / scale_factor;
+    [
+        points(surface.bounds.origin.x.0) - f64::from(pixels.x) / scale_factor,
+        f64::from(pixels.height) / scale_factor - top - height,
+        width,
+        height,
+    ]
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct ContainerPlacement {
     pub(super) key: u64,
@@ -161,6 +185,8 @@ pub(super) struct ContainerPlacement {
     pub(super) effect_origin: [f64; 2],
     pub(super) alpha: f64,
     pub(super) glass: Option<SurfaceGlass>,
+    pub(super) glass_frame: Option<[f64; 4]>,
+    pub(super) clipped: bool,
     pub(super) children: Vec<ChildGlass>,
 }
 
@@ -184,13 +210,24 @@ impl CompositedLayout {
                 .iter()
                 .map(|prepared| {
                     let [x, y, _, _] = prepared.pixels.frame_in_host(scale_factor, gpui_frame);
+                    let frame = to_host(
+                        prepared
+                            .pixels
+                            .frame_in_gpui_view(scale_factor, gpui_frame[3]),
+                    );
+                    let glass_frame = prepared.group.glass.as_ref().map(|surface| {
+                        surface_frame_in_container(surface, prepared.pixels, scale_factor)
+                    });
+                    let clipped = glass_frame.is_some_and(|[gx, gy, gw, gh]| {
+                        gx.abs() > 0.25
+                            || gy.abs() > 0.25
+                            || (gw - frame[2]).abs() > 0.25
+                            || (gh - frame[3]).abs() > 0.25
+                    });
+                    let stage_origin = glass_frame.map_or([0., 0.], |[gx, gy, _, _]| [gx, gy]);
                     ContainerPlacement {
                         key: prepared.group.key,
-                        frame: to_host(
-                            prepared
-                                .pixels
-                                .frame_in_gpui_view(scale_factor, gpui_frame[3]),
-                        ),
+                        frame,
                         effect_origin: [x, y],
                         alpha: f64::from(prepared.group.alpha).clamp(0., 1.),
                         glass: prepared.group.glass.map(|surface| SurfaceGlass {
@@ -198,11 +235,15 @@ impl CompositedLayout {
                             tint: surface.tint,
                             style: surface.style,
                         }),
+                        glass_frame,
+                        clipped,
                         children: prepared
                             .group
                             .glass_children
                             .iter()
-                            .map(|region| ChildGlass::on(region, prepared.pixels, scale_factor))
+                            .map(|region| {
+                                ChildGlass::on(region, prepared.pixels, stage_origin, scale_factor)
+                            })
                             .collect(),
                     }
                 })
@@ -222,6 +263,7 @@ struct CompositedLayer {
     container: Retained<NSView>,
     glass: Option<Retained<NSView>>,
     stage: Option<Retained<NSView>>,
+    stage_hosted: bool,
     children: Vec<(u64, Retained<NSView>)>,
     content: Retained<NSView>,
     layer: Retained<CAMetalLayer>,
@@ -272,9 +314,12 @@ impl CompositedLayer {
             } else {
                 container.addSubview(&stage);
             }
-            (view, stage)
+            (view, stage, hosts_content)
         });
-        let (glass, stage) = glass.unzip();
+        let (glass, stage, stage_hosted) = match glass {
+            Some((view, stage, hosted)) => (Some(view), Some(stage), hosted),
+            None => (None, None, false),
+        };
         if glass.is_none() {
             unsafe {
                 let backing: Option<Retained<objc2::runtime::AnyObject>> =
@@ -290,6 +335,7 @@ impl CompositedLayer {
             container,
             glass,
             stage,
+            stage_hosted,
             children: Vec::new(),
             content,
             layer,
@@ -328,11 +374,33 @@ impl CompositedLayer {
             layout_writes::record_in_view(Writer::VisualEffect, &self.container);
             self.container.setFrame(container_frame);
         }
-        let content_frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(width, height));
+        let [gx, gy, gw, gh] = placement.glass_frame.unwrap_or([0., 0., width, height]);
+        let glass_rect = NSRect::new(NSPoint::new(gx, gy), NSSize::new(gw, gh));
+        let stage_origin = if self.stage_hosted {
+            NSPoint::new(0., 0.)
+        } else {
+            NSPoint::new(gx, gy)
+        };
+        let stage_rect = NSRect::new(stage_origin, NSSize::new(gw, gh));
+        let content_frame = if self.stage.is_some() {
+            NSRect::new(NSPoint::new(-gx, -gy), NSSize::new(width, height))
+        } else {
+            NSRect::new(NSPoint::new(0., 0.), NSSize::new(width, height))
+        };
+        if self.applied.as_ref().map(|applied| applied.clipped) != Some(placement.clipped) {
+            unsafe {
+                let backing: Option<Retained<objc2::runtime::AnyObject>> =
+                    msg_send![&*self.container, layer];
+                if let Some(backing) = backing {
+                    let _: () =
+                        msg_send![&*backing, setMasksToBounds: Bool::new(placement.clipped)];
+                }
+            }
+        }
         if let Some(glass) = &self.glass {
-            if glass.frame() != content_frame {
+            if glass.frame() != glass_rect {
                 layout_writes::record_in_view(Writer::VisualEffect, &self.container);
-                glass.setFrame(content_frame);
+                glass.setFrame(glass_rect);
             }
             if let Some(look) = placement.glass
                 && self.applied.as_ref().and_then(|applied| applied.glass) != Some(look)
@@ -341,8 +409,8 @@ impl CompositedLayer {
             }
         }
         if let Some(stage) = &self.stage {
-            if stage.frame() != content_frame {
-                stage.setFrame(content_frame);
+            if stage.frame() != stage_rect {
+                stage.setFrame(stage_rect);
             }
             place_children(
                 &mut self.children,
@@ -709,6 +777,7 @@ mod tests {
             glass: Some(gpui::NativeGlassSurface {
                 id: 9,
                 bounds,
+                content_mask: bounds,
                 corner_radius: ScaledPixels(24.),
                 style: LiquidGlassStyle::Regular,
                 tint: None,
@@ -924,6 +993,7 @@ mod tests {
             glass: Some(gpui::NativeGlassSurface {
                 id: 9,
                 bounds: scaled(20., 20., 200., 100.),
+                content_mask: scaled(20., 20., 200., 100.),
                 corner_radius: ScaledPixels(24.),
                 style: LiquidGlassStyle::Regular,
                 tint: None,
@@ -1019,6 +1089,7 @@ mod tests {
             gpui::NativeGlassSurface {
                 id: 9,
                 bounds: scaled(20., 20., 200., 100.),
+                content_mask: scaled(20., 20., 200., 100.),
                 corner_radius: ScaledPixels(24.),
                 style: LiquidGlassStyle::Regular,
                 tint: None,
@@ -1128,5 +1199,68 @@ mod tests {
             [40., 12. + 300. - 20. - 50., 100., 50.]
         );
         assert_eq!(pixels.frame_in_gpui_view(2., 300.), [10., 230., 100., 50.]);
+    }
+
+    #[test]
+    fn clipped_glass_surface_masks_container_and_preserves_full_glass_frame() {
+        let Some(device) = objc2_metal::MTLCreateSystemDefaultDevice() else {
+            return;
+        };
+        let like = CAMetalLayer::new();
+        like.setDevice(Some(&device));
+        let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(400., 300.));
+        let host: Retained<NSView> =
+            unsafe { msg_send![msg_send![class!(NSView), alloc], initWithFrame: frame] };
+        let gpui_view: Retained<NSView> =
+            unsafe { msg_send![msg_send![class!(NSView), alloc], initWithFrame: frame] };
+        host.addSubview(&gpui_view);
+        let group = CompositedGroup {
+            index: 0,
+            key: 17,
+            bounds: scaled(20., 60., 200., 60.),
+            alpha: 1.,
+            effects: Vec::new(),
+            glass: Some(gpui::NativeGlassSurface {
+                id: 17,
+                bounds: scaled(20., 20., 200., 100.),
+                content_mask: scaled(20., 60., 200., 200.),
+                corner_radius: ScaledPixels(24.),
+                style: LiquidGlassStyle::Regular,
+                tint: None,
+            }),
+            glass_children: Vec::new(),
+        };
+        let mut composited = CompositedHost::default();
+        let groups = composited
+            .layers_for(
+                std::slice::from_ref(&group),
+                &like,
+                2.,
+                size(DevicePixels(800), DevicePixels(600)),
+            )
+            .into_iter()
+            .map(|layer| layer.group)
+            .collect::<Vec<_>>();
+        let layout = CompositedLayout::new(
+            &groups,
+            2.,
+            [0., 0., 400., 300.],
+            composited.preparations(),
+            |rect| rect,
+        );
+        assert!(layout.containers[0].clipped);
+        let containers = composited.place(&layout, &host, &gpui_view);
+        let container = containers[0].view;
+        let glass = container.subviews().objectAtIndex(0);
+        let masks: Bool = unsafe {
+            let layer: Retained<objc2::runtime::AnyObject> = msg_send![container, layer];
+            msg_send![&*layer, masksToBounds]
+        };
+        assert!(masks.as_bool());
+        assert_eq!(container.frame().size, NSSize::new(100., 30.));
+        assert_eq!(
+            glass.frame(),
+            NSRect::new(NSPoint::new(0., 0.), NSSize::new(100., 50.))
+        );
     }
 }

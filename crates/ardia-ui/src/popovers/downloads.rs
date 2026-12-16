@@ -260,14 +260,20 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
         .on_mouse_down(gpui::MouseButton::Right, {
             let emit = c.emit.clone();
             let id = id.clone();
-            let path = download.path.clone();
+            let pressed = download.clone();
             move |event, window, cx| {
                 cx.stop_propagation();
-                crate::pages::downloads::recheck_file(&path);
-                emit.send(
-                    Msg::Menu(Some((MenuTarget::Download(id.clone()), event.position))),
-                    window,
+                let (emit, id, at) = (emit.clone(), id.clone(), event.position);
+                let handle = window.window_handle();
+                crate::pages::downloads::after_file_probe(
+                    &pressed,
+                    crate::pages::downloads::MenuScope::Panel,
                     cx,
+                    move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            emit.send(Msg::Menu(Some((MenuTarget::Download(id), at))), window, cx)
+                        });
+                    },
                 );
             }
         })
@@ -655,6 +661,10 @@ impl Motion {
             if open {
                 virtual_list::forget(&list_key(window));
                 crate::pages::downloads::recheck_files();
+            } else {
+                crate::pages::downloads::forget_menu_requests(
+                    crate::pages::downloads::MenuScope::Panel,
+                );
             }
         }
         if self.flight_progress(now).is_none() {
@@ -1428,13 +1438,22 @@ mod tests {
             0,
         );
         let window = ardia_state::WindowId::new("panel-window");
+        file_exists(&done);
+        crate::pages::download_files::settle_file_probes_now();
         assert!(!file_exists(&done));
         std::fs::write(&done.path, b"x").expect("the file");
         let mut motion = Motion::default();
         let now = Instant::now();
         motion.update(false, &state, &window, true, now);
+        file_exists(&done);
+        crate::pages::download_files::settle_file_probes_now();
         assert!(!file_exists(&done), "a closed panel doesn't look again");
         motion.update(true, &state, &window, true, now);
+        assert!(
+            !file_exists(&done),
+            "the panel opens on what it knew without waiting for the disk"
+        );
+        crate::pages::download_files::settle_file_probes_now();
         assert!(
             file_exists(&done),
             "opening the panel shows the file that arrived"

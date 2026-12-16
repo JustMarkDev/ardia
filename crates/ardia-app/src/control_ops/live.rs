@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use ardia_state::live::query::{PullRequestQuery, UnknownTerm};
 use ardia_state::live::{
     FolderState, LiveCommand, LiveFolder, LiveFolderKind, LiveItem, LiveSourceId, LiveState,
 };
@@ -16,6 +17,7 @@ use crate::ipc::ControlError;
 use crate::live::LiveHub;
 
 const MAX_NAME: usize = 200;
+const MAX_QUERY: usize = 1000;
 
 fn hub() -> Result<&'static Arc<LiveHub>, ControlError> {
     crate::live::hub()
@@ -82,6 +84,7 @@ fn folder_row(l: &LiveState, f: &LiveFolder) -> Value {
         "collapsed": f.collapsed,
         "sources": keys(&f.sources),
         "filters": field("filters"),
+        "query": f.query,
         "groupStacks": f.group_stacks,
         "showCompleted": f.show_completed,
         "hiddenRepos": f.hidden_repos,
@@ -280,6 +283,26 @@ fn create(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
     row_now(&made)
 }
 
+fn query_for(kind: LiveFolderKind, value: &Value) -> Result<String, ControlError> {
+    if kind != LiveFolderKind::PullRequests {
+        return Err(bad("only a pull request folder takes a query."));
+    }
+    let Some(query) = value.as_str().map(str::trim) else {
+        return Err(bad(
+            "query is text in GitHub's search syntax, or \"\" for all.",
+        ));
+    };
+    if query.chars().count() > MAX_QUERY {
+        return Err(bad(format!("query is at most {MAX_QUERY} characters.")));
+    }
+    PullRequestQuery::parse(query).map_err(|UnknownTerm(term)| {
+        bad(format!(
+            "\"{term}\" isn't a filter Ardia knows. Use draft:, org:, user:, repo: and author:, with - in front to leave matches out."
+        ))
+    })?;
+    Ok(query.to_owned())
+}
+
 fn update(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let hub = hub()?;
     let l = hub.snapshot();
@@ -321,6 +344,12 @@ fn update(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
         }
         None => None,
     };
+    if let Some(query) = p.get("query") {
+        commands.push(LiveCommand::SetQuery {
+            folder: f.id.clone(),
+            query: query_for(f.kind, query)?,
+        });
+    }
     let sources = match p.get("sources") {
         Some(given) => Some(sources_for(&l, f.kind, Some(given))?),
         None => None,
@@ -582,6 +611,7 @@ pub const METHODS: &[SocketMethod] = &[
                 "authored": schema::bool("Pull requests you opened"),
                 "reviewRequests": schema::bool("Reviews asked of you")
             }), &[]),
+            "query": {"type": "string", "maxLength": MAX_QUERY, "description": "Which pull requests to list, in GitHub's search syntax: draft:, org:, user:, repo: and author:, with - in front to leave matches out; empty for all"},
             "groupStacks": schema::bool("Group stacked pull requests"),
             "showCompleted": schema::bool("Show merged, closed and reviewed items for a while")
         }), &["folder"])
@@ -637,3 +667,31 @@ pub const METHODS: &[SocketMethod] = &[
         }), &["folder", "item"])
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_query_from_the_socket_is_trimmed_bounded_and_text_only() {
+        let given = |value: Value| {
+            query_for(LiveFolderKind::PullRequests, &value).map_err(|error| error.message)
+        };
+        assert_eq!(
+            given(json!("  draft:false  ")),
+            Ok("draft:false".to_owned())
+        );
+        assert_eq!(given(json!("")), Ok(String::new()));
+        assert!(given(json!(null)).is_err());
+        assert!(given(json!(["draft:false"])).is_err());
+        assert!(given(json!("label:bug")).is_err_and(|message| message.contains("label:bug")));
+        let at_most = "draft:true ".repeat(MAX_QUERY / 11) + "org:a";
+        assert!(at_most.chars().count() <= MAX_QUERY);
+        assert!(given(json!(at_most)).is_ok());
+        let over = "draft:true ".repeat(MAX_QUERY / 11 + 2);
+        assert!(given(json!(over)).is_err_and(|message| message.contains("at most")));
+        assert!(query_for(LiveFolderKind::Documents, &json!("")).is_err());
+    }
+}

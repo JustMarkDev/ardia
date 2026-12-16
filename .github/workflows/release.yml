@@ -1235,7 +1235,7 @@ jobs:
   intel-launch:
     needs: [preflight, intel-build]
     if: ${{ needs.intel-build.outputs.engine == 'true' }}
-    runs-on: macos-26
+    runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 45
     env:
       ARDIA_ARCH: x86_64
@@ -1315,6 +1315,12 @@ jobs:
         with:
           name: linux-arm64
           path: ${{ runner.temp }}/linux-arm64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: linux-arm64-flatpak
+          path: ${{ runner.temp }}/linux-arm64-flatpak
+      - name: Merge arm64 Flatpak bundle
+        run: cp -f "$RUNNER_TEMP/linux-arm64-flatpak/"* "$RUNNER_TEMP/linux-arm64/"
       - name: Verify Linux arm64 packages
         working-directory: ${{ runner.temp }}/linux-arm64
         run: sha256sum -c --quiet ./*.sha256

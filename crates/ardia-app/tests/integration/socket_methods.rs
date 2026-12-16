@@ -23,6 +23,8 @@ use serde_json::{Value, json};
 
 use crate::common::{fresh_state, pump};
 
+mod cli_containers_private;
+
 struct Running {
     engine: Arc<MockBrowserEngine>,
     app: Arc<AppCoordinator>,

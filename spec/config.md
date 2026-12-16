@@ -80,6 +80,11 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
 - `dragWindowFromAnySite` (`false`) lets a drag on a blank part of the top 54 pt of any http or https page move the
   window on the Mac, whatever the page frame is. Off, that works only on borderless pages and plain layout elements.
   Links, buttons, text, images and anything the page drags or listens to for the mouse keep the press.
+- `appIconTintWithTheme` (`true`; this Mac only, not synced) is Settings › Appearance › Look › Tint the Default icon
+  with the profile color, shown on the Mac under App Icon. On, the Winter (default) Dock icon takes the active
+  profile's theme color and follows profile switches. Off, it stays the neutral icon that ships with Ardia across
+  every profile, and turning it back on re-tints it at once. Other icons, Tinted and Clear icon styles, and dev
+  builds never tint.
 - `slidingTabHighlight` (`false`) slides the selected tab's highlight to the tab you switch to, in the sidebar and in
   tabs across the top. Off, it appears there at once. Reduce Motion always turns it off.
 - `mouseGestures` (`false`) turns on Edge-style mouse gestures on the Mac: hold the right button over a page and draw
