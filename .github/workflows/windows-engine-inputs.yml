@@ -121,6 +121,7 @@ jobs:
           launch prebuilt-test python3 scripts/windows/engine/prebuilt_test.py
           launch_cc profile-op-policy-cc scripts/windows/engine/tests/profile_op_policy_test.cc "$RUNNER_TEMP/profile_op_policy_test"
           launch_cc region-shape-cc scripts/windows/engine/tests/region_shape_test.cc "$RUNNER_TEMP/region_shape_test"
+          launch_cc extension-view-policy-cc scripts/windows/engine/tests/extension_view_policy_test.cc "$RUNNER_TEMP/extension_view_policy_test"
           launch_cc page-theme-cc scripts/windows/engine/tests/page_theme_test.cc "$RUNNER_TEMP/page_theme_test"
           launch_cc launch-features-cc scripts/windows/engine/tests/launch_features_test.cc "$RUNNER_TEMP/launch_features_test"
           launch page-theme-script-js node --test scripts/windows/engine/tests/page_theme_script.test.mjs

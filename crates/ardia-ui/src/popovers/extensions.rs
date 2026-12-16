@@ -96,6 +96,14 @@ pub fn fallback_anchor(
     (right, edge + panel::POPOVER_MARGIN - POPUP_GAP, 0.0, 0.0)
 }
 
+pub fn fitted_width(width: f32, window_width: f32) -> f32 {
+    if window_width > 0.0 {
+        width.min(window_width - 2.0 * POPUP_EDGE).max(POPUP_MIN.0)
+    } else {
+        width
+    }
+}
+
 pub fn fitted_height(height: f32, top: f32, window_height: f32) -> f32 {
     height
         .min(window_height - top - POPUP_EDGE)
@@ -109,6 +117,7 @@ pub fn extension_popup(
     body: Option<AnyElement>,
 ) -> AnyElement {
     let (width, height) = popup_size(popup);
+    let width = fitted_width(width, window_width);
     let anchor = anchor_of(&c.window.id, &popup.extension_id)
         .map(|bounds| {
             (
@@ -177,6 +186,25 @@ mod tests {
             (26.0, 26.0)
         );
         assert_eq!(popup_size(&popup((320.0, 480.0), false)), (26.0, 26.0));
+    }
+
+    #[test]
+    fn popups_wider_than_the_window_shrink_to_fit_between_its_edges() {
+        let window_width = 600.0;
+        let (width, _) = popup_size(&popup((800.0, 480.0), true));
+        let width = fitted_width(width, window_width);
+        let (left, _) = popup_origin((560.0, 10.0, 28.0, 28.0), width, window_width);
+        assert_eq!(width, 584.0);
+        assert_eq!(left, POPUP_EDGE);
+        assert_eq!(left + width, window_width - POPUP_EDGE);
+    }
+
+    #[test]
+    fn popups_that_fit_keep_their_width() {
+        assert_eq!(fitted_width(321.0, 1200.0), 321.0);
+        assert_eq!(fitted_width(584.0, 600.0), 584.0);
+        assert_eq!(fitted_width(321.0, 0.0), 321.0);
+        assert_eq!(fitted_width(321.0, 20.0), POPUP_MIN.0);
     }
 
     #[test]

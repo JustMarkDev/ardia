@@ -52,6 +52,7 @@ source_set("win") {
     "autoplay.h",
     "context_menu.cc",
     "context_menu.h",
+    "extension_view_policy.h",
     "external_apps.cc",
     "external_apps.h",
     "frame_view.cc",
