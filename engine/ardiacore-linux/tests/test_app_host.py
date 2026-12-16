@@ -6,12 +6,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from support import ROOT, REPO, SOURCE, LINUX, DESKTOP_SOURCE
 
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-DESKTOP_SOURCE = ROOT.parent / 'ardiacore-desktop/src'
-LINUX = SOURCE / 'ardia/linux'
-REPO = ROOT.parents[1]
 
 PLUGIN_SOURCE = r'''
 #include "ardia/linux/public/ardia_engine_api.h"

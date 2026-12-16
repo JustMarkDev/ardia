@@ -35,7 +35,6 @@ struct BrowserDefinition {
 };
 
 const BrowserDefinition* FindBrowser(std::string_view id);
-std::vector<const BrowserDefinition*> AllBrowsers();
 
 struct Environment {
   std::string home;

@@ -5,10 +5,7 @@ import tempfile
 import unittest
 
 
-SOURCE = pathlib.Path(__file__).resolve().parents[1] / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
-
-from support import VALUES, WRITER, cpp_string, cpp_value
+from support import VALUES, WRITER, cpp_string, cpp_value, SOURCE, DESKTOP_SOURCE
 
 
 CASES = [

@@ -1,32 +1,10 @@
-import os
-from pathlib import Path
-import subprocess
-import tempfile
 import unittest
-
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
-LINUX = SOURCE / 'ardia/linux'
-
-
-def body(source, start, end):
-    text = source[source.index(start):]
-    return text[:text.index(end)]
+from support import ROOT, LINUX, run_ok_program, between as body
 
 
 class HiddenPageDepartureTests(unittest.TestCase):
     def test_a_departure_waits_for_the_page_to_be_hidden_or_the_wait_to_run_out_and_a_return_cancels_it(self):
-        with tempfile.TemporaryDirectory(prefix='ardia-auto-pip-hidden-') as directory:
-            binary = Path(directory) / 'auto-pip-hidden'
-            subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g',
-                            '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE),
-                            str(ROOT / 'tests/auto_pip_hidden_page_test.cc'), '-o', str(binary)],
-                           check=True, text=True, timeout=180)
-            result = subprocess.run([str(binary)], text=True, timeout=60, capture_output=True,
-                                    env={**os.environ, 'UBSAN_OPTIONS': 'halt_on_error=1'})
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(result.stdout, 'ok\n')
+        run_ok_program(self, 'auto_pip_hidden_page_test.cc')
 
     def test_the_departure_is_told_on_the_task_after_the_page_turns_hidden(self):
         service = (LINUX / 'ac_linux_auto_pip_service.cc').read_text()

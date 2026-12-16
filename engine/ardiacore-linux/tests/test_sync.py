@@ -7,11 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
-from support import core_rs_flags
+from support import core_rs_flags, ROOT, REPO, LINUX
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-REPO = ROOT.parents[1]
-LINUX = ROOT / 'src/ardia/linux'
 SEALED = REPO / 'packages/sync/tests/fixtures/sealed-0.2.32.b64'
 WORDLIST = REPO / 'packages/sync/ios/Core/Wordlist.swift'
 HELPERS = ['ac_linux_sync.cc', 'ac_linux_sync_keys.cc', 'ac_linux_sync_json.cc', 'ac_linux_sync_vault.cc',

@@ -315,16 +315,6 @@ void SetWaylandPageKeyboard(BrowserWindowInterface* browser, bool wanted) {
 #endif
 }
 
-bool WaylandPageHasKeyboard(BrowserWindowInterface* browser) {
-#if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
-  const gfx::AcceleratedWidget widget = WidgetOf(browser);
-  return widget != gfx::kNullAcceleratedWidget &&
-         ui::ArdiaWaylandHostedHasKeyboard(widget);
-#else
-  return false;
-#endif
-}
-
 bool WaylandPageHasKeyboardFocus(BrowserWindowInterface* browser) {
 #if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
   const gfx::AcceleratedWidget widget = WidgetOf(browser);

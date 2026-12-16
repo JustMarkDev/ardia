@@ -22,8 +22,6 @@ constexpr mode_t kDirectoryMode = 0700;
 constexpr mode_t kFileMode = 0600;
 constexpr int kDirectoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
 
-RemoveTreeHook remove_tree_hook = nullptr;
-
 class Fd {
  public:
   explicit Fd(int fd = -1) : fd_(fd) {}
@@ -180,7 +178,6 @@ bool RemoveContents(const Fd& directory, const std::string& path) {
   bool ok = true;
   for (const auto& name : NamesAt(directory)) {
     const std::string child_path = Join(path, name);
-    if (remove_tree_hook) remove_tree_hook(child_path);
     Fd child(openat(directory.get(), name.c_str(), kDirectoryFlags));
     if (child.valid()) {
       ok = RemoveContents(child, child_path) && ok;
@@ -192,10 +189,6 @@ bool RemoveContents(const Fd& directory, const std::string& path) {
   return ok;
 }
 
-}
-
-void SetRemoveTreeHookForTesting(RemoveTreeHook hook) {
-  remove_tree_hook = hook;
 }
 
 int64_t NowSeconds() {
@@ -229,11 +222,6 @@ Vault::Vault(std::string folder, const SyncKeys& keys) : folder_(std::move(folde
 
 std::string Vault::ChainPath() const {
   return Join(folder_, keys_.chain_tag());
-}
-
-std::string Vault::ScopePath(std::string_view scope) const {
-  const std::string scope_tag = keys_.ScopeTag(scope);
-  return scope_tag.empty() ? std::string() : Join(ChainPath(), scope_tag);
 }
 
 bool Vault::ChainExists() const {

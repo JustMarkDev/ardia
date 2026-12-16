@@ -1,32 +1,12 @@
-import os
-from pathlib import Path
-import subprocess
-import tempfile
 import unittest
+from support import REPO, LINUX, run_ok_program, between
 
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-REPO = ROOT.parents[1]
-LINUX = SOURCE / 'ardia/linux'
 HOST = LINUX / 'ac_linux_app_host.cc'
-
-
-def between(text, start, end):
-    return text[text.index(start):text.index(end, text.index(start))]
 
 
 class ComponentExtensionTests(unittest.TestCase):
     def test_the_path_policy_keeps_loads_inside_the_launchers_extensions_folder(self):
-        with tempfile.TemporaryDirectory(prefix='ardia-component-extension-') as directory:
-            binary = Path(directory) / 'component-extension-policy'
-            subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g',
-                            '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-I', str(SOURCE),
-                            str(ROOT / 'tests/component_extension_policy_test.cc'), '-o', str(binary)],
-                           check=True, text=True, timeout=180)
-            result = subprocess.run([str(binary)], text=True, timeout=60, capture_output=True,
-                                    env={**os.environ, 'UBSAN_OPTIONS': 'halt_on_error=1'})
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(result.stdout, 'ok\n')
+        run_ok_program(self, 'component_extension_policy_test.cc')
 
     def test_the_host_checks_the_folder_off_the_ui_thread_and_never_loads_into_a_private_profile(self):
         host = HOST.read_text()

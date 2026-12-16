@@ -4,10 +4,9 @@ import subprocess
 import tempfile
 import unittest
 
-from support import method
+from support import method, ROOT
 
 
-ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'src/ardia/linux/ac_linux_host.cc'
 
 

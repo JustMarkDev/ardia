@@ -4,10 +4,8 @@ import re
 import subprocess
 import tempfile
 import unittest
+from support import ROOT, SOURCE, DESKTOP_SOURCE
 
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
 FILES = [SOURCE / 'ardia/linux' / f'ac_linux_{name}.cc' for name in ['page_messages', 'link_gesture', 'link_tabs', 'page_evaluation']]
 FIXTURE = ROOT / 'tests/fixtures/page_state.h'
 

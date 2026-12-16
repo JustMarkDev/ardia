@@ -1,27 +1,10 @@
-import os
-from pathlib import Path
-import subprocess
-import tempfile
 import unittest
-
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
-LINUX = SOURCE / 'ardia/linux'
+from support import LINUX, run_ok_program
 
 
 class PointerRegionsTests(unittest.TestCase):
     def test_pass_regions_buttons_and_the_stale_hover_rule(self):
-        with tempfile.TemporaryDirectory(prefix='ardia-pointer-regions-') as directory:
-            binary = Path(directory) / 'pointer-regions'
-            subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g',
-                            '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE),
-                            str(ROOT / 'tests/pointer_regions_test.cc'), '-o', str(binary)],
-                           check=True, text=True, timeout=180)
-            result = subprocess.run([str(binary)], text=True, timeout=60, capture_output=True,
-                                    env={**os.environ, 'UBSAN_OPTIONS': 'halt_on_error=1'})
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(result.stdout, 'ok\n')
+        run_ok_program(self, 'pointer_regions_test.cc')
 
     def test_new_input_regions_hand_a_resting_pointer_to_the_page_through_auras_own_retargeting(self):
         host = (LINUX / 'ac_linux_host.cc').read_text()

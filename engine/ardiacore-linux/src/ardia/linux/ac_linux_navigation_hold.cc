@@ -133,8 +133,4 @@ void ReleaseLinuxNavigations(Profile* profile, const std::string& why) {
   if (found != Holds().end()) found->second->Release(why);
 }
 
-bool LinuxNavigationsHeld(Profile* profile) {
-  return profile && Holds().contains(profile->GetOriginalProfile());
-}
-
 }

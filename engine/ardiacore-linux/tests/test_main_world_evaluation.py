@@ -5,10 +5,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from support import ROOT, SOURCE, LINUX, between
 
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-LINUX = SOURCE / 'ardia/linux'
 HOST = LINUX / 'ac_linux_app_host.cc'
 EVALUATOR = LINUX / 'ac_linux_main_world_evaluation.cc'
 
@@ -18,10 +16,6 @@ Promise.resolve((0, eval)(expression)).then(
   (value) => process.stdout.write(JSON.stringify({value})),
   (error) => process.stdout.write(JSON.stringify({threw: String(error && error.name)})));
 '''
-
-
-def between(text, start, end):
-    return text[text.index(start):text.index(end, text.index(start))]
 
 
 class MainWorldEvaluationTests(unittest.TestCase):

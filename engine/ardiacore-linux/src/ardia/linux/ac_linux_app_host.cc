@@ -3468,13 +3468,6 @@ void StopLinuxAppHost() {
   TheHost().StopLibrary();
 }
 
-std::optional<std::string> AskLinuxAppQuestion(const base::DictValue& question) {
-  if (!LinuxAppLibraryMode()) {
-    return std::nullopt;
-  }
-  return TheHost().AskQuestion(question);
-}
-
 bool HandleLinuxAppUnhandledKey(content::WebContents* contents,
                                 const input::NativeWebKeyboardEvent& event) {
   return LinuxAppLibraryMode() && TheHost().HandleUnhandledKey(contents, event);

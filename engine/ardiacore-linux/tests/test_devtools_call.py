@@ -1,16 +1,6 @@
-import pathlib
 import re
 import unittest
-
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-REPO = ROOT.parents[1]
-LINUX = ROOT / 'src/ardia/linux'
-DESKTOP = REPO / 'engine/ardiacore-desktop/src/ardia/desktop'
-
-
-def body(source, signature):
-    start = source.index(signature)
-    return source[start:source.index('\n  }\n', start)]
+from support import LINUX, DESKTOP, inline_body as body
 
 
 def top_body(source, signature):

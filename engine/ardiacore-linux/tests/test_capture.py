@@ -1,33 +1,10 @@
-import os
-from pathlib import Path
-import subprocess
-import tempfile
 import unittest
-
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
-LINUX = SOURCE / 'ardia/linux'
-REPO = ROOT.parents[1]
-
-
-def body(source, start, end):
-    text = source[source.index(start):]
-    return text[:text.index(end)]
+from support import LINUX, run_ok_program, between as body
 
 
 class CaptureTests(unittest.TestCase):
     def test_requests_parse_exactly_and_switching_needs_one_enabled_share_instead_button(self):
-        with tempfile.TemporaryDirectory(prefix='ardia-capture-') as directory:
-            binary = Path(directory) / 'capture'
-            subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g',
-                            '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE),
-                            str(ROOT / 'tests/capture_test.cc'), '-o', str(binary)],
-                           check=True, text=True, timeout=180)
-            result = subprocess.run([str(binary)], text=True, timeout=60, capture_output=True,
-                                    env={**os.environ, 'UBSAN_OPTIONS': 'halt_on_error=1'})
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(result.stdout, 'ok\n')
+        run_ok_program(self, 'capture_test.cc')
 
     def test_switch_and_stop_use_chromiums_tab_sharing_infobar_and_capture_indicator(self):
         source = (LINUX / 'ac_linux_capture.cc').read_text()

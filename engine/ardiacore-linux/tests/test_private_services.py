@@ -1,9 +1,6 @@
-import pathlib
 import unittest
 
-from support import compile_and_run
-
-ROOT = pathlib.Path(__file__).resolve().parents[1]
+from support import compile_and_run, ROOT
 
 
 class PrivateServiceHelperTests(unittest.TestCase):

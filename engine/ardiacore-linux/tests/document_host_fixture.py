@@ -1,8 +1,5 @@
-from pathlib import Path
+from support import VALUES, WRITER, method, ROOT
 
-from support import VALUES, WRITER, method
-
-ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ['ac_linux_documents.cc', 'ac_linux_document_schema.cc', 'ac_linux_document_reducer.cc', 'ac_linux_document_service.cc', 'ac_linux_profiles.cc']
 
 

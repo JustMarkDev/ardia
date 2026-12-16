@@ -1,29 +1,10 @@
-import os
-from pathlib import Path
-import subprocess
-import tempfile
 import unittest
-
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
-LINUX = SOURCE / 'ardia/linux'
-DESKTOP = LINUX.parents[3] / 'ardiacore-desktop' / 'src' / 'ardia' / 'desktop'
-REPO = ROOT.parents[1]
+from support import REPO, LINUX, DESKTOP, run_ok_program
 
 
 class BangListTests(unittest.TestCase):
     def test_the_policy_bounds_the_etag_the_reply_and_the_fetches_in_flight(self):
-        with tempfile.TemporaryDirectory(prefix='ardia-bang-list-') as directory:
-            binary = Path(directory) / 'bang-list'
-            subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g',
-                            '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE),
-                            str(ROOT / 'tests/bang_list_policy_test.cc'), '-o', str(binary)],
-                           check=True, text=True, timeout=180)
-            result = subprocess.run([str(binary)], text=True, timeout=60, capture_output=True,
-                                    env={**os.environ, 'UBSAN_OPTIONS': 'halt_on_error=1'})
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(result.stdout, 'ok\n')
+        run_ok_program(self, 'bang_list_policy_test.cc')
 
     def test_the_url_limit_and_reply(self):
         policy = (DESKTOP / 'ac_desktop_bang_list_policy.h').read_text()

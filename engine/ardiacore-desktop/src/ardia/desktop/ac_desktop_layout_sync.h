@@ -152,7 +152,6 @@ double Unstretch(double width, double min, double max);
 double ClampWidth(double width, double min, double max);
 double KeptSidebarWidth(double dragged, double limit, double saved);
 double SanitizeDeviceScale(double scale);
-double SnapToDevice(double dip, double device_scale);
 PixelRect ToPixels(const Rect& rect, double device_scale);
 bool HasDivider(size_t count, size_t index);
 bool HasDivider(const std::vector<SplitSlot>& slots, DividerRef ref);

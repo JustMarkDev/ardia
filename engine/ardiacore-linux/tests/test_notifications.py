@@ -3,13 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
-LINUX = SOURCE / 'ardia/linux'
-DESKTOP = LINUX.parents[3] / 'ardiacore-desktop' / 'src' / 'ardia' / 'desktop'
-REPO = ROOT.parents[1]
+from support import ROOT, REPO, SOURCE, LINUX, DESKTOP_SOURCE, DESKTOP
 
 
 class NotificationTests(unittest.TestCase):

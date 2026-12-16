@@ -3,10 +3,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-
-
-SOURCE = pathlib.Path(__file__).resolve().parents[1] / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
+from support import SOURCE, DESKTOP_SOURCE
 
 
 class LaunchStepsTests(unittest.TestCase):

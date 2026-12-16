@@ -1,35 +1,12 @@
-import os
-from pathlib import Path
-import subprocess
-import tempfile
 import unittest
+from support import REPO, LINUX, DESKTOP, run_ok_program, between
 
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
-LINUX = SOURCE / 'ardia/linux'
-DESKTOP = LINUX.parents[3] / 'ardiacore-desktop' / 'src' / 'ardia' / 'desktop'
-REPO = ROOT.parents[1]
 HOST = (LINUX / 'ac_linux_host.cc').read_text()
-
-
-def between(text, start, end):
-    body = text[text.index(start):]
-    return body[:body.index(end)]
 
 
 class WindowStateTests(unittest.TestCase):
     def test_tiled_means_the_compositor_tiled_all_four_edges_and_never_on_x11(self):
-        with tempfile.TemporaryDirectory(prefix='ardia-window-state-') as directory:
-            binary = Path(directory) / 'window-state'
-            subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g',
-                            '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE),
-                            str(ROOT / 'tests/window_state_test.cc'), '-o', str(binary)],
-                           check=True, text=True, timeout=180)
-            result = subprocess.run([str(binary)], text=True, timeout=60, capture_output=True,
-                                    env={**os.environ, 'UBSAN_OPTIONS': 'halt_on_error=1'})
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(result.stdout, 'ok\n')
+        run_ok_program(self, 'window_state_test.cc')
 
     def test_the_host_advertises_both_calls_under_their_contract_names(self):
         core = (DESKTOP / 'ac_desktop_window_state.h').read_text()

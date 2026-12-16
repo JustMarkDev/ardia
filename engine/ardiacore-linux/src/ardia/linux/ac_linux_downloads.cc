@@ -246,13 +246,6 @@ DragStart ChooseDragStart(bool window, bool dragging, bool button_down) {
   return button_down ? DragStart::kStart : DragStart::kButtonReleased;
 }
 
-RevealBackend ChooseRevealBackend(const RevealProbe& probe) {
-  if (probe.portal) return RevealBackend::kPortal;
-  if (probe.file_manager) return RevealBackend::kFileManager;
-  if (probe.xdg_open && probe.folder_handler) return RevealBackend::kOpenFolder;
-  return RevealBackend::kUnavailable;
-}
-
 std::vector<RevealBackend> RevealOrder(const RevealProbe& probe) {
   std::vector<RevealBackend> order;
   if (probe.portal) order.push_back(RevealBackend::kPortal);
@@ -593,13 +586,6 @@ std::string MountTop(const std::string& path) {
     current = parent;
   }
   return current;
-}
-
-TrashOutcome MoveToTopdirTrash(const std::string& path, const std::string& topdir, uid_t uid,
-                               std::time_t now, const TrashHook& before_move) {
-  SourceEntry source;
-  if (auto checked = OpenSource(path, &source); !checked.ok) return checked;
-  return TopdirTrash(source, path, topdir, uid, now, before_move);
 }
 
 }

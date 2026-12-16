@@ -2,10 +2,8 @@ import pathlib
 import tempfile
 import unittest
 
-from support import VALUES, compile_and_run
+from support import VALUES, compile_and_run, ROOT, LINUX
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-LINUX = ROOT / 'src/ardia/linux'
 
 STUBS = {
     'base/time/time.h': r'''

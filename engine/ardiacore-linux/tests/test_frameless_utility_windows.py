@@ -3,9 +3,8 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from support import ROOT, LINUX
 
-ROOT = Path(__file__).resolve().parents[1]
-LINUX = ROOT / 'src/ardia/linux'
 PATCHES = ROOT.parent / 'patches'
 PATCH = PATCHES / 'chromium-linux-frameless-utility-windows.patch'
 BROWSER_VIEW = 'chrome/browser/ui/views/frame/browser_view.cc'

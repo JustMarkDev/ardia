@@ -1,33 +1,10 @@
-import os
-from pathlib import Path
-import subprocess
-import tempfile
 import unittest
-
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
-LINUX = SOURCE / 'ardia/linux'
-REPO = ROOT.parents[1]
-
-
-def body(source, start, end):
-    text = source[source.index(start):]
-    return text[:text.index(end)]
+from support import REPO, LINUX, run_ok_program, between as body
 
 
 class AutomationWindowTests(unittest.TestCase):
     def test_refusals_and_devtools_target_generations(self):
-        with tempfile.TemporaryDirectory(prefix='ardia-automation-window-') as directory:
-            binary = Path(directory) / 'automation-window'
-            subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g',
-                            '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE),
-                            str(ROOT / 'tests/automation_window_test.cc'), '-o', str(binary)],
-                           check=True, text=True, timeout=180)
-            result = subprocess.run([str(binary)], text=True, timeout=60, capture_output=True,
-                                    env={**os.environ, 'UBSAN_OPTIONS': 'halt_on_error=1'})
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(result.stdout, 'ok\n')
+        run_ok_program(self, 'automation_window_test.cc')
 
     def test_the_automation_window_is_a_hidden_browser_that_chromium_and_the_cli_policy_see_as_one(self):
         window = (LINUX / 'ac_linux_automation_window.cc').read_text()

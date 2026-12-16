@@ -1,29 +1,10 @@
-import os
-from pathlib import Path
-import subprocess
-import tempfile
 import unittest
-
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
-LINUX = SOURCE / 'ardia/linux'
-DESKTOP = LINUX.parents[3] / 'ardiacore-desktop' / 'src' / 'ardia' / 'desktop'
-REPO = ROOT.parents[1]
+from support import LINUX, DESKTOP, run_ok_program
 
 
 class PageSwipeTests(unittest.TestCase):
     def test_only_a_touchpad_gesture_the_page_leaves_unconsumed_is_forwarded_and_momentum_ends_it(self):
-        with tempfile.TemporaryDirectory(prefix='ardia-page-swipe-') as directory:
-            binary = Path(directory) / 'page-swipe'
-            subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g',
-                            '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE),
-                            str(ROOT / 'tests/page_swipe_test.cc'), '-o', str(binary)],
-                           check=True, text=True, timeout=180)
-            result = subprocess.run([str(binary)], text=True, timeout=60, capture_output=True,
-                                    env={**os.environ, 'UBSAN_OPTIONS': 'halt_on_error=1'})
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(result.stdout, 'ok\n')
+        run_ok_program(self, 'page_swipe_test.cc')
 
     def test_the_page_channel_reads_acks_of_the_main_frame_only_and_maps_each_gesture(self):
         channel = (LINUX / 'ac_linux_page_channel.cc').read_text()

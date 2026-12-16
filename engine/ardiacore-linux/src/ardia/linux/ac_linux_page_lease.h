@@ -89,7 +89,6 @@ class LinuxPageLease : public content::WebContentsObserver {
                     std::string reason);
   std::optional<base::DictValue> CreationState(const LinuxPageRequest& request,
                                              base::ListValue events);
-  void CancelDocumentWork();
   void Reset();
 
  private:

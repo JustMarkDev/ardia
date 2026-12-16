@@ -3,9 +3,8 @@ import re
 import tempfile
 import unittest
 
-from support import VALUES, compile_and_run, method as extract
+from support import VALUES, compile_and_run, method as extract, ROOT
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
 APP_HOST = (ROOT / 'src/ardia/linux/ac_linux_app_host.cc').read_text()
 SHUTDOWN_PATHS = ('  void StopLibrary() {', '  void FailStart(const std::string& reason) {', '  void CommitQuit(bool restart) {')
 

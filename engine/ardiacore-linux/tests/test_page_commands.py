@@ -5,10 +5,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from support import ROOT, SOURCE, DESKTOP_SOURCE
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
 FIXTURE = ROOT / 'tests/fixtures/page_commands.h'
 PRODUCTION = [SOURCE / 'ardia/linux/ac_linux_page_commands.cc', SOURCE / 'ardia/linux/ac_linux_find.cc', SOURCE / 'ardia/linux/ac_linux_devtools_authority.cc']
 MAIN = r'''

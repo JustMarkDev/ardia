@@ -84,10 +84,6 @@ void ResolveDesktopProfile(std::string_view name,
                            DesktopProfileCallback done,
                            ProfileDirectoryFn directory = {},
                            std::string session_name = {});
-void WithDesktopProfile(std::string_view name,
-                        DesktopProfileCallback done,
-                        ProfileDirectoryFn directory = {},
-                        std::string session_name = {});
 std::optional<CheckedDesktopComponentExtension> BundledComponentExtension(
     std::string requested,
     BundledFolderFn bundled_folder,

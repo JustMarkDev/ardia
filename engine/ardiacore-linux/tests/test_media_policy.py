@@ -5,10 +5,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from support import ROOT, SOURCE, DESKTOP_SOURCE
 
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
 FILES = [SOURCE / 'ardia/linux/ac_linux_media.cc', DESKTOP_SOURCE / 'ardia/desktop/ac_desktop_tab_policy.cc']
 FIXTURE = ROOT / 'tests/fixtures/media.h'
 

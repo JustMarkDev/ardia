@@ -1,12 +1,9 @@
-import pathlib
 import re
 import tempfile
 import unittest
 
-from support import compile_and_run
+from support import compile_and_run, ROOT, LINUX
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-LINUX = ROOT / 'src/ardia/linux'
 SECRETS = ['correct horse', 'battery', '4111 1111', '4111111111111111']
 
 

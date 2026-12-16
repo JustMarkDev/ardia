@@ -3,11 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
-LINUX = SOURCE / 'ardia/linux'
+from support import ROOT, SOURCE, LINUX, DESKTOP_SOURCE
 
 
 class MemoryPressureTests(unittest.TestCase):

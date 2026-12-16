@@ -5,12 +5,9 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from support import ROOT, REPO, SOURCE, LINUX
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-LINUX = SOURCE / 'ardia' / 'linux'
 PATCHES = ROOT.parent / 'patches'
-REPO = ROOT.parents[1]
 PATCH = PATCHES / 'chromium-linux-floating-windows.patch'
 WIDGET = 'chrome/browser/ui/views/frame/browser_native_widget_aura_linux.cc'
 WIDGET_HEADER = 'chrome/browser/ui/views/frame/browser_widget.h'

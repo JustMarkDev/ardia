@@ -2,11 +2,7 @@ import pathlib
 import tempfile
 import unittest
 
-from support import compile_and_run
-
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-LINUX = ROOT / 'src/ardia/linux'
-FIXTURES = ROOT / 'tests/fixtures'
+from support import compile_and_run, LINUX, FIXTURES
 
 
 class ExtensionFollowupHelperTests(unittest.TestCase):

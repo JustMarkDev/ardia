@@ -4,9 +4,7 @@ import subprocess
 import tempfile
 import unittest
 
-from support import VALUES
-
-ROOT = pathlib.Path(__file__).resolve().parents[1]
+from support import VALUES, ROOT
 
 
 class DialogControllerTests(unittest.TestCase):

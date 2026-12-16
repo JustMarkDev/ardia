@@ -185,12 +185,6 @@ double SanitizeDeviceScale(double scale) {
   return std::min(kMaxDeviceScale, std::max(kMinDeviceScale, scale));
 }
 
-double SnapToDevice(double dip, double device_scale) {
-  if (!Finite(dip)) return 0;
-  const double scale = SanitizeDeviceScale(device_scale);
-  return RoundHalfUp(dip * scale) / scale;
-}
-
 PixelRect ToPixels(const Rect& rect, double device_scale) {
   if (!ValidRect(rect)) return {};
   const double scale = SanitizeDeviceScale(device_scale);

@@ -4,10 +4,9 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from support import SOURCE, DESKTOP_SOURCE
 
 
-SOURCE = pathlib.Path(__file__).resolve().parents[1] / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
 SHARED = SOURCE.parents[1] / 'ardiacore/src'
 
 FIXTURE = r'''

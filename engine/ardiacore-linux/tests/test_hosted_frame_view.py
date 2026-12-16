@@ -2,9 +2,8 @@ import os
 import re
 import unittest
 from pathlib import Path
+from support import LINUX
 
-ROOT = Path(__file__).resolve().parents[1]
-LINUX = ROOT / 'src/ardia/linux'
 HEADER = LINUX / 'ac_linux_hosted_frame_view.h'
 SOURCE = LINUX / 'ac_linux_hosted_frame_view.cc'
 BASE = 'chrome/browser/ui/views/frame/browser_frame_view.cc'

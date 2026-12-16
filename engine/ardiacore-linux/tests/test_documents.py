@@ -4,10 +4,7 @@ import subprocess
 import tempfile
 import unittest
 
-from support import VALUES, WRITER, cpp_value
-
-SOURCE = pathlib.Path(__file__).resolve().parents[1] / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
+from support import VALUES, WRITER, cpp_value, SOURCE, DESKTOP_SOURCE
 
 
 class DocumentsTests(unittest.TestCase):

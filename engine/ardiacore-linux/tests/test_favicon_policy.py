@@ -3,10 +3,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from support import SOURCE, DESKTOP_SOURCE
 
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
 
 CASES = r'''
 #include "ardia/desktop/ac_desktop_favicon_policy.h"

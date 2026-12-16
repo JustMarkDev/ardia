@@ -4,24 +4,12 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from support import SOURCE, method as body
 
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
 LAYER_SOURCE = SOURCE.parents[1] / 'chromium' / 'src'
 HOST = SOURCE / 'ardia/linux/ac_linux_host.cc'
 APP_HOST = SOURCE / 'ardia/linux/ac_linux_app_host.cc'
 DESKTOP_OBSERVER = SOURCE.parents[1] / 'ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_observer.cc'
-
-
-def body(source, signature):
-    start = source.index(signature)
-    brace = source.index('{', start)
-    depth = 1
-    end = brace + 1
-    while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
-        end += 1
-    return source[start:end]
 
 
 PRELUDE = r'''

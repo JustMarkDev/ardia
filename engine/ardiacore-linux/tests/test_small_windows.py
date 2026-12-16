@@ -3,10 +3,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from support import ROOT, REPO, LINUX
 
-ROOT = Path(__file__).resolve().parents[1]
-LINUX = ROOT / 'src/ardia/linux'
-REPO = ROOT.parents[1]
 PATCHES = ROOT.parent / 'patches'
 PATCH = PATCHES / 'chromium-linux-window-minimum-size.patch'
 BROWSER_VIEW = 'chrome/browser/ui/views/frame/browser_view.cc'

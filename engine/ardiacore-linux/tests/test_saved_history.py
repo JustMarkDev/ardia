@@ -1,10 +1,6 @@
-import pathlib
 import unittest
 
-from support import compile_and_run
-
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-LINUX = ROOT / 'src/ardia/linux'
+from support import compile_and_run, ROOT, LINUX
 
 
 class SavedHistoryTests(unittest.TestCase):

@@ -3,10 +3,7 @@ import subprocess
 import tempfile
 import unittest
 
-from support import VALUES, compile_and_run
-
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-LINUX = ROOT / 'src/ardia/linux'
+from support import VALUES, compile_and_run, ROOT, LINUX
 
 
 class SiteControlsHelperTests(unittest.TestCase):

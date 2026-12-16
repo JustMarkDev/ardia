@@ -3,14 +3,10 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from support import ROOT, REPO, SOURCE, LINUX, DESKTOP_SOURCE
 
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
-LINUX = SOURCE / 'ardia/linux'
 CORE = SOURCE / 'ardia/core'
 PATCHES = ROOT.parent / 'patches'
-REPO = ROOT.parents[1]
 
 
 class HandOffTests(unittest.TestCase):

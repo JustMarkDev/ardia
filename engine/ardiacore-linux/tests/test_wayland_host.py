@@ -3,11 +3,8 @@ import re
 import tempfile
 import unittest
 
-from support import compile_and_run
+from support import compile_and_run, ROOT, REPO, LINUX
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-LINUX = ROOT / 'src/ardia/linux'
-REPO = ROOT.parents[1]
 PATCH = REPO / 'engine/patches/chromium-linux-wayland-hosted-pages.patch'
 
 

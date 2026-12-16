@@ -60,7 +60,6 @@ class Vault {
   Vault(std::string folder, const SyncKeys& keys);
 
   std::string ChainPath() const;
-  std::string ScopePath(std::string_view scope) const;
   bool ChainExists() const;
   VaultError CreateChain() const;
   VaultError Write(std::string_view scope, const Bytes& payload, std::string* id) const;
@@ -77,9 +76,6 @@ class Vault {
 };
 
 int64_t NowSeconds();
-
-using RemoveTreeHook = void (*)(const std::string& path);
-void SetRemoveTreeHookForTesting(RemoveTreeHook hook);
 
 }
 

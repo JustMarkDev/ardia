@@ -4,8 +4,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from support import ROOT
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
 PATCHES = ROOT.parent / 'patches'
 PATCH = PATCHES / 'chromium-linux-ime-password-copies.patch'
 

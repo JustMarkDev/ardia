@@ -3,9 +3,9 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from support import ROOT
 
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'src/ardia/linux'
 
 

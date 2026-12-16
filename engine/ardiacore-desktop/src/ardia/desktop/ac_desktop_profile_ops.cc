@@ -300,14 +300,6 @@ void ResolveDesktopProfile(std::string_view name,
   manager->CreateProfileAsync(path, std::move(finish));
 }
 
-void WithDesktopProfile(std::string_view name,
-                        DesktopProfileCallback done,
-                        ProfileDirectoryFn directory,
-                        std::string session_name) {
-  ResolveDesktopProfile(name, true, std::move(done), std::move(directory),
-                        std::move(session_name));
-}
-
 std::optional<CheckedDesktopComponentExtension> BundledComponentExtension(
     std::string requested,
     BundledFolderFn bundled_folder,

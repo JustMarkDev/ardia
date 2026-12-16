@@ -5,12 +5,8 @@ import subprocess
 import tempfile
 import unittest
 
-from support import method as extract
+from support import method as extract, ROOT, SOURCE, LINUX, DESKTOP_SOURCE
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
-LINUX = SOURCE / 'ardia' / 'linux'
 HOST = (LINUX / 'ac_linux_host.cc').read_text()
 
 LEDGER = r'''#include <cassert>

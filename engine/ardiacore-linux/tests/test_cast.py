@@ -4,17 +4,7 @@ import re
 import subprocess
 import tempfile
 import unittest
-
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
-LINUX = SOURCE / 'ardia/linux'
-REPO = ROOT.parents[1]
-
-
-def body(source, start, end):
-    text = source[source.index(start):]
-    return text[:text.index(end)]
+from support import ROOT, REPO, SOURCE, LINUX, DESKTOP_SOURCE, between as body
 
 
 class CastTests(unittest.TestCase):

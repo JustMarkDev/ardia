@@ -227,7 +227,6 @@ void LinuxPageLease::Control(std::string reason) {
   Send(std::move(*envelope));
 }
 
-void LinuxPageLease::CancelDocumentWork() { Advance(request_generation_); }
 
 void LinuxPageLease::Reset() {
   sink_.Reset();

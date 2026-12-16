@@ -4,10 +4,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from support import ROOT, REPO, LINUX
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-REPO = ROOT.parents[1]
-LINUX = ROOT / 'src/ardia/linux'
 HOST = (LINUX / 'ac_linux_host.cc').read_text()
 PATCH = (REPO / 'engine/patches/chromium-linux-page-prompts.patch').read_text()
 SHARED_PATCH = (REPO / 'engine/patches/chromium-page-prompt-hooks.patch').read_text()

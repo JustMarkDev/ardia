@@ -3,9 +3,7 @@ import pathlib
 import subprocess
 import tempfile
 import unittest
-
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-LINUX = ROOT / 'src/ardia/linux'
+from support import ROOT, LINUX
 
 
 class WebStoreQueueTests(unittest.TestCase):

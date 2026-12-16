@@ -61,7 +61,6 @@ struct RevealProbe {
   bool xdg_open = false;
   bool folder_handler = false;
 };
-RevealBackend ChooseRevealBackend(const RevealProbe& probe);
 std::vector<RevealBackend> RevealOrder(const RevealProbe& probe);
 bool OpenFolderLaunched(std::optional<int> exit_code);
 std::string RevealFailureMessage(const std::vector<RevealBackend>& tried);
@@ -116,8 +115,6 @@ struct FolderCheck {
   std::string message;
 };
 FolderCheck CheckDownloadFolder(const std::string& path);
-TrashOutcome MoveToTopdirTrash(const std::string& path, const std::string& topdir, uid_t uid,
-                               std::time_t now, const TrashHook& before_move = {});
 
 }
 

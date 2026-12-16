@@ -3,9 +3,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from support import ROOT, LINUX
 
-ROOT = Path(__file__).resolve().parents[1]
-LINUX = ROOT / 'src/ardia/linux'
 PATCHES = ROOT.parent / 'patches'
 PATCH = PATCHES / 'chromium-linux-wheel-zoom.patch'
 DELEGATE = 'chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc'

@@ -1,14 +1,7 @@
-from pathlib import Path
 import unittest
+from support import LINUX, between as body
 
-ROOT = Path(__file__).resolve().parents[1]
-LINUX = ROOT / 'src/ardia/linux'
 APP_HOST = LINUX / 'ac_linux_app_host.cc'
-
-
-def body(source, start, end):
-    text = source[source.index(start):]
-    return text[:text.index(end)]
 
 
 class AppHostAutoPictureInPictureTests(unittest.TestCase):

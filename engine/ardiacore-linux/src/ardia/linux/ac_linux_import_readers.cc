@@ -847,12 +847,6 @@ const BrowserDefinition* FindBrowser(std::string_view id) {
   return nullptr;
 }
 
-std::vector<const BrowserDefinition*> AllBrowsers() {
-  std::vector<const BrowserDefinition*> browsers;
-  for (const BrowserDefinition& browser : kBrowsers) browsers.push_back(&browser);
-  return browsers;
-}
-
 Environment MakeEnvironment(const char* home, const char* config_home, const char* temp_root,
                             std::string own_data_directory) {
   Environment environment;

@@ -5,10 +5,8 @@ import subprocess
 import tempfile
 import unittest
 
-from support import VALUES, method as extract
+from support import VALUES, method as extract, LINUX
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-LINUX = ROOT / 'src' / 'ardia' / 'linux'
 HOST = (LINUX / 'ac_linux_host.cc').read_text()
 APP_HOST = (LINUX / 'ac_linux_app_host.cc').read_text()
 BRANCH = '  if (method == "ArdiaShell.quit" || method == "ArdiaShell.downloadsInProgress")'

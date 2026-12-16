@@ -3,12 +3,7 @@ import re
 import tempfile
 import unittest
 
-from support import VALUES, compile_and_run, method
-
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-REPO = ROOT.parents[1]
-LINUX = ROOT / 'src/ardia/linux'
-FIXTURES = ROOT / 'tests/fixtures'
+from support import VALUES, compile_and_run, method, REPO, LINUX, FIXTURES
 
 
 class ExtensionHelperTests(unittest.TestCase):

@@ -8,11 +8,8 @@ import sys
 import tempfile
 import unittest
 
-from support import core_rs_flags
+from support import core_rs_flags, ROOT, REPO, LINUX
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-REPO = ROOT.parents[1]
-LINUX = ROOT / 'src/ardia/linux'
 HELPERS = ['ac_linux_live.cc', 'ac_linux_sync_keystore.cc', 'ac_linux_sync_json.cc', 'ac_linux_sync_keys.cc',
            'ac_linux_sync.cc', 'ac_linux_sync_vault.cc']
 LIBSECRET = next((path for path in ['/usr/lib/libsecret-1.so.0', '/usr/lib/x86_64-linux-gnu/libsecret-1.so.0',

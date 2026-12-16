@@ -1,12 +1,5 @@
-from pathlib import Path
 import unittest
-
-ROOT = Path(__file__).resolve().parents[1]
-LINUX = ROOT / 'src/ardia/linux'
-
-
-def body(text, start, end):
-    return text[text.index(start):text.index(end, text.index(start))]
+from support import LINUX, between as body
 
 
 class StartupTabHistoryTests(unittest.TestCase):

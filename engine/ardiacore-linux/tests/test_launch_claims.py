@@ -4,10 +4,7 @@ import subprocess
 import tempfile
 import unittest
 
-from support import method
-
-
-ROOT = Path(__file__).resolve().parents[1]
+from support import method, ROOT
 
 
 class LaunchClaimsTests(unittest.TestCase):

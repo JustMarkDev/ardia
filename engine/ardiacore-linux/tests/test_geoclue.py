@@ -3,12 +3,9 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from support import ROOT, SOURCE, LINUX, DESKTOP_SOURCE
 
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'src'
-DESKTOP_SOURCE = SOURCE.parents[1] / 'ardiacore-desktop' / 'src'
-LINUX = SOURCE / 'ardia' / 'linux'
 PATCHES = ROOT.parents[0] / 'patches'
 
 SCENARIOS = r'''#include <cassert>

@@ -1,12 +1,7 @@
-import pathlib
 import re
 import unittest
 
-from support import compile_and_run
-
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-LINUX = ROOT / 'src/ardia/linux'
-DESKTOP = LINUX.parents[3] / 'ardiacore-desktop' / 'src' / 'ardia' / 'desktop'
+from support import compile_and_run, ROOT, LINUX, DESKTOP
 
 
 class SearchEnginePolicyTests(unittest.TestCase):
