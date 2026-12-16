@@ -3073,6 +3073,12 @@ mod tests {
             block_on(engine.call_service("ac_nope", "", "{}")),
             Err(EngineError::MissingService("ac_nope".into()))
         );
+        assert!(
+            !engine
+                .calls()
+                .iter()
+                .any(|call| matches!(call, MockCall::Service { name, .. } if name == "ac_nope"))
+        );
         assert!(matches!(
             block_on(engine.call_service("system", "", "{}")),
             Err(EngineError::BadArgument(_))

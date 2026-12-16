@@ -22,6 +22,7 @@ pub mod calendar;
 pub mod capture;
 pub mod cast;
 pub mod child_cpu;
+mod chromium_groups;
 pub mod cli;
 pub mod cli_active_tab;
 mod cli_args;

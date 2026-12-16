@@ -2003,6 +2003,7 @@ impl AppCoordinator {
                 }
                 self.note_recovered_stale_profile(&wanted);
                 self.content_blocker_profile_loaded(profile, id);
+                self.watch_chromium_groups(profile);
                 self.note_profile_loaded(profile);
                 self.note_profile_reloaded(profile);
                 self.page_icons_profile_opened();
@@ -2237,6 +2238,7 @@ impl AppCoordinator {
                     self.push_memory_saver();
                 }
                 self.mark_dirty();
+                self.watch_chromium_groups(profile);
                 self.note_profile_loaded(profile);
                 self.note_profile_reloaded(profile);
                 self.page_icons_profile_opened();
@@ -2613,6 +2615,7 @@ impl AppCoordinator {
         let Ok(info) = engine.tab_info(engine_tab) else {
             return;
         };
+        self.note_group_tab(tab, &info);
         let Some(folder) = self.service_profile_dir(profile) else {
             return;
         };
@@ -2658,6 +2661,9 @@ impl AppCoordinator {
             let prev = bridge.tabs.by_left(tab).copied();
             let fresh = prev != Some(engine_tab);
             bridge.tabs.insert(tab.clone(), engine_tab);
+            if fresh {
+                bridge.chromium_groups.sessions.remove_left(tab);
+            }
             let container = if fresh {
                 listed.and_then(|listed| listed.container_id.clone())
             } else if let Some(existing) = bridge.tab_bindings.get(tab) {
@@ -2742,6 +2748,9 @@ impl AppCoordinator {
                 ardia_telemetry::counts::count("tab_loading_backdrops_applied");
             }
         }
+        if let Some(info) = native.as_ref() {
+            self.note_group_tab(tab, info);
+        }
         self.replay_asks_held_for(engine_tab);
         self.note_tab_had_page(tab);
         self.dispatch_quietly(Action::UpdatePage {
@@ -2814,6 +2823,7 @@ impl AppCoordinator {
         let (engine_tab, share_idle) = {
             let mut bridge = self.bridge.lock();
             let engine_tab = bridge.tabs.remove_left(tab);
+            bridge.chromium_groups.sessions.remove_left(tab);
             bridge.tab_bindings.remove(tab);
             if let Some(runtime) = bridge.tab_runtime.get_mut(tab) {
                 runtime.engine = Default::default();

@@ -1575,6 +1575,7 @@ impl AppCoordinator {
                 }
             }
             EngineEvent::Service(service) => match service.topic_kind() {
+                _ if service.is_tab_strip() => self.chromium_strip_changed(service),
                 ardia_engine::ServiceTopic::ExtensionsChanged => {
                     self.password_app_extension_changed(&service);
                     self.extensions_changed(service.profile.as_deref());
@@ -2175,6 +2176,7 @@ impl AppCoordinator {
                     .is_some_and(crate::reconcile::SlotPlacement::is_visible);
                 wanted_slot && !visible_slot
             };
+            self.note_inserted_group_tab(&known, tab);
             self.flush_hard_reload(&known, tab, false);
             self.resume_extension_action(&state_window, &known);
             let moved = state
