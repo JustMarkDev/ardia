@@ -69,27 +69,6 @@ static BOOL OnlySoftDiscardKeeps(NSArray<NSNumber*>* kept) {
   return YES;
 }
 
-@interface ArdiaCoreInputSuppression : NSObject
-- (instancetype)initWithContents:(content::WebContents*)contents;
-@end
-
-@implementation ArdiaCoreInputSuppression {
-  std::optional<content::WebContents::ScopedIgnoreInputEvents> _ignoring;
-}
-
-- (instancetype)initWithContents:(content::WebContents*)contents {
-  if ((self = [super init])) {
-    _ignoring.emplace(contents->IgnoreInputEvents(std::nullopt));
-  }
-  return self;
-}
-
-- (void)dealloc {
-  _ignoring.reset();
-}
-
-@end
-
 @implementation ArdiaCoreTab
 
 @synthesize delegate = _delegate;
@@ -119,16 +98,6 @@ static BOOL OnlySoftDiscardKeeps(NSArray<NSNumber*>* kept) {
   return !entry || entry->IsInitialEntry();
 }
 
-+ (NSString*)originForURL:(NSString*)url {
-  GURL gurl(base::SysNSStringToUTF8(url ?: @""));
-  if (!gurl.is_valid()) {
-    return nil;
-  }
-  const url::Origin origin = url::Origin::Create(gurl);
-  const url::SchemeHostPort& tuple = origin.GetTupleOrPrecursorTupleIfOpaque();
-  return tuple.IsValid() ? base::SysUTF8ToNSString(tuple.Serialize()) : @"";
-}
-
 - (NSString*)committedOrigin {
   if (!_contents) {
     return nil;
@@ -152,10 +121,6 @@ static BOOL OnlySoftDiscardKeeps(NSArray<NSNumber*>* kept) {
   }
   const url::Origin& origin = _contents->GetPrimaryMainFrame()->GetLastCommittedOrigin();
   return origin.opaque() ? @"" : base::SysUTF8ToNSString(origin.Serialize());
-}
-
-- (id)suppressInput {
-  return _contents ? [[ArdiaCoreInputSuppression alloc] initWithContents:_contents] : nil;
 }
 
 - (NSString*)faviconURL {

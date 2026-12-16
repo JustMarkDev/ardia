@@ -9,6 +9,7 @@ import sanitized_scenarios
 TESTS = pathlib.Path(__file__).resolve().parent
 ROOT = TESTS.parent
 STUBS = TESTS / "cli_media_lean"
+FASTPATHS = TESTS / "cli_fastpaths"
 ARDIACORE = ROOT.parents[4] / "ardiacore" / "src"
 PRESENTATION_PATCH = ROOT.parents[4] / "patches" / "chromium-widget-presentation-callback.patch"
 POPUP_PATCH = ROOT.parents[4] / "patches" / "chromium-copy-popup-output-scale.patch"
@@ -66,7 +67,7 @@ class CliMediaLeanTests(unittest.TestCase):
                 STUBS / "scenarios.cc",
                 STUBS / "screenshot_budget_scenarios.cc",
             ],
-            [STUBS, ROOT.parents[2]],
+            [STUBS, FASTPATHS, ROOT.parents[2]],
             "cli media lean scenarios passed",
         )
 
@@ -74,7 +75,7 @@ class CliMediaLeanTests(unittest.TestCase):
         build_and_run(
             self,
             [ROOT / "ac_cli_lean_mode.cc", STUBS / "lean_mode_scenarios.cc"],
-            [STUBS, ROOT.parents[2]],
+            [STUBS, FASTPATHS, ROOT.parents[2]],
             "lean mode scenarios passed",
         )
 
@@ -90,7 +91,7 @@ class CliMediaLeanTests(unittest.TestCase):
         build_and_run(
             self,
             [STUBS / "page_script_report_scenarios.cc"],
-            [ARDIACORE, STUBS, ROOT.parents[2]],
+            [ARDIACORE, STUBS, FASTPATHS, ROOT.parents[2]],
             "page script report scenarios passed",
         )
 

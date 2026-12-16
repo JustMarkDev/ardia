@@ -37,11 +37,6 @@ class ContentsBackground : public content::WebContentsObserver,
     ApplyPageBase();
   }
 
-  void SetHostPageBase(std::optional<SkColor> color) {
-    host_page_base_ = color;
-    ApplyPageBase();
-  }
-
   void MarkAheadBlank() {
     if (ahead_blank_ != AheadBlank::kNone) {
       return;
@@ -100,7 +95,7 @@ class ContentsBackground : public content::WebContentsObserver,
   }
 
   bool AheadBlankShowsBackdrop() const {
-    return color_ && !host_page_base_ &&
+    return color_ &&
            (ahead_blank_ == AheadBlank::kLoading || ahead_blank_ == AheadBlank::kShown);
   }
 
@@ -113,7 +108,7 @@ class ContentsBackground : public content::WebContentsObserver,
 
   void ApplyPageBase() {
     std::optional<SkColor> base =
-        AheadBlankShowsBackdrop() ? std::optional<SkColor>(SK_ColorTRANSPARENT) : host_page_base_;
+        AheadBlankShowsBackdrop() ? std::optional<SkColor>(SK_ColorTRANSPARENT) : std::nullopt;
     if (base == applied_page_base_) {
       return;
     }
@@ -166,7 +161,6 @@ class ContentsBackground : public content::WebContentsObserver,
   }
 
   std::optional<SkColor> color_;
-  std::optional<SkColor> host_page_base_;
   std::optional<SkColor> applied_page_base_;
   AheadBlank ahead_blank_ = AheadBlank::kNone;
   bool prerender_saw_backdrop_ = false;
@@ -194,10 +188,6 @@ void SetContentsBackgroundColor(content::WebContents* contents, std::optional<Sk
 std::optional<SkColor> ContentsBackgroundColor(content::WebContents* contents) {
   ContentsBackground* background = ContentsBackground::FromWebContents(contents);
   return background ? background->color() : std::nullopt;
-}
-
-void SetHostPageBaseBackgroundColor(content::WebContents* contents, std::optional<SkColor> color) {
-  For(contents)->SetHostPageBase(color);
 }
 
 void MarkAheadBlank(content::WebContents* contents) {

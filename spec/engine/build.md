@@ -444,23 +444,10 @@ framework.
   `call.SecretAt`. A private window's call carries `offTheRecord: true`; `Call` refuses it ("no engine data for a
   private profile") unless the call passes `ardia::OffTheRecord::kAllow`, so the engine is the one place that says which
   calls serve a private session.
-- **The WebKit replica calls** (`ac_extension_mirror.cc` and its siblings) serve the WebKit copy of an extension,
-  natively from Swift (`WebKitExtensionShared.swift`), and take `offTheRecord` (`OffTheRecord::kAllow`): a spanning
-  extension's private-window copy reads its regular profile's state, as Chrome's own storage and alarms do. A call for a
-  private window (an off-the-record profile, or `incognito: true` from the base profile) is refused unless the extension
-  is allowed in private windows (`extensions::util::IsIncognitoEnabled`).
-
-  | Call | Reads or writes |
-  |---|---|
-  | `ac_extension_storage_{get,get_keys,set,remove,clear,get_bytes_in_use,set_access_level}` | `StorageFrontend` for `local`, `sync`, `session` (and `managed`, read-only), with `storage_api.cc`'s rules: a defaults object for `get`, the 25 MB `get` cap, each area's access level for content scripts (`content: true`), which `set_access_level` sets for any area, as Chrome 158's `setAccessLevel` does |
-  | `ac_extension_alarms_{create,get,get_all,clear,clear_all}` | `AlarmManager`, with `alarms_api.cc`'s validation, 500-alarm cap and minimum delay; `create` answers `{kept: true}` and leaves the alarm alone when one with that name and the same `periodInMinutes` already runs; a private window's call for an extension in split mode is refused (`alarms of an extension in split mode aren't shared with private windows`), since Chrome gives that copy its own alarms |
-  | `ac_extension_grants_get` | live active, withheld and optional permissions (`PermissionsData`), and `extensions.grants` on every change (`PermissionsManager::Observer`) |
-  | `ac_extension_grants_request` | grants optional permissions and withheld hosts (a single site included) with `permissions_api.cc`'s rules: `UnpackPermissionSet`, nothing outside the manifest, file patterns only with file access, enterprise policy (`IsPermissionSetAllowed`), and Chrome's `PERMISSIONS_PROMPT` (Ardia's prompt) unless the new permissions carry no warning or the extension is a component; after the prompt it grants only to the same loaded extension it asked about |
-  | `ac_extension_dnr_{get_dynamic_rules,get_session_rules,get_enabled_rulesets}` | as `declarative_net_request_api.cc` reads them |
-  | `ac_extension_dnr_{update_dynamic_rules,update_session_rules,update_enabled_rulesets,update_static_rules,get_disabled_rule_ids}` | `RulesMonitorService`, with `declarative_net_request_api.cc`'s rules: the API's own argument parsing, Safe Browsing told of added rules, unknown ruleset ids refused, enabling winning over disabling, nothing done for an empty update; `get_disabled_rule_ids` answers every manifest ruleset at once as `{rulesets: {id: [ruleIds]}}` |
-
-  An engine without them answers `{"error": "the engine has no …"}` (`ArdiaEngineBridge`), and the WebKit copy keeps
-  its own storage, alarms, grants (from the Preferences file) and rules, as before.
+- **Extension grants**: `ac_extension_grants_get` answers live active, withheld and optional permissions
+  (`PermissionsData`) and emits `extensions.grants` on every change (`PermissionsManager::Observer`). It takes
+  `offTheRecord` (`OffTheRecord::kAllow`) and answers a private window only for extensions allowed there
+  (`extensions::util::IsIncognitoEnabled`).
 - **The app** includes `public/ac_engine.h` from the repo and looks each export up with `dlsym` on the engine
   framework (`crates/ardia-engine/src/macos/bridge.mm`). A missing export aborts: the app bundles an engine it wasn't built
   for.

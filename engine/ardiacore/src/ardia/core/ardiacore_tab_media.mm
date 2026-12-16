@@ -198,23 +198,8 @@ TabSharingInfoBarDelegate* TabSharingDelegateFor(content::WebContents* contents,
   }
 }
 
-- (void)tracePictureInPicture:(NSString*)line withInputs:(BOOL)withInputs {
-  if (!ardiacore::PictureInPictureTracing()) {
-    return;
-  }
-  if (withInputs && _contents) {
-    ardiacore::TraceAutoPictureInPictureInputs(_contents, line.UTF8String);
-  } else {
-    ardiacore::TracePictureInPicture(base::SysNSStringToUTF8(line));
-  }
-}
-
 - (BOOL)showCastDialog {
   return ardiacore::ShowCastDialog(_contents);
-}
-
-- (BOOL)devShowBluetoothChooser:(BOOL)unauthorized {
-  return ardiacore::ShowTestBluetoothChooser(_contents, unauthorized);
 }
 
 - (BOOL)shareThisTabInsteadFor:(ArdiaCoreTab*)capturer {

@@ -76,7 +76,7 @@ class CliAgenticTrackBTests(unittest.TestCase):
                 ROOT / "ac_cli_devtools_sessions.cc",
                 TRACK_B / "screenshot_som_scenarios.cc",
             ],
-            [TRACK_B_STUBS, MEDIA_LEAN, ROOT.parents[2]],
+            [TRACK_B_STUBS, MEDIA_LEAN, FASTPATHS, ROOT.parents[2]],
             "track b screenshot som scenarios passed",
         )
 

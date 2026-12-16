@@ -1,6 +1,6 @@
 #pragma once
-#include <cstdint>
 #include <algorithm>
+#include <cstdint>
 
 namespace base {
 
@@ -28,12 +28,14 @@ class TimeTicks {
  public:
   constexpr TimeTicks() = default;
   static TimeTicks& MockNow() {
-    static TimeTicks now;
+    static TimeTicks now = TimeTicks() + Seconds(1000);
     return now;
   }
   static TimeTicks Now() { return MockNow(); }
   static void Advance(TimeDelta d) { MockNow().us_ += d.InMicroseconds(); }
+  constexpr bool is_null() const { return us_ == 0; }
   constexpr TimeTicks operator+(TimeDelta d) const { TimeTicks t; t.us_ = us_ + d.InMicroseconds(); return t; }
+  constexpr TimeTicks operator-(TimeDelta d) const { TimeTicks t; t.us_ = us_ - d.InMicroseconds(); return t; }
   constexpr TimeDelta operator-(TimeTicks o) const { return TimeDelta::FromUs(us_ - o.us_); }
   constexpr bool operator<(TimeTicks o) const { return us_ < o.us_; }
   constexpr bool operator<=(TimeTicks o) const { return us_ <= o.us_; }
@@ -42,6 +44,18 @@ class TimeTicks {
   constexpr bool operator==(TimeTicks o) const { return us_ == o.us_; }
  private:
   int64_t us_ = 0;
+};
+
+class Time {
+ public:
+  static Time Now() {
+    Time t;
+    t.ms_ = 1795000000000.0 + static_cast<double>(TimeTicks::Now().operator-(TimeTicks()).InMilliseconds());
+    return t;
+  }
+  double InMillisecondsFSinceUnixEpoch() const { return ms_; }
+ private:
+  double ms_ = 0.0;
 };
 
 }

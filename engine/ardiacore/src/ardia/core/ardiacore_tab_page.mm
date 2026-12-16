@@ -50,10 +50,6 @@ using ardiacore::NS;
   return _contents ? ardiacore::TabBridge::GetOrCreate(_contents)->pinch_scale() : 1;
 }
 
-- (NSColor*)pageBackgroundColor {
-  return _pageBackgroundColor;
-}
-
 - (NSString*)pageColor {
   if (!_contents) {
     return nil;
@@ -69,21 +65,6 @@ using ardiacore::NS;
     ardiacore::PageChannel::GetOrCreate(_contents)->SetPageColor(
         color ? base::SysNSStringToUTF8(color) : std::string());
   }
-}
-
-- (void)setPageBackgroundColor:(NSColor*)color {
-  _pageBackgroundColor = color;
-  if (!_contents) {
-    return;
-  }
-  if (!color) {
-    ardiacore::SetHostPageBaseBackgroundColor(_contents, std::nullopt);
-    return;
-  }
-  NSColor* rgb = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-  ardiacore::SetHostPageBaseBackgroundColor(
-      _contents, SkColorSetARGB(rgb.alphaComponent * 255, rgb.redComponent * 255,
-                                rgb.greenComponent * 255, rgb.blueComponent * 255));
 }
 
 - (NSColor*)contentsBackgroundColor {

@@ -76,24 +76,5 @@ bool Approval::Matches(const Extension* extension) const {
              fingerprints.end();
 }
 
-Approval ApprovalFrom(const base::DictValue* dict) {
-  Approval approval;
-  if (!dict) {
-    return approval;
-  }
-  const std::string* version = dict->FindString("v");
-  const base::ListValue* fingerprints = dict->FindList("fps");
-  if (!version || !fingerprints) {
-    return approval;
-  }
-  approval.version = base::Version(*version);
-  for (const base::Value& fingerprint : *fingerprints) {
-    if (fingerprint.is_string()) {
-      approval.fingerprints.push_back(fingerprint.GetString());
-    }
-  }
-  return approval;
-}
-
 }
 }

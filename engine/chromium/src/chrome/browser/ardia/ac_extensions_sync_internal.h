@@ -58,8 +58,6 @@ struct Approval {
   bool Matches(const extensions::Extension* extension) const;
 };
 
-Approval ApprovalFrom(const base::DictValue* dict);
-
 class ExtensionSync : public ProfileState,
                       public extensions::ExtensionRegistryObserver {
  public:

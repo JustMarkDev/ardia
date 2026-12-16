@@ -24,6 +24,7 @@ class SequencedTaskRunner {
   void DeleteSoon(Location, T* ptr) {
     tasks_.push_back([ptr]() { delete ptr; });
   }
+  bool RunsTasksInCurrentSequence() const { return true; }
   size_t pending_count() const { return tasks_.size(); }
   void Drain() {
     while (!tasks_.empty()) {

@@ -164,7 +164,6 @@ source_set("core") {
     "ardiacore_tab_navigation.mm",
     "ardiacore_tab_page.mm",
     "ardiacore_window.mm",
-    "ardiacore_window_picture.mm",
     "public/ArdiaCore.h",
     "renderer/ac_content_renderer_client.cc",
     "renderer/ac_content_renderer_client.h",

@@ -11,7 +11,6 @@
 #include <utility>
 #include <vector>
 
-#include "base/files/file_path.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
@@ -20,7 +19,6 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
-#include "chrome/browser/bookmarks/bookmark_html_writer.h"
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
 #include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/profiles/profile.h"
@@ -489,35 +487,4 @@ AC_PROFILE_CALL(ac_bookmarks_watch) {
   }
   ardia::StateFor<ardia::Watcher>(call.profile()).Start(model);
   call.TakeReply().Ok();
-}
-
-AC_PROFILE_CALL(ac_bookmarks_export_html) {
-  bookmarks::BookmarkModel* model = ardia::ModelFor(call.profile());
-  if (!model) {
-    return call.TakeReply().Error("no bookmarks");
-  }
-  const std::string path = call.String("path");
-  if (!ardia::PathFromUTF8(path).IsAbsolute()) {
-    return call.TakeReply().Error("an absolute path required");
-  }
-  ardia::WhenLoaded::Run(
-      model,
-      base::BindOnce(
-          [](base::WeakPtr<Profile> profile, base::FilePath path, Reply reply) {
-            if (!profile || !ardia::ModelFor(profile.get())) {
-              return reply.Error("profile went away");
-            }
-            bookmark_html_writer::WriteBookmarks(
-                profile.get(), path,
-                base::BindOnce(
-                    [](Reply reply, bookmark_html_writer::Result result) {
-                      if (result != bookmark_html_writer::Result::kSuccess) {
-                        return reply.Error("couldn't write the file");
-                      }
-                      reply.Ok();
-                    },
-                    std::move(reply)));
-          },
-          call.profile()->GetWeakPtr(), ardia::PathFromUTF8(path),
-          call.TakeReply()));
 }

@@ -27,7 +27,6 @@ void SelectDevice(int chooser_id, int index);
 void CancelDeviceChooser(int chooser_id);
 void RefreshDeviceChooser(int chooser_id);
 void OpenDeviceChooserSettings(int chooser_id);
-bool ShowTestBluetoothChooser(content::WebContents* contents, bool unauthorized);
 NSArray<NSDictionary*>* TestChooserEvents();
 
 void HostDeviceChooser(content::WebContents* contents, NSDictionary* state);

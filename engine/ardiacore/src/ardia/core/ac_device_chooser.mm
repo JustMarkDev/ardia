@@ -13,15 +13,11 @@
 #include "base/no_destructor.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
-#include "chrome/browser/ui/bluetooth/chrome_bluetooth_chooser_controller.h"
-#include "components/permissions/bluetooth_chooser_controller.h"
 #include "components/permissions/chooser_controller.h"
-#include "content/public/browser/bluetooth_chooser.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "ardia/core/ac_browser.h"
 #include "ardia/core/ac_external_apps.h"
-#include "ardia/core/ac_launch_switches.h"
 
 namespace ardiacore {
 
@@ -54,9 +50,6 @@ class DeviceChooser : public permissions::ChooserController::View {
 
   int id() const { return id_; }
   base::WeakPtr<DeviceChooser> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
-  permissions::ChooserController* controller() const {
-    return open_ ? controller_.get() : nullptr;
-  }
 
   NSDictionary* State() const {
     NSMutableArray* options = [NSMutableArray array];
@@ -223,51 +216,6 @@ DeviceChooser* Adopt(std::unique_ptr<permissions::ChooserController> controller,
   return raw;
 }
 
-NSMutableArray<NSDictionary*>* TestEvents() {
-  static NSMutableArray<NSDictionary*>* events = [NSMutableArray array];
-  return events;
-}
-
-NSString* EventName(content::BluetoothChooserEvent event) {
-  switch (event) {
-    case content::BluetoothChooserEvent::DENIED_PERMISSION:
-      return @"denied";
-    case content::BluetoothChooserEvent::CANCELLED:
-      return @"cancelled";
-    case content::BluetoothChooserEvent::SELECTED:
-      return @"selected";
-    case content::BluetoothChooserEvent::RESCAN:
-      return @"rescan";
-    case content::BluetoothChooserEvent::SHOW_OVERVIEW_HELP:
-      return @"overviewHelp";
-    case content::BluetoothChooserEvent::SHOW_ADAPTER_OFF_HELP:
-      return @"adapterOffHelp";
-    case content::BluetoothChooserEvent::SHOW_NEED_LOCATION_HELP:
-      return @"needLocationHelp";
-  }
-  return @"unknown";
-}
-
-void DriveTestBluetoothChooser(int chooser_id, bool unauthorized) {
-  DeviceChooser* chooser = Find(chooser_id);
-  auto* controller = chooser ? static_cast<permissions::BluetoothChooserController*>(
-                                   chooser->controller())
-                             : nullptr;
-  if (!controller) {
-    return;
-  }
-  using content::BluetoothChooser;
-  if (unauthorized) {
-    controller->OnAdapterPresenceChanged(BluetoothChooser::AdapterPresence::UNAUTHORIZED);
-    return;
-  }
-  controller->OnAdapterPresenceChanged(BluetoothChooser::AdapterPresence::POWERED_ON);
-  controller->AddOrUpdateDevice("ac-test-device", false,
-                                u"Ardia Test Device", false,
-                                false, 3);
-  controller->OnDiscoveryStateChanged(BluetoothChooser::DiscoveryState::IDLE);
-}
-
 }
 
 bool HandleDeviceChooser(content::WebContents* contents,
@@ -290,36 +238,8 @@ bool HandleDeviceChooser(content::WebContents* contents,
   return true;
 }
 
-bool ShowTestBluetoothChooser(content::WebContents* contents, bool unauthorized) {
-  if (!contents || !contents->GetPrimaryMainFrame() ||
-      !TestFlag("bluetoothChooser")) {
-    return false;
-  }
-  auto chooser_id = std::make_shared<int>(0);
-  auto handler = base::BindRepeating(
-      [](std::shared_ptr<int> chooser_id, content::BluetoothChooserEvent event,
-         const std::string& device) {
-        [TestEvents() addObject:@{
-          @"event" : EventName(event),
-          @"device" : base::SysUTF8ToNSString(device),
-        }];
-        if (event == content::BluetoothChooserEvent::RESCAN) {
-          base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-              FROM_HERE, base::BindOnce(&DriveTestBluetoothChooser, *chooser_id, false));
-        }
-      },
-      chooser_id);
-  DeviceChooser* chooser = Adopt(std::make_unique<ChromeBluetoothChooserController>(
-                                     contents->GetPrimaryMainFrame(), handler),
-                                 contents);
-  *chooser_id = chooser->id();
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(&DriveTestBluetoothChooser, chooser->id(), unauthorized));
-  return true;
-}
-
 NSArray<NSDictionary*>* TestChooserEvents() {
-  return [TestEvents() copy];
+  return @[];
 }
 
 void SelectDevice(int chooser_id, int index) {

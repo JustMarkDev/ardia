@@ -19,7 +19,6 @@ CGImageRef CreatePicture(const SkBitmap& bitmap);
 @interface ArdiaCoreTab () {
   raw_ptr<content::WebContents> _contents;
   int _browserId;
-  NSColor* __strong _pageBackgroundColor;
 }
 @end
 

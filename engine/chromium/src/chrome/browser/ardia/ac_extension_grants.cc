@@ -1,52 +1,52 @@
 // Copyright 2026 Ardia. Apache-2.0.
 
-#include <map>
-#include <memory>
-#include <optional>
 #include <set>
 #include <string>
 #include <utility>
 
 #include "base/functional/bind.h"
-#include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/values.h"
 #include "chrome/browser/ardia/ac_engine.h"
-#include "chrome/browser/ardia/ac_extension_mirror_internal.h"
 #include "chrome/browser/profiles/profile.h"
-#include "extensions/browser/api/permissions/permissions_api_helpers.h"
-#include "extensions/browser/extension_install_prompt_client.h"
-#include "extensions/browser/extension_management_client.h"
-#include "extensions/browser/extension_prefs.h"
+#include "extensions/browser/extension_registry.h"
 #include "extensions/browser/extension_util.h"
-#include "extensions/browser/extensions_browser_client.h"
-#include "extensions/browser/install_prompt_data.h"
-#include "extensions/browser/permissions/permissions_updater.h"
 #include "extensions/browser/permissions_manager.h"
-#include "extensions/common/api/permissions.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/manifest_handlers/permissions_parser.h"
-#include "extensions/common/permissions/api_permission_set.h"
-#include "extensions/common/mojom/manifest.mojom-shared.h"
-#include "extensions/common/permissions/manifest_permission_set.h"
-#include "extensions/common/permissions/permission_message_provider.h"
 #include "extensions/common/permissions/permission_set.h"
 #include "extensions/common/permissions/permissions_data.h"
 #include "extensions/common/url_pattern.h"
-#include "extensions/common/url_pattern_set.h"
-#include "ui/gfx/native_ui_types.h"
 
 namespace ardia {
 namespace {
 
-using extensions::APIPermissionSet;
 using extensions::Extension;
-using extensions::ManifestPermissionSet;
 using extensions::PermissionSet;
-using extensions::URLPatternSet;
+
+Profile* PrimaryProfile(const Call& call) {
+  return call.profile() ? call.profile()->GetOriginalProfile() : nullptr;
+}
+
+bool ForPrivateSession(const Call& call) {
+  return call.Bool("incognito") ||
+         (call.profile() && call.profile()->IsOffTheRecord());
+}
+
+scoped_refptr<const Extension> EnabledExtension(Profile* profile,
+                                                const std::string& id) {
+  if (!profile || id.empty()) {
+    return nullptr;
+  }
+  auto* registry = extensions::ExtensionRegistry::Get(profile);
+  if (!registry) {
+    return nullptr;
+  }
+  return base::WrapRefCounted(registry->enabled_extensions().GetByID(id));
+}
 
 std::set<std::string> Strings(const base::ListValue* list) {
   std::set<std::string> out;
@@ -101,111 +101,6 @@ base::DictValue GrantsOf(const Extension& extension) {
       .Set("optionalHosts", HostNames(optional));
 }
 
-struct Asked {
-  std::unique_ptr<const PermissionSet> optional;
-  std::unique_ptr<const PermissionSet> withheld;
-  std::unique_ptr<const PermissionSet> shown;
-};
-
-base::ListValue StringsValue(const std::set<std::string>& strings) {
-  base::ListValue list;
-  for (const std::string& text : strings) {
-    list.Append(text);
-  }
-  return list;
-}
-
-std::optional<Asked> Unpack(Profile* profile,
-                            const Extension& extension,
-                            const std::set<std::string>& apis,
-                            const std::set<std::string>& hosts,
-                            std::string& error) {
-  std::optional<extensions::api::permissions::Permissions> input =
-      extensions::api::permissions::Permissions::FromValue(
-          base::DictValue()
-              .Set("permissions", StringsValue(apis))
-              .Set("origins", StringsValue(hosts)));
-  if (!input) {
-    error = "the permissions aren't valid";
-    return std::nullopt;
-  }
-  std::unique_ptr<extensions::permissions_api_helpers::UnpackPermissionSetResult>
-      unpacked = extensions::permissions_api_helpers::UnpackPermissionSet(
-          *input,
-          extensions::PermissionsParser::GetRequiredPermissions(&extension),
-          extensions::PermissionsParser::GetOptionalPermissions(&extension),
-          extensions::util::AllowFileAccess(extension.id(), profile), &error);
-  if (!unpacked) {
-    return std::nullopt;
-  }
-  if (!unpacked->unlisted_apis.empty() || !unpacked->unlisted_hosts.is_empty()) {
-    error = "Only permissions specified in the manifest may be requested.";
-    return std::nullopt;
-  }
-  if (!unpacked->restricted_file_scheme_patterns.is_empty()) {
-    error = "Extension must have file access enabled to request '" +
-            unpacked->restricted_file_scheme_patterns.begin()->GetAsString() +
-            "'.";
-    return std::nullopt;
-  }
-  const PermissionSet& active =
-      extension.permissions_data()->active_permissions();
-  std::unique_ptr<const PermissionSet> optional =
-      PermissionSet::CreateDifference(
-          PermissionSet(std::move(unpacked->optional_apis),
-                        ManifestPermissionSet(),
-                        std::move(unpacked->optional_explicit_hosts),
-                        URLPatternSet()),
-          active);
-  URLPatternSet explicit_hosts;
-  for (const URLPattern& host : unpacked->required_explicit_hosts) {
-    if (!active.explicit_hosts().ContainsPattern(host)) {
-      explicit_hosts.AddPattern(host);
-    }
-  }
-  URLPatternSet scriptable_hosts;
-  for (const URLPattern& host : unpacked->required_scriptable_hosts) {
-    if (!active.scriptable_hosts().ContainsPattern(host)) {
-      scriptable_hosts.AddPattern(host);
-    }
-  }
-  auto withheld = std::make_unique<const PermissionSet>(
-      APIPermissionSet(), ManifestPermissionSet(), std::move(explicit_hosts),
-      std::move(scriptable_hosts));
-  std::unique_ptr<const PermissionSet> total =
-      PermissionSet::CreateUnion(*withheld, *optional);
-  if (!total->IsEmpty()) {
-    extensions::ExtensionManagementClient* management =
-        extensions::ExtensionsBrowserClient::Get()
-            ->GetExtensionManagementClient(profile);
-    if (!management ||
-        !management->IsPermissionSetAllowed(&extension, *total)) {
-      error = "Permissions are blocked by enterprise policy.";
-      return std::nullopt;
-    }
-    std::unique_ptr<const PermissionSet> granted =
-        extensions::ExtensionPrefs::Get(profile)->GetRuntimeGrantedPermissions(
-            extension.id());
-    if (granted) {
-      total = PermissionSet::CreateDifference(
-          *total, *PermissionSet::CreateIntersection(*granted, *optional));
-    }
-  }
-  return Asked{std::move(optional), std::move(withheld), std::move(total)};
-}
-
-bool NeedsPrompt(const Extension& extension, const PermissionSet& shown) {
-  if (extension.location() == extensions::mojom::ManifestLocation::kComponent) {
-    return false;
-  }
-  const extensions::PermissionMessageProvider* messages =
-      extensions::PermissionMessageProvider::Get();
-  return !messages
-              ->GetPermissionMessages(
-                  messages->GetAllPermissionIDs(shown, extension.GetType()))
-              .empty();
-}
-
 class GrantsWatch : public ProfileState,
                     public extensions::PermissionsManager::Observer {
  public:
@@ -234,7 +129,7 @@ class GrantsWatch : public ProfileState,
 
   void Changed(const extensions::ExtensionId& id) {
     scoped_refptr<const Extension> extension =
-        mirror::EnabledExtension(profile(), id);
+        EnabledExtension(profile(), id);
     if (!extension) {
       return;
     }
@@ -247,133 +142,19 @@ class GrantsWatch : public ProfileState,
   base::WeakPtrFactory<GrantsWatch> weak_factory_{this};
 };
 
-void Grant(Profile* profile,
-           scoped_refptr<const Extension> extension,
-           std::unique_ptr<const PermissionSet> optional,
-           std::unique_ptr<const PermissionSet> withheld,
-           Reply reply) {
-  auto answer = base::BindOnce(
-      [](base::WeakPtr<Profile> profile, std::string id, Reply reply) {
-        scoped_refptr<const Extension> extension =
-            mirror::EnabledExtension(profile.get(), id);
-        if (!extension) {
-          reply.Error("the extension went away");
-          return;
-        }
-        reply.Send(GrantsOf(*extension).Set("granted", true));
-      },
-      profile->GetWeakPtr(), extension->id(), std::move(reply));
-  auto runtime = base::BindOnce(
-      [](base::WeakPtr<Profile> profile,
-         scoped_refptr<const Extension> extension,
-         std::unique_ptr<const PermissionSet> withheld,
-         base::OnceClosure answer) {
-        if (!profile || withheld->IsEmpty()) {
-          std::move(answer).Run();
-          return;
-        }
-        extensions::PermissionsUpdater(profile.get())
-            .GrantRuntimePermissions(*extension, *withheld, std::move(answer));
-      },
-      profile->GetWeakPtr(), extension, std::move(withheld), std::move(answer));
-  if (optional->IsEmpty()) {
-    std::move(runtime).Run();
-    return;
-  }
-  extensions::PermissionsUpdater(profile).GrantOptionalPermissions(
-      *extension, *optional, std::move(runtime));
-}
-
-class GrantPrompts : public ProfileState {
- public:
-  using ProfileState::ProfileState;
-
-  void Ask(scoped_refptr<const Extension> extension, Asked asked, Reply reply) {
-    std::unique_ptr<extensions::ExtensionInstallPromptClient> prompt =
-        extensions::ExtensionsBrowserClient::Get()
-            ->CreateInstallPromptForNativeWindow(
-                gfx::NativeWindow(), *profile(),
-                std::make_unique<extensions::InstallPromptData>(
-                    extensions::InstallPromptData::PERMISSIONS_PROMPT));
-    if (!prompt) {
-      reply.Error("Ardia can't ask for permissions right now.");
-      return;
-    }
-    const int key = ++next_key_;
-    extensions::ExtensionInstallPromptClient* raw = prompt.get();
-    prompts_.emplace(key, std::move(prompt));
-    const Extension* shown_for = extension.get();
-    std::unique_ptr<const PermissionSet> shown = std::move(asked.shown);
-    raw->ConfirmPermissions(
-        base::BindOnce(&GrantPrompts::Answered, weak_factory_.GetWeakPtr(),
-                       key, std::move(extension), std::move(asked.optional),
-                       std::move(asked.withheld), std::move(reply)),
-        shown_for, std::move(shown));
-  }
-
- private:
-  void Release() override {
-    weak_factory_.InvalidateWeakPtrs();
-    prompts_.clear();
-  }
-
-  void Answered(
-      int key,
-      scoped_refptr<const Extension> extension,
-      std::unique_ptr<const PermissionSet> optional,
-      std::unique_ptr<const PermissionSet> withheld,
-      Reply reply,
-      extensions::ExtensionInstallPromptClient::DoneCallbackPayload payload) {
-    auto it = prompts_.find(key);
-    if (it != prompts_.end()) {
-      base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
-          FROM_HERE, std::move(it->second));
-      prompts_.erase(it);
-    }
-    if (payload.result !=
-        extensions::ExtensionInstallPromptClient::Result::ACCEPTED) {
-      scoped_refptr<const Extension> now =
-          mirror::EnabledExtension(profile(), extension->id());
-      if (!now) {
-        reply.Error("the extension went away");
-        return;
-      }
-      reply.Send(GrantsOf(*now).Set("granted", false));
-      return;
-    }
-    scoped_refptr<const Extension> now =
-        mirror::EnabledExtension(profile(), extension->id());
-    if (!now) {
-      reply.Error("the extension went away");
-      return;
-    }
-    if (now.get() != extension.get()) {
-      reply.Send(GrantsOf(*now).Set("granted", false));
-      return;
-    }
-    Grant(profile(), std::move(extension), std::move(optional),
-          std::move(withheld), std::move(reply));
-  }
-
-  std::map<int, std::unique_ptr<extensions::ExtensionInstallPromptClient>>
-      prompts_;
-  int next_key_ = 0;
-  base::WeakPtrFactory<GrantPrompts> weak_factory_{this};
-};
-
 }
 }
 
 AC_PROFILE_CALL(ac_extension_grants_get, ardia::OffTheRecord::kAllow) {
   ardia::Reply reply = call.TakeReply();
-  Profile* profile = ardia::mirror::PrimaryProfile(call);
+  Profile* profile = ardia::PrimaryProfile(call);
   ardia::StateFor<ardia::GrantsWatch>(profile);
-  const bool for_private = ardia::mirror::ForPrivateSession(call);
+  const bool for_private = ardia::ForPrivateSession(call);
   base::ListValue all;
   const base::ListValue* ids = call.args().FindList("ids");
   for (const std::string& id : ardia::Strings(ids)) {
     scoped_refptr<const extensions::Extension> extension =
-        ardia::mirror::EnabledExtension(profile, id);
+        ardia::EnabledExtension(profile, id);
     if (extension &&
         (!for_private ||
          extensions::util::IsIncognitoEnabled(extension->id(), profile))) {
@@ -381,35 +162,4 @@ AC_PROFILE_CALL(ac_extension_grants_get, ardia::OffTheRecord::kAllow) {
     }
   }
   reply.Send(base::DictValue().Set("grants", std::move(all)));
-}
-
-AC_PROFILE_CALL(ac_extension_grants_request, ardia::OffTheRecord::kAllow) {
-  ardia::Reply reply = call.TakeReply();
-  scoped_refptr<const extensions::Extension> extension =
-      ardia::mirror::CallerExtension(call, reply);
-  if (!extension) {
-    return;
-  }
-  Profile* profile = ardia::mirror::PrimaryProfile(call);
-  std::string error;
-  std::optional<ardia::Asked> asked = ardia::Unpack(
-      profile, *extension, ardia::Strings(call.args().FindList("apis")),
-      ardia::Strings(call.args().FindList("hosts")), error);
-  if (!asked) {
-    reply.Error(error);
-    return;
-  }
-  ardia::StateFor<ardia::GrantsWatch>(profile);
-  if (asked->shown->IsEmpty() &&
-      asked->optional->IsEmpty() && asked->withheld->IsEmpty()) {
-    reply.Send(ardia::GrantsOf(*extension).Set("granted", true));
-    return;
-  }
-  if (ardia::NeedsPrompt(*extension, *asked->shown)) {
-    ardia::StateFor<ardia::GrantPrompts>(profile).Ask(
-        std::move(extension), std::move(*asked), std::move(reply));
-    return;
-  }
-  ardia::Grant(profile, std::move(extension), std::move(asked->optional),
-               std::move(asked->withheld), std::move(reply));
 }

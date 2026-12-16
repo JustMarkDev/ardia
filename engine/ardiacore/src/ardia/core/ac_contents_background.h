@@ -17,7 +17,6 @@ void SetContentsBackgroundColor(content::WebContents* contents, std::optional<Sk
 
 std::optional<SkColor> ContentsBackgroundColor(content::WebContents* contents);
 
-void SetHostPageBaseBackgroundColor(content::WebContents* contents, std::optional<SkColor> color);
 
 void MarkAheadBlank(content::WebContents* contents);
 
