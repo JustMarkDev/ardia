@@ -1,4 +1,3 @@
-use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
 use ardia_theme::tokens::{TypeSize, space};
 use gpui::{
@@ -150,13 +149,12 @@ pub fn appear(
 }
 
 fn width_msg(width: f32) -> Msg {
-    Msg::Store(Action::UpdateSettings {
-        patch: SettingsPatch::new().set(
+    Msg::Store(crate::settings::panes::update_settings(
+        SettingsPatch::new().set(
             "extensionSidePanelWidth",
             serde_json::json!(f64::from(width.clamp(MIN_WIDTH, MAX_WIDTH).round())),
         ),
-        from_sync: false,
-    })
+    ))
 }
 
 pub fn side_panel(

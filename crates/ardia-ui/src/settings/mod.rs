@@ -987,10 +987,9 @@ impl SettingsWindowView {
     }
 
     fn set_separate_downloads(&mut self, on: bool) {
-        self.host.dispatch(Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("separateDownloadFolders", on),
-            from_sync: false,
-        });
+        self.host.dispatch(crate::settings::panes::update_settings(
+            ardia_state::settings::SettingsPatch::new().set("separateDownloadFolders", on),
+        ));
         if on {
             return;
         }
@@ -1195,10 +1194,9 @@ impl SettingsWindowView {
         let mut sites = self.state.settings.keep_active_sites.clone();
         if !sites.contains(&site) {
             sites.push(site);
-            self.host.dispatch(Action::UpdateSettings {
-                patch: ardia_state::settings::SettingsPatch::new().set("keepActiveSites", sites),
-                from_sync: false,
-            });
+            self.host.dispatch(crate::settings::panes::update_settings(
+                ardia_state::settings::SettingsPatch::new().set("keepActiveSites", sites),
+            ));
         }
         self.close_sheets(window, cx);
     }
@@ -1376,11 +1374,10 @@ impl SettingsWindowView {
                     },
                 });
             }
-            "default" => self.host.dispatch(Action::UpdateSettings {
-                patch: ardia_state::settings::SettingsPatch::new()
+            "default" => self.host.dispatch(crate::settings::panes::update_settings(
+                ardia_state::settings::SettingsPatch::new()
                     .set("defaultProfileId", profile.to_string()),
-                from_sync: false,
-            }),
+            )),
             "delete" => {
                 self.profile = Some(profile);
                 self.confirm_delete_profile(window, cx);
@@ -1420,10 +1417,9 @@ impl SettingsWindowView {
     fn save_new_tab_url(&mut self) {
         let value = self.new_tab_typed.trim().to_owned();
         if value != self.state.settings.new_tab_url {
-            self.host.dispatch(Action::UpdateSettings {
-                patch: ardia_state::settings::SettingsPatch::new().set("newTabUrl", value),
-                from_sync: false,
-            });
+            self.host.dispatch(crate::settings::panes::update_settings(
+                ardia_state::settings::SettingsPatch::new().set("newTabUrl", value),
+            ));
         }
     }
 
@@ -1501,11 +1497,10 @@ impl SettingsWindowView {
         let typed = self.sheet_amount.read(cx).text().to_owned();
         match panes::duration_minutes(&typed, unit) {
             Some(minutes) => {
-                self.host.dispatch(Action::UpdateSettings {
-                    patch: ardia_state::settings::SettingsPatch::new()
+                self.host.dispatch(crate::settings::panes::update_settings(
+                    ardia_state::settings::SettingsPatch::new()
                         .set("cleanUpInactiveTabsAfterMinutes", minutes as f64),
-                    from_sync: false,
-                });
+                ));
                 self.clean_up_sheet = None;
                 window.focus(&self.focus, cx);
             }
@@ -1673,10 +1668,9 @@ impl SettingsWindowView {
         };
         let mut mouse = self.state.settings.mouse_shortcuts.clone();
         mouse.insert(id.to_string(), stored);
-        self.host.dispatch(Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("mouseShortcuts", mouse),
-            from_sync: false,
-        });
+        self.host.dispatch(crate::settings::panes::update_settings(
+            ardia_state::settings::SettingsPatch::new().set("mouseShortcuts", mouse),
+        ));
         self.recording = None;
         self.interceptor = None;
         cx.notify();
@@ -1907,11 +1901,9 @@ impl SettingsWindowView {
                     .cloned()
                     .collect();
                 if sites.len() != self.state.settings.keep_active_sites.len() {
-                    self.host.dispatch(Action::UpdateSettings {
-                        patch: ardia_state::settings::SettingsPatch::new()
-                            .set("keepActiveSites", sites),
-                        from_sync: false,
-                    });
+                    self.host.dispatch(crate::settings::panes::update_settings(
+                        ardia_state::settings::SettingsPatch::new().set("keepActiveSites", sites),
+                    ));
                 }
             }
             other if other.starts_with("settings:cleanUpUnit:") => {
@@ -1986,11 +1978,9 @@ impl SettingsWindowView {
                 let id = &other["settings:clearMouseShortcut:".len()..];
                 let mut mouse = self.state.settings.mouse_shortcuts.clone();
                 if mouse.shift_remove(id).is_some() {
-                    self.host.dispatch(Action::UpdateSettings {
-                        patch: ardia_state::settings::SettingsPatch::new()
-                            .set("mouseShortcuts", mouse),
-                        from_sync: false,
-                    });
+                    self.host.dispatch(crate::settings::panes::update_settings(
+                        ardia_state::settings::SettingsPatch::new().set("mouseShortcuts", mouse),
+                    ));
                 }
             }
             "settings:keySearch" => self.search_by_keys(window, cx),

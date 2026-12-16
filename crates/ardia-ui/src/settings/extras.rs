@@ -176,10 +176,9 @@ pub fn setup_code_row(view: &SettingsWindowView) -> AnyElement {
 
 pub fn apply_choices(host: &dyn UiHost, state: &BrowserState, choices: &SetupChoices) {
     if !choices.settings.is_empty() {
-        host.dispatch(Action::UpdateSettings {
-            patch: SettingsPatch(choices.settings.clone().into_iter().collect()),
-            from_sync: false,
-        });
+        host.dispatch(crate::settings::panes::update_settings(SettingsPatch(
+            choices.settings.clone().into_iter().collect(),
+        )));
     }
     let window = state.main_window_for(None).cloned();
     let profile = window
@@ -490,9 +489,7 @@ fn official_row(view: &SettingsWindowView, plugin: &OfficialPlugin) -> AnyElemen
         .items_baseline()
         .gap(px(6.))
         .child(
-            div()
-                .text_size(px(crate::primitives::tokens::type_size::body()))
-                .line_height(px(crate::primitives::tokens::line_height::body()))
+            crate::settings::panes::body_text()
                 .text_color(p.text)
                 .child(if plugin.title.is_empty() {
                     plugin.name.clone()

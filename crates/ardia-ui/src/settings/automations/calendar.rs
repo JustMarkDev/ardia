@@ -1,4 +1,3 @@
-use ardia_state::Action;
 use ardia_state::live::{AlertCondition, CalendarPatch};
 use ardia_state::settings::SettingsPatch;
 use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
@@ -276,10 +275,9 @@ fn group_meeting_tabs_row(view: &SettingsWindowView) -> AnyElement {
         .anchor("automations.groupMeetingTabs")
         .title(crate::i18n::t("Group tabs for meetings"))
         .control(toggle(view, "groupMeetingTabs", grouped, |on| {
-            Msg::Store(Action::UpdateSettings {
-                patch: SettingsPatch::new().set("autoGroupMeetingTabs", on),
-                from_sync: false,
-            })
+            Msg::Store(crate::settings::panes::update_settings(
+                SettingsPatch::new().set("autoGroupMeetingTabs", on),
+            ))
         }))
         .render(view)
 }

@@ -455,10 +455,8 @@ fn site_icon(view: &SettingsWindowView, site: &str) -> AnyElement {
 
 fn set_site(view: &SettingsWindowView, site: &str, engine: Option<PageEngine>) {
     if let Some(patch) = website_engines_patch(&view.state.settings, site, engine) {
-        view.host.dispatch(ardia_state::Action::UpdateSettings {
-            patch,
-            from_sync: false,
-        });
+        view.host
+            .dispatch(crate::settings::panes::update_settings(patch));
     }
 }
 
@@ -500,10 +498,8 @@ pub fn save_rule(
     let typed = subpages::field_text(view, 0, cx);
     match rule_save_patch(&view.state.settings, site.as_deref(), &typed, engine) {
         Ok(patch) => {
-            view.host.dispatch(ardia_state::Action::UpdateSettings {
-                patch,
-                from_sync: false,
-            });
+            view.host
+                .dispatch(crate::settings::panes::update_settings(patch));
             subpages::close_sheet(view, window, cx);
         }
         Err(message) => {
@@ -654,9 +650,7 @@ pub fn rule_sheet(
                 .items_center()
                 .gap(px(space::ML))
                 .child(
-                    div()
-                        .text_size(px(type_size::caption()))
-                        .line_height(px(line_height::caption()))
+                    crate::settings::panes::caption_text()
                         .text_color(p.text_secondary)
                         .child(crate::i18n::t("Opens in")),
                 )

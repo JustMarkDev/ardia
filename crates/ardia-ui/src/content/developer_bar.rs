@@ -134,10 +134,9 @@ pub fn set_developer_mode(state: &BrowserState, url: &str, on: bool) -> Vec<Msg>
     } else {
         sites.shift_remove(&host);
     }
-    let mut msgs = vec![Msg::Store(ardia_state::Action::UpdateSettings {
-        patch: ardia_state::settings::SettingsPatch::new().set("developerModeSites", sites),
-        from_sync: false,
-    })];
+    let mut msgs = vec![Msg::Store(crate::settings::panes::update_settings(
+        ardia_state::settings::SettingsPatch::new().set("developerModeSites", sites),
+    ))];
     if on {
         msgs.push(Msg::Count("developer_mode_turned_on"));
     } else {

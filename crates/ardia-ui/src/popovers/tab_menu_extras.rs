@@ -176,10 +176,9 @@ pub fn unread_entries(state: &BrowserState, tab: &Tab, page_unread: bool) -> Vec
         return vec![
             MenuItem::new("allUnread", ALL_UNREAD_TITLE)
                 .symbol("app.badge")
-                .msg(Msg::Store(Action::UpdateSettings {
-                    patch: SettingsPatch::new().set("showUnreadCounts", true),
-                    from_sync: false,
-                }))
+                .msg(Msg::Store(crate::settings::panes::update_settings(
+                    SettingsPatch::new().set("showUnreadCounts", true),
+                )))
                 .entry(),
         ];
     }
@@ -206,10 +205,9 @@ pub fn unread_entries(state: &BrowserState, tab: &Tab, page_unread: bool) -> Vec
     vec![
         MenuItem::new("siteUnread", unread_site_title(hidden))
             .symbol("app.badge")
-            .msg(Msg::Store(Action::UpdateSettings {
-                patch: SettingsPatch::new().set("unreadHiddenSites", sites),
-                from_sync: false,
-            }))
+            .msg(Msg::Store(crate::settings::panes::update_settings(
+                SettingsPatch::new().set("unreadHiddenSites", sites),
+            )))
             .entry(),
     ]
 }

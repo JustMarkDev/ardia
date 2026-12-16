@@ -463,9 +463,7 @@ pub fn status_element(view: &SettingsWindowView) -> Option<AnyElement> {
             .flex()
             .flex_col()
             .child(
-                div()
-                    .text_size(px(crate::primitives::tokens::type_size::caption()))
-                    .line_height(px(crate::primitives::tokens::line_height::caption()))
+                crate::settings::panes::caption_text()
                     .text_color(view.look.p.text_secondary)
                     .child(line),
             )

@@ -1,4 +1,3 @@
-use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::Toast;
 
@@ -16,9 +15,8 @@ pub fn after_copy(host: &dyn UiHost) -> Option<Toast> {
     }
     let hint = toast::copy_url_hint(&state, now)?;
     ardia_telemetry::counts::count("copy_url_shortcut_hints");
-    host.dispatch(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("copyUrlHintsShown", shown + 1),
-        from_sync: false,
-    });
+    host.dispatch(crate::settings::panes::update_settings(
+        SettingsPatch::new().set("copyUrlHintsShown", shown + 1),
+    ));
     Some(hint)
 }

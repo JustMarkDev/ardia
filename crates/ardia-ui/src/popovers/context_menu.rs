@@ -2732,11 +2732,10 @@ mod menu_window_tests {
         let browser = Browser::open(cx);
         browser.act(
             cx,
-            ardia_state::Action::UpdateSettings {
-                patch: ardia_state::settings::SettingsPatch::new()
+            crate::settings::panes::update_settings(
+                ardia_state::settings::SettingsPatch::new()
                     .set("sidebarSide", ardia_state::model::SidebarSide::Right),
-                from_sync: false,
-            },
+            ),
         );
         browser.redraw(cx);
         let viewport = browser

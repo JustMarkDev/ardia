@@ -201,9 +201,7 @@ fn extra_row(
                 .flex()
                 .flex_col()
                 .child(
-                    div()
-                        .text_size(px(crate::primitives::tokens::type_size::body()))
-                        .line_height(px(crate::primitives::tokens::line_height::body()))
+                    crate::settings::panes::body_text()
                         .text_color(p.text)
                         .child(title),
                 )

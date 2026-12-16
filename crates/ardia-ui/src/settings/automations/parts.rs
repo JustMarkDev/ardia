@@ -67,9 +67,7 @@ pub fn section_header_with(
                 .flex()
                 .flex_col()
                 .child(
-                    div()
-                        .text_size(px(crate::primitives::tokens::type_size::body()))
-                        .line_height(px(crate::primitives::tokens::line_height::body()))
+                    crate::settings::panes::body_text()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(crate::i18n::t(title)),
                 )
@@ -122,9 +120,7 @@ impl RowSpec {
     pub fn title(mut self, title: impl Into<SharedString>) -> RowSpec {
         let title: SharedString = title.into();
         self.title = Some(
-            div()
-                .text_size(px(crate::primitives::tokens::type_size::body()))
-                .line_height(px(crate::primitives::tokens::line_height::body()))
+            crate::settings::panes::body_text()
                 .child(title)
                 .into_any_element(),
         );

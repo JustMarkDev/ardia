@@ -1,5 +1,5 @@
 use crate::scale::px;
-use ardia_state::{Action, ProfileId, extension_rules};
+use ardia_state::{ProfileId, extension_rules};
 use gpui::{
     AnyElement, ClipboardItem, Context, Entity, FontWeight, IntoElement, ParentElement,
     SharedString, Styled, Subscription, Window, div, prelude::*,
@@ -222,6 +222,10 @@ fn cmd(text: impl Into<String>) -> Msg {
     Msg::Command(SharedString::from(text.into()))
 }
 
+fn sub(text: impl std::fmt::Display) -> Msg {
+    cmd(format!("{COMMAND}{text}"))
+}
+
 fn profile_of(view: &SettingsWindowView) -> Option<ProfileId> {
     panes::selected_profile(view)
 }
@@ -346,9 +350,7 @@ pub fn header(
                 .flex()
                 .flex_col()
                 .child(
-                    div()
-                        .text_size(px(crate::primitives::tokens::type_size::body()))
-                        .line_height(px(crate::primitives::tokens::line_height::body()))
+                    crate::settings::panes::body_text()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(title.into()),
                 )
@@ -389,12 +391,7 @@ pub(crate) trait TitleLine {
 
 impl TitleLine for Row {
     fn title_line(self, title: impl Into<SharedString>) -> Self {
-        self.title_element(
-            div()
-                .text_size(px(crate::primitives::tokens::type_size::body()))
-                .line_height(px(crate::primitives::tokens::line_height::body()))
-                .child(title.into()),
-        )
+        self.title_element(crate::settings::panes::body_text().child(title.into()))
     }
 }
 
@@ -568,7 +565,7 @@ fn passwords_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement 
                         view,
                         "passwords-import-button",
                         "Import CSV…",
-                        cmd(format!("{COMMAND}importPasswords")),
+                        sub("importPasswords"),
                     ))
                     .into_any_element(),
                 row("passwords-export", &p)
@@ -581,7 +578,7 @@ fn passwords_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement 
                         view,
                         "passwords-export-button",
                         "Export CSV…",
-                        cmd(format!("{COMMAND}exportPasswords")),
+                        sub("exportPasswords"),
                     ))
                     .into_any_element(),
                 row("passwords-apps", &p)
@@ -630,13 +627,8 @@ fn passwords_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement 
                 )
                 .child(tagged(
                     "passwords-unlock".into(),
-                    button(
-                        view,
-                        "passwords-unlock",
-                        "Unlock",
-                        cmd(format!("{COMMAND}unlock")),
-                    )
-                    .kind(ButtonKind::Primary),
+                    button(view, "passwords-unlock", "Unlock", sub("unlock"))
+                        .kind(ButtonKind::Primary),
                 ))
                 .into_any_element(),
         );
@@ -768,7 +760,7 @@ fn passwords_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement 
                         view,
                         format!("never-remove:{origin}"),
                         "Remove",
-                        cmd(format!("{COMMAND}allowSaving:{origin}")),
+                        sub(format_args!("allowSaving:{origin}")),
                     ))
                     .into_any_element()
             },
@@ -822,13 +814,7 @@ fn addresses_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement 
                 "Names, addresses, email addresses and phone numbers.",
             )),
             Some(
-                button(
-                    view,
-                    "address-add",
-                    "Add Address…",
-                    cmd(format!("{COMMAND}address:new")),
-                )
-                .into_any_element(),
+                button(view, "address-add", "Add Address…", sub("address:new")).into_any_element(),
             ),
         ))
         .child(group(&p, rows))
@@ -882,7 +868,7 @@ fn cards_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement {
                 "Showing or filling a card asks for Touch ID or your login password. Card numbers are kept in your Keychain.",
             )),
             Some(
-                button(view, "card-add", "Add Card…", cmd(format!("{COMMAND}card:new")))
+                button(view, "card-add", "Add Card…", sub("card:new"))
                     .into_any_element(),
             ),
         ))
@@ -1013,7 +999,7 @@ fn sites_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement {
                         view,
                         format!("zoom-reset:{host}"),
                         "Reset",
-                        cmd(format!("{COMMAND}zoomReset:{host}")),
+                        sub(format_args!("zoomReset:{host}")),
                     ))
                     .into_any_element()
             },
@@ -1111,7 +1097,7 @@ fn site_page(view: &SettingsWindowView, profile: &ProfileId, origin: &str) -> An
                     view,
                     "site-zoom-reset",
                     "Reset",
-                    cmd(format!("{COMMAND}zoomReset:{host}")),
+                    sub(format_args!("zoomReset:{host}")),
                 ))
                 .into_any_element(),
         );
@@ -1124,7 +1110,7 @@ fn site_page(view: &SettingsWindowView, profile: &ProfileId, origin: &str) -> An
                 view,
                 "site-reset",
                 "Reset Permissions",
-                cmd(format!("{COMMAND}siteReset")),
+                sub("siteReset"),
             ))
             .into_any_element(),
     );
@@ -1138,7 +1124,7 @@ fn site_page(view: &SettingsWindowView, profile: &ProfileId, origin: &str) -> An
                 view,
                 "site-clear",
                 "Clear Site Data",
-                cmd(format!("{COMMAND}siteClear")),
+                sub("siteClear"),
             ))
             .into_any_element(),
     );
@@ -1198,7 +1184,7 @@ fn site_search_page(view: &SettingsWindowView) -> AnyElement {
                     view,
                     "site-search-add",
                     "Add…",
-                    cmd(format!("{COMMAND}siteSearch:new")),
+                    sub("siteSearch:new"),
                 )
                 .icon(Icon::Plus)
                 .into_any_element(),
@@ -1235,7 +1221,7 @@ fn site_search_row(
         format!("site-search-edit:{}", site.id),
         Icon::Pencil,
         "Edit",
-        cmd(format!("{COMMAND}siteSearch:edit:{}", site.id)),
+        sub(format_args!("siteSearch:edit:{}", site.id)),
     ))
     .into_any_element()
 }
@@ -1273,14 +1259,9 @@ fn other_engines_page(view: &SettingsWindowView) -> AnyElement {
                 "Additional search engines you can set as default or search with a shortcut.",
             )),
             Some(
-                button(
-                    view,
-                    "engine-add",
-                    "Add…",
-                    cmd(format!("{COMMAND}engine:new")),
-                )
-                .icon(Icon::Plus)
-                .into_any_element(),
+                button(view, "engine-add", "Add…", sub("engine:new"))
+                    .icon(Icon::Plus)
+                    .into_any_element(),
             ),
         ),
         group(&p, custom_rows).into_any_element(),
@@ -1375,7 +1356,7 @@ fn engine_row(
             format!("engine-edit:{}", engine.id),
             Icon::Pencil,
             "Edit",
-            cmd(format!("{COMMAND}engine:edit:{}", engine.id)),
+            sub(format_args!("engine:edit:{}", engine.id)),
         ));
     }
     let trailing = if engine.id == selected {
@@ -1521,16 +1502,12 @@ pub fn installed_extensions_list(view: &SettingsWindowView, profile: &ProfileId)
                 .min_w_0()
                 .overflow_hidden()
                 .child(
-                    div()
-                        .text_size(px(crate::primitives::tokens::type_size::body()))
-                        .line_height(px(crate::primitives::tokens::line_height::body()))
+                    crate::settings::panes::body_text()
                         .whitespace_nowrap()
                         .child(ext.name.clone()),
                 )
                 .child(
-                    div()
-                        .text_size(px(crate::primitives::tokens::type_size::body()))
-                        .line_height(px(crate::primitives::tokens::line_height::body()))
+                    crate::settings::panes::body_text()
                         .whitespace_nowrap()
                         .text_color(p.text_tertiary)
                         .child(subtitle.clone()),
@@ -1552,7 +1529,7 @@ pub fn installed_extensions_list(view: &SettingsWindowView, profile: &ProfileId)
                         ext.name.clone(),
                         ext.enabled,
                         false,
-                        move |on| cmd(format!("{COMMAND}ext:enable:{on}:{id}")),
+                        move |on| sub(format_args!("ext:enable:{on}:{id}")),
                     ))
                     .on_click(move |_, window, cx| emit.send(cmd(open.clone()), window, cx)),
                 ),
@@ -1626,7 +1603,7 @@ fn extension_page(view: &SettingsWindowView, profile: &ProfileId, id: &str) -> A
                         view,
                         format!("ext-site-remove:{site}"),
                         "Remove",
-                        cmd(format!("{COMMAND}ext:removeSite:{site}")),
+                        sub(format_args!("ext:removeSite:{site}")),
                     ))
                     .into_any_element(),
                 );
@@ -1637,7 +1614,7 @@ fn extension_page(view: &SettingsWindowView, profile: &ProfileId, id: &str) -> A
                         view,
                         "ext-site-add-button",
                         "Add Site…",
-                        cmd(format!("{COMMAND}ext:addSite")),
+                        sub("ext:addSite"),
                     ))
                     .into_any_element(),
             );
@@ -1654,7 +1631,7 @@ fn extension_page(view: &SettingsWindowView, profile: &ProfileId, id: &str) -> A
                 "Pin to toolbar",
                 ext.pinned,
                 false,
-                |on| cmd(format!("{COMMAND}ext:configure:pinned:{on}")),
+                |on| sub(format_args!("ext:configure:pinned:{on}")),
             ))
             .into_any_element(),
         row("ext-incognito", &p)
@@ -1666,7 +1643,7 @@ fn extension_page(view: &SettingsWindowView, profile: &ProfileId, id: &str) -> A
                 "Allow in Incognito",
                 ext.incognito,
                 false,
-                |on| cmd(format!("{COMMAND}ext:configure:incognito:{on}")),
+                |on| sub(format_args!("ext:configure:incognito:{on}")),
             ))
             .into_any_element(),
     ];
@@ -1683,7 +1660,7 @@ fn extension_page(view: &SettingsWindowView, profile: &ProfileId, id: &str) -> A
                     "Allow User Scripts",
                     ext.user_scripts,
                     false,
-                    |on| cmd(format!("{COMMAND}ext:configure:userScripts:{on}")),
+                    |on| sub(format_args!("ext:configure:userScripts:{on}")),
                 ))
                 .into_any_element(),
         );
@@ -1734,7 +1711,7 @@ fn extension_page(view: &SettingsWindowView, profile: &ProfileId, id: &str) -> A
                     view,
                     "ext-reload-button",
                     "Reload",
-                    cmd(format!("{COMMAND}ext:reload")),
+                    sub("ext:reload"),
                 ))
                 .into_any_element(),
         );
@@ -1779,7 +1756,7 @@ fn extension_page(view: &SettingsWindowView, profile: &ProfileId, id: &str) -> A
             ext.name.clone(),
             ext.enabled,
             false,
-            move |on| cmd(format!("{COMMAND}ext:enable:{on}:{ext_id}")),
+            move |on| sub(format_args!("ext:enable:{on}:{ext_id}")),
         ))
         .into_any_element();
     div()
@@ -1801,14 +1778,9 @@ fn extension_page(view: &SettingsWindowView, profile: &ProfileId, id: &str) -> A
         .child(group(&p, settings_rows))
         .child(
             div().mt(px(20.)).flex().child(
-                button(
-                    view,
-                    "ext-remove",
-                    "Remove Extension…",
-                    cmd(format!("{COMMAND}ext:remove")),
-                )
-                .kind(ButtonKind::Destructive)
-                .disabled(!ext.may_modify),
+                button(view, "ext-remove", "Remove Extension…", sub("ext:remove"))
+                    .kind(ButtonKind::Destructive)
+                    .disabled(!ext.may_modify),
             ),
         )
         .into_any_element()
@@ -2217,10 +2189,8 @@ fn save_sheet(
                 &brand_color,
             ) {
                 Ok(patch) => {
-                    view.host.dispatch(Action::UpdateSettings {
-                        patch,
-                        from_sync: false,
-                    });
+                    view.host
+                        .dispatch(crate::settings::panes::update_settings(patch));
                     close_sheet(view, window, cx);
                 }
                 Err(message) => {
@@ -2245,10 +2215,8 @@ fn save_sheet(
                 &brand_color,
             ) {
                 Ok(patch) => {
-                    view.host.dispatch(Action::UpdateSettings {
-                        patch,
-                        from_sync: false,
-                    });
+                    view.host
+                        .dispatch(crate::settings::panes::update_settings(patch));
                     close_sheet(view, window, cx);
                 }
                 Err(message) => {
@@ -3102,7 +3070,7 @@ pub fn extensions_header(view: &SettingsWindowView, title: &'static str) -> AnyE
             "extensions-more",
             Icon::Ellipsis,
             "More",
-            cmd(format!("{COMMAND}ext:more")),
+            sub("ext:more"),
         ))
         .into_any_element();
     header(&view.look.p, title, None, Some(more))
@@ -3271,10 +3239,8 @@ fn run_engine(
         && let Some(Sheet::Engine { id: Some(id), .. }) = view.sub.sheet.clone()
     {
         let patch = remove_engine_patch(&view.state.settings, &id);
-        view.host.dispatch(Action::UpdateSettings {
-            patch,
-            from_sync: false,
-        });
+        view.host
+            .dispatch(crate::settings::panes::update_settings(patch));
         close_sheet(view, window, cx);
     }
 }
@@ -3336,10 +3302,8 @@ fn run_site_search(
         && let Some(Sheet::SiteSearch { id: Some(id), .. }) = view.sub.sheet.clone()
     {
         let patch = remove_site_search_patch(&view.state.settings, &id);
-        view.host.dispatch(Action::UpdateSettings {
-            patch,
-            from_sync: false,
-        });
+        view.host
+            .dispatch(crate::settings::panes::update_settings(patch));
         close_sheet(view, window, cx);
     }
 }
@@ -3475,32 +3439,20 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
     let p = view.look.p;
     let profile = profile_of(view)?;
     let close = view.emit.clone();
-    let dismiss = move |window: &mut Window, cx: &mut gpui::App| {
-        close.send(cmd(format!("{COMMAND}sheetClose")), window, cx)
-    };
+    let dismiss =
+        move |window: &mut Window, cx: &mut gpui::App| close.send(sub("sheetClose"), window, cx);
     let fields = view.sub.fields.clone();
     let save = |label: &'static str, disabled: bool| {
         div()
             .debug_selector(move || "sub-sheet-save".into())
             .child(
-                button(
-                    view,
-                    "sub-sheet-save",
-                    label,
-                    cmd(format!("{COMMAND}sheetSave")),
-                )
-                .kind(ButtonKind::Primary)
-                .disabled(disabled),
+                button(view, "sub-sheet-save", label, sub("sheetSave"))
+                    .kind(ButtonKind::Primary)
+                    .disabled(disabled),
             )
             .into_any_element()
     };
-    let cancel = button(
-        view,
-        "sub-sheet-cancel",
-        "Cancel",
-        cmd(format!("{COMMAND}sheetClose")),
-    )
-    .into_any_element();
+    let cancel = button(view, "sub-sheet-cancel", "Cancel", sub("sheetClose")).into_any_element();
     let element = match sheet {
         Sheet::ResetId { done } => crate::settings::general_subpages::reset_sheet(view, done),
         Sheet::ExtensionInstall {
@@ -3522,14 +3474,9 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                 .first()
                 .is_none_or(|field| field.read(cx).text().trim().is_empty());
             let offered = offer.is_some();
-            let cancel_site = button(
-                view,
-                "site-sheet-cancel",
-                "Cancel",
-                cmd(format!("{COMMAND}sheetClose")),
-            )
-            .disabled(saving)
-            .into_any_element();
+            let cancel_site = button(view, "site-sheet-cancel", "Cancel", sub("sheetClose"))
+                .disabled(saving)
+                .into_any_element();
             Dialog::sheet("add-site-sheet", SheetSize::M, &p)
                 .on_dismiss(dismiss)
                 .child(dialog_title(
@@ -3567,7 +3514,7 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                                     view,
                                     "add-site-subdomains",
                                     "Allow Subdomains",
-                                    cmd(format!("{COMMAND}ext:allowSubdomains")),
+                                    sub("ext:allowSubdomains"),
                                 )
                                 .disabled(saving),
                             )
@@ -3613,7 +3560,7 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                         "pw-copy-user",
                         Icon::Copy,
                         "Copy Username",
-                        cmd(format!("{COMMAND}pwCopyUser")),
+                        sub("pwCopyUser"),
                     ))
                     .into_any_element()
             };
@@ -3642,44 +3589,33 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                         "pw-reveal",
                         if shown { Icon::EyeSlash } else { Icon::Eye },
                         if shown { "Hide" } else { "Show" },
-                        cmd(format!("{COMMAND}pwReveal")),
+                        sub("pwReveal"),
                     ))
                     .child(glyph_button(
                         view,
                         "pw-copy",
                         Icon::Copy,
                         "Copy Password",
-                        cmd(format!("{COMMAND}pwCopy")),
+                        sub("pwCopy"),
                     ))
                     .into_any_element()
             };
-            let delete = button(
-                view,
-                "pw-delete",
-                "Delete",
-                cmd(format!("{COMMAND}pwDelete")),
-            )
-            .kind(ButtonKind::Destructive)
-            .disabled(busy)
-            .into_any_element();
+            let delete = button(view, "pw-delete", "Delete", sub("pwDelete"))
+                .kind(ButtonKind::Destructive)
+                .disabled(busy)
+                .into_any_element();
             let buttons = if editing {
                 let typed = fields.get(1).is_some_and(|f| !f.read(cx).text().is_empty());
                 vec![
-                    button(
-                        view,
-                        "pw-cancel-edit",
-                        "Cancel",
-                        cmd(format!("{COMMAND}pwCancelEdit")),
-                    )
-                    .disabled(busy)
-                    .into_any_element(),
+                    button(view, "pw-cancel-edit", "Cancel", sub("pwCancelEdit"))
+                        .disabled(busy)
+                        .into_any_element(),
                     save("Save", !typed || busy),
                 ]
             } else {
                 vec![
-                    button(view, "pw-edit", "Edit", cmd(format!("{COMMAND}pwEdit")))
-                        .into_any_element(),
-                    button(view, "pw-done", "Done", cmd(format!("{COMMAND}sheetClose")))
+                    button(view, "pw-edit", "Edit", sub("pwEdit")).into_any_element(),
+                    button(view, "pw-done", "Done", sub("sheetClose"))
                         .kind(ButtonKind::Primary)
                         .into_any_element(),
                 ]
@@ -3726,14 +3662,9 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                 })
                 .collect();
             let delete = saved.as_ref().map(|_| {
-                button(
-                    view,
-                    "autofill-delete",
-                    "Delete",
-                    cmd(format!("{COMMAND}autofillDelete")),
-                )
-                .kind(ButtonKind::Destructive)
-                .into_any_element()
+                button(view, "autofill-delete", "Delete", sub("autofillDelete"))
+                    .kind(ButtonKind::Destructive)
+                    .into_any_element()
             });
             Dialog::sheet("address-sheet", SheetSize::L, &p)
                 .on_dismiss(dismiss)
@@ -3785,7 +3716,7 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                             "card-copy",
                             Icon::Copy,
                             "Copy Card Number",
-                            cmd(format!("{COMMAND}cardCopy")),
+                            sub("cardCopy"),
                         ))
                     })
                     .into_any_element()
@@ -3808,7 +3739,7 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                         "card-reveal",
                         Icon::Eye,
                         "Show Card Number",
-                        cmd(format!("{COMMAND}cardReveal")),
+                        sub("cardReveal"),
                     ))
                     .into_any_element()
             };
@@ -3867,14 +3798,9 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                 ))
                 .into_any_element();
             let delete = saved.as_ref().map(|_| {
-                button(
-                    view,
-                    "autofill-delete",
-                    "Delete",
-                    cmd(format!("{COMMAND}autofillDelete")),
-                )
-                .kind(ButtonKind::Destructive)
-                .into_any_element()
+                button(view, "autofill-delete", "Delete", sub("autofillDelete"))
+                    .kind(ButtonKind::Destructive)
+                    .into_any_element()
             });
             let leading = saved
                 .as_ref()
@@ -4019,7 +3945,7 @@ fn install_dialog(
     let send = move |command: &'static str| {
         let emit = emit.clone();
         move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut gpui::App| {
-            emit.send(cmd(format!("{COMMAND}{command}")), window, cx)
+            emit.send(sub(format_args!("{command}")), window, cx)
         }
     };
     let close_emit = view.emit.clone();
@@ -4027,7 +3953,7 @@ fn install_dialog(
         .animated(true)
         .on_dismiss(move |window, cx| {
             if !busy {
-                close_emit.send(cmd(format!("{COMMAND}sheetClose")), window, cx)
+                close_emit.send(sub("sheetClose"), window, cx)
             }
         });
     if let Some(error) = error {

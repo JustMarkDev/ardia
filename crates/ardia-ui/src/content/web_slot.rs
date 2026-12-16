@@ -1080,10 +1080,9 @@ mod tests {
         assert!(closed[0].1.width > open[0].1.width);
         browser.act(
             cx,
-            Action::UpdateSettings {
-                patch: ardia_state::settings::SettingsPatch::new().set("autoHideTabs", true),
-                from_sync: false,
-            },
+            crate::settings::panes::update_settings(
+                ardia_state::settings::SettingsPatch::new().set("autoHideTabs", true),
+            ),
         );
         let auto_hidden = frames(cx);
         browser.act(
@@ -2442,11 +2441,9 @@ mod tests {
         let browser = crate::tests::support::Browser::open(cx);
         browser.act(
             cx,
-            Action::UpdateSettings {
-                patch: ardia_state::settings::SettingsPatch::new()
-                    .set("tabSwitcherOrder", "inOrder"),
-                from_sync: false,
-            },
+            crate::settings::panes::update_settings(
+                ardia_state::settings::SettingsPatch::new().set("tabSwitcherOrder", "inOrder"),
+            ),
         );
         let first = browser.active();
         for i in 0..3 {

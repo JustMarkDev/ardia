@@ -1734,10 +1734,7 @@ pub fn profile_switch_items(
 }
 
 fn settings(patch: SettingsPatch) -> Msg {
-    store(Action::UpdateSettings {
-        patch,
-        from_sync: false,
-    })
+    store(crate::settings::panes::update_settings(patch))
 }
 
 pub fn bookmarks_bar_shown(state: &BrowserState, window: &BrowserWindow) -> bool {

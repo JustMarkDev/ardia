@@ -1,4 +1,3 @@
-use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::tabs::Tab;
 use serde_json::Value;
@@ -30,10 +29,9 @@ pub fn reader_entries(c: &Chrome, tab: &Tab) -> Vec<MenuEntry> {
 fn reader_look_change(key: &str, value: Value) -> Vec<Msg> {
     vec![
         Msg::Count("reader_look_changes"),
-        Msg::Store(Action::UpdateSettings {
-            patch: SettingsPatch::new().set(key, value),
-            from_sync: false,
-        }),
+        Msg::Store(crate::settings::panes::update_settings(
+            SettingsPatch::new().set(key, value),
+        )),
     ]
 }
 
