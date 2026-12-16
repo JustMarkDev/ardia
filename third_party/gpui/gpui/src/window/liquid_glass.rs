@@ -134,7 +134,7 @@ impl Window {
             .corner_radius
             .max(Pixels::ZERO)
             .min(surface.bounds.size.width.min(surface.bounds.size.height) / 2.);
-        let (bounds, _, length_scale) = self.native_region_frame(surface.bounds);
+        let (bounds, content_mask, length_scale) = self.native_region_frame(surface.bounds);
         let rotates = self
             .next_frame
             .scene
@@ -145,7 +145,7 @@ impl Window {
             && self.element_opacity() >= 1.
             && alpha > 0.
             && !rotates
-            && !surface.bounds.is_empty()
+            && !bounds.intersect(&content_mask).is_empty()
             && !self.next_frame.scene.is_capturing()
             && self.next_frame.scene.allows_glass_surface();
         if !above {
@@ -175,6 +175,7 @@ impl Window {
             NativeGlassSurface {
                 id,
                 bounds,
+                content_mask,
                 corner_radius: corner_radius.scale(self.scale_factor() * length_scale),
                 style: surface.style,
                 tint: surface.tint,
@@ -188,6 +189,7 @@ impl Window {
 
     pub(crate) fn with_opacity_or_glass_surface<R>(
         &mut self,
+        id: Option<u64>,
         style: &crate::Style,
         bounds: Bounds<Pixels>,
         paint: impl FnOnce(&mut Self) -> R,
@@ -206,7 +208,7 @@ impl Window {
             .max(corners.bottom_left);
         self.paint_glass_surface(
             PaintGlassSurface {
-                id: None,
+                id,
                 bounds,
                 corner_radius,
                 tint: glass.tint.map(Rgba::from),

@@ -1,7 +1,7 @@
 use ardia_state::{Action, ProfileId, TabId};
 use gpui::{Bounds, Modifiers, Pixels, Quad, TestAppContext};
 
-use super::support::{Browser, profile_of, row_selector, swipe_event};
+use super::support::{Browser, InWindow, MacGlass, profile_of, row_selector, swipe_event};
 
 struct TwoProfiles {
     browser: Browser,
@@ -530,6 +530,85 @@ fn a_showing_selected_row_pill_slides_with_its_page_mid_swipe(cx: &mut TestAppCo
         (during - before).abs() <= gpui::px(1.),
         "the pill rides with its page: {before:?} from its row before, {during:?} mid-swipe"
     );
+}
+
+#[gpui::test]
+fn a_showing_selected_row_pill_clips_to_the_sidebar_on_right_swipe(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.visual(cx).composite_mac_glass(true);
+    crate::look::note_liquid_glass_available(true);
+    browser.patch(
+        cx,
+        ardia_state::settings::SettingsPatch::new().set("glassTintAmount", 0.5),
+    );
+    let home = browser.profile();
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
+    let work: ProfileId = browser
+        .state()
+        .profile_order
+        .iter()
+        .find(|p| **p != home)
+        .cloned()
+        .expect("the work profile");
+    browser.switch_profile(cx, &work);
+    assert_ne!(browser.profile(), home);
+    let tabs: Vec<TabId> = (0..40)
+        .map(|i| browser.new_tab(cx, &format!("https://work{i}.test/page")))
+        .collect();
+    browser.activate_tab(cx, &tabs[39]);
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let list = browser.drawn(cx, "sidebar-list");
+    let mut visual = browser.visual(cx);
+    for _ in 0..4 {
+        visual.simulate_event(gpui::ScrollEvent {
+            position: list.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(1500.))),
+            ..Default::default()
+        });
+        visual.run_until_parked();
+    }
+    std::thread::sleep(std::time::Duration::from_millis(
+        crate::sidebar::selected_pill::SETTLE_MS + 50,
+    ));
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "selected-row-pill").is_some());
+    let sidebar = browser.drawn(cx, "sidebar-pages");
+    let at = browser.drawn(cx, "sidebar").center();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(at, None, Modifiers::none());
+    visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::Began));
+    for _ in 0..4 {
+        visual.simulate_event(swipe_event(at, 25.0, gpui::ScrollPhase::Changed));
+    }
+    visual.run_until_parked();
+    browser.redraw(cx);
+    cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let scale = window.scale_factor();
+        let expected_mask = sidebar.scale(scale);
+        let max_right = f32::from(sidebar.right()) * scale + 1.0;
+        let scene = window.rendered_scene();
+        assert!(
+            !scene.liquid_glass_regions.is_empty(),
+            "expected at least one sidebar glass region mid-swipe"
+        );
+        for region in &scene.liquid_glass_regions {
+            assert_ne!(
+                region.id, 0,
+                "sidebar glass region must carry a stable id: {region:?}"
+            );
+            assert_eq!(region.content_mask, expected_mask);
+            let visible = region.visible_bounds();
+            if !visible.is_empty() {
+                assert!(
+                    visible.right().0 <= max_right,
+                    "glass region leaked past sidebar right edge {max_right}: {visible:?}"
+                );
+            }
+        }
+    });
 }
 
 fn space_switches() -> usize {

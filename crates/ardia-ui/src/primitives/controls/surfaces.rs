@@ -210,6 +210,7 @@ impl Render for TooltipView {
                         |this| match self.theme_backdrop {
                             Some(backdrop) => this.bg(self.theme_panel).child(
                                 visual_effect(backdrop.material)
+                                    .id("tooltip-backdrop")
                                     .blending(VisualEffectBlending::WithinWindow)
                                     .state(VisualEffectState::Active)
                                     .emphasized(true)
@@ -261,9 +262,14 @@ pub fn tooltip_raw(
 
 pub const POPOVER_BORDER: f32 = crate::primitives::tokens::hairline::PANEL;
 
-pub(crate) fn theme_backdrop_layer(radius: f32, border: f32, p: &Palette) -> VisualEffect {
+pub(crate) fn theme_backdrop_layer(
+    radius: f32,
+    border: f32,
+    p: &Palette,
+) -> gpui::Stateful<VisualEffect> {
     let backdrop = p.theme_backdrop;
     visual_effect(backdrop.material)
+        .id("theme-backdrop")
         .blending(VisualEffectBlending::WithinWindow)
         .state(VisualEffectState::Active)
         .emphasized(true)
@@ -278,12 +284,26 @@ pub fn popover_material(radius: f32, p: &Palette) -> [AnyElement; 1] {
     [theme_backdrop_layer(radius, POPOVER_BORDER, p).into_any_element()]
 }
 
-pub fn popover_triangle_material(corners: [[f32; 2]; 3], p: &Palette) -> VisualEffect {
-    theme_backdrop_layer(0., 0., p).triangle(corners)
+pub fn popover_triangle_material(
+    corners: [[f32; 2]; 3],
+    p: &Palette,
+) -> gpui::Stateful<VisualEffect> {
+    let backdrop = p.theme_backdrop;
+    visual_effect(backdrop.material)
+        .id("popover-triangle-material")
+        .blending(VisualEffectBlending::WithinWindow)
+        .state(VisualEffectState::Active)
+        .emphasized(true)
+        .appearance(backdrop.appearance)
+        .layers(backdrop.layers)
+        .absolute()
+        .inset_0()
+        .triangle(corners)
 }
 
 pub fn panel_triangle_glass(corners: [[f32; 2]; 3], p: &Palette) -> impl IntoElement {
     liquid_glass()
+        .id("panel-triangle-glass")
         .absolute()
         .inset_0()
         .style(LiquidGlassStyle::Regular)

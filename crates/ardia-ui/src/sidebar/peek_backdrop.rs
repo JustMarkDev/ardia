@@ -111,11 +111,12 @@ pub(crate) fn hover_card_surface(
     use crate::sidebar::hover_card::PANEL_RADIUS;
     let panel = panel.relative().w(px(frame.w)).rounded(px(PANEL_RADIUS));
     if look.glass {
-        return panel
-            .glass_surface(
-                crate::primitives::glass::GlassRole::Popover.style(look.p.glass_panel_tint),
-            )
-            .child(body);
+        return crate::primitives::glass::glass_surface_on(
+            panel,
+            crate::primitives::glass::GlassRole::Popover,
+            look.p.glass_panel_tint,
+        )
+        .child(body);
     }
     panel
         .shadow(panel_shadow(look))
