@@ -1,55 +1,19 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ardia_state::{Action, TabId};
 use ardia_ui::plugins::disclosure::AccessToggle;
-use serde_json::{Value, json};
+use serde_json::json;
 
-use super::env::{DevtoolsOp, Done, Guard, V3Env, Watcher};
 use super::manager::{Manager, ManagerConfig};
 use super::manifest::parse;
 use super::official::receipts_path;
 use super::programs::{LinkState, Linker, Request, SPOOFED_OFFICIAL, v3_places};
-use super::ui::{UiOp, UiSink};
+use super::test_support::{NoBrowser, Quiet};
 use crate::plugins::folders::{PinEntry, folder_id};
 use crate::plugins::official::tree_pinned;
 use crate::plugins::programs;
 use crate::plugins::programs::tests::{Scratch, program_file, programs_of, scratch, write_script};
 use crate::plugins::records::approval_hash;
-
-pub struct NoBrowser;
-
-impl V3Env for NoBrowser {
-    fn state(&self) -> Option<Arc<ardia_state::BrowserState>> {
-        None
-    }
-
-    fn watch(&self, _changed: Watcher) -> Option<Guard> {
-        None
-    }
-
-    fn dispatch(&self, _action: Action) -> Result<Option<TabId>, String> {
-        Err("no browser in tests".into())
-    }
-
-    fn control(&self, method: &str, _params: Value, done: Done) {
-        done(Err(format!("{method} isn't served in tests")));
-    }
-
-    fn devtools(&self, _op: DevtoolsOp, done: Done) {
-        done(Err("no DevTools in tests".into()));
-    }
-
-    fn changed(&self) {}
-
-    fn toast(&self, _title: &str, _message: &str) {}
-}
-
-pub struct Quiet;
-
-impl UiSink for Quiet {
-    fn send(&self, _op: UiOp) {}
-}
 
 pub struct Bench {
     pub scratch: Scratch,
@@ -65,12 +29,7 @@ pub fn bench() -> Bench {
     std::fs::create_dir_all(&data).unwrap();
     std::fs::create_dir_all(&config).unwrap();
     let manager = Manager::new(
-        ManagerConfig {
-            data_dir: data.clone(),
-            config_dir: config.clone(),
-            isolated: true,
-            persist_grants: false,
-        },
+        ManagerConfig::isolated(&data, &config, false),
         Arc::new(NoBrowser),
         Arc::new(Quiet),
     );

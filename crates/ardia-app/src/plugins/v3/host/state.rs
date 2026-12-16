@@ -380,10 +380,6 @@ mod watch;
 use watch::StateWatch;
 use watch::watch_state;
 
-pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
-    module_with_watch(ctx, true)
-}
-
 pub fn module_with_watch(ctx: &Arc<PluginCtx>, watch: bool) -> HostModule {
     if watch {
         watch_state(ctx);
@@ -496,6 +492,7 @@ pub fn module_with_watch(ctx: &Arc<PluginCtx>, watch: bool) -> HostModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::v3::test_support::{open_window, profile_store};
     use ardia_state::closed::{
         ClosedGroup, ClosedGroupHeader, ClosedKind, ClosedTab, ClosedWindow, ClosedWindowFrame,
         ClosedWindowTab,
@@ -617,49 +614,11 @@ mod tests {
 
     #[test]
     fn incognito_only_focus_changes_do_not_notify_non_private_watchers() {
-        let store = ardia_state::BrowserStore::in_memory(
-            BrowserState::default(),
-            ardia_state::IdGen::with_launch("state-watch-incog"),
-        );
         let profile = ProfileId::default_profile();
-        store
-            .dispatch(ardia_state::Action::CreateProfileAs {
-                id: profile.clone(),
-                name: "Default".into(),
-                color: None,
-                icon: None,
-            })
-            .unwrap();
-        let _public = store
-            .dispatch(ardia_state::Action::OpenWindow {
-                kind: WindowKind::Main,
-                profile: Some(profile),
-                url: None,
-                frame: None,
-            })
-            .unwrap()
-            .window
-            .unwrap();
-        let incog_a = store
-            .dispatch(ardia_state::Action::OpenWindow {
-                kind: WindowKind::Incognito,
-                profile: None,
-                url: None,
-                frame: None,
-            })
-            .unwrap()
-            .window
-            .unwrap();
-        let incog_b = store
-            .dispatch(ardia_state::Action::OpenWindow {
-                kind: WindowKind::Incognito,
-                profile: None,
-                url: None,
-                frame: None,
-            })
-            .unwrap()
-            .window
-            .unwrap();
+        let store = profile_store("state-watch-incog", &profile);
+        let _public = open_window(&store, WindowKind::Main, Some(profile));
+        let incog_a = open_window(&store, WindowKind::Incognito, None);
+        let incog_b = open_window(&store, WindowKind::Incognito, None);
         let mut restricted = StateWatch::default();
         let mut private_ok = StateWatch::default();
         let snap = store.snapshot();

@@ -363,8 +363,7 @@ impl Manager {
                         items: grants::access_items(manifest),
                         toggles: grants::toggles(manifest, book.get(&manifest.id)),
                         running: entry.running.is_some(),
-                        needs_review: (entry.announced && book.get(&manifest.id).is_none())
-                            || grants::needs_review(manifest, book.get(&manifest.id)),
+                        needs_review: entry.announced && book.get(&manifest.id).is_none(),
                         problems: entry.problems(),
                         capability_hash: manifest.capability_hash(),
                     },

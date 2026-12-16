@@ -11,7 +11,7 @@ use http_client::{AsyncBody, HttpClient, HttpRequestExt as _, Method, RedirectPo
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::beneath::{Folder, file_path, file_stamp};
+use super::beneath::{Folder, file_stamp};
 use super::folders::is_name;
 use super::folders::{OFFICIAL_PREFIX, PinEntry};
 use super::os_fs::{EntryKind, EntryStamp, FileLock, is_real_folder, is_reparse, pointer};
@@ -1467,14 +1467,10 @@ pub enum CopyProblem {
 
 pub struct VerifiedCopy {
     pub path: PathBuf,
-    pub folder: Folder,
-    pub identity: String,
-    pub pinned: Arc<Pinned>,
 }
 
 pub struct PinnedCopy {
     pub path: PathBuf,
-    pub folder: Folder,
     pub pinned: Arc<Pinned>,
 }
 
@@ -1483,47 +1479,6 @@ enum Check {
     Stamp,
     Tree,
     Full,
-}
-
-impl VerifiedCopy {
-    pub fn checked_root(&self) -> Result<PathBuf, CopyProblem> {
-        self.folder
-            .path()
-            .map(super::os_fs::strip_verbatim_path)
-            .map_err(|_| CopyProblem::Unreadable)
-    }
-
-    pub fn checked_file(&self, relative: &str) -> Result<PathBuf, CopyProblem> {
-        let expected = self.pinned.file(relative).ok_or(CopyProblem::Changed)?;
-        let (parent, name) = match relative.rsplit_once('/') {
-            Some((parent, name)) => (Some(parent), name),
-            None => (None, relative),
-        };
-        let inner = parent
-            .map(|p| folder_beneath(&self.folder, p))
-            .transpose()?;
-        let folder = inner.as_ref().unwrap_or(&self.folder);
-        let mut file = folder
-            .open_regular(name)
-            .map_err(|_| CopyProblem::Changed)?;
-        let before = file_stamp(&file).map_err(|_| CopyProblem::Unreadable)?;
-        let mut hashed = PinnedHasher::new(std::io::sink(), expected);
-        std::io::copy(&mut file, &mut hashed).map_err(|_| CopyProblem::Unreadable)?;
-        let after = file_stamp(&file).map_err(|_| CopyProblem::Unreadable)?;
-        if !hashed.matched() || before != after {
-            return Err(CopyProblem::Changed);
-        }
-        let path = file_path(&file)
-            .map(super::os_fs::strip_verbatim_path)
-            .map_err(|_| CopyProblem::Unreadable)?;
-        let wanted = relative
-            .split('/')
-            .fold(self.checked_root()?, |path, part| path.join(part));
-        if path != wanted {
-            return Err(CopyProblem::Changed);
-        }
-        Ok(path)
-    }
 }
 
 type Stamp = Vec<(String, [u64; 9])>;
@@ -1790,7 +1745,7 @@ impl Store {
         archive_present(&archive)?;
         let archive_stamp = archive_stamp(&archive)?;
         let folder = Folder::open(&path).map_err(|_| CopyProblem::Gone)?;
-        let identity = folder.id().map_err(|_| CopyProblem::Unreadable)?;
+        folder.id().map_err(|_| CopyProblem::Unreadable)?;
         let mut stamp = walk_copy(&folder, &self.limits, None)?.stamp;
         stamp.push((ARCHIVE_STAMP.to_owned(), archive_stamp));
         let known = VERIFIED_STAMPS
@@ -1806,16 +1761,11 @@ impl Store {
         let mut stamps = VERIFIED_STAMPS.lock();
         let kept = stamps.entry(path.clone()).or_default().under(self.limits);
         match verified {
-            Ok(pinned) => {
+            Ok(_) => {
                 if check != Check::Tree {
                     kept.stamp = Some(stamp);
                 }
-                Ok(VerifiedCopy {
-                    path,
-                    folder,
-                    identity,
-                    pinned,
-                })
+                Ok(VerifiedCopy { path })
             }
             Err(problem) => {
                 kept.stamp = None;
@@ -1865,13 +1815,9 @@ impl Store {
         }
         archive_present(&self.archive_path(name, sha))?;
         let path = self.copy_path(name, sha);
-        let folder = Folder::open(&path).map_err(|_| CopyProblem::Gone)?;
+        Folder::open(&path).map_err(|_| CopyProblem::Gone)?;
         let pinned = self.pinned(name, sha, false)?;
-        Ok(PinnedCopy {
-            path,
-            folder,
-            pinned,
-        })
+        Ok(PinnedCopy { path, pinned })
     }
 
     fn matches_archive(

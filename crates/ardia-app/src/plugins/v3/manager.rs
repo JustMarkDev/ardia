@@ -459,16 +459,17 @@ impl Manager {
         if self.refuses_in_safe_mode() {
             return Some(super::safe_mode::SAFE_MODE_ON);
         }
-        let Some(manifest) = self.manifest(id) else {
+        if self.manifest(id).is_none() {
             return Some("Couldn't load plugin.json. Check Settings › Plugins for details.");
-        };
-        let book = self.book.lock();
-        let Some(grants) = book.get(id).filter(|grants| !grants.approved.is_empty()) else {
-            return Some(
-                "Not approved. In Settings › Plugins, review What it gets and turn the plugin on.",
-            );
-        };
-        grants::needs_review(&manifest, Some(grants)).then_some(super::migrate::CHANGED_SINCE)
+        }
+        let approved = self
+            .book
+            .lock()
+            .get(id)
+            .is_some_and(|grants| !grants.approved.is_empty());
+        (!approved).then_some(
+            "Not approved. In Settings › Plugins, review What it gets and turn the plugin on.",
+        )
     }
 
     pub fn running(&self, id: &str) -> Option<Arc<PluginCtx>> {

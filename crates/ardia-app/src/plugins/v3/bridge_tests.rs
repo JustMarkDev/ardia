@@ -22,7 +22,7 @@ use super::fake_engine::{FakeEngine, fake_id};
 use super::manager::{Manager, ManagerConfig};
 use super::scripts::{ScriptSet, parse_script};
 use super::style_shim::{BRIDGE_SIGNAL, FRAME_SIGNAL, bridge_register_js};
-use super::ui::{UiOp, UiSink};
+use super::test_support::Quiet;
 use super::webkit_bridge::{FrameBook, WebKitPlan, message_targets};
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -297,12 +297,6 @@ impl V3Env for KitchenEnv {
     }
 }
 
-struct Quiet;
-
-impl UiSink for Quiet {
-    fn send(&self, _op: UiOp) {}
-}
-
 fn copy_folder(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap().flatten() {
@@ -337,12 +331,7 @@ fn turning_off_the_kitchen_sink_leaves_no_extension_style_theme_or_thread_behind
     let reference = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extras/plugins/kitchen-sink");
     copy_folder(&reference, &data.path().join("Plugins").join(KITCHEN));
     let manager = Manager::new(
-        ManagerConfig {
-            data_dir: data.path().to_path_buf(),
-            config_dir: config.path().to_path_buf(),
-            isolated: true,
-            persist_grants: false,
-        },
+        ManagerConfig::isolated(data.path(), config.path(), false),
         env.clone(),
         Arc::new(Quiet),
     );

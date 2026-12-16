@@ -14,10 +14,11 @@ use super::official::tests::{Served, approve_v2, archive, entry, install_v2, rec
 use super::official::{NOT_IN_CATALOG, TAMPERED_OFFICIAL, read_receipts};
 use super::programs::{LinkState, UNREVIEWED, v3_places};
 use super::programs_tests::{
-    Bench, NoBrowser, Quiet, bench, enable, launcher, programs_manifest, tool, write_plugin,
+    Bench, bench, enable, launcher, programs_manifest, tool, write_plugin,
 };
 use super::safe_mode::SafeModeReason;
 use super::settings_route::Route;
+use super::test_support::{NoBrowser, Quiet};
 use crate::plugins::programs::tests::{program_file, write_script};
 use crate::plugins::programs::{self, Bin, Places, owned_launchers, remove_still_held};
 
@@ -154,12 +155,7 @@ fn a_forged_v2_record_never_approves_a_v3_copy() {
 
 fn manager_at(bench: &Bench) -> Arc<Manager> {
     let manager = Manager::new(
-        ManagerConfig {
-            data_dir: bench.data.clone(),
-            config_dir: bench.config.clone(),
-            isolated: true,
-            persist_grants: true,
-        },
+        ManagerConfig::isolated(&bench.data, &bench.config, true),
         Arc::new(NoBrowser),
         Arc::new(Quiet),
     );

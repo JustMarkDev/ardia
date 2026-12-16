@@ -259,14 +259,9 @@ fn repeated_official_queries_reuse_cached_verification_and_still_detect_tamperin
     bench.manager.shutdown();
 
     let fresh = Manager::new(
-        super::manager::ManagerConfig {
-            data_dir: bench.data.clone(),
-            config_dir: bench.config,
-            isolated: true,
-            persist_grants: true,
-        },
-        Arc::new(super::programs_tests::NoBrowser),
-        Arc::new(super::programs_tests::Quiet),
+        super::manager::ManagerConfig::isolated(&bench.data, &bench.config, true),
+        Arc::new(super::test_support::NoBrowser),
+        Arc::new(super::test_support::Quiet),
     );
     fresh.set_official_catalog(catalog);
     fresh.discover();
@@ -381,14 +376,9 @@ fn start_verifies_an_installed_official_plugin_that_will_not_launch_before_the_u
     bench.manager.shutdown();
 
     let fresh = Manager::new(
-        super::manager::ManagerConfig {
-            data_dir: bench.data.clone(),
-            config_dir: bench.config,
-            isolated: true,
-            persist_grants: true,
-        },
-        Arc::new(super::programs_tests::NoBrowser),
-        Arc::new(super::programs_tests::Quiet),
+        super::manager::ManagerConfig::isolated(&bench.data, &bench.config, true),
+        Arc::new(super::test_support::NoBrowser),
+        Arc::new(super::test_support::Quiet),
     );
     fresh.set_official_catalog(catalog);
     fresh.start();

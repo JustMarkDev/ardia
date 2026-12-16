@@ -3301,7 +3301,7 @@
         "crates/ardia-app/src/plugins/v3/manifest.rs#pub fn parse(",
         "crates/ardia-app/src/plugins/v3/manifest.rs#pub fn valid_entry(",
         "crates/ardia-app/src/plugins/v3/grants.rs#pub fn effective(",
-        "crates/ardia-app/src/plugins/v3/grants.rs#pub fn needs_review("
+        "crates/ardia-app/src/plugins/v3/manager_ops.rs#needs_review: entry.announced && book.get(&manifest.id).is_none(),"
       ],
       "detected": false
     },

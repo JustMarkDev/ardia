@@ -14,7 +14,7 @@ use super::extensions::{self, ExtensionHost, Wanted};
 use super::extensions_round::same_path;
 use super::manager::{Manager, ManagerConfig};
 use super::staging::{self, Owned};
-use super::ui::{UiOp, UiSink};
+use super::test_support::Quiet;
 
 pub const WAIT: Duration = Duration::from_secs(20);
 pub const PLUGIN: &str = "ext-only";
@@ -232,12 +232,6 @@ impl V3Env for EngineEnv {
     }
 }
 
-pub struct Quiet;
-
-impl UiSink for Quiet {
-    fn send(&self, _op: UiOp) {}
-}
-
 pub fn owned(plugin: &str, name: &str, profile: &str, id: &str) -> Owned {
     Owned {
         plugin: plugin.into(),
@@ -299,12 +293,7 @@ pub fn manager(
     persist: bool,
 ) -> Arc<Manager> {
     Manager::new(
-        ManagerConfig {
-            data_dir: data.to_path_buf(),
-            config_dir: config.to_path_buf(),
-            isolated: true,
-            persist_grants: persist,
-        },
+        ManagerConfig::isolated(data, config, persist),
         Arc::new(EngineEnv {
             engine: Arc::clone(engine),
         }),

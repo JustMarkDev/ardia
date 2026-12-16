@@ -90,23 +90,6 @@ pub struct Effective {
     pub scripts: bool,
 }
 
-pub fn available(manifest: &ManifestV3, toggle: AccessToggle) -> bool {
-    let caps = &manifest.capabilities;
-    match toggle {
-        AccessToggle::Enabled => true,
-        AccessToggle::PrivateWindows => caps.has(Capability::PrivateWindows),
-        AccessToggle::Subprocesses => caps.process.is_some(),
-        AccessToggle::ArdiaData => caps.has(Capability::ArdiaData),
-        AccessToggle::Engine => caps.has(Capability::Engine),
-        AccessToggle::UiOverrides => manifest.needs_ui_overrides(),
-        AccessToggle::WindowRoot => caps.has(Capability::WindowRoot),
-        AccessToggle::TabViewport => caps.has(Capability::TabViewport),
-        AccessToggle::WebViewOrigins => !caps.webview.is_empty(),
-        AccessToggle::Extensions => caps.has(Capability::Extensions),
-        AccessToggle::Scripts => caps.scripts.is_some(),
-    }
-}
-
 pub fn effective(_manifest: &ManifestV3, grants: &Grants) -> Effective {
     let on = grants.is_enabled();
     Effective {
@@ -122,10 +105,6 @@ pub fn effective(_manifest: &ManifestV3, grants: &Grants) -> Effective {
         extensions: on,
         scripts: on,
     }
-}
-
-pub fn needs_review(_manifest: &ManifestV3, _grants: Option<&Grants>) -> bool {
-    false
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -598,7 +577,6 @@ mod tests {
         );
         assert_eq!(book.turn_on_with_access(&declared), Ok(false));
         let grown = manifest(r#"{"process":["git"],"privateWindows":true,"tabs":true}"#);
-        assert!(!needs_review(&grown, book.get("p")));
         assert!(effective(&grown, book.get("p").unwrap()).enabled);
         assert_eq!(book.turn_off("p"), Ok(true));
         assert!(!effective(&grown, book.get("p").unwrap()).enabled);

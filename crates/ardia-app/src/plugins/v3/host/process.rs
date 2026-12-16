@@ -649,27 +649,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn stopping_never_waits_on_a_writer_stuck_on_a_full_stdin_pipe() {
-        let spawned = os::spawn(&os::Launch {
-            program: Path::new("/bin/sh"),
-            args: &["-c".to_owned(), "sleep 30".to_owned()],
-            cwd: None,
-            env: &[],
-            pty: None,
-        })
-        .expect("sh starts");
-        let proc = Arc::new(Proc {
-            id: 1,
-            pid: spawned.pid,
-            command: "sh".into(),
-            tree: spawned.tree,
-            stdin: Mutex::new(spawned.stdin),
-            stdin_closed: spawned.stdin_closed,
-            stdin_waker: spawned.stdin_waker,
-            pty: false,
-            ended: Mutex::new(false),
-            ending: Condvar::new(),
-            _slot: None,
-        });
+        let proc = adopt(sh("sleep 30", None));
         let table = Table::default();
         table.live.lock().insert(1, Arc::clone(&proc));
         let (writing, wrote) = std::sync::mpsc::channel();
@@ -699,27 +679,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn close_stdin_never_waits_on_a_write_stuck_on_a_full_pipe() {
-        let spawned = os::spawn(&os::Launch {
-            program: Path::new("/bin/sh"),
-            args: &["-c".to_owned(), "sleep 30".to_owned()],
-            cwd: None,
-            env: &[],
-            pty: None,
-        })
-        .expect("sh starts");
-        let proc = Arc::new(Proc {
-            id: 1,
-            pid: spawned.pid,
-            command: "sh".into(),
-            tree: spawned.tree,
-            stdin: Mutex::new(spawned.stdin),
-            stdin_closed: spawned.stdin_closed,
-            stdin_waker: spawned.stdin_waker,
-            pty: false,
-            ended: Mutex::new(false),
-            ending: Condvar::new(),
-            _slot: None,
-        });
+        let proc = adopt(sh("sleep 30", None));
         let writer = Arc::clone(&proc);
         let blocked = std::thread::spawn(move || writer.write_stdin(&"x".repeat(4 * 1024 * 1024)));
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -747,6 +707,32 @@ mod tests {
         assert!(proc.write_stdin("late").is_err());
         proc.tree.kill();
         proc.tree.wait();
+    }
+
+    #[cfg(unix)]
+    fn sh(script: &str, pty: Option<(u16, u16)>) -> os::Spawned {
+        os::spawn(&os::Launch {
+            program: Path::new("/bin/sh"),
+            args: &["-c".to_owned(), script.to_owned()],
+            cwd: None,
+            env: &[],
+            pty,
+        })
+        .expect("sh starts")
+    }
+
+    #[cfg(windows)]
+    fn cmd(script: &str) -> os::Spawned {
+        let comspec =
+            std::env::var("ComSpec").unwrap_or_else(|_| "C:\\Windows\\System32\\cmd.exe".into());
+        os::spawn(&os::Launch {
+            program: Path::new(&comspec),
+            args: &["/C".to_owned(), script.to_owned()],
+            cwd: None,
+            env: &[],
+            pty: None,
+        })
+        .expect("cmd starts")
     }
 
     fn adopt(spawned: os::Spawned) -> Arc<Proc> {
@@ -787,16 +773,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn close_stdin_racing_a_write_never_loses_the_eof() {
-        let proc = adopt(
-            os::spawn(&os::Launch {
-                program: Path::new("/bin/sh"),
-                args: &["-c".to_owned(), "cat > /dev/null".to_owned()],
-                cwd: None,
-                env: &[],
-                pty: None,
-            })
-            .expect("sh starts"),
-        );
+        let proc = adopt(sh("cat > /dev/null", None));
         let writing = proc.stdin.lock();
         assert!(proc.close_stdin());
         assert!(
@@ -818,16 +795,7 @@ mod tests {
     #[test]
     fn close_stdin_during_a_burst_of_writes_always_delivers_eof() {
         for _ in 0..8 {
-            let proc = adopt(
-                os::spawn(&os::Launch {
-                    program: Path::new("/bin/sh"),
-                    args: &["-c".to_owned(), "cat > /dev/null".to_owned()],
-                    cwd: None,
-                    env: &[],
-                    pty: None,
-                })
-                .expect("sh starts"),
-            );
+            let proc = adopt(sh("cat > /dev/null", None));
             let writer = Arc::clone(&proc);
             let writes = std::thread::spawn(move || while writer.write_stdin("chunk\n").is_ok() {});
             std::thread::sleep(Duration::from_millis(5));
@@ -841,18 +809,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn close_stdin_cancels_a_windows_write_stuck_on_a_full_pipe() {
-        let comspec =
-            std::env::var("ComSpec").unwrap_or_else(|_| "C:\\Windows\\System32\\cmd.exe".into());
-        let proc = adopt(
-            os::spawn(&os::Launch {
-                program: Path::new(&comspec),
-                args: &["/C".to_owned(), "ping -n 30 127.0.0.1 > NUL".to_owned()],
-                cwd: None,
-                env: &[],
-                pty: None,
-            })
-            .expect("cmd starts"),
-        );
+        let proc = adopt(cmd("ping -n 30 127.0.0.1 > NUL"));
         let writer = Arc::clone(&proc);
         let blocked = std::thread::spawn(move || writer.write_stdin(&"x".repeat(4 * 1024 * 1024)));
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -878,17 +835,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn close_stdin_on_a_pty_process_says_it_cannot_send_eof() {
-        let proc = adopt_as(
-            os::spawn(&os::Launch {
-                program: Path::new("/bin/sh"),
-                args: &["-c".to_owned(), "sleep 30".to_owned()],
-                cwd: None,
-                env: &[],
-                pty: Some((80, 24)),
-            })
-            .expect("sh starts"),
-            true,
-        );
+        let proc = adopt_as(sh("sleep 30", Some((80, 24))), true);
         let table = Table::default();
         table.next.store(1, Ordering::Release);
         table.live.lock().insert(1, Arc::clone(&proc));
@@ -905,18 +852,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_windows_write_that_starts_after_the_close_signal_still_gives_up() {
-        let comspec =
-            std::env::var("ComSpec").unwrap_or_else(|_| "C:\\Windows\\System32\\cmd.exe".into());
-        let proc = adopt(
-            os::spawn(&os::Launch {
-                program: Path::new(&comspec),
-                args: &["/C".to_owned(), "ping -n 30 127.0.0.1 > NUL".to_owned()],
-                cwd: None,
-                env: &[],
-                pty: None,
-            })
-            .expect("cmd starts"),
-        );
+        let proc = adopt(cmd("ping -n 30 127.0.0.1 > NUL"));
         proc.stdin_waker.wake();
         let started = Instant::now();
         let written = {

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ardia_state::windows::WindowKind;
-use ardia_state::{Action, BrowserStore, TabId};
+use ardia_state::{Action, BrowserStore};
 use ardia_ui::UiHost as _;
 use ardia_ui::keybindings::plugins::{
     Stroke, dispatch_live, has_live_bindings, parse_sequence, set_command_sink,
@@ -13,13 +13,12 @@ use ardia_ui::keybindings::plugins::{
 use ardia_ui::plugins::commands as bar;
 use ardia_ui::plugins::disclosure::AccessToggle;
 use gpui::TestAppContext;
-use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use super::commands::{Declared, Resolved};
-use super::env::{DevtoolsOp, Done, Guard, V3Env, Watcher};
 use super::manager::{Manager, ManagerConfig};
-use super::ui::{UiOp, UiSink, UiState};
+use super::test_support::{Recorded, StoreEnv};
+use super::ui::UiState;
 
 const WAIT: Duration = Duration::from_secs(30);
 const ID: &str = "youtube-summary";
@@ -45,60 +44,6 @@ fired.on((event) => {
 register("youtube-summary.active", "ctrl-alt-s").then((ok) => set("registered", ok));
 "#;
 
-struct StoreEnv {
-    store: Arc<BrowserStore>,
-}
-
-impl V3Env for StoreEnv {
-    fn state(&self) -> Option<Arc<ardia_state::BrowserState>> {
-        Some(self.store.snapshot())
-    }
-
-    fn watch(&self, changed: Watcher) -> Option<Guard> {
-        let subscription = self.store.subscribe(
-            ardia_state::Interest::Topics(ardia_state::Topics::ALL),
-            move |update| changed(Arc::clone(&update.state)),
-        );
-        Some(Box::new(subscription))
-    }
-
-    fn dispatch(&self, action: Action) -> Result<Option<TabId>, String> {
-        self.store
-            .dispatch(action)
-            .map(|outcome| outcome.tab)
-            .map_err(|error| error.to_string())
-    }
-
-    fn control(&self, method: &str, _params: Value, done: Done) {
-        done(Err(format!("{method} isn't served in tests")));
-    }
-
-    fn devtools(&self, _op: DevtoolsOp, done: Done) {
-        done(Err("DevTools aren't served in tests".into()));
-    }
-
-    fn changed(&self) {}
-
-    fn toast(&self, _title: &str, _message: &str) {}
-}
-
-#[derive(Default)]
-struct Recorded {
-    ops: Mutex<Vec<UiOp>>,
-}
-
-impl UiSink for Recorded {
-    fn send(&self, op: UiOp) {
-        self.ops.lock().push(op);
-    }
-}
-
-impl Recorded {
-    fn take(&self) -> Vec<UiOp> {
-        std::mem::take(&mut *self.ops.lock())
-    }
-}
-
 struct World {
     _host: Arc<ardia_ui::MockUiHost>,
     sink: Arc<Recorded>,
@@ -119,12 +64,7 @@ impl World {
         let data = tempfile::tempdir().unwrap();
         let config = tempfile::tempdir().unwrap();
         let manager = Manager::new(
-            ManagerConfig {
-                data_dir: data.path().to_path_buf(),
-                config_dir: config.path().to_path_buf(),
-                isolated: true,
-                persist_grants: false,
-            },
+            ManagerConfig::isolated(data.path(), config.path(), false),
             env,
             sink.clone(),
         );

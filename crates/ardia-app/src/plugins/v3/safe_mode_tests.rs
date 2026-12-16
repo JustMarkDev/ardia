@@ -39,12 +39,7 @@ fn the_chrome_hears_each_safe_mode_change_once_and_in_order() {
     let engine = FakeEngine::with_profiles(&["Default"]);
     let acks = Arc::new(Acks::default());
     let manager = Manager::new(
-        ManagerConfig {
-            data_dir: data.path().to_path_buf(),
-            config_dir: config.path().to_path_buf(),
-            isolated: true,
-            persist_grants: false,
-        },
+        ManagerConfig::isolated(data.path(), config.path(), false),
         Arc::new(EngineEnv {
             engine: Arc::clone(&engine),
         }),

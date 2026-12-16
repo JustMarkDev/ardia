@@ -76,6 +76,8 @@ mod staging_tests;
 #[cfg(test)]
 mod suspension_tests;
 #[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod theme_bell_tests;
