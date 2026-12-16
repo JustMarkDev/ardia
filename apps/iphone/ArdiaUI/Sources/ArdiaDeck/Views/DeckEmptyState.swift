@@ -11,7 +11,7 @@ struct DeckEmptyState: View {
     if !query.trimmingCharacters(in: .whitespaces).isEmpty {
       ContentUnavailableView(DeckCopy.noResults, systemImage: "magnifyingglass", description: Text(DeckCopy.noResultsMessage(query)))
     } else if hasGroups {
-      ContentUnavailableView("All Groups Collapsed", systemImage: "square.stack", description: Text("Open More to expand a group."))
+      ContentUnavailableView("All Groups Collapsed", systemImage: "square.stack", description: Text("Touch and hold + to expand a group."))
     } else {
       VStack(spacing: Spacing.tight) {
         Text(side.isIncognito ? DeckCopy.noIncognitoTabs : DeckCopy.noOpenTabs)

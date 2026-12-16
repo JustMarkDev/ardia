@@ -105,6 +105,10 @@ public final class DemoSettingsServices: SettingsServices {
     FilterListRow(id: "adguard-annoyances", title: "AdGuard Annoyances", group: "Cookie Notices and Annoyances", isOn: false, rules: 52_007, source: "https://filters.adtidy.org/extension/ublock/filters/14.txt"),
   ]
 
+  public static func forLaunch() -> DemoSettingsServices {
+    named(SettingsDemo.argument("ArdiaSettingsDemo") ?? "default")
+  }
+
   public static func named(_ name: String) -> DemoSettingsServices {
     let services = DemoSettingsServices()
     let mac = SyncDeviceRow(id: "mac", name: "MacBook Pro", kind: .laptop, lastSeen: String(localized: "Just Now"))
