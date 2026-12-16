@@ -367,6 +367,105 @@ fn swipe_over_strip(browser: &Browser, cx: &mut TestAppContext, dx: f32) {
     browser.redraw(cx);
 }
 
+fn hold_mid_swipe_over_strip(browser: &Browser, cx: &mut TestAppContext) {
+    let strip = browser.drawn(cx, "tab-strip");
+    let at = strip.center();
+    let window = browser.window.as_str().to_owned();
+    let position = || {
+        crate::sidebar::pager::with_pager(&window, |pager| {
+            pager.position(crate::sidebar::motion_clock::now())
+        })
+    };
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(at, None, Modifiers::none());
+    visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::Began));
+    for _ in 0..40 {
+        if position() > 0.3 {
+            break;
+        }
+        visual.simulate_event(swipe_event(at, -30.0, gpui::ScrollPhase::Changed));
+    }
+    visual.run_until_parked();
+    browser.redraw(cx);
+    assert!(
+        crate::sidebar::pager::with_pager(&window, |pager| pager.tracking()),
+        "the strip swipe is held mid-gesture"
+    );
+    let held = position();
+    assert!(held > 0.2 && held < 0.8, "{held}");
+}
+
+fn strip_let_go(browser: &Browser, cx: &mut TestAppContext) {
+    let window = browser.window.as_str().to_owned();
+    assert!(
+        !crate::sidebar::pager::with_pager(&window, |pager| pager.engaged()),
+        "the strip lets go of a swipe whose lift went to another view"
+    );
+    browser.redraw(cx);
+    assert!(crate::sidebar::pager::settling(&window));
+    for _ in 0..60 {
+        crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(16));
+        cx.simulate_display_frame(browser.handle.into());
+        cx.run_until_parked();
+    }
+    assert!(
+        !crate::sidebar::pager::settling(&window),
+        "the window keeps drawing until the strip's pager settles"
+    );
+    browser.settle_rows(cx);
+    assert!(!crate::sidebar::pager::active(&window));
+    let shown = profile_of(browser);
+    let page = browser
+        .state()
+        .profile_order
+        .iter()
+        .position(|profile| *profile == shown)
+        .expect("the shown profile") as f32;
+    assert_eq!(
+        crate::sidebar::pager::with_pager(&window, |pager| {
+            pager.position(crate::sidebar::motion_clock::now())
+        }),
+        page,
+        "the strip rests on the shown profile's page"
+    );
+}
+
+#[gpui::test]
+fn a_press_lets_go_of_a_top_strip_swipe_whose_lift_never_reached_the_strip(
+    cx: &mut TestAppContext,
+) {
+    crate::sidebar::motion_clock::step_by_hand();
+    let _clock = SteppedClock;
+    let s = two_profiles(cx);
+    let (browser, idle) = (s.browser, s.home_idle);
+    browser.set_tab_layout(cx, ardia_state::model::TabLayout::Top);
+    browser.redraw(cx);
+    let home = browser.profile();
+    hold_mid_swipe_over_strip(&browser, cx);
+    let page = browser.drawn(cx, "page").center();
+    browser.click_at(cx, page);
+    strip_let_go(&browser, cx);
+    assert_eq!(profile_of(&browser), home);
+    let chip = browser.drawn(cx, super::support::tab_selector("strip-tab", &idle));
+    browser.click_at(cx, chip.center());
+    assert_eq!(browser.active(), idle, "the strip takes presses again");
+}
+
+#[gpui::test]
+fn a_top_strip_swipe_lifted_over_the_page_ends_there(cx: &mut TestAppContext) {
+    crate::sidebar::motion_clock::step_by_hand();
+    let _clock = SteppedClock;
+    let (browser, _) = top_strip_profiles(cx, 0);
+    hold_mid_swipe_over_strip(&browser, cx);
+    let page = browser.drawn(cx, "page").center();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(page, None, Modifiers::none());
+    visual.simulate_event(swipe_event(page, 0.0, gpui::ScrollPhase::Ended));
+    visual.run_until_parked();
+    browser.redraw(cx);
+    strip_let_go(&browser, cx);
+}
+
 #[gpui::test]
 fn a_swipe_over_the_tab_strip_switches_profile_like_the_old_strip(cx: &mut TestAppContext) {
     let (browser, home) = top_strip_profiles(cx, 0);

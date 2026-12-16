@@ -2044,9 +2044,9 @@ pub(crate) fn swipe_handler(
     }
 }
 
-type SwipeHandler = std::rc::Rc<dyn Fn(&gpui::ScrollEvent, &mut Window, &mut App)>;
+pub(crate) type SwipeHandler = std::rc::Rc<dyn Fn(&gpui::ScrollEvent, &mut Window, &mut App)>;
 
-fn stray_gestures(window_key: String, swipe: SwipeHandler) -> AnyElement {
+pub(crate) fn stray_gestures(window_key: String, swipe: SwipeHandler) -> AnyElement {
     let redraw = crate::window::panes::redraw_here();
     div()
         .absolute()

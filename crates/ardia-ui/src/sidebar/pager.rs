@@ -303,6 +303,10 @@ pub fn paging(window: &str) -> bool {
     PAGERS.with(|pagers| pagers.borrow().get(window).is_some_and(Pager::moving))
 }
 
+pub fn settling(window: &str) -> bool {
+    PAGERS.with(|pagers| pagers.borrow().get(window).is_some_and(Pager::animating))
+}
+
 pub fn active(window: &str) -> bool {
     PAGERS.with(|pagers| {
         pagers

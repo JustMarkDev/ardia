@@ -5708,7 +5708,12 @@ impl BrowserWindowView {
         let capture_scene = self.sync_capture(layout.page(), window, cx);
         let toolbar_gliding = toolbar_moving
             && crate::content::auto_hide::with_motion(&self.window_id, |m| m.gliding(now));
-        if sliding || toolbar_gliding || self.dock.running(now) || self.peek.running(now) {
+        if sliding
+            || toolbar_gliding
+            || self.dock.running(now)
+            || self.peek.running(now)
+            || crate::sidebar::pager::settling(self.window_id.as_str())
+        {
             window.request_interactive_frame();
         } else if fading
             || toast_motion
