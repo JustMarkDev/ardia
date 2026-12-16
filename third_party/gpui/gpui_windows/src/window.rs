@@ -242,13 +242,15 @@ impl WindowsWindowState {
                 .log_err();
             placement
         };
+        let minimized_from_maximized = placement.showCmd == SW_SHOWMINIMIZED.0 as u32
+            && placement.flags.contains(WPF_RESTORETOMAXIMIZED);
         (
             calculate_client_rect(
                 placement.rcNormalPosition,
                 &self.border_offset,
                 self.scale_factor.get(),
             ),
-            placement.showCmd == SW_SHOWMAXIMIZED.0 as u32,
+            placement.showCmd == SW_SHOWMAXIMIZED.0 as u32 || minimized_from_maximized,
         )
     }
 

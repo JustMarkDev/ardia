@@ -30,6 +30,7 @@ pub mod parts;
 pub mod peek_stage;
 pub mod profile_pager;
 pub mod retiring_page;
+pub mod saved_frame;
 pub mod sidebar_peek;
 pub mod slide_frames;
 pub mod swipe_overlay;
