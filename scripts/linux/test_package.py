@@ -112,6 +112,41 @@ class LinuxGpuiPackageTests(unittest.TestCase):
             new_glibc.write_bytes(elf_fixture.elf_needing('GLIBC_2.2.5', 'GLIBC_2.39'))
             with self.assertRaisesRegex(ValueError, 'needs glibc 2.39, newer than the 2.28'):
                 package.package(engine, new_glibc, root / 'new.tar.xz')
+            with self.assertRaisesRegex(ValueError, 'needs glibc 2.39, newer than the 2.28'):
+                package.package(engine, new_glibc, root / 'strict.tar.xz', allow_host_glibc=False)
+            with self.assertRaisesRegex(ValueError, 'needs glibc 2.39, newer than the 2.28'):
+                package.stage_runtime(engine, new_glibc, root / 'strict/ardia')
+            self.assertFalse((root / 'new.tar.xz').exists())
+            self.assertFalse((root / 'strict.tar.xz').exists())
+
+    def test_allow_host_glibc_packages_a_fast_ci_app_library_that_needs_the_host_glibc(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            engine = make_fake_engine(root / 'engine')
+            host_glibc = root / 'libardia_app_host.so'
+            host_glibc.write_bytes(elf_fixture.elf_needing('GLIBC_2.2.5', 'GLIBC_2.39'))
+            staged = package.stage_runtime(engine, host_glibc, root / 'staged/ardia', allow_host_glibc=True)
+            self.assertEqual((staged / 'lib/ardia/libardia_app.so').read_bytes(), host_glibc.read_bytes())
+            self.assertTrue(package.package(engine, host_glibc, root / 'host.tar.xz', allow_host_glibc=True).is_file())
+
+    def test_cli_allows_the_host_glibc_only_with_allow_host_glibc(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            engine = make_fake_engine(root / 'engine')
+            host_glibc = root / 'libardia_app_host.so'
+            host_glibc.write_bytes(elf_fixture.elf_needing('GLIBC_2.2.5', 'GLIBC_2.39'))
+            command = [sys.executable, '-IB', str(HERE / 'package.py'), '--out', str(engine), '--app-lib', str(host_glibc)]
+            strict = subprocess.run(command + ['--stage-only', str(root / 'strict')], capture_output=True, text=True)
+            self.assertEqual(strict.returncode, 2)
+            self.assertIn('needs glibc 2.39, newer than the 2.28', strict.stderr)
+            self.assertFalse((root / 'strict').exists())
+            allowed = subprocess.run(command + ['--stage-only', str(root / 'allowed'), '--allow-host-glibc'], capture_output=True, text=True)
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            self.assertTrue((root / 'allowed/lib/ardia/libardia_app.so').is_file())
+            from_stage = subprocess.run([sys.executable, '-IB', str(HERE / 'package.py'), '--from-stage', str(root / 'allowed'),
+                                         '--destination', str(root / 'packed.tar.xz'), '--allow-host-glibc'], capture_output=True, text=True)
+            self.assertEqual(from_stage.returncode, 2)
+            self.assertIn('--allow-host-glibc has no effect with --from-stage', from_stage.stderr)
 
     def test_refuses_glibc_tags_that_are_not_plain_versions_and_files_that_are_not_elf(self):
         with tempfile.TemporaryDirectory() as scratch:

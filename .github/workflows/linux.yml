@@ -881,6 +881,7 @@ jobs:
       FULL: ${{ needs.identity.outputs.full }}
       VERSION: ${{ needs.identity.outputs.version }}
       BUILD: ${{ needs.identity.outputs.build }}
+      RELEASE_MODE: ${{ inputs.version != '' && 'true' || 'false' }}
       DRM_CHECK: ${{ matrix.cpu == 'x64' && matrix.display == 'x11' && inputs.drm == true && 'true' || 'false' }}
       ARDIACORE_PREBUILT_REPO: ${{ vars.ARDIACORE_PREBUILT_REPO || 'ardia-browser/ardia' }}
       XZ_OPT: -T0
@@ -995,6 +996,9 @@ jobs:
             --destination "$out/Ardia-$VERSION-linux-$CPU.tar.xz"
             --fast
           )
+          if [ "$FULL" != true ] && [ "$RELEASE_MODE" != true ]; then
+            args+=(--allow-host-glibc)
+          fi
           if [ "$DISPLAY_MODE" = x11 ]; then
             args+=(--appimage "$out/Ardia-$VERSION-linux-$CPU.AppImage")
           fi

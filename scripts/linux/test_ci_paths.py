@@ -51,6 +51,18 @@ class LinuxWorkflowPathTests(unittest.TestCase):
         missed = [crate for crate in crates if not any(fnmatch.fnmatchcase(f'{crate}/Cargo.toml', glob) for glob in paths)]
         self.assertEqual(missed, [], 'add these crates to the Linux workflow paths in .github/workflows/linux.yml')
 
+    def test_only_fast_ci_packages_skip_the_glibc_baseline(self):
+        workflow = (REPO / '.github/workflows/linux.yml').read_text()
+        self.assertEqual(workflow.count("FAST_CI: ${{ (env.FULL != 'true' && env.RELEASE_MODE != 'true') && '1' || '0' }}"), 1)
+        self.assertEqual(workflow.count('--allow-host-glibc'), 1)
+        self.assertIn('          if [ "$FULL" != true ] && [ "$RELEASE_MODE" != true ]; then\n'
+                      '            args+=(--allow-host-glibc)\n'
+                      '          fi\n', workflow)
+        verify_job = workflow[workflow.index('\n  gpui-verify:\n'):]
+        self.assertIn("      RELEASE_MODE: ${{ inputs.version != '' && 'true' || 'false' }}\n", verify_job[:verify_job.index('    steps:')])
+        for script in ('release.sh', 'release-assets.sh', 'update-helper-test.sh', 'build-gpui.sh'):
+            self.assertNotIn('--allow-host-glibc', (REPO / 'scripts/linux' / script).read_text(), script)
+
 
 if __name__ == '__main__':
     unittest.main()
