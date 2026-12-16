@@ -272,6 +272,7 @@ dependencies = [
  "ardia-ui",
  "ardia-update-core",
  "ardia-webkit",
+ "ashpd",
  "async-io",
  "base64 0.22.1",
  "block2 0.6.2",
