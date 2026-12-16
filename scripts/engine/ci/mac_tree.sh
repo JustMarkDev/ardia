@@ -53,7 +53,14 @@ slots=6
 piece=3g
 sha() { shasum -a 256 "$1" | awk '{ print $1 }'; }
 need_zstd() { command -v zstd >/dev/null || brew install -q zstd; }
-pack_list() { bsdtar --format pax --no-mac-metadata -cf - -C "$root" -T "$1" | zstd -3 -T0 -q -o "$2"; }
+pack_list() { bsdtar --format pax --no-mac-metadata -cf - -C "$root" -T "$1" | zstd "-${3:-3}" -T0 -q -o "$2"; }
+wait_all() {
+  local status=0 pid
+  for pid in "$@"; do
+    wait "$pid" || status=$?
+  done
+  return "$status"
+}
 
 case "$cmd" in
   prefix)
@@ -77,13 +84,25 @@ case "$cmd" in
       sudo chown "$(id -u):$(id -g)" "$root"
     fi
     python3 -I "$here/snapshot_index.py" verify --index "$parts/index.json" --parts "$parts"
-    python3 -I "$here/snapshot_index.py" files --index "$parts/index.json" --parts "$parts" --part base | tr '\n' '\0' |
-      xargs -0 cat | zstd -d -T0 -q | bsdtar -xpf - --no-same-owner -C "$root"
-    for part in overlay out; do
-      zstd -d -T0 -q -c "$(python3 -I "$here/snapshot_index.py" files --index "$parts/index.json" --parts "$parts" --part "$part")" |
-        bsdtar -xpf - --no-same-owner -C "$root"
-    done
-    zstd -d -q -c "$(python3 -I "$here/snapshot_index.py" files --index "$parts/index.json" --parts "$parts" --part listing)" >"$parts/listing.tsv"
+    mkdir -p "$root/$out_rel"
+    overlay_file=$(python3 -I "$here/snapshot_index.py" files --index "$parts/index.json" --parts "$parts" --part overlay)
+    out_file=$(python3 -I "$here/snapshot_index.py" files --index "$parts/index.json" --parts "$parts" --part out)
+    listing_file=$(python3 -I "$here/snapshot_index.py" files --index "$parts/index.json" --parts "$parts" --part listing)
+    (
+      set -euo pipefail
+      python3 -I "$here/snapshot_index.py" files --index "$parts/index.json" --parts "$parts" --part base | tr '\n' '\0' |
+        xargs -0 cat | zstd -d -T0 -q | bsdtar -xpf - --no-same-owner -C "$root"
+      zstd -d -T0 -q -c "$overlay_file" | bsdtar -xpf - --no-same-owner -C "$root"
+    ) &
+    pid_base_overlay=$!
+    (
+      set -euo pipefail
+      zstd -d -T0 -q -c "$out_file" | bsdtar -xpf - --no-same-owner -C "$root"
+    ) &
+    pid_out=$!
+    zstd -d -q -c "$listing_file" >"$parts/listing.tsv" &
+    pid_listing=$!
+    wait_all "$pid_base_overlay" "$pid_out" "$pid_listing"
     python3 -I "$here/snapshot_index.py" reconcile --root "$root" --listing "$parts/listing.tsv"
     if [ -f "$root/$out_rel/.siso_fs_state" ]; then
       python3 -I "$here/mtime_rescue.py" --out "$root/$out_rel"
@@ -112,14 +131,21 @@ case "$cmd" in
       printf '%s\t%s\n' "$base_sha" "$count" >"$root/.ardia-ci-base.tsv"
     fi
     IFS=$'\t' read -r base_sha count <"$root/.ardia-ci-base.tsv"
-    python3 -I "$here/snapshot_index.py" list --root "$root" --exclude "$out_rel/siso_" >"$work/listing.tsv"
+    python3 -I "$here/snapshot_index.py" list --root "$root" --exclude "$out_rel/siso_" >"$work/listing.tsv" &
+    pid_list=$!
+    (cd "$root" && { find "$out_rel" \( -type f -o -type l \) ! -name 'siso_*' -print 2>/dev/null || true; }) >"$work/out.list" &
+    pid_out_list=$!
+    wait_all "$pid_list" "$pid_out_list"
     python3 -I "$here/snapshot_index.py" overlay --base "$root/.ardia-ci-base-listing.tsv" --now "$work/listing.tsv" \
       --exclude "$out_rel" >"$work/overlay.list"
-    (cd "$root" && find "$out_rel" \( -type f -o -type l \) ! -name 'siso_*' -print 2>/dev/null) >"$work/out.list" || true
     mkdir -p "$parts/overlay" "$parts/out" "$parts/listing"
-    pack_list "$work/overlay.list" "$parts/overlay/part.tar.zst"
-    pack_list "$work/out.list" "$parts/out/part.tar.zst"
-    zstd -q -19 -T0 -o "$parts/listing/listing.zst" "$work/listing.tsv"
+    pack_list "$work/overlay.list" "$parts/overlay/part.tar.zst" 1 &
+    pid_overlay=$!
+    pack_list "$work/out.list" "$parts/out/part.tar.zst" 1 &
+    pid_out=$!
+    zstd -q -9 -T0 -o "$parts/listing/listing.zst" "$work/listing.tsv" &
+    pid_listing=$!
+    wait_all "$pid_overlay" "$pid_out" "$pid_listing"
     python3 -I "$here/snapshot_index.py" index --prefix "$prefix" --run "$run" --commit "$commit" --complete "$complete" \
       --base-sha "$base_sha" --base-count "$count" --base-new "$new_base" --parts "$parts" >"$parts/index.json"
     python3 -I "$here/snapshot_index.py" sign --index "$parts/index.json"

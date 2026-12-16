@@ -19,6 +19,7 @@
 """
 
 import argparse
+import concurrent.futures
 import hashlib
 import hmac
 import json
@@ -33,18 +34,38 @@ SKIP = {"lost+found"}
 
 
 def listing(root, excludes):
+    if not os.path.isdir(root):
+        return []
+    rules = [(e, e.rstrip("/"), e.rstrip("/") + "/", e.endswith("_")) for e in excludes]
     rows = []
-    for dirpath, dirnames, filenames in os.walk(root):
-        rel_dir = os.path.relpath(dirpath, root)
-        dirnames[:] = sorted(d for d in dirnames if not (rel_dir == "." and d in SKIP))
-        for name in sorted(filenames + [d for d in dirnames if os.path.islink(os.path.join(dirpath, d))]):
-            full = os.path.join(dirpath, name)
-            rel = os.path.relpath(full, root)
-            if any(rel == e or rel.startswith(e.rstrip("/") + "/") or (e.endswith("_") and rel.startswith(e)) for e in excludes):
+    stack = [(str(root), "")]
+    while stack:
+        dirpath, rel_prefix = stack.pop()
+        files = []
+        subdirs = []
+        with os.scandir(dirpath) as entries:
+            for entry in entries:
+                name = entry.name
+                if not rel_prefix and name in SKIP and entry.is_dir():
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    subdirs.append(entry)
+                else:
+                    files.append(entry)
+        files.sort(key=lambda e: e.name)
+        for entry in files:
+            rel = rel_prefix + entry.name
+            if rules and any(rel == e or rel.startswith(ep) or (is_p and rel.startswith(e)) for e, _, ep, is_p in rules):
                 continue
-            st = os.lstat(full)
-            target = os.readlink(full) if stat.S_ISLNK(st.st_mode) else ""
+            st = entry.stat(follow_symlinks=False)
+            target = os.readlink(entry.path) if stat.S_ISLNK(st.st_mode) else ""
             rows.append((rel, oct(stat.S_IFMT(st.st_mode)), oct(st.st_mode & 0o7777), str(st.st_size), str(st.st_mtime_ns), target))
+        subdirs.sort(key=lambda e: e.name, reverse=True)
+        for entry in subdirs:
+            rel = rel_prefix + entry.name
+            if rules and any((ec and (rel == ec or rel.startswith(ep))) or (is_p and rel.startswith(e)) for e, ec, ep, is_p in rules):
+                continue
+            stack.append((entry.path, rel + "/"))
     return rows
 
 
@@ -68,6 +89,67 @@ def sha256(path):
         for chunk in iter(lambda: f.read(1 << 22), b""):
             h.update(chunk)
     return h
+
+
+def sha256_files(paths):
+    h = hashlib.sha256()
+    for path in paths:
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 22), b""):
+                h.update(chunk)
+    return h
+
+
+def reconcile(root, listing_path):
+    root = str(root)
+    want = read(listing_path)
+    have = {row[0]: tuple(row[1:]) for row in listing(root, [])}
+    removed = False
+    for rel in sorted(set(have) - set(want), reverse=True):
+        os.unlink(os.path.join(root, rel))
+        removed = True
+    for dirpath, _, _ in os.walk(root, topdown=False):
+        if dirpath != root:
+            with os.scandir(dirpath) as entries:
+                is_empty = next(entries, None) is None
+            if is_empty:
+                os.rmdir(dirpath)
+                removed = True
+    if removed:
+        have = {row[0]: tuple(row[1:]) for row in listing(root, [])}
+    missing = sorted(set(want) - set(have))
+    differ = sorted(r for r in set(want) & set(have) if want[r] != have[r])
+    if missing or differ:
+        sys.exit(f"snapshot: restored tree differs from the saved one: {len(missing)} missing, {len(differ)} differ "
+                 f"(first: {(missing + differ)[:5]})")
+
+
+def build_index(prefix, run, commit, complete, base_sha, base_count, base_new, parts):
+    if not re.fullmatch(r"engine-(mac|mac-x64|win-arm64)-[A-Za-z0-9._-]+", prefix) or not re.fullmatch(r"[0-9]+(-[0-9]+)+", run):
+        sys.exit("snapshot: bad --prefix or --run")
+    index = {"format": 1, "prefix": prefix, "run": run, "commit": commit, "complete": complete == "true",
+             "base": {"sha256": base_sha, "count": int(base_count),
+                      "keys": [f"{prefix}-base-{base_sha[:16]}-{i}" for i in range(1, int(base_count) + 1)]}}
+    other_paths = {part: part_files(index, parts, part)[0] for part in ("overlay", "out", "listing")}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        part_futures = {part: pool.submit(sha256, path) for part, path in other_paths.items()}
+        for part in ("overlay", "out", "listing"):
+            index[part] = {"sha256": part_futures[part].result().hexdigest(), "key": f"{prefix}-{part}-{run}"}
+    index["base_new"] = base_new == "1"
+    return index
+
+
+def verify_parts(index, parts):
+    base_paths = part_files(index, parts, "base")
+    other_paths = {part: part_files(index, parts, part)[0] for part in ("overlay", "out", "listing")}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        base_future = pool.submit(sha256_files, base_paths)
+        part_futures = {part: pool.submit(sha256, path) for part, path in other_paths.items()}
+        if base_future.result().hexdigest() != index["base"]["sha256"]:
+            sys.exit("snapshot: the base doesn't match its SHA-256")
+        for part in ("overlay", "out", "listing"):
+            if part_futures[part].result().hexdigest() != index[part]["sha256"]:
+                sys.exit(f"snapshot: {part} doesn't match its SHA-256")
 
 
 def part_files(index, parts, part):
@@ -151,29 +233,9 @@ def main():
             if base.get(rel) != row:
                 print(rel)
     elif a.command == "reconcile":
-        want = read(a.listing)
-        have = {row[0]: tuple(row[1:]) for row in listing(a.root, [])}
-        for rel in sorted(set(have) - set(want), reverse=True):
-            os.unlink(os.path.join(a.root, rel))
-        for dirpath, _, _ in os.walk(a.root, topdown=False):
-            if dirpath != a.root and not os.listdir(dirpath):
-                os.rmdir(dirpath)
-        have = {row[0]: tuple(row[1:]) for row in listing(a.root, [])}
-        missing = sorted(set(want) - set(have))
-        differ = sorted(r for r in set(want) & set(have) if want[r] != have[r])
-        if missing or differ:
-            sys.exit(f"snapshot: restored tree differs from the saved one: {len(missing)} missing, {len(differ)} differ "
-                     f"(first: {(missing + differ)[:5]})")
+        reconcile(a.root, a.listing)
     elif a.command == "index":
-        if not re.fullmatch(r"engine-(mac|mac-x64|win-arm64)-[A-Za-z0-9._-]+", a.prefix) or not re.fullmatch(r"[0-9]+(-[0-9]+)+", a.run):
-            sys.exit("snapshot: bad --prefix or --run")
-        index = {"format": 1, "prefix": a.prefix, "run": a.run, "commit": a.commit, "complete": a.complete == "true",
-                 "base": {"sha256": a.base_sha, "count": int(a.base_count),
-                          "keys": [f"{a.prefix}-base-{a.base_sha[:16]}-{i}" for i in range(1, int(a.base_count) + 1)]}}
-        for part in ("overlay", "out", "listing"):
-            (path,) = part_files(index, a.parts, part)
-            index[part] = {"sha256": sha256(path).hexdigest(), "key": f"{a.prefix}-{part}-{a.run}"}
-        index["base_new"] = a.base_new == "1"
+        index = build_index(a.prefix, a.run, a.commit, a.complete, a.base_sha, a.base_count, a.base_new, a.parts)
         print(json.dumps(index, sort_keys=True))
     elif a.command == "keys":
         keys, complete = validate_keys(json.load(open(a.index_file)))
@@ -181,18 +243,7 @@ def main():
             print(f"{name}={key}")
         print(f"complete={'true' if complete else 'false'}")
     elif a.command == "verify":
-        index = json.load(open(a.index))
-        base = hashlib.sha256()
-        for path in part_files(index, a.parts, "base"):
-            with open(path, "rb") as f:
-                for chunk in iter(lambda: f.read(1 << 22), b""):
-                    base.update(chunk)
-        if base.hexdigest() != index["base"]["sha256"]:
-            sys.exit("snapshot: the base doesn't match its SHA-256")
-        for part in ("overlay", "out", "listing"):
-            (path,) = part_files(index, a.parts, part)
-            if sha256(path).hexdigest() != index[part]["sha256"]:
-                sys.exit(f"snapshot: {part} doesn't match its SHA-256")
+        verify_parts(json.load(open(a.index)), a.parts)
     elif a.command == "sign":
         index = json.load(open(a.index))
         index["mac"] = signature(index)

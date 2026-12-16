@@ -1397,6 +1397,46 @@ class FetchTreeFallbackTest(ArtifactStoreTestBase):
         self.assertIn(idx["overlay"]["key"], completed)
         self.assertIn(idx["listing"]["key"], completed)
 
+    def test_parallel_parts_downloads_eight_parts_concurrently(self):
+        self.assertEqual(artifact_store.PARALLEL_PARTS, 8)
+        runs = {200: self.run_record(200)}
+        idx = self.signed_index("200-1", base_count=6)
+        artifacts_by_name = {}
+        for key in idx["base"]["keys"] + [idx["overlay"]["key"], idx["out"]["key"], idx["listing"]["key"]]:
+            artifacts_by_name[key] = [self.artifact_record(key, 200, "2026-12-13T10:00:00Z")]
+
+        barrier = threading.Barrier(8)
+        lock = threading.Lock()
+        state = {"entered": 0, "in_flight": 0, "peak": 0}
+
+        def fake_download(artifact, dest):
+            dest = pathlib.Path(dest)
+            dest.mkdir(parents=True, exist_ok=True)
+            with lock:
+                state["entered"] += 1
+                join_barrier = state["entered"] <= 8
+                state["in_flight"] += 1
+                state["peak"] = max(state["peak"], state["in_flight"])
+            if join_barrier:
+                barrier.wait(timeout=5)
+            try:
+                (dest / "part").write_bytes(artifact["name"].encode())
+            finally:
+                with lock:
+                    state["in_flight"] -= 1
+
+        parts = self.tmp / "parts"
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "t"}):
+            with mock.patch.object(artifact_store, "api", side_effect=self.fake_api(runs, artifacts_by_name)):
+                with mock.patch.object(artifact_store, "download", side_effect=fake_download):
+                    artifact_store.fetch_snapshot_parts(idx, parts, "main")
+
+        self.assertGreaterEqual(state["peak"], 8)
+        for i in range(1, 7):
+            self.assertTrue((parts / f"base-{i}/part").is_file())
+        for folder in ("out", "overlay", "listing"):
+            self.assertTrue((parts / folder / "part").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

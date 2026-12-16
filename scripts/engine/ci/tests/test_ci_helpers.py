@@ -489,6 +489,126 @@ class SnapshotIndexTest(Scratch):
         (self.tmp / "index.json").write_text(json.dumps(index))
         self.assertNotEqual(run(CI / "snapshot_index.py", "keys", self.tmp / "index.json", check=False).returncode, 0)
 
+    def test_scandir_listing_handles_symlinks_symlinked_dirs_lost_and_found_excludes_and_order(self):
+        import snapshot_index
+        root = self.tmp / "scan-root"
+        write(root / "lost+found/ignored.txt", "skip")
+        write(root / "sub/lost+found/kept.txt", "keep")
+        write(root / "dir_target/inside.txt", "inside")
+        write(root / "z_root.txt", "root-file", 0o755)
+        os.symlink("dir_target", root / "a_dir_link")
+        os.symlink("z_root.txt", root / "m_file_link")
+        os.symlink("/nonexistent/target", root / "b_broken_link")
+        write(root / "out/a.o", "obj")
+        write(root / "out/nested/b.o", "nested-obj")
+        write(root / "out2/keep.o", "keep")
+        write(root / "out2/siso_output", "log")
+        write(root / "out2/siso_cache/entry", "cache")
+        rows = snapshot_index.listing(root, ["out", "out2/siso_"])
+        rels = [row[0] for row in rows]
+        self.assertEqual(rels, [
+            "a_dir_link",
+            "b_broken_link",
+            "m_file_link",
+            "z_root.txt",
+            "dir_target/inside.txt",
+            "out2/keep.o",
+            "sub/lost+found/kept.txt",
+        ])
+        by_rel = {row[0]: row for row in rows}
+        self.assertEqual(by_rel["a_dir_link"][1], oct(stat.S_IFLNK))
+        self.assertEqual(by_rel["a_dir_link"][5], "dir_target")
+        self.assertEqual(by_rel["b_broken_link"][1], oct(stat.S_IFLNK))
+        self.assertEqual(by_rel["b_broken_link"][5], "/nonexistent/target")
+        self.assertEqual(by_rel["m_file_link"][5], "z_root.txt")
+        st_root = os.lstat(root / "z_root.txt")
+        self.assertEqual(by_rel["z_root.txt"], (
+            "z_root.txt",
+            oct(stat.S_IFREG),
+            oct(st_root.st_mode & 0o7777),
+            str(st_root.st_size),
+            str(st_root.st_mtime_ns),
+            "",
+        ))
+        self.assertEqual(snapshot_index.listing(self.tmp / "does-not-exist", []), [])
+
+    def test_reconcile_skips_second_scan_when_nothing_removed_and_rescans_on_removals(self):
+        from unittest import mock
+        import snapshot_index
+        root = self.tmp / "rec-root"
+        write(root / "a/f.txt", "hello")
+        listing_file = self.tmp / "listing.tsv"
+        listing_file.write_text(self.listing(root))
+
+        real_listing = snapshot_index.listing
+        with mock.patch.object(snapshot_index, "listing", side_effect=real_listing) as spy:
+            snapshot_index.reconcile(root, listing_file)
+        self.assertEqual(spy.call_count, 1)
+
+        write(root / "a/extra.txt", "extra")
+        with mock.patch.object(snapshot_index, "listing", side_effect=real_listing) as spy:
+            snapshot_index.reconcile(root, listing_file)
+        self.assertEqual(spy.call_count, 2)
+        self.assertFalse((root / "a/extra.txt").exists())
+
+        (root / "empty_parent/empty_child").mkdir(parents=True)
+        with mock.patch.object(snapshot_index, "listing", side_effect=real_listing) as spy:
+            snapshot_index.reconcile(root, listing_file)
+        self.assertEqual(spy.call_count, 2)
+        self.assertFalse((root / "empty_parent").exists())
+
+        os.utime(root / "a/f.txt", ns=(0, 1))
+        with mock.patch.object(snapshot_index, "listing", side_effect=real_listing) as spy:
+            with self.assertRaises(SystemExit) as ctx:
+                snapshot_index.reconcile(root, listing_file)
+        self.assertEqual(spy.call_count, 1)
+        self.assertIn("1 differ", str(ctx.exception))
+
+    def test_parallel_verify_and_index_report_mismatches_in_deterministic_order(self):
+        import snapshot_index
+        parts = self.tmp / "par-parts"
+        payloads = {
+            "base-1/piece": b"base-one",
+            "base-2/piece": b"base-two",
+            "overlay/part.tar.zst": b"overlay-bytes",
+            "out/part.tar.zst": b"out-bytes",
+            "listing/listing.zst": b"listing-bytes",
+        }
+        for rel, data in payloads.items():
+            path = parts / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        base_sha = hashlib.sha256(b"base-onebase-two").hexdigest()
+        index = snapshot_index.build_index("engine-mac-g-x-27", "5-1", "c", "true", base_sha, "2", "1", str(parts))
+        self.assertEqual(index["overlay"]["sha256"], hashlib.sha256(b"overlay-bytes").hexdigest())
+        self.assertEqual(index["out"]["sha256"], hashlib.sha256(b"out-bytes").hexdigest())
+        self.assertEqual(index["listing"]["sha256"], hashlib.sha256(b"listing-bytes").hexdigest())
+        snapshot_index.verify_parts(index, str(parts))
+
+        for rel in ("base-2/piece", "overlay/part.tar.zst", "out/part.tar.zst", "listing/listing.zst"):
+            (parts / rel).write_bytes(b"corrupt")
+        with self.assertRaises(SystemExit) as ctx:
+            snapshot_index.verify_parts(index, str(parts))
+        self.assertEqual(str(ctx.exception), "snapshot: the base doesn't match its SHA-256")
+
+        (parts / "base-2/piece").write_bytes(payloads["base-2/piece"])
+        with self.assertRaises(SystemExit) as ctx:
+            snapshot_index.verify_parts(index, str(parts))
+        self.assertEqual(str(ctx.exception), "snapshot: overlay doesn't match its SHA-256")
+
+        (parts / "overlay/part.tar.zst").write_bytes(payloads["overlay/part.tar.zst"])
+        with self.assertRaises(SystemExit) as ctx:
+            snapshot_index.verify_parts(index, str(parts))
+        self.assertEqual(str(ctx.exception), "snapshot: out doesn't match its SHA-256")
+
+        (parts / "out/part.tar.zst").write_bytes(payloads["out/part.tar.zst"])
+        with self.assertRaises(SystemExit) as ctx:
+            snapshot_index.verify_parts(index, str(parts))
+        self.assertEqual(str(ctx.exception), "snapshot: listing doesn't match its SHA-256")
+
+        (parts / "listing/listing.zst").write_bytes(payloads["listing/listing.zst"])
+        snapshot_index.verify_parts(index, str(parts))
+
 
 @unittest.skipUnless(sys.platform == "darwin" and shutil.which("zstd") and shutil.which("bsdtar"), "macOS with zstd")
 class MacTreeTest(Scratch):
@@ -531,6 +651,42 @@ class MacTreeTest(Scratch):
         bad = self.mac_tree("unpack", "--root", self.tmp / "restored2", "--parts", self.tmp / "p2", check=False)
         self.assertNotEqual(bad.returncode, 0)
         self.assertFalse((self.tmp / "restored2/chromium_git").exists())
+
+    def test_parallel_pack_and_unpack_handle_missing_out_symlinked_dirs_and_corrupt_stream(self):
+        root = self.tmp / "par-root"
+        src = root / "chromium_git/chromium/src"
+        write(src / "base/a.cc", "a", 0o755)
+        write(src / "dir_real/x.h", "x")
+        os.symlink("dir_real", src / "dir_link")
+        self.mac_tree("pack", "--root", root, "--parts", self.tmp / "no-out", "--prefix", "engine-mac-g-x-27", "--run", "1-1",
+                      "--commit", "c", "--base")
+        restored_no_out = self.tmp / "restored-no-out"
+        self.mac_tree("unpack", "--root", restored_no_out, "--parts", self.tmp / "no-out")
+        listing = lambda r, *e: run(CI / "snapshot_index.py", "list", "--root", r, *sum((["--exclude", x] for x in e), [])).stdout
+        self.assertEqual(listing(root), listing(restored_no_out))
+        self.assertTrue((restored_no_out / "chromium_git/chromium/src/dir_link").is_symlink())
+        self.assertFalse((restored_no_out / "chromium_git/chromium/src/out").exists())
+
+        for i in range(10):
+            write(src / f"sub-{i}/f.cc", f"src-{i}")
+            write(src / f"out/Release_GN_arm64/obj-{i}/f.o", f"obj-{i}")
+        write(src / "out/Release_GN_arm64/siso_output", "ignored")
+        self.mac_tree("pack", "--root", root, "--parts", self.tmp / "with-out", "--prefix", "engine-mac-g-x-27", "--run", "2-1",
+                      "--commit", "d", "--complete")
+        shutil.copytree(self.tmp / "no-out/base-1", self.tmp / "with-out/base-1")
+        restored_with_out = self.tmp / "restored-with-out"
+        self.mac_tree("unpack", "--root", restored_with_out, "--parts", self.tmp / "with-out")
+        self.assertEqual(listing(root, "chromium_git/chromium/src/out/Release_GN_arm64/siso_"), listing(restored_with_out))
+
+        bad_parts = self.tmp / "bad-stream"
+        shutil.copytree(self.tmp / "with-out", bad_parts)
+        (bad_parts / "out/part.tar.zst").write_bytes(b"not-a-zstd-stream")
+        index = json.loads((bad_parts / "index.json").read_text())
+        index["out"]["sha256"] = hashlib.sha256(b"not-a-zstd-stream").hexdigest()
+        (bad_parts / "index.json").write_text(json.dumps(index))
+        run(CI / "snapshot_index.py", "sign", "--index", bad_parts / "index.json", env={"TRIPWIRE_KEY": KEY})
+        failed = self.mac_tree("unpack", "--root", self.tmp / "restored-bad", "--parts", bad_parts, check=False)
+        self.assertNotEqual(failed.returncode, 0)
 
 
 class UnpackArtifactTest(Scratch):
