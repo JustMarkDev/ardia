@@ -90,7 +90,7 @@
     "crates/ardia-app/src/symbols.rs": 704,
     "crates/ardia-app/src/sync_engine/recovery_kit.rs": 688,
     "crates/ardia-app/src/sync_engine/ui_bridge.rs": 677,
-    "crates/ardia-app/src/synthetic_input.rs": 1084,
+    "crates/ardia-app/src/synthetic_input.rs": 1024,
     "crates/ardia-app/src/system_setup.rs": 716,
     "crates/ardia-app/src/tab_lifecycle.rs": 2010,
     "crates/ardia-app/src/tab_pictures.rs": 620,

@@ -136,6 +136,7 @@ mod sidebar_hover_trail;
 mod sidebar_lanes;
 mod sidebar_link_drop;
 mod sidebar_mouse_buttons;
+mod sidebar_outer_edge_dwell;
 mod sidebar_page_focus;
 mod sidebar_peek_holds;
 mod sidebar_peek_speed;

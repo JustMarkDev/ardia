@@ -221,6 +221,7 @@ pub enum Msg {
     TileLetters(Option<TabId>),
     HoverTab(Option<TabId>),
     EdgeHover(bool),
+    EdgeLeftOuterEdge,
     PaneHover(Option<TabId>),
     PeekHover(bool),
     SidebarWidth(f32),

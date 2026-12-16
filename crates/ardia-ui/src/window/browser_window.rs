@@ -1809,6 +1809,7 @@ impl BrowserWindowView {
             }
             Msg::Rename(target) => self.start_rename(target, window, cx),
             Msg::EdgeHover(hovered) => self.sidebar_edge_strip(hovered, window, cx),
+            Msg::EdgeLeftOuterEdge => self.sidebar_edge_left_outer_edge(window, cx),
             Msg::PaneHover(pane) => {
                 if self.pane_hover != pane {
                     self.pane_hover = pane;
