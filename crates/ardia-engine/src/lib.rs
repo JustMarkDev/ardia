@@ -349,6 +349,10 @@ pub trait BrowserEngine {
         self.global(GlobalCommand::SetPictureInPictureClosePausesVideo { pauses })
     }
 
+    fn set_pip_glass(&self, glass: bool) -> EngineResult<()> {
+        self.global(GlobalCommand::SetPictureInPictureGlass { glass })
+    }
+
     fn set_video_upscaling(&self, enabled: bool) -> EngineResult<()> {
         self.global(GlobalCommand::SetVideoUpscaling { enabled })
     }

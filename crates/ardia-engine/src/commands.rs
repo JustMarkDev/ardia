@@ -290,6 +290,9 @@ pub enum GlobalCommand {
     SetPictureInPictureClosePausesVideo {
         pauses: bool,
     },
+    SetPictureInPictureGlass {
+        glass: bool,
+    },
     SetVideoUpscaling {
         enabled: bool,
     },

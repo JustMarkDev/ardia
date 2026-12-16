@@ -81,6 +81,8 @@ extern bool g_ardia_auto_picture_in_picture_off;
 
 extern bool g_ardia_pip_close_pauses_video;
 
+extern bool g_ardia_pip_glass;
+
 extern bool g_ardia_widevine_without_cdm;
 
 extern bool (*g_ardia_safe_storage_key_may_be_created)();

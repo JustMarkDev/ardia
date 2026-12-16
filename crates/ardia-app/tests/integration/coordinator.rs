@@ -1765,6 +1765,27 @@ fn favicons_downloads_media_titles_history_and_settings_propagation() {
     assert_eq!(pip_calls(), vec![false, true]);
     h.patch_settings(SettingsPatch::new().set("pipClosePausesVideo", false));
     assert_eq!(pip_calls(), vec![false, true, false]);
+
+    let glass_calls = || {
+        h.calls()
+            .iter()
+            .filter_map(|c| match c {
+                MockCall::Global(GlobalCommand::SetPictureInPictureGlass { glass }) => Some(*glass),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    if cfg!(target_os = "macos") {
+        assert_eq!(glass_calls(), vec![true]);
+        h.patch_settings(SettingsPatch::new().set("interfaceStyle", "classic"));
+        assert_eq!(glass_calls(), vec![true, false]);
+        h.patch_settings(SettingsPatch::new().set("showTabHoverMenu", true));
+        assert_eq!(glass_calls(), vec![true, false]);
+        h.patch_settings(SettingsPatch::new().set("interfaceStyle", "glass"));
+        assert_eq!(glass_calls(), vec![true, false, true]);
+    } else {
+        assert!(glass_calls().is_empty());
+    }
 }
 
 #[test]

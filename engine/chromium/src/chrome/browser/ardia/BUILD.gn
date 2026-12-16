@@ -107,6 +107,7 @@ ardia_sources = [
   "ac_zoom.cc",
   "pip/ac_pip_controls.cc",
   "pip/ac_pip_controls.h",
+  "pip/ac_pip_glass_layout.h",
   "pip/ac_pip_mac.h",
   "pip/ac_pip_window.cc",
   "pip/ac_pip_window.h",
@@ -118,6 +119,10 @@ if (is_mac) {
     "ac_external_apps.h",
     "ac_external_apps.mm",
     "ac_reauth.cc",
+    "pip/ac_pip_glass_controls_mac.h",
+    "pip/ac_pip_glass_controls_mac.mm",
+    "pip/ac_pip_glass_mac.h",
+    "pip/ac_pip_glass_mac.mm",
     "pip/ac_pip_mac.mm",
   ]
 }

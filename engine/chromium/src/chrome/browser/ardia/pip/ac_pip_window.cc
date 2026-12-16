@@ -9,6 +9,7 @@
 
 #include "base/functional/bind.h"
 #include "chrome/browser/ardia/pip/ac_pip_controls.h"
+#include "chrome/browser/ardia/pip/ac_pip_glass_layout.h"
 #include "chrome/browser/ardia/pip/ac_pip_mac.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_widget_fade_animator.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
@@ -29,6 +30,11 @@
 #include "ui/views/background.h"
 #include "ui/views/controls/image_view.h"
 #include "ui/views/controls/label.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/ardia/pip/ac_pip_glass_mac.h"
+#include "ui/gfx/geometry/rect_conversions.h"
+#endif
 
 bool g_ardia_pip_close_pauses_video = false;
 
@@ -53,6 +59,18 @@ T* ReplaceView(raw_ptr<U>& view, std::unique_ptr<T> replacement) {
   parent->RemoveChildViewT(old_view);
   return parent->AddChildViewAt(std::move(replacement), index);
 }
+
+#if BUILDFLAG(IS_MAC)
+void LeaveDrawingToGlass(views::View* view) {
+  view->SetPaintToLayer();
+  view->layer()->SetFillsBoundsOpaquely(false);
+  view->layer()->SetOpacity(0);
+}
+
+gfx::Rect ToRect(const ardia_pip_glass::Box& box) {
+  return gfx::ToEnclosingRect(gfx::RectF(box.x, box.y, box.width, box.height));
+}
+#endif
 
 }
 
@@ -102,9 +120,12 @@ void ArdiaVideoOverlayWindow::SetUpViews() {
       std::make_unique<ArdiaCloseButton>(base::BindRepeating(
           &ArdiaVideoOverlayWindow::OnCloseButtonPressed,
           base::Unretained(this))));
-  auto play_pause = std::make_unique<ArdiaPlaybackButton>(
-      base::BindRepeating(&VideoOverlayWindowViews::TogglePlayPause,
-                          base::Unretained(this)));
+  auto play_pause = std::make_unique<ArdiaPlaybackButton>(base::BindRepeating(
+      [](ArdiaVideoOverlayWindow* window) {
+        window->TogglePlayPause();
+        window->PushGlassState();
+      },
+      base::Unretained(this)));
   play_pause->SetSize({kCenterButtonSize, kCenterButtonSize});
   play_pause_controls_view_ =
       ReplaceView(play_pause_controls_view_, std::move(play_pause));
@@ -117,6 +138,21 @@ void ArdiaVideoOverlayWindow::SetUpViews() {
           base::Unretained(this))),
       playback_controls_container_view_->GetIndexOf(progress_view_).value() +
           1);
+  ac_progress_bar_->SetChangedCallback(base::BindRepeating(
+      &ArdiaVideoOverlayWindow::PushGlassState, base::Unretained(this)));
+
+#if BUILDFLAG(IS_MAC)
+  controls_scrim_view_->SetBackground(nullptr);
+  for (views::View* control :
+       {static_cast<views::View*>(back_to_tab_button_.get()),
+        static_cast<views::View*>(close_controls_view_.get()),
+        static_cast<views::View*>(play_pause_controls_view_.get()),
+        static_cast<views::View*>(replay_10_seconds_button_.get()),
+        static_cast<views::View*>(forward_10_seconds_button_.get()),
+        static_cast<views::View*>(ac_progress_bar_.get())}) {
+    LeaveDrawingToGlass(control);
+  }
+#endif
 }
 
 void ArdiaVideoOverlayWindow::OnUpdateControlsBounds() {
@@ -133,14 +169,37 @@ void ArdiaVideoOverlayWindow::OnUpdateControlsBounds() {
                           std::max(0, size.width() - 2 * kOriginX), kButton});
 
   minimize_button_->SetVisible(false);
+#if BUILDFLAG(IS_MAC)
+  const ardia_pip_glass::Layout layout = ardia_pip_glass::LayoutFor(
+      size.width(), size.height(), is_live_,
+      position_.duration().is_max() ? 0 : position_.duration().InSecondsF());
+  origin_->SetVisible(false);
+  close_controls_view_->SetBoundsRect(ToRect(layout.close));
+  back_to_tab_button_->SetBoundsRect(ToRect(layout.back_to_tab));
+#else
   static_cast<ArdiaBackToTabButton*>(back_to_tab_button_.get())
       ->Place(size);
   static_cast<ArdiaCloseButton*>(close_controls_view_.get())->Place(size);
+#endif
 
   if (vc_controls_container_view_->GetVisible()) {
+    PushGlassState();
     return;
   }
 
+#if BUILDFLAG(IS_MAC)
+  play_pause_controls_view_->SetBoundsRect(ToRect(layout.play_pause));
+  replay_10_seconds_button_->SetBoundsRect(ToRect(layout.replay));
+  forward_10_seconds_button_->SetBoundsRect(ToRect(layout.forward));
+  if (!layout.shows_skip) {
+    replay_10_seconds_button_->SetVisible(false);
+    forward_10_seconds_button_->SetVisible(false);
+  }
+  ac_progress_bar_->SetBoundsRect(ToRect(layout.timeline));
+  ac_progress_bar_->SetTrack(layout.track.x - layout.timeline.x,
+                             layout.track.right() - layout.timeline.x);
+  ac_progress_bar_->SetVisible(layout.shows_timeline);
+#else
   const gfx::Point center(size.width() / 2, (size.height() + 1) / 2);
   play_pause_controls_view_->SetPosition(
       {center.x() - kCenterButtonSize / 2, center.y() - kCenterButtonSize / 2});
@@ -152,6 +211,7 @@ void ArdiaVideoOverlayWindow::OnUpdateControlsBounds() {
        center.y() - kSeekButtonSize / 2});
   ac_progress_bar_->Place(size);
   ac_progress_bar_->SetVisible(!is_live_);
+#endif
   progress_view_->SetVisible(false);
   timestamp_->SetVisible(false);
   live_status_->SetVisible(false);
@@ -161,6 +221,7 @@ void ArdiaVideoOverlayWindow::OnUpdateControlsBounds() {
   }
   previous_track_controls_view_->SetVisible(false);
   next_track_controls_view_->SetVisible(false);
+  PushGlassState();
 }
 
 void ArdiaVideoOverlayWindow::UpdateControlsVisibility(
@@ -192,6 +253,12 @@ void ArdiaVideoOverlayWindow::UpdateControlsVisibility(
         fade_animation_->type());
     fade_animation_->Start();
   }
+#if BUILDFLAG(IS_MAC)
+  ac_controls_shown_ =
+      !IsOverlayViewShown() && force_controls_visible_.value_or(is_visible);
+  ac_controls_animate_ = should_animate;
+  PushGlassState();
+#endif
 }
 
 gfx::Rect ArdiaVideoOverlayWindow::GetProgressViewBounds() {
@@ -201,8 +268,62 @@ gfx::Rect ArdiaVideoOverlayWindow::GetProgressViewBounds() {
 
 void ArdiaVideoOverlayWindow::SetMediaPosition(
     const media_session::MediaPosition& position) {
+  [[maybe_unused]] const base::TimeDelta duration = position_.duration();
   VideoOverlayWindowViews::SetMediaPosition(position);
   ac_progress_bar_->SetMediaPosition(position);
+#if BUILDFLAG(IS_MAC)
+  if (position.duration() != duration) {
+    OnUpdateControlsBounds();
+  }
+#endif
+  PushGlassState();
+}
+
+void ArdiaVideoOverlayWindow::SetPlaybackState(PlaybackState playback_state) {
+  VideoOverlayWindowViews::SetPlaybackState(playback_state);
+  PushGlassState();
+}
+
+void ArdiaVideoOverlayWindow::PushGlassState() {
+#if BUILDFLAG(IS_MAC)
+  if (!ac_progress_bar_) {
+    return;
+  }
+  if (!ac_glass_) {
+    ac_glass_ = ArdiaPipGlass::Create(GetNativeWindow());
+    if (!ac_glass_) {
+      return;
+    }
+  }
+  const gfx::Size size = GetBounds().size();
+  ArdiaPipGlassState state;
+  state.width = size.width();
+  state.height = size.height();
+  state.shown = ac_controls_shown_;
+  state.animate = ac_controls_animate_;
+  state.centre_controls = !vc_controls_container_view_->GetVisible() &&
+                          playback_controls_container_view_->GetVisible();
+  state.play_pause = play_pause_controls_view_->GetVisible();
+  state.replay = replay_10_seconds_button_->GetVisible();
+  state.forward = forward_10_seconds_button_->GetVisible();
+  state.timeline = ac_progress_bar_->GetVisible();
+  state.live = is_live_;
+  const PlaybackState playback =
+      static_cast<ArdiaPlaybackButton*>(play_pause_controls_view_.get())
+          ->playback_state();
+  state.playback = playback == kPlaying ? ArdiaPipGlassState::Playback::kPlaying
+                   : playback == kEndOfVideo
+                       ? ArdiaPipGlassState::Playback::kEnded
+                       : ArdiaPipGlassState::Playback::kPaused;
+  const base::TimeDelta duration = position_.duration();
+  if (duration.is_positive() && !duration.is_max()) {
+    state.duration = duration.InSecondsF();
+    state.position = position_.GetPosition().InSecondsF();
+    state.rate = position_.playback_rate();
+  }
+  state.scrub_fraction = ac_progress_bar_->drag_fraction();
+  ac_glass_->Update(state);
+#endif
 }
 
 gfx::Rect ArdiaVideoOverlayWindow::GetWorkAreaForWindow() const {

@@ -7,6 +7,8 @@
 using namespace ardia_pip;
 
 @implementation ArdiaPiPHandle {
+  NSVisualEffectView *_blur;
+  NSView *_tint;
   NSImageView *_chevron;
   NSTrackingArea *_tracking;
 }
@@ -31,9 +33,19 @@ using namespace ardia_pip;
 - (instancetype)initWithFrame:(NSRect)frame {
   if ((self = [super initWithFrame:frame])) {
     self.wantsLayer = YES;
+    _blur = [[NSVisualEffectView alloc] initWithFrame:self.bounds];
+    _blur.material = NSVisualEffectMaterialHUDWindow;
+    _blur.blendingMode = NSVisualEffectBlendingModeWithinWindow;
+    _blur.state = NSVisualEffectStateActive;
+    _blur.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [self addSubview:_blur];
+    _tint = [[NSView alloc] initWithFrame:self.bounds];
+    _tint.wantsLayer = YES;
+    _tint.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [self addSubview:_tint];
     _chevron = [[NSImageView alloc] init];
     _chevron.contentTintColor = [NSColor colorWithWhite:1 alpha:0.95];
-    _chevron.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:15 weight:NSFontWeightSemibold];
+    _chevron.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:17 weight:NSFontWeightSemibold];
     [self addSubview:_chevron];
     self.toolTip = @"Show Picture in Picture";
     [self setHovered:NO];
@@ -50,12 +62,12 @@ using namespace ardia_pip;
 
 - (void)setHovered:(BOOL)hovered {
   _hovered = hovered;
-  self.layer.backgroundColor = [NSColor colorWithWhite:0 alpha:hovered ? 0.7 : 0.5].CGColor;
+  _tint.layer.backgroundColor = [NSColor colorWithWhite:hovered ? 1 : 0 alpha:hovered ? 0.08 : 0.2].CGColor;
 }
 
 - (void)layout {
   [super layout];
-  NSSize size = NSMakeSize(16, 28);
+  NSSize size = NSMakeSize(18, 32);
   NSRect target = NSMakeRect(floor((NSWidth(self.bounds) - size.width) / 2),
                              floor((NSHeight(self.bounds) - size.height) / 2),
                              size.width, size.height);
