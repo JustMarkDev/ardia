@@ -9,10 +9,11 @@ use gpui::{
 use super::{PeopleLayer, actions, sheet_frame};
 use crate::i18n::tf;
 use crate::look::Palette;
+use crate::primitives::controls::text_field;
+use crate::primitives::sheets::dialog_title;
 use crate::primitives::text_editing::Substitutions;
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput, focus_input};
 use crate::primitives::tokens::{line_height, type_size};
-use crate::profiles::create;
 use crate::scale::px;
 
 pub(super) struct FilterSheet {
@@ -112,14 +113,15 @@ impl PeopleLayer {
                     .flex()
                     .flex_col()
                     .gap(px(space::L))
-                    .child(create::title_block(
+                    .child(dialog_title(
                         "Custom Filter",
                         Some(
-                            "Shows pull requests that match draft:, org:, user:, repo: and author:, as in GitHub's search. Put - in front to leave matches out.",
+                            "Shows pull requests that match draft:, org:, user:, repo: and author:, as in GitHub's search. Put - in front to leave matches out.".into(),
                         ),
+                        None,
                         p,
                     ))
-                    .child(create::field(&sheet.input, p))
+                    .child(text_field(&sheet.input, p, false))
                     .children(problem)
                     .into_any_element(),
                 actions(
