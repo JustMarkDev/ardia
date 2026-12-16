@@ -65,6 +65,31 @@ static void CheckLittleLinkWindow() {
          "only the active Space gets the preview");
   Expect(preview.level == NSNormalWindowLevel && !ardia_pip::PreventsActivation(preview), "normal stacking and click activation remain");
   Expect(![main _isNonactivatingPanel], "the main browser window is unchanged");
+  Class chrome = NSClassFromString(@"NativeWidgetMacNSWindow");
+  auto popout = ^NSWindow *{
+    NSWindow *window = [[chrome alloc] initWithContentRect:NSMakeRect(0, 0, 380, 630)
+                                                styleMask:NSWindowStyleMaskTitled
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    window.releasedWhenClosed = NO;
+    window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
+    return window;
+  };
+  NSWindow *ordinary = popout();
+  Expect(![ordinary _isNonactivatingPanel], "unrelated app windows retain their normal behavior");
+  ardia_host::ChromeAppWindowFrom(preview);
+  NSWindow *unlock = popout();
+  Expect([unlock _isNonactivatingPanel] && (unlock.collectionBehavior & NSWindowCollectionBehaviorFullScreenAuxiliary) &&
+             (unlock.collectionBehavior & NSWindowCollectionBehaviorMoveToActiveSpace) &&
+             !(unlock.collectionBehavior & (NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorCanJoinAllSpaces)),
+         "a browser popup follows the link preview on the active Space");
+  Expect(unlock.level == NSNormalWindowLevel && !ardia_pip::PreventsActivation(unlock), "the popup can take keyboard focus");
+  NSWindow *next = popout();
+  Expect(![next _isNonactivatingPanel] && (next.collectionBehavior & NSWindowCollectionBehaviorFullScreenPrimary),
+         "the next window does not inherit the popup behavior");
+  [next close];
+  [unlock close];
+  [ordinary close];
   main.fullScreenElsewhere = NO;
   [preview close];
   [main close];
@@ -77,6 +102,7 @@ static void FakeChromeClasses() {
   class_addMethod(object_getClass(core), @selector(isChromeFramelessWindow:), (IMP)ChromeFramelessWindow, "B@:@");
   objc_registerClassPair(core);
   objc_registerClassPair(objc_allocateClassPair(NSView.class, "RenderWidgetHostViewCocoa", 0));
+  objc_registerClassPair(objc_allocateClassPair(NSWindow.class, "NativeWidgetMacNSWindow", 0));
   objc_registerClassPair(objc_allocateClassPair(NSWindow.class, "NativeWidgetMacFramelessNSWindow", 0));
 }
 

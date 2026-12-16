@@ -12,7 +12,7 @@ use gpui::{
     ParentElement, Render, SharedString, Styled, Subscription, Window, deferred, div, prelude::*,
 };
 
-use crate::content::toolbar::is_new_tab_page;
+use crate::content::toolbar::{FIELD_MIN_WIDTH, LittleExtensions, is_new_tab_page};
 use crate::content::web_slot::{PageSlots, SlotCorners, web_slot};
 use crate::host::{HostCommand, UiHost};
 use crate::keybindings::{Dismiss, RunCommand, RunReservedCommand};
@@ -103,6 +103,7 @@ pub struct LittleArdiaWindowView {
     focus: FocusHandle,
     rename: Entity<TextInput>,
     pub(crate) natives: NativeViews,
+    popup_natives: NativeViews,
     pub(crate) backdrop: BackdropDriver,
     removed: bool,
     page_focus_parked: bool,
@@ -183,7 +184,8 @@ impl LittleArdiaWindowView {
             host.host_signal(),
             crate::host_data::HostTopics::PAGE
                 | crate::host_data::HostTopics::SITE
-                | crate::host_data::HostTopics::MENU_CLOSED,
+                | crate::host_data::HostTopics::MENU_CLOSED
+                | crate::host_data::HostTopics::EXTENSIONS,
             window,
             cx,
             Self::on_host_data,
@@ -210,6 +212,7 @@ impl LittleArdiaWindowView {
             focus,
             rename,
             natives: NativeViews::default(),
+            popup_natives: NativeViews::default(),
             backdrop: BackdropDriver::default(),
             removed: false,
             page_focus_parked: false,
@@ -374,6 +377,7 @@ impl LittleArdiaWindowView {
         crate::omnibox::motion::forget_window(self.window_id.as_str());
         crate::sidebar::strip_drag::note_window_floating(&self.window_id, false);
         self.natives.release_all(self.gpui_window, cx);
+        self.popup_natives.release_all(self.gpui_window, cx);
         self.host.unregister_gpui_window(self.window_id.clone());
     }
 
@@ -711,11 +715,24 @@ impl LittleArdiaWindowView {
                 | PaneOverlayMsg::ShowFullHistory),
             ) => self.history(msg, cx),
             Msg::CloseOverlays => {
-                if self.history_menu.close_history() || self.menu.take().is_some() {
+                if self.history_menu.close_history()
+                    || self.menu.take().is_some()
+                    || self.close_extension_popup()
+                {
                     cx.notify();
                 } else {
                     self.close_panel(window, cx);
                 }
+            }
+            Msg::AskRemoveExtension(extension) => {
+                crate::popovers::extension_menus::ask_remove_extension(
+                    &self.host,
+                    &self.window_id,
+                    &self.emit,
+                    &extension,
+                    window,
+                    cx,
+                );
             }
             Msg::Menu(menu) => {
                 self.menu = menu;
@@ -1078,7 +1095,9 @@ impl LittleArdiaWindowView {
             self.on_page_swipes(window, cx);
             self.redraw_for_replace_note(cx);
         }
-        if topics.contains(crate::host_data::HostTopics::SITE) {
+        if topics.intersects(
+            crate::host_data::HostTopics::SITE | crate::host_data::HostTopics::EXTENSIONS,
+        ) {
             cx.notify();
         }
     }
@@ -1187,13 +1206,23 @@ impl LittleArdiaWindowView {
             .is_none_or(|tab| tab.url.is_empty())
     }
 
+    fn close_extension_popup(&self) -> bool {
+        if self.host.extension_popup(&self.window_id).is_none() {
+            return false;
+        }
+        self.host
+            .extension_command(crate::host::ExtensionCommand::ClosePopup(
+                self.window_id.clone(),
+            ));
+        true
+    }
+
     fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
         if self.history_menu.close_history() {
             cx.notify();
         } else if self.panel.is_open() {
             self.dismiss_open_panel(window, cx);
-        } else if self.menu.is_some() {
-            self.menu = None;
+        } else if self.menu.take().is_some() || self.close_extension_popup() {
             cx.notify();
         } else if self
             .state
@@ -1556,7 +1585,15 @@ impl LittleArdiaWindowView {
             nav_center(chrome.layout.window_frame, 1.0),
         );
         let panel_open = self.panel.is_open();
-        let catcher_shown = panel_open || history_menu.is_some();
+        let popup = self.host.extension_popup(&self.window_id);
+        let body = crate::popovers::extensions::popup_body(
+            &mut self.popup_natives,
+            popup.as_ref(),
+            p.card,
+            window,
+            cx,
+        );
+        let catcher_shown = panel_open || history_menu.is_some() || popup.is_some();
         let panel_layer = crate::omnibox::motion::panel_layer(&chrome, &self.panel, window, cx);
         let menu = self.menu.clone();
         let page_full = self.state.fullscreen_tab(self.window_id.as_str()).is_some();
@@ -1662,6 +1699,11 @@ impl LittleArdiaWindowView {
                     .with_priority(1),
                 )
             })
+            .when_some(popup, |this, popup| {
+                let card =
+                    crate::popovers::extensions::extension_popup(&chrome, &popup, width, body);
+                this.child(deferred(card).with_priority(2))
+            })
             .when_some(toast_layer, |this, toasts| {
                 this.child(deferred(toasts).with_priority(2))
             })
@@ -1756,16 +1798,23 @@ fn bar_profile(c: &Chrome) -> Option<Arc<ardia_state::profiles::Profile>> {
         .flatten()
 }
 
-fn field_right(c: &Chrome) -> f32 {
+fn field_trailing(c: &Chrome) -> (f32, Option<LittleExtensions>) {
     let count = BAR_BUTTONS + usize::from(bar_profile(c).is_some());
-    SMALL_INSET + buttons_width(count) + SMALL_FIELD_GAP
+    let right = SMALL_INSET + buttons_width(count) + SMALL_FIELD_GAP;
+    let available = c.layout.width - field_left(c.layout.window_frame) - right - SMALL_BAR_GAP;
+    let room = (available - FIELD_MIN_WIDTH).max(available.min(SMALL_BAR_BUTTON));
+    let extensions = LittleExtensions::new(c, room);
+    let extra = extensions
+        .as_ref()
+        .map_or(0., |row| row.width() + SMALL_BAR_GAP);
+    (right + extra, extensions)
 }
 
 pub fn field_anchor(c: &Chrome) -> crate::omnibox::frame::UrlAnchor {
     crate::omnibox::frame::UrlAnchor {
         left: field_left(c.layout.window_frame),
         top: (LITTLE_ARDIA_BAR_HEIGHT - SMALL_FIELD_HEIGHT) / 2.0,
-        width: (c.layout.width - field_left(c.layout.window_frame) - field_right(c)).max(0.0),
+        width: (c.layout.width - field_left(c.layout.window_frame) - field_trailing(c).0).max(0.0),
     }
 }
 
@@ -1806,7 +1855,7 @@ fn little_bar(
         },
     ];
     let profile = bar_profile(c);
-    let field_right = field_right(c);
+    let (field_right, extensions) = field_trailing(c);
     div()
         .id("little-ardia-bar")
         .debug_selector(|| "little-ardia-bar".into())
@@ -1855,6 +1904,8 @@ fn little_bar(
                 .top(px(button_top))
                 .flex()
                 .gap(px(SMALL_BAR_GAP))
+                .items_center()
+                .children(extensions.zip(tab).map(|(row, tab)| row.render(c, tab)))
                 .children(buttons.into_iter().map(|button| small_button(c, button)))
                 .when_some(profile, |this, profile| {
                     let emit = c.emit.clone();

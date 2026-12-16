@@ -109,6 +109,26 @@ pub fn fitted_height(height: f32, top: f32, window_height: f32) -> f32 {
         .max(POPUP_MIN.1)
 }
 
+pub(crate) fn popup_body(
+    natives: &mut crate::window::native_views::NativeViews,
+    popup: Option<&ExtensionPopupView>,
+    background: Hsla,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) -> Option<AnyElement> {
+    let slot = ardia_state::TabId::new("extension-popup");
+    let handle = popup.and_then(|popup| popup.view);
+
+    natives
+        .attach(&slot, false, handle, background, window, cx)
+        .map(|view| {
+            view.set_background(background, cx);
+            view.set_round_visible_clip(true);
+            natives.round(&slot, false, popup_corners(), window, cx);
+            div().size_full().child(view).into_any_element()
+        })
+}
+
 pub fn extension_popup(
     c: &Chrome,
     popup: &ExtensionPopupView,
@@ -116,6 +136,11 @@ pub fn extension_popup(
     body: Option<AnyElement>,
 ) -> AnyElement {
     let (width, height) = popup_size(popup);
+    let width = if c.window.kind == ardia_state::windows::WindowKind::LittleArdia {
+        width.min((window_width - 2.0 * POPUP_EDGE).max(POPUP_MIN.0))
+    } else {
+        width
+    };
     let anchor = anchor_of(&c.window.id, &popup.extension_id)
         .map(|bounds| {
             (
