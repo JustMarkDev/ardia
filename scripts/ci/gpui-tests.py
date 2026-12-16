@@ -77,17 +77,19 @@ WINDOWS_RACE_LAB_THREADS = 2
 LIBTEST_CHUNK_TESTS = 4
 LIBTEST_RACE_CHUNK_TESTS = 1
 LIBTEST_SINGLETON_WEIGHTS = (
-    ("race_lab::control_writes::", 40),
-    ("race_lab::", 20),
+    ("race_lab::control_writes::class6_a_reply_only_writes_while_its_request_is_still_the_latest", 900),
+    ("adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced", 500),
+    ("race_lab::control_writes::", 120),
+    ("race_lab::", 40),
     ("adopt::tests::", 20),
-    ("shutdown_exit::", 12),
+    ("shutdown_exit::", 20),
 )
 WINDOWS_HARNESS_WEIGHTS = {
-    ("gpui_platform", "attached_windows"): 600,
+    ("gpui_platform", "attached_windows"): 720,
     ("ardia-app", "refusal_dialog_attached"): 120,
     ("ardia-app-host", "fake_engine"): 120,
 }
-WINDOWS_CHECKS_WEIGHT = 750
+WINDOWS_CHECKS_WEIGHT = 360
 LIBTEST_SECRET_SERVICE_WEIGHT = 8
 LIBTEST_CHUNK_CHARS = 12000
 LIBTEST_SLOW_SECONDS = 60
