@@ -1829,13 +1829,16 @@ fn prewarm_ui_fonts(cx: &App) {
         .spawn(async move {
             let tabular = gpui::FontFeatures(Arc::new(vec![("tnum".into(), 1)]));
             let weights = [
+                gpui::FontWeight::EXTRA_LIGHT,
+                gpui::FontWeight::LIGHT,
                 gpui::FontWeight::NORMAL,
                 gpui::FontWeight::MEDIUM,
                 gpui::FontWeight::SEMIBOLD,
                 gpui::FontWeight::BOLD,
             ];
             let plain = gpui::font(ardia_ui::look::ui_font());
-            let fonts: Vec<gpui::Font> = [tabular, plain.features.clone()]
+            let mono = gpui::font(ardia_ui::look::mono_font());
+            let mut fonts: Vec<gpui::Font> = [tabular, plain.features.clone()]
                 .into_iter()
                 .flat_map(|features| {
                     let plain = plain.clone();
@@ -1846,7 +1849,23 @@ fn prewarm_ui_fonts(cx: &App) {
                     })
                 })
                 .collect();
+            fonts.push(mono);
             text.prewarm_fonts(&fonts);
+            let wordmark = gpui::Font {
+                weight: gpui::FontWeight::EXTRA_LIGHT,
+                ..plain.clone()
+            };
+            let tagline = gpui::Font {
+                weight: gpui::FontWeight::LIGHT,
+                ..plain.clone()
+            };
+            let button = gpui::Font {
+                weight: gpui::FontWeight::MEDIUM,
+                ..plain
+            };
+            let _ = text.layout_width(text.resolve_font(&wordmark), gpui::px(64.), 'A');
+            let _ = text.layout_width(text.resolve_font(&tagline), gpui::px(17.), 'Y');
+            let _ = text.layout_width(text.resolve_font(&button), gpui::px(13.), 'S');
         })
         .detach();
 }
