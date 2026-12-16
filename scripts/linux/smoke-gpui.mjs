@@ -1088,8 +1088,70 @@ async function waitUntil(test, timeoutMs, what, exited) {
 
 export const NEW_TAB_KEYS = ["-s", "1000", "-M", "ctrl", "-k", "t", "-m", "ctrl"];
 
+export const PAGE_TYPING_KEYS = ["-s", "1000", "-k", "Shift_L", "-s", "200", "-d", "30", TYPED_TEXT, "-"];
+
+const SWAY_VIEW_TYPES = new Set(["con", "floating_con"]);
+
+export function focusedSwayView(tree) {
+  const pending = tree && typeof tree === "object" ? [tree] : [];
+  while (pending.length) {
+    const node = pending.pop();
+    if (node.focused === true && SWAY_VIEW_TYPES.has(node.type) && Number.isInteger(node.pid) && node.pid > 0) {
+      return { pid: node.pid, appId: node.app_id ?? node.window_properties?.class ?? null, name: node.name ?? null };
+    }
+    for (const child of [...(node.nodes ?? []), ...(node.floating_nodes ?? [])]) if (child && typeof child === "object") pending.push(child);
+  }
+  return null;
+}
+
+function describeSwayFocus(tree) {
+  const pending = tree && typeof tree === "object" ? [tree] : [];
+  while (pending.length) {
+    const node = pending.pop();
+    if (node.focused === true) return `focus is on the ${node.type ?? "unknown"} '${node.name ?? ""}', not on a window`;
+    for (const child of [...(node.nodes ?? []), ...(node.floating_nodes ?? [])]) if (child && typeof child === "object") pending.push(child);
+  }
+  return "nothing is focused";
+}
+
+export async function waitForSwayFocusedView({ sway, exited, timeoutMs, swaymsg = "swaymsg" }) {
+  const env = clientEnv(sway);
+  const deadline = Date.now() + timeoutMs;
+  let last = "swaymsg listed no tree yet";
+  for (;;) {
+    const exit = exited();
+    if (exit) throw new Error(`Ardia exited early (code=${exit.code}, signal=${exit.signal}) while waiting for sway to focus its window`);
+    try {
+      const listed = await runTool(swaymsg, ["-s", sway.ipc, "-t", "get_tree", "-r"], env, "swaymsg", 5_000);
+      let tree = null;
+      try {
+        tree = JSON.parse(listed);
+      } catch {
+        last = `swaymsg listed a tree that is not JSON: ${listed.trim().slice(0, 200)}`;
+      }
+      if (tree) {
+        const view = focusedSwayView(tree);
+        if (view) return view;
+        last = describeSwayFocus(tree);
+      }
+    } catch (error) {
+      last = error.message.slice(0, 300);
+    }
+    if (Date.now() >= deadline) return { missing: `sway focused no Ardia window within ${timeoutMs} ms (${last})` };
+    await waitTick(150);
+  }
+}
+
 export async function verifyWaylandChromeInput({ sway, listTabs, exited, results, allowGap = false, tools = {} }) {
   const env = clientEnv(sway);
+  const view = await waitForSwayFocusedView({ sway, exited, timeoutMs: tools.stageTimeoutMs ?? 30_000, swaymsg: tools.swaymsg ?? "swaymsg" });
+  if (view.missing) {
+    const gap = `chrome input: ${view.missing}, so wtype has no window to type Ctrl+T into`;
+    if (!allowGap) throw new Error(gap);
+    results.push(`WARN  ${gap} (allowed by --allow-chrome-input-gap)`);
+    return;
+  }
+  results.push(`PASS  chrome input: sway focused Ardia's window (pid ${view.pid}${view.appId ? `, app_id ${view.appId}` : ""}) before any key was typed`);
   const before = (await listTabs()).length;
   await runTool(tools.wtype ?? "wtype", NEW_TAB_KEYS, env, "wtype", 30_000);
   let count = before;
@@ -1162,7 +1224,7 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
     const received = (finished) => waitUntil(() => finished() || typed() === TYPED_TEXT || (typed() ?? "").length > TYPED_TEXT.length, tools.stageTimeoutMs ?? 15_000, `the page to see '${TYPED_TEXT}' typed`, exited).catch((error) => {
       throw new Error(`keyboard: ${error.message} (it holds '${typed() ?? ""}')`);
     });
-    await runTool(tools.wtype ?? "wtype", ["-s", "1000", "-k", "Shift_L", "-s", "200", "-d", "30", TYPED_TEXT, "-"], env, "wtype", 60_000, received);
+    await runTool(tools.wtype ?? "wtype", PAGE_TYPING_KEYS, env, "wtype", 60_000, received);
     await waitTick(500);
     const inputs = server.events("input");
     if (typed() !== TYPED_TEXT) throw new Error(`keyboard: wtype typed '${TYPED_TEXT}' once, but the field holds '${typed()}'`);
@@ -2222,7 +2284,7 @@ export async function runSmoke(options) {
         const listed = await client.request(chromeId, "list_tabs", {});
         return Array.isArray(listed) ? listed : [];
       };
-      await verifyWaylandChromeInput({ sway, listTabs, exited: () => exitInfo, results, allowGap: options.allowChromeInputGap, tools: { wtype: options.wtype, stageTimeoutMs: options.stageTimeoutMs } });
+      await verifyWaylandChromeInput({ sway, listTabs, exited: () => exitInfo, results, allowGap: options.allowChromeInputGap, tools: { swaymsg: options.swaymsg, wtype: options.wtype, stageTimeoutMs: options.stageTimeoutMs } });
     }
 
     let reqId = Math.max(startupId, 3);
