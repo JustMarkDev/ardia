@@ -466,6 +466,7 @@ pub struct Bridge {
     pub(crate) placed_slots:
         HashMap<WindowId, HashMap<EngineTabId, crate::reconcile::SlotPlacement>>,
     pub(crate) page_slot_retries: HashMap<WindowId, std::time::Instant>,
+    pub(crate) busy_adoption_retry: bool,
     pub offscreen: crate::control_ops::offscreen::Offscreen,
     pub(crate) gpu_access: crate::gpu_access::GpuAccess,
     pub(crate) middle_click_autoscroll_kept: Option<bool>,
@@ -1676,6 +1677,10 @@ impl AppCoordinator {
         self.started.load(Ordering::Acquire)
     }
 
+    pub fn has_pending_work(&self) -> bool {
+        !self.feed.is_idle() || !self.jobs.lock().is_empty() || self.dirty.load(Ordering::Acquire)
+    }
+
     pub fn pump(&self) -> PumpReport {
         let mut report = PumpReport::default();
         if !self.side.is_owner() {
@@ -1731,10 +1736,7 @@ impl AppCoordinator {
             self.load_engine_bookmarks();
             crate::sync_engine::ui_bridge::engine(self);
         }
-        let busy = !self.feed.is_idle()
-            || !self.jobs.lock().is_empty()
-            || self.dirty.load(Ordering::Acquire);
-        if busy {
+        if self.has_pending_work() {
             self.wake();
         }
         report.refresh = self.touched.lock().drain().collect();
