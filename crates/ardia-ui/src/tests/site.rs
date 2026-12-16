@@ -754,6 +754,40 @@ fn a_zoom_reset_at_100_percent_still_reaches_the_page(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_zoom_popover_buttons_and_shortcuts_step_the_page_in_out_and_back(cx: &mut TestAppContext) {
+    let (browser, tab) = web_browser(cx);
+    let steps = |browser: &Browser| -> Vec<i32> {
+        browser
+            .host
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                HostCall::ZoomStep { tab: t, direction } if t == tab => Some(direction),
+                _ => None,
+            })
+            .collect()
+    };
+    let zoom = |browser: &Browser| browser.state().tab(tab.as_str()).expect("tab").zoom;
+    send(&browser, cx, Msg::TogglePopover(Popover::Zoom));
+    browser.click(cx, "site-zoom-in");
+    assert_eq!(zoom(&browser), 1.1, "+ zooms in");
+    browser.click(cx, "site-zoom-out");
+    browser.click(cx, "site-zoom-out");
+    assert_eq!(zoom(&browser), 0.9, "- zooms out");
+    browser.click(cx, "site-zoom-panel-reset");
+    assert_eq!(zoom(&browser), 1.0, "Reset goes back to the default");
+    assert_eq!(steps(&browser), [1, -1, -1, 0]);
+    browser.keys(cx, "cmd-=");
+    assert_eq!(zoom(&browser), 1.1, "the zoom-in shortcut zooms in");
+    browser.keys(cx, "cmd--");
+    browser.keys(cx, "cmd--");
+    assert_eq!(zoom(&browser), 0.9, "the zoom-out shortcut zooms out");
+    browser.keys(cx, "cmd-0");
+    assert_eq!(zoom(&browser), 1.0, "the reset shortcut goes back");
+    assert_eq!(steps(&browser), [1, -1, -1, 0, 1, -1, -1, 0]);
+}
+
+#[gpui::test]
 fn command_zero_returns_to_the_default_page_zoom_and_only_other_zooms_show(
     cx: &mut TestAppContext,
 ) {

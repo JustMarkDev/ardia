@@ -1131,10 +1131,10 @@
         "verb": "tab.op",
         "wireOp": "setZoom",
         "payloadKeys": [
-          "factor"
+          "zoom"
         ],
         "optionalPayloadKeys": [
-          "zoom"
+          "factor"
         ]
       },
       "macos": {

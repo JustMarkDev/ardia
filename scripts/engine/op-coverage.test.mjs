@@ -2150,9 +2150,9 @@ const syntheticSetZoomRatchet = {
   platform: "desktop",
   issue: 9781,
   pr: 9835,
-  rustPayloadKeys: ["zoom"],
-  cppPayloadKeys: ["factor"],
-  reason: "synthetic fixture ratchet for setZoom zoom vs factor wire key mismatch",
+  rustPayloadKeys: ["factor"],
+  cppPayloadKeys: ["zoom"],
+  reason: "synthetic fixture ratchet for setZoom factor vs zoom wire key mismatch",
 };
 
 const schemaWithSetZoomRatchet = () => {
@@ -2180,7 +2180,7 @@ test("desktop-tab-ops schema checker catches the setZoom wire key mismatch when 
     sources.desktopOps,
     /fn tab_op_command\b[^{]*\{/,
     `let payload = match command {
-            TabCommand::SetZoom { factor } => json!({ "op": "setZoom", "zoom": factor }),
+            TabCommand::SetZoom { factor } => json!({ "op": "setZoom", "factor": factor }),
             command => payload_of(&command)?,
         };
         self.now("tab.op", self.tab_target(tab, payload)).map(|_| ())`,
@@ -2193,17 +2193,17 @@ test("desktop-tab-ops schema checker catches the setZoom wire key mismatch when 
       validateDesktopTabOpSchema(
         buildValidationContext({ desktopOps: mismatchedDesktopOps }, schemaWithoutSetZoomRatchet()),
       ),
-    /setZoom: Rust desktop payload keys \[zoom\] do not match canonical schema \[factor\]/,
+    /setZoom: Rust desktop payload keys \[factor\] do not match canonical schema \[zoom\]/,
   );
 });
 
-test("desktop-tab-ops schema checker passes cleanly when Rust setZoom emits factor and enforces removing the stale ratchet", () => {
+test("desktop-tab-ops schema checker passes cleanly when Rust setZoom emits zoom and enforces removing the stale ratchet", () => {
   const sources = getBaseline().sources;
   const alignedDesktopOps = replaceRustFnBody(
     sources.desktopOps,
     /fn tab_op_command\b[^{]*\{/,
     `let payload = match command {
-            TabCommand::SetZoom { factor } => json!({ "op": "setZoom", "factor": factor }),
+            TabCommand::SetZoom { factor } => json!({ "op": "setZoom", "zoom": factor }),
             command => payload_of(&command)?,
         };
         self.now("tab.op", self.tab_target(tab, payload)).map(|_| ())`,
@@ -2228,7 +2228,7 @@ test("desktop-tab-ops schema checker passes cleanly when Rust setZoom emits fact
   );
   assert.throws(
     () => validateDesktopTabOpSchema(buildValidationContext({ desktopOps: wrongRustKey }, cleanSchema)),
-    /setZoom: Rust desktop payload keys \[level\] do not match canonical schema \[factor\]/,
+    /setZoom: Rust desktop payload keys \[level\] do not match canonical schema \[zoom\]/,
   );
 
   const wrongRustOpName = replaceRustFnBody(

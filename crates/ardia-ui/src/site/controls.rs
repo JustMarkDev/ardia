@@ -222,22 +222,26 @@ pub fn zoom_stepper(c: &Chrome, tab: &Tab) -> AnyElement {
         .items_center()
         .gap(px(space::XS))
         .child(
-            StepperButton::new(
-                "site-zoom-out",
-                Icon::Minus,
-                with_hint("Zoom Out", "zoomOut"),
-                p,
-            )
-            .on_click(step(-1)),
+            div().debug_selector(|| "site-zoom-out".into()).child(
+                StepperButton::new(
+                    "site-zoom-out",
+                    Icon::Minus,
+                    with_hint("Zoom Out", "zoomOut"),
+                    p,
+                )
+                .on_click(step(-1)),
+            ),
         )
         .child(
-            StepperButton::new(
-                "site-zoom-in",
-                Icon::Plus,
-                with_hint("Zoom In", "zoomIn"),
-                p,
-            )
-            .on_click(step(1)),
+            div().debug_selector(|| "site-zoom-in".into()).child(
+                StepperButton::new(
+                    "site-zoom-in",
+                    Icon::Plus,
+                    with_hint("Zoom In", "zoomIn"),
+                    p,
+                )
+                .on_click(step(1)),
+            ),
         )
         .into_any_element()
 }
@@ -474,12 +478,16 @@ pub fn zoom_panel(c: &Chrome, ui: &SiteUi, tab: &Tab, place: PanelPlace) -> AnyE
         )
         .child(zoom_stepper(c, tab))
         .child(
-            PillButton::new("site-zoom-panel-reset", "Reset", p).on_click(c.emit.click(
-                Msg::Zoom {
-                    tab: tab.id.clone(),
-                    step: 0,
-                },
-            )),
+            div()
+                .debug_selector(|| "site-zoom-panel-reset".into())
+                .child(
+                    PillButton::new("site-zoom-panel-reset", "Reset", p).on_click(c.emit.click(
+                        Msg::Zoom {
+                            tab: tab.id.clone(),
+                            step: 0,
+                        },
+                    )),
+                ),
         );
     let panel = glass_panel("site-zoom-panel", p.glass, panel::RADIUS, p)
         .debug_selector(|| "site-zoom-panel".into())

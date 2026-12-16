@@ -760,7 +760,8 @@ fn handle_host_tab_op(tab: &mut HostTab, op: &str, args: &Value) -> EngineResult
     match op {
         "setZoom" => {
             let factor = args
-                .get("factor")
+                .get("zoom")
+                .or_else(|| args.get("factor"))
                 .and_then(Value::as_f64)
                 .filter(|v| v.is_finite() && *v > 0.0)
                 .ok_or_else(|| EngineError::bad_argument("setZoom missing valid factor"))?;
@@ -2179,7 +2180,7 @@ impl LifecycleHarness {
                             && args.get("op").and_then(Value::as_str) == Some("setZoom")
                             && args.get("key").and_then(Value::as_str) == Some(key.as_str())
                             && args
-                                .get("factor")
+                                .get("zoom")
                                 .and_then(Value::as_f64)
                                 .is_some_and(|f| (f - factor).abs() <= 1e-9)
                     });
