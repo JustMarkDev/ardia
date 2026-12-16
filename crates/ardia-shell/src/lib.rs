@@ -20,7 +20,7 @@ pub use engine::{
 };
 pub use host_module::{HostEmitter, HostModule, Responder, Signature};
 pub use loader::{DirectorySource, MemorySource, ModuleSource};
-pub use materialize::{ImageKind, ImageLoader, ImagePolicy, Materializer};
+pub use materialize::{ImageKind, ImageLoader, Materializer};
 pub use quickjs::QuickJsFactory;
 pub use runtime::{
     Coalesce, DispatchStamp, Emitted, MAX_QUEUED_EMIT_BYTES, Mailbox, MountSpec, RuntimeConfig,

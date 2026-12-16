@@ -17,7 +17,6 @@ process-wide-view-state crates/ardia-ui/src/primitives/symbol_glyphs.rs::PNG_MAS
 process-wide-view-state crates/ardia-ui/src/primitives/symbol_glyphs.rs::PNG_IMAGES a cache keyed by its inputs
 process-wide-view-state crates/ardia-ui/src/primitives/symbol_glyphs.rs::GAINED a cache keyed by its inputs
 process-wide-view-state crates/ardia-ui/src/primitives/site_icons.rs::IMAGES a cache keyed by its inputs
-process-wide-view-state crates/ardia-ui/src/primitives/glass_glow.rs::CACHE a cache keyed by its inputs
 process-wide-view-state crates/ardia-ui/src/settings/automations/rules.rs::COUNTER an id generator
 process-wide-view-state crates/ardia-ui/src/settings/subpages.rs::ENGINE_COUNTER an id generator
 process-wide-view-state crates/ardia-ui/src/settings/subpages.rs::SITE_SEARCH_COUNTER an id generator

@@ -1,4 +1,3 @@
-use crate::color::RgbaColor;
 use crate::profile_theme::ThemeTexture;
 use std::sync::OnceLock;
 
@@ -276,11 +275,6 @@ pub fn film_grain_opacity(opacity: f32) -> f32 {
     }
 }
 
-pub fn multiply_grain(base: RgbaColor, tile_alpha: u8, opacity: f32) -> RgbaColor {
-    let k = 1.0 - film_grain_opacity(opacity) * f32::from(tile_alpha) / 255.0;
-    RgbaColor::new(base.r * k, base.g * k, base.b * k, base.a)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,11 +375,9 @@ mod tests {
                 assert!((0.0..1.0).contains(&h));
             }
         }
-        let base = RgbaColor::gray(0.5);
         assert_eq!(film_grain_opacity(f32::INFINITY), 0.0);
         let tile = GrainTile::get(GrainTexture::Film);
         assert_eq!(tile.alpha_at(-1, -1), tile.alpha[TILE_SIDE * TILE_SIDE - 1]);
-        assert_eq!(multiply_grain(base, 0, 1.0), base);
     }
 
     #[test]

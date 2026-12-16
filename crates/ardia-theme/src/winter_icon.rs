@@ -73,10 +73,6 @@ fn hsl_hex(hue: f32, saturation: f32, lightness: f32) -> String {
     .to_hex_rgb()
 }
 
-pub fn is_custom_theme(look: &ProfileLook<'_>) -> bool {
-    look.theme.is_some() || !look.color.spec().is_neutral()
-}
-
 pub fn theme_seed(look: &ProfileLook<'_>, dark: bool) -> Option<(RgbaColor, bool)> {
     if let Some(theme) = look.theme {
         return Some((theme.resolved(dark).accent(), dark));
@@ -209,10 +205,6 @@ impl WinterIconPalette {
                 sun_shadow,
             }
         }
-    }
-
-    pub fn from_profile_look(look: &ProfileLook<'_>, dark: bool) -> Option<Self> {
-        theme_seed(look, dark).map(|(accent, dark)| Self::from_theme(accent, dark))
     }
 
     pub fn render_svg(&self) -> String {
@@ -588,34 +580,25 @@ mod tests {
             color: ProfileColor::Neutral,
             theme: None,
         };
-        assert!(!is_custom_theme(&neutral_look));
         assert_eq!(theme_seed(&neutral_look, false), None);
-        assert_eq!(
-            WinterIconPalette::from_profile_look(&neutral_look, false),
-            None
-        );
 
         let green_look = ProfileLook {
             color: ProfileColor::Green,
             theme: None,
         };
-        assert!(is_custom_theme(&green_look));
         assert_eq!(
             theme_seed(&green_look, false),
             Some((ProfileColor::Green.spec().swatch, false))
         );
-        assert!(WinterIconPalette::from_profile_look(&green_look, false).is_some());
 
         let custom = ProfileTheme::starting(ProfileColor::Orange.spec().swatch);
         let custom_look = ProfileLook {
             color: ProfileColor::Neutral,
             theme: Some(&custom),
         };
-        assert!(is_custom_theme(&custom_look));
         assert_eq!(
             theme_seed(&custom_look, true),
             Some((custom.resolved(true).accent(), true))
         );
-        assert!(WinterIconPalette::from_profile_look(&custom_look, true).is_some());
     }
 }

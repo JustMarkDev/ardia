@@ -82,8 +82,6 @@ impl ToggleLook {
     }
 }
 
-pub const SWITCH_WIDTH: f32 = ToggleLook::Form.metrics().width;
-pub const SWITCH_HEIGHT: f32 = ToggleLook::Form.metrics().height;
 pub const SWITCH_HIT_SLOP: f32 = 6.;
 pub const USER_CHANGE_WINDOW: Duration = Duration::from_millis(2000);
 
@@ -1604,8 +1602,8 @@ mod form_tests {
         assert_eq!(ToggleLook::Form.metrics().travel(), 14.);
         assert_eq!(ToggleLook::NativeForm.metrics().travel(), 11.);
         assert_eq!(ToggleLook::Panel.metrics().travel(), 13.);
-        assert_eq!(SWITCH_WIDTH, 32.);
-        assert_eq!(SWITCH_HEIGHT, 18.);
+        assert_eq!(ToggleLook::Form.metrics().width, 32.);
+        assert_eq!(ToggleLook::Form.metrics().height, 18.);
         assert!(ToggleLook::Panel.animates_external_changes());
         assert!(!ToggleLook::Form.animates_external_changes());
     }

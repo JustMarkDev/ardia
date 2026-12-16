@@ -765,9 +765,10 @@ frames. A `tab.show {key, visible}` without a frame still tells the engine wheth
 Until `DesktopEngine` serves the `nativeView` op (#5494), `native_view_handle` answers `Unsupported` on Linux and
 Windows and the tab shows its placeholder.
 
-The reserved chords are `ardia_ui::keybindings::is_reserved`: the shortcuts no page may take on any platform, and on
-Windows and Linux also the ones the Mac keeps from a page through its menu bar (`MENU_RESERVED`, which the Mac's
-`policy::reserved_chords` reads), since those platforms have no menu bar to catch them.
+The reserved chords are `ardia_ui::keybindings::is_reserved_on(platform, id)`: the shortcuts no page may take on any
+platform, and, when `platform` is Windows or Linux, also the ones the Mac keeps from a page through its menu bar
+(`MENU_RESERVED`, which the Mac's `policy::reserved_chords` reads), since those platforms have no menu bar to catch
+them.
 
 ### Requested engine addition: the X11 key hook
 

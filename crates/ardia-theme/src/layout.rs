@@ -312,12 +312,6 @@ pub mod sidebar {
             pinned_height: PINNED_TILE_HEIGHT,
         };
 
-        pub const MINIMALISM: RowMetrics = RowMetrics {
-            row_height: MINIMALISM_ROW_HEIGHT,
-            row_gap: MINIMALISM_ROW_GAP,
-            pinned_height: MINIMALISM_PINNED_TILE_HEIGHT,
-        };
-
         pub fn of(minimalism: bool, text_size: super::SidebarTextSize) -> RowMetrics {
             RowMetrics::of_with(crate::theme_look::themed_metrics(), minimalism, text_size)
         }
@@ -707,7 +701,10 @@ mod tests {
             SidebarTextSize::DEFAULT
         )));
         assert_eq!(sidebar::row_pitch(), 30.0);
-        assert!(!sidebar::set_row_metrics(RowMetrics::MINIMALISM));
+        assert!(!sidebar::set_row_metrics(RowMetrics::of(
+            true,
+            SidebarTextSize::DEFAULT
+        )));
         sidebar::set_row_metrics(RowMetrics::BASE);
         assert_eq!(sidebar::row_height(), sidebar::ROW_HEIGHT);
     }

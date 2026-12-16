@@ -145,10 +145,6 @@ impl HostSignal {
     pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
     }
-
-    pub fn listener_count(&self) -> usize {
-        self.listeners.lock().entries.len()
-    }
 }
 
 pub struct HostLink {
@@ -837,10 +833,6 @@ impl ImportProgress {
         }
     }
 
-    pub fn stage_mut(&mut self, key: &str) -> Option<&mut ImportStage> {
-        self.stages.iter_mut().find(|stage| stage.key == key)
-    }
-
     pub fn stage(&self, key: &str) -> Option<&ImportStage> {
         self.stages.iter().find(|stage| stage.key == key)
     }
@@ -1029,7 +1021,7 @@ mod tests {
         drop(subscription);
         signal.emit(HostTopics::CAST);
         assert_eq!(cast_hits.load(Ordering::SeqCst), 1);
-        assert_eq!(signal.listener_count(), 0);
+        assert!(signal.listeners.lock().entries.is_empty());
     }
 
     #[test]
@@ -1103,7 +1095,7 @@ mod tests {
                 ImportStage::new("history", "History"),
             ],
         );
-        let bookmarks = progress.stage_mut("bookmarks").unwrap();
+        let bookmarks = &mut progress.stages[0];
         bookmarks.state = StageState::Running;
         bookmarks.done = 5;
         bookmarks.total = Some(20);

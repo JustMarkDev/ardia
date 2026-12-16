@@ -161,11 +161,6 @@ impl RgbaColor {
         format!("#{r:02X}{g:02X}{b:02X}")
     }
 
-    pub fn to_css(self) -> String {
-        let [r, g, b, _] = self.to_u8();
-        format!("rgba({r},{g},{b},{})", trim_float(self.a))
-    }
-
     pub fn premultiplied(self) -> Self {
         Self::new(self.r * self.a, self.g * self.a, self.b * self.a, self.a)
     }
@@ -459,16 +454,6 @@ fn byte(v: f32) -> u8 {
     (f64::from(unit(v)) * 255.0).round() as u8
 }
 
-fn trim_float(v: f32) -> String {
-    let text = format!("{:.3}", unit(v));
-    let text = text.trim_end_matches('0').trim_end_matches('.');
-    if text.is_empty() {
-        "0".to_owned()
-    } else {
-        text.to_owned()
-    }
-}
-
 fn parse_hex(hex: &str) -> Option<RgbaColor> {
     if !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
         return None;
@@ -604,10 +589,6 @@ mod tests {
         assert_eq!(RgbaColor::hex(0x2A191F).to_hex(), "#2A191F");
         assert_eq!(RgbaColor::hexa(0x12121280).to_hex(), "#12121280");
         assert_eq!(RgbaColor::hex(0x123456).to_u32(), 0x123456FF);
-        assert_eq!(
-            RgbaColor::rgba8(120, 125, 134, 0.7).to_css(),
-            "rgba(120,125,134,0.7)"
-        );
     }
 
     #[test]

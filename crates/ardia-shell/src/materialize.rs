@@ -15,7 +15,6 @@ use crate::snapshot::{MAX_DEPTH, Node, NodeKind, Snapshot};
 use crate::style::{CompiledStyle, ThemePalette, sanitize_px};
 use crate::widgets::{NativeWidgetRegistry, WidgetContext, WidgetEmitter};
 
-pub type ImagePolicy = Arc<dyn Fn(&ImageKind) -> bool + Send + Sync>;
 pub type ImageLoader = Arc<dyn Fn(ImageKind) -> Option<gpui::ImageSource> + Send + Sync>;
 
 pub struct Materializer<'a> {
@@ -514,19 +513,6 @@ fn local_image_path(source: &str) -> Option<PathBuf> {
     None
 }
 
-pub fn resolve_image_source_with_policy(
-    source: &str,
-    policy: Option<&ImagePolicy>,
-) -> Option<ImageKind> {
-    let kind = resolve_image_source(source)?;
-    match &kind {
-        ImageKind::Asset(_) | ImageKind::Inline(_) => Some(kind),
-        ImageKind::Uri(_) | ImageKind::File(_) => {
-            policy.is_some_and(|allow| allow(&kind)).then_some(kind)
-        }
-    }
-}
-
 pub fn resolve_image_source(source: &str) -> Option<ImageKind> {
     if is_asset_path(source) {
         return Some(ImageKind::Asset(SharedString::from(source.to_owned())));
@@ -673,37 +659,5 @@ mod tests {
         assert!(resolve_image_source("javascript:alert(1)").is_none());
         assert!(resolve_image_source("data:text/html;base64,PGgxPg==").is_none());
         assert!(resolve_image_source("../escape.png").is_none());
-    }
-
-    #[test]
-    fn image_policy_blocks_network_and_file_sources_by_default() {
-        assert!(matches!(
-            resolve_image_source_with_policy("icons/close.png", None),
-            Some(ImageKind::Asset(_))
-        ));
-        assert!(matches!(
-            resolve_image_source_with_policy("data:image/png;base64,iVBORw0KGgo=", None),
-            Some(ImageKind::Inline(_))
-        ));
-        assert!(resolve_image_source_with_policy("https://example.com/a.png", None).is_none());
-        assert!(resolve_image_source_with_policy("http://127.0.0.1:8080/a.png", None).is_none());
-        assert!(resolve_image_source_with_policy("file:///tmp/local.png", None).is_none());
-        assert!(resolve_image_source_with_policy("/tmp/local.png", None).is_none());
-
-        let policy: ImagePolicy = Arc::new(|kind| match kind {
-            ImageKind::Uri(uri) => uri.as_ref().starts_with("https://allowed.example/"),
-            ImageKind::File(path) => path.starts_with("/allowed/"),
-            _ => true,
-        });
-        assert!(
-            resolve_image_source_with_policy("https://allowed.example/a.png", Some(&policy))
-                .is_some()
-        );
-        assert!(
-            resolve_image_source_with_policy("https://blocked.example/a.png", Some(&policy))
-                .is_none()
-        );
-        assert!(resolve_image_source_with_policy("/allowed/pic.png", Some(&policy)).is_some());
-        assert!(resolve_image_source_with_policy("/etc/passwd", Some(&policy)).is_none());
     }
 }

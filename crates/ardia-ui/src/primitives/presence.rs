@@ -56,10 +56,6 @@ impl<T: Clone + PartialEq> Leaving<T> {
         let progress = elapsed.as_secs_f32() / span.as_secs_f32();
         Some((gone, 1.0 - Curve::Exit.ease(progress)))
     }
-
-    pub fn is_leaving(&self) -> bool {
-        self.leaving.is_some()
-    }
 }
 
 #[cfg(test)]
@@ -83,7 +79,7 @@ mod tests {
             presence.update(None, Switch::Keep, start + SPAN, SPAN),
             None
         );
-        assert!(!presence.is_leaving());
+        assert!(presence.leaving.is_none());
     }
 
     #[test]

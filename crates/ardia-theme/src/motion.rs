@@ -134,15 +134,9 @@ pub struct Spring {
 
 impl Spring {
     pub const SIDEBAR_SHOW: Self = Self::new(0.215, 0.79);
-    pub const GROUP_EXPAND: Self = Self::new(0.30, 1.0);
     pub const REORDER: Self = Self::new(TAU / 90.0, 1.0);
     pub const PROFILE_SETTLE: Self = Self::new(0.25, 1.0);
     pub const SPLIT_SIZE: Self = Self::new(0.2, 0.9);
-    pub const PIP_THROW: Self = Self::new(0.9, 0.9);
-    pub const HOVER_CARD_SHOW: Self = Self::new(0.25, 0.75);
-    pub const HOVER_CARD_DISMISS: Self = Self::new(0.2, 0.6);
-    pub const ARC_PEEK: Self = Self::new(0.18, 0.8);
-    pub const NEW_TAB_ENTRANCE: Self = Self::new(0.7, 1.0);
     pub const SNAPPY: Self = Self::new(0.18, 1.0);
     pub const SMOOTH: Self = Self::new(0.4, 0.85);
     pub const PILL: Self = Self::new(0.27, 0.9);
@@ -362,15 +356,9 @@ mod tests {
         let step = 1.0 / 240.0;
         for spring in [
             Spring::SIDEBAR_SHOW,
-            Spring::GROUP_EXPAND,
             Spring::REORDER,
             Spring::PROFILE_SETTLE,
             Spring::SPLIT_SIZE,
-            Spring::PIP_THROW,
-            Spring::HOVER_CARD_SHOW,
-            Spring::HOVER_CARD_DISMISS,
-            Spring::ARC_PEEK,
-            Spring::NEW_TAB_ENTRANCE,
             Spring::SNAPPY,
             Spring::new(0.3, 1.4),
             Spring::new(0.3, 0.0),

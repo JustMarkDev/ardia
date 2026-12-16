@@ -11,7 +11,6 @@ use crate::primitives::tokens::{Curve, duration};
 use crate::scale::px;
 
 pub const SHRUNK: f32 = 0.96;
-pub const SPRING_REST: f32 = 0.999;
 
 pub fn timing_default(t: f32) -> f32 {
     let ease = |x: f32| {
@@ -25,33 +24,6 @@ pub fn timing_default(t: f32) -> f32 {
     }
 }
 
-pub fn spring_remaining(seconds: f32, response: f32) -> f32 {
-    if seconds <= 0.0 || response <= 0.0 {
-        return 1.0;
-    }
-    let w = std::f32::consts::TAU / response;
-    (1.0 + w * seconds) * (-w * seconds).exp()
-}
-
-pub fn spring_span(response: f32) -> Duration {
-    let mut t = 0.0f32;
-    while 1.0 - spring_remaining(t, response) < SPRING_REST && t < 5.0 {
-        t += 0.001;
-    }
-    Duration::from_secs_f32(t)
-}
-
-pub fn spring_ease(response: f32) -> (Duration, impl Fn(f32) -> f32 + Clone + 'static) {
-    let span = spring_span(response);
-    let seconds = span.as_secs_f32();
-    (span, move |t: f32| {
-        if t >= 1.0 {
-            1.0
-        } else {
-            1.0 - spring_remaining(t * seconds, response)
-        }
-    })
-}
 pub const SHIFT: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,17 +205,6 @@ mod tests {
         );
         assert!((start.dx - (-0.04 * 100.0)).abs() < 1e-4);
         assert!((start.dy - (0.04 * 50.0 + SHIFT)).abs() < 1e-4);
-    }
-
-    #[test]
-    fn the_critical_spring_matches_the_peek_scrim_response() {
-        assert_eq!(spring_remaining(0.0, 0.26), 1.0);
-        let mid = 1.0 - spring_remaining(0.065, 0.26);
-        assert!((mid - 0.465).abs() < 0.01, "{mid}");
-        let (span, ease) = spring_ease(0.26);
-        assert!(span.as_millis() > 300 && span.as_millis() < 450, "{span:?}");
-        assert_eq!(ease(1.0), 1.0);
-        assert!(ease(0.5) > 0.9);
     }
 
     #[test]

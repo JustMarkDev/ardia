@@ -236,19 +236,12 @@ impl RenderOnce for IconTile {
 
 pub const HOVER_SLOT_WIDTH: f32 = ardia_theme::tokens::icon_button::S.box_size;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum SlotWidth {
-    Fixed(f32),
-    Content,
-}
-
 #[derive(IntoElement)]
 pub struct HoverSlot {
     hovered: bool,
     hover: Option<AnyElement>,
     rest: Option<AnyElement>,
-    width: SlotWidth,
-    reserve_always: bool,
+    width: f32,
     align_start: bool,
 }
 
@@ -258,8 +251,7 @@ impl HoverSlot {
             hovered,
             hover: None,
             rest: None,
-            width: SlotWidth::Fixed(HOVER_SLOT_WIDTH),
-            reserve_always: true,
+            width: HOVER_SLOT_WIDTH,
             align_start: false,
         }
     }
@@ -275,12 +267,7 @@ impl HoverSlot {
     }
 
     pub fn width(mut self, width: f32) -> Self {
-        self.width = SlotWidth::Fixed(width);
-        self
-    }
-
-    pub fn content_width(mut self) -> Self {
-        self.width = SlotWidth::Content;
+        self.width = width;
         self
     }
 
@@ -288,26 +275,12 @@ impl HoverSlot {
         self.align_start = true;
         self
     }
-
-    pub fn shows_hover(&self) -> bool {
-        self.hovered && self.hover.is_some()
-    }
-
-    pub fn reserved_width(&self) -> Option<f32> {
-        match self.width {
-            SlotWidth::Fixed(width) if self.reserve_always || self.shows_hover() => Some(width),
-            SlotWidth::Fixed(_) => Some(0.0),
-            SlotWidth::Content => None,
-        }
-    }
 }
 
 impl RenderOnce for HoverSlot {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let showing = self.shows_hover();
-        let reserved = self.reserved_width();
-        let content = self.width == SlotWidth::Content;
-        let measures_hover = content && (self.reserve_always || showing);
+        let showing = self.hovered && self.hover.is_some();
+        let width = self.width;
         let align_start = self.align_start;
         let layer = move |child: Div| {
             let child = child
@@ -338,7 +311,7 @@ impl RenderOnce for HoverSlot {
             .self_stretch()
             .grid()
             .grid_cols_max_content(1)
-            .when_some(reserved, |this, width| this.min_w(px(width)))
+            .min_w(px(width))
             .map(|this| {
                 if align_start {
                     this.justify_start()
@@ -347,6 +320,6 @@ impl RenderOnce for HoverSlot {
                 }
             })
             .children(rest)
-            .when(showing || measures_hover, |this| this.children(hover))
+            .when(showing, |this| this.children(hover))
     }
 }
