@@ -57,6 +57,7 @@ pub fn watch(
     cx: &mut Context<BrowserWindowView>,
 ) {
     let mut timer: Option<Task<()>> = None;
+    let mut last = placement(window.window_bounds());
     cx.observe_window_bounds(window, move |_, window, cx| {
         if !window.is_visible() {
             return;
@@ -64,6 +65,9 @@ pub fn watch(
         let Some(placed) = placement(window.window_bounds()) else {
             return;
         };
+        if last.replace(placed) == Some(placed) {
+            return;
+        }
         note(&host, &id, placed);
         let id = id.clone();
         let save_later = cx.spawn(async move |_, cx| {
