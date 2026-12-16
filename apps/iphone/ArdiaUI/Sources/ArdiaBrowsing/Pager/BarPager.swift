@@ -18,7 +18,7 @@ public final class BarPager {
   @ObservationIgnored private var base: CGFloat = 0
 
   public init(now: @escaping () -> Double = { MediaClock.now() }) {
-    offset = SpringAnimator(0, scale: 100, now: now)
+    offset = SpringAnimator(0, scale: SpringAnimator.pointScale, now: now)
     offset.onValue = { [weak self] _ in self?.refresh() }
   }
 
@@ -71,11 +71,8 @@ public final class BarPager {
       return steps
     }
     isMoving = true
-    if reduceMotion {
-      offset.ease(to: 0, duration: Motion.fadeDuration) { [weak self] in self?.settled() }
-    } else {
-      let carried = Motion.handoff.landingVelocity(Double(velocity), from: Double(rebased), to: 0)
-      offset.animate(to: 0, velocity: carried, token: Motion.handoff) { [weak self] in self?.settled() }
+    offset.land(to: 0, velocity: Double(velocity), token: Motion.snap, reduceMotion: reduceMotion) { [weak self] in
+      self?.settled()
     }
     return steps
   }

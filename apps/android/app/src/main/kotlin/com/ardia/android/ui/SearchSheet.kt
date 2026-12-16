@@ -35,8 +35,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,7 +42,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -83,7 +82,6 @@ import com.ardia.mobile.Suggestion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -109,14 +107,13 @@ private suspend fun remoteSuggestions(browser: Browser, query: String): RemoteSu
 }
 
 @Composable
-fun SearchSheet(browser: Browser, session: SearchSession) {
+fun SearchSheet(browser: Browser, session: SearchSession, progress: Animatable<Float, *>) {
     val scheme = MaterialTheme.colorScheme
     val incognito by browser.incognito.collectAsState()
     val selected by browser.selectedTab.collectAsState()
     val keyboard = LocalSoftwareKeyboardController.current
     val reduceMotion = LocalReduceMotion.current
     val anchors = LocalSearchAnchors.current
-    val scope = rememberCoroutineScope()
     var typed by remember(session.serial) { mutableStateOf(session.text) }
     var completion by remember(session.serial) { mutableStateOf("") }
     var preventInline by remember(session.serial) { mutableStateOf(false) }
@@ -128,33 +125,22 @@ fun SearchSheet(browser: Browser, session: SearchSession) {
     var closing by remember(session.serial) { mutableStateOf(false) }
     val anchor = remember(session.serial) { anchors.rect(session.origin) }
     val anchored = anchor != null && !reduceMotion
-    val dim = remember(session.serial) { Animatable(0f) }
-    val rise = remember(session.serial) { Animatable(0f) }
-    val morph = remember(session.serial) { Animatable(if (anchored) 0f else 1f) }
-    val morphDone by remember(session.serial) { derivedStateOf { morph.value >= 1f } }
     val fieldBounds = remember(session.serial) { mutableStateOf<Rect?>(null) }
     val stageOrigin = remember { mutableStateOf(Offset.Zero) }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(session.serial) {
-        launch { dim.animateTo(1f, SearchMorph.dimSpec()) }
-        launch { rise.animateTo(1f, if (reduceMotion) SearchMorph.dimSpec() else SearchMorph.rise.spec()) }
-        if (anchored) launch { morph.animateTo(1f, SearchMorph.rise.spec()) }
-        delay(60)
-        focus.requestFocus()
-        keyboard?.show()
-    }
-    val dismiss: () -> Unit = {
-        if (!closing) {
-            closing = true
+    LaunchedEffect(session.serial, closing) {
+        if (closing) {
             keyboard?.hide()
-            scope.launch {
-                launch { rise.animateTo(0f, SearchMorph.dimSpec()) }
-                dim.animateTo(0f, SearchMorph.dimSpec())
-                if (browser.search.value?.serial == session.serial) browser.cancelSearch()
-            }
+            progress.animateTo(0f, BrowserMotion.fade.spec())
+            if (browser.search.value?.serial == session.serial) browser.cancelSearch()
+        } else {
+            focus.requestFocus()
+            keyboard?.show()
+            progress.animateTo(1f, SearchMorph.openSpec(reduceMotion))
         }
     }
-    BackHandler(enabled = !closing, onBack = dismiss)
+    val dismiss: () -> Unit = { closing = true }
+    BackHandler(onBack = dismiss)
     fun showCompletion(query: String, found: String) {
         applyCompletion(query, found, preventInline) { c ->
             completion = c
@@ -226,20 +212,34 @@ fun SearchSheet(browser: Browser, session: SearchSession) {
         Modifier
             .fillMaxSize()
             .onGloballyPositioned { stageOrigin.value = it.positionInRoot() }
-            .drawBehind { drawRect(scheme.scrim, alpha = SearchMorph.scrimAlpha(dim.value)) }
+            .drawWithContent {
+                val t = progress.value
+                drawRect(scheme.scrim, alpha = SearchMorph.scrimAlpha(t))
+                drawContent()
+                if (anchored && t < 1f) {
+                    val frame = SearchMorph.morphFrame(anchor, fieldBounds.value ?: anchor, t)
+                    drawRoundRect(
+                        color = scheme.surfaceContainerHigh,
+                        topLeft = frame.topLeft - stageOrigin.value,
+                        size = frame.size,
+                        cornerRadius = CornerRadius(frame.height / 2f),
+                        alpha = SearchMorph.capsuleAlpha(t),
+                    )
+                }
+            }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = dismiss),
     ) {
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .graphicsLayer {
-                    translationY = if (reduceMotion) 0f else SearchMorph.riseOffset(rise.value, size.height)
-                    alpha = rise.value.coerceIn(0f, 1f)
+                    translationY = if (reduceMotion) 0f else SearchMorph.riseOffset(progress.value, size.height)
+                    alpha = progress.value.coerceIn(0f, 1f)
                 }
                 .fillMaxWidth()
                 .widthIn(max = 720.dp)
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
-                .windowInsetsPadding(WindowInsets.statusBars),
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
             shape = Corners.top(Radius.panel),
             color = scheme.surfaceContainerLow,
         ) {
@@ -292,7 +292,7 @@ fun SearchSheet(browser: Browser, session: SearchSession) {
                         .fillMaxWidth()
                         .height(Bar.field)
                         .onGloballyPositioned { fieldBounds.value = it.rootRect() }
-                        .graphicsLayer { alpha = SearchMorph.fieldAlpha(anchored, morph.value) }
+                        .graphicsLayer { alpha = SearchMorph.fieldAlpha(anchored, progress.value) }
                         .clip(CircleShape)
                         .background(scheme.surfaceContainerHigh)
                         .padding(start = 4.dp, end = 4.dp),
@@ -363,9 +363,6 @@ fun SearchSheet(browser: Browser, session: SearchSession) {
                     }
                 }
             }
-        }
-        if (anchor != null && anchored && !morphDone && !closing) {
-            SearchMorphGhost(anchor, field = { fieldBounds.value }, origin = { stageOrigin.value }, progress = morph, text = field.text)
         }
     }
 }

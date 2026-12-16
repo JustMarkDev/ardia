@@ -162,6 +162,28 @@ import Testing
     #expect(pager.origin == -1)
   }
 
+  @Test(arguments: [60, 120])
+  func `a tab swipe hands back touches promptly without cutting off the last visible frame`(fps: Int) {
+    var time = 0.0
+    let pager = BarPager(now: { time })
+    pager.configure(stride: 414, before: 1, after: 3)
+    pager.begin()
+    pager.drag(-250)
+    #expect(pager.end(velocity: 0) == 1)
+    var previous = pager.value
+    for frame in 1...fps {
+      time = Double(frame) / Double(fps)
+      pager.offset.tick()
+      #expect((0...previous).contains(pager.value))
+      if !pager.isMoving { break }
+      previous = pager.value
+    }
+    #expect(previous > 0 && previous < 0.33)
+    #expect(time <= 0.32)
+    #expect(!pager.isMoving && pager.value == 0)
+    #expect(pager.visible == 0...0)
+  }
+
   @Test func `catching a settling swipe and flicking again keeps going tab by tab`() {
     let pager = BarPager(now: { 0 })
     pager.configure(stride: 414, before: 0, after: 4)

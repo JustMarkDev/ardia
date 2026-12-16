@@ -50,8 +50,8 @@ public final class DeckModel {
     self.layout = layout
     self.now = now
     scroll = SpringAnimator(scale: 1, now: now)
-    spaceShift = SpringAnimator(scale: 100, now: now)
-    liftOffset = SpringAnimator(0, scale: 100, now: now)
+    spaceShift = SpringAnimator(scale: SpringAnimator.pointScale, now: now)
+    liftOffset = SpringAnimator(0, scale: SpringAnimator.pointScale, now: now)
     snapshot = source.snapshot
     tabs = filtered()
     publishScope()
@@ -215,7 +215,7 @@ public final class DeckModel {
     let closes = DeckGeometry.shouldClose(translation: lift, velocity: velocity, cardHeight: geometry.cardHeight)
     app.haptics.end(&liftThreshold, committed: closes)
     guard closes else {
-      liftOffset.animate(to: 0, velocity: Double(velocity), token: Motion.handoff) { [weak self] in
+      liftOffset.land(to: 0, velocity: Double(velocity), token: Motion.snap, reduceMotion: reduceMotion) { [weak self] in
         if self?.liftedID == id { self?.liftedID = nil }
       }
       return
@@ -464,22 +464,18 @@ public final class DeckModel {
     let target = SpacePaging.target(dx: travel, velocity: velocity, index: index, count: count, width: width)
     let aimed = aimedSpaceIndex
     aimedSpaceIndex = nil
-    guard target != index else {
-      spaceShift.animate(to: 0, velocity: Double(velocity), token: Motion.handoff) { [weak self] in
-        self?.isSpacePaging = false
+    if target != index {
+      if aimed != target { app.haptics.play(.selection) }
+      let shift = CGFloat(spaceShift.stop())
+      selectSpace(snapshot.spaces[target])
+      guard !reduceMotion else {
+        spaceShift.set(0)
+        isSpacePaging = false
+        return
       }
-      return
+      spaceShift.set(Double(shift + (target > index ? width : -width)))
     }
-    if aimed != target { app.haptics.play(.selection) }
-    let shift = CGFloat(spaceShift.stop())
-    selectSpace(snapshot.spaces[target])
-    guard !reduceMotion else {
-      spaceShift.set(0)
-      isSpacePaging = false
-      return
-    }
-    spaceShift.set(Double(shift + (target > index ? width : -width)))
-    spaceShift.animate(to: 0, velocity: Double(velocity), token: Motion.handoff) { [weak self] in
+    spaceShift.land(to: 0, velocity: Double(velocity), token: Motion.snap, reduceMotion: reduceMotion) { [weak self] in
       self?.isSpacePaging = false
     }
   }

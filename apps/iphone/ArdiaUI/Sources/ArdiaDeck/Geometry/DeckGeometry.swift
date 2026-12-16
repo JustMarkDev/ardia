@@ -182,12 +182,10 @@ nonisolated public struct DeckGeometry: Hashable, Sendable {
   }
 
   public func cardIndex(at point: CGPoint, count: Int, scroll: CGFloat, mountedAround: Int? = nil) -> Int? {
-    guard count > 0 else { return nil }
-    for index in stride(from: count - 1, through: 0, by: -1) {
-      if let around = mountedAround, abs(index - around) > Paging.mountReach { continue }
-      if cardFrame(CGFloat(index) - scroll).contains(point) { return index }
+    let center = mountedAround.map { CGFloat($0) } ?? scroll
+    return mountedRange(scroll: center, count: count).last { index in
+      cardFrame(CGFloat(index) - scroll).contains(point)
     }
-    return nil
   }
 
   public func mountedRange(scroll: CGFloat, count: Int) -> Range<Int> {

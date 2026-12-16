@@ -1,14 +1,28 @@
 package com.ardia.android.ui
 
+import androidx.compose.animation.core.TargetBasedAnimation
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.ui.geometry.Rect
 import com.ardia.android.browse.SearchOrigin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SearchMorphTest {
     private val field = Rect(48f, 1400f, 1032f, 1520f)
     private val pill = Rect(200f, 2200f, 880f, 2296f)
+
+    @Test
+    fun anchoredSearchRevealsTheEditableFieldWhileTheSheetRises() {
+        val opening = TargetBasedAnimation(SearchMorph.openSpec(reduceMotion = false), Float.VectorConverter, 0f, 1f)
+        val opacity = (0..300).map { ms ->
+            SearchMorph.fieldAlpha(anchored = true, progress = opening.getValueFromNanos(ms * 1_000_000L))
+        }
+        assertTrue(opacity.zipWithNext().all { (a, b) -> a <= b })
+        assertTrue("Field at 100 ms: ${opacity[100]}", opacity[100] >= 0.35f)
+        assertTrue("Field at 180 ms: ${opacity[180]}", opacity[180] >= 0.95f)
+    }
 
     @Test
     fun morphStartsOnTheAnchorAndLandsOnTheField() {
@@ -40,12 +54,11 @@ class SearchMorphTest {
     }
 
     @Test
-    fun scrimEasesToThirtyTwoPercentOverTwoHundredMilliseconds() {
+    fun scrimTracksTheSheetUpToThirtyTwoPercent() {
         assertEquals(0f, SearchMorph.scrimAlpha(0f), 0f)
         assertEquals(0.16f, SearchMorph.scrimAlpha(0.5f), 0.0001f)
         assertEquals(0.32f, SearchMorph.scrimAlpha(1f), 0.0001f)
         assertEquals(0.32f, SearchMorph.scrimAlpha(1.2f), 0.0001f)
-        assertEquals(200, SearchMorph.DIM_MILLIS)
     }
 
     @Test
@@ -53,7 +66,11 @@ class SearchMorphTest {
         assertEquals(1f, SearchMorph.fieldAlpha(anchored = false, progress = 0f), 0f)
         assertEquals(0f, SearchMorph.fieldAlpha(anchored = true, progress = 0.5f), 0f)
         assertEquals(1f, SearchMorph.fieldAlpha(anchored = true, progress = 1f), 0.0001f)
-        assertEquals(0.5f, SearchMorph.fieldAlpha(anchored = true, progress = 0.925f), 0.001f)
+        assertEquals(0.5f, SearchMorph.fieldAlpha(anchored = true, progress = 0.8f), 0.001f)
+        assertEquals(0f, SearchMorph.capsuleAlpha(0f), 0f)
+        assertEquals(1f, SearchMorph.capsuleAlpha(0.6f), 0f)
+        assertEquals(0.5f, SearchMorph.capsuleAlpha(0.8f), 0.001f)
+        assertEquals(0f, SearchMorph.capsuleAlpha(1f), 0f)
     }
 
     @Test

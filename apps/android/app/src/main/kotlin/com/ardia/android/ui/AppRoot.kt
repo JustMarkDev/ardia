@@ -3,6 +3,7 @@ package com.ardia.android.ui
 import android.app.Activity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,14 +32,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -56,6 +60,7 @@ import com.ardia.android.theme.ThemeChoice
 import com.ardia.android.theme.appearanceOf
 import com.ardia.browser.PageRequest
 import com.ardia.design.ArdiaLogoMark
+import com.ardia.design.LocalReduceMotion
 import com.ardia.mobile.SettingKey
 import com.ardia.mobile.SettingValue
 
@@ -110,6 +115,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
     val selected by browser.selectedTab.collectAsState()
     val page by browser.shownPage.collectAsState()
     val search by browser.search.collectAsState()
+    val searchProgress = remember(search?.serial) { Animatable(0f) }
     val library by browser.library.collectAsState()
     val archive by browser.archiveOpen.collectAsState()
     val settingsOpen by browser.settingsOpen.collectAsState()
@@ -162,12 +168,12 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
                 when (shown) {
                     Surface.Browsing -> BrowsingSurface(browser, page, miniPlayer)
                     Surface.Deck -> TabDeck(browser)
-                    Surface.Start -> StartScreen(browser)
+                    Surface.Start -> StartScreen(browser, searchProgress.asState())
                 }
             }
             MiniPlayerHost(browser, miniPlayer, surface)
             PeekLayer(browser, browsing)
-            search?.let { SearchSheet(browser, it) }
+            search?.let { SearchSheet(browser, it, searchProgress) }
             val tab = selected
             if (pageMenu && tab != null && surface == Surface.Browsing) PageMenuSheet(browser, tab, page)
             linkMenu?.let { LinkMenuSheet(browser, it) }
@@ -185,22 +191,42 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
     }
     ArdiaRustTheme(choice, synced) {
         Box(Modifier.fillMaxSize()) {
-            Overlay(visible = archive) { ArchiveScreen(browser) }
-            Overlay(visible = library != null) { library?.let { LibraryScreen(browser, it) } }
-            Overlay(visible = settingsOpen) { SettingsScreen(browser) }
+            BrowserOverlay(visible = archive) { ArchiveScreen(browser) }
+            BrowserOverlay(visible = library != null) {
+                val lastSection = remember { mutableStateOf(library) }
+                library?.let { section -> SideEffect { lastSection.value = section } }
+                (library ?: lastSection.value)?.let { LibraryScreen(browser, it) }
+            }
+            BrowserOverlay(visible = settingsOpen) { SettingsScreen(browser) }
             NativeOnboarding(browser, visible = !onboarded)
         }
     }
 }
 
 @Composable
-private fun Overlay(visible: Boolean, content: @Composable () -> Unit) {
+internal fun BrowserOverlay(visible: Boolean, content: @Composable () -> Unit) {
+    val reduceMotion = LocalReduceMotion.current
+    val enter = fadeIn(BrowserMotion.fade.spec())
+    val exit = fadeOut(BrowserMotion.fade.spec())
     AnimatedVisibility(
         visible = visible,
-        enter = slideInHorizontally(tween(300, easing = EmphasizedDecelerate)) { it / 4 } + fadeIn(tween(150)),
-        exit = slideOutHorizontally(tween(200, easing = EmphasizedAccelerate)) { it / 4 } + fadeOut(tween(150)),
+        enter = if (reduceMotion) enter else slideInHorizontally(BrowserMotion.reveal.spec()) { it / 6 } + enter,
+        exit = if (reduceMotion) exit else slideOutHorizontally(BrowserMotion.fade.spec()) { it / 6 } + exit,
     ) {
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) { content() }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface)
+                .then(if (visible) Modifier else Modifier.clearAndSetSemantics {})
+                .pointerInput(visible) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (!visible) event.changes.forEach { it.consume() }
+                        }
+                    }
+                },
+        ) { content() }
     }
 }
 

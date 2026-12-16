@@ -53,6 +53,14 @@ import com.ardia.design.Corners
 
 private val settleSpring = ArdiaSpring(response = 0.55f, dampingFraction = 0.5f)
 private val liftSpring = ArdiaSpring(response = 0.18f, dampingFraction = 1f)
+private val pressSpring = ArdiaSpring(response = 0.1f, dampingFraction = 1f)
+
+@Composable
+internal fun Modifier.startPress(pressed: Boolean, pressedAlpha: Float = StartLayout.GLYPH_PRESSED_ALPHA): Modifier {
+    val spring = if (pressed) pressSpring else liftSpring
+    val opacity by animateFloatAsState(if (pressed) pressedAlpha else 1f, spring.spec(), label = "startPress")
+    return graphicsLayer { alpha = opacity }
+}
 
 @Composable
 fun StartMark(incognito: Boolean, ink: Color, reduceMotion: Boolean, enabled: Boolean, onOpen: () -> Unit, modifier: Modifier = Modifier) {
@@ -114,8 +122,8 @@ fun StartMark(incognito: Boolean, ink: Color, reduceMotion: Boolean, enabled: Bo
                 val scale = if (reduceMotion) 1f else 1f + (StartLayout.DRAG_LIFT - 1f) * lifted.value
                 scaleX = scale
                 scaleY = scale
-                alpha = if (pressed) StartLayout.LOGO_PRESSED_ALPHA else 1f
-            },
+            }
+            .startPress(pressed, StartLayout.LOGO_PRESSED_ALPHA),
         contentAlignment = Alignment.Center,
     ) {
         if (incognito) IncognitoMark(StartLayout.logoSide, ink, closed = true) else StartAppIcon(StartLayout.logoSide)

@@ -55,6 +55,12 @@ extension DeckGeometry {
     return DeckHeaderLayout(cardLeft: frame.minX, visible: visibleWidth(relative, isLast: isLast))
   }
 
+  func closeIndex(at point: CGPoint, count: Int, scroll: CGFloat) -> Int? {
+    guard count > 0 else { return nil }
+    let index = Self.focusedIndex(scroll: scroll, count: count)
+    return closeHit(CGFloat(index) - scroll, isLast: index == count - 1, at: point) ? index : nil
+  }
+
   public func closeHit(_ relative: CGFloat, isLast: Bool, at point: CGPoint, lift: CGFloat = 0) -> Bool {
     guard DeckHeaderLayout.liftFade(lift) > 0 else { return false }
     let header = header(relative, isLast: isLast)

@@ -3,6 +3,8 @@ import Observation
 
 @Observable
 public final class SpringAnimator {
+  public static let pointScale = 0.25 / SpringValue.restDistance
+
   public private(set) var value: Double
   @ObservationIgnored private var spring: SpringValue?
   @ObservationIgnored private var started: Double = 0
@@ -65,6 +67,15 @@ public final class SpringAnimator {
     started = now()
     self.completion = completion
     run()
+  }
+
+  public func land(to target: Double, velocity: Double, token: SpringToken, reduceMotion: Bool, completion: (() -> Void)? = nil) {
+    if reduceMotion {
+      ease(to: target, duration: Motion.fadeDuration, completion: completion)
+    } else {
+      let carried = token.landingVelocity(velocity, from: presented, to: target)
+      animate(to: target, velocity: carried, token: token, completion: completion)
+    }
   }
 
   public func ease(to target: Double, duration: Double, completion: (() -> Void)? = nil) {

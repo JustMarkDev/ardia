@@ -1,8 +1,6 @@
 package com.ardia.android.ui
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -97,6 +95,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -126,6 +125,13 @@ data class DeckGeometry(
 
     fun visible(relative: Float, isLast: Boolean): Float =
         if (isLast) cardWidth else min(cardWidth, max(0f, leading(relative + 1f) - leading(relative)))
+
+    fun mountedIndices(scroll: Float, count: Int): IntRange {
+        val first = (floor(scroll).toInt() + 1 - DeckPhysics.MOUNT_REACH).coerceIn(0, count)
+        var end = first
+        while (end < count && DeckPhysics.mounted(end - scroll, leading(end - scroll), width)) end++
+        return first until end
+    }
 
     companion object {
         private const val CARD_WIDTH = 306f / 440f
@@ -300,14 +306,13 @@ private fun DeckCards(
     val reduceMotion = LocalReduceMotion.current
     val count = tabs.size
     val last = (count - 1).coerceAtLeast(0).toFloat()
-    val start = tabs.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 }?.toFloat() ?: last
-    val scroll = remember { Animatable(start) }
+    val scroll = remember { Animatable(tabs.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 }?.toFloat() ?: last) }
     val lifts = remember { mutableStateMapOf<String, Float>() }
     LaunchedEffect(count) {
         if (scroll.value > last) scroll.snapTo(last)
     }
     val mounted by remember(count, g) {
-        derivedStateOf { (0 until count).filter { DeckPhysics.mounted(it - scroll.value, g.leading(it - scroll.value), g.width) } }
+        derivedStateOf { g.mountedIndices(scroll.value, count) }
     }
     Box(Modifier.fillMaxSize().deckScroll(scroll, g, count, reduceMotion)) {
         mounted.forEach { index ->
@@ -366,7 +371,7 @@ private fun Modifier.deckScroll(scroll: Animatable<Float, *>, g: DeckGeometry, c
             launch {
                 follower.join()
                 val target = DeckPhysics.settleTarget(scroll.value, velocity, g.spacing, count).toFloat()
-                val initial = if (reduceMotion) 0f else DeckPhysics.settleVelocity(velocity, g.spacing)
+                val initial = if (reduceMotion) 0f else DeckPhysics.settleVelocity(velocity, g.spacing, target - scroll.value)
                 scroll.animateTo(target, DeckPhysics.settleSpec(reduceMotion), initial)
             }
         }
@@ -448,6 +453,7 @@ private fun GridTile(
     val haptics = LocalHapticFeedback.current
     var menu by remember(tab.id) { mutableStateOf(false) }
     val swipe = remember(tab.id) { Animatable(0f) }
+    val reduceMotion = LocalReduceMotion.current
     var picture by remember(tab.id) { mutableStateOf<ImageBitmap?>(browser.pictures.cached(tab.id)) }
     LaunchedEffect(tab.snapshotFile, pictureRevision) {
         picture = browser.pictures.load(tab.id, tab.snapshotFile) ?: picture
@@ -462,7 +468,7 @@ private fun GridTile(
                 translationX = swipe.value
                 alpha = TabGridGeometry.swipeFade(swipe.value / density, g.columnWidth)
             }
-            .pointerInput(tab.id, g) {
+            .pointerInput(tab.id, g, reduceMotion) {
                 val tracker = VelocityTracker()
                 var travelled = 0f
                 detectHorizontalDragGestures(
@@ -478,11 +484,11 @@ private fun GridTile(
                                 swipe.animateTo(away, tween(180, easing = EmphasizedAccelerate))
                                 onClose()
                             } else {
-                                swipe.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow))
+                                swipe.animateTo(0f, BrowserMotion.returnSpec(reduceMotion))
                             }
                         }
                     },
-                    onDragCancel = { scope.launch { swipe.animateTo(0f) } },
+                    onDragCancel = { scope.launch { swipe.animateTo(0f, BrowserMotion.returnSpec(reduceMotion)) } },
                     onHorizontalDrag = { change, amount ->
                         change.consume()
                         travelled += amount
@@ -609,6 +615,7 @@ private fun DeckCard(
     val edge = with(density) { 16.dp.toPx() }
     val visible = { relative().let { r -> min(g.visible(r, isLast), max(0f, g.width - g.leading(r) - edge)) } }
     val liftOffset = remember(tab.id) { Animatable(lift) }
+    val reduceMotion = LocalReduceMotion.current
     var picture by remember(tab.id) { mutableStateOf<ImageBitmap?>(browser.pictures.cached(tab.id)) }
     LaunchedEffect(tab.snapshotFile, pictureRevision) {
         picture = browser.pictures.load(tab.id, tab.snapshotFile) ?: picture
@@ -652,7 +659,7 @@ private fun DeckCard(
                             },
                         )
                     }
-                    .pointerInput(tab.id) {
+                    .pointerInput(tab.id, g, reduceMotion) {
                         val threshold = g.cardHeight * 0.22f
                         detectVerticalDragGestures(
                             onDragEnd = {
@@ -661,12 +668,12 @@ private fun DeckCard(
                                         liftOffset.animateTo(-g.cardHeight * 1.3f, tween(180, easing = EmphasizedAccelerate))
                                         onClose()
                                     } else {
-                                        liftOffset.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy))
+                                        liftOffset.animateTo(0f, BrowserMotion.returnSpec(reduceMotion))
                                         onLift(0f)
                                     }
                                 }
                             },
-                            onDragCancel = { scope.launch { liftOffset.animateTo(0f) } },
+                            onDragCancel = { scope.launch { liftOffset.animateTo(0f, BrowserMotion.returnSpec(reduceMotion)) } },
                             onVerticalDrag = { change, amount ->
                                 change.consume()
                                 val next = liftOffset.value + amount

@@ -110,12 +110,9 @@ struct DeckSurface: View {
     deck.press(nil)
     let scroll = CGFloat(deck.scroll.value)
     let tabs = deck.tabs
-    for index in stride(from: tabs.count - 1, through: 0, by: -1) {
-      let relative = CGFloat(index) - scroll
-      if geometry.closeHit(relative, isLast: index == tabs.count - 1, at: location), index == deck.focusedIndex {
-        actions.close(tabs[index])
-        return
-      }
+    if let index = geometry.closeIndex(at: location, count: tabs.count, scroll: scroll) {
+      actions.close(tabs[index])
+      return
     }
     guard let index = geometry.cardIndex(at: location, count: tabs.count, scroll: scroll) else { return }
     actions.open(tabs[index], geometry.cardFrame(CGFloat(index) - scroll))

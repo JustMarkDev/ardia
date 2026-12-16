@@ -58,7 +58,6 @@ import com.ardia.browser.Page
 import com.ardia.design.ArdiaSymbols
 import com.ardia.design.Corners
 import com.ardia.design.LocalReduceMotion
-import com.ardia.design.Motion
 import com.ardia.phone.PageFrame
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
@@ -164,7 +163,7 @@ fun PeekLayer(browser: Browser, browsing: Boolean) {
                         val velocityDp = velocity / density.density
                         val offsetDp = drag.value / density.density
                         if (PeekMotion.dismissesDrag(offsetDp, velocityDp, frame.height)) browser.closePeek()
-                        else scope.launch { drag.animateTo(0f, Motion.snappy.spec()) }
+                        else scope.launch { drag.animateTo(0f, BrowserMotion.returnSpec(reduceMotion)) }
                     },
                     onClose = browser::closePeek,
                     onOpenAsTab = browser::openPeekAsTab,

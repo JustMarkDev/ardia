@@ -31,8 +31,50 @@ struct PresentationOriginTests {
 
   @Test func `closing search resets the closing flag for the next session`() {
     model.send(.openSearch(SearchSession(anchor: .startPlus, incognito: false)))
-    model.isSearchClosing = true
+    _ = model.beginSearchClose()
     model.send(.closeSearch)
+    #expect(!model.isSearchClosing)
+  }
+
+  @Test func `reopening the same search while it closes keeps it open and the next close still finishes`() {
+    let session = SearchSession(anchor: nil, query: "cats", incognito: false)
+    model.send(.openSearch(session))
+    let stale = model.beginSearchClose()
+    model.send(.openSearch(session))
+    #expect(!model.isSearchClosing)
+    #expect(model.searchEpoch != stale)
+    model.finishSearchClose(stale)
+    #expect(model.shell.search == session)
+    let current = model.beginSearchClose()
+    model.finishSearchClose(stale)
+    #expect(model.shell.search == session)
+    #expect(model.isSearchClosing)
+    model.finishSearchClose(current)
+    #expect(model.shell.search == nil)
+    #expect(!model.isSearchClosing)
+  }
+
+  @Test func `a close cut short by another event cannot finish a later search`() {
+    model.send(.openSearch(SearchSession(anchor: .startPlus, incognito: false)))
+    let stale = model.beginSearchClose()
+    model.send(.dismissAll)
+    #expect(!model.isSearchClosing)
+    let next = SearchSession(anchor: nil, query: "dogs", incognito: false)
+    model.send(.openSearch(next))
+    let current = model.beginSearchClose()
+    #expect(current != stale)
+    model.finishSearchClose(stale)
+    #expect(model.shell.search == next)
+    #expect(model.isSearchClosing)
+    model.finishSearchClose(current)
+    #expect(model.shell.search == nil)
+  }
+
+  @Test func `a close that finishes for its own search hands back`() {
+    model.send(.openSearch(SearchSession(anchor: .startPlus, incognito: false)))
+    let epoch = model.beginSearchClose()
+    model.finishSearchClose(epoch)
+    #expect(model.shell.search == nil)
     #expect(!model.isSearchClosing)
   }
 }

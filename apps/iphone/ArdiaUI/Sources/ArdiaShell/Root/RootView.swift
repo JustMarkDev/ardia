@@ -36,7 +36,7 @@ public struct RootView: View {
       }
       if model.shell.search != nil && !model.shell.isOnboarding {
         features.search()
-          .transition(.identity)
+          .transition(.asymmetric(insertion: .identity, removal: .opacity))
           .zIndex(1)
       }
       toastLayer
@@ -49,7 +49,7 @@ public struct RootView: View {
     }
     .animation(isDeckMoving ? nil : Motion.fade, value: model.shell.surface)
     .animation(Motion.fade, value: model.holdsStartForHydration)
-    .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: model.shell.search != nil)
+    .animation(model.shell.search == nil ? Motion.fade : Motion.snap.animation(reduceMotion: reduceMotion), value: model.shell.search != nil)
     .overlayPreferenceValue(SearchAnchorPreferenceKey.self) { sources in
       GeometryReader { proxy in
         let resolved = sources.mapValues { $0.resolved(in: proxy) }

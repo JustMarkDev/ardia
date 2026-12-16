@@ -5,6 +5,15 @@ import Testing
 struct MotionTests {
   nonisolated static let springs: [SpringToken] = [Motion.handoff, Motion.layout, Motion.snap, Motion.press, Motion.pressRelease]
 
+  @Test func `a quick tap registers fully and releases before the next tap`() {
+    let hold = Motion.pressMinimumHold / .seconds(1)
+    let pressing = SpringValue(from: 0, target: 1, velocity: 0, token: Motion.press)
+    let depth = pressing.value(at: hold)
+    #expect(depth > 0.9)
+    let releasing = SpringValue(from: depth, target: 0, velocity: pressing.velocity(at: hold), token: Motion.pressRelease)
+    #expect(releasing.value(at: 0.22 - hold) < 0.05)
+  }
+
   @Test(arguments: springs, [-4.0, 0, 6])
   func `the frame driven spring moves exactly like the SwiftUI spring it hands off to`(token: SpringToken, velocity: Double) {
     let ours = SpringValue(from: 0, target: 1, velocity: velocity, token: token)
@@ -37,6 +46,7 @@ struct MotionTests {
     #expect(token.landingVelocity(2, from: 0.6, to: 1) == 2)
     #expect(token.landingVelocity(-30, from: 0.6, to: 1) == -30)
     #expect(token.landingVelocity(.nan, from: 0.6, to: 1) == 0)
+    #expect(token.landingVelocity(40, from: 1, to: 1) == 0)
   }
 
   @Test func `retargeting a running spring keeps its position and velocity`() {

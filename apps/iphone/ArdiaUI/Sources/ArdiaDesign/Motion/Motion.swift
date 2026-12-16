@@ -30,7 +30,9 @@ nonisolated public struct SpringToken: Hashable, Sendable {
   public func landingVelocity(_ velocity: Double, from: Double, to target: Double) -> Double {
     guard velocity.isFinite else { return 0 }
     let distance = target - from
-    guard damping >= 1, abs(distance) > 0, velocity * distance > 0 else { return velocity }
+    guard damping >= 1 else { return velocity }
+    guard distance != 0 else { return 0 }
+    guard velocity * distance > 0 else { return velocity }
     let limit = angularFrequency * abs(distance)
     return min(max(velocity, -limit), limit)
   }
@@ -59,19 +61,17 @@ nonisolated public enum Motion {
   public static let layout = SpringToken(response: 0.26, damping: 1)
   public static let snap = SpringToken(response: 0.2, damping: 1)
   public static let press = SpringToken(response: 0.1, damping: 1)
-  public static let pressRelease = SpringToken(response: 0.24, damping: 1)
+  public static let pressRelease = SpringToken(response: 0.18, damping: 1)
   public static let stage = SpringToken(response: 0.5, damping: 1)
 
-  public static let pressMinimumHold: Duration = .milliseconds(90)
+  public static let pressMinimumHold: Duration = .milliseconds(70)
   public static let pressSlop: CGFloat = 10
 
   public static let fadeDuration = 0.15
   public static let fade = Animation.easeOut(duration: fadeDuration)
   public static let depart = CurveToken(0.2, 0, 0, 1, duration: 0.2)
-  public static let contentHide = CurveToken(0.2, 0, 0, 1, duration: 0.36)
-  public static let glyphOut = CurveToken(0.42, 0, 1, 1, duration: 0.15)
-  public static let glyphIn = CurveToken(0.42, 0, 0.58, 1, duration: 0.22)
-  public static let contentOut = CurveToken(0, 0, 0.58, 1, duration: 0.1)
+  public static let contentHide = CurveToken(0.2, 0.55, 0.25, 1, duration: 0.18)
+  public static let contentOut = CurveToken(0.2, 0.65, 0.28, 1, duration: 0.09)
   public static let crossfade = CurveToken(0.42, 0, 0.58, 1, duration: fadeDuration)
   public static let glassMaterialize = Animation.spring(duration: 0.3, bounce: 0)
 

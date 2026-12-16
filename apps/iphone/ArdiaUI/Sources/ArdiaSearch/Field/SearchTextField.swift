@@ -76,15 +76,18 @@ struct SearchTextField: UIViewRepresentable {
     field.onLeaveScope = actions.leaveScope
     field.offersScope = offersScope
     let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
-    if field.font != font { field.font = font }
+    if field.font != font || field.attributedPlaceholder?.string != placeholder {
+      field.font = font
+      field.attributedPlaceholder = NSAttributedString(
+        string: placeholder,
+        attributes: [.foregroundColor: UIColor.tertiaryLabel, .font: font]
+      )
+    }
     field.keyboardAppearance = incognito ? .dark : .default
     field.tintColor = UIColor(accent)
     field.completionTint = UIColor(accent)
     field.textColor = UIColor(SearchInk.color(SearchInk.primary, scheme: context.environment.colorScheme, incognito: incognito))
-    field.attributedPlaceholder = NSAttributedString(
-      string: placeholder,
-      attributes: [.foregroundColor: UIColor.tertiaryLabel, .font: font]
-    )
+    field.wantsFocus = wantsFocus
     guard field.markedTextRange == nil else { return }
     if text != coordinator.typed {
       coordinator.typed = text
@@ -95,10 +98,9 @@ struct SearchTextField: UIViewRepresentable {
       Task { @MainActor in field.selectAll(nil) }
     }
     field.completion = completion
-    field.wantsFocus = wantsFocus
     if wantsFocus, !field.isFirstResponder {
       Task { @MainActor in
-        if field.window != nil { field.becomeFirstResponder() }
+        if field.wantsFocus, field.window != nil, !field.isFirstResponder { field.becomeFirstResponder() }
       }
     } else if !wantsFocus, field.isFirstResponder {
       field.resignFirstResponder()

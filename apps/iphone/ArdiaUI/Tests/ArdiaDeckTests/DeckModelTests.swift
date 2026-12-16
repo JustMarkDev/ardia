@@ -96,6 +96,28 @@ struct DeckModelTests {
     #expect(deck.liftOffset.velocity > 0)
   }
 
+  @Test(arguments: [false, true])
+  func `throwing a lifted card back down cannot take it past home`(reduced: Bool) {
+    var time = 0.0
+    let deck = DeckModel(source: source, app: app) { time }
+    deck.enter(focusing: "t3")
+    let geometry = DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62)
+    deck.beginLift("t3")
+    deck.updateLift(-20, velocity: 2000, cardHeight: geometry.cardHeight)
+    deck.endLift(dy: -20, velocity: 2000, geometry: geometry, reduceMotion: reduced)
+    var offsets = [deck.liftOffset.value]
+    for frame in 1...60 {
+      time = Double(frame) / 120
+      deck.liftOffset.tick()
+      offsets.append(deck.liftOffset.value)
+      if deck.lifted == nil { break }
+    }
+    #expect(offsets.max() == 0)
+    #expect(zip(offsets, offsets.dropFirst()).allSatisfy { $0 <= $1 })
+    #expect(deck.lifted == nil)
+    if reduced { #expect(time <= Motion.fadeDuration) }
+  }
+
   @Test func `a flick closes from a short lift, and an upward release past a third closes without a second haptic`() {
     let geometry = DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62)
     deck.beginLift("t3")

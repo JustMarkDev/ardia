@@ -1,5 +1,7 @@
 package com.ardia.android.ui
 
+import androidx.compose.runtime.MonotonicFrameClock
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -7,6 +9,33 @@ import org.junit.Test
 class TabSwipeTest {
     private val width = 1080f
     private val rubberLimit = 180f
+
+    @Test
+    fun aQuickReversalAtTheEdgeStopsAtHome() {
+        for (fps in listOf(60, 120)) {
+            val positions = mutableListOf<Float>()
+            lateinit var pager: TabSwipeController
+            val clock = object : MonotonicFrameClock {
+                var frame = 0L
+
+                override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+                    check(frame <= fps)
+                    return onFrame(++frame * 1_000_000_000L / fps).also { positions.add(pager.offset.value) }
+                }
+            }
+            runBlocking(clock) {
+                pager = TabSwipeController(this)
+                pager.width = width
+                pager.beginDrag()
+                pager.offset.snapTo(20f)
+                pager.endDrag(-3500f, width, 240f, 4000f, TabSwipePhysics.LANDED_WITHIN_DP, {}, { error("No neighbour") })
+            }
+            assertTrue(positions.size >= 3)
+            assertTrue("Offsets: $positions", positions.zipWithNext().all { (a, b) -> b in 0f..a })
+            assertTrue(positions[positions.lastIndex - 1] <= 2f)
+            assertEquals(0f, pager.offset.value, 0f)
+        }
+    }
 
     @Test
     fun resolvedOffsetClampsToWidthWithNeighbourAndRubberBandsAtEdge() {

@@ -2,10 +2,9 @@ import ArdiaDesign
 import SwiftUI
 
 nonisolated enum SearchMorph {
-  static let glyphOut = Motion.glyphOut.animation
-  static let glyphIn = Motion.glyphIn.animation
-  static let contentOut = Motion.contentOut.animation
-  static let companionDelay = 0.12
+  static let fadeOut = Motion.contentOut.animation
+  static let fadeIn = Motion.crossfade.animation
+  static let companionDelay = 0.03
 }
 
 struct MorphFrame: ViewModifier, Animatable {

@@ -24,8 +24,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.remember
 import com.ardia.design.LocalArdiaDarkTheme
 import com.ardia.design.LocalProfileLook
+import com.ardia.design.LocalReduceMotion
 import com.ardia.design.LookRgb
 import com.ardia.design.ProfileLook
+import com.ardia.design.SystemAccessibility
 import com.ardia.mobile.SettingKey
 import com.ardia.mobile.SettingValue
 import com.ardia.mobile.StoredTheme
@@ -381,6 +383,7 @@ val LocalSyncedLook = staticCompositionLocalOf<SyncedLook?> { null }
 @Composable
 fun ArdiaRustTheme(choice: ThemeChoice, synced: SyncedLook? = null, incognito: Boolean = false, pageTone: Int? = null, content: @Composable () -> Unit) {
     val context = LocalContext.current
+    val reduceMotion = LocalReduceMotion.current || remember(context) { SystemAccessibility.reduceMotion(context) }
     val system = isSystemInDarkTheme()
     val applied = remember(choice, synced, system) { choice.appliedDark(synced, system) }
     val own = remember(choice, synced, applied) { choice.themeAt(applied, synced) }
@@ -392,6 +395,7 @@ fun ArdiaRustTheme(choice: ThemeChoice, synced: SyncedLook? = null, incognito: B
     CompositionLocalProvider(
         LocalAppDark provides dark,
         LocalArdiaDarkTheme provides dark,
+        LocalReduceMotion provides reduceMotion,
         LocalProfileLook provides look,
         LocalMaterialDesign provides choice.material,
         LocalBarLook provides bar,

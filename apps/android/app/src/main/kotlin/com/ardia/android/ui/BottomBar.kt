@@ -38,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,17 +57,20 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.ardia.android.browse.SearchOrigin
-import com.ardia.design.ArdiaSymbols
 import com.ardia.android.theme.LocalBarLook
 import com.ardia.android.theme.MaterialType
-import kotlin.math.abs
+import com.ardia.design.ArdiaSymbols
 import com.ardia.design.Corners
+import com.ardia.design.LocalReduceMotion
+import kotlin.math.abs
 
 val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
@@ -341,26 +345,33 @@ fun FoldingPageBar(
     onStep: ((Int) -> Unit)? = null,
     pager: TabSwipeController? = null,
 ) {
-    val fold by animateFloatAsState(if (collapsed) 1f else 0f, tween(300, easing = Emphasized), label = "fold")
+    val reduceMotion = LocalReduceMotion.current
+    val motion = if (reduceMotion) BrowserMotion.fade else BrowserMotion.reveal
+    val fold = animateFloatAsState(if (collapsed) 1f else 0f, motion.spec(), label = "fold")
+    val showBar by remember(fold) { derivedStateOf { fold.value < 1f } }
+    val showPill by remember(fold) { derivedStateOf { fold.value > 0f } }
+    val pillInFront by remember(fold) { derivedStateOf { fold.value >= 0.5f } }
+    val foreground = Modifier.zIndex(1f)
+    val background = Modifier.clearAndSetSemantics {}
     Box(contentAlignment = Alignment.BottomCenter) {
-        if (fold < 1f) {
+        if (showBar) {
             bar(
-                Modifier.graphicsLayer {
-                    val scale = 1f + (Bar.PILL_SCALE - 1f) * fold
+                (if (pillInFront) background else foreground).graphicsLayer {
+                    val scale = if (reduceMotion) 1f else 1f + (Bar.PILL_SCALE - 1f) * fold.value
                     scaleX = scale
                     scaleY = scale
-                    alpha = 1f - fold
+                    alpha = 1f - fold.value
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
                 },
             )
         }
-        if (fold > 0f) {
+        if (showPill) {
             Row(
-                modifier = Modifier.graphicsLayer {
-                    val scale = 1f / Bar.PILL_SCALE + (1f - 1f / Bar.PILL_SCALE) * fold
+                modifier = (if (pillInFront) foreground else background).graphicsLayer {
+                    val scale = if (reduceMotion) 1f else 1f / Bar.PILL_SCALE + (1f - 1f / Bar.PILL_SCALE) * fold.value
                     scaleX = scale
                     scaleY = scale
-                    alpha = fold
+                    alpha = fold.value
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
                 },
                 verticalAlignment = Alignment.CenterVertically,

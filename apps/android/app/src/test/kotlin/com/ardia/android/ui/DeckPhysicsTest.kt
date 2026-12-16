@@ -1,5 +1,7 @@
 package com.ardia.android.ui
 
+import androidx.compose.animation.core.TargetBasedAnimation
+import androidx.compose.animation.core.VectorConverter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -7,6 +9,14 @@ import kotlin.math.pow
 
 class DeckPhysicsTest {
     private val spacing = 500f
+
+    @Test
+    fun theDeckCoversMostOfItsTravelInTwoTenthsWithoutBouncing() {
+        val settling = TargetBasedAnimation(DeckPhysics.settleSpec(reduceMotion = false), Float.VectorConverter, 0f, 1f)
+        val positions = (0..500).map { ms -> settling.getValueFromNanos(ms * 1_000_000L) }
+        assertTrue("Position at 200 ms: ${positions[200]}", positions[200] >= 0.95f)
+        assertTrue(positions.zipWithNext().all { (a, b) -> a <= b && b <= 1f })
+    }
 
     @Test
     fun scrollInsideTheDeckFollowsTheFingerExactly() {
@@ -44,8 +54,22 @@ class DeckPhysicsTest {
 
     @Test
     fun settleHandsOffTheFingerVelocityInCardsPerSecond() {
-        assertEquals(-2f, DeckPhysics.settleVelocity(1000f, spacing), 0f)
+        assertEquals(-2f, DeckPhysics.settleVelocity(1000f, spacing, -1f), 0f)
         assertEquals(1f, DeckPhysics.settleSpring.dampingRatio, 0f)
+    }
+
+    @Test
+    fun aFastFlingNearEitherEndCannotCarryTheDeckPastItsLastCard() {
+        for (sign in listOf(-1f, 1f)) {
+            val distance = 0.06f * sign
+            val speed = DeckPhysics.settleVelocity(-6000f * sign, spacing, distance)
+            val settling = TargetBasedAnimation(DeckPhysics.settleSpec(false), Float.VectorConverter, 0f, distance, speed)
+            assertTrue(speed * sign > 0f)
+            val positions = (0..600).map { settling.getValueFromNanos(it * 1_000_000L) * sign }
+            assertTrue(positions.zipWithNext().all { (a, b) -> a <= b && b <= 0.06f })
+        }
+        assertEquals(0f, DeckPhysics.settleVelocity(1000f, spacing, 0f), 0f)
+        assertEquals(-2f, DeckPhysics.settleVelocity(1000f, spacing, 0.01f), 0f)
     }
 
     @Test

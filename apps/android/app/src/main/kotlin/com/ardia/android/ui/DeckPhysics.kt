@@ -26,7 +26,7 @@ object DeckPhysics {
     const val EDGE_SHARE = 0.35f
     const val REDUCED_SETTLE_MILLIS = 150
 
-    val settleSpring = ArdiaSpring(response = 0.38f, dampingFraction = 1f)
+    val settleSpring = ArdiaSpring(response = 0.26f, dampingFraction = 1f)
 
     fun rubberBand(scroll: Float, count: Int): Float {
         val upper = max(count - 1, 0).toFloat()
@@ -46,10 +46,11 @@ object DeckPhysics {
         return min(max((scroll - travel).roundToInt(), 0), count - 1)
     }
 
-    fun settleVelocity(velocity: Float, spacing: Float): Float = -velocity / max(spacing, 1f)
+    fun settleVelocity(velocity: Float, spacing: Float, remaining: Float): Float =
+        BrowserMotion.landingVelocity(-velocity / max(spacing, 1f), remaining, settleSpring.stiffness)
 
     fun mounted(relative: Float, leading: Float, width: Float): Boolean = relative > -MOUNT_REACH && leading < width
 
     fun settleSpec(reduceMotion: Boolean): AnimationSpec<Float> =
-        if (reduceMotion) tween(REDUCED_SETTLE_MILLIS, easing = SwiftEasing.easeOut) else settleSpring.spec()
+        if (reduceMotion) tween(REDUCED_SETTLE_MILLIS, easing = SwiftEasing.easeOut) else settleSpring.spec(visibilityThreshold = 0.0005f)
 }

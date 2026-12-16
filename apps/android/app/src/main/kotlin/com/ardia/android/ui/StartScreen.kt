@@ -1,13 +1,5 @@
 package com.ardia.android.ui
 
-import android.provider.Settings
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,8 +55,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -85,7 +76,6 @@ import com.ardia.design.LookRgb
 import com.ardia.design.LocalReduceMotion
 import com.ardia.design.ProfileLook
 import com.ardia.design.Spacing
-import com.ardia.design.SwiftEasing
 import com.ardia.mobile.SettingKey
 import com.ardia.mobile.SettingValue
 import com.ardia.mobile.StoredTheme
@@ -98,7 +88,7 @@ import com.ardia.design.Corners
 private data class StartLeading(val glyph: ImageVector, val label: String, val onPress: () -> Unit)
 
 @Composable
-fun StartScreen(browser: Browser) {
+fun StartScreen(browser: Browser, searchProgress: State<Float>) {
     val incognito by browser.incognito.collectAsState()
     val snapshot by browser.snapshot.collectAsState()
     val search by browser.search.collectAsState()
@@ -133,7 +123,7 @@ fun StartScreen(browser: Browser) {
             else -> startGradient(look, dark, incognito)
         }
     }
-    val reduceMotion = rememberStartReduceMotion()
+    val reduceMotion = LocalReduceMotion.current
     val searching = search != null
     val hasTabs = if (incognito) snapshot.privates.isNotEmpty() else snapshot.open.any { !it.isPrivate }
     var spacesOpen by rememberSaveable { mutableStateOf(false) }
@@ -147,11 +137,6 @@ fun StartScreen(browser: Browser) {
             browser.consumeSpacesRequest()
         }
     }
-    val shown by animateFloatAsState(
-        targetValue = if (searching) 0f else 1f,
-        animationSpec = if (reduceMotion) tween(StartLayout.REDUCED_MS, easing = SwiftEasing.easeOut) else tween(StartLayout.RISE_MS, easing = Emphasized),
-        label = "startShown",
-    )
     val lookOf = { space: ViewProfile? -> backdropLook ?: space?.let { spaceLook(colorChoice, it) } ?: appLook }
     val leading = when {
         hasTabs -> StartLeading(StartGlyphs.tabs, "Tabs", browser::showDeck)
@@ -181,8 +166,8 @@ fun StartScreen(browser: Browser) {
                 .height(barTop)
                 .hiddenWhile(obscured)
                 .graphicsLayer {
-                    alpha = shown
-                    val scale = if (reduceMotion) 1f else StartLayout.CONTENT_SCALE + (1f - StartLayout.CONTENT_SCALE) * shown
+                    alpha = 1f - searchProgress.value
+                    val scale = if (reduceMotion) 1f else StartLayout.CONTENT_SCALE + (1f - StartLayout.CONTENT_SCALE) * alpha
                     scaleX = scale
                     scaleY = scale
                 },
@@ -202,7 +187,7 @@ fun StartScreen(browser: Browser) {
             StartCustomizeButton(
                 plate,
                 ink,
-                Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.statusBars).padding(Spacing.page).hiddenWhile(obscured).graphicsLayer { alpha = shown },
+                Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.statusBars).padding(Spacing.page).hiddenWhile(obscured).graphicsLayer { alpha = 1f - searchProgress.value },
             ) { if (!obscured) customizing = true }
         }
         StartButtons(
@@ -221,26 +206,14 @@ fun StartScreen(browser: Browser) {
                 .widthIn(max = StartLayout.maxBarWidth)
                 .fillMaxWidth()
                 .hiddenWhile(obscured)
-                .graphicsLayer { alpha = shown },
+                .graphicsLayer { alpha = 1f - searchProgress.value },
         )
-        AnimatedVisibility(
-            visible = spacesOpen,
-            enter = slideInHorizontally(tween(300, easing = EmphasizedDecelerate)) { it / 4 } + fadeIn(tween(150)),
-            exit = slideOutHorizontally(tween(200, easing = EmphasizedAccelerate)) { it / 4 } + fadeOut(tween(150)),
-        ) {
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).blockUnderneath()) {
-                SyncedSpacesScreen(browser) { spacesOpen = false }
-            }
+        BrowserOverlay(visible = spacesOpen) {
+            SyncedSpacesScreen(browser) { spacesOpen = false }
         }
         if (customizing) StartCustomizeSheet(startStore, onAirTraffic = { customizing = false; airTrafficOpen = true }) { customizing = false }
-        AnimatedVisibility(
-            visible = airTrafficOpen,
-            enter = slideInHorizontally(tween(300, easing = EmphasizedDecelerate)) { it / 4 } + fadeIn(tween(150)),
-            exit = slideOutHorizontally(tween(200, easing = EmphasizedAccelerate)) { it / 4 } + fadeOut(tween(150)),
-        ) {
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).blockUnderneath()) {
-                AirTrafficPane(browser) { airTrafficOpen = false }
-            }
+        BrowserOverlay(visible = airTrafficOpen) {
+            AirTrafficPane(browser) { airTrafficOpen = false }
         }
     }
 }
@@ -359,7 +332,7 @@ private fun StartButtons(
                     .semantics { contentDescription = if (incognito) "New Incognito Tab" else "New Tab" },
                 contentAlignment = Alignment.Center,
             ) {
-                Symbol(StartGlyphs.add, size = StartLayout.plusGlyph, tint = ink, modifier = Modifier.graphicsLayer { alpha = if (pressed) StartLayout.GLYPH_PRESSED_ALPHA else 1f })
+                Symbol(StartGlyphs.add, size = StartLayout.plusGlyph, tint = ink, modifier = Modifier.startPress(pressed))
             }
             DropdownMenu(expanded = menu && !searching, onDismissRequest = { menu = false }, shape = Corners.field, containerColor = plusMenuFill()) {
                 if (incognito) {
@@ -393,7 +366,7 @@ private fun StartCircle(glyph: ImageVector, label: String, plate: Color, ink: Co
             .semantics { contentDescription = if (dot) "$label, $UPDATE_DOT_WORDS" else label },
         contentAlignment = Alignment.Center,
     ) {
-        Symbol(glyph, size = StartLayout.circleGlyph, tint = ink, modifier = Modifier.graphicsLayer { alpha = if (pressed) StartLayout.GLYPH_PRESSED_ALPHA else 1f })
+        Symbol(glyph, size = StartLayout.circleGlyph, tint = ink, modifier = Modifier.startPress(pressed))
         if (dot) NoticeDot(Modifier.align(Alignment.TopEnd).offset(x = (-10).dp, y = 10.dp), described = false)
     }
 }
@@ -402,14 +375,6 @@ private const val SHELF_SHARE = 0.55f
 
 private fun Modifier.hiddenWhile(hidden: Boolean): Modifier = if (hidden) clearAndSetSemantics { } else this
 
-private fun Modifier.blockUnderneath(): Modifier = pointerInput(Unit) {
-    awaitPointerEventScope {
-        while (true) {
-            awaitPointerEvent().changes.forEach { it.consume() }
-        }
-    }
-}
-
 private fun spaceLook(colorChoice: String?, space: ViewProfile): ProfileLook =
     ProfileLook.forApp(colorChoice, syncEnabled = true, profileColor = space.color, profileThemeColors = space.theme?.colors.orEmpty(), profileDarkThemeColors = space.theme?.darkColors)
 
@@ -417,12 +382,4 @@ private fun chooseSpace(browser: Browser, spaces: List<ViewProfile>, id: String)
     val fallback = spaces.firstOrNull { it.isDefault } ?: spaces.firstOrNull() ?: return
     runCatching { browser.store.tabs.setSpaces(TabSpaces(current = id, defaultId = fallback.syncId, known = spaces.map { it.syncId })) }
     browser.store.refreshTabs()
-}
-
-@Composable
-private fun rememberStartReduceMotion(): Boolean {
-    val context = LocalContext.current
-    val asked = LocalReduceMotion.current
-    val animationsOff = remember(context) { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
-    return asked || animationsOff
 }

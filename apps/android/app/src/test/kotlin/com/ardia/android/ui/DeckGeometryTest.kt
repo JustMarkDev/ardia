@@ -16,6 +16,20 @@ class DeckGeometryTest {
     private val phone = DeckGeometry.of(width = 1080f, height = 2400f, bandTop = 300f, bandBottom = 2100f, screenAspect = 2400f / 1080f)
 
     @Test
+    fun theMountWindowMatchesEveryVisibleCardEvenBetweenSlotsAndPastTheEdges() {
+        val wide = DeckGeometry.of(2076f, 2152f, 170f, 1920f, 2152f / 2076f)
+        val short = DeckGeometry.of(2400f, 1080f, 240f, 400f, 2f)
+        for (deck in listOf(phone, wide, short)) {
+            for (count in listOf(0, 1, 7, 16, 1000)) {
+                for (scroll in listOf(-1.8f, -0.1f, 0f, 0.5f, 8.99f, 9f, 9.01f, 450.3f, count - 1f, count + 0.25f)) {
+                    val expected = (0 until count).filter { DeckPhysics.mounted(it - scroll, deck.leading(it - scroll), deck.width) }
+                    assertEquals(expected, deck.mountedIndices(scroll, count).toList())
+                }
+            }
+        }
+    }
+
+    @Test
     fun focusedCardSitsAtTheLeadingEdgeAndTheNextOneOverlapsIt() {
         assertEquals(1080f * 66f / 440f, phone.leading(0f), 0.01f)
         assertEquals(phone.focusLeading + phone.spacing, phone.leading(1f), 0.01f)

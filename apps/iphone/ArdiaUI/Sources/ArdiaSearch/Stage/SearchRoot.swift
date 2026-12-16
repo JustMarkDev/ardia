@@ -16,7 +16,7 @@ public struct SearchRoot: View {
       KeyboardRiding(
         rider: rider,
         content: SearchStage(model: model, session: session, rider: rider, commandBar: screenLayout == .wide)
-          .id(session.anchor?.rawValue ?? "none")
+          .id("\(session.anchor?.rawValue ?? "none")-\(model.searchEpoch)")
           .environment(model)
           .environment(\.haptics, model.haptics)
           .environment(\.presentationNamespace, presentationNamespace)

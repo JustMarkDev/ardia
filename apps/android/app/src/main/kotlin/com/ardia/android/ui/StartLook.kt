@@ -38,7 +38,6 @@ object StartLayout {
     const val LOGO_PRESSED_ALPHA = 0.85f
     const val GLYPH_PRESSED_ALPHA = 0.35f
     const val CONTENT_SCALE = 0.96f
-    const val RISE_MS = 280
     const val REDUCED_MS = 200
     val logoFill = BrandPalette.iconCream
     private val restingGap = 21.5.dp

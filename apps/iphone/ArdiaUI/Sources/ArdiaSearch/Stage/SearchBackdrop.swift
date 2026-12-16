@@ -35,9 +35,8 @@ extension Material {
 }
 
 nonisolated enum BackdropTiming {
-  static let duration = 0.3
   static let overhang: CGFloat = 480
-  static let travelResponse = 0.2
+  static let travelResponse = Motion.snap.response
   static let rampReach = 0.95
   static let ramp = CurveToken(0.35, 0, 0.25, 1, duration: criticalTime(response: travelResponse, toReach: rampReach))
   static let reduced = CurveToken(0, 0, 0.58, 1, duration: 0.2)

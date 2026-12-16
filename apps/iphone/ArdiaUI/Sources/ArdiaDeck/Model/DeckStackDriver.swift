@@ -27,10 +27,8 @@ public final class DeckStackDriver {
     }
     let scroll = CGFloat(deck.scroll.value)
     let tabs = deck.tabs
-    let onClose = tabs.indices.contains { index in
-      index == deck.focusedIndex && geometry.closeHit(CGFloat(index) - scroll, isLast: index == tabs.count - 1, at: point)
-    }
-    guard !onClose, let index = geometry.cardIndex(at: point, count: tabs.count, scroll: scroll) else {
+    guard geometry.closeIndex(at: point, count: tabs.count, scroll: scroll) == nil,
+          let index = geometry.cardIndex(at: point, count: tabs.count, scroll: scroll) else {
       deck.press(nil)
       return
     }
@@ -113,11 +111,7 @@ public final class DeckStackDriver {
       let scroll = CGFloat(deck.scroll.value)
       let velocity = event.velocity.width
       let target = geometry.settleTarget(scroll: scroll, velocity: velocity, count: deck.tabs.count)
-      if reduceMotion {
-        deck.scroll.ease(to: Double(target), duration: 0.15)
-      } else {
-        deck.scroll.animate(to: Double(target), velocity: Double(-velocity / geometry.spacing), token: Motion.handoff)
-      }
+      deck.scroll.land(to: Double(target), velocity: Double(-velocity / geometry.spacing), token: Motion.layout, reduceMotion: reduceMotion)
     case .lift:
       deck.endLift(dy: event.translation.height, velocity: event.velocity.height, geometry: geometry, reduceMotion: reduceMotion)
     case .space:

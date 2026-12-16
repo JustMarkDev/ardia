@@ -74,7 +74,7 @@ struct PageBar: View {
     .opacity(hidden ? 0 : 1)
     .allowsHitTesting(!hidden)
     .accessibilityHidden(hidden)
-    .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: presentation)
+    .animation(Motion.snap.animation(reduceMotion: reduceMotion), value: presentation)
     .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: showsForward)
     .animation(Motion.layout.animation(reduceMotion: reduceMotion), value: pillShift)
     .incognitoGlassScheme(incognito)

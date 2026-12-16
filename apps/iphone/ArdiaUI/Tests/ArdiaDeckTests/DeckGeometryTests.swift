@@ -113,6 +113,21 @@ struct DeckGeometryTests {
     #expect(g.mountedRange(scroll: 0, count: 0).isEmpty)
   }
 
+  @Test func `a large deck only hits the foremost mounted card`() {
+    let g = DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62)
+    let count = 1_000
+    let scroll = CGFloat(430.25)
+    let range = g.mountedRange(scroll: scroll, count: count)
+    for x in stride(from: 0, through: 402, by: 8) {
+      let point = CGPoint(x: CGFloat(x), y: g.cardCenterY)
+      let expected = range.last { g.cardFrame(CGFloat($0) - scroll).contains(point) }
+      #expect(g.cardIndex(at: point, count: count, scroll: scroll) == expected)
+    }
+    let offstage = CGPoint(x: g.cardFrame(12).midX, y: g.cardCenterY)
+    #expect(g.cardIndex(at: offstage, count: count, scroll: scroll) == nil)
+    #expect(g.cardIndex(at: .zero, count: 0, scroll: 0) == nil)
+  }
+
   @Test func `hit testing finds the top card under a point`() {
     let g = DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62)
     let focus = g.cardFrame(0)
@@ -129,6 +144,8 @@ struct DeckGeometryTests {
     let header = g.header(0, isLast: false)
     let y = g.cardFrame(0).minY - DeckGeometry.headerGap - DeckHeaderLayout.height / 2
     #expect(g.closeHit(0, isLast: false, at: CGPoint(x: header.closeCenterX, y: y)))
+    #expect(g.closeIndex(at: CGPoint(x: header.closeCenterX, y: y), count: 1_000, scroll: 452) == 452)
+    #expect(g.closeIndex(at: CGPoint(x: header.closeCenterX, y: y), count: 0, scroll: 0) == nil)
     #expect(!g.closeHit(-1, isLast: false, at: CGPoint(x: header.closeCenterX, y: y)))
   }
 }

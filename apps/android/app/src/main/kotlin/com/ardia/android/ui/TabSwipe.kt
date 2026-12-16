@@ -3,9 +3,6 @@ package com.ardia.android.ui
 import android.os.SystemClock
 import android.webkit.WebView
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -55,6 +52,7 @@ import com.ardia.mobile.PagerConfig
 import com.ardia.mobile.PagerLanding
 import com.ardia.mobile.Tab
 import com.ardia.mobile.barGestureIntent
+import com.ardia.design.ArdiaSpring
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -148,7 +146,8 @@ object TabSwipePhysics {
     const val COMMIT_FRACTION = 0.5f
     const val OPPOSING_VELOCITY_DP = 240f
     const val MAX_VELOCITY_DP = 4000f
-    const val LANDED_WITHIN_DP = 4f
+    const val LANDED_WITHIN_DP = 0.75f
+    val settleSpring = ArdiaSpring(response = 0.125f, dampingFraction = 1f)
 
     fun resolvedOffset(raw: Float, hasLeft: Boolean, hasRight: Boolean, width: Float, rubberLimit: Float): Float {
         if (width <= 0f) return 0f
@@ -318,19 +317,7 @@ class TabSwipeController(private val scope: CoroutineScope) {
             if (target != 0 && chosen != null) {
                 onHaptic()
                 onWarm?.invoke(chosen.id)
-                if (reduceMotion) {
-                    offset.animateTo(target * span, tween(150, easing = Emphasized))
-                } else {
-                    offset.animateTo(
-                        targetValue = target * span,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMedium,
-                            visibilityThreshold = landedWithin,
-                        ),
-                        initialVelocity = velocity,
-                    )
-                }
+                land(target * span, velocity, landedWithin)
                 if (currentTabId != sourceTabId) {
                     offset.snapTo(0f)
                     return@launch
@@ -339,21 +326,18 @@ class TabSwipeController(private val scope: CoroutineScope) {
                 settlingTab = chosen
                 onStep(if (target > 0) -1 else 1)
             } else {
-                if (reduceMotion) {
-                    offset.animateTo(0f, tween(150, easing = Emphasized))
-                } else {
-                    offset.animateTo(
-                        targetValue = 0f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMedium,
-                            visibilityThreshold = landedWithin,
-                        ),
-                        initialVelocity = velocity,
-                    )
-                }
-                offset.snapTo(0f)
+                land(0f, velocity, landedWithin)
             }
+        }
+    }
+
+    private suspend fun land(target: Float, velocity: Float, threshold: Float) {
+        if (reduceMotion) {
+            offset.animateTo(target, BrowserMotion.fade.spec())
+        } else {
+            val spring = TabSwipePhysics.settleSpring
+            val carried = BrowserMotion.landingVelocity(velocity, target - offset.value, spring.stiffness)
+            offset.animateTo(target, spring.spec(visibilityThreshold = threshold), initialVelocity = carried)
         }
     }
 
@@ -361,7 +345,7 @@ class TabSwipeController(private val scope: CoroutineScope) {
         dragging = false
         settleJob?.cancel()
         settleJob = scope.launch {
-            offset.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium))
+            land(0f, 0f, 0.5f)
         }
     }
 
