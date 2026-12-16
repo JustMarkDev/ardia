@@ -615,7 +615,7 @@ mod tests {
             [14.0, 16.0, 20.0]
         );
         assert_eq!(ui_font().as_ref(), UI_FONT);
-        assert_eq!(mono_font().as_ref(), "Menlo");
+        assert_eq!(mono_font().as_ref(), ardia_theme::theme_look::MONO_FAMILY);
     }
 
     #[test]

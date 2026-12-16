@@ -2487,6 +2487,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fontconfig"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0d0e1eb4148faaf675053b7299bc5b4c041c8c0c724cf77844d6be8dd0ac5b9d"
+dependencies = [
+ "yeslogic-fontconfig-sys",
+]
+
+[[package]]
 name = "fontconfig-parser"
 version = "0.5.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3181,8 +3190,11 @@ dependencies = [
  "collections",
  "cosmic-text",
  "etagere",
+ "fontconfig",
  "gpui",
  "gpui_util",
+ "icu_normalizer",
+ "icu_properties",
  "image",
  "itertools 0.14.0",
  "js-sys",
@@ -3195,6 +3207,7 @@ dependencies = [
  "swash",
  "tiny-skia",
  "unicode-bidi",
+ "unicode-script",
  "unicode-segmentation",
  "web-sys",
  "wgpu",

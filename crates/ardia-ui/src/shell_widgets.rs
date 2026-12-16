@@ -580,7 +580,7 @@ fn block(block: &Block, text: Hsla, muted: Hsla, code: Hsla, depth: usize) -> An
             .rounded(px(6.0))
             .bg(code)
             .text_size(px(crate::primitives::tokens::type_size::small()))
-            .font_family("Menlo")
+            .font_family(crate::look::mono_font())
             .text_color(text)
             .child(SharedString::from(body.clone()))
             .into_any_element(),

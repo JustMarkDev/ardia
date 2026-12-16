@@ -7,7 +7,13 @@ use serde_json::{Map, Value};
 use crate::tokens::TypeSize;
 
 pub const LOOK_KEYS: [&str; 4] = ["type", "metrics", "layout", "icons"];
-pub const MONO_FAMILY: &str = "Menlo";
+pub const MONO_FAMILY: &str = if cfg!(target_os = "macos") {
+    "Menlo"
+} else if cfg!(windows) {
+    "Consolas"
+} else {
+    "monospace"
+};
 pub const TYPE_SIZES: [(&str, TypeSize); 7] = [
     ("badge", TypeSize::Badge),
     ("tiny", TypeSize::Tiny),
