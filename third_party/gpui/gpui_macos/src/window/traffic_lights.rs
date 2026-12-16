@@ -1,4 +1,75 @@
+use crate::fast::anchored_popup::{Observer, observe};
+use block2::{Block, RcBlock};
+use core_foundation::base::CFTypeRef;
+use core_foundation_sys::runloop::{
+    CFRunLoopGetMain, CFRunLoopRef, CFRunLoopWakeUp, kCFRunLoopCommonModes,
+};
 use gpui::{Pixels, Point};
+use objc2::{Message, rc::Retained};
+use objc2_app_kit::NSView;
+use std::{cell::Cell, rc::Rc};
+
+const FRAME_DID_CHANGE: &str = "NSViewFrameDidChangeNotification";
+
+unsafe extern "C" {
+    fn CFRunLoopPerformBlock(run_loop: CFRunLoopRef, mode: CFTypeRef, block: &Block<dyn Fn()>);
+}
+
+pub(super) struct TrafficLightWatch {
+    views: Vec<Retained<NSView>>,
+    _observers: Vec<Observer>,
+}
+
+impl TrafficLightWatch {
+    pub(super) fn new(views: &[&NSView], put_back: impl Fn() + 'static) -> Self {
+        let put_back: Rc<dyn Fn()> = Rc::new(put_back);
+        let queued = Rc::new(Cell::new(false));
+        let observers = views
+            .iter()
+            .map(|&view| {
+                let put_back = put_back.clone();
+                let queued = queued.clone();
+                unsafe {
+                    observe(
+                        FRAME_DID_CHANGE,
+                        std::ptr::from_ref(view).cast_mut().cast(),
+                        move || queue_put_back(&put_back, &queued),
+                    )
+                }
+            })
+            .collect();
+        Self {
+            views: views.iter().map(|view| view.retain()).collect(),
+            _observers: observers,
+        }
+    }
+
+    pub(super) fn watches(&self, views: &[&NSView]) -> bool {
+        self.views.len() == views.len()
+            && self
+                .views
+                .iter()
+                .zip(views)
+                .all(|(watched, view)| std::ptr::eq(&**watched, *view))
+    }
+}
+
+fn queue_put_back(put_back: &Rc<dyn Fn()>, queued: &Rc<Cell<bool>>) {
+    if queued.replace(true) {
+        return;
+    }
+    let put_back = put_back.clone();
+    let done = queued.clone();
+    let block = RcBlock::new(move || {
+        put_back();
+        done.set(false);
+    });
+    unsafe {
+        let main = CFRunLoopGetMain();
+        CFRunLoopPerformBlock(main, kCFRunLoopCommonModes.cast(), &block);
+        CFRunLoopWakeUp(main);
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct TrafficLightRequest {
