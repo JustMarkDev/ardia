@@ -18,7 +18,10 @@ use crate::shortcuts::{Shortcut, reset_override, set_override};
 use crate::splits::{MAX_SPLIT_PANES, PaneDirection, SplitSide, SplitView, even_slots};
 use crate::state::{BrowserState, order_sections, section_rank};
 use crate::tabs::{FindState, SecurityState, SitePrompt, Tab, TabSnapshot};
-use crate::windows::{BrowserWindow, CommandBarState, PeekCard, Popover, Toast, WindowKind};
+use crate::windows::{
+    BrowserWindow, CommandBarState, LAST_WINDOW_PLACEMENT, PeekCard, Popover, Toast, WindowKind,
+    WindowPlacement,
+};
 use ardia_theme::{IconTheme, ProfileColor, ProfileTheme, RgbaColor};
 use indexmap::IndexMap;
 use std::collections::{HashMap, HashSet};

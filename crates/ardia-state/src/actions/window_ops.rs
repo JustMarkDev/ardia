@@ -374,6 +374,9 @@ impl Tx<'_> {
                 if let Some(entry) = entry {
                     self.closed_mut().push_window(entry);
                 }
+                if last {
+                    self.remember_last_window_placement(&w);
+                }
                 self.park_pins(&w);
             }
             WindowKind::LittleArdia => {
@@ -448,6 +451,21 @@ impl Tx<'_> {
             self.hand_over_pins(heir);
         }
         handed_over
+    }
+
+    fn remember_last_window_placement(&mut self, w: &BrowserWindow) {
+        let Some(frame) = w.frame.filter(Frame::is_valid) else {
+            return;
+        };
+        let placement = WindowPlacement {
+            frame,
+            maximized: w.maximized,
+        };
+        if let Ok(saved) = serde_json::to_value(placement) {
+            Arc::make_mut(&mut self.s.persisted)
+                .extra
+                .insert(LAST_WINDOW_PLACEMENT.to_owned(), saved);
+        }
     }
 
     fn pins_heir(&self, window: &WindowId) -> Option<PinsHeir> {

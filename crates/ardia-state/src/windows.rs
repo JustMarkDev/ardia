@@ -257,6 +257,15 @@ pub struct EmptiedProfile {
     pub window_id: WindowId,
 }
 
+pub const LAST_WINDOW_PLACEMENT: &str = "lastWindowPlacement";
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowPlacement {
+    pub frame: Frame,
+    #[serde(default)]
+    pub maximized: bool,
+}
+
 pub const LEGACY_WINDOW_KEYS: [&str; 3] = ["incognito", "sidebarOpen", "chromeWindow"];
 
 impl BrowserWindow {
