@@ -48,6 +48,8 @@ uniform vec2 uVeilFeather;
 uniform vec4 uTitleVeil;
 uniform float uTitleMist;
 uniform vec2 uTargetSize;
+uniform bool uMistTable;
+uniform highp sampler2D uMistTex;
 
 const float PI = 3.14159265;
 const float TZN = ${float(TERRAIN_NEAR)};
@@ -145,10 +147,14 @@ vec3 skyBase(vec3 dir) {
   return skyGradient(clamp(max(dir.y, 0.0) / uSkySpan, 0.0, 1.0)) + uGlow * sunGlowAmount(dir) + moonGlow(dir);
 }
 
+float mistDrift(vec2 uv) {
+  return fbm(uv * vec2(3.0, 5.0) + 3.1, 3) * 0.9 + fbm(uv * vec2(9.0, 4.0) - 1.7, 2) * 0.35;
+}
+
 float valleyMist(vec2 fragCoord) {
   vec2 uv = fragCoord / uTargetSize;
   vec2 outside = max(max(uVeil.xy - uv, uv - uVeil.zw), 0.0) / uVeilFeather;
-  float drift = fbm(uv * vec2(3.0, 5.0) + 3.1, 3) * 0.9 + fbm(uv * vec2(9.0, 4.0) - 1.7, 2) * 0.35;
+  float drift = uMistTable ? texelFetch(uMistTex, ivec2(fragCoord), 0).r : mistDrift(uv);
   float bank = 1.0 - smoothstep(0.0, 1.0, length(outside) + drift);
   vec2 outsideTitle = max(max(uTitleVeil.xy - uv, uv - uTitleVeil.zw), 0.0) / uVeilFeather;
   float rising = (1.0 - smoothstep(0.0, 1.0, length(outsideTitle) + drift * 0.5)) * uTitleMist;
@@ -527,11 +533,31 @@ void main() {
 }
 `;
 
+const BLADE_SITE = `
+uniform vec2 uGrid;
+uniform vec4 uGrassArea;
+
+struct BladeSite {
+  vec2 root;
+  float ground;
+  float depthT;
+  float clump;
+  float meadowPatch;
+  float cellX;
+};
+
+BladeSite bladeSite(vec2 cellIndex, float h1, float h2) {
+  vec2 cell = (cellIndex + vec2(h1, h2)) / uGrid;
+  float depthT = pow(cell.y, ${float(GRASS_DEPTH_CURVE)});
+  float z = 1.0 / mix(1.0 / uGrassArea.x, 1.0 / uGrassArea.y, depthT);
+  vec2 root = vec2((cell.x * 2.0 - 1.0) * (uGrassArea.z + z * uGrassArea.w), z);
+  return BladeSite(root, meadowHeight(root) - 0.02, depthT, valueNoise(root * 1.6) * 0.5 + 0.5, valueNoise(root * 0.21 + 11.0) * 0.5 + 0.5, cell.x);
+}
+`;
+
 const GRASS_VS = `${HEADER}${COMMON}
 layout(location = 0) in vec2 aBlade;
 uniform mat4 uViewProj;
-uniform vec2 uGrid;
-uniform vec4 uGrassArea;
 uniform float uWind;
 uniform vec2 uWindDir;
 uniform float uPixelAngle;
@@ -540,6 +566,9 @@ uniform sampler2D uHorizonTex;
 uniform vec4 uMobs[${MOB_CONTACTS}];
 uniform int uMobCount;
 uniform vec2 uMobShadow;
+uniform bool uBladeTable;
+uniform highp sampler2D uBladeRoots;
+uniform highp sampler2D uBladeShapes;
 out vec3 vWorld;
 out vec3 vNormal;
 out vec3 vTint;
@@ -552,7 +581,7 @@ out float vFlower;
 out float vShade;
 
 const float SEGMENTS = ${float(GRASS_SEGMENTS)};
-
+${BLADE_SITE}
 void main() {
   int columns = int(uGrid.x);
   vec2 cellIndex = vec2(float(gl_InstanceID % columns), float(gl_InstanceID / columns));
@@ -561,15 +590,33 @@ void main() {
   float h3 = hash12(cellIndex + 41.7);
   float h4 = hash12(cellIndex + 73.1);
   float h5 = hash12(cellIndex + 5.9);
-  vec2 cell = (cellIndex + vec2(h1, h2)) / uGrid;
-  float depthT = pow(cell.y, ${float(GRASS_DEPTH_CURVE)});
-  float z = 1.0 / mix(1.0 / uGrassArea.x, 1.0 / uGrassArea.y, depthT);
-  vec2 root = vec2((cell.x * 2.0 - 1.0) * (uGrassArea.z + z * uGrassArea.w), z);
-  float ground = meadowHeight(root) - 0.02;
+  vec2 root;
+  float ground;
+  float depthT;
+  float clump;
+  float meadowPatch;
+  float cellX;
+  if (uBladeTable) {
+    ivec2 slot = ivec2(cellIndex);
+    vec4 placed = texelFetch(uBladeRoots, slot, 0);
+    vec4 shaped = texelFetch(uBladeShapes, slot, 0);
+    root = placed.xy;
+    ground = placed.z;
+    depthT = placed.w;
+    clump = shaped.x;
+    meadowPatch = shaped.y;
+    cellX = shaped.z;
+  } else {
+    BladeSite site = bladeSite(cellIndex, h1, h2);
+    root = site.root;
+    ground = site.ground;
+    depthT = site.depthT;
+    clump = site.clump;
+    meadowPatch = site.meadowPatch;
+    cellX = site.cellX;
+  }
+  float z = root.y;
   float flower = step(0.9955, h4) * (1.0 - smoothstep(4.0, 12.0, z));
-
-  float clump = valueNoise(root * 1.6) * 0.5 + 0.5;
-  float meadowPatch = valueNoise(root * 0.21 + 11.0) * 0.5 + 0.5;
   float height = mix(0.22, 0.6, h3) * mix(0.6, 1.2, clump) * mix(0.75, 1.12, meadowPatch);
   height = mix(height, 0.42 + 0.16 * h3, flower);
   height *= mix(1.0, 0.4, smoothstep(uGrassArea.y * 0.55, uGrassArea.y, z));
@@ -604,7 +651,7 @@ void main() {
   float flutter = sin(uTime * (2.4 + h1 * 1.6) + h2 * 6.2831853 + dot(root, uWindDir) * 1.4);
   float windBend = uWind * (0.1 + 0.62 * gust + 0.12 * ripple + 0.06 * flutter + flower * 0.12 * flutter);
   vec2 bendVec = facingDir * mix(0.08, 0.42, h1) * (1.0 - flower * 0.7) + uWindDir * windBend;
-  vec3 brushSample = texture(uBrushTex, vec2(cell.x, depthT)).xyz;
+  vec3 brushSample = texture(uBrushTex, vec2(cellX, depthT)).xyz;
   vec2 brush = brushSample.xy;
   bendVec += brush * (1.0 + flower * 0.4) + away * 0.9;
   vBrushed = clamp(length(brush) / 1.1, 0.0, 1.0);
@@ -1029,6 +1076,26 @@ void main() {
 }
 `;
 
+const MIST_FS = `${HEADER}${COMMON}
+out vec4 outMist;
+
+void main() {
+  outMist = vec4(mistDrift(gl_FragCoord.xy / uTargetSize), 0.0, 0.0, 1.0);
+}
+`;
+
+const BLADE_FS = `${HEADER}${COMMON}${BLADE_SITE}
+layout(location = 0) out vec4 outRoot;
+layout(location = 1) out vec4 outShape;
+
+void main() {
+  vec2 cellIndex = floor(gl_FragCoord.xy);
+  BladeSite site = bladeSite(cellIndex, hash12(cellIndex + 0.37), hash12(cellIndex + 17.3));
+  outRoot = vec4(site.root, site.ground, site.depthT);
+  outShape = vec4(site.clump, site.meadowPatch, site.cellX, 1.0);
+}
+`;
+
 const PROBE_FS = `${HEADER}
 uniform sampler2D uSource;
 uniform vec2 uHalfSize;
@@ -1107,6 +1174,8 @@ export const SHADERS = {
   finalFs: FINAL_FS,
   cellFs: CELL_FS,
   probeFs: PROBE_FS,
+  mistFs: MIST_FS,
+  bladeFs: BLADE_FS,
   particleVs: PARTICLE_VS,
   particleFs: PARTICLE_FS,
   mobVs: MOB_VS,

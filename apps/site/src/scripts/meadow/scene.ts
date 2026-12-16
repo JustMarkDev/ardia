@@ -20,6 +20,7 @@ import {
 } from "./layout";
 import { invert, lookFrom, type Mat4, multiply, perspective, transformPoint } from "./matrix";
 import { CreeperCharge } from "./creeper";
+import { FramePacer, restsWhenIdle } from "./pacing";
 import { type KeepOut, MOB_CONTACTS, MOB_CUBE, MOB_CUBE_VERTICES, MOB_FLOATS, MOB_PART_LIMIT, MOB_PX, Mobs } from "./mobs";
 import { PARTICLE_STRIDE, Particles } from "./particles";
 import { SHADERS } from "./shaders";
@@ -33,6 +34,7 @@ export interface MeadowOptions {
   opening?: [from: number, to: number];
   creeperCharge?: boolean;
   onCreeperBoom?: () => void;
+  restWhenUnfocused?: boolean;
 }
 
 export interface Meadow {
@@ -50,7 +52,7 @@ interface Tier {
   brushRadius: number;
 }
 
-type ProgramName = "bakeHeight" | "bakeAux" | "terrain" | "sky" | "grass" | "paint" | "final" | "probe" | "cells";
+type ProgramName = "bakeHeight" | "bakeAux" | "terrain" | "sky" | "grass" | "paint" | "final" | "probe" | "cells" | "mist" | "blades";
 type DeferredProgramName = "mob" | "particles";
 type Phase = "compile" | "bake" | "live" | "failed";
 type DayMode = "sunrise" | "cycle" | "drag" | "settle" | "rest";
@@ -112,6 +114,19 @@ interface CellTable {
   verified: boolean;
 }
 
+interface FloatTable {
+  textures: WebGLTexture[];
+  framebuffer: WebGLFramebuffer;
+  verified: boolean;
+  drawn: boolean;
+}
+
+interface BladeTable extends FloatTable {
+  columns: number;
+  rows: number;
+  area: [number, number, number, number];
+}
+
 interface Targets {
   width: number;
   height: number;
@@ -136,7 +151,10 @@ const SHARE_ROW_SLACK = 8;
 const TAP_PX = 10;
 const DRAG_THRESHOLD_PX = 5;
 const AMBIENT_FRAME_MS = 1000 / 30;
-const AMBIENT_EARLY_MS = 4;
+const BUSY_FRAME_MS = 1000 / 60;
+const MIST_UNIT = 6;
+const BLADE_ROOT_UNIT = 7;
+const BLADE_SHAPE_UNIT = 8;
 const MAX_HELD_FRAMES = 2;
 const ACTIVE_HOLD_MS = 700;
 const CYCLE_RAMP_SECONDS = 2.5;
@@ -216,16 +234,20 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
   let gpu: Gpu | null = null;
   let targets: Targets | null = null;
   let cellTable: CellTable | null = null;
+  let mistTable: FloatTable | null = null;
+  let bladeTable: BladeTable | null = null;
   let cellTablesOff = !gl.getExtension("EXT_color_buffer_float");
+  const maxTableSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
   let bakeStrip = 0;
   let raf = 0;
   let ambientTimer = 0;
   let paused = false;
-  let lastRenderAt = 0;
+  const pacer = new FramePacer();
   let activeUntil = 0;
   let previousFrameBusy = false;
   let lost = false;
   let heroVisible = true;
+  let windowFocused = !options.restWhenUnfocused || document.hasFocus();
   let firstFrameSent = false;
   let lastNow = 0;
   let windTime = 0;
@@ -316,6 +338,8 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
         final: [SHADERS.fullscreenVs, SHADERS.finalFs],
         probe: [SHADERS.fullscreenVs, SHADERS.probeFs],
         cells: [SHADERS.fullscreenVs, SHADERS.cellFs],
+        mist: [SHADERS.fullscreenVs, SHADERS.mistFs],
+        blades: [SHADERS.fullscreenVs, SHADERS.bladeFs],
       });
       staticGpu = buildStaticGpu();
       phase = "compile";
@@ -524,9 +548,17 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     return bakeStrip >= BAKE_STRIPS * 2;
   };
 
+  const releaseTable = (table: FloatTable | null) => {
+    if (!table) return;
+    for (const texture of table.textures) gl.deleteTexture(texture);
+    gl.deleteFramebuffer(table.framebuffer);
+  };
+
   const releaseTargets = () => {
     probe?.dispose();
     probe = null;
+    releaseTable(mistTable);
+    mistTable = null;
     if (!targets) return;
     gl.deleteTexture(targets.sceneColor);
     gl.deleteTexture(targets.sceneFlow);
@@ -564,6 +596,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     const paintFramebuffer = createFramebuffer(gl, [paint]);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     targets = { width: paintWidth, height: paintHeight, sceneColor, sceneFlow, depth, sceneFramebuffer, paint, paintFramebuffer };
+    mistTable = createFloatTable(paintWidth, paintHeight, gl.R32F, 1);
     if (gpu) probe = new ColorProbe(gl, gpu.programs.probe, paintWidth, paintHeight);
     probedCycle = -1;
   };
@@ -585,6 +618,68 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     return texture;
   };
 
+  const createFloatTable = (width: number, height: number, format: number, count: number): FloatTable | null => {
+    if (cellTablesOff || width > maxTableSize || height > maxTableSize) return null;
+    const textures: WebGLTexture[] = [];
+    for (let i = 0; i < count; i++) {
+      const texture = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, format, width, height);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      textures.push(texture);
+    }
+    const framebuffer = createFramebuffer(gl, textures);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return { textures, framebuffer, verified: false, drawn: false };
+  };
+
+  const framebufferComplete = (framebuffer: WebGLFramebuffer) => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return complete;
+  };
+
+  const verifyTable = (table: FloatTable | null) => {
+    if (!table || table.verified) return true;
+    table.verified = framebufferComplete(table.framebuffer);
+    return table.verified;
+  };
+
+  const ensureBladeTable = (columns: number, rows: number, area: BladeTable["area"]) => {
+    const same =
+      bladeTable &&
+      bladeTable.columns === columns &&
+      bladeTable.rows === rows &&
+      bladeTable.area.every((value, i) => value === area[i]);
+    if (same) return bladeTable!.drawn ? bladeTable : null;
+    releaseTable(bladeTable);
+    const table = createFloatTable(columns, rows, gl.RGBA32F, 2);
+    bladeTable = table && { ...table, columns, rows, area };
+    return null;
+  };
+
+  const drawTables = (g: Gpu, t: Targets, area: BladeTable["area"]) => {
+    if (mistTable?.verified && !mistTable.drawn) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, mistTable.framebuffer);
+      gl.viewport(0, 0, t.width, t.height);
+      g.programs.mist.use().vec2("uTargetSize", t.width, t.height);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      mistTable.drawn = true;
+    }
+    if (bladeTable?.verified && !bladeTable.drawn) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, bladeTable.framebuffer);
+      gl.viewport(0, 0, bladeTable.columns, bladeTable.rows);
+      g.programs.blades
+        .use()
+        .vec2("uGrid", bladeTable.columns, bladeTable.rows)
+        .vec4("uGrassArea", area[0], area[1], area[2], area[3]);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      bladeTable.drawn = true;
+    }
+  };
+
   const ensureCellTable = (dpr: number) => {
     if (cellTablesOff) return null;
     const { width, height } = canvas;
@@ -603,12 +698,22 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     return null;
   };
 
+  const verifyTables = () => {
+    verifyCellTable();
+    const mistReady = verifyTable(mistTable);
+    const bladesReady = verifyTable(bladeTable);
+    if (mistReady && bladesReady) return;
+    releaseTable(mistTable);
+    releaseTable(bladeTable);
+    mistTable = null;
+    bladeTable = null;
+    cellTablesOff = true;
+    releaseCellTable();
+  };
+
   const verifyCellTable = () => {
     if (!cellTable || cellTable.verified) return;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, cellTable.framebuffer);
-    const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    if (complete) {
+    if (framebufferComplete(cellTable.framebuffer)) {
       cellTable.verified = true;
       needsRender = true;
       return;
@@ -982,6 +1087,12 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     scrollLeft = window.scrollX;
   }
 
+  const applyMist = (program: Program) => {
+    const ready = !!mistTable?.drawn;
+    if (ready) bindTexture(gl, MIST_UNIT, mistTable!.textures[0]);
+    return program.int("uMistTable", ready ? 1 : 0).int("uMistTex", MIST_UNIT);
+  };
+
   const applyShared = (program: Program, light: Daylight, skySpan: number) => {
     const padX = 24;
     const padY = 10;
@@ -1152,7 +1263,18 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       brushUploaded = true;
     }
 
+    const bandHeight = Math.min(t.height * 0.7, (t.height / 2 / tanHalfV) * CAMERA_HEIGHT * (1 / area.near - 1 / area.far) * 0.45);
+    const columns = Math.max(8, Math.round(Math.sqrt((tier.blades * t.width) / Math.max(1, bandHeight))));
+    const bladeCount = tier.phone ? tier.blades : tier.blades * Math.min(1.3, Math.max(0.5, (cssWidth * cssHeight) / (1440 * 900)));
+    const rows = Math.max(8, Math.round(bladeCount / columns));
+    const bladeArea: BladeTable["area"] = [area.near, area.far, area.rootWidth, area.slope];
+    const blades = ensureBladeTable(columns, rows, bladeArea);
+
     clock.start(busy);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.DEPTH_TEST);
+    gl.bindVertexArray(g.emptyVao);
+    drawTables(g, t, bladeArea);
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.sceneFramebuffer);
     gl.viewport(0, 0, t.width, t.height);
     gl.disable(gl.BLEND);
@@ -1162,13 +1284,16 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     gl.clearDepth(1);
     gl.clear(gl.DEPTH_BUFFER_BIT);
 
-    const bandHeight = Math.min(t.height * 0.7, (t.height / 2 / tanHalfV) * CAMERA_HEIGHT * (1 / area.near - 1 / area.far) * 0.45);
-    const columns = Math.max(8, Math.round(Math.sqrt((tier.blades * t.width) / Math.max(1, bandHeight))));
-    const bladeCount = tier.phone ? tier.blades : tier.blades * Math.min(1.3, Math.max(0.5, (cssWidth * cssHeight) / (1440 * 900)));
-    const rows = Math.max(8, Math.round(bladeCount / columns));
     bindTexture(gl, 0, g.brushTex);
     bindTexture(gl, 1, g.horizonTex);
-    applyShared(programs.grass.use(), light, skySpan)
+    if (blades) {
+      bindTexture(gl, BLADE_ROOT_UNIT, blades.textures[0]);
+      bindTexture(gl, BLADE_SHAPE_UNIT, blades.textures[1]);
+    }
+    applyMist(applyShared(programs.grass.use(), light, skySpan))
+      .int("uBladeTable", blades ? 1 : 0)
+      .int("uBladeRoots", BLADE_ROOT_UNIT)
+      .int("uBladeShapes", BLADE_SHAPE_UNIT)
       .mat4("uViewProj", viewProj)
       .vec2("uGrid", columns, rows)
       .vec4("uGrassArea", area.near, area.far, area.rootWidth, area.slope)
@@ -1201,7 +1326,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     bindTexture(gl, 1, g.materialTex);
     bindTexture(gl, 2, g.auxTex);
     bindTexture(gl, 3, g.horizonTex);
-    applyShared(programs.terrain.use(), light, skySpan)
+    applyMist(applyShared(programs.terrain.use(), light, skySpan))
       .mat4("uViewProj", viewProj)
       .int("uHeightTex", 0)
       .int("uMaterialTex", 1)
@@ -1354,7 +1479,8 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       if (phase === "live" && (firstFrameSent || performance.now() - sliceStart < BAKE_BUDGET_MS)) {
         if (day.mode !== "drag") readProbe();
         const busy = isBusy(now);
-        if ((busy || now - lastRenderAt >= AMBIENT_FRAME_MS - AMBIENT_EARLY_MS) && !gpuBehind()) renderLive(now, busy);
+        const interval = busy ? BUSY_FRAME_MS : AMBIENT_FRAME_MS;
+        if (pacer.due(now, interval) && !gpuBehind()) renderLive(now, interval, busy);
       }
     } catch (error) {
       fail(error);
@@ -1363,7 +1489,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     schedule();
   };
 
-  const renderLive = (now: number, busy: boolean) => {
+  const renderLive = (now: number, interval: number, busy: boolean) => {
     const dt = Math.min(0.1, Math.max(0, (now - lastNow) / 1000));
     lastNow = now;
     if (windOn && firstFrameSent) windTime += dt;
@@ -1373,7 +1499,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     const capture = (window as unknown as { __lgMeadowCapture?: (c: HTMLCanvasElement) => void }).__lgMeadowCapture;
     if (capture) capture(canvas);
     needsRender = false;
-    lastRenderAt = now;
+    pacer.rendered(now, interval);
     if (terrainRead) pollTerrainRead(terrainRead);
     if (mobBatch?.ready) finishMobs(mobBatch);
     else if (!mobBatch && !mobGpu && !mobsOff && firstFrameSent && ++framesSinceFirst > MOB_COMPILE_AFTER_FRAMES) {
@@ -1398,7 +1524,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     gl.deleteSync(inFlight);
     inFlight = null;
     heldFrames = 0;
-    if (drained) verifyCellTable();
+    if (drained) verifyTables();
     return false;
   };
 
@@ -1414,8 +1540,8 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       if (!heroVisible) return pause();
       const now = performance.now();
       if (!isBusy(now)) {
-        if (reducedMotion) return pause();
-        const wait = lastRenderAt + AMBIENT_FRAME_MS - now - 6;
+        if (restsWhenIdle({ reducedMotion, windowFocused, scrollPending: scrollStale })) return pause();
+        const wait = pacer.slot + AMBIENT_FRAME_MS - now - 6;
         if (wait > 0) {
           previousFrameBusy = false;
           ambientTimer = window.setTimeout(() => {
@@ -1538,6 +1664,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     markActive();
   };
   const onWindowBlur = () => {
+    windowFocused = !options.restWhenUnfocused;
     pointer.active = false;
     pointer.down = false;
     if (activeDrag || pendingDrag) finishDrag(pointer.x, pointer.y, false, true);
@@ -1605,6 +1732,10 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     pointer.active = false;
     markActive();
   };
+  const onWindowFocus = () => {
+    windowFocused = true;
+    wake();
+  };
   const onScroll = () => {
     scrollStale = true;
     scrollQuietAt = performance.now() + 180;
@@ -1629,6 +1760,8 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     staticGpu = null;
     targets = null;
     cellTable = null;
+    mistTable = null;
+    bladeTable = null;
     probe = null;
     batch = null;
     mobGpu = null;
@@ -1756,6 +1889,7 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
     [window, "pointercancel", onPointerCancel as EventListener, { passive: true }],
     [hero, "lostpointercapture", onLostPointerCapture as EventListener, { passive: true }],
     [window, "blur", onWindowBlur, { passive: true }],
+    [window, "focus", onWindowFocus, { passive: true }],
     [document.documentElement, "pointerleave", onPointerLeave, { passive: true }],
     [hero, "touchstart", onTouchStart as EventListener, { passive: false }],
     [hero, "touchmove", onTouchMove as EventListener, { passive: false }],
@@ -1795,6 +1929,8 @@ export function createMeadow(options: MeadowOptions): Meadow | null {
       tones.reset();
       releaseTargets();
       releaseCellTable();
+      releaseTable(bladeTable);
+      bladeTable = null;
       if (inFlight) gl.deleteSync(inFlight);
       inFlight = null;
     },
