@@ -59,13 +59,35 @@ NSWindowCollectionBehavior LittleWindowBehavior(NSWindow *window, NSWindowCollec
 __weak NSWindow *gPopupOpener;
 __weak NSWindow *gOpeningPopup;
 
+BOOL FollowsToActiveSpace(NSWindow *opener) {
+  return MarkedToJoinFullScreenSpaces(opener) && (opener.collectionBehavior & NSWindowCollectionBehaviorMoveToActiveSpace);
+}
+
+void FloatWithOpener(NSWindow *popup, NSWindow *opener) {
+  if (opener.level >= NSFloatingWindowLevel && popup.level < opener.level) popup.level = opener.level;
+}
+
+void SettleWhenOpenerCloses(NSWindow *popup, NSWindow *opener) {
+  if (popup.level < NSFloatingWindowLevel) return;
+  __weak NSWindow *floating = popup;
+  __block id token = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification
+                                                                     object:opener
+                                                                      queue:nil
+                                                                 usingBlock:^(NSNotification *) {
+                                                                   floating.level = NSNormalWindowLevel;
+                                                                   [NSNotificationCenter.defaultCenter removeObserver:token];
+                                                                   token = nil;
+                                                                 }];
+}
+
 void FollowLittleWindow(Class windowClass) {
   ardia_runtime::ReplaceMethod(windowClass, @selector(setCollectionBehavior:), ^id(IMP original) {
     return ^(NSWindow *window, NSWindowCollectionBehavior behavior) {
       if (gPopupOpener && (!gOpeningPopup || gOpeningPopup == window) && !window.visible &&
           (behavior & NSWindowCollectionBehaviorFullScreenPrimary)) {
         gOpeningPopup = window;
-        behavior = LittleWindowBehavior(window, behavior);
+        if (FollowsToActiveSpace(gPopupOpener)) behavior = LittleWindowBehavior(window, behavior);
+        FloatWithOpener(window, gPopupOpener);
       }
       ((void (*)(id, SEL, NSWindowCollectionBehavior))original)(window, @selector(setCollectionBehavior:), behavior);
     };
@@ -129,9 +151,13 @@ extern "C" void ardia_bridge_prepare_little_link_window(void *window) {
 void ardia_host::ChromeAppWindowFrom(NSWindow *opener) {
   gOpeningPopup = nil;
   gPopupOpener = nil;
-  if (!opener || !MarkedToJoinFullScreenSpaces(opener) || !(opener.collectionBehavior & NSWindowCollectionBehaviorMoveToActiveSpace)) return;
+  if (!opener || (!FollowsToActiveSpace(opener) && opener.level < NSFloatingWindowLevel)) return;
   gPopupOpener = opener;
   dispatch_async(dispatch_get_main_queue(), ^{
+    if (gPopupOpener && gOpeningPopup) {
+      FloatWithOpener(gOpeningPopup, gPopupOpener);
+      SettleWhenOpenerCloses(gOpeningPopup, gPopupOpener);
+    }
     gPopupOpener = nil;
     gOpeningPopup = nil;
   });

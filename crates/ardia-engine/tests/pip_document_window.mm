@@ -87,6 +87,26 @@ static void CheckLittleLinkWindow() {
   NSWindow *next = popout();
   Expect(![next _isNonactivatingPanel] && (next.collectionBehavior & NSWindowCollectionBehaviorFullScreenPrimary),
          "the next window does not inherit the popup behavior");
+  auto settle = ^{
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+  };
+  settle();
+  NSWindow *little = popout();
+  little.level = NSFloatingWindowLevel;
+  ardia_host::ChromeAppWindowFrom(little);
+  NSWindow *floated = popout();
+  Expect(floated.level == NSFloatingWindowLevel, "a popup from a floating window opens at its level");
+  Expect(![floated _isNonactivatingPanel] && (floated.collectionBehavior & NSWindowCollectionBehaviorFullScreenPrimary),
+         "a popup on an ordinary desktop keeps its Space behavior");
+  floated.level = NSNormalWindowLevel;
+  settle();
+  Expect(floated.level == NSFloatingWindowLevel, "a level Chrome sets while opening the popup does not put it behind");
+  NSWindow *later = popout();
+  Expect(later.level == NSNormalWindowLevel, "a window opened afterwards stays at the normal level");
+  [little close];
+  Expect(floated.level == NSNormalWindowLevel, "the popup stops floating once its opener closes");
+  [later close];
+  [floated close];
   [next close];
   [unlock close];
   [ordinary close];
