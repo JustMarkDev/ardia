@@ -166,7 +166,7 @@ jobs:
           if [ -n "$ONLY" ]; then
             echo "shards=[1]" >> "$GITHUB_OUTPUT"
           else
-            echo "shards=[1,2,3,4,5,6,7,8]" >> "$GITHUB_OUTPUT"
+            echo "shards=[1,2,3,4,5,6]" >> "$GITHUB_OUTPUT"
           fi
 
   checks:
@@ -185,7 +185,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          filter: blob:none
+          fetch-depth: 1
       - uses: ./.github/actions/tune-runner
       - id: shard-needs
         name: Determine shard toolchain needs
@@ -255,7 +255,7 @@ jobs:
         with:
           path: ~/.cache/ardia-apt
           key: ${{ steps.linux-setup.outputs.apt-cache-key }}
-      - if: ${{ success() && steps.shard-needs.outputs.need_node == 'true' && steps.core-rs-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+      - if: ${{ success() && steps.shard-needs.outputs.need_core_rs == 'true' && steps.shard-needs.outputs.need_node == 'true' && steps.core-rs-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |

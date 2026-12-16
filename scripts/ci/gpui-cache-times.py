@@ -83,7 +83,7 @@ def restore_times(commit, cached):
     count = 0
     for path, identity in tracked_entries(commit):
         previous = cached.get(path)
-        if not previous or previous[0] != identity:
+        if not previous or previous[0] != identity or not os.path.lexists(path):
             continue
         timestamps = (previous[1], previous[1])
         if supports_symlinks:
@@ -123,7 +123,7 @@ def main():
         skipped = skipped_package_dirs(workspace_metadata(), Path.cwd(), crates) if crates else []
         recorded = {path: [identity, os.lstat(path).st_mtime_ns]
                     for path, identity in tracked_entries(args.commit)
-                    if recordable(path, skipped)}
+                    if recordable(path, skipped) and os.path.lexists(path)}
         if skipped:
             print(f"Recorded no timestamps for packages this build skipped: {', '.join(skipped)}")
         args.receipt.write_text(json.dumps(recorded, separators=(",", ":")))

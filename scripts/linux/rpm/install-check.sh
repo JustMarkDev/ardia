@@ -19,7 +19,32 @@ if command -v zypper >/dev/null; then
   family=zypper
   cp /tls/ca.pem /etc/pki/trust/anchors/ardia-rpm-test.pem
   update-ca-certificates >/dev/null 2>&1 || fail "update-ca-certificates"
-  install() { local try; for try in 1 2 3; do zypper -q -n install "$@" && return 0; [ "$try" = 3 ] || sleep 10; done; return 1; }
+  if [ -f /etc/zypp/zypp.conf ]; then
+    sed -i '/download\.max_concurrent_connections/d' /etc/zypp/zypp.conf
+    if grep -q '^\[main\]' /etc/zypp/zypp.conf; then
+      sed -i '/^\[main\]/a download.max_concurrent_connections = 10' /etc/zypp/zypp.conf
+    else
+      printf '\n[main]\ndownload.max_concurrent_connections = 10\n' >> /etc/zypp/zypp.conf
+    fi
+  fi
+  use_opensuse_cdn() {
+    sed -i -E 's|https?://download\.opensuse\.org/|https://downloadcontent.opensuse.org/|g' /etc/zypp/repos.d/*.repo
+  }
+  install() {
+    local try
+    for try in 1 2 3; do
+      if [ "$try" = 2 ]; then
+        use_opensuse_cdn
+        zypper -q -n --gpg-auto-import-keys refresh --force >/tmp/zypper-install.log 2>&1 || true
+      fi
+      if zypper -q -n install "$@" >/tmp/zypper-install.log 2>&1; then
+        return 0
+      fi
+      [ "$try" = 3 ] || sleep 10
+    done
+    tail -30 /tmp/zypper-install.log
+    return 1
+  }
   install_file() { zypper -q -n install "$@"; }
   install_from_repository() { zypper -n refresh -f ardia || true; zypper -n install ardia; }
   remove() { zypper -q -n remove "$@"; }
@@ -27,14 +52,15 @@ if command -v zypper >/dev/null; then
   refreshed() {
     local try
     for try in 1 2 3 4 5; do
-      [ "$try" != 3 ] || sed -i "s|http://download.opensuse.org/|https://downloadcontent.opensuse.org/|" /etc/zypp/repos.d/*.repo
-      zypper -q -n --gpg-auto-import-keys refresh --force >/dev/null && return 0
-      [ "$try" = 5 ] || sleep 30
+      [ "$try" != 2 ] || use_opensuse_cdn
+      zypper -q -n --gpg-auto-import-keys refresh --force >/tmp/zypper-refresh.log 2>&1 && return 0
+      [ "$try" = 5 ] || sleep 10
     done
+    tail -30 /tmp/zypper-refresh.log
     return 1
   }
   refreshed || fail "zypper could not refresh its repositories in 5 tries"
-  install findutils diffutils desktop-file-utils which apparmor-parser apparmor-abstractions >/dev/null 2>&1
+  install findutils diffutils desktop-file-utils which apparmor-parser apparmor-abstractions || fail "zypper could not install base test tools"
   add_repo_file() { zypper -q -n addrepo "$1"; }
   drop_repo_file() { zypper -q -n removerepo ardia >/dev/null 2>&1 || true; rm -f /etc/zypp/repos.d/ardia.repo.rpmnew /etc/zypp/repos.d/ardia.repo.rpmsave; }
   pruned=(-o -path /etc/zypp)

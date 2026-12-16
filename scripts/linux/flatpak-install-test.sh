@@ -99,8 +99,10 @@ else
 fi
 for try in 1 2 3; do
   if [ "$try" = 1 ] && [ -d /pkg/flathub-sideload ]; then
+    flatpak remote-modify --user --collection-id=org.flathub.Stable flathub
     flatpak install --user -y --noninteractive --sideload-repo=/pkg/flathub-sideload "${install_args[@]}" >/tmp/install.log 2>&1 && break
   else
+    flatpak remote-modify --user --collection-id= flathub >/dev/null 2>&1 || true
     flatpak install --user -y --noninteractive "${install_args[@]}" >/tmp/install.log 2>&1 && break
   fi
   [ "$try" = 3 ] && { cat /tmp/install.log; fail "flatpak install ${install_args[*]}"; }
@@ -435,10 +437,38 @@ pull() {
   return 1
 }
 
+cleanup_dirs=()
+trap '[ "${#cleanup_dirs[@]}" -eq 0 ] || rm -rf "${cleanup_dirs[@]}"' EXIT
+
 sideload_repo=${ARDIA_FLATPAK_SIDELOAD_REPO:-$HOME/.local/share/flatpak/repo}
-sideload_mount=""
+[ ! -d "$sideload_repo/.ostree/repo" ] || sideload_repo="$sideload_repo/.ostree/repo"
+sideload_mounts=()
 if [ -d "$sideload_repo" ] && [ -f "$sideload_repo/config" ] && [ -d "$sideload_repo/objects" ]; then
-  sideload_mount="$(realpath "$sideload_repo"):/pkg/flathub-sideload:ro"
+  sideload_repo=$(realpath "$sideload_repo")
+  if [ -f "$sideload_repo/summary" ] && [ -d "$sideload_repo/refs/mirrors/org.flathub.Stable" ]; then
+    sideload_mounts+=(-v "$sideload_repo:/pkg/flathub-sideload:ro")
+  elif command -v ostree >/dev/null 2>&1; then
+    runtime_refs=""
+    if [ -d "$sideload_repo/refs/mirrors/org.flathub.Stable/runtime" ]; then
+      runtime_refs="$sideload_repo/refs/mirrors/org.flathub.Stable/runtime"
+    elif [ -d "$sideload_repo/refs/remotes/flathub/runtime" ]; then
+      runtime_refs="$sideload_repo/refs/remotes/flathub/runtime"
+    fi
+    if [ -n "$runtime_refs" ]; then
+      sideload_stage=$(mktemp -d)
+      cleanup_dirs+=("$sideload_stage")
+      mkdir -p "$sideload_stage/refs/mirrors/org.flathub.Stable/runtime" "$sideload_stage/refs/heads" "$sideload_stage/refs/remotes" "$sideload_stage/tmp"
+      cp "$sideload_repo/config" "$sideload_stage/config"
+      cp -a "$runtime_refs/." "$sideload_stage/refs/mirrors/org.flathub.Stable/runtime/"
+      ln -s "$sideload_repo/objects" "$sideload_stage/objects"
+      if ostree --repo="$sideload_stage" summary -u >/dev/null 2>&1 && [ -f "$sideload_stage/summary" ]; then
+        rm -f "$sideload_stage/objects"
+        mkdir -p "$sideload_stage/objects"
+        chmod -R a+rX "$sideload_stage"
+        sideload_mounts+=(-v "$sideload_stage:/pkg/flathub-sideload:ro" -v "$sideload_repo/objects:/pkg/flathub-sideload/objects:ro")
+      fi
+    fi
+  fi
 fi
 
 run_image() {
@@ -450,7 +480,7 @@ run_image() {
   fi
   local extra=()
   [ -z "$with_drm" ] || extra+=(-e DRM=1 -v "$page:/pkg/widevine-check.html:ro")
-  [ -z "$sideload_mount" ] || extra+=(-v "$sideload_mount")
+  [ "${#sideload_mounts[@]}" -eq 0 ] || extra+=("${sideload_mounts[@]}")
   if ! "$engine" run --rm --privileged -e arch="$arch" -e cpu="$cpu" -e CHECK="$check" ${extra[@]+"${extra[@]}"} -v "$package_mount" "$image" bash -c "$setup"; then
     echo "FAIL $image"
     return 1
@@ -463,7 +493,7 @@ if [ "${#images[@]}" -le 1 ]; then
 fi
 
 logs=$(mktemp -d)
-trap 'rm -rf "$logs"' EXIT
+cleanup_dirs+=("$logs")
 pids=()
 idx=0
 for image in "${images[@]}"; do

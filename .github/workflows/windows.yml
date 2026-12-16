@@ -291,6 +291,18 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            .github/actions
+            crates
+            third_party
+            packages/core-rs
+            packages/core
+            apps/browser
+            engine/chromium/src/chrome/browser/ardia
+            engine/ardiacore/src/ardia/core
+            scripts/ci
+            scripts/windows
       - uses: ./.github/actions/tune-runner
         if: env.PACKAGE_BUILD == 'true'
       - id: env
@@ -875,6 +887,18 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            .github/actions
+            crates
+            third_party
+            packages/core-rs
+            packages/core
+            apps/browser
+            engine/chromium/src/chrome/browser/ardia
+            engine/ardiacore/src/ardia/core
+            scripts/ci
+            scripts/windows
       - uses: ./.github/actions/tune-runner
         if: env.PACKAGE_BUILD == 'true'
       - id: env

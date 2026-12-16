@@ -401,17 +401,42 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          sparse-checkout: |
+            .github
+            apps/browser
+            assets
+            crates
+            engine/ardiacore
+            engine/chromium/src/chrome/browser/ardia
+            extras
+            packages/ardiacore
+            packages/core
+            packages/core-rs
+            packages/import
+            packages/sync
+            scripts
+            third_party
       - id: apt-meta
         run: |
-          echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+          packages="xvfb xauth libxcb1 libxcb-xkb1 libx11-6 libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 libfreetype6 libvulkan1 mesa-vulkan-drivers libasound2t64 libssl3t64 dbus dbus-x11 gnome-keyring zstd"
+          hash=$(tr ' ' '\n' <<<"$packages" | sort -u | sha256sum | cut -c1-16)
+          {
+            echo "packages=$packages"
+            echo "hash=$hash"
+            echo "week=$(date -u +%G-%V)"
+          } >> "$GITHUB_OUTPUT"
           echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
       - id: packages
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
-          key: apt-v1-ubuntu-24.04-x86_64-gpui-runtime-${{ steps.apt-meta.outputs.week }}
-          restore-keys: apt-v1-ubuntu-24.04-x86_64-gpui-runtime-
+          key: apt-v1-ubuntu-24.04-x86_64-gpui-runtime-${{ steps.apt-meta.outputs.hash }}-${{ steps.apt-meta.outputs.week }}
+          restore-keys: |
+            apt-v1-ubuntu-24.04-x86_64-gpui-runtime-${{ steps.apt-meta.outputs.hash }}-
+            apt-v1-ubuntu-24.04-x86_64-gpui-runtime-
       - name: Start Linux runtime packages
+        env:
+          PACKAGES: ${{ steps.apt-meta.outputs.packages }}
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/apt-runtime.log"
@@ -420,11 +445,8 @@ jobs:
           rm -f "$log" "$status" "$status.part"
           cat >"$runner" <<'EOF'
           rc=0
-          scripts/linux/apt-install.sh \
-            xvfb xauth libxcb1 libxcb-xkb1 libx11-6 libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0 \
-            libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 libfreetype6 \
-            libvulkan1 mesa-vulkan-drivers libasound2t64 libssl3t64 dbus dbus-x11 gnome-keyring zstd \
-            >"$1" 2>&1 || rc=$?
+          read -ra pkgs <<<"$PACKAGES"
+          scripts/linux/apt-install.sh "${pkgs[@]}" >"$1" 2>&1 || rc=$?
           printf "%s\n" "$rc" >"$2.part"
           mv "$2.part" "$2"
           EOF
@@ -457,11 +479,11 @@ jobs:
             echo "::error::Linux runtime packages install failed with exit code $rc"
             exit 1
           fi
-      - if: ${{ steps.packages.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1 }}
+      - if: ${{ matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.packages.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
-          key: apt-v1-ubuntu-24.04-x86_64-gpui-runtime-${{ steps.apt-meta.outputs.week }}
+          key: apt-v1-ubuntu-24.04-x86_64-gpui-runtime-${{ steps.apt-meta.outputs.hash }}-${{ steps.apt-meta.outputs.week }}
       - name: Portable tests and harnesses
         env:
           REFUSAL_DIALOG_SHOT: ${{ runner.temp }}/refusal-dialog.png
@@ -559,19 +581,24 @@ jobs:
         if: needs.plan.outputs.macos_attached == 'true'
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_ENV_HINTS: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/ffmpeg-install.log"
           status="$RUNNER_TEMP/ffmpeg-install.status"
+          runner="$RUNNER_TEMP/ffmpeg-install.sh"
           rm -f "$log" "$status" "$status.part"
-          nohup bash -c '
-            rc=0
-            if [ ! -x /opt/homebrew/bin/ffmpeg ] || [ ! -x /opt/homebrew/bin/ffprobe ]; then
-              brew install ffmpeg >"$1" 2>&1 || rc=$?
-            fi
-            printf "%s\n" "$rc" >"$2.part"
-            mv "$2.part" "$2"
-          ' ffmpeg-install "$log" "$status" >/dev/null 2>&1 </dev/null &
+          cat >"$runner" <<'EOF'
+          rc=0
+          if [ ! -x /opt/homebrew/bin/ffmpeg ] || [ ! -x /opt/homebrew/bin/ffprobe ]; then
+            brew install ffmpeg >"$1" 2>&1 || rc=$?
+          fi
+          printf "%s\n" "$rc" >"$2.part"
+          mv "$2.part" "$2"
+          EOF
+          nohup bash "$runner" "$log" "$status" >/dev/null 2>&1 </dev/null &
       - id: env
         uses: ./.github/actions/rust-env
         with:
@@ -763,15 +790,17 @@ jobs:
           set -euo pipefail
           log="$RUNNER_TEMP/xwin-tools.log"
           status="$RUNNER_TEMP/xwin-tools.status"
+          runner="$RUNNER_TEMP/xwin-tools.sh"
           rm -f "$log" "$status" "$status.part"
-          nohup bash -c '
-            rc=0
-            if ! command -v clang-cl >/dev/null 2>&1 || ! command -v lld-link >/dev/null 2>&1 || ! command -v llvm-lib >/dev/null 2>&1 || ! command -v llvm-rc >/dev/null 2>&1; then
-              scripts/linux/apt-install.sh clang lld llvm >"$1" 2>&1 || rc=$?
-            fi
-            printf "%s\n" "$rc" >"$2.part"
-            mv "$2.part" "$2"
-          ' xwin-tools "$log" "$status" >/dev/null 2>&1 </dev/null &
+          cat >"$runner" <<'EOF'
+          rc=0
+          if ! command -v clang-cl >/dev/null 2>&1 || ! command -v lld-link >/dev/null 2>&1 || ! command -v llvm-lib >/dev/null 2>&1 || ! command -v llvm-rc >/dev/null 2>&1; then
+            scripts/linux/apt-install.sh clang lld llvm >"$1" 2>&1 || rc=$?
+          fi
+          printf "%s\n" "$rc" >"$2.part"
+          mv "$2.part" "$2"
+          EOF
+          nohup bash "$runner" "$log" "$status" >/dev/null 2>&1 </dev/null &
       - id: xwin-cache
         if: steps.cache-prep.outputs.xwin_warm != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -903,6 +932,21 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+          sparse-checkout: |
+            .github
+            apps/browser
+            assets
+            crates
+            engine/ardiacore
+            engine/chromium/src/chrome/browser/ardia
+            extras
+            packages/ardiacore
+            packages/core
+            packages/core-rs
+            packages/import
+            packages/sync
+            scripts
+            third_party
       - uses: ./.github/actions/tune-runner
       - id: env
         uses: ./.github/actions/rust-env
@@ -987,6 +1031,21 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+          sparse-checkout: |
+            .github
+            apps/browser
+            assets
+            crates
+            engine/ardiacore
+            engine/chromium/src/chrome/browser/ardia
+            extras
+            packages/ardiacore
+            packages/core
+            packages/core-rs
+            packages/import
+            packages/sync
+            scripts
+            third_party
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: gpui-windows-tests

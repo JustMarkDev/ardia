@@ -719,6 +719,93 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(len(passed), 11)
         self.assertEqual(seen, [(True, 3), (True, 1), (False, 4), (False, 2), (False, 1)])
 
+    def test_slow_prefixes_become_singleton_chunks_and_schedule_before_fast_batches(self):
+        self.assertEqual(gpui.LIBTEST_RACE_CHUNK_TESTS, 1)
+        app, integ = Path("ardia_app.exe"), Path("integration.exe")
+        standard = [
+            ("ardia-app", "ardia_app", ("lib",), app, self.scratch),
+            ("ardia-app", "integration", ("test",), integ, self.scratch),
+        ]
+        listings = {
+            (app, False): [
+                "race_lab::a", "race_lab::b", "race_lab::c", "race_lab::d", "race_lab::e",
+                "os_secrets::secret_service::one", "os_secrets::secret_service::two",
+                "store::a", "store::b", "store::c", "store::d",
+            ],
+            (app, True): [],
+            (integ, False): [
+                "shutdown_exit::one", "shutdown_exit::two", "shutdown_exit::three", "shutdown_exit::four",
+                "drain::a", "drain::b", "drain::c", "drain::d",
+            ],
+            (integ, True): [],
+        }
+        with patch.object(gpui, "list_libtests", side_effect=lambda exe, _m, *, ignored=False: listings[exe, ignored]):
+            win_jobs, win_expected, _ = gpui.windows_libtest_jobs(standard, ["ardia-app"])
+        with patch.object(gpui, "list_libtests", side_effect=lambda exe, _m, *, ignored=False: listings[exe, ignored]):
+            linux_jobs, linux_expected, _ = gpui.linux_libtest_jobs(standard, ["ardia-app"])
+        self.assertEqual(win_expected, linux_expected)
+        for label, jobs in (("windows", win_jobs), ("linux", linux_jobs)):
+            by_name = {name: job for job in jobs for name in job.names}
+            for prefix in ("race_lab::", "shutdown_exit::"):
+                matched = [name for name in by_name if name.startswith(prefix)]
+                self.assertTrue(matched, label)
+                for name in matched:
+                    self.assertEqual(by_name[name].names, [name], f"{label}: {name}")
+            if label == "windows":
+                self.assertTrue(all(by_name[f"race_lab::{k}"].race for k in "abcde"))
+                self.assertFalse(any(by_name[f"shutdown_exit::{k}"].race for k in ("one", "two", "three", "four")))
+            else:
+                self.assertTrue(all(by_name[f"os_secrets::secret_service::{k}"].race for k in ("one", "two")))
+                self.assertEqual(by_name["os_secrets::secret_service::one"].names, ["os_secrets::secret_service::one"])
+                self.assertEqual(by_name["os_secrets::secret_service::two"].names, ["os_secrets::secret_service::two"])
+                self.assertFalse(any(by_name[f"race_lab::{k}"].race for k in "abcde"))
+        order = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            gpui.run_libtest_jobs(
+                [
+                    gpui.LibtestJob("ardia-app", "ardia_app", app, self.scratch, ["store::a", "store::b", "store::c", "store::d"]),
+                    gpui.LibtestJob("ardia-ui", "ardia_ui", Path("u.exe"), self.scratch, ["ui::1", "ui::2", "ui::3", "ui::4"]),
+                    gpui.LibtestJob("ardia-app", "integration", integ, self.scratch, ["shutdown_exit::one"]),
+                    gpui.LibtestJob("ardia-app", "ardia_app", app, self.scratch, ["race_lab::a"]),
+                ],
+                workers=1,
+                race_limit=2,
+                run_job=lambda job: (order.append(job.names[0]), {job.identity(n) for n in job.names})[1],
+            )
+        self.assertEqual(order, ["race_lab::a", "shutdown_exit::one", "ui::1", "store::a"])
+
+    def test_shard_libtest_jobs_spreads_heavy_singletons_and_race_jobs_evenly(self):
+        app, integ, ui = Path("a.exe"), Path("i.exe"), Path("u.exe")
+        jobs = [
+            gpui.LibtestJob("ardia-app", "ardia_app", app, self.scratch, [f"race_lab::r{i:02}"], race=True)
+            for i in range(17)
+        ] + [
+            gpui.LibtestJob("ardia-app", "integration", integ, self.scratch, [f"shutdown_exit::s{i}"])
+            for i in range(7)
+        ] + [
+            gpui.LibtestJob("ardia-ui", "ardia_ui", ui, self.scratch, [f"ui::{i}_{j}" for j in range(4)])
+            for i in range(16)
+        ] + [
+            gpui.LibtestJob("ardia-app", "ardia_app", app, self.scratch, [f"fast::{i}_{j}" for j in range(4)])
+            for i in range(24)
+        ]
+        shards = [gpui.shard_libtest_jobs(jobs, index, 8) for index in range(1, 9)]
+        dealt = [job for shard in shards for job in shard]
+        self.assertEqual(
+            sorted((job.package, job.target, tuple(job.names)) for job in dealt),
+            sorted((job.package, job.target, tuple(job.names)) for job in jobs),
+        )
+        race_counts = [sum(1 for job in shard if job.race) for shard in shards]
+        self.assertEqual(sorted(race_counts), [2, 2, 2, 2, 2, 2, 2, 3])
+        shutdown_counts = [
+            sum(1 for job in shard if job.names[0].startswith("shutdown_exit::"))
+            for shard in shards
+        ]
+        self.assertEqual(sorted(shutdown_counts), [0, 1, 1, 1, 1, 1, 1, 1])
+        weights = [sum(job.weight for job in shard) for shard in shards]
+        self.assertLessEqual(max(weights) - min(weights), 12)
+        self.assertEqual(gpui.shard_libtest_jobs(jobs, 1, 1), jobs)
+
     def test_libtest_jobs_run_everything_before_reporting_every_failure(self):
         jobs = [gpui.LibtestJob("p", "t", Path("x.exe"), self.scratch, [name]) for name in ("a", "b", "c")]
         ran = []
@@ -1709,14 +1796,14 @@ class ScopeTest(unittest.TestCase):
         self.assertTrue(all(full[f"run_{flag}"] for flag in flags))
         self.assertFalse(full["macos_all_tests"])
         self.assertEqual(full["windows_tests"], "all")
-        self.assertEqual(full["linux_shards"], list(range(1, 17)))
-        self.assertEqual(full["windows_shards"], list(range(1, 17)))
-        self.assertEqual(self.planner.shard_list({"a"}, 16), [1])
-        self.assertEqual(self.planner.shard_list({"a", "b"}, 16), [1])
-        self.assertEqual(self.planner.shard_list({"a", "b", "c"}, 16), [1, 2, 3])
-        self.assertEqual(self.planner.shard_list({"a", "b", "c", "d", "e"}, 16), [1, 2, 3, 4, 5])
-        self.assertEqual(self.planner.shard_list({"ardia-app"}, 16), list(range(1, 17)))
-        self.assertEqual(self.planner.shard_list({"ardia-ui"}, 16), list(range(1, 17)))
+        self.assertEqual(full["linux_shards"], list(range(1, 9)))
+        self.assertEqual(full["windows_shards"], list(range(1, 9)))
+        self.assertEqual(self.planner.shard_list({"a"}, 8), [1])
+        self.assertEqual(self.planner.shard_list({"a", "b"}, 8), [1])
+        self.assertEqual(self.planner.shard_list({"a", "b", "c"}, 8), [1, 2, 3])
+        self.assertEqual(self.planner.shard_list({"a", "b", "c", "d", "e"}, 8), [1, 2, 3, 4, 5])
+        self.assertEqual(self.planner.shard_list({"ardia-app"}, 8), list(range(1, 9)))
+        self.assertEqual(self.planner.shard_list({"ardia-ui"}, 8), list(range(1, 9)))
         self.assertIn("ardia-state", full["windows_test_crates_csv"])
         self.assertNotIn("gpui_macos", full["windows_test_crates_csv"])
 
@@ -1815,7 +1902,7 @@ class ScopeTest(unittest.TestCase):
             self.assertEqual(changes.get(path, set()), platforms, path)
             scope = self.planner.plan(self.packages, [path], changes={path: platforms})
             self.assertEqual(scope["windows_tests"], "all" if "windows" in platforms else "none")
-            self.assertEqual(scope["windows_shards"], list(range(1, 17)) if "windows" in platforms else [1])
+            self.assertEqual(scope["windows_shards"], list(range(1, 9)) if "windows" in platforms else [1])
             self.assertEqual(scope["run_macos"], "macos" in platforms)
             self.assertEqual(scope["run_linux_os"], "linux" in platforms)
 

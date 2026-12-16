@@ -41,7 +41,7 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
         shell: bash
         run: >-
-          node scripts/ci/prune-caches.mjs $DRY_RUN
+          node scripts/ci/prune-caches.mjs ${DRY_RUN:+"$DRY_RUN"}
           --max-total-gb 6.5
           --drop-prefix ardia-test-tsx-1-of-8-
           --drop-prefix ardia-test-tsx-2-of-8-
@@ -110,6 +110,8 @@ jobs:
           --newest-only engine-linux-x64-v3-
           --newest-only gpui-ubuntu-2404-dev-packages-X64-
           --newest-only apt-v1-ubuntu-24.04-x86_64-gpui-runtime-
+          --newest-only apt-v1-ubuntu-24.04-x86_64-checks-
+          --newest-only linux-fixtures-core-rs-v1-
           --newest-only apt-v1-ubuntu-24.04-x86_64-linux-gpui-
           --newest-only apt-v1-ubuntu-24.04-x86_64-linux-scripts-
           --newest-only apt-v3-ubuntu-24.04-x86_64-linux-verify-

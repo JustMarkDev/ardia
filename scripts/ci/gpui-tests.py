@@ -75,7 +75,12 @@ MACOS_SCALE_PARTS = ("owner", "auto-hiding-sidebar", "tabs-on-top")
 WINDOWS_RACE_LAB_PREFIX = "race_lab::"
 WINDOWS_RACE_LAB_THREADS = 2
 LIBTEST_CHUNK_TESTS = 4
-LIBTEST_RACE_CHUNK_TESTS = 4
+LIBTEST_RACE_CHUNK_TESTS = 1
+LIBTEST_SINGLETON_WEIGHTS = (
+    ("race_lab::", 20),
+    ("shutdown_exit::", 12),
+)
+LIBTEST_SECRET_SERVICE_WEIGHT = 8
 LIBTEST_CHUNK_CHARS = 12000
 LIBTEST_SLOW_SECONDS = 60
 LIBTEST_STARTED = re.compile(r"^test (\S+)(?: - [a-z ]+)? \.\.\. ", re.MULTILINE)
@@ -829,17 +834,62 @@ def run_portable(
     return pkg_flags, executables, expected, ignored, passed, listed
 
 
+def libtest_test_weight(name, package=""):
+    for prefix, weight in LIBTEST_SINGLETON_WEIGHTS:
+        if name.startswith(prefix):
+            return weight
+    if "secret_service" in name:
+        return LIBTEST_SECRET_SERVICE_WEIGHT
+    if package == "ardia-ui":
+        return 2
+    return 1
+
+
+def is_singleton_libtest(name):
+    return any(name.startswith(prefix) for prefix, _ in LIBTEST_SINGLETON_WEIGHTS)
+
+
 class LibtestJob:
-    def __init__(self, package, target, exe, manifest_dir, names, race=False):
+    def __init__(self, package, target, exe, manifest_dir, names, race=False, weight=None):
         self.package = package
         self.target = target
         self.exe = exe
         self.manifest_dir = manifest_dir
         self.names = names
         self.race = race
+        self.weight = sum(libtest_test_weight(name, package) for name in names) if weight is None else weight
 
     def identity(self, name):
         return f"{self.package}/{self.target}/{name}"
+
+
+def shard_libtest_jobs(jobs, index, count):
+    if count <= 1:
+        return list(jobs)
+    buckets = [[] for _ in range(count)]
+    loads = [0] * count
+    race_loads = [0] * count
+    ranked = sorted(
+        enumerate(jobs),
+        key=lambda item: (
+            not item[1].race,
+            -item[1].weight,
+            -len(item[1].names),
+            item[1].package,
+            item[1].target,
+            tuple(item[1].names),
+            item[0],
+        ),
+    )
+    for _, job in ranked:
+        if job.race:
+            target = min(range(count), key=lambda shard: (race_loads[shard], loads[shard], len(buckets[shard]), shard))
+            race_loads[target] += job.weight
+        else:
+            target = min(range(count), key=lambda shard: (loads[shard], len(buckets[shard]), shard))
+        buckets[target].append(job)
+        loads[target] += job.weight
+    return buckets[index - 1]
 
 
 def libtest_env(manifest_dir):
@@ -893,11 +943,14 @@ def linux_libtest_jobs(standard, packages):
         expected |= {f"{pkg}/{target}/{name}" for name in names}
         serial = [name for name in names if "secret_service" in name]
         serial_set = set(serial)
-        rest = [name for name in names if name not in serial_set]
+        singletons = [name for name in names if name not in serial_set and is_singleton_libtest(name)]
+        isolated = serial_set | set(singletons)
+        rest = [name for name in names if name not in isolated]
         jobs += [
             LibtestJob(pkg, target, exe, manifest_dir, chunk, race=True)
             for chunk in libtest_chunks(serial, LIBTEST_RACE_CHUNK_TESTS)
         ]
+        jobs += [LibtestJob(pkg, target, exe, manifest_dir, [name]) for name in singletons]
         jobs += [LibtestJob(pkg, target, exe, manifest_dir, chunk) for chunk in libtest_chunks(rest, LIBTEST_CHUNK_TESTS)]
     if not expected:
         raise ValueError(
@@ -928,11 +981,14 @@ def windows_libtest_jobs(standard, packages, *, focused=False):
         expected |= {f"{pkg}/{target}/{name}" for name in names}
         race = [name for name in names if pkg == "ardia-app" and "lib" in kinds and name.startswith(WINDOWS_RACE_LAB_PREFIX)]
         racing = set(race)
-        rest = [name for name in names if name not in racing]
+        singletons = [name for name in names if name not in racing and is_singleton_libtest(name)]
+        isolated = racing | set(singletons)
+        rest = [name for name in names if name not in isolated]
         jobs += [
             LibtestJob(pkg, target, exe, manifest_dir, chunk, race=True)
             for chunk in libtest_chunks(race, LIBTEST_RACE_CHUNK_TESTS)
         ]
+        jobs += [LibtestJob(pkg, target, exe, manifest_dir, [name]) for name in singletons]
         jobs += [LibtestJob(pkg, target, exe, manifest_dir, chunk) for chunk in libtest_chunks(rest, LIBTEST_CHUNK_TESTS)]
     if not expected:
         raise ValueError(
@@ -964,7 +1020,7 @@ def run_libtest_job(job):
 
 def run_libtest_jobs(jobs, *, workers, race_limit, run_job=None):
     run_job = run_job or run_libtest_job
-    pending = sorted(jobs, key=lambda job: (not job.race, -len(job.names)))
+    pending = sorted(jobs, key=lambda job: (not job.race, -job.weight, -len(job.names)))
     ready = threading.Condition()
     running_races = [0]
     passed, failures = set(), []
@@ -1159,7 +1215,7 @@ def run_linux(
     if archive is not None:
         executables, standard, counted = load_linux_tests(archive, packages, harnesses)
         every_job, every_test, ignored = linux_libtest_jobs(standard, packages)
-        jobs = every_job[index - 1::count]
+        jobs = shard_libtest_jobs(every_job, index, count)
         expected = {job.identity(name) for job in jobs for name in job.names}
         listed = every_test
         workers = os.cpu_count() or 4
@@ -1483,7 +1539,7 @@ def run_windows(packages, output, *, run_harnesses=False, shard=(1, 1), archive=
         executables, standard, counted = load_windows_tests(archive, packages, harnesses, require_doctests=not focused)
         doctests = lambda: counted
     every_job, every_test, ignored = windows_libtest_jobs(standard, packages, focused=focused)
-    jobs = every_job[index - 1::count]
+    jobs = shard_libtest_jobs(every_job, index, count)
     expected = {job.identity(name) for job in jobs for name in job.names}
     workers = os.cpu_count() or 4
     print(

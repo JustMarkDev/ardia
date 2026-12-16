@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -392,4 +392,125 @@ test("scripts/ci/rustup.sh -h prints its usage and runs nothing", () => {
   assert.equal(outcome.status, 0);
   assert.match(outcome.stdout, /scripts\/ci\/rustup\.sh toolchain install \[args\]/);
   assert.deepEqual(outcome.calls, []);
+});
+
+function mainScopeOutputs(dir, env) {
+  const out = join(dir, ".gh-output");
+  writeFileSync(out, "");
+  const result = spawnSync("bash", ["-c", runBlock(step(/- id: key\n/).text)], {
+    cwd: dir,
+    encoding: "utf8",
+    env: { PATH: process.env.PATH, GITHUB_OUTPUT: out, PREFIX: "gpui-linux-v3", XCODE: "", LOCK: "deadbeef", TOOLCHAIN: "", ...env },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((line) => line.split(/=(.*)/s).slice(0, 2)));
+}
+
+test("rust-env keys Blacksmith main caches by Rust workspace git tree OIDs and keeps GitHub-hosted daily", () => {
+  const dir = mkdtempSync(join(tmpdir(), "rust-env-scope-"));
+  try {
+    const git = (...args) => {
+      const res = spawnSync("git", args, {
+        cwd: dir,
+        encoding: "utf8",
+        env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+      });
+      assert.equal(res.status, 0, res.stderr);
+    };
+    writeFileSync(join(dir, "rust-toolchain.toml"), PINNED_TOML);
+    const fallback = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "self-hosted" });
+    assert.match(fallback.main_scope, /^main-deadbeef-\d{8}-[0-3]$/, "falls back to 6-hour bucket outside a git repo");
+    const ghHosted = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "github-hosted" });
+    assert.match(ghHosted.main_scope, /^main-deadbeef-\d{8}$/, "github-hosted keeps daily scope");
+
+    mkdirSync(join(dir, "crates/demo"), { recursive: true });
+    mkdirSync(join(dir, "apps/site"), { recursive: true });
+    writeFileSync(join(dir, "Cargo.toml"), "[workspace]\n");
+    writeFileSync(join(dir, "crates/demo/lib.rs"), "pub fn a() {}\n");
+    writeFileSync(join(dir, "apps/site/index.html"), "v1\n");
+    git("init", "-q");
+    git("add", "rust-toolchain.toml", "Cargo.toml", "crates/demo/lib.rs", "apps/site/index.html");
+    git("commit", "-qm", "initial");
+
+    const first = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "self-hosted" });
+    assert.match(first.main_scope, /^main-deadbeef-[0-9a-f]{12}$/, "Blacksmith hashes git tree/blob OIDs into a 12-char hex suffix");
+    const ghInRepo = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "github-hosted" });
+    assert.match(ghInRepo.main_scope, /^main-deadbeef-\d{8}$/, "github-hosted still uses daily scope in a git repo");
+
+    writeFileSync(join(dir, "apps/site/index.html"), "v2\n");
+    git("add", "apps/site/index.html");
+    git("commit", "-qm", "site only");
+    const afterSite = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "self-hosted" });
+    assert.equal(afterSite.main_scope, first.main_scope, "unrelated changes outside Rust workspace inputs keep the same scope");
+
+    git("sparse-checkout", "init", "--cone");
+    git("sparse-checkout", "set", "crates");
+    const sparse = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "self-hosted" });
+    assert.equal(sparse.main_scope, first.main_scope, "sparse checkouts resolve the same HEAD:<path> OIDs");
+
+    writeFileSync(join(dir, "crates/demo/lib.rs"), "pub fn b() {}\n");
+    git("add", "crates/demo/lib.rs");
+    git("commit", "-qm", "crate change");
+    const afterCrate = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "self-hosted" });
+    assert.match(afterCrate.main_scope, /^main-deadbeef-[0-9a-f]{12}$/);
+    assert.notEqual(afterCrate.main_scope, first.main_scope, "a crate change immediately rotates Blacksmith main_scope");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("rust-env excludes Windows Defender using native powershell instead of pwsh", () => {
+  const defender = step(/name: Exclude Rust and the workspace from Windows Defender\n/);
+  assert.match(defender.text, /^ {6}shell: powershell$/m);
+  assert.doesNotMatch(defender.text, /^ {6}shell: pwsh$/m);
+});
+
+test("gpui-cache-times.py records and restores timestamps cleanly under sparse checkout", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gpui-cache-times-sparse-"));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(join(repo, "crates/demo"), { recursive: true });
+    mkdirSync(join(repo, "apps/site"), { recursive: true });
+    writeFileSync(join(repo, "crates/demo/lib.rs"), "pub fn x() {}\n");
+    writeFileSync(join(repo, "apps/site/index.html"), "site\n");
+    const git = (...args) => {
+      const res = spawnSync("git", args, {
+        cwd: repo,
+        encoding: "utf8",
+        env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+      });
+      assert.equal(res.status, 0, res.stderr);
+      return res.stdout.trim();
+    };
+    git("init", "-q");
+    git("add", "-A");
+    git("commit", "-qm", "init");
+    const sha = git("rev-parse", "HEAD");
+    const script = join(REPO, "scripts/ci/gpui-cache-times.py");
+    const fullReceipt = join(dir, "full.json");
+    const sparseReceipt = join(dir, "sparse.json");
+    const targetTime = 1_700_000_000;
+    utimesSync(join(repo, "crates/demo/lib.rs"), targetTime, targetTime);
+
+    const recFull = spawnSync("python3", ["-I", script, "record", sha, fullReceipt], { cwd: repo, encoding: "utf8" });
+    assert.equal(recFull.status, 0, recFull.stderr);
+    assert.ok(JSON.parse(readFileSync(fullReceipt, "utf8"))["apps/site/index.html"], "full receipt includes apps/site");
+
+    git("sparse-checkout", "init", "--cone");
+    git("sparse-checkout", "set", "crates");
+    assert.equal(existsSync(join(repo, "apps/site/index.html")), false, "sparse checkout excludes apps/site");
+
+    const recSparse = spawnSync("python3", ["-I", script, "record", sha, sparseReceipt], { cwd: repo, encoding: "utf8" });
+    assert.equal(recSparse.status, 0, recSparse.stderr);
+    const sparseData = JSON.parse(readFileSync(sparseReceipt, "utf8"));
+    assert.ok(sparseData["crates/demo/lib.rs"], "sparse receipt records materialized files");
+    assert.equal(sparseData["apps/site/index.html"], undefined, "sparse receipt skips non-materialized files");
+
+    utimesSync(join(repo, "crates/demo/lib.rs"), targetTime + 500, targetTime + 500);
+    const restoreFullIntoSparse = spawnSync("python3", ["-I", script, "restore", sha, fullReceipt], { cwd: repo, encoding: "utf8" });
+    assert.equal(restoreFullIntoSparse.status, 0, restoreFullIntoSparse.stderr);
+    assert.equal(Math.floor(statSync(join(repo, "crates/demo/lib.rs")).mtimeMs / 1000), targetTime, "restoring a full receipt into a sparse checkout restores materialized files and skips missing ones");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
