@@ -42,7 +42,7 @@ impl From<rusqlite::Error> for StoreError {
                 }
                 ErrorCode::CannotOpen => Self::Io(io::ErrorKind::NotFound),
                 ErrorCode::SystemIoFailure => Self::Io(io::ErrorKind::Other),
-                _ => Self::Sqlite(failure.extended_code),
+                _ => Self::Sqlite(failure.extended_code.get()),
             },
             rusqlite::Error::QueryReturnedNoRows => Self::Invalid("row"),
             rusqlite::Error::FromSqlConversionFailure(..)

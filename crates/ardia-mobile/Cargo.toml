@@ -29,7 +29,7 @@ zeroize.workspace = true
 parking_lot.workspace = true
 
 [dev-dependencies]
-rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 tempfile = "3"
 tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "sync", "macros", "time"] }
 

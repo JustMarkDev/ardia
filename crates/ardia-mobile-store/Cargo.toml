@@ -11,7 +11,7 @@ doctest = false
 [dependencies]
 ardia-browsing-core.workspace = true
 ardia-omnibox.workspace = true
-rusqlite = { version = "0.43", default-features = false, features = ["bundled", "cache"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

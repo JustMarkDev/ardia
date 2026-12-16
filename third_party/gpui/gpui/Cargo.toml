@@ -107,8 +107,8 @@ rand = { version = "0.9", default-features = false, features = ["std", "std_rng"
 raw-window-handle = "0.6"
 refineable = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba" }
 scheduler = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba" }
-resvg = { version = "0.49", default-features = false, optional = true, features = ["text", "system-fonts", "memmap-fonts"] }
-usvg = { version = "0.49", default-features = false }
+resvg = { version = "0.50", default-features = false, optional = true, features = ["text", "system-fonts", "memmap-fonts"] }
+usvg = { version = "0.50", default-features = false }
 ttf-parser = { version = "0.25", optional = true }
 schemars = { version = "1.0", default-features = false, features = ["std", "derive"] }
 seahash = "4.1"

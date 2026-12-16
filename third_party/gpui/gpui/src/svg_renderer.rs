@@ -250,6 +250,7 @@ fn build_usvg_options(asset_source: Arc<dyn AssetSource>) -> usvg::Options<'stat
         },
         fontdb: Arc::new(usvg::fontdb::Database::new()),
         style_sheet: None,
+        max_depth: usvg::DEFAULT_MAX_DEPTH,
     }
 }
 

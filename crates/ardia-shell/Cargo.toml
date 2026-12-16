@@ -19,7 +19,7 @@ serde.workspace = true
 serde_json.workspace = true
 smallvec.workspace = true
 rquickjs = { version = "0.15", default-features = false, features = ["std", "loader", "allocator"] }
-oxc = { version = "0.161", default-features = false, features = ["transformer", "codegen", "semantic"] }
+oxc = { version = "0.163", default-features = false, features = ["transformer", "codegen", "semantic"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
