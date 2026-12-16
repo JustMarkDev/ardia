@@ -1074,14 +1074,14 @@ export function checkWaylandMappings({ pids, procRoot = "/proc", chrome, library
   return { browser, mapping: rows.filter((row) => row.mapped.length) };
 }
 
-async function waitUntil(test, timeoutMs, what, exited) {
-  const deadline = Date.now() + timeoutMs;
+async function waitUntil(test, timeoutMs, what, exited, now = Date.now) {
+  const deadline = now() + timeoutMs;
   for (;;) {
     const found = test();
     if (found) return found;
     const exit = exited();
     if (exit) throw new Error(`Ardia exited early (code=${exit.code}, signal=${exit.signal}) while waiting for ${what}`);
-    if (Date.now() >= deadline) throw new Error(`timed out after ${timeoutMs} ms waiting for ${what}`);
+    if (now() >= deadline) throw new Error(`timed out after ${timeoutMs} ms waiting for ${what}`);
     await waitTick(100);
   }
 }
@@ -1221,7 +1221,7 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
     results.push(`PASS  pointer: swaymsg clicked the page's field at (${x},${y}) through the seat's cursor and the page counted exactly 1 click`);
 
     const typed = () => server.events("input").at(-1)?.value;
-    const received = (finished) => waitUntil(() => finished() || typed() === TYPED_TEXT || (typed() ?? "").length > TYPED_TEXT.length, tools.stageTimeoutMs ?? 15_000, `the page to see '${TYPED_TEXT}' typed`, exited).catch((error) => {
+    const received = (finished) => waitUntil(() => finished() || typed() === TYPED_TEXT || (typed() ?? "").length > TYPED_TEXT.length, tools.stageTimeoutMs ?? 15_000, `the page to see '${TYPED_TEXT}' typed`, exited, tools.keyboardClock).catch((error) => {
       throw new Error(`keyboard: ${error.message} (it holds '${typed() ?? ""}')`);
     });
     await runTool(tools.wtype ?? "wtype", PAGE_TYPING_KEYS, env, "wtype", 60_000, received);
@@ -2313,7 +2313,7 @@ export async function runSmoke(options) {
     results.push(`PASS  new_tab + list_tabs -> loaded ${loadedTab.id} (${loadedTab.url}, title='${loadedTab.title}', hits=${server.hits()}, total tabs=${tabs.length})`);
 
     if (sway) {
-      const tools = { swaymsg: options.swaymsg, grim: options.grim, wtype: options.wtype, procRoot: options.procRoot, frameTimeoutMs: options.frameTimeoutMs, stageTimeoutMs: options.stageTimeoutMs, grainTimeoutMs: options.grainTimeoutMs };
+      const tools = { swaymsg: options.swaymsg, grim: options.grim, wtype: options.wtype, procRoot: options.procRoot, frameTimeoutMs: options.frameTimeoutMs, stageTimeoutMs: options.stageTimeoutMs, grainTimeoutMs: options.grainTimeoutMs, keyboardClock: options.keyboardClock };
       const setSettings = async (values) => {
         const set = await client.request(reqId, "settings.set", { values });
         reqId += 1;

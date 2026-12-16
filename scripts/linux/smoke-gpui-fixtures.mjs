@@ -339,6 +339,7 @@ for (let index = 0; index < text.length - ${dropTail}; index += 1) {
   if (index < first.length && process.stdin.readableEnded) throw new Error("keyboard released before input acknowledgement");
   await fetch(origin + "/event?type=input&value=" + encodeURIComponent(text.slice(0, index + 1)) + "&seq=" + (100 + index));
 }
+writeFileSync(${JSON.stringify(join(dir, "wtype-typed"))}, text.slice(0, Math.max(0, text.length - ${dropTail})));
 await released;
 if (${lateClick}) setTimeout(() => fetch(origin + "/event?type=click&count=2&seq=900"), 200);
 `);
@@ -426,8 +427,13 @@ const tabs = [];`,
   return runtime;
 }
 
-function waylandOptions(dir, out, procRoot, { sway = fakeSway(dir), swaymsg = fakeSwaymsg(dir), grim = fakeGrim(dir), wtype = fakeWtype(dir), frameTimeoutMs = 2_000, stageTimeoutMs = 2_000, grainTimeoutMs = null } = {}) {
-  return { app: join(dir, "app"), pkg: null, out, expectedVersion: null, timeoutSeconds: 15, requireUbo: false, layoutOnly: false, xvfb: true, wayland: true, noSandbox: false, sway, swaymsg, grim, wtype, procRoot, frameTimeoutMs, ...(stageTimeoutMs === null ? {} : { stageTimeoutMs }), ...(grainTimeoutMs === null ? {} : { grainTimeoutMs }) };
+function typingDoneClock(dir) {
+  const typed = join(dir, "wtype-typed");
+  return () => (existsSync(typed) ? Number.MAX_SAFE_INTEGER : 0);
+}
+
+function waylandOptions(dir, out, procRoot, { sway = fakeSway(dir), swaymsg = fakeSwaymsg(dir), grim = fakeGrim(dir), wtype = fakeWtype(dir), frameTimeoutMs = 2_000, stageTimeoutMs = 2_000, grainTimeoutMs = null, keyboardClock = undefined } = {}) {
+  return { keyboardClock, app: join(dir, "app"), pkg: null, out, expectedVersion: null, timeoutSeconds: 15, requireUbo: false, layoutOnly: false, xvfb: true, wayland: true, noSandbox: false, sway, swaymsg, grim, wtype, procRoot, frameTimeoutMs, ...(stageTimeoutMs === null ? {} : { stageTimeoutMs }), ...(grainTimeoutMs === null ? {} : { grainTimeoutMs }) };
 }
 
 function withEnv(t, values) {
@@ -455,4 +461,4 @@ async function failingWaylandSmoke(t, tools, pattern, { strayLibrary = false } =
   return { dir, out, results };
 }
 
-export { wtypeKeycodes, WTYPE_MODIFIER_KEYS, swayTree, paintedScreen, blankScreen, makeTempDir, killRecorded, fakeApp, alive, OUTPUT, PAGE_RECT, FIELD_RECT, script, fakeSway, fakeSwaymsg, fakeWtype, fakeGrim, waylandApp, waylandOptions, withEnv, failingWaylandSmoke };
+export { wtypeKeycodes, WTYPE_MODIFIER_KEYS, swayTree, paintedScreen, blankScreen, makeTempDir, killRecorded, fakeApp, alive, OUTPUT, PAGE_RECT, FIELD_RECT, script, fakeSway, fakeSwaymsg, fakeWtype, fakeGrim, waylandApp, waylandOptions, withEnv, failingWaylandSmoke, typingDoneClock };
