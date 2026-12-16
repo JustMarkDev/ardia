@@ -21,20 +21,6 @@ impl UpdateError {
             UpdateError::Channel => "channel",
         }
     }
-
-    pub fn from_code(code: &str) -> Option<Self> {
-        [
-            UpdateError::TooLarge,
-            UpdateError::Manifest,
-            UpdateError::Signature,
-            UpdateError::NotNewer,
-            UpdateError::Kind,
-            UpdateError::Version,
-            UpdateError::Channel,
-        ]
-        .into_iter()
-        .find(|error| error.code() == code)
-    }
 }
 
 impl core::fmt::Display for UpdateError {

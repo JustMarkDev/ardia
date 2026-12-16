@@ -383,6 +383,23 @@ mod tests {
         state
     }
 
+    fn joined() -> ScopeState {
+        ScopeState {
+            joined: true,
+            ..ScopeState::default()
+        }
+    }
+
+    fn cycle(transport: &MemoryTransport, cx: &CycleContext, scope: &mut ScopeState, device: &str) {
+        run_cycle(
+            transport,
+            "p:x",
+            scope,
+            device,
+            vec![adapter(cx, &ProfileId::default_profile())],
+        );
+    }
+
     #[test]
     fn values_match_the_old_shape_and_keep_known_records() {
         let now = ardia_state::store::now_ms();
@@ -425,35 +442,11 @@ mod tests {
             "BBBB",
         );
         let profile = ProfileId::default_profile();
-        let mut sa = ScopeState {
-            joined: true,
-            ..ScopeState::default()
-        };
-        let mut sb = ScopeState {
-            joined: true,
-            ..ScopeState::default()
-        };
-        run_cycle(
-            &transport,
-            "p:x",
-            &mut sa,
-            "AAAA",
-            vec![adapter(&a, &profile)],
-        );
-        run_cycle(
-            &transport,
-            "p:x",
-            &mut sb,
-            "BBBB",
-            vec![adapter(&b, &profile)],
-        );
-        run_cycle(
-            &transport,
-            "p:x",
-            &mut sa,
-            "AAAA",
-            vec![adapter(&a, &profile)],
-        );
+        let mut sa = joined();
+        let mut sb = joined();
+        cycle(&transport, &a, &mut sa, "AAAA");
+        cycle(&transport, &b, &mut sb, "BBBB");
+        cycle(&transport, &a, &mut sa, "AAAA");
         let state = a.host.state();
         let ha = state.history_of(&profile).unwrap();
         assert_eq!(
@@ -462,20 +455,8 @@ mod tests {
         );
         assert!(ha.get("https://b.com/").is_some());
         assert!(engine_a.names().contains(&"ac_history_add".to_owned()));
-        run_cycle(
-            &transport,
-            "p:x",
-            &mut sa,
-            "AAAA",
-            vec![adapter(&a, &profile)],
-        );
-        run_cycle(
-            &transport,
-            "p:x",
-            &mut sb,
-            "BBBB",
-            vec![adapter(&b, &profile)],
-        );
+        cycle(&transport, &a, &mut sa, "AAAA");
+        cycle(&transport, &b, &mut sb, "BBBB");
         assert_eq!(
             sa.records["h:https://a.com/"],
             sb.records["h:https://a.com/"]
@@ -504,27 +485,12 @@ mod tests {
             "BBBB",
         );
         let profile = ProfileId::default_profile();
-        let mut sa = ScopeState {
-            joined: true,
-            ..ScopeState::default()
-        };
-        let mut sb = ScopeState {
-            joined: true,
-            ..ScopeState::default()
-        };
-        let cycle = |cx: &CycleContext, scope: &mut ScopeState, device: &str| {
-            run_cycle(
-                &transport,
-                "p:x",
-                scope,
-                device,
-                vec![adapter(cx, &profile)],
-            )
-        };
-        cycle(&a, &mut sa, "AAAA");
-        cycle(&b, &mut sb, "BBBB");
+        let mut sa = joined();
+        let mut sb = joined();
+        cycle(&transport, &a, &mut sa, "AAAA");
+        cycle(&transport, &b, &mut sb, "BBBB");
         engine_a.failing.lock().push("ac_history_add".into());
-        cycle(&a, &mut sa, "AAAA");
+        cycle(&transport, &a, &mut sa, "AAAA");
         assert!(
             a.host
                 .state()
@@ -539,7 +505,7 @@ mod tests {
             "a refused write doesn't advance the base"
         );
         engine_a.failing.lock().clear();
-        cycle(&a, &mut sa, "AAAA");
+        cycle(&transport, &a, &mut sa, "AAAA");
         assert!(
             a.host
                 .state()
@@ -564,29 +530,14 @@ mod tests {
             "BBBB",
         );
         let profile = ProfileId::default_profile();
-        let mut sa = ScopeState {
-            joined: true,
-            ..ScopeState::default()
-        };
-        let mut sb = ScopeState {
-            joined: true,
-            ..ScopeState::default()
-        };
-        let cycle = |cx: &CycleContext, scope: &mut ScopeState, device: &str| {
-            run_cycle(
-                &transport,
-                "p:x",
-                scope,
-                device,
-                vec![adapter(cx, &profile)],
-            )
-        };
-        cycle(&a, &mut sa, "AAAA");
-        cycle(&b, &mut sb, "BBBB");
+        let mut sa = joined();
+        let mut sb = joined();
+        cycle(&transport, &a, &mut sa, "AAAA");
+        cycle(&transport, &b, &mut sb, "BBBB");
         engine_a.closed.lock().push(profile.clone());
         engine_a.calls.lock().clear();
         for _ in 0..3 {
-            cycle(&a, &mut sa, "AAAA");
+            cycle(&transport, &a, &mut sa, "AAAA");
         }
         assert!(
             !engine_a.names().iter().any(|name| name == "ac_history_add"),
@@ -595,7 +546,7 @@ mod tests {
         assert!(sa.unapplied.iter().any(|key| key == "h:https://b.com/"));
         assert!(sa.base.get("h:https://b.com/").is_none());
         engine_a.closed.lock().clear();
-        cycle(&a, &mut sa, "AAAA");
+        cycle(&transport, &a, &mut sa, "AAAA");
         assert!(
             a.host
                 .state()

@@ -177,10 +177,6 @@ pub fn sync_key_account(file_name: &str) -> Option<&str> {
     account_name(account).then_some(account)
 }
 
-pub fn sync_key_file(account: &str) -> String {
-    format!("sync-key-{account}.dpapi")
-}
-
 fn lower_hex(text: &str) -> String {
     text.as_bytes().iter().map(|byte| format!("{byte:02x}")).collect()
 }

@@ -56,10 +56,6 @@ pub fn str<'a>(value: &'a Value, key: &str) -> &'a str {
         .unwrap_or_else(|| panic!("missing string {key} in {value}"))
 }
 
-pub fn entropy32(text: &str) -> [u8; 32] {
-    hex(text).try_into().unwrap()
-}
-
 pub fn tree(folder: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(root: &Path, folder: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
         let Ok(entries) = fs::read_dir(folder) else { return };

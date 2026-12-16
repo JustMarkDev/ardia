@@ -1103,23 +1103,55 @@ mod tests {
         ));
     }
 
+    fn login(origin: &str, username: &str, password: &str) -> (String, String, String) {
+        (origin.into(), username.into(), password.into())
+    }
+
+    struct Device {
+        cx: CycleContext,
+        engine: Arc<fake::FakeEngine>,
+        logins: Logins,
+        scope: ScopeState,
+        id: &'static str,
+    }
+
+    impl Device {
+        fn new(id: &'static str, logins: Vec<(String, String, String)>) -> Device {
+            let (cx, engine) = fake::context(BrowserState::default(), id);
+            let logins: Logins = Arc::new(Mutex::new(logins));
+            serve(&engine, logins.clone());
+            Device {
+                cx,
+                engine,
+                logins,
+                scope: ScopeState {
+                    joined: true,
+                    ..ScopeState::default()
+                },
+                id,
+            }
+        }
+
+        fn cycle(&mut self, transport: &MemoryTransport) {
+            run_cycle(
+                transport,
+                "p:x",
+                &mut self.scope,
+                self.id,
+                vec![adapter(&self.cx, &ProfileId::default_profile(), true)],
+            );
+        }
+
+        fn called(&self, name: &str) -> bool {
+            self.engine.names().iter().any(|n| n == name)
+        }
+    }
+
     #[test]
     fn passwords_go_both_ways_sealed_and_old_records_stay_untouched() {
         let transport = MemoryTransport::default();
-        let (a, ea) = fake::context(BrowserState::default(), "AAAA");
-        let (b, eb) = fake::context(BrowserState::default(), "BBBB");
-        let la: Logins = Arc::new(Mutex::new(vec![(
-            "https://a.com".into(),
-            "ann".into(),
-            "secret-a".into(),
-        )]));
-        let lb: Logins = Arc::new(Mutex::new(vec![(
-            "https://b.com".into(),
-            "bob".into(),
-            "secret-b".into(),
-        )]));
-        serve(&ea, la.clone());
-        serve(&eb, lb.clone());
+        let mut a = Device::new("AAAA", vec![login("https://a.com", "ann", "secret-a")]);
+        let mut b = Device::new("BBBB", vec![login("https://b.com", "bob", "secret-b")]);
         transport.inject(
             "p:x",
             "OLD1",
@@ -1128,47 +1160,20 @@ mod tests {
                 json!({ "o": "https://c.com", "u": "cat", "p": "plain" }),
             )],
         );
-        let profile = ProfileId::default_profile();
-        let mut sa = ScopeState {
-            joined: true,
-            ..ScopeState::default()
-        };
-        let mut sb = ScopeState {
-            joined: true,
-            ..ScopeState::default()
-        };
-        run_cycle(
-            &transport,
-            "p:x",
-            &mut sa,
-            "AAAA",
-            vec![adapter(&a, &profile, true)],
-        );
-        run_cycle(
-            &transport,
-            "p:x",
-            &mut sb,
-            "BBBB",
-            vec![adapter(&b, &profile, true)],
-        );
-        run_cycle(
-            &transport,
-            "p:x",
-            &mut sa,
-            "AAAA",
-            vec![adapter(&a, &profile, true)],
+        a.cycle(&transport);
+        b.cycle(&transport);
+        a.cycle(&transport);
+        assert!(
+            a.logins
+                .lock()
+                .contains(&login("https://b.com", "bob", "secret-b"))
         );
         assert!(
-            la.lock()
-                .iter()
-                .any(|(o, u, p)| o == "https://b.com" && u == "bob" && p == "secret-b")
+            b.logins
+                .lock()
+                .contains(&login("https://a.com", "ann", "secret-a"))
         );
-        assert!(
-            lb.lock()
-                .iter()
-                .any(|(o, u, p)| o == "https://a.com" && u == "ann" && p == "secret-a")
-        );
-        let record = &sa.records["pws:https://a.com\nann"].v;
+        let record = &a.scope.records["pws:https://a.com\nann"].v;
         assert!(record["s"].as_str().is_some() && record.get("p").is_none());
         assert!(
             !transport
@@ -1176,28 +1181,18 @@ mod tests {
                 .iter()
                 .any(|(_, v)| v.to_string().contains("secret-"))
         );
-        lb.lock().retain(|(o, _, _)| o != "https://a.com");
-        run_cycle(
-            &transport,
-            "p:x",
-            &mut sb,
-            "BBBB",
-            vec![adapter(&b, &profile, true)],
-        );
-        run_cycle(
-            &transport,
-            "p:x",
-            &mut sa,
-            "AAAA",
-            vec![adapter(&a, &profile, true)],
-        );
-        assert!(!la.lock().iter().any(|(o, _, _)| o == "https://a.com"));
+        b.logins.lock().retain(|(o, _, _)| o != "https://a.com");
+        b.cycle(&transport);
+        a.cycle(&transport);
+        assert!(!a.logins.lock().iter().any(|(o, _, _)| o == "https://a.com"));
         assert!(
-            ea.names().iter().any(|n| n == "ac_passwords_remove_synced")
-                && !ea.names().iter().any(|n| n == "ac_passwords_remove"),
+            a.called("ac_passwords_remove_synced") && !a.called("ac_passwords_remove"),
             "a synced deletion removes only copies that still hold the synced password"
         );
-        assert_eq!(sa.records["pw:https://c.com\ncat"].v["p"], json!("plain"));
+        assert_eq!(
+            a.scope.records["pw:https://c.com\ncat"].v["p"],
+            json!("plain")
+        );
         assert!(
             transport
                 .all_ops()
@@ -1217,64 +1212,30 @@ mod tests {
         };
         counted("sync_password_replaces");
         let transport = MemoryTransport::default();
-        let (a, ea) = fake::context(BrowserState::default(), "AAAA");
-        let (b, eb) = fake::context(BrowserState::default(), "BBBB");
-        let la: Logins = Arc::new(Mutex::new(vec![(
-            "https://a.com".into(),
-            "ann".into(),
-            "old".into(),
-        )]));
-        let lb: Logins = Arc::new(Mutex::new(Vec::new()));
-        serve(&ea, la.clone());
-        serve(&eb, lb.clone());
-        let profile = ProfileId::default_profile();
-        let mut sa = ScopeState {
-            joined: true,
-            ..ScopeState::default()
-        };
-        let mut sb = ScopeState {
-            joined: true,
-            ..ScopeState::default()
-        };
-        let cycle = |cx: &CycleContext, scope: &mut ScopeState, device: &str| {
-            run_cycle(
-                &transport,
-                "p:x",
-                scope,
-                device,
-                vec![adapter(cx, &profile, true)],
-            )
-        };
-        cycle(&a, &mut sa, "AAAA");
-        cycle(&b, &mut sb, "BBBB");
-        assert_eq!(lb.lock().len(), 1);
-        lb.lock()[0].2 = "new".into();
-        cycle(&b, &mut sb, "BBBB");
+        let mut a = Device::new("AAAA", vec![login("https://a.com", "ann", "old")]);
+        let mut b = Device::new("BBBB", Vec::new());
+        a.cycle(&transport);
+        b.cycle(&transport);
+        assert_eq!(b.logins.lock().len(), 1);
+        b.logins.lock()[0].2 = "new".into();
+        b.cycle(&transport);
 
-        *ea.failing.lock() = vec!["ac_passwords_replace".into()];
-        cycle(&a, &mut sa, "AAAA");
+        *a.engine.failing.lock() = vec!["ac_passwords_replace".into()];
+        a.cycle(&transport);
         assert_eq!(
-            *la.lock(),
-            vec![(
-                "https://a.com".to_owned(),
-                "ann".to_owned(),
-                "old".to_owned()
-            )],
+            *a.logins.lock(),
+            vec![login("https://a.com", "ann", "old")],
             "a failed replacement keeps the working login"
         );
-        assert!(!ea.names().iter().any(|n| n == "ac_passwords_remove"));
+        assert!(!a.called("ac_passwords_remove"));
         let tried = counted("sync_password_replace_failures");
         assert!(tried >= 1, "a replace that didn't save counts as a failure");
 
-        ea.failing.lock().clear();
-        cycle(&a, &mut sa, "AAAA");
+        a.engine.failing.lock().clear();
+        a.cycle(&transport);
         assert_eq!(
-            *la.lock(),
-            vec![(
-                "https://a.com".to_owned(),
-                "ann".to_owned(),
-                "new".to_owned()
-            )],
+            *a.logins.lock(),
+            vec![login("https://a.com", "ann", "new")],
             "the replacement stays pending and lands on the next cycle"
         );
         let taken = ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref());
@@ -1293,52 +1254,26 @@ mod tests {
         };
         take();
         let transport = MemoryTransport::default();
-        let (a, ea) = fake::context(BrowserState::default(), "AAAA");
-        let (b, eb) = fake::context(BrowserState::default(), "BBBB");
-        let la: Logins = Arc::new(Mutex::new(vec![(
-            "https://a.com".into(),
-            "ann".into(),
-            "secret-a".into(),
-        )]));
-        let lb: Logins = Arc::new(Mutex::new(Vec::new()));
-        serve(&ea, la);
-        serve(&eb, lb.clone());
-        let profile = ProfileId::default_profile();
-        let mut sa = ScopeState {
-            joined: true,
-            ..ScopeState::default()
-        };
-        let mut sb = ScopeState {
-            joined: true,
-            ..ScopeState::default()
-        };
-        let cycle = |cx: &CycleContext, scope: &mut ScopeState, device: &str| {
-            run_cycle(
-                &transport,
-                "p:x",
-                scope,
-                device,
-                vec![adapter(cx, &profile, true)],
-            )
-        };
-        cycle(&a, &mut sa, "AAAA");
+        let mut a = Device::new("AAAA", vec![login("https://a.com", "ann", "secret-a")]);
+        let mut b = Device::new("BBBB", Vec::new());
+        a.cycle(&transport);
         take();
-        *eb.failing.lock() = vec!["ac_passwords_replace".into()];
-        cycle(&b, &mut sb, "BBBB");
-        assert!(lb.lock().is_empty());
+        *b.engine.failing.lock() = vec!["ac_passwords_replace".into()];
+        b.cycle(&transport);
+        assert!(b.logins.lock().is_empty());
         let counts = take();
         let tried = field(&counts, "sync_password_adds");
         assert!(tried >= 1, "an add that didn't save is still an add");
         assert_eq!(field(&counts, "sync_password_add_failures"), tried);
-        eb.failing.lock().clear();
-        cycle(&b, &mut sb, "BBBB");
-        assert_eq!(lb.lock().len(), 1);
+        b.engine.failing.lock().clear();
+        b.cycle(&transport);
+        assert_eq!(b.logins.lock().len(), 1);
         let counts = take();
         assert_eq!(field(&counts, "sync_password_adds"), 1);
         assert_eq!(field(&counts, "sync_password_add_failures"), 0);
         assert_eq!(field(&counts, "sync_password_replaces"), 0);
         assert!(
-            !eb.names().iter().any(|n| n == "ac_passwords_add"),
+            !b.called("ac_passwords_add"),
             "a synced login is added only while it is absent, through ac_passwords_replace"
         );
         drop(started);
@@ -1347,50 +1282,25 @@ mod tests {
     #[test]
     fn a_passwordless_login_is_never_deleted_or_overwritten_and_the_rest_still_syncs() {
         let transport = MemoryTransport::default();
-        let (a, ea) = fake::context(BrowserState::default(), "AAAA");
-        let (b, eb) = fake::context(BrowserState::default(), "BBBB");
-        let ann = (
-            "https://a.com".to_owned(),
-            "ann".to_owned(),
-            "secret-a".to_owned(),
+        let ann = login("https://a.com", "ann", "secret-a");
+        let mut a = Device::new(
+            "AAAA",
+            vec![ann.clone(), login("https://b.com", "bob", "secret-b")],
         );
-        let la: Logins = Arc::new(Mutex::new(vec![
-            ann.clone(),
-            ("https://b.com".into(), "bob".into(), "secret-b".into()),
-        ]));
-        let lb: Logins = Arc::new(Mutex::new(Vec::new()));
-        serve(&ea, la.clone());
-        serve(&eb, lb.clone());
-        let profile = ProfileId::default_profile();
-        let mut sa = ScopeState {
-            joined: true,
-            ..ScopeState::default()
-        };
-        let mut sb = ScopeState {
-            joined: true,
-            ..ScopeState::default()
-        };
-        let cycle = |cx: &CycleContext, scope: &mut ScopeState, device: &str| {
-            run_cycle(
-                &transport,
-                "p:x",
-                scope,
-                device,
-                vec![adapter(cx, &profile, true)],
-            )
-        };
-        cycle(&a, &mut sa, "AAAA");
-        cycle(&b, &mut sb, "BBBB");
+        let mut b = Device::new("BBBB", Vec::new());
+        a.cycle(&transport);
+        b.cycle(&transport);
         assert!(
-            lb.lock().contains(&ann),
+            b.logins.lock().contains(&ann),
             "the login reached the other device"
         );
 
-        la.lock()[0].2.clear();
-        la.lock()
-            .push(("https://c.com".into(), "cat".into(), "secret-c".into()));
-        cycle(&a, &mut sa, "AAAA");
-        cycle(&b, &mut sb, "BBBB");
+        a.logins.lock()[0].2.clear();
+        a.logins
+            .lock()
+            .push(login("https://c.com", "cat", "secret-c"));
+        a.cycle(&transport);
+        b.cycle(&transport);
         let key = key_of("https://a.com", "ann");
         assert!(
             !transport
@@ -1399,22 +1309,31 @@ mod tests {
                 .any(|(k, v)| *k == key && v.is_null()),
             "a login listed as passwordless is not published as a deletion"
         );
-        assert!(!sa.records[&key].v.is_null());
-        assert!(lb.lock().contains(&ann), "the other device keeps the login");
+        assert!(!a.scope.records[&key].v.is_null());
         assert!(
-            lb.lock().iter().any(|(_, u, _)| u == "cat"),
+            b.logins.lock().contains(&ann),
+            "the other device keeps the login"
+        );
+        assert!(
+            b.logins.lock().iter().any(|(_, u, _)| u == "cat"),
             "one passwordless login does not stop the other logins from syncing"
         );
 
-        let previous = sa.records[&key].v.clone();
-        lb.lock().iter_mut().find(|(_, u, _)| u == "ann").unwrap().2 = "changed-on-b".into();
-        cycle(&b, &mut sb, "BBBB");
-        cycle(&a, &mut sa, "AAAA");
-        assert_ne!(sa.records[&key].v, previous);
-        assert!(sa.unapplied.contains(&key));
-        assert!(!ea.names().iter().any(|name| name == "ac_passwords_replace"));
+        let previous = a.scope.records[&key].v.clone();
+        b.logins
+            .lock()
+            .iter_mut()
+            .find(|(_, u, _)| u == "ann")
+            .unwrap()
+            .2 = "changed-on-b".into();
+        b.cycle(&transport);
+        a.cycle(&transport);
+        assert_ne!(a.scope.records[&key].v, previous);
+        assert!(a.scope.unapplied.contains(&key));
+        assert!(!a.called("ac_passwords_replace"));
         assert_eq!(
-            la.lock()
+            a.logins
+                .lock()
                 .iter()
                 .find(|(_, u, _)| u == "ann")
                 .map(|login| login.2.as_str()),
