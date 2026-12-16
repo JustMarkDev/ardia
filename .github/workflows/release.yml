@@ -857,7 +857,7 @@ jobs:
     env:
       GPUI_SMOKE_SCOPE: carryover
     needs: [preflight, build]
-    runs-on: blacksmith-6vcpu-macos-26
+    runs-on: macos-26
     timeout-minutes: 45
     defaults:
       run:
@@ -959,7 +959,7 @@ jobs:
       GPUI_SMOKE_SCOPE: updates
     needs: [preflight, build]
     if: ${{ !cancelled() && needs.build.result == 'success' }}
-    runs-on: blacksmith-6vcpu-macos-26
+    runs-on: macos-26
     timeout-minutes: 45
     defaults:
       run:

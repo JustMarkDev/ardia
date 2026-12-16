@@ -548,7 +548,7 @@ jobs:
           appimage_pkg="$out/Ardia-$VERSION-linux-$CPU.AppImage"
           flatpak_pkg="$out/Ardia-$VERSION-linux-$CPU.flatpak"
           bundle_pid=""
-          if [ -d "$flatpak_repo" ]; then
+          if [ -d "$flatpak_repo" ] && [ "$CPU" != arm64 ]; then
             (
               started=$SECONDS rc=0
               {
@@ -662,15 +662,20 @@ jobs:
           if [ "$flathub_rc" != 0 ]; then
             echo "::warning::Flathub manifest lint exited $flathub_rc (non-blocking for release)"
           fi
-          if [ -n "$bundle_pid" ]; then
+          if [ "$CPU" = arm64 ]; then
+            if [ ! -d "$flatpak_repo" ]; then
+              echo "::error::release.sh couldn't build the Flatpak ($(grep -m1 '^flatpak dropped' "$out/provenance.txt" || echo 'see its log')), so the release ships without it"
+              echo "- Linux: the Flatpak didn't build and is left out" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          elif [ -n "$bundle_pid" ]; then
             if [ "$bundle_rc" = 0 ]; then
               flatpak_sha=$(cut -d' ' -f1 "$flatpak_pkg.sha256")
-              grep -v '^flatpak deferred:' "$out/provenance.txt" >"$out/provenance.tmp"
+              grep -v '^flatpak deferred:' "$out/provenance.txt" >"$out/provenance.tmp" || true
               echo "flatpak $flatpak_sha  $(basename "$flatpak_pkg")" >>"$out/provenance.tmp"
               mv "$out/provenance.tmp" "$out/provenance.txt"
             else
               rm -f "$flatpak_pkg" "$flatpak_pkg.sha256"
-              grep -v '^flatpak deferred:' "$out/provenance.txt" >"$out/provenance.tmp"
+              grep -v '^flatpak deferred:' "$out/provenance.txt" >"$out/provenance.tmp" || true
               echo "flatpak dropped: flatpak build-bundle failed in run $GITHUB_RUN_ID" >>"$out/provenance.tmp"
               mv "$out/provenance.tmp" "$out/provenance.txt"
               echo "::error::flatpak build-bundle failed (above), so the release ships without the Flatpak"
@@ -697,11 +702,23 @@ jobs:
             echo "::error::Ardia-$VERSION-linux-$CPU.rpm failed its install test (above), so the release ships without it"
             echo "- Linux: the .rpm failed its install test and is left out" >> "$GITHUB_STEP_SUMMARY"
           fi
-          if [ -n "$flatpak_install_pid" ] && [ "$flatpak_install_rc" != 0 ] && [ -f "$flatpak_pkg" ]; then
-            rm -f "$flatpak_pkg" "$flatpak_pkg.sha256"
-            echo "flatpak dropped: it failed scripts/linux/flatpak-install-test.sh in run $GITHUB_RUN_ID" >> "$out/provenance.txt"
-            echo "::error::Ardia-$VERSION-linux-$CPU.flatpak failed its install test (above), so the release ships without it"
-            echo "- Linux: the Flatpak failed its install test and is left out" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$flatpak_install_pid" ] && [ "$flatpak_install_rc" != 0 ]; then
+            if [ -f "$flatpak_pkg" ]; then
+              rm -f "$flatpak_pkg" "$flatpak_pkg.sha256"
+              echo "flatpak dropped: it failed scripts/linux/flatpak-install-test.sh in run $GITHUB_RUN_ID" >> "$out/provenance.txt"
+              echo "::error::Ardia-$VERSION-linux-$CPU.flatpak failed its install test (above), so the release ships without it"
+              echo "- Linux: the Flatpak failed its install test and is left out" >> "$GITHUB_STEP_SUMMARY"
+            elif [ "$CPU" = arm64 ] && [ -d "$flatpak_repo" ]; then
+              rm -rf "$flatpak_repo"
+              grep -v '^flatpak deferred:' "$out/provenance.txt" >"$out/provenance.tmp" || true
+              echo "flatpak dropped: it failed scripts/linux/flatpak-install-test.sh in run $GITHUB_RUN_ID" >> "$out/provenance.tmp"
+              mv "$out/provenance.tmp" "$out/provenance.txt"
+              echo "::error::Ardia-$VERSION-linux-$CPU.flatpak failed its install test (above), so the release ships without it"
+              echo "- Linux: the Flatpak failed its install test and is left out" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          if [ "$CPU" = arm64 ] && [ -d "$flatpak_repo" ]; then
+            tar -cf "$out/flatpak-repo.tar" -C "$flatpak_repo" .
           fi
           if [ "$wayland_rc" = 0 ]; then
             echo "wayland=success" >> "$GITHUB_OUTPUT"
@@ -738,7 +755,7 @@ jobs:
         with:
           path: apps/browser/build-ardiacore/prebuilt-${{ env.ENGINE_ARCH }}
           key: engine-linux-${{ matrix.cpu }}-v3-${{ steps.engine-key.outputs.tree }}-${{ hashFiles(format('packages/ardiacore/prebuilt-engines-linux{0}.tsv', env.SUFFIX)) }}
-      - if: ${{ env.RELEASE_MODE == 'true' && steps.release-build.outcome == 'success' && steps.release-build.outputs.wayland == 'success' }}
+      - if: ${{ env.RELEASE_MODE == 'true' && matrix.cpu != 'arm64' && steps.release-build.outcome == 'success' && steps.release-build.outputs.wayland == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: linux${{ env.SUFFIX }}
@@ -762,7 +779,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
-      - if: ${{ env.RELEASE_MODE == 'true' && steps.release-build.outcome == 'success' && steps.release-build.outputs.wayland == 'success' }}
+      - if: ${{ env.RELEASE_MODE == 'true' && matrix.cpu != 'arm64' && steps.release-build.outcome == 'success' && steps.release-build.outputs.wayland == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: linux-manifest${{ env.SUFFIX }}
@@ -772,6 +789,29 @@ jobs:
             ${{ runner.temp }}/linux/provenance.txt
           if-no-files-found: error
           retention-days: 14
+      - if: ${{ env.RELEASE_MODE == 'true' && matrix.cpu == 'arm64' && steps.release-build.outcome == 'success' && steps.release-build.outputs.wayland == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-arm64-staged
+          overwrite: true
+          path: |
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.tar.xz
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.tar.xz.sha256
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.deb
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.deb.sha256
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.rpm
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.rpm.sha256
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.AppImage
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.AppImage.sha256
+            ${{ runner.temp }}/linux/ardia-bin-${{ inputs.version }}-arm64.src.tar.gz
+            ${{ runner.temp }}/linux/ardia-bin-${{ inputs.version }}-arm64.src.tar.gz.sha256
+            ${{ runner.temp }}/linux/ardia-cli-${{ inputs.version }}-linux-arm64.tar.gz
+            ${{ runner.temp }}/linux/ardia-cli-${{ inputs.version }}-linux-arm64.tar.gz.sha256
+            ${{ runner.temp }}/linux/provenance.txt
+            ${{ runner.temp }}/linux/flatpak-repo.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
       - if: ${{ always() && env.PACKAGE_BUILD == 'true' && env.RELEASE_MODE == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -1381,3 +1421,92 @@ jobs:
             ~/.cache/ardia-flatpak-state
             !~/.cache/ardia-flatpak-state/build
           key: linux-tools-v2${{ env.SUFFIX }}-main-full-${{ hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/build-gpui.sh') }}
+
+  release-flatpak-arm64:
+    name: Linux GPUI release bundle (arm64)
+    needs: [identity, gpui-x64]
+    if: ${{ !cancelled() && inputs.version != '' && (inputs.cpu == 'arm64' || (inputs.cpu == '' && needs.identity.outputs.arm64_build == 'true')) && needs.gpui-x64.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.identity.outputs.version }}
+      CPU: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/linux
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: linux-arm64-staged
+          path: ${{ runner.temp }}/linux
+      - name: Bundle arm64 Flatpak on x64
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/linux"
+          repo_tar="$out/flatpak-repo.tar"
+          flatpak_pkg="$out/Ardia-$VERSION-linux-arm64.flatpak"
+          if [ ! -f "$repo_tar" ]; then
+            exit 0
+          fi
+          repo="$RUNNER_TEMP/flatpak-repo"
+          mkdir -p "$repo"
+          started=$SECONDS
+          bundle_rc=0
+          {
+            scripts/linux/apt-install.sh flatpak \
+              && tar -xf "$repo_tar" -C "$repo" \
+              && timeout -k 1m 20m python3 scripts/linux/linux_formats.py bundle-flatpak --cpu arm64 --repo "$repo" --destination "$flatpak_pkg" \
+              && [ -s "$flatpak_pkg" ] \
+              && (cd "$(dirname "$flatpak_pkg")" && sha256sum "$(basename "$flatpak_pkg")" > "$(basename "$flatpak_pkg").sha256")
+          } || bundle_rc=$?
+          rm -f "$repo_tar"
+          elapsed=$((SECONDS - started))
+          echo "flatpak-bundle (arm64 on x64): $elapsed s (exit $bundle_rc)"
+          if [ "$bundle_rc" = 0 ]; then
+            flatpak_sha=$(cut -d' ' -f1 "$flatpak_pkg.sha256")
+            grep -v '^flatpak deferred:' "$out/provenance.txt" >"$out/provenance.tmp" || true
+            echo "flatpak $flatpak_sha  $(basename "$flatpak_pkg")" >>"$out/provenance.tmp"
+            mv "$out/provenance.tmp" "$out/provenance.txt"
+          else
+            rm -f "$flatpak_pkg" "$flatpak_pkg.sha256"
+            grep -v '^flatpak deferred:' "$out/provenance.txt" >"$out/provenance.tmp" || true
+            echo "flatpak dropped: flatpak build-bundle failed in run $GITHUB_RUN_ID" >>"$out/provenance.tmp"
+            mv "$out/provenance.tmp" "$out/provenance.txt"
+            echo "::error::flatpak build-bundle failed (above), so the release ships without the Flatpak"
+            echo "- Linux: the Flatpak failed to bundle and is left out" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-arm64
+          overwrite: true
+          path: |
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.tar.xz
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.tar.xz.sha256
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.deb
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.deb.sha256
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.rpm
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.rpm.sha256
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.AppImage
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.AppImage.sha256
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.flatpak
+            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.flatpak.sha256
+            ${{ runner.temp }}/linux/ardia-bin-${{ inputs.version }}-arm64.src.tar.gz
+            ${{ runner.temp }}/linux/ardia-bin-${{ inputs.version }}-arm64.src.tar.gz.sha256
+            ${{ runner.temp }}/linux/ardia-cli-${{ inputs.version }}-linux-arm64.tar.gz
+            ${{ runner.temp }}/linux/ardia-cli-${{ inputs.version }}-linux-arm64.tar.gz.sha256
+            ${{ runner.temp }}/linux/provenance.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-manifest-arm64
+          overwrite: true
+          path: |
+            ${{ runner.temp }}/linux/*.sha256
+            ${{ runner.temp }}/linux/provenance.txt
+          if-no-files-found: error
+          retention-days: 14

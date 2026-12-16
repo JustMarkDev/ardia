@@ -116,7 +116,7 @@ export_env_default() {
 }
 
 export_runner_env() {
-  local cpus ram_mb node_mb
+  local cpus ram_mb
   cpus=$(detect_cpus)
   ram_mb=$(detect_ram_mb)
 
@@ -129,16 +129,6 @@ export_runner_env() {
     export_env_default MAKEFLAGS "-j${cpus}"
     export_env_default CMAKE_BUILD_PARALLEL_LEVEL "$cpus"
     export_env_default RAYON_NUM_THREADS "$cpus"
-  fi
-
-  if [ "$ram_mb" -ge 4096 ]; then
-    node_mb=$((ram_mb / 2))
-    if [ "$node_mb" -lt 4096 ]; then
-      node_mb=4096
-    elif [ "$node_mb" -gt 12288 ]; then
-      node_mb=12288
-    fi
-    export_env_default NODE_OPTIONS "--max-old-space-size=${node_mb}"
   fi
 
   echo "tune-runner: os=$os cpus=$cpus ram_mb=$ram_mb"

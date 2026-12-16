@@ -76,7 +76,7 @@ test("tune-runner.sh enables nodiscard, sysctl writeback and cache tuning, paral
   assert.match(text, /if \[ "\$eatmydata" != true \]/);
 });
 
-test("tune-runner.sh exports CPU and RAM saturation env vars on macOS and clamps NODE_OPTIONS", () => {
+test("tune-runner.sh exports CPU saturation env vars on macOS and never writes blocked NODE_OPTIONS", () => {
   const makeMocks = (cpus, memBytes) => ({
     uname: 'echo "Darwin"',
     git: 'echo "git $*" >> "$CALLS_LOG"',
@@ -94,21 +94,13 @@ test("tune-runner.sh exports CPU and RAM saturation env vars on macOS and clamps
     MAKEFLAGS: "-j16",
     CMAKE_BUILD_PARALLEL_LEVEL: "16",
     RAYON_NUM_THREADS: "16",
-    NODE_OPTIONS: "--max-old-space-size=12288",
   });
+  assert.equal("NODE_OPTIONS" in big.exported, false);
 
   const medium = runWithMocks(makeMocks(4, 16 * 1024 * 1024 * 1024));
   assert.equal(medium.result.status, 0, medium.result.stderr);
-  assert.equal(medium.exported.NODE_OPTIONS, "--max-old-space-size=8192");
   assert.equal(medium.exported.MAKEFLAGS, "-j4");
-
-  const floor = runWithMocks(makeMocks(4, 4 * 1024 * 1024 * 1024));
-  assert.equal(floor.result.status, 0, floor.result.stderr);
-  assert.equal(floor.exported.NODE_OPTIONS, "--max-old-space-size=4096");
-
-  const small = runWithMocks(makeMocks(2, 2 * 1024 * 1024 * 1024));
-  assert.equal(small.result.status, 0, small.result.stderr);
-  assert.equal("NODE_OPTIONS" in small.exported, false);
+  assert.equal("NODE_OPTIONS" in medium.exported, false);
 });
 
 test("tune-runner.sh never overrides env vars explicitly set by the caller", () => {

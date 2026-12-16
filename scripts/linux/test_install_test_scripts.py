@@ -128,23 +128,53 @@ class InstallTestScriptTests(unittest.TestCase):
         workflow = (HERE.parents[1] / '.github/workflows/linux.yml').read_text()
         start = workflow.index('flatpak_pkg=')
         bundle = workflow[start:workflow.index('timed smoke-tar', start)]
-        arch = subprocess.check_output(['flatpak', '--default-arch'], text=True).strip()
-        cpu = {'x86_64': 'x64', 'aarch64': 'arm64'}[arch]
         with tempfile.TemporaryDirectory() as scratch:
             root = pathlib.Path(scratch)
-            build = root / 'build'
-            (build / 'files').mkdir(parents=True)
-            (build / 'export').mkdir()
-            (build / 'metadata').write_text(f'[Application]\nname=dev.ardia.Ardia\nruntime=org.freedesktop.Platform/{arch}/25.08\n')
-            repo = root / 'repo'
-            subprocess.run(['flatpak', 'build-export', repo, build, 'stable'], check=True, stdout=subprocess.DEVNULL)
-            env = dict(os.environ, CPU=cpu, VERSION='0.3.0', flatpak_repo=str(repo), out=scratch, logs=scratch)
+            build_x64 = root / 'build-x64'
+            (build_x64 / 'files').mkdir(parents=True)
+            (build_x64 / 'export').mkdir()
+            (build_x64 / 'metadata').write_text('[Application]\nname=dev.ardia.Ardia\nruntime=org.freedesktop.Platform/x86_64/25.08\n')
+            repo_x64 = root / 'repo-x64'
+            subprocess.run(['flatpak', 'build-export', '--arch=x86_64', repo_x64, build_x64, 'stable'], check=True, stdout=subprocess.DEVNULL)
+            env_x64 = dict(os.environ, CPU='x64', VERSION='0.3.0', flatpak_repo=str(repo_x64), out=scratch, logs=scratch)
             result = subprocess.run(['bash', '-euo', 'pipefail', '-c', bundle + 'wait "$bundle_pid"'],
-                                    cwd=HERE.parents[1], env=env, timeout=30)
+                                    cwd=HERE.parents[1], env=env_x64, timeout=30)
             self.assertEqual(result.returncode, 0, (root / 'flatpak-bundle.log').read_text())
-            package = root / f'Ardia-0.3.0-linux-{cpu}.flatpak'
-            self.assertGreater(package.stat().st_size, 0)
-            subprocess.run(['sha256sum', '--check', package.name + '.sha256'], cwd=root, check=True)
+            package_x64 = root / 'Ardia-0.3.0-linux-x64.flatpak'
+            self.assertGreater(package_x64.stat().st_size, 0)
+            subprocess.run(['sha256sum', '--check', package_x64.name + '.sha256'], cwd=root, check=True)
+
+            env_arm64_defer = dict(os.environ, CPU='arm64', VERSION='0.3.0', flatpak_repo=str(repo_x64), out=scratch, logs=scratch)
+            defer = subprocess.run(['bash', '-euo', 'pipefail', '-c', bundle + 'test -z "$bundle_pid"'],
+                                   cwd=HERE.parents[1], env=env_arm64_defer, timeout=30)
+            self.assertEqual(defer.returncode, 0)
+
+            build_arm64 = root / 'build-arm64'
+            (build_arm64 / 'files').mkdir(parents=True)
+            (build_arm64 / 'export').mkdir()
+            (build_arm64 / 'metadata').write_text('[Application]\nname=dev.ardia.Ardia\nruntime=org.freedesktop.Platform/aarch64/25.08\n')
+            repo_arm64 = root / 'repo-arm64'
+            subprocess.run(['flatpak', 'build-export', '--arch=aarch64', repo_arm64, build_arm64, 'stable'], check=True, stdout=subprocess.DEVNULL)
+            out_arm64 = root / 'linux'
+            out_arm64.mkdir()
+            (out_arm64 / 'provenance.txt').write_text('tar 0000  Ardia-0.3.0-linux-arm64.tar.xz\nflatpak deferred: Ardia-0.3.0-linux-arm64.flatpak\n')
+            subprocess.run(['tar', '-cf', str(out_arm64 / 'flatpak-repo.tar'), '-C', str(repo_arm64), '.'], check=True)
+            job_start = workflow.index('  release-flatpak-arm64:\n')
+            step_start = workflow.index('          set -euo pipefail\n', job_start)
+            step_end = workflow.index('\n      - uses: actions/upload-artifact@', step_start)
+            step_script = '\n'.join(line[10:] for line in workflow[step_start:step_end].splitlines())
+            step_script = step_script.replace('scripts/linux/apt-install.sh flatpak', 'true')
+            summary = root / 'summary.md'
+            env_arm64 = dict(os.environ, VERSION='0.3.0', RUNNER_TEMP=str(root), GITHUB_RUN_ID='42', GITHUB_STEP_SUMMARY=str(summary))
+            bundled = subprocess.run(['bash', '-c', step_script], cwd=HERE.parents[1], env=env_arm64, capture_output=True, text=True, timeout=30)
+            self.assertEqual(bundled.returncode, 0, bundled.stdout + bundled.stderr)
+            package_arm64 = out_arm64 / 'Ardia-0.3.0-linux-arm64.flatpak'
+            self.assertGreater(package_arm64.stat().st_size, 0)
+            subprocess.run(['sha256sum', '--check', package_arm64.name + '.sha256'], cwd=out_arm64, check=True)
+            provenance = (out_arm64 / 'provenance.txt').read_text()
+            self.assertNotIn('flatpak deferred:', provenance)
+            self.assertIn('flatpak ', provenance)
+            self.assertFalse((out_arm64 / 'flatpak-repo.tar').exists())
 
     def test_the_flatpak_test_installs_a_bundle_or_an_exported_repo(self):
         for package, repo, guest, absent in (('ardia.flatpak', False, '/pkg/ardia.flatpak', '/pkg/ardia-repo'),

@@ -36,8 +36,6 @@ const BLACKSMITH_ALLOWED = {
   "windows.yml": { "gpui-x64-build": "blacksmith-8vcpu-windows-2025", "gpui-arm64-build": "blacksmith-8vcpu-windows-2025" },
   "release.yml": {
     build: "blacksmith-12vcpu-macos-27",
-    "gpui-smoke": "blacksmith-6vcpu-macos-26",
-    "gpui-update-smoke": "blacksmith-6vcpu-macos-26",
     "intel-build": "blacksmith-12vcpu-macos-27",
   },
 };
