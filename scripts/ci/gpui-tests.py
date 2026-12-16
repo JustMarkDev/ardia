@@ -78,6 +78,7 @@ LIBTEST_CHUNK_TESTS = 4
 LIBTEST_RACE_CHUNK_TESTS = 1
 LIBTEST_SINGLETON_WEIGHTS = (
     ("race_lab::", 20),
+    ("adopt::tests::", 20),
     ("shutdown_exit::", 12),
 )
 LIBTEST_SECRET_SERVICE_WEIGHT = 8
@@ -1157,7 +1158,7 @@ def build_linux_tests(
     files = runtime_files(so_files | {exe for exe, _ in needed_executables.values()} | {entry[3] for entry in standard})
     out_dir.mkdir(parents=True, exist_ok=True)
     archive = out_dir / LINUX_TESTS_ARCHIVE
-    print(pack_windows_tests(files, archive, target_base), end="", flush=True)
+    print(pack_linux_tests(files, archive, target_base), end="", flush=True)
     doctests = run_doctests(pkg_flags)
     manifest = linux_tests_manifest(
         packages,
@@ -1376,7 +1377,7 @@ def stage_stripped_files(files, root, stage, strip_bin):
     return stage
 
 
-def pack_windows_tests(files, archive, root=REPO, *, strip_debug=True):
+def pack_windows_tests(files, archive, root=REPO, *, strip_debug=True, level=1):
     archive.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="gpui-pack-", dir=archive.parent) as tmp:
         tmp_path = Path(tmp)
@@ -1390,10 +1391,14 @@ def pack_windows_tests(files, archive, root=REPO, *, strip_debug=True):
         listing.write_text("".join(f"{repo_relative(path, root)}\n" for path in files), encoding="utf-8")
         pipe(
             ["tar", "-cf", "-", "-T", str(listing)],
-            [zstd_program(), "-T0", "-1", "--long=27", "-q", "-f", "-o", str(archive)],
+            [zstd_program(), "-T0", f"-{level}", "--long=27", "-q", "-f", "-o", str(archive)],
             cwd=pack_root,
         )
     return f"==> packed {len(files)} files into {archive.name}, {archive.stat().st_size / 2**20:.0f} MiB\n"
+
+
+def pack_linux_tests(files, archive, root=REPO, *, strip_debug=True):
+    return pack_windows_tests(files, archive, root, strip_debug=strip_debug, level=5)
 
 
 def unpack_windows_tests(archive, root=REPO):
@@ -1610,7 +1615,7 @@ def finish_clippy(clippy, *, cancel=False):
         try:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):
                 pass
             process.wait()
         finally:

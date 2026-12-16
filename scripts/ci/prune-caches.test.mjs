@@ -279,6 +279,7 @@ test("the Caches workflow drops Blacksmith-only mobile-core prefixes and keeps o
     "mobile-core-linux-v1-",
     "mobile-core-android-v1-",
     "mobile-core-gradle-v1-",
+    "core-rs-exports-v1-",
   ];
   const newestOnlyPrefixes = [
     "gpui-release-target-arm64-v3-",
@@ -288,6 +289,7 @@ test("the Caches workflow drops Blacksmith-only mobile-core prefixes and keeps o
     "core-rs-xcframework-v1-",
     "core-rs-Linux-",
     "core-rs-macOS-",
+    "core-rs-exports-v2-Linux-",
     "rust-toolchain-v1-",
     "gradle-phone-test-",
     "root-node-modules-",
@@ -303,7 +305,7 @@ test("the Caches workflow drops Blacksmith-only mobile-core prefixes and keeps o
     assert.deepEqual(doomed.map((item) => item.id), [1], `${prefix} prunes only the older cache`);
   }
   const isolatedPairs = [
-    ["core-rs-exports-v1-Linux-ffi-all-targets-aaa", "core-rs-exports-v1-Linux-workspace-all-features-bbb"],
+    ["core-rs-v2-Linux-aaa", "core-rs-exports-v2-Linux-bbb"],
     ["linux-appimage-v1-x64-aaa", "linux-appimage-v1-arm64-bbb"],
   ];
   for (const [first, second] of isolatedPairs) {

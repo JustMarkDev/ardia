@@ -862,12 +862,11 @@ jobs:
           key: ${{ steps.apt-meta.outputs.key }}
 
   gpui-verify:
-    name: Linux GPUI verify (${{ matrix.cpu }} ${{ matrix.display }})
+    name: Linux GPUI verify (${{ matrix.cpu }})
     strategy:
       fail-fast: false
       matrix:
         cpu: ${{ fromJSON(inputs.cpu == 'arm64' && '["arm64"]' || (inputs.cpu == '' && needs.identity.outputs.arm64_build == 'true' && '["x64","arm64"]' || '["x64"]')) }}
-        display: [x11, wayland]
     needs: [gate, identity, gpui-x64]
     if: ${{ !cancelled() && needs.identity.result == 'success' && needs.gpui-x64.result == 'success' && needs.identity.outputs.package_build == 'true' && inputs.version == '' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ${{ matrix.cpu == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
@@ -876,7 +875,6 @@ jobs:
       contents: read
     env:
       CPU: ${{ matrix.cpu }}
-      DISPLAY_MODE: ${{ matrix.display }}
       MACHINE: ${{ matrix.cpu == 'arm64' && 'aarch64' || 'x86_64' }}
       ENGINE_ARCH: ${{ matrix.cpu == 'arm64' && 'linux-arm64' || 'linux-x86_64' }}
       SUFFIX: ${{ matrix.cpu == 'arm64' && '-arm64' || '' }}
@@ -884,7 +882,7 @@ jobs:
       VERSION: ${{ needs.identity.outputs.version }}
       BUILD: ${{ needs.identity.outputs.build }}
       RELEASE_MODE: ${{ inputs.version != '' && 'true' || 'false' }}
-      DRM_CHECK: ${{ matrix.cpu == 'x64' && matrix.display == 'x11' && inputs.drm == true && 'true' || 'false' }}
+      DRM_CHECK: ${{ matrix.cpu == 'x64' && inputs.drm == true && 'true' || 'false' }}
       ARDIACORE_PREBUILT_REPO: ${{ vars.ARDIACORE_PREBUILT_REPO || 'ardia-browser/ardia' }}
       XZ_OPT: -T0
       ZSTD_NBTHREADS: "0"
@@ -921,7 +919,6 @@ jobs:
           key: ${{ steps.apt-meta.outputs.key }}
           restore-keys: apt-v3-ubuntu-24.04-${{ env.MACHINE }}-linux-verify-
       - id: appimage-cache
-        if: matrix.display == 'x11'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-appimage
@@ -999,16 +996,14 @@ jobs:
             --version "$VERSION"
             --update-verify "$RUNNER_TEMP/linux-bins/ardia-update-verify"
             --destination "$out/Ardia-$VERSION-linux-$CPU.tar.xz"
+            --appimage "$out/Ardia-$VERSION-linux-$CPU.AppImage"
             --fast
           )
           if [ "$FULL" != true ] && [ "$RELEASE_MODE" != true ]; then
             args+=(--allow-host-glibc)
           fi
-          if [ "$DISPLAY_MODE" = x11 ]; then
-            args+=(--appimage "$out/Ardia-$VERSION-linux-$CPU.AppImage")
-          fi
           timeout -k 1m 25m python3 scripts/linux/package.py --cpu "$CPU" "${args[@]}"
-      - name: Smoke ${{ matrix.display }}
+      - name: Smoke X11 and Wayland
         id: smoke
         if: ${{ !cancelled() && steps.ci-package.outcome == 'success' }}
         timeout-minutes: 30
@@ -1031,33 +1026,27 @@ jobs:
             echo "$((SECONDS - started)) $rc" >"$logs/$kind.time"
             return "$rc"
           }
-          x11_rc=""
+          x11_rc=0
           wayland_rc=""
           drm_rc=""
-          if [ "$DISPLAY_MODE" = x11 ]; then
-            x11_rc=0
-            (
-              started=$SECONDS rc=0
-              smoke_args=(--package "$package" --out "$RUNNER_TEMP/smoke-gpui" --expected-version "$VERSION" --require-ubo)
-              if [ "$HAS_LOADER" != true ]; then
-                echo "::notice::the nearest published Linux engine lacks ArdiaAppStart (#6205); running layout-only smoke verification until the #6205 engine is published"
-                smoke_args+=(--layout-only)
-              else
-                smoke_args+=(--record)
-              fi
-              if [ "$ENGINE_EXACT" != true ]; then
-                echo "::notice::the Linux engine is the nearest published one, not this commit's own, so a page that loads but never paints is a warning here"
-                smoke_args+=(--allow-unpainted)
-              fi
-              timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs "${smoke_args[@]}" >"$logs/x11.log" 2>&1 || rc=$?
-              echo "$((SECONDS - started)) $rc" >"$logs/x11.time"
-              exit "$rc"
-            ) || x11_rc=$?
-            if [ "$DRM_CHECK" = true ]; then
-              drm_rc=0
-              run_timed drm timeout -k 30s 20m node scripts/linux/drm-check.mjs --package "$package" --out "$RUNNER_TEMP/drm" || drm_rc=$?
+          (
+            started=$SECONDS rc=0
+            smoke_args=(--package "$package" --out "$RUNNER_TEMP/smoke-gpui" --expected-version "$VERSION" --require-ubo)
+            if [ "$HAS_LOADER" != true ]; then
+              echo "::notice::the nearest published Linux engine lacks ArdiaAppStart (#6205); running layout-only smoke verification until the #6205 engine is published"
+              smoke_args+=(--layout-only)
+            else
+              smoke_args+=(--record)
             fi
-          elif [ "$HAS_LOADER" = true ]; then
+            if [ "$ENGINE_EXACT" != true ]; then
+              echo "::notice::the Linux engine is the nearest published one, not this commit's own, so a page that loads but never paints is a warning here"
+              smoke_args+=(--allow-unpainted)
+            fi
+            timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs "${smoke_args[@]}" >"$logs/x11.log" 2>&1 || rc=$?
+            echo "$((SECONDS - started)) $rc" >"$logs/x11.time"
+            exit "$rc"
+          ) || x11_rc=$?
+          if [ "$HAS_LOADER" = true ]; then
             wayland_rc=0
             (
               started=$SECONDS rc=0
@@ -1079,6 +1068,10 @@ jobs:
               echo "$((SECONDS - started)) $rc" >"$logs/wayland.time"
               exit "$rc"
             ) || wayland_rc=$?
+          fi
+          if [ "$DRM_CHECK" = true ]; then
+            drm_rc=0
+            run_timed drm timeout -k 30s 20m node scripts/linux/drm-check.mjs --package "$package" --out "$RUNNER_TEMP/drm" || drm_rc=$?
           fi
           printf '\n| Linux check | Seconds | Exit |\n| --- | --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
           for kind in x11 wayland drm; do
@@ -1110,17 +1103,17 @@ jobs:
             failed=1
           fi
           exit "$failed"
-      - if: ${{ success() && matrix.display == 'x11' && steps.apt-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && steps.apt-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
           key: ${{ steps.apt-meta.outputs.key }}
-      - if: ${{ success() && matrix.display == 'x11' && steps.appimage-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && steps.appimage-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-appimage
           key: linux-appimage-v1-${{ matrix.cpu }}-${{ hashFiles('scripts/linux/linux_formats.py') }}
-      - if: ${{ success() && matrix.display == 'x11' && steps.engine-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && steps.engine-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: apps/browser/build-ardiacore/prebuilt-${{ env.ENGINE_ARCH }}
@@ -1128,7 +1121,7 @@ jobs:
       - if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: smoke-gpui-linux-${{ matrix.cpu }}-${{ matrix.display }}
+          name: smoke-gpui-linux-${{ matrix.cpu }}
           overwrite: true
           path: |
             ${{ runner.temp }}/smoke-gpui/smoke-gpui.md

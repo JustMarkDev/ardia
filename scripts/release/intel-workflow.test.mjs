@@ -120,7 +120,7 @@ test("reusing main checks requires all repository shards and accepts skipped typ
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const output = join(dir, "output");
   const script = jobs.checks.steps[0].run;
-  const shards = [1, 2, 3, 4].map((n) => "repository, vouch and stale tests (" + n + "/4)\tsuccess");
+  const shards = [1, 2].map((n) => "repository, vouch and stale tests (" + n + "/2)\tsuccess");
   const full = ["typecheck and tests\tsuccess", ...shards];
   const ghStub = [
     'gh() {',

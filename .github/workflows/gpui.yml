@@ -311,6 +311,7 @@ jobs:
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
       CARGO_PROFILE_TEST_CODEGEN_UNITS: "128"
       GPUI_TEST_PROFILE: --config profile.test.package.gpui.opt-level=1
+      GPUI_TEST_EXTRA_CONFIG: profile.test.package.ardia-ui.opt-level=1
       CARGO_TARGET_DIR: /home/runner/.gpui-cache/linux/target
       CARGO_HOME: /home/runner/.gpui-cache/linux/cargo
       GPUI_CRATES: ${{ needs.plan.outputs.linux_crates_csv }}
@@ -568,7 +569,7 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
       CARGO_PROFILE_TEST_CODEGEN_UNITS: "128"
-      GPUI_TEST_EXTRA_CONFIG: ${{ needs.plan.outputs.macos_visual == 'true' && 'profile.test.package.ardia-ui.opt-level=1' || '' }}
+      GPUI_TEST_EXTRA_CONFIG: profile.test.package.ardia-ui.opt-level=1
       GPUI_CRATES: ${{ needs.plan.outputs.macos_crates_csv }}
     steps:
       - name: Parallel checkout
@@ -600,16 +601,15 @@ jobs:
         if: needs.plan.outputs.macos_attached == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: ~/Library/Caches/Homebrew
-          key: homebrew-ffmpeg-v1-macos-arm64-${{ steps.brew-meta.outputs.week }}
+          path: ~/Library/Caches/Homebrew/downloads
+          key: homebrew-ffmpeg-v2-macos-arm64-${{ steps.brew-meta.outputs.week }}
           restore-keys: |
-            homebrew-ffmpeg-v1-macos-arm64-
+            homebrew-ffmpeg-v2-macos-arm64-
       - name: Start film tools install
         if: needs.plan.outputs.macos_attached == 'true'
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
-          HOMEBREW_NO_INSTALL_UPGRADE: "1"
           HOMEBREW_NO_ENV_HINTS: "1"
           HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
         run: |
@@ -621,7 +621,8 @@ jobs:
           cat >"$runner" <<'EOF'
           rc=0
           if [ ! -x /opt/homebrew/bin/ffmpeg ] || [ ! -x /opt/homebrew/bin/ffprobe ]; then
-            brew install ffmpeg >"$1" 2>&1 || rc=$?
+            brew unlink openssl@4 >/dev/null 2>&1 || true
+            brew install --overwrite ffmpeg >"$1" 2>&1 || rc=$?
           fi
           printf "%s\n" "$rc" >"$2.part"
           mv "$2.part" "$2"
@@ -662,8 +663,8 @@ jobs:
       - if: ${{ needs.plan.outputs.macos_attached == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.brew-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: ~/Library/Caches/Homebrew
-          key: homebrew-ffmpeg-v1-macos-arm64-${{ steps.brew-meta.outputs.week }}
+          path: ~/Library/Caches/Homebrew/downloads
+          key: homebrew-ffmpeg-v2-macos-arm64-${{ steps.brew-meta.outputs.week }}
       - uses: ./.github/actions/rust-cache-save
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}
@@ -940,6 +941,7 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
       CARGO_PROFILE_TEST_CODEGEN_UNITS: "128"
+      GPUI_TEST_EXTRA_CONFIG: profile.test.package.ardia-ui.opt-level=1
       GPUI_CRATES: ${{ needs.plan.outputs.windows_test_crates_csv }}
       HARNESSES: ${{ needs.plan.outputs.windows_tests }}
     defaults:

@@ -374,22 +374,9 @@ jobs:
           key: core-rs-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
 
   core-linux-exports:
-    name: core-rs exports (${{ matrix.variant }})
+    name: core-rs exports (ubuntu-latest)
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.core_linux == 'true' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - variant: ffi
-            args: -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
-            fast_profile: "false"
-          - variant: ffi-all-targets
-            args: --all-targets -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
-            fast_profile: "true"
-          - variant: workspace-all-features
-            args: --workspace --all-targets --all-features
-            fast_profile: "true"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -431,9 +418,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: ${{ matrix.fast_profile == 'true' && format('core-rs-exports-v1-{0}-{1}-{2}', runner.os, matrix.variant, hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock')) || format('core-rs-v2-{0}-{1}', runner.os, hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/tests/boringssl/Cargo.lock')) }}
+          key: core-rs-exports-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
           restore-keys: |
-            core-rs-exports-v1-${{ runner.os }}-${{ matrix.variant }}-
+            core-rs-exports-v2-${{ runner.os }}-
             core-rs-v2-${{ runner.os }}-
             core-rs-${{ runner.os }}-
       - name: Reuse Cargo artifacts for unchanged sources
@@ -475,32 +462,33 @@ jobs:
           [ "$rustup_rc" -eq 0 ] || exit "$rustup_rc"
           echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS:+$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS }-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
           rustc --version && cargo --version
-      - name: The shared and static libraries export exactly the header's functions in every build
-        env:
-          BUILD_ARGS: ${{ matrix.args }}
-          FAST_PROFILE: ${{ matrix.fast_profile }}
+      - name: Exports match headers (ffi)
         run: |
           set -euo pipefail
-          echo "cargo build --release $BUILD_ARGS"
-          read -r -a args <<<"$BUILD_ARGS"
-          if [ "$FAST_PROFILE" = true ]; then
-            CARGO_PROFILE_RELEASE_OPT_LEVEL=1 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=64 cargo build --locked --release "${args[@]}"
-          else
-            cargo build --locked --release "${args[@]}"
-          fi
+          cargo build --locked --release -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
+          python3 -I tests/check_exports.py
+      - name: Exports match headers (ffi-all-targets)
+        run: |
+          set -euo pipefail
+          CARGO_PROFILE_RELEASE_OPT_LEVEL=1 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=64 cargo build --locked --release --all-targets -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
+          python3 -I tests/check_exports.py
+      - name: Exports match headers (workspace-all-features)
+        run: |
+          set -euo pipefail
+          CARGO_PROFILE_RELEASE_OPT_LEVEL=1 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=64 cargo build --locked --release --workspace --all-targets --all-features
           python3 -I tests/check_exports.py
       - name: Record cached source timestamps
-        if: ${{ !cancelled() && matrix.fast_profile == 'true' && steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         working-directory: .
         run: python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" packages/core-rs/target/gpui-source-times.json
-      - if: ${{ !cancelled() && matrix.fast_profile == 'true' && steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-exports-v1-${{ runner.os }}-${{ matrix.variant }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
+          key: core-rs-exports-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
 
   core-linux-boringssl:
     name: core-rs BoringSSL (ubuntu-latest)

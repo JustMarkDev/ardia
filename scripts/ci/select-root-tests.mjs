@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, readFileSync, realpathSync, statSync } from
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 
-const FULL_RUN_SHARDS = [1, 2, 3, 4];
+const FULL_RUN_SHARDS = [1, 2];
 const SMALL_SUBSET_FILE_LIMIT = 20;
 const HEAVY_WEIGHT_THRESHOLD = 160;
 const SHARD_ONE_BASE_PENALTY = 12;

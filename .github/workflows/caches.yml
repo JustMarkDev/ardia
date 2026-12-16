@@ -70,8 +70,8 @@ jobs:
           --newest-only core-rs-v2-Windows-
           --newest-only core-rs-v2-Linux-
           --newest-only core-rs-v2-macOS-
-          --newest-only core-rs-exports-v1-Linux-ffi-all-targets-
-          --newest-only core-rs-exports-v1-Linux-workspace-all-features-
+          --drop-prefix core-rs-exports-v1-
+          --newest-only core-rs-exports-v2-Linux-
           --newest-only core-rs-rustup-v1-Linux-
           --newest-only core-rs-rustup-v1-Windows-
           --newest-only apt-v1-ubuntu-24.04-x86_64-rust-mold-
@@ -93,7 +93,8 @@ jobs:
           --newest-only mobile-core-xcframework-sim-mobile-ci-v1-
           --newest-only mobile-core-android-prebuilt-arm64-mobile-ci-v1-
           --newest-only mobile-core-spm-
-          --newest-only homebrew-ffmpeg-v1-
+          --drop-prefix homebrew-ffmpeg-v1-
+          --newest-only homebrew-ffmpeg-v2-macos-arm64-
           --main-only boringssl-build-v1-
           --newest-only boringssl-build-v1-
           --drop-prefix gpui-lint-linux-v1-
