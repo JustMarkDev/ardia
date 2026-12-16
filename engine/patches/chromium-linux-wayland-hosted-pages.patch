@@ -25,6 +25,41 @@ g_ardia_wayland_hosted_page_focused and g_ardia_wayland_hosted_page_gone, and g_
 synchronously just before the page commits a buffer at the size Chromium normalized for the host's last placement
 (ui::ArdiaWaylandHostedExpectCommit), so the app can synchronize the page then and present its matching frame in the
 same compositor commit; a page already at that size is reported on a posted task.
+--- a/content/browser/gpu/gpu_data_manager_impl.cc
++++ b/content/browser/gpu/gpu_data_manager_impl.cc
+@@ -4,10 +4,13 @@
+
+ #include "content/browser/gpu/gpu_data_manager_impl.h"
+
++#include "base/command_line.h"
+ #include "base/no_destructor.h"
+ #include "build/build_config.h"
++#include "content/browser/compositor/image_transport_factory.h"
+ #include "content/browser/gpu/gpu_data_manager_impl_private.h"
+ #include "content/public/browser/browser_thread.h"
++#include "content/public/common/content_switches.h"
+ #include "gpu/ipc/common/memory_stats.h"
+ #include "mojo/public/cpp/bindings/receiver_set.h"
+
+@@ -318,6 +321,18 @@
+   return GpuDataManagerImpl::GetInstance()->IsGpuCompositingDisabled();
+ }
+
++CONTENT_EXPORT void ArdiaLinuxFallBackToSoftwareCompositing();
++
++CONTENT_EXPORT void ArdiaLinuxFallBackToSoftwareCompositing() {
++  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
++          switches::kDisableSoftwareCompositingFallback)) {
++    return;
++  }
++  if (auto* factory = ImageTransportFactory::GetInstance()) {
++    factory->DisableGpuCompositing();
++  }
++}
++
+ void GpuDataManagerImpl::SetGpuCompositingDisabled() {
+   base::AutoLock auto_lock(lock_);
+   private_->SetGpuCompositingDisabled();
 --- a/third_party/wayland/BUILD.gn
 +++ b/third_party/wayland/BUILD.gn
 @@ -9,6 +9,10 @@
@@ -440,7 +475,7 @@ diff --git a/ui/ozone/platform/wayland/host/wayland_hosted_window.cc b/ui/ozone/
 new file mode 100644
 --- /dev/null
 +++ b/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
-@@ -0,0 +1,655 @@
+@@ -0,0 +1,674 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -468,6 +503,7 @@ new file mode 100644
 +#include "ui/ozone/platform/wayland/host/wayland_surface.h"
 +#include "ui/ozone/platform/wayland/host/wayland_window_manager.h"
 +
++void (*g_ardia_wayland_sync_failed)() = nullptr;
 +void (*g_ardia_wayland_hosted_page_focused)(void* page_surface) = nullptr;
 +void (*g_ardia_wayland_hosted_page_gone)(void* page_surface) = nullptr;
 +void (*g_ardia_wayland_hosted_page_committed)(void* page_surface,
@@ -809,6 +845,24 @@ new file mode 100644
 +  }
 +}
 +
++void WaylandHostedWindow::RecordSyncResult(bool failed) {
++  if (!failed) {
++    sync_failures_ = 0;
++    return;
++  }
++  if (++sync_failures_ == kSyncFailureLimit) {
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(&WaylandHostedWindow::FallBackIfStillFailing,
++                                  AsHostedWeakPtr()));
++  }
++}
++
++void WaylandHostedWindow::FallBackIfStillFailing() {
++  if (sync_failures_ >= kSyncFailureLimit && g_ardia_wayland_sync_failed) {
++    g_ardia_wayland_sync_failed();
++  }
++}
++
 +void WaylandHostedWindow::ExpectCommit(uint64_t seq) {
 +  const gfx::Size size_px = GetLatestRequestedState().size_px;
 +  if (!applied_size_px_.IsEmpty() && applied_clip_dip_ == clip_dip_ &&
@@ -1098,7 +1152,7 @@ new file mode 100644
 +}
 --- /dev/null
 +++ b/ui/ozone/platform/wayland/host/wayland_hosted_window.h
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,151 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1167,6 +1221,7 @@ new file mode 100644
 +  void ClipRootSurface(const gfx::Size& buffer_size_px,
 +                       gfx::RectF& crop,
 +                       gfx::SizeF& viewport_px);
++  void RecordSyncResult(bool failed);
 +  void ExpectCommit(uint64_t seq);
 +
 +  wl_surface* host_surface() const { return host_surface_; }
@@ -1197,6 +1252,7 @@ new file mode 100644
 +  void CompleteActivation();
 +  gfx::PointF PointInPage(const gfx::PointF& point) const;
 +  bool IsSurfaceConfigured() override;
++  void FallBackIfStillFailing();
 +  void NoteCommitted(uint64_t seq);
 +  void UpdateWindowMask() override;
 +
@@ -1204,6 +1260,8 @@ new file mode 100644
 +  raw_ptr<xdg_surface> host_xdg_surface_ = nullptr;
 +  raw_ptr<xdg_toplevel> host_toplevel_ = nullptr;
 +  gfx::Vector2d offset_in_host_dip_;
++  static constexpr unsigned kSyncFailureLimit = 3;
++  unsigned sync_failures_ = 0;
 +  gfx::Rect clip_dip_;
 +  uint64_t expected_commit_seq_ = 0;
 +  gfx::Size expected_commit_size_px_;
@@ -1612,7 +1670,40 @@ new file mode 100644
  
    static constexpr wl_surface_listener kSurfaceListener = {
        .enter = &OnEnter,
-@@ -683,6 +686,12 @@
+@@ -508,17 +511,30 @@
+   if (pending_state_.buffer_id != state_.buffer_id) {
+     if (pending_state_.buffer) {
+       switch (pending_state_.sync_method) {
+-        case WaylandBufferHandle::SyncMethod::kSyncobj:
++        case WaylandBufferHandle::SyncMethod::kSyncobj: {
+           // We need to try setting explicit sync first so that we don't attach
+           // the buffer if there is a failure when setting explicit sync.
+-          if (!SetExplicitSync().has_value()) {
++          const auto synced = SetExplicitSync();
++          auto* hosted = root_window_ && root_window_->root_surface() == this
++                             ? root_window_->AsWaylandHostedWindow()
++                             : nullptr;
++          const bool discard =
++              !synced.has_value() ||
++              (hosted && !*synced &&
++               (surface_sync_ || !pending_state_.acquire_fence.is_null()));
++          if (hosted) {
++            hosted->RecordSyncResult(discard);
++          }
++          if (discard) {
+             // There was a failure while trying to set explicit sync. So we need
+             // to early-out and discard this frame and show the previous frame.
+             AttachBuffer(nullptr);
++            pending_state_.acquire_fence = gfx::GpuFenceHandle();
+             pending_state_.damage_px.clear();
+             return std::nullopt;
+           }
+           break;
++        }
+         case WaylandBufferHandle::SyncMethod::kDMAFence:
+           if (!pending_state_.acquire_fence.is_null()) {
+             connection_->buffer_manager_host()->InsertAcquireFence(
+@@ -683,6 +699,12 @@
      }
    }
  
@@ -1625,7 +1716,7 @@ new file mode 100644
    if (viewport_px.IsEmpty() && use_viewporter_surface_scaling_) {
      // Force usage of viewporter when needed for fractional scaling.
      viewport_px = bounds;
-@@ -866,6 +875,10 @@
+@@ -866,6 +888,10 @@
      return;
    }
  
@@ -1636,7 +1727,7 @@ new file mode 100644
    auto* wayland_output =
        static_cast<WaylandOutput*>(wl_output_get_user_data(output));
  
-@@ -897,6 +910,10 @@
+@@ -897,6 +923,10 @@
      return;
    }
  
