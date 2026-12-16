@@ -1963,7 +1963,6 @@ pub(crate) fn swipe_handler(
     let order = c.state.profile_order.clone();
     let current = c.window.profile_id.clone();
     let enabled = c.window.kind != WindowKind::Incognito && order.len() > 1;
-    let host = std::sync::Arc::clone(c.host);
     let redraw = crate::window::panes::redraw_here();
     move |event, window, cx| {
         if !enabled {
@@ -2017,9 +2016,6 @@ pub(crate) fn swipe_handler(
                         pager.swipe_at(phase, dx, dy, width, order.len(), now, event.timestamp);
                     (outcome, pager.moving())
                 });
-                if outcome.detent {
-                    host.haptic_alignment();
-                }
                 if moving || outcome.target.is_some() {
                     crate::sidebar::hover_card::interrupt(window_id.as_str(), window, cx);
                     crate::sidebar::strip_hover::interrupt(window_id.as_str(), window);

@@ -925,6 +925,14 @@ fn a_tab_held_on_a_profile_dot_switches_once_the_motion_clock_catches_up(cx: &mu
         .center();
     let from = h.row(&t[1]).center();
     let hold = Duration::from_millis(PROFILE_HOLD_MS + 40);
+    let haptics = || {
+        host.calls()
+            .iter()
+            .filter(|call| **call == crate::mock::HostCall::HapticAlignment)
+            .count()
+    };
+    let (direct_before, switches_before) =
+        (haptics(), crate::primitives::haptics::space_switch_ticks());
     let mut d = h.drag();
     d.lift(from, down(12.));
     d.glide(dot);
@@ -943,4 +951,14 @@ fn a_tab_held_on_a_profile_dot_switches_once_the_motion_clock_catches_up(cx: &mu
         "the hold keeps waiting and switches once the motion clock reaches it"
     );
     d.drop_at(dot);
+    assert_eq!(
+        haptics(),
+        direct_before,
+        "the hold leaves the tick to the window's Space switch"
+    );
+    assert_eq!(
+        crate::primitives::haptics::space_switch_ticks() - switches_before,
+        1,
+        "a held tab switching Spaces ticks the trackpad once"
+    );
 }

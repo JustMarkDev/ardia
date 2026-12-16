@@ -487,3 +487,116 @@ fn a_swipe_over_a_strip_that_can_still_scroll_scrolls_it_first(cx: &mut TestAppC
         "the old swipe yields while the content under it can scroll that way (NativeContentScrolls)"
     );
 }
+
+fn space_switches() -> usize {
+    crate::primitives::haptics::space_switch_ticks()
+}
+
+fn swipe_sidebar(browser: &Browser, cx: &mut TestAppContext, lift: gpui::ScrollPhase) {
+    let at = browser.drawn(cx, "sidebar").center();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(at, None, Modifiers::none());
+    visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::Began));
+    for _ in 0..12 {
+        visual.simulate_event(swipe_event(at, -40.0, gpui::ScrollPhase::Changed));
+    }
+    visual.simulate_event(swipe_event(at, 0.0, lift));
+    visual.run_until_parked();
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+}
+
+#[gpui::test]
+fn a_completed_space_switch_ticks_the_trackpad_exactly_once(cx: &mut TestAppContext) {
+    let s = two_profiles(cx);
+    let browser = s.browser;
+    let home = browser.profile();
+    let work = browser
+        .state()
+        .profile_order
+        .iter()
+        .find(|profile| **profile != home)
+        .cloned()
+        .expect("the work profile");
+    let before = space_switches();
+    browser.switch_profile(cx, &work);
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    assert_eq!(profile_of(&browser), work);
+    assert_eq!(space_switches() - before, 1, "one switch, one tick");
+    browser.switch_profile(cx, &work);
+    browser.redraw(cx);
+    browser.redraw(cx);
+    assert_eq!(
+        space_switches() - before,
+        1,
+        "switching to the Space already shown is no transition"
+    );
+    browser.click(cx, super::support::dot_selector(&home));
+    browser.redraw(cx);
+    assert_eq!(profile_of(&browser), home);
+    assert_eq!(space_switches() - before, 2, "a Space dot click ticks once");
+}
+
+#[gpui::test]
+fn a_swipe_that_lands_on_the_next_space_ticks_once_on_lift(cx: &mut TestAppContext) {
+    let s = two_profiles(cx);
+    let browser = s.browser;
+    let home = browser.profile();
+    let before = space_switches();
+    swipe_sidebar(&browser, cx, gpui::ScrollPhase::Ended);
+    assert_ne!(profile_of(&browser), home);
+    assert_eq!(
+        space_switches() - before,
+        1,
+        "crossing the halfway point and landing is a single tick, not one per detent"
+    );
+}
+
+#[gpui::test]
+fn a_cancelled_swipe_never_ticks(cx: &mut TestAppContext) {
+    let s = two_profiles(cx);
+    let browser = s.browser;
+    let home = browser.profile();
+    let before = space_switches();
+    swipe_sidebar(&browser, cx, gpui::ScrollPhase::Cancelled);
+    assert_eq!(profile_of(&browser), home);
+    assert_eq!(
+        space_switches() - before,
+        0,
+        "a swipe that springs back to its Space is no transition"
+    );
+}
+
+#[gpui::test]
+fn a_top_strip_swipe_ticks_once(cx: &mut TestAppContext) {
+    let (browser, home) = top_strip_profiles(cx, 0);
+    let before = space_switches();
+    swipe_over_strip(&browser, cx, -40.0);
+    assert_ne!(profile_of(&browser), home);
+    assert_eq!(space_switches() - before, 1);
+}
+
+#[gpui::test]
+#[cfg(target_os = "macos")]
+fn the_space_shortcut_ticks_once_per_switch(cx: &mut TestAppContext) {
+    let s = two_profiles(cx);
+    let browser = s.browser;
+    let order = browser.state().profile_order.clone();
+    let before = space_switches();
+    browser.keys(cx, "ctrl-2");
+    browser.redraw(cx);
+    assert_eq!(profile_of(&browser), order[1]);
+    assert_eq!(space_switches() - before, 1);
+    browser.keys(cx, "ctrl-2");
+    browser.redraw(cx);
+    assert_eq!(
+        space_switches() - before,
+        1,
+        "the shown Space's own shortcut is a no-op"
+    );
+    browser.keys(cx, "ctrl-1");
+    browser.redraw(cx);
+    assert_eq!(profile_of(&browser), order[0]);
+    assert_eq!(space_switches() - before, 2);
+}

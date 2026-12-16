@@ -541,7 +541,6 @@ fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
             shown: c.window.profile_id.clone(),
             index,
             emit: c.emit.clone(),
-            host: std::sync::Arc::clone(c.host),
         };
         let dot_drop = dot_target.clone();
         let show_tip = is_hovered && !reordering && !tab_dragging && pressed.as_ref() != Some(id);
