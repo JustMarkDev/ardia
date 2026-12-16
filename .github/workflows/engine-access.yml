@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github
       - id: token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         with:
           app-id: ${{ vars.ENGINE_CI_APP_ID }}
           private-key: ${{ secrets.ENGINE_CI_APP_KEY }}
@@ -44,7 +44,7 @@ jobs:
           repositories: ${{ vars.ENGINES_REPO_NAME || 'engines' }}
           permission-administration: write
           permission-members: read
-      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           ENGINES_TOKEN: ${{ steps.token.outputs.token }}
           ENGINES_REPO: ${{ github.repository_owner }}/${{ vars.ENGINES_REPO_NAME || 'engines' }}
@@ -54,7 +54,7 @@ jobs:
           retries: 3
           script: |
             const engine = require(`${process.env.GITHUB_WORKSPACE}/.github/vouch/engine.cjs`);
-            await engine.engineAccessSync({ github, context, core, getOctokit: (token) => new github.constructor({ auth: token }) });
+            await engine.engineAccessSync({ github, context, core, getOctokit });
 
   prune:
     if: github.ref == 'refs/heads/main' && github.event_name != 'push' && (github.event_name == 'workflow_dispatch' || vars.ENGINE_CI_ENABLED == 'true')
@@ -70,14 +70,14 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github
       - id: token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         with:
           app-id: ${{ vars.ENGINE_CI_APP_ID }}
           private-key: ${{ secrets.ENGINE_CI_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ vars.ENGINES_REPO_NAME || 'engines' }}
           permission-contents: write
-      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           ENGINES_TOKEN: ${{ steps.token.outputs.token }}
           ENGINES_REPO: ${{ github.repository_owner }}/${{ vars.ENGINES_REPO_NAME || 'engines' }}
@@ -87,4 +87,4 @@ jobs:
           script: |
             const engine = require(`${process.env.GITHUB_WORKSPACE}/.github/vouch/engine.cjs`);
             if (process.env.GITHUB_EVENT_NAME === "workflow_dispatch" && context.payload.inputs && context.payload.inputs.dry_run === "true") return;
-            await engine.enginePrune({ github, context, core, getOctokit: (token) => new github.constructor({ auth: token }) });
+            await engine.enginePrune({ github, context, core, getOctokit });

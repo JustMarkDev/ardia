@@ -36,7 +36,7 @@ jobs:
           sparse-checkout: |
             /.github/land/
             /.github/TEAM.td
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
       - name: ardia-agents App token, for pushes that start CI
@@ -52,7 +52,7 @@ jobs:
           token=$(node .github/land/app-token.cjs)
           echo "::add-mask::$token"
           echo "token=$token" >> "$GITHUB_OUTPUT"
-      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           LAND_APP_TOKEN: ${{ steps.app.outputs.token }}
           DRY_RUN: ${{ inputs.dry_run }}

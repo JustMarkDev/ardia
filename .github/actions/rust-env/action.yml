@@ -329,11 +329,11 @@ runs:
           exit 1
         fi
     - if: inputs.nextest == 'true'
-      uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+      uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c
       with:
         tool: cargo-nextest@0.9.114
     - if: inputs.restore_times == 'true' && runner.os == 'Windows'
-      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
       with:
         python-version: "3.12"
     - name: Reuse Cargo artifacts for unchanged sources

@@ -32,7 +32,7 @@ jobs:
             .github
             scripts/engine/ci
       - id: who
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
           retries: 3
           script: |
@@ -40,7 +40,7 @@ jobs:
             await engine.engineStoreTarget({ github, context, core });
       - id: token
         if: steps.who.outputs.store == 'true'
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         with:
           app-id: ${{ vars.ENGINE_CI_APP_ID }}
           private-key: ${{ secrets.ENGINE_CI_APP_KEY }}
@@ -59,7 +59,7 @@ jobs:
           ENGINES: ${{ github.repository_owner }}/${{ vars.ENGINES_REPO_NAME || 'engines' }}
         run: scripts/engine/ci/store-pr-engines.sh --run "$RUN_ID" --attempt "$ATTEMPT" --pr "$PR" --head "$HEAD" --engines "$ENGINES" --work "$RUNNER_TEMP/store"
       - if: steps.who.outputs.store == 'true'
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           PR: ${{ steps.who.outputs.pr }}
           STORED: ${{ runner.temp }}/store/stored.json

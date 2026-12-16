@@ -72,7 +72,7 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
           sparse-checkout: .github/land
-      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           LAND_SHA: ${{ inputs.sha }}
           LAND_NUMBERS: ${{ inputs.numbers }}
@@ -103,7 +103,7 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
           sparse-checkout: .github/land
-      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
           retries: 3
           script: |
@@ -137,7 +137,7 @@ jobs:
             generated_at=$(git -C "$dir" show FETCH_HEAD:board.json | jq -n -r 'input | .generatedAt | strings | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[0-9TZ:.+-]{0,20}$"))' 2>/dev/null) || generated_at=""
           fi
           echo "generated_at=$generated_at" >> "$GITHUB_OUTPUT"
-      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           BOARD_GENERATED_AT: ${{ steps.board.outputs.generated_at }}
         with:

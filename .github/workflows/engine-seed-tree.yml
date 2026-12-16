@@ -38,7 +38,7 @@ jobs:
         run: |
           [ "$(python3 -I scripts/engine/ci/plan.py --generation-only --only "$PLATFORM")" = "value=${{ inputs.generation }}" ] ||
             { echo "::error::${{ inputs.sha }} isn't generation ${{ inputs.generation }}"; exit 1; }
-      - uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
+      - uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
           key: engine-tree-${{ inputs.platform }}-${{ inputs.generation }}
           path: /home/runner/cb

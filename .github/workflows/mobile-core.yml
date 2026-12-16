@@ -68,7 +68,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github
       - id: vouch
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
           retries: 3
           script: |
@@ -200,14 +200,14 @@ jobs:
           eatmydata: "true"
       - name: Mount Cargo target sticky disk (read-only)
         if: github.event_name == 'pull_request'
-        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
           key: mobile-core-rust-target-v1-${{ hashFiles('rust-toolchain.toml') }}
           path: /home/runner/mobile-core-rust-target
           commit: "false"
       - name: Mount Cargo target sticky disk (read-write)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
           key: mobile-core-rust-target-v1-${{ hashFiles('rust-toolchain.toml') }}
           path: /home/runner/mobile-core-rust-target
@@ -435,7 +435,7 @@ jobs:
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           distribution: temurin
           java-version: 17
@@ -446,14 +446,14 @@ jobs:
           key: mobile-core-android-prebuilt-arm64-mobile-ci-v1-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/mobile/build-android-core.sh', 'packages/mobile-core/android/uniffi.toml', 'packages/mobile-core/android/core.properties', 'crates/ardia-mobile/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
       - name: Mount Cargo target sticky disk (read-only)
         if: github.event_name == 'pull_request' && steps.prebuilt.outputs.cache-hit != 'true'
-        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
           key: mobile-core-android-target-v1-${{ hashFiles('rust-toolchain.toml') }}
           path: /home/runner/mobile-core-android-target
           commit: "false"
       - name: Mount Cargo target sticky disk (read-write)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.prebuilt.outputs.cache-hit != 'true'
-        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
           key: mobile-core-android-target-v1-${{ hashFiles('rust-toolchain.toml') }}
           path: /home/runner/mobile-core-android-target
@@ -528,7 +528,7 @@ jobs:
         with:
           path: packages/mobile-core/android/core
           key: ${{ steps.prebuilt.outputs.cache-primary-key }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
       - name: The release plan and release APK check rules

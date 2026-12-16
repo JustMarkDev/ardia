@@ -86,7 +86,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github
       - id: vouch
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
           retries: 3
           script: |
@@ -214,14 +214,14 @@ jobs:
         run: scripts/ci/free-disk.sh
       - name: Mount lint sticky disk (read-only)
         if: github.event_name != 'push' || github.ref != 'refs/heads/main'
-        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
           key: gpui-lint-linux-v1
           path: /home/runner/.gpui-cache/lint
           commit: "false"
       - name: Mount lint sticky disk (read-write)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
           key: gpui-lint-linux-v1
           path: /home/runner/.gpui-cache/lint
@@ -238,7 +238,7 @@ jobs:
           components: clippy rustfmt
           linux_packages: "true"
           use_mold: "true"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
       - name: Rustfmt, pattern lint, and Clippy
@@ -327,14 +327,14 @@ jobs:
         run: scripts/ci/free-disk.sh
       - name: Mount Linux build sticky disk (read-only)
         if: github.event_name != 'push' || github.ref != 'refs/heads/main'
-        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
           key: gpui-linux-build-v1
           path: /home/runner/.gpui-cache/linux
           commit: "false"
       - name: Mount Linux build sticky disk (read-write)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
           key: gpui-linux-build-v1
           path: /home/runner/.gpui-cache/linux
@@ -700,14 +700,14 @@ jobs:
           eatmydata: "true"
       - name: Mount Windows lint sticky disk (read-only)
         if: github.event_name != 'push' || github.ref != 'refs/heads/main'
-        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
           key: gpui-windows-lint-v1
           path: /home/runner/.gpui-cache/windows-lint
           commit: "false"
       - name: Mount Windows lint sticky disk (read-write)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
           key: gpui-windows-lint-v1
           path: /home/runner/.gpui-cache/windows-lint
@@ -753,7 +753,7 @@ jobs:
         if: steps.cache-prep.outputs.xwin_warm != 'true' && steps.xwin-cache.outputs.cache-hit == 'true'
         run: cp -a "$RUNNER_TEMP/cargo-xwin/." "$XWIN_CACHE_DIR/"
       - if: steps.cache-prep.outputs.cargo_xwin_warm != 'true'
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c
         with:
           tool: cargo-xwin@0.23.1
       - name: Persist cargo-xwin binary in sticky disk
