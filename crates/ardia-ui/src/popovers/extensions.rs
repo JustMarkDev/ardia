@@ -105,7 +105,7 @@ pub fn fitted_height(height: f32, top: f32, window_height: f32) -> f32 {
 pub(crate) fn popup_body(
     natives: &mut crate::window::native_views::NativeViews,
     popup: Option<&ExtensionPopupView>,
-    background: Hsla,
+    background: gpui::Hsla,
     window: &mut gpui::Window,
     cx: &mut gpui::App,
 ) -> Option<AnyElement> {
