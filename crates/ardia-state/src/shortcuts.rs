@@ -130,7 +130,7 @@ impl Key {
         Some(key)
     }
 
-    fn from_appkit(text: &str) -> Option<Key> {
+    pub fn from_appkit(text: &str) -> Option<Key> {
         let mut chars = text.chars();
         let c = chars.next()?;
         if chars.next().is_some() {

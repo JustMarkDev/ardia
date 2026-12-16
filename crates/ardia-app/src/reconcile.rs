@@ -5509,6 +5509,100 @@ mod tests {
     }
 
     #[test]
+    fn mac_page_key_preflight_reserves_rebound_tab_switcher_shortcuts() {
+        use ardia_engine::{KeyEvent, KeyEventKind, Modifiers};
+        use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD};
+        use ardia_state::shortcuts::{Key, Modifiers as ShortcutModifiers, Shortcut};
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let h = SlotApp::build(EngineBackend::Mac, false);
+        let engine_window = h.app.engine_window(&h.window).expect("attached");
+        let cmd_backtick = Shortcut::new(Key::Char('`'), ShortcutModifiers::COMMAND);
+        let cmd_shift_backtick = Shortcut::new(
+            Key::Char('`'),
+            ShortcutModifiers {
+                command: true,
+                shift: true,
+                ..ShortcutModifiers::NONE
+            },
+        );
+        h.app
+            .dispatch_action(Action::SetShortcut {
+                id: SWITCHER_FORWARD.to_owned(),
+                shortcut: Some(cmd_backtick),
+            })
+            .expect("forward shortcut rebound");
+        h.app
+            .dispatch_action(Action::SetShortcut {
+                id: SWITCHER_BACKWARD.to_owned(),
+                shortcut: Some(cmd_shift_backtick),
+            })
+            .expect("backward shortcut rebound");
+        h.app.take_effects();
+        let policy = crate::policy::AppPolicy::new(Arc::downgrade(&h.app), Vec::new());
+        let event = |key_code, characters: &str, modifiers| KeyEvent {
+            kind: KeyEventKind::Down,
+            key_code,
+            characters_ignoring_modifiers: characters.to_owned(),
+            modifiers,
+            ..KeyEvent::default()
+        };
+        let pre_handle = |event| {
+            ardia_engine::policy::decide(
+                &policy,
+                &|| true,
+                &json!({"question": "preHandleKey", "window": engine_window.get(), "event": event}),
+            ) == Some(true)
+        };
+        let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
+        for (characters, modifiers, expected) in [
+            ("`", Modifiers::COMMAND, SWITCHER_FORWARD),
+            ("~", cmd_shift, SWITCHER_BACKWARD),
+            ("`", cmd_shift, SWITCHER_BACKWARD),
+        ] {
+            assert!(
+                pre_handle(event(50, characters, modifiers)),
+                "rebound {expected} ({characters:?}) must be taken before Chromium or AppKit"
+            );
+            let effects = h.app.take_effects();
+            assert!(
+                matches!(
+                    effects.as_slice(),
+                    [ShellEffect::RunCommand { window, command, .. }]
+                        if window == &h.window && command == expected
+                ),
+                "{effects:?}"
+            );
+        }
+        let release = KeyEvent {
+            kind: KeyEventKind::Up,
+            ..event(50, "`", Modifiers::COMMAND)
+        };
+        for (left_to_page, what) in [
+            (release, "the backtick release"),
+            (event(50, "`", Modifiers::NONE), "a plain backtick"),
+            (
+                event(48, "\t", Modifiers::CONTROL),
+                "unbound Ctrl+Tab after rebind",
+            ),
+            (
+                event(48, "\u{19}", Modifiers::CONTROL | Modifiers::SHIFT),
+                "unbound Ctrl+Shift+Tab after rebind",
+            ),
+        ] {
+            assert!(!pre_handle(left_to_page), "{what} stays with the page");
+        }
+        h.app
+            .dispatch_action(Action::SetShortcut {
+                id: SWITCHER_FORWARD.to_owned(),
+                shortcut: None,
+            })
+            .expect("the rebound shortcut can be disabled");
+        assert!(!pre_handle(event(50, "`", Modifiers::COMMAND)));
+        assert!(h.app.take_effects().is_empty());
+    }
+
+    #[test]
     fn undo_keys_reach_a_linux_page_first_and_tab_history_only_when_it_has_nothing_to_undo() {
         let _scope = crate::control_scope::ControlScope::isolated();
         use ardia_engine::{KeyEvent, KeyEventKind, Modifiers};

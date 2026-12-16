@@ -260,32 +260,21 @@ pub fn popups_open_as_tabs_in(enabled: bool, front: Option<WindowKind>) -> bool 
     enabled && front != Some(WindowKind::LittleArdia)
 }
 
+#[cfg(test)]
+use crate::mac_switcher_keys::mac_key_event_shortcut;
+pub use crate::mac_switcher_keys::window_cycle_claimed;
+
 impl AppCoordinator {
     fn take_mac_tab_switcher_key(
         &self,
         engine_window: EngineWindowId,
         event: &ardia_engine::KeyEvent,
     ) -> bool {
-        use ardia_engine::{EngineBackend, KeyEventKind, Modifiers};
-        use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD};
-        use ardia_state::shortcuts::{Key, Platform, Shortcut};
+        use ardia_engine::{EngineBackend, KeyEventKind};
 
         if self.backend() != EngineBackend::Mac || event.kind != KeyEventKind::Down {
             return false;
         }
-        let chord = event.chord();
-        let shift = chord.modifiers == Modifiers::CONTROL | Modifiers::SHIFT;
-        if chord.key != "\t" || !(shift || chord.modifiers == Modifiers::CONTROL) {
-            return false;
-        }
-        let pressed = Shortcut::new(
-            Key::Tab,
-            ardia_state::shortcuts::Modifiers {
-                control: true,
-                shift,
-                ..ardia_state::shortcuts::Modifiers::NONE
-            },
-        );
         let Some(window) = self
             .bridge
             .try_lock()
@@ -301,9 +290,7 @@ impl AppCoordinator {
         {
             return false;
         }
-        let map = state.shortcut_map(Platform::Mac);
-        let Some(command @ (SWITCHER_FORWARD | SWITCHER_BACKWARD)) = map.command_for(&pressed)
-        else {
+        let Some(command) = crate::mac_switcher_keys::mac_switcher_command(&state, event) else {
             return false;
         };
         ardia_telemetry::counts::count("mac_page_tab_switcher_taken");
@@ -1118,6 +1105,101 @@ mod tests {
             app.run_page_command(&incognito_tab, ardia_ui::PageCommand::OpenInApp)
                 .is_err(),
             "an incognito page never reaches the engine's reparent command"
+        );
+    }
+
+    #[test]
+    fn window_cycle_claimed_tracks_rebound_backtick_and_layout_keys() {
+        use ardia_state::ctrl_tab_keys::{SWITCHER_BACKWARD, SWITCHER_FORWARD};
+        use ardia_state::shortcuts::{
+            Key, Modifiers, Platform, Shortcut, ShortcutMap, default_sources, set_override,
+        };
+
+        let sources = default_sources(Platform::Mac, &[]);
+        let defaults = ShortcutMap::resolve(&sources, &Default::default());
+        assert_eq!(window_cycle_claimed(&defaults, Some('`')), (false, false));
+
+        let mut overrides = Default::default();
+        set_override(
+            &mut overrides,
+            SWITCHER_FORWARD,
+            Some(&Shortcut::new(Key::Char('`'), Modifiers::COMMAND)),
+        );
+        let forward_only = ShortcutMap::resolve(&sources, &overrides);
+        assert_eq!(
+            window_cycle_claimed(&forward_only, Some('`')),
+            (true, false)
+        );
+
+        set_override(
+            &mut overrides,
+            SWITCHER_BACKWARD,
+            Some(&Shortcut::new(
+                Key::Char('`'),
+                Modifiers {
+                    command: true,
+                    shift: true,
+                    ..Modifiers::NONE
+                },
+            )),
+        );
+        let both = ShortcutMap::resolve(&sources, &overrides);
+        assert_eq!(window_cycle_claimed(&both, Some('`')), (true, true));
+
+        let mut iso_overrides = Default::default();
+        set_override(
+            &mut iso_overrides,
+            SWITCHER_FORWARD,
+            Some(&Shortcut::new(Key::Char('§'), Modifiers::COMMAND)),
+        );
+        let iso = ShortcutMap::resolve(&sources, &iso_overrides);
+        assert_eq!(window_cycle_claimed(&iso, Some('`')), (false, false));
+        assert_eq!(window_cycle_claimed(&iso, Some('§')), (true, false));
+    }
+
+    #[test]
+    fn mac_key_event_shortcut_normalizes_backtab_shifted_symbols_and_function_keys() {
+        use ardia_engine::{KeyEvent, KeyEventKind, Modifiers as EngineModifiers};
+        use ardia_state::shortcuts::{Key, Modifiers, Shortcut};
+
+        let key = |characters: &str, modifiers| KeyEvent {
+            kind: KeyEventKind::Down,
+            characters_ignoring_modifiers: characters.to_owned(),
+            modifiers,
+            ..KeyEvent::default()
+        };
+        assert_eq!(
+            mac_key_event_shortcut(&key("\u{19}", EngineModifiers::CONTROL)),
+            Some(Shortcut::new(
+                Key::Tab,
+                Modifiers {
+                    control: true,
+                    shift: true,
+                    ..Modifiers::NONE
+                },
+            ))
+        );
+        assert_eq!(
+            mac_key_event_shortcut(&key(
+                "\u{F703}",
+                EngineModifiers::COMMAND | EngineModifiers::OPTION | EngineModifiers::FUNCTION
+            )),
+            Some(Shortcut::new(
+                Key::Right,
+                Modifiers {
+                    command: true,
+                    option: true,
+                    ..Modifiers::NONE
+                },
+            ))
+        );
+        assert_eq!(
+            mac_key_event_shortcut(&key("\u{F709}", EngineModifiers::FUNCTION)),
+            Some(Shortcut::new(Key::Function(6), Modifiers::NONE))
+        );
+        assert_eq!(
+            mac_key_event_shortcut(&key("", EngineModifiers::COMMAND)),
+            None
         );
     }
 }

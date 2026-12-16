@@ -54,11 +54,19 @@ pub(super) fn install_hosted(
         log::warn!("the menu bar didn't install: {problem}");
         return false;
     }
-    if shortcuts_changed && let Some(engine) = coordinator.engine() {
-        engine.set_policy(std::sync::Arc::new(crate::policy::AppPolicy::new(
-            coordinator.weak(),
-            crate::policy::reserved_chords(bar),
-        )));
+    if shortcuts_changed {
+        let layer = crate::global_hotkey::live_shift_layer();
+        let state = coordinator.store().snapshot();
+        let map = state.shortcut_map_on(ardia_state::shortcuts::Platform::Mac, &layer);
+        let (forward, reverse) =
+            crate::policy::window_cycle_claimed(&map, crate::global_hotkey::window_cycle_key());
+        crate::hosted_input::set_window_cycle_claimed(forward, reverse);
+        if let Some(engine) = coordinator.engine() {
+            engine.set_policy(std::sync::Arc::new(crate::policy::AppPolicy::new(
+                coordinator.weak(),
+                crate::policy::reserved_chords(bar),
+            )));
+        }
     }
     if let Err(problem) = ardia_engine::macos::dock_menu::install_dock_menu(dock) {
         log::warn!("the Dock menu didn't install: {problem}");

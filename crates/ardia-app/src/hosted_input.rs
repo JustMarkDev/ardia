@@ -1,5 +1,6 @@
 use std::ffi::c_void;
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use ardia_engine::Modifiers;
 use ardia_engine::macos::{HostedWindowRoutes, SuperCall};
@@ -12,6 +13,24 @@ use objc2_app_kit::{
 use objc2_foundation::NSArray;
 
 const WINDOW_CYCLE_KEY_CODE: u16 = 50;
+const CLAIMED_FORWARD: u8 = 1 << 0;
+const CLAIMED_REVERSE: u8 = 1 << 1;
+
+static CLAIMED_WINDOW_CYCLE: AtomicU8 = AtomicU8::new(0);
+
+pub fn set_window_cycle_claimed(forward: bool, reverse: bool) {
+    let bits = (u8::from(forward) * CLAIMED_FORWARD) | (u8::from(reverse) * CLAIMED_REVERSE);
+    CLAIMED_WINDOW_CYCLE.store(bits, Ordering::Relaxed);
+}
+
+fn is_window_cycle_claimed(reverse: bool) -> bool {
+    let bit = if reverse {
+        CLAIMED_REVERSE
+    } else {
+        CLAIMED_FORWARD
+    };
+    (CLAIMED_WINDOW_CYCLE.load(Ordering::Relaxed) & bit) != 0
+}
 
 fn is_window_cycle_shortcut(key_code: u16, modifiers: Modifiers) -> bool {
     key_code == WINDOW_CYCLE_KEY_CODE
@@ -99,6 +118,7 @@ impl HostedWindowRoutes for GpuiInputRoutes {
         let modifiers = Modifiers(native_event.modifierFlags().bits() as u32);
         if native_event.r#type() == NSEventType::KeyDown
             && is_window_cycle_shortcut(native_event.keyCode(), modifiers)
+            && !is_window_cycle_claimed(modifiers.contains(Modifiers::SHIFT))
         {
             let current = unsafe { window.cast::<NSWindow>().as_ref() };
             if call_super.call() || cycle_window(current, modifiers.contains(Modifiers::SHIFT)) {
@@ -131,7 +151,9 @@ pub fn main_window() -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Modifiers, is_window_cycle_shortcut};
+    use super::{
+        Modifiers, is_window_cycle_claimed, is_window_cycle_shortcut, set_window_cycle_claimed,
+    };
 
     #[test]
     fn window_cycle_uses_the_physical_key_across_keyboard_layouts() {
@@ -148,5 +170,18 @@ mod tests {
                 cmd | Modifiers::SHIFT | extra
             ));
         }
+    }
+
+    #[test]
+    fn claimed_window_cycle_directions_track_forward_and_reverse_separately() {
+        set_window_cycle_claimed(true, false);
+        assert!(is_window_cycle_claimed(false));
+        assert!(!is_window_cycle_claimed(true));
+        set_window_cycle_claimed(false, true);
+        assert!(!is_window_cycle_claimed(false));
+        assert!(is_window_cycle_claimed(true));
+        set_window_cycle_claimed(false, false);
+        assert!(!is_window_cycle_claimed(false));
+        assert!(!is_window_cycle_claimed(true));
     }
 }
