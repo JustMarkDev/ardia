@@ -67,6 +67,7 @@ enum Kind {
     Group,
     GroupOrNull,
     Id,
+    Profile,
     Urls,
     Bool,
     Text,
@@ -89,7 +90,7 @@ const SPECS: &[OpSpec] = &[
         fields: &[
             ("urls", Kind::Urls),
             ("window", Kind::Id),
-            ("profile", Kind::Id),
+            ("profile", Kind::Profile),
             ("group", Kind::Group),
             ("before", Kind::Ref),
             ("after", Kind::Ref),
@@ -106,7 +107,7 @@ const SPECS: &[OpSpec] = &[
             ("before", Kind::Ref),
             ("after", Kind::Ref),
             ("window", Kind::Id),
-            ("profile", Kind::Id),
+            ("profile", Kind::Profile),
         ],
     },
     OpSpec {
@@ -166,7 +167,7 @@ const SPECS: &[OpSpec] = &[
             ("tabs", Kind::Refs),
             ("urls", Kind::Urls),
             ("window", Kind::Id),
-            ("profile", Kind::Id),
+            ("profile", Kind::Profile),
             ("parent", Kind::Group),
             ("pinned", Kind::Bool),
             ("name", Kind::Text),
@@ -198,7 +199,7 @@ const SPECS: &[OpSpec] = &[
             ("before", Kind::Ref),
             ("after", Kind::Ref),
             ("window", Kind::Id),
-            ("profile", Kind::Id),
+            ("profile", Kind::Profile),
         ],
     },
     OpSpec {
@@ -437,6 +438,8 @@ fn check(kind: Kind, value: &Value, index: usize) -> Checked {
             }
             _ => bad("a non-empty list of ids"),
         },
+        Kind::Profile if profiles::is_name(Some(value)) => Checked::Good(value.clone()),
+        Kind::Profile => bad("a profile ID or name"),
         Kind::Id => match value.as_str() {
             Some(text) if !text.is_empty() && utf16_len(text) <= MAX_ID => {
                 Checked::Good(value.clone())
@@ -601,6 +604,23 @@ pub(crate) mod tests {
 
     fn refused(ops: Value) -> ParseError {
         parse_ops(Some(&ops)).expect_err("refused")
+    }
+
+    #[test]
+    fn control_profile_name_accepts_the_full_profile_limit_without_extending_window_ids() {
+        let name = "😃".repeat(100);
+        let ops = json!([{"op": "open", "urls": ["about:blank"], "profile": name}]);
+        let parsed = parse_ops(Some(&ops)).expect("200 UTF-16 units");
+        assert_eq!(parsed[0].text("profile"), Some(name.as_str()));
+        let too_long = format!("{name}x");
+        assert_eq!(
+            refused(json!([{"op":"open","urls":["about:blank"],"profile":too_long}])).code,
+            "bad_request"
+        );
+        assert_eq!(
+            refused(json!([{"op":"open","urls":["about:blank"],"window":name}])).code,
+            "bad_request"
+        );
     }
 
     #[test]
