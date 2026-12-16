@@ -204,7 +204,7 @@ fn settings_reads_my_filters_and_saves_them_only_over_what_it_read() {
     assert!(saves[0].contains("const savedHidingRule"));
 }
 
-use ardia_app::content_blocker::{LAUNCH_READ_FOR, LAUNCH_READ_LONGEST_WAIT};
+use ardia_app::content_blocker::{LAUNCH_READ_FOR, LAUNCH_READ_LONGEST_WAIT, LAUNCH_RECOVERY_FOR};
 
 struct SlowLaunch {
     extension: Option<tempfile::TempDir>,
@@ -222,6 +222,18 @@ impl SlowLaunch {
     }
 
     fn with_extension(answers_from: usize, extension: Option<tempfile::TempDir>) -> SlowLaunch {
+        SlowLaunch::build(answers_from, extension, false)
+    }
+
+    fn warming_through_the_launch_window() -> SlowLaunch {
+        SlowLaunch::build(0, Some(scratch_extension()), true)
+    }
+
+    fn build(
+        answers_from: usize,
+        extension: Option<tempfile::TempDir>,
+        warm_spends_window: bool,
+    ) -> SlowLaunch {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let engine = Arc::new(MockBrowserEngine::started());
         let reads = Arc::new(AtomicUsize::new(0));
@@ -236,6 +248,11 @@ impl SlowLaunch {
                 return Ok(None);
             }
             if !code.contains("fetch('/assets/assets.json')") {
+                if warm_spends_window && code.contains("Promise.resolve().then(() => (null))") {
+                    let mut now = clock.lock();
+                    *now = (*now).max(started + LAUNCH_READ_FOR);
+                    return Ok(Some(json!({"error": "uBlock Origin: timed out"})));
+                }
                 return Ok(Some(json!({"value": Value::Null})));
             }
             let read = counted.fetch_add(1, Ordering::SeqCst) + 1;
@@ -389,25 +406,70 @@ fn settings_shows_a_blocker_that_answers_only_after_the_launch_read_timed_out() 
 }
 
 #[test]
-fn waking_past_the_launch_deadline_skips_a_queued_read() {
+fn waking_past_the_recovery_window_skips_a_queued_read() {
     let launch = SlowLaunch::start(usize::MAX);
     launch.wait_for_failed_read(1);
     assert!(launch.wait_for_next_launch_read().is_some());
-    launch.advance(LAUNCH_READ_FOR + Duration::from_secs(14));
+    launch.advance(LAUNCH_RECOVERY_FOR + Duration::from_secs(14));
     launch.wait_for_launch_read_to_end();
     assert_eq!(launch.reads(), 1);
 }
 
 #[test]
+fn a_blocker_that_wakes_after_the_launch_window_reaches_settings_without_a_refresh() {
+    let wake_after = LAUNCH_READ_FOR + Duration::from_secs(14);
+    let launch = SlowLaunch::start(0);
+    launch.wakes_after(wake_after);
+    let timeline = launch.run_launch_read();
+    let (last, ready) = *timeline.last().expect("read at least once");
+    assert!(ready, "{timeline:?}");
+    assert!(last >= wake_after && last < wake_after + LAUNCH_READ_LONGEST_WAIT);
+    assert!(
+        timeline
+            .iter()
+            .any(|(at, ready)| *at >= LAUNCH_READ_FOR && !ready),
+        "{timeline:?}"
+    );
+    launch.wait_for_launch_read_to_end();
+    assert_eq!(launch.reads(), timeline.len());
+    assert!(launch.settings_available());
+    assert_eq!(
+        launch.features_status()["adBlocker"]["settingsAvailable"],
+        true
+    );
+}
+
+#[test]
+fn a_warm_up_that_spends_the_launch_window_still_reads_the_blocker_once_it_answers() {
+    let wake_after = LAUNCH_READ_FOR + Duration::from_secs(5);
+    let launch = SlowLaunch::warming_through_the_launch_window();
+    launch.wakes_after(wake_after);
+    launch.wait(|view| {
+        view.stats.error.as_deref() == Some("the launch read timed out")
+            || view.stats.error.as_deref() == Some("uBlock Origin: timed out (1)")
+    });
+    let timeline = launch.run_launch_read();
+    let (last, ready) = *timeline.last().expect("read at least once");
+    assert!(ready, "{timeline:?}");
+    assert!(last >= wake_after && last < wake_after + LAUNCH_READ_LONGEST_WAIT);
+    launch.wait_for_launch_read_to_end();
+    assert!(launch.reads() > 0);
+    let status = launch.features_status();
+    assert_eq!(status["adBlocker"]["ready"], true);
+    assert_eq!(status["adBlocker"]["settingsAvailable"], true);
+    assert_eq!(status["adBlocker"]["error"], Value::Null);
+}
+
+#[test]
 fn settings_recovers_a_slow_blocker_after_background_reads_have_stopped() {
-    let wake_after = LAUNCH_READ_FOR + Duration::from_secs(44);
+    let wake_after = LAUNCH_RECOVERY_FOR + Duration::from_secs(44);
     let launch = SlowLaunch::start(0);
     launch.wakes_after(wake_after);
     let timeline = launch.run_launch_read();
     assert!(
         timeline
             .iter()
-            .all(|(at, ready)| *at < LAUNCH_READ_FOR && !ready)
+            .all(|(at, ready)| *at < LAUNCH_RECOVERY_FOR && !ready)
     );
     launch.wait_for_launch_read_to_end();
     launch.advance(wake_after);
@@ -428,16 +490,17 @@ fn the_launch_read_stops_asking_a_blocker_that_never_answers() {
     let timeline = launch.run_launch_read();
     let (last, ready) = *timeline.last().expect("read at least once");
     assert!(!ready);
-    assert!(last < LAUNCH_READ_FOR);
+    assert!(last < LAUNCH_RECOVERY_FOR);
     assert!(
-        last + LAUNCH_READ_LONGEST_WAIT >= LAUNCH_READ_FOR,
+        last + LAUNCH_READ_LONGEST_WAIT >= LAUNCH_RECOVERY_FOR,
         "gave up at {}s",
         last.as_secs()
     );
     launch.wait_for_launch_read_to_end();
     let reads = launch.reads();
     assert_eq!(reads, timeline.len());
-    let max_reads = (LAUNCH_READ_FOR.as_secs() / LAUNCH_READ_LONGEST_WAIT.as_secs() + 4) as usize;
+    let max_reads =
+        (LAUNCH_RECOVERY_FOR.as_secs() / LAUNCH_READ_LONGEST_WAIT.as_secs() + 4) as usize;
     assert!(reads <= max_reads, "{reads} reads in {}s", last.as_secs());
     assert_eq!(
         launch.features_status()["adBlocker"]["error"],
@@ -480,7 +543,7 @@ fn a_launch_deadline_spent_warming_still_marks_the_blocker_unavailable() {
     pump_until(&app, |app| {
         app.poll_parked();
         app.content_blocker()
-            .is_some_and(|view| view.stats.error.as_deref() == Some("the launch read timed out"))
+            .is_some_and(|view| view.stats.error.is_some())
     });
     let method = ardia_app::control_ops::table::find("features.status").expect("listed");
     let status = ardia_app::control_ops::table::answer_now(&app, 0, method, &json!({}))

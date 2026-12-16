@@ -28,7 +28,7 @@ use futures::channel::oneshot;
 use serde_json::{Value, json};
 
 pub use grammar::{MAX_HIDING_FILTER, hidden_list, hiding_filter, savable_picked_selector};
-pub use launch::{LAUNCH_READ_FOR, LAUNCH_READ_LONGEST_WAIT, slow_start_wait};
+pub use launch::{LAUNCH_READ_FOR, LAUNCH_READ_LONGEST_WAIT, LAUNCH_RECOVERY_FOR, slow_start_wait};
 pub use migration::migrate_legacy_storage;
 pub use scripts::{is_blocked_page, opens_behind};
 
@@ -1035,9 +1035,19 @@ impl AppCoordinator {
                 },
                 Err(error) => unavailable(version, error),
             };
-            let answered = view.stats.error.is_none();
+            let mut answered = view.stats.error.is_none();
             let user_filters = if let Some(me) = me.upgrade() {
-                let changed = me.bridge.lock().blocker.view.replace(view.clone()) != Some(view);
+                let changed = {
+                    let mut bridge = me.bridge.lock();
+                    let current = &mut bridge.blocker.view;
+                    let superseded = deadline.is_some()
+                        && !answered
+                        && current
+                            .as_ref()
+                            .is_some_and(|view| view.stats.error.is_none());
+                    answered |= superseded;
+                    !superseded && current.replace(view.clone()) != Some(view)
+                };
                 if changed {
                     me.signal.emit(HostTopics::SITE);
                 }
