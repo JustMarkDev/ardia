@@ -45,17 +45,16 @@ import java.util.concurrent.TimeUnit
 import com.ardia.design.Corners
 
 object Bar {
-    val height = 64.dp
-    val field = 48.dp
-    val inset = 8.dp
-    val pad = 8.dp
+    val height = 56.dp
+    val field = 42.dp
+    val inset = 6.dp
+    val pad = 6.dp
     val edge = 16.dp
     val gap = 4.dp
-    val pillHeight = 36.dp
+    val pillHeight = 34.dp
     val pillMaxWidth = 240.dp
     val pillSideInset = 14.dp
     val pillIcon = 16.dp
-    const val PILL_SCALE = 0.62f
     val touchTarget = 48.dp
     val icon = 24.dp
     val fieldIcon = 20.dp

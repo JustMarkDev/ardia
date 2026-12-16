@@ -3,6 +3,8 @@ package com.ardia.android.ui
 import android.app.Activity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -38,6 +40,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -146,7 +149,8 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
     val values by browser.store.settingValues.collectAsState()
     val onboarded = (values[SettingKey.FINISHED_ONBOARDING] as? SettingValue.Bool)?.v1 ?: false
     val request = page?.request?.collectAsState()?.value
-    val pageTone = page?.state?.collectAsState()?.value?.let { it.themeColor ?: it.backgroundColor } ?: parseTone(selected?.themeColor)
+    val pageState = page?.state?.collectAsState()?.value
+    val pageTone = pageState?.let { it.themeColor ?: it.backgroundColor } ?: parseTone(selected?.themeColor)
     val fullscreen = page?.fullscreen?.collectAsState()?.value
     val privateContext = when (surface) {
         Surface.Browsing -> selected?.isPrivate == true
@@ -182,9 +186,31 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
             pageUnderStatus -> pageTone?.let { Color(it) } ?: scheme.surface
             else -> scheme.surface
         }
+        val lightIcons = under?.let { it.luminance() < 0.5f } ?: dark
+        val docked = browsing && pageState?.hasBottomBar == true
+        val trayColor = (pageState?.trayBackground() ?: pageTone)?.let { Color(it) }
+        val showTray = docked && !covered && !pageCovers && !readingCovers && search == null && linkMenu == null
+        var lastTrayColor by remember { mutableStateOf(trayColor) }
+        if (showTray) lastTrayColor = trayColor
+        val reduceMotion = LocalReduceMotion.current
+        val trayAlpha by animateFloatAsState(
+            targetValue = if (showTray) 1f else 0f,
+            animationSpec = when {
+                reduceMotion -> tween(0)
+                showTray -> tween(240, easing = Emphasized)
+                else -> tween(420, easing = FastOutSlowInEasing)
+            },
+            label = "trayInk",
+        )
+        val activeTrayColor = if (showTray) trayColor else lastTrayColor
         val readerVisible = browsing && reader != null && reader?.pageId == page?.id
         if (!readerVisible) {
-            SystemBarInk(lightIcons = under?.let { it.luminance() < 0.5f } ?: dark)
+            val navigationBackground = when {
+                activeTrayColor == null || trayAlpha == 0f -> under
+                showTray -> activeTrayColor
+                else -> lerp(under ?: scheme.surface, activeTrayColor, trayAlpha)
+            }
+            SystemBarInk(lightIcons, navigationBackground?.let { it.luminance() < 0.5f } ?: lightIcons)
         }
         Box(
             Modifier
@@ -193,7 +219,6 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
                 .onSizeChanged { rootSize = it }
                 .then(if (covered) Modifier.clearAndSetSemantics {} else Modifier),
         ) {
-            val reduceMotion = LocalReduceMotion.current
             if (previousSurface == Surface.Browsing && surface == Surface.Deck && !deckTransition.isEnteringDeck && !reduceMotion && rootSize.width > 0 && rootSize.height > 0) {
                 val leavingTab = selected
                 if (leavingTab != null && browser.visibleTabs(incognito).any { it.id == leavingTab.id }) {
@@ -246,7 +271,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
             }
             Box(Modifier.fillMaxSize().then(if (browsing && peek != null) Modifier.clearAndSetSemantics {} else Modifier)) {
                 if (surface == Surface.Browsing) {
-                    BrowsingSurface(browser, page, miniPlayer, deckTransition)
+                    BrowsingSurface(browser, page, miniPlayer, deckTransition, trayColor)
                 }
                 if (surface == Surface.Deck || deckTransition.keepDeckVisible) {
                     TabDeck(
@@ -325,15 +350,15 @@ internal fun BrowserOverlay(visible: Boolean, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SystemBarInk(lightIcons: Boolean) {
+private fun SystemBarInk(lightIcons: Boolean, lightNavigationIcons: Boolean) {
     val view = LocalView.current
-    var applied by remember(view) { mutableStateOf<Boolean?>(null) }
+    var applied by remember(view) { mutableStateOf<Pair<Boolean, Boolean>?>(null) }
     SideEffect {
-        if (applied == lightIcons) return@SideEffect
+        if (applied == (lightIcons to lightNavigationIcons)) return@SideEffect
         val window = (view.context as? Activity)?.window ?: return@SideEffect
         val controller = WindowCompat.getInsetsController(window, view)
         controller.isAppearanceLightStatusBars = !lightIcons
-        controller.isAppearanceLightNavigationBars = !lightIcons
-        applied = lightIcons
+        controller.isAppearanceLightNavigationBars = !lightNavigationIcons
+        applied = lightIcons to lightNavigationIcons
     }
 }

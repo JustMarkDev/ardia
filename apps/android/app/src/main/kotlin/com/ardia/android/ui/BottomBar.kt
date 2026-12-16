@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -59,7 +60,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.zIndex
 import com.ardia.android.browse.SearchOrigin
 import com.ardia.android.theme.LocalBarLook
@@ -95,7 +99,7 @@ fun BarSurface(modifier: Modifier = Modifier, plain: Boolean = false, content: @
         modifier = modifier.fillMaxWidth().height(Bar.height),
         shape = CircleShape,
         color = if (plain) Color.Transparent else barFill(),
-        shadowElevation = if (plain) 0.dp else 3.dp,
+        shadowElevation = if (plain) 0.dp else 2.dp,
     ) {
         Row(
             modifier = Modifier.fillMaxHeight().padding(horizontal = Bar.pad),
@@ -306,7 +310,7 @@ fun BarPill(
         modifier = modifier.height(Bar.pillHeight).widthIn(max = Bar.pillMaxWidth),
         shape = CircleShape,
         color = barFill(),
-        shadowElevation = 3.dp,
+        shadowElevation = 2.dp,
     ) {
         Box(
             Modifier
@@ -334,8 +338,12 @@ fun BarPill(
 fun Modifier.combinedClickableCompat(onClick: () -> Unit, onLongClick: (() -> Unit)? = null): Modifier =
     this.combinedClickable(onClick = onClick, onLongClick = onLongClick)
 
+internal fun foldingBarHeight(expanded: Int, folded: Int, progress: Float): Int =
+    lerp(expanded, folded, progress.coerceIn(0f, 1f))
+
 @Composable
 fun FoldingPageBar(
+    playerRoom: Dp,
     collapsed: Boolean,
     model: PageBarModel,
     bar: @Composable (Modifier) -> Unit,
@@ -353,11 +361,21 @@ fun FoldingPageBar(
     val pillInFront by remember(fold) { derivedStateOf { fold.value >= 0.5f } }
     val foreground = Modifier.zIndex(1f)
     val background = Modifier.clearAndSetSemantics {}
-    Box(contentAlignment = Alignment.BottomCenter) {
+    val pillScale = Bar.pillHeight / Bar.height
+    Box(
+        modifier = Modifier.layout { measurable, constraints ->
+            val child = measurable.measure(constraints)
+            val height = constraints.constrainHeight(
+                foldingBarHeight(Bar.height.roundToPx() + playerRoom.roundToPx(), Bar.pillHeight.roundToPx(), fold.value),
+            )
+            layout(child.width, height) { child.place(0, height - child.height) }
+        },
+        contentAlignment = Alignment.BottomCenter,
+    ) {
         if (showBar) {
             bar(
                 (if (pillInFront) background else foreground).graphicsLayer {
-                    val scale = if (reduceMotion) 1f else 1f + (Bar.PILL_SCALE - 1f) * fold.value
+                    val scale = if (reduceMotion) 1f else lerp(1f, pillScale, fold.value)
                     scaleX = scale
                     scaleY = scale
                     alpha = 1f - fold.value
@@ -368,7 +386,7 @@ fun FoldingPageBar(
         if (showPill) {
             Row(
                 modifier = (if (pillInFront) foreground else background).graphicsLayer {
-                    val scale = if (reduceMotion) 1f else 1f / Bar.PILL_SCALE + (1f - 1f / Bar.PILL_SCALE) * fold.value
+                    val scale = if (reduceMotion) 1f else lerp(1f / pillScale, 1f, fold.value)
                     scaleX = scale
                     scaleY = scale
                     alpha = fold.value
