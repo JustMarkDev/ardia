@@ -454,13 +454,14 @@ region_shape::Corners PageCorners(HWND parent,
                                   int y,
                                   int width,
                                   int height,
-                                  int radius) {
+                                  int top_radius,
+                                  int bottom_radius) {
   RECT client = {};
   ::GetClientRect(parent, &client);
   return region_shape::AtLeast(
       region_shape::WindowCorners(x, y, width, height, client.right,
                                   client.bottom, WindowCornerRadius(parent)),
-      radius);
+      top_radius, bottom_radius);
 }
 
 void Shape(HWND window,
@@ -1064,9 +1065,11 @@ base::DictValue Host::ShowTab(const base::DictValue& args, HWND parent) {
                y;
   hosted.place = gfx::Rect(x, y, width, height);
   Place(window, hosted);
+  const double radius = args.FindDouble("radius").value_or(0);
+  const double top_radius = args.FindDouble("topRadius").value_or(radius);
   Shape(window, x, y, width, height,
         PageCorners(parent, x, y, width, height,
-                    Scaled(args.FindDouble("radius").value_or(0), scale)),
+                    Scaled(top_radius, scale), Scaled(radius, scale)),
         args.FindList("holes"), scale);
   if (!::IsWindowVisible(window)) {
     browser->GetWindow()->ShowInactive();

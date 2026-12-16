@@ -352,6 +352,8 @@ struct Recorded {
     editing_pages: HashMap<TabId, Option<bool>>,
     page_slots: Vec<(TabId, ardia_engine::Rect)>,
     page_holes: Vec<(TabId, ardia_engine::PageHole)>,
+    page_radius: f64,
+    page_top_radius: f64,
     mounted_viewports: HashMap<WindowId, Vec<TabId>>,
     page_presses: std::collections::HashSet<WindowId>,
     swipe_lists: Vec<(WindowId, crate::window::swipe_overlay::SwipeList)>,
@@ -533,6 +535,12 @@ impl MockUiHost {
 
     pub fn measured_page_slots(&self) -> Vec<(TabId, ardia_engine::Rect)> {
         self.recorded.lock().page_slots.clone()
+    }
+    pub fn measured_page_radius(&self) -> f64 {
+        self.recorded.lock().page_radius
+    }
+    pub fn measured_page_top_radius(&self) -> f64 {
+        self.recorded.lock().page_top_radius
     }
 
     pub fn measured_page_holes_for(&self, tab: &TabId) -> Vec<ardia_engine::PageHole> {
@@ -2003,6 +2011,23 @@ impl UiHost for MockUiHost {
         let mut recorded = self.recorded.lock();
         recorded.page_slots = frames;
         recorded.page_holes = holes;
+        recorded.page_radius = 0.0;
+        recorded.page_top_radius = 0.0;
+    }
+
+    fn page_slots_with_radius(
+        &self,
+        _: WindowId,
+        frames: Vec<(TabId, ardia_engine::Rect)>,
+        holes: Vec<(TabId, ardia_engine::PageHole)>,
+        radius: f64,
+        top_radius: f64,
+    ) {
+        let mut recorded = self.recorded.lock();
+        recorded.page_slots = frames;
+        recorded.page_holes = holes;
+        recorded.page_radius = radius;
+        recorded.page_top_radius = top_radius;
     }
 
     fn devtools_layout(

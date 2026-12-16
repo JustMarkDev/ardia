@@ -331,8 +331,11 @@ fn empty_band(browser: &Browser, cx: &mut TestAppContext, layout: &Layout) -> Po
 #[gpui::test]
 fn double_clicking_any_top_bar_control_high_or_centred_never_zooms(cx: &mut TestAppContext) {
     let _clock = super::support::SteppedClock::start();
-    let off_mac: &[Control] = if ardia_state::shortcuts::Platform::current().is_mac() {
+    let platform = ardia_state::shortcuts::Platform::current();
+    let off_mac: &[Control] = if platform.is_mac() {
         &[]
+    } else if matches!(platform, ardia_state::shortcuts::Platform::Windows) {
+        &[("Menu", None)]
     } else {
         DRAWN_OFF_MAC
     };

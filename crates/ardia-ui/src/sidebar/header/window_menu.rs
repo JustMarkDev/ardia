@@ -51,9 +51,22 @@ pub fn measure_toolbar_right(right: ToolbarRight) -> impl gpui::IntoElement {
     .inset_0()
 }
 
-pub fn toolbar(upper: bool, right: Option<ToolbarRight>) -> gpui::Div {
+pub fn toolbar(
+    upper: bool,
+    right: Option<ToolbarRight>,
+    windows_strip: Option<crate::window::layout::Rect>,
+) -> gpui::Div {
     use gpui::{InteractiveElement, MouseButton, div};
-    let bar = super::window_drag(div());
+    let bar = div().on_mouse_down(MouseButton::Left, move |event, window, _| {
+        if crate::window::caption_buttons::pointer_in_windows_strip(
+            windows_strip,
+            event.position,
+            window,
+        ) {
+            return;
+        }
+        super::titlebar_press(event, window);
+    });
     if !upper {
         return bar;
     }

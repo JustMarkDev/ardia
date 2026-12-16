@@ -1878,7 +1878,8 @@ fn stock_pane_bar(
                 .child(button),
         );
     }
-    window_menu::toolbar(upper, right)
+    let windows_strip = c.layout.windows_strip;
+    window_menu::toolbar(upper, right, windows_strip)
         .id(SharedString::from(format!("toolbar:{key}")))
         .debug_selector(|| "toolbar".into())
         .on_scroll(crate::window::page_overlays::tab_swipe_handler(

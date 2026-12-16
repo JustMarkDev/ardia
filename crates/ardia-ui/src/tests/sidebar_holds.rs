@@ -217,6 +217,8 @@ fn reader_and_zoom(browser: &Browser, cx: &mut TestAppContext) {
 #[gpui::test]
 fn narrow_toolbar_keeps_page_controls_inside_the_field_beside_a_pin(cx: &mut TestAppContext) {
     use super::support::setting;
+    let _linux =
+        super::corner_plate_overlays::Drawn::on(ardia_state::shortcuts::Platform::Linux, None);
     let browser = pinned_toolbar(cx, ardia_theme::layout::MIN_WINDOW_WIDTH);
     setting(&browser, cx, "windowButtons", "hidden");
     reader_and_zoom(&browser, cx);

@@ -252,7 +252,10 @@ fn cleared_of(
 fn with_the_sidebar_hidden_the_find_bar_clears_the_window_buttons_corner_plate(
     cx: &mut TestAppContext,
 ) {
-    for (desktop, platform, buttons) in desktops() {
+    for (desktop, platform, buttons) in desktops()
+        .into_iter()
+        .filter(|(_, platform, _)| *platform != Platform::Windows)
+    {
         let _drawn = Drawn::on(platform, buttons);
         for panes in [Panes::One, Panes::SideBySide, Panes::Stacked] {
             let scene = Scene::open(cx, panes, "sidebar", true);
@@ -370,7 +373,10 @@ fn with_the_sidebar_hidden_the_cast_picker_and_handoff_card_clear_the_corner_pla
         );
         browser.redraw(cx);
         let plate = browser.bounds(cx, "caption-corner-plate");
-        assert_eq!(plate.is_some(), platform == Platform::Windows, "{desktop}");
+        assert!(
+            plate.is_none(),
+            "{desktop}: Windows keeps its caption buttons in the reveal strip, and no platform draws a corner plate"
+        );
         let page_top = browser
             .view(cx, |view| view.layout.map(|layout| layout.page().y))
             .expect("the window is laid out");
@@ -619,15 +625,14 @@ fn the_downloads_popover_without_its_sidebar_button_opens_below_the_corner_plate
         for trailing in [true, false] {
             let layout = bare_layout_on(1280.0, trailing);
             let case = format!("{desktop}, sidebar on the right {trailing}");
-            if platform == Platform::Linux {
-                assert_eq!(
-                    page_corner_plate(&layout),
-                    None,
-                    "{case}: no plate on Linux"
-                );
+            let plate = page_corner_plate(&layout);
+            assert_eq!(
+                plate, None,
+                "{case}: neither Windows nor Linux draws a corner plate"
+            );
+            let Some(plate) = plate else {
                 continue;
-            }
-            let plate = page_corner_plate(&layout).unwrap_or_else(|| panic!("{case}: a plate"));
+            };
             let fallback = place((layout.width, layout.height), None, false, trailing, false);
             let placed = clear_of_corner_plate(fallback, Some(plate), 0.0);
             let top = placed.top.expect("the fallback opens downward");

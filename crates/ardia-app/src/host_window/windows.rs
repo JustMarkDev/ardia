@@ -42,6 +42,14 @@ pub(crate) fn windowed_radius(build: u32) -> f64 {
     }
 }
 
+pub(crate) fn page_radius(build: u32) -> f64 {
+    if build >= FIRST_ROUNDED_BUILD {
+        f64::from(ardia_theme::layout::DEFAULT_WINDOW_CORNER_RADIUS)
+    } else {
+        0.0
+    }
+}
+
 pub(crate) fn build() -> u32 {
     static BUILD: OnceLock<u32> = OnceLock::new();
     *BUILD.get_or_init(|| {
@@ -239,7 +247,8 @@ pub(crate) fn page_surface(window: &gpui::Window) -> Option<HostWindowHandle> {
 pub fn corner_sample(window: &gpui::Window) -> Option<CornerSample> {
     let surface = page_surface(window);
     let hwnd = surface.map(HostWindowHandle::as_ptr);
-    let windowed = windowed_radius(build());
+    let build = build();
+    let windowed = windowed_radius(build);
     let square_now =
         window.is_fullscreen() || window.is_maximized() || hwnd.is_some_and(snapped_or_maximized);
     let key = surface.unwrap_or_else(|| gpui_window_handle(window));
@@ -247,7 +256,7 @@ pub fn corner_sample(window: &gpui::Window) -> Option<CornerSample> {
         window: key,
         square_now,
         radius: Some(windowed),
-        windowed_radius: Some(windowed),
+        windowed_radius: Some(page_radius(build)),
     })
 }
 
