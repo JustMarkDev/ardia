@@ -3,16 +3,6 @@ use ardia_state::actions::Action;
 use ardia_state::windows::Popover;
 use ardia_state::{ProfileId, WindowId};
 
-fn work_profile(w: &mut World) -> ProfileId {
-    w.act(Action::CreateProfile {
-        name: "Work".into(),
-        color: None,
-        icon: None,
-    })
-    .profile
-    .expect("a profile")
-}
-
 fn switch(w: &mut World, window: &WindowId, profile: &ProfileId) {
     w.act(Action::SwitchProfile {
         window: window.clone(),
@@ -26,7 +16,7 @@ fn switching_profile_drops_the_old_profiles_selection_and_popover() {
     let win = w.open();
     let a = w.open_tab(&win, "https://a.test/");
     let b = w.open_tab(&win, "https://b.test/");
-    let work = work_profile(&mut w);
+    let work = w.create_profile("Work");
     w.act(Action::SelectTabs {
         window: win.clone(),
         tabs: vec![a.clone(), b.clone()],
@@ -55,7 +45,7 @@ fn switching_profile_hides_and_ends_the_old_profiles_peek() {
     let win = w.open();
     let home = w.default_profile();
     w.open_tab(&win, "https://a.test/");
-    let work = work_profile(&mut w);
+    let work = w.create_profile("Work");
     let peek = w
         .act(Action::OpenPeek {
             window: win.clone(),
@@ -85,7 +75,7 @@ fn a_peek_from_another_profile_is_never_shown() {
     let mut w = World::new();
     let win = w.open();
     w.open_tab(&win, "https://a.test/");
-    let work = work_profile(&mut w);
+    let work = w.create_profile("Work");
     let peek = w
         .act(Action::OpenPeek {
             window: win.clone(),
@@ -112,18 +102,12 @@ fn a_peek_from_another_profile_is_never_shown() {
 fn switching_into_a_profile_whose_pins_are_parked_shows_a_new_tab_not_the_first_pin() {
     let mut w = World::new();
     let first = w.open();
-    let work = work_profile(&mut w);
+    let work = w.create_profile("Work");
     switch(&mut w, &first, &work);
     let mail = w.open_tab(&first, "https://mail.test/");
-    w.act(Action::SetPin {
-        tab: mail,
-        pin: Some(ardia_state::model::TabPin::TILE),
-    });
+    w.set_pin(&mail, Some(ardia_state::model::TabPin::TILE));
     let notes = w.open_tab(&first, "https://notes.test/");
-    w.act(Action::SetPin {
-        tab: notes,
-        pin: Some(ardia_state::model::TabPin::Row),
-    });
+    w.set_pin(&notes, Some(ardia_state::model::TabPin::Row));
     let second = w
         .act(Action::OpenWindow {
             kind: ardia_state::windows::WindowKind::Main,
@@ -165,7 +149,7 @@ fn switching_back_shows_the_remembered_tab_even_when_it_sleeps() {
     let mut w = World::new();
     let win = w.open();
     let home = w.default_profile();
-    let work = work_profile(&mut w);
+    let work = w.create_profile("Work");
     switch(&mut w, &win, &work);
     w.open_tab(&win, "https://a.test/");
     let b = w.open_tab(&win, "https://b.test/");
@@ -185,7 +169,7 @@ fn with_no_remembered_tab_the_switch_shows_the_first_awake_tab() {
     let mut w = World::new();
     let win = w.open();
     let home = w.default_profile();
-    let work = work_profile(&mut w);
+    let work = w.create_profile("Work");
     switch(&mut w, &win, &work);
     let blank = w.active(&win);
     let a = w.open_tab(&win, "https://a.test/");
@@ -223,7 +207,7 @@ fn activating_another_profiles_tab_drops_the_old_profiles_selection_popover_and_
     let mut w = World::new();
     let win = w.open();
     let home = w.default_profile();
-    let work = work_profile(&mut w);
+    let work = w.create_profile("Work");
     switch(&mut w, &win, &work);
     let other = w.open_tab(&win, "https://work.test/");
     switch(&mut w, &win, &home);

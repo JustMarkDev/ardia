@@ -30,21 +30,11 @@ fn closed_for(w: &World, profile: &ProfileId) -> usize {
         .count()
 }
 
-fn work_profile(w: &mut World) -> ProfileId {
-    w.act(Action::CreateProfile {
-        name: "Work".into(),
-        color: None,
-        icon: None,
-    })
-    .profile
-    .expect("a profile")
-}
-
 #[test]
 fn clearing_empties_the_windows_profile_list_saves_it_and_leaves_other_profiles() {
     let mut w = World::new();
     let home = w.open();
-    let work = work_profile(&mut w);
+    let work = w.create_profile("Work");
     let other = open_in(&mut w, WindowKind::Main, Some(work.clone()));
     close_three(&mut w, &home, "home-");
     close_three(&mut w, &other, "work-");
@@ -94,7 +84,7 @@ fn a_private_window_clears_nothing() {
 fn little_ardia_clears_its_own_profiles_list_only() {
     let mut w = World::new();
     let main = w.open();
-    let work = work_profile(&mut w);
+    let work = w.create_profile("Work");
     let little = open_in(&mut w, WindowKind::LittleArdia, Some(work.clone()));
     close_three(&mut w, &main, "l-main-");
     let work_window = open_in(&mut w, WindowKind::Main, Some(work.clone()));

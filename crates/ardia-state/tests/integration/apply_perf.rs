@@ -16,10 +16,7 @@ fn pinned_dispatch() {
     let mut pins = Vec::new();
     for pin in [TabPin::TILE, TabPin::Row, TabPin::TILE, TabPin::Row] {
         let tab = w.open_tab(&window, &format!("https://app{}.example/", pins.len()));
-        w.act(Action::SetPin {
-            tab: tab.clone(),
-            pin: Some(pin),
-        });
+        w.set_pin(&tab, Some(pin));
         pins.push(tab);
     }
     while w.state.tabs.len() < size {

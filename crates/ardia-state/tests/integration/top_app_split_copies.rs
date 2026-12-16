@@ -3,15 +3,11 @@ use ardia_state::TabId;
 use ardia_state::WindowId;
 use ardia_state::actions::{Action, PageUpdate};
 use ardia_state::model::TabPin;
-use ardia_state::settings::SettingsPatch;
 use ardia_state::splits::SplitSide;
 
 fn top_app(w: &mut World, window: &WindowId, url: &str) -> TabId {
     let tab = w.open_tab(window, url);
-    w.act(Action::SetPin {
-        tab: tab.clone(),
-        pin: Some(TabPin::TILE),
-    });
+    w.set_pin(&tab, Some(TabPin::TILE));
     tab
 }
 
@@ -203,10 +199,7 @@ fn a_regular_tab_dropped_into_split_view_still_moves_itself() {
 }
 
 fn pin_row(w: &mut World, tab: &TabId) {
-    w.act(Action::SetPin {
-        tab: tab.clone(),
-        pin: Some(TabPin::Row),
-    });
+    w.set_pin(tab, Some(TabPin::Row));
 }
 
 fn visit(w: &mut World, tab: &TabId, url: &str) {
@@ -220,10 +213,7 @@ fn visit(w: &mut World, tab: &TabId, url: &str) {
 }
 
 fn reopen_at_pinned_url(w: &mut World, on: bool) {
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("pinnedTabsReopenAtPinnedUrl", on),
-        from_sync: false,
-    });
+    w.set_setting("pinnedTabsReopenAtPinnedUrl", on);
 }
 
 #[test]

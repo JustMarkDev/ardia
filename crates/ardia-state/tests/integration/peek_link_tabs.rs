@@ -1,7 +1,7 @@
 use crate::common::{World, check_invariants};
 use ardia_state::actions::Action;
 use ardia_state::model::TabPin;
-use ardia_state::settings::{NewTabPosition, SettingsPatch};
+use ardia_state::settings::NewTabPosition;
 use ardia_state::{TabId, WindowId};
 
 const POSITIONS: [NewTabPosition; 3] = [
@@ -11,10 +11,7 @@ const POSITIONS: [NewTabPosition; 3] = [
 ];
 
 fn set(w: &mut World, key: &str, value: impl serde::Serialize) {
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set(key, value),
-        from_sync: false,
-    });
+    w.set_setting(key, value);
 }
 
 fn peek(w: &mut World, win: &WindowId, source: &TabId) -> TabId {
@@ -72,10 +69,7 @@ fn background_tabs_from_a_pinned_tabs_peek_open_where_its_links_do() {
     for position in POSITIONS {
         let (mut w, win, source) = regular_window(position);
         let pinned = w.open_tab(&win, "pinned.com");
-        w.act(Action::SetPin {
-            tab: pinned.clone(),
-            pin: Some(TabPin::Row),
-        });
+        w.set_pin(&pinned, Some(TabPin::Row));
         w.act(Action::ActivateTab {
             tab: pinned.clone(),
         });

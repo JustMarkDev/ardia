@@ -545,10 +545,7 @@ fn unpinning_one_pane_of_a_three_pane_pinned_split_leaves_the_same_split_in_ever
         url: Some("https://e.com/".into()),
     });
     assert_eq!(panes_of(&w, &other), [["b", "c", "e"]]);
-    w.act(Action::SetPin {
-        tab: x.c.clone(),
-        pin: None,
-    });
+    w.set_pin(&x.c, None);
     let here: Vec<Vec<String>> = panes_of(&w, &x.w)
         .into_iter()
         .filter(|p| !p.contains(&"c".to_owned()))

@@ -2,8 +2,9 @@
 
 use ardia_state::actions::{Action, ActionError, NewTab, Outcome};
 use ardia_state::ids::{IdGen, ProfileId, TabId, WindowId};
-use ardia_state::model::Millis;
+use ardia_state::model::{Millis, TabPin};
 use ardia_state::persistence::session::{LoadOptions, SessionData, session_from_doc};
+use ardia_state::settings::SettingsPatch;
 use ardia_state::state::BrowserState;
 use ardia_state::windows::WindowKind;
 use std::collections::HashSet;
@@ -118,12 +119,58 @@ impl World {
         self.state.profile_order[0].clone()
     }
 
+    pub fn create_profile(&mut self, name: &str) -> ProfileId {
+        self.act(Action::CreateProfile {
+            name: name.into(),
+            color: None,
+            icon: None,
+        })
+        .profile
+        .expect("a profile")
+    }
+
+    pub fn set_pin(&mut self, tab: &TabId, pin: Option<TabPin>) -> Outcome {
+        self.act(Action::SetPin {
+            tab: tab.clone(),
+            pin,
+        })
+    }
+
+    pub fn set_setting(&mut self, key: &str, value: impl serde::Serialize) -> Outcome {
+        self.act(Action::UpdateSettings {
+            patch: SettingsPatch::new().set(key, value),
+            from_sync: false,
+        })
+    }
+
+    pub fn tab_in(&mut self, window: &WindowId, profile: &ProfileId, url: &str) -> TabId {
+        self.act(Action::NewTab {
+            window: window.clone(),
+            tab: NewTab {
+                url: Some(url.into()),
+                profile: Some(profile.clone()),
+                background: true,
+                ..NewTab::default()
+            },
+        })
+        .tab
+        .expect("a tab")
+    }
+
     pub fn close(&mut self, tabs: &[&TabId]) -> Outcome {
         self.act(Action::CloseTabs {
             tabs: tabs.iter().map(|t| (*t).clone()).collect(),
             last_closes_window: false,
         })
     }
+}
+
+pub fn counted(counts: &[(&'static str, u64)], field: &str) -> u64 {
+    counts
+        .iter()
+        .filter(|(name, _)| *name == field)
+        .map(|(_, n)| n)
+        .sum()
 }
 
 pub fn reloaded(state: &BrowserState, now: Millis) -> BrowserState {

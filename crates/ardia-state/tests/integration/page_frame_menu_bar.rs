@@ -41,10 +41,7 @@ fn remove_keeps_the_frame_while_the_menu_bar_is_shown_4778() {
                 );
             }
         }
-        world.act(Action::UpdateSettings {
-            patch: SettingsPatch::new().set("minimalismMode", true),
-            from_sync: false,
-        });
+        world.set_setting("minimalismMode", true);
         assert_eq!(
             world
                 .state

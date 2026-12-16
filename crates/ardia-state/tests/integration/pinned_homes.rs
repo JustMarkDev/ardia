@@ -14,10 +14,7 @@ fn go(w: &mut World, tab: &TabId, url: &str) {
 }
 
 fn tile(w: &mut World, tab: &TabId) {
-    w.act(Action::SetPin {
-        tab: tab.clone(),
-        pin: Some(TabPin::TILE),
-    });
+    w.set_pin(tab, Some(TabPin::TILE));
 }
 
 #[test]
@@ -85,10 +82,7 @@ fn unpinning_a_pinned_group_tab_that_has_no_pin_of_its_own_keeps_its_home_in_eve
     let mut w = World::new();
     let win = w.open();
     let a = w.state.windows[&win].tab_ids[0].clone();
-    w.act(Action::SetPin {
-        tab: a.clone(),
-        pin: Some(TabPin::Row),
-    });
+    w.set_pin(&a, Some(TabPin::Row));
     w.act(Action::CreateGroup {
         tabs: vec![a.clone()],
         name: "G".into(),
@@ -105,10 +99,7 @@ fn unpinning_a_pinned_group_tab_that_has_no_pin_of_its_own_keeps_its_home_in_eve
         .expect("the pinned group is in the new window too");
     assert_eq!(w.state.tabs[&copy].pin, None);
     assert_eq!(w.state.tabs[&copy].pinned_url, home);
-    w.act(Action::SetPin {
-        tab: copy.clone(),
-        pin: None,
-    });
+    w.set_pin(&copy, None);
     for tab in [&a, &copy] {
         assert_eq!(w.state.tabs[tab].pinned_url, home, "{tab}");
         assert!(
@@ -117,10 +108,7 @@ fn unpinning_a_pinned_group_tab_that_has_no_pin_of_its_own_keeps_its_home_in_eve
         );
     }
     go(&mut w, &a, "https://a.com/notes");
-    w.act(Action::SetPin {
-        tab: a.clone(),
-        pin: None,
-    });
+    w.set_pin(&a, None);
     w.act(Action::ReturnToPinnedUrl { tab: a.clone() });
     assert_eq!(w.state.tabs[&a].url, "https://a.com/");
     check_invariants(&w.state);

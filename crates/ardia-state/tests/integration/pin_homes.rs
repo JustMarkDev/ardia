@@ -49,18 +49,12 @@ fn unpinning_a_tab_clears_its_home_and_pinning_sets_it() {
     let win = w.open();
     let t = w.open_tab(&win, "https://c.com/");
     assert!(w.state.tabs[&t].pinned_url.is_none());
-    w.act(Action::SetPin {
-        tab: t.clone(),
-        pin: Some(TabPin::Row),
-    });
+    w.set_pin(&t, Some(TabPin::Row));
     assert_eq!(
         w.state.tabs[&t].pinned_url.as_deref(),
         Some("https://c.com/")
     );
-    w.act(Action::SetPin {
-        tab: t.clone(),
-        pin: None,
-    });
+    w.set_pin(&t, None);
     assert!(w.state.tabs[&t].pinned_url.is_none());
     check_invariants(&w.state);
 }
@@ -81,10 +75,7 @@ fn a_live_folder_tab_leaves_its_folder_once_pinned() {
     });
     assert!(w.state.tabs[&t].live_item.is_some());
     assert!(w.state.tabs[&t].pinned_url.is_none());
-    w.act(Action::SetPin {
-        tab: t.clone(),
-        pin: Some(TabPin::Row),
-    });
+    w.set_pin(&t, Some(TabPin::Row));
     assert!(w.state.tabs[&t].live_item.is_none());
     assert_eq!(
         w.state.tabs[&t].pinned_url.as_deref(),

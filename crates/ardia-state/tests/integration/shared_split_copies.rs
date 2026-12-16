@@ -1,7 +1,6 @@
 use crate::common::{World, check_invariants};
 use ardia_state::actions::Action;
 use ardia_state::model::{Orientation, TabPage};
-use ardia_state::settings::SettingsPatch;
 use ardia_state::{TabId, WindowId};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -21,10 +20,7 @@ fn shared() -> Shared {
     w.open_tab(&a, X);
     let b = w.open();
     w.open_tab(&b, Y);
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("shareTabsAcrossWindows", true),
-        from_sync: false,
-    });
+    w.set_setting("shareTabsAcrossWindows", true);
     Shared { w, a, b }
 }
 

@@ -1,14 +1,11 @@
 use crate::common::{World, check_invariants};
 use ardia_state::actions::Action;
 use ardia_state::ids::{TabId, WindowId};
-use ardia_state::settings::{AfterClosingTab, SettingsPatch};
+use ardia_state::settings::AfterClosingTab;
 
 fn world(after: AfterClosingTab) -> (World, WindowId, TabId) {
     let mut w = World::new();
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("afterClosingTab", after),
-        from_sync: false,
-    });
+    w.set_setting("afterClosingTab", after);
     let win = w.open();
     let blank = w.order(&win)[0].clone();
     (w, win, blank)

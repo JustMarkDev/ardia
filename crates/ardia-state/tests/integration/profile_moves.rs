@@ -10,14 +10,7 @@ fn a_tab_moved_to_another_profile_keeps_its_page_and_lands_in_that_profile() {
     let win = w.open();
     let tab = w.open_tab(&win, "https://a.test/");
     let home = w.default_profile();
-    let work = w
-        .act(Action::CreateProfile {
-            name: "Work".into(),
-            color: None,
-            icon: None,
-        })
-        .profile
-        .expect("a profile");
+    let work = w.create_profile("Work");
     w.act(Action::MoveTabsToProfile {
         tabs: vec![tab.clone()],
         profile: work.clone(),
@@ -58,13 +51,7 @@ fn moving_into_the_same_profile_changes_nothing() {
 }
 
 fn work_profile(w: &mut World) -> ardia_state::ProfileId {
-    w.act(Action::CreateProfile {
-        name: "Work".into(),
-        color: None,
-        icon: None,
-    })
-    .profile
-    .expect("a profile")
+    w.create_profile("Work")
 }
 
 #[test]
@@ -279,10 +266,7 @@ fn dropping_a_tab_on_an_unvisited_profile_brings_back_its_parked_pins() {
         profile: work.clone(),
     });
     let pinned = w.open_tab(&first, "https://pinned.work/");
-    w.act(Action::SetPin {
-        tab: pinned,
-        pin: Some(ardia_state::model::TabPin::Row),
-    });
+    w.set_pin(&pinned, Some(ardia_state::model::TabPin::Row));
     w.act(Action::SwitchProfile {
         window: first.clone(),
         profile: personal,
@@ -428,14 +412,8 @@ fn an_end_drop_into_another_profiles_pinned_rows_lands_after_its_rows() {
         work,
         ids,
     } = spaces();
-    w.act(Action::SetPin {
-        tab: ids["x"].clone(),
-        pin: Some(ardia_state::model::TabPin::Row),
-    });
-    w.act(Action::SetPin {
-        tab: ids["y"].clone(),
-        pin: Some(ardia_state::model::TabPin::Row),
-    });
+    w.set_pin(&ids["x"], Some(ardia_state::model::TabPin::Row));
+    w.set_pin(&ids["y"], Some(ardia_state::model::TabPin::Row));
     w.act(Action::DropTabsInProfile {
         tabs: vec![ids["c"].clone()],
         profile: work.clone(),
@@ -501,10 +479,7 @@ fn a_shared_top_app_dropped_in_another_profile_takes_that_profiles_copy() {
     let home = w.default_profile();
     let first_mail = w.open_tab(&win, "https://mail.test/");
     w.open_tab(&win, "https://a.test/");
-    w.act(Action::SetPin {
-        tab: first_mail,
-        pin: Some(ardia_state::model::TabPin::TILE),
-    });
+    w.set_pin(&first_mail, Some(ardia_state::model::TabPin::TILE));
     w.act(Action::SwitchProfile {
         window: win.clone(),
         profile: work.clone(),
@@ -540,10 +515,7 @@ fn a_shared_top_app_dropped_in_another_profiles_rows_turns_its_copy_into_a_row()
     let home = w.default_profile();
     let first_mail = w.open_tab(&win, "https://mail.test/");
     w.open_tab(&win, "https://a.test/");
-    w.act(Action::SetPin {
-        tab: first_mail,
-        pin: Some(ardia_state::model::TabPin::TILE),
-    });
+    w.set_pin(&first_mail, Some(ardia_state::model::TabPin::TILE));
     w.act(Action::SwitchProfile {
         window: win.clone(),
         profile: work.clone(),
@@ -655,14 +627,7 @@ fn repeats_in_a_saved_profile_order_keep_the_first_position() {
     let mut w = World::new();
     w.open();
     let home = w.default_profile();
-    let work = w
-        .act(Action::CreateProfile {
-            name: "Work".into(),
-            color: None,
-            icon: None,
-        })
-        .profile
-        .expect("a profile");
+    let work = w.create_profile("Work");
     let mut w = hydrated_with_order(
         &w,
         serde_json::json!([work.as_str(), home.as_str(), work.as_str()]),

@@ -119,10 +119,7 @@ fn a_blank_tab_put_in_a_group_is_kept() {
 #[test]
 fn a_pinned_blank_tab_is_kept() {
     let (mut w, _, page, blank) = page_then_blank();
-    w.act(Action::SetPin {
-        tab: blank.clone(),
-        pin: Some(TabPin::Row),
-    });
+    w.set_pin(&blank, Some(TabPin::Row));
     assert!(!cancel(&mut w, &blank, &page));
     assert!(w.state.tab(blank.as_str()).is_some());
 }
@@ -130,14 +127,7 @@ fn a_pinned_blank_tab_is_kept() {
 #[test]
 fn a_previous_tab_that_moved_to_another_profile_is_not_gone_back_to() {
     let (mut w, window, page, blank) = page_then_blank();
-    let other = w
-        .act(Action::CreateProfile {
-            name: "Work".into(),
-            color: None,
-            icon: None,
-        })
-        .profile
-        .expect("a profile");
+    let other = w.create_profile("Work");
     w.act(Action::MoveTabsToProfile {
         tabs: vec![page.clone()],
         profile: other,
@@ -168,10 +158,7 @@ fn cancelling_back_to_a_top_app_opens_no_replacement_tab() {
         tab: top_app.clone(),
         input: "https://top-app.test/".into(),
     });
-    w.act(Action::SetPin {
-        tab: top_app.clone(),
-        pin: Some(TabPin::TILE),
-    });
+    w.set_pin(&top_app, Some(TabPin::TILE));
     assert_eq!(profile_tabs(&w, &window), vec![top_app.clone()]);
     let blank = blank_tab(&mut w, &window);
     assert!(cancel(&mut w, &blank, &top_app));

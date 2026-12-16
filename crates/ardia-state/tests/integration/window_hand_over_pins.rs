@@ -1,48 +1,7 @@
-use crate::common::{World, check_invariants};
-use ardia_state::actions::{Action, NewTab, Outcome};
+use crate::common::{World, check_invariants, counted};
+use ardia_state::actions::Action;
 use ardia_state::model::TabPin;
-use ardia_state::settings::SettingsPatch;
 use ardia_state::{ProfileId, TabId, WindowId};
-
-fn counted(outcome: &Outcome, field: &str) -> u64 {
-    outcome
-        .counts
-        .iter()
-        .filter(|(name, _)| *name == field)
-        .map(|(_, n)| n)
-        .sum()
-}
-
-fn share(w: &mut World, on: bool) {
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("shareTabsAcrossWindows", on),
-        from_sync: false,
-    });
-}
-
-fn profile(w: &mut World, name: &str) -> ProfileId {
-    w.act(Action::CreateProfile {
-        name: name.into(),
-        color: None,
-        icon: None,
-    })
-    .profile
-    .expect("a profile")
-}
-
-fn tab_in(w: &mut World, window: &WindowId, profile: &ProfileId, url: &str) -> TabId {
-    w.act(Action::NewTab {
-        window: window.clone(),
-        tab: NewTab {
-            url: Some(url.into()),
-            profile: Some(profile.clone()),
-            background: true,
-            ..NewTab::default()
-        },
-    })
-    .tab
-    .expect("a tab")
-}
 
 fn listed(w: &World, window: &WindowId, profile: &ProfileId) -> Vec<TabId> {
     w.state.windows[window]
@@ -58,7 +17,7 @@ fn two_windows(w: &mut World) -> (WindowId, WindowId) {
     w.open_tab(&a, "https://a1.com/");
     let b = w.open();
     w.open_tab(&b, "https://b1.com/");
-    share(w, true);
+    w.set_setting("shareTabsAcrossWindows", true);
     (a, b)
 }
 
@@ -66,10 +25,10 @@ fn two_windows(w: &mut World) -> (WindowId, WindowId) {
 fn a_profile_handed_to_the_open_window_keeps_its_pinned_tabs_and_pinned_folders() {
     let mut w = World::new();
     let (a, b) = two_windows(&mut w);
-    let work = profile(&mut w, "Work");
-    let pin = tab_in(&mut w, &b, &work, "https://pin.com/");
-    let in_folder = tab_in(&mut w, &b, &work, "https://folder.com/");
-    let loose = tab_in(&mut w, &b, &work, "https://loose.com/");
+    let work = w.create_profile("Work");
+    let pin = w.tab_in(&b, &work, "https://pin.com/");
+    let in_folder = w.tab_in(&b, &work, "https://folder.com/");
+    let loose = w.tab_in(&b, &work, "https://loose.com/");
     w.act(Action::PinTabs {
         tabs: vec![pin.clone()],
         pin: Some(TabPin::TILE),
@@ -123,11 +82,11 @@ fn a_profile_handed_to_the_open_window_keeps_its_pinned_tabs_and_pinned_folders(
     );
     assert_eq!(listed(&w, &a, &work).len(), 3);
     assert_eq!(
-        counted(&closed, "window_close_pins_kept"),
+        counted(&closed.counts, "window_close_pins_kept"),
         2,
         "counted: the pinned tab and the folder's tab"
     );
-    assert_eq!(counted(&closed, "window_close_pin_ids_renewed"), 0);
+    assert_eq!(counted(&closed.counts, "window_close_pin_ids_renewed"), 0);
     check_invariants(&w.state);
 }
 
@@ -135,8 +94,8 @@ fn a_profile_handed_to_the_open_window_keeps_its_pinned_tabs_and_pinned_folders(
 fn a_profile_neither_handed_over_nor_shown_elsewhere_still_parks_its_pins() {
     let mut w = World::new();
     let (a, b) = two_windows(&mut w);
-    let work = profile(&mut w, "Work");
-    let pin = tab_in(&mut w, &b, &work, "https://pin.com/");
+    let work = w.create_profile("Work");
+    let pin = w.tab_in(&b, &work, "https://pin.com/");
     w.act(Action::PinTabs {
         tabs: vec![pin.clone()],
         pin: Some(TabPin::TILE),
@@ -152,7 +111,7 @@ fn a_profile_neither_handed_over_nor_shown_elsewhere_still_parks_its_pins() {
         [pin.as_str()],
         "Work's pin is parked"
     );
-    assert_eq!(counted(&closed, "window_close_pins_kept"), 0);
+    assert_eq!(counted(&closed.counts, "window_close_pins_kept"), 0);
     check_invariants(&w.state);
 }
 
@@ -160,10 +119,10 @@ fn a_profile_neither_handed_over_nor_shown_elsewhere_still_parks_its_pins() {
 fn with_sharing_off_the_closing_window_parks_its_pins_and_hands_nothing_on() {
     let mut w = World::new();
     let (a, b) = two_windows(&mut w);
-    share(&mut w, false);
-    let work = profile(&mut w, "Work");
-    let pin = tab_in(&mut w, &b, &work, "https://pin.com/");
-    tab_in(&mut w, &b, &work, "https://loose.com/");
+    w.set_setting("shareTabsAcrossWindows", false);
+    let work = w.create_profile("Work");
+    let pin = w.tab_in(&b, &work, "https://pin.com/");
+    w.tab_in(&b, &work, "https://loose.com/");
     w.act(Action::PinTabs {
         tabs: vec![pin],
         pin: Some(TabPin::TILE),
@@ -171,6 +130,6 @@ fn with_sharing_off_the_closing_window_parks_its_pins_and_hands_nothing_on() {
     let closed = w.act(Action::CloseWindow { window: b.clone() });
     assert!(listed(&w, &a, &work).is_empty());
     assert!(w.state.persisted.parked_pins.contains_key(&work));
-    assert_eq!(counted(&closed, "window_close_pins_kept"), 0);
+    assert_eq!(counted(&closed.counts, "window_close_pins_kept"), 0);
     check_invariants(&w.state);
 }

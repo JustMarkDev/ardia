@@ -4,22 +4,15 @@ use ardia_state::actions::Action;
 use ardia_state::ids::{TabId, WindowId};
 use ardia_state::model::{PageKind, TabPin};
 use ardia_state::persistence::session::{LoadOptions, SESSION, SessionSource};
-use ardia_state::settings::{OnLaunch, SettingsPatch};
+use ardia_state::settings::OnLaunch;
 use ardia_state::splits::SplitSide;
 use ardia_state::state::BrowserState;
 use ardia_state::store::load_state;
 use serde_json::json;
 
-fn set(world: &mut World, key: &str, value: impl serde::Serialize) {
-    world.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set(key, value),
-        from_sync: false,
-    });
-}
-
 fn keep_unloaded(world: &mut World) {
-    set(world, "restoreSession", true);
-    set(world, "restoreTabsUnloaded", true);
+    world.set_setting("restoreSession", true);
+    world.set_setting("restoreTabsUnloaded", true);
 }
 
 fn restart(world: &World) -> World {
@@ -142,7 +135,7 @@ fn closing_the_empty_tab_goes_back_to_where_you_left_off() {
     keep_unloaded(&mut world);
     for new_tab_opens in ["page", "commandBar"] {
         let mut world = restart(&world);
-        set(&mut world, "newTabOpens", new_tab_opens);
+        world.set_setting("newTabOpens", new_tab_opens);
         let card = world.active(&window);
         let leaves_empty = world.state.leaves_empty_window(&card);
         world.act(Action::CloseTabs {
@@ -169,7 +162,7 @@ fn closing_the_empty_tab_goes_back_to_where_you_left_off() {
 fn the_empty_tab_follows_new_tab_opens_the_command_bar() {
     let (mut world, window, _) = browsing();
     keep_unloaded(&mut world);
-    set(&mut world, "newTabOpens", "commandBar");
+    world.set_setting("newTabOpens", "commandBar");
     let launched = restart(&world);
     let card = launched.active(&window);
     let listed = &launched.state.tabs[&card];
@@ -230,8 +223,8 @@ fn keep_windows_and_tabs_still_shows_the_last_tab() {
 #[test]
 fn start_fresh_wins_over_keep_tabs_unloaded() {
     let (mut world, _, tabs) = browsing();
-    set(&mut world, "restoreTabsUnloaded", true);
-    set(&mut world, "restoreSession", false);
+    world.set_setting("restoreTabsUnloaded", true);
+    world.set_setting("restoreSession", false);
     let launched = restart(&world);
     assert_eq!(launched.state.settings.on_launch(), OnLaunch::StartFresh);
     assert!(

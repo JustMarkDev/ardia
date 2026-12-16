@@ -744,10 +744,7 @@ fn a_private_window_follows_the_normal_window_rule_for_its_last_tab() {
     for bar in [true, false] {
         let mut w = World::new();
         if bar {
-            w.act(Action::UpdateSettings {
-                patch: SettingsPatch::new().set("newTabOpens", "commandBar"),
-                from_sync: false,
-            });
+            w.set_setting("newTabOpens", "commandBar");
         }
         let win = w
             .act(Action::OpenWindow {

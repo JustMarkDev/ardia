@@ -1,15 +1,6 @@
-use crate::common::World;
+use crate::common::{World, counted};
 use ardia_state::actions::Action;
-use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
-
-fn counted(counts: &[(&'static str, u64)], field: &str) -> u64 {
-    counts
-        .iter()
-        .filter(|(name, _)| *name == field)
-        .map(|(_, n)| n)
-        .sum()
-}
 
 #[test]
 fn clearing_counts_only_the_clear_that_closes_the_selected_tab() {
@@ -40,24 +31,14 @@ fn closing_a_window_counts_the_tabs_its_heir_keeps() {
         let a = w.open();
         w.open_tab(&a, "https://one.com/");
         w.open_tab(&a, "https://two.com/");
-        let work = w
-            .act(Action::CreateProfile {
-                name: "Work".into(),
-                color: None,
-                icon: None,
-            })
-            .profile
-            .expect("a profile");
+        let work = w.create_profile("Work");
         w.act(Action::OpenWindow {
             kind: WindowKind::Main,
             profile: Some(work),
             url: None,
             frame: None,
         });
-        w.act(Action::UpdateSettings {
-            patch: SettingsPatch::new().set("shareTabsAcrossWindows", share),
-            from_sync: false,
-        });
+        w.set_setting("shareTabsAcrossWindows", share);
         let closed = w.act(Action::CloseWindow { window: a.clone() });
         assert_eq!(
             counted(&closed.counts, "window_close_tabs_kept"),

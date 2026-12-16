@@ -1,18 +1,7 @@
 use crate::common::{World, check_invariants};
-use ardia_state::actions::{Action, NewTab};
-use ardia_state::settings::SettingsPatch;
+use ardia_state::actions::Action;
 use ardia_state::windows::WindowKind;
 use ardia_state::{GroupId, ProfileId, TabId, WindowId};
-
-fn profile(w: &mut World, name: &str) -> ProfileId {
-    w.act(Action::CreateProfile {
-        name: name.into(),
-        color: None,
-        icon: None,
-    })
-    .profile
-    .expect("a profile")
-}
 
 fn window_for(w: &mut World, profile: &ProfileId) -> WindowId {
     w.act(Action::OpenWindow {
@@ -23,20 +12,6 @@ fn window_for(w: &mut World, profile: &ProfileId) -> WindowId {
     })
     .window
     .expect("a window")
-}
-
-fn tab_in(w: &mut World, window: &WindowId, profile: &ProfileId, url: &str) -> TabId {
-    w.act(Action::NewTab {
-        window: window.clone(),
-        tab: NewTab {
-            url: Some(url.into()),
-            profile: Some(profile.clone()),
-            background: true,
-            ..NewTab::default()
-        },
-    })
-    .tab
-    .expect("a tab")
 }
 
 fn folder(w: &mut World, tabs: &[&TabId], name: &str) -> GroupId {
@@ -60,7 +35,7 @@ fn work_window_with_a_blank_tab() -> (World, WindowId, WindowId, ProfileId, TabI
     let mut w = World::new();
     let kept = w.open();
     w.open_tab(&kept, "https://a1.com/");
-    let work = profile(&mut w, "Work");
+    let work = w.create_profile("Work");
     let closing = window_for(&mut w, &work);
     let blank = w
         .order(&closing)
@@ -78,10 +53,7 @@ fn share_and_close(
     blank: TabId,
     page: TabId,
 ) -> Closed {
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("shareTabsAcrossWindows", true),
-        from_sync: false,
-    });
+    w.set_setting("shareTabsAcrossWindows", true);
     w.act(Action::CloseWindow { window: closing });
     Closed {
         w,
@@ -94,7 +66,7 @@ fn share_and_close(
 #[test]
 fn a_folder_with_a_blank_tab_moves_with_its_page_when_its_window_closes() {
     let (mut w, kept, closing, work, blank) = work_window_with_a_blank_tab();
-    let page = tab_in(&mut w, &closing, &work, "https://work.com/");
+    let page = w.tab_in(&closing, &work, "https://work.com/");
     let group = folder(&mut w, &[&blank, &page], "Work");
 
     let c = share_and_close(w, kept, closing, blank, page);
@@ -116,7 +88,7 @@ fn a_folder_with_a_blank_tab_moves_with_its_page_when_its_window_closes() {
 #[test]
 fn a_parent_folder_holding_only_a_blank_tab_moves_with_its_nested_folder() {
     let (mut w, kept, closing, work, blank) = work_window_with_a_blank_tab();
-    let page = tab_in(&mut w, &closing, &work, "https://work.com/");
+    let page = w.tab_in(&closing, &work, "https://work.com/");
     let outer = folder(&mut w, &[&blank], "Outer");
     let inner = folder(&mut w, &[&page], "Inner");
     w.act(Action::MoveGroup {

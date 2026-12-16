@@ -536,6 +536,26 @@ mod tests {
     use crate::persistence::documents::load_pin_backups;
     use crate::persistence::session::{LoadOptions, SessionData};
 
+    fn unpin_first(
+        initial: &BrowserState,
+        ids: &IdGen,
+        win: &crate::ids::WindowId,
+        profile: &ProfileId,
+        now: Millis,
+    ) -> BrowserState {
+        let pin = initial.windows[win]
+            .tab_ids
+            .iter()
+            .find(|t| initial.tabs[*t].profile_id == *profile && initial.tabs[*t].is_pinned())
+            .unwrap()
+            .clone();
+        let unpin = Action::SetPin {
+            tab: pin,
+            pin: None,
+        };
+        initial.reduce(unpin, now, ids).unwrap().0
+    }
+
     fn base_state() -> (
         BrowserState,
         IdGen,
@@ -638,24 +658,7 @@ mod tests {
         let now = 1_795_000_001_000;
         let mut guard = PinGuard::new(Arc::new(initial.clone()));
 
-        let pin_a = initial.windows[&win]
-            .tab_ids
-            .iter()
-            .find(|t| {
-                initial.tabs[*t].profile_id == default_profile && initial.tabs[*t].is_pinned()
-            })
-            .unwrap()
-            .clone();
-        let (after_a, _) = initial
-            .reduce(
-                Action::SetPin {
-                    tab: pin_a,
-                    pin: None,
-                },
-                now,
-                &ids,
-            )
-            .unwrap();
+        let after_a = unpin_first(&initial, &ids, &win, &default_profile, now);
         let after_a = Arc::new(after_a);
         assert_eq!(
             guard.prepare(&dir, &after_a, now).unwrap(),
@@ -754,24 +757,7 @@ mod tests {
         let (initial, ids, win, default_profile, _work) = base_state();
         let now = 1_795_000_003_000;
         let mut guard = PinGuard::new(Arc::new(initial.clone()));
-        let pin_a = initial.windows[&win]
-            .tab_ids
-            .iter()
-            .find(|t| {
-                initial.tabs[*t].profile_id == default_profile && initial.tabs[*t].is_pinned()
-            })
-            .unwrap()
-            .clone();
-        let (after_a, _) = initial
-            .reduce(
-                Action::SetPin {
-                    tab: pin_a,
-                    pin: None,
-                },
-                now,
-                &ids,
-            )
-            .unwrap();
+        let after_a = unpin_first(&initial, &ids, &win, &default_profile, now);
         assert_eq!(
             guard.prepare(&dir, &Arc::new(after_a), now).unwrap(),
             PinBackupOutcome::BackedUp {
@@ -794,24 +780,7 @@ mod tests {
         let (initial, ids, win, default_profile, _work) = base_state();
         let now = 1_795_000_004_000;
         let mut guard = PinGuard::new(Arc::new(initial.clone()));
-        let pin_a = initial.windows[&win]
-            .tab_ids
-            .iter()
-            .find(|t| {
-                initial.tabs[*t].profile_id == default_profile && initial.tabs[*t].is_pinned()
-            })
-            .unwrap()
-            .clone();
-        let (after_a, _) = initial
-            .reduce(
-                Action::SetPin {
-                    tab: pin_a,
-                    pin: None,
-                },
-                now,
-                &ids,
-            )
-            .unwrap();
+        let after_a = unpin_first(&initial, &ids, &win, &default_profile, now);
         let result = guard.prepare_with_limit(&dir, &Arc::new(after_a), now, 32);
         assert!(matches!(
             result,
@@ -982,24 +951,7 @@ mod tests {
         }
         let (initial, ids, win, default_profile, _work) = base_state();
         let mut guard = PinGuard::new(Arc::new(initial.clone()));
-        let pin_a = initial.windows[&win]
-            .tab_ids
-            .iter()
-            .find(|t| {
-                initial.tabs[*t].profile_id == default_profile && initial.tabs[*t].is_pinned()
-            })
-            .unwrap()
-            .clone();
-        let (after_a, _) = initial
-            .reduce(
-                Action::SetPin {
-                    tab: pin_a,
-                    pin: None,
-                },
-                now,
-                &ids,
-            )
-            .unwrap();
+        let after_a = unpin_first(&initial, &ids, &win, &default_profile, now);
         assert_eq!(
             guard.prepare(&dir, &Arc::new(after_a), now).unwrap(),
             PinBackupOutcome::BackedUp {
@@ -1031,24 +983,7 @@ mod tests {
         let (initial, ids, win, default_profile, _work) = base_state();
         let now = 1_795_000_008_000;
         let mut guard = PinGuard::new(Arc::new(initial.clone()));
-        let pin_a = initial.windows[&win]
-            .tab_ids
-            .iter()
-            .find(|t| {
-                initial.tabs[*t].profile_id == default_profile && initial.tabs[*t].is_pinned()
-            })
-            .unwrap()
-            .clone();
-        let (after_a, _) = initial
-            .reduce(
-                Action::SetPin {
-                    tab: pin_a,
-                    pin: None,
-                },
-                now,
-                &ids,
-            )
-            .unwrap();
+        let after_a = unpin_first(&initial, &ids, &win, &default_profile, now);
         assert_eq!(
             guard.prepare(&dir, &Arc::new(after_a), now).unwrap(),
             PinBackupOutcome::BackedUp {
@@ -1072,24 +1007,7 @@ mod tests {
         let (initial, ids, win, default_profile, _work) = base_state();
         let now = 1_795_000_009_000;
         let mut guard = PinGuard::new(Arc::new(initial.clone()));
-        let pin_a = initial.windows[&win]
-            .tab_ids
-            .iter()
-            .find(|t| {
-                initial.tabs[*t].profile_id == default_profile && initial.tabs[*t].is_pinned()
-            })
-            .unwrap()
-            .clone();
-        let (after_a, _) = initial
-            .reduce(
-                Action::SetPin {
-                    tab: pin_a,
-                    pin: None,
-                },
-                now,
-                &ids,
-            )
-            .unwrap();
+        let after_a = unpin_first(&initial, &ids, &win, &default_profile, now);
         assert_eq!(
             guard.prepare(&dir, &Arc::new(after_a), now).unwrap(),
             PinBackupOutcome::BackedUp {
@@ -1119,24 +1037,7 @@ mod tests {
             let (initial, ids, win, default_profile, _work) = base_state();
             let now = 1_795_000_010_000 + (i as i64) * 1000;
             let mut guard = PinGuard::new(Arc::new(initial.clone()));
-            let pin_a = initial.windows[&win]
-                .tab_ids
-                .iter()
-                .find(|t| {
-                    initial.tabs[*t].profile_id == default_profile && initial.tabs[*t].is_pinned()
-                })
-                .unwrap()
-                .clone();
-            let (after_a, _) = initial
-                .reduce(
-                    Action::SetPin {
-                        tab: pin_a,
-                        pin: None,
-                    },
-                    now,
-                    &ids,
-                )
-                .unwrap();
+            let after_a = unpin_first(&initial, &ids, &win, &default_profile, now);
             assert_eq!(
                 guard.prepare(&dir, &Arc::new(after_a), now).unwrap(),
                 PinBackupOutcome::BackedUp {

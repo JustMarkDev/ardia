@@ -195,10 +195,7 @@ fn profiles_sharing_top_apps_copy_tiles_to_each_other() {
         profile: work_profile,
     });
     let news = w.open_tab(&work, "https://news.example/");
-    w.act(Action::SetPin {
-        tab: news,
-        pin: Some(TabPin::TILE),
-    });
+    w.set_pin(&news, Some(TabPin::TILE));
     assert_eq!(
         profile_tiles(&w.state, &home, &ProfileId::default_profile()),
         ["https://mail.example/", "https://news.example/"],
@@ -220,20 +217,14 @@ fn sync_writes_leave_joined_circles_alone_and_mirrors_are_counted() {
     let mirrored = ardia_state::telemetry_hooks::held_top_apps_sharing();
     let news = w.open_tab(&home, "https://news.example/");
     ardia_state::sync_writes::from_sync(|| {
-        w.act(Action::SetPin {
-            tab: news,
-            pin: Some(TabPin::TILE),
-        });
+        w.set_pin(&news, Some(TabPin::TILE));
     });
     assert!(
         profile_tiles(&w.state, &work, &work_profile).is_empty(),
         "a tile synced into one profile is not copied again"
     );
     let mail = w.open_tab(&home, "https://mail.example/");
-    w.act(Action::SetPin {
-        tab: mail,
-        pin: Some(TabPin::TILE),
-    });
+    w.set_pin(&mail, Some(TabPin::TILE));
     assert!(
         profile_tiles(&w.state, &work, &work_profile).contains(&"https://mail.example/".to_owned()),
         "a tile pinned here still reaches the other profile"
@@ -320,10 +311,7 @@ fn pinned_group_edits_with_missing_tiles(missing: usize) {
         .map(|n| {
             let page = if n == 4 && missing == 1 { 0 } else { n };
             let tab = w.open_tab(&main, &format!("https://shared-{page}.example/"));
-            w.act(Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::TILE),
-            });
+            w.set_pin(&tab, Some(TabPin::TILE));
             tab
         })
         .collect();
@@ -448,10 +436,7 @@ fn pinned_group_edits_with_missing_tiles(missing: usize) {
         Arc::make_mut(&mut w.state.tabs).shift_remove(&id);
     }
     let remove = tab_with_key(&w.state, &main, &expected[8].0);
-    w.act(Action::SetPin {
-        tab: remove,
-        pin: None,
-    });
+    w.set_pin(&remove, None);
     assert_eq!(tile_layout(&w.state, &main, &personal), expected[..8]);
     assert_eq!(tile_layout(&w.state, &other, &personal), expected[..8]);
     for profile in &shared {
@@ -630,10 +615,7 @@ fn unpinning_a_row_removes_only_its_stale_tile_replica() {
     let main = w.open();
     let other = w.open();
     let mail = w.open_tab(&main, "https://mail.example/");
-    w.act(Action::SetPin {
-        tab: mail.clone(),
-        pin: Some(TabPin::Row),
-    });
+    w.set_pin(&mail, Some(TabPin::Row));
     pin_tile(&mut w, &main, "https://docs.example/");
     w.act(Action::ActivateTab { tab: mail.clone() });
     w.act(Action::FocusWindow {
@@ -648,10 +630,7 @@ fn unpinning_a_row_removes_only_its_stale_tile_replica() {
     Arc::make_mut(Arc::make_mut(&mut w.state.tabs).get_mut(&stale).unwrap()).pin =
         Some(TabPin::TILE);
 
-    w.act(Action::SetPin {
-        tab: mail.clone(),
-        pin: None,
-    });
+    w.set_pin(&mail, None);
 
     let profile = ProfileId::default_profile();
     assert_eq!(w.state.windows[&main].active_tab_ids[&profile], mail);
@@ -677,10 +656,7 @@ fn converting_a_row_to_a_tile_keeps_its_metadata_over_stale_tile_copies() {
     let main = w.open();
     let other = w.open();
     let row = w.open_tab(&main, "https://mail.example/");
-    w.act(Action::SetPin {
-        tab: row.clone(),
-        pin: Some(TabPin::Row),
-    });
+    w.set_pin(&row, Some(TabPin::Row));
     let copies: Vec<_> = [&main, &other]
         .iter()
         .map(|window| {
@@ -697,10 +673,7 @@ fn converting_a_row_to_a_tile_keeps_its_metadata_over_stale_tile_copies() {
     let stale = Arc::make_mut(tabs.get_mut(&copies[1]).unwrap());
     stale.pin = Some(TabPin::TILE);
     stale.custom_title = Some("Older tile name".into());
-    w.act(Action::SetPin {
-        tab: row,
-        pin: Some(TabPin::TILE),
-    });
+    w.set_pin(&row, Some(TabPin::TILE));
     for copy in copies {
         assert_eq!(
             w.state.tabs[&copy].custom_title.as_deref(),
@@ -738,12 +711,7 @@ fn repairing_a_window_does_not_recreate_another_profiles_synced_unpin() {
             .clone()
     };
     let work_pin = find(&w.state, &work);
-    ardia_state::sync_writes::from_sync(|| {
-        w.act(Action::SetPin {
-            tab: work_pin,
-            pin: None,
-        })
-    });
+    ardia_state::sync_writes::from_sync(|| w.set_pin(&work_pin, None));
     assert!(profile_tiles(&w.state, &main, &work).is_empty());
     let missing = find(&w.state, &personal);
     Arc::make_mut(Arc::make_mut(&mut w.state.windows).get_mut(&main).unwrap())

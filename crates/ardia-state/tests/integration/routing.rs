@@ -4,7 +4,6 @@ use ardia_state::air_traffic::{AirTrafficConfig, LinkSource, OpenAs, RoutedBy};
 use ardia_state::ids::ProfileId;
 use ardia_state::persistence::DataDir;
 use ardia_state::persistence::session::LoadOptions;
-use ardia_state::settings::SettingsPatch;
 use ardia_state::store::BrowserStore;
 use ardia_state::windows::WindowKind;
 use serde_json::json;
@@ -62,10 +61,7 @@ fn links_without_a_rule_go_to_the_last_active_profile() {
         window: win,
         profile: work.clone(),
     });
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("openLinksInLittleArdia", false),
-        from_sync: false,
-    });
+    w.set_setting("openLinksInLittleArdia", false);
     let decision = w.state.route_link("https://news.ycombinator.com/", &mail());
     assert_eq!(decision.profile_id, work);
     assert_eq!(decision.open, OpenAs::Tab);

@@ -16,14 +16,8 @@ fn holding_a_tab_on_a_tile_makes_an_unnamed_folder_of_both() {
     let tile = w.open_tab(&win, "a.com");
     let other = w.open_tab(&win, "b.com");
     let row = w.open_tab(&win, "c.com");
-    w.act(Action::SetPin {
-        tab: tile.clone(),
-        pin: Some(TabPin::TILE),
-    });
-    w.act(Action::SetPin {
-        tab: other.clone(),
-        pin: Some(TabPin::TILE),
-    });
+    w.set_pin(&tile, Some(TabPin::TILE));
+    w.set_pin(&other, Some(TabPin::TILE));
     w.act(Action::AddToTileFolder {
         tabs: vec![row.clone()],
         onto: tile.clone(),
@@ -65,10 +59,7 @@ fn dropping_onto_a_folder_joins_it_and_rows_cannot_hold_folders() {
     let tile = w.open_tab(&win, "a.com");
     let first = w.open_tab(&win, "b.com");
     let second = w.open_tab(&win, "c.com");
-    w.act(Action::SetPin {
-        tab: tile.clone(),
-        pin: Some(TabPin::TILE),
-    });
+    w.set_pin(&tile, Some(TabPin::TILE));
     w.act(Action::AddToTileFolder {
         tabs: vec![first.clone()],
         onto: tile.clone(),

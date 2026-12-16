@@ -1,13 +1,5 @@
 use crate::common::World;
 use ardia_state::actions::Action;
-use ardia_state::settings::SettingsPatch;
-
-fn set(world: &mut World, key: &str, value: impl serde::Serialize) {
-    world.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set(key, value),
-        from_sync: false,
-    });
-}
 
 #[test]
 fn empty_cards_hide_only_when_new_tab_opens_the_command_bar() {
@@ -22,13 +14,13 @@ fn empty_cards_hide_only_when_new_tab_opens_the_command_bar() {
             w.state.hidden_empty_card(&tab),
         )
     };
-    set(&mut world, "newTabOpens", "page");
-    set(&mut world, "minimalismMode", false);
+    world.set_setting("newTabOpens", "page");
+    world.set_setting("minimalismMode", false);
     assert_eq!(shown(&world), (true, false));
-    set(&mut world, "newTabOpens", "commandBar");
+    world.set_setting("newTabOpens", "commandBar");
     assert_eq!(shown(&world), (true, true));
-    set(&mut world, "newTabOpens", "page");
-    set(&mut world, "minimalismMode", true);
+    world.set_setting("newTabOpens", "page");
+    world.set_setting("minimalismMode", true);
     assert_eq!(shown(&world), (true, true));
     let tab = world.state.tab(page.as_str()).expect("the page").clone();
     assert!(!world.state.hidden_empty_card(&tab));
@@ -38,8 +30,8 @@ fn empty_cards_hide_only_when_new_tab_opens_the_command_bar() {
 fn closing_never_lands_on_a_hidden_empty_card_and_numbers_skip_it() {
     let mut world = World::new();
     let window = world.open();
-    set(&mut world, "newTabOpens", "commandBar");
-    set(&mut world, "afterClosingTab", "tabBelow");
+    world.set_setting("newTabOpens", "commandBar");
+    world.set_setting("afterClosingTab", "tabBelow");
     let first = world.open_tab(&window, "https://a.test/");
     let card = world.open_tab(&window, "");
     let last = world.open_tab(&window, "https://c.test/");

@@ -1297,12 +1297,7 @@ fn tabs_at_the_default_page_zoom_follow_it_and_zoomed_sites_keep_theirs() {
     };
     assert_eq!(closed_zooms(&w), [1.0, 1.5]);
     let zoom_of = |w: &World, tab: &TabId| w.state.tab(tab.as_str()).unwrap().zoom;
-    let set_default = |w: &mut World, zoom: f64| {
-        w.act(Action::UpdateSettings {
-            patch: SettingsPatch::new().set("defaultPageZoom", zoom),
-            from_sync: false,
-        })
-    };
+    let set_default = |w: &mut World, zoom: f64| w.set_setting("defaultPageZoom", zoom);
     let changed = set_default(&mut w, 1.25);
     assert!(changed.changes.persists_session());
     assert_eq!(zoom_of(&w, &plain), 1.25);
@@ -1336,10 +1331,7 @@ fn a_pin_parked_at_the_old_default_page_zoom_comes_back_at_the_new_one() {
     let plain = w.open_tab(&win, "plain-pin.com");
     let zoomed = w.open_tab(&win, "zoomed-pin.com");
     for tab in [&plain, &zoomed] {
-        w.act(Action::SetPin {
-            tab: tab.clone(),
-            pin: Some(TabPin::TILE),
-        });
+        w.set_pin(tab, Some(TabPin::TILE));
     }
     w.act(Action::SetZoom {
         tab: zoomed,
@@ -1357,10 +1349,7 @@ fn a_pin_parked_at_the_old_default_page_zoom_comes_back_at_the_new_one() {
         zooms
     };
     assert_eq!(parked_zooms(&w), [1.0, 1.5]);
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("defaultPageZoom", 1.25),
-        from_sync: false,
-    });
+    w.set_setting("defaultPageZoom", 1.25);
     assert_eq!(parked_zooms(&w), [1.25, 1.5]);
     check_invariants(&w.state);
 }

@@ -149,10 +149,7 @@ fn a_split_on_screen_inside_the_folder_counts_as_one_tab_on_screen() {
 fn split_with_a_top_app() -> (Folder, TabId) {
     let mut f = pinned_folder();
     let tile = f.w.open_tab(&f.win, "https://tile.example/");
-    f.w.act(Action::SetPin {
-        tab: tile.clone(),
-        pin: Some(ardia_state::model::TabPin::TILE),
-    });
+    f.w.set_pin(&tile, Some(ardia_state::model::TabPin::TILE));
     let member = f.members[0].clone();
     f.w.act(Action::SplitTabs {
         tabs: vec![member.clone(), tile.clone()],
@@ -212,10 +209,7 @@ fn a_minus_hidden_on_a_folded_group_unloads_the_tab_on_screen_when_nothing_else_
 fn the_last_press_in_a_window_holding_only_the_folder_wakes_no_member() {
     for after in ["previouslyActive", "tabAbove", "tabBelow"] {
         let mut f = pinned_folder();
-        f.w.act(Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("afterClosingTab", after),
-            from_sync: false,
-        });
+        f.w.set_setting("afterClosingTab", after);
         let on_screen = f.members[0].clone();
         f.activate(&on_screen);
         let others: Vec<TabId> =

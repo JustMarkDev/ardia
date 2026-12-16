@@ -71,10 +71,7 @@ fn cli_control_defaults_on_and_an_explicit_off_survives_reload() {
     let mut w = World::new();
     w.open();
     assert!(w.state.settings.cli_control);
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("cliControl", false),
-        from_sync: false,
-    });
+    w.set_setting("cliControl", false);
     let back = reloaded(&w.state, w.now);
     assert!(!back.settings.cli_control);
     assert!(back.settings_meta.chosen_here("cliControl"));
@@ -84,18 +81,12 @@ fn cli_control_defaults_on_and_an_explicit_off_survives_reload() {
 fn a_persons_choice_stamps_chosen_at_and_an_app_write_stays_inferred() {
     let mut w = World::new();
     w.open();
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("cliControl", true),
-        from_sync: false,
-    });
+    w.set_setting("cliControl", true);
     let chosen_at = w.now;
     let meta = w.state.settings_meta.clone();
     assert!(meta.chosen_here("cliControl"));
     assert_eq!(meta.chosen_at.get("cliControl"), Some(&(chosen_at as f64)));
-    let again = w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("cliControl", true),
-        from_sync: false,
-    });
+    let again = w.set_setting("cliControl", true);
     assert!(
         again.changes.is_empty(),
         "choosing it again changes nothing"
@@ -113,10 +104,7 @@ fn a_persons_choice_stamps_chosen_at_and_an_app_write_stays_inferred() {
     assert!(meta.inferred.iter().any(|k| k == "cliControl"));
     assert!(!meta.chosen_here("cliControl"));
     assert_eq!(meta.chosen_at.get("cliControl"), Some(&(chosen_at as f64)));
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("cliControl", false),
-        from_sync: false,
-    });
+    w.set_setting("cliControl", false);
     let meta = w.state.settings_meta.clone();
     assert!(meta.chosen_here("cliControl"));
     assert_eq!(meta.chosen_at.get("cliControl"), Some(&(w.now as f64)));
@@ -131,10 +119,7 @@ fn a_persons_choice_stamps_chosen_at_and_an_app_write_stays_inferred() {
 fn chosen_at_saves_and_reads_back_and_drops_what_is_not_a_number() {
     let mut w = World::new();
     w.open();
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("tabLayout", "top"),
-        from_sync: false,
-    });
+    w.set_setting("tabLayout", "top");
     let saved = w.state.to_session_value();
     assert_eq!(
         saved["settingsMeta"]["chosenAt"]["tabLayout"],

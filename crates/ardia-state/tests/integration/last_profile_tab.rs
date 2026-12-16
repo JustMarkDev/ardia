@@ -4,16 +4,6 @@ use ardia_state::ids::{ProfileId, TabId, WindowId};
 use ardia_state::model::TabPin;
 use ardia_state::windows::WindowKind;
 
-fn profile(w: &mut World, name: &str) -> ProfileId {
-    w.act(Action::CreateProfile {
-        name: name.into(),
-        color: None,
-        icon: None,
-    })
-    .profile
-    .expect("a profile")
-}
-
 fn switch(w: &mut World, window: &WindowId, to: &ProfileId) {
     w.act(Action::SwitchProfile {
         window: window.clone(),
@@ -46,7 +36,7 @@ fn closing_a_profiles_last_tab_keeps_the_window_and_the_other_profiles_tabs() {
         .map(|url| w.open_tab(&win, url))
         .collect();
     let personal_active = w.active(&win);
-    let work = profile(&mut w, "Work");
+    let work = w.create_profile("Work");
     switch(&mut w, &win, &work);
     w.open_tab(&win, "https://video.test/");
     let work_tabs = shown_tabs(&w, &win);
@@ -86,8 +76,8 @@ fn the_window_shows_the_profile_used_last_among_those_left() {
     let mut w = World::new();
     let win = w.open();
     w.open_tab(&win, "https://personal.test/");
-    let school = profile(&mut w, "School");
-    let work = profile(&mut w, "Work");
+    let school = w.create_profile("School");
+    let work = w.create_profile("Work");
     switch(&mut w, &win, &school);
     let school_tab = w.open_tab(&win, "https://school.test/");
     switch(&mut w, &win, &work);
@@ -126,7 +116,7 @@ fn reopen_closed_tab_undoes_the_close_that_switched_the_profile() {
     let older = w.open_tab(&win, "https://older-personal.test/");
     w.open_tab(&win, "https://personal.test/");
     w.close(&[&older]);
-    let work = profile(&mut w, "Work");
+    let work = w.create_profile("Work");
     switch(&mut w, &win, &work);
     w.open_tab(&win, "https://video.test/");
     let work_tabs = shown_tabs(&w, &win);
@@ -159,8 +149,8 @@ fn a_tab_opened_in_the_background_does_not_make_its_profile_the_next_one_shown()
     let win = w.open();
     let personal = w.default_profile();
     w.open_tab(&win, "https://personal.test/");
-    let school = profile(&mut w, "School");
-    let work = profile(&mut w, "Work");
+    let school = w.create_profile("School");
+    let work = w.create_profile("Work");
     switch(&mut w, &win, &school);
     let school_tab = w.open_tab(&win, "https://school.test/");
     switch(&mut w, &win, &work);
@@ -207,7 +197,7 @@ fn reopen_after_a_blank_card_switched_the_profile_brings_back_the_page_closed_be
     let mut w = World::new();
     let win = w.open();
     let personal = w.default_profile();
-    let work = profile(&mut w, "Work");
+    let work = w.create_profile("Work");
     switch(&mut w, &win, &work);
     w.open_tab(&win, "https://work.test/");
     switch(&mut w, &win, &personal);
@@ -234,8 +224,8 @@ fn a_background_tab_into_a_profile_this_window_never_showed_does_not_outrank_one
     let win = w.open();
     let personal = w.default_profile();
     let personal_tab = w.open_tab(&win, "https://personal.test/");
-    let school = profile(&mut w, "School");
-    let work = profile(&mut w, "Work");
+    let school = w.create_profile("School");
+    let work = w.create_profile("Work");
     switch(&mut w, &win, &work);
     w.open_tab(&win, "https://work.test/");
     w.act(Action::NewTab {
@@ -265,7 +255,7 @@ fn closing_the_last_open_pages_of_two_profiles_together_closes_the_window_withou
     let personal = w.default_profile();
     let pin = sleeping_pin(&mut w, &win, "https://pin.test/");
     let personal_page = w.open_tab(&win, "https://personal.test/");
-    let work = profile(&mut w, "Work");
+    let work = w.create_profile("Work");
     switch(&mut w, &win, &work);
     w.open_tab(&win, "https://work.test/");
     let mut closing = shown_tabs(&w, &win);
@@ -291,7 +281,7 @@ fn two_profiles_with_only_sleeping_pins_left_close_the_window_instead_of_trading
     let other = w.open();
     w.open_tab(&other, "https://keep.test/");
     let personal_pin = sleeping_pin(&mut w, &win, "https://personal-pin.test/");
-    let work = profile(&mut w, "Work");
+    let work = w.create_profile("Work");
     switch(&mut w, &win, &work);
     let work_pin = sleeping_pin(&mut w, &win, "https://work-pin.test/");
     let blanks: Vec<TabId> = shown_tabs(&w, &win)
@@ -314,7 +304,7 @@ fn reopening_the_closed_window_keeps_undo_for_the_profile_it_left() {
     let win = w.open();
     let personal = w.default_profile();
     w.open_tab(&win, "https://personal.test/");
-    let work = profile(&mut w, "Work");
+    let work = w.create_profile("Work");
     switch(&mut w, &win, &work);
     w.open_tab(&win, "https://video.test/");
     let work_tabs = shown_tabs(&w, &win);
@@ -348,7 +338,7 @@ fn clear_recently_closed_clears_what_reopen_and_history_offer_after_a_switch() {
     let mut w = World::new();
     let win = w.open();
     w.open_tab(&win, "https://personal.test/");
-    let work = profile(&mut w, "Work");
+    let work = w.create_profile("Work");
     switch(&mut w, &win, &work);
     w.open_tab(&win, "https://video.test/");
     let work_tabs = shown_tabs(&w, &win);
@@ -380,7 +370,7 @@ fn undo_for_the_profile_a_window_left_stays_with_that_window() {
     let first = w.open();
     let personal = w.default_profile();
     w.open_tab(&first, "https://personal.test/");
-    let work = profile(&mut w, "Work");
+    let work = w.create_profile("Work");
     switch(&mut w, &first, &work);
     w.open_tab(&first, "https://video.test/");
     close_profile(&mut w, &first);
@@ -417,8 +407,8 @@ fn two_closes_in_a_row_undo_one_profile_at_a_time() {
     let win = w.open();
     let personal = w.default_profile();
     w.open_tab(&win, "https://personal.test/");
-    let school = profile(&mut w, "School");
-    let work = profile(&mut w, "Work");
+    let school = w.create_profile("School");
+    let work = w.create_profile("Work");
     switch(&mut w, &win, &school);
     w.open_tab(&win, "https://school.test/");
     switch(&mut w, &win, &work);
@@ -448,8 +438,8 @@ fn a_session_saved_before_profiles_left_at_still_skips_a_background_only_profile
     let win = w.open();
     let personal = w.default_profile();
     let personal_tab = w.open_tab(&win, "https://personal.test/");
-    let school = profile(&mut w, "School");
-    let work = profile(&mut w, "Work");
+    let school = w.create_profile("School");
+    let work = w.create_profile("Work");
     switch(&mut w, &win, &work);
     w.open_tab(&win, "https://work.test/");
     w.act(Action::NewTab {
@@ -494,7 +484,7 @@ fn a_running_top_app_in_another_profile_keeps_the_window_open() {
         }
     }
     assert!(w.state.tabs[&app].page.has_page());
-    let work = profile(&mut w, "Work");
+    let work = w.create_profile("Work");
     switch(&mut w, &win, &work);
     w.open_tab(&win, "https://work.test/");
 
@@ -510,7 +500,7 @@ fn a_closed_group_of_the_profile_left_is_offered_and_cleared_together() {
     let mut w = World::new();
     let win = w.open();
     w.open_tab(&win, "https://personal.test/");
-    let work = profile(&mut w, "Work");
+    let work = w.create_profile("Work");
     switch(&mut w, &win, &work);
     let one = w.open_tab(&win, "https://one.test/");
     let two = w.open_tab(&win, "https://two.test/");
@@ -568,8 +558,8 @@ fn reopening_a_closed_pin_of_a_stacked_profile_keeps_the_rest_of_the_stack() {
     let mut w = World::new();
     let win = w.open();
     let first = w.default_profile();
-    let second = profile(&mut w, "Second");
-    let third = profile(&mut w, "Third");
+    let second = w.create_profile("Second");
+    let third = w.create_profile("Third");
     switch(&mut w, &win, &third);
     w.open_tab(&win, "https://third.test/");
     switch(&mut w, &win, &second);
@@ -619,7 +609,7 @@ fn reopening_a_closed_pin_of_a_stacked_profile_keeps_the_rest_of_the_stack() {
 fn cmd_w_closes_a_window_whose_profiles_hold_only_running_top_apps() {
     let mut w = World::new();
     let win = w.open();
-    let work = profile(&mut w, "Work");
+    let work = w.create_profile("Work");
     for (index, profile) in [None, Some(work)].into_iter().enumerate() {
         if let Some(profile) = profile {
             switch(&mut w, &win, &profile);
@@ -660,8 +650,8 @@ fn a_pin_mirrored_from_another_window_does_not_rank_its_profile_first_in_an_old_
     let mut w = World::new();
     let win = w.open();
     let personal = w.default_profile();
-    let school = profile(&mut w, "School");
-    let work = profile(&mut w, "Work");
+    let school = w.create_profile("School");
+    let work = w.create_profile("Work");
     switch(&mut w, &win, &school);
     w.open_tab(&win, "https://school.test/");
     switch(&mut w, &win, &personal);

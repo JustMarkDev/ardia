@@ -4,7 +4,6 @@ use crate::common;
 use crate::common::{World, check_invariants};
 use ardia_state::actions::{Action, PageUpdate, same_address};
 use ardia_state::model::{TabPage, TabPin};
-use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
 use ardia_state::{TabId, WindowId};
 
@@ -34,19 +33,13 @@ fn move_to(w: &mut World, id: &TabId, url: &str) {
 }
 
 fn reopen_setting(w: &mut World, on: bool) {
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("pinnedTabsReopenAtPinnedUrl", on),
-        from_sync: false,
-    });
+    w.set_setting("pinnedTabsReopenAtPinnedUrl", on);
 }
 
 fn pinned_at(w: &mut World, home: &str, now: &str) -> (WindowId, TabId) {
     let win = window_at(w, "https://a.com/");
     let p = w.open_tab(&win, home);
-    w.act(Action::SetPin {
-        tab: p.clone(),
-        pin: Some(TabPin::TILE),
-    });
+    w.set_pin(&p, Some(TabPin::TILE));
     w.act(Action::ActivateTab { tab: p.clone() });
     assert_eq!(w.state.tabs[&p].pinned_url.as_deref(), Some(home));
     if now != home {
@@ -171,10 +164,7 @@ fn two_pins(w: &mut World) -> (WindowId, TabId) {
     let p = w.open_tab(&win, HOME);
     let other = w.open_tab(&win, "https://mail.example.com/");
     for t in [&p, &other] {
-        w.act(Action::SetPin {
-            tab: t.clone(),
-            pin: Some(TabPin::TILE),
-        });
+        w.set_pin(t, Some(TabPin::TILE));
     }
     w.act(Action::ActivateTab { tab: p.clone() });
     move_to(w, &p, AWAY);
@@ -385,10 +375,7 @@ fn popping_out_a_shared_top_app_keeps_the_tile_and_page_independent() {
     let current = "https://app.example.com/settings";
     let (first, live) = pinned_at(&mut w, HOME, current);
     w.act(Action::ToggleReopenAtPinnedUrl { tab: live.clone() });
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("shareTabsAcrossWindows", true),
-        from_sync: false,
-    });
+    w.set_setting("shareTabsAcrossWindows", true);
     let win = w.open();
     let mirror = copy_in(&w, &win, HOME).unwrap();
     w.act(Action::ActivateTab {
@@ -424,14 +411,8 @@ fn a_shared_list_copy_keeps_the_tabs_own_reopen_choice() {
     let mut w = World::new();
     let (_, p) = pinned_at(&mut w, HOME, AWAY);
     w.act(Action::ToggleReopenAtPinnedUrl { tab: p.clone() });
-    w.act(Action::SetPin {
-        tab: p.clone(),
-        pin: None,
-    });
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("shareTabsAcrossWindows", true),
-        from_sync: false,
-    });
+    w.set_pin(&p, None);
+    w.set_setting("shareTabsAcrossWindows", true);
     let second = w.open();
     let copy = w
         .order(&second)
@@ -508,10 +489,7 @@ fn parking_a_pin_sent_home_takes_the_home_title_from_history_ignoring_a_trailing
     let home = "https://app.example.com/docs/#/home";
     let win = window_at(&mut w, "https://a.com/");
     let p = w.open_tab(&win, home);
-    w.act(Action::SetPin {
-        tab: p.clone(),
-        pin: Some(TabPin::TILE),
-    });
+    w.set_pin(&p, Some(TabPin::TILE));
     let profile = w.state.windows[&win].profile_id.clone();
     w.act(Action::RecordVisit {
         profile,

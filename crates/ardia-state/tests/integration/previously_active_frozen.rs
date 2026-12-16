@@ -3,16 +3,13 @@ use std::sync::Arc;
 use crate::common::World;
 use ardia_state::actions::Action;
 use ardia_state::model::PageKind;
-use ardia_state::settings::{AfterClosingTab, SettingsPatch};
+use ardia_state::settings::AfterClosingTab;
 
 #[test]
 fn previously_active_skips_a_frozen_tab_like_an_asleep_one() {
     let mut w = World::new();
     let win = w.open();
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("afterClosingTab", AfterClosingTab::PreviouslyActive),
-        from_sync: false,
-    });
+    w.set_setting("afterClosingTab", AfterClosingTab::PreviouslyActive);
     let a = w.open_tab(&win, "https://a.test/");
     let b = w.open_tab(&win, "https://b.test/");
     let c = w.open_tab(&win, "https://c.test/");

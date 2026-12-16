@@ -17,10 +17,7 @@ fn seeded(tabs: usize) -> (World, Vec<ardia_state::TabId>) {
         });
     }
     for tab in ids.iter().rev().take(8) {
-        w.act(Action::SetPin {
-            tab: tab.clone(),
-            pin: Some(TabPin::Row),
-        });
+        w.set_pin(tab, Some(TabPin::Row));
     }
     (w, ids)
 }

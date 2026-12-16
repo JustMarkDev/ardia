@@ -358,14 +358,8 @@ fn reopening_a_child_never_moves_its_moved_surviving_parent() {
         let u1 = w.open_tab(&win, "u1.com");
         let u2 = w.open_tab(&win, "u2.com");
         if pinned {
-            w.act(Action::SetPin {
-                tab: u1.clone(),
-                pin: Some(ardia_state::model::TabPin::Row),
-            });
-            w.act(Action::SetPin {
-                tab: u2.clone(),
-                pin: Some(ardia_state::model::TabPin::Row),
-            });
+            w.set_pin(&u1, Some(ardia_state::model::TabPin::Row));
+            w.set_pin(&u2, Some(ardia_state::model::TabPin::Row));
         }
         let parent = w
             .act(Action::GroupTabs {
@@ -536,11 +530,7 @@ fn reopening_a_child_in_another_window_stays_inside_moved_surviving_parent() {
         moved: vec![u1, d],
     });
     w.act(Action::CloseWindow { window: win1 });
-    w.act(Action::UpdateSettings {
-        patch: ardia_state::settings::SettingsPatch::new()
-            .set("newTabPosition", serde_json::json!("top")),
-        from_sync: false,
-    });
+    w.set_setting("newTabPosition", serde_json::json!("top"));
 
     w.act(Action::ReopenClosed {
         window: Some(win2.clone()),

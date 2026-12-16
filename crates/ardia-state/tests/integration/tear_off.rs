@@ -1,16 +1,8 @@
-use crate::common::{World, check_invariants};
+use crate::common::{World, check_invariants, counted};
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::model::{Frame, TabPin};
 use ardia_state::windows::WindowKind;
 use ardia_state::{TabId, WindowId};
-
-fn counted(counts: &[(&'static str, u64)], field: &str) -> u64 {
-    counts
-        .iter()
-        .filter(|(name, _)| *name == field)
-        .map(|(_, n)| n)
-        .sum()
-}
 
 fn window_with(w: &mut World, urls: &[&str]) -> (WindowId, Vec<TabId>) {
     let win = w.open();
@@ -174,10 +166,7 @@ fn tabs_from_two_windows_never_tear_off_together() {
 fn a_tab_torn_off_while_tabs_are_shared_is_shown_in_the_new_window() {
     let mut w = World::new();
     let (source, tabs) = window_with(&mut w, &["https://a.com/", "https://b.com/"]);
-    w.act(Action::UpdateSettings {
-        patch: ardia_state::settings::SettingsPatch::new().set("shareTabsAcrossWindows", true),
-        from_sync: false,
-    });
+    w.set_setting("shareTabsAcrossWindows", true);
     let made = w
         .act(Action::TearOffTabs {
             tabs: vec![tabs[1].clone()],

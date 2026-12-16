@@ -30,16 +30,6 @@ fn group(w: &mut World, tabs: &[&TabId], pinned: bool) -> GroupId {
     .expect("a group")
 }
 
-fn create_profile(w: &mut World, name: &str) -> ProfileId {
-    w.act(Action::CreateProfile {
-        name: name.into(),
-        color: None,
-        icon: None,
-    })
-    .profile
-    .expect("a profile")
-}
-
 fn saved(state: &BrowserState) -> Map<String, Value> {
     match state.to_session_value() {
         Value::Object(doc) => doc,
@@ -64,10 +54,7 @@ fn edit_tab(state: &mut BrowserState, tab: &TabId, edit: impl FnOnce(&mut ardia_
 #[test]
 fn an_unknown_or_incognito_default_profile_is_refused() {
     let mut w = World::new();
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("defaultProfileId", "ghost"),
-        from_sync: false,
-    });
+    w.set_setting("defaultProfileId", "ghost");
     w.act(Action::UpdateSettings {
         patch: SettingsPatch::new().set("defaultProfileId", "incognito:w@default"),
         from_sync: true,
@@ -79,11 +66,8 @@ fn an_unknown_or_incognito_default_profile_is_refused() {
         ProfileId::default_profile()
     );
     check_invariants(&w.state);
-    let work = create_profile(&mut w, "Work");
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("defaultProfileId", work.as_str()),
-        from_sync: false,
-    });
+    let work = w.create_profile("Work");
+    w.set_setting("defaultProfileId", work.as_str());
     assert_eq!(w.state.settings.default_profile_id, work.as_str());
 }
 
@@ -134,7 +118,7 @@ fn an_overflowing_split_resize_keeps_the_split_across_a_reload() {
 fn a_profile_row_saved_under_another_key_or_as_incognito_is_dropped() {
     let mut w = World::new();
     w.open();
-    let work = create_profile(&mut w, "Work");
+    let work = w.create_profile("Work");
     let mut doc = saved(&w.state);
     let profiles = doc
         .get_mut("profiles")
@@ -174,7 +158,7 @@ fn a_saved_incognito_tab_in_a_main_window_is_discarded() {
 fn a_saved_group_drops_pinned_and_foreign_profile_tabs() {
     let mut w = World::new();
     let win = w.open();
-    let work = create_profile(&mut w, "Work");
+    let work = w.create_profile("Work");
     let a = w.open_tab(&win, "a.com");
     let b = w.open_tab(&win, "b.com");
     let c = w.open_tab(&win, "c.com");
@@ -242,10 +226,7 @@ fn undo_clear_restores_a_child_group_saved_before_its_parent() {
     let mut w = World::new();
     let win = w.open();
     let keep = w.open_tab(&win, "keep.com");
-    w.act(Action::SetPin {
-        tab: keep.clone(),
-        pin: Some(TabPin::TILE),
-    });
+    w.set_pin(&keep, Some(TabPin::TILE));
     let a = w.open_tab(&win, "a.com");
     let b = w.open_tab(&win, "b.com");
     let c = w.open_tab(&win, "c.com");
@@ -280,7 +261,7 @@ fn windows_without_tabs_refuse_tabs_and_peeks() {
     let win = w.open();
     let tab = w.open_tab(&win, "a.com");
     w.open_tab(&win, "b.com");
-    let work = create_profile(&mut w, "Work");
+    let work = w.create_profile("Work");
     let settings = open_kind(&mut w, WindowKind::Settings);
     assert!(
         w.try_act(Action::NewTab {
@@ -389,10 +370,7 @@ fn dropping_a_tab_from_another_window_into_a_group_keeps_its_pin() {
     let there = w.open();
     w.open_tab(&there, "keep.com");
     let row = w.open_tab(&there, "row.com");
-    w.act(Action::SetPin {
-        tab: row.clone(),
-        pin: Some(TabPin::Row),
-    });
+    w.set_pin(&row, Some(TabPin::Row));
     w.act(Action::DropIntoGroup {
         group: g.clone(),
         tabs: vec![row.clone()],

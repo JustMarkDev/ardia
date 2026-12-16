@@ -1,15 +1,11 @@
 use crate::common::{World, check_invariants};
 use ardia_state::actions::{Action, GroupPatch};
 use ardia_state::model::{Orientation, TabPin};
-use ardia_state::settings::SettingsPatch;
 use ardia_state::splits::SplitSide;
 use ardia_state::{GroupId, TabId, WindowId};
 
 fn cmd_click_groups(w: &mut World) {
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("cmdClickCreatesTabGroup", true),
-        from_sync: false,
-    });
+    w.set_setting("cmdClickCreatesTabGroup", true);
 }
 
 #[test]
@@ -57,10 +53,7 @@ fn a_pinned_opener_gathers_its_background_links_into_one_group() {
     let mut w = World::new();
     let window = w.open();
     let pinned = w.open_tab(&window, "https://mail.example");
-    w.act(Action::SetPin {
-        tab: pinned.clone(),
-        pin: Some(TabPin::Row),
-    });
+    w.set_pin(&pinned, Some(TabPin::Row));
     let ignored = w.open_child(&window, &pinned, "https://a.example", true);
     assert!(w.state.group_of(ignored.as_str()).is_none());
     cmd_click_groups(&mut w);

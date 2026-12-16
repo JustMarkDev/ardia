@@ -2,7 +2,7 @@ use crate::common::{World, check_invariants};
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::ids::{TabId, WindowId};
 use ardia_state::model::{Orientation, PageKind, TabPin};
-use ardia_state::settings::{AfterClosingTab, SettingsPatch};
+use ardia_state::settings::AfterClosingTab;
 use std::sync::Arc;
 
 struct Setup {
@@ -15,15 +15,9 @@ struct Setup {
 fn top_app_in_front() -> Setup {
     let mut w = World::new();
     let window = w.open();
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("afterClosingTab", AfterClosingTab::PreviouslyActive),
-        from_sync: false,
-    });
+    w.set_setting("afterClosingTab", AfterClosingTab::PreviouslyActive);
     let top_app = w.open_tab(&window, "https://top-app.test/");
-    w.act(Action::SetPin {
-        tab: top_app.clone(),
-        pin: Some(TabPin::TILE),
-    });
+    w.set_pin(&top_app, Some(TabPin::TILE));
     let regular = w.open_tab(&window, "https://regular.test/");
     w.act(Action::ActivateTab {
         tab: top_app.clone(),
@@ -169,10 +163,7 @@ fn other_closing_rules_ignore_the_top_app_behind_a_new_tab() {
             regular,
             ..
         } = top_app_in_front();
-        w.act(Action::UpdateSettings {
-            patch: SettingsPatch::new().set("afterClosingTab", after),
-            from_sync: false,
-        });
+        w.set_setting("afterClosingTab", after);
         let opened = new_tab(&mut w, &window, None);
         w.close(&[&opened]);
         assert_eq!(w.active(&window), regular, "{after:?}");
@@ -207,15 +198,9 @@ fn closing_a_new_tab_beside_a_top_app_and_a_blank_tab_goes_back_to_it() {
         let mut w = World::new();
         let window = w.open();
         let initial = w.order(&window)[0].clone();
-        w.act(Action::UpdateSettings {
-            patch: SettingsPatch::new().set("afterClosingTab", AfterClosingTab::PreviouslyActive),
-            from_sync: false,
-        });
+        w.set_setting("afterClosingTab", AfterClosingTab::PreviouslyActive);
         let top_app = w.open_tab(&window, "https://top-app.test/");
-        w.act(Action::SetPin {
-            tab: top_app.clone(),
-            pin: Some(TabPin::TILE),
-        });
+        w.set_pin(&top_app, Some(TabPin::TILE));
         w.close(&[&initial]);
         activate(&mut w, &top_app);
         let opened = new_tab(&mut w, &window, url);
@@ -238,10 +223,7 @@ fn closing_a_top_app_split_through_its_other_pane_forgets_the_way_back() {
         regular,
     } = top_app_in_front();
     let row = w.open_tab(&window, "https://row.test/");
-    w.act(Action::SetPin {
-        tab: row.clone(),
-        pin: Some(TabPin::Row),
-    });
+    w.set_pin(&row, Some(TabPin::Row));
     w.act(Action::SplitTabs {
         tabs: vec![top_app.clone(), row.clone()],
         orientation: Orientation::Horizontal,
@@ -292,10 +274,7 @@ fn a_top_app_pinned_in_another_window_does_not_block_the_way_back() {
     let opened = new_tab(&mut w, &window, Some("https://opened.test/"));
     let other = w.open();
     let elsewhere = w.open_tab(&other, "https://elsewhere.test/");
-    w.act(Action::SetPin {
-        tab: elsewhere,
-        pin: Some(TabPin::TILE),
-    });
+    w.set_pin(&elsewhere, Some(TabPin::TILE));
     activate(&mut w, &opened);
     w.close(&[&opened]);
     assert_eq!(w.active(&window), top_app);

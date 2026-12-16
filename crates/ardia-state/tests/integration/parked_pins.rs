@@ -52,13 +52,6 @@ fn ids(tabs: &[&TabId]) -> Vec<TabId> {
     tabs.iter().map(|t| (*t).clone()).collect()
 }
 
-fn create_profile(w: &mut World, name: &str) -> ProfileId {
-    let (name, color, icon) = (name.into(), None, None);
-    w.act(Action::CreateProfile { name, color, icon })
-        .profile
-        .expect("profile")
-}
-
 fn ptab_json(profile: &ProfileId, (id, host, pin, group): ParkTab<'_>) -> Value {
     let full = url(host);
     json!({
@@ -146,7 +139,7 @@ impl Harness {
 
     fn work(switch: bool) -> Self {
         let mut w = World::new();
-        let (work, win) = (create_profile(&mut w, "Work"), w.open());
+        let (work, win) = (w.create_profile("Work"), w.open());
         let mut h = Self { w, win, work };
         if switch {
             h.switch_work();
@@ -1204,7 +1197,7 @@ fn adopt_parked_pins_preserves_held_split_order_in_rows_and_nested_folders() {
 #[test]
 fn new_tab_after_enforces_profile_and_section_with_cross_section_split() {
     let mut h = Harness::plain();
-    let other = create_profile(&mut h.w, "Other");
+    let other = h.w.create_profile("Other");
     h.patch_settings(SettingsPatch::new().set("newTabPosition", json!("top")));
     let main = h.work.clone();
     let [row_a, row_b, unpinned_x] = h.htabs(["row-a.ex", "row-b.ex", "unpinned-x.ex"]);

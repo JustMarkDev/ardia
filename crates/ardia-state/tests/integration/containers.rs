@@ -14,13 +14,7 @@ fn first_container(w: &World, profile: &ProfileId, name: &str) -> ContainerId {
 }
 
 fn create_work_profile(w: &mut World) -> ProfileId {
-    w.act(Action::CreateProfile {
-        name: "Side".into(),
-        color: None,
-        icon: None,
-    })
-    .profile
-    .expect("a profile")
+    w.create_profile("Side")
 }
 
 #[test]
@@ -295,10 +289,7 @@ fn a_container_tab_stays_on_chromium_even_when_webkit_is_the_only_engine() {
     let window = w.open();
     let home = w.default_profile();
     let work = first_container(&w, &home, "Work");
-    w.act(Action::UpdateSettings {
-        patch: ardia_state::settings::SettingsPatch::new().set("engineMode", "webkit"),
-        from_sync: false,
-    });
+    w.set_setting("engineMode", "webkit");
     let tab = w.open_tab(&window, "https://mail.example/");
     assert_eq!(tab_engine(&w.state, tab.as_str()), PageEngine::Webkit);
     w.act(Action::MoveTabToContainer {
@@ -321,10 +312,7 @@ fn a_pinned_container_tab_is_mirrored_into_another_window_with_its_container() {
         tab: tab.clone(),
         container: Some(banking.clone()),
     });
-    w.act(Action::SetPin {
-        tab: tab.clone(),
-        pin: Some(TabPin::TILE),
-    });
+    w.set_pin(&tab, Some(TabPin::TILE));
     let second = w.open();
     let copy = |w: &World| {
         w.state

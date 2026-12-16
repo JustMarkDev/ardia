@@ -5,10 +5,7 @@ use ardia_state::{GroupId, TabId, WindowId};
 use serde_json::{Value, json};
 
 fn pin(w: &mut World, tab: &TabId, pin: TabPin) {
-    w.act(Action::SetPin {
-        tab: tab.clone(),
-        pin: Some(pin),
-    });
+    w.set_pin(tab, Some(pin));
 }
 
 fn group(w: &mut World, tabs: &[&TabId], pinned: Option<bool>) -> GroupId {
@@ -158,10 +155,7 @@ fn pin_choices_forget_tabs_that_are_no_longer_pinned() {
         .pin_choices
         .insert("gone-profile".into(), json!({"x": "s4"}));
     w.state = next;
-    w.act(Action::SetPin {
-        tab: row.clone(),
-        pin: None,
-    });
+    w.set_pin(&row, None);
     let mine = &w.state.persisted.pin_choices[profile.as_str()];
     assert_eq!(mine.get(row.as_str()), None);
     assert_eq!(mine.get(format!("place:{}", row.as_str())), None);

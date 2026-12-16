@@ -2,14 +2,10 @@ use crate::common::World;
 use ardia_state::actions::{Action, PageUpdate};
 use ardia_state::engines::tab_engine;
 use ardia_state::model::PageEngine;
-use ardia_state::settings::SettingsPatch;
 use ardia_state::tabs::Tab;
 
 fn webkit_only(w: &mut World) {
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("engineMode", "webkit"),
-        from_sync: false,
-    });
+    w.set_setting("engineMode", "webkit");
 }
 
 fn page_moves_to(w: &mut World, tab: &ardia_state::TabId, url: &str) {
@@ -72,10 +68,7 @@ fn a_copy_of_a_chromium_page_keeps_the_address_its_source_asked_for() {
 #[test]
 fn the_engine_a_page_made_a_tab_in_lasts_only_as_long_as_that_page() {
     let mut w = World::new();
-    w.act(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("protectedVideoInWebKit", true),
-        from_sync: false,
-    });
+    w.set_setting("protectedVideoInWebKit", true);
     let win = w.open();
     let tab = w.open_tab(&win, "https://www.netflix.com/");
     w.act(Action::MarkPageMade {
