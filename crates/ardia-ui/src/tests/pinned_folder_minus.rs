@@ -1,5 +1,5 @@
 use ardia_state::{Action, GroupId, TabId};
-use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, TestAppContext};
 
 use super::support::{Browser, FRAME, SteppedClock};
 use crate::sidebar::motion_clock;
@@ -20,14 +20,7 @@ fn pinned_folder(cx: &mut TestAppContext) -> Folder {
         .iter()
         .map(|name| browser.new_tab(cx, &format!("https://{name}.example/")))
         .collect();
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: members.clone(),
-            name: "Browsers".into(),
-            pinned: true,
-        },
-    );
+    browser.group_tabs(cx, members.clone(), "Browsers", true);
     let group = browser
         .state()
         .group_of(members[0].as_str())
@@ -48,11 +41,8 @@ fn pinned_folder(cx: &mut TestAppContext) -> Folder {
 impl Folder {
     fn press_minus(&self, cx: &mut TestAppContext) {
         self.browser.settle_rows(cx);
-        let header = self
-            .browser
-            .bounds(cx, "group-header")
-            .expect("the folder header is on screen");
-        let mut visual = VisualTestContext::from_window(self.browser.handle.into(), cx);
+        let header = self.browser.drawn(cx, "group-header");
+        let mut visual = self.browser.visual(cx);
         visual.simulate_mouse_move(header.center(), None, Modifiers::none());
         visual.run_until_parked();
         let mut frames = 0;
@@ -73,26 +63,19 @@ impl Folder {
     }
 
     fn top_strip_on(&self, cx: &mut TestAppContext, tab: TabId) {
-        self.browser.act(
-            cx,
-            Action::SetTabLayout {
-                window: Some(self.browser.window.clone()),
-                layout: ardia_state::model::TabLayout::Top,
-            },
-        );
+        self.browser
+            .set_tab_layout(cx, ardia_state::model::TabLayout::Top);
         self.browser.act(cx, Action::ActivateTab { tab });
         self.browser.settle_strip(cx);
     }
 
     fn fold(&self, cx: &mut TestAppContext, collapsed: bool) {
-        self.browser.act(
+        self.browser.update_group(
             cx,
-            Action::UpdateGroup {
-                group: self.group.clone(),
-                patch: ardia_state::GroupPatch {
-                    collapsed: Some(collapsed),
-                    ..ardia_state::GroupPatch::default()
-                },
+            &self.group,
+            ardia_state::GroupPatch {
+                collapsed: Some(collapsed),
+                ..ardia_state::GroupPatch::default()
             },
         );
         self.browser.redraw(cx);
@@ -121,12 +104,7 @@ impl Folder {
 #[gpui::test]
 fn the_minus_unloads_and_folds_a_folder_whose_tabs_are_off_screen(cx: &mut TestAppContext) {
     let f = pinned_folder(cx);
-    f.browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: f.outside.clone(),
-        },
-    );
+    f.browser.activate_tab(cx, &f.outside);
     f.press_minus(cx);
     assert!(f.open_members().is_empty());
     assert!(f.collapsed());
@@ -140,18 +118,8 @@ fn the_minus_unloads_and_folds_a_folder_whose_tabs_are_off_screen(cx: &mut TestA
 fn the_minus_folds_to_the_tab_on_screen_then_unloads_it(cx: &mut TestAppContext) {
     let f = pinned_folder(cx);
     let on_screen = f.members[0].clone();
-    f.browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: on_screen.clone(),
-        },
-    );
-    f.browser.act(
-        cx,
-        Action::SleepTabs {
-            tabs: f.members[1..].to_vec(),
-        },
-    );
+    f.browser.activate_tab(cx, &on_screen);
+    f.browser.sleep_tabs(cx, f.members[1..].to_vec());
     f.press_minus(cx);
     assert!(f.collapsed(), "the first press folds the folder");
     assert_eq!(f.open_members(), vec![on_screen.clone()]);
@@ -216,10 +184,7 @@ fn a_reopened_top_strip_group_comes_to_rest_on_the_stepped_clock_before_its_minu
         !f.browser.strip_moving(),
         "stepping the clock brings the reopened group to rest"
     );
-    let aimed = f
-        .browser
-        .bounds(cx, "strip-group-close")
-        .expect("the reopened group shows its minus");
+    let aimed = f.browser.drawn(cx, "strip-group-close");
     motion_clock::advance(crate::sidebar::strip_motion::TOGGLE * 10);
     f.browser.redraw(cx);
     assert_eq!(

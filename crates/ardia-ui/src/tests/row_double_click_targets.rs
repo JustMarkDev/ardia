@@ -1,10 +1,10 @@
 use std::time::Duration;
 
+use ardia_state::TabId;
 use ardia_state::model::TabPin;
-use ardia_state::{Action, TabId};
 use gpui::{
     Bounds, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext,
-    VisualTestContext, point, px,
+    point, px,
 };
 
 use super::support::{Browser, CLICK_REACH, tab_row, tab_selector};
@@ -14,7 +14,7 @@ use crate::msg::RenameTarget;
 const RAPID_SECOND_CLICK: Duration = Duration::from_millis(240);
 
 fn press(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>, click_count: usize) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_event(MouseDownEvent {
         button: MouseButton::Left,
         position: at,
@@ -33,7 +33,7 @@ fn press(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>, click_co
 }
 
 fn hover(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -46,9 +46,7 @@ fn renaming(browser: &Browser, cx: &mut TestAppContext) -> Option<RenameTarget> 
 fn close_of(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> Bounds<Pixels> {
     let row = tab_row(browser, cx, tab);
     hover(browser, cx, row.center());
-    let close = browser
-        .bounds(cx, "row-close")
-        .expect("the hovered row shows its close button");
+    let close = browser.drawn(cx, "row-close");
     assert!(
         row.contains(&close.center()),
         "the close button sits on {tab:?}"
@@ -150,14 +148,7 @@ fn a_double_click_on_the_row_that_slid_under_the_pointer_renames_it(cx: &mut Tes
 #[gpui::test]
 fn closing_tabs_in_a_folder_quickly_never_renames_the_next_one(cx: &mut TestAppContext) {
     let (browser, made) = tabs(cx, 3);
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: made.clone(),
-            name: "Reading".into(),
-            pinned: false,
-        },
-    );
+    browser.group_tabs(cx, made.clone(), "Reading", false);
     let made = top_down(&browser, cx, &made);
     close_then_press_beside_it(&browser, cx, &made[0], &made[1]);
     assert_eq!(renaming(&browser, cx), None);
@@ -170,7 +161,7 @@ fn a_press_on_close_that_closes_nothing_never_arms_a_rename(cx: &mut TestAppCont
     let (browser, made) = tabs(cx, 2);
     let first = &made[0];
     let close = close_of(&browser, cx, first);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_event(MouseDownEvent {
         button: MouseButton::Left,
         position: close.center(),
@@ -205,23 +196,13 @@ fn a_click_on_the_next_pinned_tile_after_another_selects_it(cx: &mut TestAppCont
     let (browser, made) = tabs(cx, 3);
     let keep = made[2].clone();
     for tab in &made[..2] {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::TILE),
-            },
-        );
+        browser.set_pin(cx, tab, Some(TabPin::TILE));
     }
-    browser.act(cx, Action::ActivateTab { tab: keep });
+    browser.activate_tab(cx, &keep);
     browser.redraw(cx);
     browser.settle_rows(cx);
-    let first = browser
-        .bounds(cx, tab_selector("tile", &made[0]))
-        .expect("the first tile");
-    let second = browser
-        .bounds(cx, tab_selector("tile", &made[1]))
-        .expect("the second tile");
+    let first = browser.drawn(cx, tab_selector("tile", &made[0]));
+    let second = browser.drawn(cx, tab_selector("tile", &made[1]));
     press(&browser, cx, first.center(), 1);
     assert_eq!(browser.active(), made[0]);
     press(&browser, cx, second.center(), 2);
@@ -242,9 +223,7 @@ fn closing_a_tab_then_clicking_the_empty_sidebar_opens_no_tab(cx: &mut TestAppCo
     cx.executor().advance_clock(RAPID_SECOND_CLICK);
     browser.settle_rows(cx);
     let before = browser.tab_count();
-    let empty = browser
-        .bounds(cx, "sidebar-empty")
-        .expect("the empty sidebar area");
+    let empty = browser.drawn(cx, "sidebar-empty");
     press(
         &browser,
         cx,
@@ -262,9 +241,7 @@ fn closing_a_tab_then_clicking_the_empty_sidebar_opens_no_tab(cx: &mut TestAppCo
 fn a_double_click_on_the_empty_sidebar_still_opens_a_tab(cx: &mut TestAppContext) {
     let (browser, _) = tabs(cx, 1);
     let before = browser.tab_count();
-    let empty = browser
-        .bounds(cx, "sidebar-empty")
-        .expect("the empty sidebar area");
+    let empty = browser.drawn(cx, "sidebar-empty");
     let at = point(empty.center().x, empty.top() + px(4.));
     press(&browser, cx, at, 1);
     press(&browser, cx, at, 2);
@@ -291,12 +268,8 @@ fn a_click_on_the_next_bookmark_row_selects_it_and_only_its_own_double_click_ope
         .expect("a bookmark");
     }
     browser.new_tab(cx, "ardia://bookmarks");
-    let alpha = browser
-        .bounds(cx, "bookmark-row:Alpha")
-        .expect("the Alpha row");
-    let beta = browser
-        .bounds(cx, "bookmark-row:Beta")
-        .expect("the Beta row");
+    let alpha = browser.drawn(cx, "bookmark-row:Alpha");
+    let beta = browser.drawn(cx, "bookmark-row:Beta");
     press(&browser, cx, alpha.center(), 1);
     press(&browser, cx, beta.center(), 2);
     assert!(

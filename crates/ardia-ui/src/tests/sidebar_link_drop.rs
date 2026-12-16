@@ -1,18 +1,17 @@
+use ardia_state::TabId;
 use ardia_state::model::TabPin;
 use ardia_state::settings::SettingsPatch;
-use ardia_state::{Action, TabId};
-use gpui::{AppContext as _, InputEvent as _, Pixels, Point, TestAppContext, point, px};
+use gpui::{InputEvent as _, Pixels, Point, TestAppContext, point, px};
 
-use super::support::{Browser, peeking, tab_selector as selector};
+use super::support::{Browser, InWindow, peeking, tab_selector as selector};
 use crate::msg::Msg;
 
 const DROPPED: &str = "https://dropped.example/saved";
 
 fn file_drop(browser: &Browser, cx: &mut TestAppContext, event: gpui::FileDropEvent) {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(event.to_platform_input(), cx);
-    })
-    .expect("open");
+    });
     browser.redraw(cx);
 }
 
@@ -72,7 +71,7 @@ fn two_tabs_first_shown(cx: &mut TestAppContext) -> (Browser, TabId) {
     let browser = Browser::open(cx);
     let first = browser.active();
     browser.new_tab(cx, "https://other.test/");
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     browser.settle_rows(cx);
     (browser, first)
@@ -116,9 +115,7 @@ fn assert_saved_in_background(browser: &Browser, shown: &TabId, tabs_before: usi
 }
 
 fn empty_sidebar_point(browser: &Browser, cx: &mut TestAppContext) -> Point<Pixels> {
-    let empty = browser
-        .bounds(cx, "sidebar-empty")
-        .expect("the sidebar has empty space below its rows");
+    let empty = browser.drawn(cx, "sidebar-empty");
     assert!(
         empty.size.height > px(8.),
         "the empty area is tall enough to drop on"
@@ -127,13 +124,7 @@ fn empty_sidebar_point(browser: &Browser, cx: &mut TestAppContext) -> Point<Pixe
 }
 
 fn set_appearance(browser: &Browser, cx: &mut TestAppContext, appearance: &str) {
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("appearance", appearance),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("appearance", appearance));
     browser.redraw(cx);
 }
 
@@ -155,9 +146,7 @@ fn a_link_dropped_on_the_empty_sidebar_is_saved_in_the_background_at_the_end(
 fn a_link_dropped_on_a_tab_row_is_saved_in_the_background(cx: &mut TestAppContext) {
     let (browser, first) = two_tabs_first_shown(cx);
     let before = browser.tab_count();
-    let row = browser
-        .bounds(cx, selector("tab-row", &first))
-        .expect("the shown tab's row");
+    let row = browser.drawn(cx, selector("tab-row", &first));
     drop_link_at(&browser, cx, row.center());
     assert_saved_in_background(&browser, &first, before, false);
 }
@@ -168,19 +157,16 @@ fn a_link_dropped_on_the_new_tab_row_follows_the_new_tab_position_in_the_backgro
 ) {
     for (button, position) in [("bottom", "bottom"), ("top", "top")] {
         let (browser, first) = two_tabs_first_shown(cx);
-        browser.act(
+        browser.patch(
             cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new()
-                    .set("newTabPosition", position)
-                    .set("newTabButtonPosition", button),
-                from_sync: false,
-            },
+            SettingsPatch::new()
+                .set("newTabPosition", position)
+                .set("newTabButtonPosition", button),
         );
         browser.redraw(cx);
         browser.settle_rows(cx);
         let before = browser.tab_count();
-        let row = browser.bounds(cx, "new-tab-row").expect("the New Tab row");
+        let row = browser.drawn(cx, "new-tab-row");
         drop_link_at(&browser, cx, row.center());
         assert_saved_in_background(&browser, &first, before, position == "bottom");
         if position == "top" {
@@ -203,24 +189,16 @@ fn a_link_dropped_on_the_new_tab_row_follows_the_new_tab_position_in_the_backgro
 fn a_link_dropped_on_the_floating_sidebar_is_saved_in_the_background(cx: &mut TestAppContext) {
     let (browser, first) = two_tabs_first_shown(cx);
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::EdgeHover(false), window, cx);
-            view.handle(Msg::EdgeHover(true), window, cx);
-            view.peek.snap(1.0);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::EdgeHover(false), window, cx);
+        view.handle(Msg::EdgeHover(true), window, cx);
+        view.peek.snap(1.0);
+    });
     browser.redraw(cx);
     assert!(peeking(&browser), "the floating sidebar is out");
-    let panel = browser
-        .bounds(cx, "peek-sidebar")
-        .expect("the floating sidebar");
+    let panel = browser.drawn(cx, "peek-sidebar");
     let before = browser.tab_count();
     let at = empty_sidebar_point(&browser, cx);
     assert!(
@@ -236,9 +214,7 @@ fn a_link_dropped_on_the_horizontal_tab_strip_is_saved_in_the_background(cx: &mu
     let (browser, first) = two_tabs_first_shown(cx);
     browser.keys(cx, "shift-cmd-s");
     browser.redraw(cx);
-    let strip_tab = browser
-        .bounds(cx, selector("strip-tab", &first))
-        .expect("the strip shows the tab");
+    let strip_tab = browser.drawn(cx, selector("strip-tab", &first));
     let before = browser.tab_count();
     drop_link_at(
         &browser,
@@ -262,14 +238,8 @@ fn a_link_dropped_right_after_a_keystroke_still_lands(cx: &mut TestAppContext) {
 fn pinned_beside_shown(cx: &mut TestAppContext, pin: TabPin) -> (Browser, TabId, TabId) {
     let (browser, first) = two_tabs_first_shown(cx);
     let pinned = browser.new_tab(cx, "https://pinned.test/");
-    browser.act(
-        cx,
-        Action::PinTabs {
-            tabs: vec![pinned.clone()],
-            pin: Some(pin),
-        },
-    );
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.pin_tabs(cx, vec![pinned.clone()], Some(pin));
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     browser.settle_rows(cx);
     (browser, first, pinned)
@@ -288,12 +258,8 @@ fn dropped_pin(browser: &Browser) -> Option<TabPin> {
 fn a_link_dropped_on_the_top_apps_grid_is_pinned_there_in_the_background(cx: &mut TestAppContext) {
     let (browser, first, _) = pinned_beside_shown(cx, TabPin::TILE);
     let before = browser.tab_count();
-    let row = browser
-        .bounds(cx, selector("tab-row", &first))
-        .expect("the shown tab's row");
-    let grid = browser
-        .bounds(cx, "pinned-grid")
-        .expect("the Top Apps grid");
+    let row = browser.drawn(cx, selector("tab-row", &first));
+    let grid = browser.drawn(cx, "pinned-grid");
     enter_link_at(&browser, cx, row.center());
     assert!(
         row_spot_held(&browser),
@@ -322,9 +288,7 @@ fn a_link_dropped_on_the_top_apps_grid_is_pinned_there_in_the_background(cx: &mu
 fn a_link_dropped_on_a_pinned_row_is_pinned_in_the_background(cx: &mut TestAppContext) {
     let (browser, first, pinned) = pinned_beside_shown(cx, TabPin::Row);
     let before = browser.tab_count();
-    let row = browser
-        .bounds(cx, selector("tab-row", &pinned))
-        .expect("the pinned row");
+    let row = browser.drawn(cx, selector("tab-row", &pinned));
     drop_link_at(&browser, cx, row.center());
     assert_saved_in_background(&browser, &first, before, false);
     assert_eq!(

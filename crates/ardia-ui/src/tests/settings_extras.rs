@@ -4,7 +4,10 @@ use ardia_state::windows::WindowKind;
 use gpui::Focusable;
 use gpui::{Modifiers, SharedString, TestAppContext, VisualTestContext, WindowHandle};
 
-use super::support::{click_selector as click, send_settings_command as send, shown};
+use super::support::settings_window;
+use super::support::{
+    AnyWindow, OpenWindow, click_selector as click, send_settings_command as send, shown,
+};
 use crate::host::{
     OfficialPlugin, OfficialPluginState, PendingUpdate, PluginCommand, PluginDetail, SwitchPhase,
     UpdateChannel, UpdaterReport, UpdaterState,
@@ -14,18 +17,14 @@ use crate::msg::Msg;
 use crate::onboarding::setup_code::{self, SetupChoices};
 use crate::settings::SettingsWindowView;
 use crate::settings::subpages::Detail;
-use crate::{UiHost, bind_global_keybindings, open_settings_window};
+use crate::{UiHost, bind_global_keybindings};
 
 fn settings(cx: &mut TestAppContext, host: Arc<MockUiHost>) -> WindowHandle<SettingsWindowView> {
     cx.update(bind_global_keybindings);
     host.open_window(WindowKind::Main, Some("https://example.com"))
         .expect("a main window");
     let shared: Arc<dyn UiHost> = host;
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
     handle
 }
@@ -51,41 +50,35 @@ fn settings_lists_and_can_clear_both_tab_switcher_shortcuts(cx: &mut TestAppCont
     use ardia_state::shortcuts::Platform;
 
     let handle = settings(cx, MockUiHost::fresh());
-    handle
-        .read_with(cx, |view, _| {
-            let rows = crate::settings::panes::shortcut_entries(view);
-            let platform = Platform::current();
-            let map = view.state.shortcut_map(platform);
-            for (id, title) in [
-                (SWITCHER_FORWARD, "Tab Switcher (forward)"),
-                (SWITCHER_BACKWARD, "Tab Switcher (backward)"),
-            ] {
-                let row = rows.iter().find(|row| row.id.as_ref() == id).expect(title);
-                assert_eq!(row.title.as_ref(), title);
-                let combo = map.primary(id).expect("the runtime binding");
-                assert_eq!(row.shown, combo.format(platform));
-            }
-        })
-        .expect("settings open");
+    handle.read_view(cx, |view, _| {
+        let rows = crate::settings::panes::shortcut_entries(view);
+        let platform = Platform::current();
+        let map = view.state.shortcut_map(platform);
+        for (id, title) in [
+            (SWITCHER_FORWARD, "Tab Switcher (forward)"),
+            (SWITCHER_BACKWARD, "Tab Switcher (backward)"),
+        ] {
+            let row = rows.iter().find(|row| row.id.as_ref() == id).expect(title);
+            assert_eq!(row.title.as_ref(), title);
+            let combo = map.primary(id).expect("the runtime binding");
+            assert_eq!(row.shown, combo.format(platform));
+        }
+    });
 
     for id in [SWITCHER_FORWARD, SWITCHER_BACKWARD] {
         send(cx, handle, &format!("settings:hoverShortcut:in:{id}"));
-        handle
-            .read_with(cx, |view, _| {
-                assert_eq!(view.hovered_shortcut.as_deref(), Some(id))
-            })
-            .expect("settings open");
+        handle.read_view(cx, |view, _| {
+            assert_eq!(view.hovered_shortcut.as_deref(), Some(id))
+        });
         send(cx, handle, &format!("settings:clearShortcut:{id}"));
-        handle
-            .read_with(cx, |view, _| {
-                assert!(
-                    view.state
-                        .shortcut_map(Platform::current())
-                        .primary(id)
-                        .is_none()
-                );
-            })
-            .expect("settings open");
+        handle.read_view(cx, |view, _| {
+            assert!(
+                view.state
+                    .shortcut_map(Platform::current())
+                    .primary(id)
+                    .is_none()
+            );
+        });
     }
 }
 
@@ -121,9 +114,7 @@ fn settings_lists_and_records_a_shortcut_for_each_profile(cx: &mut TestAppContex
     };
     cx.simulate_keystrokes(handle.into(), second_digit);
     cx.run_until_parked();
-    let rows = handle
-        .read_with(cx, |view, _| crate::settings::panes::shortcut_entries(view))
-        .expect("settings open");
+    let rows = handle.read_view(cx, |view, _| crate::settings::panes::shortcut_entries(view));
     assert_eq!(
         rows.iter()
             .map(|row| (row.id.to_string(), row.title.to_string()))
@@ -131,16 +122,12 @@ fn settings_lists_and_records_a_shortcut_for_each_profile(cx: &mut TestAppContex
         vec![(work.clone(), "Work".to_owned())]
     );
 
-    handle
-        .update(cx, |view, _, cx| {
-            view.shortcut_query = "switch work".into();
-            cx.notify();
-        })
-        .expect("settings open");
+    handle.with_view(cx, |view, _, cx| {
+        view.shortcut_query = "switch work".into();
+        cx.notify();
+    });
     cx.run_until_parked();
-    let found = handle
-        .read_with(cx, |view, _| crate::settings::panes::shortcut_entries(view))
-        .expect("settings open");
+    let found = handle.read_view(cx, |view, _| crate::settings::panes::shortcut_entries(view));
     assert_eq!(
         found
             .iter()
@@ -169,20 +156,18 @@ fn settings_records_side_buttons_for_the_profile_commands(cx: &mut TestAppContex
         ("previousProfile", NavigationDirection::Back, 3),
         ("nextProfile", NavigationDirection::Forward, 4),
     ] {
-        handle
-            .update(cx, |view, window, cx| {
-                assert!(
-                    crate::settings::panes::shortcut_entries(view)
-                        .iter()
-                        .any(|row| row.id.as_ref() == id)
-                );
-                view.handle(
-                    Msg::Recording(Some(SharedString::new_static(id))),
-                    window,
-                    cx,
-                );
-            })
-            .expect("settings open");
+        handle.with_view(cx, |view, window, cx| {
+            assert!(
+                crate::settings::panes::shortcut_entries(view)
+                    .iter()
+                    .any(|row| row.id.as_ref() == id)
+            );
+            view.handle(
+                Msg::Recording(Some(SharedString::new_static(id))),
+                window,
+                cx,
+            );
+        });
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
         visual.run_until_parked();
         let at = gpui::point(gpui::px(200.), gpui::px(100.));
@@ -226,15 +211,11 @@ fn updates_rows_follow_the_old_unconfigured_build(cx: &mut TestAppContext) {
     let handle = settings(cx, host.clone());
     assert!(shown(cx, handle.into(), "toggle:autoUpdate"));
     assert!(shown(cx, handle.into(), "choice:updateChannel"));
-    let title = handle
-        .read_with(cx, |view, _| crate::settings::updates::version_title(view))
-        .expect("open");
+    let title = handle.read_view(cx, |view, _| crate::settings::updates::version_title(view));
     assert_eq!(title.as_ref(), "Ardia 0.3.0 Nightly 2");
-    let detail = handle
-        .read_with(cx, |view, _| {
-            crate::settings::updates::header_detail(view, "Updates")
-        })
-        .expect("open");
+    let detail = handle.read_view(cx, |view, _| {
+        crate::settings::updates::header_detail(view, "Updates")
+    });
     assert_eq!(detail, Some(crate::settings::updates::NOT_SET_UP));
     host.take_calls();
     send(cx, handle, "settings:updates:auto:false");
@@ -258,11 +239,9 @@ fn configured_updates_write_through_the_host(cx: &mut TestAppContext) {
     let host = MockUiHost::fresh();
     host.set_updater(Some(updater(true)));
     let handle = settings(cx, host.clone());
-    let detail = handle
-        .read_with(cx, |view, _| {
-            crate::settings::updates::header_detail(view, "Updates")
-        })
-        .expect("open");
+    let detail = handle.read_view(cx, |view, _| {
+        crate::settings::updates::header_detail(view, "Updates")
+    });
     assert_eq!(detail, None);
     host.take_calls();
     send(cx, handle, "settings:updates:auto:false");
@@ -406,9 +385,7 @@ fn click_segment(
 }
 
 fn reveal_channel(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>) {
-    handle
-        .update(cx, |view, _, cx| view.reveal("general.updateChannel", cx))
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| view.reveal("general.updateChannel", cx));
     cx.run_until_parked();
 }
 
@@ -416,20 +393,15 @@ fn rendered_segments(
     cx: &mut TestAppContext,
     window: gpui::AnyWindowHandle,
 ) -> Vec<(String, Option<bool>, bool)> {
-    window
-        .update(cx, |_, window, _| window.activate_a11y_for_tests())
-        .expect("open");
+    window.with_view(cx, |_, window, _| window.activate_a11y_for_tests());
     cx.run_until_parked();
-    window
-        .update(cx, |_, window, cx| {
-            window.refresh();
-            cx.refresh_windows();
-        })
-        .expect("open");
+    window.with_view(cx, |_, window, cx| {
+        window.refresh();
+        cx.refresh_windows();
+    });
     cx.run_until_parked();
     let tree = window
-        .update(cx, |_, window, _| window.a11y_tree_for_tests())
-        .expect("open")
+        .with_view(cx, |_, window, _| window.a11y_tree_for_tests())
         .expect("an accessibility tree");
     ["Stable", "Nightly"]
         .into_iter()
@@ -540,15 +512,11 @@ fn the_plugins_pane_lists_official_plugins_apart_from_yours(cx: &mut TestAppCont
     assert!(shown(cx, handle.into(), "plugin:demo"));
     assert!(!shown(cx, handle.into(), "plugin:cli"));
     click(cx, handle.into(), "plugin:demo");
-    let detail = handle
-        .read_with(cx, |view, _| view.detail().cloned())
-        .expect("open");
+    let detail = handle.read_view(cx, |view, _| view.detail().cloned());
     assert_eq!(detail, Some(Detail::Plugin("demo".into())));
     assert!(shown(cx, handle.into(), "plugin-state"));
     assert!(shown(cx, handle.into(), "plugin-remove"));
-    let title = handle
-        .read_with(cx, |view, _| crate::settings::extras::plugin_title(view))
-        .expect("open");
+    let title = handle.read_view(cx, |view, _| crate::settings::extras::plugin_title(view));
     assert_eq!(title.as_ref().map(|t| t.as_ref()), Some("Demo"));
     host.take_calls();
     send(cx, handle, "settings:extras:restart:demo");
@@ -659,12 +627,10 @@ fn every_installed_plugin_row_carries_the_same_on_off_switch(cx: &mut TestAppCon
         host.calls()
             .contains(&HostCall::TurnPluginOn("demo".into()))
     );
-    handle
-        .update(cx, |view, _, cx| {
-            view.extras.official_busy.push("cli".into());
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        view.extras.official_busy.push("cli".into());
+        cx.notify();
+    });
     assert!(shown(cx, handle.into(), "toggle:plugin:cli"));
     send(cx, handle, "settings:extras:open:cli");
     assert!(shown(cx, handle.into(), "plugin-official-status"));
@@ -681,15 +647,13 @@ fn why_control_stopped_shows_on_the_command_line_plugin(cx: &mut TestAppContext)
     let handle = settings(cx, host);
     click(cx, handle.into(), "settings-pane:Plugins");
     assert!(shown(cx, handle.into(), "official:cli"));
-    let notes = handle
-        .read_with(cx, |view, _| {
-            [
-                crate::settings::extras::control_note(view, "cli", true),
-                crate::settings::extras::control_note(view, "cli", false),
-                crate::settings::extras::control_note(view, "ai", true),
-            ]
-        })
-        .expect("open");
+    let notes = handle.read_view(cx, |view, _| {
+        [
+            crate::settings::extras::control_note(view, "cli", true),
+            crate::settings::extras::control_note(view, "cli", false),
+            crate::settings::extras::control_note(view, "ai", true),
+        ]
+    });
     assert_eq!(
         notes,
         [
@@ -716,13 +680,11 @@ fn a_plugin_that_failed_to_start_reads_on_can_be_turned_off_and_says_why(cx: &mu
     }]);
     let handle = settings(cx, host.clone());
     click(cx, handle.into(), "settings-pane:Plugins");
-    let line = handle
-        .read_with(cx, |view, _| {
-            view.host
-                .plugin_detail("demo")
-                .map(|detail| crate::settings::extras::plugin_row_line(&detail))
-        })
-        .expect("open");
+    let line = handle.read_view(cx, |view, _| {
+        view.host
+            .plugin_detail("demo")
+            .map(|detail| crate::settings::extras::plugin_row_line(&detail))
+    });
     assert!(
         line.as_deref()
             .is_some_and(|line| line.contains("main.ts threw: boom")),
@@ -777,7 +739,7 @@ fn what_it_gets_always_lists_the_plugins_access(cx: &mut TestAppContext) {
         },
     ];
     host.set_plugin_details(listed);
-    handle.update(cx, |_, _, cx| cx.notify()).expect("open");
+    handle.with_view(cx, |_, _, cx| cx.notify());
     assert!(shown(cx, handle.into(), "plugin-gets:0"));
     assert!(shown(cx, handle.into(), "plugin-gets:1"));
 }
@@ -801,16 +763,16 @@ fn the_first_agent_task_requires_an_active_linked_official_command(cx: &mut Test
             bin_dir: "~/.local/bin".into(),
         },
     }]);
-    handle.update(cx, |_, _, cx| cx.notify()).expect("open");
+    handle.with_view(cx, |_, _, cx| cx.notify());
     assert!(shown(cx, handle.into(), "plugin-agent-task"));
     listed[0].active = false;
     host.set_plugin_details(listed.clone());
-    handle.update(cx, |_, _, cx| cx.notify()).expect("open");
+    handle.with_view(cx, |_, _, cx| cx.notify());
     assert!(!shown(cx, handle.into(), "plugin-agent-task"));
     listed[0].active = true;
     listed[0].official = false;
     host.set_plugin_details(listed);
-    handle.update(cx, |_, _, cx| cx.notify()).expect("open");
+    handle.with_view(cx, |_, _, cx| cx.notify());
     assert!(!shown(cx, handle.into(), "plugin-agent-task"));
 }
 
@@ -833,7 +795,7 @@ fn the_command_line_page_holds_the_control_pill_switch_and_the_programs_you_let_
         crate::settings::data::SettingsQuery::ControlApprovals,
         serde_json::json!({"approvals": [{"key": "k1", "name": "python3", "signedBy": "Not signed"}], "doorbell": true}),
     );
-    handle.update(cx, |_, _, cx| cx.notify()).expect("open");
+    handle.with_view(cx, |_, _, cx| cx.notify());
     assert!(shown(cx, handle.into(), "approval:k1"));
     let chinese = crate::i18n::with_locale(crate::i18n::Locale::SimplifiedChinese, || {
         crate::i18n::tr(crate::settings::data::ALLOWED_PROGRAMS_BASE).to_owned()
@@ -864,11 +826,9 @@ fn the_command_line_page_holds_the_control_pill_switch_and_the_programs_you_let_
 }
 
 fn setup_field_focused(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>) -> bool {
-    handle
-        .update(cx, |view, window, cx| {
-            view.extras.setup_input.focus_handle(cx).is_focused(window)
-        })
-        .expect("open")
+    handle.with_view(cx, |view, window, cx| {
+        view.extras.setup_input.focus_handle(cx).is_focused(window)
+    })
 }
 
 #[gpui::test]
@@ -876,12 +836,10 @@ fn tab_leaves_the_setup_code_field_and_shift_tab_comes_back(cx: &mut TestAppCont
     let host = MockUiHost::fresh();
     let handle = settings(cx, host);
     assert!(shown(cx, handle.into(), "setup-code-field"));
-    handle
-        .update(cx, |view, window, cx| {
-            let field = view.extras.setup_input.focus_handle(cx);
-            window.focus(&field, cx);
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        let field = view.extras.setup_input.focus_handle(cx);
+        window.focus(&field, cx);
+    });
     cx.run_until_parked();
     assert!(setup_field_focused(cx, handle));
     cx.simulate_keystrokes(handle.into(), "tab");
@@ -890,9 +848,7 @@ fn tab_leaves_the_setup_code_field_and_shift_tab_comes_back(cx: &mut TestAppCont
         !setup_field_focused(cx, handle),
         "Tab has to leave the setup code field"
     );
-    let landed = handle
-        .update(cx, |_, window, cx| window.focused(cx).is_some())
-        .expect("open");
+    let landed = handle.with_view(cx, |_, window, cx| window.focused(cx).is_some());
     assert!(landed, "Tab has to land on the next control");
     cx.simulate_keystrokes(handle.into(), "shift-tab");
     cx.run_until_parked();
@@ -940,9 +896,7 @@ fn no_plugins_shows_how_to_add_one(cx: &mut TestAppContext) {
     click(cx, handle.into(), "settings-pane:Plugins");
     assert!(shown(cx, handle.into(), "plugins-none"));
     send(cx, handle, "settings:extras:howToAdd");
-    let how = handle
-        .read_with(cx, |view, _| view.extras.how_to_add)
-        .expect("open");
+    let how = handle.read_view(cx, |view, _| view.extras.how_to_add);
     assert!(how);
 }
 
@@ -956,37 +910,29 @@ fn a_setup_code_applies_its_settings(cx: &mut TestAppContext) {
         .settings
         .insert("tabLayout".into(), serde_json::json!("top"));
     let code = setup_code::encode(&choices);
-    handle
-        .update(cx, |view, window, cx| {
-            view.extras
-                .setup_input
-                .update(cx, |input, cx| input.set_text(&code, true, cx));
-            view.extras.setup_typed = code.clone();
-            let _ = window;
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        view.extras
+            .setup_input
+            .update(cx, |input, cx| input.set_text(&code, true, cx));
+        view.extras.setup_typed = code.clone();
+        let _ = window;
+    });
     cx.run_until_parked();
     send(cx, handle, "settings:extras:setupCode:apply");
     let layout = host.store().snapshot().settings.tab_layout;
     assert_eq!(layout, ardia_state::model::TabLayout::Top);
-    let result = handle
-        .read_with(cx, |view, _| view.extras.setup_result.clone())
-        .expect("open");
+    let result = handle.read_view(cx, |view, _| view.extras.setup_result.clone());
     assert!(matches!(result, Some(Ok(_))));
     send(cx, handle, "settings:extras:setupCode:apply");
-    handle
-        .update(cx, |view, _, cx| {
-            view.extras
-                .setup_input
-                .update(cx, |input, cx| input.set_text("nope", true, cx));
-            view.extras.setup_typed = "nope".into();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        view.extras
+            .setup_input
+            .update(cx, |input, cx| input.set_text("nope", true, cx));
+        view.extras.setup_typed = "nope".into();
+    });
     cx.run_until_parked();
     send(cx, handle, "settings:extras:setupCode:apply");
-    let result = handle
-        .read_with(cx, |view, _| view.extras.setup_result.clone())
-        .expect("open");
+    let result = handle.read_view(cx, |view, _| view.extras.setup_result.clone());
     assert_eq!(result, Some(Err(setup_code::ERROR_SHAPE)));
 }
 
@@ -999,9 +945,7 @@ fn the_tab_strip_cards_show_only_with_tabs_across_the_top(cx: &mut TestAppContex
     let handle = settings(cx, host.clone());
     let window: gpui::AnyWindowHandle = handle.into();
     let go = |cx: &mut TestAppContext| {
-        handle
-            .update(cx, |view, _, cx| view.go_to(Pane::Tabs, cx))
-            .expect("open");
+        handle.with_view(cx, |view, _, cx| view.go_to(Pane::Tabs, cx));
         cx.run_until_parked();
     };
     let set = |cx: &mut TestAppContext, patch: SettingsPatch| {
@@ -1041,9 +985,7 @@ fn a_ctrl_tab_taken_in_shortcuts_says_so_and_can_be_given_back(cx: &mut TestAppC
     let handle = settings(cx, host.clone());
     let window: gpui::AnyWindowHandle = handle.into();
     let switching_tabs = |cx: &mut TestAppContext| {
-        handle
-            .update(cx, |view, _, cx| view.reveal("appearance.ctrlTab", cx))
-            .expect("open");
+        handle.with_view(cx, |view, _, cx| view.reveal("appearance.ctrlTab", cx));
         cx.run_until_parked();
         assert_eq!(
             handle.read_with(cx, |view, _| view.pane()).expect("open"),
@@ -1053,17 +995,13 @@ fn a_ctrl_tab_taken_in_shortcuts_says_so_and_can_be_given_back(cx: &mut TestAppC
     switching_tabs(cx);
     assert!(shown(cx, window, "card:tabs.ctrlTab:recent"));
     assert!(!shown(cx, window, "ctrl-tab-custom-note"));
-    handle
-        .update(cx, |view, _, cx| view.reveal("appearance.addressBar", cx))
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| view.reveal("appearance.addressBar", cx));
     assert!(shown(cx, window, "address-bar-menu-note"));
     let description = |cx: &mut TestAppContext| {
-        handle
-            .read_with(cx, |view, _| {
-                let row = crate::settings::rows::find("shortcuts.ctrlTab").expect("row");
-                crate::settings::panes::description(view, row).map(|d| d.to_string())
-            })
-            .expect("open")
+        handle.read_view(cx, |view, _| {
+            let row = crate::settings::rows::find("shortcuts.ctrlTab").expect("row");
+            crate::settings::panes::description(view, row).map(|d| d.to_string())
+        })
     };
     assert_eq!(
         description(cx).as_deref(),

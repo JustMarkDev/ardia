@@ -1,4 +1,3 @@
-use ardia_state::Action;
 use ardia_state::model::Orientation;
 use gpui::TestAppContext;
 
@@ -9,14 +8,12 @@ fn only_the_full_screen_pages_own_cover_keeps_its_shape(cx: &mut TestAppContext)
     let browser = Browser::open(cx);
     let first = browser.active();
     let second = browser.new_tab(cx, "https://second.example");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![first.clone(), second.clone()],
-            orientation: Orientation::Horizontal,
-        },
+        vec![first.clone(), second.clone()],
+        Orientation::Horizontal,
     );
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     page_full_screen(&browser, cx, &first, true);
     assert_eq!(

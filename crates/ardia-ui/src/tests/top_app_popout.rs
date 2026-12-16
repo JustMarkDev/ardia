@@ -1,20 +1,14 @@
 use super::support::{Browser, SteppedClock, float_the_sidebar, tab_selector, top_strip};
 use ardia_state::model::{Orientation, TabPin};
 use ardia_state::{Action, PageUpdate, TabId};
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, MouseButton, TestAppContext};
 
 const HOME: &str = "https://music.example/";
 const CURRENT: &str = "https://music.example/album/42?track=7#lyrics";
 
 fn pin(browser: &Browser, cx: &mut TestAppContext) -> TabId {
     let tab = browser.new_tab(cx, HOME);
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tab.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &tab, Some(TabPin::TILE));
     tab
 }
 
@@ -34,16 +28,14 @@ fn away(browser: &Browser, cx: &mut TestAppContext) -> TabId {
             icon: Some("music.note".into()),
         },
     );
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                url: Some(CURRENT.into()),
-                can_go_back: Some(true),
-                audible: Some(true),
-                ..PageUpdate::default()
-            },
+        &tab,
+        PageUpdate {
+            url: Some(CURRENT.into()),
+            can_go_back: Some(true),
+            audible: Some(true),
+            ..PageUpdate::default()
         },
     );
     browser.settle_rows(cx);
@@ -113,12 +105,10 @@ fn floating_sidebar_preserves_the_split(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let other = pin(&browser, cx);
     let tab = away(&browser, cx);
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![tab.clone(), other.clone()],
-            orientation: Orientation::Horizontal,
-        },
+        vec![tab.clone(), other.clone()],
+        Orientation::Horizontal,
     );
     browser.settle_rows(cx);
     float_the_sidebar(&browser, cx);
@@ -168,12 +158,10 @@ fn at_home_and_unloaded_tiles_never_spawn_duplicates(cx: &mut TestAppContext) {
 fn releasing_outside_a_tile_does_not_pop_it_out(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = away(&browser, cx);
-    let tile = browser
-        .bounds(cx, tab_selector("tile", &tab))
-        .expect("tile");
+    let tile = browser.drawn(cx, tab_selector("tile", &tab));
     let primary = crate::keybindings::primary_modifiers();
     let before = browser.state();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(tile.center(), MouseButton::Left, primary);
     visual.simulate_mouse_up(
         gpui::point(gpui::px(500.), gpui::px(350.)),
@@ -190,13 +178,7 @@ fn a_pinned_row_in_the_dock_still_toggles_selection(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let browser = top_strip(cx);
     let tab = away(&browser, cx);
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tab.clone(),
-            pin: Some(TabPin::Row),
-        },
-    );
+    browser.set_pin(cx, &tab, Some(TabPin::Row));
     let other = browser.new_tab(cx, "https://other.example/");
     browser.settle_strip(cx);
     browser.click_with(

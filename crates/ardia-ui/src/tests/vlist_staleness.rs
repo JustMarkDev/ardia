@@ -4,17 +4,17 @@ use ardia_state::downloads::{Download, DownloadState};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::Popover;
 use ardia_state::{Action, DownloadId};
-use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, TestAppContext, point, px};
 
-use super::support::{Browser, active_profile as profile};
+use super::support::settings_window;
+use super::support::{Browser, InWindow, OpenWindow, active_profile as profile};
 use crate::UiHost;
+use crate::bind_global_keybindings;
 use crate::mock::MockUiHost;
 use crate::pages::bookmarks::edits;
 use crate::pages::downloads::CARD_HEIGHT;
 use crate::primitives::virtual_list;
-use crate::settings::SettingsWindowView;
 use crate::settings::rows::Pane;
-use crate::{bind_global_keybindings, open_settings_window};
 
 fn sample_download(id: &str, name: &str, state: DownloadState) -> Download {
     Download {
@@ -90,12 +90,10 @@ fn bookmarks_page_virtual_lists_skip_rebuilds_and_track_mutations(cx: &mut TestA
             .any(|k| k.as_ref() == beta.as_str())
     );
 
-    let page = browser
-        .bounds(cx, "bookmarks-page")
-        .expect("bookmarks page");
+    let page = browser.drawn(cx, "bookmarks-page");
     let search_point = point(page.center().x, page.top() + px(26.));
     {
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_click(search_point, Modifiers::none());
         visual.run_until_parked();
     }
@@ -121,15 +119,9 @@ fn bookmarks_page_virtual_lists_skip_rebuilds_and_track_mutations(cx: &mut TestA
 #[gpui::test]
 fn downloads_page_and_popover_skip_rebuilds_and_track_lifecycle(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.upsert_download(
         cx,
-        Action::UpsertDownload {
-            download: Box::new(sample_download(
-                "d1",
-                "first.zip",
-                DownloadState::Downloading,
-            )),
-        },
+        sample_download("d1", "first.zip", DownloadState::Downloading),
     );
     let tab = browser.new_tab(cx, "ardia://downloads");
     browser.redraw(cx);
@@ -149,33 +141,23 @@ fn downloads_page_and_popover_skip_rebuilds_and_track_lifecycle(cx: &mut TestApp
     }
     assert_eq!(virtual_list::sync_builds(&page_key), page_builds);
 
-    browser.act(
+    browser.upsert_download(
         cx,
-        Action::UpsertDownload {
-            download: Box::new(sample_download("d1", "first.zip", DownloadState::Finished)),
-        },
+        sample_download("d1", "first.zip", DownloadState::Finished),
     );
     browser.redraw(cx);
     assert_eq!(virtual_list::sync_builds(&page_key), page_builds + 1);
     assert_eq!(virtual_list::item_heights(&page_key)[0], CARD_HEIGHT);
 
-    browser.act(
+    browser.upsert_download(
         cx,
-        Action::UpsertDownload {
-            download: Box::new(sample_download("d2", "second.pdf", DownloadState::Finished)),
-        },
+        sample_download("d2", "second.pdf", DownloadState::Finished),
     );
     browser.redraw(cx);
     assert_eq!(virtual_list::sync_builds(&page_key), page_builds + 2);
     assert_eq!(virtual_list::item_keys(&page_key).len(), 2);
 
-    browser.act(
-        cx,
-        Action::SetPopover {
-            window: browser.window.clone(),
-            popover: Some(Popover::Downloads),
-        },
-    );
+    browser.set_popover(cx, Some(Popover::Downloads));
     browser.redraw(cx);
     let pop_key = format!("downloads-popover:{}", browser.window);
     let pop_builds = virtual_list::sync_builds(&pop_key);
@@ -212,13 +194,7 @@ fn bookmarks_bar_folder_menu_skips_rebuilds_and_tracks_folder_edits(cx: &mut Tes
         "https://first.example/",
     )
     .unwrap();
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("bookmarksBar", "always"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("bookmarksBar", "always"));
     browser.click(cx, "bookmarks-bar-item:Work");
     assert!(browser.bounds(cx, "bookmark-folder-menu:0").is_some());
 
@@ -268,19 +244,13 @@ fn settings_virtual_lists_skip_rebuilds_and_invalidate_on_filter_changes(cx: &mu
     cx.update(bind_global_keybindings);
     let host = MockUiHost::fresh();
     let shared: Arc<dyn UiHost> = host;
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("settings view");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
 
-    handle
-        .update(cx, |view, _, cx| {
-            view.pane = Pane::Shortcuts;
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        view.pane = Pane::Shortcuts;
+        cx.notify();
+    });
     cx.run_until_parked();
 
     let shortcuts_key = "settings:shortcuts";
@@ -290,30 +260,25 @@ fn settings_virtual_lists_skip_rebuilds_and_invalidate_on_filter_changes(cx: &mu
     assert!(all_count > 5);
 
     for _ in 0..3 {
-        cx.update_window(handle.into(), |_, window, cx| {
+        cx.in_window(handle.into(), |_, window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
-        })
-        .expect("open");
+        });
     }
     assert_eq!(virtual_list::sync_builds(shortcuts_key), builds);
 
-    handle
-        .update(cx, |view, _, cx| {
-            view.shortcut_query = "downloads".into();
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        view.shortcut_query = "downloads".into();
+        cx.notify();
+    });
     cx.run_until_parked();
     assert_eq!(virtual_list::sync_builds(shortcuts_key), builds + 1);
     assert!(virtual_list::item_keys(shortcuts_key).len() < all_count);
 
-    handle
-        .update(cx, |view, _, cx| {
-            view.query = "bookmarks".into();
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        view.query = "bookmarks".into();
+        cx.notify();
+    });
     cx.run_until_parked();
 
     let results_key = "settings:results";
@@ -323,20 +288,17 @@ fn settings_virtual_lists_skip_rebuilds_and_invalidate_on_filter_changes(cx: &mu
     assert!(!first_results.is_empty());
 
     for _ in 0..3 {
-        cx.update_window(handle.into(), |_, window, cx| {
+        cx.in_window(handle.into(), |_, window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
-        })
-        .expect("open");
+        });
     }
     assert_eq!(virtual_list::sync_builds(results_key), res_builds);
 
-    handle
-        .update(cx, |view, _, cx| {
-            view.query = "downloads".into();
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        view.query = "downloads".into();
+        cx.notify();
+    });
     cx.run_until_parked();
     assert_eq!(virtual_list::sync_builds(results_key), res_builds + 1);
     assert_ne!(virtual_list::item_keys(results_key), first_results);

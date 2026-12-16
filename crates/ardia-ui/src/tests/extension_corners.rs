@@ -9,7 +9,7 @@ use gpui::{
     TestAppContext, point, px,
 };
 
-use super::support::{Browser, SteppedClock, handle_of};
+use super::support::{Browser, InWindow, OpenWindow, SteppedClock, handle_of};
 use crate::host_data::{ExtensionPopupView, SidePanelView};
 use crate::sidebar::motion_clock;
 
@@ -36,12 +36,11 @@ fn hosted(browser: &Browser, cx: &mut TestAppContext, slot: &str) -> NativeViewI
     let owner = browser.handle.window_id();
     browser
         .handle
-        .read_with(cx, |view, cx| {
+        .read_view(cx, |view, cx| {
             view.popup_natives
                 .view_of(&slot, owner, cx)
                 .map(|native| native.id())
         })
-        .expect("open")
         .expect("the extension view is attached")
 }
 
@@ -93,7 +92,7 @@ fn painted_hole(
     cx: &mut TestAppContext,
     view: NativeViewId,
 ) -> (bool, Corners<ScaledPixels>, f32) {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let painted = window
@@ -104,13 +103,10 @@ fn painted_hole(
             .expect("the extension view is painted");
         (painted.0, painted.1, window.scale_factor())
     })
-    .expect("open")
 }
 
 fn popup_body(browser: &Browser, cx: &mut TestAppContext) -> Bounds<Pixels> {
-    let card = browser
-        .bounds(cx, "extension-popup")
-        .expect("the popup shows");
+    let card = browser.drawn(cx, "extension-popup");
     let border = px(0.5);
     Bounds::from_corners(
         point(card.left() + border, card.top() + border),
@@ -136,7 +132,7 @@ fn the_extension_popup_receives_clicks_over_the_new_tab_search_box(cx: &mut Test
             .set_extension_popup(browser.window.clone(), Some(popup((480.0, 500.0))));
         settle(&browser, cx);
         assert!(browser.view(cx, |view| view.panel.is_hero()));
-        let search = browser.bounds(cx, "command-panel").expect("New Tab search");
+        let search = browser.drawn(cx, "command-panel");
         let body = popup_body(&browser, cx);
         assert!(body.intersects(&search));
         let overlap = body.intersect(&search).center();
@@ -188,16 +184,11 @@ fn an_extension_side_panel_clips_its_page_to_the_card_bottom_corners(cx: &mut Te
         }),
     );
     settle(&browser, cx);
-    let radius = browser
-        .handle
-        .read_with(cx, |view, _| {
-            view.chrome_layout().expect("laid out").frame.radius
-        })
-        .expect("open");
+    let radius = browser.view(cx, |view| {
+        view.chrome_layout().expect("laid out").frame.radius
+    });
     assert!(radius > 2.0, "the default page frame rounds its card");
-    let card = browser
-        .bounds(cx, "extension-side-panel")
-        .expect("the side panel shows");
+    let card = browser.drawn(cx, "extension-side-panel");
     let header = px(crate::popovers::side_panel::HEADER + 0.5);
     let body = Bounds::from_corners(
         point(card.left(), card.top() + header),
@@ -267,13 +258,7 @@ fn side_panel_layers(browser: &Browser, cx: &mut TestAppContext) -> Option<SideP
 }
 
 fn set_appearance(browser: &Browser, cx: &mut TestAppContext, appearance: &str) -> Hsla {
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("appearance", appearance),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("appearance", appearance));
     settle(browser, cx);
     browser.view(cx, |view| view.look.p.card)
 }
@@ -292,7 +277,7 @@ fn open_side_panel(browser: &Browser, raw: usize) {
 
 fn page_background(browser: &Browser, cx: &mut TestAppContext, slot: &str) -> Hsla {
     let page = hosted(browser, cx, slot);
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         window
@@ -301,7 +286,6 @@ fn page_background(browser: &Browser, cx: &mut TestAppContext, slot: &str) -> Hs
             .find(|painted| painted.id == page)
             .map(|painted| painted.background)
     })
-    .expect("open")
     .expect("the extension's page is painted")
 }
 
@@ -370,11 +354,9 @@ fn popup_body_fills(
     browser: &Browser,
     cx: &mut TestAppContext,
 ) -> Vec<(Hsla, Bounds<ScaledPixels>)> {
-    let card = browser
-        .bounds(cx, "extension-popup")
-        .expect("the popup shows");
+    let card = browser.drawn(cx, "extension-popup");
     let body = popup_body(browser, cx);
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -401,7 +383,6 @@ fn popup_body_fills(
             })
             .collect()
     })
-    .expect("open")
 }
 
 fn open_popup(browser: &Browser, raw: usize) {

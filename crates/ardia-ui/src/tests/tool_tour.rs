@@ -51,10 +51,7 @@ fn new_tab_page(browser: &Browser, cx: &mut TestAppContext) -> TabId {
 }
 
 fn run(browser: &Browser, cx: &mut TestAppContext, id: &str) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| view.run_command(id, window, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| view.run_command(id, window, cx));
     cx.run_until_parked();
     browser.redraw(cx);
     browser.redraw(cx);
@@ -205,7 +202,7 @@ fn the_coach_card_moves_only_when_the_motion_clock_does(cx: &mut TestAppContext)
     take_tour(&browser, cx);
     cx.update(|cx| tour::step(1, cx));
     browser.redraw(cx);
-    let aimed = browser.bounds(cx, "tour-next").expect("Next is on screen");
+    let aimed = browser.drawn(cx, "tour-next");
     for _ in 0..8 {
         browser.redraw(cx);
     }
@@ -311,10 +308,7 @@ fn closing_a_window_drops_its_anchors_and_its_tour(cx: &mut TestAppContext) {
         tour::anchored(&browser.window) > 0,
         "the window drew its anchors"
     );
-    browser
-        .handle
-        .update(cx, |_, window, _| window.remove_window())
-        .expect("the window is open");
+    browser.update(cx, |_, window, _| window.remove_window());
     cx.run_until_parked();
     assert_eq!(
         tour::anchored(&browser.window),

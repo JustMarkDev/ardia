@@ -2,19 +2,16 @@ use std::time::Duration;
 
 use ardia_state::windows::Popover;
 use ardia_state::{Action, NewTab};
-use gpui::{AppContext as _, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 
-use super::support::{Browser, SteppedClock, peeking};
+use super::support::{Browser, InWindow, SteppedClock, peeking};
 use super::usage_sharing::sharing_on;
 use crate::UiHost;
 use crate::msg::Msg;
 
 fn hide_sidebar(browser: &Browser, cx: &mut TestAppContext) {
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
 }
 
@@ -23,22 +20,16 @@ fn peek_then_leave(
     cx: &mut TestAppContext,
     while_out: impl FnOnce(&Browser, &mut TestAppContext),
 ) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::EdgeHover(false), window, cx);
-            view.handle(Msg::EdgeHover(true), window, cx);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::EdgeHover(false), window, cx);
+        view.handle(Msg::EdgeHover(true), window, cx);
+    });
     cx.run_until_parked();
     assert!(peeking(browser));
     while_out(browser, cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::EdgeHover(false), window, cx);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::EdgeHover(false), window, cx);
+    });
     cx.executor().advance_clock(Duration::from_millis(400));
     cx.run_until_parked();
     browser.redraw(cx);
@@ -52,25 +43,19 @@ fn settles(browser: &Browser, cx: &mut TestAppContext) {
 }
 
 fn peek_out(browser: &Browser, cx: &mut TestAppContext) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::EdgeHover(false), window, cx);
-            view.handle(Msg::EdgeHover(true), window, cx);
-            view.peek.snap(1.0);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::EdgeHover(false), window, cx);
+        view.handle(Msg::EdgeHover(true), window, cx);
+        view.peek.snap(1.0);
+    });
     browser.redraw(cx);
     assert!(peeking(browser));
 }
 
 fn put_sidebar_on(browser: &Browser, cx: &mut TestAppContext, side: &str) {
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("sidebarSide", side),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("sidebarSide", side),
     );
 }
 
@@ -82,10 +67,8 @@ fn drag_the_edge_of(
     press_outside: bool,
     by: f32,
 ) {
-    let bounds = browser.bounds(cx, panel).expect("the sidebar");
-    let handle = browser
-        .bounds(cx, "sidebar-resize")
-        .expect("the sidebar has a resize edge");
+    let bounds = browser.drawn(cx, panel);
+    let handle = browser.drawn(cx, "sidebar-resize");
     let edge = if trailing {
         bounds.origin.x
     } else {
@@ -100,7 +83,7 @@ fn drag_the_edge_of(
     let offset = if press_outside { -inward } else { inward };
     let from = point(edge + px(offset), handle.center().y);
     let to = point(from.x + px(by), from.y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(from, None, Modifiers::none());
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_move(
@@ -118,7 +101,7 @@ fn drag_the_edge_of(
         (after - before - f64::from(grew)).abs() < 1.0,
         "dragging the edge by {by} took the width from {before} to {after}"
     );
-    let resized = browser.bounds(cx, panel).expect("the sidebar");
+    let resized = browser.drawn(cx, panel);
     assert!((f32::from(resized.size.width) - after as f32).abs() < 1.0);
 }
 
@@ -138,20 +121,15 @@ fn drag_the_floating_edge(
         )),
         None,
     );
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("pageFrame", frame),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("pageFrame", frame),
     );
     put_sidebar_on(browser, cx, side);
     hide_sidebar(browser, cx);
     peek_out(browser, cx);
     let trailing = side == "right";
-    let panel = browser
-        .bounds(cx, "peek-sidebar")
-        .expect("the floating sidebar");
+    let panel = browser.drawn(cx, "peek-sidebar");
     let (edge, outward) = if trailing {
         (panel.origin.x, -1.0)
     } else {
@@ -225,10 +203,8 @@ fn double_clicking_the_floating_sidebar_edge_resets_its_width(cx: &mut TestAppCo
 }
 
 fn double_click_the_edge(browser: &Browser, cx: &mut TestAppContext) {
-    let handle = browser
-        .bounds(cx, "sidebar-resize")
-        .expect("the sidebar has a resize edge");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let handle = browser.drawn(cx, "sidebar-resize");
+    let mut visual = browser.visual(cx);
     visual.simulate_click(handle.center(), Modifiers::none());
     visual.simulate_event(gpui::MouseDownEvent {
         button: MouseButton::Left,
@@ -251,7 +227,7 @@ fn returns_home_to(browser: &Browser, cx: &mut TestAppContext, panel: &'static s
     assert_ne!(browser.state().settings.sidebar_width, f64::from(home));
     double_click_the_edge(browser, cx);
     assert_eq!(browser.state().settings.sidebar_width, f64::from(home));
-    let shown = browser.bounds(cx, panel).expect("the sidebar");
+    let shown = browser.drawn(cx, panel);
     assert!(
         (f32::from(shown.size.width) - home).abs() < 1.0,
         "the sidebar shows {:?} wide after a double-click, not {home}",
@@ -315,21 +291,15 @@ fn resizing_the_floating_sidebar_past_its_edge_keeps_it_out(cx: &mut TestAppCont
     let browser = Browser::open(cx);
     hide_sidebar(&browser, cx);
     peek_then_leave(&browser, cx, |browser, cx| {
-        browser
-            .handle
-            .update(cx, |view, window, cx| {
-                view.handle(Msg::SidebarWidth(420.0), window, cx);
-            })
-            .expect("open");
+        browser.update(cx, |view, window, cx| {
+            view.handle(Msg::SidebarWidth(420.0), window, cx);
+        });
         cx.run_until_parked();
     });
     assert!(peeking(&browser), "the peek closed mid-resize");
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::SidebarResized, window, cx);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::SidebarResized, window, cx);
+    });
     settles(&browser, cx);
     assert!(!peeking(&browser));
 }
@@ -339,22 +309,10 @@ fn the_downloads_popover_keeps_the_floating_sidebar_out(cx: &mut TestAppContext)
     let browser = Browser::open(cx);
     hide_sidebar(&browser, cx);
     peek_then_leave(&browser, cx, |browser, cx| {
-        browser.act(
-            cx,
-            Action::SetPopover {
-                window: browser.window.clone(),
-                popover: Some(Popover::Downloads),
-            },
-        );
+        browser.set_popover(cx, Some(Popover::Downloads));
     });
     assert!(peeking(&browser), "the peek closed under Downloads");
-    browser.act(
-        cx,
-        Action::SetPopover {
-            window: browser.window.clone(),
-            popover: None,
-        },
-    );
+    browser.set_popover(cx, None);
     settles(&browser, cx);
     assert!(!peeking(&browser));
 }
@@ -362,20 +320,11 @@ fn the_downloads_popover_keeps_the_floating_sidebar_out(cx: &mut TestAppContext)
 #[gpui::test]
 fn site_controls_hold_the_peek_only_with_the_address_field_in_the_sidebar(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::SetPopover {
-            window: browser.window.clone(),
-            popover: Some(Popover::SiteControls),
-        },
-    );
+    browser.set_popover(cx, Some(Popover::SiteControls));
     assert!(!browser.view(cx, |view| view.peek_holders().popover));
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
     );
     browser.redraw(cx);
     assert!(browser.view(cx, |view| view.peek_holders().popover));
@@ -403,25 +352,16 @@ fn an_empty_window_floats_the_hidden_sidebar_out_and_holds_it(cx: &mut TestAppCo
         .find(|t| t.id != blank)
         .map(|t| t.id.clone())
         .expect("the first tab");
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![first],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![first]);
     settles(&browser, cx);
     assert!(
         peeking(&browser),
         "an empty window did not show the sidebar"
     );
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::EdgeHover(true), window, cx);
-            view.handle(Msg::EdgeHover(false), window, cx);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::EdgeHover(true), window, cx);
+        view.handle(Msg::EdgeHover(false), window, cx);
+    });
     settles(&browser, cx);
     assert!(peeking(&browser), "the empty window's peek closed");
     browser.act(
@@ -443,32 +383,20 @@ fn the_revealed_sidebar_sits_above_an_open_peek(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let other = browser.active();
     let front = browser.new_tab(cx, "https://under-peek.test/");
-    browser.act(cx, Action::ActivateTab { tab: front });
+    browser.activate_tab(cx, &front);
     hide_sidebar(&browser, cx);
-    browser.act(
-        cx,
-        Action::OpenPeek {
-            window: browser.window.clone(),
-            url: "https://peek-under-sidebar.test".into(),
-            source: None,
-        },
-    );
+    browser.open_peek(cx, "https://peek-under-sidebar.test", None);
     browser.open_peek_fully(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::EdgeHover(false), window, cx);
-            view.handle(Msg::EdgeHover(true), window, cx);
-            view.peek.snap(1.0);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::EdgeHover(false), window, cx);
+        view.handle(Msg::EdgeHover(true), window, cx);
+        view.peek.snap(1.0);
+    });
     browser.redraw(cx);
     assert!(peeking(&browser));
     let row_selector: &'static str = format!("tab-row:{}", other.as_str()).leak();
-    let row = browser
-        .bounds(cx, row_selector)
-        .expect("the other tab's row in the revealed sidebar");
-    let overlay = browser.bounds(cx, "peek-overlay").expect("the Peek");
+    let row = browser.drawn(cx, row_selector);
+    let overlay = browser.drawn(cx, "peek-overlay");
     let inside = gpui::point(row.right() - crate::scale::px(12.), row.center().y);
     assert!(
         overlay.contains(&inside),
@@ -490,14 +418,11 @@ fn the_revealed_sidebar_sits_above_an_open_peek(cx: &mut TestAppContext) {
 }
 
 fn peek_hovered(browser: &Browser, cx: &mut TestAppContext) -> bool {
-    browser
-        .handle
-        .update(cx, |view, _, _| view.ui.peek_hover)
-        .expect("open")
+    browser.update(cx, |view, _, _| view.ui.peek_hover)
 }
 
 fn move_to(browser: &Browser, cx: &mut TestAppContext, at: gpui::Point<gpui::Pixels>) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.run_until_parked();
 }
@@ -505,7 +430,7 @@ fn move_to(browser: &Browser, cx: &mut TestAppContext, at: gpui::Point<gpui::Pix
 #[gpui::test]
 fn leaving_the_window_from_the_floating_sidebar_lets_it_close(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    let page = browser.bounds(cx, "page").expect("the page").center();
+    let page = browser.drawn(cx, "page").center();
     hide_sidebar(&browser, cx);
     assert!(browser.bounds(cx, "sidebar").is_none());
     move_to(&browser, cx, page);
@@ -514,19 +439,13 @@ fn leaving_the_window_from_the_floating_sidebar_lets_it_close(cx: &mut TestAppCo
         peeking(&browser),
         "moving to the edge floats the sidebar out"
     );
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.peek.snap(1.0);
-            window.refresh();
-            cx.notify();
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.peek.snap(1.0);
+        window.refresh();
+        cx.notify();
+    });
     browser.redraw(cx);
-    let inside = browser
-        .bounds(cx, "peek-sidebar")
-        .expect("the floating sidebar")
-        .center();
+    let inside = browser.drawn(cx, "peek-sidebar").center();
     move_to(&browser, cx, inside);
     browser.redraw(cx);
     assert!(
@@ -535,12 +454,10 @@ fn leaving_the_window_from_the_floating_sidebar_lets_it_close(cx: &mut TestAppCo
     );
 
     crate::sidebar::motion_clock::step_by_hand();
-    VisualTestContext::from_window(browser.handle.into(), cx).simulate_event(
-        gpui::MouseExitEvent {
-            position: inside,
-            ..Default::default()
-        },
-    );
+    browser.visual(cx).simulate_event(gpui::MouseExitEvent {
+        position: inside,
+        ..Default::default()
+    });
     let mut rehovered = false;
     let step = Duration::from_millis(20);
     for _ in 0..60 {
@@ -573,17 +490,15 @@ fn split_slots_as_the_floating_sidebar_covers_a_pane(
 ) {
     let browser = Browser::open(cx);
     browser.host.enable_page_slots();
-    VisualTestContext::from_window(browser.handle.into(), cx)
+    browser
+        .visual(cx)
         .simulate_resize(gpui::size(px(700.0), px(600.0)));
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("pageFrame", 9u8)
-                .set("sidebarWidth", 390)
-                .set("sidebarSide", side),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new()
+            .set("pageFrame", 9u8)
+            .set("sidebarWidth", 390)
+            .set("sidebarSide", side),
     );
     let first = browser.active();
     let second = browser.new_tab(cx, "https://second-pane.test/");
@@ -596,23 +511,19 @@ fn split_slots_as_the_floating_sidebar_covers_a_pane(
             None,
         );
     }
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![first.clone(), second.clone()],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![first.clone(), second.clone()],
+        ardia_state::model::Orientation::Horizontal,
     );
     let covered = if side == "left" { first } else { second };
-    browser.act(cx, Action::ActivateTab { tab: covered });
+    browser.activate_tab(cx, &covered);
     hide_sidebar(&browser, cx);
     browser.redraw(cx);
     let before = browser.host.measured_page_slots();
     peek_out(&browser, cx);
-    let sidebar = browser
-        .bounds(cx, "peek-sidebar")
-        .expect("the floating sidebar");
-    let split = browser.bounds(cx, "split-view").expect("the split");
+    let sidebar = browser.drawn(cx, "peek-sidebar");
+    let split = browser.drawn(cx, "split-view");
     (before, browser.host.measured_page_slots(), sidebar, split)
 }
 
@@ -655,28 +566,19 @@ fn peek_pages_before_and_beside_the_floating_sidebar(
     side: &str,
 ) -> (Vec<NativeFrame>, Vec<NativeFrame>) {
     let browser = Browser::open(cx);
-    VisualTestContext::from_window(browser.handle.into(), cx)
+    browser
+        .visual(cx)
         .simulate_resize(gpui::size(px(700.0), px(600.0)));
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("sidebarWidth", 390)
-                .set("sidebarSide", side),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new()
+            .set("sidebarWidth", 390)
+            .set("sidebarSide", side),
     );
     let front = browser.new_tab(cx, "https://under-peek.test/");
-    browser.act(cx, Action::ActivateTab { tab: front });
+    browser.activate_tab(cx, &front);
     hide_sidebar(&browser, cx);
-    browser.act(
-        cx,
-        Action::OpenPeek {
-            window: browser.window.clone(),
-            url: "https://peek.example/article".into(),
-            source: None,
-        },
-    );
+    browser.open_peek(cx, "https://peek.example/article", None);
     let peek = browser
         .state()
         .shown_peek(browser.window.as_str())
@@ -724,7 +626,7 @@ type NativeFrame = (
 );
 
 fn native_frames(browser: &Browser, cx: &mut TestAppContext) -> Vec<NativeFrame> {
-    cx.update_window(browser.handle.into(), |_, window, _| {
+    cx.in_window(browser.handle.into(), |_, window, _| {
         window
             .rendered_scene()
             .flatten_groups()
@@ -732,7 +634,6 @@ fn native_frames(browser: &Browser, cx: &mut TestAppContext) -> Vec<NativeFrame>
             .map(|page| (page.bounds, page.content_mask.bounds))
             .collect()
     })
-    .expect("the window is open")
 }
 
 fn engine_slots(browser: &Browser) -> PageSlotFrames {
@@ -749,13 +650,10 @@ struct Drawn {
 fn drawn(browser: &Browser, cx: &mut TestAppContext) -> Drawn {
     browser.redraw(cx);
     let rendered_sidebar = browser.bounds(cx, "peek-sidebar");
-    let sidebar = browser
-        .handle
-        .update(cx, |view, _, _| {
-            view.chrome_layout().and_then(|layout| layout.peek)
-        })
-        .expect("open");
-    cx.update_window(browser.handle.into(), |_, window, _| {
+    let sidebar = browser.update(cx, |view, _, _| {
+        view.chrome_layout().and_then(|layout| layout.peek)
+    });
+    cx.in_window(browser.handle.into(), |_, window, _| {
         let scale = window.scale_factor();
         let scene = window.rendered_scene().flatten_groups();
         let page = scene
@@ -774,7 +672,6 @@ fn drawn(browser: &Browser, cx: &mut TestAppContext) -> Drawn {
             rendered_sidebar,
         }
     })
-    .expect("the window is open")
 }
 
 fn tick(browser: &Browser, cx: &mut TestAppContext) -> Drawn {
@@ -785,15 +682,12 @@ fn tick(browser: &Browser, cx: &mut TestAppContext) -> Drawn {
 }
 
 fn hover_edge(browser: &Browser, cx: &mut TestAppContext, over: bool) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            if over {
-                view.handle(Msg::EdgeHover(false), window, cx);
-            }
-            view.handle(Msg::EdgeHover(over), window, cx);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        if over {
+            view.handle(Msg::EdgeHover(false), window, cx);
+        }
+        view.handle(Msg::EdgeHover(over), window, cx);
+    });
 }
 
 fn floating_page(cx: &mut TestAppContext, side: &str) -> (Browser, Drawn) {

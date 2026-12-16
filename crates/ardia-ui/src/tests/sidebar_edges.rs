@@ -48,10 +48,6 @@ impl Side {
         Self(Browser::open(cx))
     }
 
-    fn visual(&self, cx: &mut TestAppContext) -> VisualTestContext {
-        VisualTestContext::from_window(self.handle.into(), cx)
-    }
-
     fn tab(&self, cx: &mut TestAppContext, host: &str) -> TabId {
         self.new_tab(cx, &format!("https://{host}.test/"))
     }
@@ -73,10 +69,7 @@ impl Side {
         let mut delivered = 0;
         for _ in 0..for_ms.div_ceil(FRAME.as_millis() as u64) {
             tick(cx, FRAME);
-            delivered += self
-                .handle
-                .update(cx, |_, w, cx| w.simulate_next_frame(cx))
-                .expect("open");
+            delivered += self.update(cx, |_, w, cx| w.simulate_next_frame(cx));
             self.visual(cx).run_until_parked();
         }
         delivered
@@ -110,13 +103,7 @@ impl Side {
 
     fn group(&self, cx: &mut TestAppContext, tabs: &[&TabId], name: &str) -> GroupId {
         let tabs_vec = tabs.iter().map(|t| (*t).clone()).collect();
-        self.act(
-            cx,
-            Action::CreateGroup {
-                tabs: tabs_vec,
-                name: name.into(),
-            },
-        );
+        self.create_group(cx, tabs_vec, name);
         self.redraw(cx);
         self.state()
             .group_of(tabs[0].as_str())
@@ -126,13 +113,7 @@ impl Side {
     }
 
     fn pin(&self, cx: &mut TestAppContext, tab: &TabId, pin: TabPin) {
-        self.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(pin),
-            },
-        );
+        self.set_pin(cx, tab, Some(pin));
     }
 
     fn patch_group(&self, cx: &mut TestAppContext, group: &GroupId, patch: GroupPatch) {
@@ -176,14 +157,6 @@ impl Side {
             .unwrap_or_default()
     }
 
-    fn profile(&self) -> ProfileId {
-        self.state()
-            .window(self.window.as_str())
-            .expect("window")
-            .profile_id
-            .clone()
-    }
-
     fn work_profile(&self, cx: &mut TestAppContext) -> ProfileId {
         let color = Some(ardia_theme::ProfileColor::Green);
         self.act(
@@ -204,13 +177,7 @@ impl Side {
     }
 
     fn switch_to(&self, cx: &mut TestAppContext, profile: &ProfileId) {
-        self.act(
-            cx,
-            Action::SwitchProfile {
-                window: self.window.clone(),
-                profile: profile.clone(),
-            },
-        );
+        self.switch_profile(cx, profile);
     }
 
     fn page_to(&self, profile: &ProfileId) {
@@ -236,7 +203,7 @@ impl Side {
             assert!(left > 0, "pager never came to rest");
             left -= 1;
             tick(cx, FRAME);
-            self.handle.update(cx, |_, w, _| w.refresh()).expect("open");
+            self.update(cx, |_, w, _| w.refresh());
             self.visual(cx).run_until_parked();
         }
         self.next_frames(cx, 100);
@@ -345,11 +312,11 @@ fn group_chevron_turns_all_the_way_on_plain_frames(cx: &mut TestAppContext) {
         if clicked {
             b.tab(cx, "outside");
         } else {
-            b.act(cx, Action::ActivateTab { tab: g1 });
+            b.activate_tab(cx, &g1);
         }
         b.settle(cx);
 
-        let at = b.bounds(cx, "group-header").expect("header").center();
+        let at = b.drawn(cx, "group-header").center();
         let mut v = b.visual(cx);
         v.simulate_mouse_move(at, None, Modifiers::none());
         v.run_until_parked();
@@ -442,9 +409,9 @@ fn split_rows_over_top_apps_full_split_limit_and_scrolled_selected_pill(cx: &mut
     for t in [&t1, &t2] {
         b.pin(cx, t, TabPin::Row);
     }
-    b.act(cx, Action::ActivateTab { tab: c });
+    b.activate_tab(cx, &c);
     b.settle(cx);
-    let list = b.bounds(cx, "sidebar-list").expect("list");
+    let list = b.drawn(cx, "sidebar-list");
     b.scroll(cx, list.center(), -1500., 4);
     b.scroll(cx, list.center(), 1500., 2);
     b.next_frames(cx, crate::sidebar::selected_pill::SETTLE_MS + 350);
@@ -473,9 +440,9 @@ fn a_group_header_scrolled_far_out_of_the_list_lets_its_hover_go(cx: &mut TestAp
         .into_iter()
         .find(|t| *t != g1 && *t != g2)
         .expect("outside");
-    b.act(cx, Action::ActivateTab { tab: outside });
+    b.activate_tab(cx, &outside);
     b.settle(cx);
-    let header = b.bounds(cx, "group-header").expect("header");
+    let header = b.drawn(cx, "group-header");
     let key = group_list::header_hover_key(g.as_str());
     let hovered = |cx: &mut TestAppContext| {
         b.visual(cx)
@@ -604,7 +571,7 @@ fn cross_profile_group_and_folded_group_drops(cx: &mut TestAppContext) {
                 b.tabs(cx, ["w1", "w2", "w3"]),
             )
         });
-        let header = b.bounds(cx, "group-header").expect("group").center();
+        let header = b.drawn(cx, "group-header").center();
         let target = if pinned { &p2 } else { &w3 };
         let aimed = b.drag_and_drop_in_work(cx, header, &work, |b, cx| {
             let row = b.row(cx, target);
@@ -645,7 +612,7 @@ fn cross_profile_group_and_folded_group_drops(cx: &mut TestAppContext) {
     });
     let from = b.row(cx, &d).center();
     b.drag_and_drop_in_work(cx, from, &work, |b, cx| {
-        b.bounds(cx, "group-header").expect("folded").center()
+        b.drawn(cx, "group-header").center()
     });
     let s = b.state();
     assert_eq!(s.tab(d.as_str()).map(|t| t.profile_id.clone()), Some(work));
@@ -701,7 +668,7 @@ fn a_cancelled_drag_over_the_bookmarks_bar_leaves_no_spot_for_the_next_page_drop
     b.settle(cx);
     assert!(b.bounds(cx, "bookmarks-bar").is_none());
     let r2 = b.row(cx, &t2).center();
-    let page = b.bounds(cx, "content-card").expect("page");
+    let page = b.drawn(cx, "content-card");
     let on_page = point(page.center().x, page.bottom() - px(80.));
     let mut v = b.start_drag(cx, r2, point(px(12.), px(0.)));
     drag_over(&mut v, on_page, 3);

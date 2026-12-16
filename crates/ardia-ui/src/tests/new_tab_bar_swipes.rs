@@ -1,8 +1,8 @@
 use std::time::Duration;
 
+use ardia_state::ProfileId;
 use ardia_state::settings::SettingsPatch;
-use ardia_state::{Action, ProfileId};
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, TestAppContext, point, px};
 
 use super::support::{Browser, apply_settings_and_redraw as settings};
 
@@ -34,7 +34,7 @@ fn swipe_over(
         .bounds(cx, selector)
         .unwrap_or_else(|| panic!("{selector} is on screen"))
         .center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     let event = |delta: f32, phase: gpui::ScrollPhase, frame: u32| gpui::ScrollEvent {
         position: at,
@@ -91,20 +91,8 @@ fn a_tab_swipe_on_the_address_field_goes_through_the_new_tab_bar(cx: &mut TestAp
 fn a_profile_swipe_on_the_sidebar_goes_through_the_new_tab_bar(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.new_tab(cx, "https://home.test/");
-    let home = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    let home = browser.profile();
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     let work: ProfileId = browser
         .state()
         .profile_order
@@ -119,12 +107,7 @@ fn a_profile_swipe_on_the_sidebar_goes_through_the_new_tab_bar(cx: &mut TestAppC
     swipe_over(&browser, cx, "sidebar", -STEP, 16);
     browser.settle_rows(cx);
 
-    let shown = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let shown = browser.profile();
     assert_eq!(shown, work, "the swipe switched profiles");
     assert!(
         !browser.view(cx, |view| view.panel().is_open()),

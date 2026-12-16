@@ -117,6 +117,11 @@ impl Opened {
         self.visual(cx).debug_bounds(selector)
     }
 
+    pub fn drawn(&self, cx: &mut TestAppContext, selector: &str) -> Bounds<Pixels> {
+        self.bounds(cx, selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
+    }
+
     pub fn report(&self, cx: &mut TestAppContext) -> ViewportReport {
         self.handle
             .read_with(cx, |view, _| view.viewport_report())

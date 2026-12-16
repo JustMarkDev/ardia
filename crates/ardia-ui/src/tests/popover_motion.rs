@@ -1,10 +1,9 @@
 use std::time::{Duration, Instant};
 
 use ardia_state::windows::Popover;
-use gpui::AppContext as _;
 use gpui::{Quad, TestAppContext};
 
-use super::support::{Browser, FRAME, send_msg as send};
+use super::support::{Browser, FRAME, InWindow, send_msg as send};
 use crate::msg::Msg;
 use crate::primitives::appear::SHRUNK;
 use crate::primitives::tokens::{Curve, duration};
@@ -106,7 +105,7 @@ fn sample(quads: &[Quad], width: f32, scale: f32) -> Option<Sample> {
 }
 
 fn capture(browser: &Browser, cx: &mut TestAppContext, width: f32, start: Instant) -> Shot {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         let at = cx
             .background_executor()
@@ -119,7 +118,6 @@ fn capture(browser: &Browser, cx: &mut TestAppContext, width: f32, start: Instan
             sample: sample(&window.painted_quads(), width, scale),
         }
     })
-    .expect("the window is open")
 }
 
 fn step(cx: &mut TestAppContext) {

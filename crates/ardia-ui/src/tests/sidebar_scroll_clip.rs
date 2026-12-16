@@ -2,9 +2,7 @@ use std::time::Instant;
 
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, TabId};
-use gpui::{
-    Bounds, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
-};
+use gpui::{Bounds, Pixels, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 
 use super::support::{Browser, float_the_sidebar};
 use super::theme_layout::wear;
@@ -35,7 +33,7 @@ fn open_with_overflowing_tabs(cx: &mut TestAppContext) -> Browser {
     let _: Vec<TabId> = (0..40)
         .map(|i| browser.new_tab(cx, &format!("https://overflow{i}.test/")))
         .collect();
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     browser
 }
 
@@ -60,8 +58,8 @@ fn layout(browser: &Browser, cx: &mut TestAppContext) -> ChromeLayout {
 }
 
 fn scroll_the_list(browser: &Browser, cx: &mut TestAppContext) -> Bounds<Pixels> {
-    let list = browser.bounds(cx, "sidebar-list").expect("the tab list");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let list = browser.drawn(cx, "sidebar-list");
+    let mut visual = browser.visual(cx);
     visual.simulate_event(ScrollEvent {
         position: list.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(-240.))),
@@ -70,18 +68,13 @@ fn scroll_the_list(browser: &Browser, cx: &mut TestAppContext) -> Bounds<Pixels>
     visual.run_until_parked();
     browser.redraw(cx);
     browser.redraw(cx);
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("the window")
-        .profile_id
-        .clone();
+    let profile = browser.profile();
     let handle = scroll_edge::handle(&format!("{}:{profile}", browser.window.as_str()));
     assert!(
         scroll_edge::scrolled_past_top(-points(handle.offset().y)),
         "the wheel scrolls the list"
     );
-    browser.bounds(cx, "sidebar-list").expect("the tab list")
+    browser.drawn(cx, "sidebar-list")
 }
 
 fn assert_arc_list_clips_below_the_header(
@@ -211,7 +204,7 @@ fn a_dia_sidebar_lifts_its_scrolled_list_to_the_full_toolbar_line(cx: &mut TestA
             lift > 0.0,
             "compact {compact}: Dia lifts to its toolbar line"
         );
-        let sidebar = browser.bounds(cx, "sidebar").expect("the sidebar");
+        let sidebar = browser.drawn(cx, "sidebar");
         let list = scroll_the_list(&browser, cx);
         let lifted_top = points(sidebar.top()) + full.first_row_top - lift;
         assert!(
@@ -228,7 +221,7 @@ fn a_dia_sidebar_lifts_its_scrolled_list_to_the_full_toolbar_line(cx: &mut TestA
         settle(&browser, cx);
         let collapsed = layout(&browser, cx);
         assert_eq!(collapsed.toolbar, STRIP_HEIGHT, "compact {compact}");
-        let still = browser.bounds(cx, "sidebar-list").expect("the tab list");
+        let still = browser.drawn(cx, "sidebar-list");
         assert!(
             (points(still.top()) - lifted_top).abs() < 0.5,
             "compact {compact}: the collapsed toolbar moved the list clip from {lifted_top} to {:?}",

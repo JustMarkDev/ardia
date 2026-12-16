@@ -30,12 +30,7 @@ fn with_tabs(cx: &mut TestAppContext, n: usize) -> (Browser, Vec<TabId>) {
     cx.run_until_parked();
     let tabs = order(&browser);
     assert_eq!(tabs.len(), n);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[0].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[0]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     (browser, tabs)
@@ -77,11 +72,8 @@ fn drag_frame(visual: &mut VisualTestContext, at: Point<Pixels>) -> (u64, Durati
 }
 
 fn drag_down(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, step: f32) -> DragFrames {
-    let from = browser
-        .bounds(cx, selector("tab-row", tab))
-        .expect("the dragged row is on screen")
-        .center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let from = browser.drawn(cx, selector("tab-row", tab)).center();
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_move(
         from + point(px(0.), px(12.)),
@@ -148,12 +140,8 @@ fn a_drag_builds_about_as_many_rows_at_800_tabs_as_at_100(cx: &mut TestAppContex
 fn a_dragged_row_still_lands_where_it_was_let_go_in_a_long_list(cx: &mut TestAppContext) {
     let (browser, tabs) = with_tabs(cx, 800);
     let pitch = {
-        let a = browser
-            .bounds(cx, selector("tab-row", &tabs[1]))
-            .expect("row 1");
-        let b = browser
-            .bounds(cx, selector("tab-row", &tabs[2]))
-            .expect("row 2");
+        let a = browser.drawn(cx, selector("tab-row", &tabs[1]));
+        let b = browser.drawn(cx, selector("tab-row", &tabs[2]));
         f32::from(b.origin.y - a.origin.y)
     };
     drag_down(&browser, cx, &tabs[1], pitch * 3.0 / DRAG_FRAMES as f32);
@@ -170,14 +158,7 @@ fn group_of_tabs(
     tabs: &[TabId],
     name: &str,
 ) -> GroupId {
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: tabs.to_vec(),
-            name: name.into(),
-            pinned: false,
-        },
-    );
+    browser.group_tabs(cx, tabs.to_vec(), name, false);
     browser.redraw(cx);
     browser.settle_rows(cx);
     browser
@@ -194,17 +175,13 @@ fn a_row_let_go_on_the_upper_half_of_the_second_groups_header_lands_between_the_
     let (browser, tabs) = with_tabs(cx, 6);
     group_of_tabs(&browser, cx, &tabs[1..3], "One");
     let two = group_of_tabs(&browser, cx, &tabs[3..5], "Two");
-    let row = |cx: &mut TestAppContext, tab: &TabId| {
-        browser
-            .bounds(cx, selector("tab-row", tab))
-            .expect("the row is on screen")
-    };
+    let row = |cx: &mut TestAppContext, tab: &TabId| browser.drawn(cx, selector("tab-row", tab));
     let from = row(cx, &tabs[5]).center();
     let one_ends = row(cx, &tabs[2]).bottom();
     let two_starts = row(cx, &tabs[3]).top();
     let header = point(from.x, two_starts - (two_starts - one_ends) * 0.6);
     let window = browser.window.as_str().to_owned();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     creep(&mut visual, from, header);
     let aimed = with_drag(&window, |s| s.aim.spot.clone());

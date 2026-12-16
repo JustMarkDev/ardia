@@ -1,5 +1,6 @@
-use gpui::{AppContext as _, TestAppContext, VisualTestContext, point, px};
+use gpui::{TestAppContext, VisualTestContext, point, px};
 
+use super::support::{AnyWindow, InWindow};
 use crate::tests::support::Browser;
 
 fn browser_with_tabs(cx: &mut TestAppContext) -> Browser {
@@ -72,19 +73,17 @@ fn the_preview_highlight_follows_mouse_moves_across_card_gaps(cx: &mut TestAppCo
 
     let browser = browser_with_tabs(cx);
     open(&browser, cx);
-    let panel = browser.bounds(cx, "tab-switcher").expect("the switcher");
+    let panel = browser.drawn(cx, "tab-switcher");
     let current = || peek(browser.window.as_str()).expect("the switcher");
     let initial = current().index;
     let first = (initial + 1) % current().ids.len();
     let second = if first == 0 { 1 } else { first - 1 };
     let card_bounds = |cx: &mut TestAppContext, index: usize| {
         let id = current().ids[index].clone();
-        browser
-            .bounds(
-                cx,
-                Box::leak(format!("switcher-card:{id}").into_boxed_str()),
-            )
-            .expect("the card")
+        browser.drawn(
+            cx,
+            Box::leak(format!("switcher-card:{id}").into_boxed_str()),
+        )
     };
     let exposed_point = |cx: &mut TestAppContext, index: usize| {
         let b = card_bounds(cx, index);
@@ -99,7 +98,7 @@ fn the_preview_highlight_follows_mouse_moves_across_card_gaps(cx: &mut TestAppCo
         point(x, b.center().y)
     };
     let move_to = |cx: &mut TestAppContext, pos| {
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_mouse_move(pos, None, gpui::Modifiers::control());
         visual.run_until_parked();
         browser.redraw(cx);
@@ -154,12 +153,10 @@ fn a_mouse_move_before_the_repaint_after_a_row_closes_picks_the_card_under_it(
         ids[closing + 2].clone(),
     );
     let exposed_shoulder = |cx: &mut TestAppContext, id: &ardia_state::TabId, right_side: bool| {
-        let b = browser
-            .bounds(
-                cx,
-                Box::leak(format!("switcher-card:{id}").into_boxed_str()),
-            )
-            .expect("the card");
+        let b = browser.drawn(
+            cx,
+            Box::leak(format!("switcher-card:{id}").into_boxed_str()),
+        );
         let x = if right_side {
             b.right() - px(42.0)
         } else {
@@ -175,14 +172,14 @@ fn a_mouse_move_before_the_repaint_after_a_row_closes_picks_the_card_under_it(
             modifiers: gpui::Modifiers::control(),
         })
     };
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(closed_at, None, gpui::Modifiers::control());
     browser.redraw(cx);
     assert_eq!(selected(), closed);
     let closed_centered = exposed_shoulder(cx, &closed, false);
     let next_at = exposed_shoulder(cx, &next, true);
 
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let (over_closed, over_next) = visual.update(|window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-w").expect("a key"), cx);
         assert!(move_focus(&window_key, 1));
@@ -217,9 +214,9 @@ fn escape_or_a_click_outside_closes_the_switcher_without_switching(cx: &mut Test
     assert_eq!(browser.active(), before);
 
     open(&browser, cx);
-    let panel = browser.bounds(cx, "tab-switcher").expect("the switcher");
+    let panel = browser.drawn(cx, "tab-switcher");
     let outside = point(panel.origin.x, panel.origin.y - px(40.));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(outside, gpui::Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -237,7 +234,7 @@ fn releasing_control_takes_the_pick_even_while_an_unrelated_option_key_is_held(
     let browser = browser_with_tabs(cx);
     let before = browser.active();
     open(&browser, cx);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_modifiers_change(gpui::Modifiers {
         control: true,
         alt: true,
@@ -248,7 +245,7 @@ fn releasing_control_takes_the_pick_even_while_an_unrelated_option_key_is_held(
         browser.bounds(cx, "tab-switcher").is_some(),
         "the switcher stays while ⌃ is held"
     );
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_modifiers_change(gpui::Modifiers {
         alt: true,
         ..gpui::Modifiers::none()
@@ -277,7 +274,7 @@ fn an_option_switcher_binding_stays_open_until_option_is_released(cx: &mut TestA
     browser.keys(cx, "alt-k");
     assert!(is_open());
 
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_modifiers_change(gpui::Modifiers {
         alt: true,
         control: true,
@@ -301,22 +298,19 @@ fn a_mouse_switcher_shortcut_follows_the_mouse_chord_instead_of_the_keyboard_bin
     let browser = browser_with_tabs(cx);
     let before = browser.active();
     let switch_by_mouse = |cx: &mut TestAppContext| {
-        browser
-            .handle
-            .update(cx, |_, window, cx| {
-                let action = crate::keybindings::mouse_action_for(
-                    ardia_state::ctrl_tab_keys::SWITCHER_FORWARD,
-                    1 << 19,
-                );
-                window.dispatch_action(action, cx);
-            })
-            .expect("browser window");
+        browser.update(cx, |_, window, cx| {
+            let action = crate::keybindings::mouse_action_for(
+                ardia_state::ctrl_tab_keys::SWITCHER_FORWARD,
+                1 << 19,
+            );
+            window.dispatch_action(action, cx);
+        });
     };
     switch_by_mouse(cx);
     let is_open = || crate::sidebar::tab_switcher::is_open(browser.window.as_str());
     assert!(is_open());
 
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_modifiers_change(gpui::Modifiers {
         alt: true,
         ..gpui::Modifiers::none()
@@ -329,7 +323,7 @@ fn a_mouse_switcher_shortcut_follows_the_mouse_chord_instead_of_the_keyboard_bin
     assert_ne!(browser.active(), before);
 
     let before = browser.active();
-    VisualTestContext::from_window(browser.handle.into(), cx).deactivate_window();
+    browser.visual(cx).deactivate_window();
     cx.run_until_parked();
     switch_by_mouse(cx);
     assert!(!is_open());
@@ -383,7 +377,7 @@ fn a_switcher_bound_to_option_stays_up_while_option_is_held_and_commits_on_relea
         .expect("open")
         .index;
 
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     option_held(&mut visual, true);
     assert!(
         crate::sidebar::tab_switcher::is_open(window),
@@ -401,7 +395,7 @@ fn a_switcher_bound_to_option_stays_up_while_option_is_held_and_commits_on_relea
         "nothing is picked while ⌥ is held"
     );
 
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     option_held(&mut visual, false);
     browser.redraw(cx);
     assert!(
@@ -509,7 +503,7 @@ fn a_switcher_bound_to_command_still_commits_when_command_goes_up_with_option_do
         "⌘› opens the switcher"
     );
 
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     option_held(&mut visual, true);
     browser.redraw(cx);
     assert!(
@@ -555,12 +549,9 @@ fn with_control_held_escape_cancels_and_return_or_the_arrows_act(cx: &mut TestAp
 }
 
 fn bar_field_focused(browser: &Browser, cx: &mut TestAppContext) -> bool {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            gpui::Focusable::focus_handle(&view.panel.input, cx).is_focused(window)
-        })
-        .expect("open")
+    browser.update(cx, |view, window, cx| {
+        gpui::Focusable::focus_handle(&view.panel.input, cx).is_focused(window)
+    })
 }
 
 #[gpui::test]
@@ -641,19 +632,16 @@ fn a_click_on_the_page_before_the_panel_is_drawn_cancels_the_switch(cx: &mut Tes
         None,
     );
     browser.redraw(cx);
-    let attached = browser
-        .handle
-        .update(cx, |view, _, cx| {
-            view.natives.focus_handle(&before, cx).is_some()
-        })
-        .expect("the window is open");
+    let attached = browser.update(cx, |view, _, cx| {
+        view.natives.focus_handle(&before, cx).is_some()
+    });
     assert!(
         attached,
         "the page's native view is attached, so the press lands on it"
     );
-    let page = browser.bounds(cx, "page").expect("the page");
+    let page = browser.drawn(cx, "page");
     let key = browser.window.as_str().to_owned();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("a keystroke"), cx);
         assert!(
             crate::sidebar::tab_switcher::is_open(&key),
@@ -672,10 +660,9 @@ fn a_click_on_the_page_before_the_panel_is_drawn_cancels_the_switch(cx: &mut Tes
             }),
             cx,
         );
-    })
-    .expect("the window is open");
+    });
     cx.run_until_parked();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_modifiers_change(gpui::Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -701,10 +688,9 @@ fn tab_switcher_pill_matches_active_card_width(cx: &mut TestAppContext) {
     let key = browser.window.as_str().to_owned();
     let active_before = browser.active();
     crate::sidebar::motion_clock::step_by_hand();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
-    })
-    .expect("window open");
+    });
     assert!(crate::sidebar::tab_switcher::is_open(&key));
     crate::sidebar::motion_clock::advance(
         crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
@@ -717,8 +703,8 @@ fn tab_switcher_pill_matches_active_card_width(cx: &mut TestAppContext) {
         .and_then(|open| open.chosen().cloned())
         .unwrap_or(active_before);
     let card_selector: &'static str = Box::leak(format!("switcher-card:{chosen}").into_boxed_str());
-    let card = browser.bounds(cx, card_selector).expect("active deck card");
-    let pill = browser.bounds(cx, "switcher-pill").expect("capsule pill");
+    let card = browser.drawn(cx, card_selector);
+    let pill = browser.drawn(cx, "switcher-pill");
     assert!(
         (f32::from(pill.size.width) - f32::from(card.size.width)).abs() < 0.5,
         "pill width {:?} should match active card width {:?}",
@@ -777,14 +763,8 @@ fn tab_switcher_background_follows_theme_and_becomes_liquid_glass_in_glass_mode(
             },
         },
     );
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("interfaceStyle", "classic"),
-            from_sync: false,
-        },
-    );
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    browser.patch(cx, SettingsPatch::new().set("interfaceStyle", "classic"));
+    let mut visual = browser.visual(cx);
     visual.composite_mac_glass(true);
     visual.set_composites_visual_effects(false);
     crate::look::note_liquid_glass_available(true);
@@ -792,10 +772,9 @@ fn tab_switcher_background_follows_theme_and_becomes_liquid_glass_in_glass_mode(
 
     crate::sidebar::motion_clock::step_by_hand();
     let key = browser.window.as_str().to_owned();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
-    })
-    .expect("window open");
+    });
     crate::sidebar::motion_clock::advance(
         crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
     );
@@ -804,9 +783,9 @@ fn tab_switcher_background_follows_theme_and_becomes_liquid_glass_in_glass_mode(
         browser.redraw(cx);
     }
 
-    let panel = browser.bounds(cx, "tab-switcher").expect("switcher panel");
-    let (classic_glass_matches, themed_quad_matches, fallback_grain_sprites) = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
+    let panel = browser.drawn(cx, "tab-switcher");
+    let (classic_glass_matches, themed_quad_matches, fallback_grain_sprites) =
+        cx.in_window(browser.handle.into(), |_, window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
             let scale = window.scale_factor();
@@ -856,8 +835,7 @@ fn tab_switcher_background_follows_theme_and_becomes_liquid_glass_in_glass_mode(
                 })
                 .count();
             (glass_matches, themed_quads, grain_sprites)
-        })
-        .expect("window open");
+        });
     assert_eq!(
         classic_glass_matches, 0,
         "classic mode should use the theme background, not Liquid Glass"
@@ -871,65 +849,53 @@ fn tab_switcher_background_follows_theme_and_becomes_liquid_glass_in_glass_mode(
         "classic mode should paint tiled grain over the theme backdrop when visual effects are not composited"
     );
 
-    VisualTestContext::from_window(browser.handle.into(), cx).set_composites_visual_effects(true);
-    let native_grain_regions = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            let scale = window.scale_factor();
-            let scene = window.rendered_scene();
-            scene
-                .visual_effect_regions
-                .iter()
-                .filter(|region| {
-                    (region.bounds.size.width.0 / scale - f32::from(panel.size.width)).abs() < 2.0
-                        && (region.bounds.size.height.0 / scale - f32::from(panel.size.height))
-                            .abs()
-                            < 2.0
-                        && region
-                            .layers
-                            .as_ref()
-                            .and_then(|layers| layers.grain)
-                            .is_some_and(|grain| {
-                                grain.intensity > 0.0 && grain.texture == gpui::GrainTexture::Grain
-                            })
-                })
-                .count()
-        })
-        .expect("window open");
+    browser.visual(cx).set_composites_visual_effects(true);
+    let native_grain_regions = cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let scale = window.scale_factor();
+        let scene = window.rendered_scene();
+        scene
+            .visual_effect_regions
+            .iter()
+            .filter(|region| {
+                (region.bounds.size.width.0 / scale - f32::from(panel.size.width)).abs() < 2.0
+                    && (region.bounds.size.height.0 / scale - f32::from(panel.size.height)).abs()
+                        < 2.0
+                    && region
+                        .layers
+                        .as_ref()
+                        .and_then(|layers| layers.grain)
+                        .is_some_and(|grain| {
+                            grain.intensity > 0.0 && grain.texture == gpui::GrainTexture::Grain
+                        })
+            })
+            .count()
+    });
     assert_eq!(
         native_grain_regions, 1,
         "classic mode should attach the theme grain layer to the native visual effect on macOS"
     );
-    VisualTestContext::from_window(browser.handle.into(), cx).set_composites_visual_effects(false);
+    browser.visual(cx).set_composites_visual_effects(false);
 
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("interfaceStyle", "glass"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("interfaceStyle", "glass"));
     browser.redraw(cx);
 
-    let glass_panel_regions = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            let scale = window.scale_factor();
-            let scene = window.rendered_scene();
-            scene
-                .liquid_glass_regions
-                .iter()
-                .filter(|region| {
-                    (region.bounds.size.width.0 / scale - f32::from(panel.size.width)).abs() < 2.0
-                        && (region.bounds.size.height.0 / scale - f32::from(panel.size.height))
-                            .abs()
-                            < 2.0
-                })
-                .count()
-        })
-        .expect("window open");
+    let glass_panel_regions = cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let scale = window.scale_factor();
+        let scene = window.rendered_scene();
+        scene
+            .liquid_glass_regions
+            .iter()
+            .filter(|region| {
+                (region.bounds.size.width.0 / scale - f32::from(panel.size.width)).abs() < 2.0
+                    && (region.bounds.size.height.0 / scale - f32::from(panel.size.height)).abs()
+                        < 2.0
+            })
+            .count()
+    });
     assert_eq!(
         glass_panel_regions, 1,
         "glass mode should render the switcher panel with Liquid Glass"
@@ -941,7 +907,7 @@ fn tab_switcher_background_follows_theme_and_becomes_liquid_glass_in_glass_mode(
 
 #[gpui::test]
 fn deck_wheel_scrolls_to_last_tab_and_does_not_snap_back_from_tail(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, ScrollDelta, ScrollEvent, TouchPhase, VisualTestContext, point, px};
+    use gpui::{Modifiers, ScrollDelta, ScrollEvent, TouchPhase, point, px};
 
     let browser = Browser::open(cx);
     for idx in 0..15 {
@@ -951,23 +917,22 @@ fn deck_wheel_scrolls_to_last_tab_and_does_not_snap_back_from_tail(cx: &mut Test
 
     crate::sidebar::motion_clock::step_by_hand();
     let key = browser.window.as_str().to_owned();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
-    })
-    .expect("window open");
+    });
     crate::sidebar::motion_clock::advance(
         crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
     );
     browser.redraw(cx);
 
-    let panel = browser.bounds(cx, "tab-switcher").expect("switcher panel");
+    let panel = browser.drawn(cx, "tab-switcher");
     let total = crate::sidebar::tab_switcher::peek(&key)
         .expect("open")
         .ids
         .len();
     assert_eq!(total, 16);
 
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     for _ in 0..20 {
         visual.simulate_event(ScrollEvent {
             position: panel.center(),
@@ -1017,7 +982,7 @@ fn deck_wheel_scrolls_to_last_tab_and_does_not_snap_back_from_tail(cx: &mut Test
 fn deck_wheel_reaches_cards_past_the_depth_window_when_the_old_strip_would_fit(
     cx: &mut TestAppContext,
 ) {
-    use gpui::{Modifiers, ScrollDelta, ScrollEvent, TouchPhase, VisualTestContext, point, px};
+    use gpui::{Modifiers, ScrollDelta, ScrollEvent, TouchPhase, point, px};
 
     let browser = Browser::open(cx);
     for idx in 0..4 {
@@ -1027,16 +992,15 @@ fn deck_wheel_reaches_cards_past_the_depth_window_when_the_old_strip_would_fit(
 
     crate::sidebar::motion_clock::step_by_hand();
     let key = browser.window.as_str().to_owned();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
-    })
-    .expect("window open");
+    });
     crate::sidebar::motion_clock::advance(
         crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
     );
     browser.redraw(cx);
 
-    let panel = browser.bounds(cx, "tab-switcher").expect("switcher panel");
+    let panel = browser.drawn(cx, "tab-switcher");
     let total = crate::sidebar::tab_switcher::peek(&key)
         .expect("open")
         .ids
@@ -1044,7 +1008,7 @@ fn deck_wheel_reaches_cards_past_the_depth_window_when_the_old_strip_would_fit(
     assert_eq!(total, 5);
     assert!(crate::sidebar::tab_switcher::deck::hides_cards(total));
 
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     for direction in [-1.0f32, 1.0] {
         for _ in 0..12 {
             visual.simulate_event(ScrollEvent {
@@ -1083,10 +1047,9 @@ fn open_deck_by_hand(
     browser.redraw(cx);
     crate::sidebar::motion_clock::step_by_hand();
     let key = browser.window.as_str().to_owned();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
-    })
-    .expect("window open");
+    });
     crate::sidebar::motion_clock::advance(
         crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
     );
@@ -1097,7 +1060,7 @@ fn open_deck_by_hand(
 }
 
 fn deck_scroll(browser: &Browser, cx: &mut TestAppContext, delta: gpui::ScrollDelta) {
-    let panel = browser.bounds(cx, "tab-switcher").expect("switcher panel");
+    let panel = browser.drawn(cx, "tab-switcher");
     let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_event(gpui::ScrollEvent {
         position: panel.center(),
@@ -1174,12 +1137,10 @@ fn card_bounds_of(
     index: usize,
 ) -> gpui::Bounds<gpui::Pixels> {
     let id = crate::sidebar::tab_switcher::peek(key).expect("open").ids[index].clone();
-    browser
-        .bounds(
-            cx,
-            Box::leak(format!("switcher-card:{id}").into_boxed_str()),
-        )
-        .expect("the card is on stage")
+    browser.drawn(
+        cx,
+        Box::leak(format!("switcher-card:{id}").into_boxed_str()),
+    )
 }
 
 #[gpui::test]
@@ -1193,7 +1154,7 @@ fn hovering_a_shoulder_card_does_not_run_the_deck_away_under_a_still_pointer(
     let target = start + 1;
     let shoulder = card_bounds_of(&browser, cx, &key, target);
     let pointer = point(shoulder.right() - px(18.0), shoulder.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(pointer, None, gpui::Modifiers::control());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -1207,7 +1168,7 @@ fn hovering_a_shoulder_card_does_not_run_the_deck_away_under_a_still_pointer(
     for nudge in 1..=6 {
         crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(16 * nudge));
         browser.redraw(cx);
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_mouse_move(
             point(pointer.x + px(nudge as f32), pointer.y),
             None,
@@ -1217,7 +1178,7 @@ fn hovering_a_shoulder_card_does_not_run_the_deck_away_under_a_still_pointer(
         browser.redraw(cx);
     }
     settled_focus(&browser, cx, &key);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(
         point(pointer.x + px(7.0), pointer.y),
         None,
@@ -1249,13 +1210,10 @@ fn pressing_a_receded_deck_card_with_assistive_technology_picks_that_card(cx: &m
         browser.state().tab(wanted.as_str()).expect("the tab"),
     );
     let window: gpui::AnyWindowHandle = browser.handle.into();
-    window
-        .update(cx, |_, window, _| window.activate_a11y_for_tests())
-        .expect("the window is open");
+    window.with_view(cx, |_, window, _| window.activate_a11y_for_tests());
     browser.redraw(cx);
     let node = window
-        .update(cx, |_, window, _| window.a11y_tree_for_tests())
-        .expect("the window is open")
+        .with_view(cx, |_, window, _| window.a11y_tree_for_tests())
         .and_then(|update| {
             update
                 .nodes
@@ -1264,11 +1222,9 @@ fn pressing_a_receded_deck_card_with_assistive_technology_picks_that_card(cx: &m
                 .map(|(id, _)| *id)
         })
         .expect("the receded card is a button");
-    window
-        .update(cx, |_, window, cx| {
-            window.perform_a11y_action_for_tests(node, A11yAction::Click, cx)
-        })
-        .expect("the window is open");
+    window.with_view(cx, |_, window, cx| {
+        window.perform_a11y_action_for_tests(node, A11yAction::Click, cx)
+    });
     cx.run_until_parked();
     browser.redraw(cx);
     assert_eq!(
@@ -1289,10 +1245,9 @@ fn deck_entrance_starts_when_the_panel_first_shows_at_the_chosen_card(cx: &mut T
 
     crate::sidebar::motion_clock::step_by_hand();
     let key = browser.window.as_str().to_owned();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
-    })
-    .expect("window open");
+    });
     crate::sidebar::tab_switcher::move_focus(&key, 1);
     crate::sidebar::tab_switcher::move_focus(&key, 1);
     crate::sidebar::motion_clock::advance(
@@ -1321,8 +1276,7 @@ fn deck_entrance_starts_when_the_panel_first_shows_at_the_chosen_card(cx: &mut T
 
 #[gpui::test]
 fn closing_an_earlier_tab_after_wheel_scrub_clears_stale_scrub_focus(cx: &mut TestAppContext) {
-    use ardia_state::Action;
-    use gpui::{Modifiers, ScrollDelta, ScrollEvent, TouchPhase, VisualTestContext, point, px};
+    use gpui::{Modifiers, ScrollDelta, ScrollEvent, TouchPhase, point, px};
 
     let browser = Browser::open(cx);
     for idx in 0..10 {
@@ -1332,17 +1286,16 @@ fn closing_an_earlier_tab_after_wheel_scrub_clears_stale_scrub_focus(cx: &mut Te
 
     crate::sidebar::motion_clock::step_by_hand();
     let key = browser.window.as_str().to_owned();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
-    })
-    .expect("window open");
+    });
     crate::sidebar::motion_clock::advance(
         crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
     );
     browser.redraw(cx);
 
-    let panel = browser.bounds(cx, "tab-switcher").expect("switcher panel");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let panel = browser.drawn(cx, "tab-switcher");
+    let mut visual = browser.visual(cx);
     for _ in 0..4 {
         visual.simulate_event(ScrollEvent {
             position: panel.center(),
@@ -1360,13 +1313,7 @@ fn closing_an_earlier_tab_after_wheel_scrub_clears_stale_scrub_focus(cx: &mut Te
     let earlier_tab = before.ids[0].clone();
     let chosen_tab = before.chosen().cloned().expect("chosen tab");
 
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![earlier_tab],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![earlier_tab]);
     browser.redraw(cx);
 
     let after = crate::sidebar::tab_switcher::peek(&key).expect("open");
@@ -1400,23 +1347,21 @@ fn deck_cards_expose_pressable_button_nodes_in_accessibility_tree(cx: &mut TestA
 
     crate::sidebar::motion_clock::step_by_hand();
     let key = browser.window.as_str().to_owned();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.activate_a11y_for_tests();
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
-    })
-    .expect("window open");
+    });
     crate::sidebar::motion_clock::advance(
         crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
     );
     browser.redraw(cx);
 
     let tree = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
+        .in_window(browser.handle.into(), |_, window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
             window.a11y_tree_for_tests()
         })
-        .expect("window open")
         .expect("a11y tree active");
     let chosen_id = crate::sidebar::tab_switcher::peek(&key)
         .and_then(|open| open.chosen().cloned())
@@ -1480,10 +1425,9 @@ fn two_tab_deck_pill_aligns_with_selected_card(cx: &mut TestAppContext) {
 
     crate::sidebar::motion_clock::step_by_hand();
     let key = browser.window.as_str().to_owned();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
-    })
-    .expect("window open");
+    });
     crate::sidebar::motion_clock::advance(
         crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
     );
@@ -1496,8 +1440,8 @@ fn two_tab_deck_pill_aligns_with_selected_card(cx: &mut TestAppContext) {
         .and_then(|open| open.chosen().cloned())
         .expect("chosen tab");
     let card_selector: &'static str = Box::leak(format!("switcher-card:{chosen}").into_boxed_str());
-    let card = browser.bounds(cx, card_selector).expect("active pair card");
-    let pill = browser.bounds(cx, "switcher-pill").expect("pair pill");
+    let card = browser.drawn(cx, card_selector);
+    let pill = browser.drawn(cx, "switcher-pill");
     assert!(
         (f32::from(pill.origin.x) - f32::from(card.origin.x)).abs() < 0.5,
         "pair pill origin {:?} should align with selected card {:?}",
@@ -1517,7 +1461,7 @@ fn two_tab_deck_pill_aligns_with_selected_card(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn idle_pause_between_continuous_scrolls_discards_fractional_scrub(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, ScrollDelta, ScrollEvent, TouchPhase, VisualTestContext, point, px};
+    use gpui::{Modifiers, ScrollDelta, ScrollEvent, TouchPhase, point, px};
 
     let browser = Browser::open(cx);
     for idx in 0..7 {
@@ -1527,20 +1471,19 @@ fn idle_pause_between_continuous_scrolls_discards_fractional_scrub(cx: &mut Test
 
     crate::sidebar::motion_clock::step_by_hand();
     let key = browser.window.as_str().to_owned();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("keystroke"), cx);
-    })
-    .expect("window open");
+    });
     crate::sidebar::motion_clock::advance(
         crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
     );
     browser.redraw(cx);
 
-    let panel = browser.bounds(cx, "tab-switcher").expect("switcher panel");
+    let panel = browser.drawn(cx, "tab-switcher");
     let start_index = crate::sidebar::tab_switcher::peek(&key)
         .expect("open")
         .index;
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_event(ScrollEvent {
         position: panel.center(),
         delta: ScrollDelta::Pixels(point(px(-69.0), px(0.0))),

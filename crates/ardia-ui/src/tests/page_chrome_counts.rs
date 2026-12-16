@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use ardia_state::Action;
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, TestAppContext, point, px};
 
-use super::support::Browser;
+use super::support::{Browser, Telemetry, start_telemetry};
 
 pub(crate) struct Sharing {
     dir: std::path::PathBuf,
@@ -42,27 +42,7 @@ impl Sharing {
 }
 
 pub(crate) fn sharing_on(tag: &str) -> Sharing {
-    let scope = ardia_telemetry::scope::isolated();
-    let dir = std::env::temp_dir().join(format!("ardia-ui-{tag}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("dir");
-    std::fs::write(
-        dir.join("telemetry.json"),
-        serde_json::json!({"version": 2, "sharing": true, "installId": "11111111-2222-4333-8444-55555555555a", "decidedAt": 1, "askDoneAt": 1, "epoch": tag}).to_string(),
-    )
-    .expect("doc");
-    let _ = ardia_telemetry::client::start(ardia_telemetry::Config {
-        data_dir: dir.clone(),
-        info: ardia_telemetry::AppInfo {
-            isolated: true,
-            ..ardia_telemetry::AppInfo::default()
-        },
-        url: None,
-        poster: None,
-        continuing: true,
-        launch_props: serde_json::Map::new(),
-    });
-    let on = ardia_telemetry::consent_now();
-    assert!(on.is_some(), "sharing is on for this test");
+    let Telemetry { dir, on, scope } = start_telemetry(tag, "11111111-2222-4333-8444-55555555555a");
     Sharing {
         dir,
         on,
@@ -81,12 +61,9 @@ pub(crate) fn taken(sharing: &Sharing) -> impl Fn(&str) -> u64 {
 }
 
 fn use_address_bar(browser: &Browser, cx: &mut TestAppContext, place: &str) {
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("addressBar", place),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("addressBar", place),
     );
     browser.redraw(cx);
 }
@@ -96,7 +73,7 @@ fn swipe(browser: &Browser, cx: &mut TestAppContext, selector: &'static str, dx:
         .bounds(cx, selector)
         .unwrap_or_else(|| panic!("{selector} is on screen"))
         .center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     for (phase, step) in [
         (gpui::TouchPhase::Started, dx / 2.0),
@@ -126,12 +103,7 @@ fn tab_swipes_count_by_surface_and_a_swipe_past_the_last_tab_counts_an_end(
     browser.new_tab(cx, "https://a.test/");
     let order = ordered(&browser);
     assert_eq!(order.len(), 2);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: order[1].clone(),
-        },
-    );
+    browser.activate_tab(cx, &order[1]);
     use_address_bar(&browser, cx, "toolbar");
     let _ = taken(&sharing);
     swipe(&browser, cx, "toolbar", 40.0);
@@ -154,20 +126,17 @@ fn tab_swipes_count_by_surface_and_a_swipe_past_the_last_tab_counts_an_end(
 }
 
 fn open_pane(browser: &Browser, cx: &mut TestAppContext, url: &str) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                crate::msg::Msg::Store(Action::OpenSplitPane {
-                    window: view.window_id.clone(),
-                    side: ardia_state::splits::SplitSide::Right,
-                    url: Some(url.into()),
-                }),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            crate::msg::Msg::Store(Action::OpenSplitPane {
+                window: view.window_id.clone(),
+                side: ardia_state::splits::SplitSide::Right,
+                url: Some(url.into()),
+            }),
+            window,
+            cx,
+        )
+    });
     cx.run_until_parked();
 }
 
@@ -231,15 +200,13 @@ fn a_lasting_load_counts_one_loading_field_show(cx: &mut TestAppContext) {
     let tab = browser.new_tab(cx, "https://slow.test/");
     browser.redraw(cx);
     let _ = taken(&sharing);
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: ardia_state::actions::PageUpdate {
-                loading: Some(true),
-                progress: Some(0.4),
-                ..Default::default()
-            },
+        &tab,
+        ardia_state::actions::PageUpdate {
+            loading: Some(true),
+            progress: Some(0.4),
+            ..Default::default()
         },
     );
     browser.redraw(cx);

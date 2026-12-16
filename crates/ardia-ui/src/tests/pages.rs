@@ -50,12 +50,9 @@ fn reader_toggles_in_the_page_through_the_host(cx: &mut TestAppContext) {
             active: false,
         },
     );
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.run_command("toggleReader", window, cx)
-        })
-        .unwrap();
+    browser.update(cx, |view, window, cx| {
+        view.run_command("toggleReader", window, cx)
+    });
     cx.run_until_parked();
     assert_eq!(
         browser.state().tab(tab.as_str()).unwrap().url,
@@ -76,10 +73,7 @@ fn the_open_in_app_arrow_shows_with_a_matching_app_and_sends_the_command(cx: &mu
     browser
         .host
         .set_installed_app(tab.clone(), Some("YouTube".into()));
-    browser
-        .handle
-        .update(cx, |_, window, _| window.refresh())
-        .expect("the window is open");
+    browser.update(cx, |_, window, _| window.refresh());
     assert!(
         browser.bounds(cx, "toolbar-open-in-app").is_some(),
         "the arrow shows without hover, like the popups chip"
@@ -95,12 +89,9 @@ fn the_open_in_app_arrow_shows_with_a_matching_app_and_sends_the_command(cx: &mu
 fn open_in_app_for_a_closed_tab_never_falls_back_to_the_active_tab(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let active = browser.active();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.run_command("openInApp:gone-tab", window, cx);
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.run_command("openInApp:gone-tab", window, cx);
+    });
     cx.run_until_parked();
     assert!(
         !browser.host.calls().iter().any(|call| matches!(
@@ -112,12 +103,9 @@ fn open_in_app_for_a_closed_tab_never_falls_back_to_the_active_tab(cx: &mut Test
         )),
         "a tab that closed before the click opens nothing"
     );
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.run_command("openInApp", window, cx);
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.run_command("openInApp", window, cx);
+    });
     cx.run_until_parked();
     assert!(browser.host.calls().contains(&HostCall::PageCommand {
         tab: active,
@@ -136,10 +124,7 @@ fn file_and_print_commands_reach_the_host(cx: &mut TestAppContext) {
         "installPageAsApp",
         "printWithSystemDialog",
     ] {
-        browser
-            .handle
-            .update(cx, |view, window, cx| view.run_command(command, window, cx))
-            .unwrap();
+        browser.update(cx, |view, window, cx| view.run_command(command, window, cx));
     }
     let calls = browser.host.calls();
     assert!(calls.contains(&HostCall::OpenFile(browser.window.clone())));

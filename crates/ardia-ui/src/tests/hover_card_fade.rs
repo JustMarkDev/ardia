@@ -1,12 +1,9 @@
 use std::time::Duration;
 
-use gpui::{
-    AppContext as _, Bounds, Modifiers, Pixels, ScaledPixels, TestAppContext, VisualTestContext,
-    point, px,
-};
+use gpui::{Bounds, Modifiers, Pixels, ScaledPixels, TestAppContext, point, px};
 
 use super::support::MacGlass;
-use super::support::{Browser, near};
+use super::support::{Browser, InWindow, near};
 
 #[derive(Debug)]
 struct CardPaint {
@@ -40,7 +37,7 @@ fn plate_fill(scene: &gpui::Scene, scale: f32, card: Bounds<Pixels>) -> Option<f
 }
 
 fn card_paint(browser: &Browser, cx: &mut TestAppContext, card: Bounds<Pixels>) -> CardPaint {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -63,7 +60,6 @@ fn card_paint(browser: &Browser, cx: &mut TestAppContext, card: Bounds<Pixels>) 
             },
         }
     })
-    .expect("the window is open")
 }
 
 fn step(cx: &mut TestAppContext, browser: &Browser, millis: u64) {
@@ -99,8 +95,8 @@ fn the_hover_card_fades_in_and_out_as_one_layer(cx: &mut TestAppContext) {
     browser.settle_rows(cx);
     let row_selector: &'static str =
         Box::leak(format!("tab-row:{}", first.as_str()).into_boxed_str());
-    let row = browser.bounds(cx, row_selector).expect("the row");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let row = browser.drawn(cx, row_selector);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(row.center(), None, Modifiers::none());
     visual.run_until_parked();
     visual.simulate_mouse_move(
@@ -128,7 +124,7 @@ fn the_hover_card_fades_in_and_out_as_one_layer(cx: &mut TestAppContext) {
     let rest_fill = rest.plate_fill.expect("the resting plate");
     assert_one_faded_layer(&fading_in, rest_fill, "fade in");
 
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(
         point(card.right() + px(40.), card.bottom() + px(120.)),
         None,
@@ -158,7 +154,7 @@ struct CardGlass {
 }
 
 fn card_glass(browser: &Browser, cx: &mut TestAppContext, card: Bounds<Pixels>) -> CardGlass {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -210,7 +206,6 @@ fn card_glass(browser: &Browser, cx: &mut TestAppContext, card: Bounds<Pixels>) 
             },
         }
     })
-    .expect("the window is open")
 }
 
 fn plate_color(scene: &gpui::Scene, scale: f32, card: Bounds<Pixels>) -> Option<gpui::Rgba> {
@@ -260,7 +255,7 @@ fn the_hover_cards_tiles_stay_native_glass_on_the_card_through_the_whole_fade(
     cx: &mut TestAppContext,
 ) {
     let browser = Browser::open(cx);
-    VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(true);
+    browser.visual(cx).composite_mac_glass(true);
     crate::look::note_liquid_glass_available(true);
     let first = browser.new_tab(cx, "https://example.org/");
     browser.new_tab(cx, "https://example.net/");
@@ -274,8 +269,8 @@ fn the_hover_cards_tiles_stay_native_glass_on_the_card_through_the_whole_fade(
     browser.settle_rows(cx);
     let row_selector: &'static str =
         Box::leak(format!("tab-row:{}", first.as_str()).into_boxed_str());
-    let row = browser.bounds(cx, row_selector).expect("the row");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let row = browser.drawn(cx, row_selector);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(row.center(), None, Modifiers::none());
     visual.run_until_parked();
     visual.simulate_mouse_move(
@@ -337,7 +332,7 @@ fn the_hover_cards_tiles_stay_native_glass_on_the_card_through_the_whole_fade(
         last_shown = glass.native.clone();
     }
 
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(
         point(card.right() + px(40.), card.bottom() + px(120.)),
         None,

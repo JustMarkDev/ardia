@@ -3,13 +3,12 @@ use std::time::Duration;
 
 use ardia_state::model::TabPin;
 use ardia_state::windows::WindowKind;
-use ardia_state::{Action, PageUpdate, TabId};
+use ardia_state::{PageUpdate, TabId};
 use gpui::{
-    AnyWindowHandle, AppContext as _, Bounds, Modifiers, MouseButton, Pixels, TestAppContext,
-    VisualTestContext,
+    AnyWindowHandle, Bounds, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext,
 };
 
-use super::support::{Browser, SteppedClock, leaked};
+use super::support::{Browser, InWindow, OpenWindow, SteppedClock, leak};
 use crate::media::session::NowPlaying;
 use crate::mock::MockUiHost;
 use crate::onboarding::parts::PRESS_SCALE;
@@ -24,8 +23,7 @@ fn settle(cx: &mut TestAppContext, window: AnyWindowHandle) {
     for _ in 0..4 {
         motion_clock::advance(Duration::from_millis(400));
         cx.executor().advance_clock(Duration::from_millis(400));
-        cx.update_window(window, |_, window, _| window.refresh())
-            .expect("open");
+        cx.in_window(window, |_, window, _| window.refresh());
         cx.run_until_parked();
     }
 }
@@ -43,7 +41,7 @@ fn bounds(
 }
 
 fn painted_width(cx: &mut TestAppContext, window: AnyWindowHandle, target: Bounds<Pixels>) -> f32 {
-    cx.update_window(window, |_, window, cx| {
+    cx.in_window(window, |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -62,7 +60,6 @@ fn painted_width(cx: &mut TestAppContext, window: AnyWindowHandle, target: Bound
             .map(|quad| quad.bounds.size.width.0 / scale)
             .fold(0.0, f32::max)
     })
-    .expect("open")
 }
 
 fn held_still_then_shrinks_with_motion(
@@ -128,14 +125,12 @@ fn playing_with_video(video: bool) -> NowPlaying {
 }
 
 fn audible(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                audible: Some(true),
-                ..PageUpdate::default()
-            },
+        tab,
+        PageUpdate {
+            audible: Some(true),
+            ..PageUpdate::default()
         },
     );
     browser.redraw(cx);
@@ -152,7 +147,7 @@ fn a_rows_speaker_badge_does_not_shrink_on_press_under_reduce_motion(cx: &mut Te
     held_still_then_shrinks_with_motion(
         cx,
         browser.handle.into(),
-        leaked(format!("row-mute:{}", playing.as_str())),
+        leak(format!("row-mute:{}", playing.as_str())),
         press_scale::ICON,
     );
 }
@@ -171,9 +166,7 @@ fn an_onboarding_button_does_not_shrink_on_press_under_reduce_motion(cx: &mut Te
         .downcast::<OnboardingWindowView>()
         .expect("an onboarding window");
     cx.run_until_parked();
-    handle
-        .update(cx, |view, _, _| view.flow.go_to(Step::Layout, 0))
-        .expect("open");
+    handle.with_view(cx, |view, _, _| view.flow.go_to(Step::Layout, 0));
     settle(cx, handle.into());
     held_still_then_shrinks_with_motion(cx, handle.into(), "onboarding-next", PRESS_SCALE);
 }
@@ -182,23 +175,15 @@ fn hover_mini_player(cx: &mut TestAppContext, video: bool) -> (Browser, TabId) {
     let browser = Browser::open(cx);
     let music = browser.new_tab(cx, "https://music.example.com/play");
     browser.new_tab(cx, "https://example.org/");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: music.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &music, Some(TabPin::TILE));
     browser.host.set_now_playing(
         &music,
         Some(playing_with_video(video)),
         crate::media::mini_player::now_ms(),
     );
     settle(cx, browser.handle.into());
-    let tile = browser
-        .bounds(cx, leaked(format!("tile:{}", music.as_str())))
-        .expect("the tile");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let tile = browser.drawn(cx, leak(format!("tile:{}", music.as_str())));
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(tile.center(), None, Modifiers::none());
     visual.run_until_parked();
     visual.simulate_mouse_move(
@@ -240,7 +225,7 @@ fn a_mini_players_picture_in_picture_button_does_not_shrink_on_press_under_reduc
 ) {
     let _clock = SteppedClock::start();
     let (browser, music) = hover_mini_player(cx, true);
-    let pip = leaked(format!(
+    let pip = leak(format!(
         "mini:{}:{}:pip",
         browser.window.as_str(),
         music.as_str()
@@ -254,11 +239,11 @@ fn a_sidebar_players_art_does_not_shrink_on_press_under_reduce_motion(cx: &mut T
     let browser = Browser::open(cx);
     let first = browser.active();
     let music = browser.new_tab(cx, "https://music.example.com/play");
-    browser.act(cx, Action::ActivateTab { tab: music.clone() });
+    browser.activate_tab(cx, &music);
     browser
         .host
         .set_now_playing(&music, Some(playing()), crate::media::mini_player::now_ms());
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     settle(cx, browser.handle.into());
     held_still_then_shrinks_with_motion(
         cx,

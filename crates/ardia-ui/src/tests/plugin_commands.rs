@@ -5,7 +5,7 @@ use ardia_state::omnibox::suggest::Suggestion;
 use gpui::TestAppContext;
 use parking_lot::Mutex;
 
-use super::support::Browser;
+use super::support::{Browser, OpenWindow};
 use crate::keybindings::plugins::set_command_sink;
 use crate::plugins::commands::PluginCommandRegistry;
 
@@ -36,34 +36,28 @@ fn listen(cx: &mut TestAppContext) -> Fired {
 }
 
 fn listed_actions(browser: &Browser, cx: &mut TestAppContext) -> Vec<String> {
-    browser
-        .handle
-        .update(cx, |view, _, cx| {
-            let mut ids = Vec::new();
-            for index in 0..16 {
-                view.panel.select(index, cx);
-                if let Some(Suggestion::Action { id, .. }) = view.panel.chosen()
-                    && !ids.contains(id)
-                {
-                    ids.push(id.clone());
-                }
+    browser.update(cx, |view, _, cx| {
+        let mut ids = Vec::new();
+        for index in 0..16 {
+            view.panel.select(index, cx);
+            if let Some(Suggestion::Action { id, .. }) = view.panel.chosen()
+                && !ids.contains(id)
+            {
+                ids.push(id.clone());
             }
-            ids
-        })
-        .expect("the window is open")
+        }
+        ids
+    })
 }
 
 fn select_action(browser: &Browser, cx: &mut TestAppContext, wanted: &str) {
-    browser
-        .handle
-        .update(cx, |view, _, cx| {
-            let found = (0..16).find(|index| {
-                view.panel.select(*index, cx);
-                matches!(view.panel.chosen(), Some(Suggestion::Action { id, .. }) if id == wanted)
-            });
-            assert!(found.is_some(), "{wanted} is a row in the command bar");
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, _, cx| {
+        let found = (0..16).find(|index| {
+            view.panel.select(*index, cx);
+            matches!(view.panel.chosen(), Some(Suggestion::Action { id, .. }) if id == wanted)
+        });
+        assert!(found.is_some(), "{wanted} is a row in the command bar");
+    });
 }
 
 #[gpui::test]
@@ -135,17 +129,15 @@ fn a_plugin_command_row_runs_from_little_ardia_too(cx: &mut TestAppContext) {
         .expect("a little ardia window");
     cx.run_until_parked();
     let fired = listen(cx);
-    handle
-        .update(cx, |_, window, cx| {
-            window.dispatch_action(
-                Box::new(crate::keybindings::RunCommand {
-                    id: ACTION.into(),
-                    shortcut_modifiers: None,
-                }),
-                cx,
-            )
-        })
-        .expect("the window is open");
+    handle.with_view(cx, |_, window, cx| {
+        window.dispatch_action(
+            Box::new(crate::keybindings::RunCommand {
+                id: ACTION.into(),
+                shortcut_modifiers: None,
+            }),
+            cx,
+        )
+    });
     cx.run_until_parked();
     assert_eq!(*fired.lock(), vec![(OWNER.to_owned(), COMMAND.to_owned())]);
 }

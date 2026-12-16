@@ -1,7 +1,6 @@
 use ardia_state::TabId;
-use ardia_state::actions::Action;
 use ardia_state::model::TabPin;
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, MouseButton, TestAppContext};
 
 use super::support::Browser;
 
@@ -15,24 +14,15 @@ fn with_tile(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
     let browser = Browser::open(cx);
     let regular = browser.active();
     let tile = browser.new_tab(cx, "https://mail.example/");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tile.clone(),
-            pin: Some(TabPin::Tile { folder: None }),
-        },
-    );
-    browser.act(cx, Action::ActivateTab { tab: tile.clone() });
+    browser.set_pin(cx, &tile, Some(TabPin::Tile { folder: None }));
+    browser.activate_tab(cx, &tile);
     browser.redraw(cx);
     (browser, tile, regular)
 }
 
 fn right_click_tile(browser: &Browser, cx: &mut TestAppContext, tile: &TabId) {
-    let at = browser
-        .bounds(cx, tile_icon(tile))
-        .expect("the Top App is on screen")
-        .center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let at = browser.drawn(cx, tile_icon(tile)).center();
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
@@ -81,12 +71,7 @@ fn a_loaded_top_app_unloads_from_its_menu(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_loaded_top_app_in_the_background_offers_unload_not_sleep(cx: &mut TestAppContext) {
     let (browser, tile, regular) = with_tile(cx);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: regular.clone(),
-        },
-    );
+    browser.activate_tab(cx, &regular);
     browser.redraw(cx);
     right_click_tile(&browser, cx, &tile);
     assert!(browser.bounds(cx, "menu-sleep").is_none());
@@ -99,12 +84,9 @@ fn a_loaded_top_app_in_the_background_offers_unload_not_sleep(cx: &mut TestAppCo
 #[gpui::test]
 fn close_tab_and_unload_leave_a_top_app_in_the_same_state(cx: &mut TestAppContext) {
     let (by_key, key_tile, _) = with_tile(cx);
-    by_key
-        .handle
-        .update(cx, |view, window, cx| {
-            view.run_command("closeTab", window, cx)
-        })
-        .expect("run");
+    by_key.update(cx, |view, window, cx| {
+        view.run_command("closeTab", window, cx)
+    });
     cx.run_until_parked();
     let (by_menu, menu_tile, _) = with_tile(cx);
     right_click_tile(&by_menu, cx, &menu_tile);
@@ -137,7 +119,7 @@ fn unload_shows_the_close_tab_hint_only_where_close_tab_unloads(cx: &mut TestApp
     let close_tab = crate::keybindings::hint(&browser.state(), "closeTab");
     assert!(close_tab.is_some());
     assert_eq!(unload_hint(&browser, &tile), close_tab);
-    browser.act(cx, Action::ActivateTab { tab: regular });
+    browser.activate_tab(cx, &regular);
     assert_eq!(unload_hint(&browser, &tile), None);
 }
 
@@ -145,21 +127,14 @@ fn unload_shows_the_close_tab_hint_only_where_close_tab_unloads(cx: &mut TestApp
 fn sleep_selected_tabs_leaves_a_loaded_top_app_to_unload(cx: &mut TestAppContext) {
     let (browser, tile, regular) = with_tile(cx);
     let other = browser.new_tab(cx, "https://example.org/other");
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: regular.clone(),
-        },
-    );
+    browser.activate_tab(cx, &regular);
     for (idx, tab) in [&regular, &other, &tile].iter().enumerate() {
-        browser.act(
+        browser.update_page(
             cx,
-            Action::UpdatePage {
-                tab: (*tab).clone(),
-                update: ardia_state::PageUpdate {
-                    engine_tab_id: Some(Some(format!("engine-{idx}"))),
-                    ..Default::default()
-                },
+            tab,
+            ardia_state::PageUpdate {
+                engine_tab_id: Some(Some(format!("engine-{idx}"))),
+                ..Default::default()
             },
         );
     }

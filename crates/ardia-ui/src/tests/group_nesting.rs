@@ -1,4 +1,4 @@
-use ardia_state::{Action, GroupId, TabId};
+use ardia_state::{GroupId, TabId};
 use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 
 use super::support::{Browser, SteppedClock};
@@ -9,14 +9,7 @@ fn row(tab: &TabId) -> &'static str {
 }
 
 fn group(browser: &Browser, cx: &mut TestAppContext, tabs: &[&TabId], name: &str) -> GroupId {
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: tabs.iter().map(|t| (*t).clone()).collect(),
-            name: name.into(),
-            pinned: false,
-        },
-    );
+    browser.group_tabs(cx, tabs.iter().map(|t| (*t).clone()).collect(), name, false);
     browser.redraw(cx);
     browser.settle_rows(cx);
     browser
@@ -49,7 +42,7 @@ fn grouping_rows_picked_across_a_nested_group_nests_the_new_group(cx: &mut TestA
     browser.settle_rows(cx);
     let work = group(&browser, cx, &[&a, &b, &c], "Work");
     let inner = group(&browser, cx, &[&a, &b], "Inner");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     click(&mut visual, &b, Modifiers::none());
     click(&mut visual, &c, crate::keybindings::primary_modifiers());
     browser.run(cx, "newGroupWithTabs");
@@ -71,14 +64,12 @@ fn grouping_rows_picked_across_a_nested_group_nests_the_new_group(cx: &mut TestA
 }
 
 fn fold(browser: &Browser, cx: &mut TestAppContext, group: &GroupId, collapsed: bool) {
-    browser.act(
+    browser.update_group(
         cx,
-        Action::UpdateGroup {
-            group: group.clone(),
-            patch: ardia_state::actions::GroupPatch {
-                collapsed: Some(collapsed),
-                ..Default::default()
-            },
+        group,
+        ardia_state::actions::GroupPatch {
+            collapsed: Some(collapsed),
+            ..Default::default()
         },
     );
     browser.redraw(cx);
@@ -127,7 +118,7 @@ fn nested_world(cx: &mut TestAppContext) -> (Browser, Vec<TabId>, GroupId, Group
 #[gpui::test]
 fn folding_a_parent_keeps_only_the_open_tab_from_its_child_group(cx: &mut TestAppContext) {
     let (browser, t, work, inner) = nested_world(cx);
-    browser.act(cx, Action::ActivateTab { tab: t[1].clone() });
+    browser.activate_tab(cx, &t[1]);
     browser.redraw(cx);
     fold(&browser, cx, &work, true);
     let state = browser.state();
@@ -153,11 +144,11 @@ fn folding_a_parent_keeps_only_the_open_tab_from_its_child_group(cx: &mut TestAp
 #[gpui::test]
 fn a_loose_tab_dropped_between_a_nested_groups_rows_joins_it(cx: &mut TestAppContext) {
     let (browser, t, work, inner) = nested_world(cx);
-    let a = browser.bounds(cx, row(&t[0])).expect("row a");
-    let b = browser.bounds(cx, row(&t[1])).expect("row b");
-    let e = browser.bounds(cx, row(&t[4])).expect("row e");
+    let a = browser.drawn(cx, row(&t[0]));
+    let b = browser.drawn(cx, row(&t[1]));
+    let e = browser.drawn(cx, row(&t[4]));
     let between = point(a.center().x, (a.origin.y + a.size.height + b.origin.y) / 2.);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     drag(&mut visual, e.center(), between);
     browser.settle_rows(cx);
     let state = browser.state();
@@ -179,11 +170,11 @@ fn a_loose_tab_dropped_between_a_nested_groups_rows_joins_it(cx: &mut TestAppCon
 #[gpui::test]
 fn a_nested_header_dragged_below_the_list_leaves_its_parent(cx: &mut TestAppContext) {
     let (browser, t, work, inner) = nested_world(cx);
-    let a = browser.bounds(cx, row(&t[0])).expect("row a");
-    let last = browser.bounds(cx, row(&t[4])).expect("the last row");
+    let a = browser.drawn(cx, row(&t[0]));
+    let last = browser.drawn(cx, row(&t[4]));
     let header = point(a.center().x, a.origin.y - a.size.height / 2. - px(2.));
     let below = point(last.center().x, last.origin.y + last.size.height * 0.9);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     drag(&mut visual, header, below);
     browser.settle_rows(cx);
     let state = browser.state();
@@ -204,10 +195,10 @@ fn between_a_nested_groups_tail_and_a_loose_row_a_tab_can_land_in_the_parent(
     browser.settle_rows(cx);
     let work = group(&browser, cx, &[&t[0], &t[1], &t[2]], "Work");
     let inner = group(&browser, cx, &[&t[1], &t[2]], "Inner");
-    let tail = browser.bounds(cx, row(&t[2])).expect("row c").center();
-    let next = browser.bounds(cx, row(&t[3])).expect("row d").center();
-    let from = browser.bounds(cx, row(&t[4])).expect("row e").center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let tail = browser.drawn(cx, row(&t[2])).center();
+    let next = browser.drawn(cx, row(&t[3])).center();
+    let from = browser.drawn(cx, row(&t[4])).center();
+    let mut visual = browser.visual(cx);
     drag(
         &mut visual,
         from,
@@ -241,18 +232,16 @@ fn under_a_folded_nested_group_that_ends_the_list_a_tab_can_land_in_the_parent(
     browser.settle_rows(cx);
     let work = group(&browser, cx, &[&t[1], &t[2], &t[3]], "Work");
     let inner = group(&browser, cx, &[&t[2], &t[3]], "Inner");
-    browser.act(cx, Action::ActivateTab { tab: t[3].clone() });
+    browser.activate_tab(cx, &t[3]);
     browser.redraw(cx);
     fold(&browser, cx, &inner, true);
     assert!(browser.bounds(cx, row(&t[2])).is_none(), "the fold hides b");
-    let kept = browser
-        .bounds(cx, row(&t[3]))
-        .expect("the fold keeps the open tab");
-    let from = browser.bounds(cx, row(&t[0])).expect("row x").center();
+    let kept = browser.drawn(cx, row(&t[3]));
+    let from = browser.drawn(cx, row(&t[0])).center();
     let pitch = px(ardia_theme::layout::sidebar::row_pitch());
     let mid = kept.center().y - pitch;
     let reach = kept.origin.y + kept.size.height - pitch + pitch / 2.;
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     drag(
         &mut visual,
         from,
@@ -276,18 +265,15 @@ fn the_primary_modifier_click_adds_a_top_strip_tab_to_the_selection(cx: &mut Tes
     let browser = Browser::open(cx);
     let a = browser.new_tab(cx, "https://a.test/");
     let b = browser.new_tab(cx, "https://b.test/");
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("tabLayout", "top"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("tabLayout", "top"),
     );
-    browser.act(cx, Action::ActivateTab { tab: a.clone() });
+    browser.activate_tab(cx, &a);
     browser.redraw(cx);
     let chip: &'static str = Box::leak(format!("strip-tab:{}", b.as_str()).into_boxed_str());
-    let at = browser.bounds(cx, chip).expect("the chip").center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let at = browser.drawn(cx, chip).center();
+    let mut visual = browser.visual(cx);
     let primary = crate::keybindings::primary_modifiers();
     visual.simulate_mouse_down(at, MouseButton::Left, primary);
     visual.simulate_mouse_up(at, MouseButton::Left, primary);
@@ -313,14 +299,14 @@ fn a_gap_beside_a_flattened_row_targets_the_visible_folder(cx: &mut TestAppConte
     use super::nested_fold::set_folded;
     let _clock = SteppedClock::start();
     let (browser, t, work, inner) = nested_world(cx);
-    browser.act(cx, Action::ActivateTab { tab: t[0].clone() });
+    browser.activate_tab(cx, &t[0]);
     set_folded(&browser, cx, &work, true);
     browser.redraw(cx);
     crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(200));
     browser.redraw(cx);
     let a = browser.bounds(cx, row(&t[0])).unwrap();
     let e = browser.bounds(cx, row(&t[4])).unwrap();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     drag(
         &mut visual,
         e.center(),
@@ -356,7 +342,7 @@ fn flattened_rows(cx: &mut TestAppContext) -> (Browser, Vec<TabId>, GroupId, Gro
 fn show_rows(browser: &Browser, cx: &mut TestAppContext, outer: &GroupId, tabs: &[TabId]) {
     super::nested_fold::set_folded(browser, cx, outer, true);
     for tab in tabs {
-        browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+        browser.activate_tab(cx, tab);
     }
     browser.redraw(cx);
     crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(200));
@@ -371,7 +357,7 @@ fn reordering_flattened_siblings_keeps_their_hidden_folder(cx: &mut TestAppConte
         let from = browser.bounds(cx, row(&t[source])).unwrap().center();
         let middle = browser.bounds(cx, row(&t[2])).unwrap();
         let to = point(middle.center().x + px(18.), middle.top() - px(1.));
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         drag_to(&mut visual, from, to);
         assert_eq!(
             live_spot(browser.window.as_str()),
@@ -415,7 +401,7 @@ fn drag_and_preview(
     to: Point<Pixels>,
 ) -> Option<DropSpot> {
     let from = browser.bounds(cx, row(tab)).unwrap().center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     drag_to(&mut visual, from, to);
     let gap = with_drag(browser.window.as_str(), |s| s.aim.gap.clone());
     visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());

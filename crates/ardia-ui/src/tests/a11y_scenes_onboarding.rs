@@ -4,6 +4,7 @@ use ardia_state::windows::WindowKind;
 use gpui::{TestAppContext, WindowHandle};
 
 use super::a11y_scenes::{Node, tree};
+use super::support::OpenWindow;
 use crate::mock::MockUiHost;
 use crate::onboarding::OnboardingWindowView;
 use crate::onboarding::flow::QuestionId;
@@ -31,19 +32,17 @@ pub fn show_question(
     handle: WindowHandle<OnboardingWindowView>,
     question: QuestionId,
 ) {
-    handle
-        .update(cx, |view, _, cx| {
-            view.flow.mode = crate::onboarding::flow::SetupMode::Custom;
-            let (step, sub, _) = view
-                .flow
-                .sections(&view.context())
-                .into_iter()
-                .find(|(_, _, id)| *id == question)
-                .unwrap_or_else(|| panic!("{question:?} is asked"));
-            view.flow.go_to(step, sub);
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        view.flow.mode = crate::onboarding::flow::SetupMode::Custom;
+        let (step, sub, _) = view
+            .flow
+            .sections(&view.context())
+            .into_iter()
+            .find(|(_, _, id)| *id == question)
+            .unwrap_or_else(|| panic!("{question:?} is asked"));
+        view.flow.go_to(step, sub);
+        cx.notify();
+    });
     cx.run_until_parked();
 }
 
@@ -58,12 +57,10 @@ pub fn spoken_on(
 
 pub fn intro(cx: &mut TestAppContext) -> Vec<Node> {
     let (_, handle) = onboarding_window(cx);
-    handle
-        .update(cx, |view, _, cx| {
-            view.flow.go_to(crate::onboarding::Step::Intro, 0);
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        view.flow.go_to(crate::onboarding::Step::Intro, 0);
+        cx.notify();
+    });
     cx.run_until_parked();
     tree(cx, handle.into())
 }
@@ -71,9 +68,7 @@ pub fn intro(cx: &mut TestAppContext) -> Vec<Node> {
 pub fn setup_code_entry(cx: &mut TestAppContext) -> Vec<Node> {
     let (_, handle) = onboarding_window(cx);
     show_question(cx, handle, QuestionId::Source);
-    handle
-        .update(cx, |view, window, cx| view.open_setup_code(window, cx))
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| view.open_setup_code(window, cx));
     cx.run_until_parked();
     tree(cx, handle.into())
 }

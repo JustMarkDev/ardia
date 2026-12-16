@@ -6,13 +6,13 @@ use ardia_state::shortcuts::{Platform, ShiftLayer, Shortcut, default_sources};
 use ardia_state::windows::WindowKind;
 use gpui::{SharedString, TestAppContext};
 
-use super::support::Browser;
+use super::support::settings_window;
+use super::support::{Browser, OpenWindow};
 use crate::mock::MockUiHost;
 use crate::msg::Msg;
 use crate::popovers::context_menu::{MenuEntry, find};
-use crate::settings::SettingsWindowView;
 use crate::sidebar::app_menu::app_menu;
-use crate::{UiHost, bind_global_keybindings, open_settings_window};
+use crate::{UiHost, bind_global_keybindings};
 
 const TOGGLE: &str = "toggleTabLayout";
 
@@ -31,12 +31,9 @@ fn the_layout_shortcut_and_command_flip_between_the_sidebar_and_top_tabs(cx: &mu
     browser.keys(cx, "shift-cmd-s");
     assert_eq!(layout(&browser), TabLayout::Sidebar);
     assert!(browser.bounds(cx, "sidebar").is_some());
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::command(TOGGLE), window, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::command(TOGGLE), window, cx)
+    });
     cx.run_until_parked();
     assert_eq!(layout(&browser), TabLayout::Top);
 }
@@ -147,42 +144,36 @@ fn settings_shortcuts_list_the_layout_toggle_and_other_hidden_menu_commands(
     host.open_window(WindowKind::Main, Some("https://example.com"))
         .expect("a main window");
     let shared: Arc<dyn UiHost> = host;
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
-    handle
-        .read_with(cx, |view, _| {
-            let rows = crate::settings::panes::shortcut_entries(view);
-            let platform = Platform::current();
-            let map = view.state.shortcut_map(platform);
-            let row = rows
-                .iter()
-                .find(|row| row.id.as_ref() == TOGGLE)
-                .expect("Settings › Shortcuts lists Show Tabs in Sidebar");
-            assert_eq!(row.title.as_ref(), "Show Tabs in Sidebar");
-            assert_eq!(
-                row.shown,
-                map.primary(TOGGLE).expect("bound").format(platform)
+    handle.read_view(cx, |view, _| {
+        let rows = crate::settings::panes::shortcut_entries(view);
+        let platform = Platform::current();
+        let map = view.state.shortcut_map(platform);
+        let row = rows
+            .iter()
+            .find(|row| row.id.as_ref() == TOGGLE)
+            .expect("Settings › Shortcuts lists Show Tabs in Sidebar");
+        assert_eq!(row.title.as_ref(), "Show Tabs in Sidebar");
+        assert_eq!(
+            row.shown,
+            map.primary(TOGGLE).expect("bound").format(platform)
+        );
+        if platform.is_mac() {
+            assert_eq!(row.menu, "View");
+            assert_eq!(row.submenu, "Browser Layout");
+        }
+        for hidden in [
+            Command::EmailPageLocation,
+            Command::MoveTabUp,
+            Command::MoveTabDown,
+        ] {
+            assert!(
+                rows.iter().any(|row| row.id.as_ref() == hidden.id()),
+                "Settings › Shortcuts lists {}",
+                hidden.id()
             );
-            if platform.is_mac() {
-                assert_eq!(row.menu, "View");
-                assert_eq!(row.submenu, "Browser Layout");
-            }
-            for hidden in [
-                Command::EmailPageLocation,
-                Command::MoveTabUp,
-                Command::MoveTabDown,
-            ] {
-                assert!(
-                    rows.iter().any(|row| row.id.as_ref() == hidden.id()),
-                    "Settings › Shortcuts lists {}",
-                    hidden.id()
-                );
-            }
-            assert!(COMMANDS.iter().any(|spec| spec.command.id() == TOGGLE));
-        })
-        .expect("settings open");
+        }
+        assert!(COMMANDS.iter().any(|spec| spec.command.id() == TOGGLE));
+    });
 }

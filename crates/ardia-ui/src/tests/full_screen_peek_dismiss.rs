@@ -1,7 +1,7 @@
 use ardia_state::model::EffectiveLayout;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, PageUpdate};
-use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, Pixels, Point, TestAppContext, point, px};
 
 use super::support::Browser;
 use crate::sidebar::edge_peek::SidebarEdgeEvent;
@@ -29,7 +29,7 @@ fn page_full_screen(browser: &Browser) -> bool {
 }
 
 fn move_to(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -37,10 +37,7 @@ fn move_to(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
 
 fn hide_sidebar(browser: &Browser, cx: &mut TestAppContext) {
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
     assert!(auto_hides(browser));
 }
@@ -68,7 +65,7 @@ fn enter_page_full_screen(browser: &Browser, cx: &mut TestAppContext) {
 }
 
 fn middle(browser: &Browser, cx: &mut TestAppContext) -> Point<Pixels> {
-    browser.bounds(cx, "page").expect("the page").center()
+    browser.drawn(cx, "page").center()
 }
 
 fn reveal_at_edge(browser: &Browser, cx: &mut TestAppContext) -> Point<Pixels> {
@@ -80,23 +77,14 @@ fn reveal_at_edge(browser: &Browser, cx: &mut TestAppContext) -> Point<Pixels> {
         peeking(browser),
         "the pointer at the edge slides the sidebar out"
     );
-    browser
-        .handle
-        .update(cx, |view, _, _| view.peek.snap(1.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.peek.snap(1.0));
     browser.redraw(cx);
     assert!(browser.bounds(cx, "peek-sidebar").is_some());
     edge
 }
 
 fn put_address_in_sidebar(browser: &Browser, cx: &mut TestAppContext) {
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("addressBar", "sidebar"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("addressBar", "sidebar"));
     browser.redraw(cx);
     assert_eq!(
         browser.state().effective_layout(browser.window.as_str()),
@@ -142,10 +130,7 @@ fn assert_dismissed(browser: &Browser, cx: &mut TestAppContext, hidden: bool, ho
 }
 
 fn peek_target(browser: &Browser, cx: &mut TestAppContext) -> f32 {
-    browser
-        .handle
-        .update(cx, |view, _, _| view.peek.target())
-        .expect("open")
+    browser.update(cx, |view, _, _| view.peek.target())
 }
 
 fn native_report(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>, over: bool) {
@@ -218,12 +203,8 @@ fn the_hide_button_closes_the_sidebar_slid_out_over_a_full_screen_video_drawn_as
 ) {
     draw_as(Some(platform));
     let (browser, edge) = full_screen_video_with_peek(cx, true, true);
-    let button = browser
-        .bounds(cx, "arc-sidebar-toggle")
-        .expect("the floating sidebar shows its hide button");
-    let sidebar = browser
-        .bounds(cx, "peek-sidebar")
-        .expect("floating sidebar");
+    let button = browser.drawn(cx, "arc-sidebar-toggle");
+    let sidebar = browser.drawn(cx, "peek-sidebar");
     assert!(sidebar.contains(&button.center()));
     move_to(&browser, cx, button.center());
     browser.click(cx, "arc-sidebar-toggle");
@@ -315,10 +296,7 @@ fn command_s_on_a_slid_out_sidebar_outside_full_screen_still_docks_it(cx: &mut T
     hide_sidebar(&browser, cx);
     reveal_at_edge(&browser, cx);
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(1.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(1.0));
     browser.redraw(cx);
     assert!(!auto_hides(&browser));
     assert!(browser.bounds(cx, "sidebar").is_some());
@@ -329,14 +307,11 @@ fn the_menu_bar_command_closes_the_sidebar_slid_out_over_a_full_screen_video(
     cx: &mut TestAppContext,
 ) {
     let (browser, edge) = full_screen_video_with_peek(cx, true, false);
-    browser.act(
+    browser.set_popover(
         cx,
-        Action::SetPopover {
-            window: browser.window.clone(),
-            popover: Some(ardia_state::windows::Popover::Custom(
-                "command:toggleSidebar".into(),
-            )),
-        },
+        Some(ardia_state::windows::Popover::Custom(
+            "command:toggleSidebar".into(),
+        )),
     );
     browser.redraw(cx);
     assert_dismissed(

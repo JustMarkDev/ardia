@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use ardia_state::Action;
 use ardia_state::windows::WindowKind;
-use gpui::{AppContext, Modifiers, SharedString, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{Modifiers, SharedString, TestAppContext, VisualTestContext, WindowHandle};
 
-use super::support::Browser;
+use super::support::{Browser, InWindow, OpenWindow};
 use super::usage_sharing::{Sharing, sharing_on};
 #[cfg(target_os = "macos")]
 use crate::mock::HostCall;
@@ -73,9 +73,7 @@ fn open_view(
 }
 
 fn bar_open(handle: WindowHandle<BrowserWindowView>, cx: &mut TestAppContext) -> bool {
-    handle
-        .read_with(cx, |view, _| view.panel.is_open())
-        .expect("open")
+    handle.read_view(cx, |view, _| view.panel.is_open())
 }
 
 #[gpui::test]
@@ -147,14 +145,7 @@ fn pinch(visual: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>, phase: g
 }
 
 fn open_peek(browser: &Browser, cx: &mut TestAppContext) {
-    browser.act(
-        cx,
-        Action::OpenPeek {
-            window: browser.window.clone(),
-            url: "https://peek.example".into(),
-            source: None,
-        },
-    );
+    browser.open_peek(cx, "https://peek.example", None);
     browser.open_peek_fully(cx);
 }
 
@@ -162,7 +153,7 @@ fn press(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) {
     let bounds = browser
         .bounds(cx, selector)
         .unwrap_or_else(|| panic!("{selector} is on screen"));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(bounds.center(), Modifiers::none());
     visual.run_until_parked();
 }
@@ -176,8 +167,8 @@ fn a_peek_button_pressed_while_the_card_is_pinched_is_counted(cx: &mut TestAppCo
     assert_eq!(sharing.take_one("peek_chrome_presses_mid_gesture"), 0);
     browser.settle_peek(cx);
     open_peek(&browser, cx);
-    let card = browser.bounds(cx, "peek-card").expect("a card");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let card = browser.drawn(cx, "peek-card");
+    let mut visual = browser.visual(cx);
     pinch(&mut visual, card.center(), gpui::TouchPhase::Started);
     assert!(browser.view(cx, |view| view.peek_motion.motion().mid_gesture()));
     press(&browser, cx, "peek-close");
@@ -188,14 +179,11 @@ fn a_peek_button_pressed_while_the_card_is_pinched_is_counted(cx: &mut TestAppCo
 fn a_window_drag_handed_to_the_system_is_counted(cx: &mut TestAppContext) {
     let sharing = sharing_on("window-drags-native");
     let browser = Browser::open(cx);
-    let handed = browser
-        .handle
-        .update(cx, |_, window, _| {
-            let mut handed = 0;
-            crate::sidebar::header::hand_window_drag_to_system(window, |_| handed += 1);
-            handed
-        })
-        .expect("open");
+    let handed = browser.update(cx, |_, window, _| {
+        let mut handed = 0;
+        crate::sidebar::header::hand_window_drag_to_system(window, |_| handed += 1);
+        handed
+    });
     assert_eq!(handed, 1);
     assert_eq!(sharing.take_one("window_drags_native"), 1);
 }
@@ -251,18 +239,14 @@ fn settings(cx: &mut TestAppContext) -> (Arc<MockUiHost>, WindowHandle<SettingsW
 }
 
 fn command(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>, id: &'static str) {
-    handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::Command(SharedString::new_static(id)), window, cx)
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        view.handle(Msg::Command(SharedString::new_static(id)), window, cx)
+    });
     cx.run_until_parked();
 }
 
 fn drawn(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>) {
-    handle
-        .update(cx, |_, window, _| window.refresh())
-        .expect("open");
+    handle.with_view(cx, |_, window, _| window.refresh());
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     visual.run_until_parked();
     let _ = visual.debug_bounds("settings-pane:General");
@@ -273,23 +257,18 @@ fn back_to(
     handle: WindowHandle<SettingsWindowView>,
     saved: gpui::Pixels,
 ) -> gpui::Pixels {
-    handle
-        .update(cx, |view, _, cx| {
-            view.scroll.set_offset(gpui::point(gpui::px(0.), saved));
-            view.go_to(crate::settings::rows::Pane::Profiles, cx);
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        view.scroll.set_offset(gpui::point(gpui::px(0.), saved));
+        view.go_to(crate::settings::rows::Pane::Profiles, cx);
+    });
     drawn(cx, handle);
     command(cx, handle, "settings:back");
     drawn(cx, handle);
-    cx.update_window(handle.into(), |_, window, cx| {
+    cx.in_window(handle.into(), |_, window, cx| {
         window.simulate_next_frame(cx)
-    })
-    .expect("open");
+    });
     cx.run_until_parked();
-    handle
-        .read_with(cx, |view, _| view.scroll.offset().y)
-        .expect("open")
+    handle.read_view(cx, |view, _| view.scroll.offset().y)
 }
 
 fn restores(sharing: &Sharing) -> (u64, u64) {
@@ -307,9 +286,7 @@ fn a_saved_settings_scroll_past_the_page_end_opens_at_the_top_and_is_counted(
     let sharing = sharing_on("settings-scroll-unreachable");
     let (_host, handle) = settings(cx);
     drawn(cx, handle);
-    let reach = handle
-        .read_with(cx, |view, _| view.scroll.max_offset().y)
-        .expect("open");
+    let reach = handle.read_view(cx, |view, _| view.scroll.max_offset().y);
     let landed = back_to(cx, handle, -(reach + gpui::px(5000.)));
     assert_eq!(landed, gpui::px(0.), "an unreachable spot opens at the top");
     assert_eq!(restores(&sharing), (0, 1));

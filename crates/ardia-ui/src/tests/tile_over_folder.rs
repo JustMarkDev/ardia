@@ -13,38 +13,23 @@ struct Scene {
 
 fn scene(cx: &mut TestAppContext) -> Scene {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
     );
     let tiles: Vec<TabId> = ["https://a.test/", "https://b.test/", "https://c.test/"]
         .iter()
         .map(|url| browser.new_tab(cx, url))
         .collect();
     for tab in &tiles {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::TILE),
-            },
-        );
+        browser.set_pin(cx, tab, Some(TabPin::TILE));
     }
     let inside = browser.new_tab(cx, "https://in1.test/");
     let inside_too = browser.new_tab(cx, "https://in2.test/");
     for i in 0..4 {
         browser.new_tab(cx, &format!("https://p{i}.test/"));
     }
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![inside.clone(), inside_too],
-            name: "Alpha".into(),
-        },
-    );
+    browser.create_group(cx, vec![inside.clone(), inside_too], "Alpha");
     let group = browser
         .state()
         .group_of(inside.as_str())
@@ -66,18 +51,16 @@ fn scene(cx: &mut TestAppContext) -> Scene {
                 .and_then(|w| w.tab_ids.iter().find(|t| !tiles.contains(t)).cloned()),
         },
     );
-    browser.act(
+    browser.update_group(
         cx,
-        Action::UpdateGroup {
-            group: group.clone(),
-            patch: ardia_state::actions::GroupPatch {
-                collapsed: Some(true),
-                ..Default::default()
-            },
+        &group,
+        ardia_state::actions::GroupPatch {
+            collapsed: Some(true),
+            ..Default::default()
         },
     );
     let active = browser.new_tab(cx, "https://active.test/");
-    browser.act(cx, Action::ActivateTab { tab: active });
+    browser.activate_tab(cx, &active);
     browser.redraw(cx);
     browser.settle_rows(cx);
     Scene {
@@ -115,14 +98,9 @@ fn a_tile_carried_down_onto_a_folder_header_opens_a_row_gap_and_turns_into_a_row
         group,
     } = scene(cx);
     let window = browser.window.as_str().to_owned();
-    let header = browser
-        .bounds(cx, "group-header")
-        .expect("the folder header");
-    let from = browser
-        .bounds(cx, selector("tile", tile.as_str()))
-        .expect("the tile")
-        .center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let header = browser.drawn(cx, "group-header");
+    let from = browser.drawn(cx, selector("tile", tile.as_str())).center();
+    let mut visual = browser.visual(cx);
     crate::sidebar::motion_clock::step_by_hand();
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();

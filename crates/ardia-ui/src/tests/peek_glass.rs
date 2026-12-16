@@ -1,11 +1,9 @@
 use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
-use gpui::{
-    AppContext as _, Bounds, Pixels, Rgba, ScaledPixels, TestAppContext, VisualTestContext,
-};
+use gpui::{Bounds, Pixels, Rgba, ScaledPixels, TestAppContext};
 
 use super::support::MacGlass;
-use super::support::{Browser, FRAME, settle};
+use super::support::{Browser, FRAME, InWindow, settle};
 use crate::host::UiHost as _;
 
 #[derive(Debug)]
@@ -16,16 +14,10 @@ struct Glass {
 
 fn open(cx: &mut TestAppContext, settings: SettingsPatch) -> Browser {
     let browser = Browser::open(cx);
-    VisualTestContext::from_window(browser.handle.into(), cx).set_composites_visual_effects(true);
-    VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(true);
+    browser.visual(cx).set_composites_visual_effects(true);
+    browser.visual(cx).composite_mac_glass(true);
     crate::look::note_liquid_glass_available(true);
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: settings.set("glassTintAmount", 0.5),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, settings.set("glassTintAmount", 0.5));
     browser.redraw(cx);
     browser
 }
@@ -33,13 +25,7 @@ fn open(cx: &mut TestAppContext, settings: SettingsPatch) -> Browser {
 fn pin_two_tiles(browser: &Browser, cx: &mut TestAppContext) {
     let a = browser.new_tab(cx, "https://a.example/");
     let b = browser.new_tab(cx, "https://b.example/");
-    browser.act(
-        cx,
-        Action::PinTabs {
-            tabs: vec![a, b],
-            pin: Some(ardia_state::model::TabPin::TILE),
-        },
-    );
+    browser.pin_tabs(cx, vec![a, b], Some(ardia_state::model::TabPin::TILE));
     browser.redraw(cx);
     browser.settle_rows(cx);
 }
@@ -54,7 +40,7 @@ fn inside(scaled: Bounds<ScaledPixels>, scale: f32, area: Bounds<Pixels>) -> boo
 }
 
 fn glass_in(browser: &Browser, cx: &mut TestAppContext, area: Bounds<Pixels>) -> Glass {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -78,11 +64,10 @@ fn glass_in(browser: &Browser, cx: &mut TestAppContext, area: Bounds<Pixels>) ->
                 .count(),
         }
     })
-    .expect("the window is open")
 }
 
 fn tiles(browser: &Browser, cx: &mut TestAppContext, panel: &'static str) -> Glass {
-    let area = browser.bounds(cx, panel).expect("the sidebar");
+    let area = browser.drawn(cx, panel);
     let tiles = Bounds {
         size: gpui::size(area.size.width, Pixels::from(140.0)),
         ..area
@@ -101,18 +86,12 @@ fn pinned_tiles_on_the_hover_sidebar_are_the_same_native_glass_as_when_docked(
     assert_eq!(docked.frost, 0, "{docked:?}");
 
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
-            view.peek.snap(1.0);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
+        view.peek.snap(1.0);
+    });
     browser.redraw(cx);
     let peek = tiles(&browser, cx, "peek-sidebar");
     assert_eq!(
@@ -134,10 +113,8 @@ fn chips_rest_on_the_card(
     let panel = browser
         .bounds(cx, card)
         .unwrap_or_else(|| panic!("{label}: the {card} is shown"));
-    let chip = browser
-        .bounds(cx, "command-add")
-        .expect("the Open a tab chip");
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    let chip = browser.drawn(cx, "command-add");
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -169,18 +146,11 @@ fn chips_rest_on_the_card(
                 "{label}: the chip's glass reads the card {card:?}, not {beneath:?}"
             );
         }
-    })
-    .expect("the window is open");
+    });
 }
 
 fn horizontal(browser: &Browser, cx: &mut TestAppContext) {
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: ardia_state::model::TabLayout::Top,
-        },
-    );
+    browser.set_tab_layout(cx, ardia_state::model::TabLayout::Top);
     browser.redraw(cx);
 }
 
@@ -243,24 +213,22 @@ fn command_t_on_a_new_tab_page_draws_one_search_box_with_native_chips(cx: &mut T
             browser.view(cx, |view| view.panel.is_hero()),
             "{label}: the hero box takes the typing"
         );
-        let hero = browser.bounds(cx, "ntp-bar").expect("the hero box");
+        let hero = browser.drawn(cx, "ntp-bar");
         let glass = glass_in(&browser, cx, hero);
-        let chips = cx
-            .update_window(browser.handle.into(), |_, window, _| {
-                let scale = window.scale_factor();
-                let scene = window.rendered_scene();
-                let mut chips = scene
-                    .liquid_glass_regions
-                    .iter()
-                    .filter(|region| inside(region.bounds, scale, hero))
-                    .map(|region| region.bounds)
-                    .collect::<Vec<_>>();
-                let all = chips.len();
-                chips.sort_by(|a, b| a.origin.x.0.total_cmp(&b.origin.x.0));
-                chips.dedup();
-                (all, chips.len())
-            })
-            .expect("the window is open");
+        let chips = cx.in_window(browser.handle.into(), |_, window, _| {
+            let scale = window.scale_factor();
+            let scene = window.rendered_scene();
+            let mut chips = scene
+                .liquid_glass_regions
+                .iter()
+                .filter(|region| inside(region.bounds, scale, hero))
+                .map(|region| region.bounds)
+                .collect::<Vec<_>>();
+            let all = chips.len();
+            chips.sort_by(|a, b| a.origin.x.0.total_cmp(&b.origin.x.0));
+            chips.dedup();
+            (all, chips.len())
+        });
         assert_eq!(
             chips.0, chips.1,
             "{label}: no chip is drawn twice, once by the hero and once by the box over it"
@@ -276,7 +244,7 @@ fn command_t_on_a_new_tab_page_draws_one_search_box_with_native_chips(cx: &mut T
 type Frame = (Vec<Bounds<ScaledPixels>>, Vec<Bounds<ScaledPixels>>);
 
 fn drawn_frame(browser: &Browser, cx: &mut TestAppContext, draw: bool) -> (f32, Frame) {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         if draw {
             window.refresh();
             window.draw(cx).clear(cx);
@@ -294,7 +262,6 @@ fn drawn_frame(browser: &Browser, cx: &mut TestAppContext, draw: bool) -> (f32, 
             .collect();
         (window.scale_factor(), (knockouts, glass))
     })
-    .expect("the window is open")
 }
 
 fn same_box(a: Bounds<ScaledPixels>, scale: f32, chip: Bounds<Pixels>) -> bool {
@@ -326,7 +293,7 @@ fn new_tab_page_reported(browser: &Browser, cx: &mut TestAppContext) {
         .tab
         .expect("a tab id");
     cx.run_until_parked();
-    browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+    browser.activate_tab(cx, &tab);
     let url = browser
         .state()
         .tab(tab.as_str())
@@ -370,7 +337,7 @@ fn chip_glass_and_its_shadow_cut_out_follow_the_chip_on_every_frame_of_a_sidebar
         }
         browser.keys(cx, "cmd-l");
         if !key {
-            VisualTestContext::from_window(browser.handle.into(), cx).deactivate_window();
+            browser.visual(cx).deactivate_window();
         }
         settle(&browser, cx);
         browser.keys(cx, "cmd-s");
@@ -384,7 +351,7 @@ fn chip_glass_and_its_shadow_cut_out_follow_the_chip_on_every_frame_of_a_sidebar
             cx.run_until_parked();
             let (scale, frame) = drawn_frame(&browser, cx, true);
             let chips = ["command-add", "command-go"].map(|chip| {
-                let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+                let mut visual = browser.visual(cx);
                 (chip, visual.debug_bounds(chip))
             });
             let (_, again) = drawn_frame(&browser, cx, false);

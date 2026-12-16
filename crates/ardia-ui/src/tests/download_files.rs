@@ -56,12 +56,7 @@ fn move_to_trash_keeps_a_row_that_changed_while_its_file_moved(cx: &mut TestAppC
     let path = dir.join("a.zip").to_string_lossy().into_owned();
     std::fs::write(&path, b"a").expect("file");
     let chosen = finished("a", &path);
-    browser.act(
-        cx,
-        Action::UpsertDownload {
-            download: Box::new(chosen.clone()),
-        },
-    );
+    browser.upsert_download(cx, chosen.clone());
     assert!(trashes(&browser, cx, &chosen));
     let mut again = chosen.clone();
     again.state = DownloadState::Downloading;
@@ -81,12 +76,7 @@ fn move_to_trash_keeps_a_row_that_changed_while_its_file_moved(cx: &mut TestAppC
     let other = dir.join("b.zip").to_string_lossy().into_owned();
     std::fs::write(&other, b"b").expect("file");
     let kept = finished("b", &other);
-    browser.act(
-        cx,
-        Action::UpsertDownload {
-            download: Box::new(kept.clone()),
-        },
-    );
+    browser.upsert_download(cx, kept.clone());
     assert!(trashes(&browser, cx, &kept));
     cx.run_until_parked();
     assert!(
@@ -102,12 +92,7 @@ fn opening_a_download_menu_looks_at_its_file_again(cx: &mut TestAppContext) {
     let dir = scratch("menu-recheck");
     let browser = Browser::open(cx);
     let path = dir.join("late.zip").to_string_lossy().into_owned();
-    browser.act(
-        cx,
-        Action::UpsertDownload {
-            download: Box::new(finished("late", &path)),
-        },
-    );
+    browser.upsert_download(cx, finished("late", &path));
     browser.new_tab(cx, "ardia://downloads");
     browser.redraw(cx);
     assert!(browser.bounds(cx, "download-card").is_some());
@@ -169,12 +154,7 @@ fn import_and_onboarding_redraw_when_a_file_icon_is_drawn(cx: &mut TestAppContex
 #[gpui::test]
 fn a_closed_window_forgets_its_downloads_page_list(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::UpsertDownload {
-            download: Box::new(finished("listed", "/nowhere/listed.zip")),
-        },
-    );
+    browser.upsert_download(cx, finished("listed", "/nowhere/listed.zip"));
     let second = browser
         .host
         .open_window(WindowKind::Main, Some("https://example.com/second"))

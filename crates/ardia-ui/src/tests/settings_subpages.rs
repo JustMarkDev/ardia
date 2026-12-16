@@ -5,7 +5,7 @@ use gpui::{SharedString, TestAppContext, WindowHandle};
 use serde_json::json;
 
 use super::support::{
-    click_selector as click, default_profile as profile, open_settings as settings,
+    OpenWindow, click_selector as click, default_profile as profile, open_settings as settings,
     send_settings_command as send, shown,
 };
 use crate::UiHost;
@@ -17,9 +17,7 @@ use crate::settings::rows::Pane;
 use crate::settings::subpages::{Detail, Sheet};
 
 fn detail(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>) -> Option<Detail> {
-    handle
-        .read_with(cx, |view, _| view.detail().cloned())
-        .expect("open")
+    handle.read_view(cx, |view, _| view.detail().cloned())
 }
 
 #[gpui::test]
@@ -69,9 +67,7 @@ fn unlocking_lists_passwords_and_a_click_opens_the_sheet(cx: &mut TestAppContext
     send(cx, handle, "settings:sub:open:sites");
     send(cx, handle, "settings:sub:open:passwords");
     click(cx, handle.into(), "password:0");
-    let sheet = handle
-        .read_with(cx, |view, _| view.sub.sheet.clone())
-        .expect("open");
+    let sheet = handle.read_view(cx, |view, _| view.sub.sheet.clone());
     match sheet {
         Some(Sheet::Password {
             saved, revealed, ..
@@ -121,17 +117,15 @@ fn the_passwords_search_clears_when_settings_is_left_and_reopened(cx: &mut TestA
     cx.simulate_input(handle.into(), "git");
     cx.run_until_parked();
     let query = |cx: &mut TestAppContext| {
-        handle
-            .read_with(cx, |view, cx| {
-                (
-                    view.sub.query.clone(),
-                    view.sub
-                        .search
-                        .as_ref()
-                        .map(|search| search.read(cx).text().to_owned()),
-                )
-            })
-            .expect("open")
+        handle.read_view(cx, |view, cx| {
+            (
+                view.sub.query.clone(),
+                view.sub
+                    .search
+                    .as_ref()
+                    .map(|search| search.read(cx).text().to_owned()),
+            )
+        })
     };
     assert_eq!(query(cx), ("git".to_owned(), Some("git".to_owned())));
     activate(cx, browser);
@@ -177,19 +171,15 @@ fn a_password_that_arrives_after_relocking_is_dropped(cx: &mut TestAppContext) {
     let (host, handle, profile) = open_unlocked_password_sheet(cx);
     host.reply_to_settings("RevealPassword", json!({"password": "hunter2"}));
     let command = SharedString::from("settings:sub:password:0");
-    handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::Command(command), window, cx)
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        view.handle(Msg::Command(command), window, cx)
+    });
     host.set_settings_value(SettingsQuery::PasswordsUnlocked(profile), json!(false));
     cx.run_until_parked();
-    let revealed = handle
-        .read_with(cx, |view, _| match &view.sub.sheet {
-            Some(Sheet::Password { revealed, .. }) => revealed.clone(),
-            _ => None,
-        })
-        .expect("open");
+    let revealed = handle.read_view(cx, |view, _| match &view.sub.sheet {
+        Some(Sheet::Password { revealed, .. }) => revealed.clone(),
+        _ => None,
+    });
     assert_eq!(revealed, None);
 }
 
@@ -219,32 +209,28 @@ fn a_reveal_for_one_profile_never_fills_another_profiles_sheet(cx: &mut TestAppC
         json!({"password": "first-profile-secret"}),
     );
     let command = SharedString::from("settings:sub:password:0");
-    handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::Command(command), window, cx);
-            let saved = match &view.sub.sheet {
-                Some(Sheet::Password { saved, .. }) => saved.clone(),
-                other => panic!("a password sheet, got {other:?}"),
-            };
-            view.profile = Some(other.clone());
-            view.sub.sheet = Some(Sheet::Password {
-                profile: other.clone(),
-                saved,
-                revealed: None,
-                shown: false,
-                editing: false,
-                busy: false,
-                error: None,
-            });
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        view.handle(Msg::Command(command), window, cx);
+        let saved = match &view.sub.sheet {
+            Some(Sheet::Password { saved, .. }) => saved.clone(),
+            other => panic!("a password sheet, got {other:?}"),
+        };
+        view.profile = Some(other.clone());
+        view.sub.sheet = Some(Sheet::Password {
+            profile: other.clone(),
+            saved,
+            revealed: None,
+            shown: false,
+            editing: false,
+            busy: false,
+            error: None,
+        });
+    });
     cx.run_until_parked();
-    let revealed = handle
-        .read_with(cx, |view, _| match &view.sub.sheet {
-            Some(Sheet::Password { revealed, .. }) => revealed.clone(),
-            _ => None,
-        })
-        .expect("open");
+    let revealed = handle.read_view(cx, |view, _| match &view.sub.sheet {
+        Some(Sheet::Password { revealed, .. }) => revealed.clone(),
+        _ => None,
+    });
     assert_eq!(revealed, None);
 }
 
@@ -253,21 +239,17 @@ fn a_reveal_for_a_closed_sheet_never_fills_the_reopened_one(cx: &mut TestAppCont
     let (host, handle, _) = open_unlocked_password_sheet(cx);
     host.reply_to_settings("RevealPassword", json!({"password": "stale"}));
     let command = SharedString::from("settings:sub:password:0");
-    handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::Command(command), window, cx);
-            let reopened = view.sub.sheet.clone();
-            view.handle(Msg::Command("settings:sub:sheetClose".into()), window, cx);
-            view.sub.sheet = reopened;
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        view.handle(Msg::Command(command), window, cx);
+        let reopened = view.sub.sheet.clone();
+        view.handle(Msg::Command("settings:sub:sheetClose".into()), window, cx);
+        view.sub.sheet = reopened;
+    });
     cx.run_until_parked();
-    let revealed = handle
-        .read_with(cx, |view, _| match &view.sub.sheet {
-            Some(Sheet::Password { revealed, .. }) => revealed.clone(),
-            _ => None,
-        })
-        .expect("open");
+    let revealed = handle.read_view(cx, |view, _| match &view.sub.sheet {
+        Some(Sheet::Password { revealed, .. }) => revealed.clone(),
+        _ => None,
+    });
     assert_eq!(revealed, None);
 }
 
@@ -301,9 +283,7 @@ fn site_pages_set_permissions_and_clear_data(cx: &mut TestAppContext) {
         kind: "location".into(),
         value: "allow".into(),
     }));
-    let status = handle
-        .read_with(cx, |view, _| view.sub.site_status.clone())
-        .expect("open");
+    let status = handle.read_view(cx, |view, _| view.sub.site_status.clone());
     assert_eq!(
         status,
         Some((
@@ -321,16 +301,12 @@ fn custom_search_engines_add_validate_and_delete(cx: &mut TestAppContext) {
     assert_eq!(detail(cx, handle), Some(Detail::OtherEngines));
     send(cx, handle, "settings:sub:engine:new");
     send(cx, handle, "settings:sub:sheetSave");
-    let error = handle
-        .read_with(cx, |view, _| match &view.sub.sheet {
-            Some(Sheet::Engine { error, .. }) => error.clone(),
-            _ => None,
-        })
-        .expect("open");
+    let error = handle.read_view(cx, |view, _| match &view.sub.sheet {
+        Some(Sheet::Engine { error, .. }) => error.clone(),
+        _ => None,
+    });
     assert_eq!(error.as_deref(), Some("Enter a name."));
-    let fields = handle
-        .read_with(cx, |view, _| view.sub.fields.clone())
-        .expect("open");
+    let fields = handle.read_view(cx, |view, _| view.sub.fields.clone());
     let texts = ["Docs", "d", "https://docs.rs/releases/search?query=%s"];
     for (field, text) in fields.iter().zip(texts) {
         cx.update(|cx| field.update(cx, |input, cx| input.set_text(text, false, cx)));
@@ -364,28 +340,22 @@ fn custom_site_searches_add_edit_delete_without_changing_default_engines(cx: &mu
     assert_eq!(detail(cx, handle), Some(Detail::SiteSearch));
     send(cx, handle, "settings:sub:siteSearch:new");
     send(cx, handle, "settings:sub:sheetSave");
-    let error = handle
-        .read_with(cx, |view, _| match &view.sub.sheet {
-            Some(Sheet::SiteSearch { error, .. }) => error.clone(),
-            _ => None,
-        })
-        .expect("open");
+    let error = handle.read_view(cx, |view, _| match &view.sub.sheet {
+        Some(Sheet::SiteSearch { error, .. }) => error.clone(),
+        _ => None,
+    });
     assert_eq!(error.as_deref(), Some("Enter a name."));
-    let fields = handle
-        .read_with(cx, |view, _| view.sub.fields.clone())
-        .expect("open");
+    let fields = handle.read_view(cx, |view, _| view.sub.fields.clone());
     assert_eq!(fields.len(), 4);
     let invalid = ["Prshv", "prshv", "https://prshv.com/search?q=%s", "nope"];
     for (field, text) in fields.iter().zip(invalid) {
         cx.update(|cx| field.update(cx, |input, cx| input.set_text(text, false, cx)));
     }
     send(cx, handle, "settings:sub:sheetSave");
-    let color_err = handle
-        .read_with(cx, |view, _| match &view.sub.sheet {
-            Some(Sheet::SiteSearch { error, .. }) => error.clone(),
-            _ => None,
-        })
-        .expect("open");
+    let color_err = handle.read_view(cx, |view, _| match &view.sub.sheet {
+        Some(Sheet::SiteSearch { error, .. }) => error.clone(),
+        _ => None,
+    });
     assert_eq!(
         color_err.as_deref(),
         Some("Enter a hex color like #D97757.")
@@ -405,9 +375,7 @@ fn custom_site_searches_add_edit_delete_without_changing_default_engines(cx: &mu
 
     let id = snap.settings.custom_site_searches[0].id.clone();
     send(cx, handle, &format!("settings:sub:siteSearch:edit:{id}"));
-    let edit_fields = handle
-        .read_with(cx, |view, _| view.sub.fields.clone())
-        .expect("open");
+    let edit_fields = handle.read_view(cx, |view, _| view.sub.fields.clone());
     cx.update(|cx| edit_fields[1].update(cx, |input, cx| input.set_text("p", false, cx)));
     send(cx, handle, "settings:sub:sheetSave");
     assert_eq!(
@@ -434,9 +402,7 @@ fn addresses_save_through_the_sheet(cx: &mut TestAppContext) {
     click(cx, handle.into(), "settings-pane:Profiles");
     send(cx, handle, crate::settings::subpages::OPEN_ADDRESSES);
     send(cx, handle, "settings:sub:address:new");
-    let fields = handle
-        .read_with(cx, |view, _| view.sub.fields.clone())
-        .expect("open");
+    let fields = handle.read_view(cx, |view, _| view.sub.fields.clone());
     assert_eq!(fields.len(), 10);
     cx.update(|cx| fields[0].update(cx, |input, cx| input.set_text("Ada", false, cx)));
     cx.update(|cx| fields[2].update(cx, |input, cx| input.set_text("1 Main St", false, cx)));
@@ -463,9 +429,7 @@ fn extensions_list_in_profiles_and_open_their_page(cx: &mut TestAppContext) {
             "fromWebStore": true, "mayModify": true, "permissions": ["storage"]}]}),
     );
     click(cx, handle.into(), "settings-pane:Profiles");
-    handle
-        .update(cx, |view, _, cx| view.reveal("profiles.extensions", cx))
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| view.reveal("profiles.extensions", cx));
     cx.run_until_parked();
     assert!(shown(cx, handle.into(), "extension:abc"));
     send(cx, handle, "settings:sub:open:extension:abc");
@@ -491,9 +455,7 @@ fn export_bookmarks_reports_where_it_saved(cx: &mut TestAppContext) {
     click(cx, handle.into(), "settings-pane:Profiles");
     assert!(shown(cx, handle.into(), "button:profiles.exportBookmarks"));
     send(cx, handle, crate::settings::subpages::EXPORT_BOOKMARKS);
-    let status = handle
-        .read_with(cx, |view, _| view.sub.bookmarks_status.clone())
-        .expect("open");
+    let status = handle.read_view(cx, |view, _| view.sub.bookmarks_status.clone());
     assert_eq!(
         status.as_deref(),
         Some("Saved “Ardia Bookmarks.html” to “Documents”.")
@@ -631,14 +593,12 @@ fn filter_lists_and_try_again_update_when_blocker_answers_on_site_topic(cx: &mut
 
     assert!(!shown(cx, handle.into(), "blocker-retry-button"));
     assert!(shown(cx, handle.into(), "check:list:easylist"));
-    let loaded = handle
-        .read_with(cx, |view, _| {
-            view.sub
-                .filters_loaded
-                .as_ref()
-                .map(|(_, text)| text.clone())
-        })
-        .expect("open");
+    let loaded = handle.read_view(cx, |view, _| {
+        view.sub
+            .filters_loaded
+            .as_ref()
+            .map(|(_, text)| text.clone())
+    });
     assert_eq!(loaded.as_deref(), Some("example.com##.ad"));
 }
 
@@ -709,9 +669,7 @@ fn crash_details_show_the_identity_and_reset_it(cx: &mut TestAppContext) {
     assert_eq!(detail(cx, handle), Some(Detail::CrashDetails));
     click(cx, handle.into(), "identity-reset");
     click(cx, handle.into(), "reset-confirm");
-    let sheet = handle
-        .read_with(cx, |view, _| view.sub.sheet.clone())
-        .expect("open");
+    let sheet = handle.read_view(cx, |view, _| view.sub.sheet.clone());
     let name = crate::report::identity::anonymous_identity("fresh-id").name;
     assert_eq!(sheet, Some(Sheet::ResetId { done: Some(name) }));
     assert!(
@@ -761,9 +719,7 @@ fn an_extension_search_engine_shows_the_controlling_row(cx: &mut TestAppContext)
         from_sync: false,
     });
     click(cx, handle.into(), "settings-pane:Profiles");
-    handle
-        .update(cx, |view, _, cx| view.reveal("profiles.searchEngine", cx))
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| view.reveal("profiles.searchEngine", cx));
     cx.run_until_parked();
     assert!(shown(
         cx,
@@ -824,9 +780,7 @@ fn shown_profile(
     cx: &mut TestAppContext,
     handle: WindowHandle<SettingsWindowView>,
 ) -> Option<ardia_state::ProfileId> {
-    handle
-        .read_with(cx, |view, _| crate::settings::panes::selected_profile(view))
-        .expect("open")
+    handle.read_view(cx, |view, _| crate::settings::panes::selected_profile(view))
 }
 
 #[gpui::test]
@@ -924,12 +878,10 @@ fn revealed_sheet_then_focus_work(
     click(cx, handle.into(), "password:0");
     focus(&host, cx, &work_window);
     assert_eq!(shown_profile(cx, handle), Some(work));
-    let revealed = handle
-        .read_with(cx, |view, _| match &view.sub.sheet {
-            Some(Sheet::Password { revealed, .. }) => revealed.clone(),
-            _ => None,
-        })
-        .expect("open");
+    let revealed = handle.read_view(cx, |view, _| match &view.sub.sheet {
+        Some(Sheet::Password { revealed, .. }) => revealed.clone(),
+        _ => None,
+    });
     assert_eq!(revealed.as_deref(), Some("hunter2"));
     (host, handle, opener)
 }
@@ -1111,9 +1063,7 @@ fn extension_links_open_in_settings_profile_and_create_window_when_missing(
     focus(&host, cx, &work_window);
     send(cx, handle, "settings:back");
     send(cx, handle, &format!("settings:profile:{first}"));
-    handle
-        .update(cx, |view, _, cx| view.reveal("profiles.webStore", cx))
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| view.reveal("profiles.webStore", cx));
     cx.run_until_parked();
     click(cx, handle.into(), "button:profiles.webStore");
 

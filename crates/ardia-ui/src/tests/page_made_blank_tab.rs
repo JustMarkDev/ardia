@@ -6,13 +6,7 @@ use super::support::{Browser, bar_open};
 use crate::host::UiHost as _;
 
 fn new_tab_opens(browser: &Browser, cx: &mut TestAppContext, value: &str) {
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("newTabOpens", value),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("newTabOpens", value));
     browser.redraw(cx);
 }
 
@@ -53,14 +47,12 @@ fn user_opens_blank_tab(browser: &Browser, cx: &mut TestAppContext) -> TabId {
 }
 
 fn arrives(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, url: &str) {
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                url: Some(url.into()),
-                ..PageUpdate::default()
-            },
+        tab,
+        PageUpdate {
+            url: Some(url.into()),
+            ..PageUpdate::default()
         },
     );
     browser.redraw(cx);
@@ -127,12 +119,7 @@ fn a_blank_tab_a_page_opens_in_the_background_never_opens_the_bar_when_chosen(
     browser.redraw(cx);
     assert_eq!(browser.active(), docs);
 
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: script.clone(),
-        },
-    );
+    browser.activate_tab(cx, &script);
     browser.redraw(cx);
 
     assert_eq!(browser.active(), script);
@@ -162,7 +149,7 @@ fn a_blank_tab_a_page_opens_never_draws_the_new_tab_page(cx: &mut TestAppContext
     assert!(!bar_open(&browser, cx));
 
     let mine = user_opens_blank_tab(&browser, cx);
-    browser.act(cx, Action::ActivateTab { tab: mine.clone() });
+    browser.activate_tab(cx, &mine);
     browser.redraw(cx);
     assert_eq!(browser.active(), mine);
     assert!(

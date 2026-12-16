@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use ardia_state::Action;
 use ardia_state::actions::PageUpdate;
 use ardia_state::settings::SettingsPatch;
 use ardia_theme::RgbaColor;
@@ -13,57 +12,46 @@ use crate::window::chrome::Chrome;
 const LIGHT_SITE: &str = "https://light.example/";
 
 fn set(browser: &Browser, cx: &mut TestAppContext, key: &str, value: serde_json::Value) {
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set(key, value),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set(key, value));
 }
 
 fn show_site(browser: &Browser, cx: &mut TestAppContext, url: &str, tint: RgbaColor) {
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: browser.active(),
-            update: PageUpdate {
-                url: Some(url.to_owned()),
-                theme_color: Some(Some(tint)),
-                ..PageUpdate::default()
-            },
+        &browser.active(),
+        PageUpdate {
+            url: Some(url.to_owned()),
+            theme_color: Some(Some(tint)),
+            ..PageUpdate::default()
         },
     );
     browser.redraw(cx);
 }
 
 fn active_ink(browser: &Browser, cx: &mut TestAppContext) -> ToolbarInk {
-    browser
-        .handle
-        .read_with(cx, |view, _| {
-            let state = browser.state();
-            let window = state.window(browser.window.as_str()).expect("window");
-            let tab: Arc<_> = state.tab(browser.active().as_str()).cloned().expect("tab");
-            let layout = view.layout.as_ref().expect("layout");
-            let sections = std::rc::Rc::new(crate::sidebar::model::Sections::default());
-            let c = Chrome {
-                drag_source: Default::default(),
-                state: &state,
-                window,
-                active: Some(&tab),
-                look: &view.look,
-                p: &view.look.p,
-                layout,
-                emit: &view.emit,
-                host: &view.host,
-                ui: &view.ui,
-                rename_input: &view.rename_input,
-                sections: &sections,
-                toast_focus: None,
-            };
-            ink_for(&c, Some(&tab))
-        })
-        .expect("the window is open")
+    browser.view(cx, |view| {
+        let state = browser.state();
+        let window = state.window(browser.window.as_str()).expect("window");
+        let tab: Arc<_> = state.tab(browser.active().as_str()).cloned().expect("tab");
+        let layout = view.layout.as_ref().expect("layout");
+        let sections = std::rc::Rc::new(crate::sidebar::model::Sections::default());
+        let c = Chrome {
+            drag_source: Default::default(),
+            state: &state,
+            window,
+            active: Some(&tab),
+            look: &view.look,
+            p: &view.look.p,
+            layout,
+            emit: &view.emit,
+            host: &view.host,
+            ui: &view.ui,
+            rename_input: &view.rename_input,
+            sections: &sections,
+            toast_focus: None,
+        };
+        ink_for(&c, Some(&tab))
+    })
 }
 
 fn fill_is_light(ink: &ToolbarInk) -> bool {

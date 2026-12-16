@@ -4,12 +4,13 @@ use ardia_state::ProfileId;
 use ardia_state::windows::WindowKind;
 use gpui::{AnyWindowHandle, TestAppContext, VisualTestContext, WindowHandle};
 
-use super::support::Browser;
+use super::support::settings_window;
+use super::support::{Browser, OpenWindow};
 use crate::mock::MockUiHost;
 use crate::msg::Msg;
 use crate::profiles::layer::PeopleMsg;
 use crate::settings::SettingsWindowView;
-use crate::{UiHost, bind_global_keybindings, open_settings_window};
+use crate::{UiHost, bind_global_keybindings};
 
 fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &'static str) {
     let keystroke = gpui::Keystroke::parse(key).expect("a key");
@@ -36,11 +37,7 @@ fn open_settings(
     cx.update(bind_global_keybindings);
     host.open_window(WindowKind::Main, Some("https://example.com"));
     let shared: Arc<dyn UiHost> = host.clone();
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
     handle
 }
@@ -50,9 +47,7 @@ fn open_kept_site(
     host: &Arc<MockUiHost>,
 ) -> WindowHandle<SettingsWindowView> {
     let handle = open_settings(cx, host);
-    handle
-        .update(cx, |view, window, cx| view.open_kept_site_sheet(window, cx))
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| view.open_kept_site_sheet(window, cx));
     cx.run_until_parked();
     handle
 }
@@ -168,12 +163,9 @@ fn escape_dismisses_a_dialog_when_its_focus_is_lost(cx: &mut TestAppContext) {
 fn shift_tab_from_a_profile_sheets_field_wraps_to_its_last_button(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let id = ProfileId::default_profile();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::People(PeopleMsg::Rename(id.clone())), window, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::People(PeopleMsg::Rename(id.clone())), window, cx)
+    });
     cx.run_until_parked();
     let window: AnyWindowHandle = browser.handle.into();
     browser.typed(cx, "Home");
@@ -191,12 +183,9 @@ fn tab_then_space_cancels_a_profile_sheet(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let id = ProfileId::default_profile();
     let before = browser.state().profile(id.as_str()).map(|p| p.name.clone());
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::People(PeopleMsg::Rename(id.clone())), window, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::People(PeopleMsg::Rename(id.clone())), window, cx)
+    });
     cx.run_until_parked();
     let window: AnyWindowHandle = browser.handle.into();
     browser.typed(cx, "Work");
@@ -217,12 +206,9 @@ fn escape_closes_a_profile_sheet_while_one_of_its_buttons_has_the_keyboard(
 ) {
     let browser = Browser::open(cx);
     let id = ProfileId::default_profile();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::People(PeopleMsg::Rename(id.clone())), window, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::People(PeopleMsg::Rename(id.clone())), window, cx)
+    });
     cx.run_until_parked();
     let window: AnyWindowHandle = browser.handle.into();
     browser.keys(cx, "tab");
@@ -239,12 +225,9 @@ fn escape_closes_a_profile_sheet_while_one_of_its_buttons_has_the_keyboard(
 fn shift_space_on_a_focused_button_presses_nothing(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let id = ProfileId::default_profile();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::People(PeopleMsg::Rename(id.clone())), window, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::People(PeopleMsg::Rename(id.clone())), window, cx)
+    });
     cx.run_until_parked();
     let window: AnyWindowHandle = browser.handle.into();
     browser.keys(cx, "tab");
@@ -312,28 +295,19 @@ fn escape_closes_historys_clear_dialog_while_it_has_the_keyboard(cx: &mut TestAp
 #[gpui::test]
 fn closing_a_profile_sheet_gives_the_keyboard_back_to_the_window(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                Msg::People(PeopleMsg::Rename(ProfileId::default_profile())),
-                window,
-                cx,
-            )
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            Msg::People(PeopleMsg::Rename(ProfileId::default_profile())),
+            window,
+            cx,
+        )
+    });
     cx.run_until_parked();
     browser.keys(cx, "escape");
     browser.redraw(cx);
-    let back = browser
-        .handle
-        .update(cx, |view, window, _| view.focus.is_focused(window))
-        .expect("the window is open");
+    let back = browser.update(cx, |view, window, _| view.focus.is_focused(window));
     assert!(back, "focus returns to the window that opened the sheet");
 }
 
@@ -348,15 +322,13 @@ fn delete_profile_starts_on_cancel_and_escape_cancels_even_after_tab(cx: &mut Te
         (true, "escape", false),
         (true, "enter", true),
     ] {
-        let mut answer = handle
-            .update(cx, |_, window, cx| {
-                crate::prompt_confirmation(
-                    window,
-                    cx,
-                    &crate::settings::delete_profile_question("Debug"),
-                )
-            })
-            .expect("settings open");
+        let mut answer = handle.with_view(cx, |_, window, cx| {
+            crate::prompt_confirmation(
+                window,
+                cx,
+                &crate::settings::delete_profile_question("Debug"),
+            )
+        });
         let cancel = ring(cx, window).expect("Cancel starts focused");
         if tab {
             cx.simulate_keystrokes(window, "tab");
@@ -372,15 +344,13 @@ fn delete_profile_starts_on_cancel_and_escape_cancels_even_after_tab(cx: &mut Te
 fn cancelling_delete_profile_does_not_click_the_settings_behind_it(cx: &mut TestAppContext) {
     cx.update(crate::alert::install_prompt_builder);
     let handle = open_settings(cx, &MockUiHost::fresh());
-    let mut answer = handle
-        .update(cx, |_, window, cx| {
-            crate::prompt_confirmation(
-                window,
-                cx,
-                &crate::settings::delete_profile_question("Debug"),
-            )
-        })
-        .expect("settings open");
+    let mut answer = handle.with_view(cx, |_, window, cx| {
+        crate::prompt_confirmation(
+            window,
+            cx,
+            &crate::settings::delete_profile_question("Debug"),
+        )
+    });
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     visual.run_until_parked();
     let tabs = visual.debug_bounds("settings-pane:Tabs").expect("Tabs");
@@ -400,19 +370,16 @@ fn cancelling_delete_profile_does_not_click_the_settings_behind_it(cx: &mut Test
 fn the_browser_delete_profile_prompt_preserves_the_cancel_index(cx: &mut TestAppContext) {
     cx.update(crate::alert::install_prompt_builder);
     let browser = Browser::open(cx);
-    let mut answer = browser
-        .handle
-        .update(cx, |_, window, cx| {
-            let question = crate::settings::delete_profile_question("Debug");
-            crate::host::confirmation_prompt(
-                question.destructive,
-                &question.message,
-                &question.confirm,
-                "Cancel",
-            )
-            .show(window, cx, &question.title)
-        })
-        .expect("browser open");
+    let mut answer = browser.update(cx, |_, window, cx| {
+        let question = crate::settings::delete_profile_question("Debug");
+        crate::host::confirmation_prompt(
+            question.destructive,
+            &question.message,
+            &question.confirm,
+            "Cancel",
+        )
+        .show(window, cx, &question.title)
+    });
     cx.run_until_parked();
     assert!(browser.bounds(cx, "prompt-detail").is_some());
     press(cx, browser.handle.into(), "escape");
@@ -429,11 +396,9 @@ fn delete_profile_translates_the_question_around_the_profile_name(cx: &mut TestA
     with_locale(Locale::SimplifiedChinese, || {
         let question = crate::settings::delete_profile_question("Debug {name}");
         assert_eq!(question.title, "要删除“Debug {name}”吗？");
-        let mut answer = handle
-            .update(cx, |_, window, cx| {
-                crate::prompt_confirmation(window, cx, &question)
-            })
-            .expect("settings open");
+        let mut answer = handle.with_view(cx, |_, window, cx| {
+            crate::prompt_confirmation(window, cx, &question)
+        });
         let mut visual = VisualTestContext::from_window(handle.into(), cx);
         visual.run_until_parked();
         assert!(visual.debug_bounds("prompt-detail").is_some());
@@ -484,18 +449,15 @@ fn linux_prompts_keep_the_callers_indices_and_actions_above_long_text(cx: &mut T
     press(cx, window, "enter");
     assert_eq!(answer.try_recv(), Ok(Some(3)));
 
-    let mut answer = browser
-        .handle
-        .update(cx, |_, window, cx| {
-            window.prompt(
-                PromptLevel::Critical,
-                "Couldn’t clear data",
-                None,
-                &["OK"],
-                cx,
-            )
-        })
-        .expect("browser open");
+    let mut answer = browser.update(cx, |_, window, cx| {
+        window.prompt(
+            PromptLevel::Critical,
+            "Couldn’t clear data",
+            None,
+            &["OK"],
+            cx,
+        )
+    });
     cx.run_until_parked();
     press(cx, window, "escape");
     assert_eq!(answer.try_recv(), Ok(Some(0)));

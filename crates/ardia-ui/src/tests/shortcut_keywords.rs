@@ -5,10 +5,11 @@ use ardia_state::omnibox::bar_keywords::command_bar_keywords;
 use ardia_state::windows::WindowKind;
 use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowHandle};
 
+use super::support::{OpenWindow, settings_window};
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
 use crate::settings::panes::{ShortcutHit, shortcut_hit};
-use crate::{UiHost, bind_global_keybindings, open_settings_window};
+use crate::{UiHost, bind_global_keybindings};
 
 fn auto_hide_tabs(query: &str) -> Option<ShortcutHit> {
     let query = query.trim().to_lowercase();
@@ -54,11 +55,7 @@ fn settings(cx: &mut TestAppContext) -> WindowHandle<SettingsWindowView> {
     host.open_window(WindowKind::Main, Some("https://example.com"))
         .expect("a main window");
     let shared: Arc<dyn UiHost> = host;
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
     handle
 }
@@ -88,12 +85,10 @@ fn click(
 }
 
 fn search(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>, text: &str) {
-    handle
-        .update(cx, |view, _, cx| {
-            view.shortcut_search
-                .update(cx, |input, cx| input.set_text("", false, cx))
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        view.shortcut_search
+            .update(cx, |input, cx| input.set_text("", false, cx))
+    });
     cx.simulate_input(handle.into(), text);
     cx.run_until_parked();
 }
@@ -193,14 +188,12 @@ fn a_keyword_search_cancelled_in_one_settings_window_leaves_anothers_find_counte
 }
 
 fn listed(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>) -> Vec<String> {
-    handle
-        .update(cx, |view, _, _| {
-            crate::settings::panes::shortcut_entries(view)
-                .into_iter()
-                .map(|entry| entry.id.to_string())
-                .collect()
-        })
-        .expect("open")
+    handle.with_view(cx, |view, _, _| {
+        crate::settings::panes::shortcut_entries(view)
+            .into_iter()
+            .map(|entry| entry.id.to_string())
+            .collect()
+    })
 }
 
 #[gpui::test]
@@ -227,15 +220,13 @@ fn typing_a_combo_in_words_finds_the_command_bound_to_it(cx: &mut TestAppContext
 fn the_settings_search_finds_a_command_by_a_combo_typed_in_words(cx: &mut TestAppContext) {
     let handle = settings(cx);
     for query in ["cmd+option+n", "cmd option n", "⌥⌘N"] {
-        let hits = handle
-            .update(cx, |view, _, _| {
-                view.query = query.into();
-                crate::settings::panes::key_hits(view)
-                    .into_iter()
-                    .map(|hit| hit.id.to_string())
-                    .collect::<Vec<_>>()
-            })
-            .expect("open");
+        let hits = handle.with_view(cx, |view, _, _| {
+            view.query = query.into();
+            crate::settings::panes::key_hits(view)
+                .into_iter()
+                .map(|hit| hit.id.to_string())
+                .collect::<Vec<_>>()
+        });
         assert_eq!(hits, ["newLittleArdia"], "{query}");
     }
     for (query, expected) in [
@@ -244,23 +235,19 @@ fn the_settings_search_finds_a_command_by_a_combo_typed_in_words(cx: &mut TestAp
         ("ctrl+shift+tab", "tabSwitcher:backward"),
         ("ctrl shift tab", "tabSwitcher:backward"),
     ] {
-        let hits = handle
-            .update(cx, |view, _, _| {
-                view.query = query.into();
-                crate::settings::panes::key_hits(view)
-                    .into_iter()
-                    .map(|hit| hit.id.to_string())
-                    .collect::<Vec<_>>()
-            })
-            .expect("open");
+        let hits = handle.with_view(cx, |view, _, _| {
+            view.query = query.into();
+            crate::settings::panes::key_hits(view)
+                .into_iter()
+                .map(|hit| hit.id.to_string())
+                .collect::<Vec<_>>()
+        });
         assert_eq!(hits, [expected], "{query}");
     }
-    let hits = handle
-        .update(cx, |view, _, _| {
-            view.query = "new tab".into();
-            crate::settings::panes::key_hits(view)
-        })
-        .expect("open");
+    let hits = handle.with_view(cx, |view, _, _| {
+        view.query = "new tab".into();
+        crate::settings::panes::key_hits(view)
+    });
     assert!(hits.is_empty());
 }
 
@@ -271,24 +258,22 @@ fn select_tab_one_to_eight_are_listed_with_their_keys_and_found_by_them(cx: &mut
     let handle = settings(cx);
     click(cx, handle, "settings-pane:Shortcuts");
     let platform = Platform::current();
-    handle
-        .read_with(cx, |view, _| {
-            let rows: Vec<_> = crate::settings::panes::shortcut_entries(view)
-                .into_iter()
-                .filter(|row| row.id.starts_with("selectTab"))
-                .collect();
-            assert_eq!(rows.len(), 8);
-            for (n, row) in (1..=8).zip(rows) {
-                assert_eq!(row.id.as_ref(), format!("selectTab:{n}"));
-                assert_eq!(row.title.as_ref(), format!("Select Tab {n}"));
-                let key = ardia_state::shortcuts::Shortcut::parse_glyphs(&format!("⌘{n}"))
-                    .expect("numbered tab shortcut");
-                assert_eq!(row.shown, key.format(platform));
-                #[cfg(target_os = "macos")]
-                assert_eq!(row.menu, "Tabs");
-            }
-        })
-        .expect("open");
+    handle.read_view(cx, |view, _| {
+        let rows: Vec<_> = crate::settings::panes::shortcut_entries(view)
+            .into_iter()
+            .filter(|row| row.id.starts_with("selectTab"))
+            .collect();
+        assert_eq!(rows.len(), 8);
+        for (n, row) in (1..=8).zip(rows) {
+            assert_eq!(row.id.as_ref(), format!("selectTab:{n}"));
+            assert_eq!(row.title.as_ref(), format!("Select Tab {n}"));
+            let key = ardia_state::shortcuts::Shortcut::parse_glyphs(&format!("⌘{n}"))
+                .expect("numbered tab shortcut");
+            assert_eq!(row.shown, key.format(platform));
+            #[cfg(target_os = "macos")]
+            assert_eq!(row.menu, "Tabs");
+        }
+    });
 
     click(cx, handle, "shortcuts-search");
     for query in ["cmd+1", "cmd 1", "⌘1"] {
@@ -302,23 +287,19 @@ fn select_tab_one_to_eight_are_listed_with_their_keys_and_found_by_them(cx: &mut
     click(cx, handle, "shortcut:selectTab:2");
     cx.simulate_keystrokes(handle.into(), &crate::tests::support::chord("cmd-alt-2"));
     cx.run_until_parked();
-    handle
-        .read_with(cx, |view, _| {
-            let map = view.state.shortcut_map(platform);
-            let rebound = ardia_state::shortcuts::Shortcut::parse_glyphs("⌥⌘2").expect("new key");
-            assert_eq!(map.command_for(&rebound), Some("selectTab:2"));
-            assert_eq!(map.primary("selectTab:2"), Some(&rebound));
-        })
-        .expect("open");
+    handle.read_view(cx, |view, _| {
+        let map = view.state.shortcut_map(platform);
+        let rebound = ardia_state::shortcuts::Shortcut::parse_glyphs("⌥⌘2").expect("new key");
+        assert_eq!(map.command_for(&rebound), Some("selectTab:2"));
+        assert_eq!(map.primary("selectTab:2"), Some(&rebound));
+    });
 
     crate::tests::support::send_settings_command(cx, handle, "settings:clearShortcut:selectTab:3");
-    handle
-        .read_with(cx, |view, _| {
-            let map = view.state.shortcut_map(platform);
-            assert!(map.primary("selectTab:3").is_none());
-            assert!(map.primary("selectTab:4").is_some());
-        })
-        .expect("open");
+    handle.read_view(cx, |view, _| {
+        let map = view.state.shortcut_map(platform);
+        assert!(map.primary("selectTab:3").is_none());
+        assert!(map.primary("selectTab:4").is_some());
+    });
 }
 
 #[gpui::test]
@@ -388,15 +369,13 @@ fn key_hit_ids(
     handle: WindowHandle<SettingsWindowView>,
     query: &str,
 ) -> Vec<String> {
-    handle
-        .update(cx, |view, _, _| {
-            view.query = query.into();
-            crate::settings::panes::key_hits(view)
-                .into_iter()
-                .map(|hit| hit.id.to_string())
-                .collect()
-        })
-        .expect("open")
+    handle.with_view(cx, |view, _, _| {
+        view.query = query.into();
+        crate::settings::panes::key_hits(view)
+            .into_iter()
+            .map(|hit| hit.id.to_string())
+            .collect()
+    })
 }
 
 #[gpui::test]
@@ -404,9 +383,7 @@ fn the_settings_search_finds_every_bound_command_by_its_own_keys(cx: &mut TestAp
     use ardia_state::shortcuts::{Key, Modifiers, Platform, default_sources};
     let handle = settings(cx);
     let platform = Platform::current();
-    let profiles = handle
-        .update(cx, |view, _, _| view.state.profile_order.clone())
-        .expect("open");
+    let profiles = handle.with_view(cx, |view, _, _| view.state.profile_order.clone());
     for source in default_sources(platform, &profiles) {
         for key in source
             .keys

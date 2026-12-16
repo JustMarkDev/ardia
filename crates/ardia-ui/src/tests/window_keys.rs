@@ -7,7 +7,7 @@ use ardia_state::windows::{Popover, WindowKind};
 use ardia_state::{Action, PageUpdate, TabId, WindowId};
 use gpui::{Focusable, Modifiers, TestAppContext, VisualTestContext, WindowHandle};
 
-use super::support::{Browser, CLICK_REACH, chord, release};
+use super::support::{Browser, CLICK_REACH, OpenWindow, chord, release};
 use crate::little_ardia::LittleArdiaWindowView;
 use crate::mock::{HostCall, MockUiHost};
 use crate::{OpenWindowTarget, UiHost, open_little_ardia_window};
@@ -44,9 +44,7 @@ impl Little {
             .expect("opens")
             .downcast::<LittleArdiaWindowView>()
             .expect("view");
-        handle
-            .update(cx, |_, w, _| w.activate_window())
-            .expect("open");
+        handle.with_view(cx, |_, w, _| w.activate_window());
         cx.run_until_parked();
         Self { host, id, handle }
     }
@@ -84,9 +82,7 @@ impl Little {
     }
 
     fn panel_open(&self, cx: &mut TestAppContext) -> bool {
-        self.handle
-            .read_with(cx, |v, _| v.panel().is_open())
-            .expect("open")
+        self.handle.read_view(cx, |v, _| v.panel().is_open())
     }
 
     fn alive(&self) -> bool {
@@ -144,13 +140,7 @@ fn set_setting(
 }
 
 fn set_popover(b: &Browser, cx: &mut TestAppContext, cmd: impl Into<String>) {
-    b.act(
-        cx,
-        Action::SetPopover {
-            window: b.window.clone(),
-            popover: Some(Popover::Custom(cmd.into())),
-        },
-    );
+    b.set_popover(cx, Some(Popover::Custom(cmd.into())));
 }
 
 fn find_of(b: &Browser, tab: &TabId) -> FindState {
@@ -159,27 +149,22 @@ fn find_of(b: &Browser, tab: &TabId) -> FindState {
 
 fn find_focused(b: &Browser, cx: &mut TestAppContext) -> bool {
     b.handle
-        .update(cx, |v, w, cx| v.find_input.focus_handle(cx).is_focused(w))
-        .expect("open")
+        .with_view(cx, |v, w, cx| v.find_input.focus_handle(cx).is_focused(w))
 }
 
 fn run_command(b: &Browser, cx: &mut TestAppContext, cmd: &str) {
-    b.handle
-        .update(cx, |v, w, cx| v.run_command(cmd, w, cx))
-        .expect("open");
+    b.handle.with_view(cx, |v, w, cx| v.run_command(cmd, w, cx));
     cx.run_until_parked();
 }
 
 fn split_two(b: &Browser, cx: &mut TestAppContext) -> (TabId, TabId) {
     let (first, second) = (b.active(), b.new_tab(cx, "https://second.example"));
-    b.act(
+    b.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![first.clone(), second.clone()],
-            orientation: Orientation::Horizontal,
-        },
+        vec![first.clone(), second.clone()],
+        Orientation::Horizontal,
     );
-    b.act(cx, Action::ActivateTab { tab: first.clone() });
+    b.activate_tab(cx, &first);
     (first, second)
 }
 
@@ -203,10 +188,9 @@ fn start_pane_drag(b: &Browser, cx: &mut TestAppContext, tab: &TabId) {
         first_mouse: false,
     };
     b.handle
-        .update(cx, |_, w, cx| press(tab.clone(), look, &down, w, cx))
-        .expect("open");
+        .with_view(cx, |_, w, cx| press(tab.clone(), look, &down, w, cx));
     cx.run_until_parked();
-    let mut v = VisualTestContext::from_window(b.handle.into(), cx);
+    let mut v = b.visual(cx);
     v.simulate_mouse_move(
         point(px(1100.), px(400.)),
         Some(MouseButton::Left),
@@ -233,9 +217,7 @@ fn page_fs(b: &Browser, cx: &mut TestAppContext, tab: &TabId, on: bool) {
 }
 
 fn window_full(b: &Browser, cx: &mut TestAppContext) -> bool {
-    b.handle
-        .update(cx, |_, w, _| w.is_fullscreen())
-        .expect("open")
+    b.handle.with_view(cx, |_, w, _| w.is_fullscreen())
 }
 
 #[gpui::test]
@@ -301,9 +283,9 @@ fn the_ctrl_tab_switcher_stays_open_through_shift_and_commits_when_ctrl_goes_up(
     for i in 0..3 {
         b.new_tab(cx, &format!("https://switch{i}.example/"));
     }
-    b.act(cx, Action::ActivateTab { tab: first.clone() });
+    b.activate_tab(cx, &first);
     let set_mods = |cx: &mut TestAppContext, mods: Modifiers| {
-        let mut v = VisualTestContext::from_window(b.handle.into(), cx);
+        let mut v = b.visual(cx);
         v.simulate_modifiers_change(mods);
         v.run_until_parked();
     };
@@ -338,16 +320,10 @@ fn close_tab_dismisses_command_bar_and_keeps_window_when_appropriate(cx: &mut Te
     assert!(s.tab(tab.as_str()).is_none() && s.window(b.window.as_str()).is_some());
 
     let (b, pinned) = open_tab(cx);
-    b.act(
-        cx,
-        Action::SetPin {
-            tab: pinned.clone(),
-            pin: Some(TabPin::Row),
-        },
-    );
+    b.set_pin(cx, &pinned, Some(TabPin::Row));
     let page = b.new_tab(cx, "https://page.example");
-    b.act(cx, Action::ActivateTab { tab: page.clone() });
-    b.act(cx, Action::SleepTabs { tabs: vec![pinned] });
+    b.activate_tab(cx, &page);
+    b.sleep_tabs(cx, vec![pinned]);
     run_command(&b, cx, "closeTab");
     let s = b.state();
     assert!(s.tab(page.as_str()).is_none() && s.window(b.window.as_str()).is_some());
@@ -401,9 +377,7 @@ fn close_the_last_tab(
     });
     let tab = b.active();
     let press = |msg: crate::msg::Msg, cx: &mut TestAppContext| {
-        b.handle
-            .update(cx, |v, w, cx| v.handle(msg, w, cx))
-            .expect("open");
+        b.handle.with_view(cx, |v, w, cx| v.handle(msg, w, cx));
         cx.run_until_parked();
     };
     match route {
@@ -500,30 +474,25 @@ fn little_ardia_command_bar_and_escape_behaviors(cx: &mut TestAppContext) {
     let raw = std::ptr::NonNull::<u64>::dangling().as_ptr() as *mut std::ffi::c_void;
     l.host
         .set_native_views(l.tab(), Some(ardia_engine::NativeViewHandle(raw)), None);
-    l.handle.update(cx, |_, w, _| w.refresh()).expect("open");
+    l.handle.with_view(cx, |_, w, _| w.refresh());
     cx.run_until_parked();
     l.keys(cx, "cmd-l");
     assert!(l.panel_open(cx));
     l.keys(cx, "escape");
     let (focused, root) = l
         .handle
-        .update(cx, |v, w, cx| (w.focused(cx), v.focus_handle(cx)))
-        .expect("open");
+        .with_view(cx, |v, w, cx| (w.focused(cx), v.focus_handle(cx)));
     assert!(focused.is_some() && focused != Some(root));
 
     let blank = Little::open_with(cx, None, |_, _| {});
-    let ready = blank
-        .handle
-        .update(cx, |v, w, cx| {
-            v.panel().is_open() && v.panel().input.focus_handle(cx).is_focused(w)
-        })
-        .expect("open");
+    let ready = blank.handle.with_view(cx, |v, w, cx| {
+        v.panel().is_open() && v.panel().input.focus_handle(cx).is_focused(w)
+    });
     assert!(ready);
     blank.keys(cx, "hello");
     let text = blank
         .handle
-        .update(cx, |v, _, cx| v.panel().input.read(cx).text().to_owned())
-        .expect("open");
+        .with_view(cx, |v, _, cx| v.panel().input.read(cx).text().to_owned());
     assert_eq!(text, "hello");
     blank.keys(cx, "escape");
     assert!(!blank.alive());
@@ -693,12 +662,12 @@ fn find_in_inactive_split_pane_and_background_tab(cx: &mut TestAppContext) {
     );
     cx.executor().advance_clock(CLICK_REACH);
     b.redraw(cx);
-    let bar = b.bounds(cx, "find-bar-pane").expect("pane bar");
+    let bar = b.drawn(cx, "find-bar-pane");
     let close = gpui::point(
         bar.right() - crate::scale::px(17.),
         bar.top() + crate::scale::px(crate::content::find_bar::FIND_HEIGHT / 2.),
     );
-    let mut v = VisualTestContext::from_window(b.handle.into(), cx);
+    let mut v = b.visual(cx);
     v.simulate_click(close, Modifiers::none());
     v.run_until_parked();
     assert!(!find_of(&b, &second).open && b.active() == first);
@@ -753,7 +722,7 @@ fn empty_pane_and_pinned_folder_panel_keys(cx: &mut TestAppContext) {
     b.typed(cx, "abc");
     b.keys(cx, "escape");
     let esc = Keystroke::parse("escape").expect("key");
-    let mut v = VisualTestContext::from_window(b.handle.into(), cx);
+    let mut v = b.visual(cx);
     for _ in 0..2 {
         v.simulate_event(KeyDownEvent {
             keystroke: esc.clone(),
@@ -775,7 +744,7 @@ fn empty_pane_and_pinned_folder_panel_keys(cx: &mut TestAppContext) {
     let empty = open_empty(&b, cx, SplitSide::Bottom);
     b.typed(cx, "match");
     b.redraw(cx);
-    let mut v = VisualTestContext::from_window(b.handle.into(), cx);
+    let mut v = b.visual(cx);
     let shown = (0..64)
         .take_while(|i| {
             v.update(|w, _| w.debug_bounds(&format!("split-empty-item-{i}")))
@@ -847,7 +816,7 @@ fn pane_drag_ends_when_released_outside_or_hidden(cx: &mut TestAppContext) {
     let b = Browser::open(cx);
     let (first, second) = split_two(&b, cx);
     start_pane_drag(&b, cx, &first);
-    let mut v = VisualTestContext::from_window(b.handle.into(), cx);
+    let mut v = b.visual(cx);
     release(
         &mut v,
         gpui::point(crate::scale::px(-40.), crate::scale::px(-40.)),
@@ -861,11 +830,11 @@ fn pane_drag_ends_when_released_outside_or_hidden(cx: &mut TestAppContext) {
     let b = Browser::open(cx);
     let (first, _) = split_two(&b, cx);
     let away = b.new_tab(cx, "https://away.example");
-    b.act(cx, Action::ActivateTab { tab: first.clone() });
+    b.activate_tab(cx, &first);
     start_pane_drag(&b, cx, &first);
-    b.act(cx, Action::ActivateTab { tab: away });
+    b.activate_tab(cx, &away);
     b.redraw(cx);
-    b.act(cx, Action::ActivateTab { tab: first });
+    b.activate_tab(cx, &first);
     b.redraw(cx);
     assert!(b.bounds(cx, "pane-drag-layer").is_none());
 }

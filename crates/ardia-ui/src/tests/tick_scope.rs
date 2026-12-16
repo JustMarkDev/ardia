@@ -221,12 +221,9 @@ fn deliver_first(
         .ok()
         .and_then(|seen| seen.first().cloned())
         .expect("a recorded change");
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.on_store_change(first, window, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.on_store_change(first, window, cx)
+    });
     cx.run_until_parked();
     browser.redraw(cx);
 }
@@ -260,13 +257,10 @@ fn opening_the_new_tab_bar_includes_a_pending_title_change(cx: &mut TestAppConte
     let browser = Browser::open(cx);
     let tab = browser.active();
     browser.redraw(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            title(&browser, &tab, "Renamed before opening");
-            view.open_panel(true, None, window, cx);
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        title(&browser, &tab, "Renamed before opening");
+        view.open_panel(true, None, window, cx);
+    });
     cx.run_until_parked();
     assert_eq!(
         drawn_title(cx, &browser, &tab).as_deref(),
@@ -280,14 +274,12 @@ fn a_title_committed_while_a_progress_tick_waits_still_reaches_the_sidebar(
 ) {
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                loading: Some(true),
-                ..PageUpdate::default()
-            },
+        &tab,
+        PageUpdate {
+            loading: Some(true),
+            ..PageUpdate::default()
         },
     );
     browser.redraw(cx);
@@ -396,7 +388,7 @@ fn cached_tab_rows_release_old_sections_after_page_updates(cx: &mut TestAppConte
     let first = browser.active();
     let second = browser.new_tab(cx, "https://second.test/");
     browser.new_tab(cx, "https://third.test/");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(point(px(900.), px(420.)), None, Modifiers::none());
     visual.run_until_parked();
     browser.settle_rows(cx);
@@ -437,7 +429,7 @@ fn cached_tab_rows_release_cleared_history(cx: &mut TestAppContext) {
             })
             .unwrap();
     });
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(point(px(900.), px(420.)), None, Modifiers::none());
     visual.run_until_parked();
     browser.settle_rows(cx);
@@ -519,13 +511,10 @@ fn a_window_notify_sharing_an_update_with_a_library_change_still_rebuilds_rows(
         .and_then(|seen| seen.first().cloned())
         .expect("a recorded change");
     let before = crate::sidebar::tab_row::rows_built();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.on_store_change(change, window, cx);
-            cx.notify();
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.on_store_change(change, window, cx);
+        cx.notify();
+    });
     cx.run_until_parked();
     assert!(
         crate::sidebar::tab_row::rows_built() > before,

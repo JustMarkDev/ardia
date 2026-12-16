@@ -2,9 +2,9 @@ use std::time::{Duration, Instant};
 
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, TabId};
-use gpui::{AppContext, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 
-use super::support::Browser;
+use super::support::{Browser, InWindow};
 
 const OLD_APP_GHOST_RADIUS: f32 = 10.0;
 const OLD_APP_GLOW_RADIUS: f32 = 15.0;
@@ -15,19 +15,8 @@ fn selector(tab: &TabId) -> &'static str {
 
 fn dark_green(cx: &mut TestAppContext) -> (Browser, Vec<TabId>) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("appearance", "dark"),
-            from_sync: false,
-        },
-    );
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    browser.patch(cx, SettingsPatch::new().set("appearance", "dark"));
+    let profile = browser.profile();
     browser.act(
         cx,
         Action::UpdateProfile {
@@ -57,7 +46,7 @@ fn shadows_around(
     browser: &Browser,
     keep: impl Fn(&gpui::Shadow, f32) -> bool,
 ) -> Vec<Painted> {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -79,19 +68,18 @@ fn shadows_around(
             })
             .collect()
     })
-    .expect("the window is open")
 }
 
 #[gpui::test]
 fn a_lifted_row_casts_the_old_apps_ghost_shadow_and_nothing_cuts_its_tail(cx: &mut TestAppContext) {
     let (browser, tabs) = dark_green(cx);
     let held = tabs[3].clone();
-    browser.act(cx, Action::ActivateTab { tab: held.clone() });
+    browser.activate_tab(cx, &held);
     browser.redraw(cx);
     browser.settle_rows(cx);
-    let row = browser.bounds(cx, selector(&held)).expect("the row");
+    let row = browser.drawn(cx, selector(&held));
     let from = row.center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     let deadline = Instant::now() + Duration::from_millis(700);
     let mut step: f32 = 0.0;
@@ -112,7 +100,7 @@ fn a_lifted_row_casts_the_old_apps_ghost_shadow_and_nothing_cuts_its_tail(cx: &m
             && s.color.a > 0.3
             && (s.shape_bounds.size.height.0 / scale - row_height).abs() < 1.0
     });
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_up(from, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     assert!(!ghost.is_empty(), "the lifted row casts a shadow");
@@ -150,13 +138,7 @@ fn a_lifted_row_casts_the_old_apps_ghost_shadow_and_nothing_cuts_its_tail(cx: &m
 #[gpui::test]
 fn the_resting_selected_glow_reaches_its_full_tail_over_a_folded_group(cx: &mut TestAppContext) {
     let (browser, tabs) = dark_green(cx);
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![tabs[4].clone(), tabs[5].clone()],
-            name: String::new(),
-        },
-    );
+    browser.create_group(cx, vec![tabs[4].clone(), tabs[5].clone()], String::new());
     let group = browser
         .state()
         .group_of(tabs[4].as_str())
@@ -173,15 +155,10 @@ fn the_resting_selected_glow_reaches_its_full_tail_over_a_folded_group(cx: &mut 
         },
     );
     let active = tabs[3].clone();
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: active.clone(),
-        },
-    );
+    browser.activate_tab(cx, &active);
     browser.redraw(cx);
     browser.settle_rows(cx);
-    let row = browser.bounds(cx, selector(&active)).expect("the row");
+    let row = browser.drawn(cx, selector(&active));
     let glow = shadows_around(cx, &browser, |s, scale| {
         s.color.l > 0.99
             && (s.shape_bounds.origin.y.0 / scale - f32::from(row.origin.y)).abs() < 1.0

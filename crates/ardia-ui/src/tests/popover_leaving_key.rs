@@ -2,7 +2,7 @@ use ardia_state::model::TabPin;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::Popover;
 use ardia_state::{Action, ProfileId};
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::TestAppContext;
 
 use super::support::{Browser, popover};
 use super::usage_sharing::sharing_on;
@@ -11,27 +11,21 @@ use crate::msg::Msg;
 use crate::pages::bookmarks::edits;
 
 fn toggle(browser: &Browser, cx: &mut TestAppContext, popover: Popover) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::TogglePopover(popover), window, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::TogglePopover(popover), window, cx)
+    });
     cx.run_until_parked();
     browser.redraw(cx);
 }
 
 fn leave(browser: &Browser, cx: &mut TestAppContext) {
-    VisualTestContext::from_window(browser.handle.into(), cx).deactivate_window();
+    browser.visual(cx).deactivate_window();
     cx.run_until_parked();
     browser.redraw(cx);
 }
 
 fn come_back(browser: &Browser, cx: &mut TestAppContext) {
-    browser
-        .handle
-        .update(cx, |_, window, _| window.activate_window())
-        .expect("the window is open");
+    browser.update(cx, |_, window, _| window.activate_window());
     cx.run_until_parked();
     browser.redraw(cx);
 }
@@ -116,16 +110,13 @@ fn a_panel_opened_after_the_window_lost_key_is_neither_closed_nor_counted(cx: &m
     leave(&browser, cx);
     let _ = sharing.taken();
     let window_id = browser.window.clone();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            let _ = view.host.store().dispatch(Action::SetPopover {
-                window: window_id,
-                popover: Some(Popover::Downloads),
-            });
-            view.window_left_key(window, cx);
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        let _ = view.host.store().dispatch(Action::SetPopover {
+            window: window_id,
+            popover: Some(Popover::Downloads),
+        });
+        view.window_left_key(window, cx);
+    });
     cx.run_until_parked();
     assert_eq!(popover(&browser), Some(Popover::Downloads));
     assert_eq!(sharing.take_one("popover_closes_on_deactivate"), 0);
@@ -136,13 +127,7 @@ fn leaving_keeps_the_command_bar_and_closes_the_popover(cx: &mut TestAppContext)
     let browser = Browser::open(cx);
     browser.keys(cx, "cmd-l");
     assert!(browser.view(cx, |view| view.panel().is_open()));
-    browser.act(
-        cx,
-        Action::SetPopover {
-            window: browser.window.clone(),
-            popover: Some(Popover::Downloads),
-        },
-    );
+    browser.set_popover(cx, Some(Popover::Downloads));
     browser.redraw(cx);
     assert_eq!(popover(&browser), Some(Popover::Downloads));
     assert!(browser.view(cx, |view| view.panel().is_open()));
@@ -169,13 +154,7 @@ fn switching_to_another_app_closes_a_bookmarks_bar_folder_menu(cx: &mut TestAppC
         "https://inside.example/",
     )
     .expect("a bookmark");
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("bookmarksBar", "always"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("bookmarksBar", "always"));
     browser.click(cx, "bookmarks-bar-item:Work");
     assert!(browser.bounds(cx, "bookmark-folder-menu:0").is_some());
     leave(&browser, cx);
@@ -193,13 +172,7 @@ fn switching_to_another_app_closes_a_pinned_folder_panel(cx: &mut TestAppContext
     let a = browser.new_tab(cx, "https://a.example/");
     let b = browser.new_tab(cx, "https://b.example/");
     for tab in [&a, &b] {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::TILE),
-            },
-        );
+        browser.set_pin(cx, tab, Some(TabPin::TILE));
     }
     browser.act(
         cx,
@@ -230,13 +203,7 @@ fn a_broad_host_refresh_with_no_key_change_closes_nothing(cx: &mut TestAppContex
     let sharing = sharing_on("popover-closes-broad-refresh");
     let browser = Browser::open(cx);
     leave(&browser, cx);
-    browser.act(
-        cx,
-        Action::SetPopover {
-            window: browser.window.clone(),
-            popover: Some(Popover::Downloads),
-        },
-    );
+    browser.set_popover(cx, Some(Popover::Downloads));
     browser.redraw(cx);
     let _ = sharing.taken();
     browser
@@ -266,16 +233,13 @@ fn a_popover_committed_after_the_window_last_drew_is_neither_cleared_nor_counted
     let cast = Popover::Cast(tab, 0);
     let window_id = browser.window.clone();
     let committed = cast.clone();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            let _ = view.host.store().dispatch(Action::SetPopover {
-                window: window_id,
-                popover: Some(committed),
-            });
-            view.window_left_key(window, cx);
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        let _ = view.host.store().dispatch(Action::SetPopover {
+            window: window_id,
+            popover: Some(committed),
+        });
+        view.window_left_key(window, cx);
+    });
     cx.run_until_parked();
     assert_eq!(popover(&browser), Some(cast));
     assert_eq!(sharing.take_one("popover_closes_on_deactivate"), 0);
@@ -289,16 +253,13 @@ fn nothing_is_counted_when_the_store_already_closed_the_popover(cx: &mut TestApp
     toggle(&browser, cx, Popover::SiteControls);
     let _ = sharing.taken();
     let window_id = browser.window.clone();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            let _ = view.host.store().dispatch(Action::SetPopover {
-                window: window_id,
-                popover: None,
-            });
-            view.window_left_key(window, cx);
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        let _ = view.host.store().dispatch(Action::SetPopover {
+            window: window_id,
+            popover: None,
+        });
+        view.window_left_key(window, cx);
+    });
     cx.run_until_parked();
     assert_eq!(popover(&browser), None);
     assert_eq!(sharing.take_one("popover_closes_on_deactivate"), 0);
@@ -321,22 +282,19 @@ fn switching_to_another_app_closes_the_back_history_menu(cx: &mut TestAppContext
     browser.host.stage(move |staged| {
         staged.navigation.insert(staged_tab, steps);
     });
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                Msg::PaneOverlay(
-                    crate::window::page_overlays::PaneOverlayMsg::ToggleHistory {
-                        tab,
-                        direction: crate::window::page_overlays::HistoryDirection::Back,
-                        anchor: None,
-                    },
-                ),
-                window,
-                cx,
-            )
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            Msg::PaneOverlay(
+                crate::window::page_overlays::PaneOverlayMsg::ToggleHistory {
+                    tab,
+                    direction: crate::window::page_overlays::HistoryDirection::Back,
+                    anchor: None,
+                },
+            ),
+            window,
+            cx,
+        )
+    });
     cx.run_until_parked();
     assert!(browser.view(cx, |view| view.overlays.history_open()));
     leave(&browser, cx);
@@ -350,17 +308,14 @@ fn switching_to_another_app_closes_the_back_history_menu(cx: &mut TestAppContext
 fn switching_to_another_app_closes_the_tab_icon_picker(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            crate::sidebar::icon_picker::open(
-                view,
-                crate::sidebar::icon_picker::Target::Tab(tab),
-                window,
-                cx,
-            )
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        crate::sidebar::icon_picker::open(
+            view,
+            crate::sidebar::icon_picker::Target::Tab(tab),
+            window,
+            cx,
+        )
+    });
     cx.run_until_parked();
     assert!(crate::sidebar::icon_picker::is_open(
         browser.window.as_str()

@@ -65,10 +65,8 @@ fn reduced_motion_shows_a_toast_in_its_slot_at_once(cx: &mut TestAppContext) {
     browser.redraw(cx);
     browser.keys(cx, "shift-cmd-c");
     browser.redraw(cx);
-    let slot = browser
-        .bounds(cx, "toast-slot:0")
-        .expect("the toast's slot");
-    let card = browser.bounds(cx, "toast").expect("the toast");
+    let slot = browser.drawn(cx, "toast-slot:0");
+    let card = browser.drawn(cx, "toast");
     cx.update(|cx| cx.set_reduce_motion(false));
     assert_eq!(
         card.origin, slot.origin,
@@ -86,14 +84,10 @@ fn reduced_motion_opens_find_bar_at_resting_position_and_never_replays_when_turn
     assert!(motion_clock::still());
     browser.keys(cx, "cmd-f");
     browser.redraw(cx);
-    let first_frame = browser
-        .bounds(cx, "find-bar")
-        .expect("find bar appears immediately with Reduce Motion enabled");
+    let first_frame = browser.drawn(cx, "find-bar");
     cx.update(|cx| cx.set_reduce_motion(false));
     browser.redraw(cx);
-    let after_toggle = browser
-        .bounds(cx, "find-bar")
-        .expect("find bar remains open when Reduce Motion is turned off");
+    let after_toggle = browser.drawn(cx, "find-bar");
     assert_eq!(
         first_frame.origin.y, after_toggle.origin.y,
         "find bar starts at its resting top under Reduce Motion and does not replay its entrance when Reduce Motion is turned off"

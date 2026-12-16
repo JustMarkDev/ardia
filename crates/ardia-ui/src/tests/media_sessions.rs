@@ -2,11 +2,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ardia_state::{Action, ProfileId, TabId};
-use gpui::AppContext as _;
 use gpui::{Bounds, Pixels, TestAppContext};
 
-use super::support::MacGlass;
-use super::support::leaked;
+use super::support::leak;
+use super::support::{InWindow, MacGlass};
 use crate::UiHost;
 use crate::media::mini_player::now_ms;
 use crate::media::session::NowPlaying;
@@ -35,12 +34,7 @@ fn titled(title: &str, artist: &str, artwork: Option<&str>) -> NowPlaying {
 }
 
 fn profile(browser: &Browser) -> ProfileId {
-    browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone()
+    browser.profile()
 }
 
 fn primary(browser: &Browser) -> Vec<TabId> {
@@ -72,7 +66,7 @@ fn playing_in_background(
             tab
         })
         .collect();
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     tabs
 }
@@ -117,7 +111,7 @@ fn png(rgb: [u8; 3]) -> Arc<gpui::Image> {
 const ART_TILE: f32 = 28.0;
 
 fn painted_at(browser: &Browser, cx: &mut TestAppContext, bounds: Bounds<Pixels>) -> bool {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -132,15 +126,14 @@ fn painted_at(browser: &Browser, cx: &mut TestAppContext, bounds: Bounds<Pixels>
                     && (sprite.bounds.size.width.0 / scale - ART_TILE).abs() < 1.0
             })
     })
-    .expect("open")
 }
 
 #[gpui::test]
 fn one_session_keeps_the_single_full_width_pill(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     playing_in_background(cx, &browser, 1, |_| None);
-    let group = browser.bounds(cx, "sidebar-player-group").expect("group");
-    let card = browser.bounds(cx, "sidebar-player").expect("card");
+    let group = browser.drawn(cx, "sidebar-player-group");
+    let card = browser.drawn(cx, "sidebar-player");
     assert_eq!(group, card, "with one session the pill is the whole player");
     assert!(near(height(card), ROW_HEIGHT));
     assert!(browser.bounds(cx, "sidebar-player-chip-0").is_none());
@@ -159,9 +152,9 @@ fn a_second_session_rests_as_a_chip_beside_the_pill_and_a_click_swaps_them(
     assert!(tabs.iter().all(|tab| order.contains(tab)));
     let (older, newer) = (order[1].clone(), order[0].clone());
 
-    let group = browser.bounds(cx, "sidebar-player-group").expect("group");
-    let card = browser.bounds(cx, "sidebar-player").expect("card");
-    let chip = browser.bounds(cx, "sidebar-player-chip-0").expect("chip");
+    let group = browser.drawn(cx, "sidebar-player-group");
+    let card = browser.drawn(cx, "sidebar-player");
+    let chip = browser.drawn(cx, "sidebar-player-chip-0");
     assert!(near(height(group), ROW_HEIGHT), "resting, it stays one row");
     assert!(near(width(chip), CHIP) && near(height(chip), CHIP));
     assert!(
@@ -187,12 +180,7 @@ fn a_second_session_rests_as_a_chip_beside_the_pill_and_a_click_swaps_them(
         browser.bounds(cx, "sidebar-player-chip-0").is_some(),
         "the one it replaced takes the chip"
     );
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: browser.active(),
-        },
-    );
+    browser.activate_tab(cx, &browser.active());
     browser.redraw(cx);
     assert_eq!(
         primary(&browser)[0],
@@ -219,12 +207,12 @@ fn hovering_unfolds_the_other_sessions_above_the_card_and_a_row_switches(cx: &mu
     crate::sidebar::motion_clock::step_by_hand();
     let browser = Browser::open(cx);
     let tabs = playing_in_background(cx, &browser, 2, |_| None);
-    let rest = browser.bounds(cx, "sidebar-player").expect("card");
+    let rest = browser.drawn(cx, "sidebar-player");
     hover(&browser, cx, rest.center());
 
-    let group = browser.bounds(cx, "sidebar-player-group").expect("group");
-    let card = browser.bounds(cx, "sidebar-player").expect("card");
-    let row = browser.bounds(cx, "sidebar-player-stack-0").expect("row");
+    let group = browser.drawn(cx, "sidebar-player-group");
+    let card = browser.drawn(cx, "sidebar-player");
+    let row = browser.drawn(cx, "sidebar-player-stack-0");
     assert!(near(height(card), EXPANDED_HEIGHT));
     assert!(
         near(width(card), width(group)),
@@ -261,9 +249,9 @@ fn a_chip_hover_never_opens_the_card(cx: &mut TestAppContext) {
     crate::sidebar::motion_clock::step_by_hand();
     let browser = Browser::open(cx);
     playing_in_background(cx, &browser, 2, |_| None);
-    let chip = browser.bounds(cx, "sidebar-player-chip-0").expect("chip");
+    let chip = browser.drawn(cx, "sidebar-player-chip-0");
     hover(&browser, cx, chip.center());
-    let card = browser.bounds(cx, "sidebar-player").expect("card");
+    let card = browser.drawn(cx, "sidebar-player");
     assert!(near(height(card), ROW_HEIGHT));
     assert!(browser.bounds(cx, "sidebar-player-stack-0").is_none());
     crate::sidebar::motion_clock::run_freely();
@@ -275,12 +263,12 @@ fn many_sessions_cap_the_chips_and_the_stack(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     playing_in_background(cx, &browser, 5, |_| None);
     assert_eq!(primary(&browser).len(), 5);
-    let group = browser.bounds(cx, "sidebar-player-group").expect("group");
+    let group = browser.drawn(cx, "sidebar-player-group");
     let expected = Siblings::of(4, width(group));
     let shown = (0..4)
         .filter(|n| {
             browser
-                .bounds(cx, leaked(format!("sidebar-player-chip-{n}")))
+                .bounds(cx, leak(format!("sidebar-player-chip-{n}")))
                 .is_some()
         })
         .count();
@@ -289,7 +277,7 @@ fn many_sessions_cap_the_chips_and_the_stack(cx: &mut TestAppContext) {
         browser.bounds(cx, "sidebar-player-chip-more").is_some(),
         expected.overflow > 0
     );
-    let card = browser.bounds(cx, "sidebar-player").expect("card");
+    let card = browser.drawn(cx, "sidebar-player");
     assert!(width(card) >= MIN_PILL - 0.5);
     let chips = browser.bounds(cx, "sidebar-player-chips");
     if let Some(chips) = chips {
@@ -311,12 +299,12 @@ fn many_sessions_cap_the_chips_and_the_stack(cx: &mut TestAppContext) {
         browser.redraw(cx);
     }
 
-    let card = browser.bounds(cx, "sidebar-player").expect("card");
+    let card = browser.drawn(cx, "sidebar-player");
     hover(&browser, cx, card.center());
     let rows = (0..5)
         .filter(|n| {
             browser
-                .bounds(cx, leaked(format!("sidebar-player-stack-{n}")))
+                .bounds(cx, leak(format!("sidebar-player-stack-{n}")))
                 .is_some()
         })
         .count();
@@ -337,10 +325,7 @@ fn press(browser: &Browser, cx: &mut TestAppContext, key: &'static str) {
 }
 
 fn tab_once(browser: &Browser, cx: &mut TestAppContext) {
-    browser
-        .handle
-        .update(cx, |_, window, cx| window.focus_next(cx))
-        .expect("the window is open");
+    browser.update(cx, |_, window, cx| window.focus_next(cx));
     cx.run_until_parked();
 }
 
@@ -373,10 +358,7 @@ fn the_keyboard_reaches_every_chip_and_stack_row_and_enter_or_space_switches(
     crate::sidebar::motion_clock::step_by_hand();
     let browser = Browser::open(cx);
     playing_in_background(cx, &browser, 2, |_| None);
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
 
     let order = primary(&browser);
@@ -407,7 +389,7 @@ fn the_keyboard_reaches_every_chip_and_stack_row_and_enter_or_space_switches(
     browser.redraw(cx);
 
     playing_in_background(cx, &browser, 3, |_| None);
-    let group = browser.bounds(cx, "sidebar-player-group").expect("group");
+    let group = browser.drawn(cx, "sidebar-player-group");
     let expected = Siblings::of(primary(&browser).len() - 1, width(group));
     assert!(expected.overflow > 0, "five sessions overflow into a count");
     let order = primary(&browser);
@@ -419,7 +401,7 @@ fn the_keyboard_reaches_every_chip_and_stack_row_and_enter_or_space_switches(
     assert_eq!(primary(&browser)[0], order[1 + expected.chips]);
     browser.redraw(cx);
 
-    let card = browser.bounds(cx, "sidebar-player").expect("card");
+    let card = browser.drawn(cx, "sidebar-player");
     hover(&browser, cx, card.center());
     assert!(browser.bounds(cx, "sidebar-player-chip-more").is_none());
     let order = primary(&browser);
@@ -437,10 +419,7 @@ fn the_keyboard_reaches_every_chip_and_stack_row_and_enter_or_space_switches(
 }
 
 fn leave_the_player(browser: &Browser, cx: &mut TestAppContext) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
     wait_past_collapse(browser, cx);
 }
@@ -454,10 +433,7 @@ fn wait_past_collapse(browser: &Browser, cx: &mut TestAppContext) {
 
 fn stays_open(browser: &Browser, cx: &mut TestAppContext) -> bool {
     browser.bounds(cx, "sidebar-player-stack-0").is_some()
-        && near(
-            height(browser.bounds(cx, "sidebar-player").expect("card")),
-            EXPANDED_HEIGHT,
-        )
+        && near(height(browser.drawn(cx, "sidebar-player")), EXPANDED_HEIGHT)
 }
 
 #[gpui::test]
@@ -465,12 +441,9 @@ fn a_focused_stack_row_holds_the_card_open_until_focus_leaves(cx: &mut TestAppCo
     crate::sidebar::motion_clock::step_by_hand();
     let browser = Browser::open(cx);
     playing_in_background(cx, &browser, 2, |_| None);
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
-    let card = browser.bounds(cx, "sidebar-player").expect("card");
+    let card = browser.drawn(cx, "sidebar-player");
     hover(&browser, cx, card.center());
     assert!(
         tab_to(&browser, cx, "sidebar-player-stack-0"),
@@ -503,10 +476,7 @@ fn a_focused_stack_row_holds_the_card_open_until_focus_leaves(cx: &mut TestAppCo
         "Space on the held row switches back"
     );
 
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
     wait_past_collapse(&browser, cx);
     assert!(
@@ -522,13 +492,10 @@ fn a_focused_stack_row_holds_the_card_open_until_focus_leaves(cx: &mut TestAppCo
 
 fn narrow_sidebar(browser: &Browser, cx: &mut TestAppContext) {
     let width = ardia_theme::layout::SIDEBAR_MIN_WIDTH;
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::SidebarWidth(width), window, cx);
-            view.handle(crate::msg::Msg::SidebarResized, window, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::SidebarWidth(width), window, cx);
+        view.handle(crate::msg::Msg::SidebarResized, window, cx)
+    });
     cx.run_until_parked();
     browser.redraw(cx);
 }
@@ -546,7 +513,7 @@ fn at_the_narrowest_sidebar_the_keyboard_opens_the_stack_and_promotes_a_session(
         "a single session needs no opener"
     );
     playing_in_background(cx, &browser, 2, |_| None);
-    let group = browser.bounds(cx, "sidebar-player-group").expect("group");
+    let group = browser.drawn(cx, "sidebar-player-group");
     let siblings = Siblings::of(primary(&browser).len() - 1, width(group));
     assert_eq!(
         siblings.slots(),
@@ -555,10 +522,7 @@ fn at_the_narrowest_sidebar_the_keyboard_opens_the_stack_and_promotes_a_session(
     );
     assert!(browser.bounds(cx, "sidebar-player-chip-0").is_none());
     assert!(browser.bounds(cx, "sidebar-player-chip-more").is_none());
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
 
     assert!(
@@ -597,10 +561,7 @@ fn at_the_narrowest_sidebar_the_keyboard_opens_the_stack_and_promotes_a_session(
         "Space on a stack row promotes that session"
     );
 
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
     wait_past_collapse(&browser, cx);
     assert!(
@@ -620,7 +581,7 @@ fn at_the_narrowest_sidebar_hover_still_opens_and_closes_the_card(cx: &mut TestA
     let browser = Browser::open(cx);
     narrow_sidebar(&browser, cx);
     playing_in_background(cx, &browser, 2, |_| None);
-    let card = browser.bounds(cx, "sidebar-player").expect("card");
+    let card = browser.drawn(cx, "sidebar-player");
     hover(&browser, cx, card.center());
     assert!(stays_open(&browser, cx), "hover opens the card");
     let order = primary(&browser);
@@ -643,7 +604,7 @@ fn every_session_can_be_reached_from_the_open_card(cx: &mut TestAppContext) {
     crate::sidebar::motion_clock::step_by_hand();
     let browser = Browser::open(cx);
     let tabs = playing_in_background(cx, &browser, MAX_STACK + 2, |_| None);
-    let card = browser.bounds(cx, "sidebar-player").expect("card");
+    let card = browser.drawn(cx, "sidebar-player");
     hover(&browser, cx, card.center());
     let mut led = vec![primary(&browser)[0].clone()];
     for _ in 1..tabs.len() {
@@ -666,26 +627,14 @@ fn closing_the_other_tab_takes_its_chip_away(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tabs = playing_in_background(cx, &browser, 2, |_| None);
     assert!(browser.bounds(cx, "sidebar-player-chip-0").is_some());
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![tabs[0].clone()],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![tabs[0].clone()]);
     browser.redraw(cx);
     assert!(browser.bounds(cx, "sidebar-player-chip-0").is_none());
-    let group = browser.bounds(cx, "sidebar-player-group").expect("group");
-    let card = browser.bounds(cx, "sidebar-player").expect("card");
+    let group = browser.drawn(cx, "sidebar-player-group");
+    let card = browser.drawn(cx, "sidebar-player");
     assert_eq!(group, card);
     assert_eq!(primary(&browser), vec![tabs[1].clone()]);
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![tabs[1].clone()],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![tabs[1].clone()]);
     browser.redraw(cx);
     assert!(browser.bounds(cx, "sidebar-player-group").is_none());
 }
@@ -698,7 +647,7 @@ fn art_side_in(
     area: Bounds<Pixels>,
     side: f32,
 ) -> Option<f32> {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -710,7 +659,6 @@ fn art_side_in(
             .map(|quad| quad.bounds.size.width.0 / scale)
             .find(|width| (width - side).abs() < 2.0)
     })
-    .expect("open")
 }
 
 fn held_art_side(
@@ -719,7 +667,7 @@ fn held_art_side(
     target: &'static str,
     side: f32,
 ) -> (f32, f32) {
-    let area = browser.bounds(cx, target).expect(target);
+    let area = browser.drawn(cx, target);
     let rest = art_side_in(browser, cx, area, side).expect("the artwork paints");
     let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(area.center(), None, gpui::Modifiers::none());
@@ -754,7 +702,7 @@ fn under_reduce_motion_a_pressed_chip_or_stack_row_keeps_its_size(cx: &mut TestA
         held < rest - 0.2,
         "with motion on, a held chip shrinks: {rest} -> {held}"
     );
-    let card = browser.bounds(cx, "sidebar-player").expect("card");
+    let card = browser.drawn(cx, "sidebar-player");
     hover(&browser, cx, card.center());
     let (rest, held) = held_art_side(&browser, cx, "sidebar-player-stack-0", STACK_ART_TILE);
     assert!(
@@ -792,8 +740,8 @@ fn the_pill_and_chip_show_media_artwork_and_fall_back_to_the_site_icon_without_i
         .position(|tab| *tab == order[1])
         .expect("the following session");
     let art = address(follower);
-    let pill_art = browser.bounds(cx, "sidebar-player-art").expect("pill art");
-    let chip = browser.bounds(cx, "sidebar-player-chip-0").expect("chip");
+    let pill_art = browser.drawn(cx, "sidebar-player-art");
+    let chip = browser.drawn(cx, "sidebar-player-chip-0");
     assert!(
         !painted_at(&browser, cx, pill_art),
         "artwork not loaded yet: the pill shows the site's icon, not an image"
@@ -827,7 +775,7 @@ fn the_pill_and_chip_show_media_artwork_and_fall_back_to_the_site_icon_without_i
 
     browser.click(cx, "sidebar-player-chip-0");
     browser.redraw(cx);
-    let pill_art = browser.bounds(cx, "sidebar-player-art").expect("pill art");
+    let pill_art = browser.drawn(cx, "sidebar-player-art");
     assert!(
         painted_at(&browser, cx, pill_art),
         "promoted, the artwork moves into the pill"
@@ -839,31 +787,26 @@ fn in_glass_the_chip_is_its_own_round_glass(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     gpui::VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(true);
     crate::look::note_liquid_glass_available(true);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("interfaceStyle", "glass"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("interfaceStyle", "glass"),
     );
     playing_in_background(cx, &browser, 2, |_| None);
-    let chip = browser.bounds(cx, "sidebar-player-chip-0").expect("chip");
-    let rounds = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            let scale = window.scale_factor();
-            window
-                .rendered_scene()
-                .liquid_glass_regions
-                .iter()
-                .filter(|region| {
-                    (region.corner_radius.0 - CHIP / 2.0 * scale).abs() < 0.5
-                        && (region.bounds.size.width.0 / scale - CHIP).abs() < 0.5
-                })
-                .count()
-        })
-        .expect("open");
+    let chip = browser.drawn(cx, "sidebar-player-chip-0");
+    let rounds = cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let scale = window.scale_factor();
+        window
+            .rendered_scene()
+            .liquid_glass_regions
+            .iter()
+            .filter(|region| {
+                (region.corner_radius.0 - CHIP / 2.0 * scale).abs() < 0.5
+                    && (region.bounds.size.width.0 / scale - CHIP).abs() < 0.5
+            })
+            .count()
+    });
     assert_eq!(rounds, 1, "one round glass for the one chip");
     assert!(near(width(chip), CHIP));
 }
@@ -871,24 +814,14 @@ fn in_glass_the_chip_is_its_own_round_glass(cx: &mut TestAppContext) {
 #[gpui::test]
 fn dark_classic_and_across_profiles_still_show_every_session(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("appearance", "dark")
-                .set("playingNowAcrossProfiles", true),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new()
+            .set("appearance", "dark")
+            .set("playingNowAcrossProfiles", true),
     );
     let tabs = playing_in_background(cx, &browser, 2, |_| None);
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     browser.redraw(cx);
     browser.settle_rows(cx);
     assert!(browser.bounds(cx, "sidebar-player").is_some());
@@ -929,9 +862,7 @@ fn tab_muted(browser: &Browser, tab: &TabId) -> bool {
 }
 
 fn filled(browser: &Browser, cx: &mut TestAppContext) -> f32 {
-    let track = browser
-        .bounds(cx, "sidebar-player-volume-track")
-        .expect("track");
+    let track = browser.drawn(cx, "sidebar-player-volume-track");
     let fill = browser
         .bounds(cx, "sidebar-player-volume-fill")
         .map_or(0.0, width);
@@ -943,9 +874,7 @@ fn at_level(track: Bounds<Pixels>, level: f32) -> gpui::Point<Pixels> {
 }
 
 fn volume_pill(browser: &Browser, cx: &mut TestAppContext) -> Bounds<Pixels> {
-    browser
-        .bounds(cx, "sidebar-player-volume-pill")
-        .expect("the volume pill")
+    browser.drawn(cx, "sidebar-player-volume-pill")
 }
 
 fn open_volume(browser: &Browser, cx: &mut TestAppContext) {
@@ -966,7 +895,7 @@ fn the_open_card_drags_the_page_volume_live_and_zero_mutes_then_unmute_restores(
         .host
         .set_now_playing(&tab, Some(voiced(0.8)), now_ms());
     browser.redraw(cx);
-    let rest = browser.bounds(cx, "sidebar-player").expect("card");
+    let rest = browser.drawn(cx, "sidebar-player");
     assert!(
         near(height(rest), ROW_HEIGHT),
         "the resting pill stays one row"
@@ -974,8 +903,8 @@ fn the_open_card_drags_the_page_volume_live_and_zero_mutes_then_unmute_restores(
     hover(&browser, cx, rest.center());
     open_volume(&browser, cx);
 
-    let card = browser.bounds(cx, "sidebar-player").expect("card");
-    let slider = browser.bounds(cx, "sidebar-player-volume").expect("slider");
+    let card = browser.drawn(cx, "sidebar-player");
+    let slider = browser.drawn(cx, "sidebar-player-volume");
     assert!(near(height(card), EXPANDED_HEIGHT));
     assert!(slider.top() >= card.top() && slider.bottom() <= card.bottom());
     assert!(
@@ -983,9 +912,7 @@ fn the_open_card_drags_the_page_volume_live_and_zero_mutes_then_unmute_restores(
         "the slider shows the page's volume"
     );
 
-    let track = browser
-        .bounds(cx, "sidebar-player-volume-track")
-        .expect("track");
+    let track = browser.drawn(cx, "sidebar-player-volume-track");
     let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(
         at_level(track, 0.4),
@@ -1037,7 +964,7 @@ fn the_open_card_drags_the_page_volume_live_and_zero_mutes_then_unmute_restores(
         browser.window.as_str(),
         profile(&browser)
     );
-    browser.click(cx, leaked(mute));
+    browser.click(cx, leak(mute));
     browser.redraw(cx);
     assert!(!tab_muted(&browser, &tab));
     assert!(
@@ -1060,7 +987,7 @@ fn a_page_volume_change_moves_the_slider_and_dragging_up_from_muted_unmutes(
     browser
         .host
         .set_now_playing(&tab, Some(voiced(0.8)), now_ms());
-    let rest = browser.bounds(cx, "sidebar-player").expect("card");
+    let rest = browser.drawn(cx, "sidebar-player");
     hover(&browser, cx, rest.center());
     open_volume(&browser, cx);
     assert!((filled(&browser, cx) - 0.8).abs() < 0.02);
@@ -1083,9 +1010,7 @@ fn a_page_volume_change_moves_the_slider_and_dragging_up_from_muted_unmutes(
     );
     browser.redraw(cx);
     assert!(filled(&browser, cx) < 0.02);
-    let track = browser
-        .bounds(cx, "sidebar-player-volume-track")
-        .expect("track");
+    let track = browser.drawn(cx, "sidebar-player-volume-track");
     let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(
         at_level(track, 0.6),
@@ -1117,10 +1042,7 @@ fn the_keyboard_reaches_the_volume_slider_which_holds_the_card_open_and_steps_it
         .host
         .set_now_playing(&tab, Some(voiced(0.5)), now_ms());
     browser.redraw(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
     assert!(
         tab_to(&browser, cx, "sidebar-player-volume"),
@@ -1175,7 +1097,7 @@ fn pressing_the_resting_pill_never_puts_focus_on_the_hidden_volume_slider(cx: &m
         .host
         .set_now_playing(&tab, Some(voiced(0.5)), now_ms());
     browser.redraw(cx);
-    let card = browser.bounds(cx, "sidebar-player").expect("card");
+    let card = browser.drawn(cx, "sidebar-player");
     let lower_trailing = gpui::point(card.right() - gpui::px(20.0), card.bottom() - gpui::px(8.0));
     let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(
@@ -1220,12 +1142,10 @@ fn a_drag_to_zero_let_go_outside_the_window_still_keeps_the_level_to_come_back_t
     browser
         .host
         .set_now_playing(&tab, Some(voiced(0.7)), now_ms());
-    let rest = browser.bounds(cx, "sidebar-player").expect("card");
+    let rest = browser.drawn(cx, "sidebar-player");
     hover(&browser, cx, rest.center());
     open_volume(&browser, cx);
-    let track = browser
-        .bounds(cx, "sidebar-player-volume-track")
-        .expect("track");
+    let track = browser.drawn(cx, "sidebar-player-volume-track");
     let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(
         at_level(track, 0.5),
@@ -1261,34 +1181,21 @@ fn a_drag_to_zero_let_go_outside_the_window_still_keeps_the_level_to_come_back_t
 fn a_shared_card_that_goes_away_mid_drag_drops_the_drag(cx: &mut TestAppContext) {
     crate::sidebar::motion_clock::step_by_hand();
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("playingNowAcrossProfiles", true),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("playingNowAcrossProfiles", true),
     );
     let tab = playing_in_background(cx, &browser, 1, |_| None).remove(0);
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     browser.redraw(cx);
     browser.settle_rows(cx);
     browser
         .host
         .set_now_playing(&tab, Some(voiced(0.6)), now_ms());
-    let rest = browser.bounds(cx, "sidebar-player").expect("card");
+    let rest = browser.drawn(cx, "sidebar-player");
     hover(&browser, cx, rest.center());
     open_volume(&browser, cx);
-    let track = browser
-        .bounds(cx, "sidebar-player-volume-track")
-        .expect("track");
+    let track = browser.drawn(cx, "sidebar-player-volume-track");
     let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(
         at_level(track, 0.4),
@@ -1340,16 +1247,16 @@ fn the_cards_speaker_grows_into_a_volume_pill_over_the_transport_and_folds_back(
     browser
         .host
         .set_now_playing(&tab, Some(voiced(0.5)), now_ms());
-    let rest = browser.bounds(cx, "sidebar-player").expect("card");
+    let rest = browser.drawn(cx, "sidebar-player");
     hover(&browser, cx, rest.center());
-    let card = browser.bounds(cx, "sidebar-player").expect("card");
+    let card = browser.drawn(cx, "sidebar-player");
     assert!(
         near(height(card), EXPANDED_HEIGHT),
         "no volume row below the controls"
     );
     let key = player_key(&browser);
-    let play = leaked(format!("{key}:play:true"));
-    let play_at = browser.bounds(cx, play).expect("play");
+    let play = leak(format!("{key}:play:true"));
+    let play_at = browser.drawn(cx, play);
     let speaker = volume_pill(&browser, cx);
     assert!(near(width(speaker), 24.0), "a lone speaker at rest");
     assert_eq!(
@@ -1371,9 +1278,7 @@ fn the_cards_speaker_grows_into_a_volume_pill_over_the_transport_and_folds_back(
         open.right() <= card.right(),
         "the pill stays inside the card"
     );
-    let track = browser
-        .bounds(cx, "sidebar-player-volume-track")
-        .expect("track");
+    let track = browser.drawn(cx, "sidebar-player-volume-track");
     assert!(width(track) > 40.0, "the slider shows in the pill");
     assert!(track.right() <= open.right());
     assert_eq!(
@@ -1421,13 +1326,11 @@ fn dragging_the_pills_slider_keeps_it_open_past_its_edge_and_the_speaker_mutes_i
     browser
         .host
         .set_now_playing(&tab, Some(voiced(0.5)), now_ms());
-    let rest = browser.bounds(cx, "sidebar-player").expect("card");
+    let rest = browser.drawn(cx, "sidebar-player");
     hover(&browser, cx, rest.center());
     open_volume(&browser, cx);
     let open = volume_pill(&browser, cx);
-    let track = browser
-        .bounds(cx, "sidebar-player-volume-track")
-        .expect("track");
+    let track = browser.drawn(cx, "sidebar-player-volume-track");
 
     let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(
@@ -1456,7 +1359,7 @@ fn dragging_the_pills_slider_keeps_it_open_past_its_edge_and_the_speaker_mutes_i
 
     open_volume(&browser, cx);
     let key = player_key(&browser);
-    let mute = leaked(format!("{key}:mute"));
+    let mute = leak(format!("{key}:mute"));
     browser.click(cx, mute);
     assert!(
         tab_muted(&browser, &tab),
@@ -1490,7 +1393,7 @@ fn each_sessions_pill_opens_alone_and_a_closed_tab_drops_its_pill(cx: &mut TestA
     let key = player_key(&browser);
     let lead = primary(&browser)[0].clone();
     let other = tabs.iter().find(|tab| **tab != lead).expect("two").clone();
-    let rest = browser.bounds(cx, "sidebar-player").expect("card");
+    let rest = browser.drawn(cx, "sidebar-player");
     hover(&browser, cx, rest.center());
     open_volume(&browser, cx);
     let now = crate::sidebar::motion_clock::now;
@@ -1527,13 +1430,7 @@ fn each_sessions_pill_opens_alone_and_a_closed_tab_drops_its_pill(cx: &mut TestA
     assert_eq!(crate::media::volume::pill_openness(&key, &lead, now()), 0.0);
     assert_eq!(crate::media::volume::kept_pills(&key), 2);
 
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![lead],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![lead]);
     step_frames(&browser, cx, 2);
     assert_eq!(
         crate::media::volume::kept_pills(&key),
@@ -1558,7 +1455,7 @@ fn a_pointer_resting_where_the_hidden_pill_sits_never_opens_it_as_the_card_grows
         .set_now_playing(&tab, Some(voiced(0.5)), now_ms());
     browser.redraw(cx);
     let hidden = volume_pill(&browser, cx);
-    let card = browser.bounds(cx, "sidebar-player").expect("card");
+    let card = browser.drawn(cx, "sidebar-player");
     assert!(
         hidden.top() >= card.top() && hidden.bottom() <= card.bottom(),
         "the resting pill sits under the resting card"
@@ -1598,14 +1495,12 @@ fn the_transport_takes_presses_again_as_soon_as_the_pill_starts_folding(cx: &mut
     browser
         .host
         .set_now_playing(&tab, Some(voiced(0.5)), now_ms());
-    let rest = browser.bounds(cx, "sidebar-player").expect("card");
+    let rest = browser.drawn(cx, "sidebar-player");
     hover(&browser, cx, rest.center());
     open_volume(&browser, cx);
     let key = player_key(&browser);
-    let play = browser
-        .bounds(cx, leaked(format!("{key}:play:true")))
-        .expect("play");
-    let card = browser.bounds(cx, "sidebar-player").expect("card");
+    let play = browser.drawn(cx, leak(format!("{key}:play:true")));
+    let card = browser.drawn(cx, "sidebar-player");
     move_pointer(
         &browser,
         cx,
@@ -1643,10 +1538,7 @@ fn a_keyboard_opened_pill_leaves_the_transport_enabled_for_assistive_tech(cx: &m
         .host
         .set_now_playing(&tab, Some(voiced(0.5)), now_ms());
     browser.redraw(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
     assert!(tab_to(&browser, cx, "sidebar-player-volume"));
     step_frames(&browser, cx, 40);
@@ -1696,12 +1588,9 @@ fn pip_calls(browser: &Browser, tab: &TabId) -> usize {
 }
 
 fn set_sidebar_width(browser: &Browser, cx: &mut TestAppContext, width: f32) {
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("sidebarWidth", width),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("sidebarWidth", width),
     );
     browser.redraw(cx);
 }
@@ -1725,7 +1614,7 @@ fn hovering_remaining_time_on_a_pip_video_never_overlaps_or_blocks_exit_pip(
         browser.redraw(cx);
 
         let key = player_key(&browser);
-        let rest = browser.bounds(cx, "sidebar-player").expect("card");
+        let rest = browser.drawn(cx, "sidebar-player");
         assert!(near(height(rest), ROW_HEIGHT));
         let rest_nodes = super::a11y_scenes::tree(cx, browser.handle.into());
         assert!(
@@ -1739,7 +1628,7 @@ fn hovering_remaining_time_on_a_pip_video_never_overlaps_or_blocks_exit_pip(
         move_pointer(&browser, cx, remaining_area);
         step_frames(&browser, cx, 25);
 
-        let expanded = browser.bounds(cx, "sidebar-player").expect("expanded card");
+        let expanded = browser.drawn(cx, "sidebar-player");
         assert!(near(height(expanded), EXPANDED_HEIGHT));
         let hovered_nodes = super::a11y_scenes::tree(cx, browser.handle.into());
         assert!(
@@ -1749,12 +1638,8 @@ fn hovering_remaining_time_on_a_pip_video_never_overlaps_or_blocks_exit_pip(
             "width {sidebar_width}: remaining time must not stay mounted over the expanded controls"
         );
 
-        let pip = browser
-            .bounds(cx, leaked(format!("{key}:pip")))
-            .expect("Exit PiP");
-        let ahead = browser
-            .bounds(cx, leaked(format!("{key}:ahead")))
-            .expect("ahead");
+        let pip = browser.drawn(cx, leak(format!("{key}:pip")));
+        let ahead = browser.drawn(cx, leak(format!("{key}:ahead")));
         assert!(
             ahead.right() <= pip.left() + gpui::px(0.5),
             "width {sidebar_width}: ahead {ahead:?} overlaps Exit PiP {pip:?}"
@@ -1774,7 +1659,7 @@ fn hovering_remaining_time_on_a_pip_video_never_overlaps_or_blocks_exit_pip(
 
         move_pointer(&browser, cx, gpui::point(gpui::px(700.0), gpui::px(80.0)));
         wait_past_collapse(&browser, cx);
-        let collapsed = browser.bounds(cx, "sidebar-player").expect("collapsed");
+        let collapsed = browser.drawn(cx, "sidebar-player");
         assert!(near(height(collapsed), ROW_HEIGHT));
         let collapsed_nodes = super::a11y_scenes::tree(cx, browser.handle.into());
         assert!(
@@ -1786,9 +1671,7 @@ fn hovering_remaining_time_on_a_pip_video_never_overlaps_or_blocks_exit_pip(
 
         move_pointer(&browser, cx, collapsed.center());
         step_frames(&browser, cx, 9);
-        let mid_pip = browser
-            .bounds(cx, leaked(format!("{key}:pip")))
-            .expect("mid-expand Exit PiP");
+        let mid_pip = browser.drawn(cx, leak(format!("{key}:pip")));
         move_pointer(&browser, cx, mid_pip.center());
         step_frames(&browser, cx, 16);
         let mid_nodes = super::a11y_scenes::tree(cx, browser.handle.into());
@@ -1797,9 +1680,7 @@ fn hovering_remaining_time_on_a_pip_video_never_overlaps_or_blocks_exit_pip(
             "width {sidebar_width}: moving onto Exit PiP mid-expand must never snap remaining time back"
         );
         let before_mid_click = pip_calls(&browser, &tab);
-        let settled_pip = browser
-            .bounds(cx, leaked(format!("{key}:pip")))
-            .expect("settled Exit PiP");
+        let settled_pip = browser.drawn(cx, leak(format!("{key}:pip")));
         browser.click_at(cx, settled_pip.center());
         assert_eq!(
             pip_calls(&browser, &tab),
@@ -1821,23 +1702,15 @@ fn narrow_sidebar_media_controls_fit_without_overlapping_exit_pip(cx: &mut TestA
     browser.host.set_media_pip_open(&tab, true);
     browser.redraw(cx);
 
-    let rest = browser.bounds(cx, "sidebar-player").expect("card");
+    let rest = browser.drawn(cx, "sidebar-player");
     hover(&browser, cx, rest.center());
-    let card = browser.bounds(cx, "sidebar-player").expect("expanded");
+    let card = browser.drawn(cx, "sidebar-player");
     let key = player_key(&browser);
     let vol = volume_pill(&browser, cx);
-    let back = browser
-        .bounds(cx, leaked(format!("{key}:back")))
-        .expect("back");
-    let play = browser
-        .bounds(cx, leaked(format!("{key}:play:true")))
-        .expect("play");
-    let ahead = browser
-        .bounds(cx, leaked(format!("{key}:ahead")))
-        .expect("ahead");
-    let pip = browser
-        .bounds(cx, leaked(format!("{key}:pip")))
-        .expect("pip");
+    let back = browser.drawn(cx, leak(format!("{key}:back")));
+    let play = browser.drawn(cx, leak(format!("{key}:play:true")));
+    let ahead = browser.drawn(cx, leak(format!("{key}:ahead")));
+    let pip = browser.drawn(cx, leak(format!("{key}:pip")));
 
     assert!(
         vol.left() >= card.left() + gpui::px(6.0),
@@ -1883,14 +1756,11 @@ fn toggles_sent(browser: &Browser, tab: &TabId) -> usize {
 }
 
 fn card_control(browser: &Browser, name: &str) -> &'static str {
-    leaked(format!("{}:{name}", player_key(browser)))
+    leak(format!("{}:{name}", player_key(browser)))
 }
 
 fn card_open(browser: &Browser, cx: &mut TestAppContext) -> bool {
-    near(
-        height(browser.bounds(cx, "sidebar-player").expect("card")),
-        EXPANDED_HEIGHT,
-    )
+    near(height(browser.drawn(cx, "sidebar-player")), EXPANDED_HEIGHT)
 }
 
 #[gpui::test]
@@ -1904,10 +1774,7 @@ fn the_keyboard_reaches_the_card_controls_in_order_and_enter_or_space_presses_th
         .host
         .set_now_playing(&tab, Some(pip_video()), now_ms());
     browser.redraw(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
     assert!(
         tab_to(&browser, cx, "sidebar-player-left"),
@@ -1935,10 +1802,7 @@ fn the_keyboard_reaches_the_card_controls_in_order_and_enter_or_space_presses_th
         card_control(&browser, "play:true"),
         card_control(&browser, "back"),
     ] {
-        browser
-            .handle
-            .update(cx, |_, window, cx| window.focus_prev(cx))
-            .expect("open");
+        browser.update(cx, |_, window, cx| window.focus_prev(cx));
         cx.run_until_parked();
         assert!(ring_on(&browser, cx, target), "Shift-Tab reaches {target}");
     }
@@ -2009,10 +1873,7 @@ fn the_keyboard_takes_the_pill_back_to_its_tab(cx: &mut TestAppContext) {
     let _clock = super::support::SteppedClock::start();
     let browser = Browser::open(cx);
     let tab = playing_in_background(cx, &browser, 1, |_| None).remove(0);
-    browser
-        .handle
-        .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
     cx.run_until_parked();
     assert!(
         tab_to(&browser, cx, "sidebar-player-row"),
@@ -2031,7 +1892,7 @@ fn a_pointer_press_on_a_card_control_never_shows_the_focus_ring(cx: &mut TestApp
     let _clock = super::support::SteppedClock::start();
     let browser = Browser::open(cx);
     let tab = playing_in_background(cx, &browser, 1, |_| None).remove(0);
-    let card = browser.bounds(cx, "sidebar-player").expect("card");
+    let card = browser.drawn(cx, "sidebar-player");
     hover(&browser, cx, card.center());
     browser.click(cx, card_control(&browser, "play:true"));
     assert_eq!(toggles_sent(&browser, &tab), 1);

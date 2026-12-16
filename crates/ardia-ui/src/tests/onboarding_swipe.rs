@@ -7,6 +7,7 @@ use gpui::{
     WindowHandle, point, px,
 };
 
+use super::support::OpenWindow;
 use crate::mock::MockUiHost;
 use crate::onboarding::{OnboardingWindowView, Step};
 use crate::{UiHost, bind_global_keybindings, open_onboarding_window};
@@ -44,12 +45,10 @@ impl Onboarding {
             .downcast::<OnboardingWindowView>()
             .expect("an onboarding window");
         cx.run_until_parked();
-        handle
-            .update(cx, |view, _, _| {
-                view.flow.mode = crate::onboarding::flow::SetupMode::Custom;
-                view.flow.go_to(Step::Layout, 0)
-            })
-            .expect("open");
+        handle.with_view(cx, |view, _, _| {
+            view.flow.mode = crate::onboarding::flow::SetupMode::Custom;
+            view.flow.go_to(Step::Layout, 0)
+        });
         let mut onboarding = Onboarding {
             handle,
             visual: VisualTestContext::from_window(handle.into(), cx),
@@ -434,13 +433,10 @@ fn onboarding_views_leave_native_actions_available(cx: &mut TestAppContext) {
     onboarding.bounds("reading-onboarding");
     onboarding.bounds("onboarding-actions");
     for step in [Step::SearchPrivacy, Step::Layout] {
-        onboarding
-            .handle
-            .update(cx, |view, _, cx| {
-                view.flow.go_to(step, 0);
-                cx.notify();
-            })
-            .expect("open");
+        onboarding.handle.with_view(cx, |view, _, cx| {
+            view.flow.go_to(step, 0);
+            cx.notify();
+        });
         onboarding.settle();
         assert_eq!(
             onboarding

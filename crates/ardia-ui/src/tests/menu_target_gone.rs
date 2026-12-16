@@ -5,16 +5,13 @@ use super::support::Browser;
 use crate::msg::{MenuTarget, Msg};
 
 fn open_menu(browser: &Browser, cx: &mut TestAppContext, target: MenuTarget) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                Msg::Menu(Some((target.clone(), point(px(60.), px(80.))))),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            Msg::Menu(Some((target.clone(), point(px(60.), px(80.))))),
+            window,
+            cx,
+        )
+    });
     browser.redraw(cx);
     assert!(
         browser.bounds(cx, "context-menu").is_some(),
@@ -35,24 +32,12 @@ fn assert_menu_closed(browser: &Browser, cx: &mut TestAppContext, menu: &str, ta
 }
 
 fn close_tab(browser: &Browser, cx: &mut TestAppContext, tab: TabId) {
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![tab],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![tab]);
 }
 
 fn grouped(browser: &Browser, cx: &mut TestAppContext) -> GroupId {
     let tab = browser.new_tab(cx, "https://grouped.example/");
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![tab.clone()],
-            name: "Work".into(),
-        },
-    );
+    browser.create_group(cx, vec![tab.clone()], "Work");
     browser
         .state()
         .group_of(tab.as_str())
@@ -109,28 +94,26 @@ fn a_strip_folder_menu_closes_when_its_group_is_deleted(cx: &mut TestAppContext)
 #[gpui::test]
 fn a_download_menu_closes_when_its_download_is_removed(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.upsert_download(
         cx,
-        Action::UpsertDownload {
-            download: Box::new(ardia_state::downloads::Download {
-                id: ardia_state::DownloadId::new("image-1"),
-                url: "https://images.example/1.png".into(),
-                filename: "1.png".into(),
-                path: "/tmp/1.png".into(),
-                state: ardia_state::downloads::DownloadState::Finished,
-                paused: false,
-                dangerous: None,
-                received: 25.0,
-                total: 25.0,
-                speed: 0.0,
-                mime_type: "image/png".into(),
-                profile: None,
-                off_the_record: None,
-                staging: None,
-                start_time: None,
-                file: None,
-                extra: Default::default(),
-            }),
+        ardia_state::downloads::Download {
+            id: ardia_state::DownloadId::new("image-1"),
+            url: "https://images.example/1.png".into(),
+            filename: "1.png".into(),
+            path: "/tmp/1.png".into(),
+            state: ardia_state::downloads::DownloadState::Finished,
+            paused: false,
+            dangerous: None,
+            received: 25.0,
+            total: 25.0,
+            speed: 0.0,
+            mime_type: "image/png".into(),
+            profile: None,
+            off_the_record: None,
+            staging: None,
+            start_time: None,
+            file: None,
+            extra: Default::default(),
         },
     );
     open_menu(&browser, cx, MenuTarget::Download("image-1".into()));
@@ -146,14 +129,7 @@ fn a_download_menu_closes_when_its_download_is_removed(cx: &mut TestAppContext) 
 #[gpui::test]
 fn a_profile_menu_closes_when_its_profile_is_deleted(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: None,
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", None);
     let work = browser
         .state()
         .profile_order

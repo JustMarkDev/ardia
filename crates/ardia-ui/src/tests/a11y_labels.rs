@@ -6,11 +6,12 @@ use ardia_state::{Action, TabId};
 use gpui::accesskit::{Action as A11yAction, NodeId, Role};
 use gpui::{AnyWindowHandle, TestAppContext};
 
-use super::support::Browser;
+use super::support::settings_window;
+use super::support::{AnyWindow, Browser, OpenWindow};
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
 use crate::settings::rows::Pane;
-use crate::{UiHost, bind_global_keybindings, open_settings_window};
+use crate::{UiHost, bind_global_keybindings};
 
 #[derive(Clone, Debug)]
 struct Spoken {
@@ -23,20 +24,15 @@ struct Spoken {
 }
 
 fn spoken(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<Spoken> {
-    window
-        .update(cx, |_, window, _| window.activate_a11y_for_tests())
-        .expect("the window is open");
+    window.with_view(cx, |_, window, _| window.activate_a11y_for_tests());
     cx.run_until_parked();
-    window
-        .update(cx, |_, window, cx| {
-            window.refresh();
-            cx.refresh_windows();
-        })
-        .expect("the window is open");
+    window.with_view(cx, |_, window, cx| {
+        window.refresh();
+        cx.refresh_windows();
+    });
     cx.run_until_parked();
     let tree = window
-        .update(cx, |_, window, _| window.a11y_tree_for_tests())
-        .expect("the window is open")
+        .with_view(cx, |_, window, _| window.a11y_tree_for_tests())
         .expect("an accessibility tree once assistive technology is active");
     tree.nodes
         .iter()
@@ -82,11 +78,9 @@ fn find<'a>(tree: &'a [Spoken], role: Role, label: &str) -> &'a Spoken {
 }
 
 fn press(cx: &mut TestAppContext, window: AnyWindowHandle, node: NodeId) {
-    window
-        .update(cx, |_, window, cx| {
-            window.perform_a11y_action_for_tests(node, A11yAction::Click, cx)
-        })
-        .expect("the window is open");
+    window.with_view(cx, |_, window, cx| {
+        window.perform_a11y_action_for_tests(node, A11yAction::Click, cx)
+    });
     cx.run_until_parked();
 }
 
@@ -112,11 +106,7 @@ fn settings(
     host.open_window(WindowKind::Main, Some("https://example.com"))
         .expect("a main window");
     let shared: Arc<dyn UiHost> = host;
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
     handle
 }
@@ -131,9 +121,7 @@ fn settings_pane_with(
     prepare: impl FnOnce(&MockUiHost),
 ) -> Vec<Spoken> {
     let handle = settings(cx, prepare);
-    handle
-        .update(cx, |view, _, cx| view.select(pane, cx))
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| view.select(pane, cx));
     cx.run_until_parked();
     spoken(cx, handle.into())
 }
@@ -142,22 +130,10 @@ fn settings_pane_with(
 fn the_sidebar_speaks_its_rows_tiles_and_folders(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tile = titled(&browser, cx, "https://tile.example", "Tile Page");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tile,
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &tile, Some(TabPin::TILE));
     let first = titled(&browser, cx, "https://one.example", "First Page");
     let second = titled(&browser, cx, "https://two.example", "Second Page");
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![first.clone(), second.clone()],
-            name: "Kyrra".into(),
-        },
-    );
+    browser.create_group(cx, vec![first.clone(), second.clone()], "Kyrra");
     titled(&browser, cx, "https://three.example", "Third Page");
     browser.redraw(cx);
     let tree = spoken(cx, browser.handle.into());
@@ -175,12 +151,10 @@ fn the_sidebar_speaks_its_rows_tiles_and_folders(cx: &mut TestAppContext) {
     assert_eq!(third.selected, Some(true), "the active row says so");
     assert!(third.presses, "rows answer AXPress");
 
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![first, second],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![first, second],
+        ardia_state::model::Orientation::Horizontal,
     );
     browser.settle_rows(cx);
     let tree = spoken(cx, browser.handle.into());
@@ -233,11 +207,9 @@ fn settings_slash_hint_focuses_search_on_accessibility_press(cx: &mut TestAppCon
     let hint = find(&tree, Role::Button, "Focus Settings search");
     assert!(hint.presses);
     press(cx, handle.into(), hint.node);
-    handle
-        .update(cx, |view, window, cx| {
-            assert!(view.search.read(cx).is_focused(window));
-        })
-        .expect("settings open");
+    handle.with_view(cx, |view, window, cx| {
+        assert!(view.search.read(cx).is_focused(window));
+    });
 }
 
 #[gpui::test]
@@ -342,11 +314,9 @@ fn controls_the_ui_disables_say_they_are_disabled(cx: &mut TestAppContext) {
 
 fn unspoken(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
     spoken(cx, window);
-    window
-        .update(cx, |_, window, _| {
-            window.a11y_unspoken_clickables_for_tests()
-        })
-        .expect("the window is open")
+    window.with_view(cx, |_, window, _| {
+        window.a11y_unspoken_clickables_for_tests()
+    })
 }
 
 #[gpui::test]
@@ -370,9 +340,7 @@ fn nothing_clickable_is_hidden_from_assistive_technology(cx: &mut TestAppContext
         Pane::Advanced,
     ] {
         let handle = settings(cx, |_| {});
-        handle
-            .update(cx, |view, _, cx| view.select(pane, cx))
-            .expect("open");
+        handle.with_view(cx, |view, _, cx| view.select(pane, cx));
         cx.run_until_parked();
         hidden.extend(unspoken(cx, handle.into()));
     }
@@ -398,13 +366,11 @@ fn onboarding_at(
         .downcast::<crate::onboarding::OnboardingWindowView>()
         .expect("an onboarding window");
     cx.run_until_parked();
-    handle
-        .update(cx, |view, _, cx| {
-            view.flow.mode = crate::onboarding::flow::SetupMode::Custom;
-            view.flow.go_to(step, sub);
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        view.flow.mode = crate::onboarding::flow::SetupMode::Custom;
+        view.flow.go_to(step, sub);
+        cx.notify();
+    });
     cx.run_until_parked();
     spoken(cx, handle.into())
 }
@@ -494,28 +460,22 @@ fn assistive_tech_close_on_little_ardia_asks_before_the_window_goes(cx: &mut Tes
 }
 
 fn open_menu(browser: &Browser, cx: &mut TestAppContext, target: crate::msg::MenuTarget) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                crate::msg::Msg::Menu(Some((target, gpui::point(gpui::px(40.0), gpui::px(40.0))))),
-                window,
-                cx,
-            )
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            crate::msg::Msg::Menu(Some((target, gpui::point(gpui::px(40.0), gpui::px(40.0))))),
+            window,
+            cx,
+        )
+    });
     browser.redraw(cx);
 }
 
 fn focus_menu_row(browser: &Browser, cx: &mut TestAppContext, title: &str) {
     let tree = spoken(cx, browser.handle.into());
     let row = find(&tree, Role::MenuItem, title).node;
-    browser
-        .handle
-        .update(cx, |_, window, cx| {
-            window.perform_a11y_action_for_tests(row, A11yAction::Focus, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |_, window, cx| {
+        window.perform_a11y_action_for_tests(row, A11yAction::Focus, cx)
+    });
     cx.run_until_parked();
 }
 
@@ -525,10 +485,7 @@ fn open_app_menu_with_settings_focused(browser: &Browser, cx: &mut TestAppContex
 }
 
 fn focus_is_in_the_window(browser: &Browser, cx: &mut TestAppContext) -> bool {
-    browser
-        .handle
-        .update(cx, |_, window, cx| window.focused(cx).is_some())
-        .expect("the window is open")
+    browser.update(cx, |_, window, cx| window.focused(cx).is_some())
 }
 
 fn press_enter(browser: &Browser, cx: &mut TestAppContext) {
@@ -601,16 +558,13 @@ fn alt_enter_on_a_focused_row_runs_the_alternate_alt_shows(cx: &mut TestAppConte
     let tab = browser.active();
     open_menu(&browser, cx, crate::msg::MenuTarget::Tab(tab));
     focus_menu_row(&browser, cx, "Copy Link");
-    browser
-        .handle
-        .update(cx, |_, window, _| {
-            window.set_modifiers(gpui::Modifiers {
-                alt: true,
-                ..Default::default()
-            });
-            window.refresh();
-        })
-        .expect("the window is open");
+    browser.update(cx, |_, window, _| {
+        window.set_modifiers(gpui::Modifiers {
+            alt: true,
+            ..Default::default()
+        });
+        window.refresh();
+    });
     browser.redraw(cx);
     let menu = browser.view(cx, |view| view.ui.menu.clone());
     assert!(
@@ -675,9 +629,7 @@ fn enter_on_a_focused_back_row_keeps_the_app_menu_open_and_focused(cx: &mut Test
 fn hovering_a_row_after_another_took_focus_runs_the_hovered_row(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     open_app_menu_with_settings_focused(&browser, cx);
-    let print = browser
-        .bounds(cx, "menu-print")
-        .expect("the app menu lists Print");
+    let print = browser.drawn(cx, "menu-print");
     let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_move(print.center(), None, gpui::Modifiers::none());
     visual.run_until_parked();

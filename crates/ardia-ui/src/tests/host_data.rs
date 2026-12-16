@@ -5,7 +5,8 @@ use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::{Popover, WindowKind};
 use gpui::{TestAppContext, VisualTestContext};
 
-use super::support::Browser;
+use super::support::settings_window;
+use super::support::{AnyWindow, Browser, OpenWindow};
 use crate::host_data::{
     CastDevice, CastDeviceKind, CastDeviceState, CastPanel, ExtensionItem, ExtensionPopupView,
     StageState, SyncFolderState, SyncStatus,
@@ -15,7 +16,7 @@ use crate::mock::{HostCall, MockUiHost};
 use crate::msg::{MenuTarget, Msg};
 use crate::settings::SettingsWindowView;
 use crate::settings::rows::Pane;
-use crate::{UiHost, bind_global_keybindings, open_import_window, open_settings_window};
+use crate::{UiHost, bind_global_keybindings, open_import_window};
 
 fn extension(id: &str, name: &str, pinned: bool) -> ExtensionItem {
     ExtensionItem {
@@ -41,16 +42,13 @@ fn show(browser: &Browser, cx: &mut TestAppContext, popover: Option<Popover>) {
 }
 
 fn menu(browser: &Browser, cx: &mut TestAppContext, target: MenuTarget) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                Msg::Menu(Some((target, gpui::point(gpui::px(400.), gpui::px(60.))))),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            Msg::Menu(Some((target, gpui::point(gpui::px(400.), gpui::px(60.))))),
+            window,
+            cx,
+        )
+    });
     browser.redraw(cx);
 }
 
@@ -131,22 +129,14 @@ fn the_extensions_menu_shows_logos_and_keeps_extension_order(cx: &mut TestAppCon
         });
     });
     browser.click(cx, "toolbar-extensions");
-    let bravo = browser
-        .bounds(cx, "menu-extension:b")
-        .expect("bravo is listed");
-    let alpha = browser
-        .bounds(cx, "menu-extension:a")
-        .expect("alpha is listed");
+    let bravo = browser.drawn(cx, "menu-extension:b");
+    let alpha = browser.drawn(cx, "menu-extension:a");
     assert!(
         bravo.origin.y < alpha.origin.y,
         "the menu keeps the extension order"
     );
-    let unpinned = browser
-        .bounds(cx, "menu-extension:b:image")
-        .expect("unpinned logo");
-    let pinned = browser
-        .bounds(cx, "menu-extension:a:image")
-        .expect("pinned logo");
+    let unpinned = browser.drawn(cx, "menu-extension:b:image");
+    let pinned = browser.drawn(cx, "menu-extension:a:image");
     assert_eq!(unpinned.origin.x, pinned.origin.x);
     assert!(browser.bounds(cx, "menu-extension:c:image").is_none());
     let [bravo, alpha, charlie] = [
@@ -154,7 +144,7 @@ fn the_extensions_menu_shows_logos_and_keeps_extension_order(cx: &mut TestAppCon
         "menu-extension:a:title",
         "menu-extension:c:title",
     ]
-    .map(|key| browser.bounds(cx, key).expect("name"));
+    .map(|key| browser.drawn(cx, key));
     assert!(alpha.left() > pinned.right());
     assert_eq!(bravo.left(), alpha.left());
     assert_eq!(charlie.left(), alpha.left());
@@ -267,18 +257,14 @@ fn an_extension_popup_waits_for_its_size_and_closes_on_escape(cx: &mut TestAppCo
         .set_extension_popup(browser.window.clone(), Some(popup(false)));
     cx.run_until_parked();
     browser.redraw(cx);
-    let hidden = browser
-        .bounds(cx, "extension-popup")
-        .expect("the popup is laid out");
+    let hidden = browser.drawn(cx, "extension-popup");
     assert_eq!(hidden.size.width, gpui::px(26.0));
     browser
         .host
         .set_extension_popup(browser.window.clone(), Some(popup(true)));
     cx.run_until_parked();
     browser.redraw(cx);
-    let shown = browser
-        .bounds(cx, "extension-popup")
-        .expect("the popup shows");
+    let shown = browser.drawn(cx, "extension-popup");
     assert_eq!(shown.size.width, gpui::px(801.0));
     assert_eq!(shown.size.height, gpui::px(301.0));
     browser.keys(cx, "escape");
@@ -339,14 +325,7 @@ fn the_cast_picker_matches_the_old_one(cx: &mut TestAppContext) {
 fn the_cast_picker_uses_the_visible_dialog_owner(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let source = browser.new_tab(cx, "https://source.example/");
-    browser.act(
-        cx,
-        Action::OpenPeek {
-            window: browser.window.clone(),
-            url: "https://peek.example/".into(),
-            source: Some(source.clone()),
-        },
-    );
+    browser.open_peek(cx, "https://peek.example/", Some(source.clone()));
     browser.open_peek_fully(cx);
     let peek = browser
         .state()
@@ -454,8 +433,7 @@ fn the_import_window_shows_the_old_progress_and_done_steps(cx: &mut TestAppConte
     visual.simulate_click(start.center(), gpui::Modifiers::none());
     visual.run_until_parked();
     let running = handle
-        .read_with(cx, |view, _| view.progress().cloned())
-        .expect("open")
+        .read_view(cx, |view, _| view.progress().cloned())
         .expect("progress arrives");
     assert_eq!(
         running.stage("bookmarks").unwrap().state,
@@ -499,11 +477,7 @@ fn the_general_pane_shows_the_old_sync_section(cx: &mut TestAppContext) {
     let host = MockUiHost::fresh();
     host.open_window(WindowKind::Main, Some("https://example.com"));
     let shared: Arc<dyn UiHost> = host.clone();
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
     assert!(host.calls().contains(&HostCall::RefreshSync));
     assert_eq!(
@@ -539,47 +513,32 @@ fn interface_size_is_a_pop_up_of_steps_that_resizes_the_chrome_live(cx: &mut Tes
         .host
         .set_cast_panel(tab.clone(), Some(cast_panel(&tab, vec![sink("tv", 2)])));
     show(&browser, cx, Some(Popover::Cast(tab, 7)));
-    let before = browser.bounds(cx, "cast-popover").expect("shown");
+    let before = browser.drawn(cx, "cast-popover");
     assert_eq!(before.size.width, gpui::px(340.0));
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("interfaceScale", serde_json::json!(1.25)),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("interfaceScale", serde_json::json!(1.25)),
     );
     browser.redraw(cx);
     assert_eq!(crate::scale::current(), 1.25);
-    let after = browser.bounds(cx, "cast-popover").expect("shown");
+    let after = browser.drawn(cx, "cast-popover");
     assert_eq!(after.size.width, gpui::px(425.0));
-    let card = browser.bounds(cx, "content-card").expect("the card");
-    let viewport = browser
-        .handle
-        .update(cx, |_, window, _| window.viewport_size())
-        .expect("open");
+    let card = browser.drawn(cx, "content-card");
+    let viewport = browser.update(cx, |_, window, _| window.viewport_size());
     assert!(card.origin.x + card.size.width <= viewport.width + gpui::px(0.5));
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("interfaceScale", serde_json::json!(1.0)),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("interfaceScale", serde_json::json!(1.0)),
     );
     browser.redraw(cx);
     assert_eq!(crate::scale::current(), 1.0);
     let shared: Arc<dyn UiHost> = browser.host.clone();
-    let settings = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
-    settings
-        .update(cx, |view, _, cx| {
-            view.select(Pane::Appearance, cx);
-            view.query = "interface size".into();
-            cx.notify();
-        })
-        .expect("open");
+    let settings = settings_window(cx, shared);
+    settings.with_view(cx, |view, _, cx| {
+        view.select(Pane::Appearance, cx);
+        view.query = "interface size".into();
+        cx.notify();
+    });
     let mut visual = VisualTestContext::from_window(settings.into(), cx);
     visual.run_until_parked();
     assert!(
@@ -590,40 +549,33 @@ fn interface_size_is_a_pop_up_of_steps_that_resizes_the_chrome_live(cx: &mut Tes
         visual.debug_bounds("interface-size-reset").is_none(),
         "no reset at 100%"
     );
-    settings
-        .update(cx, |view, window, cx| {
-            view.handle(
-                Msg::Command(gpui::SharedString::new_static("settings:interfaceSizeMenu")),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    settings.with_view(cx, |view, window, cx| {
+        view.handle(
+            Msg::Command(gpui::SharedString::new_static("settings:interfaceSizeMenu")),
+            window,
+            cx,
+        )
+    });
     let mut visual = VisualTestContext::from_window(settings.into(), cx);
     visual.run_until_parked();
     assert!(
         visual.debug_bounds("interface-size:125").is_some(),
         "125% is offered"
     );
-    settings
-        .update(cx, |view, window, cx| {
-            view.handle(
-                crate::settings::panes::set("interfaceScale", 1.25),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    settings.with_view(cx, |view, window, cx| {
+        view.handle(
+            crate::settings::panes::set("interfaceScale", 1.25),
+            window,
+            cx,
+        )
+    });
     let mut visual = VisualTestContext::from_window(settings.into(), cx);
     visual.run_until_parked();
     assert_eq!(browser.state().settings.interface_scale, 1.25);
     assert!(visual.debug_bounds("interface-size-reset").is_some());
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("interfaceScale", serde_json::json!(1.0)),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("interfaceScale", serde_json::json!(1.0)),
     );
 }
 
@@ -637,18 +589,12 @@ fn interface_size_menu_in(
 ) {
     let browser = Browser::open(cx);
     let shared: Arc<dyn UiHost> = browser.host.clone();
-    let settings = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let settings = settings_window(cx, shared);
     VisualTestContext::from_window(settings.into(), cx)
         .simulate_resize(gpui::size(gpui::px(720.0), gpui::px(height)));
-    settings
-        .update(cx, |view, _, cx| {
-            view.reveal("appearance.interfaceScale", cx);
-        })
-        .expect("open");
+    settings.with_view(cx, |view, _, cx| {
+        view.reveal("appearance.interfaceScale", cx);
+    });
     let mut visual = VisualTestContext::from_window(settings.into(), cx);
     visual.run_until_parked();
     click_interface_size(&mut visual);
@@ -673,24 +619,19 @@ fn menu_state(
     settings: gpui::WindowHandle<SettingsWindowView>,
     cx: &mut TestAppContext,
 ) -> (bool, bool, Option<usize>) {
-    settings
-        .update(cx, |view, window, _| {
-            (
-                view.scale_menu,
-                view.menu_focus.is_focused(window),
-                view.menu_active,
-            )
-        })
-        .expect("open")
+    settings.with_view(cx, |view, window, _| {
+        (
+            view.scale_menu,
+            view.menu_focus.is_focused(window),
+            view.menu_active,
+        )
+    })
 }
 
 fn back_to_full_size(browser: &Browser, cx: &mut TestAppContext) {
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("interfaceScale", serde_json::json!(1.0)),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("interfaceScale", serde_json::json!(1.0)),
     );
 }
 
@@ -699,9 +640,7 @@ fn every_interface_size_is_in_reach_in_a_short_settings_window_without_native_me
     cx: &mut TestAppContext,
 ) {
     let (browser, settings, mut visual) = interface_size_menu_in(cx, 480.0);
-    let viewport = settings
-        .update(cx, |_, window, _| window.viewport_size())
-        .expect("open");
+    let viewport = settings.with_view(cx, |_, window, _| window.viewport_size());
     let menu = visual
         .debug_bounds("interface-size-menu")
         .expect("the menu shows");
@@ -798,7 +737,7 @@ fn the_fallback_menu_takes_the_keyboard_and_gives_it_back(cx: &mut TestAppContex
 #[gpui::test]
 fn a_click_outside_the_fallback_menu_closes_it_without_acting(cx: &mut TestAppContext) {
     let (browser, settings, mut visual) = interface_size_menu_in(cx, 640.0);
-    let pane = settings.read_with(cx, |view, _| view.pane).expect("open");
+    let pane = settings.read_view(cx, |view, _| view.pane);
     let menu = visual
         .debug_bounds("interface-size-menu")
         .expect("the menu shows");
@@ -832,16 +771,10 @@ fn selector(name: String) -> &'static str {
 
 fn assert_fallback_menu_fits(cx: &mut TestAppContext, row: &'static str, id: &str) {
     let shared: Arc<dyn UiHost> = Browser::open(cx).host;
-    let settings = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let settings = settings_window(cx, shared);
     VisualTestContext::from_window(settings.into(), cx)
         .simulate_resize(gpui::size(gpui::px(720.0), gpui::px(480.0)));
-    settings
-        .update(cx, |view, _, cx| view.reveal(row, cx))
-        .expect("open");
+    settings.with_view(cx, |view, _, cx| view.reveal(row, cx));
     let mut visual = VisualTestContext::from_window(settings.into(), cx);
     visual.run_until_parked();
     let trigger_selector = selector(format!("popup:{id}"));
@@ -869,9 +802,7 @@ fn assert_fallback_menu_fits(cx: &mut TestAppContext, row: &'static str, id: &st
     let menu = visual
         .debug_bounds(menu_selector)
         .unwrap_or_else(|| panic!("with no native menu the {id} click opens Ardia's own"));
-    let viewport = settings
-        .update(cx, |_, window, _| window.viewport_size())
-        .expect("open");
+    let viewport = settings.with_view(cx, |_, window, _| window.viewport_size());
     assert!(
         menu.origin.y >= gpui::px(0.) && menu.origin.y + menu.size.height <= viewport.height,
         "the {id} menu {menu:?} stays inside the {viewport:?} window"
@@ -967,9 +898,7 @@ fn little_ardia_fits_its_window_when_scaled(cx: &mut TestAppContext) {
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     let card = visual.debug_bounds("little-ardia-card").expect("a card");
-    let viewport = handle
-        .update(cx, |_, window, _| window.viewport_size())
-        .expect("open");
+    let viewport = handle.with_view(cx, |_, window, _| window.viewport_size());
     assert_eq!(crate::scale::current(), 1.25);
     assert!(
         card.origin.x + card.size.width <= viewport.width + gpui::px(0.5)
@@ -1041,10 +970,8 @@ fn a_recent_device_tab_opens_through_the_checked_sync_action(cx: &mut TestAppCon
     browser.host.set_sync_status(status);
     let tabs_before = browser.state().tabs.len();
     menu(&browser, cx, MenuTarget::SidebarOverflow);
-    let bounds = browser
-        .bounds(cx, "menu-synced")
-        .expect("the device submenu");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let bounds = browser.drawn(cx, "menu-synced");
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::none());
     visual.run_until_parked();
     browser.click(cx, "menu-synced:D:0");
@@ -1138,10 +1065,7 @@ fn a_recent_device_tab_asks_for_the_profile_its_menu_showed(cx: &mut TestAppCont
         browser.state().window(window.as_str()).unwrap().profile_id,
         work
     );
-    browser
-        .handle
-        .update(cx, |view, w, cx| view.run_command(&command, w, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, w, cx| view.run_command(&command, w, cx));
     cx.run_until_parked();
     let asked: Vec<_> = browser
         .host

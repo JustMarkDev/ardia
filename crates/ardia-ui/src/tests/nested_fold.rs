@@ -1,10 +1,10 @@
 use std::time::Duration;
 
 use ardia_state::{Action, GroupId, TabId};
-use gpui::{AppContext as _, TestAppContext};
+use gpui::TestAppContext;
 
 use super::motion_check::{self, GROUP_FOLD, Stage, shoot};
-use super::support::Browser;
+use super::support::{Browser, InWindow, Telemetry, start_telemetry};
 use crate::sidebar::motion_clock;
 use crate::sidebar::paint_log;
 
@@ -34,14 +34,7 @@ pub struct Nested {
 }
 
 fn group(browser: &Browser, cx: &mut TestAppContext, tabs: &[TabId], name: &str) -> GroupId {
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: tabs.to_vec(),
-            name: name.into(),
-            pinned: false,
-        },
-    );
+    browser.group_tabs(cx, tabs.to_vec(), name, false);
     browser.redraw(cx);
     browser
         .state()
@@ -75,7 +68,7 @@ pub fn nested(cx: &mut TestAppContext, total: usize, active: Active) -> Nested {
         Active::Outer => outer_tabs[outer_len - 1].clone(),
         Active::Outside => tabs[0].clone(),
     };
-    browser.act(cx, Action::ActivateTab { tab: pick });
+    browser.activate_tab(cx, &pick);
     browser.redraw(cx);
     browser.settle_rows(cx);
     Nested {
@@ -108,7 +101,7 @@ pub fn owner_shaped(cx: &mut TestAppContext, active: Active, inner_collapsed: bo
         Active::Outer => tabs[5].clone(),
         Active::Outside => tabs[0].clone(),
     };
-    browser.act(cx, Action::ActivateTab { tab: pick });
+    browser.activate_tab(cx, &pick);
     browser.redraw(cx);
     if inner_collapsed {
         set_folded(&browser, cx, &first, true);
@@ -125,14 +118,12 @@ pub fn owner_shaped(cx: &mut TestAppContext, active: Active, inner_collapsed: bo
 }
 
 pub fn set_folded(browser: &Browser, cx: &mut TestAppContext, group: &GroupId, collapsed: bool) {
-    browser.act(
+    browser.update_group(
         cx,
-        Action::UpdateGroup {
-            group: group.clone(),
-            patch: ardia_state::actions::GroupPatch {
-                collapsed: Some(collapsed),
-                ..Default::default()
-            },
+        group,
+        ardia_state::actions::GroupPatch {
+            collapsed: Some(collapsed),
+            ..Default::default()
         },
     );
 }
@@ -162,13 +153,12 @@ impl FrameCost {
 }
 
 fn draw_once(browser: &Browser, cx: &mut TestAppContext) -> (Duration, usize) {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         let at = std::time::Instant::now();
         let requests = window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         (at.elapsed(), requests)
     })
-    .expect("the window is open")
 }
 
 pub fn fold_cost(
@@ -221,8 +211,7 @@ pub fn fold_cost(
 }
 
 fn close(browser: &Browser, cx: &mut TestAppContext) {
-    cx.update_window(browser.handle.into(), |_, window, _| window.remove_window())
-        .expect("the window is open");
+    cx.in_window(browser.handle.into(), |_, window, _| window.remove_window());
     cx.run_until_parked();
 }
 
@@ -410,11 +399,9 @@ fn a_folder_taller_than_the_window_unfolds_at_the_old_apps_pace(cx: &mut TestApp
         .iter()
         .map(|t| t.as_str().to_owned())
         .collect();
-    let height = cx
-        .update_window(world.browser.handle.into(), |_, window, _| {
-            crate::scale::points(window.viewport_size().height)
-        })
-        .expect("the window is open");
+    let height = cx.in_window(world.browser.handle.into(), |_, window, _| {
+        crate::scale::points(window.viewport_size().height)
+    });
     let travel_now = |t: f32| {
         crate::sidebar::group_list::motion::FOLD_CURVE
             .ease((t / crate::sidebar::group_list::motion::FOLD_MS as f32) as f64) as f32
@@ -443,21 +430,11 @@ fn hiding_the_tab_a_folded_group_still_shows_folds_it_away_over_the_fold_time(
     browser.redraw(cx);
     browser.settle_rows(cx);
     let group = group(&browser, cx, &tabs[1..4], "Reading");
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[2].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[2]);
     browser.redraw(cx);
     set_folded(&browser, cx, &group, true);
     browser.redraw(cx);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[0].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[0]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let shown = vec![tabs[2].as_str().to_owned()];
@@ -512,27 +489,7 @@ struct Sharing {
 }
 
 fn sharing_on(tag: &str) -> Sharing {
-    let scope = ardia_telemetry::scope::isolated();
-    let dir = std::env::temp_dir().join(format!("ardia-ui-{tag}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("dir");
-    std::fs::write(
-        dir.join("telemetry.json"),
-        serde_json::json!({"version": 2, "sharing": true, "installId": "11111111-2222-4333-8444-555555555557", "decidedAt": 1, "askDoneAt": 1, "epoch": tag}).to_string(),
-    )
-    .expect("doc");
-    let _ = ardia_telemetry::client::start(ardia_telemetry::Config {
-        data_dir: dir.clone(),
-        info: ardia_telemetry::AppInfo {
-            isolated: true,
-            ..ardia_telemetry::AppInfo::default()
-        },
-        url: None,
-        poster: None,
-        continuing: true,
-        launch_props: serde_json::Map::new(),
-    });
-    let on = ardia_telemetry::consent_now();
-    assert!(on.is_some(), "sharing is on for this test");
+    let Telemetry { dir, on, scope } = start_telemetry(tag, "11111111-2222-4333-8444-555555555557");
     Sharing {
         dir,
         on,

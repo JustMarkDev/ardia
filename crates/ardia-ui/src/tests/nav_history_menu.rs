@@ -2,7 +2,7 @@ use ardia_state::actions::{Action, PageUpdate};
 use ardia_state::settings::SettingsPatch;
 use ardia_theme::layout::panel;
 use ardia_theme::tokens::space;
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, MouseButton, TestAppContext};
 
 use super::sharing::on as sharing_on;
 use super::support::{Browser, float_the_sidebar};
@@ -60,7 +60,7 @@ fn right_click(browser: &Browser, cx: &mut TestAppContext, selector: &'static st
         .bounds(cx, selector)
         .unwrap_or_else(|| panic!("{selector} is on screen"))
         .center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
@@ -72,7 +72,7 @@ fn long_press(browser: &Browser, cx: &mut TestAppContext, selector: &'static str
         .bounds(cx, selector)
         .unwrap_or_else(|| panic!("{selector} is on screen"))
         .center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     cx.executor().advance_clock(LONG_PRESS);
@@ -82,7 +82,7 @@ fn long_press(browser: &Browser, cx: &mut TestAppContext, selector: &'static str
         browser.bounds(cx, "history-menu").is_some(),
         "{selector}: holding the button opens the history menu"
     );
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -172,7 +172,7 @@ fn a_history_click_paints_then_retires_the_handoff_in_both_layouts(cx: &mut Test
         browser.click(cx, back);
         cx.executor().advance_clock(HANDOFF / 4);
         browser.redraw(cx);
-        let in_flight = browser.bounds(cx, incoming).expect("the incoming glyph");
+        let in_flight = browser.drawn(cx, incoming);
         assert!(
             in_flight.center().x > browser.bounds(cx, back).expect("Back").center().x,
             "{name}: the incoming chevron starts to the right of centre"
@@ -190,14 +190,12 @@ fn reload_and_stop_cross_fade_in_both_layouts(cx: &mut TestAppContext) {
         let reload = "nav-reload-glyph";
         let stop = "nav-stop-glyph";
         let set_loading = |cx: &mut TestAppContext, loading| {
-            browser.act(
+            browser.update_page(
                 cx,
-                Action::UpdatePage {
-                    tab: browser.active(),
-                    update: PageUpdate {
-                        loading: Some(loading),
-                        ..PageUpdate::default()
-                    },
+                &browser.active(),
+                PageUpdate {
+                    loading: Some(loading),
+                    ..PageUpdate::default()
                 },
             );
             browser.redraw(cx);
@@ -237,15 +235,13 @@ fn reload_and_stop_cross_fade_in_both_layouts(cx: &mut TestAppContext) {
 fn disabled_sidebar_history_buttons_do_not_open_the_header_menu(cx: &mut TestAppContext) {
     for button in ["arc-back", "arc-forward"] {
         let browser = with_history(cx, &[("addressBar", "sidebar")]);
-        browser.act(
+        browser.update_page(
             cx,
-            Action::UpdatePage {
-                tab: browser.active(),
-                update: PageUpdate {
-                    can_go_back: Some(false),
-                    can_go_forward: Some(false),
-                    ..PageUpdate::default()
-                },
+            &browser.active(),
+            PageUpdate {
+                can_go_back: Some(false),
+                can_go_forward: Some(false),
+                ..PageUpdate::default()
             },
         );
         browser.redraw(cx);
@@ -269,7 +265,7 @@ fn click_sequence_zooms(
         .unwrap_or_else(|| panic!("{selector} is on screen"))
         .center();
     cx.executor().advance_clock(super::support::CLICK_REACH);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let before = visual.titlebar_double_clicks();
     for &click_count in counts {
         visual.simulate_event(gpui::MouseDownEvent {
@@ -334,16 +330,14 @@ fn double_clicking_disabled_nav_buttons_zooms_once_without_dragging(cx: &mut Tes
     let sharing = sharing_on("disabled-nav-buttons-zoom");
     for (name, layout, back, forward, reload) in NAV_BUTTON_SETS {
         let browser = with_history(cx, layout);
-        browser.act(
+        browser.update_page(
             cx,
-            Action::UpdatePage {
-                tab: browser.active(),
-                update: PageUpdate {
-                    url: Some(String::new()),
-                    can_go_back: Some(false),
-                    can_go_forward: Some(false),
-                    ..PageUpdate::default()
-                },
+            &browser.active(),
+            PageUpdate {
+                url: Some(String::new()),
+                can_go_back: Some(false),
+                can_go_forward: Some(false),
+                ..PageUpdate::default()
             },
         );
         browser.redraw(cx);
@@ -422,14 +416,12 @@ fn rapid_second_click_after_back_disables_itself_does_not_zoom(cx: &mut TestAppC
             0,
             "{name}: first click on enabled {back} does not zoom"
         );
-        browser.act(
+        browser.update_page(
             cx,
-            Action::UpdatePage {
-                tab: browser.active(),
-                update: PageUpdate {
-                    can_go_back: Some(false),
-                    ..PageUpdate::default()
-                },
+            &browser.active(),
+            PageUpdate {
+                can_go_back: Some(false),
+                ..PageUpdate::default()
             },
         );
         browser.redraw(cx);
@@ -485,12 +477,9 @@ fn with_history_both_ways(cx: &mut TestAppContext, layout: &[(&str, &str)]) -> B
 const MENU_SETTLES: std::time::Duration = std::time::Duration::from_secs(2);
 
 fn window_width(browser: &Browser, cx: &mut TestAppContext) -> f32 {
-    browser
-        .handle
-        .update(cx, |_, window, _| {
-            crate::scale::points(window.viewport_size().width)
-        })
-        .expect("open")
+    browser.update(cx, |_, window, _| {
+        crate::scale::points(window.viewport_size().width)
+    })
 }
 
 fn expected_menu_left(button_center: f32, width: f32) -> f32 {
@@ -598,12 +587,12 @@ fn the_history_menu_moves_in_to_stay_inside_the_window(cx: &mut TestAppContext) 
     for button in ["arc-back", "arc-forward"] {
         let browser =
             with_history_both_ways(cx, &[("addressBar", "sidebar"), ("sidebarSide", "right")]);
-        let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let visual = browser.visual(cx);
         visual.simulate_resize(gpui::size(gpui::px(900.0), gpui::px(600.0)));
         visual.run_until_parked();
         browser.redraw(cx);
         let width = window_width(&browser, cx);
-        let at = browser.bounds(cx, button).expect("the button is on screen");
+        let at = browser.drawn(cx, button);
         let want = under_button(crate::scale::points(at.center().x));
         assert!(
             want > width - HISTORY_MENU_WIDTH - space::M,
@@ -611,7 +600,7 @@ fn the_history_menu_moves_in_to_stay_inside_the_window(cx: &mut TestAppContext) 
         );
         right_click(&browser, cx, button);
         assert_menu_hangs_under(&browser, cx, "near the window's edge", button);
-        let menu = browser.bounds(cx, "history-menu").expect("the menu");
+        let menu = browser.drawn(cx, "history-menu");
         let right = crate::scale::points(menu.origin.x + menu.size.width);
         assert!(
             (right - (width - space::M)).abs() < 0.5,
@@ -631,10 +620,7 @@ fn the_history_menu_holds_a_floating_sidebar_and_closes_when_it_moves(cx: &mut T
         "the open menu holds the floating sidebar out"
     );
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(1.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(1.0));
     browser.redraw(cx);
     browser.redraw(cx);
     assert!(
@@ -656,20 +642,14 @@ fn holding_a_sidebar_history_button_opens_the_menu_under_it(cx: &mut TestAppCont
 fn a_toolbar_history_menu_stays_open_while_a_floating_sidebar_slides_out(cx: &mut TestAppContext) {
     let browser = with_history_both_ways(cx, &[]);
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
     right_click(&browser, cx, "toolbar-back");
     assert!(browser.bounds(cx, "history-menu").is_some());
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
-            view.peek.snap(1.0);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
+        view.peek.snap(1.0);
+    });
     browser.redraw(cx);
     assert_menu_hangs_under(
         &browser,
@@ -683,17 +663,11 @@ fn a_toolbar_history_menu_stays_open_while_a_floating_sidebar_slides_out(cx: &mu
 fn a_history_menu_opened_mid_slide_follows_the_floating_sidebar_in(cx: &mut TestAppContext) {
     let browser = with_history_both_ways(cx, &[("addressBar", "sidebar")]);
     float_the_sidebar(&browser, cx);
-    browser
-        .handle
-        .update(cx, |view, _, _| view.peek.snap(0.6))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.peek.snap(0.6));
     browser.redraw(cx);
     right_click(&browser, cx, "arc-back");
     assert!(browser.bounds(cx, "history-menu").is_some());
-    browser
-        .handle
-        .update(cx, |view, _, _| view.peek.snap(1.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.peek.snap(1.0));
     browser.redraw(cx);
     assert_menu_hangs_under(&browser, cx, "opened mid-slide", "arc-back");
 }
@@ -701,7 +675,7 @@ fn a_history_menu_opened_mid_slide_follows_the_floating_sidebar_in(cx: &mut Test
 #[gpui::test]
 fn a_history_menu_closes_when_the_window_resizes_before_it_draws(cx: &mut TestAppContext) {
     let browser = with_history_both_ways(cx, &[("addressBar", "sidebar")]);
-    let back = browser.bounds(cx, "arc-back").expect("Back");
+    let back = browser.drawn(cx, "arc-back");
     let points = crate::scale::points;
     let anchor = crate::window::layout::Rect::new(
         points(back.origin.x),
@@ -710,23 +684,20 @@ fn a_history_menu_closes_when_the_window_resizes_before_it_draws(cx: &mut TestAp
         points(back.size.height),
     );
     let tab = browser.active();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                crate::msg::Msg::PaneOverlay(
-                    crate::window::page_overlays::PaneOverlayMsg::ToggleHistory {
-                        tab,
-                        direction: crate::window::page_overlays::HistoryDirection::Back,
-                        anchor: Some(anchor),
-                    },
-                ),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
-    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            crate::msg::Msg::PaneOverlay(
+                crate::window::page_overlays::PaneOverlayMsg::ToggleHistory {
+                    tab,
+                    direction: crate::window::page_overlays::HistoryDirection::Back,
+                    anchor: Some(anchor),
+                },
+            ),
+            window,
+            cx,
+        )
+    });
+    let visual = browser.visual(cx);
     visual.simulate_resize(gpui::size(gpui::px(1000.0), gpui::px(640.0)));
     visual.run_until_parked();
     browser.redraw(cx);
@@ -741,7 +712,7 @@ fn click_with(browser: &Browser, cx: &mut TestAppContext, selector: &'static str
         .bounds(cx, selector)
         .unwrap_or_else(|| panic!("{selector} is on screen"))
         .center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(at, mods);
     visual.run_until_parked();
 }

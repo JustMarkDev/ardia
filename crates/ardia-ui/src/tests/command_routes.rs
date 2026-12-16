@@ -12,10 +12,7 @@ use crate::msg::RenameTarget;
 use crate::window::command_home::{CommandHome, home};
 
 fn run(browser: &Browser, cx: &mut TestAppContext, id: &str) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| view.run_command(id, window, cx))
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| view.run_command(id, window, cx));
     cx.run_until_parked();
 }
 
@@ -166,14 +163,7 @@ fn jump_to_selection_asks_the_page(cx: &mut TestAppContext) {
 fn move_to_profile_from_the_menu_moves_the_tab(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.new_tab(cx, "https://routes.example/page");
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: None,
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", None);
     let work = browser
         .state()
         .profile_order
@@ -186,14 +176,11 @@ fn move_to_profile_from_the_menu_moves_the_tab(cx: &mut TestAppContext) {
         })
         .cloned()
         .expect("a work profile");
-    browser.act(
+    browser.set_popover(
         cx,
-        Action::SetPopover {
-            window: browser.window.clone(),
-            popover: Some(ardia_state::windows::Popover::Custom(format!(
-                "command:moveTabToProfile:{work}"
-            ))),
-        },
+        Some(ardia_state::windows::Popover::Custom(format!(
+            "command:moveTabToProfile:{work}"
+        ))),
     );
     let moved = browser
         .state()
@@ -216,22 +203,10 @@ fn move_to_window_runs_in_the_window(cx: &mut TestAppContext) {
 
 fn selected_pair(browser: &Browser, cx: &mut TestAppContext) -> (TabId, TabId, TabId) {
     let tile = browser.new_tab(cx, "https://tile.example/");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tile.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &tile, Some(TabPin::TILE));
     let a = browser.new_tab(cx, "https://a.example/");
     let b = browser.new_tab(cx, "https://b.example/");
-    browser.act(
-        cx,
-        Action::SelectTabs {
-            window: browser.window.clone(),
-            tabs: vec![tile.clone(), a.clone(), b.clone()],
-        },
-    );
+    browser.select_tabs(cx, vec![tile.clone(), a.clone(), b.clone()]);
     (tile, a, b)
 }
 
@@ -278,14 +253,7 @@ fn a_new_group_with_tabs_in_the_top_strip_skips_the_inline_rename(cx: &mut TestA
 fn new_tab_in_group_opens_the_new_tab_bar_aimed_at_the_group(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let a = browser.new_tab(cx, "https://a.example/");
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: vec![a.clone()],
-            name: "Reading".into(),
-            pinned: false,
-        },
-    );
+    browser.group_tabs(cx, vec![a.clone()], "Reading", false);
     let group = browser
         .state()
         .group_of(a.as_str())

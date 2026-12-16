@@ -5,7 +5,7 @@ use ardia_state::TabId;
 use ardia_state::windows::WindowKind;
 use gpui::{TestAppContext, WindowHandle};
 
-use super::support::SteppedClock;
+use super::support::{OpenWindow, SteppedClock, Telemetry, start_telemetry};
 use crate::little_ardia::LittleArdiaWindowView;
 use crate::mock::MockUiHost;
 use crate::{OpenWindowTarget, UiHost, open_little_ardia_window};
@@ -24,27 +24,7 @@ impl Drop for Sharing {
 }
 
 fn sharing_on(tag: &str) -> Sharing {
-    let scope = ardia_telemetry::scope::isolated();
-    let dir = std::env::temp_dir().join(format!("ardia-ui-{tag}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("dir");
-    std::fs::write(
-        dir.join("telemetry.json"),
-        serde_json::json!({"version": 2, "sharing": true, "installId": "11111111-2222-4333-8444-555555555559", "decidedAt": 1, "askDoneAt": 1, "epoch": tag}).to_string(),
-    )
-    .expect("doc");
-    let _ = ardia_telemetry::client::start(ardia_telemetry::Config {
-        data_dir: dir.clone(),
-        info: ardia_telemetry::AppInfo {
-            isolated: true,
-            ..ardia_telemetry::AppInfo::default()
-        },
-        url: None,
-        poster: None,
-        continuing: true,
-        launch_props: serde_json::Map::new(),
-    });
-    let on = ardia_telemetry::consent_now();
-    assert!(on.is_some(), "sharing is on for this test");
+    let Telemetry { dir, on, scope } = start_telemetry(tag, "11111111-2222-4333-8444-555555555559");
     Sharing {
         dir,
         on,
@@ -101,9 +81,7 @@ pub(super) fn little_ardia(
         .expect("little ardia opens")
         .downcast::<LittleArdiaWindowView>()
         .expect("a little ardia window");
-    handle
-        .update(cx, |_, window, _| window.activate_window())
-        .expect("open");
+    handle.with_view(cx, |_, window, _| window.activate_window());
     cx.run_until_parked();
     (handle, tab)
 }
@@ -127,9 +105,7 @@ fn copying_the_address_in_little_ardia_teaches_the_copy_url_shortcut(cx: &mut Te
     let sharing = sharing_on("little-copy-url-hint");
     let host = MockUiHost::fresh();
     let (handle, _) = little_ardia(cx, &host, false);
-    let window = handle
-        .read_with(cx, |view, _| view.window_id().clone())
-        .expect("open");
+    let window = handle.read_view(cx, |view, _| view.window_id().clone());
     cx.simulate_keystrokes(handle.into(), &crate::tests::support::chord("cmd-l"));
     cx.run_until_parked();
     let _ = ardia_telemetry::counts::take(sharing.on.as_ref());
@@ -207,9 +183,7 @@ fn copy_url_in_little_ardia_shows_a_toast_that_expires(cx: &mut TestAppContext) 
     let sharing = sharing_on("little-copy-url-toast");
     let host = MockUiHost::fresh();
     let (handle, _) = little_ardia(cx, &host, false);
-    let window = handle
-        .read_with(cx, |view, _| view.window_id().clone())
-        .expect("open");
+    let window = handle.read_view(cx, |view, _| view.window_id().clone());
     let _ = ardia_telemetry::counts::take(sharing.on.as_ref());
     cx.simulate_keystrokes(handle.into(), &crate::tests::support::chord("shift-cmd-c"));
     cx.run_until_parked();
@@ -290,9 +264,7 @@ fn copy_link_button_in_little_ardia_copies_the_clean_link_and_toasts(cx: &mut Te
     let sharing = sharing_on("little-copy-link-toast");
     let host = MockUiHost::fresh();
     let (handle, tab) = little_ardia(cx, &host, false);
-    let window = handle
-        .read_with(cx, |view, _| view.window_id().clone())
-        .expect("open");
+    let window = handle.read_view(cx, |view, _| view.window_id().clone());
     host.dispatch(Action::UpdatePage {
         tab,
         update: ardia_state::actions::PageUpdate {
@@ -417,9 +389,7 @@ fn a_long_notice_never_squeezes_little_ardia_find_out_of_view(cx: &mut TestAppCo
         from_sync: false,
     });
     let (handle, _) = little_ardia(cx, &host, false);
-    let window = handle
-        .read_with(cx, |view, _| view.window_id().clone())
-        .expect("open");
+    let window = handle.read_view(cx, |view, _| view.window_id().clone());
     let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
     let [width, height] = ardia_theme::layout::LITTLE_ARDIA_MIN_SIZE;
     visual.simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
@@ -457,9 +427,7 @@ fn switching_little_ardia_tabs_restores_the_query_draft_and_scroll(cx: &mut Test
         from_sync: false,
     });
     let (handle, first) = little_ardia(cx, &host, false);
-    let window = handle
-        .read_with(cx, |view, _| view.window_id().clone())
-        .expect("open");
+    let window = handle.read_view(cx, |view, _| view.window_id().clone());
     host.dispatch(Action::NewTab {
         window: window.clone(),
         tab: ardia_state::actions::NewTab {
@@ -560,9 +528,7 @@ fn each_little_ardia_tab_keeps_its_own_find_scroll(cx: &mut TestAppContext) {
         from_sync: false,
     });
     let (handle, first) = little_ardia(cx, &host, false);
-    let window = handle
-        .read_with(cx, |view, _| view.window_id().clone())
-        .expect("open");
+    let window = handle.read_view(cx, |view, _| view.window_id().clone());
     host.dispatch(Action::NewTab {
         window: window.clone(),
         tab: ardia_state::actions::NewTab {
@@ -619,9 +585,7 @@ fn little_ardia_toast_rearms_expiry_from_first_paint(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let host = MockUiHost::fresh();
     let (handle, _) = little_ardia(cx, &host, false);
-    let window = handle
-        .read_with(cx, |view, _| view.window_id().clone())
-        .expect("open");
+    let window = handle.read_view(cx, |view, _| view.window_id().clone());
     let created = crate::sidebar::motion_clock::now_ms() - 2_000;
     let delayed = crate::popovers::toast::toast(
         "Delayed toast",
@@ -670,9 +634,7 @@ fn a_little_ardia_toast_leaves_only_once_the_motion_clock_reaches_its_deadline(
     let _clock = SteppedClock::start();
     let host = MockUiHost::fresh();
     let (handle, _) = little_ardia(cx, &host, false);
-    let window = handle
-        .read_with(cx, |view, _| view.window_id().clone())
-        .expect("open");
+    let window = handle.read_view(cx, |view, _| view.window_id().clone());
     let toast = crate::popovers::toast::toast(
         "Saved",
         ardia_state::windows::ToastKind::Info,
@@ -740,12 +702,10 @@ fn escape_from_the_page_counts_a_page_close(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.simulate_keystrokes(handle.into(), "escape");
     cx.run_until_parked();
-    let page_focused = handle
-        .update(cx, |view, window, cx| {
-            view.page_focus_handle(&tab, cx)
-                .is_some_and(|handle| handle.is_focused(window))
-        })
-        .expect("open");
+    let page_focused = handle.with_view(cx, |view, window, cx| {
+        view.page_focus_handle(&tab, cx)
+            .is_some_and(|handle| handle.is_focused(window))
+    });
     assert!(
         page_focused,
         "closing the bar hands the keyboard to the page"
@@ -788,12 +748,10 @@ fn a_press_on_the_bar_leaves_keyboard_focus_on_the_page(cx: &mut TestAppContext)
     cx.simulate_keystrokes(handle.into(), "escape");
     cx.run_until_parked();
     let page_focused = |cx: &mut TestAppContext| {
-        handle
-            .update(cx, |view, window, cx| {
-                view.page_focus_handle(&tab, cx)
-                    .is_some_and(|handle| handle.is_focused(window))
-            })
-            .expect("open")
+        handle.with_view(cx, |view, window, cx| {
+            view.page_focus_handle(&tab, cx)
+                .is_some_and(|handle| handle.is_focused(window))
+        })
     };
     assert!(page_focused(cx), "the page holds the keys before the press");
     let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
@@ -1067,9 +1025,7 @@ fn little_ardia_toast_reflow_slides_lower_toast_up_on_stepped_clock(cx: &mut Tes
     crate::sidebar::motion_clock::advance(std::time::Duration::from_secs(2));
     let host = MockUiHost::fresh();
     let (handle, _) = little_ardia(cx, &host, false);
-    let window = handle
-        .read_with(cx, |view, _| view.window_id().clone())
-        .expect("open");
+    let window = handle.read_view(cx, |view, _| view.window_id().clone());
     let now_ms = crate::sidebar::motion_clock::now_ms();
     let first = crate::popovers::toast::toast(
         "First toast",
@@ -1155,19 +1111,15 @@ fn little_ardia_hands_desktop_undo_and_redo_to_the_app(cx: &mut TestAppContext) 
     use crate::window::command_home::{CommandHome, home_of};
     let host = MockUiHost::fresh();
     let (handle, _) = little_ardia(cx, &host, false);
-    let window = handle
-        .read_with(cx, |view, _| view.window_id().clone())
-        .expect("open");
+    let window = handle.read_view(cx, |view, _| view.window_id().clone());
     for id in ["std:undo:", "std:redo:"] {
         let runs_in_the_app = home_of(id) == Some(CommandHome::App);
         assert_eq!(crate::little_ardia::handles_command(id), runs_in_the_app);
         host.take_calls();
         let action = crate::keybindings::RunCommand::new(id.to_owned());
-        handle
-            .update(cx, |_, window, cx| {
-                window.dispatch_action(Box::new(action), cx)
-            })
-            .expect("open");
+        handle.with_view(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(action), cx)
+        });
         cx.run_until_parked();
         let forwarded = host.take_calls().into_iter().any(|call| {
             matches!(
@@ -1186,16 +1138,12 @@ fn little_ardia_runs_the_shortcuts_a_linux_page_hands_it_and_ignores_new_tab(
 ) {
     let host = MockUiHost::fresh();
     let (handle, _) = little_ardia(cx, &host, false);
-    let window = handle
-        .read_with(cx, |view, _| view.window_id().clone())
-        .expect("open");
+    let window = handle.read_view(cx, |view, _| view.window_id().clone());
     let run = |cx: &mut TestAppContext, id: &str| {
         let action = crate::keybindings::RunReservedCommand::new(id.to_owned());
-        handle
-            .update(cx, |_, window, cx| {
-                window.dispatch_action(Box::new(action), cx)
-            })
-            .expect("open");
+        handle.with_view(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(action), cx)
+        });
         cx.run_until_parked();
     };
     let before = host.calls().len();
@@ -1224,9 +1172,7 @@ fn little_ardia_runs_the_shortcuts_a_linux_page_hands_it_and_ignores_new_tab(
 fn the_address_menu_closes_when_its_tab_closes(cx: &mut TestAppContext) {
     let host = MockUiHost::fresh();
     let (handle, _) = little_ardia(cx, &host, false);
-    let window = handle
-        .read_with(cx, |view, _| view.window_id().clone())
-        .expect("open");
+    let window = handle.read_view(cx, |view, _| view.window_id().clone());
     host.store()
         .dispatch(Action::NewTab {
             window: window.clone(),

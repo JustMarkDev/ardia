@@ -21,14 +21,12 @@ fn group(
         },
     );
     let id = browser.state().group_of(tab.as_str()).unwrap().id.clone();
-    browser.act(
+    browser.update_group(
         cx,
-        Action::UpdateGroup {
-            group: id.clone(),
-            patch: GroupPatch {
-                collapsed: Some(true),
-                ..Default::default()
-            },
+        &id,
+        GroupPatch {
+            collapsed: Some(true),
+            ..Default::default()
         },
     );
     id
@@ -112,12 +110,7 @@ fn omnibox_groups_open_and_join_a_regular_group_by_name(cx: &mut TestAppContext)
     browser.keys(cx, "down enter");
     assert_eq!(browser.active(), member);
     assert!(!browser.state().groups[&id].collapsed);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: current.clone(),
-        },
-    );
+    browser.activate_tab(cx, &current);
     browser.keys(cx, "cmd-l");
     browser.typed(cx, "orchards");
     browser.keys(cx, "down down enter");

@@ -24,26 +24,17 @@ struct Scene {
 
 fn scene(cx: &mut TestAppContext, tiles: usize, balanced: bool) -> Scene {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("addressBar", "sidebar")
-                .set("balancedTopApps", balanced),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new()
+            .set("addressBar", "sidebar")
+            .set("balancedTopApps", balanced),
     );
     let tile_ids: Vec<TabId> = (0..tiles)
         .map(|i| browser.new_tab(cx, &format!("https://top-app-{i}.test/")))
         .collect();
     for tab in &tile_ids {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::TILE),
-            },
-        );
+        browser.set_pin(cx, tab, Some(TabPin::TILE));
     }
     let mut folders = Vec::new();
     let mut names = HashMap::new();
@@ -51,14 +42,7 @@ fn scene(cx: &mut TestAppContext, tiles: usize, balanced: bool) -> Scene {
         let members: Vec<TabId> = (0..2)
             .map(|i| browser.new_tab(cx, &format!("https://{name}-{i}.test/")))
             .collect();
-        browser.act(
-            cx,
-            Action::GroupTabs {
-                tabs: members,
-                name: name.into(),
-                pinned: true,
-            },
-        );
+        browser.group_tabs(cx, members, name, true);
         let group = browser
             .state()
             .groups
@@ -66,14 +50,12 @@ fn scene(cx: &mut TestAppContext, tiles: usize, balanced: bool) -> Scene {
             .find(|g| g.name == name)
             .map(|g| g.id.clone())
             .expect("the folder exists");
-        browser.act(
+        browser.update_group(
             cx,
-            Action::UpdateGroup {
-                group: group.clone(),
-                patch: ardia_state::actions::GroupPatch {
-                    collapsed: Some(true),
-                    ..Default::default()
-                },
+            &group,
+            ardia_state::actions::GroupPatch {
+                collapsed: Some(true),
+                ..Default::default()
             },
         );
         names.insert(group.clone(), name);
@@ -82,12 +64,7 @@ fn scene(cx: &mut TestAppContext, tiles: usize, balanced: bool) -> Scene {
     let today: Vec<TabId> = (0..4)
         .map(|i| browser.new_tab(cx, &format!("https://today-{i}.test/")))
         .collect();
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: today[3].clone(),
-        },
-    );
+    browser.activate_tab(cx, &today[3]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     Scene {
@@ -183,15 +160,12 @@ struct Lifted {
 }
 
 fn lift(scene: &Scene, cx: &mut TestAppContext) -> Lifted {
-    let grid = scene
-        .browser
-        .bounds(cx, "pinned-grid")
-        .expect("the Top Apps grid");
+    let grid = scene.browser.drawn(cx, "pinned-grid");
     let kyrra = header_top(&scene.browser, &scene.folders[0]);
     let last_folder = header_top(&scene.browser, &scene.folders[2]);
     let from = tab_row(&scene.browser, cx, &scene.dragged).center();
     let x = grid.center().x;
-    let mut visual = VisualTestContext::from_window(scene.browser.handle.into(), cx);
+    let mut visual = scene.browser.visual(cx);
     crate::sidebar::motion_clock::step_by_hand();
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
@@ -523,7 +497,7 @@ fn seventh_slot(scene: &Scene, cx: &mut TestAppContext) -> Point<Pixels> {
     let tile = |cx: &mut TestAppContext, i: usize| {
         let selector: &'static str =
             Box::leak(format!("tile:{}", scene.tiles[i].as_str()).into_boxed_str());
-        scene.browser.bounds(cx, selector).expect("a Top App tile")
+        scene.browser.drawn(cx, selector)
     };
     let first = tile(cx, 0);
     let below_first = tile(cx, 3);
@@ -638,23 +612,14 @@ fn a_top_app_held_over_a_collapsed_pinned_folder_keeps_its_row_face(cx: &mut Tes
     let window = scene.browser.window.as_str().to_owned();
     let selector: &'static str =
         Box::leak(format!("tile:{}", scene.tiles[5].as_str()).into_boxed_str());
-    let from = scene
-        .browser
-        .bounds(cx, selector)
-        .expect("the last Top App")
-        .center();
+    let from = scene.browser.drawn(cx, selector).center();
     let trips = header_top(&scene.browser, &scene.folders[2]);
-    let x = scene
-        .browser
-        .bounds(cx, "pinned-grid")
-        .expect("the Top Apps grid")
-        .center()
-        .x;
+    let x = scene.browser.drawn(cx, "pinned-grid").center().x;
     let centre = trips
         + (ardia_theme::layout::sidebar::GROUP_BORDER
             + ardia_theme::layout::sidebar::row_height() / 2.0)
             * crate::scale::current();
-    let mut visual = VisualTestContext::from_window(scene.browser.handle.into(), cx);
+    let mut visual = scene.browser.visual(cx);
     crate::sidebar::motion_clock::step_by_hand();
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
@@ -704,7 +669,7 @@ fn a_top_app_held_over_a_collapsed_pinned_folder_keeps_its_row_face(cx: &mut Tes
 fn tile_bounds(scene: &Scene, cx: &mut TestAppContext, index: usize) -> Bounds<Pixels> {
     let selector: &'static str =
         Box::leak(format!("tile:{}", scene.tiles[index].as_str()).into_boxed_str());
-    scene.browser.bounds(cx, selector).expect("a Top App tile")
+    scene.browser.drawn(cx, selector)
 }
 
 fn assert_solo_last_row(scene: &Scene, cx: &mut TestAppContext) {
@@ -723,7 +688,7 @@ struct TileDrag {
 
 fn lift_tile(scene: &Scene, cx: &mut TestAppContext, index: usize) -> TileDrag {
     let from = tile_bounds(scene, cx, index).center();
-    let mut visual = VisualTestContext::from_window(scene.browser.handle.into(), cx);
+    let mut visual = scene.browser.visual(cx);
     crate::sidebar::motion_clock::step_by_hand();
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
@@ -750,10 +715,7 @@ fn a_top_app_dragged_out_of_a_solo_last_row_opens_the_row_gap_under_the_pointer(
     let scene = scene(cx, 7, false);
     assert_solo_last_row(&scene, cx);
     let window = scene.browser.window.as_str().to_owned();
-    let resting_grid = scene
-        .browser
-        .bounds(cx, "pinned-grid")
-        .expect("the Top Apps grid");
+    let resting_grid = scene.browser.drawn(cx, "pinned-grid");
     let row = tab_row(&scene.browser, cx, &scene.today[2]);
     let mut drag = lift_tile(&scene, cx, 6);
     let at = point(drag.from.x, row.top() + px(4.));
@@ -868,10 +830,7 @@ fn a_top_app_brought_back_onto_the_spare_slot_lands_there_not_in_the_folder_abov
     let window = scene.browser.window.as_str().to_owned();
     let first = tile_bounds(&scene, cx, 0);
     let third = tile_bounds(&scene, cx, 2);
-    let grid = scene
-        .browser
-        .bounds(cx, "pinned-grid")
-        .expect("the Top Apps grid");
+    let grid = scene.browser.drawn(cx, "pinned-grid");
     assert!(
         third.top() == first.top() && grid.bottom() > first.bottom() + first.size.height / 2.0,
         "three Top Apps fill the first row and the folder sits alone below: grid {grid:?}"
@@ -1275,12 +1234,8 @@ fn a_top_app_dragged_down_out_of_a_full_third_row_drops_into_kyrra_on_the_first_
     let scene = scene(cx, 7, false);
     let selector: &'static str =
         Box::leak(format!("tile:{}", scene.tiles[6].as_str()).into_boxed_str());
-    let from = scene
-        .browser
-        .bounds(cx, selector)
-        .expect("the seventh Top App")
-        .center();
-    let mut visual = VisualTestContext::from_window(scene.browser.handle.into(), cx);
+    let from = scene.browser.drawn(cx, selector).center();
+    let mut visual = scene.browser.visual(cx);
     crate::sidebar::motion_clock::step_by_hand();
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();

@@ -7,6 +7,7 @@ use ardia_state::{Action, RuleId};
 use gpui::TestAppContext;
 
 use super::a11y_scenes::{Node, pane, settings_command, settings_window, tree};
+use super::support::OpenWindow;
 use crate::UiHost;
 use crate::host::{
     AppIconChoice, LoginItemState, OfficialPlugin, OfficialPluginState, PluginDetail,
@@ -200,9 +201,7 @@ pub fn plugins_full(cx: &mut TestAppContext) -> Vec<Node> {
 
 pub fn plugin_detail(cx: &mut TestAppContext) -> Vec<Node> {
     let (_, handle) = settings_window(cx, plugins_staged);
-    handle
-        .update(cx, |view, _, cx| view.select(Pane::Plugins, cx))
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| view.select(Pane::Plugins, cx));
     cx.run_until_parked();
     settings_command(cx, handle, &format!("settings:extras:open:{VALUE_PLUGIN}"));
     tree(cx, handle.into())
@@ -210,9 +209,7 @@ pub fn plugin_detail(cx: &mut TestAppContext) -> Vec<Node> {
 
 pub fn shortcuts_hovered(cx: &mut TestAppContext) -> Vec<Node> {
     let (_, handle) = settings_window(cx, |_| {});
-    handle
-        .update(cx, |view, _, cx| view.select(Pane::Shortcuts, cx))
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| view.select(Pane::Shortcuts, cx));
     cx.run_until_parked();
     settings_command(cx, handle, "settings:hoverShortcut:in:newTab");
     tree(cx, handle.into())

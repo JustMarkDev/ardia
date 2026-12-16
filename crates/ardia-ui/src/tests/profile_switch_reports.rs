@@ -1,18 +1,17 @@
 use ardia_state::actions::NewTab;
 use ardia_state::{Action, ProfileId, TabId};
-use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point};
+use gpui::{Modifiers, TestAppContext, point};
 use serde_json::{Map, Value};
 
 use super::page_chrome_counts::{Sharing, sharing_on};
-use super::support::{Browser, dot_selector, tab_row_selector};
+use super::support::{Browser, InWindow, dot_selector, tab_row_selector};
 use crate::UiHost;
 
 fn frames(browser: &Browser, cx: &mut TestAppContext) {
     for _ in 0..4 {
-        cx.update_window(browser.handle.into(), |_, window, cx| {
+        cx.in_window(browser.handle.into(), |_, window, cx| {
             window.simulate_next_frame(cx);
-        })
-        .expect("the window is open");
+        });
         cx.run_until_parked();
     }
 }
@@ -22,12 +21,7 @@ fn reports(sharing: &Sharing) -> Vec<Map<String, Value>> {
 }
 
 fn shown_profile(browser: &Browser) -> ProfileId {
-    browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone()
+    browser.profile()
 }
 
 fn tab_in(browser: &Browser, cx: &mut TestAppContext, profile: &ProfileId, url: &str) -> TabId {
@@ -55,14 +49,7 @@ fn only_a_change_of_the_windows_profile_is_reported_and_each_names_its_input(
     let sharing = sharing_on("profile-switch-reports");
     crate::sidebar::motion_clock::step_by_hand();
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     let home = shown_profile(&browser);
     let work = browser
         .state()
@@ -93,7 +80,7 @@ fn only_a_change_of_the_windows_profile_is_reported_and_each_names_its_input(
     );
 
     let elsewhere = tab_in(&browser, cx, &work, "https://work.test/");
-    browser.act(cx, Action::ActivateTab { tab: elsewhere });
+    browser.activate_tab(cx, &elsewhere);
     frames(&browser, cx);
     assert_eq!(shown_profile(&browser), work);
     let sent = reports(&sharing);
@@ -111,8 +98,8 @@ fn only_a_change_of_the_windows_profile_is_reported_and_each_names_its_input(
     assert_eq!(sent[1]["via"], "switcher");
 
     browser.settle_rows(cx);
-    let over = browser.bounds(cx, "sidebar").expect("the sidebar").center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let over = browser.drawn(cx, "sidebar").center();
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(over, None, Modifiers::none());
     crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(700));
     visual.simulate_event(gpui::ScrollEvent {
@@ -135,10 +122,10 @@ fn only_a_change_of_the_windows_profile_is_reported_and_each_names_its_input(
     assert_eq!(sent[2]["via"], "wheel_lines");
 
     for tab in [&first, &second] {
-        browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+        browser.activate_tab(cx, tab);
         frames(&browser, cx);
     }
-    browser.act(cx, Action::ActivateTab { tab: third });
+    browser.activate_tab(cx, &third);
     frames(&browser, cx);
     assert_eq!(
         reports(&sharing).len(),

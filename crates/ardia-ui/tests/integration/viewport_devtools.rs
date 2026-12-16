@@ -121,8 +121,8 @@ fn docked_devtools_split_their_own_tiled_viewport_side_and_bottom_and_close_clea
     let right_selector = format!("tab-viewport:{second}");
     let page_selector = format!("viewport-page:{second}");
     let devtools_selector = format!("viewport-devtools:{second}");
-    let left = opened.bounds(cx, &left_selector).expect("first viewport");
-    let right = opened.bounds(cx, &right_selector).expect("second viewport");
+    let left = opened.drawn(cx, &left_selector);
+    let right = opened.drawn(cx, &right_selector);
     assert!(f32::from(right.left()) >= f32::from(left.right()) - SLACK);
     assert_eq!(owner_of(cx, PAGE_A), Some(me));
     assert_eq!(owner_of(cx, PAGE_B), Some(me));
@@ -138,10 +138,8 @@ fn docked_devtools_split_their_own_tiled_viewport_side_and_bottom_and_close_clea
         .set_devtools_layout(second.clone(), Some(right_docked(right)));
     opened.settle(cx);
     assert_eq!(owner_of(cx, DEVTOOLS_B), Some(me));
-    let page = opened.bounds(cx, &page_selector).expect("a page pane");
-    let devtools = opened
-        .bounds(cx, &devtools_selector)
-        .expect("a DevTools pane");
+    let page = opened.drawn(cx, &page_selector);
+    let devtools = opened.drawn(cx, &devtools_selector);
     assert!(inside(page, right), "{page:?} sits in {right:?}");
     assert!(inside(devtools, right), "{devtools:?} sits in {right:?}");
     let [pl, pt, pr, pb] = edges(page);
@@ -165,10 +163,8 @@ fn docked_devtools_split_their_own_tiled_viewport_side_and_bottom_and_close_clea
         .host
         .set_devtools_layout(second.clone(), Some(bottom_docked(right)));
     opened.settle(cx);
-    let page = opened.bounds(cx, &page_selector).expect("a page pane");
-    let devtools = opened
-        .bounds(cx, &devtools_selector)
-        .expect("a DevTools pane");
+    let page = opened.drawn(cx, &page_selector);
+    let devtools = opened.drawn(cx, &devtools_selector);
     let [pl, pt, pr, pb] = edges(page);
     let [dl, dt, dr, db] = edges(devtools);
     assert!(near(pt, vt) && near(pb, dt) && near(db, vb), "stacked");

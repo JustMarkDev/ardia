@@ -3,11 +3,10 @@ use std::time::Duration;
 use gpui::ParentElement;
 use gpui::Styled;
 use gpui::{
-    AppContext as _, Bounds, Context, IntoElement, Modifiers, Pixels, Render, TestAppContext,
-    VisualTestContext, Window, div, point, px,
+    Bounds, Context, IntoElement, Modifiers, Pixels, Render, TestAppContext, Window, div, point, px,
 };
 
-use super::support::{Browser, send_msg as send};
+use super::support::{Browser, InWindow, send_msg as send};
 use crate::msg::Msg;
 
 const STEP_MS: u64 = 8;
@@ -61,11 +60,9 @@ fn fades_as_one_layer(
     let mut waited = 0;
     while waited <= budget_ms {
         let near = selector.and_then(|selector| browser.bounds(cx, selector));
-        let found = cx
-            .update_window(browser.handle.into(), |_, window, cx| {
-                faded_group_in(window, cx, near)
-            })
-            .expect("the window is open");
+        let found = cx.in_window(browser.handle.into(), |_, window, cx| {
+            faded_group_in(window, cx, near)
+        });
         if found.is_some() {
             return found;
         }
@@ -85,11 +82,9 @@ fn bare_window_fades<V: Render>(cx: &mut TestAppContext, view: V) -> Option<f32>
     let window = cx.add_window(|_, _| view);
     cx.run_until_parked();
     for _ in 0..60 {
-        let found = cx
-            .update_window(window.into(), |_, window, cx| {
-                faded_group_in(window, cx, None)
-            })
-            .expect("the window is open");
+        let found = cx.in_window(window.into(), |_, window, cx| {
+            faded_group_in(window, cx, None)
+        });
         if found.is_some() {
             return found;
         }
@@ -118,8 +113,8 @@ fn the_strip_hover_card_fades_as_one_layer(cx: &mut TestAppContext) {
     browser.keys(cx, "shift-cmd-s");
     let chip_selector: &'static str =
         Box::leak(format!("strip-tab:{}", other.as_str()).into_boxed_str());
-    let chip = browser.bounds(cx, chip_selector).expect("the chip");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let chip = browser.drawn(cx, chip_selector);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(chip.center(), None, Modifiers::none());
     visual.run_until_parked();
     visual.simulate_mouse_move(

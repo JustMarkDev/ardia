@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use ardia_state::model::Orientation;
 use ardia_state::windows::Popover;
 use ardia_state::{Action, NewTab, TabId};
-use gpui::{Focusable as _, TestAppContext, VisualTestContext, point, px};
+use gpui::{Focusable as _, TestAppContext, point, px};
 
 use super::support::{
     Browser, activate, advance_frames as frames, outlast_page_focus_wait, page_holds_focus,
@@ -35,14 +35,11 @@ fn open_active(cx: &mut TestAppContext) -> Browser {
 }
 
 fn window_active(browser: &Browser, cx: &mut TestAppContext) -> bool {
-    browser
-        .handle
-        .update(cx, |_, window, _| window.is_window_active())
-        .expect("the window is open")
+    browser.update(cx, |_, window, _| window.is_window_active())
 }
 
 fn deactivate(browser: &Browser, cx: &mut TestAppContext) {
-    VisualTestContext::from_window(browser.handle.into(), cx).deactivate_window();
+    browser.visual(cx).deactivate_window();
     assert!(
         !window_active(browser, cx),
         "the browser window resigned key"
@@ -50,10 +47,7 @@ fn deactivate(browser: &Browser, cx: &mut TestAppContext) {
 }
 
 fn give_page_focus(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    let focused = browser
-        .handle
-        .update(cx, |view, window, cx| view.natives.focus(tab, window, cx))
-        .expect("the window is open");
+    let focused = browser.update(cx, |view, window, cx| view.natives.focus(tab, window, cx));
     assert!(focused, "the page's view takes GPUI focus");
     frames(browser, cx, 2);
     assert!(page_holds_focus(browser, cx, tab));
@@ -143,12 +137,9 @@ fn a_commit_leaves_the_command_bar_focused(cx: &mut TestAppContext) {
     assert!(browser.view(cx, |view| view.panel().is_open()));
     let asks = asks_after_commit(&browser, cx, &tab);
     assert!(asks.is_empty(), "the command bar keeps the keyboard");
-    let bar_focused = browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.panel.input.focus_handle(cx).is_focused(window)
-        })
-        .expect("the window is open");
+    let bar_focused = browser.update(cx, |view, window, cx| {
+        view.panel.input.focus_handle(cx).is_focused(window)
+    });
     assert!(bar_focused);
     assert!(!page_holds_focus(&browser, cx, &tab));
 }
@@ -160,12 +151,9 @@ fn a_commit_leaves_the_find_bar_focused(cx: &mut TestAppContext) {
     frames(&browser, cx, 2);
     let asks = asks_after_commit(&browser, cx, &tab);
     assert!(asks.is_empty(), "the find bar keeps the keyboard");
-    let find_focused = browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.find_input.focus_handle(cx).is_focused(window)
-        })
-        .expect("the window is open");
+    let find_focused = browser.update(cx, |view, window, cx| {
+        view.find_input.focus_handle(cx).is_focused(window)
+    });
     assert!(find_focused);
 }
 
@@ -209,10 +197,7 @@ fn a_commit_on_an_extensions_new_tab_page_leaves_the_omnibar_alone(cx: &mut Test
     frames(&browser, cx, 6);
     let asks = asks_after_commit(&browser, cx, &tab);
     assert!(asks.is_empty());
-    let forced = browser
-        .handle
-        .update(cx, |view, window, cx| view.natives.focus(&tab, window, cx))
-        .expect("the window is open");
+    let forced = browser.update(cx, |view, window, cx| view.natives.focus(&tab, window, cx));
     assert!(forced, "the extension's page view can hold GPUI focus");
     let asks = asks_after_commit(&browser, cx, &tab);
     assert!(
@@ -225,13 +210,7 @@ fn a_commit_on_an_extensions_new_tab_page_leaves_the_omnibar_alone(cx: &mut Test
 fn a_popover_opened_during_the_delay_keeps_the_page_from_being_refocused(cx: &mut TestAppContext) {
     let (browser, tab) = shown_page(cx);
     let asks = asks_after_commit_while(&browser, cx, &tab, |browser, cx| {
-        browser.act(
-            cx,
-            Action::SetPopover {
-                window: browser.window.clone(),
-                popover: Some(Popover::SiteControls),
-            },
-        );
+        browser.set_popover(cx, Some(Popover::SiteControls));
     });
     assert!(
         asks.is_empty(),
@@ -478,21 +457,18 @@ fn a_native_menu_in_another_window_does_not_strand_commit_focus_on_menu_closed(
 fn a_pop_up_menu_closed_before_its_answer_arrives_retries_commit_focus(cx: &mut TestAppContext) {
     let (browser, tab) = shown_page(cx);
     browser.host.hold_menus();
-    let shown = browser
-        .handle
-        .update(cx, |view, window, cx| {
-            crate::primitives::pop_up_menu::show_choices(
-                &view.host,
-                &view.emit,
-                &[
-                    crate::primitives::pop_up_menu::PopUpChoice::new("Full", true, Vec::new()),
-                    crate::primitives::pop_up_menu::PopUpChoice::new("Soft", false, Vec::new()),
-                ],
-                window,
-                cx,
-            )
-        })
-        .expect("the window is open");
+    let shown = browser.update(cx, |view, window, cx| {
+        crate::primitives::pop_up_menu::show_choices(
+            &view.host,
+            &view.emit,
+            &[
+                crate::primitives::pop_up_menu::PopUpChoice::new("Full", true, Vec::new()),
+                crate::primitives::pop_up_menu::PopUpChoice::new("Soft", false, Vec::new()),
+            ],
+            window,
+            cx,
+        )
+    });
     assert!(shown, "the mock host shows the pop-up menu natively");
     cx.run_until_parked();
 
@@ -688,14 +664,7 @@ fn a_window_closed_while_a_menu_retry_waits_for_frames_counts_it_left_to_chrome_
 #[gpui::test]
 fn peek_keeps_its_source_page_out_and_refocuses_its_own_page(cx: &mut TestAppContext) {
     let (browser, source) = shown_page(cx);
-    browser.act(
-        cx,
-        Action::OpenPeek {
-            window: browser.window.clone(),
-            url: "https://peek.example/".into(),
-            source: Some(source.clone()),
-        },
-    );
+    browser.open_peek(cx, "https://peek.example/", Some(source.clone()));
     let asks = asks_after_commit(&browser, cx, &source);
     assert!(
         !asks.contains(&source),
@@ -727,12 +696,10 @@ fn peek_keeps_its_source_page_out_and_refocuses_its_own_page(cx: &mut TestAppCon
 fn an_inactive_split_pane_never_takes_the_keyboard_from_the_focused_one(cx: &mut TestAppContext) {
     let (browser, left) = shown_page(cx);
     let right = browser.new_tab(cx, "https://right.example/");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![left.clone(), right.clone()],
-            orientation: Orientation::Horizontal,
-        },
+        vec![left.clone(), right.clone()],
+        Orientation::Horizontal,
     );
     attach_page(&browser, cx, &right);
     give_page_focus(&browser, cx, &left);
@@ -771,7 +738,7 @@ fn two_shown_pages(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
     let (browser, first) = shown_page(cx);
     let second = browser.new_tab(cx, "https://second.example/");
     attach_page(&browser, cx, &second);
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     frames(&browser, cx, 4);
     give_page_focus(&browser, cx, &first);
     (browser, first, second)
@@ -779,7 +746,7 @@ fn two_shown_pages(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
 
 fn activate_from_outside(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> Vec<TabId> {
     let before = browser.host.page_focus_asks().len();
-    browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+    browser.activate_tab(cx, tab);
     frames(browser, cx, 4);
     browser.host.page_focus_asks().split_off(before)
 }
@@ -821,13 +788,10 @@ fn activating_a_tab_under_an_open_tab_menu_waits_for_the_menu_to_close(cx: &mut 
 #[gpui::test]
 fn activating_a_tab_under_the_close_prompt_waits_for_the_prompt_to_close(cx: &mut TestAppContext) {
     let (browser, _first, second) = two_shown_pages(cx);
-    browser
-        .handle
-        .update(cx, |view, _, cx| {
-            view.confirm_close = true;
-            cx.notify();
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, _, cx| {
+        view.confirm_close = true;
+        cx.notify();
+    });
     browser.redraw(cx);
     let asks = activate_from_outside(&browser, cx, &second);
     assert!(

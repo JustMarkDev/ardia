@@ -31,22 +31,9 @@ impl World {
             .collect();
         browser.settle_rows(cx);
         if pinned_row_first {
-            browser.act(
-                cx,
-                Action::PinTabs {
-                    tabs: vec![t[0].clone()],
-                    pin: Some(TabPin::Row),
-                },
-            );
+            browser.pin_tabs(cx, vec![t[0].clone()], Some(TabPin::Row));
         }
-        browser.act(
-            cx,
-            Action::GroupTabs {
-                tabs: vec![t[1].clone(), t[2].clone()],
-                name: "Pinned".into(),
-                pinned: true,
-            },
-        );
+        browser.group_tabs(cx, vec![t[1].clone(), t[2].clone()], "Pinned", true);
         browser.redraw(cx);
         browser.settle_rows(cx);
         let group = browser
@@ -91,7 +78,7 @@ fn to(visual: &mut VisualTestContext, at: Point<Pixels>) {
 }
 
 fn press(browser: &Browser, cx: &mut TestAppContext, from: Point<Pixels>) -> VisualTestContext {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     visual
 }
@@ -602,10 +589,7 @@ fn let_the_room_open(browser: &Browser, cx: &mut TestAppContext) {
         } else {
             std::thread::sleep(frame);
         }
-        browser
-            .handle
-            .update(cx, |_, window, _| window.refresh())
-            .expect("open");
+        browser.update(cx, |_, window, _| window.refresh());
     }
 }
 
@@ -619,20 +603,9 @@ fn the_pinned_end_gap_opens_above_a_trailing_live_folder_where_the_tab_lands(
     let t: Vec<TabId> = (0..3)
         .map(|i| browser.new_tab(cx, &format!("https://u{i}.test/")))
         .collect();
-    browser.act(
-        cx,
-        Action::PinTabs {
-            tabs: vec![t[0].clone()],
-            pin: Some(TabPin::Row),
-        },
-    );
+    browser.pin_tabs(cx, vec![t[0].clone()], Some(TabPin::Row));
     let mut live = folder(FolderKind::PullRequests);
-    live.profile_id = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    live.profile_id = browser.profile();
     let data = FolderData {
         items: vec![
             pr("1", Section::Authored, None),
@@ -648,11 +621,7 @@ fn the_pinned_end_gap_opens_above_a_trailing_live_folder_where_the_tab_lands(
     browser.host.set_live_folder(live, data);
     browser.redraw(cx);
     browser.settle_rows(cx);
-    let header = |cx: &mut TestAppContext| {
-        browser
-            .bounds(cx, "live-folder-header")
-            .expect("the Live Folder is drawn")
-    };
+    let header = |cx: &mut TestAppContext| browser.drawn(cx, "live-folder-header");
     let resting = header(cx);
     let pinned = row(&browser, cx, &t[0]);
     let list_top = order(&browser)

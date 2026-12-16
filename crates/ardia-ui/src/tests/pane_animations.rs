@@ -1,14 +1,14 @@
 use std::time::Duration;
 
 use ardia_state::{Action, GroupId, TabId};
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 
 use super::support::{Browser, SteppedClock, outlast_page_focus_wait, rebuilds_per_frame};
 
 fn pointer_on_the_page(browser: &Browser, cx: &mut TestAppContext) {
-    let page = browser.bounds(cx, "sidebar").expect("the sidebar");
+    let page = browser.drawn(cx, "sidebar");
     let away = point(page.right() + px(300.), page.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(away, None, Modifiers::none());
     visual.run_until_parked();
 }
@@ -18,19 +18,8 @@ fn bottom_group(cx: &mut TestAppContext) -> (Browser, Vec<TabId>, GroupId) {
     let tabs: Vec<TabId> = (0..8)
         .map(|i| browser.new_tab(cx, &format!("https://anim{i}.test/page")))
         .collect();
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: tabs[5..8].to_vec(),
-            name: "Below".into(),
-        },
-    );
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[1].clone(),
-        },
-    );
+    browser.create_group(cx, tabs[5..8].to_vec(), "Below");
+    browser.activate_tab(cx, &tabs[1]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     let group = browser
@@ -77,12 +66,12 @@ fn a_fold_away_from_the_pointer_rebuilds_only_the_rows_it_moves(cx: &mut TestApp
 #[gpui::test]
 fn a_clicked_fold_rebuilds_only_the_rows_it_moves(cx: &mut TestAppContext) {
     let (browser, _, _) = bottom_group(cx);
-    let header = browser.bounds(cx, "group-header").expect("the header");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let header = browser.drawn(cx, "group-header");
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(header.center(), None, Modifiers::none());
     visual.run_until_parked();
     rebuilds_per_frame(&browser, cx, 4);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(header.center(), MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_up(header.center(), MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
@@ -99,16 +88,11 @@ fn long_list_with_the_active_row_out_of_view(cx: &mut TestAppContext) -> (Browse
     let tabs: Vec<TabId> = (0..40)
         .map(|i| browser.new_tab(cx, &format!("https://long{i}.test/page")))
         .collect();
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[39].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[39]);
     browser.redraw(cx);
     browser.settle_rows(cx);
-    let list = browser.bounds(cx, "sidebar-list").expect("the list");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let list = browser.drawn(cx, "sidebar-list");
+    let mut visual = browser.visual(cx);
     for _ in 0..4 {
         visual.simulate_event(gpui::ScrollEvent {
             position: list.center(),
@@ -135,12 +119,7 @@ fn the_selected_pill_leaving_rebuilds_no_rows(cx: &mut TestAppContext) {
         browser.bounds(cx, "selected-row-pill").is_some(),
         "the pill points at the selected row below"
     );
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[1].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[1]);
     let frames = rebuilds_per_frame(&browser, cx, 12);
     let busiest = report("pill leaving", &frames[1..]);
     assert!(

@@ -5,7 +5,7 @@ use ardia_state::{Action, DownloadId, ProfilePatch};
 use ardia_theme::ProfileColor;
 use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext};
 
-use super::support::Browser;
+use super::support::{AnyWindow, Browser, OpenWindow};
 use crate::UiHost;
 use crate::window::caption_buttons::draw_as;
 
@@ -29,13 +29,7 @@ impl Drop for DrawnAsLinux {
 }
 
 fn set(browser: &Browser, cx: &mut TestAppContext, key: &str, value: &str) {
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set(key, value),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set(key, value));
     browser.redraw(cx);
 }
 
@@ -93,17 +87,11 @@ impl Row<'_> {
 }
 
 fn middle(browser: &Browser, cx: &mut TestAppContext) -> Pixels {
-    browser
-        .handle
-        .update(cx, |_, window, _| window.viewport_size().width / 2.0)
-        .expect("the window is open")
+    browser.update(cx, |_, window, _| window.viewport_size().width / 2.0)
 }
 
 fn sidebar_right(browser: &Browser, cx: &mut TestAppContext) -> Pixels {
-    browser
-        .bounds(cx, "sidebar-header")
-        .expect("the sidebar header is drawn")
-        .right()
+    browser.drawn(cx, "sidebar-header").right()
 }
 
 #[gpui::test]
@@ -300,11 +288,8 @@ fn press(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) {
 }
 
 fn window_state(browser: &Browser, cx: &mut TestAppContext) -> (bool, usize) {
-    let maximized = browser
-        .handle
-        .update(cx, |_, window, _| window.is_maximized())
-        .expect("the window is open");
-    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let maximized = browser.update(cx, |_, window, _| window.is_maximized());
+    let visual = browser.visual(cx);
     (maximized, visual.window_minimizes())
 }
 
@@ -434,7 +419,7 @@ fn linux_header_menu_keeps_inside_the_sidebar_beside_profile_and_downloads(
             for style in ["hidden", "trafficLights"] {
                 set(&browser, cx, "windowButtons", style);
                 let case = format!("{width} pt, {side}, {style}, downloads {downloads}");
-                let sidebar = browser.bounds(cx, "sidebar").expect("the sidebar");
+                let sidebar = browser.drawn(cx, "sidebar");
                 let menu = browser
                     .bounds(cx, "app-menu")
                     .unwrap_or_else(|| panic!("{case}: the menu is drawn"));
@@ -472,11 +457,8 @@ fn linux_keyboard_opens_the_header_menu_under_its_button(cx: &mut TestAppContext
         set(&browser, cx, "sidebarSide", side);
         for style in ["hidden", "native"] {
             set(&browser, cx, "windowButtons", style);
-            let button = browser.bounds(cx, "app-menu").expect("the menu button");
-            browser
-                .handle
-                .update(cx, |view, window, cx| window.focus(&view.focus, cx))
-                .expect("the window is open");
+            let button = browser.drawn(cx, "app-menu");
+            browser.update(cx, |view, window, cx| window.focus(&view.focus, cx));
             cx.run_until_parked();
             let mut anchor = None;
             for _ in 0..40 {
@@ -488,12 +470,9 @@ fn linux_keyboard_opens_the_header_menu_under_its_button(cx: &mut TestAppContext
                     break;
                 }
                 if menu.is_some() {
-                    browser
-                        .handle
-                        .update(cx, |view, window, cx| {
-                            view.handle(Msg::Menu(None), window, cx)
-                        })
-                        .expect("the window is open");
+                    browser.update(cx, |view, window, cx| {
+                        view.handle(Msg::Menu(None), window, cx)
+                    });
                     browser.redraw(cx);
                 }
             }
@@ -503,12 +482,9 @@ fn linux_keyboard_opens_the_header_menu_under_its_button(cx: &mut TestAppContext
                     && (anchor.y - button.bottom()).abs() < gpui::px(1.0),
                 "{side} {style}: the menu hangs from {button:?}, not {anchor:?}"
             );
-            browser
-                .handle
-                .update(cx, |view, window, cx| {
-                    view.handle(Msg::Menu(None), window, cx)
-                })
-                .expect("the window is open");
+            browser.update(cx, |view, window, cx| {
+                view.handle(Msg::Menu(None), window, cx)
+            });
             browser.redraw(cx);
         }
     }
@@ -521,13 +497,10 @@ fn linux_hidden_sidebar_never_draws_a_floating_menu_button(cx: &mut TestAppConte
         let browser = Browser::open(cx);
         browser.new_tab(cx, "https://example.com/");
         set(&browser, cx, "addressBar", address_bar);
-        browser
-            .handle
-            .update(cx, |view, window, cx| {
-                view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-                view.dock.snap(0.0);
-            })
-            .expect("the window is open");
+        browser.update(cx, |view, window, cx| {
+            view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
+            view.dock.snap(0.0);
+        });
         browser.redraw(cx);
 
         for style in ["hidden", "trafficLights", "native"] {
@@ -559,20 +532,14 @@ fn linux_hidden_sidebar_never_draws_a_floating_menu_button(cx: &mut TestAppConte
                         ],
                     );
                     let hidden_corner = row.at(cx, "caption-corner");
-                    browser
-                        .handle
-                        .update(cx, |view, _, _| view.peek.snap(1.0))
-                        .expect("the window is open");
+                    browser.update(cx, |view, _, _| view.peek.snap(1.0));
                     browser.redraw(cx);
                     assert_eq!(
                         row.at(cx, "caption-corner"),
                         hidden_corner,
                         "native toolbar corner stays steady when sidebar peeks"
                     );
-                    browser
-                        .handle
-                        .update(cx, |view, _, _| view.peek.snap(0.0))
-                        .expect("the window is open");
+                    browser.update(cx, |view, _, _| view.peek.snap(0.0));
                     browser.redraw(cx);
                 }
                 _ => {
@@ -583,10 +550,7 @@ fn linux_hidden_sidebar_never_draws_a_floating_menu_button(cx: &mut TestAppConte
             }
 
             if address_bar == "sidebar" || style != "native" {
-                browser
-                    .handle
-                    .update(cx, |view, _, _| view.peek.snap(1.0))
-                    .expect("the window is open");
+                browser.update(cx, |view, _, _| view.peek.snap(1.0));
                 browser.redraw(cx);
                 let sidebar = row.at(cx, "peek-sidebar");
                 let menu = row.at(cx, "app-menu");
@@ -595,10 +559,7 @@ fn linux_hidden_sidebar_never_draws_a_floating_menu_button(cx: &mut TestAppConte
                     "{}: peeking restores app-menu inside the sidebar",
                     row.case
                 );
-                browser
-                    .handle
-                    .update(cx, |view, _, _| view.peek.snap(0.0))
-                    .expect("the window is open");
+                browser.update(cx, |view, _, _| view.peek.snap(0.0));
                 browser.redraw(cx);
             }
         }
@@ -615,13 +576,10 @@ fn linux_hidden_top_strip_puts_menu_in_peek_not_floating_corner(cx: &mut TestApp
     let browser = Browser::open(cx);
     browser.new_tab(cx, "https://example.com/");
     set(&browser, cx, "tabLayout", "top");
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::command("toggleSidebar"), window, cx);
-            view.dock.snap(0.0);
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::command("toggleSidebar"), window, cx);
+        view.dock.snap(0.0);
+    });
     browser.redraw(cx);
 
     motion_clock::step_by_hand();
@@ -637,7 +595,7 @@ fn linux_hidden_top_strip_puts_menu_in_peek_not_floating_corner(cx: &mut TestApp
         closed.absent(cx, &["caption-corner-plate"]);
         if style == "native" {
             let menu = closed.at(cx, "app-menu");
-            let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+            let mut visual = browser.visual(cx);
             visual.simulate_mouse_down(
                 menu.center(),
                 gpui::MouseButton::Right,
@@ -712,7 +670,7 @@ fn linux_hidden_top_strip_puts_menu_in_peek_not_floating_corner(cx: &mut TestApp
                 );
             }
         }
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_mouse_down(
             menu.center(),
             gpui::MouseButton::Right,
@@ -726,12 +684,9 @@ fn linux_hidden_top_strip_puts_menu_in_peek_not_floating_corner(cx: &mut TestApp
             "{}",
             open.case
         );
-        browser
-            .handle
-            .update(cx, |view, window, cx| {
-                view.handle(Msg::Menu(None), window, cx)
-            })
-            .unwrap();
+        browser.update(cx, |view, window, cx| {
+            view.handle(Msg::Menu(None), window, cx)
+        });
         browser.redraw(cx);
         browser.click(cx, "app-menu");
         assert!(
@@ -742,12 +697,9 @@ fn linux_hidden_top_strip_puts_menu_in_peek_not_floating_corner(cx: &mut TestApp
             "{}: clicking app-menu opens the app menu",
             open.case
         );
-        browser
-            .handle
-            .update(cx, |view, window, cx| {
-                view.handle(Msg::Menu(None), window, cx)
-            })
-            .expect("the window is open");
+        browser.update(cx, |view, window, cx| {
+            view.handle(Msg::Menu(None), window, cx)
+        });
         browser.redraw(cx);
     }
 }
@@ -971,13 +923,10 @@ fn linux_left_buttons_join_the_corner_while_the_sidebar_is_hidden(cx: &mut TestA
         browser.new_tab(cx, "https://example.com/");
         set(&browser, cx, "addressBar", address_bar);
         set(&browser, cx, "windowButtons", "native");
-        browser
-            .handle
-            .update(cx, |view, window, cx| {
-                view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-                view.dock.snap(0.0);
-            })
-            .expect("the window is open");
+        browser.update(cx, |view, window, cx| {
+            view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
+            view.dock.snap(0.0);
+        });
         let _desktop = DesktopLayout::of(&[B::Close], &[B::Minimize, B::Maximize]);
         browser.redraw(cx);
         let row = Row {
@@ -1014,9 +963,7 @@ fn linux_profile_name_keeps_its_place_after_the_left_buttons_while_the_sidebar_s
     let _desktop = DesktopLayout::of(&[B::Close, B::Minimize, B::Maximize], &[]);
     browser.redraw(cx);
     let offset = |browser: &Browser, cx: &mut TestAppContext| {
-        let header = browser
-            .bounds(cx, "sidebar-header")
-            .expect("the sidebar header is drawn");
+        let header = browser.drawn(cx, "sidebar-header");
         let name = browser
             .bounds(cx, "profile-indicator")
             .or_else(|| browser.bounds(cx, "profile-indicator-icon"))
@@ -1024,9 +971,7 @@ fn linux_profile_name_keeps_its_place_after_the_left_buttons_while_the_sidebar_s
         name.left() - header.left()
     };
     let docked = offset(&browser, cx);
-    let maximize = browser
-        .bounds(cx, "caption-maximize")
-        .expect("the left buttons are drawn");
+    let maximize = browser.drawn(cx, "caption-maximize");
     let name = browser
         .bounds(cx, "profile-indicator")
         .or_else(|| browser.bounds(cx, "profile-indicator-icon"))
@@ -1035,10 +980,7 @@ fn linux_profile_name_keeps_its_place_after_the_left_buttons_while_the_sidebar_s
         maximize.right() <= name.left(),
         "{maximize:?} ends before {name:?}"
     );
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.05))
-        .expect("the window is open");
+    browser.update(cx, |view, _, _| view.dock.snap(0.05));
     browser.redraw(cx);
     assert!(
         browser.bounds(cx, "sidebar-header").is_some(),
@@ -1062,15 +1004,12 @@ fn linux_narrow_sidebar_keeps_update_and_downloads_inside_beside_three_left_butt
         browser.new_tab(cx, "https://example.com/");
         set(&browser, cx, "addressBar", "toolbar");
         set(&browser, cx, "windowButtons", "native");
-        browser.act(
+        browser.patch(
             cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new().set(
-                    "sidebarWidth",
-                    f64::from(ardia_theme::layout::SIDEBAR_MIN_WIDTH),
-                ),
-                from_sync: false,
-            },
+            SettingsPatch::new().set(
+                "sidebarWidth",
+                f64::from(ardia_theme::layout::SIDEBAR_MIN_WIDTH),
+            ),
         );
         set(&browser, cx, "sidebarSide", side);
         add_download(&browser, cx);
@@ -1080,16 +1019,13 @@ fn linux_narrow_sidebar_keeps_update_and_downloads_inside_beside_three_left_butt
         let _desktop = DesktopLayout::of(&[B::Close, B::Minimize, B::Maximize], &[]);
         browser.redraw(cx);
         let case = format!("160 pt {side} sidebar, close,minimize,maximize:");
-        let sidebar = browser.bounds(cx, "sidebar").expect("the sidebar");
+        let sidebar = browser.drawn(cx, "sidebar");
         assert_eq!(
             f32::from(sidebar.size.width) / crate::scale::current(),
             ardia_theme::layout::SIDEBAR_MIN_WIDTH,
             "{case}: the sidebar is at its narrowest"
         );
-        let viewport = browser
-            .handle
-            .update(cx, |_, window, _| window.viewport_size().width)
-            .expect("the window is open");
+        let viewport = browser.update(cx, |_, window, _| window.viewport_size().width);
         let maximize = browser
             .bounds(cx, "caption-maximize")
             .unwrap_or_else(|| panic!("{case}: the left buttons are drawn"));
@@ -1244,11 +1180,7 @@ fn linux_settings_and_little_ardia_leave_the_window_buttons_to_a_desktop_title_b
 }
 
 fn decorations_of(window: gpui::AnyWindowHandle, cx: &mut TestAppContext) -> gpui::Decorations {
-    cx.update(|cx| {
-        window
-            .update(cx, |_, window, _| window.window_decorations())
-            .expect("the window is open")
-    })
+    cx.update(|cx| window.with_view(cx, |_, window, _| window.window_decorations()))
 }
 
 fn outer_corners(window: gpui::AnyWindowHandle, cx: &mut TestAppContext) -> [f32; 4] {
@@ -1369,34 +1301,28 @@ fn linux_native_content_clears_the_outer_curve_without_changing_the_page_frame(
         None,
     );
     for frame in [0, 4, 5, 9] {
-        browser.act(
+        browser.patch(
             cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new()
-                    .set("pageFrame", frame)
-                    .set("tabLayout", "top"),
-                from_sync: false,
-            },
+            SettingsPatch::new()
+                .set("pageFrame", frame)
+                .set("tabLayout", "top"),
         );
         browser.redraw(cx);
-        browser
-            .handle
-            .update(cx, |view, window, _| {
-                let layout = view.chrome_layout().expect("layout");
-                assert_eq!(layout.frame.inset, frame as f32);
-                let scale = window.scale_factor();
-                let bounds = window
-                    .rendered_scene()
-                    .attached_native_views()
-                    .next()
-                    .expect("native page")
-                    .bounds;
-                let inset = frame.max(5) as f32;
-                assert_eq!(bounds.left().0 / scale, inset);
-                assert_eq!(layout.width - bounds.right().0 / scale, inset);
-                assert_eq!(layout.height - bounds.bottom().0 / scale, inset);
-            })
-            .expect("browser open");
+        browser.update(cx, |view, window, _| {
+            let layout = view.chrome_layout().expect("layout");
+            assert_eq!(layout.frame.inset, frame as f32);
+            let scale = window.scale_factor();
+            let bounds = window
+                .rendered_scene()
+                .attached_native_views()
+                .next()
+                .expect("native page")
+                .bounds;
+            let inset = frame.max(5) as f32;
+            assert_eq!(bounds.left().0 / scale, inset);
+            assert_eq!(layout.width - bounds.right().0 / scale, inset);
+            assert_eq!(layout.height - bounds.bottom().0 / scale, inset);
+        });
     }
 }
 
@@ -1415,22 +1341,17 @@ fn linux_frame_keeps_the_split_seam_and_tiled_edges_flush(cx: &mut TestAppContex
             None,
         );
     }
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("pageFrame", 0)
-                .set("tabLayout", "top")
-                .set("interfaceScale", 1.1),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("pageFrame", 0)
+            .set("tabLayout", "top")
+            .set("interfaceScale", 1.1),
     );
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![first, second],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![first, second],
+        ardia_state::model::Orientation::Horizontal,
     );
     cx.simulate_window_decorations_change(
         browser.handle.into(),
@@ -1442,26 +1363,23 @@ fn linux_frame_keeps_the_split_seam_and_tiled_edges_flush(cx: &mut TestAppContex
         },
     );
     browser.redraw(cx);
-    browser
-        .handle
-        .update(cx, |view, window, _| {
-            let mut panes = window
-                .rendered_scene()
-                .attached_native_views()
-                .map(|view| view.bounds)
-                .collect::<Vec<_>>();
-            panes.sort_by(|a, b| a.left().0.total_cmp(&b.left().0));
-            assert_eq!(panes.len(), 2);
-            assert_eq!(panes[0].left().0, 5. * window.scale_factor());
-            let gap = view.chrome_layout().expect("layout").frame.split_gap;
-            let seam = panes[1].left().0 - panes[0].right().0;
-            assert!((seam - gap * 1.1 * window.scale_factor()).abs() <= 1.);
-            assert_eq!(
-                panes[1].right().0,
-                f32::from(window.viewport_size().width) * window.scale_factor()
-            );
-        })
-        .expect("browser open");
+    browser.update(cx, |view, window, _| {
+        let mut panes = window
+            .rendered_scene()
+            .attached_native_views()
+            .map(|view| view.bounds)
+            .collect::<Vec<_>>();
+        panes.sort_by(|a, b| a.left().0.total_cmp(&b.left().0));
+        assert_eq!(panes.len(), 2);
+        assert_eq!(panes[0].left().0, 5. * window.scale_factor());
+        let gap = view.chrome_layout().expect("layout").frame.split_gap;
+        let seam = panes[1].left().0 - panes[0].right().0;
+        assert!((seam - gap * 1.1 * window.scale_factor()).abs() <= 1.);
+        assert_eq!(
+            panes[1].right().0,
+            f32::from(window.viewport_size().width) * window.scale_factor()
+        );
+    });
 }
 
 const LIGHT_MARKS: [&str; 3] = [
@@ -1618,16 +1536,13 @@ fn linux_traffic_lights_and_hover_marks_center_across_layouts(cx: &mut TestAppCo
         ("dark", true, false, 1.0),
         ("dark", false, true, 1.25),
     ] {
-        browser.act(
+        browser.patch(
             cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new()
-                    .set("appearance", appearance)
-                    .set("minimalismMode", minimalism)
-                    .set("compactToolbar", compact)
-                    .set("interfaceScale", scale),
-                from_sync: false,
-            },
+            SettingsPatch::new()
+                .set("appearance", appearance)
+                .set("minimalismMode", minimalism)
+                .set("compactToolbar", compact)
+                .set("interfaceScale", scale),
         );
         browser.redraw(cx);
 
@@ -1650,26 +1565,20 @@ fn linux_traffic_lights_and_hover_marks_center_across_layouts(cx: &mut TestAppCo
         }
     }
 
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("appearance", "dark")
-                .set("minimalismMode", false)
-                .set("compactToolbar", false)
-                .set("interfaceScale", 1.0),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("appearance", "dark")
+            .set("minimalismMode", false)
+            .set("compactToolbar", false)
+            .set("interfaceScale", 1.0),
     );
     set(&browser, cx, "tabLayout", "sidebar");
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-            view.dock.snap(0.0);
-            view.peek.snap(1.0);
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
+        view.dock.snap(0.0);
+        view.peek.snap(1.0);
+    });
     browser.redraw(cx);
 
     for (address_bar, local_expected) in [
@@ -1677,7 +1586,7 @@ fn linux_traffic_lights_and_hover_marks_center_across_layouts(cx: &mut TestAppCo
         ("sidebar", lights::ARC_CENTER),
     ] {
         set(&browser, cx, "addressBar", address_bar);
-        let peek = browser.bounds(cx, "peek-sidebar").expect("peek sidebar");
+        let peek = browser.drawn(cx, "peek-sidebar");
         let scale = crate::scale::current();
         let expected = [
             f32::from(peek.left()) / scale + local_expected[0],
@@ -1764,9 +1673,7 @@ fn settings_search_rises_into_the_toolbar_row_only_where_no_window_buttons_sit(
     );
 
     draw_as(Some(Platform::Mac));
-    settings
-        .update(cx, |_, window, _| window.refresh())
-        .expect("settings stays open");
+    settings.with_view(cx, |_, window, _| window.refresh());
     let (search, _) = place(cx);
     assert!(search.top() >= gpui::px(crate::settings::TITLEBAR));
 }

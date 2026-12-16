@@ -42,33 +42,16 @@ fn fill(browser: &Browser, cx: &mut TestAppContext, name: &str, space: Space) ->
     }
     for i in 0..space.pinned_rows {
         let tab = browser.new_tab(cx, &format!("https://{name}-pin-{i}.test/"));
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::Row),
-            },
-        );
+        browser.set_pin(cx, &tab, Some(TabPin::Row));
         rows.push(tab);
     }
     rows.push(browser.new_tab(cx, &format!("https://{name}-row.test/")));
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: rows[0].clone(),
-        },
-    );
+    browser.activate_tab(cx, &rows[0]);
     rows
 }
 
 fn switch(browser: &Browser, cx: &mut TestAppContext, profile: &ProfileId) {
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: profile.clone(),
-        },
-    );
+    browser.switch_profile(cx, profile);
 }
 
 fn spaces(
@@ -90,21 +73,9 @@ fn spaces(
             from_sync: false,
         },
     );
-    let home_id = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("the window")
-        .profile_id
-        .clone();
+    let home_id = browser.profile();
     let home_rows = fill(&browser, cx, "home", home);
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     let work_id = browser
         .state()
         .profile_order

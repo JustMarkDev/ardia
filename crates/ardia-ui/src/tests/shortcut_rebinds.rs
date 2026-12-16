@@ -41,14 +41,7 @@ fn copied(cx: &mut TestAppContext) -> Option<String> {
 
 fn peeked(browser: &Browser, cx: &mut TestAppContext) -> TabId {
     let source = browser.new_tab(cx, "https://source.test/");
-    browser.act(
-        cx,
-        Action::OpenPeek {
-            window: browser.window.clone(),
-            url: PEEK_URL.into(),
-            source: Some(source),
-        },
-    );
+    browser.open_peek(cx, PEEK_URL, Some(source));
     browser
         .state()
         .shown_peek(browser.window.as_str())
@@ -159,14 +152,11 @@ fn copy_url_copies_the_peek_while_its_page_has_the_keyboard(cx: &mut TestAppCont
     browser.open_peek_fully(cx);
     outlast_page_focus_wait(cx);
     frames(&browser, cx, 40);
-    let page_focused = browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.natives
-                .focus_handle(&peek, cx)
-                .is_some_and(|handle| handle.is_focused(window))
-        })
-        .expect("the window is open");
+    let page_focused = browser.update(cx, |view, window, cx| {
+        view.natives
+            .focus_handle(&peek, cx)
+            .is_some_and(|handle| handle.is_focused(window))
+    });
     assert!(page_focused, "the peek page has the keyboard");
     browser.keys(cx, "cmd-shift-c");
     assert_eq!(copied(cx).as_deref(), Some(PEEK_URL));

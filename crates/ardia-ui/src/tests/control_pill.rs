@@ -1,10 +1,10 @@
 use std::io::Cursor;
 use std::sync::Arc;
 
-use gpui::{AppContext as _, Image, ImageFormat, TestAppContext, VisualTestContext, px, size};
+use gpui::{Image, ImageFormat, TestAppContext, px, size};
 
 use super::a11y_scenes::frames;
-use super::support::{Browser, hover};
+use super::support::{Browser, InWindow, hover};
 use crate::mock::HostCall;
 use crate::window::page_overlays::{ControlCaller, ProgramControl};
 
@@ -38,31 +38,23 @@ fn control_pill_renders_app_icon_and_handles_stop_and_hide(cx: &mut TestAppConte
     frames(&browser, cx, 400);
 
     assert!(browser.bounds(cx, "control-pill").is_some());
-    let icon = browser
-        .bounds(cx, "control-pill-app-icon")
-        .expect("app icon bounds");
+    let icon = browser.drawn(cx, "control-pill-app-icon");
     assert!(icon.size.width > px(0.0) && icon.size.height > px(0.0));
 
-    let icon_drawn = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            let at = icon.center().scale(window.scale_factor());
-            let scene = window.rendered_scene().flatten_groups();
-            scene
-                .polychrome_sprites
-                .iter()
-                .any(|sprite| sprite.bounds.contains(&at))
-        })
-        .expect("window is open");
+    let icon_drawn = cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let at = icon.center().scale(window.scale_factor());
+        let scene = window.rendered_scene().flatten_groups();
+        scene
+            .polychrome_sprites
+            .iter()
+            .any(|sprite| sprite.bounds.contains(&at))
+    });
     assert!(icon_drawn, "decoded 1x1 png paints inside app icon bounds");
 
-    let stop = browser
-        .bounds(cx, "control-pill-stop")
-        .expect("stop button bounds");
-    let hide = browser
-        .bounds(cx, "control-pill-hide")
-        .expect("hide button bounds");
+    let stop = browser.drawn(cx, "control-pill-stop");
+    let hide = browser.drawn(cx, "control-pill-hide");
     assert!(stop.right() <= hide.left());
     assert_eq!(hide.size.width, px(0.0), "hidden until the pointer comes");
 
@@ -75,10 +67,7 @@ fn control_pill_renders_app_icon_and_handles_stop_and_hide(cx: &mut TestAppConte
             .any(|call| matches!(call, HostCall::StopProgramControl))
     );
 
-    hover(
-        &mut VisualTestContext::from_window(browser.handle.into(), cx),
-        stop.center(),
-    );
+    hover(&mut browser.visual(cx), stop.center());
     frames(&browser, cx, 300);
     browser.click(cx, "control-pill-hide");
     assert!(
@@ -107,31 +96,20 @@ fn control_pill_is_only_an_icon_stop_and_hide_whatever_the_caller_name(cx: &mut 
         });
     });
     frames(&browser, cx, 400);
-    let wide_shell = browser
-        .bounds(cx, "control-pill-shell")
-        .expect("wide shell bounds");
+    let wide_shell = browser.drawn(cx, "control-pill-shell");
 
-    VisualTestContext::from_window(browser.handle.into(), cx)
+    browser
+        .visual(cx)
         .simulate_resize(size(px(520.0), px(600.0)));
     frames(&browser, cx, 400);
 
     assert!(browser.bounds(cx, "control-pill-label").is_none());
     assert!(browser.bounds(cx, "control-pill-caller").is_none());
-    let pill = browser
-        .bounds(cx, "control-pill")
-        .expect("control pill bounds");
-    let shell = browser
-        .bounds(cx, "control-pill-shell")
-        .expect("control pill shell bounds");
-    let icon = browser
-        .bounds(cx, "control-pill-icon")
-        .expect("control pill icon bounds");
-    let stop = browser
-        .bounds(cx, "control-pill-stop")
-        .expect("stop button bounds");
-    let hide = browser
-        .bounds(cx, "control-pill-hide")
-        .expect("hide button bounds");
+    let pill = browser.drawn(cx, "control-pill");
+    let shell = browser.drawn(cx, "control-pill-shell");
+    let icon = browser.drawn(cx, "control-pill-icon");
+    let stop = browser.drawn(cx, "control-pill-stop");
+    let hide = browser.drawn(cx, "control-pill-hide");
 
     assert_eq!(shell.size.width, wide_shell.size.width);
     assert!(shell.size.width < px(160.0), "{:?}", shell.size);
@@ -161,25 +139,20 @@ fn control_pill_disables_hide_button_while_fading_out(cx: &mut TestAppContext) {
             });
         });
     });
-    browser
-        .handle
-        .update(cx, |_, window, _| window.activate_a11y_for_tests())
-        .expect("window is open");
+    browser.update(cx, |_, window, _| window.activate_a11y_for_tests());
     frames(&browser, cx, 400);
 
-    let live_disabled = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            window
-                .a11y_tree_for_tests()
-                .expect("a11y tree")
-                .nodes
-                .iter()
-                .find(|(_, data)| data.label() == Some("Hide control pill"))
-                .map(|(_, data)| data.is_disabled())
-        })
-        .expect("window is open");
+    let live_disabled = cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        window
+            .a11y_tree_for_tests()
+            .expect("a11y tree")
+            .nodes
+            .iter()
+            .find(|(_, data)| data.label() == Some("Hide control pill"))
+            .map(|(_, data)| data.is_disabled())
+    });
     assert_eq!(live_disabled, Some(false));
 
     browser.host.stage(|staged| {
@@ -193,19 +166,17 @@ fn control_pill_disables_hide_button_while_fading_out(cx: &mut TestAppContext) {
             hidden: true,
         });
     });
-    let fading_disabled = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            window
-                .a11y_tree_for_tests()
-                .expect("a11y tree")
-                .nodes
-                .iter()
-                .find(|(_, data)| data.label() == Some("Hide control pill"))
-                .map(|(_, data)| data.is_disabled())
-        })
-        .expect("window is open");
+    let fading_disabled = cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        window
+            .a11y_tree_for_tests()
+            .expect("a11y tree")
+            .nodes
+            .iter()
+            .find(|(_, data)| data.label() == Some("Hide control pill"))
+            .map(|(_, data)| data.is_disabled())
+    });
     assert_eq!(fading_disabled, Some(true));
 }
 
@@ -258,12 +229,9 @@ fn the_hide_button_slides_out_past_stop_while_the_pointer_is_on_the_pill(cx: &mu
         });
     });
     frames(&browser, cx, 400);
-    let bounds = |cx: &mut TestAppContext, name| browser.bounds(cx, name).expect(name);
+    let bounds = |cx: &mut TestAppContext, name| browser.drawn(cx, name);
     let move_to = |cx: &mut TestAppContext, at| {
-        hover(
-            &mut VisualTestContext::from_window(browser.handle.into(), cx),
-            at,
-        );
+        hover(&mut browser.visual(cx), at);
         frames(&browser, cx, 300);
     };
     let stop = bounds(cx, "control-pill-stop");

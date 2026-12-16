@@ -4,6 +4,7 @@ use ardia_state::windows::WindowKind;
 use ardia_state::{Action, NewTab, TabId, WindowId};
 use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px};
 
+use super::support::OpenWindow;
 use crate::tests::support::Browser;
 use crate::{OpenWindowTarget, UiHost, open_browser_window};
 
@@ -250,7 +251,7 @@ fn closing_a_window_with_its_app_menu_open_drops_the_menu_focus_return(cx: &mut 
     let view = handle
         .downcast::<crate::window::browser_window::BrowserWindowView>()
         .expect("a browser window");
-    view.update(cx, |view, window, cx| {
+    view.with_view(cx, |view, window, cx| {
         view.handle(
             crate::msg::Msg::Menu(Some((
                 crate::msg::MenuTarget::App,
@@ -259,8 +260,7 @@ fn closing_a_window_with_its_app_menu_open_drops_the_menu_focus_return(cx: &mut 
             window,
             cx,
         )
-    })
-    .expect("the window is open");
+    });
     draw(handle, cx);
     let gpui_window = handle.window_id();
     assert!(

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
+use gpui::{Modifiers, TestAppContext, point};
 
 use super::support::Browser;
 
@@ -39,8 +39,8 @@ fn each_notch_of_a_horizontal_mouse_wheel_turns_one_profile_page(cx: &mut TestAp
         );
     }
     browser.redraw(cx);
-    let over = browser.bounds(cx, "sidebar").expect("the sidebar").center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let over = browser.drawn(cx, "sidebar").center();
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(over, None, Modifiers::none());
     let mut turn = |dx: f32, dy: f32, wait: Duration| {
         crate::sidebar::motion_clock::advance(wait);

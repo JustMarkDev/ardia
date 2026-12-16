@@ -3,9 +3,9 @@ use std::time::Instant;
 use ardia_state::Action;
 use ardia_state::model::TabLayout;
 use ardia_state::settings::SettingsPatch;
-use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, TestAppContext, point, px};
 
-use super::support::{Browser, SteppedClock};
+use super::support::{Browser, InWindow, SteppedClock};
 use crate::UiHost;
 use crate::content::auto_hide::{GLIDE, PEEK_DELAY, STRIP_HEIGHT, UNPEEK_DELAY, with_motion};
 
@@ -29,16 +29,13 @@ fn assert_toolbar_peek(cx: &mut TestAppContext, compact: bool) {
         )),
         None,
     );
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("hideToolbarWhileScrolling", true)
-                .set("compactToolbar", compact),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("hideToolbarWhileScrolling", true)
+            .set("compactToolbar", compact),
     );
-    let full = browser.bounds(cx, "toolbar").expect("the full toolbar");
+    let full = browser.drawn(cx, "toolbar");
     browser.host.scroll_toolbar_down(&tab);
     browser.redraw(cx);
     with_motion(&browser.window, |motion| {
@@ -47,7 +44,7 @@ fn assert_toolbar_peek(cx: &mut TestAppContext, compact: bool) {
     });
     browser.redraw(cx);
 
-    let page = browser.bounds(cx, "page").expect("the page");
+    let page = browser.drawn(cx, "page");
     assert_eq!(page.top(), full.top() + px(STRIP_HEIGHT));
     assert!(browser.bounds(cx, "toolbar").is_none());
     let overlap = point(full.center().x, (page.top() + full.bottom()) / 2.0);
@@ -56,7 +53,7 @@ fn assert_toolbar_peek(cx: &mut TestAppContext, compact: bool) {
             .is_some()
     );
 
-    VisualTestContext::from_window(browser.handle.into(), cx).simulate_mouse_move(
+    browser.visual(cx).simulate_mouse_move(
         point(full.center().x, full.top() + px(5.0)),
         None,
         Modifiers::none(),
@@ -69,7 +66,7 @@ fn assert_toolbar_peek(cx: &mut TestAppContext, compact: bool) {
     assert_eq!(browser.bounds(cx, "toolbar"), Some(full));
     assert_eq!(browser.bounds(cx, "page"), Some(page));
 
-    cx.update_window(browser.handle.into(), |_, window, _| {
+    cx.in_window(browser.handle.into(), |_, window, _| {
         let scene = window.rendered_scene().flatten_groups();
         let native = scene
             .attached_native_views()
@@ -88,8 +85,7 @@ fn assert_toolbar_peek(cx: &mut TestAppContext, compact: bool) {
             }),
             "the toolbar should paint an opaque background over the page at {at:?}"
         );
-    })
-    .expect("the window is open");
+    });
     assert!(
         cx.hit_test_native_view(browser.handle.into(), overlap)
             .is_none()
@@ -99,7 +95,7 @@ fn assert_toolbar_peek(cx: &mut TestAppContext, compact: bool) {
             .is_some()
     );
 
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(overlap, None, Modifiers::none());
     assert!(with_motion(&browser.window, |motion| motion
         .leave_at
@@ -121,21 +117,13 @@ fn assert_toolbar_peek(cx: &mut TestAppContext, compact: bool) {
 #[gpui::test]
 fn the_toolbar_can_shrink_above_a_bookmarks_bar(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("hideToolbarWhileScrolling", true)
-                .set("bookmarksBar", "always"),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("hideToolbarWhileScrolling", true)
+            .set("bookmarksBar", "always"),
     );
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("the window")
-        .profile_id
-        .clone();
+    let profile = browser.profile();
     crate::pages::bookmarks::edits::add_url_to_bar(
         browser.host.store(),
         &profile,
@@ -144,10 +132,8 @@ fn the_toolbar_can_shrink_above_a_bookmarks_bar(cx: &mut TestAppContext) {
     )
     .expect("a bookmark");
     browser.redraw(cx);
-    let toolbar = browser.bounds(cx, "toolbar").expect("the full toolbar");
-    let bookmarks = browser
-        .bounds(cx, "bookmarks-bar")
-        .expect("the bookmarks bar");
+    let toolbar = browser.drawn(cx, "toolbar");
+    let bookmarks = browser.drawn(cx, "bookmarks-bar");
     browser.host.scroll_toolbar_down(&browser.active());
     browser.redraw(cx);
     with_motion(&browser.window, |motion| {
@@ -156,14 +142,10 @@ fn the_toolbar_can_shrink_above_a_bookmarks_bar(cx: &mut TestAppContext) {
     browser.redraw(cx);
 
     assert!(browser.bounds(cx, "toolbar").is_none());
-    let collapsed = browser
-        .bounds(cx, "toolbar-collapsed")
-        .expect("the collapsed toolbar");
+    let collapsed = browser.drawn(cx, "toolbar-collapsed");
     assert_eq!(collapsed.size.height, px(STRIP_HEIGHT));
     assert_eq!(collapsed.top(), toolbar.top());
-    let shrunk_bookmarks = browser
-        .bounds(cx, "bookmarks-bar")
-        .expect("the bookmarks bar");
+    let shrunk_bookmarks = browser.drawn(cx, "bookmarks-bar");
     assert_eq!(shrunk_bookmarks.top(), collapsed.bottom());
     assert_eq!(shrunk_bookmarks.size, bookmarks.size);
 }
@@ -172,14 +154,11 @@ fn the_toolbar_can_shrink_above_a_bookmarks_bar(cx: &mut TestAppContext) {
 fn scrolling_down_glides_the_toolbar_shut_on_its_own_frames(cx: &mut TestAppContext) {
     let _stepped = SteppedClock::start();
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("hideToolbarWhileScrolling", true),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("hideToolbarWhileScrolling", true),
     );
-    let full = browser.bounds(cx, "toolbar").expect("the full toolbar");
+    let full = browser.drawn(cx, "toolbar");
     let tab = browser.active();
     for _ in 0..2 {
         browser.host.scroll_toolbar_down(&tab);
@@ -187,16 +166,14 @@ fn scrolling_down_glides_the_toolbar_shut_on_its_own_frames(cx: &mut TestAppCont
         let mut frames = 0;
         for _ in 0..30 {
             crate::sidebar::motion_clock::advance(GLIDE / 8);
-            frames += cx
-                .update_window(browser.handle.into(), |_, window, cx| {
-                    window.simulate_next_frame(cx)
-                })
-                .expect("the window is open");
+            frames += cx.in_window(browser.handle.into(), |_, window, cx| {
+                window.simulate_next_frame(cx)
+            });
             cx.run_until_parked();
         }
         assert!(frames > 0, "the collapse asks for its own frames");
         assert_settled(&browser, cx);
-        let page = browser.bounds(cx, "page").expect("the page");
+        let page = browser.drawn(cx, "page");
         assert_eq!(page.top(), full.top() + px(STRIP_HEIGHT));
         assert!(browser.bounds(cx, "toolbar").is_none());
 
@@ -204,10 +181,9 @@ fn scrolling_down_glides_the_toolbar_shut_on_its_own_frames(cx: &mut TestAppCont
         cx.run_until_parked();
         for _ in 0..30 {
             crate::sidebar::motion_clock::advance(GLIDE / 8);
-            cx.update_window(browser.handle.into(), |_, window, cx| {
+            cx.in_window(browser.handle.into(), |_, window, cx| {
                 window.simulate_next_frame(cx)
-            })
-            .expect("the window is open");
+            });
             cx.run_until_parked();
         }
         assert_eq!(browser.bounds(cx, "toolbar"), Some(full));
@@ -217,17 +193,13 @@ fn scrolling_down_glides_the_toolbar_shut_on_its_own_frames(cx: &mut TestAppCont
 
 fn assert_settled(browser: &Browser, cx: &mut TestAppContext) {
     crate::sidebar::motion_clock::advance(GLIDE);
-    let frames = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
-            window.simulate_next_frame(cx)
-        })
-        .expect("the window is open");
+    let frames = cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.simulate_next_frame(cx)
+    });
     cx.run_until_parked();
-    let after = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
-            window.simulate_next_frame(cx)
-        })
-        .expect("the window is open");
+    let after = cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.simulate_next_frame(cx)
+    });
     assert_eq!(
         (frames, after),
         (0, 0),
@@ -246,14 +218,8 @@ struct PageFrame {
 }
 
 fn page_frame(browser: &Browser, cx: &mut TestAppContext) -> PageFrame {
-    let held = f32::from(
-        browser
-            .bounds(cx, "page-held")
-            .expect("the held page")
-            .size
-            .height,
-    );
-    cx.update_window(browser.handle.into(), |_, window, _| {
+    let held = f32::from(browser.drawn(cx, "page-held").size.height);
+    cx.in_window(browser.handle.into(), |_, window, _| {
         let scale = window.scale_factor();
         let scene = window.rendered_scene().flatten_groups();
         let native = scene
@@ -270,17 +236,15 @@ fn page_frame(browser: &Browser, cx: &mut TestAppContext) -> PageFrame {
             round_visible_clip: native.round_visible_clip,
         }
     })
-    .expect("the window is open")
 }
 
 fn glide_frames(browser: &Browser, cx: &mut TestAppContext) -> Vec<PageFrame> {
     let mut frames = vec![page_frame(browser, cx)];
     for _ in 0..40 {
         crate::sidebar::motion_clock::advance(GLIDE / 32);
-        cx.update_window(browser.handle.into(), |_, window, cx| {
+        cx.in_window(browser.handle.into(), |_, window, cx| {
             window.simulate_next_frame(cx)
-        })
-        .expect("the window is open");
+        });
         cx.run_until_parked();
         frames.push(page_frame(browser, cx));
     }
@@ -309,14 +273,11 @@ fn the_page_keeps_one_size_while_the_toolbar_glides(cx: &mut TestAppContext) {
         )),
         None,
     );
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("hideToolbarWhileScrolling", true),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("hideToolbarWhileScrolling", true),
     );
-    let full = browser.bounds(cx, "toolbar").expect("the full toolbar");
+    let full = browser.drawn(cx, "toolbar");
     let shown = page_frame(&browser, cx);
     let card_bottom = shown.shown_bottom;
     let travel = f32::from(full.size.height) - STRIP_HEIGHT;
@@ -418,16 +379,13 @@ fn the_floating_command_bar_leaves_a_scroll_compacted_toolbar_and_page_still(
                         layout,
                     },
                 );
-                browser.act(
+                browser.patch(
                     cx,
-                    Action::UpdateSettings {
-                        patch: patch
-                            .set("hideToolbarWhileScrolling", true)
-                            .set("compactToolbar", compact),
-                        from_sync: false,
-                    },
+                    patch
+                        .set("hideToolbarWhileScrolling", true)
+                        .set("compactToolbar", compact),
                 );
-                let full = browser.bounds(cx, "toolbar").expect("the full toolbar");
+                let full = browser.drawn(cx, "toolbar");
                 browser.host.scroll_toolbar_down(&tab);
                 browser.redraw(cx);
                 with_motion(&browser.window, |motion| {
@@ -435,7 +393,7 @@ fn the_floating_command_bar_leaves_a_scroll_compacted_toolbar_and_page_still(
                     motion.start = None;
                 });
                 browser.redraw(cx);
-                let page = browser.bounds(cx, "page").expect("the page");
+                let page = browser.drawn(cx, "page");
                 assert_eq!(page.top(), full.top() + px(STRIP_HEIGHT), "{case}");
 
                 browser.keys(cx, keys);

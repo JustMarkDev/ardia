@@ -1,5 +1,5 @@
 use ardia_state::{Action, GroupId, TabId};
-use gpui::{Bounds, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px};
+use gpui::{Bounds, Modifiers, MouseButton, Pixels, TestAppContext, point, px};
 
 use super::support::{Browser, tab_row};
 use crate::host::NativeMenuItem;
@@ -43,7 +43,7 @@ fn header_over(browser: &Browser, cx: &mut TestAppContext, first: &TabId) -> Bou
 
 fn right_click_rename(browser: &Browser, cx: &mut TestAppContext, header: Bounds<Pixels>) {
     browser.host.set_menu_pick(Some(Some("rename".into())));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(header.center(), MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(header.center(), MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
@@ -174,7 +174,7 @@ fn the_in_app_group_menu_renames_a_two_tab_group(cx: &mut TestAppContext) {
     browser.settle_rows(cx);
     let trip = group(&browser, cx, &[&a, &b], "Trip", false);
     let header = header_over(&browser, cx, &a);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(header.center(), MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(header.center(), MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
@@ -190,16 +190,10 @@ fn new_group_from_the_selection_menu_opens_its_rename(cx: &mut TestAppContext) {
     let a = browser.new_tab(cx, "https://a.example/");
     let b = browser.new_tab(cx, "https://b.example/");
     browser.settle_rows(cx);
-    browser.act(
-        cx,
-        Action::SelectTabs {
-            window: browser.window.clone(),
-            tabs: vec![a.clone(), b.clone()],
-        },
-    );
+    browser.select_tabs(cx, vec![a.clone(), b.clone()]);
     browser.redraw(cx);
     let row = tab_row(&browser, cx, &b);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
@@ -224,7 +218,7 @@ fn new_group_from_a_tab_menu_groups_that_tab_and_opens_its_rename(cx: &mut TestA
     browser.settle_rows(cx);
     assert_eq!(browser.active(), b);
     let row = tab_row(&browser, cx, &a);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
@@ -261,17 +255,11 @@ fn new_group_from_a_menu_whose_tab_closed_groups_nothing(cx: &mut TestAppContext
     let groups = browser.state().groups.len();
     browser.host.hold_menus();
     let row = tab_row(&browser, cx, &a);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![a.clone()],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![a.clone()]);
     assert!(browser.host.resolve_menu(Some("newGroup".into())));
     cx.run_until_parked();
     browser.redraw(cx);
@@ -299,24 +287,18 @@ fn the_in_app_menu_renames_a_pinned_group_in_a_peeking_auto_hidden_sidebar(
     browser.settle_rows(cx);
     let trip = group(&browser, cx, &[&a, &b], "Trip", true);
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::EdgeHover(false), window, cx);
-            view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
-            view.peek.snap(1.0);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::EdgeHover(false), window, cx);
+        view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
+        view.peek.snap(1.0);
+    });
     browser.redraw(cx);
     assert!(!browser.state().sidebar_shown(browser.window.as_str()));
     assert!(super::support::peeking(&browser));
     let header = header_over(&browser, cx, &a);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(header.center(), MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(header.center(), MouseButton::Right, Modifiers::none());
     visual.run_until_parked();

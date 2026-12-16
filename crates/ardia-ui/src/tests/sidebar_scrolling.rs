@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use ardia_state::{Action, TabId};
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, TestAppContext, point, px};
 
 use super::support::{Browser, leak};
 use crate::sidebar::scroll_edge;
@@ -12,29 +12,19 @@ fn an_overflowing_tab_list_scrolls_by_wheel_and_draws_no_scroll_bar(cx: &mut Tes
     let tabs: Vec<TabId> = (0..40)
         .map(|i| browser.new_tab(cx, &format!("https://long{i}.test/page")))
         .collect();
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[0].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[0]);
     browser.redraw(cx);
     browser.settle_rows(cx);
     browser.redraw(cx);
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("the window")
-        .profile_id
-        .clone();
+    let profile = browser.profile();
     let key = format!("{}:{profile}", browser.window.as_str());
     let handle = scroll_edge::handle(&key);
     assert!(
         f32::from(handle.max_offset().y) > 0.0,
         "forty tabs overflow the sidebar"
     );
-    let list = browser.bounds(cx, "sidebar-list").expect("the list");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let list = browser.drawn(cx, "sidebar-list");
+    let mut visual = browser.visual(cx);
     visual.simulate_event(gpui::ScrollEvent {
         position: list.center(),
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-120.))),
@@ -87,12 +77,7 @@ fn a_folder_panel_follows_the_live_window_and_scrolls_its_members_by_wheel(
     for i in 0..40 {
         browser.new_tab(cx, &format!("https://behind{i}.test/"));
     }
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: active.clone(),
-        },
-    );
+    browser.activate_tab(cx, &active);
     cx.simulate_window_resize(browser.handle.into(), gpui::size(px(1000.0), px(600.0)));
     cx.run_until_parked();
     folders::toggle_folder_panel(
@@ -101,26 +86,16 @@ fn a_folder_panel_follows_the_live_window_and_scrolls_its_members_by_wheel(
         Some(active.clone()),
     );
     browser.redraw(cx);
-    let before = browser
-        .bounds(cx, "folder-panel-members")
-        .expect("the folder list");
+    let before = browser.drawn(cx, "folder-panel-members");
     let handle = scroll_edge::handle(&folders::panel_scroll_key(&browser.window));
     let room_before = f32::from(handle.max_offset().y);
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("the window")
-        .profile_id
-        .clone();
+    let profile = browser.profile();
     let sidebar = scroll_edge::handle(&format!("{}:{profile}", browser.window.as_str()));
-    browser
-        .handle
-        .update(cx, |_, window, _| {
-            window.resize(gpui::size(px(1000.0), px(460.0)));
-            assert_eq!(window.bounds().size.height, px(460.0));
-            assert_eq!(window.viewport_size().height, px(600.0));
-        })
-        .expect("the native frame changed before the drawable viewport");
+    browser.update(cx, |_, window, _| {
+        window.resize(gpui::size(px(1000.0), px(460.0)));
+        assert_eq!(window.bounds().size.height, px(460.0));
+        assert_eq!(window.viewport_size().height, px(600.0));
+    });
     browser.redraw(cx);
     assert_eq!(
         browser.view(cx, |view| view.layout.expect("the saved layout").height),
@@ -142,9 +117,7 @@ fn a_folder_panel_follows_the_live_window_and_scrolls_its_members_by_wheel(
                 "a reopened folder panel starts at the top"
             );
         }
-        let list = browser
-            .bounds(cx, "folder-panel-members")
-            .expect("the resized folder list");
+        let list = browser.drawn(cx, "folder-panel-members");
         assert!(
             f32::from(list.bottom()) <= 460.0 - folders::PANEL_GAP,
             "the folder list stays inside the live window (reopened={reopened}): {list:?}"
@@ -152,7 +125,7 @@ fn a_folder_panel_follows_the_live_window_and_scrolls_its_members_by_wheel(
         assert!(list.size.height < before.size.height);
         assert!(f32::from(handle.max_offset().y) > room_before);
         if !reopened {
-            let hidden = browser.bounds(cx, last_member).expect("the last member");
+            let hidden = browser.drawn(cx, last_member);
             assert!(
                 hidden.top() >= list.bottom(),
                 "the last member starts below the shortened list: {hidden:?} {list:?}"
@@ -162,7 +135,7 @@ fn a_folder_panel_follows_the_live_window_and_scrolls_its_members_by_wheel(
                 "the sidebar's tab list behind the panel overflows"
             );
             let sidebar_before = sidebar.offset().y;
-            let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+            let mut visual = browser.visual(cx);
             visual.simulate_mouse_move(list.center(), None, Modifiers::none());
             visual.run_until_parked();
             visual.simulate_event(gpui::ScrollEvent {
@@ -172,7 +145,7 @@ fn a_folder_panel_follows_the_live_window_and_scrolls_its_members_by_wheel(
             });
             visual.run_until_parked();
             browser.redraw(cx);
-            let shown = browser.bounds(cx, last_member).expect("the last member");
+            let shown = browser.drawn(cx, last_member);
             assert!(
                 shown.top() >= list.top() - px(0.5) && shown.bottom() <= list.bottom() + px(0.5),
                 "the wheel scrolls the panel to its last member: {shown:?} in {list:?}"
@@ -185,16 +158,11 @@ fn a_folder_panel_follows_the_live_window_and_scrolls_its_members_by_wheel(
             );
         }
     }
-    browser
-        .handle
-        .update(cx, |_, window, _| {
-            window.resize(gpui::size(px(1000.0), px(600.0)));
-        })
-        .expect("the native window expands again");
+    browser.update(cx, |_, window, _| {
+        window.resize(gpui::size(px(1000.0), px(600.0)));
+    });
     browser.redraw(cx);
-    let expanded = browser
-        .bounds(cx, "folder-panel-members")
-        .expect("the expanded folder list");
+    let expanded = browser.drawn(cx, "folder-panel-members");
     assert!((f32::from(expanded.size.height - before.size.height)).abs() < 0.5);
     folders::close_folder_panel();
 }
@@ -210,12 +178,9 @@ fn open_collapsed_group_panel(
 
     let browser = Browser::open(cx);
     if (scale - 1.0).abs() > f64::EPSILON {
-        browser.act(
+        browser.patch(
             cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new().set("interfaceScale", serde_json::json!(scale)),
-                from_sync: false,
-            },
+            SettingsPatch::new().set("interfaceScale", serde_json::json!(scale)),
         );
     }
     if let Some((w, h)) = window_size {
@@ -240,24 +205,22 @@ fn open_collapsed_group_panel(
         .cloned()
         .expect("a group");
     let other = browser.new_tab(cx, "https://outside.test/");
-    browser.act(cx, Action::ActivateTab { tab: other });
-    browser.act(
+    browser.activate_tab(cx, &other);
+    browser.update_group(
         cx,
-        Action::UpdateGroup {
-            group: group.clone(),
-            patch: GroupPatch {
-                collapsed: Some(true),
-                ..GroupPatch::default()
-            },
+        &group,
+        GroupPatch {
+            collapsed: Some(true),
+            ..GroupPatch::default()
         },
     );
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     std::thread::sleep(Duration::from_millis(
         crate::sidebar::list_motion::SLIDE_MS + 60,
     ));
     visual.update(|window, _| window.refresh());
     visual.run_until_parked();
-    let header = browser.bounds(cx, "group-header").expect("the header");
+    let header = browser.drawn(cx, "group-header");
     visual.simulate_mouse_move(header.center(), None, Modifiers::none());
     visual.executor().advance_clock(Duration::from_millis(
         ardia_theme::motion::HOVER_CARD_DELAY_MS + 100,
@@ -288,7 +251,7 @@ fn group_panel_at_150_percent_scale_in_400pt_window_reaches_the_last_row(cx: &mu
 
     let _reset = ScaleReset;
     let (browser, _, ordered) = open_collapsed_group_panel(cx, 7, 1.5, Some((1000.0, 400.0)));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let panel = visual
         .debug_bounds("group-panel")
         .expect("the scaled group panel");
@@ -318,12 +281,9 @@ fn group_panel_at_150_percent_scale_in_400pt_window_reaches_the_last_row(cx: &mu
     let last = visual
         .debug_bounds(last_selector)
         .expect("the last row has layout bounds");
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("interfaceScale", serde_json::json!(1.0)),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("interfaceScale", serde_json::json!(1.0)),
     );
     assert!(
         f32::from(last.top()) >= f32::from(list.top()) - 0.5
@@ -342,22 +302,11 @@ fn scrolling_down_and_back_leaves_new_tab_in_a_list_that_barely_overflows(cx: &m
 
     let browser = Browser::open(cx);
     let tile = browser.new_tab(cx, "https://tile.test/");
-    browser.act(
-        cx,
-        Action::PinTabs {
-            tabs: vec![tile],
-            pin: Some(TabPin::Tile { folder: None }),
-        },
-    );
+    browser.pin_tabs(cx, vec![tile], Some(TabPin::Tile { folder: None }));
     for i in 0..8 {
         browser.new_tab(cx, &format!("https://barely{i}.test/"));
     }
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("the window")
-        .profile_id
-        .clone();
+    let profile = browser.profile();
     let handle = scroll_edge::handle(&format!("{}:{profile}", browser.window.as_str()));
     let resize = |cx: &mut TestAppContext, height: f32| {
         cx.simulate_window_resize(browser.handle.into(), gpui::size(px(1000.0), px(height)));
@@ -368,7 +317,7 @@ fn scrolling_down_and_back_leaves_new_tab_in_a_list_that_barely_overflows(cx: &m
     };
     let height = 900.0;
     resize(cx, height);
-    let list = browser.bounds(cx, "sidebar-list").expect("the list");
+    let list = browser.drawn(cx, "sidebar-list");
     let rows = handle.bounds_for_item(0).expect("the rows");
     let spare = f32::from(list.bottom() - rows.bottom());
     resize(cx, height - spare + 18.0);
@@ -377,9 +326,9 @@ fn scrolling_down_and_back_leaves_new_tab_in_a_list_that_barely_overflows(cx: &m
         overflow > 0.0 && overflow <= 12.0,
         "the list barely overflows, by {overflow}"
     );
-    let undocked = browser.bounds(cx, "sidebar-list").expect("the list");
+    let undocked = browser.drawn(cx, "sidebar-list");
     for delta in [-50.0, 50.0] {
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_event(gpui::ScrollEvent {
             position: undocked.center(),
             delta: gpui::ScrollDelta::Pixels(point(px(0.), px(delta))),
@@ -389,6 +338,6 @@ fn scrolling_down_and_back_leaves_new_tab_in_a_list_that_barely_overflows(cx: &m
         browser.redraw(cx);
         browser.redraw(cx);
     }
-    let after = browser.bounds(cx, "sidebar-list").expect("the list");
+    let after = browser.drawn(cx, "sidebar-list");
     assert_eq!(after.size.height, undocked.size.height, "New Tab docked");
 }

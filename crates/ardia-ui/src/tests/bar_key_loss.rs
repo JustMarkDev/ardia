@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use ardia_state::windows::WindowKind;
 use gpui::Focusable;
-use gpui::{TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{TestAppContext, WindowHandle};
 
-use super::support::{Browser, bar_open};
+use super::support::{Browser, OpenWindow, bar_open};
 use crate::omnibox::key_loss::BarKeyLoss;
 use crate::window::browser_window::BrowserWindowView;
 use crate::{OpenWindowTarget, UiHost, open_browser_window};
@@ -15,11 +15,9 @@ fn held(cx: &mut TestAppContext) -> Vec<ardia_state::WindowId> {
 }
 
 fn field_focused(handle: WindowHandle<BrowserWindowView>, cx: &mut TestAppContext) -> bool {
-    handle
-        .update(cx, |view, window, cx| {
-            view.panel.input.focus_handle(cx).is_focused(window)
-        })
-        .expect("open")
+    handle.with_view(cx, |view, window, cx| {
+        view.panel.input.focus_handle(cx).is_focused(window)
+    })
 }
 
 fn second_window(browser: &Browser, cx: &mut TestAppContext) -> WindowHandle<BrowserWindowView> {
@@ -53,7 +51,7 @@ fn another_app_taking_key_keeps_the_bar_and_coming_back_gives_its_field_focus(
     let browser = Browser::open(cx);
     browser.keys(cx, "cmd-l");
     assert!(bar_open(&browser, cx));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.deactivate_window();
     cx.run_until_parked();
     assert!(
@@ -61,10 +59,7 @@ fn another_app_taking_key_keeps_the_bar_and_coming_back_gives_its_field_focus(
         "Raycast taking the keyboard keeps the bar"
     );
     assert_eq!(held(cx), vec![browser.window.clone()]);
-    browser
-        .handle
-        .update(cx, |_, window, _| window.activate_window())
-        .expect("open");
+    browser.update(cx, |_, window, _| window.activate_window());
     cx.run_until_parked();
     assert!(bar_open(&browser, cx));
     assert!(
@@ -78,14 +73,12 @@ fn another_app_taking_key_keeps_the_bar_and_coming_back_gives_its_field_focus(
 fn coming_back_through_another_ardia_window_closes_the_held_bar(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.keys(cx, "cmd-l");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.deactivate_window();
     cx.run_until_parked();
     assert_eq!(held(cx), vec![browser.window.clone()]);
     let other = second_window(&browser, cx);
-    other
-        .update(cx, |_, window, _| window.activate_window())
-        .expect("open");
+    other.with_view(cx, |_, window, _| window.activate_window());
     cx.run_until_parked();
     assert!(
         !bar_open(&browser, cx),

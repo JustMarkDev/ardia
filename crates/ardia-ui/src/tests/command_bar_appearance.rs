@@ -1,8 +1,8 @@
 use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
-use gpui::{Hsla, TestAppContext, VisualTestContext, WindowAppearance};
+use gpui::{Hsla, TestAppContext, WindowAppearance};
 
-use super::support::Browser;
+use super::support::{Browser, OpenWindow};
 use crate::UiHost as _;
 use crate::mock::MockUiHost;
 
@@ -14,18 +14,15 @@ fn follow_system_appearance(host: &MockUiHost) {
 }
 
 fn bar_text_against_theme(browser: &Browser, cx: &mut TestAppContext) -> (bool, Hsla, Hsla) {
-    browser
-        .handle
-        .read_with(cx, |view, app| {
-            assert!(view.panel.is_open(), "the command bar is open");
-            let wanted = crate::omnibox::view::field_style(&view.look, view.panel.variant);
-            (
-                view.look.dark,
-                view.panel.input.read(app).style().text,
-                wanted.text,
-            )
-        })
-        .expect("the window is open")
+    browser.handle.read_view(cx, |view, app| {
+        assert!(view.panel.is_open(), "the command bar is open");
+        let wanted = crate::omnibox::view::field_style(&view.look, view.panel.variant);
+        (
+            view.look.dark,
+            view.panel.input.read(app).style().text,
+            wanted.text,
+        )
+    })
 }
 
 #[gpui::test]
@@ -42,7 +39,7 @@ fn the_command_bar_text_follows_a_dark_appearance_reported_after_it_opened(
     );
     let light_text = typed;
 
-    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let visual = browser.visual(cx);
     visual.simulate_appearance_change(WindowAppearance::Dark);
     visual.run_until_parked();
     browser.typed(cx, "dark query");

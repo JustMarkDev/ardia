@@ -10,7 +10,8 @@ use gpui::{
     TestAppContext, VisualTestContext, Window, div, prelude::*, px,
 };
 
-use super::support::{Browser, SteppedClock};
+use super::support::settings_window;
+use super::support::{AnyWindow, Browser, InWindow, OpenWindow, SteppedClock};
 use crate::host::UiHost;
 use crate::keybindings::{command_bindings, fixed_bindings};
 use crate::look::{Look, Palette};
@@ -18,11 +19,11 @@ use crate::primitives::controls::{
     Checkbox, IconButton, PillButton, PopUp, PushButton, StepperButton, TextButton, Toggle,
 };
 use crate::primitives::icons::Icon;
+use crate::settings::SettingsDestination;
 use crate::settings::rows::Pane;
 use crate::settings::subpages::Detail;
-use crate::settings::{SettingsDestination, SettingsWindowView};
 use crate::sidebar::dock_drag;
-use crate::{BrowserWindowView, OpenWindowTarget, open_browser_window, open_settings_window};
+use crate::{BrowserWindowView, OpenWindowTarget, open_browser_window};
 
 fn dark_palette() -> Palette {
     let state = ardia_state::BrowserState::from_session(
@@ -373,9 +374,7 @@ fn incognito_profile_indicator_does_not_leak_right_click_to_sidebar_header(
     visual.simulate_mouse_up(bounds.center(), MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
 
-    let menu_open = handle
-        .read_with(cx, |view, _| view.ui.menu.is_some())
-        .expect("open");
+    let menu_open = handle.read_view(cx, |view, _| view.ui.menu.is_some());
     assert!(
         !menu_open,
         "non-interactive incognito indicator must not leak right-click to sidebar-header"
@@ -388,20 +387,14 @@ fn settings_escape_from_focused_input_closes_dropdown_before_sheet_and_search(
 ) {
     let browser = Browser::open(cx);
     let shared: Arc<dyn UiHost> = browser.host;
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings opens")
-        .downcast::<SettingsWindowView>()
-        .expect("settings view");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
 
-    handle
-        .update(cx, |view, window, cx| {
-            view.open_clean_up_sheet(window, cx);
-            view.menu = Some("cleanUpUnit".into());
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        view.open_clean_up_sheet(window, cx);
+        view.menu = Some("cleanUpUnit".into());
+        cx.notify();
+    });
     cx.run_until_parked();
 
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
@@ -409,9 +402,8 @@ fn settings_escape_from_focused_input_closes_dropdown_before_sheet_and_search(
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
 
-    let (menu_after_first, sheet_after_first) = handle
-        .read_with(cx, |view, _| (view.menu.clone(), view.clean_up_sheet))
-        .expect("open");
+    let (menu_after_first, sheet_after_first) =
+        handle.read_view(cx, |view, _| (view.menu.clone(), view.clean_up_sheet));
     assert_eq!(
         menu_after_first, None,
         "first Escape with sheet_amount focused closes open dropdown menu first"
@@ -423,28 +415,23 @@ fn settings_escape_from_focused_input_closes_dropdown_before_sheet_and_search(
 
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    let sheet_after_second = handle
-        .read_with(cx, |view, _| view.clean_up_sheet)
-        .expect("open");
+    let sheet_after_second = handle.read_view(cx, |view, _| view.clean_up_sheet);
     assert_eq!(sheet_after_second, None, "second Escape closes sheet");
 
-    handle
-        .update(cx, |view, window, cx| {
-            view.search
-                .update(cx, |input, cx| input.set_text("zoom", false, cx));
-            view.query = "zoom".into();
-            view.scale_menu = true;
-            crate::primitives::text_input::focus_input(&view.search, window, cx);
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        view.search
+            .update(cx, |input, cx| input.set_text("zoom", false, cx));
+        view.query = "zoom".into();
+        view.scale_menu = true;
+        crate::primitives::text_input::focus_input(&view.search, window, cx);
+        cx.notify();
+    });
     cx.run_until_parked();
 
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    let (scale_after_first, query_after_first) = handle
-        .read_with(cx, |view, _| (view.scale_menu, view.query.clone()))
-        .expect("open");
+    let (scale_after_first, query_after_first) =
+        handle.read_view(cx, |view, _| (view.scale_menu, view.query.clone()));
     assert!(
         !scale_after_first,
         "first Escape with search focused dismisses open interface size menu"
@@ -456,40 +443,30 @@ fn settings_escape_from_focused_input_closes_dropdown_before_sheet_and_search(
 
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    let query_after_second = handle
-        .read_with(cx, |view, _| view.query.clone())
-        .expect("open");
+    let query_after_second = handle.read_view(cx, |view, _| view.query.clone());
     assert!(
         query_after_second.is_empty(),
         "second Escape clears focused search input"
     );
 
-    handle
-        .update(cx, |view, window, cx| {
-            crate::settings::automations::run(view, "automations:addRule", window, cx);
-            crate::settings::automations::run(view, "automations:ruleKind:site", window, cx);
-            crate::primitives::text_input::focus_input(
-                &view.automations.fields.rule_text,
-                window,
-                cx,
-            );
-            view.menu = Some("auto:ruleKind".into());
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        crate::settings::automations::run(view, "automations:addRule", window, cx);
+        crate::settings::automations::run(view, "automations:ruleKind:site", window, cx);
+        crate::primitives::text_input::focus_input(&view.automations.fields.rule_text, window, cx);
+        view.menu = Some("auto:ruleKind".into());
+        cx.notify();
+    });
     cx.run_until_parked();
     visual.refresh().unwrap();
 
-    let rule_input_focused = handle
-        .update(cx, |view, window, cx| {
-            view.automations
-                .fields
-                .rule_text
-                .read(cx)
-                .focus_handle(cx)
-                .is_focused(window)
-        })
-        .expect("open");
+    let rule_input_focused = handle.with_view(cx, |view, window, cx| {
+        view.automations
+            .fields
+            .rule_text
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+    });
     assert!(
         rule_input_focused,
         "Add Rule condition input must be focused before sending Escape"
@@ -497,11 +474,9 @@ fn settings_escape_from_focused_input_closes_dropdown_before_sheet_and_search(
 
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    let (rule_menu_after_first, rule_sheet_after_first) = handle
-        .read_with(cx, |view, _| {
-            (view.menu.clone(), view.automations.has_sheet())
-        })
-        .expect("open");
+    let (rule_menu_after_first, rule_sheet_after_first) = handle.read_view(cx, |view, _| {
+        (view.menu.clone(), view.automations.has_sheet())
+    });
     assert_eq!(
         rule_menu_after_first, None,
         "first Escape with Add Rule input focused closes open dropdown menu first"
@@ -513,32 +488,26 @@ fn settings_escape_from_focused_input_closes_dropdown_before_sheet_and_search(
 
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    let rule_sheet_after_second = handle
-        .read_with(cx, |view, _| view.automations.has_sheet())
-        .expect("open");
+    let rule_sheet_after_second = handle.read_view(cx, |view, _| view.automations.has_sheet());
     assert!(
         !rule_sheet_after_second,
         "second Escape closes Add Rule sheet"
     );
 
-    handle
-        .update(cx, |view, window, cx| {
-            crate::settings::subpages::run(view, "settings:sub:card:new", window, cx);
-            view.menu = Some("cardMonth".into());
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        crate::settings::subpages::run(view, "settings:sub:card:new", window, cx);
+        view.menu = Some("cardMonth".into());
+        cx.notify();
+    });
     cx.run_until_parked();
     visual.refresh().unwrap();
 
-    let card_input_focused = handle
-        .update(cx, |view, window, cx| {
-            view.sub
-                .fields
-                .first()
-                .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
-        })
-        .expect("open");
+    let card_input_focused = handle.with_view(cx, |view, window, cx| {
+        view.sub
+            .fields
+            .first()
+            .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
+    });
     assert!(
         card_input_focused,
         "Add Card field must be focused before sending Escape"
@@ -546,9 +515,8 @@ fn settings_escape_from_focused_input_closes_dropdown_before_sheet_and_search(
 
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    let (card_menu_after_first, card_sheet_after_first) = handle
-        .read_with(cx, |view, _| (view.menu.clone(), view.sub.sheet_open()))
-        .expect("open");
+    let (card_menu_after_first, card_sheet_after_first) =
+        handle.read_view(cx, |view, _| (view.menu.clone(), view.sub.sheet_open()));
     assert_eq!(
         card_menu_after_first, None,
         "first Escape with Add Card input focused closes open Month dropdown first"
@@ -560,29 +528,24 @@ fn settings_escape_from_focused_input_closes_dropdown_before_sheet_and_search(
 
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    let card_sheet_after_second = handle
-        .read_with(cx, |view, _| view.sub.sheet_open())
-        .expect("open");
+    let card_sheet_after_second = handle.read_view(cx, |view, _| view.sub.sheet_open());
     assert!(
         !card_sheet_after_second,
         "second Escape closes Add Card sheet"
     );
 
-    handle
-        .update(cx, |view, window, cx| {
-            view.open_clean_up_sheet(window, cx);
-            view.scale_menu = true;
-            cx.notify();
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        view.open_clean_up_sheet(window, cx);
+        view.scale_menu = true;
+        cx.notify();
+    });
     cx.run_until_parked();
     visual.refresh().unwrap();
 
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    let (scale_after_sheet_esc, sheet_after_scale_esc) = handle
-        .read_with(cx, |view, _| (view.scale_menu, view.clean_up_sheet))
-        .expect("open");
+    let (scale_after_sheet_esc, sheet_after_scale_esc) =
+        handle.read_view(cx, |view, _| (view.scale_menu, view.clean_up_sheet));
     assert!(
         !scale_after_sheet_esc,
         "first Escape closes open interface-size menu before closing sheet"
@@ -597,11 +560,7 @@ fn settings_escape_from_focused_input_closes_dropdown_before_sheet_and_search(
 fn settings_sections_arrive_and_default_keybindings_build_cleanly(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let shared: Arc<dyn UiHost> = browser.host;
-    let handle = cx
-        .update(|cx| open_settings_window(Arc::clone(&shared), cx))
-        .expect("settings opens")
-        .downcast::<SettingsWindowView>()
-        .expect("settings view");
+    let handle = settings_window(cx, Arc::clone(&shared));
     cx.run_until_parked();
 
     for (section, expected_pane, expected_detail) in [
@@ -615,9 +574,7 @@ fn settings_sections_arrive_and_default_keybindings_build_cleanly(cx: &mut TestA
         assert_eq!(dest.detail, expected_detail);
         cx.update(|cx| crate::settings::request(dest, cx));
         cx.run_until_parked();
-        let (pane, detail) = handle
-            .read_with(cx, |view, _| (view.pane, view.sub.detail.clone()))
-            .expect("open");
+        let (pane, detail) = handle.read_view(cx, |view, _| (view.pane, view.sub.detail.clone()));
         assert_eq!(pane, expected_pane, "arriving at {section}");
         assert_eq!(detail, expected_detail, "arriving detail for {section}");
     }
@@ -781,43 +738,37 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     cx.update(|cx| cx.set_reduce_motion(true));
     let first = browser.new_tab(cx, "https://one.example/");
     let second = browser.new_tab(cx, "https://two.example/");
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     let window: gpui::AnyWindowHandle = browser.handle.into();
-    window
-        .update(cx, |_, window, _| window.activate_a11y_for_tests())
-        .expect("open");
+    window.with_view(cx, |_, window, _| window.activate_a11y_for_tests());
     cx.run_until_parked();
     browser.redraw(cx);
 
     let cues = |cx: &mut TestAppContext| -> (Vec<&'static str>, usize) {
         browser.redraw(cx);
-        window
-            .update(cx, |_, window, _| {
-                let mut selectors = Vec::new();
-                for sel in [
-                    "profile-indicator",
-                    "profile-indicator-icon",
-                    "arc-address-incognito",
-                    "url-incognito",
-                    "auto-hide-incognito",
-                    "arc-hidden-incognito",
-                ] {
-                    for _ in 0..window.debug_bounds_count(sel) {
-                        selectors.push(sel);
-                    }
+        window.with_view(cx, |_, window, _| {
+            let mut selectors = Vec::new();
+            for sel in [
+                "profile-indicator",
+                "profile-indicator-icon",
+                "arc-address-incognito",
+                "url-incognito",
+                "auto-hide-incognito",
+                "arc-hidden-incognito",
+            ] {
+                for _ in 0..window.debug_bounds_count(sel) {
+                    selectors.push(sel);
                 }
-                let ax_count = window
-                    .a11y_tree_for_tests()
-                    .expect("a11y tree")
-                    .nodes
-                    .iter()
-                    .filter(|(_, node)| {
-                        node.role() == Role::Group && node.label() == Some("Incognito")
-                    })
-                    .count();
-                (selectors, ax_count)
-            })
-            .expect("open")
+            }
+            let ax_count = window
+                .a11y_tree_for_tests()
+                .expect("a11y tree")
+                .nodes
+                .iter()
+                .filter(|(_, node)| node.role() == Role::Group && node.label() == Some("Incognito"))
+                .count();
+            (selectors, ax_count)
+        })
     };
 
     let (selectors, ax_count) = cues(cx);
@@ -828,12 +779,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     );
     assert_eq!(ax_count, 1, "vertical sidebar docked AX count");
 
-    browser.act(
-        cx,
-        Action::ToggleSidebar {
-            window: browser.window.clone(),
-        },
-    );
+    browser.toggle_sidebar(cx);
     let (selectors, ax_count) = cues(cx);
     assert_eq!(
         selectors,
@@ -842,14 +788,12 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     );
     assert_eq!(ax_count, 1, "vertical sidebar collapsed AX count");
 
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![first.clone(), second.clone()],
-            orientation: Orientation::Horizontal,
-        },
+        vec![first.clone(), second.clone()],
+        Orientation::Horizontal,
     );
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     let (selectors, ax_count) = cues(cx);
     assert_eq!(
         selectors,
@@ -861,12 +805,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
         "split view leading active must not duplicate cue"
     );
 
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     let (selectors, ax_count) = cues(cx);
     assert_eq!(
         selectors,
@@ -878,28 +817,15 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
         "split view trailing active must not duplicate cue"
     );
 
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![first, second],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![first, second]);
     let empty_leading = browser.new_tab(cx, "");
     let loaded_trailing = browser.new_tab(cx, "https://trailing.example/");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![empty_leading.clone(), loaded_trailing.clone()],
-            orientation: Orientation::Horizontal,
-        },
+        vec![empty_leading.clone(), loaded_trailing.clone()],
+        Orientation::Horizontal,
     );
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: loaded_trailing.clone(),
-        },
-    );
+    browser.activate_tab(cx, &loaded_trailing);
     let (selectors, ax_count) = cues(cx);
     assert_eq!(
         selectors,
@@ -908,13 +834,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     );
     assert_eq!(ax_count, 1, "empty leading split AX count");
 
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![empty_leading],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![empty_leading]);
     browser.host.set_native_views(
         loaded_trailing.clone(),
         Some(ardia_engine::NativeViewHandle(
@@ -922,12 +842,9 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
         )),
         None,
     );
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("hideToolbarWhileScrolling", true),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("hideToolbarWhileScrolling", true),
     );
     browser.host.scroll_toolbar_down(&loaded_trailing);
     browser.redraw(cx);
@@ -955,22 +872,14 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     );
     assert_eq!(ax_count, 1, "collapsed auto-hide AX count");
 
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("hideToolbarWhileScrolling", false)
-                .set("tabLayout", "top"),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("hideToolbarWhileScrolling", false)
+            .set("tabLayout", "top"),
     );
     if !browser.state().sidebar_shown(browser.window.as_str()) {
-        browser.act(
-            cx,
-            Action::ToggleSidebar {
-                window: browser.window.clone(),
-            },
-        );
+        browser.toggle_sidebar(cx);
     }
     let (selectors, ax_count) = cues(cx);
     assert_eq!(selectors.len(), 1, "top strip: {selectors:?}");
@@ -980,15 +889,12 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     );
     assert_eq!(ax_count, 1, "top strip AX count");
 
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("tabLayout", "sidebar")
-                .set("addressBar", "sidebar")
-                .set("minimalismMode", false),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("tabLayout", "sidebar")
+            .set("addressBar", "sidebar")
+            .set("minimalismMode", false),
     );
     let (selectors, ax_count) = cues(cx);
     assert_eq!(
@@ -1012,13 +918,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     {
         let _look = wear(serde_json::json!({"layout": {"hide": ["addressField"]}}));
         for side in ["left", "right"] {
-            browser.act(
-                cx,
-                Action::UpdateSettings {
-                    patch: SettingsPatch::new().set("sidebarSide", side),
-                    from_sync: false,
-                },
-            );
+            browser.patch(cx, SettingsPatch::new().set("sidebarSide", side));
             let (selectors, ax_count) = cues(cx);
             assert_eq!(
                 selectors.len(),
@@ -1030,12 +930,8 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
                 "arc hidden address field ({side}) falls back to header indicator: {selectors:?}"
             );
             assert_eq!(ax_count, 1, "arc hidden address field ({side}) AX count");
-            let toggle = browser
-                .bounds(cx, "arc-sidebar-toggle")
-                .expect("arc-sidebar-toggle should render");
-            let indicator = browser
-                .bounds(cx, selectors[0])
-                .expect("header indicator should render");
+            let toggle = browser.drawn(cx, "arc-sidebar-toggle");
+            let indicator = browser.drawn(cx, selectors[0]);
             assert!(
                 indicator.left() >= toggle.right(),
                 "header indicator ({side}) {indicator:?} must not overlap sidebar toggle {toggle:?}"
@@ -1049,24 +945,15 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
                 }
             }
         }
-        browser.act(
-            cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new().set("sidebarSide", "left"),
-                from_sync: false,
-            },
-        );
+        browser.patch(cx, SettingsPatch::new().set("sidebarSide", "left"));
     }
 
     {
-        browser.act(
+        browser.patch(
             cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new()
-                    .set("addressBar", "toolbar")
-                    .set("minimalismMode", false),
-                from_sync: false,
-            },
+            SettingsPatch::new()
+                .set("addressBar", "toolbar")
+                .set("minimalismMode", false),
         );
         let _look = wear(serde_json::json!({"layout": {"hide": ["profile"]}}));
         let (selectors, ax_count) = cues(cx);
@@ -1076,22 +963,10 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
             "docked sidebar with profile hidden by theme must fall back to toolbar cue"
         );
         assert_eq!(ax_count, 1, "hidden profile fallback AX count");
-        browser.act(
-            cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new().set("addressBar", "sidebar"),
-                from_sync: false,
-            },
-        );
+        browser.patch(cx, SettingsPatch::new().set("addressBar", "sidebar"));
     }
 
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("minimalismMode", true),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("minimalismMode", true));
     let (selectors, ax_count) = cues(cx);
     assert_eq!(selectors.len(), 1, "arc minimalism: {selectors:?}");
     assert!(
@@ -1100,19 +975,8 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     );
     assert_eq!(ax_count, 1, "arc minimalism AX count");
 
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("minimalismMode", false),
-            from_sync: false,
-        },
-    );
-    browser.act(
-        cx,
-        Action::ToggleSidebar {
-            window: browser.window.clone(),
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("minimalismMode", false));
+    browser.toggle_sidebar(cx);
     let (selectors, ax_count) = cues(cx);
     assert_eq!(
         selectors,
@@ -1127,17 +991,8 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
     );
 
     for side in ["left", "right"] {
-        browser.act(
-            cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new().set("sidebarSide", side),
-                from_sync: false,
-            },
-        );
-        browser
-            .handle
-            .update(cx, |view, _, _| view.dock.snap(0.75))
-            .expect("open");
+        browser.patch(cx, SettingsPatch::new().set("sidebarSide", side));
+        browser.update(cx, |view, _, _| view.dock.snap(0.75));
         let (selectors, ax_count) = cues(cx);
         assert_eq!(
             selectors,
@@ -1145,10 +1000,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
             "intermediate {side} Arc dock slide must keep floating incognito cue on screen while sidebar edge is offscreen"
         );
         assert_eq!(ax_count, 1, "intermediate {side} Arc dock slide AX count");
-        browser
-            .handle
-            .update(cx, |view, _, _| view.dock.snap(1.0))
-            .expect("open");
+        browser.update(cx, |view, _, _| view.dock.snap(1.0));
         let (selectors, ax_count) = cues(cx);
         assert_eq!(
             selectors,
@@ -1156,26 +1008,14 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
             "fully docked {side} Arc sidebar hands incognito cue to sidebar address field"
         );
         assert_eq!(ax_count, 1, "full {side} Arc dock AX count");
-        browser
-            .handle
-            .update(cx, |view, _, _| view.dock.snap(0.0))
-            .expect("open");
+        browser.update(cx, |view, _, _| view.dock.snap(0.0));
     }
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("sidebarSide", "left"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("sidebarSide", "left"));
 
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
-            view.peek.snap(0.75);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
+        view.peek.snap(0.75);
+    });
     let (selectors, ax_count) = cues(cx);
     assert_eq!(
         selectors,
@@ -1183,10 +1023,7 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
         "intermediate left Arc peek must keep floating incognito cue on screen while sidebar edge is offscreen"
     );
     assert_eq!(ax_count, 1, "intermediate left Arc peek AX count");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.peek.snap(1.0))
-        .expect("open");
+    browser.update(cx, |view, _, _| view.peek.snap(1.0));
     let (selectors, ax_count) = cues(cx);
     assert_eq!(
         selectors,
@@ -1194,28 +1031,17 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
         "fully open left Arc peek hands incognito cue to sidebar address field"
     );
     assert_eq!(ax_count, 1, "full left Arc peek AX count");
-    let peek_badge = browser
-        .bounds(cx, "arc-address-incognito")
-        .expect("arc-address-incognito bounds");
+    let peek_badge = browser.drawn(cx, "arc-address-incognito");
     assert!(
         f32::from(peek_badge.left()) >= 0.0,
         "handed-off arc-address-incognito {peek_badge:?} must be fully on screen"
     );
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::EdgeHover(false), window, cx);
-            view.peek.snap(0.0);
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::EdgeHover(false), window, cx);
+        view.peek.snap(0.0);
+    });
 
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("bookmarksBar", "always"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("bookmarksBar", "always"));
     let (selectors, ax_count) = cues(cx);
     assert_eq!(
         selectors,
@@ -1223,30 +1049,17 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
         "hidden arc sidebar with bookmarks bar must still show incognito cue"
     );
     assert_eq!(ax_count, 1, "hidden arc sidebar + bookmarks bar AX count");
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("bookmarksBar", "never"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("bookmarksBar", "never"));
 
     let custom_tab = browser.new_tab(cx, "https://one.example/");
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: custom_tab.clone(),
-        },
-    );
+    browser.activate_tab(cx, &custom_tab);
 
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: custom_tab,
-            update: ardia_state::PageUpdate {
-                fullscreen: Some(true),
-                ..ardia_state::PageUpdate::default()
-            },
+        &custom_tab,
+        ardia_state::PageUpdate {
+            fullscreen: Some(true),
+            ..ardia_state::PageUpdate::default()
         },
     );
     for _ in 0..3 {
@@ -1268,12 +1081,7 @@ fn omnibox_tab_to_search_hint_stays_visible_beside_remove_button(cx: &mut TestAp
     use gpui::accesskit::Role;
 
     let browser = Browser::open(cx);
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let profile = browser.profile();
     browser.act(
         cx,
         Action::RecordVisit {
@@ -1286,18 +1094,12 @@ fn omnibox_tab_to_search_hint_stays_visible_beside_remove_button(cx: &mut TestAp
     browser.keys(cx, "cmd-l");
     browser.typed(cx, "github");
     let window: gpui::AnyWindowHandle = browser.handle.into();
-    window
-        .update(cx, |_, window, _| window.activate_a11y_for_tests())
-        .expect("open");
+    window.with_view(cx, |_, window, _| window.activate_a11y_for_tests());
     cx.run_until_parked();
     browser.redraw(cx);
 
-    let hint = browser
-        .bounds(cx, "suggestion-hint-0")
-        .expect("Tab-to-Search hint should remain rendered");
-    let remove = browser
-        .bounds(cx, "suggestion-remove-0")
-        .expect("Remove from History button should remain rendered");
+    let hint = browser.drawn(cx, "suggestion-hint-0");
+    let remove = browser.drawn(cx, "suggestion-remove-0");
     assert!(
         hint.size.width > gpui::px(0.0) && remove.size.width > gpui::px(0.0),
         "hint {hint:?} and remove {remove:?} must both have non-zero width"
@@ -1308,11 +1110,10 @@ fn omnibox_tab_to_search_hint_stays_visible_beside_remove_button(cx: &mut TestAp
     );
     let hint_painted = |cx: &mut TestAppContext| {
         let _ = crate::primitives::fade_label::take_painted_labels();
-        cx.update_window(window, |_, window, cx| {
+        cx.in_window(window, |_, window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
-        })
-        .expect("open");
+        });
         crate::primitives::fade_label::take_painted_labels()
             .into_iter()
             .any(|(bounds, color)| hint.contains(&bounds.center()) && color.a > 0.0)
@@ -1333,19 +1134,17 @@ fn omnibox_tab_to_search_hint_stays_visible_beside_remove_button(cx: &mut TestAp
         hint_painted(cx),
         "hovered row Tab-to-Search hint glyphs must remain painted with non-zero opacity"
     );
-    let has_press_tab = window
-        .update(cx, |_, window, _| {
-            window
-                .a11y_tree_for_tests()
-                .expect("a11y tree")
-                .nodes
-                .iter()
-                .any(|(_, node)| {
-                    node.role() == Role::ListBoxOption
-                        && node.label().is_some_and(|l| l.contains("Press Tab"))
-                })
-        })
-        .expect("open");
+    let has_press_tab = window.with_view(cx, |_, window, _| {
+        window
+            .a11y_tree_for_tests()
+            .expect("a11y tree")
+            .nodes
+            .iter()
+            .any(|(_, node)| {
+                node.role() == Role::ListBoxOption
+                    && node.label().is_some_and(|l| l.contains("Press Tab"))
+            })
+    });
     assert!(
         has_press_tab,
         "selected row AX label should announce Press Tab"
@@ -1355,16 +1154,13 @@ fn omnibox_tab_to_search_hint_stays_visible_beside_remove_button(cx: &mut TestAp
 #[gpui::test]
 fn reload_stays_in_a_180pt_sidebar_with_the_sidebar_button_hidden(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("tabLayout", "sidebar")
-                .set("addressBar", "sidebar")
-                .set("sidebarWidth", 180)
-                .set("showSidebarButton", false),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("tabLayout", "sidebar")
+            .set("addressBar", "sidebar")
+            .set("sidebarWidth", 180)
+            .set("showSidebarButton", false),
     );
     assert!(browser.bounds(cx, "arc-sidebar-toggle").is_none());
     for selector in ["arc-back", "arc-forward", "arc-reload"] {
@@ -1378,20 +1174,15 @@ fn reload_stays_in_a_180pt_sidebar_with_the_sidebar_button_hidden(cx: &mut TestA
 #[gpui::test]
 fn the_sidebar_button_keeps_a_full_plate_clear_of_back_at_190pt(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("tabLayout", "sidebar")
-                .set("addressBar", "sidebar")
-                .set("sidebarWidth", 190),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("tabLayout", "sidebar")
+            .set("addressBar", "sidebar")
+            .set("sidebarWidth", 190),
     );
-    let toggle = browser
-        .bounds(cx, "arc-sidebar-toggle")
-        .expect("the sidebar button renders");
-    let back = browser.bounds(cx, "arc-back").expect("back renders");
+    let toggle = browser.drawn(cx, "arc-sidebar-toggle");
+    let back = browser.drawn(cx, "arc-back");
     assert_eq!(
         toggle.size.width,
         px(crate::sidebar::header::TOOLS_PLATE),
@@ -1428,25 +1219,20 @@ fn the_incognito_icon_stays_in_a_160pt_sidebar_when_a_theme_hides_the_address_fi
     let _look = LookGuard;
 
     let browser = Browser::open_kind(cx, WindowKind::Incognito, |_| {});
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("tabLayout", "sidebar")
-                .set("addressBar", "sidebar")
-                .set("minimalismMode", false)
-                .set(
-                    "sidebarWidth",
-                    f64::from(ardia_theme::layout::SIDEBAR_MIN_WIDTH),
-                ),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("tabLayout", "sidebar")
+            .set("addressBar", "sidebar")
+            .set("minimalismMode", false)
+            .set(
+                "sidebarWidth",
+                f64::from(ardia_theme::layout::SIDEBAR_MIN_WIDTH),
+            ),
     );
     browser.redraw(cx);
-    let toggle = browser
-        .bounds(cx, "arc-sidebar-toggle")
-        .expect("the sidebar button renders");
-    let sidebar = browser.bounds(cx, "sidebar").expect("the sidebar renders");
+    let toggle = browser.drawn(cx, "arc-sidebar-toggle");
+    let sidebar = browser.drawn(cx, "sidebar");
     let indicator = browser
         .bounds(cx, "profile-indicator-icon")
         .or_else(|| browser.bounds(cx, "profile-indicator"))
@@ -1533,21 +1319,18 @@ fn reload_stays_visible_and_clickable_at_minimum_sidebar_width(cx: &mut TestAppC
 
     for width in [min_w, default_w, 240.0] {
         for show_toggle in [true, false] {
-            browser.act(
+            browser.patch(
                 cx,
-                Action::UpdateSettings {
-                    patch: SettingsPatch::new()
-                        .set("tabLayout", "sidebar")
-                        .set("addressBar", "sidebar")
-                        .set("sidebarWidth", f64::from(width))
-                        .set("showSidebarButton", show_toggle),
-                    from_sync: false,
-                },
+                SettingsPatch::new()
+                    .set("tabLayout", "sidebar")
+                    .set("addressBar", "sidebar")
+                    .set("sidebarWidth", f64::from(width))
+                    .set("showSidebarButton", show_toggle),
             );
             browser.redraw(cx);
             let case = format!("docked {width}pt toggle={show_toggle}");
             let reload = assert_header_clear(&browser, cx, "sidebar", &case);
-            let sidebar = browser.bounds(cx, "sidebar").expect("sidebar");
+            let sidebar = browser.drawn(cx, "sidebar");
             assert!(
                 reload.left() >= sidebar.left() + px(77.75),
                 "{case}: arc-reload {reload:?} clears macOS traffic lights in {sidebar:?}"
@@ -1564,25 +1347,19 @@ fn reload_stays_visible_and_clickable_at_minimum_sidebar_width(cx: &mut TestAppC
         }
     }
 
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("tabLayout", "sidebar")
-                .set("addressBar", "sidebar")
-                .set("sidebarWidth", f64::from(min_w))
-                .set("showSidebarButton", true)
-                .set("sidebarVisible", false),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("tabLayout", "sidebar")
+            .set("addressBar", "sidebar")
+            .set("sidebarWidth", f64::from(min_w))
+            .set("showSidebarButton", true)
+            .set("sidebarVisible", false),
     );
-    browser
-        .handle
-        .update(cx, |view, _, _| {
-            view.dock.snap(0.0);
-            view.peek.snap(1.0);
-        })
-        .expect("window is open");
+    browser.update(cx, |view, _, _| {
+        view.dock.snap(0.0);
+        view.peek.snap(1.0);
+    });
     browser.redraw(cx);
     let _ = assert_header_clear(&browser, cx, "peek-sidebar", "floating 160pt");
     let before = count_reloads(&browser, &tab);
@@ -1593,23 +1370,17 @@ fn reload_stays_visible_and_clickable_at_minimum_sidebar_width(cx: &mut TestAppC
         "floating 160pt: clicking arc-reload dispatches reload"
     );
 
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new()
-                .set("sidebarVisible", true)
-                .set("sidebarWidth", f64::from(min_w))
-                .set("showSidebarButton", true),
-            from_sync: false,
-        },
+        SettingsPatch::new()
+            .set("sidebarVisible", true)
+            .set("sidebarWidth", f64::from(min_w))
+            .set("showSidebarButton", true),
     );
-    browser
-        .handle
-        .update(cx, |view, _, _| {
-            view.dock.snap(1.0);
-            view.peek.snap(0.0);
-        })
-        .expect("window is open");
+    browser.update(cx, |view, _, _| {
+        view.dock.snap(1.0);
+        view.peek.snap(0.0);
+    });
 
     draw_as(Some(Platform::Windows));
     browser.redraw(cx);
@@ -1617,13 +1388,7 @@ fn reload_stays_visible_and_clickable_at_minimum_sidebar_width(cx: &mut TestAppC
 
     draw_as(Some(Platform::Linux));
     for style in ["hidden", "native", "trafficLights"] {
-        browser.act(
-            cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new().set("windowButtons", style),
-                from_sync: false,
-            },
-        );
+        browser.patch(cx, SettingsPatch::new().set("windowButtons", style));
         browser.redraw(cx);
         let case = format!("linux 160pt windowButtons={style}");
         let _ = assert_header_clear(&browser, cx, "sidebar", &case);

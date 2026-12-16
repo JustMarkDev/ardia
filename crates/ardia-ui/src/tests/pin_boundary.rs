@@ -1,5 +1,5 @@
 use ardia_state::model::TabPin;
-use ardia_state::{Action, GroupId, TabId};
+use ardia_state::{GroupId, TabId};
 use gpui::{Bounds, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 
 use super::support::{Browser, hover, order, pin_of, tab_selector as selector};
@@ -21,12 +21,9 @@ fn unpinned(browser: &Browser) -> Vec<TabId> {
 }
 
 fn toolbar(browser: &Browser, cx: &mut TestAppContext) {
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("addressBar", "toolbar"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("addressBar", "toolbar"),
     );
 }
 
@@ -36,13 +33,7 @@ fn scene(browser: &Browser, cx: &mut TestAppContext, pinned: usize) -> (Vec<TabI
         .map(|i| browser.new_tab(cx, &format!("https://p{i}.test/")))
         .collect();
     for tab in &rows {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::Row),
-            },
-        );
+        browser.set_pin(cx, tab, Some(TabPin::Row));
     }
     browser.new_tab(cx, "https://a.test/");
     browser.new_tab(cx, "https://b.test/");
@@ -53,9 +44,7 @@ fn scene(browser: &Browser, cx: &mut TestAppContext, pinned: usize) -> (Vec<TabI
 }
 
 fn line(browser: &Browser, cx: &mut TestAppContext) -> Bounds<Pixels> {
-    browser
-        .bounds(cx, "clear-divider")
-        .expect("the dashed line between the pinned rows and the list")
+    browser.drawn(cx, "clear-divider")
 }
 
 fn lift(visual: &mut VisualTestContext, from: Point<Pixels>) {
@@ -86,7 +75,7 @@ fn sweep(
     from: Point<Pixels>,
     path: &[Point<Pixels>],
 ) -> Vec<bool> {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     lift(&mut visual, from);
     let mut seen = Vec::new();
     for at in path {
@@ -100,10 +89,7 @@ fn sweep(
 }
 
 fn drag_row(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, path: &[Point<Pixels>]) {
-    let from = browser
-        .bounds(cx, selector("tab-row", tab))
-        .expect("the dragged row")
-        .center();
+    let from = browser.drawn(cx, selector("tab-row", tab)).center();
     sweep(browser, cx, from, path);
 }
 
@@ -184,13 +170,7 @@ fn an_empty_pinned_section_under_top_apps_pins_a_row_dropped_on_the_line(cx: &mu
     let browser = Browser::open(cx);
     let (_, tab) = scene(&browser, cx, 0);
     let tile = browser.new_tab(cx, "https://tile.test/");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tile.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &tile, Some(TabPin::TILE));
     browser.redraw(cx);
     browser.settle_rows(cx);
     let line = line(&browser, cx);
@@ -205,10 +185,7 @@ fn list_top_hysteresis(cx: &mut TestAppContext, pinned: usize) {
     let (rows, tab) = scene(&browser, cx, pinned);
     let line = line(&browser, cx);
     let edge = line.bottom();
-    let from = browser
-        .bounds(cx, selector("tab-row", &tab))
-        .expect("the dragged row")
-        .center();
+    let from = browser.drawn(cx, selector("tab-row", &tab)).center();
     let around: Vec<Point<Pixels>> = [8., 5., 1., -1., -5., -7., -5., 1., 5., 7.]
         .iter()
         .map(|dy| at_y(line, edge + px(*dy)))
@@ -257,11 +234,7 @@ fn released_at(
     let mut path = Vec::new();
     if from_pins {
         let pins = rows.last().map_or(line.center().y - px(2.), |last| {
-            browser
-                .bounds(cx, selector("tab-row", last))
-                .expect("the last pinned row")
-                .bottom()
-                - px(3.)
+            browser.drawn(cx, selector("tab-row", last)).bottom() - px(3.)
         });
         path.push(at_y(line, pins));
     }
@@ -355,14 +328,7 @@ fn group_scene(browser: &Browser, cx: &mut TestAppContext) -> GroupId {
     let (_, _) = scene(browser, cx, 1);
     let g1 = browser.new_tab(cx, "https://g1.test/");
     let g2 = browser.new_tab(cx, "https://g2.test/");
-    browser.act(
-        cx,
-        Action::GroupTabs {
-            tabs: vec![g1.clone(), g2],
-            name: "G".into(),
-            pinned: false,
-        },
-    );
+    browser.group_tabs(cx, vec![g1.clone(), g2], "G", false);
     browser.redraw(cx);
     browser.settle_rows(cx);
     browser
@@ -381,7 +347,7 @@ fn group_released(cx: &mut TestAppContext, dy: f32) -> bool {
     let browser = Browser::open(cx);
     let group = group_scene(&browser, cx);
     let line = line(&browser, cx);
-    let header = browser.bounds(cx, "group-header").expect("the header");
+    let header = browser.drawn(cx, "group-header");
     sweep(
         &browser,
         cx,

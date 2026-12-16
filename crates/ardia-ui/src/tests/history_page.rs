@@ -1,7 +1,7 @@
 use ardia_state::Action;
 use ardia_state::DownloadId;
 use ardia_state::downloads::{Download, DownloadState};
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, MouseButton, TestAppContext};
 
 use super::support::{Browser, active_profile as profile};
 use crate::mock::HostCall;
@@ -29,8 +29,8 @@ fn history_urls(browser: &Browser) -> Vec<String> {
 }
 
 fn hover(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) {
-    let bounds = browser.bounds(cx, selector).expect("on screen");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let bounds = browser.drawn(cx, selector);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(bounds.center(), None, Modifiers::none());
     visual.run_until_parked();
 }
@@ -96,8 +96,8 @@ fn the_row_menu_removes_one_page_without_asking(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     visit(&browser, cx, "https://menu.example/", "Menu");
     open_history(&browser, cx);
-    let row = browser.bounds(cx, "history-link-0").expect("a row");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let row = browser.drawn(cx, "history-link-0");
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
@@ -139,12 +139,9 @@ fn clear_browsing_data_asks_the_host_for_the_last_hour(cx: &mut TestAppContext) 
 #[gpui::test]
 fn the_clear_command_opens_history_with_the_dialog(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.run_command("clearBrowsingData", window, cx)
-        })
-        .unwrap();
+    browser.update(cx, |view, window, cx| {
+        view.run_command("clearBrowsingData", window, cx)
+    });
     cx.run_until_parked();
     browser.redraw(cx);
     assert_eq!(
@@ -179,12 +176,7 @@ fn finished(id: &str, name: &str) -> Download {
 #[gpui::test]
 fn the_downloads_page_lists_and_clears_downloads(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::UpsertDownload {
-            download: Box::new(finished("d1", "report.pdf")),
-        },
-    );
+    browser.upsert_download(cx, finished("d1", "report.pdf"));
     browser.new_tab(cx, "ardia://downloads");
     browser.redraw(cx);
     assert!(browser.bounds(cx, "downloads-page").is_some());
@@ -198,12 +190,7 @@ fn the_downloads_page_lists_and_clears_downloads(cx: &mut TestAppContext) {
 #[gpui::test]
 fn view_all_downloads_opens_the_page(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::UpsertDownload {
-            download: Box::new(finished("d2", "notes.txt")),
-        },
-    );
+    browser.upsert_download(cx, finished("d2", "notes.txt"));
     browser.redraw(cx);
     browser.click(cx, "downloads-button");
     browser.click(cx, "downloads-view-all");
@@ -231,8 +218,8 @@ fn native_row_menus_run_the_chosen_item(cx: &mut TestAppContext) {
     visit(&browser, cx, "https://native.example/", "Native");
     open_history(&browser, cx);
     browser.host.set_menu_pick(Some(Some("remove".to_owned())));
-    let row = browser.bounds(cx, "history-link-0").expect("a row");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let row = browser.drawn(cx, "history-link-0");
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::none());
     visual.run_until_parked();
@@ -292,12 +279,7 @@ fn copying_a_download_link_from_its_menu_is_counted_as_uncleaned(cx: &mut TestAp
     let on = ardia_telemetry::consent_now();
     assert!(on.is_some(), "sharing is on for this test");
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::UpsertDownload {
-            download: Box::new(finished("d4", "signed.zip")),
-        },
-    );
+    browser.upsert_download(cx, finished("d4", "signed.zip"));
     browser.new_tab(cx, "ardia://downloads");
     browser.redraw(cx);
     let _ = ardia_telemetry::counts::take(on.as_ref());
@@ -320,12 +302,7 @@ fn native_download_menu_trashes_and_opens_when_done(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let mut active = finished("d3", "big.iso");
     active.state = DownloadState::Downloading;
-    browser.act(
-        cx,
-        Action::UpsertDownload {
-            download: Box::new(active),
-        },
-    );
+    browser.upsert_download(cx, active);
     browser.new_tab(cx, "ardia://downloads");
     browser.redraw(cx);
     browser
@@ -343,7 +320,8 @@ fn native_download_menu_trashes_and_opens_when_done(cx: &mut TestAppContext) {
 #[gpui::test]
 #[cfg(unix)]
 fn a_finished_download_drags_out_as_its_file_and_drops_into_the_tab_list(cx: &mut TestAppContext) {
-    use gpui::{AppContext as _, InputEvent as _, MouseMoveEvent, MouseUpEvent};
+    use super::support::InWindow;
+    use gpui::{InputEvent as _, MouseMoveEvent, MouseUpEvent};
     let dir = std::env::temp_dir().join(format!("ardia-download-drag-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("report.pdf");
@@ -351,23 +329,16 @@ fn a_finished_download_drags_out_as_its_file_and_drops_into_the_tab_list(cx: &mu
     let browser = Browser::open(cx);
     let mut download = finished("d1", "report.pdf");
     download.path = file.to_string_lossy().into_owned();
-    browser.act(
-        cx,
-        Action::UpsertDownload {
-            download: Box::new(download),
-        },
-    );
+    browser.upsert_download(cx, download);
     let page = browser.new_tab(cx, "ardia://downloads");
     browser.redraw(cx);
-    let card = browser.bounds(cx, "download-card").expect("the card");
-    let row = browser
-        .bounds(cx, Box::leak(format!("tab-row:{page}").into_boxed_str()))
-        .expect("the page's row");
+    let card = browser.drawn(cx, "download-card");
+    let row = browser.drawn(cx, Box::leak(format!("tab-row:{page}").into_boxed_str()));
     let tabs_before = browser.state().tabs.len();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(card.center(), MouseButton::Left, Modifiers::none());
     let path = file;
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_event(
             MouseMoveEvent {
                 position: row.center(),
@@ -393,8 +364,7 @@ fn a_finished_download_drags_out_as_its_file_and_drops_into_the_tab_list(cx: &mu
             .to_platform_input(),
             cx,
         );
-    })
-    .expect("open");
+    });
     cx.run_until_parked();
     let state = browser.state();
     assert_eq!(state.tabs.len(), tabs_before + 1, "the drop opened a tab");
@@ -651,13 +621,10 @@ fn escape_closes_the_close_prompt_before_clearing_checked_rows(cx: &mut TestAppC
     hover(&browser, cx, "history-link-1");
     browser.click(cx, "history-check-1");
     browser.click_with(cx, "history-check-2", Modifiers::shift());
-    browser
-        .handle
-        .update(cx, |view, _, cx| {
-            view.confirm_close = true;
-            cx.notify();
-        })
-        .expect("open");
+    browser.update(cx, |view, _, cx| {
+        view.confirm_close = true;
+        cx.notify();
+    });
     browser.redraw(cx);
     browser.keys(cx, "escape");
     assert!(
@@ -680,7 +647,6 @@ fn a_keyboard_toggle_keeps_focus_on_the_checkbox(cx: &mut TestAppContext) {
     browser.click_with(cx, "history-check-1", Modifiers::command());
     let list = crate::pages::history::last_list_focus().expect("the History list");
     let checkbox = browser
-        .handle
         .update(cx, |_, window, cx| {
             for _ in 0..200 {
                 window.focus_next(cx);
@@ -693,11 +659,10 @@ fn a_keyboard_toggle_keeps_focus_on_the_checkbox(cx: &mut TestAppContext) {
             }
             None
         })
-        .expect("open")
         .expect("Tab reaches a checkbox in the History list");
     browser.redraw(cx);
     let keystroke = gpui::Keystroke::parse("space").expect("a key");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_event(gpui::KeyDownEvent {
         keystroke: keystroke.clone(),
         is_held: false,
@@ -706,10 +671,7 @@ fn a_keyboard_toggle_keeps_focus_on_the_checkbox(cx: &mut TestAppContext) {
     visual.simulate_event(gpui::KeyUpEvent { keystroke });
     visual.run_until_parked();
     browser.redraw(cx);
-    let after = browser
-        .handle
-        .update(cx, |_, window, cx| window.focused(cx))
-        .expect("open");
+    let after = browser.update(cx, |_, window, cx| window.focused(cx));
     assert_eq!(after, Some(checkbox), "focus stays on the toggled checkbox");
     assert_eq!(delete_selected(&browser, cx), pages(&[1], &urls));
 }
@@ -723,13 +685,10 @@ fn escape_in_the_search_field_closes_the_close_prompt_first(cx: &mut TestAppCont
     browser.click_with(cx, "history-check-2", Modifiers::shift());
     browser.open_history_by_keyboard(cx);
     browser.redraw(cx);
-    browser
-        .handle
-        .update(cx, |view, _, cx| {
-            view.confirm_close = true;
-            cx.notify();
-        })
-        .expect("open");
+    browser.update(cx, |view, _, cx| {
+        view.confirm_close = true;
+        cx.notify();
+    });
     browser.redraw(cx);
     browser.keys(cx, "escape");
     assert!(
@@ -751,23 +710,20 @@ fn unchecking_the_last_row_by_keyboard_hands_focus_to_the_list(cx: &mut TestAppC
     browser.click(cx, "history-check-0");
     hover(&browser, cx, "history-delete-selection");
     let list = crate::pages::history::last_list_focus().expect("the History list");
-    browser
-        .handle
-        .update(cx, |_, window, cx| {
-            for _ in 0..200 {
-                window.focus_next(cx);
-                if window.focused(cx).is_some_and(|focused| focused != list)
-                    && list.contains_focused(window, cx)
-                {
-                    return;
-                }
+    browser.update(cx, |_, window, cx| {
+        for _ in 0..200 {
+            window.focus_next(cx);
+            if window.focused(cx).is_some_and(|focused| focused != list)
+                && list.contains_focused(window, cx)
+            {
+                return;
             }
-            panic!("Tab reaches a checkbox in the History list");
-        })
-        .expect("open");
+        }
+        panic!("Tab reaches a checkbox in the History list");
+    });
     browser.redraw(cx);
     let keystroke = gpui::Keystroke::parse("space").expect("a key");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_event(gpui::KeyDownEvent {
         keystroke: keystroke.clone(),
         is_held: false,
@@ -777,9 +733,6 @@ fn unchecking_the_last_row_by_keyboard_hands_focus_to_the_list(cx: &mut TestAppC
     visual.run_until_parked();
     browser.redraw(cx);
     assert!(browser.bounds(cx, "history-delete-selection").is_none());
-    let focused = browser
-        .handle
-        .update(cx, |_, window, cx| window.focused(cx))
-        .expect("open");
+    let focused = browser.update(cx, |_, window, cx| window.focused(cx));
     assert_eq!(focused, Some(list), "focus lands on the History list");
 }

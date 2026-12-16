@@ -1,6 +1,6 @@
 use ardia_state::BookmarkId;
 use ardia_state::bookmarks::BookmarkNode;
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::TestAppContext;
 
 use super::support::{Browser, active_profile as profile, bar_titles};
 use crate::UiHost;
@@ -35,10 +35,8 @@ fn the_bookmarks_page_lists_the_bar_beside_the_folder_tree(cx: &mut TestAppConte
     seed(&browser);
     browser.new_tab(cx, "ardia://bookmarks");
     assert!(browser.bounds(cx, "bookmarks-page").is_some());
-    let tree = browser
-        .bounds(cx, "bookmarks-tree")
-        .expect("the folder tree");
-    let list = browser.bounds(cx, "bookmarks-list").expect("the list");
+    let tree = browser.drawn(cx, "bookmarks-tree");
+    let list = browser.drawn(cx, "bookmarks-list");
     assert!(tree.right() <= list.left(), "the tree sits beside the list");
     assert!(browser.bounds(cx, "bookmark-row:Alpha").is_some());
     assert!(browser.bounds(cx, "bookmark-row:Work").is_some());
@@ -89,7 +87,7 @@ fn row_menus_edit_bookmarks(cx: &mut TestAppContext) {
     seed(&browser);
     browser.new_tab(cx, "ardia://bookmarks");
     let row = browser.bounds(cx, "bookmark-row:Alpha").unwrap();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_event(gpui::MouseDownEvent {
         button: gpui::MouseButton::Right,
         position: row.center(),
@@ -118,7 +116,7 @@ fn drag(
     from: gpui::Point<gpui::Pixels>,
     to: gpui::Point<gpui::Pixels>,
 ) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(from, gpui::MouseButton::Left, gpui::Modifiers::none());
     for step in 1..=6 {
         let t = step as f32 / 6.0;
@@ -153,7 +151,7 @@ fn dragging_moves_rows_into_folders_and_between_rows(cx: &mut TestAppContext) {
     let gamma = browser.bounds(cx, "bookmark-row:Gamma").unwrap();
     let beta = browser.bounds(cx, "bookmark-row:Beta").unwrap();
     let work = browser.bounds(cx, "bookmark-row:Work").unwrap();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(
         beta.center(),
         gpui::MouseButton::Left,

@@ -52,7 +52,7 @@ fn sidebar_slots_preserve_members_and_restore_group_header_after_muting(cx: &mut
     let state = opened.state();
     let group = state.group_of(first.as_str()).expect("group").id.clone();
     let profile = state.windows[&opened.window].profile_id.to_string();
-    let initial = opened.bounds(cx, "group-header").expect("stock header");
+    let initial = opened.drawn(cx, "group-header");
     let (seen, handles) = trace(
         cx,
         &[
@@ -123,7 +123,7 @@ fn horizontal_slots_reserve_accessory_room_and_restore_strip_geometry(cx: &mut T
     );
     opened.settle(cx);
     let selector = format!("strip-tab:{first}");
-    let initial = opened.bounds(cx, &selector).expect("stock strip tab");
+    let initial = opened.drawn(cx, &selector);
     let (seen, handles) = trace(
         cx,
         &[

@@ -1,20 +1,18 @@
 use ardia_state::model::{TabPin, TileFolder};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, NewTab, PageUpdate, TabId};
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{Modifiers, TestAppContext, point, px};
 
 use super::support::{Browser, SteppedClock, tab_selector as selector, top_strip};
 use crate::UiHost;
 
 pub(super) fn audible(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                audible: Some(true),
-                ..PageUpdate::default()
-            },
+        tab,
+        PageUpdate {
+            audible: Some(true),
+            ..PageUpdate::default()
         },
     );
     browser.redraw(cx);
@@ -89,13 +87,7 @@ fn a_rows_speaker_inside_a_held_selection_does_not_pick_the_tab(cx: &mut TestApp
     let other = browser.new_tab(cx, "https://example.org/");
     let shown = browser.new_tab(cx, "https://example.net/");
     audible(&browser, cx, &playing);
-    browser.act(
-        cx,
-        Action::SelectTabs {
-            window: browser.window.clone(),
-            tabs: vec![playing.clone(), other],
-        },
-    );
+    browser.select_tabs(cx, vec![playing.clone(), other]);
     browser.redraw(cx);
     press_twice_and_check(
         &browser,
@@ -128,13 +120,7 @@ fn a_strip_chips_speaker_mutes_and_unmutes_a_background_tab_without_selecting_it
 fn a_narrow_strip_chips_speaker_badge_mutes_without_selecting(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let browser = top_strip(cx);
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("tabStripMode", "classic"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("tabStripMode", "classic"));
     let shown = browser.active();
     let tabs: Vec<TabId> = (0..60)
         .map(|i| {
@@ -152,14 +138,12 @@ fn a_narrow_strip_chips_speaker_badge_mutes_without_selecting(cx: &mut TestAppCo
                 .expect("a tab")
                 .tab
                 .expect("a tab id");
-            browser.act(
+            browser.update_page(
                 cx,
-                Action::UpdatePage {
-                    tab: tab.clone(),
-                    update: PageUpdate {
-                        favicon: Some(Some(format!("https://site{i}.example/favicon.ico"))),
-                        ..PageUpdate::default()
-                    },
+                &tab,
+                PageUpdate {
+                    favicon: Some(Some(format!("https://site{i}.example/favicon.ico"))),
+                    ..PageUpdate::default()
                 },
             );
             tab
@@ -180,12 +164,8 @@ fn a_narrow_strip_chips_speaker_badge_mutes_without_selecting(cx: &mut TestAppCo
         &playing,
         &shown,
     );
-    let chip = browser
-        .bounds(cx, selector("strip-tab", &playing))
-        .expect("the narrow chip");
-    let badge = browser
-        .bounds(cx, selector("strip-badge-mute", &playing))
-        .expect("the speaker badge");
+    let chip = browser.drawn(cx, selector("strip-tab", &playing));
+    let badge = browser.drawn(cx, selector("strip-badge-mute", &playing));
     assert!(
         !badge.contains(&chip.center()),
         "the badge {badge:?} covers the chip's centre {:?}",
@@ -205,14 +185,12 @@ fn a_split_view_panes_speaker_mutes_and_unmutes_without_switching_panes(cx: &mut
     let browser = Browser::open(cx);
     let playing = browser.new_tab(cx, "https://example.org/");
     let shown = browser.new_tab(cx, "https://example.net/");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![playing.clone(), shown.clone()],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![playing.clone(), shown.clone()],
+        ardia_state::model::Orientation::Horizontal,
     );
-    browser.act(cx, Action::ActivateTab { tab: shown.clone() });
+    browser.activate_tab(cx, &shown);
     browser.settle_rows(cx);
     audible(&browser, cx, &playing);
     assert!(
@@ -233,28 +211,18 @@ fn a_split_view_panes_speaker_mutes_and_unmutes_without_switching_panes(cx: &mut
 #[gpui::test]
 fn a_narrow_split_view_panes_speaker_stays_under_the_pointer_and_mutes(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("sidebarWidth", 160.0),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("sidebarWidth", 160.0));
     let playing = browser.new_tab(cx, "https://example.org/");
     let shown = browser.new_tab(cx, "https://example.net/");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![playing.clone(), shown.clone()],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![playing.clone(), shown.clone()],
+        ardia_state::model::Orientation::Horizontal,
     );
-    browser.act(cx, Action::ActivateTab { tab: shown.clone() });
+    browser.activate_tab(cx, &shown);
     browser.settle_rows(cx);
     audible(&browser, cx, &playing);
-    let pane = browser
-        .bounds(cx, selector("split-pane", &playing))
-        .expect("the tabs share a Split View row");
+    let pane = browser.drawn(cx, selector("split-pane", &playing));
     let icon = crate::sidebar::tab_row::PANE_ICON;
     let shape = crate::sidebar::tab_row::split_pane_shape();
     assert!(
@@ -264,24 +232,18 @@ fn a_narrow_split_view_panes_speaker_stays_under_the_pointer_and_mutes(cx: &mut 
                 + crate::sidebar::tab_row::pane_speaker_width(icon),
         "the pane {pane:?} is too narrow for the favicon, the speaker and the close button"
     );
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(point(px(1.), px(400.)), None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
-    let resting = browser
-        .bounds(cx, selector("pane-mute", &playing))
-        .expect("the resting pane shows its speaker");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let resting = browser.drawn(cx, selector("pane-mute", &playing));
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(resting.center(), None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
-    let hovered = browser
-        .bounds(cx, selector("pane-mute", &playing))
-        .expect("the hovered pane keeps its speaker");
+    let hovered = browser.drawn(cx, selector("pane-mute", &playing));
     assert_eq!(hovered, resting, "hovering the pane moved its speaker");
-    let close = browser
-        .bounds(cx, selector("split-pane-close", &playing))
-        .expect("the hovered pane shows its close button");
+    let close = browser.drawn(cx, selector("split-pane-close", &playing));
     assert!(
         hovered.right() <= close.left(),
         "{hovered:?} runs under {close:?}"
@@ -290,7 +252,7 @@ fn a_narrow_split_view_panes_speaker_stays_under_the_pointer_and_mutes(cx: &mut 
         close.right() <= pane.right(),
         "{close:?} spills past {pane:?}"
     );
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(resting.center(), Modifiers::none());
     visual.run_until_parked();
     assert!(
@@ -308,14 +270,12 @@ fn grouped_split_controls_keep_the_speaker_in_place_and_close_inside(cx: &mut Te
     let playing = browser.active();
     let shown = browser.new_tab(cx, "https://example.net/");
     let tabs = vec![playing.clone(), shown.clone()];
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: tabs.clone(),
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        tabs.clone(),
+        ardia_state::model::Orientation::Horizontal,
     );
-    browser.act(cx, Action::ActivateTab { tab: shown.clone() });
+    browser.activate_tab(cx, &shown);
     browser.act(
         cx,
         Action::CreateGroup {
@@ -326,23 +286,17 @@ fn grouped_split_controls_keep_the_speaker_in_place_and_close_inside(cx: &mut Te
     audible(&browser, cx, &playing);
     let speaker = selector("pane-mute", &playing);
     let speaker_offset = |cx: &mut TestAppContext, width: f64| {
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.simulate_mouse_move(point(px(1.), px(400.)), None, Modifiers::none());
         visual.run_until_parked();
-        browser.act(
-            cx,
-            Action::UpdateSettings {
-                patch: SettingsPatch::new().set("sidebarWidth", width),
-                from_sync: false,
-            },
-        );
+        browser.patch(cx, SettingsPatch::new().set("sidebarWidth", width));
         browser.settle_rows(cx);
         step(&browser, cx, BADGE_MS.max(MUTE_SWAP_MS));
         let pane = browser
             .bounds(cx, selector("split-pane", &playing))
             .unwrap();
-        let rest = browser.bounds(cx, speaker).expect("a stationary speaker");
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let rest = browser.drawn(cx, speaker);
+        let mut visual = browser.visual(cx);
         visual.simulate_mouse_move(rest.center(), None, Modifiers::none());
         visual.run_until_parked();
         browser.redraw(cx);
@@ -370,24 +324,16 @@ fn grouped_split_controls_keep_the_speaker_in_place_and_close_inside(cx: &mut Te
 }
 
 fn pinned_tile(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tab.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, tab, Some(TabPin::TILE));
 }
 
 fn quiet(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                audible: Some(false),
-                ..PageUpdate::default()
-            },
+        tab,
+        PageUpdate {
+            audible: Some(false),
+            ..PageUpdate::default()
         },
     );
     browser.redraw(cx);
@@ -558,13 +504,7 @@ fn a_top_app_tiles_speaker_badge_mutes_without_selecting(cx: &mut TestAppContext
     let browser = Browser::open(cx);
     let playing = browser.active();
     pinned_tile(&browser, cx, &playing);
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("showTopAppBadges", true),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("showTopAppBadges", true));
     let shown = browser.new_tab(cx, "https://example.net/");
     audible(&browser, cx, &playing);
     press_twice_and_check(
@@ -609,19 +549,13 @@ fn a_hovered_strip_chip_keeps_its_speaker_and_close_button_apart(cx: &mut TestAp
     let playing = browser.active();
     let shown = browser.new_tab(cx, "https://example.net/");
     audible(&browser, cx, &playing);
-    let chip = browser
-        .bounds(cx, selector("strip-tab", &playing))
-        .expect("the strip chip");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let chip = browser.drawn(cx, selector("strip-tab", &playing));
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(chip.center(), None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
-    let speaker = browser
-        .bounds(cx, selector("strip-mute", &playing))
-        .expect("the speaker stays while hovered");
-    let close = browser
-        .bounds(cx, selector("strip-close", &playing))
-        .expect("the hovered chip shows its close button");
+    let speaker = browser.drawn(cx, selector("strip-mute", &playing));
+    let close = browser.drawn(cx, selector("strip-close", &playing));
     assert!(
         speaker.right() <= close.left(),
         "the speaker {speaker:?} runs under the close button {close:?}"
@@ -630,7 +564,7 @@ fn a_hovered_strip_chip_keeps_its_speaker_and_close_button_apart(cx: &mut TestAp
     browser.click(cx, selector("strip-mute", &playing));
     assert!(muted(&browser, &playing));
     assert!(browser.state().tab(playing.as_str()).is_some());
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(chip.center(), None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -641,7 +575,7 @@ fn a_hovered_strip_chip_keeps_its_speaker_and_close_button_apart(cx: &mut TestAp
         "the close button still closes"
     );
     assert_eq!(browser.active(), shown);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(point(px(1.), px(400.)), None, Modifiers::none());
     visual.run_until_parked();
 }
@@ -651,24 +585,15 @@ fn a_hovered_rows_close_button_still_closes_a_playing_tab(cx: &mut TestAppContex
     let browser = Browser::open(cx);
     let playing = browser.active();
     let shown = browser.new_tab(cx, "https://example.net/");
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: playing.clone(),
-        },
-    );
+    browser.activate_tab(cx, &playing);
     audible(&browser, cx, &playing);
     let row = super::support::tab_row(&browser, cx, &playing);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(row.center(), None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
-    let speaker = browser
-        .bounds(cx, selector("row-mute", &playing))
-        .expect("the speaker");
-    let close = browser
-        .bounds(cx, "row-close")
-        .expect("the hovered row's close button");
+    let speaker = browser.drawn(cx, selector("row-mute", &playing));
+    let close = browser.drawn(cx, "row-close");
     assert!(speaker.right() <= close.left());
     browser.click(cx, "row-close");
     assert!(browser.state().tab(playing.as_str()).is_none());
@@ -680,33 +605,22 @@ fn a_top_app_folders_speaker_badge_clears_the_folder_badge_and_mutes(cx: &mut Te
     let browser = Browser::open(cx);
     let playing = browser.new_tab(cx, "https://music.example/");
     let sibling = browser.new_tab(cx, "https://video.example/");
-    browser.act(
+    browser.pin_tabs(
         cx,
-        Action::PinTabs {
-            tabs: vec![playing.clone(), sibling],
-            pin: Some(TabPin::Tile {
-                folder: Some(TileFolder {
-                    id: "speaker-folder".into(),
-                    name: "Media".into(),
-                    renamed_at: None,
-                }),
+        vec![playing.clone(), sibling],
+        Some(TabPin::Tile {
+            folder: Some(TileFolder {
+                id: "speaker-folder".into(),
+                name: "Media".into(),
+                renamed_at: None,
             }),
-        },
+        }),
     );
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: playing.clone(),
-        },
-    );
+    browser.activate_tab(cx, &playing);
     audible(&browser, cx, &playing);
     let mute = selector("tile-mute", &playing);
-    let speaker = browser
-        .bounds(cx, mute)
-        .expect("the folder's stand-in tile shows its speaker");
-    let folder = browser
-        .bounds(cx, "folder-badge")
-        .expect("the folder's stand-in tile shows its folder badge");
+    let speaker = browser.drawn(cx, mute);
+    let folder = browser.drawn(cx, "folder-badge");
     assert!(
         !speaker.intersects(&folder),
         "speaker {speaker:?} overlaps folder badge {folder:?}"

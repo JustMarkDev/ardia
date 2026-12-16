@@ -84,24 +84,16 @@ impl H {
 
     fn pin_tabs(&self, cx: &mut TestAppContext, tabs: &[&TabId], pin: TabPin) {
         for &tab in tabs {
-            self.act(
-                cx,
-                Action::SetPin {
-                    tab: tab.clone(),
-                    pin: Some(pin.clone()),
-                },
-            );
+            self.set_pin(cx, tab, Some(pin.clone()));
         }
     }
 
     fn activate(&self, cx: &mut TestAppContext, tab: &TabId) {
-        self.act(cx, Action::ActivateTab { tab: tab.clone() });
+        self.activate_tab(cx, tab);
     }
 
     fn send(&self, cx: &mut TestAppContext, msg: Msg) {
-        self.handle
-            .update(cx, |v, w, cx| v.handle(msg, w, cx))
-            .expect("open");
+        self.update(cx, |v, w, cx| v.handle(msg, w, cx));
         cx.run_until_parked();
     }
 
@@ -134,12 +126,10 @@ impl H {
     }
 
     fn split_of(&self, cx: &mut TestAppContext, tabs: &[&TabId]) -> &'static str {
-        self.act(
+        self.split_tabs(
             cx,
-            Action::SplitTabs {
-                tabs: tabs.iter().map(|t| (*t).clone()).collect(),
-                orientation: Orientation::Horizontal,
-            },
+            tabs.iter().map(|t| (*t).clone()).collect(),
+            Orientation::Horizontal,
         );
         self.redraw(cx);
         self.settle_rows(cx);
@@ -165,10 +155,6 @@ impl H {
 
     fn hidden(&self, tab: &TabId) -> bool {
         drag_motion::row_room(self.window.as_str(), tab).is_some_and(|r| r.hidden)
-    }
-
-    fn visual(&self, cx: &mut TestAppContext) -> VisualTestContext {
-        VisualTestContext::from_window(self.handle.into(), cx)
     }
 
     fn drag(&self, cx: &mut TestAppContext, from: Point<Pixels>, to: Point<Pixels>, steps: usize) {
@@ -552,14 +538,7 @@ fn peek_badge_row_icon_insets_and_tile_icon_rounding(cx: &mut TestAppContext) {
     let source = b.active();
     let mark = sel("peek-mark", &source);
     assert!(!b.shown(cx, mark));
-    b.act(
-        cx,
-        Action::OpenPeek {
-            window: b.window.clone(),
-            url: "https://peek.example/page".into(),
-            source: Some(source),
-        },
-    );
+    b.open_peek(cx, "https://peek.example/page", Some(source));
     assert!(b.shown(cx, mark));
 
     let (b, [first, second]) = H::open_tabs(cx, ["https://example.org/", "https://example.com/"]);
@@ -591,14 +570,7 @@ fn peek_badge_row_icon_insets_and_tile_icon_rounding(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_profile_swipe_that_ends_over_the_page_still_settles_on_a_page(cx: &mut TestAppContext) {
     let b = H::open(cx);
-    b.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ProfileColor::Green),
-            icon: None,
-        },
-    );
+    b.create_profile(cx, "Work", Some(ProfileColor::Green));
     b.redraw(cx);
     let (over_sidebar, over_page) = (b.rect(cx, "sidebar").center(), b.rect(cx, "page").center());
     let mut v = b.visual(cx);
@@ -703,15 +675,13 @@ fn sidebar_field_load_fill_and_drop_pinning_zones(cx: &mut TestAppContext) {
     let b = H::open(cx);
     b.set1(cx, "addressBar", "sidebar");
     let tab = b.new_tab(cx, "https://slow.test/");
-    b.act(
+    b.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                loading: Some(true),
-                progress: Some(0.4),
-                ..Default::default()
-            },
+        &tab,
+        PageUpdate {
+            loading: Some(true),
+            progress: Some(0.4),
+            ..Default::default()
         },
     );
     b.settle_rows(cx);
@@ -808,15 +778,13 @@ fn strip_tiles_and_corner_radius_follow_settings(cx: &mut TestAppContext) {
     let b = H::open(cx);
     let tile = b.new_tab(cx, "https://mail.example/");
     b.pin_tabs(cx, &[&tile], TabPin::TILE);
-    b.act(
+    b.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tile.clone(),
-            update: PageUpdate {
-                unread_count: Some(3),
-                engine_tab_id: Some(Some("engine-1".into())),
-                ..Default::default()
-            },
+        &tile,
+        PageUpdate {
+            unread_count: Some(3),
+            engine_tab_id: Some(Some("engine-1".into())),
+            ..Default::default()
         },
     );
     b.set(
@@ -965,13 +933,7 @@ fn open_popover_or_sliding_sidebar_holds_hover_cards_back(cx: &mut TestAppContex
 fn selected_rows_drag_together_and_plain_click_clears_selection(cx: &mut TestAppContext) {
     let (b, [a, mid, c, d]) = H::open_hosts(cx, ["a", "b", "c", "d"]);
     let select = |cx: &mut TestAppContext| {
-        b.act(
-            cx,
-            Action::SelectTabs {
-                window: b.window.clone(),
-                tabs: vec![a.clone(), mid.clone()],
-            },
-        );
+        b.select_tabs(cx, vec![a.clone(), mid.clone()]);
     };
     select(cx);
     b.redraw(cx);
@@ -1083,13 +1045,7 @@ fn split_row_drags_move_pin_and_group_both_panes(cx: &mut TestAppContext) {
     assert!(pos(&ord, &a) < pos(&ord, &pinned) && pos(&ord, &a) + 1 == pos(&ord, &mid));
 
     let (b, [g1, g2, a, mid]) = H::open_hosts(cx, ["g1", "g2", "a", "b"]);
-    b.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![g1.clone(), g2.clone()],
-            name: "Work".into(),
-        },
-    );
+    b.create_group(cx, vec![g1.clone(), g2.clone()], "Work");
     b.redraw(cx);
     let group = b.state().group_of(g1.as_str()).expect("group").id.clone();
     let row = b.split_of(cx, &[&a, &mid]);
@@ -1166,13 +1122,10 @@ fn pinned_tiles_are_painted_with_continuous_corners(cx: &mut TestAppContext) {
         },
     );
     browser.settle_rows(cx);
-    let tile = browser.bounds(cx, sel("tile", &tab)).expect("the tile");
-    let (quads, scale) = browser
-        .handle
-        .update(cx, |_, window, _| {
-            (window.painted_quads(), window.scale_factor())
-        })
-        .expect("the window");
+    let tile = browser.drawn(cx, sel("tile", &tab));
+    let (quads, scale) = browser.update(cx, |_, window, _| {
+        (window.painted_quads(), window.scale_factor())
+    });
     let width = f32::from(tile.size.width) * scale;
     let on_the_tile: Vec<_> = quads
         .iter()

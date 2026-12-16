@@ -897,12 +897,7 @@ fn split_drag_aim_preview_and_drag_out_preserve_first_row_geometry(cx: &mut Test
 fn a_tab_held_on_a_profile_dot_switches_once_the_motion_clock_catches_up(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let (mut h, t) = Hold::open(cx, 2);
-    let home = h
-        .state()
-        .window(h.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let home = h.profile();
     h.act_settle(Action::CreateProfile {
         name: "Work".into(),
         color: Some(ardia_theme::ProfileColor::Green),

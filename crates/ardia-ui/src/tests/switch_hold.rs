@@ -1,8 +1,8 @@
 use ardia_engine::PageFrame;
 use ardia_state::{Action, TabId};
-use gpui::{AppContext as _, NativeViewId, TestAppContext};
+use gpui::{NativeViewId, TestAppContext};
 
-use super::support::{Browser, handle_of};
+use super::support::{Browser, InWindow, handle_of};
 use crate::host::UiHost;
 use crate::window::switch_hold::{SWITCH_ACTIVATE_AFTER, SWITCH_HOLD_MAX};
 
@@ -22,17 +22,15 @@ fn drawn(mark: u64) -> Option<PageFrame> {
 
 fn view_id(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> NativeViewId {
     browser
-        .handle
         .update(cx, |view, window, cx| {
             let me = window.window_handle().window_id();
             view.natives.view_of(tab, me, cx).map(|view| view.id())
         })
-        .expect("open")
         .expect("the tab's page is attached")
 }
 
 fn painted(browser: &Browser, cx: &mut TestAppContext) -> Vec<(NativeViewId, f32)> {
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         window
@@ -41,18 +39,14 @@ fn painted(browser: &Browser, cx: &mut TestAppContext) -> Vec<(NativeViewId, f32
             .map(|view| (view.id, view.opacity))
             .collect()
     })
-    .expect("open")
 }
 
 fn two_pages(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
     crate::sidebar::motion_clock::step_by_hand();
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("slidingTabHighlight", true),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("slidingTabHighlight", true),
     );
     let first = browser.new_tab(cx, "https://first.example/a");
     let second = browser.new_tab(cx, "https://second.example/b");
@@ -62,14 +56,9 @@ fn two_pages(cx: &mut TestAppContext) -> (Browser, TabId, TabId) {
     browser
         .host
         .set_native_views(second.clone(), Some(handle_of(0x4100_0200)), None);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     browser.redraw(cx);
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     (browser, first, second)
 }
@@ -83,19 +72,14 @@ fn switching_to_a_cold_page_keeps_the_outgoing_page_up_until_the_new_one_draws(
     let second_view = view_id(&browser, cx, &second);
     browser.host.set_page_frame(second.clone(), cold(11));
 
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     assert_eq!(
         painted(&browser, cx),
         [(second_view, 0.0), (first_view, 1.0)],
         "the outgoing page stays up over the new one until the new one draws"
     );
 
-    let page = browser.bounds(cx, "page").expect("the page slot");
+    let page = browser.drawn(cx, "page");
     let middle = page.center();
     assert_eq!(
         cx.hit_test_native_view(browser.handle.into(), middle),
@@ -130,12 +114,7 @@ fn a_page_that_never_draws_is_shown_once_the_hold_runs_out(cx: &mut TestAppConte
     let first_view = view_id(&browser, cx, &first);
     let second_view = view_id(&browser, cx, &second);
     browser.host.set_page_frame(second.clone(), cold(21));
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     assert_eq!(
         painted(&browser, cx),
         [(second_view, 0.0), (first_view, 1.0)]
@@ -160,15 +139,10 @@ fn a_stalled_switch_releases_the_engine_and_restores_input_without_display_ticks
     let window = browser.handle.into();
     let mut visual = gpui::VisualTestContext::from_window(window, cx);
     let old_title = visual.window_title();
-    let middle = browser.bounds(cx, "page").expect("page").center();
+    let middle = browser.drawn(cx, "page").center();
     let _ = browser.host.take_finished_tab_switches();
     browser.host.set_page_frame(second.clone(), cold(21));
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     assert_eq!(cx.hit_test_native_view(window, middle), None);
     assert_eq!(visual.window_title(), old_title);
 
@@ -189,14 +163,9 @@ fn a_stalled_switch_releases_the_engine_and_restores_input_without_display_ticks
 fn a_stalled_switch_shows_a_ready_page_without_display_ticks(cx: &mut TestAppContext) {
     let (browser, _, second) = two_pages(cx);
     let target = view_id(&browser, cx, &second);
-    let middle = browser.bounds(cx, "page").expect("page").center();
+    let middle = browser.drawn(cx, "page").center();
     browser.host.set_page_frame(second.clone(), cold(21));
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     browser.host.set_page_frame(second, drawn(22));
     elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER);
     assert_eq!(
@@ -210,23 +179,13 @@ fn a_stalled_switch_shows_a_ready_page_without_display_ticks(cx: &mut TestAppCon
 fn a_second_switch_to_the_same_tab_cancels_the_old_deadline(cx: &mut TestAppContext) {
     let (browser, first, second) = two_pages(cx);
     let target = view_id(&browser, cx, &second);
-    let middle = browser.bounds(cx, "page").expect("page").center();
+    let middle = browser.drawn(cx, "page").center();
     let window = browser.handle.into();
     browser.host.set_page_frame(second.clone(), cold(21));
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER / 2);
-    browser.act(cx, Action::ActivateTab { tab: first });
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &first);
+    browser.activate_tab(cx, &second);
     browser.host.set_page_frame(second, drawn(22));
 
     elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER / 2);
@@ -251,7 +210,7 @@ fn a_stalled_switch_finishes_the_sidebar_glide_without_a_page_hold(cx: &mut Test
     elapse_without_frame(cx, SWITCH_HOLD_MAX);
     browser.redraw(cx);
     browser.host.set_page_frame(second.clone(), drawn(23));
-    browser.act(cx, Action::ActivateTab { tab: second });
+    browser.activate_tab(cx, &second);
     let start = glide().expect("first sidebar frame");
     assert!(start.moving);
     elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER);
@@ -268,12 +227,9 @@ fn the_selected_tab_highlight_moves_at_once_by_default(cx: &mut TestAppContext) 
 
     assert!(!ardia_state::settings::Settings::default().sliding_tab_highlight);
     let (browser, _, second) = two_pages(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("slidingTabHighlight", false),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("slidingTabHighlight", false),
     );
     let profile = browser
         .state()
@@ -284,7 +240,7 @@ fn the_selected_tab_highlight_moves_at_once_by_default(cx: &mut TestAppContext) 
     elapse_without_frame(cx, SWITCH_HOLD_MAX);
     browser.redraw(cx);
     browser.host.set_page_frame(second.clone(), drawn(23));
-    browser.act(cx, Action::ActivateTab { tab: second });
+    browser.activate_tab(cx, &second);
     browser.redraw(cx);
     assert_eq!(
         current_vertical_glide(browser.window.as_str(), profile.as_str()),
@@ -304,12 +260,7 @@ fn a_stalled_switch_finishes_a_glide_that_starts_as_the_page_hold_ends(cx: &mut 
     elapse_without_frame(cx, SWITCH_HOLD_MAX);
     browser.redraw(cx);
     browser.host.set_page_frame(second.clone(), cold(24));
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     let late_start = Duration::from_millis(300);
     elapse_without_frame(cx, late_start);
     browser.host.set_page_frame(second, drawn(25));
@@ -402,7 +353,7 @@ fn switch_whose_sidebar_draws_late(cx: &mut TestAppContext, stale_glide: bool) {
     }
     browser.host.set_page_frame(second.clone(), drawn(26));
     cx.update(|cx| cx.set_reduce_motion(true));
-    browser.act(cx, Action::ActivateTab { tab: second });
+    browser.activate_tab(cx, &second);
     cx.update(|cx| cx.set_reduce_motion(false));
     elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER + Duration::from_millis(20));
     let outgoing_row = row_rect(window, &first).expect("the outgoing row is placed");
@@ -455,7 +406,7 @@ fn switch_without_a_glide_after_an_old_one_expired(cx: &mut TestAppContext) -> B
     elapse_without_frame(cx, Duration::from_millis(GLIDE_MS * 2));
     browser.host.set_page_frame(second.clone(), drawn(27));
     cx.update(|cx| cx.set_reduce_motion(true));
-    browser.act(cx, Action::ActivateTab { tab: second });
+    browser.activate_tab(cx, &second);
     cx.update(|cx| cx.set_reduce_motion(false));
     browser
 }
@@ -515,14 +466,12 @@ fn a_stalled_switch_into_a_split_row_finishes_the_sidebar_glide(cx: &mut TestApp
 
     let (browser, first, second) = two_pages(cx);
     let third = browser.new_tab(cx, "https://third.example/c");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![second.clone(), third],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![second.clone(), third],
+        ardia_state::model::Orientation::Horizontal,
     );
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     elapse_without_frame(cx, SWITCH_HOLD_MAX);
     browser.redraw(cx);
@@ -533,7 +482,7 @@ fn a_stalled_switch_into_a_split_row_finishes_the_sidebar_glide(cx: &mut TestApp
         .profile_id
         .clone();
     let glide = || current_vertical_glide(browser.window.as_str(), profile.as_str());
-    browser.act(cx, Action::ActivateTab { tab: second });
+    browser.activate_tab(cx, &second);
     let start = glide().expect("first sidebar frame");
     assert!(start.moving);
     elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER);
@@ -549,12 +498,7 @@ fn a_page_that_was_already_drawing_is_shown_at_once(cx: &mut TestAppContext) {
     let (browser, _, second) = two_pages(cx);
     let second_view = view_id(&browser, cx, &second);
     browser.host.set_page_frame(second.clone(), drawn(31));
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     assert_eq!(painted(&browser, cx), [(second_view, 1.0)]);
 }
 
@@ -570,7 +514,7 @@ fn a_link_status_bubble_leaves_with_its_tab(cx: &mut TestAppContext) {
     );
     browser.redraw(cx);
     assert!(browser.bounds(cx, "status-bubble").is_some());
-    browser.act(cx, Action::ActivateTab { tab: second });
+    browser.activate_tab(cx, &second);
     browser.redraw(cx);
     assert!(
         browser.bounds(cx, "status-bubble").is_none(),
@@ -588,17 +532,12 @@ fn switching_to_a_cold_page_wakes_it_behind_the_outgoing_page_before_draw(cx: &m
     browser
         .host
         .set_native_views(third.clone(), Some(handle_of(0x4100_0300)), None);
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     let _ = cx.take_woken_native_views(browser.handle.into());
 
     browser.host.set_page_frame(second.clone(), cold(41));
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     assert_eq!(
         cx.take_woken_native_views(browser.handle.into()),
         vec![(second_view, first_view)],
@@ -606,7 +545,7 @@ fn switching_to_a_cold_page_wakes_it_behind_the_outgoing_page_before_draw(cx: &m
     );
 
     browser.host.set_page_frame(third.clone(), cold(42));
-    browser.act(cx, Action::ActivateTab { tab: third.clone() });
+    browser.activate_tab(cx, &third);
     let third_view = view_id(&browser, cx, &third);
     assert_eq!(
         cx.take_woken_native_views(browser.handle.into()),
@@ -623,7 +562,7 @@ fn switching_to_a_cold_page_wakes_it_behind_the_outgoing_page_before_draw(cx: &m
     assert_eq!(painted(&browser, cx), [(third_view, 1.0)]);
 
     browser.host.set_page_frame(first.clone(), drawn(44));
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     assert_eq!(
         cx.take_woken_native_views(browser.handle.into()),
         Vec::new(),
@@ -647,10 +586,7 @@ fn sync_store_applies_external_tab_switch_before_the_window_draws(cx: &mut TestA
             tab: second.clone(),
         })
         .expect("activated");
-    browser
-        .handle
-        .update(cx, |view, window, cx| view.sync_store(window, cx))
-        .expect("open");
+    browser.update(cx, |view, window, cx| view.sync_store(window, cx));
     assert_eq!(
         cx.take_woken_native_views(browser.handle.into()),
         vec![(second_view, first_view)],
@@ -667,18 +603,13 @@ fn sync_store_applies_external_tab_switch_before_the_window_draws(cx: &mut TestA
 #[gpui::test]
 fn window_title_waits_for_switch_hold_to_settle(cx: &mut TestAppContext) {
     let (browser, first, second) = two_pages(cx);
-    browser.act(cx, Action::ActivateTab { tab: first });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     let before_title = visual.window_title();
 
     browser.host.set_page_frame(second.clone(), cold(61));
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     browser.redraw(cx);
     assert_eq!(
         visual.window_title(),
@@ -701,18 +632,13 @@ fn a_refused_wake_releases_the_engine_switch_at_once_and_still_holds(cx: &mut Te
     let (browser, first, second) = two_pages(cx);
     let first_view = view_id(&browser, cx, &first);
     let second_view = view_id(&browser, cx, &second);
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     let _ = browser.host.take_finished_tab_switches();
     cx.set_refuses_native_view_wakes(browser.handle.into(), true);
 
     browser.host.set_page_frame(second.clone(), cold(71));
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     assert_eq!(
         browser.host.take_finished_tab_switches(),
         vec![(browser.window.clone(), second.clone())],
@@ -742,17 +668,12 @@ fn a_woken_page_that_has_not_drawn_releases_the_engine_switch_from_the_frame_at_
     let (browser, first, second) = two_pages(cx);
     let first_view = view_id(&browser, cx, &first);
     let second_view = view_id(&browser, cx, &second);
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     let _ = browser.host.take_finished_tab_switches();
 
     browser.host.set_page_frame(second.clone(), cold(81));
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     assert_eq!(
         cx.take_woken_native_views(browser.handle.into()),
         vec![(second_view, first_view)]
@@ -790,26 +711,15 @@ fn closing_the_outgoing_page_during_a_hold_shows_and_releases_the_incoming_page(
 ) {
     let (browser, first, second) = two_pages(cx);
     let second_view = view_id(&browser, cx, &second);
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     let _ = browser.host.take_finished_tab_switches();
 
     browser.host.set_page_frame(second.clone(), cold(91));
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     assert_eq!(browser.host.take_finished_tab_switches(), Vec::new());
 
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![first],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![first]);
     assert_eq!(
         painted(&browser, cx),
         [(second_view, 1.0)],
@@ -838,13 +748,10 @@ fn closing_the_outgoing_page_during_a_hold_shows_and_releases_the_incoming_page(
 #[gpui::test]
 fn sync_store_leaves_a_progress_tick_to_its_scoped_store_batch(cx: &mut TestAppContext) {
     let (browser, first, _second) = two_pages(cx);
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     let applied = |browser: &Browser, cx: &mut TestAppContext| {
-        browser
-            .handle
-            .update(cx, |view, _, _| std::sync::Arc::clone(&view.state))
-            .expect("open")
+        browser.update(cx, |view, _, _| std::sync::Arc::clone(&view.state))
     };
     let before = applied(&browser, cx);
 
@@ -859,10 +766,7 @@ fn sync_store_leaves_a_progress_tick_to_its_scoped_store_batch(cx: &mut TestAppC
             },
         })
         .expect("updated");
-    browser
-        .handle
-        .update(cx, |view, window, cx| view.sync_store(window, cx))
-        .expect("open");
+    browser.update(cx, |view, window, cx| view.sync_store(window, cx));
     assert!(
         std::sync::Arc::ptr_eq(&before, &applied(&browser, cx)),
         "a change that shows no other page waits for its own batch, keeping its topics and quiet flag"
@@ -884,17 +788,12 @@ fn reselecting_a_woken_page_that_has_not_drawn_still_holds_the_outgoing_page(
     browser
         .host
         .set_native_views(third.clone(), Some(handle_of(0x4100_0300)), None);
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     let _ = cx.take_woken_native_views(browser.handle.into());
 
     browser.host.set_page_frame(second.clone(), cold(101));
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     assert_eq!(
         cx.take_woken_native_views(browser.handle.into()),
         vec![(second_view, first_view)]
@@ -908,16 +807,11 @@ fn reselecting_a_woken_page_that_has_not_drawn_still_holds_the_outgoing_page(
     );
 
     browser.host.set_page_frame(third.clone(), drawn(102));
-    browser.act(cx, Action::ActivateTab { tab: third.clone() });
+    browser.activate_tab(cx, &third);
     browser.redraw(cx);
     let third_view = view_id(&browser, cx, &third);
 
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     assert_eq!(
         painted(&browser, cx),
         [(second_view, 0.0), (third_view, 1.0)],
@@ -930,13 +824,7 @@ fn reselecting_a_woken_page_that_has_not_drawn_still_holds_the_outgoing_page(
 }
 
 fn switch_profile(browser: &Browser, cx: &mut TestAppContext, profile: &ardia_state::ProfileId) {
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: profile.clone(),
-        },
-    );
+    browser.switch_profile(cx, profile);
 }
 
 #[gpui::test]
@@ -964,20 +852,8 @@ fn switch_from_a_profile_with_no_page_onto_a_cold_page(
         .host
         .set_native_views(live.clone(), Some(handle_of(0x4100_0400)), None);
     browser.redraw(cx);
-    let home = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Empty".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    let home = browser.profile();
+    browser.create_profile(cx, "Empty", Some(ardia_theme::ProfileColor::Green));
     let empty = browser
         .state()
         .profile_order
@@ -1042,11 +918,11 @@ fn a_cold_page_with_no_page_to_keep_up_is_shown_once_the_hold_runs_out(cx: &mut 
     browser
         .host
         .set_native_views(live.clone(), Some(handle_of(0x4100_0500)), None);
-    browser.act(cx, Action::ActivateTab { tab: blank });
+    browser.activate_tab(cx, &blank);
     browser.redraw(cx);
     let _ = browser.host.take_finished_tab_switches();
     browser.host.set_page_frame(live.clone(), cold(51));
-    browser.act(cx, Action::ActivateTab { tab: live.clone() });
+    browser.activate_tab(cx, &live);
     let live_view = view_id(&browser, cx, &live);
     assert_eq!(painted(&browser, cx), [(live_view, 0.0)]);
     assert_eq!(
@@ -1068,18 +944,12 @@ fn a_cold_page_with_no_page_to_keep_up_is_shown_once_the_hold_runs_out(cx: &mut 
 fn closing_the_shown_page_onto_a_cold_neighbour_shows_it_at_once(cx: &mut TestAppContext) {
     let (browser, first, second) = two_pages(cx);
     let second_view = view_id(&browser, cx, &second);
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     let _ = browser.host.take_finished_tab_switches();
 
     browser.host.set_page_frame(second.clone(), cold(96));
-    browser.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![first],
-            last_closes_window: false,
-        },
-    );
+    browser.close_tabs(cx, vec![first]);
     assert_eq!(browser.active(), second);
     assert_eq!(
         painted(&browser, cx),

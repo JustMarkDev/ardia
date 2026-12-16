@@ -30,8 +30,8 @@ fn a_handoff_card_names_the_site_and_answers_done_and_cancel(cx: &mut TestAppCon
     assert!(browser.bounds(cx, "handoff-site").is_some());
     assert!(browser.bounds(cx, "handoff-reason").is_some());
     assert!(browser.bounds(cx, "handoff-hint").is_some());
-    let cancel = browser.bounds(cx, "handoff-cancel").expect("cancel");
-    let done = browser.bounds(cx, "handoff-done").expect("done");
+    let cancel = browser.drawn(cx, "handoff-cancel");
+    let done = browser.drawn(cx, "handoff-done");
     assert!(cancel.right() < done.left(), "Cancel sits before Done");
 
     browser.click(cx, "handoff-done");
@@ -53,26 +53,23 @@ fn a_handoff_card_names_the_site_and_answers_done_and_cancel(cx: &mut TestAppCon
 
 #[gpui::test]
 fn a_handoff_card_keeps_its_buttons_inside_a_narrow_pane(cx: &mut TestAppContext) {
-    use gpui::VisualTestContext;
     let browser = Browser::open(cx);
     let tab = browser.active();
     browser.host.set_page_overlay(tab, card("h1"));
     for width in [520.0, 440.0] {
-        VisualTestContext::from_window(browser.handle.into(), cx)
+        browser
+            .visual(cx)
             .simulate_resize(size(px(width), px(600.0)));
         browser.redraw(cx);
-        let window = browser
-            .handle
-            .update(cx, |_, window, _| window.viewport_size())
-            .expect("the window is open");
-        let card = browser.bounds(cx, "handoff-card").expect("the card shows");
+        let window = browser.update(cx, |_, window, _| window.viewport_size());
+        let card = browser.drawn(cx, "handoff-card");
         assert!(card.left() >= px(0.0), "the card starts inside the pane");
         assert!(
             card.right() <= window.width,
             "the card ends inside the pane: {card:?} in {window:?}"
         );
         for name in ["handoff-take-over", "handoff-cancel", "handoff-done"] {
-            let button = browser.bounds(cx, name).expect(name);
+            let button = browser.drawn(cx, name);
             assert!(
                 button.left() >= card.left()
                     && button.right() <= card.right()
@@ -107,13 +104,10 @@ fn take_over_asks_the_app_and_a_collapsed_card_keeps_done_and_cancel(cx: &mut Te
     );
     browser.host.set_page_overlay(tab.clone(), card("h1"));
     browser.redraw(cx);
-    let focused = browser
-        .handle
-        .update(cx, |view, window, cx| view.natives.focus(&tab, window, cx))
-        .expect("the window is open");
+    let focused = browser.update(cx, |view, window, cx| view.natives.focus(&tab, window, cx));
     assert!(focused, "the page takes focus");
-    let take_over = browser.bounds(cx, "handoff-take-over").expect("take over");
-    let cancel = browser.bounds(cx, "handoff-cancel").expect("cancel");
+    let take_over = browser.drawn(cx, "handoff-take-over");
+    let cancel = browser.drawn(cx, "handoff-cancel");
     assert!(
         take_over.right() < cancel.left(),
         "Take over sits before Cancel and Done"
@@ -150,10 +144,8 @@ fn take_over_asks_the_app_and_a_collapsed_card_keeps_done_and_cancel(cx: &mut Te
         browser.bounds(cx, "handoff-card").is_none(),
         "the card collapsed"
     );
-    let pill = browser
-        .bounds(cx, "handoff-pill")
-        .expect("the waiting pill");
-    let done = browser.bounds(cx, "handoff-pill-done").expect("done");
+    let pill = browser.drawn(cx, "handoff-pill");
+    let done = browser.drawn(cx, "handoff-pill-done");
     assert!(browser.bounds(cx, "handoff-pill-cancel").is_some());
     assert!(done.right() <= pill.right());
     browser.click(cx, "handoff-pill-done");
@@ -187,10 +179,8 @@ fn an_agent_held_page_draws_a_quiet_edge_and_its_last_point(cx: &mut TestAppCont
         },
     );
     browser.redraw(cx);
-    let edge = browser.bounds(cx, "agent-edge").expect("the agent edge");
-    let cursor = browser
-        .bounds(cx, "agent-cursor")
-        .expect("the agent cursor");
+    let edge = browser.drawn(cx, "agent-edge");
+    let cursor = browser.drawn(cx, "agent-cursor");
     let middle = cursor.center();
     assert!(
         (middle.x - edge.left() - px(40.0)).abs() <= px(1.0),
@@ -320,19 +310,16 @@ fn handoff_and_agent_overlays_cut_holes_in_a_native_page(cx: &mut TestAppContext
 
 #[gpui::test]
 fn the_pane_beside_the_active_one_shows_its_own_agent_marks(cx: &mut TestAppContext) {
-    use ardia_state::Action;
     use ardia_state::model::Orientation;
     let browser = Browser::open(cx);
     let left = browser.active();
     let right = browser.new_tab(cx, "https://right.example/");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![left.clone(), right.clone()],
-            orientation: Orientation::Horizontal,
-        },
+        vec![left.clone(), right.clone()],
+        Orientation::Horizontal,
     );
-    browser.act(cx, Action::ActivateTab { tab: left.clone() });
+    browser.activate_tab(cx, &left);
     browser.host.set_page_overlay(
         right.clone(),
         PageOverlay {
@@ -343,17 +330,14 @@ fn the_pane_beside_the_active_one_shows_its_own_agent_marks(cx: &mut TestAppCont
     );
     browser.redraw(cx);
     assert_eq!(browser.active(), left, "the other pane is the active one");
-    let edge = browser.bounds(cx, "agent-edge").expect("the agent edge");
-    let card = browser.bounds(cx, "handoff-card").expect("the card");
+    let edge = browser.drawn(cx, "agent-edge");
+    let card = browser.drawn(cx, "handoff-card");
     assert!(browser.bounds(cx, "agent-cursor").is_some());
     assert!(
         card.left() >= edge.left() && card.right() <= edge.right(),
         "the card sits in its own pane: {card:?} in {edge:?}"
     );
-    let window = browser
-        .handle
-        .update(cx, |_, window, _| window.viewport_size())
-        .expect("the window is open");
+    let window = browser.update(cx, |_, window, _| window.viewport_size());
     assert!(
         edge.left() > window.width * 0.33,
         "the right pane's edge is drawn on the right: {edge:?}"

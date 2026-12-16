@@ -1,10 +1,8 @@
 use ardia_state::model::TabPin;
 use ardia_state::{Action, NewTab, TabId};
-use gpui::{
-    AppContext as _, Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, px,
-};
+use gpui::{Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, px};
 
-use super::support::{Browser, id_selector as selector, order};
+use super::support::{Browser, InWindow, id_selector as selector, order};
 use crate::UiHost;
 
 fn blank_tab(browser: &Browser, cx: &mut TestAppContext) -> TabId {
@@ -32,25 +30,17 @@ fn tabs(browser: &Browser, cx: &mut TestAppContext, count: usize) -> Vec<TabId> 
 }
 
 fn split(browser: &Browser, cx: &mut TestAppContext, panes: &[TabId]) {
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: panes.to_vec(),
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        panes.to_vec(),
+        ardia_state::model::Orientation::Horizontal,
     );
     browser.redraw(cx);
     browser.settle_rows(cx);
 }
 
 fn pin_rows(browser: &Browser, cx: &mut TestAppContext, tabs: &[TabId]) {
-    browser.act(
-        cx,
-        Action::PinTabs {
-            tabs: tabs.to_vec(),
-            pin: Some(TabPin::Row),
-        },
-    );
+    browser.pin_tabs(cx, tabs.to_vec(), Some(TabPin::Row));
     browser.redraw(cx);
     browser.settle_rows(cx);
 }
@@ -72,7 +62,7 @@ fn chip(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> gpui::Bounds
 }
 
 fn hover(browser: &Browser, cx: &mut TestAppContext, at: Point<gpui::Pixels>) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
@@ -105,7 +95,7 @@ fn owner_split(browser: &Browser, cx: &mut TestAppContext) -> (TabId, TabId, Vec
     let first = blank_tab(browser, cx);
     let second = blank_tab(browser, cx);
     split(browser, cx, &[first.clone(), second.clone()]);
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     browser.settle_rows(cx);
     (first, second, list)
@@ -127,7 +117,7 @@ fn an_empty_pinned_pane_closes_from_its_close_button(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let (first, second, _) = owner_split(&browser, cx);
     pin_rows(&browser, cx, &[first.clone(), second.clone()]);
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     close_pane(&browser, cx, &second);
     let state = browser.state();
@@ -164,12 +154,7 @@ fn the_shown_empty_pane_closes_from_its_close_button(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let (first, second, _) = owner_split(&browser, cx);
     pin_rows(&browser, cx, &[first.clone(), second.clone()]);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     browser.redraw(cx);
     close_pane(&browser, cx, &second);
     let state = browser.state();
@@ -183,11 +168,11 @@ fn pressing_a_pane_close_does_not_show_that_pane(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let (first, second, _) = owner_split(&browser, cx);
     pin_rows(&browser, cx, &[first.clone(), second.clone()]);
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     let close = hover_close(&browser, cx, &second);
     cx.executor().advance_clock(super::support::CLICK_REACH);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(close.center(), MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     assert_eq!(browser.active(), first, "the press alone switches nothing");
@@ -209,13 +194,7 @@ fn grouped_split(
     let panes = tabs(&browser, cx, count);
     split(&browser, cx, &panes);
     for &name in folders {
-        browser.act(
-            cx,
-            Action::CreateGroup {
-                tabs: panes.clone(),
-                name: name.into(),
-            },
-        );
+        browser.create_group(cx, panes.clone(), name);
     }
     browser.settle_rows(cx);
     (browser, panes)
@@ -228,9 +207,7 @@ fn hover_close(
 ) -> gpui::Bounds<gpui::Pixels> {
     let pane = chip(browser, cx, tab);
     hover(browser, cx, pane.center());
-    let close = browser
-        .bounds(cx, selector("split-pane-close", tab.as_str()))
-        .expect("the hovered pane shows Close");
+    let close = browser.drawn(cx, selector("split-pane-close", tab.as_str()));
     assert!(
         close.left() >= pane.left() && close.right() <= pane.right(),
         "Close {close:?} spills out of {pane:?}"
@@ -246,11 +223,10 @@ fn painted_pane_title(
     use crate::primitives::fade_label::take_painted_labels;
 
     let _ = take_painted_labels();
-    cx.update_window(browser.handle.into(), |_, window, cx| {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
-    })
-    .expect("the window is open");
+    });
     take_painted_labels()
         .into_iter()
         .find(|(bounds, ink)| {
@@ -378,7 +354,7 @@ fn grouped_split_controls_follow_the_three_pane_drop_slots(cx: &mut TestAppConte
     let second = chip(&browser, cx, &panes[1]);
     let from = point(first.left() + px(2.), first.center().y);
     let to = point(second.left() + px(2.), second.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     lift(&mut visual, from, point(px(12.), px(0.)));
     glide(&mut visual, to);
     let width = crate::sidebar::drag::with_drag(browser.window.as_str(), |s| {
@@ -412,12 +388,10 @@ fn a_dragged_split_row_ghost_shows_its_panes_not_a_count(cx: &mut TestAppContext
         .split_of(t[1].as_str())
         .map(|s| s.id.clone())
         .expect("a split");
-    let r = browser
-        .bounds(cx, selector("split-row", id.as_str()))
-        .expect("the split row");
+    let r = browser.drawn(cx, selector("split-row", id.as_str()));
     let onto = row(&browser, cx, &t[3]);
     let edge = point(r.center().x, r.bottom() - px(1.));
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     lift(&mut visual, edge, down(14.));
     glide(&mut visual, onto.center());
     let panes = crate::sidebar::drag::with_drag(browser.window.as_str(), |s| {
@@ -450,13 +424,7 @@ fn joining_a_grouped_tab_keeps_the_group_in_place_and_orders_tabs_as_panes(
 ) {
     let browser = Browser::open(cx);
     let t = tabs(&browser, cx, 4);
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![t[1].clone(), t[2].clone()],
-            name: "Work".into(),
-        },
-    );
+    browser.create_group(cx, vec![t[1].clone(), t[2].clone()], "Work");
     let before: Vec<TabId> = order(&browser);
     browser.act(
         cx,
@@ -498,7 +466,7 @@ fn an_empty_pane_dragged_out_of_a_pinned_split_lands_in_the_list(cx: &mut TestAp
     pin_rows(&browser, cx, &[first.clone(), second.clone()]);
     let pane = chip(&browser, cx, &second);
     let onto = row(&browser, cx, &list[1]);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     lift(&mut visual, pane.center(), down(14.));
     let target = onto.center() + down(8.);
     glide(&mut visual, target);
@@ -514,12 +482,7 @@ fn escape_closes_an_empty_pinned_pane(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let (first, second, _) = owner_split(&browser, cx);
     pin_rows(&browser, cx, &[first.clone(), second.clone()]);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     browser.redraw(cx);
     browser.keys(cx, "escape");
     let state = browser.state();

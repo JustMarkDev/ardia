@@ -5,6 +5,7 @@ use ardia_state::windows::WindowKind;
 use ardia_theme::layout::panel::POPOVER_MARGIN;
 use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext, WindowHandle, px, size};
 
+use super::support::OpenWindow;
 use crate::host_data::HostTopics;
 use crate::little_ardia::LittleArdiaWindowView;
 use crate::mock::{HostCall, MockUiHost};
@@ -159,9 +160,7 @@ impl Little {
             .expect("little ardia opens")
             .downcast::<LittleArdiaWindowView>()
             .expect("a little ardia window");
-        handle
-            .update(cx, |_, window, _| window.activate_window())
-            .expect("open");
+        handle.with_view(cx, |_, window, _| window.activate_window());
         cx.run_until_parked();
         Little { host, handle, tab }
     }
@@ -172,18 +171,25 @@ impl Little {
         cx.run_until_parked();
     }
 
+    fn visual(&self, cx: &mut TestAppContext) -> VisualTestContext {
+        VisualTestContext::from_window(self.handle.into(), cx)
+    }
+
     fn bounds(&self, cx: &mut TestAppContext, selector: &'static str) -> Option<Bounds<Pixels>> {
-        let mut visual = VisualTestContext::from_window(self.handle.into(), cx);
+        let mut visual = self.visual(cx);
         visual.run_until_parked();
         visual.debug_bounds(selector)
     }
 
+    fn drawn(&self, cx: &mut TestAppContext, selector: &'static str) -> Bounds<Pixels> {
+        self.bounds(cx, selector)
+            .unwrap_or_else(|| panic!("{selector} is on screen in Little Ardia"))
+    }
+
     fn click(&self, cx: &mut TestAppContext, selector: &'static str) {
         cx.executor().advance_clock(CLICK_REACH);
-        let bounds = self
-            .bounds(cx, selector)
-            .unwrap_or_else(|| panic!("{selector} is on screen in Little Ardia"));
-        let mut visual = VisualTestContext::from_window(self.handle.into(), cx);
+        let bounds = self.drawn(cx, selector);
+        let mut visual = self.visual(cx);
         visual.simulate_click(bounds.center(), gpui::Modifiers::none());
         visual.run_until_parked();
     }
@@ -216,12 +222,8 @@ fn little_ardia_shows_the_open_in_app_prompt_below_its_bar_and_answers_it(cx: &m
     let little = Little::open(cx);
     assert!(little.bounds(cx, "site-external-app-prompt").is_none());
     little.ask(cx, external_app("x-cancel"));
-    let prompt = little
-        .bounds(cx, "site-external-app-prompt")
-        .expect("the Open in app prompt shows in Little Ardia");
-    let card = little
-        .bounds(cx, "little-ardia-card")
-        .expect("the page card");
+    let prompt = little.drawn(cx, "site-external-app-prompt");
+    let card = little.drawn(cx, "little-ardia-card");
     let gap = |from: Pixels, to: Pixels| f32::from(to - from);
     assert!(
         (gap(card.top(), prompt.top()) - POPOVER_MARGIN).abs() < 0.5,
@@ -302,7 +304,7 @@ fn little_ardia_draws_every_page_prompt_the_browser_window_draws(cx: &mut TestAp
     browser.host.set_site_page(tab, Some(every_page_prompt()));
     browser.redraw(cx);
     let in_browser = shown(|selector| {
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        let mut visual = browser.visual(cx);
         visual.run_until_parked();
         visual.debug_bounds(selector)
     });
@@ -318,11 +320,9 @@ fn little_ardia_draws_every_page_prompt_the_browser_window_draws(cx: &mut TestAp
         in_little, in_browser,
         "Little Ardia draws every tab prompt the browser window draws"
     );
-    let card = little
-        .bounds(cx, "little-ardia-card")
-        .expect("the page card");
+    let card = little.drawn(cx, "little-ardia-card");
     for selector in PAGE_PROMPTS {
-        let prompt = little.bounds(cx, selector).expect("shown");
+        let prompt = little.drawn(cx, selector);
         assert!(
             prompt.top() >= card.top() && prompt.left() >= card.left(),
             "{selector} sits inside the page card below the bar: {prompt:?} in {card:?}"
@@ -334,25 +334,19 @@ fn little_ardia_draws_every_page_prompt_the_browser_window_draws(cx: &mut TestAp
 fn a_long_device_list_keeps_its_buttons_inside_a_short_little_ardia(cx: &mut TestAppContext) {
     let little = Little::open(cx);
     let resize = |cx: &mut TestAppContext, width: f32, height: f32| {
-        let visual = VisualTestContext::from_window(little.handle.into(), cx);
+        let visual = little.visual(cx);
         visual.simulate_resize(size(px(width), px(height)));
         visual.run_until_parked();
     };
     little.ask(cx, devices(10));
     resize(cx, 900.0, 800.0);
-    let tall = little
-        .bounds(cx, "site-device-chooser")
-        .expect("the chooser in a tall window");
+    let tall = little.drawn(cx, "site-device-chooser");
     let [min_width, min_height] = ardia_theme::layout::LITTLE_ARDIA_MIN_SIZE;
     resize(cx, min_width, min_height);
-    let card = little
-        .bounds(cx, "little-ardia-card")
-        .expect("the page card");
-    let short = little
-        .bounds(cx, "site-device-chooser")
-        .expect("the chooser in the smallest window");
+    let card = little.drawn(cx, "little-ardia-card");
+    let short = little.drawn(cx, "site-device-chooser");
     for button in ["device-connect", "device-cancel"] {
-        let bounds = little.bounds(cx, button).expect("the button is drawn");
+        let bounds = little.drawn(cx, button);
         assert!(
             bounds.bottom() <= card.bottom(),
             "{button} stays inside the {min_height} pt window: {bounds:?} in {card:?}"
@@ -379,13 +373,11 @@ fn every_page_prompt_and_its_buttons_fit_a_little_ardia_at_the_largest_interface
         from_sync: false,
     });
     let [min_width, min_height] = ardia_theme::layout::LITTLE_ARDIA_MIN_SIZE;
-    let visual = VisualTestContext::from_window(little.handle.into(), cx);
+    let visual = little.visual(cx);
     visual.simulate_resize(size(px(min_width), px(min_height)));
     visual.run_until_parked();
     little.ask(cx, every_page_prompt());
-    let card = little
-        .bounds(cx, "little-ardia-card")
-        .expect("the page card");
+    let card = little.drawn(cx, "little-ardia-card");
     let inside = |inner: Bounds<Pixels>| {
         inner.left() >= card.left()
             && inner.right() <= card.right()
@@ -393,14 +385,14 @@ fn every_page_prompt_and_its_buttons_fit_a_little_ardia_at_the_largest_interface
             && inner.bottom() <= card.bottom()
     };
     for selector in PAGE_PROMPTS {
-        let prompt = little.bounds(cx, selector).expect("shown");
+        let prompt = little.drawn(cx, selector);
         assert!(
             inside(prompt),
             "{selector} fits the card at the largest interface scale: {prompt:?} in {card:?}"
         );
     }
     for button in PROMPT_BUTTONS {
-        let bounds = little.bounds(cx, button).expect("the button is drawn");
+        let bounds = little.drawn(cx, button);
         assert!(
             inside(bounds),
             "{button} stays inside the card at the largest interface scale: {bounds:?} in {card:?}"
@@ -419,7 +411,7 @@ fn window_prompt_actions_fit_a_narrow_window_at_maximum_scale(cx: &mut TestAppCo
         from_sync: false,
     });
     let [width, height] = ardia_theme::layout::LITTLE_ARDIA_MIN_SIZE;
-    let mut visual = VisualTestContext::from_window(little.handle.into(), cx);
+    let mut visual = little.visual(cx);
     visual.simulate_resize(size(px(width), px(height)));
     visual.run_until_parked();
     let mut reply = visual.update(|window, cx| {

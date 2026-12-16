@@ -86,13 +86,7 @@ impl Panes {
 }
 
 fn set(browser: &Browser, cx: &mut TestAppContext, key: &str, value: &str) {
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set(key, value),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set(key, value));
     browser.redraw(cx);
 }
 
@@ -130,28 +124,23 @@ impl Scene {
             vec![first]
         } else {
             let second = browser.new_tab(cx, "https://second.example/");
-            browser.act(
+            browser.split_tabs(
                 cx,
-                Action::SplitTabs {
-                    tabs: vec![first.clone(), second.clone()],
-                    orientation: if panes == Panes::SideBySide {
-                        Orientation::Horizontal
-                    } else {
-                        Orientation::Vertical
-                    },
+                vec![first.clone(), second.clone()],
+                if panes == Panes::SideBySide {
+                    Orientation::Horizontal
+                } else {
+                    Orientation::Vertical
                 },
             );
-            browser.act(cx, Action::ActivateTab { tab: first.clone() });
+            browser.activate_tab(cx, &first);
             vec![first, second]
         };
         if sidebar_hidden {
-            browser
-                .handle
-                .update(cx, |view, window, cx| {
-                    view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-                    view.dock.snap(0.0);
-                })
-                .expect("the window is open");
+            browser.update(cx, |view, window, cx| {
+                view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
+                view.dock.snap(0.0);
+            });
         }
         for tab in &tabs {
             browser.act(
@@ -332,13 +321,10 @@ fn with_the_sidebar_hidden_the_cast_picker_and_handoff_card_clear_the_corner_pla
         cx.update(|cx| cx.set_reduce_motion(true));
         set(&browser, cx, "windowButtons", "native");
         set(&browser, cx, "addressBar", "sidebar");
-        browser
-            .handle
-            .update(cx, |view, window, cx| {
-                view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
-                view.dock.snap(0.0);
-            })
-            .expect("the window is open");
+        browser.update(cx, |view, window, cx| {
+            view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
+            view.dock.snap(0.0);
+        });
         let tab = browser.active();
         browser.host.set_cast_panel(
             tab.clone(),
@@ -356,12 +342,9 @@ fn with_the_sidebar_hidden_the_cast_picker_and_handoff_card_clear_the_corner_pla
                 screen: false,
             }),
         );
-        browser.act(
+        browser.set_popover(
             cx,
-            Action::SetPopover {
-                window: browser.window.clone(),
-                popover: Some(ardia_state::windows::Popover::Cast(tab.clone(), 7)),
-            },
+            Some(ardia_state::windows::Popover::Cast(tab.clone(), 7)),
         );
         browser.host.set_page_overlay(
             tab,

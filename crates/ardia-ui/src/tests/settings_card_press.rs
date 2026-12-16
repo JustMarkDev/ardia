@@ -3,10 +3,11 @@ use std::sync::Arc;
 use ardia_state::model::TabLayout;
 use ardia_state::windows::WindowKind;
 use gpui::{
-    AnyWindowHandle, AppContext as _, Bounds, Modifiers, MouseButton, Pixels, TestAppContext,
-    VisualTestContext, WindowHandle,
+    AnyWindowHandle, Bounds, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext,
+    WindowHandle,
 };
 
+use super::support::{InWindow, OpenWindow};
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
 use crate::settings::panes::PICTURE_PRESS_SCALE;
@@ -31,9 +32,7 @@ fn selected_layout_picture(cx: &mut TestAppContext) -> (AnyWindowHandle, &'stati
         .downcast()
         .expect("a settings window");
     let pane = rows::find("tabs.layout").expect("the tab layout row").pane;
-    handle
-        .update(cx, |view, _, cx| view.go_to(pane, cx))
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| view.go_to(pane, cx));
     cx.run_until_parked();
     (handle.into(), selected)
 }
@@ -51,7 +50,7 @@ fn picture_bounds(
 }
 
 fn painted_width(cx: &mut TestAppContext, window: AnyWindowHandle, picture: Bounds<Pixels>) -> f32 {
-    cx.update_window(window, |_, window, cx| {
+    cx.in_window(window, |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
@@ -70,7 +69,6 @@ fn painted_width(cx: &mut TestAppContext, window: AnyWindowHandle, picture: Boun
             .map(|quad| quad.bounds.size.width.0 / scale)
             .fold(0.0, f32::max)
     })
-    .expect("open")
 }
 
 fn hold(cx: &mut TestAppContext, window: AnyWindowHandle, picture: Bounds<Pixels>) {

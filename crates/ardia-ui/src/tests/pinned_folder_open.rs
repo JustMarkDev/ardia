@@ -2,9 +2,7 @@ use std::time::Duration;
 
 use ardia_state::model::TabPin;
 use ardia_state::{Action, ProfileId, TabId};
-use gpui::{
-    Bounds, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px,
-};
+use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, TestAppContext, point, px};
 
 use super::support::MacGlass;
 use super::support::leak;
@@ -16,13 +14,7 @@ const WOBBLE: f32 = 5.0;
 fn pinned_folder(browser: &Browser, cx: &mut TestAppContext, urls: &[&str]) -> Vec<TabId> {
     let tabs: Vec<TabId> = urls.iter().map(|url| browser.new_tab(cx, url)).collect();
     for tab in &tabs {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::TILE),
-            },
-        );
+        browser.set_pin(cx, tab, Some(TabPin::TILE));
     }
     browser.act(
         cx,
@@ -39,12 +31,7 @@ fn resting_folder(cx: &mut TestAppContext, urls: &[&str]) -> (Browser, Vec<TabId
     let browser = Browser::open(cx);
     let outside = browser.active();
     let members = pinned_folder(&browser, cx, urls);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: outside.clone(),
-        },
-    );
+    browser.activate_tab(cx, &outside);
     browser.redraw(cx);
     (browser, members, outside)
 }
@@ -68,7 +55,7 @@ fn tile_at(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) -
 }
 
 fn rest_on(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.run_until_parked();
     std::thread::sleep(PANE_GOES_QUIET);
@@ -77,7 +64,7 @@ fn rest_on(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixels>) {
 fn click_resting(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) {
     let at = tile_at(browser, cx, selector);
     rest_on(browser, cx, at);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(at, Modifiers::none());
     visual.run_until_parked();
 }
@@ -85,7 +72,7 @@ fn click_resting(browser: &Browser, cx: &mut TestAppContext, selector: &'static 
 fn wobbly_click(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) {
     let at = tile_at(browser, cx, selector);
     rest_on(browser, cx, at);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     let moved = at + point(px(WOBBLE), px(0.));
     visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_move(moved, MouseButton::Left, Modifiers::none());
@@ -114,8 +101,8 @@ fn clicking_a_resting_folder_opens_closes_and_reopens_its_panel(cx: &mut TestApp
     assert!(panel(&browser, cx).is_none());
     click_resting(&browser, cx, "folder-tile");
     let shown = panel(&browser, cx).expect("the first click opens the panel");
-    let tile = browser.bounds(cx, "folder-tile").expect("the folder");
-    let sidebar = browser.bounds(cx, "sidebar").expect("the sidebar");
+    let tile = browser.drawn(cx, "folder-tile");
+    let sidebar = browser.drawn(cx, "sidebar");
     assert_eq!(
         shown.top(),
         tile.bottom() + px(crate::sidebar::folders::PANEL_GAP),
@@ -172,13 +159,13 @@ fn a_press_outside_the_open_panel_closes_it(cx: &mut TestAppContext) {
     let (browser, _, _) = resting_folder(cx, &["https://a.example/", "https://b.example/"]);
     click_resting(&browser, cx, "folder-tile");
     assert!(panel(&browser, cx).is_some());
-    let sidebar = browser.bounds(cx, "sidebar").expect("the sidebar");
+    let sidebar = browser.drawn(cx, "sidebar");
     let away = point(
         sidebar.right() + px(200.),
         sidebar.top() + sidebar.size.height / 2.,
     );
     rest_on(&browser, cx, away);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_click(away, Modifiers::none());
     visual.run_until_parked();
     assert!(
@@ -201,12 +188,7 @@ fn escape_closes_the_panel_even_while_the_sidebar_is_cached(cx: &mut TestAppCont
 fn clicking_a_folder_showing_its_active_member_opens_the_panel(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let members = pinned_folder(&browser, cx, &["https://a.example/", "https://b.example/"]);
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: members[1].clone(),
-        },
-    );
+    browser.activate_tab(cx, &members[1]);
     let selector = leak(format!("tile:{}", members[1].as_str()));
     click_resting(&browser, cx, selector);
     assert!(
@@ -227,13 +209,7 @@ fn a_folder_emptied_while_open_closes_its_panel(cx: &mut TestAppContext) {
     click_resting(&browser, cx, "folder-tile");
     assert!(panel(&browser, cx).is_some());
     for tab in &members {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: None,
-            },
-        );
+        browser.set_pin(cx, tab, None);
     }
     browser.redraw(cx);
     assert!(panel(&browser, cx).is_none());
@@ -253,10 +229,10 @@ fn the_open_state_is_not_saved_and_ends_when_the_shown_tab_changes(cx: &mut Test
         "opening a folder writes nothing to the saved state, so a restart starts closed"
     );
     let other = browser.new_tab(cx, "https://elsewhere.example/");
-    browser.act(cx, Action::ActivateTab { tab: other });
+    browser.activate_tab(cx, &other);
     browser.redraw(cx);
     assert!(panel(&browser, cx).is_none());
-    browser.act(cx, Action::ActivateTab { tab: outside });
+    browser.activate_tab(cx, &outside);
     browser.redraw(cx);
     assert!(
         panel(&browser, cx).is_none(),
@@ -270,20 +246,8 @@ fn a_folder_opens_in_a_second_profile_and_closes_when_the_window_switches_profil
     cx: &mut TestAppContext,
 ) {
     let browser = Browser::open(cx);
-    let home = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    let home = browser.profile();
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     let work: ProfileId = browser
         .state()
         .profile_order
@@ -291,13 +255,7 @@ fn a_folder_opens_in_a_second_profile_and_closes_when_the_window_switches_profil
         .find(|p| **p != home)
         .cloned()
         .expect("the work profile");
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: work.clone(),
-        },
-    );
+    browser.switch_profile(cx, &work);
     browser.settle_rows(cx);
     let outside = browser.new_tab(cx, "https://work-row.test/");
     let members = pinned_folder(
@@ -305,7 +263,7 @@ fn a_folder_opens_in_a_second_profile_and_closes_when_the_window_switches_profil
         cx,
         &["https://work-a.test/", "https://work-b.test/"],
     );
-    browser.act(cx, Action::ActivateTab { tab: outside });
+    browser.activate_tab(cx, &outside);
     browser.redraw(cx);
     click_resting(&browser, cx, "folder-tile");
     assert!(
@@ -319,13 +277,7 @@ fn a_folder_opens_in_a_second_profile_and_closes_when_the_window_switches_profil
             .map(|t| t.profile_id.clone()),
         Some(work)
     );
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: home,
-        },
-    );
+    browser.switch_profile(cx, &home);
     browser.redraw(cx);
     assert!(
         panel(&browser, cx).is_none(),
@@ -338,10 +290,8 @@ fn a_tab_held_over_a_closed_folder_drops_in_without_opening_it(cx: &mut TestAppC
     let (browser, members, _) = resting_folder(cx, &["https://a.example/", "https://b.example/"]);
     let row_tab = browser.new_tab(cx, "https://row.example/");
     browser.settle_rows(cx);
-    let row = browser
-        .bounds(cx, leak(format!("tab-row:{}", row_tab.as_str())))
-        .expect("the row");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let row = browser.drawn(cx, leak(format!("tab-row:{}", row_tab.as_str())));
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(row.center(), MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_move(
         row.center() + point(px(0.), px(-12.)),
@@ -395,7 +345,7 @@ fn a_folder_pressed_into_a_drag_closes_its_panel_once_it_lifts(cx: &mut TestAppC
     let (browser, _, _) = resting_folder(cx, &["https://a.example/", "https://b.example/"]);
     let at = tile_at(&browser, cx, "folder-tile");
     rest_on(&browser, cx, at);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     assert!(
@@ -428,14 +378,11 @@ fn the_panel_sits_under_its_tile_with_the_address_bar_in_the_sidebar_and_glass_o
 ) {
     let browser = Browser::open(cx);
     let outside = browser.active();
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
     );
-    VisualTestContext::from_window(browser.handle.into(), cx).composite_mac_glass(true);
+    browser.visual(cx).composite_mac_glass(true);
     crate::look::note_liquid_glass_available(true);
     pinned_folder(
         &browser,
@@ -447,11 +394,11 @@ fn the_panel_sits_under_its_tile_with_the_address_bar_in_the_sidebar_and_glass_o
             "https://d.example/",
         ],
     );
-    browser.act(cx, Action::ActivateTab { tab: outside });
+    browser.activate_tab(cx, &outside);
     wobbly_click(&browser, cx, "folder-tile");
     let shown = panel(&browser, cx).expect("the panel opens");
-    let tile = browser.bounds(cx, "folder-tile").expect("the folder");
-    let sidebar = browser.bounds(cx, "sidebar").expect("the sidebar");
+    let tile = browser.drawn(cx, "folder-tile");
+    let sidebar = browser.drawn(cx, "sidebar");
     assert_eq!(
         shown.top(),
         tile.bottom() + px(crate::sidebar::folders::PANEL_GAP)

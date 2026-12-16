@@ -1,17 +1,13 @@
 use ardia_state::TabId;
-use ardia_state::actions::Action;
 use gpui::TestAppContext;
 
 use super::support::Browser;
 use crate::msg::Msg;
 
 fn opt_shift_click(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::PickTabIntoGroup(tab.clone()), window, cx)
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::PickTabIntoGroup(tab.clone()), window, cx)
+    });
     cx.run_until_parked();
 }
 
@@ -21,7 +17,7 @@ fn opt_shift_click_opens_a_tab_in_the_active_tabs_group(cx: &mut TestAppContext)
     let a = browser.active();
     let b = browser.new_tab(cx, "https://b.example");
     let c = browser.new_tab(cx, "https://c.example");
-    browser.act(cx, Action::ActivateTab { tab: a.clone() });
+    browser.activate_tab(cx, &a);
     opt_shift_click(&browser, cx, &b);
     let state = browser.state();
     let group = state.group_of(b.as_str()).expect("a group formed").clone();
@@ -42,15 +38,11 @@ fn opt_shift_click_selects_a_range_when_turned_off(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let a = browser.active();
     let b = browser.new_tab(cx, "https://b.example");
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new()
-                .set("optShiftClickOpensInGroup", false),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("optShiftClickOpensInGroup", false),
     );
-    browser.act(cx, Action::ActivateTab { tab: a.clone() });
+    browser.activate_tab(cx, &a);
     opt_shift_click(&browser, cx, &b);
     let state = browser.state();
     assert!(state.group_of(b.as_str()).is_none());

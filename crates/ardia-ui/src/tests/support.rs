@@ -2,12 +2,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ardia_engine::NativeViewHandle;
-use ardia_state::model::{TabLayout, TabPin};
+use ardia_state::downloads::Download;
+use ardia_state::model::{Orientation, TabLayout, TabPin};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::{Popover, WindowKind};
-use ardia_state::{Action, BrowserState, NewTab, PageUpdate, ProfileId, TabId, WindowId};
+use ardia_state::{
+    Action, BrowserState, GroupId, GroupPatch, NewTab, PageUpdate, ProfileId, TabId, WindowId,
+};
+use ardia_theme::ProfileColor;
 use gpui::{
-    AppContext as _, Bounds, Modifiers, MouseButton, Pixels, Point, SharedString, TestAppContext,
+    AppContext, Bounds, Modifiers, MouseButton, Pixels, Point, SharedString, TestAppContext,
     VisualTestContext, WindowHandle, point, px,
 };
 
@@ -73,6 +77,71 @@ impl MacGlass for VisualTestContext {
                 crate::window::chrome_background()
             });
         });
+    }
+}
+
+pub trait OpenWindow<V> {
+    fn with_view<C: AppContext, R>(
+        &self,
+        cx: &mut C,
+        update: impl FnOnce(&mut V, &mut gpui::Window, &mut gpui::Context<V>) -> R,
+    ) -> R;
+
+    fn read_view<C: AppContext, R>(&self, cx: &C, read: impl FnOnce(&V, &gpui::App) -> R) -> R;
+}
+
+impl<V: 'static + gpui::Render> OpenWindow<V> for WindowHandle<V> {
+    #[track_caller]
+    fn with_view<C: AppContext, R>(
+        &self,
+        cx: &mut C,
+        update: impl FnOnce(&mut V, &mut gpui::Window, &mut gpui::Context<V>) -> R,
+    ) -> R {
+        self.update(cx, update).expect("the window is open")
+    }
+
+    #[track_caller]
+    fn read_view<C: AppContext, R>(&self, cx: &C, read: impl FnOnce(&V, &gpui::App) -> R) -> R {
+        self.read_with(cx, read).expect("the window is open")
+    }
+}
+
+pub trait AnyWindow {
+    fn with_view<C: AppContext, R>(
+        &self,
+        cx: &mut C,
+        update: impl FnOnce(gpui::AnyView, &mut gpui::Window, &mut gpui::App) -> R,
+    ) -> R;
+}
+
+impl AnyWindow for gpui::AnyWindowHandle {
+    #[track_caller]
+    fn with_view<C: AppContext, R>(
+        &self,
+        cx: &mut C,
+        update: impl FnOnce(gpui::AnyView, &mut gpui::Window, &mut gpui::App) -> R,
+    ) -> R {
+        self.update(cx, update).expect("the window is open")
+    }
+}
+
+pub trait InWindow {
+    fn in_window<R>(
+        &mut self,
+        window: gpui::AnyWindowHandle,
+        update: impl FnOnce(gpui::AnyView, &mut gpui::Window, &mut gpui::App) -> R,
+    ) -> R;
+}
+
+impl<C: AppContext> InWindow for C {
+    #[track_caller]
+    fn in_window<R>(
+        &mut self,
+        window: gpui::AnyWindowHandle,
+        update: impl FnOnce(gpui::AnyView, &mut gpui::Window, &mut gpui::App) -> R,
+    ) -> R {
+        self.update_window(window, update)
+            .expect("the window is open")
     }
 }
 
@@ -188,6 +257,154 @@ impl Browser {
         cx.run_until_parked();
     }
 
+    pub fn patch(&self, cx: &mut TestAppContext, patch: SettingsPatch) {
+        self.act(
+            cx,
+            Action::UpdateSettings {
+                patch,
+                from_sync: false,
+            },
+        );
+    }
+
+    pub fn update<R>(
+        &self,
+        cx: &mut TestAppContext,
+        update: impl FnOnce(
+            &mut BrowserWindowView,
+            &mut gpui::Window,
+            &mut gpui::Context<BrowserWindowView>,
+        ) -> R,
+    ) -> R {
+        self.handle.update(cx, update).expect("the window is open")
+    }
+
+    pub fn activate_tab(&self, cx: &mut TestAppContext, tab: &TabId) {
+        self.act(cx, Action::ActivateTab { tab: tab.clone() });
+    }
+
+    pub fn set_pin(&self, cx: &mut TestAppContext, tab: &TabId, pin: Option<TabPin>) {
+        let tab = tab.clone();
+        self.act(cx, Action::SetPin { tab, pin });
+    }
+
+    pub fn split_tabs(&self, cx: &mut TestAppContext, tabs: Vec<TabId>, orientation: Orientation) {
+        self.act(cx, Action::SplitTabs { tabs, orientation });
+    }
+
+    pub fn switch_profile(&self, cx: &mut TestAppContext, profile: &ProfileId) {
+        let window = self.window.clone();
+        let profile = profile.clone();
+        self.act(cx, Action::SwitchProfile { window, profile });
+    }
+
+    pub fn set_tab_layout(&self, cx: &mut TestAppContext, layout: TabLayout) {
+        let window = Some(self.window.clone());
+        self.act(cx, Action::SetTabLayout { window, layout });
+    }
+
+    pub fn toggle_sidebar(&self, cx: &mut TestAppContext) {
+        let window = self.window.clone();
+        self.act(cx, Action::ToggleSidebar { window });
+    }
+
+    pub fn create_profile(&self, cx: &mut TestAppContext, name: &str, color: Option<ProfileColor>) {
+        let name = name.into();
+        self.act(
+            cx,
+            Action::CreateProfile {
+                name,
+                color,
+                icon: None,
+            },
+        );
+    }
+
+    pub fn update_page(&self, cx: &mut TestAppContext, tab: &TabId, update: PageUpdate) {
+        let tab = tab.clone();
+        self.act(cx, Action::UpdatePage { tab, update });
+    }
+
+    pub fn set_popover(&self, cx: &mut TestAppContext, popover: Option<Popover>) {
+        let window = self.window.clone();
+        self.act(cx, Action::SetPopover { window, popover });
+    }
+
+    pub fn open_peek(
+        &self,
+        cx: &mut TestAppContext,
+        url: impl Into<String>,
+        source: Option<TabId>,
+    ) {
+        let (window, url) = (self.window.clone(), url.into());
+        self.act(
+            cx,
+            Action::OpenPeek {
+                window,
+                url,
+                source,
+            },
+        );
+    }
+
+    pub fn select_tabs(&self, cx: &mut TestAppContext, tabs: Vec<TabId>) {
+        let window = self.window.clone();
+        self.act(cx, Action::SelectTabs { window, tabs });
+    }
+
+    pub fn pin_tabs(&self, cx: &mut TestAppContext, tabs: Vec<TabId>, pin: Option<TabPin>) {
+        self.act(cx, Action::PinTabs { tabs, pin });
+    }
+
+    pub fn create_group(&self, cx: &mut TestAppContext, tabs: Vec<TabId>, name: impl Into<String>) {
+        let name = name.into();
+        self.act(cx, Action::CreateGroup { tabs, name });
+    }
+
+    pub fn group_tabs(
+        &self,
+        cx: &mut TestAppContext,
+        tabs: Vec<TabId>,
+        name: impl Into<String>,
+        pinned: bool,
+    ) {
+        let name = name.into();
+        self.act(cx, Action::GroupTabs { tabs, name, pinned });
+    }
+
+    pub fn update_group(&self, cx: &mut TestAppContext, group: &GroupId, patch: GroupPatch) {
+        let group = group.clone();
+        self.act(cx, Action::UpdateGroup { group, patch });
+    }
+
+    pub fn close_tabs(&self, cx: &mut TestAppContext, tabs: Vec<TabId>) {
+        let last_closes_window = false;
+        self.act(
+            cx,
+            Action::CloseTabs {
+                tabs,
+                last_closes_window,
+            },
+        );
+    }
+
+    pub fn sleep_tabs(&self, cx: &mut TestAppContext, tabs: Vec<TabId>) {
+        self.act(cx, Action::SleepTabs { tabs });
+    }
+
+    pub fn upsert_download(&self, cx: &mut TestAppContext, download: Download) {
+        let download = Box::new(download);
+        self.act(cx, Action::UpsertDownload { download });
+    }
+
+    pub fn profile(&self) -> ProfileId {
+        self.state()
+            .window(self.window.as_str())
+            .expect("window")
+            .profile_id
+            .clone()
+    }
+
     pub fn new_tab(&self, cx: &mut TestAppContext, url: &str) -> TabId {
         let outcome = self
             .host
@@ -259,6 +476,10 @@ impl Browser {
             .expect("the window is open")
     }
 
+    pub fn visual(&self, cx: &mut TestAppContext) -> VisualTestContext {
+        VisualTestContext::from_window(self.handle.into(), cx)
+    }
+
     pub fn bounds(
         &self,
         cx: &mut TestAppContext,
@@ -267,6 +488,11 @@ impl Browser {
         let mut visual = VisualTestContext::from_window(self.handle.into(), cx);
         visual.run_until_parked();
         visual.debug_bounds(selector)
+    }
+
+    pub fn drawn(&self, cx: &mut TestAppContext, selector: &'static str) -> Bounds<Pixels> {
+        self.bounds(cx, selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
     }
 
     pub fn open_peek_fully(&self, cx: &mut TestAppContext) {
@@ -563,15 +789,7 @@ pub fn id_selector(prefix: &str, id: &str) -> &'static str {
     Box::leak(format!("{prefix}:{id}").into_boxed_str())
 }
 
-pub fn key(prefix: &str, id: &str) -> &'static str {
-    Box::leak(format!("{prefix}:{id}").into_boxed_str())
-}
-
 pub fn leak(text: String) -> &'static str {
-    Box::leak(text.into_boxed_str())
-}
-
-pub fn leaked(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }
 
@@ -587,13 +805,50 @@ pub fn open_settings(
     host.open_window(WindowKind::Main, Some("https://example.com"))
         .expect("a main window");
     let shared: Arc<dyn UiHost> = host.clone();
-    let handle = cx
-        .update(|cx| open_settings_window(shared, cx))
-        .expect("settings open")
-        .downcast::<SettingsWindowView>()
-        .expect("a settings window");
+    let handle = settings_window(cx, shared);
     cx.run_until_parked();
     (host, handle)
+}
+
+pub fn settings_window(
+    cx: &mut TestAppContext,
+    host: Arc<dyn UiHost>,
+) -> WindowHandle<SettingsWindowView> {
+    cx.update(|cx| open_settings_window(host, cx))
+        .expect("settings open")
+        .downcast::<SettingsWindowView>()
+        .expect("a settings window")
+}
+
+pub struct Telemetry {
+    pub dir: std::path::PathBuf,
+    pub on: Option<ardia_telemetry::consent::Consent>,
+    pub scope: ardia_telemetry::scope::Entered,
+}
+
+pub fn start_telemetry(tag: &str, install_id: &str) -> Telemetry {
+    let scope = ardia_telemetry::scope::isolated();
+    let dir = std::env::temp_dir().join(format!("ardia-ui-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(
+        dir.join("telemetry.json"),
+        serde_json::json!({"version": 2, "sharing": true, "installId": install_id, "decidedAt": 1, "askDoneAt": 1, "epoch": tag}).to_string(),
+    )
+    .expect("doc");
+    let _ = ardia_telemetry::client::start(ardia_telemetry::Config {
+        data_dir: dir.clone(),
+        info: ardia_telemetry::AppInfo {
+            isolated: true,
+            ..ardia_telemetry::AppInfo::default()
+        },
+        url: None,
+        poster: None,
+        continuing: true,
+        launch_props: serde_json::Map::new(),
+    });
+    let on = ardia_telemetry::consent_now();
+    assert!(on.is_some(), "sharing is on for this test");
+    Telemetry { dir, on, scope }
 }
 
 pub fn order(browser: &Browser) -> Vec<TabId> {

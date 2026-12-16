@@ -87,13 +87,7 @@ fn the_tab_menu_matches_the_old_sections(cx: &mut TestAppContext) {
 fn a_top_app_offers_its_pinned_section_and_no_split(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tab.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &tab, Some(TabPin::TILE));
     let list = tab_titles(&browser, &tab);
     assert!(list.contains(&"Unpin from Top Apps".to_owned()));
     assert!(!list.contains(&"Open in Split View".to_owned()));
@@ -111,13 +105,7 @@ fn a_pinned_tabs_customize_menu_offers_reopen_at_pinned_url_and_toggles_its_own_
 ) {
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tab.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &tab, Some(TabPin::TILE));
     let reopen = |browser: &Browser| {
         let state = browser.state();
         let entries = tab_or_selection(&state, &window_of(browser, &state), &tab);
@@ -147,13 +135,7 @@ fn a_selection_gets_the_multi_tab_menu(cx: &mut TestAppContext) {
     let first = browser.active();
     let second = browser.new_tab(cx, "https://example.org/b");
     browser.new_tab(cx, "https://example.net/c");
-    browser.act(
-        cx,
-        Action::SelectTabs {
-            window: browser.window.clone(),
-            tabs: vec![first.clone(), second.clone()],
-        },
-    );
+    browser.select_tabs(cx, vec![first.clone(), second.clone()]);
     assert_eq!(
         tab_titles(&browser, &second),
         [
@@ -190,13 +172,7 @@ fn a_selection_gets_the_multi_tab_menu(cx: &mut TestAppContext) {
 fn the_group_menu_matches_the_old_sections(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![tab.clone()],
-            name: "Work".into(),
-        },
-    );
+    browser.create_group(cx, vec![tab.clone()], "Work");
     let state = browser.state();
     let group: GroupId = state.group_of(tab.as_str()).expect("grouped").id.clone();
     let entries = group_menu(&state, &window_of(&browser, &state), &group, false);
@@ -232,13 +208,7 @@ fn the_group_menu_matches_the_old_sections(cx: &mut TestAppContext) {
 fn match_site_color_picks_the_group_colour_nearest_its_page(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![tab.clone()],
-            name: "Work".into(),
-        },
-    );
+    browser.create_group(cx, vec![tab.clone()], "Work");
     let state = browser.state();
     let group: GroupId = state.group_of(tab.as_str()).expect("grouped").id.clone();
     let matched = |state: &ardia_state::BrowserState| {
@@ -350,19 +320,16 @@ fn clicking_a_menu_item_runs_it_and_closes_the_menu(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
     let before = browser.tab_count();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                Msg::Menu(Some((
-                    MenuTarget::Tab(tab.clone()),
-                    point(px(60.), px(80.)),
-                ))),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            Msg::Menu(Some((
+                MenuTarget::Tab(tab.clone()),
+                point(px(60.), px(80.)),
+            ))),
+            window,
+            cx,
+        )
+    });
     browser.redraw(cx);
     assert!(browser.bounds(cx, "context-menu").is_some());
     browser.click(cx, "menu-duplicate");
@@ -376,10 +343,7 @@ fn commands_follow_the_old_handlers(cx: &mut TestAppContext) {
     let first = browser.active();
     let second = browser.new_tab(cx, "https://example.org/b");
     let run = |cx: &mut TestAppContext, id: &'static str| {
-        browser
-            .handle
-            .update(cx, |view, window, cx| view.run_command(id, window, cx))
-            .expect("run");
+        browser.update(cx, |view, window, cx| view.run_command(id, window, cx));
         cx.run_until_parked();
     };
     run(cx, "toggleBookmarksBar");
@@ -395,13 +359,7 @@ fn commands_follow_the_old_handlers(cx: &mut TestAppContext) {
     let count = browser.tab_count();
     run(cx, "cleanUpTabs");
     assert_eq!(browser.tab_count(), count);
-    browser.act(
-        cx,
-        Action::SelectTabs {
-            window: browser.window.clone(),
-            tabs: vec![first.clone(), second.clone()],
-        },
-    );
+    browser.select_tabs(cx, vec![first.clone(), second.clone()]);
     run(cx, "closeTab");
     let state = browser.state();
     assert!(state.tab(first.as_str()).is_none() && state.tab(second.as_str()).is_none());
@@ -458,16 +416,13 @@ fn prompt_buttons_send_the_answers_the_host_understands(cx: &mut TestAppContext)
 #[gpui::test]
 fn site_controls_show_more_in_a_native_menu(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                Msg::TogglePopover(ardia_state::windows::Popover::SiteControls),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            Msg::TogglePopover(ardia_state::windows::Popover::SiteControls),
+            window,
+            cx,
+        )
+    });
     browser.redraw(cx);
     assert!(browser.bounds(cx, "site-share").is_some());
     assert!(browser.bounds(cx, "site-blocker").is_some());
@@ -483,13 +438,7 @@ fn site_controls_show_more_in_a_native_menu(cx: &mut TestAppContext) {
 fn the_group_move_menu_keeps_the_group_together(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![tab.clone()],
-            name: "Work".into(),
-        },
-    );
+    browser.create_group(cx, vec![tab.clone()], "Work");
     let state = browser.state();
     let group: GroupId = state.group_of(tab.as_str()).expect("grouped").id.clone();
     let entries = group_menu(&state, &window_of(&browser, &state), &group, false);
@@ -519,21 +468,8 @@ fn the_group_move_menu_keeps_the_group_together(cx: &mut TestAppContext) {
 fn the_group_profile_menu_moves_the_whole_group(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: None,
-            icon: None,
-        },
-    );
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![tab.clone()],
-            name: "Shared".into(),
-        },
-    );
+    browser.create_profile(cx, "Work", None);
+    browser.create_group(cx, vec![tab.clone()], "Shared");
     let state = browser.state();
     let group: GroupId = state.group_of(tab.as_str()).expect("grouped").id.clone();
     let work = state.profile_order[1].clone();
@@ -557,19 +493,16 @@ fn an_open_reload_menu_follows_the_content_blocker(cx: &mut TestAppContext) {
     use crate::site::model::{BlockerStats, ContentBlockerView};
     let browser = Browser::open(cx);
     let tab = browser.active();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                Msg::Menu(Some((
-                    MenuTarget::Reload(tab.clone()),
-                    point(px(60.), px(80.)),
-                ))),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            Msg::Menu(Some((
+                MenuTarget::Reload(tab.clone()),
+                point(px(60.), px(80.)),
+            ))),
+            window,
+            cx,
+        )
+    });
     browser.redraw(cx);
     assert!(browser.bounds(cx, "menu-blocking").is_some());
     browser.host.set_content_blocker(Some(ContentBlockerView {
@@ -627,14 +560,7 @@ fn move_to_pinned_on_a_top_apps_tile_unpins_it(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn holding_option_in_the_profiles_menu_opens_a_profile_in_a_new_window(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     let state = browser.state();
     let window = window_of(&browser, &state);
     let menu = profile_menu(&state, &window);
@@ -697,28 +623,15 @@ fn sleep_other_and_selected_tabs_target_live_background_tabs(cx: &mut TestAppCon
     let other_a = browser.new_tab(cx, "https://example.org/a");
     let other_b = browser.new_tab(cx, "https://example.net/b");
     let pinned = browser.new_tab(cx, "https://example.com/pin");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: pinned.clone(),
-            pin: Some(TabPin::Row),
-        },
-    );
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: active.clone(),
-        },
-    );
+    browser.set_pin(cx, &pinned, Some(TabPin::Row));
+    browser.activate_tab(cx, &active);
     for (idx, tab) in [&active, &other_a, &other_b, &pinned].iter().enumerate() {
-        browser.act(
+        browser.update_page(
             cx,
-            Action::UpdatePage {
-                tab: (*tab).clone(),
-                update: ardia_state::PageUpdate {
-                    engine_tab_id: Some(Some(format!("engine-{idx}"))),
-                    ..Default::default()
-                },
+            tab,
+            ardia_state::PageUpdate {
+                engine_tab_id: Some(Some(format!("engine-{idx}"))),
+                ..Default::default()
             },
         );
     }
@@ -763,12 +676,7 @@ fn sleep_other_and_selected_tabs_target_live_background_tabs(cx: &mut TestAppCon
     assert!(other_clears);
     assert_eq!(other_targets, vec![other_b.clone()]);
 
-    browser.act(
-        cx,
-        Action::SleepTabs {
-            tabs: vec![other_a, other_b, pinned],
-        },
-    );
+    browser.sleep_tabs(cx, vec![other_a, other_b, pinned]);
     let state = browser.state();
     let window = window_of(&browser, &state);
     assert!(
@@ -818,13 +726,7 @@ fn off_macos_menu_rows_draw_the_bundled_glyph_their_symbol_names(cx: &mut TestAp
     let browser = Browser::open(cx);
     let first = browser.active();
     let second = browser.new_tab(cx, "https://example.org/b");
-    browser.act(
-        cx,
-        Action::CreateGroup {
-            tabs: vec![first.clone()],
-            name: "Work".into(),
-        },
-    );
+    browser.create_group(cx, vec![first.clone()], "Work");
     let state = browser.state();
     let window = window_of(&browser, &state);
     let group: GroupId = state.group_of(first.as_str()).expect("grouped").id.clone();
@@ -839,13 +741,7 @@ fn off_macos_menu_rows_draw_the_bundled_glyph_their_symbol_names(cx: &mut TestAp
     );
     drawn_and_named_glyphs(&tab_or_selection(&state, &window, &first), &mut rows);
     drawn_and_named_glyphs(&tab_or_selection(&state, &window, &second), &mut rows);
-    browser.act(
-        cx,
-        Action::SelectTabs {
-            window: browser.window.clone(),
-            tabs: vec![first, second.clone()],
-        },
-    );
+    browser.select_tabs(cx, vec![first, second.clone()]);
     let state = browser.state();
     drawn_and_named_glyphs(
         &tab_or_selection(&state, &window_of(&browser, &state), &second),

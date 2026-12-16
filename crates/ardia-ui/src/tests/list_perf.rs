@@ -9,7 +9,7 @@ use gpui::Focusable;
 use gpui::{AnyWindowHandle, TestAppContext, WindowHandle};
 use serde_json::json;
 
-use super::support::{Browser, active_profile as profile, open_settings as settings};
+use super::support::{Browser, OpenWindow, active_profile as profile, open_settings as settings};
 use crate::UiHost;
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
@@ -99,12 +99,9 @@ fn list_perf_favicon(cx: &mut TestAppContext) {
         });
     }
     let start = Instant::now();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.on_store(ardia_state::Topics::ALL, window, cx);
-        })
-        .unwrap();
+    browser.update(cx, |view, window, cx| {
+        view.on_store(ardia_state::Topics::ALL, window, cx);
+    });
     cx.update_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
@@ -207,19 +204,16 @@ fn tab_menu_case(cx: &mut TestAppContext, tabs: usize) -> Duration {
         browser.new_tab(cx, &format!("https://site{i}.example/"));
     }
     let tab = browser.active();
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                crate::msg::Msg::Menu(Some((
-                    crate::msg::MenuTarget::Tab(tab),
-                    gpui::point(gpui::px(400.), gpui::px(60.)),
-                ))),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            crate::msg::Msg::Menu(Some((
+                crate::msg::MenuTarget::Tab(tab),
+                gpui::point(gpui::px(400.), gpui::px(60.)),
+            ))),
+            window,
+            cx,
+        )
+    });
     browser.redraw(cx);
     frame_cost(cx, browser.handle.into())
 }
@@ -236,11 +230,9 @@ fn settings_profile(host: &MockUiHost) -> ProfileId {
 
 fn send(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>, command: &str) {
     let command = gpui::SharedString::from(command.to_owned());
-    handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::Command(command), window, cx)
-        })
-        .expect("open");
+    handle.with_view(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::Command(command), window, cx)
+    });
     cx.run_until_parked();
 }
 
@@ -288,27 +280,23 @@ fn extensions_case(cx: &mut TestAppContext, n: usize) -> Duration {
         SettingsQuery::Extensions(profile),
         json!({ "extensions": rows }),
     );
-    handle
-        .update(cx, |view, _, cx| {
-            view.go_to(crate::settings::rows::Pane::Profiles, cx);
-            view.reveal("profiles.extensions", cx)
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        view.go_to(crate::settings::rows::Pane::Profiles, cx);
+        view.reveal("profiles.extensions", cx)
+    });
     cx.run_until_parked();
     frame_cost(cx, handle.into())
 }
 
 fn pane_case(cx: &mut TestAppContext, pane: &str) -> Duration {
     let (_, handle) = settings(cx);
-    handle
-        .update(cx, |view, _, cx| {
-            let pane = crate::settings::rows::Pane::ALL
-                .into_iter()
-                .find(|p| format!("{p:?}") == pane)
-                .unwrap();
-            view.go_to(pane, cx)
-        })
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| {
+        let pane = crate::settings::rows::Pane::ALL
+            .into_iter()
+            .find(|p| format!("{p:?}") == pane)
+            .unwrap();
+        view.go_to(pane, cx)
+    });
     cx.run_until_parked();
     frame_cost(cx, handle.into())
 }
@@ -543,12 +531,9 @@ fn cold_omnibox(cx: &mut TestAppContext) -> Browser {
         profile: profile(&browser),
         entries,
     });
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.on_store(ardia_state::Topics::HISTORY, window, cx);
-        })
-        .unwrap();
+    browser.update(cx, |view, window, cx| {
+        view.on_store(ardia_state::Topics::HISTORY, window, cx);
+    });
     press_without_workers(&browser, cx, "cmd-t");
     cx.update_window(browser.handle.into(), |_, w, cx| w.draw(cx).clear(cx))
         .unwrap();
@@ -642,12 +627,9 @@ fn list_perf_tab_strip(cx: &mut TestAppContext) {
                     tabs: vec![ids[2].clone()],
                     last_closes_window: false,
                 });
-                browser
-                    .handle
-                    .update(cx, |view, w, cx| {
-                        view.on_store(ardia_state::Topics::ALL, w, cx)
-                    })
-                    .unwrap();
+                browser.update(cx, |view, w, cx| {
+                    view.on_store(ardia_state::Topics::ALL, w, cx)
+                });
             }
             let prior = scroll.offset().x;
             let elapsed = cx

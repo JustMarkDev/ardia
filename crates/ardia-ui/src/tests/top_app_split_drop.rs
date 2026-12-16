@@ -17,15 +17,9 @@ struct Scene {
 fn scene(cx: &mut TestAppContext) -> Scene {
     let browser = Browser::open(cx);
     let top_app = browser.new_tab(cx, "https://mail.test/inbox");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: top_app.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
+    browser.set_pin(cx, &top_app, Some(TabPin::TILE));
     let page = browser.new_tab(cx, "https://reading.test/");
-    browser.act(cx, Action::ActivateTab { tab: page.clone() });
+    browser.activate_tab(cx, &page);
     browser.redraw(cx);
     browser.settle_rows(cx);
     Scene {
@@ -36,13 +30,10 @@ fn scene(cx: &mut TestAppContext) -> Scene {
 }
 
 fn drag_tile_to_page_edge(scene: &Scene, cx: &mut TestAppContext) {
-    let tile = scene
-        .browser
-        .bounds(cx, tile_selector(&scene.top_app))
-        .expect("the Top App tile is on screen");
-    let page = scene.browser.bounds(cx, "page").expect("the page");
+    let tile = scene.browser.drawn(cx, tile_selector(&scene.top_app));
+    let page = scene.browser.drawn(cx, "page");
     let edge: Point<Pixels> = point(page.origin.x + page.size.width - px(24.), page.center().y);
-    let mut visual = VisualTestContext::from_window(scene.browser.handle.into(), cx);
+    let mut visual = scene.browser.visual(cx);
     visual.simulate_mouse_down(tile.center(), MouseButton::Left, Modifiers::none());
     let steps = 24;
     for i in 1..=steps {
@@ -151,12 +142,10 @@ fn an_unloaded_top_app_dragged_into_split_view_splits_a_copy_at_its_pinned_url(
 }
 
 fn row_of(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) -> gpui::Bounds<Pixels> {
-    browser
-        .bounds(
-            cx,
-            Box::leak(format!("tab-row:{}", tab.as_str()).into_boxed_str()),
-        )
-        .expect("the row is on screen")
+    browser.drawn(
+        cx,
+        Box::leak(format!("tab-row:{}", tab.as_str()).into_boxed_str()),
+    )
 }
 
 fn lift_to(visual: &mut VisualTestContext, from: Point<Pixels>, on: Point<Pixels>) {
@@ -220,24 +209,18 @@ fn a_top_app_held_on_a_sidebar_tab_splits_a_copy_and_stays_pinned(cx: &mut TestA
         .map(|t| t.url.clone())
         .expect("the Top App");
     let other = scene.browser.new_tab(cx, "https://other.test/");
-    scene.browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: scene.page.clone(),
-        },
-    );
+    scene.browser.activate_tab(cx, &scene.page);
     scene.browser.redraw(cx);
     scene.browser.settle_rows(cx);
     let before = scene.browser.tab_count();
     let tile = scene
         .browser
-        .bounds(cx, tile_selector(&scene.top_app))
-        .expect("the Top App tile")
+        .drawn(cx, tile_selector(&scene.top_app))
         .center();
     let onto = row_of(&scene.browser, cx, &scene.page);
     let x = onto.origin.x + onto.size.width * 0.75;
     let window = scene.browser.window.as_str().to_owned();
-    let mut visual = VisualTestContext::from_window(scene.browser.handle.into(), cx);
+    let mut visual = scene.browser.visual(cx);
     lift_to(&mut visual, tile, point(x, onto.center().y));
     let (at, missed) =
         hold_where_offered(&mut visual, &window, x, onto.center().y, Some(&scene.page));
@@ -257,19 +240,12 @@ fn a_top_app_held_on_a_sidebar_split_row_adds_a_copy_pane(cx: &mut TestAppContex
     let scene = scene(cx);
     scene.browser.hold_makes(cx, "split");
     let other = scene.browser.new_tab(cx, "https://other.test/");
-    scene.browser.act(
+    scene.browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![scene.page.clone(), other],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![scene.page.clone(), other],
+        ardia_state::model::Orientation::Horizontal,
     );
-    scene.browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: scene.page.clone(),
-        },
-    );
+    scene.browser.activate_tab(cx, &scene.page);
     scene.browser.redraw(cx);
     scene.browser.settle_rows(cx);
     let before = scene.browser.tab_count();
@@ -282,8 +258,7 @@ fn a_top_app_held_on_a_sidebar_split_row_adds_a_copy_pane(cx: &mut TestAppContex
     let key = crate::sidebar::drag::split_row_key(split.as_str());
     let tile = scene
         .browser
-        .bounds(cx, tile_selector(&scene.top_app))
-        .expect("the Top App tile")
+        .drawn(cx, tile_selector(&scene.top_app))
         .center();
     let (top, left, width) = crate::sidebar::list_motion::row_frames(scene.browser.window.as_str())
         .into_iter()
@@ -294,7 +269,7 @@ fn a_top_app_held_on_a_sidebar_split_row_adds_a_copy_pane(cx: &mut TestAppContex
     let x = px(left + width * 0.85);
     let y = px(top + height / 2.0);
     let window = scene.browser.window.as_str().to_owned();
-    let mut visual = VisualTestContext::from_window(scene.browser.handle.into(), cx);
+    let mut visual = scene.browser.visual(cx);
     lift_to(&mut visual, tile, point(x, y));
     let (at, missed) = hold_where_offered(&mut visual, &window, x, y, Some(&key));
     assert_eq!(
@@ -327,13 +302,7 @@ fn folder_scene(cx: &mut TestAppContext) -> (Browser, Vec<TabId>, TabId) {
         .map(|url| browser.new_tab(cx, url))
         .collect();
     for tab in &members {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::TILE),
-            },
-        );
+        browser.set_pin(cx, tab, Some(TabPin::TILE));
     }
     browser.act(
         cx,
@@ -344,7 +313,7 @@ fn folder_scene(cx: &mut TestAppContext) -> (Browser, Vec<TabId>, TabId) {
         },
     );
     let page = browser.new_tab(cx, "https://reading.test/");
-    browser.act(cx, Action::ActivateTab { tab: page.clone() });
+    browser.activate_tab(cx, &page);
     browser.redraw(cx);
     browser.settle_rows(cx);
     (browser, members, page)
@@ -369,13 +338,10 @@ fn assert_folder_untouched(browser: &Browser, members: &[TabId], page: &TabId, b
 fn a_top_apps_folder_dropped_on_the_page_edge_makes_no_split(cx: &mut TestAppContext) {
     let (browser, members, page) = folder_scene(cx);
     let before = browser.tab_count();
-    let folder = browser
-        .bounds(cx, "folder-tile")
-        .expect("the folder")
-        .center();
-    let area = browser.bounds(cx, "page").expect("the page");
+    let folder = browser.drawn(cx, "folder-tile").center();
+    let area = browser.drawn(cx, "page");
     let edge = point(area.origin.x + area.size.width - px(24.), area.center().y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(folder, MouseButton::Left, Modifiers::none());
     let steps = 24;
     for i in 1..=steps {
@@ -401,14 +367,11 @@ fn a_top_apps_folder_held_on_a_sidebar_tab_makes_no_split(cx: &mut TestAppContex
     let (browser, _, page) = folder_scene(cx);
     browser.hold_makes(cx, "split");
     let before = browser.tab_count();
-    let folder = browser
-        .bounds(cx, "folder-tile")
-        .expect("the folder")
-        .center();
+    let folder = browser.drawn(cx, "folder-tile").center();
     let onto = row_of(&browser, cx, &page);
     let x = onto.origin.x + onto.size.width * 0.75;
     let window = browser.window.as_str().to_owned();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     lift_to(&mut visual, folder, point(x, onto.center().y));
     let (at, seen) = hold_where_offered(&mut visual, &window, x, onto.center().y, None);
     assert!(

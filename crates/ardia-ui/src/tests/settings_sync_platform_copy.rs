@@ -1,6 +1,7 @@
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::a11y_scenes::{settings_window, tree};
+use super::support::OpenWindow;
 use crate::platform_copy::mac_only_words_in;
 use crate::settings::sync_sheets;
 use crate::sync_api::{FolderInfo, SyncAnswer};
@@ -20,11 +21,9 @@ fn render(cx: &mut TestAppContext, answer: SyncAnswer) -> Rendered {
         .map(|node| node.label)
         .filter(|label| !label.is_empty())
         .collect();
-    let detail = handle
-        .read_with(cx, |view, _| {
-            sync_sheets::off_detail(view.sync.folder.as_ref())
-        })
-        .expect("open");
+    let detail = handle.read_view(cx, |view, _| {
+        sync_sheets::off_detail(view.sync.folder.as_ref())
+    });
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
     visual.run_until_parked();
     Rendered {

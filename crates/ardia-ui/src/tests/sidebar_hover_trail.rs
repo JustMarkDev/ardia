@@ -33,20 +33,14 @@ fn hover(v: &mut VisualTestContext, at: Point<Pixels>) {
 }
 
 fn repaint(browser: &Browser, cx: &mut TestAppContext) {
-    browser
-        .handle
-        .update(cx, |_, window, _| window.refresh())
-        .expect("the window is open");
+    browser.update(cx, |_, window, _| window.refresh());
     cx.run_until_parked();
 }
 
 fn fill_on(browser: &Browser, cx: &mut TestAppContext, row: Bounds<Pixels>) -> Option<Hsla> {
-    let (quads, scale) = browser
-        .handle
-        .update(cx, |_, window, _| {
-            (window.painted_quads(), window.scale_factor())
-        })
-        .expect("the window is open");
+    let (quads, scale) = browser.update(cx, |_, window, _| {
+        (window.painted_quads(), window.scale_factor())
+    });
     quads
         .iter()
         .filter(|quad| {
@@ -68,21 +62,17 @@ fn a_tab_row_drops_its_hover_fill_on_the_frame_the_pointer_leaves(cx: &mut TestA
     let second = browser.new_tab(cx, "https://example.net/");
     browser.new_tab(cx, "https://example.com/");
     browser.settle_rows(cx);
-    let first_row = browser
-        .bounds(cx, row_selector(&first))
-        .expect("the first row");
-    let second_row = browser
-        .bounds(cx, row_selector(&second))
-        .expect("the second row");
+    let first_row = browser.drawn(cx, row_selector(&first));
+    let second_row = browser.drawn(cx, row_selector(&second));
     assert_eq!(fill_on(&browser, cx, first_row), None, "rows rest unfilled");
 
-    let mut v = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut v = browser.visual(cx);
     hover(&mut v, first_row.center());
     motion_clock::advance(Duration::from_millis(400));
     repaint(&browser, cx);
     let lit = fill_on(&browser, cx, first_row).expect("the hovered row is filled");
 
-    let mut v = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut v = browser.visual(cx);
     hover(&mut v, second_row.center());
     assert_eq!(
         fill_on(&browser, cx, first_row),
@@ -95,7 +85,7 @@ fn a_tab_row_drops_its_hover_fill_on_the_frame_the_pointer_leaves(cx: &mut TestA
         "the row under the pointer fills at once"
     );
 
-    let mut v = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut v = browser.visual(cx);
     hover(
         &mut v,
         point(second_row.right() + px(400.), second_row.center().y),

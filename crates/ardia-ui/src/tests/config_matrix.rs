@@ -17,7 +17,7 @@ use super::motion_check::{
     sorted_unique, step, swipe_at, unscaled, update_settings, view_tab_ids, visual, with_view,
     with_win,
 };
-use super::support::Browser;
+use super::support::{Browser, OpenWindow};
 use crate::msg::Msg;
 use crate::sidebar::motion_clock;
 
@@ -404,7 +404,7 @@ pub fn build(config: &Config, active: Active, cx: &mut Cx) -> Scene {
         (Active::Shown, Some(fresh)) => fresh,
         (Active::Shown | Active::BeforeTheGroup, _) => tabs[0].clone(),
     };
-    b.act(cx, Action::ActivateTab { tab: pick });
+    b.activate_tab(cx, &pick);
     let patch = SettingsPatch::new()
         .set("glassTintAmount", 0.5)
         .set("tabLayout", config.layout.key())
@@ -2182,9 +2182,7 @@ fn seeded_browser(cx: &mut Cx, dir: &Path) -> Browser {
         .expect("window opens")
         .downcast::<crate::window::browser_window::BrowserWindowView>()
         .expect("browser window");
-    handle
-        .update(cx, |_, w, _| w.activate_window())
-        .expect("open");
+    handle.with_view(cx, |_, w, _| w.activate_window());
     cx.run_until_parked();
     Browser {
         host,

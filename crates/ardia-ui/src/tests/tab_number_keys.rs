@@ -1,30 +1,22 @@
 use ardia_state::model::TabPin;
-use ardia_state::{Action, PageUpdate, TabId};
+use ardia_state::{PageUpdate, TabId};
 use gpui::TestAppContext;
 
 use super::support::Browser;
 use crate::mock::HostCall;
 
 fn pin(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, pin: TabPin) {
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: tab.clone(),
-            pin: Some(pin),
-        },
-    );
+    browser.set_pin(cx, tab, Some(pin));
 }
 
 fn browse(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, url: &str) {
-    browser.act(
+    browser.update_page(
         cx,
-        Action::UpdatePage {
-            tab: tab.clone(),
-            update: PageUpdate {
-                url: Some(url.to_owned()),
-                loading: Some(false),
-                ..PageUpdate::default()
-            },
+        tab,
+        PageUpdate {
+            url: Some(url.to_owned()),
+            loading: Some(false),
+            ..PageUpdate::default()
         },
     );
 }
@@ -66,7 +58,7 @@ fn pressing_the_shown_top_apps_number_again_leaves_its_page_alone(cx: &mut TestA
     let start = browser.active();
     pinned_tile(&browser, cx, "https://mail.example/inbox");
     let tile = pinned_tile(&browser, cx, "https://chat.example/");
-    browser.act(cx, Action::ActivateTab { tab: start });
+    browser.activate_tab(cx, &start);
     browser.keys(cx, "cmd-2");
     assert_eq!(browser.active(), tile);
     browse(&browser, cx, &tile, "https://chat.example/c/42");
@@ -87,7 +79,7 @@ fn a_number_key_back_to_a_top_app_under_the_command_bar_only_switches_to_it(
     let browser = Browser::open(cx);
     let start = browser.active();
     let tile = pinned_tile(&browser, cx, "https://mail.example/inbox");
-    browser.act(cx, Action::ActivateTab { tab: start });
+    browser.activate_tab(cx, &start);
     browser.keys(cx, "cmd-1");
     browse(&browser, cx, &tile, "https://mail.example/thread/42");
     for opens_the_bar in ["cmd-t", "cmd-l"] {
@@ -127,7 +119,7 @@ fn the_last_tab_key_leaves_the_shown_pinned_row_alone(cx: &mut TestAppContext) {
     let start = browser.active();
     pinned_tile(&browser, cx, "https://mail.example/inbox");
     pin(&browser, cx, &start, TabPin::Row);
-    browser.act(cx, Action::ActivateTab { tab: start.clone() });
+    browser.activate_tab(cx, &start);
     browse(&browser, cx, &start, "https://example.com/docs/elsewhere");
     browser.keys(cx, "cmd-9");
     assert_eq!(browser.active(), start);

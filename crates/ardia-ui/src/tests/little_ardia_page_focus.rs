@@ -2,9 +2,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ardia_state::{Action, NewTab, PageUpdate, TabId, WindowId};
-use gpui::{AppContext as _, Focusable as _, TestAppContext, WindowHandle, point, px};
+use gpui::{Focusable as _, TestAppContext, WindowHandle, point, px};
 
 use super::little_ardia_counts::little_ardia;
+use super::support::{InWindow, OpenWindow};
 use crate::host::UiHost as _;
 use crate::little_ardia::LittleArdiaWindowView;
 use crate::mock::MockUiHost;
@@ -17,35 +18,28 @@ type Little = WindowHandle<LittleArdiaWindowView>;
 fn frames(handle: Little, cx: &mut TestAppContext, count: usize) {
     for _ in 0..count {
         cx.executor().advance_clock(FRAME);
-        cx.update_window(handle.into(), |_, window, cx| {
+        cx.in_window(handle.into(), |_, window, cx| {
             window.simulate_next_frame(cx)
-        })
-        .expect("the window is open");
+        });
         cx.run_until_parked();
     }
 }
 
 fn page_holds_focus(handle: Little, cx: &mut TestAppContext, tab: &TabId) -> bool {
-    handle
-        .update(cx, |view, window, cx| {
-            view.page_focus_handle(tab, cx)
-                .is_some_and(|page| page.is_focused(window))
-        })
-        .expect("the window is open")
+    handle.with_view(cx, |view, window, cx| {
+        view.page_focus_handle(tab, cx)
+            .is_some_and(|page| page.is_focused(window))
+    })
 }
 
 fn window_holds_focus(handle: Little, cx: &mut TestAppContext) -> bool {
-    handle
-        .update(cx, |view, window, cx| {
-            view.focus_handle(cx).is_focused(window)
-        })
-        .expect("the window is open")
+    handle.with_view(cx, |view, window, cx| {
+        view.focus_handle(cx).is_focused(window)
+    })
 }
 
 fn window_id(handle: Little, cx: &mut TestAppContext) -> WindowId {
-    handle
-        .read_with(cx, |view, _| view.window_id().clone())
-        .expect("the window is open")
+    handle.read_view(cx, |view, _| view.window_id().clone())
 }
 
 fn give_page_view(host: &Arc<MockUiHost>, tab: &TabId) {
@@ -165,9 +159,7 @@ fn closing_the_focused_little_ardia_tab_hands_the_keys_to_a_page_whose_view_come
 
     let before = host.page_focus_asks().len();
     give_page_view(&host, &second);
-    handle
-        .update(cx, |_, _, cx| cx.notify())
-        .expect("the window is open");
+    handle.with_view(cx, |_, _, cx| cx.notify());
     frames(handle, cx, 4);
     assert!(
         page_holds_focus(handle, cx, &second),
@@ -192,20 +184,15 @@ fn closing_a_background_little_ardia_tab_leaves_the_keys_on_the_page(cx: &mut Te
 }
 
 fn send(handle: Little, cx: &mut TestAppContext, msg: Msg) {
-    let emit = handle
-        .read_with(cx, |view, _| view.emit.clone())
-        .expect("the window is open");
-    cx.update_window(handle.into(), |_, window, cx| emit.send(msg, window, cx))
-        .expect("the window is open");
+    let emit = handle.read_view(cx, |view, _| view.emit.clone());
+    cx.in_window(handle.into(), |_, window, cx| emit.send(msg, window, cx));
     cx.run_until_parked();
 }
 
 fn focus_the_window(handle: Little, cx: &mut TestAppContext) {
-    handle
-        .update(cx, |view, window, cx| {
-            window.focus(&view.focus_handle(cx), cx)
-        })
-        .expect("the window is open");
+    handle.with_view(cx, |view, window, cx| {
+        window.focus(&view.focus_handle(cx), cx)
+    });
     cx.run_until_parked();
 }
 

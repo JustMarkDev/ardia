@@ -122,13 +122,7 @@ fn return_switches_to_a_renamed_pinned_tab_instead_of_completing_its_site(cx: &m
             title: Some("Work mail".into()),
         },
     );
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: pinned.clone(),
-            pin: Some(TabPin::Row),
-        },
-    );
+    browser.set_pin(cx, &pinned, Some(TabPin::Row));
     for typed in ["mail", "work"] {
         let blank = bar_into_blank(&browser, cx);
         let tabs = browser.tab_count();
@@ -152,12 +146,9 @@ fn return_switches_to_a_renamed_pinned_tab_instead_of_completing_its_site(cx: &m
 fn picking_a_tab_from_sidebar_search_in_another_window_brings_it_forward(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let (other, x) = other_window_with(&browser, cx, "https://x.example/");
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(crate::msg::Msg::SwitchToTab(x.clone()), window, cx)
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(crate::msg::Msg::SwitchToTab(x.clone()), window, cx)
+    });
     cx.run_until_parked();
     let state = browser.state();
     assert_eq!(

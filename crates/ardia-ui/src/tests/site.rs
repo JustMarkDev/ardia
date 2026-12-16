@@ -167,13 +167,9 @@ fn external_app_remember_label_wraps_inside_the_prompt(cx: &mut TestAppContext) 
         }),
     );
     browser.redraw(cx);
-    let prompt = browser
-        .bounds(cx, "site-external-app-prompt")
-        .expect("the same-tab prompt");
-    let label = browser
-        .bounds(cx, "external-app-remember-label")
-        .expect("the checkbox label");
-    let open = browser.bounds(cx, "external-app-open").expect("Open");
+    let prompt = browser.drawn(cx, "site-external-app-prompt");
+    let label = browser.drawn(cx, "external-app-remember-label");
+    let open = browser.drawn(cx, "external-app-open");
     assert!(
         label.right() <= prompt.right() - gpui::px(16.),
         "the complete label must stay within the prompt inset: {label:?}, {prompt:?}"
@@ -643,7 +639,7 @@ fn scrolling_over_the_selection_search_bar_dismisses_it(cx: &mut TestAppContext)
         .advance_clock(std::time::Duration::from_millis(200));
     cx.run_until_parked();
     browser.redraw(cx);
-    let bar = browser.bounds(cx, "selection-bar").expect("the bar shows");
+    let bar = browser.drawn(cx, "selection-bar");
     let tabs = browser.tab_count();
     {
         let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
@@ -710,10 +706,8 @@ fn zoom_bubble_opens_with_the_address_field_in_the_sidebar(cx: &mut TestAppConte
         .and_then(|w| w.chrome.popover.clone());
     assert_eq!(open, Some(Popover::Zoom), "⌘= zooms and opens the bubble");
     browser.redraw(cx);
-    let panel = browser
-        .bounds(cx, "site-zoom-panel")
-        .expect("the old app shows its zoom popover over the page");
-    let page = browser.bounds(cx, "page").expect("the page");
+    let panel = browser.drawn(cx, "site-zoom-panel");
+    let page = browser.drawn(cx, "page");
     assert!(
         page.intersects(&panel) && panel.size.width > gpui::px(40.),
         "the bubble sits on the page: {panel:?} over {page:?}"
@@ -893,9 +887,7 @@ fn the_toolbar_translate_button_toggles_and_opens_its_menu(cx: &mut TestAppConte
     browser.redraw(cx);
     browser.click(cx, "url-translate");
     assert!(answers(&browser).contains(&SiteAnswer::ToggleTranslation));
-    let bounds = browser
-        .bounds(cx, "url-translate")
-        .expect("translate button");
+    let bounds = browser.drawn(cx, "url-translate");
     let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
     visual.simulate_mouse_down(
         bounds.center(),
@@ -1144,14 +1136,7 @@ fn the_adaptive_dark_site_command_targets_the_visible_peek(cx: &mut TestAppConte
     let browser = Browser::open(cx);
     let source = browser.new_tab(cx, "https://source.example/");
     set_appearance(&browser, cx, "dark");
-    browser.act(
-        cx,
-        Action::OpenPeek {
-            window: browser.window.clone(),
-            url: "https://peek.example/".into(),
-            source: Some(source),
-        },
-    );
+    browser.open_peek(cx, "https://peek.example/", Some(source));
     assert!(
         browser
             .state()
@@ -1176,12 +1161,9 @@ fn the_adaptive_dark_site_limit_is_reported_without_changing_settings(cx: &mut T
         ..ardia_state::adaptive_dark::MAX_SITES)
         .map(|i| (format!("s{i}.example"), true))
         .collect();
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set(ardia_state::adaptive_dark::SITES_KEY, &sites),
-            from_sync: false,
-        },
+        SettingsPatch::new().set(ardia_state::adaptive_dark::SITES_KEY, &sites),
     );
     assert!(adaptive_dark_row_shown(&browser, cx));
     browser.click(cx, "site-adaptive-dark");

@@ -63,10 +63,7 @@ fn a_page_that_gets_its_view_during_the_switcher_takes_the_keyboard_after_it(
     browser.redraw(cx);
     browser.settle_rows(cx);
     assert!(
-        browser
-            .handle
-            .read_with(cx, |view, _| view.waits_for_page_focus())
-            .expect("the window is open"),
+        browser.view(cx, |view| view.waits_for_page_focus()),
         "the page has no view yet, so focus waits for it"
     );
     browser.keys(cx, "ctrl-tab");
@@ -79,12 +76,9 @@ fn a_page_that_gets_its_view_during_the_switcher_takes_the_keyboard_after_it(
     );
     outlast_page_focus_wait(cx);
     frames(&browser, cx, retry_frames());
-    let attached = browser
-        .handle
-        .update(cx, |view, _, cx| {
-            view.natives.focus_handle(&tab, cx).is_some()
-        })
-        .expect("the window is open");
+    let attached = browser.update(cx, |view, _, cx| {
+        view.natives.focus_handle(&tab, cx).is_some()
+    });
     assert!(
         attached,
         "the page's view attached while the switcher was open"

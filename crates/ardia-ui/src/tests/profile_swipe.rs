@@ -1,5 +1,5 @@
 use ardia_state::{Action, ProfileId, TabId};
-use gpui::{Bounds, Modifiers, Pixels, Quad, TestAppContext, VisualTestContext};
+use gpui::{Bounds, Modifiers, Pixels, Quad, TestAppContext};
 
 use super::support::{Browser, profile_of, row_selector, swipe_event};
 
@@ -13,22 +13,10 @@ struct TwoProfiles {
 
 fn two_profiles(cx: &mut TestAppContext) -> TwoProfiles {
     let browser = Browser::open(cx);
-    let home = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let home = browser.profile();
     let home_idle = browser.new_tab(cx, "https://home-idle.test/");
     let home_active = browser.new_tab(cx, "https://home-active.test/");
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
     let work: ProfileId = browser
         .state()
         .profile_order
@@ -36,22 +24,10 @@ fn two_profiles(cx: &mut TestAppContext) -> TwoProfiles {
         .find(|p| **p != home)
         .cloned()
         .expect("the work profile");
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: work,
-        },
-    );
+    browser.switch_profile(cx, &work);
     let work_idle = browser.new_tab(cx, "https://work-idle.test/");
     let work_active = browser.new_tab(cx, "https://work-active.test/");
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: home,
-        },
-    );
+    browser.switch_profile(cx, &home);
     browser.redraw(cx);
     browser.settle_rows(cx);
     TwoProfiles {
@@ -64,9 +40,9 @@ fn two_profiles(cx: &mut TestAppContext) -> TwoProfiles {
 }
 
 fn hold_mid_swipe(browser: &Browser, cx: &mut TestAppContext) {
-    let sidebar = browser.bounds(cx, "sidebar").expect("the sidebar");
+    let sidebar = browser.drawn(cx, "sidebar");
     let at = sidebar.center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::Began));
     for _ in 0..8 {
@@ -83,14 +59,11 @@ fn hold_mid_swipe(browser: &Browser, cx: &mut TestAppContext) {
 }
 
 fn frame(browser: &Browser, cx: &mut TestAppContext) -> (Vec<Quad>, f32) {
-    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let visual = browser.visual(cx);
     visual.run_until_parked();
-    browser
-        .handle
-        .update(cx, |_, window, _| {
-            (window.painted_quads(), window.scale_factor())
-        })
-        .expect("open")
+    browser.update(cx, |_, window, _| {
+        (window.painted_quads(), window.scale_factor())
+    })
 }
 
 fn fill_of(quads: &[Quad], row: Bounds<Pixels>, scale: f32) -> Option<Quad> {
@@ -139,37 +112,17 @@ impl Drop for SteppedClock {
 
 fn top_apps_over_a_collapsed_pinned_row(cx: &mut TestAppContext) -> (Browser, TabId) {
     let browser = Browser::open(cx);
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
-            from_sync: false,
-        },
+        ardia_state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
     );
     for host in ["mail", "x", "music"] {
         let tile = browser.new_tab(cx, &format!("https://{host}.test/"));
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tile,
-                pin: Some(ardia_state::model::TabPin::TILE),
-            },
-        );
+        browser.set_pin(cx, &tile, Some(ardia_state::model::TabPin::TILE));
     }
     let selected = browser.new_tab(cx, "https://video.test/");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: selected.clone(),
-            pin: Some(ardia_state::model::TabPin::Row),
-        },
-    );
-    let home = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    browser.set_pin(cx, &selected, Some(ardia_state::model::TabPin::Row));
+    let home = browser.profile();
     browser.act(
         cx,
         Action::UpdateProfile {
@@ -180,27 +133,9 @@ fn top_apps_over_a_collapsed_pinned_row(cx: &mut TestAppContext) -> (Browser, Ta
             },
         },
     );
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Green),
-            icon: None,
-        },
-    );
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: home,
-        },
-    );
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: selected.clone(),
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Green));
+    browser.switch_profile(cx, &home);
+    browser.activate_tab(cx, &selected);
     browser.redraw(cx);
     browser.settle_rows(cx);
     (browser, selected)
@@ -211,10 +146,8 @@ fn the_selected_row_pill_stays_away_while_a_page_redraws_mid_swipe(cx: &mut Test
     crate::sidebar::motion_clock::step_by_hand();
     let _clock = SteppedClock;
     let (browser, selected) = top_apps_over_a_collapsed_pinned_row(cx);
-    let row = browser
-        .bounds(cx, row_selector(&selected))
-        .expect("the selected row");
-    let list = browser.bounds(cx, "sidebar-list").expect("the list");
+    let row = browser.drawn(cx, row_selector(&selected));
+    let list = browser.drawn(cx, "sidebar-list");
     assert!(
         row.top() >= list.top() && row.bottom() <= list.bottom(),
         "the selected row {row:?} shows inside its list {list:?}"
@@ -223,26 +156,21 @@ fn the_selected_row_pill_stays_away_while_a_page_redraws_mid_swipe(cx: &mut Test
     let frame = std::time::Duration::from_millis(16);
     let mut shown = 0;
     for at in 0..40 {
-        browser.act(
+        browser.update_page(
             cx,
-            Action::UpdatePage {
-                tab: selected.clone(),
-                update: ardia_state::PageUpdate {
-                    title: Some(format!("({at}) Video")),
-                    ..ardia_state::PageUpdate::default()
-                },
+            &selected,
+            ardia_state::PageUpdate {
+                title: Some(format!("({at}) Video")),
+                ..ardia_state::PageUpdate::default()
             },
         );
         crate::sidebar::motion_clock::advance(frame);
         cx.executor().advance_clock(frame);
-        browser
-            .handle
-            .update(cx, |_, window, cx| {
-                window.refresh();
-                window.simulate_next_frame(cx)
-            })
-            .expect("open");
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        browser.update(cx, |_, window, cx| {
+            window.refresh();
+            window.simulate_next_frame(cx)
+        });
+        let mut visual = browser.visual(cx);
         visual.run_until_parked();
         if visual.debug_bounds("selected-row-pill").is_some() {
             shown += 1;
@@ -267,14 +195,8 @@ fn a_selected_rows_glow_crosses_the_seam_between_swiping_pages(cx: &mut TestAppC
         .cloned()
         .expect("work");
     hold_mid_swipe(&s.browser, cx);
-    let outgoing = s
-        .browser
-        .bounds(cx, row_selector(&s.home_active))
-        .expect("the outgoing row");
-    let incoming = s
-        .browser
-        .bounds(cx, row_selector(&s.work_active))
-        .expect("the incoming row");
+    let outgoing = s.browser.drawn(cx, row_selector(&s.home_active));
+    let incoming = s.browser.drawn(cx, row_selector(&s.work_active));
     frame(&s.browser, cx);
     let clip_of = |profile: &ProfileId| {
         crate::sidebar::scroll_edge::handle(&format!("{}:{profile}", s.browser.window)).bounds()
@@ -369,13 +291,7 @@ fn the_other_page_draws_its_selected_row_in_its_own_profiles_colours(cx: &mut Te
     set_theme(&s.browser, cx, &home, "light");
     set_theme(&s.browser, cx, &work, "dark");
     let switch = |profile: &ProfileId, cx: &mut TestAppContext| {
-        s.browser.act(
-            cx,
-            Action::SwitchProfile {
-                window: s.browser.window.clone(),
-                profile: profile.clone(),
-            },
-        );
+        s.browser.switch_profile(cx, profile);
         s.browser.redraw(cx);
         s.browser.settle_rows(cx);
     };
@@ -406,27 +322,16 @@ fn top_strip_profiles(cx: &mut TestAppContext, extra_tabs: usize) -> (Browser, P
     for i in 0..extra_tabs {
         browser.new_tab(cx, &format!("https://more{i}.test/"));
     }
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: ardia_state::model::TabLayout::Top,
-        },
-    );
+    browser.set_tab_layout(cx, ardia_state::model::TabLayout::Top);
     browser.redraw(cx);
-    let home = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let home = browser.profile();
     (browser, home)
 }
 
 fn swipe_over_strip(browser: &Browser, cx: &mut TestAppContext, dx: f32) {
-    let strip = browser.bounds(cx, "tab-strip").expect("the strip");
+    let strip = browser.drawn(cx, "tab-strip");
     let at = strip.center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.simulate_event(swipe_event(at, 0.0, gpui::ScrollPhase::Began));
     for _ in 0..12 {

@@ -26,7 +26,7 @@ fn install(cx: &mut TestAppContext, slot: SlotId, mode: Composition) -> SlotHand
 fn content_slots_keep_the_page_rect_and_receive_the_active_tab(cx: &mut TestAppContext) {
     let opened = Opened::launch(cx, WindowKind::Main, "https://example.org/", |_| {});
     let tab = opened.active();
-    let before = opened.bounds(cx, "page").expect("native page");
+    let before = opened.drawn(cx, "page");
     let slots = [
         SlotId::ContentRoot,
         SlotId::ContentTopBar,
@@ -108,7 +108,7 @@ fn split_slots_identify_each_pane_and_keep_the_resize_target(cx: &mut TestAppCon
         .expect("split")
         .id
         .clone();
-    let before = opened.bounds(cx, "split-handle-0").expect("handle");
+    let before = opened.drawn(cx, "split-handle-0");
     let panes = install(cx, SlotId::ContentRoot, Composition::Wrap);
     let divider = install(cx, SlotId::ContentSplitDivider, Composition::Replace);
     let bar = cx.update(|cx| {

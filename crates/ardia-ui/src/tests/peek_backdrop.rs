@@ -1,6 +1,6 @@
 use ardia_engine::{PageHole, Rect};
 use ardia_state::{Action, TabId};
-use gpui::{ForeignWindowShade, TestAppContext, VisualTestContext};
+use gpui::{ForeignWindowShade, TestAppContext};
 
 use super::support::Browser;
 use crate::content::peek_overlay::{SCRIM_DARK, SCRIM_LIGHT};
@@ -10,7 +10,7 @@ use crate::msg::Msg;
 fn slotted(cx: &mut TestAppContext, shades: bool) -> Browser {
     let browser = Browser::open_with(cx, |host| host.enable_page_slots());
     cx.set_shades_foreign_windows(browser.handle.into(), shades);
-    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let visual = browser.visual(cx);
     visual.simulate_resize(gpui::size(gpui::px(1150.0), gpui::px(820.0)));
     visual.simulate_scale_factor_change(1.0);
     browser.redraw(cx);
@@ -41,10 +41,7 @@ fn open_peek(browser: &Browser, cx: &mut TestAppContext) -> (TabId, TabId) {
 fn shades(browser: &Browser, cx: &mut TestAppContext) -> Vec<ForeignWindowShade> {
     browser.redraw(cx);
     cx.run_until_parked();
-    browser
-        .handle
-        .update(cx, |_, window, _| window.foreign_window_shades().to_vec())
-        .expect("the window is open")
+    browser.update(cx, |_, window, _| window.foreign_window_shades().to_vec())
 }
 
 fn page_of(browser: &Browser, tab: &TabId) -> Rect {
@@ -72,7 +69,7 @@ fn covers(hole: &PageHole, page: Rect) -> bool {
 }
 
 fn card_bar_is_cut(browser: &Browser, cx: &mut TestAppContext, holes: &[PageHole]) -> bool {
-    let card = browser.bounds(cx, "peek-card").expect("the Peek card");
+    let card = browser.drawn(cx, "peek-card");
     let x = f64::from(f32::from(card.origin.x)) + 30.0;
     let y = f64::from(f32::from(card.origin.y)) + 12.0;
     holes.iter().any(|hole| {
@@ -136,12 +133,9 @@ fn closing_the_peek_lifts_the_shade_and_gives_the_page_back(cx: &mut TestAppCont
     let (source, _) = open_peek(&browser, cx);
     assert!(!shades(&browser, cx).is_empty());
     let window = browser.window.clone();
-    browser
-        .handle
-        .update(cx, |view, window_ref, cx| {
-            view.handle(Msg::Store(Action::ClosePeek { window }), window_ref, cx)
-        })
-        .expect("the window is open");
+    browser.update(cx, |view, window_ref, cx| {
+        view.handle(Msg::Store(Action::ClosePeek { window }), window_ref, cx)
+    });
     wait_until_closed(&browser, cx, "the Peek never finished closing");
     assert!(
         shades(&browser, cx).is_empty(),
@@ -155,12 +149,12 @@ fn a_press_on_the_shaded_page_closes_the_peek(cx: &mut TestAppContext) {
     let browser = slotted(cx, true);
     let (source, _) = open_peek(&browser, cx);
     let page = page_of(&browser, &source);
-    let card = browser.bounds(cx, "peek-card").expect("the Peek card");
+    let card = browser.drawn(cx, "peek-card");
     let at = gpui::point(
         gpui::px(((page.x as f32) + f32::from(card.origin.x)) / 2.0),
         gpui::px(f32::from(card.origin.y) + f32::from(card.size.height) / 2.0),
     );
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
     visual.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
     wait_until_closed(
@@ -176,14 +170,12 @@ fn every_split_pane_behind_the_peek_is_shaded(cx: &mut TestAppContext) {
     let browser = slotted(cx, true);
     let first = browser.active();
     let second = browser.new_tab(cx, "https://second-pane.test/");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![first.clone(), second.clone()],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![first.clone(), second.clone()],
+        ardia_state::model::Orientation::Horizontal,
     );
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     cx.run_until_parked();
     open_peek(&browser, cx);

@@ -1,4 +1,3 @@
-use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
 use gpui::TestAppContext;
 
@@ -33,14 +32,7 @@ pub(super) fn wear(doc: serde_json::Value) -> ThreadLook {
 #[gpui::test]
 fn a_themes_layout_hides_the_sidebar_parts_it_names(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::CreateProfile {
-            name: "Work".into(),
-            color: Some(ardia_theme::ProfileColor::Blue),
-            icon: None,
-        },
-    );
+    browser.create_profile(cx, "Work", Some(ardia_theme::ProfileColor::Blue));
     browser.redraw(cx);
     assert!(browser.bounds(cx, "new-tab-row").is_some());
     assert!(browser.bounds(cx, "profile-indicator").is_some());
@@ -59,24 +51,14 @@ fn a_themes_layout_hides_the_sidebar_parts_it_names(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_themes_layout_moves_the_sidebar_field_to_the_bottom_or_hides_it(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("addressBar", "sidebar"),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("addressBar", "sidebar"));
     browser.redraw(cx);
-    let top = browser
-        .bounds(cx, "arc-address")
-        .expect("the sidebar field");
+    let top = browser.drawn(cx, "arc-address");
     {
         let _look = wear(serde_json::json!({"layout": {"addressField": "bottom"}}));
         browser.redraw(cx);
-        let bottom = browser
-            .bounds(cx, "arc-address")
-            .expect("the field at the bottom");
-        let sidebar = browser.bounds(cx, "sidebar").expect("the sidebar");
+        let bottom = browser.drawn(cx, "arc-address");
+        let sidebar = browser.drawn(cx, "sidebar");
         assert!(
             bottom.top() > top.top() + gpui::px(200.0)
                 && bottom.bottom() <= sidebar.bottom() + gpui::px(0.5),

@@ -80,10 +80,7 @@ fn live_folder_parts_survive_another_app_rendering_the_same_folder(cx: &mut Test
             collapsed: true
         }
     )));
-    first
-        .handle
-        .update(cx, |_, window, _| window.remove_window())
-        .expect("close");
+    first.update(cx, |_, window, _| window.remove_window());
     cx.run_until_parked();
     let reopened = Browser::open(cx);
     assert!(reopened.bounds(cx, "live-folder-header").is_none());

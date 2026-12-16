@@ -2,7 +2,7 @@ use gpui::{TestAppContext, WindowHandle};
 use serde_json::json;
 
 use super::support::{
-    click_selector as click, default_profile as profile, open_settings as settings,
+    OpenWindow, click_selector as click, default_profile as profile, open_settings as settings,
     send_settings_command as send, sheet, shown,
 };
 use crate::UiHost;
@@ -16,9 +16,7 @@ fn type_into_first_field(
     handle: WindowHandle<SettingsWindowView>,
     text: &str,
 ) {
-    let fields = handle
-        .read_with(cx, |view, _| view.sub.fields.clone())
-        .expect("open");
+    let fields = handle.read_view(cx, |view, _| view.sub.fields.clone());
     let text = text.to_owned();
     cx.update(|cx| fields[0].update(cx, |input, cx| input.set_text(text, false, cx)));
     cx.run_until_parked();
@@ -37,9 +35,7 @@ fn extension(host: &MockUiHost, site_access: &str, sites: &[&str]) {
 fn the_extensions_more_menu_offers_link_and_unpacked(cx: &mut TestAppContext) {
     let (host, handle) = settings(cx);
     click(cx, handle.into(), "settings-pane:Profiles");
-    handle
-        .update(cx, |view, _, cx| view.reveal("profiles.extensions", cx))
-        .expect("open");
+    handle.with_view(cx, |view, _, cx| view.reveal("profiles.extensions", cx));
     cx.run_until_parked();
     assert!(shown(cx, handle.into(), "extensions-more"));
     let titles: Vec<String> = crate::settings::subpages::more_menu_items()
@@ -326,24 +322,21 @@ fn my_filters(
     cx: &mut TestAppContext,
     handle: WindowHandle<SettingsWindowView>,
 ) -> (Option<String>, String, Option<(String, bool)>) {
-    handle
-        .read_with(cx, |view, _| {
-            (
-                view.sub
-                    .filters_loaded
-                    .as_ref()
-                    .map(|(_, text)| text.clone()),
-                view.sub.filters_typed.clone(),
-                view.sub.filters_note.clone(),
-            )
-        })
-        .expect("open")
+    handle.read_view(cx, |view, _| {
+        (
+            view.sub
+                .filters_loaded
+                .as_ref()
+                .map(|(_, text)| text.clone()),
+            view.sub.filters_typed.clone(),
+            view.sub.filters_note.clone(),
+        )
+    })
 }
 
 fn type_my_filters(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowView>, text: &str) {
     let input = handle
-        .read_with(cx, |view, _| view.sub.filters_input.clone())
-        .expect("open")
+        .read_view(cx, |view, _| view.sub.filters_input.clone())
         .expect("the My filters editor");
     let text = text.to_owned();
     cx.update(|cx| input.update(cx, |input, cx| input.set_text(text, false, cx)));
@@ -546,8 +539,7 @@ fn my_filters_follow_the_default_profile_and_never_save_into_the_old_one(cx: &mu
     );
     assert_eq!(my_filters(cx, handle).0.as_deref(), Some("second.com##.ad"));
     let input = handle
-        .read_with(cx, |view, _| view.sub.filters_input.clone())
-        .expect("open")
+        .read_view(cx, |view, _| view.sub.filters_input.clone())
         .expect("the My filters editor");
     assert!(
         !input.read_with(cx, |input, _| input.can_undo()),
@@ -638,11 +630,9 @@ fn save_passwords_description(
         .iter()
         .find(|row| row.id == "profiles.offerToSavePasswords")
         .expect("the Save and fill passwords row");
-    handle
-        .read_with(cx, |view, _| {
-            crate::settings::panes::description(view, row).map(|text| text.to_string())
-        })
-        .expect("open")
+    handle.read_view(cx, |view, _| {
+        crate::settings::panes::description(view, row).map(|text| text.to_string())
+    })
 }
 
 fn passwords_offered(host: &MockUiHost, offered: bool) {

@@ -1,23 +1,15 @@
 use ardia_state::model::Orientation;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, TabId};
-use gpui::{
-    Bounds, Hsla, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point,
-};
+use gpui::{Bounds, Hsla, Modifiers, MouseButton, Pixels, Point, TestAppContext, point};
 
-use super::support::{Browser, leaked, page_full_screen};
+use super::support::{Browser, leak, page_full_screen};
 use crate::content::split_view::HANDLE_SLOP;
 
 const SEPARATOR: &str = "split-separator-0";
 
 fn setting(browser: &Browser, cx: &mut TestAppContext, key: &str, value: serde_json::Value) {
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set(key, value),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set(key, value));
     browser.redraw(cx);
 }
 
@@ -38,19 +30,16 @@ fn split(browser: &Browser, cx: &mut TestAppContext, orientation: Orientation) -
             orientation,
         },
     );
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
+    browser.activate_tab(cx, &first);
     browser.redraw(cx);
     first
 }
 
 fn window_size(browser: &Browser, cx: &mut TestAppContext) -> (f32, f32) {
-    browser
-        .handle
-        .update(cx, |_, window, _| {
-            let size = window.viewport_size();
-            (f32::from(size.width), f32::from(size.height))
-        })
-        .expect("the window is open")
+    browser.update(cx, |_, window, _| {
+        let size = window.viewport_size();
+        (f32::from(size.width), f32::from(size.height))
+    })
 }
 
 fn edges(bounds: Bounds<Pixels>) -> [f32; 4] {
@@ -68,7 +57,7 @@ fn assert_flush_right_and_bottom(
     selector: &'static str,
 ) {
     let (width, height) = window_size(browser, cx);
-    let [_, _, right, bottom] = edges(browser.bounds(cx, selector).expect(selector));
+    let [_, _, right, bottom] = edges(browser.drawn(cx, selector));
     assert_eq!(
         (right, bottom),
         (width, height),
@@ -90,12 +79,9 @@ fn painted_quad(
     let bounds = browser
         .bounds(cx, selector)
         .unwrap_or_else(|| panic!("{selector} is drawn"));
-    let (quads, device) = browser
-        .handle
-        .update(cx, |_, window, _| {
-            (window.painted_quads(), window.scale_factor())
-        })
-        .expect("the window is open");
+    let (quads, device) = browser.update(cx, |_, window, _| {
+        (window.painted_quads(), window.scale_factor())
+    });
     let near = |a: gpui::ScaledPixels, b: Pixels| (a.0 - f32::from(b) * device).abs() < 0.5;
     let quad = quads
         .into_iter()
@@ -155,10 +141,8 @@ fn the_separator_sits_in_the_gap(cx: &mut TestAppContext, orientation: Orientati
     let browser = frameless(cx);
     split(&browser, cx, orientation);
     let vertical = orientation == Orientation::Horizontal;
-    let line = browser.bounds(cx, SEPARATOR).expect("the hairline");
-    let handle = browser
-        .bounds(cx, "split-handle-0")
-        .expect("the divider stays draggable");
+    let line = browser.drawn(cx, SEPARATOR);
+    let handle = browser.drawn(cx, "split-handle-0");
     let [lx, ly, lr, lb] = edges(line);
     let [hx, hy, hr, hb] = edges(handle);
     let [gx, gy, gr, gb] = [
@@ -167,7 +151,7 @@ fn the_separator_sits_in_the_gap(cx: &mut TestAppContext, orientation: Orientati
         hr - HANDLE_SLOP,
         hb - HANDLE_SLOP,
     ];
-    let [sx, sy, sr, sb] = edges(browser.bounds(cx, "split-view").expect("the split"));
+    let [sx, sy, sr, sb] = edges(browser.drawn(cx, "split-view"));
     if vertical {
         assert_eq!((ly, lb), (sy, sb), "the hairline runs the full height");
         assert!(lx >= gx && lr <= gr, "the hairline sits in the gap");
@@ -243,15 +227,9 @@ fn three_panes_keep_their_hairlines_clear_at_110_percent_on_a_125_display(cx: &m
         browser.new_tab(cx, "https://second.example"),
         browser.new_tab(cx, "https://third.example"),
     ];
-    browser.act(
-        cx,
-        Action::SplitTabs {
-            tabs: tabs.to_vec(),
-            orientation: Orientation::Horizontal,
-        },
-    );
-    browser.act(cx, Action::ActivateTab { tab: first.clone() });
-    VisualTestContext::from_window(browser.handle.into(), cx).simulate_scale_factor_change(1.25);
+    browser.split_tabs(cx, tabs.to_vec(), Orientation::Horizontal);
+    browser.activate_tab(cx, &first);
+    browser.visual(cx).simulate_scale_factor_change(1.25);
     setting(&browser, cx, "interfaceScale", serde_json::json!(1.1));
     assert!((f64::from(crate::scale::current()) - 1.1).abs() < 1e-4);
     let split = browser
@@ -274,16 +252,14 @@ fn three_panes_keep_their_hairlines_clear_at_110_percent_on_a_125_display(cx: &m
         let mut panes: Vec<[f32; 4]> = tabs
             .iter()
             .map(|tab| {
-                let bounds = browser
-                    .bounds(cx, leaked(format!("pane:{tab}")))
-                    .expect("each pane is laid out");
+                let bounds = browser.drawn(cx, leak(format!("pane:{tab}")));
                 edges(bounds).map(|edge| (edge * 1.25).round())
             })
             .collect();
         panes.sort_by(|a, b| a[0].total_cmp(&b[0]));
         for index in 0..2 {
             let (quad, device) =
-                painted_quad(&browser, cx, leaked(format!("split-separator-{index}")));
+                painted_quad(&browser, cx, leak(format!("split-separator-{index}")));
             assert_eq!(device, 1.25);
             let line = [
                 quad.bounds.origin.x.0,
@@ -342,11 +318,11 @@ fn dragging_the_divider_over_the_hairline_resizes_the_split_and_moves_the_hairli
     let browser = frameless(cx);
     let first = split(&browser, cx, Orientation::Horizontal);
     let before = first_share(&browser, &first);
-    let line = browser.bounds(cx, SEPARATOR).expect("the hairline");
-    let handle = browser.bounds(cx, "split-handle-0").expect("the divider");
+    let line = browser.drawn(cx, SEPARATOR);
+    let handle = browser.drawn(cx, "split-handle-0");
     let start: Point<Pixels> = line.center();
     let end = point(start.x + gpui::px(90.0), start.y);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(start, None, Modifiers::none());
     visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_move(
@@ -362,8 +338,8 @@ fn dragging_the_divider_over_the_hairline_resizes_the_split_and_moves_the_hairli
         first_share(&browser, &first) > before,
         "a press on the hairline grabs the divider under it"
     );
-    let moved = browser.bounds(cx, SEPARATOR).expect("the hairline");
-    let moved_handle = browser.bounds(cx, "split-handle-0").expect("the divider");
+    let moved = browser.drawn(cx, SEPARATOR);
+    let moved_handle = browser.drawn(cx, "split-handle-0");
     let travel = f32::from(moved.center().x - line.center().x);
     let handle_travel = f32::from(moved_handle.center().x - handle.center().x);
     assert!(travel > 0.0, "the hairline moves with the drag: {travel}");

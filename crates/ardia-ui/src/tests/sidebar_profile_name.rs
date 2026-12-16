@@ -1,7 +1,7 @@
 use ardia_state::Action;
 use ardia_state::settings::SettingsPatch;
 use ardia_theme::ProfileColor;
-use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext, px, size};
+use gpui::{Bounds, Pixels, TestAppContext, px, size};
 
 use super::support::Browser;
 use crate::UiHost;
@@ -24,19 +24,16 @@ fn open_two_profiles(cx: &mut TestAppContext) -> Browser {
             icon: None,
         });
     });
-    let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let visual = browser.visual(cx);
     visual.simulate_resize(size(px(1200.0), px(780.0)));
     visual.run_until_parked();
     browser
 }
 
 fn resize_sidebar(browser: &Browser, cx: &mut TestAppContext, width: f32) {
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("sidebarWidth", f64::from(width)),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("sidebarWidth", f64::from(width)),
     );
     browser.redraw(cx);
 }
@@ -69,10 +66,7 @@ fn in_full_screen_the_profile_name_stays_centred_while_the_sidebar_resizes(
     cx: &mut TestAppContext,
 ) {
     let browser = open_two_profiles(cx);
-    browser
-        .handle
-        .update(cx, |_, window, _| window.toggle_fullscreen())
-        .expect("the window is open");
+    browser.update(cx, |_, window, _| window.toggle_fullscreen());
     cx.run_until_parked();
     browser.redraw(cx);
     assert!(

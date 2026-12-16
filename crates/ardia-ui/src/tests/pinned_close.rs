@@ -6,10 +6,7 @@ use gpui::TestAppContext;
 use super::support::Browser;
 
 fn send(browser: &Browser, cx: &mut TestAppContext, msg: crate::msg::Msg) {
-    browser
-        .handle
-        .update(cx, |view, window, cx| view.handle(msg, window, cx))
-        .expect("open");
+    browser.update(cx, |view, window, cx| view.handle(msg, window, cx));
     cx.run_until_parked();
 }
 
@@ -30,14 +27,8 @@ fn closing_a_closed_pinned_row_removes_it_with_an_undo_toast(cx: &mut TestAppCon
     let browser = Browser::open(cx);
     let keep = browser.active();
     let row = browser.new_tab(cx, "https://row.example/");
-    browser.act(
-        cx,
-        Action::SetPin {
-            tab: row.clone(),
-            pin: Some(TabPin::Row),
-        },
-    );
-    browser.act(cx, Action::ActivateTab { tab: keep });
+    browser.set_pin(cx, &row, Some(TabPin::Row));
+    browser.activate_tab(cx, &keep);
     send(&browser, cx, crate::msg::Msg::PressTabClose(row.clone()));
     assert!(
         browser.state().tab(row.as_str()).is_some(),
@@ -74,26 +65,15 @@ fn collapsing_pinned_rows_keeps_only_the_selected_one(cx: &mut TestAppContext) {
     let first = browser.new_tab(cx, "https://first.example/");
     let second = browser.new_tab(cx, "https://second.example/");
     for tab in [&first, &second] {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::Row),
-            },
-        );
+        browser.set_pin(cx, tab, Some(TabPin::Row));
     }
-    browser.act(cx, Action::ActivateTab { tab: keep });
+    browser.activate_tab(cx, &keep);
     browser.redraw(cx);
     let row = |tab: &ardia_state::TabId| -> &'static str {
         Box::leak(format!("tab-row:{}", tab.as_str()).into_boxed_str())
     };
     assert!(browser.bounds(cx, row(&first)).is_some());
-    let profile = browser
-        .state()
-        .window(browser.window.as_str())
-        .expect("window")
-        .profile_id
-        .clone();
+    let profile = browser.profile();
     browser.act(
         cx,
         Action::UpdateProfile {
@@ -111,12 +91,7 @@ fn collapsing_pinned_rows_keeps_only_the_selected_one(cx: &mut TestAppContext) {
         .count();
     assert_eq!(kept, 1, "only the last used pinned tab stays");
     assert!(browser.bounds(cx, "clear-divider").is_some());
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: second.clone(),
-        },
-    );
+    browser.activate_tab(cx, &second);
     browser.redraw(cx);
     assert!(browser.bounds(cx, row(&first)).is_none());
     assert!(browser.bounds(cx, row(&second)).is_some());
@@ -147,14 +122,7 @@ impl FoldedPins {
 
     fn grouped(cx: &mut TestAppContext) -> Self {
         Self::pinned_by(cx, |browser, cx, tabs| {
-            browser.act(
-                cx,
-                Action::GroupTabs {
-                    tabs: tabs.to_vec(),
-                    name: "Reading".into(),
-                    pinned: true,
-                },
-            );
+            browser.group_tabs(cx, tabs.to_vec(), "Reading", true);
         })
     }
 

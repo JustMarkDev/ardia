@@ -189,19 +189,16 @@ fn a_right_click_shows_a_native_menu_and_runs_the_pick(cx: &mut TestAppContext) 
     let tab: TabId = browser.active();
     let before = browser.tab_count();
     browser.host.set_menu_pick(Some(Some("duplicate".into())));
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                Msg::Menu(Some((
-                    MenuTarget::Tab(tab.clone()),
-                    point(px(60.), px(80.)),
-                ))),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            Msg::Menu(Some((
+                MenuTarget::Tab(tab.clone()),
+                point(px(60.), px(80.)),
+            ))),
+            window,
+            cx,
+        )
+    });
     browser.redraw(cx);
     cx.run_until_parked();
     assert!(browser.bounds(cx, "context-menu").is_none());
@@ -223,16 +220,13 @@ fn dismissing_the_native_menu_changes_nothing(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let before = browser.tab_count();
     browser.host.set_menu_pick(Some(None));
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(
-                Msg::Menu(Some((MenuTarget::SidebarOverflow, point(px(60.), px(80.))))),
-                window,
-                cx,
-            )
-        })
-        .expect("open");
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            Msg::Menu(Some((MenuTarget::SidebarOverflow, point(px(60.), px(80.))))),
+            window,
+            cx,
+        )
+    });
     browser.redraw(cx);
     cx.run_until_parked();
     assert!(browser.bounds(cx, "context-menu").is_none());
@@ -631,12 +625,9 @@ fn edit_pinned_url_asks_like_the_old_sheet_and_saves_the_answer(cx: &mut TestApp
     browser
         .host
         .set_prompt_answer(Some(Some("b.com/start".into())));
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::EditPinnedUrl(a.clone()), window, cx)
-        })
-        .expect("edit");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::EditPinnedUrl(a.clone()), window, cx)
+    });
     cx.run_until_parked();
     let asked = browser
         .host
@@ -669,12 +660,9 @@ fn new_folder_makes_a_folder_and_asks_for_its_name(cx: &mut TestAppContext) {
         },
     );
     browser.host.set_prompt_answer(Some(Some("Work".into())));
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.handle(Msg::NewTileFolder(a.clone()), window, cx)
-        })
-        .expect("new folder");
+    browser.update(cx, |view, window, cx| {
+        view.handle(Msg::NewTileFolder(a.clone()), window, cx)
+    });
     cx.run_until_parked();
     let asked = browser
         .host
@@ -758,19 +746,16 @@ fn a_keyed_menu_customizes_only_its_target_and_unmount_restores_native(cx: &mut 
         )
     });
     let open = |cx: &mut TestAppContext| {
-        browser
-            .handle
-            .update(cx, |view, window, cx| {
-                view.handle(
-                    Msg::Menu(Some((
-                        MenuTarget::Tab(tab.clone()),
-                        point(px(64.), px(96.)),
-                    ))),
-                    window,
-                    cx,
-                );
-            })
-            .unwrap();
+        browser.update(cx, |view, window, cx| {
+            view.handle(
+                Msg::Menu(Some((
+                    MenuTarget::Tab(tab.clone()),
+                    point(px(64.), px(96.)),
+                ))),
+                window,
+                cx,
+            );
+        });
         browser.redraw(cx);
         cx.run_until_parked();
     };
@@ -807,16 +792,10 @@ fn a_text_prompt_asked_while_the_browser_window_updates_opens_once_the_update_en
         confirm: "Save".into(),
         ..Default::default()
     };
-    let _reply = browser
-        .handle
-        .update(cx, |_, window, cx| {
-            crate::alert::prompt_text(window, cx, &prompt)
-        })
-        .expect("asked");
+    let _reply = browser.update(cx, |_, window, cx| {
+        crate::alert::prompt_text(window, cx, &prompt)
+    });
     cx.run_until_parked();
-    let shown = browser
-        .handle
-        .update(cx, |_, window, _| window.has_active_prompt())
-        .expect("open");
+    let shown = browser.update(cx, |_, window, _| window.has_active_prompt());
     assert!(shown, "the prompt opens in the browser window");
 }

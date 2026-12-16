@@ -10,25 +10,17 @@ use crate::sidebar::row_look;
 fn top_apps(browser: &Browser, cx: &mut TestAppContext, urls: &[&str]) -> Vec<TabId> {
     let tiles: Vec<TabId> = urls.iter().map(|url| browser.new_tab(cx, url)).collect();
     for tab in &tiles {
-        browser.act(
-            cx,
-            Action::SetPin {
-                tab: tab.clone(),
-                pin: Some(TabPin::Tile { folder: None }),
-            },
-        );
+        browser.set_pin(cx, tab, Some(TabPin::Tile { folder: None }));
     }
     browser.settle_rows(cx);
     tiles
 }
 
 fn split(browser: &Browser, cx: &mut TestAppContext, panes: &[&TabId]) -> &'static str {
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: panes.iter().map(|tab| (*tab).clone()).collect(),
-            orientation: Orientation::Horizontal,
-        },
+        panes.iter().map(|tab| (*tab).clone()).collect(),
+        Orientation::Horizontal,
     );
     browser.settle_rows(cx);
     let split = browser
@@ -41,7 +33,7 @@ fn split(browser: &Browser, cx: &mut TestAppContext, panes: &[&TabId]) -> &'stat
 }
 
 fn focus(browser: &Browser, cx: &mut TestAppContext, tab: &TabId) {
-    browser.act(cx, Action::ActivateTab { tab: tab.clone() });
+    browser.activate_tab(cx, tab);
     browser.settle_rows(cx);
 }
 
@@ -60,21 +52,17 @@ fn two_top_apps_in_a_split_draw_as_one_card_with_the_tiles_where_they_were(
         ],
     );
     let tile = |browser: &Browser, cx: &mut TestAppContext, tab: &TabId| {
-        browser
-            .bounds(cx, selector("tile", tab.as_str()))
-            .expect("a tile")
+        browser.drawn(cx, selector("tile", tab.as_str()))
     };
     let before: Vec<_> = tiles.iter().map(|tab| tile(&browser, cx, tab)).collect();
     let card = split(&browser, cx, &[&tiles[1], &tiles[2]]);
-    let frame = browser.bounds(cx, card).expect("one card for the split");
+    let frame = browser.drawn(cx, card);
     let after: Vec<_> = tiles.iter().map(|tab| tile(&browser, cx, tab)).collect();
     assert_eq!(after, before, "joining moves no tile");
     assert_eq!(frame.left(), after[1].left());
     assert_eq!(frame.right(), after[2].right());
     assert!(after[0].right() < frame.left(), "Mail stays its own tile");
-    let divider = browser
-        .bounds(cx, "tile-split-divider")
-        .expect("a divider between the panes");
+    let divider = browser.drawn(cx, "tile-split-divider");
     assert_eq!(divider.left(), after[1].right());
     assert_eq!(divider.size.width, px(sidebar::PINNED_TILE_GAP));
 }
@@ -92,7 +80,7 @@ fn the_split_card_stays_lit_whichever_pane_has_focus(cx: &mut TestAppContext) {
         ],
     );
     let card = split(&browser, cx, &[&tiles[1], &tiles[2]]);
-    let frame = browser.bounds(cx, card).expect("one card for the split");
+    let frame = browser.drawn(cx, card);
     for pane in [&tiles[1], &tiles[2], &tiles[1]] {
         focus(&browser, cx, pane);
         assert_eq!(
@@ -131,13 +119,7 @@ fn split_top_apps_that_are_not_neighbours_stay_separate_tiles(cx: &mut TestAppCo
 #[gpui::test]
 fn a_sleeping_split_with_no_closed_tiles_draws_no_divider(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("closedTopAppTiles", false),
-            from_sync: false,
-        },
-    );
+    browser.patch(cx, SettingsPatch::new().set("closedTopAppTiles", false));
     let tiles = top_apps(
         &browser,
         cx,

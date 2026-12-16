@@ -1,4 +1,3 @@
-use ardia_state::Action;
 use ardia_state::model::PageEngine;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::Popover;
@@ -13,12 +12,9 @@ use crate::site::menus::SiteMenu;
 use crate::tests::support::Browser;
 
 fn rules(browser: &Browser, cx: &mut TestAppContext, site: &str, engine: &str) {
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("websiteEngines", serde_json::json!({ site: engine })),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("websiteEngines", serde_json::json!({ site: engine })),
     );
 }
 
@@ -124,18 +120,15 @@ fn site_controls_reset_to_the_parent_rule_before_the_streaming_list(cx: &mut Tes
     };
     rules(&browser, cx, "https://netflix.com", "chromium");
     assert_eq!(choices(cx)[0], ("Default (Chromium)".to_owned(), true));
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set(
-                "websiteEngines",
-                serde_json::json!({
-                    "https://netflix.com": "chromium",
-                    "https://www.netflix.com": "webkit",
-                }),
-            ),
-            from_sync: false,
-        },
+        SettingsPatch::new().set(
+            "websiteEngines",
+            serde_json::json!({
+                "https://netflix.com": "chromium",
+                "https://www.netflix.com": "webkit",
+            }),
+        ),
     );
     let titles = choices(cx);
     assert_eq!(titles[0], ("Default (Chromium)".to_owned(), false));

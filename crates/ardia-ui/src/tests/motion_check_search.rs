@@ -1,10 +1,9 @@
 use ardia_state::TabId;
 use ardia_state::settings::SettingsPatch;
-use gpui::AppContext as _;
-use gpui::{Bounds, Pixels, Quad, TestAppContext, VisualTestContext, px, size};
+use gpui::{Bounds, Pixels, Quad, TestAppContext, px, size};
 
 use super::motion_check::{scroll_at, visual, with_win};
-use super::support::{Browser, FRAME, SteppedClock, apply_settings, setting};
+use super::support::{Browser, FRAME, InWindow, SteppedClock, apply_settings, setting};
 use crate::UiHost as _;
 use crate::mock::HostCall;
 use crate::omnibox::Variant;
@@ -138,14 +137,12 @@ fn painted_panel(quads: &[Quad], layout: Bounds<Pixels>, scale: f32) -> Option<P
 }
 
 fn capture(browser: &Browser, cx: &mut TestAppContext) -> Shot {
-    let (quads, scale) = cx
-        .update_window(browser.handle.into(), |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            (window.painted_quads(), window.scale_factor())
-        })
-        .expect("the window is open");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let (quads, scale) = cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        (window.painted_quads(), window.scale_factor())
+    });
+    let mut visual = browser.visual(cx);
     let layout = visual.debug_bounds("command-panel");
     let field = visual.debug_bounds("command-field");
     let viewport = visual
@@ -1184,15 +1181,12 @@ fn dismissing_the_centered_bar_clears_the_previous_dropdown(cx: &mut TestAppCont
 
     browser.keys(cx, "cmd-l");
     assert!(roll(&browser, cx, SETTLE).last().unwrap().painted.is_some());
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.run_command("newTab", window, cx);
-            assert_eq!(view.panel.variant, Variant::Floating);
-            view.run_command("closeTab", window, cx);
-            assert!(!view.panel.is_open());
-        })
-        .unwrap();
+    browser.update(cx, |view, window, cx| {
+        view.run_command("newTab", window, cx);
+        assert_eq!(view.panel.variant, Variant::Floating);
+        view.run_command("closeTab", window, cx);
+        assert!(!view.panel.is_open());
+    });
     let closed = roll(&browser, cx, 8);
     motion_clock::run_freely();
     assert!(closed.iter().all(|frame| frame.painted.is_none()));

@@ -63,7 +63,7 @@ impl Opened {
 }
 
 fn click(opened: &Opened, cx: &mut TestAppContext, selector: &str) {
-    let bounds = opened.bounds(cx, selector).expect(selector);
+    let bounds = opened.drawn(cx, selector);
     opened
         .visual(cx)
         .simulate_click(bounds.center(), Modifiers::none());
@@ -166,12 +166,8 @@ fn window_root_replacement_mounts_two_live_viewports_and_restores_stock_chrome(
         "a plugin viewport mounts a background tab"
     );
     assert!(opened.bounds(cx, "window-root-layer").is_some());
-    let left = opened
-        .bounds(cx, &format!("tab-viewport:{first}"))
-        .expect("first viewport");
-    let right = opened
-        .bounds(cx, &format!("tab-viewport:{second}"))
-        .expect("second viewport");
+    let left = opened.drawn(cx, &format!("tab-viewport:{first}"));
+    let right = opened.drawn(cx, &format!("tab-viewport:{second}"));
     assert!(right.left() >= left.right(), "{left:?} {right:?}");
     assert!(
         opened
@@ -293,7 +289,7 @@ fn sidebar_tab_row_wrap_badges_every_row_and_keeps_default_rendering(cx: &mut Te
     let second = opened.new_tab(cx, "https://example.com/second");
     opened.settle(cx);
     let icon = format!("tab-icon:{first}");
-    let before = opened.bounds(cx, &icon).expect("a default tab row");
+    let before = opened.drawn(cx, &icon);
     let wrap = cx.update(|cx| {
         chrome_slots::register(
             Contribution::new("badges", SlotId::SidebarTabRow, Composition::Wrap, badge),
@@ -502,10 +498,8 @@ fn four_edge_docks_reserve_room_switch_panels_persist_and_retain_context(cx: &mu
     assert!(opened.bounds(cx, "panel:chat").is_some());
     opened.act(cx, Action::ActivateTab { tab: first });
 
-    let rail = opened.bounds(cx, "dock-rail-left").expect("left rail");
-    let splitter = opened
-        .bounds(cx, "dock-splitter-left")
-        .expect("left splitter");
+    let rail = opened.drawn(cx, "dock-rail-left");
+    let splitter = opened.drawn(cx, "dock-splitter-left");
     let mut visual = opened.visual(cx);
     let start = splitter.center();
     visual.simulate_mouse_down(start, gpui::MouseButton::Left, Modifiers::none());
@@ -533,7 +527,7 @@ fn four_edge_docks_reserve_room_switch_panels_persist_and_retain_context(cx: &mu
         .docks
         .left
         .size;
-    let grown = opened.bounds(cx, "dock-rail-left").expect("left rail");
+    let grown = opened.drawn(cx, "dock-rail-left");
     assert!(
         resized.is_some_and(|size| size > 320) && grown.size.width > rail.size.width,
         "{resized:?} {rail:?} {grown:?}"
@@ -772,9 +766,7 @@ fn tab_face_widgets_draw_chrome_sized_faces_from_plain_tab_data(cx: &mut TestApp
     let failure = cx.read(|cx| shell.read(cx).failure().map(|f| f.error.message.clone()));
     assert_eq!(failure, None);
     let close = |a: Pixels, b: f32| (f32::from(a) - b).abs() < 0.5;
-    let tile = opened
-        .bounds(cx, "shell-pinned-tile")
-        .expect("the pinned tile face renders");
+    let tile = opened.drawn(cx, "shell-pinned-tile");
     assert!(close(tile.size.width, 60.0), "{tile:?}");
     assert!(
         close(
@@ -783,12 +775,8 @@ fn tab_face_widgets_draw_chrome_sized_faces_from_plain_tab_data(cx: &mut TestApp
         ),
         "{tile:?}"
     );
-    let live_row = opened
-        .bounds(cx, &format!("tab-row:{first}"))
-        .expect("the stock sidebar still renders in the slot");
-    let row = opened
-        .bounds(cx, "shell-tab-row")
-        .expect("the tab row face renders");
+    let live_row = opened.drawn(cx, &format!("tab-row:{first}"));
+    let row = opened.drawn(cx, "shell-tab-row");
     assert!(
         close(row.size.height, f32::from(live_row.size.height)),
         "{row:?} matches {live_row:?}"
@@ -797,9 +785,7 @@ fn tab_face_widgets_draw_chrome_sized_faces_from_plain_tab_data(cx: &mut TestApp
         row.size.width > live_row.size.width * 0.5,
         "a row without a width fills its container: {row:?}"
     );
-    let chip = opened
-        .bounds(cx, "shell-strip-tab")
-        .expect("the strip tab face renders");
+    let chip = opened.drawn(cx, "shell-strip-tab");
     assert!(close(chip.size.width, 150.0), "{chip:?}");
     assert!(
         close(
@@ -808,9 +794,7 @@ fn tab_face_widgets_draw_chrome_sized_faces_from_plain_tab_data(cx: &mut TestApp
         ),
         "{chip:?}"
     );
-    let folder = opened
-        .bounds(cx, "shell-pinned-folder")
-        .expect("the pinned folder face renders");
+    let folder = opened.drawn(cx, "shell-pinned-folder");
     assert!(close(folder.size.width, 60.0), "{folder:?}");
     assert!(
         close(folder.size.height, f32::from(tile.size.height)),
@@ -818,13 +802,9 @@ fn tab_face_widgets_draw_chrome_sized_faces_from_plain_tab_data(cx: &mut TestApp
     );
     use ardia_theme::layout::sidebar::{GROUP_BORDER, GROUP_INSET};
     let row_height = f32::from(live_row.size.height);
-    let header = opened
-        .bounds(cx, "shell-tab-group-header")
-        .expect("the group header renders");
+    let header = opened.drawn(cx, "shell-tab-group-header");
     assert!(close(header.size.height, row_height), "{header:?}");
-    let group = opened
-        .bounds(cx, "shell-tab-group")
-        .expect("the tab group face renders");
+    let group = opened.drawn(cx, "shell-tab-group");
     assert!(
         close(
             group.size.height,
@@ -849,13 +829,9 @@ fn tab_face_widgets_draw_chrome_sized_faces_from_plain_tab_data(cx: &mut TestApp
         );
     }
     use ardia_ui::sidebar::hover_card;
-    let card = opened
-        .bounds(cx, "shell-tab-hover-card")
-        .expect("the hover card face renders");
+    let card = opened.drawn(cx, "shell-tab-hover-card");
     assert!(close(card.size.width, hover_card::WIDTH), "{card:?}");
-    let pin = opened
-        .bounds(cx, "shell-tab-hover-card-action:pin")
-        .expect("the card draws its buttons");
+    let pin = opened.drawn(cx, "shell-tab-hover-card-action:pin");
     assert!(close(pin.size.height, hover_card::ACTION_HEIGHT), "{pin:?}");
     click(&opened, cx, "shell-tab-hover-card-action:sleep");
     let deadline = Instant::now() + SHELL_TIMEOUT;
@@ -1424,7 +1400,7 @@ fn window_root_wrap_prepend_append_and_replace_compose_around_the_stock_chrome(
     opened.settle(cx);
     let me = opened.gpui_window();
     let icon = format!("tab-icon:{first}");
-    let stock_icon = opened.bounds(cx, &icon).expect("a stock tab row");
+    let stock_icon = opened.drawn(cx, &icon);
     let stock_card = opened.card(cx);
     let frame = cx.update(|cx| cx.new(|_| WrapFrame));
     let mut handles = cx.update(|cx| {
@@ -1468,10 +1444,8 @@ fn window_root_wrap_prepend_append_and_replace_compose_around_the_stock_chrome(
         ]
     });
     opened.settle(cx);
-    let wrapped = opened.bounds(cx, "wrap-frame").expect("the Wrap renders");
-    let inside = opened
-        .bounds(cx, &icon)
-        .expect("the stock chrome renders inside the Wrap's NativeSlot");
+    let wrapped = opened.drawn(cx, "wrap-frame");
+    let inside = opened.drawn(cx, &icon);
     assert_eq!(
         inside, stock_icon,
         "a full-size Wrap leaves the chrome in place"
@@ -1483,8 +1457,8 @@ fn window_root_wrap_prepend_append_and_replace_compose_around_the_stock_chrome(
         "the wrapped stock chrome keeps its page"
     );
     assert_eq!(opened.card(cx), stock_card);
-    let behind = opened.bounds(cx, "root-behind").expect("a prepended layer");
-    let hud = opened.bounds(cx, "root-hud").expect("an appended layer");
+    let behind = opened.drawn(cx, "root-behind");
+    let hud = opened.drawn(cx, "root-hud");
     assert!(
         behind.contains(&inside.center()),
         "a prepended layer spans the window"
@@ -1503,12 +1477,8 @@ fn window_root_wrap_prepend_append_and_replace_compose_around_the_stock_chrome(
         )
     }));
     opened.settle(cx);
-    let zen = opened
-        .bounds(cx, "zen-root")
-        .expect("the replacement renders");
-    let wrapped = opened
-        .bounds(cx, "wrap-frame")
-        .expect("the Wrap wraps the replacement");
+    let zen = opened.drawn(cx, "zen-root");
+    let wrapped = opened.drawn(cx, "wrap-frame");
     assert!(wrapped.contains(&zen.center()));
     assert!(
         opened.bounds(cx, &icon).is_none(),
@@ -1712,9 +1682,7 @@ fn content_overlay_surfaces_cut_page_holes_on_their_own(cx: &mut TestAppContext)
         )
     });
     opened.settle(cx);
-    let card = opened
-        .bounds(cx, "overlay-card")
-        .expect("the overlay renders");
+    let card = opened.drawn(cx, "overlay-card");
     let scale = opened
         .handle
         .update(cx, |_, window, _| window.scale_factor())
@@ -1779,8 +1747,8 @@ fn a_full_size_overlay_wrapper_cuts_holes_only_under_its_badges(cx: &mut TestApp
         )
     });
     opened.settle(cx);
-    let one = opened.bounds(cx, "badge-one").expect("the first badge");
-    let two = opened.bounds(cx, "badge-two").expect("the second badge");
+    let one = opened.drawn(cx, "badge-one");
+    let two = opened.drawn(cx, "badge-two");
     let scale = opened
         .handle
         .update(cx, |_, window, _| window.scale_factor())
@@ -1848,14 +1816,10 @@ fn a_dock_panel_moved_from_right_to_bottom_renders_in_the_bottom_rail(cx: &mut T
         },
     );
     opened.settle(cx);
-    let bottom = opened
-        .bounds(cx, "dock-rail-bottom")
-        .expect("the moved panel opens the bottom rail");
+    let bottom = opened.drawn(cx, "dock-rail-bottom");
     assert!(opened.bounds(cx, "dock-tab-bottom-chat").is_some());
     assert!(opened.bounds(cx, "dock-tab-right-chat").is_none());
-    let body = opened
-        .bounds(cx, "panel:chat")
-        .expect("the moved panel renders");
+    let body = opened.drawn(cx, "panel:chat");
     assert!(bottom.contains(&body.center()), "{bottom:?} {body:?}");
     assert!(
         opened.bounds(cx, "dock-tab-right-notes").is_some(),
@@ -2100,9 +2064,7 @@ fn text_input_widget_clears_when_submit_resets_controlled_value_while_focused(
         }
     };
     pump_shell(cx);
-    let field = opened
-        .bounds(cx, "shell-text-input")
-        .expect("the input renders");
+    let field = opened.drawn(cx, "shell-text-input");
     opened.visual(cx).simulate_mouse_down(
         field.center(),
         gpui::MouseButton::Left,
@@ -2225,9 +2187,7 @@ fn a_replaced_root_that_embeds_its_default_keeps_the_stock_chrome_and_page(
         )
     });
     opened.settle(cx);
-    let rail = opened
-        .bounds(cx, "dock-rail-right")
-        .expect("an embedded default keeps its dock rail");
+    let rail = opened.drawn(cx, "dock-rail-right");
     assert!(
         opened.bounds(cx, "panel:chat").is_some(),
         "the active dock panel renders inside the embedded default"
@@ -2367,18 +2327,14 @@ fn a_new_tab_page_in_a_narrow_viewport_keeps_its_field_inside(cx: &mut TestAppCo
             .into_any_element()
     });
     opened.settle(cx);
-    let viewport = opened
-        .bounds(cx, &format!("tab-viewport:{ntp}"))
-        .expect("the viewport renders");
+    let viewport = opened.drawn(cx, &format!("tab-viewport:{ntp}"));
     assert!((f32::from(viewport.size.width) - 320.0).abs() < 1.0);
-    let page = opened
-        .bounds(cx, "new-tab-page")
-        .expect("the new tab page renders in the viewport");
+    let page = opened.drawn(cx, "new-tab-page");
     assert!(
         page.size.width <= viewport.size.width + px(1.0),
         "the page is sized to its viewport: {page:?} {viewport:?}"
     );
-    let field = opened.bounds(cx, "ntp-bar").expect("the search field");
+    let field = opened.drawn(cx, "ntp-bar");
     assert!(
         field.left() >= viewport.left() - px(1.0) && field.right() <= viewport.right() + px(1.0),
         "the search field stays inside a 320px viewport: {field:?} {viewport:?}"
@@ -2436,12 +2392,8 @@ fn two_frozen_tabs_in_two_viewports_show_their_own_pictures(cx: &mut TestAppCont
         (&left, &left_picture, &right_picture),
         (&right, &right_picture, &left_picture),
     ] {
-        let viewport = opened
-            .bounds(cx, &format!("tab-viewport:{tab}"))
-            .expect("the viewport renders");
-        let still = opened
-            .bounds(cx, &format!("ardia.pagePicture:{}", shown.id))
-            .expect("each frozen tab shows its own picture");
+        let viewport = opened.drawn(cx, &format!("tab-viewport:{tab}"));
+        let still = opened.drawn(cx, &format!("ardia.pagePicture:{}", shown.id));
         assert!(
             viewport.contains(&still.center()),
             "{tab}'s picture sits in its own viewport"
@@ -2492,12 +2444,8 @@ fn a_site_prompt_in_a_replaced_root_anchors_to_its_tabs_viewport(cx: &mut TestAp
         .host
         .set_site_page(second.clone(), Some(ask("in-viewport")));
     opened.settle(cx);
-    let viewport = opened
-        .bounds(cx, &format!("tab-viewport:{second}"))
-        .expect("the viewport renders");
-    let prompt = opened
-        .bounds(cx, "site-permission-prompt")
-        .expect("a replaced root still shows the browser's permission prompt");
+    let viewport = opened.drawn(cx, &format!("tab-viewport:{second}"));
+    let prompt = opened.drawn(cx, "site-permission-prompt");
     assert!(
         viewport.contains(&prompt.origin),
         "the prompt anchors to the requesting tab's viewport: {prompt:?} {viewport:?}"
@@ -2506,9 +2454,7 @@ fn a_site_prompt_in_a_replaced_root_anchors_to_its_tabs_viewport(cx: &mut TestAp
     opened.host.set_site_page(second, None);
     opened.host.set_site_page(first, Some(ask("unmeasured")));
     opened.settle(cx);
-    let prompt = opened
-        .bounds(cx, "site-permission-prompt")
-        .expect("an unmounted active tab's prompt still shows");
+    let prompt = opened.drawn(cx, "site-permission-prompt");
     let width = opened
         .handle
         .update(cx, |_, window, _| window.viewport_size().width)
@@ -2570,15 +2516,9 @@ fn a_background_tab_in_a_dock_viewport_shows_its_site_prompt_under_stock_chrome(
         .host
         .set_site_page(second.clone(), Some(camera_ask("in-dock")));
     opened.settle(cx);
-    let viewport = opened
-        .bounds(cx, &format!("tab-viewport:{second}"))
-        .expect("the dock viewport renders");
-    let rail = opened
-        .bounds(cx, "dock-rail-right")
-        .expect("the right rail");
-    let prompt = opened
-        .bounds(cx, "site-permission-prompt")
-        .expect("a background tab's prompt shows while stock chrome is up");
+    let viewport = opened.drawn(cx, &format!("tab-viewport:{second}"));
+    let rail = opened.drawn(cx, "dock-rail-right");
+    let prompt = opened.drawn(cx, "site-permission-prompt");
     assert!(
         viewport.contains(&prompt.origin) && rail.contains(&prompt.origin),
         "the prompt anchors to the dock viewport: {prompt:?} {viewport:?} {rail:?}"
@@ -2630,12 +2570,8 @@ fn moving_an_equal_sized_viewport_moves_its_site_prompt(cx: &mut TestAppContext)
         .host
         .set_site_page(second.clone(), Some(camera_ask("moving")));
     opened.settle(cx);
-    let before = opened
-        .bounds(cx, "site-permission-prompt")
-        .expect("the prompt shows");
-    let viewport = opened
-        .bounds(cx, &format!("tab-viewport:{second}"))
-        .expect("the viewport renders");
+    let before = opened.drawn(cx, "site-permission-prompt");
+    let viewport = opened.drawn(cx, &format!("tab-viewport:{second}"));
     assert!(viewport.contains(&before.origin), "{before:?} {viewport:?}");
 
     cx.update(|cx| {
@@ -2646,13 +2582,9 @@ fn moving_an_equal_sized_viewport_moves_its_site_prompt(cx: &mut TestAppContext)
     });
     cx.run_until_parked();
     opened.settle(cx);
-    let moved = opened
-        .bounds(cx, &format!("tab-viewport:{second}"))
-        .expect("the viewport renders");
+    let moved = opened.drawn(cx, &format!("tab-viewport:{second}"));
     assert_eq!(moved.size, viewport.size, "the viewport keeps its size");
-    let after = opened
-        .bounds(cx, "site-permission-prompt")
-        .expect("the prompt shows");
+    let after = opened.drawn(cx, "site-permission-prompt");
     assert!(
         (after.origin.x - before.origin.x - px(200.0)).abs() < px(1.0)
             && moved.contains(&after.origin),
@@ -2693,9 +2625,7 @@ fn mount_and_focus_background_viewport(
     });
     opened.settle(cx);
     let window: gpui::AnyWindowHandle = opened.handle.into();
-    let viewport = opened
-        .bounds(cx, &format!("tab-viewport:{second}"))
-        .expect("the viewport renders");
+    let viewport = opened.drawn(cx, &format!("tab-viewport:{second}"));
     let page = cx
         .hit_test_native_view(window, viewport.center())
         .expect("the viewport's page is under it");
@@ -2867,9 +2797,7 @@ fn an_inactive_split_tab_in_a_replaced_root_viewport_takes_focus_and_becomes_act
     opened.settle(cx);
     assert_eq!(opened.report(cx).mounted, vec![other.clone()]);
     let window: gpui::AnyWindowHandle = opened.handle.into();
-    let viewport = opened
-        .bounds(cx, &format!("tab-viewport:{other}"))
-        .expect("the viewport renders");
+    let viewport = opened.drawn(cx, &format!("tab-viewport:{other}"));
     let page = cx
         .hit_test_native_view(window, viewport.center())
         .expect("the viewport's page is under it");
@@ -3054,9 +2982,7 @@ fn find_bar_stays_visible_when_window_root_embeds_stock_chrome_or_tab_viewport(
         )
     });
     opened.settle(cx);
-    let bar = opened
-        .bounds(cx, "find-bar")
-        .expect("find bar renders over the mounted TabViewport");
+    let bar = opened.drawn(cx, "find-bar");
     assert!(
         f32::from(bar.origin.x) >= 120.0 && f32::from(bar.origin.y) >= 60.0,
         "find bar is positioned inside the TabViewport bounds: {bar:?}"
@@ -3104,10 +3030,8 @@ fn a_sidebar_footer_view_mounts_in_the_sidebar_footer_updates_and_unmounts(
     let first = opened.active();
     opened.settle(cx);
     let icon = format!("tab-icon:{first}");
-    let row = opened.bounds(cx, &icon).expect("a stock tab row");
-    let stock_footer = opened
-        .bounds(cx, "sidebar-footer")
-        .expect("two profiles show the switcher");
+    let row = opened.drawn(cx, &icon);
+    let stock_footer = opened.drawn(cx, "sidebar-footer");
     assert!(opened.bounds(cx, "sidebar-footer-slot").is_none());
     let note = cx.new(|_| FooterNote { height: 24.0 });
     let mount = cx.update(|cx| {
@@ -3122,12 +3046,8 @@ fn a_sidebar_footer_view_mounts_in_the_sidebar_footer_updates_and_unmounts(
         )
     });
     opened.settle(cx);
-    let slot = opened
-        .bounds(cx, "sidebar-footer-slot")
-        .expect("the sidebar footer composes its slot");
-    let shown = opened
-        .bounds(cx, "plugin-footer-note")
-        .expect("the footer view renders");
+    let slot = opened.drawn(cx, "sidebar-footer-slot");
+    let shown = opened.drawn(cx, "plugin-footer-note");
     let sidebar = sidebar_rect(&opened, cx);
     assert!(shown.size.width > px(0.0) && shown.size.height == px(24.0));
     assert!(
@@ -3148,9 +3068,7 @@ fn a_sidebar_footer_view_mounts_in_the_sidebar_footer_updates_and_unmounts(
         Some(row),
         "the tab list does not move"
     );
-    let switcher = opened
-        .bounds(cx, "sidebar-footer")
-        .expect("the switcher stays");
+    let switcher = opened.drawn(cx, "sidebar-footer");
     assert_eq!(
         switcher.size, stock_footer.size,
         "the stock footer keeps its size"
@@ -3204,7 +3122,7 @@ fn a_sidebar_footer_view_shows_in_a_private_window_only_once_its_owner_is_allowe
     let first = opened.active();
     opened.settle(cx);
     let icon = format!("tab-icon:{first}");
-    let row = opened.bounds(cx, &icon).expect("a stock tab row");
+    let row = opened.drawn(cx, &icon);
     let mount = cx.update(|cx| {
         chrome_slots::register(
             view_contribution(
@@ -3259,12 +3177,8 @@ fn a_sidebar_footer_replacement_takes_the_stock_footer_as_its_inner(cx: &mut Tes
         )
     });
     opened.settle(cx);
-    let slot = opened
-        .bounds(cx, "sidebar-footer-slot")
-        .expect("the slot is composed");
-    let shell = opened
-        .bounds(cx, "plugin-footer-shell")
-        .expect("the replacement renders");
+    let slot = opened.drawn(cx, "sidebar-footer-slot");
+    let shell = opened.drawn(cx, "plugin-footer-shell");
     assert!(shell.top() >= slot.top() && shell.bottom() <= slot.bottom());
     cx.update(|cx| assert!(replace.dispose(cx)));
     opened.settle(cx);
@@ -3303,13 +3217,9 @@ fn the_profile_name_tooltip_is_not_clipped_by_a_sidebar_footer_view(cx: &mut Tes
     let opened = Opened::open(cx, a_long_named_second_profile);
     let mount = footer_note(cx, Composition::Append, 24.0);
     opened.settle(cx);
-    let switcher = opened
-        .bounds(cx, "sidebar-footer")
-        .expect("two profiles show the switcher");
+    let switcher = opened.drawn(cx, "sidebar-footer");
     let other = opened.state().profile_order[1].clone();
-    let dot = opened
-        .bounds(cx, &format!("profile-dot:{other}"))
-        .expect("the other profile's dot");
+    let dot = opened.drawn(cx, &format!("profile-dot:{other}"));
     paint_log::record(true);
     opened
         .visual(cx)
@@ -3386,9 +3296,7 @@ fn a_footer_view_cannot_paint_outside_the_footer_while_the_profile_name_still_ca
         )
     });
     opened.settle(cx);
-    let slot = opened
-        .bounds(cx, "sidebar-footer-slot")
-        .expect("the slot is composed");
+    let slot = opened.drawn(cx, "sidebar-footer-slot");
     let (bounds, clip) = painted.get().expect("the view paints");
     assert!(bounds.top() < slot.top() && bounds.left() < slot.left());
     let visible = clip.intersect(&bounds);
@@ -3399,9 +3307,7 @@ fn a_footer_view_cannot_paint_outside_the_footer_while_the_profile_name_still_ca
         "{visible:?} stays inside {slot:?}"
     );
     let other = opened.state().profile_order[1].clone();
-    let dot = opened
-        .bounds(cx, &format!("profile-dot:{other}"))
-        .expect("the other profile's dot");
+    let dot = opened.drawn(cx, &format!("profile-dot:{other}"));
     paint_log::record(true);
     opened
         .visual(cx)

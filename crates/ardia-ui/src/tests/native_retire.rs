@@ -17,13 +17,10 @@ fn a_window_lets_go_of_a_page_closed_while_its_tab_is_out_of_sight(cx: &mut Test
         .host
         .set_native_views(tab.clone(), Some(handle_of(raw)), None);
     browser.redraw(cx);
-    let me = browser
-        .handle
-        .update(cx, |_, window, _| window.window_handle().window_id())
-        .expect("open");
+    let me = browser.update(cx, |_, window, _| window.window_handle().window_id());
     assert_eq!(owner(cx, raw), Some(me));
     let other = browser.new_tab(cx, "https://other.example");
-    browser.act(cx, Action::ActivateTab { tab: other });
+    browser.activate_tab(cx, &other);
     browser.redraw(cx);
     assert_eq!(
         owner(cx, raw),
@@ -60,10 +57,7 @@ fn closing_another_page_leaves_this_one_attached(cx: &mut TestAppContext) {
         .host
         .set_native_views(tab, Some(handle_of(raw)), None);
     browser.redraw(cx);
-    let me = browser
-        .handle
-        .update(cx, |_, window, _| window.window_handle().window_id())
-        .expect("open");
+    let me = browser.update(cx, |_, window, _| window.window_handle().window_id());
     page_retired(handle_of(raw + 0x40));
     browser.redraw(cx);
     assert_eq!(

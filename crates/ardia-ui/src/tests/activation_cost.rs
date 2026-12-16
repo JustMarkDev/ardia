@@ -1,4 +1,4 @@
-use ardia_state::{Action, TabId};
+use ardia_state::TabId;
 use gpui::TestAppContext;
 
 use super::support::{Browser, outlast_page_focus_wait, rebuilds_per_frame};
@@ -22,12 +22,7 @@ fn opened(cx: &mut TestAppContext, count: usize) -> (Browser, Vec<TabId>) {
 fn activating_a_tab_rebuilds_the_list_only_for_the_change_itself(cx: &mut TestAppContext) {
     let (browser, tabs) = opened(cx, 8);
     let before = crate::sidebar::tab_row::rows_built();
-    browser.act(
-        cx,
-        Action::ActivateTab {
-            tab: tabs[2].clone(),
-        },
-    );
+    browser.activate_tab(cx, &tabs[2]);
     let on_change = crate::sidebar::tab_row::rows_built() - before;
     let after = rebuilds_per_frame(&browser, cx, AFTER_FRAMES);
     let rebuilding = after.iter().filter(|built| **built > 0).count();

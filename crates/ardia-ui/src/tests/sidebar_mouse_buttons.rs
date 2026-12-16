@@ -7,7 +7,7 @@ use ardia_state::{Action, ProfileId};
 use gpui::InputEvent;
 use gpui::{
     Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, NavigationDirection, Pixels, Point,
-    TestAppContext, VisualTestContext,
+    TestAppContext,
 };
 
 use super::page_chrome_counts::{sharing_on, taken};
@@ -45,7 +45,7 @@ fn press_over(
     at: Point<Pixels>,
     modifiers: Modifiers,
 ) {
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, modifiers);
     visual.simulate_mouse_down(at, button, modifiers);
     visual.simulate_mouse_up(at, button, modifiers);
@@ -54,7 +54,7 @@ fn press_over(
 }
 
 fn press(browser: &Browser, cx: &mut TestAppContext, button: MouseButton) {
-    let at = browser.bounds(cx, "sidebar").expect("the sidebar").center();
+    let at = browser.drawn(cx, "sidebar").center();
     press_over(browser, cx, button, at, Modifiers::none());
 }
 
@@ -103,9 +103,9 @@ fn the_side_buttons_over_the_sidebar_page_through_profiles_without_wrapping(
 fn the_side_buttons_slide_the_pages_like_a_swipe(cx: &mut TestAppContext) {
     let (browser, order) = three_profiles(cx);
     let window = browser.window.as_str().to_owned();
-    let sidebar = browser.bounds(cx, "sidebar").expect("the sidebar");
+    let sidebar = browser.drawn(cx, "sidebar");
     let at = sidebar.center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     visual.simulate_mouse_down(at, FORWARD, Modifiers::none());
     let moving = crate::sidebar::pager::with_pager(&window, |pager| pager.animating());
@@ -120,17 +120,11 @@ fn presses_away_from_the_sidebar_or_with_the_setting_off_leave_the_profile_alone
     cx: &mut TestAppContext,
 ) {
     let (browser, order) = three_profiles(cx);
-    browser.act(
-        cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: order[1].clone(),
-        },
-    );
+    browser.switch_profile(cx, &order[1]);
     browser.redraw(cx);
     browser.new_tab(cx, "https://example.com/other-space");
     browser.redraw(cx);
-    let page = browser.bounds(cx, "page").expect("the page").center();
+    let page = browser.drawn(cx, "page").center();
     for button in [BACK, FORWARD] {
         press_over(&browser, cx, button, page, Modifiers::none());
         assert_eq!(profile_of(&browser), order[1], "over the page: {button:?}");
@@ -139,12 +133,9 @@ fn presses_away_from_the_sidebar_or_with_the_setting_off_leave_the_profile_alone
         press(&browser, cx, button);
         assert_eq!(profile_of(&browser), order[1], "{button:?}");
     }
-    browser.act(
+    browser.patch(
         cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set("mouseButtonsSwitchProfiles", false),
-            from_sync: false,
-        },
+        SettingsPatch::new().set("mouseButtonsSwitchProfiles", false),
     );
     browser.redraw(cx);
     press(&browser, cx, FORWARD);
@@ -156,8 +147,8 @@ fn presses_faster_than_a_frame_each_take_one_step(cx: &mut TestAppContext) {
     let sharing = sharing_on("mouse-button-burst");
     let (browser, order) = three_profiles(cx);
     let _ = taken(&sharing);
-    let at = browser.bounds(cx, "sidebar").expect("the sidebar").center();
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let at = browser.drawn(cx, "sidebar").center();
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(at, None, Modifiers::none());
     let down = MouseDownEvent {
         button: FORWARD,
@@ -190,22 +181,13 @@ fn presses_faster_than_a_frame_each_take_one_step(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_button_bound_to_a_mouse_shortcut_is_left_to_the_shortcut(cx: &mut TestAppContext) {
     let (browser, order) = three_profiles(cx);
-    browser.act(
+    browser.switch_profile(cx, &order[1]);
+    browser.patch(
         cx,
-        Action::SwitchProfile {
-            window: browser.window.clone(),
-            profile: order[1].clone(),
-        },
-    );
-    browser.act(
-        cx,
-        Action::UpdateSettings {
-            patch: SettingsPatch::new().set(
-                "mouseShortcuts",
-                serde_json::json!({ "newTab": ["mouse:5"], "closeTab": ["mouse:4"] }),
-            ),
-            from_sync: false,
-        },
+        SettingsPatch::new().set(
+            "mouseShortcuts",
+            serde_json::json!({ "newTab": ["mouse:5"], "closeTab": ["mouse:4"] }),
+        ),
     );
     browser.redraw(cx);
     for button in [BACK, FORWARD] {
@@ -217,7 +199,7 @@ fn a_button_bound_to_a_mouse_shortcut_is_left_to_the_shortcut(cx: &mut TestAppCo
 #[gpui::test]
 fn modified_side_buttons_do_not_page_the_sidebar(cx: &mut TestAppContext) {
     let (browser, order) = three_profiles(cx);
-    let at = browser.bounds(cx, "sidebar").expect("the sidebar").center();
+    let at = browser.drawn(cx, "sidebar").center();
     for modifiers in [
         Modifiers::shift(),
         Modifiers {
@@ -243,15 +225,12 @@ fn modified_side_buttons_do_not_page_the_sidebar(cx: &mut TestAppContext) {
 #[gpui::test]
 fn side_buttons_page_a_hovered_floating_sidebar_without_closing_it(cx: &mut TestAppContext) {
     let (browser, order) = three_profiles(cx);
-    let page = browser.bounds(cx, "page").expect("the page").center();
+    let page = browser.drawn(cx, "page").center();
     browser.keys(cx, "cmd-s");
-    browser
-        .handle
-        .update(cx, |view, _, _| view.dock.snap(0.0))
-        .expect("the browser window");
+    browser.update(cx, |view, _, _| view.dock.snap(0.0));
     browser.redraw(cx);
     assert!(browser.bounds(cx, "sidebar").is_none());
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(page, None, Modifiers::none());
     visual.simulate_mouse_move(gpui::point(gpui::px(1.), page.y), None, Modifiers::none());
     visual.run_until_parked();
@@ -264,19 +243,13 @@ fn side_buttons_page_a_hovered_floating_sidebar_without_closing_it(cx: &mut Test
             .sidebar_peeking
     };
     assert!(peeking(), "moving to the edge opened the sidebar");
-    browser
-        .handle
-        .update(cx, |view, window, cx| {
-            view.peek.snap(1.0);
-            window.refresh();
-            cx.notify();
-        })
-        .expect("the browser window");
+    browser.update(cx, |view, window, cx| {
+        view.peek.snap(1.0);
+        window.refresh();
+        cx.notify();
+    });
     browser.redraw(cx);
-    let at = browser
-        .bounds(cx, "peek-sidebar")
-        .expect("the floating sidebar")
-        .center();
+    let at = browser.drawn(cx, "peek-sidebar").center();
     for (button, expected) in [(FORWARD, &order[1]), (BACK, &order[0])] {
         press_over(&browser, cx, button, at, Modifiers::none());
         cx.executor().advance_clock(Duration::from_millis(400));
@@ -308,18 +281,9 @@ fn a_private_window_and_a_single_profile_window_do_not_page(cx: &mut TestAppCont
 #[gpui::test]
 fn the_horizontal_tab_strip_leaves_side_buttons_alone(cx: &mut TestAppContext) {
     let (browser, order) = three_profiles(cx);
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: TabLayout::Top,
-        },
-    );
+    browser.set_tab_layout(cx, TabLayout::Top);
     browser.redraw(cx);
-    let at = browser
-        .bounds(cx, "tab-strip")
-        .expect("the top tabs")
-        .center();
+    let at = browser.drawn(cx, "tab-strip").center();
     press_over(&browser, cx, FORWARD, at, Modifiers::none());
     assert_eq!(profile_of(&browser), order[0]);
 }
@@ -331,7 +295,7 @@ fn middle_click_closes_a_tab_only_when_released_on_the_same_tab(cx: &mut TestApp
     let t2 = browser.new_tab(cx, "https://two.test/");
     let t3 = browser.new_tab(cx, "https://three.test/");
     browser.redraw(cx);
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let mut visual = browser.visual(cx);
     visual.run_until_parked();
     let r2 = visual
         .update(|window, _| window.debug_bounds(&format!("tab-row:{}", t2.as_str())))
@@ -387,8 +351,8 @@ fn escape_cancels_sidebar_resize_and_cross_window_strip_drag(cx: &mut TestAppCon
     let tab = browser.new_tab(cx, "https://a.test/");
     browser.redraw(cx);
     let original_width = browser.state().settings.sidebar_width;
-    let handle = browser.bounds(cx, "sidebar-resize").expect("resize handle");
-    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    let handle = browser.drawn(cx, "sidebar-resize");
+    let mut visual = browser.visual(cx);
     let start = handle.center();
     let mid = gpui::point(start.x + gpui::px(20.0), start.y);
     let dragged = gpui::point(start.x + gpui::px(60.0), start.y);
@@ -398,9 +362,7 @@ fn escape_cancels_sidebar_resize_and_cross_window_strip_drag(cx: &mut TestAppCon
     visual.simulate_mouse_move(dragged, Some(MouseButton::Left), Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
-    let resized_handle = browser
-        .bounds(cx, "sidebar-resize")
-        .expect("resized handle");
+    let resized_handle = browser.drawn(cx, "sidebar-resize");
     assert!(
         resized_handle.origin.x > handle.origin.x,
         "drag must visibly widen the sidebar before Escape cancels it"
@@ -414,18 +376,14 @@ fn escape_cancels_sidebar_resize_and_cross_window_strip_drag(cx: &mut TestAppCon
         original_width,
         "Escape cancels sidebar resize drag and restores original width"
     );
-    let restored_handle = browser
-        .bounds(cx, "sidebar-resize")
-        .expect("restored handle");
+    let restored_handle = browser.drawn(cx, "sidebar-resize");
     assert_eq!(restored_handle.origin.x, handle.origin.x);
 
     let second = browser.new_tab(cx, "https://b.test/");
-    browser.act(
+    browser.split_tabs(
         cx,
-        Action::SplitTabs {
-            tabs: vec![tab.clone(), second],
-            orientation: ardia_state::model::Orientation::Horizontal,
-        },
+        vec![tab.clone(), second],
+        ardia_state::model::Orientation::Horizontal,
     );
     browser.redraw(cx);
     let initial_split_slots = browser
@@ -434,9 +392,7 @@ fn escape_cancels_sidebar_resize_and_cross_window_strip_drag(cx: &mut TestAppCon
         .expect("split")
         .slots
         .clone();
-    let split_handle = browser
-        .bounds(cx, "split-handle-0")
-        .expect("split divider handle");
+    let split_handle = browser.drawn(cx, "split-handle-0");
     let split_start = split_handle.center();
     let split_mid = gpui::point(split_start.x + gpui::px(24.0), split_start.y);
     let split_far = gpui::point(split_start.x + gpui::px(90.0), split_start.y);
@@ -476,13 +432,7 @@ fn escape_cancels_sidebar_resize_and_cross_window_strip_drag(cx: &mut TestAppCon
         .id
         .clone();
     browser.act(cx, Action::Unsplit { split: split_id });
-    browser.act(
-        cx,
-        Action::SetTabLayout {
-            window: Some(browser.window.clone()),
-            layout: ardia_state::model::TabLayout::Top,
-        },
-    );
+    browser.set_tab_layout(cx, ardia_state::model::TabLayout::Top);
     browser.redraw(cx);
     let order_before = browser
         .state()
@@ -494,10 +444,8 @@ fn escape_cancels_sidebar_resize_and_cross_window_strip_drag(cx: &mut TestAppCon
     let tab_selector: &'static str = Box::leak(format!("strip-tab:{tab}").into_boxed_str());
     let second_selector: &'static str =
         Box::leak(format!("strip-tab:{}", order_before[1]).into_boxed_str());
-    let chip = browser.bounds(cx, tab_selector).expect("strip tab chip");
-    let other_chip = browser
-        .bounds(cx, second_selector)
-        .expect("other strip chip");
+    let chip = browser.drawn(cx, tab_selector);
+    let other_chip = browser.drawn(cx, second_selector);
     let chip_start = chip.center();
     let chip_drag_1 = gpui::point(chip_start.x + gpui::px(24.0), chip_start.y);
     let chip_drag_2 = gpui::point(other_chip.right() + gpui::px(24.0), other_chip.center().y);

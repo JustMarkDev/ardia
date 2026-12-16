@@ -174,11 +174,8 @@ fn zen_tiling_shell_replaces_the_window_with_live_panes_and_restores_stock_chrom
         );
     }
 
-    let viewport = |cx: &mut TestAppContext, tab: &TabId| {
-        opened
-            .bounds(cx, &format!("tab-viewport:{tab}"))
-            .expect("a live viewport")
-    };
+    let viewport =
+        |cx: &mut TestAppContext, tab: &TabId| opened.drawn(cx, &format!("tab-viewport:{tab}"));
     let before = [viewport(cx, &first), viewport(cx, &second)];
     assert!(
         before[0].right() <= before[1].origin.x,
