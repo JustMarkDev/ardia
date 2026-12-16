@@ -636,6 +636,16 @@ fn linux_hidden_top_strip_puts_menu_in_peek_not_floating_corner(cx: &mut TestApp
         };
         closed.absent(cx, &["caption-corner-plate"]);
         if style == "native" {
+            let menu = closed.at(cx, "app-menu");
+            let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+            visual.simulate_mouse_down(
+                menu.center(),
+                gpui::MouseButton::Right,
+                gpui::Modifiers::none(),
+            );
+            visual.run_until_parked();
+            assert_eq!(visual.take_window_menu(), None);
+            assert_eq!(browser.view(cx, |view| view.ui.menu.clone()), None);
             closed.left_to_right(
                 cx,
                 &[
@@ -702,6 +712,27 @@ fn linux_hidden_top_strip_puts_menu_in_peek_not_floating_corner(cx: &mut TestApp
                 );
             }
         }
+        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        visual.simulate_mouse_down(
+            menu.center(),
+            gpui::MouseButton::Right,
+            gpui::Modifiers::none(),
+        );
+        visual.run_until_parked();
+        assert_eq!(visual.take_window_menu(), None);
+        assert_eq!(
+            browser.view(cx, |view| view.ui.menu.clone()),
+            Some((MenuTarget::NewTab, menu.center())),
+            "{}",
+            open.case
+        );
+        browser
+            .handle
+            .update(cx, |view, window, cx| {
+                view.handle(Msg::Menu(None), window, cx)
+            })
+            .unwrap();
+        browser.redraw(cx);
         browser.click(cx, "app-menu");
         assert!(
             matches!(

@@ -20,6 +20,7 @@ use crate::window::chrome::Chrome;
 use crate::window::page_overlays::HistoryDirection;
 
 mod press_to_drag;
+pub mod window_menu;
 
 pub use crate::sidebar::header_room::indicator_room;
 use crate::sidebar::header_room::{centred_indicator_room, centred_leading};
@@ -193,6 +194,7 @@ fn nav_width(c: &Chrome) -> f32 {
 fn header_menu_button(c: &Chrome, center: [f32; 2]) -> Option<AnyElement> {
     header_menu(c).then(|| {
         crate::window::caption_buttons::HeaderMenu {
+            docked: c.layout.peek.is_none(),
             emit: c.emit.clone(),
             p: *c.p,
             look: crate::window::caption_buttons::MenuLook {
@@ -789,6 +791,9 @@ fn header_tools(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
         out.push(
             div()
                 .debug_selector(|| "arc-sidebar-toggle".into())
+                .when(c.layout.peek.is_none(), |this| {
+                    this.on_mouse_down(MouseButton::Right, window_menu::control_press)
+                })
                 .absolute()
                 .left(px(toggle_place.left))
                 .top(px(toggle_place.top))
@@ -879,7 +884,11 @@ pub fn header(c: &Chrome) -> AnyElement {
         .h(px(c.layout.header))
         .on_mouse_down(MouseButton::Right, {
             let emit = c.emit.clone();
+            let docked = c.layout.peek.is_none();
             move |event, window, cx| {
+                if docked && window_menu::show(event, window, cx) {
+                    return;
+                }
                 emit.send(
                     Msg::Menu(Some((MenuTarget::NewTab, event.position))),
                     window,
@@ -983,6 +992,9 @@ pub fn header(c: &Chrome) -> AnyElement {
         .when_some(update, |this, update| {
             this.child(
                 div()
+                    .when(c.layout.peek.is_none(), |this| {
+                        this.on_mouse_down(MouseButton::Right, window_menu::control_press)
+                    })
                     .flex_none()
                     .h(px(DOWNLOADS_SIZE))
                     .flex()

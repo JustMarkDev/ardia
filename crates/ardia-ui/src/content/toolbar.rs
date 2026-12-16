@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use crate::primitives::a11y::Accessible;
 use crate::scale::px;
+use crate::sidebar::header::window_menu;
 use crate::sidebar::motion_clock;
 use ardia_state::omnibox::url::{breadcrumb_host, display_url};
 use ardia_state::settings::AddressBarButtons;
@@ -1024,11 +1025,8 @@ fn address(
     } else {
         field_text(c, ink, tab, hovered)
     };
-    let custom = slot_needed(
-        SlotId::ToolbarOmnibox,
-        c.window.id.as_str(),
-        Some(tab.id.as_str()),
-    );
+    let key = Some(tab.id.as_str());
+    let custom = slot_needed(SlotId::ToolbarOmnibox, window.as_str(), key);
     let field = div()
         .id("url-field")
         .a11y_button("Edit Address")
@@ -1235,10 +1233,11 @@ fn address(
         .top(px(toolbar::url_field_top(row)))
         .w(px(width.max(0.0)))
         .h(px(row.field))
+        .on_mouse_down(MouseButton::Right, window_menu::control_press)
         .child(chrome_slots::compose(
             SlotId::ToolbarOmnibox,
-            c.window.id.as_str(),
-            Some(tab.id.as_str()),
+            window.as_str(),
+            key,
             || field,
         ));
     (field.into_any_element(), overflow)
@@ -1715,7 +1714,7 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
     let left = pane.left;
     let key = pane.tab.map(|t| t.id.as_str());
     if !slot_needed(SlotId::ToolbarRoot, window, key) {
-        return stock_pane_bar(c, pane, feed, left);
+        return stock_pane_bar(c, pane, feed, left, None);
     }
     div()
         .absolute()
@@ -1728,17 +1727,26 @@ fn pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed) -> AnyElement {
             window,
             key,
             || {
+                let right = (cfg!(target_os = "linux") && pane.upper)
+                    .then(window_menu::ToolbarRight::default);
                 div()
                     .relative()
                     .size_full()
-                    .child(stock_pane_bar(c, pane, feed, 0.))
+                    .children(right.clone().map(window_menu::measure_toolbar_right))
+                    .child(stock_pane_bar(c, pane, feed, 0., right))
                     .into_any_element()
             },
         ))
         .into_any_element()
 }
 
-fn stock_pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed, offset: f32) -> AnyElement {
+fn stock_pane_bar(
+    c: &Chrome,
+    pane: PaneBar,
+    feed: &ToolbarFeed,
+    offset: f32,
+    right: Option<window_menu::ToolbarRight>,
+) -> AnyElement {
     let row = toolbar::row(c.state.settings.compact_toolbar);
     let ink = ink_for(c, pane.tab.map(|t| t.as_ref()));
     let bar = Bar {
@@ -1867,6 +1875,7 @@ fn stock_pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed, offset: f32) ->
             controls = controls.child(
                 div()
                     .debug_selector(|| "toolbar-sidebar".into())
+                    .on_mouse_down(MouseButton::Right, window_menu::control_press)
                     .absolute()
                     .left(px(centers[0] - row.button / 2.0))
                     .top(px(row.center - row.button / 2.0))
@@ -2006,11 +2015,12 @@ fn stock_pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed, offset: f32) ->
             div()
                 .absolute()
                 .left(px(left))
+                .on_mouse_down(MouseButton::Right, window_menu::control_press)
                 .top(px(row.center - crate::sidebar::update_button::HEIGHT / 2.0))
                 .child(button),
         );
     }
-    div()
+    window_menu::toolbar(pane.upper, right)
         .id(SharedString::from(format!("toolbar:{key}")))
         .debug_selector(|| "toolbar".into())
         .on_scroll(crate::window::page_overlays::tab_swipe_handler(
@@ -2023,9 +2033,6 @@ fn stock_pane_bar(c: &Chrome, pane: PaneBar, feed: &ToolbarFeed, offset: f32) ->
         .top_0()
         .w(px(pane.width))
         .h(px(row.height))
-        .on_mouse_down(MouseButton::Left, |event, window, _| {
-            crate::sidebar::header::titlebar_press(event, window)
-        })
         .child({
             let (top_left, top_right) = band_corners(c.layout.frame.radius);
             Band {

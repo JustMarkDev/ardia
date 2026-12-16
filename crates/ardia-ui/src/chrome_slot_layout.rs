@@ -121,6 +121,7 @@ fn leading_controls(
     Some(
         gpui::div()
             .id(id)
+            .map(crate::sidebar::header::window_menu::guard)
             .debug_selector(|| id.into())
             .min_w_0()
             .flex()

@@ -16,6 +16,7 @@ use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::IconButton;
 use crate::primitives::icons::{Icon, icon};
 use crate::scale::px;
+use crate::sidebar::header::window_menu;
 use crate::window::chrome::Chrome;
 use crate::window::layout::{ChromeLayout, Rect};
 
@@ -216,6 +217,7 @@ pub(super) fn pane_buttons(
     let square = row.button.min(available);
     div()
         .id("toolbar-pane-buttons")
+        .on_mouse_down(MouseButton::Right, window_menu::control_press)
         .absolute()
         .right(px(right.min(available - square)))
         .top(px(row.center - square / 2.0))
@@ -281,6 +283,7 @@ pub(super) fn navigation_button(
         .absolute()
         .left(px(left))
         .top(px(row.center - row.button / 2.0))
+        .on_mouse_down(MouseButton::Right, window_menu::control_press)
         .child(
             IconButton::new("toolbar-navigation", Icon::Ellipsis, bar.c.p)
                 .selector("toolbar-navigation")

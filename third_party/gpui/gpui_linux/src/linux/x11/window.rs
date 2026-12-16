@@ -2071,6 +2071,14 @@ impl PlatformWindow for X11Window {
             .clone()
     }
 
+    fn window_controls(&self) -> gpui::WindowControls {
+        let client = self.0.state.borrow().client.get_client();
+        gpui::WindowControls {
+            window_menu: client.is_some_and(|client| client.0.borrow().window_menu_supported),
+            ..Default::default()
+        }
+    }
+
     fn show_window_menu(&self, position: Point<Pixels>) {
         let state = self.0.state.borrow();
 

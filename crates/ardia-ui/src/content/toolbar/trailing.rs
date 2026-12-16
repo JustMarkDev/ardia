@@ -7,6 +7,7 @@ use crate::msg::Msg;
 use crate::primitives::controls::IconButton;
 use crate::primitives::icons::Icon;
 use crate::scale::px;
+use crate::sidebar::header::window_menu;
 use crate::window::chrome::Chrome;
 use ardia_state::tabs::Tab;
 use ardia_state::windows::Popover;
@@ -175,7 +176,7 @@ pub(super) fn trailing(
     if !slot_needed(SlotId::ToolbarTrailing, window, key)
         && !chrome_slots::shown_for(SlotId::ToolbarExtensions, window, key)
     {
-        return controls
+        return window_menu::guard(controls)
             .absolute()
             .right(px(layout.items_right))
             .top(top)
@@ -183,6 +184,7 @@ pub(super) fn trailing(
     }
     div()
         .id("plugin-toolbar-scroll")
+        .map(window_menu::guard)
         .debug_selector(|| "plugin-toolbar-scroll".into())
         .flex()
         .overflow_x_scroll()

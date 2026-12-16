@@ -1045,6 +1045,44 @@ fn blocked_popups_follow_the_capturing_pane_through_resize(cx: &mut TestAppConte
     b.keys(cx, "escape");
 }
 
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn right_clicking_a_badge_in_the_address_field_opens_the_url_menu(cx: &mut TestAppContext) {
+    let (_scene, b, tabs) = toolbar_scene(cx, true, WindowKind::Main);
+    draw_as(Some(Platform::Linux));
+    resize(&b, cx, 1600., 600.);
+    let at = b.bounds(cx, "url-lock").expect("visible warning").center();
+    let mut window = visual(&b, cx);
+    window.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    window.run_until_parked();
+    assert_eq!(window.take_window_menu(), None);
+    let menu = b.view(cx, |view| view.ui.menu.clone());
+    assert!(matches!(menu, Some((MenuTarget::UrlBar(tab, _), _)) if tab == tabs[0]));
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn right_clicking_narrow_pane_badges_does_not_open_the_window_menu(cx: &mut TestAppContext) {
+    let (_scene, b, tabs) = toolbar_scene(cx, true, WindowKind::Incognito);
+    draw_as(Some(Platform::Linux));
+    b.act(
+        cx,
+        Action::ToggleSidebar {
+            window: b.window.clone(),
+        },
+    );
+    set_shares(&b, cx, &tabs[0], vec![0.205, 0.4, 0.395]);
+    resize(&b, cx, 500., 400.);
+    for selector in ["url-incognito", "url-lock"] {
+        let at = b.bounds(cx, selector).expect("visible badge").center();
+        let mut window = visual(&b, cx);
+        window.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        window.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        window.run_until_parked();
+        assert_eq!(window.take_window_menu(), None, "{selector}");
+    }
+}
+
 #[gpui::test]
 fn an_incognito_split_keeps_the_badge_warning_and_camera(cx: &mut TestAppContext) {
     let (_scene, b, tabs) = toolbar_scene(cx, true, WindowKind::Incognito);
