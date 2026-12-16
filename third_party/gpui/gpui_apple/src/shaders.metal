@@ -1027,6 +1027,8 @@ struct GroupVertexOutput {
   uint has_mask [[flat]];
   float2 pass_origin [[flat]];
   float2 texture_origin [[flat]];
+  float4 edges [[flat]];
+  float blur_radius [[flat]];
 };
 
 vertex GroupVertexOutput group_vertex(
@@ -1038,7 +1040,9 @@ vertex GroupVertexOutput group_vertex(
   float2 extent = float2(group->bounds.size.width, group->bounds.size.height);
   return GroupVertexOutput{
       to_device_position_impl(origin + unit_vertex * extent, pass),
-      group->alpha, group->has_mask, pass->pass_origin, origin};
+      group->alpha, group->has_mask, pass->pass_origin, origin,
+      float4(group->edges[0], group->edges[1], group->edges[2], group->edges[3]),
+      group->blur_radius};
 }
 
 float4 group_texel(texture2d<float> source, float2 position) {
@@ -1049,10 +1053,31 @@ float4 group_texel(texture2d<float> source, float2 position) {
   return source.read(texel);
 }
 
+float4 group_color(texture2d<float> content, GroupVertexOutput input, float2 position) {
+  float2 uv = position - input.texture_origin;
+  float4 center = group_texel(content, uv);
+  if (input.blur_radius <= 0.) return center;
+  float4 edges = input.edges;
+  float top = edges.z > 0. ? (edges.x + edges.z - position.y) / edges.z : 0.;
+  float bottom = edges.w > 0. ? (position.y - edges.y + edges.w) / edges.w : 0.;
+  float radius = input.blur_radius * smoothstep(0., 0.88, max(top, bottom));
+  if (radius < 0.25) return center;
+  constexpr sampler linear_sampler(coord::pixel, address::clamp_to_edge, filter::linear);
+  float4 color = center * 0.12;
+  float2 offset = float2(radius, 0.);
+  for (int i = 0; i < 6; ++i) {
+    color += content.sample(linear_sampler, uv + offset * 0.55) * 0.10;
+    float2 outer = float2(0.8660254 * offset.x - 0.5 * offset.y, 0.5 * offset.x + 0.8660254 * offset.y);
+    color += content.sample(linear_sampler, uv + outer * 1.2) * (0.28 / 6.);
+    offset = float2(0.5 * offset.x - 0.8660254 * offset.y, 0.8660254 * offset.x + 0.5 * offset.y);
+  }
+  return color;
+}
+
 fragment float4 group_fragment(GroupVertexOutput input [[stage_in]],
                                texture2d<float> content
                                [[texture(GroupInputIndex_Texture)]]) {
-  return group_texel(content, input.position.xy + input.pass_origin - input.texture_origin) * input.alpha;
+  return group_color(content, input, input.position.xy + input.pass_origin) * input.alpha;
 }
 
 fragment float4 group_erase_fragment(GroupVertexOutput input [[stage_in]],
@@ -1061,7 +1086,7 @@ fragment float4 group_erase_fragment(GroupVertexOutput input [[stage_in]],
                                      texture2d<float> mask
                                      [[texture(GroupInputIndex_Mask)]]) {
   float2 texel = input.position.xy + input.pass_origin - input.texture_origin;
-  float covered = group_texel(content, texel).a;
+  float covered = group_color(content, input, input.position.xy + input.pass_origin).a;
   float shown = input.has_mask != 0u ? group_texel(mask, texel).r : 0.;
   return float4(0., 0., 0., input.alpha * saturate(covered + shown));
 }

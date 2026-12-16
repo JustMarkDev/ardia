@@ -33,9 +33,11 @@ impl SettingsWindowView {
                         || div().into_any_element(),
                     ))
             });
-        let stock = || {
-            div()
+        let stock = |top| {
+            let content = div()
                 .id("settings-content")
+                .debug_selector(|| "settings-content".into())
+                .pt(px(top))
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
@@ -51,8 +53,16 @@ impl SettingsWindowView {
                         .child(block.element)
                 }))
                 .children(section)
-                .child(div().flex_none().h(px(panes::PANE_BOTTOM)))
-                .into_any_element()
+                .child(div().flex_none().h(px(panes::PANE_BOTTOM)));
+            crate::primitives::edge_fade::scroll_edges(
+                content,
+                &self.scroll,
+                px(top),
+                px(panes::PANE_BOTTOM),
+                self.look.p.canvas(),
+                self.look.high_contrast,
+            )
+            .into_any_element()
         };
         if key.is_none()
             || !matches!(
@@ -61,12 +71,13 @@ impl SettingsWindowView {
             )
             || !chrome_slots::shown_for(SlotId::SettingsRoot, "settings", key)
         {
-            return stock();
+            return stock(super::TITLEBAR);
         }
         div()
             .flex_1()
             .min_h_0()
             .w_full()
+            .pt(px(super::TITLEBAR))
             .overflow_hidden()
             .flex()
             .flex_col()
@@ -74,7 +85,7 @@ impl SettingsWindowView {
                 SlotId::SettingsRoot,
                 "settings",
                 key,
-                stock,
+                || stock(0.),
             ))
             .into_any_element()
     }

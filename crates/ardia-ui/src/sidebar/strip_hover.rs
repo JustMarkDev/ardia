@@ -13,8 +13,8 @@ use crate::window::chrome::{Chrome, TabHoverCard};
 pub const SHOW_MS: u64 = 500;
 pub const LEAVE_MS: u64 = 160;
 pub const CARD_WIDTH: f32 = 264.0;
-pub const CARD_GAP: f32 = 4.0;
-pub const CARD_MARGIN: f32 = 8.0;
+pub const CARD_GAP: f32 = ardia_theme::tokens::space::XS;
+pub const CARD_MARGIN: f32 = ardia_theme::tokens::space::M;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Card {

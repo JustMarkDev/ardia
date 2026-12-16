@@ -671,6 +671,29 @@ fn single_move_onto_the_page_splits_from_sidebar_and_tab_strip(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn unpinned_sidebar_divider_meets_the_toolbar_hairline(cx: &mut TestAppContext) {
+    let b = H::open(cx);
+    b.new_tab(cx, "https://page.test/");
+    for compact in [false, true] {
+        b.set(
+            cx,
+            &[
+                ("addressBar", json!("toolbar")),
+                ("showClearButton", json!(true)),
+                ("compactToolbar", json!(compact)),
+            ],
+        );
+        b.settle_rows(cx);
+        let divider = b.rect(cx, "clear-divider");
+        let toolbar = b.rect(cx, "toolbar");
+        assert!(
+            (divider.center().y - toolbar.bottom()).abs() <= px(0.5),
+            "compact={compact} divider={divider:?} toolbar={toolbar:?}"
+        );
+    }
+}
+
+#[gpui::test]
 fn sidebar_field_load_fill_and_drop_pinning_zones(cx: &mut TestAppContext) {
     let b = H::open(cx);
     b.set1(cx, "addressBar", "sidebar");
@@ -815,7 +838,9 @@ fn strip_tiles_and_corner_radius_follow_settings(cx: &mut TestAppContext) {
     b.set1(cx, "tabCornerRadius", 4);
     assert_eq!(strip_layout::tab_radius(), 4.0);
     assert_eq!(strip_layout::pinned_face_radius(), 2.0);
-    assert_eq!(strip_layout::tab_close_radius(), 0.0);
+    for side in [strip_layout::CLOSE_BOX, strip_layout::SPEAKER_BOX] {
+        assert_eq!(strip_layout::strip_control_radius(side), 0.0);
+    }
     b.set1(cx, "tabCornerRadius", Value::Null);
     assert_eq!(strip_layout::tab_radius(), 10.0);
 }
@@ -1127,11 +1152,14 @@ fn pinned_tiles_are_painted_with_continuous_corners(cx: &mut TestAppContext) {
         (window.painted_quads(), window.scale_factor())
     });
     let width = f32::from(tile.size.width) * scale;
+    let height = f32::from(tile.size.height) * scale;
     let on_the_tile: Vec<_> = quads
         .iter()
         .filter(|quad| {
             (quad.bounds.size.width.0 - width).abs() < 1.0
+                && (quad.bounds.size.height.0 - height).abs() < 1.0
                 && (quad.bounds.origin.x.0 - f32::from(tile.origin.x) * scale).abs() < 1.0
+                && (quad.bounds.origin.y.0 - f32::from(tile.origin.y) * scale).abs() < 1.0
                 && quad.corner_radii.top_left.0 > 0.0
         })
         .collect();

@@ -222,7 +222,14 @@ pub fn popover_layer(
                 c.host.send(HostCommand::RefreshSitePanel(tab.id.clone()));
             }
             let data = c.host.site_panel(&tab.id);
-            site_controls_panel(c, ui, tab, &data, at(SITE_PANEL_WIDTH))
+            let place = at(SITE_PANEL_WIDTH);
+            let height = c.layout.height - place.top - ardia_theme::layout::panel::POPOVER_MARGIN;
+            div()
+                .absolute()
+                .left(crate::scale::px(place.left))
+                .top(crate::scale::px(place.top))
+                .child(site_controls_panel(c, ui, tab, &data, height))
+                .into_any_element()
         }
         Popover::Zoom => {
             let tab = ui

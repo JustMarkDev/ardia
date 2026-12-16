@@ -36,8 +36,8 @@ pub fn font_switch_title(font: ReaderFont) -> &'static str {
     }
 }
 
-pub const READER_GROUND_LIGHT: RgbaColor = RgbaColor::rgb8(0xFF, 0xFF, 0xFF);
-pub const READER_GROUND_DARK: RgbaColor = RgbaColor::rgb8(0x1C, 0x1C, 0x1E);
+pub const READER_GROUND_LIGHT: RgbaColor = RgbaColor::WHITE;
+pub const READER_GROUND_DARK: RgbaColor = ardia_theme::tokens::system::READER_PAPER_DARK;
 
 pub fn has_origin(url: &str) -> bool {
     let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();

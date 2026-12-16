@@ -1372,7 +1372,10 @@ impl LittleArdiaWindowView {
         }
         self.history_menu
             .close_history_of(active.as_ref().map(|tab| &tab.id));
-        let background = self.look.p.card;
+        let background = match &active {
+            Some(tab) if tab.live.loading => self.look.p.card,
+            _ => self.look.page_background(),
+        };
         let page_had_focus = self.natives.page_holds_focus(window, cx);
         let (page, devtools, dt_layout) = match &active {
             Some(tab) => {
@@ -1859,38 +1862,37 @@ fn little_bar(
                 .when_some(profile, |this, profile| {
                     let emit = c.emit.clone();
                     this.child(
-                        div()
-                            .id("little-profile")
-                            .debug_selector(|| "little-profile".into())
-                            .size(px(SMALL_BAR_BUTTON))
-                            .rounded(px(small_chrome::SMALL_BUTTON_RADIUS))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .hover(move |style| style.bg(p.toolbar_hover))
-                            .active(move |style| style.bg(p.toolbar_pressed))
-                            .tooltip(crate::primitives::controls::tooltip(
-                                SharedString::from(format!("Profile: {}", profile.name)),
-                                &p,
-                            ))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(move |event, window, cx| {
-                                emit.send(
-                                    Msg::Menu(Some((
-                                        crate::msg::MenuTarget::LittleProfile,
-                                        event.position(),
-                                    ))),
-                                    window,
-                                    cx,
-                                );
-                            })
-                            .child({
-                                let mut shown = profile.as_ref().clone();
-                                if shown.switcher_dot {
-                                    shown.icon = None;
-                                }
-                                crate::profiles::profile_badge(c.host.as_ref(), &shown, 16.)
-                            }),
+                        crate::primitives::controls::IconButton::toolbar_surface(
+                            "little-profile",
+                            format!("Profile: {}", profile.name),
+                            SMALL_BAR_BUTTON,
+                            small_chrome::SMALL_BUTTON_RADIUS,
+                            false,
+                            &p,
+                        )
+                        .debug_selector(|| "little-profile".into())
+                        .tooltip(crate::primitives::controls::tooltip(
+                            SharedString::from(format!("Profile: {}", profile.name)),
+                            &p,
+                        ))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(move |event, window, cx| {
+                            emit.send(
+                                Msg::Menu(Some((
+                                    crate::msg::MenuTarget::LittleProfile,
+                                    event.position(),
+                                ))),
+                                window,
+                                cx,
+                            );
+                        })
+                        .child({
+                            let mut shown = profile.as_ref().clone();
+                            if shown.switcher_dot {
+                                shown.icon = None;
+                            }
+                            crate::profiles::profile_badge(c.host.as_ref(), &shown, 16.)
+                        }),
                     )
                 }),
         )

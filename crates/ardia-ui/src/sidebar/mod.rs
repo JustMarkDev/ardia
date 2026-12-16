@@ -88,15 +88,15 @@ pub use crate::sidebar::footer::{
 
 pub const DOCK_SHARE: f32 = 0.4;
 pub const DOCK_SLACK: f32 = 12.0;
-pub const DOCKED_ROW_PAD: f32 = 6.0;
-pub const DOCKED_LIST_PAD: f32 = 24.0;
+pub const DOCKED_ROW_PAD: f32 = ardia_theme::tokens::space::S;
+pub const DOCKED_LIST_PAD: f32 = ardia_theme::tokens::space::XXXL;
 pub const TILES_TO_LIST: f32 = 6.0;
-pub const DOCKED_TILES_GAP: f32 = 6.0;
+pub const DOCKED_TILES_GAP: f32 = ardia_theme::tokens::space::S;
 pub const FIELD_BORDER: f32 = 0.5;
 pub const FIELD_PLACEHOLDER: &str = "Search or enter address";
 pub const FIELD_CONTROL_BOX: f32 = 24.0;
 pub const FIELD_CONTROL_INSET: f32 = (ARC_FIELD_ROW - FIELD_CONTROL_BOX) / 2.0;
-pub const FIELD_TEXT_GAP: f32 = 6.0;
+pub const FIELD_TEXT_GAP: f32 = ardia_theme::tokens::space::S;
 pub const FIELD_TEXT_ALONE: f32 = 10.0;
 pub const FIELD_TRAIL_FADE: f32 = 14.0;
 const FIELD_EMPTY_LEFT: f32 = 12.0;
@@ -572,7 +572,7 @@ fn field_accessories(
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(ardia_theme::layout::toolbar::ITEM_GAP))
+            .gap(px(crate::content::toolbar::sidebar_field_row().item_gap))
             .child(extensions)
             .into_any_element(),
     )
@@ -609,7 +609,6 @@ fn field_actions_container(
             .children(actions)
             .into_any_element()
     } else if !always && field_hovered {
-        use crate::primitives::a11y::Accessible;
         let trigger_radius = row_look::concentric(row_look::chrome_radius(), FIELD_CONTROL_INSET);
         base.relative()
             .flex_none()
@@ -618,23 +617,23 @@ fn field_actions_container(
             .flex()
             .items_center()
             .child(
-                div()
-                    .id("field-actions-hint")
-                    .a11y_button("Address Bar Actions")
-                    .debug_selector(|| "field-actions-hint".into())
-                    .size(px(FIELD_CONTROL_BOX))
-                    .rounded(px(trigger_radius))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(c.emit.click(Msg::UrlButtonsHover(true)))
-                    .child(crate::primitives::icons::icon(
-                        Icon::Ellipsis,
-                        13.0,
-                        p.text_secondary.opacity(0.65),
-                    )),
+                crate::primitives::controls::PushButton::surface(
+                    "field-actions-hint",
+                    "Address Bar Actions",
+                    c.emit.click(Msg::UrlButtonsHover(true)),
+                )
+                .debug_selector(|| "field-actions-hint".into())
+                .size(px(FIELD_CONTROL_BOX))
+                .rounded(px(trigger_radius))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(crate::primitives::icons::icon(
+                    Icon::Ellipsis,
+                    13.0,
+                    p.text_secondary.opacity(0.65),
+                )),
             )
             .into_any_element()
     } else {
@@ -862,6 +861,33 @@ fn field_page(c: &Chrome, show_incognito: bool) -> Vec<AnyElement> {
     out
 }
 
+fn divider_actions_visible(c: &Chrome) -> bool {
+    (c.state.settings.show_clear_button && !c.sections.unpinned.is_empty())
+        || clear_divider::offers_tidy(c)
+}
+
+fn empty_divider_align(c: &Chrome, profile: &ProfileId) -> f32 {
+    if c.sections.pinned.is_empty()
+        && !live_folders::has_folders(c, profile)
+        && divider_actions_visible(c)
+    {
+        divider_toolbar_align(c)
+    } else {
+        0.0
+    }
+}
+
+fn divider_toolbar_align(c: &Chrome) -> f32 {
+    if c.layout.layout != ardia_state::model::EffectiveLayout::Sidebar || c.layout.toolbar <= 0.0 {
+        return 0.0;
+    }
+    let full_toolbar_row =
+        ardia_theme::layout::toolbar::row(c.state.settings.compact_toolbar).height;
+    let toolbar_y = c.layout.card.y + c.layout.toolbar.max(full_toolbar_row);
+    let divider_y = c.layout.first_row_top + c.look.text_size.clear_divider_height() * 0.5;
+    (divider_y - toolbar_y).max(0.0)
+}
+
 fn native_rows(
     c: &Chrome,
     sections: &model::Sections,
@@ -882,8 +908,7 @@ fn native_rows(
     let show_divider = pinned_rows
         || !sections.pinned.is_empty()
         || live_folders::has_folders(c, profile)
-        || (c.state.settings.show_clear_button && clearable > 0)
-        || clear_divider::offers_tidy(c);
+        || divider_actions_visible(c);
     div()
         .flex()
         .flex_col()
@@ -907,9 +932,15 @@ fn native_rows(
         .when(!pinned_end_inside, |this| this.child(drag::pinned_tail(c)))
         .when(show_divider, |this| {
             let lift = tiles_above == Some(true) && !pinned_rows;
+            let align = if tiles_above.is_none() && !pinned_rows {
+                empty_divider_align(c, profile)
+            } else {
+                0.0
+            };
             this.child(
                 div()
                     .when(lift, |this| this.mt(px(-DOCKED_TILES_GAP)))
+                    .when(!lift && align > 0.0, |this| this.mt(px(-align)))
                     .child(clear_divider::clear_divider(c, profile, clearable)),
             )
         })
@@ -1154,7 +1185,13 @@ fn page(c: &Chrome, profile: &ProfileId, page_height: f32, top_apps_anchored: bo
     } else {
         edge_lift(c)
     };
-    let glow_room = list_glow_room(scrolled_past_top(span.offset), lift);
+    let scrolled = scrolled_past_top(span.offset);
+    let align_room = if !scrolled && !has_tiles {
+        empty_divider_align(c, profile)
+    } else {
+        0.0
+    };
+    let glow_room = list_glow_room(scrolled, lift).max(align_room);
     let side_room = list_side_room(paging_index(c).is_some());
     let scrolling = list_scrolling(
         c.window.id.as_str(),
@@ -1200,7 +1237,7 @@ fn page(c: &Chrome, profile: &ProfileId, page_height: f32, top_apps_anchored: bo
         bottom - crate::scale::px(DOCKED_ROW_PAD + sidebar::row_height())
     });
     tab_row::set_new_tab_floor(&key, floor);
-    let top_line = edge_line(c, format!("edge-top:{key}"), scrolled_past_top(span.offset));
+    let top_line = edge_line(c, format!("edge-top:{key}"), scrolled);
     let bottom_line = edge_line(
         c,
         format!("edge-bottom:{key}"),

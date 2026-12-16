@@ -8,7 +8,7 @@ use gpui::{
 };
 
 pub const TITLE_FADE: f32 = 24.0;
-pub const LABEL_CELL_INSET: f32 = 2.0;
+pub const LABEL_CELL_INSET: f32 = ardia_theme::tokens::space::XXS;
 
 static TABULAR_DIGITS: LazyLock<FontFeatures> =
     LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])));

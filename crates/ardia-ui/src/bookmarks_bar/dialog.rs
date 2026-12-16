@@ -5,7 +5,7 @@ use ardia_state::BookmarkId;
 use ardia_state::bookmarks::{BookmarkNode, BookmarkTree};
 use ardia_theme::tokens::{radius, space};
 use gpui::{
-    AnyElement, App, Entity, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled,
+    AnyElement, App, Entity, FontWeight, IntoElement, ParentElement, SharedString, Styled,
     Subscription, Window, anchored, deferred, div, point, prelude::*,
 };
 
@@ -15,6 +15,7 @@ use crate::content::toolbar::lower_pane_bar;
 use crate::pages::bookmarks::{edits, model, resolved_url, tree_row};
 use crate::primitives::controls::{ButtonKind, PushButton};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput, focus_input};
+use crate::primitives::tokens::{line_height, type_size};
 use crate::window::chrome::Chrome;
 use crate::window::layout::{ARC_FIELD_GAP, ChromeLayout, Rect};
 
@@ -23,7 +24,7 @@ pub const ADDED_WIDTH: f32 = 320.0;
 pub const BELOW_FIELD: f32 = space::XS;
 pub const BELOW_TOOLBAR: f32 = space::XXS;
 pub const RIGHT_INSET: f32 = space::ML;
-pub const SIDEBAR_INSET: f32 = 8.0;
+pub const SIDEBAR_INSET: f32 = ardia_theme::tokens::space::M;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Anchor {
@@ -575,85 +576,6 @@ pub fn submit_prompt(ctx: &BarCtx, cx: &mut App) {
 }
 
 pub const PROMPT_WIDTH: f32 = 292.;
-pub const PROMPT_HEIGHT: f32 = 136.;
-pub const PROMPT_RADIUS: f32 = 18.;
-pub const PROMPT_TITLE_TOP: f32 = 19.5;
-pub const PROMPT_TITLE_LEFT: f32 = 23.;
-pub const PROMPT_FIELD_TOP: f32 = 52.;
-pub const PROMPT_FIELD_LEFT: f32 = 16.5;
-pub const PROMPT_FIELD_WIDTH: f32 = 259.;
-pub const PROMPT_FIELD_HEIGHT: f32 = 24.;
-pub const PROMPT_FIELD_INSET: f32 = 4.5;
-pub const PROMPT_RING: f32 = 3.;
-pub const PROMPT_BUTTON_TOP: f32 = 92.;
-pub const PROMPT_BUTTON_LEFT: f32 = 32.;
-pub const PROMPT_BUTTON_WIDTH: f32 = 110.;
-pub const PROMPT_BUTTON_HEIGHT: f32 = 28.;
-pub const PROMPT_BUTTON_GAP: f32 = 8.;
-pub const PROMPT_DIM: f32 = 0.2;
-pub const PROMPT_TINT: f32 = 0.88;
-
-struct SheetInk {
-    panel: Hsla,
-    field: Hsla,
-    button: Hsla,
-    text: Hsla,
-    default_button: Hsla,
-    ring: Hsla,
-}
-
-fn sheet_ink(p: &crate::look::Palette) -> SheetInk {
-    let gray = |v: f32| gpui::hsla(0., 0., v / 255., 1.);
-    if p.dark {
-        SheetInk {
-            panel: gray(54.),
-            field: gray(27.),
-            button: gray(69.),
-            text: gpui::white(),
-            default_button: gpui::rgb(0x3478f6).into(),
-            ring: gpui::rgb(0x48749c).into(),
-        }
-    } else {
-        SheetInk {
-            panel: gray(236.),
-            field: gray(255.),
-            button: gray(222.),
-            text: gpui::black(),
-            default_button: gpui::rgb(0x3478f6).into(),
-            ring: Hsla::from(gpui::rgb(0x3478f6)).opacity(0.5),
-        }
-    }
-}
-
-fn prompt_button(
-    id: &'static str,
-    title: &'static str,
-    left: f32,
-    fill: Hsla,
-    ink: Hsla,
-    run: impl Fn(&mut App) + 'static,
-) -> AnyElement {
-    div()
-        .id(id)
-        .debug_selector(move || format!("bookmark-prompt-button:{title}"))
-        .absolute()
-        .left(px(left))
-        .top(px(PROMPT_BUTTON_TOP))
-        .w(px(PROMPT_BUTTON_WIDTH))
-        .h(px(PROMPT_BUTTON_HEIGHT))
-        .rounded(px(PROMPT_BUTTON_HEIGHT / 2.))
-        .bg(fill)
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(px(crate::primitives::tokens::type_size::body()))
-        .text_color(ink)
-        .active(|style| style.opacity(0.8))
-        .on_click(move |_, _, cx| run(cx))
-        .child(title)
-        .into_any_element()
-}
-
 pub fn render_prompt(
     ctx: &BarCtx,
     place: Place,
@@ -670,92 +592,49 @@ pub fn render_prompt(
         focus_input(&field, window, cx);
     }
     let p = ctx.p;
-    let ink = sheet_ink(&p);
-    let (cancel, create) = (ctx.clone(), ctx.clone());
-    let contents: [AnyElement; 4] = [
-        div()
-            .absolute()
-            .left(px(PROMPT_TITLE_LEFT))
-            .top(px(PROMPT_TITLE_TOP))
-            .text_size(px(crate::primitives::tokens::type_size::body()))
-            .line_height(px(crate::primitives::tokens::line_height::body()))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(ink.text)
-            .child(crate::i18n::t("New Folder"))
-            .into_any_element(),
-        div()
-            .absolute()
-            .left(px(PROMPT_FIELD_LEFT - PROMPT_RING))
-            .top(px(PROMPT_FIELD_TOP - PROMPT_RING))
-            .w(px(PROMPT_FIELD_WIDTH + PROMPT_RING * 2.))
-            .h(px(PROMPT_FIELD_HEIGHT + PROMPT_RING * 2.))
-            .rounded(px(radius::control() + PROMPT_RING))
-            .border(px(PROMPT_RING))
-            .border_color(ink.ring)
-            .child(
-                div()
-                    .size_full()
-                    .rounded(px(radius::control()))
-                    .bg(ink.field)
-                    .px(px(PROMPT_FIELD_INSET))
-                    .flex()
-                    .items_center()
-                    .child(div().flex_1().min_w_0().child(field)),
-            )
-            .into_any_element(),
-        prompt_button(
+    let actions = [
+        (
             "bookmark-prompt-cancel",
             "Cancel",
-            PROMPT_BUTTON_LEFT,
-            ink.button,
-            ink.text,
-            move |cx| cancel_prompt(&cancel, cx),
+            ButtonKind::Plain,
+            cancel_prompt as fn(&BarCtx, &mut App),
         ),
-        prompt_button(
+        (
             "bookmark-prompt-create",
             "Create",
-            PROMPT_BUTTON_LEFT + PROMPT_BUTTON_WIDTH + PROMPT_BUTTON_GAP,
-            ink.default_button,
-            gpui::white(),
-            move |cx| submit_prompt(&create, cx),
+            ButtonKind::Primary,
+            submit_prompt,
         ),
-    ];
-    let panel = if p.glass {
-        crate::primitives::controls::glass_panel("bookmark-prompt", p.glass, PROMPT_RADIUS, &p)
-            .debug_selector(|| "bookmark-prompt".into())
-            .occlude()
-            .w(px(PROMPT_WIDTH))
-            .h(px(PROMPT_HEIGHT))
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .children(contents)
-            .into_any_element()
-    } else {
-        crate::primitives::controls::sheet_effect(p.surface_dark)
-            .id("bookmark-prompt")
-            .debug_selector(|| "bookmark-prompt".into())
-            .occlude()
-            .relative()
-            .w(px(PROMPT_WIDTH))
-            .h(px(PROMPT_HEIGHT))
-            .rounded(px(PROMPT_RADIUS))
-            .bg(ink.panel)
-            .border(px(0.5))
-            .border_color(p.panel_border)
-            .shadow(crate::primitives::tokens::shadows(
-                &crate::primitives::tokens::shadow::DIALOG,
-                p.dark,
-            ))
-            .on_click(|_, _, cx| cx.stop_propagation())
+    ]
+    .map(|(id, title, kind, run)| {
+        let target = ctx.clone();
+        div()
+            .debug_selector(move || format!("bookmark-prompt-button:{title}"))
             .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(PROMPT_RADIUS))
-                    .bg(ink.panel.opacity(PROMPT_TINT)),
+                PushButton::new(id, title, &p)
+                    .kind(kind)
+                    .on_click(move |_, _, cx| run(&target, cx)),
             )
-            .children(contents)
             .into_any_element()
-    };
+    });
+    let panel = crate::primitives::sheets::panel_surface(
+        &p,
+        radius::sheet(),
+        crate::primitives::tokens::shadow::DIALOG,
+    )
+    .id("bookmark-prompt")
+    .debug_selector(|| "bookmark-prompt".into())
+    .occlude()
+    .w(px(PROMPT_WIDTH))
+    .p(px(space::XL))
+    .flex()
+    .flex_col()
+    .on_click(|_, _, cx| cx.stop_propagation())
+    .child(crate::primitives::sheets::dialog_title("New Folder", None, None, &p).mb(px(space::L)))
+    .child(field_box(&field, "Folder name", ctx))
+    .child(crate::primitives::sheets::dialog_actions(
+        None, None, actions, &p,
+    ));
     Some(
         deferred(
             anchored().position(point(px(0.), px(0.))).child(
@@ -764,7 +643,7 @@ pub fn render_prompt(
                     .occlude()
                     .w(px(place.width))
                     .h(px(place.height))
-                    .bg(gpui::black().opacity(PROMPT_DIM))
+                    .bg(p.scrim)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -787,7 +666,7 @@ fn label(text: &'static str, ctx: &BarCtx) -> AnyElement {
 }
 
 fn field_box(field: &Entity<TextInput>, name: &'static str, ctx: &BarCtx) -> AnyElement {
-    crate::primitives::controls::text_field_box(&ctx.p, false)
+    crate::primitives::controls::text_field_box(field, &ctx.p, false)
         .debug_selector(move || format!("bookmark-dialog-field:{name}"))
         .child(div().flex_1().min_w_0().child(field.clone()))
         .into_any_element()
@@ -800,7 +679,7 @@ fn picker(ctx: &BarCtx, tree: &BookmarkTree, fields: &Fields) -> AnyElement {
         .id("bookmark-folder-picker")
         .debug_selector(|| "bookmark-folder-picker".into())
         .h(px(model::PICKER_HEIGHT))
-        .rounded(px(radius::tile()))
+        .rounded(px(radius::control()))
         .bg(p.field)
         .border(px(0.5))
         .border_color(p.field_border)
@@ -1055,7 +934,11 @@ pub fn render(
         }
     };
     body.push(actions.into_any_element());
-    let title_size = if placed { 13. } else { 15. };
+    let (title_size, title_height) = if placed {
+        (type_size::body(), line_height::body())
+    } else {
+        (type_size::title(), line_height::title())
+    };
     let panel = crate::primitives::sheets::panel_surface(
         &p,
         radius::sheet(),
@@ -1072,7 +955,7 @@ pub fn render(
         div()
             .debug_selector(move || format!("bookmark-dialog-title:{named}"))
             .text_size(px(title_size))
-            .line_height(px(if title_size > 13. { 20. } else { 16. }))
+            .line_height(px(title_height))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(p.text)
             .child(title)

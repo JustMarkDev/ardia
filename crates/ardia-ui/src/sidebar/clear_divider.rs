@@ -1,4 +1,3 @@
-use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use crate::window::place_at::PlaceAt;
 use gpui::{
@@ -15,8 +14,8 @@ pub const PADDING: f32 = ardia_theme::layout::sidebar::ROW_CONTENT_LEFT;
 pub fn label_size() -> f32 {
     crate::primitives::tokens::type_size::tiny()
 }
-pub const ACTION_GAP: f32 = 8.0;
-pub const ICON_GAP: f32 = 4.0;
+pub const ACTION_GAP: f32 = ardia_theme::tokens::space::M;
+pub const ICON_GAP: f32 = ardia_theme::tokens::space::XS;
 pub const FOLD_TITLES: (&str, &str) = ("Collapse Pinned Tabs", "Expand Pinned Tabs");
 
 pub fn pinned_collapsed(c: &Chrome, profile: &ardia_state::ProfileId) -> bool {
@@ -42,6 +41,30 @@ fn inks(c: &Chrome) -> Inks {
     }
 }
 
+fn divider_action(
+    c: &Chrome,
+    id: &'static str,
+    label: &'static str,
+    msg: Msg,
+    ink: Inks,
+) -> gpui::Stateful<gpui::Div> {
+    let height = c.look.text_size.clear_divider_height();
+    crate::primitives::controls::PushButton::surface(id, label, c.emit.click(msg))
+        .debug_selector(move || id.into())
+        .group(id)
+        .flex_none()
+        .h(px(height))
+        .flex()
+        .items_center()
+        .text_size(px(c.points(label_size())))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(ink.rest)
+        .cursor_pointer()
+        .hover(move |style| style.text_color(ink.hover))
+        .active(move |style| style.text_color(ink.pressed))
+        .tooltip(tooltip(label.into(), c.p))
+}
+
 fn divider_button(
     c: &Chrome,
     id: &'static str,
@@ -52,26 +75,8 @@ fn divider_button(
     msg: Msg,
 ) -> AnyElement {
     let ink = inks(c);
-    let height = c.look.text_size.clear_divider_height();
-    div()
-        .id(id)
-        .a11y_button(label)
-        .debug_selector(move || id.into())
-        .group(id)
-        .flex_none()
-        .h(px(height))
+    divider_action(c, id, label, msg, ink)
         .pl(px(ACTION_GAP))
-        .flex()
-        .items_center()
-        .text_size(px(c.points(label_size())))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(ink.rest)
-        .cursor_pointer()
-        .hover(move |style| style.text_color(ink.hover))
-        .active(move |style| style.text_color(ink.pressed))
-        .tooltip(tooltip(label.into(), c.p))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(c.emit.click(msg))
         .child(hover_glyph(glyph, 9., glyph_frame, ink.rest, ink.hover, id))
         .child(title)
         .into_any_element()
@@ -150,46 +155,34 @@ pub fn hover_glyph(
 
 fn fold_button(c: &Chrome, collapsed: bool) -> AnyElement {
     let ink = inks(c);
-    let height = c.look.text_size.clear_divider_height();
     let label = if collapsed {
         FOLD_TITLES.1
     } else {
         FOLD_TITLES.0
     };
-    div()
-        .id("pinned-fold")
-        .a11y_button(label)
-        .aria_expanded(!collapsed)
-        .debug_selector(|| "pinned-fold".into())
-        .group("pinned-fold")
-        .flex_none()
-        .h(px(height))
-        .pr(px(ACTION_GAP))
-        .flex()
-        .items_center()
-        .cursor_pointer()
-        .text_size(px(c.points(label_size())))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(ink.rest)
-        .hover(move |style| style.text_color(ink.hover))
-        .active(move |style| style.text_color(ink.pressed))
-        .tooltip(tooltip(label.into(), c.p))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(c.emit.click(Msg::command("togglePinnedFold")))
-        .child(hover_glyph(
-            if collapsed {
-                Icon::ChevronRight
-            } else {
-                Icon::ChevronDown
-            },
-            8.,
-            (10., 10.),
-            ink.rest,
-            ink.hover,
-            "pinned-fold",
-        ))
-        .child(crate::i18n::t("Pinned"))
-        .into_any_element()
+    divider_action(
+        c,
+        "pinned-fold",
+        label,
+        Msg::command("togglePinnedFold"),
+        ink,
+    )
+    .aria_expanded(!collapsed)
+    .pr(px(ACTION_GAP))
+    .child(hover_glyph(
+        if collapsed {
+            Icon::ChevronRight
+        } else {
+            Icon::ChevronDown
+        },
+        8.,
+        (10., 10.),
+        ink.rest,
+        ink.hover,
+        "pinned-fold",
+    ))
+    .child(crate::i18n::t("Pinned"))
+    .into_any_element()
 }
 
 pub const ACTIONS_DIVIDER_LENGTH: f32 = 9.0;
@@ -233,33 +226,18 @@ fn broom_glyph(rest: Hsla, hover: Hsla, group: &'static str) -> AnyElement {
 
 fn tidy_button(c: &Chrome) -> AnyElement {
     let ink = inks(c);
-    let height = c.look.text_size.clear_divider_height();
     let id = "tidy-tabs";
-    div()
-        .id(id)
-        .a11y_button("Tidy Tabs")
-        .debug_selector(move || id.into())
-        .group(id)
-        .flex_none()
-        .h(px(height))
-        .pl(px(ACTION_GAP))
-        .flex()
-        .items_center()
-        .text_size(px(c.points(label_size())))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(ink.rest)
-        .cursor_pointer()
-        .hover(move |style| style.text_color(ink.hover))
-        .active(move |style| style.text_color(ink.pressed))
-        .tooltip(tooltip("Tidy Tabs".into(), c.p))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(
-            c.emit
-                .click(Msg::command(crate::sidebar::tidy_tabs::TIDY_COMMAND)),
-        )
-        .child(broom_glyph(ink.rest, ink.hover, id))
-        .child(crate::i18n::t("Tidy"))
-        .into_any_element()
+    divider_action(
+        c,
+        id,
+        "Tidy Tabs",
+        Msg::command(crate::sidebar::tidy_tabs::TIDY_COMMAND),
+        ink,
+    )
+    .pl(px(ACTION_GAP))
+    .child(broom_glyph(ink.rest, ink.hover, id))
+    .child(crate::i18n::t("Tidy"))
+    .into_any_element()
 }
 
 fn actions_divider(c: &Chrome) -> AnyElement {

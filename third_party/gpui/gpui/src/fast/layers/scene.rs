@@ -595,7 +595,16 @@ pub(crate) fn translate_operation(
             region.content_mask = translate_bounds(region.content_mask, delta);
             PaintOperation::VisualEffect(region)
         }
-        PaintOperation::StartGroup(alpha) => PaintOperation::StartGroup(*alpha),
+        PaintOperation::StartGroup(style) => {
+            let mut style = *style;
+            if let Some(blur) = &mut style.blur {
+                blur.bounds = translate_bounds(blur.bounds, delta);
+            }
+            if let Some(surface) = &mut style.surface {
+                surface.bounds = translate_bounds(surface.bounds, delta);
+            }
+            PaintOperation::StartGroup(style)
+        }
         PaintOperation::EndGroup => PaintOperation::EndGroup,
     }
 }
@@ -608,7 +617,7 @@ pub(crate) fn insert_effect(
     match translate_operation(operation, delta) {
         PaintOperation::LiquidGlass(region) => scene.insert_liquid_glass(region),
         PaintOperation::VisualEffect(region) => scene.insert_visual_effect(region),
-        PaintOperation::StartGroup(alpha) => scene.push_group(alpha),
+        PaintOperation::StartGroup(style) => scene.push_styled_group(style),
         PaintOperation::EndGroup => scene.pop_group(),
         _ => {}
     }
@@ -643,7 +652,7 @@ pub(crate) fn replay_effect(
             let fallback = translate_list(source.fallback_at(index));
             target.insert_visual_effect_or(region, fallback);
         }
-        PaintOperation::StartGroup(alpha) => target.push_group(alpha),
+        PaintOperation::StartGroup(style) => target.push_styled_group(style),
         PaintOperation::EndGroup => target.pop_group(),
         _ => {}
     }

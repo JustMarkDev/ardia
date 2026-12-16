@@ -1,17 +1,19 @@
 use std::sync::Arc;
 
-use ardia_state::air_traffic::{AirTrafficConfig, LinkCondition, OpenAs};
+use ardia_state::air_traffic::{AirTrafficConfig, LinkCondition, LinkSource, OpenAs};
 use ardia_state::link_routing::ConditionKind;
 use ardia_state::live::{GithubSessionStatus, LiveState};
 use ardia_state::windows::WindowKind;
 use ardia_state::{ProfileId, RuleId};
 use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowHandle};
 
-use super::calendar::{COUNTDOWN_OFF, access_line, countdown_patch, countdown_value};
+use super::calendar::{
+    CONNECT_REASON, COUNTDOWN_OFF, access_line, countdown_patch, countdown_value,
+};
 use super::connect::ready;
 use super::links::fallback_after_pick;
 use super::rules::{RuleSheet, moved, saved_config};
-use super::{Field, block_index};
+use super::{Field, LinkHookRow, block_index};
 use crate::live::{CalendarAccess, CalendarView};
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
@@ -117,7 +119,7 @@ fn the_pane_shows_the_old_sections_in_order(cx: &mut TestAppContext) {
         "account:confluence",
         "account:gdrive",
         "add-rule",
-        "rules-none",
+        "setting:automations.linkRules",
         "setting:automations.testLink",
         "test-link-field",
         "setting:automations.linkFallback",
@@ -127,6 +129,15 @@ fn the_pane_shows_the_old_sections_in_order(cx: &mut TestAppContext) {
     }
     assert!(!shows(cx, handle, "setting:automations.meetingAlert"));
     assert!(!shows(cx, handle, "setting:automations.linkFallbackGroup"));
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    let mut top = |selector| visual.debug_bounds(selector).expect(selector).top();
+    let rules = top("setting:automations.linkRules");
+    let fallback = top("setting:automations.linkFallback");
+    let test = top("setting:automations.testLink");
+    assert!(
+        rules < fallback && fallback < test,
+        "link routing reads in the order links are decided"
+    );
 }
 
 #[gpui::test]
@@ -149,8 +160,9 @@ fn add_rule_checks_the_site_and_saves_it(cx: &mut TestAppContext) {
         LinkCondition::Site("github.com".into())
     );
     assert!(config.rules[0].enabled);
-    assert!(!shows(cx, handle, "rules-none"));
     let id = config.rules[0].id.as_str().to_owned();
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    assert!(visual.update(|window, _| window.debug_bounds(&format!("rule:{id}")).is_some()));
     run(cx, handle, &format!("automations:ruleEnabled:{id}=false"));
     assert!(!air(&host).rules[0].enabled);
     run(cx, handle, &format!("automations:editRule:{id}"));
@@ -281,10 +293,30 @@ fn testing_a_link_reads_like_the_old_preview(cx: &mut TestAppContext) {
         .read_with(cx, |view, _| view.automations.test_typed.clone())
         .expect("open");
     assert_eq!(typed, "github.com/ardia");
+    handle
+        .read_with(cx, |view, _| {
+            for link in [
+                "file:///example.html",
+                "ftp://example.com",
+                "other://example.org",
+            ] {
+                assert!(
+                    super::landing::preview(
+                        &view.state,
+                        &[],
+                        link,
+                        &ardia_state::air_traffic::LinkSource::default(),
+                    )
+                    .is_none()
+                );
+            }
+        })
+        .expect("open");
     let preview = handle
         .read_with(cx, |view, _| {
-            ardia_state::link_routing::preview_link(
+            super::landing::preview(
                 &view.state,
+                &[],
                 &typed,
                 &ardia_state::air_traffic::LinkSource::default(),
             )
@@ -298,6 +330,160 @@ fn testing_a_link_reads_like_the_old_preview(cx: &mut TestAppContext) {
             .starts_with("Ardia's usual routing. Opens in ")
     );
     assert!(preview.detail.contains("(used last)"));
+}
+
+fn hook_rows(hooks: serde_json::Value, approved: &[&str]) -> Vec<LinkHookRow> {
+    use ardia_state::automation_rules::{
+        Approvals, approval_for, link_hook_rows, parse_hooks_document,
+    };
+    let parsed = parse_hooks_document(&serde_json::json!({ "hooks": hooks }));
+    assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
+    let mut approvals = Approvals::default();
+    for hook in &parsed.hooks {
+        if approved.contains(&hook.name.as_str()) {
+            approvals.approve(approval_for(hook).expect("needs approval"), 1.0);
+        }
+    }
+    link_hook_rows(&parsed.hooks, &approvals)
+}
+
+fn tested(
+    host: &MockUiHost,
+    hooks: &[LinkHookRow],
+    typed: &str,
+    from: Option<&str>,
+) -> (String, String) {
+    let source = LinkSource {
+        bundle_id: None,
+        app_name: from.map(str::to_owned),
+    };
+    let landed = super::landing::preview(&host.store().snapshot(), hooks, typed, &source)
+        .expect("a link Ardia can open");
+    (landed.title, landed.detail)
+}
+
+#[test]
+fn testing_a_link_follows_active_hooks_without_running_them() {
+    let host = MockUiHost::fresh();
+    host.open_window(WindowKind::Main, Some("https://example.com"))
+        .expect("a main window");
+    let state = host.store().snapshot();
+    let profile = state.profiles[&state.profile_order[0]].name.clone();
+    let hooks = hook_rows(
+        serde_json::json!([
+            {"name": "Waiting", "on": "link.opening", "route": {"open": "window"}},
+            {"name": "Named", "on": "link.opening", "match": "*://named.test/*", "route": {"profile": profile.to_uppercase(), "open": "window"}},
+            {"name": "Slack only", "on": "link.opening", "match": "*://slack.test/*", "from": ["slack"], "route": {"open": "littleArdia"}},
+            {"name": "Gone", "on": "link.opening", "match": "*://gone.test/*", "route": {"profile": "No such profile"}},
+            {"name": "After gone", "on": "link.opening", "match": "*://gone.test/*", "drop": true},
+            {"name": "Ads", "on": "link.opening", "match": "*://ads.test/*", "drop": true},
+            {"name": "Program", "on": "link.opening", "match": "*://ask.test/*", "run": ["/bin/cat"]}
+        ]),
+        &["Named", "Slack only", "Gone", "Program"],
+    );
+    let at = |typed: &str, from: Option<&str>| tested(&host, &hooks, typed, from);
+
+    let usual = at("other.test", None);
+    assert_eq!(usual.0, "No rule catches it");
+    assert_eq!(
+        at("named.test/a", None),
+        (
+            "Rule from hooks.json: Named".to_owned(),
+            format!("Opens in {profile} \u{b7} New window")
+        )
+    );
+    assert_eq!(at("slack.test", None), usual);
+    assert_eq!(
+        at("slack.test", Some("Slack")),
+        (
+            "Rule from hooks.json: Slack only".to_owned(),
+            format!("Opens in {profile} (used last) \u{b7} Little Ardia")
+        )
+    );
+    assert_eq!(
+        at("gone.test", None),
+        usual,
+        "a route to a missing profile ends the hooks, as it does for a real link"
+    );
+    assert_eq!(
+        at("ads.test", None).1,
+        "This rule drops the link, so nothing opens."
+    );
+    let asked = at("ask.test", None);
+    assert_eq!(asked.0, "Rule from hooks.json: Program");
+    assert!(
+        asked
+            .1
+            .starts_with("/bin/cat decides, and this test doesn't run it.")
+    );
+    assert!(asked.1.ends_with(&usual.1), "{}", asked.1);
+}
+
+#[test]
+fn testing_a_link_puts_rules_then_hooks_then_a_front_incognito_window_first() {
+    let host = MockUiHost::fresh();
+    host.open_window(WindowKind::Main, Some("https://example.com"))
+        .expect("a main window");
+    host.open_window(WindowKind::Incognito, Some("https://private.test"))
+        .expect("an Incognito window");
+    let hooks = hook_rows(
+        serde_json::json!([{"name": "Drop", "on": "link.opening", "match": "*://both.test/*", "drop": true}]),
+        &[],
+    );
+    assert_eq!(
+        tested(&host, &hooks, "other.test", None).1,
+        "Opens as a tab in the Incognito window in front."
+    );
+    assert_eq!(
+        tested(&host, &hooks, "both.test", None).0,
+        "Rule from hooks.json: Drop"
+    );
+    host.store()
+        .dispatch(ardia_state::Action::SetAirTraffic {
+            config: AirTrafficConfig {
+                rules: vec![ardia_state::air_traffic::Rule {
+                    id: RuleId::new("r1"),
+                    enabled: true,
+                    from: None,
+                    when: LinkCondition::Any,
+                    target: ardia_state::air_traffic::Target {
+                        profile_id: None,
+                        open: OpenAs::Window,
+                        group_key: None,
+                    },
+                }],
+                ..AirTrafficConfig::default()
+            },
+        })
+        .expect("the rule saves");
+    for site in ["other.test", "both.test"] {
+        assert_eq!(
+            tested(&host, &hooks, site, None).0,
+            "Rule 1: Any app \u{b7} any link"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_deleted_profile_is_named_in_its_picker(cx: &mut TestAppContext) {
+    let (_, handle) = settings(cx);
+    let choices = handle
+        .read_with(cx, |view, _| {
+            super::rules::profile_choices(
+                view,
+                Some(&ProfileId::from("gone".to_owned())),
+                "fallback",
+                "Profile you used last",
+                true,
+            )
+        })
+        .expect("open");
+    let chosen: Vec<(String, bool)> = choices
+        .iter()
+        .filter(|choice| choice.checked)
+        .map(|choice| (choice.label.to_string(), choice.enabled))
+        .collect();
+    assert_eq!(chosen, vec![("A deleted profile".to_owned(), false)]);
 }
 
 #[gpui::test]
@@ -378,6 +564,8 @@ fn github_session_off_opens_token_sheet_and_failed_check_retries(cx: &mut TestAp
 fn search_anchors_land_on_their_blocks() {
     assert_eq!(block_index("automations.calendarAccess"), Some(1));
     assert_eq!(block_index("automations.gdrive"), Some(6));
+    assert_eq!(block_index("automations.linkFallback"), Some(9));
+    assert_eq!(block_index("automations.testLink"), Some(10));
     assert_eq!(block_index("automations.appLinks"), Some(11));
     assert_eq!(block_index("automations.unknown"), None);
 }
@@ -432,7 +620,7 @@ fn rules_save_move_and_refuse_like_the_old_sheet() {
 #[test]
 fn calendar_rows_read_like_the_old_section() {
     let mut view = CalendarView::default();
-    assert_eq!(access_line(&view), "Not connected");
+    assert_eq!(access_line(&view), CONNECT_REASON);
     view.access = CalendarAccess::Denied;
     assert!(access_line(&view).starts_with("Ardia isn't allowed"));
     view.access = CalendarAccess::FullAccess;
@@ -546,7 +734,7 @@ fn group_choices_localize_fallbacks_and_keep_explicit_names_verbatim() {
         );
 
     let choices = crate::i18n::with_locale(crate::i18n::Locale::SimplifiedChinese, || {
-        super::rules::group_choices_in(&state, &profile, None, "ruleGroup")
+        super::rules::group_choices(&state, &profile, None, "ruleGroup")
     });
     let labels: Vec<(String, bool)> = choices
         .into_iter()

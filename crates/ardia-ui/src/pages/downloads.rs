@@ -21,23 +21,22 @@ use super::links::{OpenMode, open_url};
 use super::shell::{PAGE_WIDTH, empty_state, page_frame_with, page_header};
 use crate::host::{HostCommand, NativeMenuItem, UiHost};
 use crate::look::Palette;
-
 use crate::primitives::controls::{
-    ButtonKind, IconButton, MenuRow, PushButton, popover, progress_bar, separator,
+    ButtonKind, IconButton, MenuRow, PushButton, popover, progress_bar, search_box, separator,
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::primitives::virtual_list::{self, VirtualItem, virtual_list};
 use crate::window::chrome::Chrome;
 
-pub const CARD_GAP: f32 = 16.0;
-pub const CARD_PAD: f32 = 16.0;
+pub const CARD_GAP: f32 = ardia_theme::tokens::space::XL;
+pub const CARD_PAD: f32 = ardia_theme::tokens::space::XL;
 pub const CARD_ICON: f32 = 36.0;
-pub const CARD_TEXT_GAP: f32 = 4.0;
+pub const CARD_TEXT_GAP: f32 = ardia_theme::tokens::space::XS;
 pub const PROGRESS_HEIGHT: f32 = 3.0;
 pub const PROGRESS_TOP: f32 = 3.0;
 pub const PROGRESS_MIN: f64 = 0.03;
-pub const LIST_GAP: f32 = 8.0;
+pub const LIST_GAP: f32 = ardia_theme::tokens::space::M;
 pub const LIST_END_PAD: f32 = 40.0;
 pub const MENU_WIDTH: f32 = 220.0;
 pub const FILE_ICON_GLYPH_SHARE: f32 = 0.62;
@@ -564,7 +563,7 @@ impl RenderOnce for DownloadsPage {
                 filtered.clearable,
             )
         });
-        let clear_all = clearable.then(|| {
+        let action = clearable.then(|| {
             let clear = ctx.clone();
             let all = Rc::clone(&self.downloads.items);
             div()
@@ -580,7 +579,7 @@ impl RenderOnce for DownloadsPage {
                 )
                 .into_any_element()
         });
-        let header = page_header("Downloads", Some(search.into_any_element()), clear_all, &p);
+        let header = page_header("Downloads", Some(search_box(&p, None, search)), action, &p);
         let body = if indices.is_empty() {
             empty_state(
                 Icon::ArrowDownCircle,
@@ -607,7 +606,7 @@ impl RenderOnce for DownloadsPage {
                 .child(
                     div()
                         .w_full()
-                        .pt(px(8.))
+                        .pt(px(ardia_theme::tokens::space::M))
                         .pb(px(LIST_END_PAD))
                         .flex()
                         .flex_col()
@@ -815,14 +814,10 @@ fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
                         .child(SharedString::from(name)),
                 )
                 .child(
-                    div()
-                        .id(SharedString::from(format!("download-source:{id}")))
-                        .truncate()
-                        .cursor_pointer()
-                        .text_size(px(crate::primitives::tokens::type_size::small()))
-                        .line_height(px(crate::primitives::tokens::line_height::small()))
-                        .text_color(p.text_tertiary)
-                        .on_click(move |_, _, _| {
+                    PushButton::link(
+                        SharedString::from(format!("download-source:{id}")),
+                        SharedString::from(host_label(&download.url)),
+                        move |_, _, _| {
                             open_url(
                                 &opened.host,
                                 &opened.window,
@@ -830,8 +825,12 @@ fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
                                 &source,
                                 OpenMode::Foreground,
                             )
-                        })
-                        .child(SharedString::from(host_label(&download.url))),
+                        },
+                    )
+                    .truncate()
+                    .text_size(px(crate::primitives::tokens::type_size::small()))
+                    .line_height(px(crate::primitives::tokens::line_height::small()))
+                    .text_color(p.text_tertiary),
                 )
                 .when(downloading && !blocked, |this| {
                     this.child(div().mt(px(PROGRESS_TOP)).h(px(PROGRESS_HEIGHT)).child(

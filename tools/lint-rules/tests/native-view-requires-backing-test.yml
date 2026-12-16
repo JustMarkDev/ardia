@@ -1,0 +1,6 @@
+id: native-view-requires-backing
+valid:
+  - "fn attach(natives: &mut NativeViews) { natives.attach(&tab, false, handle, bg, window, cx); }"
+invalid:
+  - "fn mount(raw: NonNull<c_void>, window: &mut Window, cx: &mut App) { let _ = unsafe { NativeView::new(raw, window, cx) }; }"
+  - "fn mount(raw: NonNull<c_void>, window: &mut Window, cx: &mut App) { let _ = unsafe { gpui::NativeView::new(raw, window, cx) }; }"

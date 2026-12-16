@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { rebuildLoop } from "./ui-preview.mjs";
 
@@ -77,4 +78,14 @@ test("an edit during shutdown that fails to build leaves the completed replaceme
   assert.equal(builds.length, 0);
   assert.equal(visible, "replacement");
   await loop.close();
+});
+
+test("help lists browser surfaces and gallery capture arguments without building", () => {
+  const help = execFileSync(process.execPath, ["scripts/ui-preview.mjs", "--help"], {
+    cwd: new URL("../", import.meta.url),
+    encoding: "utf8",
+  });
+  for (const mode of ["switcher", "report [sheet]", "live [alert]", "dialog", "menu", "history", "find", "components buttons --scroll 1200"]) {
+    assert.ok(help.includes(mode), mode);
+  }
 });

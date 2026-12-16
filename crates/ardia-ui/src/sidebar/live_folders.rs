@@ -1,3 +1,4 @@
+use crate::primitives::controls::TabControl;
 pub mod glyphs;
 pub mod rows;
 
@@ -25,6 +26,7 @@ use crate::primitives::fade_label::fade_label;
 use crate::primitives::favicon::{favicon_of, render_favicon};
 use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::hsla;
+use crate::primitives::tokens::space;
 use crate::scale::px;
 use crate::sidebar::group_list::motion::group_ui;
 use crate::sidebar::group_list::{
@@ -45,14 +47,14 @@ use rows::{
     status_text, strays, updating,
 };
 
-pub const PAD: f32 = 2.0;
+pub const PAD: f32 = ardia_theme::tokens::space::XXS;
 pub const BOX_PAD: f32 = PAD + sidebar::GROUP_BORDER;
 pub const SECTION_HEIGHT: f32 = 22.0;
 pub const NOTE_HEIGHT: f32 = 28.0;
 pub const MORE_HEIGHT: f32 = 26.0;
 pub const STACK_HEIGHT: f32 = 26.0;
 pub const STACK_LIFT: f32 = 1.5;
-pub const TEXT_GAP: f32 = 5.0;
+pub const TEXT_GAP: f32 = ardia_theme::tokens::space::S;
 pub const COMPLETED_HEIGHT: f32 = 24.0;
 pub const STACK_INDENT: f32 = 10.0;
 pub const UNREAD_DOT_LEFT: f32 = 2.0;
@@ -61,7 +63,6 @@ pub const SPINNER_PERIOD_MS: u64 = 900;
 pub const LIVE_FOLD_MS: u64 = 400;
 pub const ICON_POP_MS: u64 = 250;
 pub const CAPTION_LINE: f32 = 14.0;
-pub const CARD_PAD: f32 = 12.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum LiveCommand {
@@ -296,6 +297,17 @@ fn send(
     move |_, window, cx| sink(command.clone(), window, cx)
 }
 
+fn header_action(
+    sink: &LiveSink,
+    command: LiveCommand,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+    let dispatch = send(sink, command);
+    move |event, window, cx| {
+        cx.stop_propagation();
+        dispatch(event, window, cx);
+    }
+}
+
 fn item_icon(x: &Ctx, item: &Item, completion: Option<Completion>) -> AnyElement {
     if let Some(state) = completion {
         let (data, color) = completion_glyph(state, &x.colors);
@@ -340,7 +352,7 @@ fn trailing(x: &Ctx, item: &Item, completion: Option<Completion>) -> Option<AnyE
         let (_, color) = completion_glyph(state, &x.colors);
         return Some(
             div()
-                .mr(px(4.))
+                .mr(px(space::XS))
                 .text_size(px(x.c.points(11.)))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color)
@@ -455,13 +467,13 @@ fn live_item_row(x: &Ctx, item: &Item, in_stack: bool) -> AnyElement {
         let reset = c.emit.click(Msg::Store(Action::ReturnToPinnedUrl {
             tab: tab.unwrap_or_else(|| TabId::new("")),
         }));
-        div()
-            .id(SharedString::from(format!("live-reset:{}", item.id)))
-            .a11y_button("Back to Pinned URL")
+        let reset_button = TabControl::icon(
+            SharedString::from(format!("live-reset:{}", item.id)),
+            "Back to Pinned URL",
+            16.,
+        );
+        reset_button
             .group("live-reset")
-            .relative()
-            .flex_none()
-            .size(px(16.))
             .on_click(move |e, w, cx| {
                 cx.stop_propagation();
                 reset(e, w, cx);
@@ -520,32 +532,20 @@ fn live_item_row(x: &Ctx, item: &Item, in_stack: bool) -> AnyElement {
     let key = GroupId::new(hover_key.clone());
     let key_for_hover = key.clone();
     let reserve = stacked.is_some() || slot_rest.is_some();
-    let row = div()
-        .id(row_id("live-row", &hover_key))
-        .debug_selector(|| "live-item-row".into())
-        .relative()
-        .flex_none()
-        .h(px(sidebar::row_height()))
-        .pl(px(sidebar::ROW_CONTENT_LEFT + indent))
-        .pr(px(sidebar::ROW_TRAILING))
-        .rounded(px(row_look::chrome_radius()))
-        .flex()
-        .items_center()
-        .gap(px(sidebar::DIA_ROW_TITLE_GAP))
-        .when_some(fill.rest, |this, f| this.bg(f))
-        .when_some(fill.border, |this, hairline| {
-            this.child(crate::sidebar::tab_row::row_hairline(hairline))
-        })
-        .when(fill.glow, |this| {
-            this.child(crate::primitives::outer_glow::outer_glow(
-                px(row_look::chrome_radius()),
-                row_look::selected_glow(c),
-            ))
-        })
-        .when(completion.is_none(), |this| {
-            this.when_some(fill.hover, |this, f| this.hover(move |s| s.bg(f)))
-                .when_some(fill.pressed, |this, f| this.active(move |s| s.bg(f)))
-        })
+    let item_row = crate::sidebar::tab_row::paint_row(
+        crate::sidebar::tab_row::row_frame(row_id("live-row", &hover_key), indent)
+            .debug_selector(|| "live-item-row".into())
+            .gap(px(sidebar::DIA_ROW_TITLE_GAP)),
+        fill,
+        if fill.glow {
+            row_look::selected_glow(c)
+        } else {
+            Vec::new()
+        },
+        completion.is_none(),
+        None,
+    );
+    let row = item_row
         .on_click(open)
         .on_mouse_down(MouseButton::Right, menu)
         .when(unread, |this| {
@@ -576,7 +576,7 @@ fn live_item_row(x: &Ctx, item: &Item, in_stack: bool) -> AnyElement {
         )
         .when_some(stacked, |this, stack| {
             this.child(
-                div().ml(px(4.)).child(
+                div().ml(px(space::XS)).child(
                     badge(stack.position.to_string(), c.p)
                         .tone(crate::primitives::controls::BadgeTone::Chip),
                 ),
@@ -627,17 +627,18 @@ fn live_item_row(x: &Ctx, item: &Item, in_stack: bool) -> AnyElement {
             let window_id = c.window.id.clone();
             crate::sidebar::hover_card::attach_card(row, c, &card_key, width, hover, move || {
                 crate::primitives::controls::hover_card(width, &p)
-                    .p(px(CARD_PAD))
-                    .child(crate::live::card::live_item_card(
-                        &crate::live::card::CardContext {
-                            host: host.as_ref(),
-                            p: &p,
-                            emit: &emit,
-                            window: &window_id,
-                            now: now_millis(),
-                        },
-                        &folder,
-                        &stored,
+                    .child(div().p(px(ardia_theme::tokens::space::L)).child(
+                        crate::live::card::live_item_card(
+                            &crate::live::card::CardContext {
+                                host: host.as_ref(),
+                                p: &p,
+                                emit: &emit,
+                                window: &window_id,
+                                now: now_millis(),
+                            },
+                            &folder,
+                            &stored,
+                        ),
                     ))
                     .into_any_element()
             })
@@ -653,7 +654,7 @@ fn section_title(c: &Chrome, title: &str) -> AnyElement {
         .h(px(SECTION_HEIGHT))
         .px(px(sidebar::ROW_CONTENT_LEFT))
         .pt(px(SECTION_HEIGHT - 2. - CAPTION_LINE))
-        .pb(px(2.))
+        .pb(px(space::XXS))
         .text_size(px(c.points(11.)))
         .line_height(px(CAPTION_LINE))
         .font_weight(FontWeight::SEMIBOLD)
@@ -665,14 +666,9 @@ fn section_title(c: &Chrome, title: &str) -> AnyElement {
 
 fn list_row(c: &Chrome, id: String, height: f32, clickable: bool) -> gpui::Stateful<gpui::Div> {
     let p = *c.p;
-    div()
-        .id(SharedString::from(id))
+    TabControl::frame(SharedString::from(id), height, row_look::chrome_radius())
         .flex_none()
-        .h(px(height))
         .pl(px(sidebar::ROW_CONTENT_LEFT))
-        .rounded(px(8.))
-        .flex()
-        .items_center()
         .when(clickable, |this| this.hover(move |s| s.bg(p.row_hover)))
 }
 
@@ -692,7 +688,7 @@ fn note_row(x: &Ctx, note: &Note) -> AnyElement {
         press.is_some(),
     )
     .pr(px(sidebar::ROW_TRAILING))
-    .gap(px(6.))
+    .gap(px(space::S))
     .when_some(press, |this, press| this.on_click(send(x.sink, press)))
     .map(|this| match note {
         Note::Loading => this.child(
@@ -805,7 +801,7 @@ fn stack_block(x: &Ctx, id: &str, repo: &str, items: &[Item]) -> (AnyElement, f3
         "Collapse pull request stack"
     })
     .aria_expanded(!collapsed)
-    .pr(px(8.))
+    .pr(px(space::M))
     .on_click(send(
         x.sink,
         LiveCommand::ToggleStack {
@@ -842,7 +838,7 @@ fn stack_block(x: &Ctx, id: &str, repo: &str, items: &[Item]) -> (AnyElement, f3
             .truncate()
             .child(format!("{short} stack")),
     )
-    .child(div().mr(px(4.)).child(HoverSwap {
+    .child(div().mr(px(space::XS)).child(HoverSwap {
         key: key.clone(),
         rest: Some(badge(items.len().to_string(), c.p).into_any_element()),
         over: hide,
@@ -935,24 +931,23 @@ fn header(x: &Ctx) -> AnyElement {
     let key = GroupId::new(format!("live-header:{}", folder.id));
     let error = status.and_then(|s| s.error);
     let slot: AnyElement = if busy {
-        div()
-            .id(SharedString::from(format!("live-spinner:{}", folder.id)))
-            .flex_none()
-            .size(px(SLOT))
-            .flex()
-            .items_center()
-            .justify_center()
-            .tooltip(crate::primitives::controls::tooltip(tip.into(), c.p))
-            .on_click(send(x.sink, refresh))
-            .child(refresh_arrow_spinner(p.text_secondary))
-            .into_any_element()
+        TabControl::icon(
+            SharedString::from(format!("live-spinner:{}", folder.id)),
+            "Refresh folder",
+            SLOT,
+        )
+        .debug_selector(|| "live-folder-spinner".into())
+        .tooltip(crate::primitives::controls::tooltip(tip.into(), c.p))
+        .on_click(header_action(x.sink, refresh))
+        .child(refresh_arrow_spinner(p.text_secondary))
+        .into_any_element()
     } else {
         let rest = (collapsed || error.is_some()).then(|| {
             div()
                 .flex()
                 .items_center()
-                .mr(px(2.))
-                .gap(px(4.))
+                .mr(px(space::XXS))
+                .gap(px(space::XS))
                 .when(collapsed && !x.data.unread.is_empty(), |this| {
                     this.child(dot(7., p.accent))
                 })
@@ -961,23 +956,25 @@ fn header(x: &Ctx) -> AnyElement {
                 })
                 .when_some(error, |this, (kind, source)| {
                     this.child(
-                        div()
-                            .id(SharedString::from(format!("live-warning:{}", folder.id)))
-                            .a11y_button(rows::error_text(kind, source))
-                            .aria_description("Resolves the warning")
-                            .on_click(send(
-                                x.sink,
-                                LiveCommand::FixError {
-                                    folder: folder.id.clone(),
-                                },
-                            ))
-                            .child(glyph(
-                                sf("exclamationmark.triangle.fill", Icon::WarningFill),
-                                10.,
-                                18.,
-                                x.colors.pending,
-                                SymbolWeight::Regular,
-                            )),
+                        TabControl::icon(
+                            SharedString::from(format!("live-warning:{}", folder.id)),
+                            rows::error_text(kind, source),
+                            18.,
+                        )
+                        .aria_description("Resolves the warning")
+                        .on_click(header_action(
+                            x.sink,
+                            LiveCommand::FixError {
+                                folder: folder.id.clone(),
+                            },
+                        ))
+                        .child(glyph(
+                            sf("exclamationmark.triangle.fill", Icon::WarningFill),
+                            10.,
+                            18.,
+                            x.colors.pending,
+                            SymbolWeight::Regular,
+                        )),
                     )
                 })
                 .into_any_element()
@@ -988,13 +985,7 @@ fn header(x: &Ctx) -> AnyElement {
             .color(p.icon)
             .fills(p.toolbar_hover, p.toolbar_pressed)
             .tooltip(tip, c.p)
-            .on_click({
-                let sink = Rc::clone(x.sink);
-                move |_, w, cx| {
-                    cx.stop_propagation();
-                    sink(refresh.clone(), w, cx);
-                }
-            })
+            .on_click(header_action(x.sink, refresh))
             .into_any_element();
         HoverSwap {
             key: key.clone(),
@@ -1018,17 +1009,19 @@ fn header(x: &Ctx) -> AnyElement {
             );
         }
     };
-    div()
-        .id(row_id("live-header", &folder.id))
+    let header = TabControl::action(
+        row_id("live-header", &folder.id),
+        folder.name.clone(),
+        sidebar::row_height(),
+        GROUP_INNER_RADIUS,
+    );
+    header
+        .aria_expanded(!collapsed)
         .debug_selector(|| "live-folder-header".into())
         .relative()
         .flex_none()
-        .h(px(sidebar::row_height()))
         .pl(px(sidebar::ROW_CONTENT_LEFT))
         .pr(px(sidebar::ROW_TRAILING))
-        .rounded(px(GROUP_INNER_RADIUS))
-        .flex()
-        .items_center()
         .on_hover({
             let redraw = crate::window::panes::redraw_part();
             crate::sidebar::scroll_hold::held_hover(
@@ -1385,6 +1378,36 @@ mod ui_tests {
         assert_eq!(
             completion_glyph(Completion::Closed, &colors).0.symbol,
             "xmark.circle.fill"
+        );
+    }
+
+    #[gpui::test]
+    fn refreshing_a_busy_folder_does_not_toggle_its_header(cx: &mut TestAppContext) {
+        use crate::mock::HostCall;
+        use ardia_state::live::LiveCommand as Command;
+        let mut f = folder(FolderKind::PullRequests);
+        f.after = Some(None);
+        let data = FolderData {
+            status: Some(Status {
+                state: FetchState::Updating,
+                last_fetch: Some(0),
+                error: None,
+            }),
+            ..Default::default()
+        };
+        let browser = Browser::open_with(cx, |host| host.set_live_folder(f, data));
+        browser.redraw(cx);
+        browser.host.take_calls();
+        browser.click(cx, "live-folder-spinner");
+        let calls = browser.host.calls();
+        assert!(calls.contains(&HostCall::Live(Command::Refresh {
+            folder: "lf".into(),
+            manual: true
+        })));
+        assert!(
+            !calls
+                .iter()
+                .any(|call| matches!(call, HostCall::Live(Command::SetCollapsed { .. })))
         );
     }
 

@@ -58,7 +58,9 @@ pub fn fallback_icon(name: &str) -> Option<Icon> {
             .copied()
             .find(|icon| icon.key().strip_prefix("ardia-icon:") == Some(key))
     };
-    wanted(name).or_else(|| name.strip_suffix(".fill").and_then(wanted))
+    wanted(name)
+        .or_else(|| name.strip_suffix(".fill").and_then(wanted))
+        .or_else(|| name.strip_suffix(".lefthalf.filled").and_then(wanted))
 }
 
 pub fn symbol(
@@ -139,6 +141,7 @@ mod tests {
         assert_eq!(fallback_icon("eye.fill"), Some(Icon::Eye));
         assert_eq!(fallback_icon("sparkles"), Some(Icon::Sparkles));
         assert_eq!(fallback_icon("house.fill"), Some(Icon::HouseFill));
+        assert_eq!(fallback_icon("shield.lefthalf.filled"), Some(Icon::Shield));
         assert_eq!(fallback_icon("no.such.symbol"), None);
     }
 

@@ -17,6 +17,7 @@ use crate::msg::Msg;
 use crate::primitives::fade_label::fade_label;
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput, focus_input};
+use crate::primitives::tokens::space;
 use crate::primitives::virtual_list::{self, Align, VirtualItem, virtual_list};
 use crate::window::browser_window::BrowserWindowView;
 use crate::window::chrome::Chrome;
@@ -27,20 +28,20 @@ pub const EDGE: f32 = 12.0;
 pub const ROW: f32 = 36.0;
 pub const MAX_ROWS: f32 = 10.0;
 pub const FIELD_ROW: f32 = 50.0;
-pub const FIELD_PAD: f32 = 16.0;
-pub const SECTION_PAD: f32 = 6.0;
-pub const LABEL_INSET: f32 = 10.0;
-pub const LABEL_PAD: f32 = 4.0;
-pub const URL_GAP: f32 = 4.0;
+pub const FIELD_PAD: f32 = ardia_theme::tokens::space::XL;
+pub const SECTION_PAD: f32 = ardia_theme::tokens::space::S;
+pub const LABEL_INSET: f32 = ardia_theme::tokens::space::ML;
+pub const LABEL_PAD: f32 = ardia_theme::tokens::space::XS;
+pub const URL_GAP: f32 = ardia_theme::tokens::space::XS;
 pub const TITLE_LEAD: f32 = 2.0;
 pub const CLOSED_SHOWN: usize = 8;
-pub const PANEL_RADIUS: f32 = 16.0;
-pub const ROW_RADIUS: f32 = 8.0;
-pub const ROW_PAD: f32 = 8.0;
+pub const PANEL_RADIUS: f32 = ardia_theme::tokens::radius::PANEL;
+pub const ROW_RADIUS: f32 = ardia_theme::tokens::radius::CONTROL;
+pub const ROW_PAD: f32 = ardia_theme::tokens::space::M;
 pub fn title_size() -> f32 {
     crate::primitives::tokens::type_size::title()
 }
-pub const NO_MATCH_PAD: f32 = 16.0;
+pub const NO_MATCH_PAD: f32 = ardia_theme::tokens::space::XL;
 const VIEWPORT_HEIGHT: f32 = ROW * MAX_ROWS + 60.0;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -839,76 +840,75 @@ fn result_row(c: &Chrome, row: &Row, index: usize, selected: bool) -> AnyElement
     let emit = c.emit.clone();
     let click_key = key.clone();
     let url = (!row.url.is_empty()).then(|| format!("— {}", display_url(&row.url)));
-    div()
-        .id(SharedString::from(format!("search-row:{index}")))
-        .debug_selector(move || format!("search-row:{index}"))
-        .flex_none()
-        .h(px(ROW))
-        .px(px(ROW_PAD))
-        .rounded(px(ROW_RADIUS))
-        .flex()
-        .items_center()
-        .gap(px(ROW_PAD))
-        .when(selected, |this| this.bg(p.row_selected))
-        .when(!selected, |this| this.hover(move |s| s.bg(p.row_hover)))
-        .on_hover(select(key, index))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(move |_, window, cx| {
+    crate::primitives::list::ListRow::surface(
+        SharedString::from(format!("search-row:{index}")),
+        row.title.clone(),
+        ROW_RADIUS,
+        move |_, window, cx| {
             close(&click_key);
             emit.send(msg.clone(), window, cx);
             window.refresh();
-        })
-        .child(row_icon(c, row))
-        .child(
-            div()
-                .ml(px(TITLE_LEAD))
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .child(
+        },
+    )
+    .debug_selector(move || format!("search-row:{index}"))
+    .h(px(ROW))
+    .px(px(ROW_PAD))
+    .gap(px(ROW_PAD))
+    .when(selected, |this| this.bg(p.row_selected))
+    .when(!selected, |this| this.hover(move |s| s.bg(p.row_hover)))
+    .on_hover(select(key, index))
+    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    .child(row_icon(c, row))
+    .child(
+        div()
+            .ml(px(TITLE_LEAD))
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .flex_grow(3.0)
+                    .flex_basis(px(0.0))
+                    .min_w_0()
+                    .h(px(19.0))
+                    .flex()
+                    .child(fade_label(row.title.clone(), p.text, title_size())),
+            )
+            .when_some(url, |this, url| {
+                this.child(
                     div()
-                        .flex_grow(3.0)
+                        .flex_grow(2.0)
                         .flex_basis(px(0.0))
                         .min_w_0()
+                        .ml(px(URL_GAP))
                         .h(px(19.0))
                         .flex()
-                        .child(fade_label(row.title.clone(), p.text, title_size())),
+                        .child(fade_label(url, p.text_secondary, title_size())),
                 )
-                .when_some(url, |this, url| {
-                    this.child(
-                        div()
-                            .flex_grow(2.0)
-                            .flex_basis(px(0.0))
-                            .min_w_0()
-                            .ml(px(URL_GAP))
-                            .h(px(19.0))
-                            .flex()
-                            .child(fade_label(url, p.text_secondary, title_size())),
-                    )
-                }),
+            }),
+    )
+    .when_some(row.detail(), |this, detail| {
+        this.child(
+            div()
+                .flex_none()
+                .text_size(px(crate::primitives::tokens::type_size::small()))
+                .text_color(p.text_tertiary)
+                .child(SharedString::from(detail)),
         )
-        .when_some(row.detail(), |this, detail| {
-            this.child(
-                div()
-                    .flex_none()
-                    .text_size(px(crate::primitives::tokens::type_size::small()))
-                    .text_color(p.text_tertiary)
-                    .child(SharedString::from(detail)),
-            )
-        })
-        .when(matches!(row.kind, RowKind::Closed { .. }), |this| {
-            this.child(
-                div()
-                    .flex_none()
-                    .size(px(16.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon(Icon::History, 12.0, p.text_tertiary)),
-            )
-        })
-        .into_any_element()
+    })
+    .when(matches!(row.kind, RowKind::Closed { .. }), |this| {
+        this.child(
+            div()
+                .flex_none()
+                .size(px(16.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(Icon::History, 12.0, p.text_tertiary)),
+        )
+    })
+    .into_any_element()
 }
 
 pub fn panel(c: &Chrome) -> Option<AnyElement> {
@@ -989,7 +989,7 @@ pub fn panel(c: &Chrome) -> Option<AnyElement> {
                 window.refresh();
             })
             .child(
-                crate::primitives::controls::glass_panel("search-tabs", p.glass, PANEL_RADIUS, c.p)
+                c.p.command_panel("search-tabs", PANEL_RADIUS)
                     .debug_selector(|| "search-tabs".into())
                     .absolute()
                     .top(px(TOP))
@@ -1003,7 +1003,7 @@ pub fn panel(c: &Chrome) -> Option<AnyElement> {
                             .px(px(FIELD_PAD))
                             .flex()
                             .items_center()
-                            .gap(px(6.0))
+                            .gap(px(space::S))
                             .child(
                                 div()
                                     .flex_none()

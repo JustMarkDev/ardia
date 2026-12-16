@@ -8,10 +8,10 @@ use ardia_theme::layout::{PageFrame, lights, sidebar, tab_strip, toolbar};
 pub use ardia_theme::layout::DEFAULT_WINDOW_CORNER_RADIUS as WINDOW_CORNER_RADIUS;
 
 pub const ARC_FIELD_ROW: f32 = 34.0;
-pub const ARC_FIELD_GAP: f32 = 6.0;
+pub const ARC_FIELD_GAP: f32 = ardia_theme::tokens::space::S;
 pub const PEEK_OVERRUN: f32 = 12.0;
 pub const RESIZE_HANDLE: f32 = 8.0;
-pub const STRIP_PEEK_PAD: f32 = 8.0;
+pub const STRIP_PEEK_PAD: f32 = ardia_theme::tokens::space::M;
 pub const STRIP_PEEK_HEIGHT: f32 = tab_strip::ITEM_HEIGHT + STRIP_PEEK_PAD * 2.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

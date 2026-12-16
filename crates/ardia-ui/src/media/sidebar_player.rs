@@ -7,7 +7,7 @@ use ardia_state::{ProfileId, TabId};
 use ardia_theme::motion::CubicBezier;
 use ardia_theme::tokens::{radius, space};
 use gpui::{
-    AnyElement, App, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, ObjectFit,
+    AnyElement, App, FontWeight, InteractiveElement, IntoElement, MouseButton, ObjectFit,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, div, img,
     prelude::*,
 };
@@ -26,7 +26,7 @@ use crate::media::volume::{
 };
 use crate::msg::Msg;
 use crate::primitives::a11y::Accessible;
-use crate::primitives::controls::tooltip;
+use crate::primitives::controls::{MediaButton, tooltip};
 use crate::primitives::favicon::render_favicon;
 use crate::primitives::{hover_fill::pressed_scale, tokens::press_scale};
 use crate::scale::px;
@@ -44,7 +44,7 @@ const LIVE_DOT: f32 = 6.0;
 const BUTTON: f32 = 24.0;
 
 pub fn close_corner_inset() -> f32 {
-    (radius::panel() - radius::control()).max(TRAILING_INSET)
+    (radius::card() - radius::badge()).max(TRAILING_INSET)
 }
 const TITLE_HEIGHT: f32 = 16.0;
 const ARTIST_HEIGHT: f32 = 14.0;
@@ -629,23 +629,6 @@ pub fn player_height(c: &Chrome, profile: &ProfileId, docked: bool) -> f32 {
     }
 }
 
-fn group_fill(dark: bool, emphasized: bool) -> Hsla {
-    match (dark, emphasized) {
-        (true, false) => Hsla::white().opacity(0.1),
-        (true, true) => Hsla::white().opacity(0.12),
-        (false, false) => Hsla::black().opacity(0.05),
-        (false, true) => Hsla::black().opacity(0.07),
-    }
-}
-
-fn group_stroke(dark: bool) -> Hsla {
-    if dark {
-        Hsla::white().opacity(0.1)
-    } else {
-        Hsla::black().opacity(0.1)
-    }
-}
-
 fn surface(c: &Chrome, corner: f32, lit: bool) -> AnyElement {
     use crate::primitives::glass::{GlassState, control_glass};
     if c.look.glass {
@@ -664,9 +647,9 @@ fn surface(c: &Chrome, corner: f32, lit: bool) -> AnyElement {
             .absolute()
             .inset_0()
             .rounded(px(corner))
-            .bg(group_fill(c.p.dark, lit))
+            .bg(if lit { c.p.control_hover } else { c.p.control })
             .border(px(0.5))
-            .border_color(group_stroke(c.p.dark))
+            .border_color(c.p.control_border)
             .into_any_element()
     }
 }
@@ -874,8 +857,8 @@ fn stack_row(
         .relative()
         .size_full()
         .group(group.clone())
-        .child(surface(c, radius::panel(), false))
-        .child(press_overlay(c, group.clone(), radius::panel()))
+        .child(surface(c, radius::card(), false))
+        .child(press_overlay(c, group.clone(), radius::card()))
         .child(
             div()
                 .absolute()
@@ -894,7 +877,7 @@ fn stack_row(
                             this.cursor_pointer()
                                 .group_active(group, |s| s.scale(press_scale::CONTROL))
                         })
-                        .child(art_tile(c, tab, session, STACK_ART, radius::control())),
+                        .child(art_tile(c, tab, session, STACK_ART, radius::badge())),
                 )
                 .child(
                     div()
@@ -943,7 +926,7 @@ fn stack_row(
         id,
         element,
         enabled,
-        radius::panel(),
+        radius::card(),
         Some((motion_key.to_owned(), index)),
     )
 }
@@ -960,40 +943,18 @@ fn icon_button(
     holds: Option<(String, usize)>,
     run: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let (hover, pressed) = (c.p.toolbar_hover, c.p.toolbar_pressed);
-    let selector = id.clone();
-    let optical_x = if name == "play.fill" { 1.0 } else { 0.0 };
-    let id = gpui::ElementId::from(SharedString::from(id));
-    let element = div()
-        .id(id.clone())
-        .a11y_button(tip)
-        .aria_disabled(!enabled)
-        .debug_selector(move || selector)
-        .flex_none()
-        .size(px(side))
-        .rounded(px(radius::control()))
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(enabled, |this| {
-            this.hover(move |s| s.bg(hover))
-                .active(move |s| s.bg(pressed))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    run(window, cx);
-                })
-                .tooltip(tooltip(tip.into(), c.p))
-        })
-        .child(div().relative().left(px(optical_x)).child(symbol(
-            c.host.as_ref(),
-            name,
-            glyph,
-            side,
-            SymbolWeight::Regular,
-            c.p.icon,
-        )));
-    keyboard_switch(c, id, element, enabled, radius::control(), holds)
+    let element_id = gpui::ElementId::from(SharedString::from(id.clone()));
+    let element = MediaButton {
+        id,
+        name,
+        side,
+        glyph,
+        tip,
+        enabled,
+        glyph_selector: None,
+    }
+    .render(c.host.as_ref(), c.p, run);
+    keyboard_switch(c, element_id, element, enabled, radius::badge(), holds)
 }
 
 fn act(c: &Chrome, tab: &TabId, action: MediaAction) -> impl Fn(&mut Window, &mut App) + 'static {
@@ -1231,10 +1192,13 @@ fn row(
     let art = artwork(c, tab, session);
     let has_artist = !artist.is_empty();
     let id = gpui::ElementId::from(SharedString::from(format!("{key}:row")));
-    let element = div()
-        .id(id.clone())
+    let opener = crate::primitives::controls::PushButton::surface(
+        id.clone(),
+        "Back to Tab",
+        c.emit.click(Msg::SwitchToTab(tab.id.clone())),
+    );
+    let element = opener
         .debug_selector(|| "sidebar-player-row".into())
-        .a11y_button("Back to Tab")
         .aria_description(title.clone())
         .flex_1()
         .min_w_0()
@@ -1245,14 +1209,13 @@ fn row(
         .mr(px(TRAILING_INSET))
         .cursor_pointer()
         .group(SharedString::from(format!("{key}:row-press")))
-        .on_click(c.emit.click(Msg::SwitchToTab(tab.id.clone())))
         .child(
             div()
                 .id(gpui::SharedString::from(format!("{key}:art")))
                 .debug_selector(|| "sidebar-player-art".into())
                 .flex_none()
                 .size(px(ART))
-                .rounded(px(radius::control()))
+                .rounded(px(radius::badge()))
                 .overflow_hidden()
                 .bg(tokens.art_placeholder)
                 .flex()
@@ -1266,7 +1229,7 @@ fn row(
                     Some(image) => this.child(
                         img(image)
                             .size(px(ART))
-                            .rounded(px(radius::control()))
+                            .rounded(px(radius::badge()))
                             .object_fit(ObjectFit::Cover),
                     ),
                     None => this.child(render_favicon(&c.favicon(tab), 16.0, c.p)),
@@ -1334,7 +1297,7 @@ fn row(
         return element.into_any_element();
     };
     let holds = (step.expanded && step.slot_expanded).then(|| (motion_key.to_owned(), PILL_HOLD));
-    keyboard_switch(c, id, element, true, radius::control(), holds)
+    keyboard_switch(c, id, element, true, radius::badge(), holds)
 }
 
 fn sidebar_tick_ms(
@@ -1396,7 +1359,7 @@ fn time_left(c: &Chrome, key: &str, tab: &TabId, session: &Session, enabled: boo
                     run(window, cx);
                 })
         });
-    keyboard_switch(c, id, element, enabled, radius::control(), None)
+    keyboard_switch(c, id, element, enabled, radius::badge(), None)
 }
 
 fn shown_players(c: &Chrome, profile: &ProfileId) -> Vec<Player> {
@@ -1622,7 +1585,7 @@ fn card(
     let shrink = chips_width * (1.0 - step.p.clamp(0.0, 1.0));
     let hover_key = motion_key.clone();
     let trailing_key = motion_key.clone();
-    let fill = visible.then(|| surface(c, radius::panel(), step.want));
+    let fill = visible.then(|| surface(c, radius::card(), step.want));
     let close_host = Arc::clone(c.host);
     let close_tab = tab_id.clone();
     let room = if show_time_left {
@@ -1653,7 +1616,7 @@ fn card(
             div()
                 .absolute()
                 .inset_0()
-                .rounded(px(radius::panel()))
+                .rounded(px(radius::card()))
                 .overflow_hidden()
                 .opacity(step.switch)
                 .child(

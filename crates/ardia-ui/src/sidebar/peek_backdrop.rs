@@ -45,6 +45,13 @@ impl SidebarBackdrop {
         }
     }
 
+    fn sidebar_tint(mut self, glass: bool) -> Self {
+        if glass {
+            self.treatment.base_tint.a = crate::primitives::glass::GlassRole::Sidebar.opacity();
+        }
+        self
+    }
+
     pub fn keep_active(mut self, keep: bool) -> Self {
         self.keep_active = keep;
         self
@@ -93,6 +100,33 @@ pub fn panel_rim(look: &Look, radius: f32) -> Div {
         .border_color(hsla(look.surface().theme.roles.panel_border))
 }
 
+pub(crate) fn hover_card_surface(
+    panel: gpui::Stateful<gpui::Div>,
+    look: &crate::look::Look,
+    window: [f32; 2],
+    frame: crate::window::layout::Rect,
+    painted: Option<PanelFallback>,
+    body: impl IntoElement,
+) -> gpui::Stateful<gpui::Div> {
+    use crate::sidebar::hover_card::PANEL_RADIUS;
+    let panel = panel.relative().w(px(frame.w)).rounded(px(PANEL_RADIUS));
+    if look.glass {
+        return panel
+            .glass_surface(
+                crate::primitives::glass::GlassRole::Popover.style(look.p.glass_panel_tint),
+            )
+            .child(body);
+    }
+    panel
+        .shadow(panel_shadow(look))
+        .child(
+            SidebarBackdrop::new("hover-card-backdrop", look, window, frame, PANEL_RADIUS)
+                .painted(painted),
+        )
+        .child(body)
+        .child(panel_rim(look, PANEL_RADIUS))
+}
+
 pub struct FloatingCard {
     pub backdrop_id: &'static str,
     pub window: [f32; 2],
@@ -124,6 +158,7 @@ pub fn floating_card(
         .shadow(panel_shadow(look))
         .child(
             SidebarBackdrop::new(backdrop_id, look, window, rect, radius)
+                .sidebar_tint(look.glass)
                 .keep_active(keep_active)
                 .painted(painted),
         )

@@ -3,19 +3,20 @@ use std::collections::HashMap;
 use ardia_state::WindowId;
 use ardia_theme::layout::panel;
 use gpui::{
-    AnyElement, Bounds, Corners, Hsla, IntoElement, ParentElement, Pixels, Styled, canvas, div,
-    prelude::*, rgba,
+    AnyElement, Bounds, Corners, IntoElement, ParentElement, Pixels, Styled, canvas, div,
+    prelude::*,
 };
 
 use crate::host_data::ExtensionPopupView;
-use crate::popovers::panel::card_shadow;
+use crate::primitives::controls::{CardTone, card_surface};
 use crate::scale::px;
 use crate::window::chrome::Chrome;
+use ardia_theme::tokens::radius;
 
 pub const POPUP_MIN: (f32, f32) = (25.0, 25.0);
 pub const POPUP_MAX: (f32, f32) = (800.0, 600.0);
 pub const POPUP_EDGE: f32 = 8.0;
-pub const POPUP_GAP: f32 = 6.0;
+pub const POPUP_GAP: f32 = ardia_theme::tokens::space::S;
 pub const WEB_STORE_URL: &str = "https://chromewebstore.google.com/category/extensions";
 
 crate::window::forget::window_state! {
@@ -52,14 +53,6 @@ pub fn anchor_probe(window: &WindowId, slot: &str) -> AnyElement {
     .into_any_element()
 }
 
-fn border(c: &Chrome) -> Hsla {
-    if c.look.dark {
-        rgba(0xFFFFFF29).into()
-    } else {
-        rgba(0x00000024).into()
-    }
-}
-
 pub fn popup_size(popup: &ExtensionPopupView) -> (f32, f32) {
     let (width, height) = if popup.sized { popup.size } else { POPUP_MIN };
     let clamp = |value: f32, min: f32, max: f32| {
@@ -76,7 +69,7 @@ pub fn popup_size(popup: &ExtensionPopupView) -> (f32, f32) {
 }
 
 pub fn popup_corners() -> Corners<Pixels> {
-    Corners::all(px(panel::RADIUS))
+    Corners::all(px(radius::card()))
 }
 
 pub fn popup_origin(anchor: (f32, f32, f32, f32), width: f32, window_width: f32) -> (f32, f32) {
@@ -129,29 +122,25 @@ pub fn extension_popup(
     let (left, top) = popup_origin(anchor, width, window_width);
     let height = fitted_height(height, top, c.layout.height);
     let sized = popup.sized;
-    let card = div()
+    let card = card_surface(div(), CardTone::Page, c.p)
         .id("extension-popup")
         .debug_selector(|| "extension-popup".into())
         .w(px(width))
         .h(px(height))
         .occlude()
         .opacity(if popup.sized { 1.0 } else { 0.0 })
-        .rounded(px(panel::RADIUS))
-        .border(px(0.5))
-        .border_color(border(c))
-        .shadow(card_shadow(c.p))
+        .rounded(px(radius::card()))
         .child(
             div()
                 .size_full()
-                .rounded(px(panel::RADIUS))
+                .rounded(px(radius::card()))
                 .overflow_hidden()
-                .bg(c.p.card)
                 .children(body),
         );
     let card = if sized {
         crate::primitives::appear::rise(
             "extension-popup-in",
-            crate::content::web_slot::page_hole_shell(card, panel::RADIUS),
+            crate::content::web_slot::page_hole_shell(card, radius::card()),
             crate::primitives::appear::Rise::lift(false),
         )
     } else {

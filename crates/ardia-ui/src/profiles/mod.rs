@@ -17,10 +17,9 @@ use crate::primitives::theme_bridge::hsla;
 use crate::scale::px;
 
 pub mod tokens {
-    pub const STACK_RING_DARK: u32 = 0x0000_0059;
-    pub const STACK_RING_LIGHT: u32 = 0xFFFF_FFFF;
-    pub const BADGE_EDGE: u32 = 0x0000_001F;
-    pub const UNKNOWN_SWATCH: u32 = 0x8888_88FF;
+    pub use ardia_theme::tokens::system::{
+        BADGE_EDGE, STACK_RING_DARK, STACK_RING_LIGHT, UNKNOWN_SWATCH,
+    };
     pub const SHARE_ROW_HEIGHT: f32 = 32.0;
     pub const BADGE_INITIAL_SCALE: f32 = 0.425;
     pub const BADGE_EMOJI_SCALE: f32 = 0.55;
@@ -28,7 +27,6 @@ pub mod tokens {
     pub const BADGE_EDGE_MIN: f32 = 22.0;
     pub const HOLD_PLATE_DOT: f32 = 16.0;
     pub const HOLD_PLATE_ICON: f32 = 22.0;
-    pub const HOLD_PLATE_RADIUS: f32 = 6.0;
 }
 
 pub const PROFILE_SYMBOLS: &[PickerSymbol] = &[
@@ -151,14 +149,14 @@ pub fn badge_initial(name: &str) -> String {
         .map_or_else(|| "?".to_owned(), |c| c.to_uppercase().collect())
 }
 
-pub fn hold_plate(icon: bool, cell: f32, dark: bool) -> AnyElement {
-    let fill: gpui::Hsla = if dark {
-        gpui::white().opacity(0.1)
-    } else {
-        gpui::black().opacity(0.1)
-    };
+pub fn hold_plate(icon: bool, cell: f32, p: &crate::look::Palette) -> AnyElement {
+    let fill = p.toolbar_pressed;
     let (width, height, corner) = if icon {
-        (cell, tokens::HOLD_PLATE_ICON, tokens::HOLD_PLATE_RADIUS)
+        (
+            cell,
+            tokens::HOLD_PLATE_ICON,
+            ardia_theme::tokens::radius::control().min(cell / 2.),
+        )
     } else {
         (
             tokens::HOLD_PLATE_DOT,
@@ -215,7 +213,7 @@ impl RenderOnce for BadgeInitial {
                 shift_x: 0.0,
             },
             FontWeight::SEMIBOLD,
-            gpui::white(),
+            hsla(ardia_theme::tokens::system::BADGE_INK),
         )
     }
 }
@@ -223,7 +221,7 @@ impl RenderOnce for BadgeInitial {
 pub fn profile_badge(host: &dyn UiHost, profile: &Profile, size: f32) -> AnyElement {
     let swatch = hsla(ardia_theme::profile_accent(profile.look()));
     let edge = badge_edge(size);
-    let white = gpui::white();
+    let white = hsla(ardia_theme::tokens::system::BADGE_INK);
     let body = match (
         icon_symbol(profile.icon.as_deref()),
         profile.icon.as_deref(),

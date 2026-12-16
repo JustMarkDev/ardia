@@ -14,6 +14,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ("acted_full_screen.rs watch block", "per-event"),
     ("acted_full_screen.rs watch block", "per-event"),
     ("adopt.rs ask_in_window executor", "token-captured"),
+    ("arc_themes.rs choices thread", "no-telemetry"),
     ("boot.rs schedule dispatch", "per-event"),
     ("calendar.rs on_change block", "per-event"),
     ("calendar.rs start thread", "per-event"),
@@ -39,7 +40,6 @@ const REVIEWED: &[(&str, &str)] = &[
     ),
     ("control_signals.rs add_observer block", "per-event"),
     ("control_signals.rs watch_user_idle thread", "per-event"),
-    ("coordinator.rs arc_themes thread", "no-telemetry"),
     ("coordinator.rs intro_music thread", "no-telemetry"),
     ("coordinator.rs save_onboarding thread", "no-telemetry"),
     (

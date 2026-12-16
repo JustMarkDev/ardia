@@ -82,22 +82,34 @@ fn every_internal_route_and_settings_section_resolves_and_unsafe_app_urls_are_re
         ("cards", Pane::Profiles, Some(Detail::Cards)),
         ("sites", Pane::Profiles, Some(Detail::Sites)),
         ("sitesettings", Pane::Profiles, Some(Detail::Sites)),
-        ("searchengines", Pane::Profiles, Some(Detail::OtherEngines)),
-        ("otherengines", Pane::Profiles, Some(Detail::OtherEngines)),
+        ("searchengines", Pane::General, Some(Detail::OtherEngines)),
+        ("otherengines", Pane::General, Some(Detail::OtherEngines)),
         ("filterlists", Pane::General, Some(Detail::FilterLists)),
-        ("crashdetails", Pane::Advanced, Some(Detail::CrashDetails)),
+        ("crashdetails", Pane::General, Some(Detail::CrashDetails)),
         ("extensions", Pane::Profiles, None),
         ("people", Pane::Profiles, None),
         ("manageprofile", Pane::Profiles, None),
         ("autofill", Pane::Profiles, None),
-        ("search", Pane::Profiles, None),
+        (
+            "search",
+            Pane::General,
+            Some(Detail::Preferences(
+                ardia_ui::settings::subpages::Preferences::Search,
+            )),
+        ),
         ("sync", Pane::General, None),
         ("syncsetup", Pane::General, None),
         ("privacy", Pane::General, None),
         ("airtraffic", Pane::Automations, None),
         ("livefolders", Pane::Automations, None),
         ("calendar", Pane::Automations, None),
-        ("engines", Pane::Advanced, None),
+        (
+            "engines",
+            Pane::Advanced,
+            Some(Detail::Preferences(
+                ardia_ui::settings::subpages::Preferences::WebEngine,
+            )),
+        ),
     ];
 
     for (section, expected_pane, expected_detail) in expected_sections {

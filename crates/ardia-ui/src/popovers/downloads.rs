@@ -19,7 +19,7 @@ use gpui::{PathBuilder, canvas};
 use crate::msg::{MenuTarget, Msg};
 use crate::popovers::context_menu::{MenuEntry, MenuItem, sections};
 use crate::primitives::controls::{
-    IconButton, panel_triangle_glass, popover, popover_tint, popover_triangle_material,
+    ButtonKind, IconButton, PushButton, panel_triangle_glass, popover, popover_triangle_material,
     progress_bar, separator,
 };
 use crate::primitives::icons::{Icon, icon};
@@ -35,7 +35,6 @@ pub const HEADER: f32 = 24.0;
 pub const VISIBLE_ROWS: usize = 8;
 pub(super) const PROGRESS_MIN: f32 = 0.03;
 const ROW_BUTTON: f32 = 24.0;
-const TEXT_BUTTON_PAD: f32 = 8.0;
 const INK_INSET: f32 = panel::INSET + 1.0;
 const PAD_TOP: f32 = INK_INSET - 7.5;
 const PAD_BOTTOM: f32 = INK_INSET - 12.0;
@@ -172,6 +171,7 @@ pub fn status_line(download: &Download, exists: bool) -> String {
 }
 
 use crate::pages::downloads::file_exists;
+use crate::primitives::tokens::space;
 
 fn list_key(window: &ardia_state::WindowId) -> SharedString {
     SharedString::from(format!("downloads-popover:{window}"))
@@ -184,27 +184,16 @@ fn text_button(
     msgs: Vec<Msg>,
     c: &Chrome,
 ) -> AnyElement {
-    let p = *p;
     let emit = c.emit.clone();
-    div()
-        .id(id.into())
-        .a11y_button(title)
-        .h(px(22.))
-        .px(px(TEXT_BUTTON_PAD))
-        .rounded(px(6.))
-        .flex()
-        .items_center()
-        .text_size(px(crate::primitives::tokens::type_size::small()))
-        .text_color(p.text_secondary)
-        .cursor_pointer()
-        .hover(move |style| style.bg(p.toolbar_hover))
+    let id: SharedString = id.into();
+    PushButton::new(id, title, p)
+        .kind(ButtonKind::Link)
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             for msg in msgs.iter().cloned() {
                 emit.send(msg, window, cx);
             }
         })
-        .child(title)
         .into_any_element()
 }
 
@@ -241,19 +230,16 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
     };
     let group = SharedString::from(format!("download-row:{id}"));
     let reveal = crate::platform_copy::SHOW_IN_FILE_MANAGER;
-    div()
-        .id(SharedString::from(format!("download:{id}")))
+    let id_element = SharedString::from(format!("download:{id}"));
+    crate::primitives::list::ListRow::base(id_element, panel::row_radius())
+        .a11y(crate::primitives::a11y::Role::Group, name.clone())
         .debug_selector({
             let id = id.clone();
             move || format!("download-row-{id}")
         })
-        .a11y(crate::primitives::a11y::Role::Group, name.clone())
         .group(group.clone())
         .h(px(ROW))
         .px(px(panel::ROW_PADDING))
-        .rounded(px(panel::ROW_RADIUS))
-        .flex()
-        .items_center()
         .gap(px(panel::ICON_GAP))
         .hover(move |style| style.bg(p.menu_hover))
         .when(done, |this| {
@@ -328,15 +314,20 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
                         .child(name),
                 )
                 .when(downloading && !blocked, |this| {
-                    this.child(div().mt(px(4.)).mb(px(2.)).child(progress_bar(
-                        progress.max(PROGRESS_MIN),
-                        p.progress_track.opacity(0.4),
-                        if download.paused {
-                            p.text_tertiary
-                        } else {
-                            p.accent
-                        },
-                    )))
+                    this.child(
+                        div()
+                            .mt(px(space::XS))
+                            .mb(px(space::XXS))
+                            .child(progress_bar(
+                                progress.max(PROGRESS_MIN),
+                                p.progress_track.opacity(0.4),
+                                if download.paused {
+                                    p.text_tertiary
+                                } else {
+                                    p.accent
+                                },
+                            )),
+                    )
                 })
                 .child(
                     div()
@@ -360,7 +351,7 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
             this.child(
                 div()
                     .flex()
-                    .mr(px(-TEXT_BUTTON_PAD))
+                    .gap(px(ardia_theme::tokens::space::ML))
                     .child(text_button(
                         format!("download-keep:{id}"),
                         "Keep",
@@ -435,7 +426,7 @@ fn row(c: &Chrome, download: &Download) -> AnyElement {
         .into_any_element()
 }
 
-pub const MARGIN: f32 = 8.0;
+pub const MARGIN: f32 = ardia_theme::tokens::space::M;
 pub const ARROW_HEIGHT: f32 = 9.0;
 pub const ARROW_GAP: f32 = 1.0;
 pub(super) const FALLBACK_TOP: f32 = 44.0;
@@ -772,7 +763,7 @@ pub fn flight(c: &Chrome, motion: &Motion, now: Instant) -> Option<AnyElement> {
 }
 
 pub const ARROW_OVERLAP: f32 = 0.5;
-pub const ARROW_GLASS_PAD: f32 = 6.0;
+pub const ARROW_GLASS_PAD: f32 = ardia_theme::tokens::space::S;
 
 pub fn arrow_corners(up: bool) -> [[f32; 2]; 3] {
     let (tip, base) = if up { (0.0, 1.0) } else { (1.0, 0.0) };
@@ -848,11 +839,11 @@ fn arrow(glass: bool, p: &crate::look::Palette, up: bool, x: f32) -> impl IntoEl
             )
         })
         .when(!glass, |this| {
-            this.child(triangle_paint(corners, p.popover_fill, None))
-                .child(popover_triangle_material(corners, p.surface_dark))
+            this.child(triangle_paint(corners, p.theme_panel, None))
+                .child(popover_triangle_material(corners, p))
                 .child(triangle_paint(
                     corners,
-                    popover_tint(p.surface_dark),
+                    gpui::transparent_black(),
                     Some(p.popover_border),
                 ))
         })
@@ -929,7 +920,7 @@ pub fn downloads(c: &Chrome, appear: f32, closes_on_outside_press: bool) -> AnyE
     let header = div()
         .h(px(HEADER))
         .pl(px(panel::INSET))
-        .pr(px(panel::INSET - TEXT_BUTTON_PAD))
+        .pr(px(panel::INSET))
         .flex()
         .items_center()
         .child(
@@ -1017,40 +1008,39 @@ fn view_all(c: &Chrome) -> AnyElement {
     div()
         .px(px(panel::ROW_INSET))
         .child(
-            div()
-                .id("downloads-view-all")
-                .a11y_button("View all downloads")
-                .debug_selector(|| "downloads-view-all".into())
-                .group("downloads-view-all")
-                .h(px(panel::ROW_HEIGHT))
-                .px(px(panel::ROW_PADDING))
-                .rounded(px(panel::ROW_RADIUS))
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .hover(move |style| style.bg(p.menu_hover))
-                .active(move |style| style.bg(p.popover_row_pressed))
-                .on_click(move |_, window, cx| {
+            crate::primitives::list::ListRow::surface(
+                "downloads-view-all",
+                "View all downloads",
+                panel::row_radius(),
+                move |_, window, cx| {
                     emit.send(Msg::TogglePopover(Popover::Downloads), window, cx);
                     emit.send(open.clone(), window, cx);
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(crate::primitives::tokens::type_size::body()))
-                        .text_color(p.text_secondary)
-                        .group_hover("downloads-view-all", move |style| style.text_color(p.text))
-                        .child(crate::i18n::t("View all downloads")),
-                )
-                .child(
-                    div()
-                        .size(px(12.))
-                        .mr(px(-3.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon(Icon::ChevronRight, 9., p.text_tertiary)),
-                ),
+                },
+            )
+            .debug_selector(|| "downloads-view-all".into())
+            .group("downloads-view-all")
+            .h(px(panel::ROW_HEIGHT))
+            .px(px(panel::ROW_PADDING))
+            .cursor_pointer()
+            .hover(move |style| style.bg(p.menu_hover))
+            .active(move |style| style.bg(p.popover_row_pressed))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(crate::primitives::tokens::type_size::body()))
+                    .text_color(p.text_secondary)
+                    .group_hover("downloads-view-all", move |style| style.text_color(p.text))
+                    .child(crate::i18n::t("View all downloads")),
+            )
+            .child(
+                div()
+                    .size(px(12.))
+                    .mr(px(-3.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon(Icon::ChevronRight, 9., p.text_tertiary)),
+            ),
         )
         .into_any_element()
 }

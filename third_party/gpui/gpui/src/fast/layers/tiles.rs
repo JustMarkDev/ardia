@@ -131,9 +131,16 @@ pub(crate) fn part_tile_hashes(
                 hasher.write_u8(4);
                 hash_bounds(&region.bounds, &mut hasher);
             }
-            PaintOperation::StartGroup(alpha) => {
+            PaintOperation::StartGroup(style) => {
                 hasher.write_u8(5);
-                hash_f32(*alpha, &mut hasher);
+                hash_f32(style.alpha, &mut hasher);
+                if let Some(blur) = style.blur {
+                    hash_scroll_blur(blur, &mut hasher);
+                }
+                if let Some(surface) = style.surface {
+                    hasher.write_u64(surface.id);
+                    hash_bounds(&surface.bounds, &mut hasher);
+                }
             }
             PaintOperation::EndGroup => hasher.write_u8(6),
         }
@@ -337,8 +344,18 @@ fn hash_primitive(primitive: &Primitive, tile: &Bounds<ScaledPixels>, hasher: &m
             hash_bounds(&group.bounds, hasher);
             hash_mask(&group.content_mask, tile, hasher);
             hash_f32(group.alpha, hasher);
+            if let Some(blur) = group.scroll_blur {
+                hash_scroll_blur(blur, hasher);
+            }
         }
     }
+}
+
+fn hash_scroll_blur(blur: crate::ScrollBlur, hasher: &mut FxHasher) {
+    hash_bounds(&blur.bounds, hasher);
+    hash_f32(blur.top.0, hasher);
+    hash_f32(blur.bottom.0, hasher);
+    hash_f32(blur.radius.0, hasher);
 }
 
 fn hash_f32(value: f32, hasher: &mut FxHasher) {

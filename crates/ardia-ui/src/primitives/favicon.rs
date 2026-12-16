@@ -170,6 +170,9 @@ pub(crate) use pinned_site_icons::pinned_site_mark;
 pub use pinned_site_icons::{PinnedFace, pinned_tile_face};
 
 mod data_uri;
+mod page_icon;
+pub use page_icon::PageKind;
+use page_icon::{page_icon, shows_page_icon};
 mod svg_variables;
 pub use data_uri::{
     cached_data_theme, cached_data_uri, decode_data_uri, prime_data_uri, start_data_uri_decoder,
@@ -553,7 +556,9 @@ fn lookup_favicon(
     }
     let letter = host_initial(url);
     let site = site_icon(url);
-    let fallback = fallback_favicon(site, letter);
+    let fallback = page_icon(url)
+        .map(Favicon::Glyph)
+        .unwrap_or_else(|| fallback_favicon(site, letter));
     match favicon.map(str::trim).filter(|f| !f.is_empty()) {
         Some(data) if data.starts_with("data:") => {
             data_image(data).map(Favicon::Image).unwrap_or(fallback)
@@ -656,7 +661,7 @@ fn fallback_favicon(site: Option<SiteIcon>, letter: Option<char>) -> Favicon {
 }
 
 pub const FAVICON_HAIR_RADIUS: f32 = 2.0;
-pub const FAVICON_CONTROL_RADIUS: f32 = 4.0;
+pub const FAVICON_CONTROL_RADIUS: f32 = ardia_theme::tokens::radius::BADGE;
 pub const FAVICON_CONTROL_ABOVE: f32 = 18.0;
 
 pub fn favicon_radius(side: f32) -> f32 {
@@ -757,13 +762,6 @@ pub fn page_favicon_of(host: &dyn UiHost, profile: &ProfileId, page: &str) -> Op
         Some(inker) => Favicon::Template { image, inker },
         None => Favicon::Image(image),
     })
-}
-
-fn shows_page_icon(favicon: &Favicon) -> bool {
-    matches!(
-        favicon,
-        Favicon::Remote { .. } | Favicon::Site(_) | Favicon::Letter(_) | Favicon::Glyph(_)
-    )
 }
 
 pub fn resolve_tab_favicon(
@@ -1309,8 +1307,16 @@ mod tests {
         );
         assert_eq!(
             favicon_of("ardia://history", None, None, "History"),
-            Favicon::Glyph(Icon::Globe),
-            "pages without a web host get the globe, as in the old app"
+            Favicon::Glyph(Icon::History),
+            "Ardia's own pages show what they are instead of a globe"
+        );
+        assert_eq!(
+            favicon_of("ardia://settings/appearance", None, None, "Appearance"),
+            Favicon::Glyph(Icon::Gear)
+        );
+        assert_eq!(
+            favicon_of("ardia://welcome", None, None, "Welcome"),
+            Favicon::Glyph(Icon::Globe)
         );
         assert_eq!(
             favicon_of("http://192.168.1.4/", None, None, "router"),

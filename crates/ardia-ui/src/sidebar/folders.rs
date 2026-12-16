@@ -1,3 +1,4 @@
+use crate::primitives::controls::TabControl;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -13,9 +14,9 @@ use gpui::{
 };
 
 use crate::msg::Msg;
-use crate::primitives::a11y::Accessible;
 use crate::primitives::fade_label::fade_label;
 use crate::primitives::icons::{Icon, icon};
+use crate::primitives::tokens::space;
 use crate::scale::{points, px};
 use crate::sidebar::drag_motion::{ROOM_OMEGA, Slide};
 use crate::sidebar::motion_clock;
@@ -23,8 +24,8 @@ use crate::sidebar::tab_row::row_id;
 use crate::sidebar::{member_icon, row_look};
 use crate::window::chrome::Chrome;
 
-pub const PANEL_GAP: f32 = 6.0;
-pub const PANEL_PAD: f32 = 6.0;
+pub const PANEL_GAP: f32 = ardia_theme::tokens::space::S;
+pub const PANEL_PAD: f32 = ardia_theme::tokens::space::S;
 pub const MOSAIC_CELL: f32 = 14.0;
 pub const MOSAIC_MAX: usize = 4;
 pub const BADGE_INSET: (f32, f32) = (5.0, 4.0);
@@ -386,27 +387,23 @@ fn member_row(c: &Chrome, tab: &Arc<Tab>) -> AnyElement {
     let menu_emit = c.emit.clone();
     let id = tab.id.clone();
     let menu_id = tab.id.clone();
-    div()
-        .id(row_id("folder-member", tab.id.as_str()))
-        .a11y_button(crate::sidebar::tab_row::shown_title(c, tab))
+    let member = TabControl::action(
+        row_id("folder-member", tab.id.as_str()),
+        crate::sidebar::tab_row::shown_title(c, tab),
+        sidebar::row_height(),
+        row_look::chrome_radius(),
+    );
+    member
         .aria_selected(active)
         .debug_selector({
             let id = tab.id.clone();
             move || format!("folder-member:{}", id.as_str())
         })
         .flex_none()
-        .h(px(sidebar::row_height()))
-        .pl(px(sidebar::ROW_CONTENT_LEFT))
-        .pr(px(sidebar::ROW_CONTENT_LEFT))
-        .rounded(px(8.))
-        .flex()
-        .items_center()
+        .px(px(sidebar::ROW_CONTENT_LEFT))
         .gap(px(sidebar::DIA_ROW_TITLE_GAP))
         .when(active, |this| this.bg(p.pinned_selected_fill))
-        .when(!active, |this| {
-            this.hover(move |style| style.bg(p.tab_hover))
-                .active(move |style| style.bg(p.tab_pressed))
-        })
+        .when(!active, |this| TabControl::interactive(this, &p))
         .on_hover(move |hovered, window, cx| {
             row_look::set_hovered(&hover_key, &hover_item, *hovered, redraw, window, cx)
         })
@@ -489,9 +486,9 @@ fn panel_body(
                     cx,
                 );
             })
-            .px(px(6.))
-            .pt(px(2.))
-            .pb(px(6.))
+            .px(px(space::S))
+            .pt(px(space::XXS))
+            .pb(px(space::S))
             .text_size(px(c.points(11.)))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(p.text_secondary)

@@ -24,9 +24,11 @@ use crate::settings::SettingsWindowView;
 
 use super::parts::{Choice, RowSpec, anchored_menu, command, field, sheet_popup};
 use super::{Field, text};
+use crate::primitives::tokens::space;
 
 pub const ANY_APP: &str = "any";
 pub const OTHER_APP: &str = "other";
+pub const GONE_PROFILE: &str = "A deleted profile";
 pub const UNSAVED: &str = "Ardia couldn't save the rule. Your changes are still here; try again.";
 const LABEL_WIDTH: f32 = 52.;
 
@@ -456,7 +458,7 @@ pub fn rule_row(view: &SettingsWindowView, rule: &Rule, index: usize, last: bool
             .after_separator(true),
     ];
     RowSpec::new(SharedString::from(format!("rule:{id}")))
-        .title(rule_title(view, rule))
+        .title_verbatim(rule_title(view, rule))
         .description(rule_problem(&view.state, &rule.target))
         .control(
             div()
@@ -471,7 +473,6 @@ pub fn rule_row(view: &SettingsWindowView, rule: &Rule, index: usize, last: bool
                         &p,
                     )
                     .label("Use this rule")
-                    .native(true)
                     .on_toggle(move |on, window, cx| {
                         emit.send(
                             command("ruleEnabled", &format!("{toggle_id}={on}")),
@@ -532,26 +533,19 @@ pub fn profile_choices(
     let mut items = vec![
         Choice::new(used_last, value.is_none(), command(verb, "")).after_separator(separated_first),
     ];
-    items.extend(routable_profiles(&view.state).into_iter().enumerate().map(
-        |(index, (id, name))| {
-            Choice::new(name, value == Some(&id), command(verb, id.as_str()))
-                .verbatim()
-                .after_separator(index == 0)
-        },
-    ));
+    let profiles = routable_profiles(&view.state);
+    if let Some(gone) = value.filter(|id| !profiles.iter().any(|(known, _)| known == *id)) {
+        items.push(Choice::new(GONE_PROFILE, true, command(verb, gone.as_str())).enabled(false));
+    }
+    items.extend(profiles.into_iter().enumerate().map(|(index, (id, name))| {
+        Choice::new(name, value == Some(&id), command(verb, id.as_str()))
+            .verbatim()
+            .after_separator(index == 0)
+    }));
     items
 }
 
-pub fn group_choices(
-    view: &SettingsWindowView,
-    profile: &ProfileId,
-    value: Option<&str>,
-    verb: &'static str,
-) -> Vec<Choice> {
-    group_choices_in(&view.state, profile, value, verb)
-}
-
-pub(super) fn group_choices_in(
+pub(super) fn group_choices(
     state: &ardia_state::BrowserState,
     profile: &ProfileId,
     value: Option<&str>,
@@ -583,17 +577,17 @@ pub(super) fn group_choices_in(
 fn line(view: &SettingsWindowView, label: &'static str, control: AnyElement) -> AnyElement {
     let p = view.look.p;
     div()
-        .mt(px(12.))
+        .mt(px(space::L))
         .flex()
         .items_center()
-        .gap(px(10.))
+        .gap(px(space::ML))
         .child(
             div()
                 .w(px(LABEL_WIDTH))
                 .text_right()
                 .text_size(px(crate::primitives::tokens::type_size::caption()))
                 .text_color(p.text_secondary)
-                .child(label),
+                .child(crate::i18n::t(label)),
         )
         .child(control)
         .into_any_element()
@@ -601,7 +595,7 @@ fn line(view: &SettingsWindowView, label: &'static str, control: AnyElement) -> 
 
 fn below(control: AnyElement) -> AnyElement {
     div()
-        .mt(px(6.))
+        .mt(px(space::S))
         .ml(px(LABEL_WIDTH + 10.))
         .child(control)
         .into_any_element()
@@ -697,7 +691,7 @@ pub fn sheet(view: &SettingsWindowView, sheet: &RuleSheet) -> AnyElement {
                 view,
                 "auto:ruleGroup",
                 180.,
-                group_choices(view, profile, sheet.group.as_deref(), "ruleGroup"),
+                group_choices(&view.state, profile, sheet.group.as_deref(), "ruleGroup"),
             ),
         ));
     }
@@ -705,7 +699,7 @@ pub fn sheet(view: &SettingsWindowView, sheet: &RuleSheet) -> AnyElement {
         dialog = dialog.child(
             crate::primitives::sheets::sheet_note(p.destructive)
                 .debug_selector(|| "rule-error".into())
-                .child(error),
+                .child(crate::i18n::shared(error.into())),
         );
     }
     let leading = editing.then(|| {
@@ -768,7 +762,7 @@ pub fn approvals(view: &SettingsWindowView) -> Vec<AnyElement> {
     rows.extend(listed.map(|(rule, pending)| {
         let key = rule.key.clone();
         let mut row = RowSpec::new(SharedString::from(format!("automation-rule:{key}")))
-            .title(rule.name)
+            .title_verbatim(rule.name)
             .description(Some(rule.summary));
         if pending {
             row = row.control(

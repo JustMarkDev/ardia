@@ -68,10 +68,11 @@ pub struct Lingering {
     pub due: Instant,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct NewTabLinger {
     shown_before: Option<TabId>,
     lingering: Option<Lingering>,
+    task: Option<gpui::Task<()>>,
 }
 
 impl NewTabLinger {
@@ -123,6 +124,44 @@ impl NewTabLinger {
             ardia_telemetry::counts::count("new_tab_lingers_late");
         }
         true
+    }
+
+    pub fn follow<V: 'static>(
+        &mut self,
+        state: &BrowserState,
+        window: &WindowId,
+        active: Option<&TabId>,
+        host: &std::sync::Arc<dyn crate::UiHost>,
+        field: fn(&mut V) -> &mut Self,
+        cx: &mut gpui::Context<V>,
+    ) {
+        let started = self.shown(
+            state,
+            window,
+            active,
+            |tab| {
+                host.tab_native_views(tab.clone())
+                    .is_some_and(|views| views.page_view.is_some())
+            },
+            crate::sidebar::motion_clock::now(),
+        );
+        if self.over(active).is_none() {
+            self.task = None;
+        }
+        if let Some(lingering) = started {
+            let consent = ardia_telemetry::consent_now();
+            self.task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(LINGER).await;
+                let _ = this.update(cx, |view, cx| {
+                    let ended = ardia_telemetry::counts::counting_under(consent, || {
+                        field(view).expire(&lingering, crate::sidebar::motion_clock::now())
+                    });
+                    if ended {
+                        cx.notify();
+                    }
+                });
+            }));
+        }
     }
 }
 

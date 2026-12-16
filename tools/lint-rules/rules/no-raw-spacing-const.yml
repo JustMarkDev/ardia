@@ -1,0 +1,26 @@
+id: no-raw-spacing-const
+language: rust
+severity: error
+message: "a spacing constant holds a raw number instead of a space step"
+note: "Use ardia_theme::tokens::space::{NONE, XXS, XS, S, M, ML, L, XL, XXL, XXXL, HUGE}. A distance that must stay off the scale (Dia-measured geometry, a hairline offset, a page-scale distance) gets one line in tools/lint-rules/allow.txt with its reason."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  kind: const_item
+  all:
+    - has:
+        field: name
+        all:
+          - regex: '(GAP|PAD|PADDING|INSET|MARGIN|SPACING)$'
+    - has:
+        field: value
+        any:
+          - kind: float_literal
+          - kind: integer_literal
+    - not:
+        matches: in-test-code

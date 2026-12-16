@@ -24,7 +24,7 @@ pub const EVEN_CHIP_MIN: f32 = 120.0;
 pub const STRIP_COUNT_BOX: f32 = 36.0;
 pub const EDGE_PLAYING_BOX: f32 = 22.0;
 pub const COUNT_HEIGHT: f32 = 22.0;
-pub const COUNT_PAD: f32 = 4.0;
+pub const COUNT_PAD: f32 = ardia_theme::tokens::space::XS;
 pub const SNAP_QUIET: Duration = Duration::from_millis(260);
 pub const STRIP_LIST_COMMAND: &str = "ardia.stripListFromCount";
 

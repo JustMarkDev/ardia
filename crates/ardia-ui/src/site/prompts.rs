@@ -12,7 +12,7 @@ use gpui::{
 use crate::icon_picker::symbols::SymbolWeight;
 use crate::msg::Msg;
 use crate::primitives::a11y::{Accessible, Role};
-use crate::primitives::controls::{TextButton, TextLook, spinner};
+use crate::primitives::controls::{ButtonKind, PushButton, spinner};
 use crate::primitives::tokens::{line_height, type_size};
 use crate::scale::px;
 use crate::site::model::{
@@ -792,8 +792,8 @@ fn notice(
                 )
                 .when_some(link, |this, (title, msg)| {
                     this.child(
-                        TextButton::new("device-notice-link", title, p)
-                            .look(TextLook::Link)
+                        PushButton::new("device-notice-link", title, p)
+                            .kind(ButtonKind::Link)
                             .on_click(c.emit.click(msg)),
                     )
                 }),
@@ -940,8 +940,8 @@ pub fn device_chooser(
                 .when(chooser.can_refresh, |this| {
                     this.child(
                         div().debug_selector(|| "device-rescan".into()).child(
-                            TextButton::new("device-rescan", "Scan Again", p)
-                                .look(TextLook::Link)
+                            PushButton::new("device-rescan", "Scan Again", p)
+                                .kind(ButtonKind::Link)
                                 .on_click(
                                     c.emit
                                         .click(answer(tab, SiteAnswer::RescanDevices(chooser.id))),

@@ -638,3 +638,36 @@ fn tile_status_corners_leave_the_folder_badge_corner_free() {
     let plain = tile_status_corners(false);
     assert_ne!(plain.speaker, plain.pip);
 }
+
+#[gpui::test]
+fn a_rows_speaker_is_the_same_size_button_as_its_close_button(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let playing = browser.active();
+    browser.new_tab(cx, "https://example.net/");
+    browser.act(
+        cx,
+        Action::ActivateTab {
+            tab: playing.clone(),
+        },
+    );
+    audible(&browser, cx, &playing);
+    let row = super::support::tab_row(&browser, cx, &playing);
+    let mut visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.simulate_mouse_move(row.center(), None, Modifiers::none());
+    visual.run_until_parked();
+    browser.redraw(cx);
+    let speaker = browser
+        .bounds(cx, selector("row-mute", &playing))
+        .expect("the speaker");
+    let close = browser
+        .bounds(cx, "row-close")
+        .expect("the hovered row's close button");
+    let side = crate::scale::px(crate::sidebar::row_look::CLOSE_BOX);
+    assert_eq!(
+        (speaker.size.width, speaker.size.height, close.size.width),
+        (side, side, side),
+        "the speaker and close buttons in one row are the same square button"
+    );
+    assert_eq!(speaker.center().y, close.center().y);
+    assert!(row.left() < speaker.left() && speaker.right() <= close.left());
+}

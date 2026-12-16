@@ -9,6 +9,7 @@ use gpui::{
 use crate::look::Palette;
 use crate::primitives::controls::Toggle;
 use crate::primitives::list::{Row, group};
+use crate::primitives::tokens::space;
 use crate::primitives::tokens::type_size;
 use crate::scale::px;
 
@@ -408,14 +409,14 @@ pub fn card(disclosure: &AccessDisclosure, p: &Palette, on_toggle: OnToggle) -> 
         .debug_selector(move || selector)
         .flex()
         .flex_col()
-        .gap(px(8.))
-        .mt(px(12.))
+        .gap(px(space::M))
+        .mt(px(space::L))
         .child(
             div()
-                .px(px(6.))
+                .px(px(space::S))
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .gap(px(space::XXS))
                 .child(
                     div()
                         .text_size(px(type_size::body()))

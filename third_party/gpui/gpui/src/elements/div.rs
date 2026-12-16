@@ -1449,6 +1449,12 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    #[doc(hidden)]
+    fn aria_busy(mut self, busy: bool) -> Self {
+        self.interactivity().aria.busy = busy;
+        self
+    }
+
     /// Set the accessible label for this element.
     fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.interactivity().aria.label = Some(label.into());
@@ -5061,6 +5067,7 @@ pub(crate) struct AriaProperties {
     pub(crate) column_count: Option<usize>,
     pub(crate) pressable: bool,
     pub(crate) disabled: bool,
+    pub(crate) busy: bool,
 }
 
 /// The interactivity struct. Powers all of the general-purpose
@@ -5521,8 +5528,10 @@ impl Interactivity {
                             let (scroll_offset, scroll_max) =
                                 self.clamp_scroll_position(bounds, style, window, cx);
                             self.scroll_max = scroll_max;
-                            let children_opacity =
-                                window.children_opacity(style.opacity, style.opacity_group);
+                            let children_opacity = window.children_opacity(
+                                style.opacity,
+                                style.opacity_group || style.glass_surface.is_some(),
+                            );
                             let result = window.with_element_opacity(children_opacity, |window| {
                                 f(style, scroll_offset, hitbox, window, cx)
                             });
@@ -5725,7 +5734,7 @@ impl Interactivity {
                 let (scale, rotation) = self.prepainted_transform;
                 let transform =
                     window.push_transform(bounds.center(), scale.unwrap_or((1., 1.)), rotation);
-                window.with_opacity(style.opacity, style.opacity_group, |window| {
+                window.with_opacity_or_glass_surface(&style, bounds, |window| {
                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
                         if window.fast_layers.painting.is_some()
                             && let Some(hitbox) = hitbox
@@ -6860,6 +6869,9 @@ impl Interactivity {
         if let Some(label) = &self.aria.label {
             node.set_label(label.to_string());
         }
+        if self.aria.busy {
+            node.set_busy();
+        }
         if self.aria.disabled {
             node.set_disabled();
         }
@@ -6920,7 +6932,9 @@ impl Interactivity {
         if let Some(count) = self.aria.column_count {
             node.set_column_count(count);
         }
-        if !self.click_listeners.is_empty() || self.aria.pressable {
+        if !(self.aria.busy && self.aria.disabled)
+            && (!self.click_listeners.is_empty() || self.aria.pressable)
+        {
             node.add_action(accesskit::Action::Click);
         }
         if self.tracked_focus_handle.is_some() || self.focusable {
@@ -8171,6 +8185,7 @@ struct ScrollActiveItem {
 enum ScrollStrategy {
     #[default]
     FirstVisible,
+    Inset(Pixels, Pixels),
     Top,
 }
 
@@ -8290,11 +8305,16 @@ impl ScrollHandle {
 
     /// Update [ScrollHandleState]'s active item for scrolling to in prepaint
     pub fn scroll_to_item(&self, ix: usize) {
+        self.scroll_to_item_with_insets(ix, Pixels::ZERO, Pixels::ZERO);
+    }
+
+    #[allow(missing_docs)]
+    pub fn scroll_to_item_with_insets(&self, ix: usize, top: Pixels, bottom: Pixels) {
         let mut state = self.0.borrow_mut();
         crate::fast::dependencies::StateVersion::bump(&state.version);
         state.active_item = Some(ScrollActiveItem {
             index: ix,
-            strategy: ScrollStrategy::default(),
+            strategy: ScrollStrategy::Inset(top, bottom),
         });
     }
 
@@ -8324,16 +8344,20 @@ impl ScrollHandle {
                 let mut scroll_offset = state.offset.borrow_mut();
 
                 match active_item.strategy {
-                    ScrollStrategy::FirstVisible => {
+                    ScrollStrategy::FirstVisible | ScrollStrategy::Inset(..) => {
                         if state.overflow.y == Overflow::Scroll {
-                            let child_height = bounds.size.height;
-                            let viewport_height = state.bounds.size.height;
-                            if child_height > viewport_height {
-                                scroll_offset.y = state.bounds.top() - bounds.top();
-                            } else if bounds.top() + scroll_offset.y < state.bounds.top() {
-                                scroll_offset.y = state.bounds.top() - bounds.top();
-                            } else if bounds.bottom() + scroll_offset.y > state.bounds.bottom() {
-                                scroll_offset.y = state.bounds.bottom() - bounds.bottom();
+                            let (top, bottom) = match active_item.strategy {
+                                ScrollStrategy::Inset(top, bottom) => (top, bottom),
+                                _ => (Pixels::ZERO, Pixels::ZERO),
+                            };
+                            let start = state.bounds.top() + top;
+                            let end = state.bounds.bottom() - bottom;
+                            if bounds.size.height > end - start
+                                || bounds.top() + scroll_offset.y < start
+                            {
+                                scroll_offset.y = start - bounds.top();
+                            } else if bounds.bottom() + scroll_offset.y > end {
+                                scroll_offset.y = end - bounds.bottom();
                             }
                         }
                     }

@@ -278,9 +278,12 @@ async fn suggest_warm_returns_none_when_cold_matches_suggest_when_warm_and_none_
         .suggest("warm".into(), options(2000), None)
         .await
         .unwrap();
-    let warm_result = omnibox
-        .suggest_warm("warm".into(), options(2000))
-        .expect("index should be warm after suggest");
+    let warm_result = {
+        let _build = omnibox.inner.omnibox.lock_build();
+        omnibox
+            .suggest_warm("warm".into(), options(2000))
+            .expect("index should be warm after suggest")
+    };
     assert_eq!(warm_result, async_result);
 
     core.close().await.unwrap();

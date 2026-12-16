@@ -300,6 +300,12 @@ impl fmt::Display for RgbaColor {
     }
 }
 
+impl From<[f32; 3]> for RgbaColor {
+    fn from([r, g, b]: [f32; 3]) -> Self {
+        Self::new(r, g, b, 1.0)
+    }
+}
+
 impl From<[u8; 4]> for RgbaColor {
     fn from([r, g, b, a]: [u8; 4]) -> Self {
         Self::new(

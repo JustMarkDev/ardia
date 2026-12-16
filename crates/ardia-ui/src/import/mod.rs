@@ -25,7 +25,7 @@ use crate::look::{Look, ui_font};
 use crate::msg::{Emit, Msg};
 use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::controls::{
-    ButtonKind, Checkbox, MenuRow, PopUp, PushButton, popover, spinner,
+    ButtonKind, Checkbox, MenuRow, PopUp, PushButton, RadioLook, popover, radio, spinner,
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::pop_up_menu::{self, PopUpChoice};
@@ -870,7 +870,7 @@ fn missing_notice(name: &str, p: &crate::look::Palette) -> gpui::AnyElement {
         .mb(px(space::L))
         .px(px(space::L))
         .py(px(space::M))
-        .rounded(px(radius::panel()))
+        .rounded(px(radius::card()))
         .border(px(1.))
         .border_color(p.group_stroke)
         .bg(p.group_box)
@@ -923,21 +923,10 @@ fn command(text: String) -> Msg {
     Msg::Command(SharedString::from(text))
 }
 
-fn radio(on: bool, p: &crate::look::Palette) -> gpui::AnyElement {
-    div()
-        .flex_none()
-        .size(px(16.))
-        .rounded_full()
-        .border(px(if on { 5.0 } else { 1.0 }))
-        .border_color(if on { p.form_accent } else { p.control_border })
-        .bg(if on { gpui::white() } else { p.control })
-        .into_any_element()
-}
-
 fn selectable(selected: bool, p: &crate::look::Palette) -> gpui::Div {
     let selected_fill = p.form_accent.opacity(0x26 as f32 / 255.0);
     div()
-        .rounded(px(radius::panel()))
+        .rounded(px(radius::card()))
         .border(px(if selected { 2.0 } else { 1.0 }))
         .border_color(if selected {
             p.form_accent
@@ -967,7 +956,7 @@ fn browser_row(view: &ImportWindowView, browser: &ImportBrowser) -> gpui::AnyEle
             view.emit
                 .click(command(format!("import:source:{}", browser.id))),
         )
-        .child(radio(selected, &p))
+        .child(radio(selected, RadioLook::Form, &p))
         .child(
             div()
                 .size(px(32.))
@@ -1114,13 +1103,17 @@ fn monogram(name: &str, p: &crate::look::Palette) -> gpui::AnyElement {
         .flex_none()
         .size(px(AVATAR))
         .rounded_full()
-        .bg(gpui::rgb(0x8E8E93))
+        .bg(crate::primitives::theme_bridge::hsla(
+            ardia_theme::ProfileColor::Neutral.spec().swatch,
+        ))
         .flex()
         .items_center()
         .justify_center()
         .text_size(px(TypeSize::Body.points()))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(gpui::white())
+        .text_color(crate::primitives::theme_bridge::hsla(
+            ardia_theme::RgbaColor::WHITE,
+        ))
         .child(letter)
         .into_any_element()
 }
@@ -1179,18 +1172,15 @@ fn select_row(
 ) -> gpui::AnyElement {
     let p = view.look.p;
     let selector = key.clone();
-    div()
-        .id(SharedString::from(key.clone()))
+    crate::primitives::controls::Checkbox::row(SharedString::from(key.clone()), title.clone(), on)
         .debug_selector(move || selector)
         .min_h(px(46.))
         .px(px(14.))
-        .py(px(8.))
-        .flex()
+        .py(px(space::M))
         .items_center()
         .gap(px(space::ML))
         .border_b(px(0.5))
         .border_color(p.divider)
-        .cursor_pointer()
         .on_click(view.emit.click(toggle))
         .child({
             let boxed = format!("{key}-box");
@@ -1307,7 +1297,10 @@ fn profiles_body(view: &ImportWindowView) -> gpui::AnyElement {
             )
             .child(
                 div()
-                    .rounded(px(10.))
+                    .rounded(px(ardia_theme::tokens::concentric(
+                        ardia_theme::tokens::radius::card(),
+                        ardia_theme::tokens::space::XXS,
+                    )))
                     .bg(p.group_box)
                     .border(px(0.5))
                     .border_color(p.group_stroke)
@@ -1332,7 +1325,10 @@ fn profiles_body(view: &ImportWindowView) -> gpui::AnyElement {
         )
         .child(
             div()
-                .rounded(px(10.))
+                .rounded(px(ardia_theme::tokens::concentric(
+                    ardia_theme::tokens::radius::card(),
+                    ardia_theme::tokens::space::XXS,
+                )))
                 .bg(p.group_box)
                 .border(px(0.5))
                 .border_color(p.group_stroke)
@@ -1510,9 +1506,9 @@ pub fn failures(progress: &ImportProgress) -> Vec<String> {
 
 fn window_fill(dark: bool) -> gpui::Hsla {
     if dark {
-        gpui::rgb(0x1E1E1E).into()
+        crate::primitives::theme_bridge::hsla(ardia_theme::tokens::system::WINDOW_GROUND_DARK)
     } else {
-        gpui::rgb(0xF4F4F4).into()
+        crate::primitives::theme_bridge::hsla(ardia_theme::tokens::system::WINDOW_GROUND_LIGHT)
     }
 }
 
@@ -1565,7 +1561,7 @@ fn category_row(stage: &ImportStage, p: &crate::look::Palette) -> gpui::AnyEleme
         .flex()
         .items_center()
         .gap(px(space::L))
-        .rounded(px(radius::panel()))
+        .rounded(px(radius::card()))
         .border(px(if active { 2.0 } else { 1.0 }))
         .border_color(if active {
             p.form_accent

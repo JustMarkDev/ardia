@@ -1,0 +1,28 @@
+id: no-raw-radius-const
+language: rust
+severity: error
+message: "a corner radius constant holds a raw number instead of a radius role"
+note: "Use ardia_theme::tokens::radius::{BADGE, CONTROL, CARD, PANEL, SHEET}, capsule(h) or concentric(outer, inset). A shape that must stay off the scale (a window corner, a Dia-measured shape, illustration art) gets one line in tools/lint-rules/allow.txt with its reason."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  kind: const_item
+  all:
+    - has:
+        field: name
+        all:
+          - regex: '(RADIUS|CORNER)$'
+          - not:
+              regex: 'SHADOW'
+    - has:
+        field: value
+        any:
+          - kind: float_literal
+          - kind: integer_literal
+    - not:
+        matches: in-test-code

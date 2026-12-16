@@ -2,8 +2,8 @@ use ardia_state::{Action, TabId};
 use ardia_theme::layout::panel;
 use ardia_theme::tokens::{TypeSize, space};
 use gpui::{
-    AnyElement, FontWeight, Hsla, IntoElement, ParentElement, Pixels, Point, SharedString, Styled,
-    div, prelude::*, rgba,
+    AnyElement, FontWeight, IntoElement, ParentElement, Pixels, Point, SharedString, Styled, div,
+    prelude::*,
 };
 
 use crate::host_data::{CastDevice, CastDeviceKind, CastPanel};
@@ -33,14 +33,6 @@ pub fn device_icon(kind: CastDeviceKind) -> Icon {
         CastDeviceKind::Display => Icon::Display,
         CastDeviceKind::SpeakerGroup => Icon::HifiSpeakers,
         CastDeviceKind::Speaker => Icon::HifiSpeaker,
-    }
-}
-
-fn tile_fill(c: &Chrome) -> Hsla {
-    if c.look.dark {
-        rgba(0xFFFFFF14).into()
-    } else {
-        rgba(0x0000000D).into()
     }
 }
 
@@ -82,7 +74,7 @@ fn device_row(c: &Chrome, tab: &TabId, device: &CastDevice) -> AnyElement {
             move || format!("cast-device:{id}")
         })
         .min_h(px(ROW_MIN_HEIGHT))
-        .rounded(px(panel::ROW_RADIUS))
+        .rounded(px(panel::row_radius()))
         .flex()
         .items_center()
         .gap(px(panel::ICON_GAP))
@@ -99,8 +91,8 @@ fn device_row(c: &Chrome, tab: &TabId, device: &CastDevice) -> AnyElement {
         })
         .child(icon_tile(
             device_icon(device.kind),
-            if active { p.accent } else { tile_fill(c) },
-            if active { gpui::white() } else { p.icon },
+            if active { p.accent } else { p.chip_fill },
+            if active { p.on_accent } else { p.icon },
         ))
         .child(
             div()
@@ -158,7 +150,6 @@ fn device_row(c: &Chrome, tab: &TabId, device: &CastDevice) -> AnyElement {
 
 fn permission_message(c: &Chrome) -> AnyElement {
     let p = c.p;
-    let accent = p.accent;
     div()
         .px(px(panel::INSET))
         .pt(px(space::XS))
@@ -172,16 +163,16 @@ fn permission_message(c: &Chrome) -> AnyElement {
                 .child(LOCAL_NETWORK_MESSAGE),
         )
         .child(
-            div()
-                .id("cast-network-settings")
-                .debug_selector(|| "cast-network-settings".into())
-                .text_size(px(TypeSize::Small.points()))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(accent)
-                .cursor_pointer()
-                .hover(|style| style.underline())
-                .on_click(|_, _, cx| cx.open_url(LOCAL_NETWORK_SETTINGS))
-                .child(LOCAL_NETWORK_LINK),
+            crate::primitives::controls::inline_action(
+                "cast-network-settings",
+                LOCAL_NETWORK_LINK,
+                p.accent,
+                |_, _, cx| cx.open_url(LOCAL_NETWORK_SETTINGS),
+            )
+            .debug_selector(|| "cast-network-settings".into())
+            .text_size(px(TypeSize::Small.points()))
+            .font_weight(FontWeight::MEDIUM)
+            .child(LOCAL_NETWORK_LINK),
         )
         .into_any_element()
 }

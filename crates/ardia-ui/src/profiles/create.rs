@@ -1,6 +1,6 @@
 use ardia_state::{BrowserState, ProfileId};
 use ardia_theme::ProfileColor;
-use ardia_theme::tokens::{radius, space};
+use ardia_theme::tokens::space;
 use gpui::{
     AnyElement, Entity, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, div,
     prelude::*, rgba,
@@ -13,13 +13,6 @@ use crate::profiles::{DataGroup, data_groups, profile_names, tokens};
 use crate::scale::px;
 
 pub const SHEET_WIDTH: f32 = 420.0;
-pub const SWATCH_SIZE: f32 = 20.0;
-pub const SWATCH_INSET: f32 = 2.0;
-pub const SWATCH_RING: f32 = 2.0;
-pub const SWATCH_GAP: f32 = 8.0;
-pub const FIELD_HEIGHT: f32 = 24.0;
-pub const RADIO_BOX: f32 = 14.0;
-pub const RADIO_GLYPH: f32 = 6.0;
 pub const STACK_DOT: f32 = 12.0;
 pub const TITLE: &str = "Create a Profile";
 pub const SUBTITLE: &str =
@@ -67,15 +60,7 @@ pub fn selected_group<'a>(
 }
 
 pub fn field(input: &Entity<TextInput>, p: &Palette) -> AnyElement {
-    div()
-        .h(px(FIELD_HEIGHT))
-        .px(px(space::M))
-        .rounded(px(radius::control()))
-        .bg(p.field)
-        .border(px(1.))
-        .border_color(p.field_border)
-        .flex()
-        .items_center()
+    crate::primitives::controls::text_field_box(input, p, false)
         .child(div().flex_1().min_w_0().child(input.clone()))
         .into_any_element()
 }
@@ -101,37 +86,6 @@ pub fn title_block(title: &'static str, subtitle: Option<&'static str>, p: &Pale
                     .text_color(p.text_secondary)
                     .child(subtitle),
             )
-        })
-        .into_any_element()
-}
-
-pub fn swatch(color: ProfileColor, selected: bool) -> gpui::Div {
-    let fill = hsla(color.spec().swatch);
-    div()
-        .size(px(SWATCH_SIZE))
-        .rounded_full()
-        .p(px(SWATCH_INSET))
-        .border(px(SWATCH_RING))
-        .border_color(if selected { fill } else { fill.opacity(0.0) })
-        .child(div().size_full().rounded_full().bg(fill))
-}
-
-pub fn radio(on: bool, p: &Palette) -> AnyElement {
-    div()
-        .flex_none()
-        .size(px(RADIO_BOX))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(on, |this| this.bg(p.form_accent))
-        .when(!on, |this| {
-            this.bg(p.control)
-                .border(px(1.))
-                .border_color(p.field_border)
-        })
-        .when(on, |this| {
-            this.child(div().size(px(RADIO_GLYPH)).rounded_full().bg(p.on_accent))
         })
         .into_any_element()
 }

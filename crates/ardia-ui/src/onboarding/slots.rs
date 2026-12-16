@@ -40,14 +40,13 @@ impl OnboardingWindowView {
             })
             .when(self.flow.redo, |this| {
                 this.child(
-                    div()
-                        .id("onboarding-cancel")
-                        .cursor_pointer()
-                        .text_size(px(crate::primitives::tokens::type_size::body()))
-                        .text_color(ink.subtitle)
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cancel)
-                        .child(crate::i18n::t("Cancel")),
+                    crate::primitives::controls::flow_buttons::text_action(
+                        "onboarding-cancel",
+                        crate::i18n::t("Cancel"),
+                        ink.subtitle,
+                    )
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cancel),
                 )
             })
             .into_any_element()

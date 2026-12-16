@@ -4,7 +4,9 @@ use crate::primitives::symbol_glyphs::{
     InkGained, SymbolGlyph, SymbolMask, SymbolRaster, cached_symbol_mask, fitted_symbol_glyph,
     glyph_bounds, ink_gained_for, symbol_name as drawn_symbol_name,
 };
+use crate::primitives::theme_bridge::hsla;
 use crate::scale::px;
+use ardia_theme::tokens::system::SYMBOL_MASK;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -403,7 +405,7 @@ impl IconElement {
             fitted_symbol_glyph(
                 &raster(&drawn, point_size, weight, scale_factor),
                 fit,
-                gpui::white(),
+                hsla(SYMBOL_MASK),
             )
             .map(|other| {
                 let at = glyph_bounds(frame, &other, scale_factor, self.centres_ink);
@@ -506,14 +508,14 @@ impl IconElement {
             weight: self.weight,
             scale: window.scale_factor(),
         };
-        let glyph = fitted_symbol_glyph(&raster, 1.0, gpui::white())?;
+        let glyph = fitted_symbol_glyph(&raster, 1.0, hsla(SYMBOL_MASK))?;
         let ratio = self.fit.map_or(1.0, |(width, height)| {
             symbol_fit(glyph.width, glyph.height, width, height)
         });
         if ratio >= 1.0 {
             return Some((glyph, 1.0));
         }
-        let small = fitted_symbol_glyph(&raster, ratio, gpui::white())?;
+        let small = fitted_symbol_glyph(&raster, ratio, hsla(SYMBOL_MASK))?;
         Some((
             SymbolGlyph {
                 ink_offset: (glyph.ink_offset.0 * ratio, glyph.ink_offset.1 * ratio),

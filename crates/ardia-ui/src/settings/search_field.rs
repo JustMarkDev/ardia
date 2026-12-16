@@ -1,16 +1,10 @@
-use gpui::{
-    AnyElement, App, Context, FontWeight, IntoElement, MouseButton, ParentElement, Styled, Window,
-    div, prelude::*,
-};
+use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Window, prelude::*};
 
 use super::SettingsWindowView;
-use crate::primitives::a11y::Accessible;
-use crate::primitives::controls::field_box;
-use crate::primitives::glass::{GlassState, control_glass};
-use crate::primitives::icons::{Icon, icon};
+
+use crate::primitives::controls::{KeyCap, search_field_box};
 use crate::primitives::text_input;
-use crate::primitives::tokens::type_size;
-use crate::scale::px;
+
 use crate::window::caption_buttons::{WindowFrame, captions, platform};
 
 const SEARCH_HEIGHT: f32 = 28.0;
@@ -74,51 +68,31 @@ impl SettingsWindowView {
         let p = self.look.p;
         let hint =
             (self.query.is_empty() && self.can_focus_search_with_slash(window, cx)).then(|| {
-                let radius = 4.;
-                div()
-                    .id("settings-search-hint")
-                    .a11y_button("Focus Settings search")
-                    .debug_selector(|| "settings-search-hint".into())
-                    .relative()
-                    .flex_none()
-                    .size(px(16.))
-                    .mr(px(-2.))
-                    .when_else(
-                        p.glass,
-                        |hint| {
-                            hint.child(
-                                control_glass(&self.look, radius, GlassState::Rest).inset(px(1.)),
-                            )
-                        },
-                        |hint| {
-                            let fill = p.text.opacity(if p.dark { 0.09 } else { 0.057 });
-                            hint.rounded(px(radius)).bg(fill)
-                        },
-                    )
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(type_size::caption()))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.text.opacity(if p.dark { 0.68 } else { 0.49 }))
-                    .cursor_text()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|view, _, window, cx| {
-                            window.prevent_default();
-                            text_input::focus_input(&view.search, window, cx);
-                        }),
-                    )
-                    .child("/")
+                crate::primitives::controls::PushButton::press_target(
+                    "settings-search-hint",
+                    "Focus Settings search",
+                    cx.listener(|view, _, window, cx| {
+                        window.prevent_default();
+                        text_input::focus_input(&view.search, window, cx);
+                    }),
+                )
+                .debug_selector(|| "settings-search-hint".into())
+                .flex_none()
+                .cursor_text()
+                .child(KeyCap::hint("/", &p))
             });
-        field_box(&p)
-            .h(px(SEARCH_HEIGHT))
+        search_field_box(&self.search, &p)
+            .when(self.look.glass, |field| {
+                field
+                    .bg(gpui::transparent_black())
+                    .border_color(gpui::transparent_black())
+                    .glass_surface(
+                        crate::primitives::glass::GlassRole::Command.style(p.glass_panel_tint),
+                    )
+            })
             .id("settings-search")
             .occlude()
             .debug_selector(|| "settings-search".into())
-            .gap(px(6.))
-            .child(icon(Icon::Search, 11., p.text_tertiary))
-            .child(div().flex_1().min_w_0().child(self.search.clone()))
             .children(hint)
             .into_any_element()
     }

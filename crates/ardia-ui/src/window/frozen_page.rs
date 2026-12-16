@@ -6,7 +6,7 @@ use ardia_state::{Action, TabId};
 use gpui::{AnyElement, Image, ObjectFit, div, img, prelude::*};
 
 use crate::msg::Msg;
-use crate::primitives::a11y::Accessible;
+use crate::primitives::controls::PushButton;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 use crate::window::page_overlays::window_colors;
@@ -35,18 +35,19 @@ pub fn frozen_page(c: &Chrome, tab: &TabId, picture: Option<Arc<Image>>) -> AnyE
     let wash = window_colors(c.look.dark).frozen_wash;
     let tab = tab.clone();
     let selector = format!("frozen-page:{tab}");
-    div()
-        .id("frozen-page")
-        .a11y_button(BRING_HERE_LABEL)
-        .debug_selector(move || selector)
-        .absolute()
-        .inset_0()
-        .size_full()
-        .overflow_hidden()
-        .on_click(c.emit.click(Msg::Store(Action::ActivateTab { tab })))
-        .children(still(picture))
-        .child(div().absolute().inset_0().bg(wash))
-        .into_any_element()
+    PushButton::surface(
+        "frozen-page",
+        BRING_HERE_LABEL,
+        c.emit.click(Msg::Store(Action::ActivateTab { tab })),
+    )
+    .debug_selector(move || selector)
+    .absolute()
+    .inset_0()
+    .size_full()
+    .overflow_hidden()
+    .children(still(picture))
+    .child(div().absolute().inset_0().bg(wash))
+    .into_any_element()
 }
 
 pub fn bridge_layer(c: &Chrome, page: Rect, picture: Arc<Image>) -> AnyElement {

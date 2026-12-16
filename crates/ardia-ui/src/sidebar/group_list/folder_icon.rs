@@ -59,7 +59,7 @@ fn sidebar_folder_ajar(
     ajar: bool,
 ) -> AnyElement {
     let theme = &look.theme;
-    let profile_tint = theme.power_up_color.unwrap_or(theme.roles.accent);
+    let profile_tint = theme.power_up_hue();
     let palette = folder_art::cached_palette(
         group_tint(color),
         look.dark,
@@ -80,7 +80,7 @@ pub(super) fn ghost_folder_art(
         return None;
     }
     let theme = &c.look.theme;
-    let profile_tint = theme.power_up_color.unwrap_or(theme.roles.accent);
+    let profile_tint = theme.power_up_hue();
     Some(crate::sidebar::drag::GhostArt::Folder {
         id: SharedString::from(format!("ghost-folder:{}", group.id)),
         side: c.look.icon_points(sidebar::ROW_FAVICON),

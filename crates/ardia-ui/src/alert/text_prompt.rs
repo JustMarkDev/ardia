@@ -144,7 +144,7 @@ impl Render for TextPromptView {
                 )
             })
             .child(
-                text_field_box(&p, false)
+                text_field_box(&self.field, &p, false)
                     .debug_selector(|| "text-prompt-field".into())
                     .mt(px(space::M))
                     .w_full()

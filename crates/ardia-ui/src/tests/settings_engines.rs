@@ -62,8 +62,38 @@ fn the_engine_row_only_shows_where_webkit_is_offered(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_engine_footer_and_mode_follow_the_old_row(cx: &mut TestAppContext) {
+fn the_engine_tooltip_wraps_inside_the_settings_window(cx: &mut TestAppContext) {
+    use crate::primitives::controls::{
+        NATIVE_TOOLTIP_DELAY, NATIVE_TOOLTIP_HEIGHT, NATIVE_TOOLTIP_MAX_WIDTH,
+    };
+    let (_host, handle) = settings_with(cx, true);
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+    let icon = visual
+        .debug_bounds("engine-mode-about")
+        .expect("info button");
+    visual.simulate_mouse_move(icon.center(), None, gpui::Modifiers::none());
+    visual.run_until_parked();
+    visual.executor().advance_clock(NATIVE_TOOLTIP_DELAY);
+    visual.run_until_parked();
+    let tip = visual
+        .debug_bounds("tooltip-text")
+        .expect("engine explanation");
+    assert!(tip.size.height > crate::scale::px(NATIVE_TOOLTIP_HEIGHT));
+    assert!(tip.size.width <= crate::scale::px(NATIVE_TOOLTIP_MAX_WIDTH));
+    assert!(tip.left() >= gpui::px(0.));
+    assert!(tip.right() <= visual.update(|window, _| window.viewport_size().width));
+}
+
+#[gpui::test]
+fn the_engine_tooltip_tracks_the_mode_and_only_switching_is_inline(cx: &mut TestAppContext) {
     let (host, handle) = settings_with(cx, true);
+    let row = crate::settings::rows::find("general.engineMode").expect("engine row");
+    let inline = |cx: &mut TestAppContext| {
+        handle
+            .read_with(cx, |view, _| crate::settings::panes::description(view, row))
+            .expect("open")
+    };
+    assert_eq!(inline(cx), None);
     let footer = |cx: &mut TestAppContext| {
         handle.read_view(cx, |view, _| crate::settings::engines::mode_footer(view))
     };
@@ -71,6 +101,21 @@ fn the_engine_footer_and_mode_follow_the_old_row(cx: &mut TestAppContext) {
         footer(cx),
         "Most pages open in Chromium. Streaming sites open in WebKit to play protected video."
     );
+    handle
+        .update(cx, |_, window, _| window.activate_a11y_for_tests())
+        .expect("open");
+    cx.run_until_parked();
+    let tree = handle
+        .update(cx, |_, window, _| window.a11y_tree_for_tests())
+        .expect("open")
+        .expect("tree");
+    let info = tree
+        .nodes
+        .iter()
+        .map(|(_, node)| node)
+        .find(|node| node.label() == Some("About Engines"))
+        .expect("info button");
+    assert_eq!(info.description(), Some(footer(cx).as_str()));
     set(&host, cx, "protectedVideoInWebKit", json!(false));
     assert_eq!(footer(cx), "Most pages open in Chromium.");
     set(&host, cx, "engineMode", json!("chromium"));
@@ -84,6 +129,7 @@ fn the_engine_footer_and_mode_follow_the_old_row(cx: &mut TestAppContext) {
     )));
     host.set_webkit(true, true, false);
     assert_eq!(footer(cx), "Switching…");
+    assert_eq!(inline(cx).as_deref(), Some("Switching…"));
     host.take_calls();
     send(cx, handle, "settings:sub:engines:mode:automatic");
     assert!(!host.calls().iter().any(|call| matches!(
@@ -97,6 +143,8 @@ fn the_advanced_pane_gates_engine_rows_by_mode(cx: &mut TestAppContext) {
     let (host, handle) = settings_with(cx, true);
     handle.with_view(cx, |view, _, cx| view.select(Pane::Advanced, cx));
     cx.run_until_parked();
+    assert!(!shown(cx, handle.into(), "setting:advanced.pageEngine"));
+    click(cx, handle.into(), "settings-open:webEngine");
     for id in [
         "setting:advanced.pageEngine",
         "setting:advanced.websiteEngines",

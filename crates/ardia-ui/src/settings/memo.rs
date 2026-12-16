@@ -9,10 +9,8 @@ use serde_json::Value;
 
 use crate::host::UiHost;
 use crate::look::Palette;
-use crate::primitives::list::{divider, group};
-use crate::primitives::tokens::{THICK_HAIRLINE, radius, space};
+use crate::primitives::list::{divider, group, row_inset};
 use crate::primitives::virtual_list::{self, VirtualItem, virtual_list};
-use crate::scale::px;
 use crate::settings::data::SettingsQuery;
 
 pub(crate) const ROW_ESTIMATE: f32 = 35.0;
@@ -203,7 +201,7 @@ pub(crate) fn divided(p: &Palette, divide: bool, row: AnyElement) -> AnyElement 
         .flex_none()
         .flex()
         .flex_col()
-        .when(divide, |this| this.child(divider(p, true, space::L)))
+        .when(divide, |this| this.child(divider(p, true, row_inset())))
         .child(row)
         .into_any_element()
 }
@@ -225,24 +223,8 @@ pub(crate) fn grouped_list<T>(
 }
 
 pub(crate) fn group_piece(p: &Palette, first: bool, last: bool, row: AnyElement) -> AnyElement {
-    div()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .bg(p.group_fill)
-        .border_color(p.group_border)
-        .border_l(px(THICK_HAIRLINE))
-        .border_r(px(THICK_HAIRLINE))
-        .overflow_hidden()
-        .when(first, |this| {
-            this.border_t(px(THICK_HAIRLINE))
-                .rounded_t(px(radius::panel()))
-        })
-        .when(last, |this| {
-            this.border_b(px(THICK_HAIRLINE))
-                .rounded_b(px(radius::panel()))
-        })
-        .when(!first, |this| this.child(divider(p, true, space::L)))
+    crate::primitives::list::group_frame(p, first, last)
+        .when(!first, |this| this.child(divider(p, true, row_inset())))
         .child(row)
         .into_any_element()
 }

@@ -1,8 +1,14 @@
 mod buttons;
+mod compact;
+pub(crate) use compact::{action_chip, compact_action, inline_action, media_action};
+pub(crate) mod flow_buttons;
 mod forms;
 mod menu;
+mod navigation;
 mod popup_width;
 mod surfaces;
+mod tabs;
+pub(crate) use tabs::TabControl;
 
 use std::rc::Rc;
 
@@ -11,6 +17,7 @@ use gpui::{App, ClickEvent, Window};
 pub use buttons::*;
 pub use forms::*;
 pub use menu::*;
+pub(crate) use navigation::NavigationCapsule;
 pub use surfaces::*;
 
 pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;

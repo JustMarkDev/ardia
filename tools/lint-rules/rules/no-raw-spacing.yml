@@ -1,0 +1,24 @@
+id: no-raw-spacing
+language: rust
+severity: error
+message: "Padding, margin or gap uses a raw number that the spacing scale already names"
+note: "Use space::XXS..HUGE from crate::primitives::tokens so spacing stays on the design system scale."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/ardia-ui/src/primitives/**
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - kind: call_expression
+    - has:
+        field: function
+        regex: '\.\s*(gap|p|px|py|pt|pb|pl|pr|m|mt|mb|ml|mr|mx|my)$'
+    - has:
+        field: arguments
+        regex: '^\(\s*px\(\s*(2|4|6|8|10|12|16|20|24|32)(\.0?)?\s*\)\s*\)$'
+    - not:
+        matches: in-test-code

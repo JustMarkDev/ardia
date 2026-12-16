@@ -903,7 +903,7 @@ fn card_glass(browser: &Browser, cx: &mut TestAppContext) -> Vec<u64> {
         window.refresh();
         window.draw(cx).clear(cx);
         let scale = window.scale_factor();
-        let radius = ardia_theme::tokens::radius::panel() * scale;
+        let radius = ardia_theme::tokens::radius::card() * scale;
         window
             .rendered_scene()
             .liquid_glass_regions

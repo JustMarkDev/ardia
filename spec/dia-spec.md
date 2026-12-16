@@ -125,6 +125,7 @@ Measured materials (our own non-activating panels over solid backdrops; sRGB; ac
 
 ## Toolbar (inside the card)
 
+- **Ardia departs here on purpose (2026-12-16, owner's call).** The measurements below are Dia's and stay as reference. Ardia draws every top-bar button (sidebar, back, forward, reload, sidebar header tools, Downloads, extensions) from one token, `icon_button::TOOLBAR`: a 30 pt box, radius 8, 15 pt glyph and a 4 pt gap, so icon centres sit 34 apart (21, 55, 89, 123) and reload is one gap from the field. Dia's uneven 34–37 pt gaps can't come from one token.
 - Height 41. Icon centers from the card's left edge: 21, 56, 92, 127 (sidebar.left, chevron.left,
   chevron.right, arrow.clockwise). Glyphs are about 15pt, regular weight.
 - Button hover: a ~30pt rounded square (radius 7) at white 10%.

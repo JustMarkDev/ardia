@@ -1,3 +1,5 @@
+use crate::primitives::theme_bridge::hsla;
+use ardia_theme::tokens::system::TEXT_MEASUREMENT;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
@@ -38,7 +40,7 @@ pub(super) fn plain_width_of_widest(choices: &[SharedString], window: &mut Windo
                 let run = TextRun {
                     len: choice.len(),
                     font: font.clone(),
-                    color: gpui::black(),
+                    color: hsla(TEXT_MEASUREMENT),
                     background_color: None,
                     underline: None,
                     strikethrough: None,

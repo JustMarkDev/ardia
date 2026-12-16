@@ -50,6 +50,17 @@ pub fn general_full(cx: &mut TestAppContext) -> Vec<Node> {
     })
 }
 
+pub fn toolbar(cx: &mut TestAppContext) -> Vec<Node> {
+    let (_, handle) = settings_window(cx, |host| {
+        host.dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("commandBarPlacement", "centredOnClick"),
+            from_sync: false,
+        });
+    });
+    settings_command(cx, handle, "settings:reveal:appearance.showFullUrl");
+    tree(cx, handle.into())
+}
+
 pub fn appearance_full(cx: &mut TestAppContext) -> Vec<Node> {
     pane(cx, Pane::Appearance, |host| {
         host.dispatch(Action::UpdateSettings {

@@ -175,3 +175,38 @@ fn dragging_moves_rows_into_folders_and_between_rows(cx: &mut TestAppContext) {
         "a release lands on the row under the pointer, not the last move's aim"
     );
 }
+
+#[gpui::test]
+fn the_open_folder_is_marked_like_a_selected_row_not_with_the_accent(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    seed(&browser);
+    browser.new_tab(cx, "ardia://bookmarks");
+    browser.redraw(cx);
+    let bounds = browser
+        .bounds(cx, "bookmarks-folder:Bookmarks Bar")
+        .expect("the open folder's row");
+    let visual = gpui::VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.run_until_parked();
+    let (quads, scale) = browser
+        .handle
+        .update(cx, |_, window, _| {
+            (window.painted_quads(), window.scale_factor())
+        })
+        .expect("open");
+    let near = |a: gpui::ScaledPixels, b: gpui::Pixels| (a.0 / scale - f32::from(b)).abs() < 0.75;
+    let shown = quads
+        .iter()
+        .filter(|quad| {
+            near(quad.bounds.origin.x, bounds.origin.x)
+                && near(quad.bounds.origin.y, bounds.origin.y)
+                && near(quad.bounds.size.width, bounds.size.width)
+                && near(quad.bounds.size.height, bounds.size.height)
+        })
+        .find_map(|quad| quad.background.as_solid().filter(|fill| fill.a > 0.001))
+        .expect("the open folder paints a fill");
+    let (selected, accent) = browser.view(cx, |view| {
+        (view.look().p.row_selected, view.look().p.form_accent)
+    });
+    assert_eq!(shown, selected);
+    assert_ne!(shown, accent);
+}

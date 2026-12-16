@@ -7,8 +7,10 @@ use gpui::{
 use crate::look::Palette;
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::text_input::{InputStyle, TextInput};
+use crate::primitives::tokens::space;
 
 pub const SEARCH_MAX_WIDTH: f32 = 480.0;
+pub const SEARCH_MIN_WIDTH: f32 = 160.0;
 
 pub fn search_field(
     key: impl Into<SharedString>,
@@ -41,7 +43,7 @@ pub fn empty_state(glyph: Icon, title: impl Into<SharedString>, p: &Palette) -> 
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(8.))
+        .gap(px(space::M))
         .pb(px(EMPTY_LIFT))
         .child(
             div()
@@ -64,14 +66,14 @@ pub fn empty_state(glyph: Icon, title: impl Into<SharedString>, p: &Palette) -> 
 pub const PAGE_WIDTH: f32 = 880.0;
 pub const PAGE_TOOLBAR_HEIGHT: f32 = 64.0;
 pub const PAGE_TOOLBAR_PAD_X: f32 = 24.0;
-pub const PAGE_TOOLBAR_GAP: f32 = 16.0;
+pub const PAGE_TOOLBAR_GAP: f32 = ardia_theme::tokens::space::XL;
 pub const PAGE_SIDE_WIDTH: f32 = 200.0;
 pub const PAGE_TITLE_SIZE: f32 = 22.0;
 pub const PAGE_TITLE_NUDGE: f32 = -2.0;
 
 pub fn page_header(
     title: &'static str,
-    search: Option<AnyElement>,
+    search: Option<gpui::Div>,
     actions: Option<AnyElement>,
     p: &Palette,
 ) -> AnyElement {
@@ -84,46 +86,37 @@ pub fn page_header(
         .gap(px(PAGE_TOOLBAR_GAP))
         .child(
             div()
-                .flex_none()
                 .w(px(PAGE_SIDE_WIDTH))
+                .whitespace_nowrap()
                 .relative()
                 .top(px(PAGE_TITLE_NUDGE))
                 .text_size(px(PAGE_TITLE_SIZE))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.text)
-                .child(title),
+                .child(crate::i18n::t(title)),
         )
-        .child(div().flex_1().min_w_0().flex().justify_center().when_some(
-            search,
-            |this, search| {
-                this.child(
-                    div()
-                        .id("page-search")
-                        .debug_selector(|| "page-search".into())
-                        .w_full()
-                        .max_w(px(SEARCH_MAX_WIDTH))
-                        .h(px(28.))
-                        .px(px(8.))
-                        .rounded(px(7.))
-                        .bg(p.field)
-                        .border(px(0.5))
-                        .border_color(p.field_border)
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(icon(Icon::Search, 12., p.text_tertiary))
-                        .child(div().flex_1().min_w_0().child(search)),
-                )
-            },
-        ))
         .child(
             div()
-                .flex_none()
+                .flex_1()
+                .min_w(px(SEARCH_MIN_WIDTH))
+                .flex()
+                .justify_center()
+                .when_some(search, |this, search| {
+                    this.child(
+                        search
+                            .debug_selector(|| "page-search".into())
+                            .w_full()
+                            .max_w(px(SEARCH_MAX_WIDTH)),
+                    )
+                }),
+        )
+        .child(
+            div()
                 .w(px(PAGE_SIDE_WIDTH))
                 .flex()
                 .justify_end()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(space::M))
                 .children(actions),
         )
         .into_any_element()

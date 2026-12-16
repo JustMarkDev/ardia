@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use ardia_state::{BrowserState, TabId, WindowId};
 use ardia_theme::motion::Spring;
 use ardia_theme::tokens::{radius, space};
-use gpui::{AnyElement, FontWeight, Hsla, Rgba, SharedString, div, prelude::*};
+use gpui::{AnyElement, FontWeight, Hsla, SharedString, div, prelude::*};
 
 use crate::content::nav_buttons::{back_msgs, history_of};
 use crate::host::UiHost;
@@ -90,32 +90,15 @@ pub struct SwipeColors {
     pub shadow: Hsla,
 }
 
-fn rgba(r: u8, g: u8, b: u8, a: f32) -> Hsla {
-    Hsla::from(Rgba {
-        r: f32::from(r) / 255.0,
-        g: f32::from(g) / 255.0,
-        b: f32::from(b) / 255.0,
-        a,
-    })
-}
-
 pub fn swipe_colors(dark: bool) -> SwipeColors {
-    if dark {
-        SwipeColors {
-            chevron: rgba(255, 255, 255, 217.0 / 255.0),
-            rim: rgba(255, 255, 255, 0.15),
-            selection: rgba(255, 255, 255, 0.1),
-            confirmed_wash: rgba(255, 255, 255, 0.4),
-            shadow: rgba(0, 0, 0, 0.25),
-        }
-    } else {
-        SwipeColors {
-            chevron: rgba(0, 0, 0, 217.0 / 255.0),
-            rim: rgba(0, 0, 0, 0.125),
-            selection: rgba(0, 0, 0, 0.1),
-            confirmed_wash: rgba(255, 255, 255, 0.4),
-            shadow: rgba(0, 0, 0, 0.2),
-        }
+    use crate::primitives::theme_bridge::hsla;
+    let p = ardia_theme::tokens::roles(dark);
+    SwipeColors {
+        chevron: hsla(p.tooltip_text),
+        rim: hsla(p.tooltip_text.with_alpha(if dark { 0.15 } else { 0.125 })),
+        selection: hsla(p.tooltip_text.with_alpha(0.1)),
+        confirmed_wash: hsla(ardia_theme::RgbaColor::WHITE.with_alpha(0.4)),
+        shadow: hsla(p.scrim.with_alpha(if dark { 0.25 } else { 0.2 })),
     }
 }
 
@@ -715,7 +698,7 @@ impl SwipeOverlay {
                     div()
                         .size(px(16.0 * k))
                         .flex_none()
-                        .rounded(px(radius::control() * k))
+                        .rounded(px(radius::badge() * k))
                         .overflow_hidden()
                         .child(render_favicon(&favicon, 16.0 * k, &p)),
                 )
@@ -1041,7 +1024,15 @@ mod tests {
     }
 
     #[test]
-    fn colors_match_the_old_window_tokens() {
+    fn swipe_uses_tooltip_ink_and_keeps_the_rim_and_shadow_contrast() {
+        for dark in [true, false] {
+            assert_eq!(
+                swipe_colors(dark).chevron,
+                crate::primitives::theme_bridge::hsla(
+                    ardia_theme::tokens::roles(dark).tooltip_text
+                )
+            );
+        }
         let dark = swipe_colors(true);
         assert!((dark.rim.a - 0.15).abs() < 1e-4);
         assert!((swipe_colors(false).rim.a - 0.125).abs() < 1e-4);

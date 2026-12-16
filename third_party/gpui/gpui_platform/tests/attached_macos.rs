@@ -662,7 +662,12 @@ mod macos {
             ContentMask {
                 bounds: scaled(0., 0., 1600., 1200.),
             },
-            Hsla::default(),
+            Hsla {
+                h: 0.,
+                s: 0.,
+                l: 0.1,
+                a: 1.,
+            },
         )
     }
 
@@ -752,6 +757,53 @@ mod macos {
                 "GPUINativeViewContainer"
             ]
         );
+        let container = subviews(content_view)
+            .into_iter()
+            .find(|view| class_name(*view) == "GPUINativeViewContainer")
+            .expect("the native view container");
+        unsafe {
+            let layer: *mut AnyObject = msg_send![container, layer];
+            assert!(!layer.is_null(), "backed container has a layer");
+            let bg: *const objc2_core_graphics::CGColor = msg_send![layer, backgroundColor];
+            assert!(
+                !bg.is_null(),
+                "opaque page container paints its backing color so transparent loading frames cannot bleed through"
+            );
+            let opaque: Bool = msg_send![layer, isOpaque];
+            assert!(opaque.as_bool(), "square opaque-backed container is opaque");
+        }
+        let mut transparent_scene = Scene::default();
+        transparent_scene.insert_primitive(PaintNativeView::new(
+            NativeViewId::for_test(0),
+            HitboxId::placeholder(),
+            points(0., 0., 800., 600.),
+            ContentMask {
+                bounds: scaled(0., 0., 1600., 1200.),
+            },
+            Hsla::default(),
+        ));
+        transparent_scene.finish();
+        window.draw(&transparent_scene);
+        assert!(
+            shown_classes(content_view)
+                .iter()
+                .any(|name| *name == "GPUIBackdropBlurView"),
+            "an unbacked transparent native view never subtracts the window backdrop"
+        );
+        unsafe {
+            let layer: *mut AnyObject = msg_send![container, layer];
+            let bg: *const objc2_core_graphics::CGColor = msg_send![layer, backgroundColor];
+            assert!(
+                bg.is_null(),
+                "an unbacked transparent native view clears container backgroundColor"
+            );
+            let opaque: Bool = msg_send![layer, isOpaque];
+            assert!(
+                !opaque.as_bool(),
+                "transparent native container is not opaque"
+            );
+        }
+        window.draw(&bare);
         unsafe {
             let hit: *const AnyObject =
                 msg_send![content_view, hitTest: Point { x: 400., y: 300. }];

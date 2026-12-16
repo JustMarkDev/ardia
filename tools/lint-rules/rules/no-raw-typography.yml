@@ -1,0 +1,47 @@
+id: no-raw-typography
+language: rust
+severity: error
+message: "Numeric type measurements and preset text utilities bypass the typography scale"
+note: "Use TextRole, type_size, line_height and named FontWeight values."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - any:
+        - all:
+            - kind: arguments
+            - inside:
+                kind: call_expression
+                has:
+                  field: function
+                  kind: field_expression
+                  has:
+                    field: field
+                    regex: '^(text_size|line_height|font_weight)$'
+            - has:
+                any:
+                  - kind: float_literal
+                  - kind: integer_literal
+                  - all:
+                      - kind: call_expression
+                      - has:
+                          field: function
+                          regex: '^(gpui::)?(px|rems|FontWeight)$'
+                      - has:
+                          field: arguments
+                          has:
+                            any:
+                              - kind: float_literal
+                              - kind: integer_literal
+        - all:
+            - kind: field_identifier
+            - regex: '^text_(xs|sm|base|lg|xl|[2-9]xl)$'
+            - inside:
+                kind: field_expression
+    - not:
+        matches: in-test-code

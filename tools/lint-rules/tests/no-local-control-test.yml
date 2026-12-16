@@ -1,0 +1,10 @@
+id: no-local-control
+valid:
+  - "fn example() { PushButton::new(id, title, p).on_click(run); }"
+  - "fn example() { div().bg(p.panel).child(IconButton::new(id, icon, p).on_click(run)); }"
+  - "fn example() { div().bg(p.panel).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()); }"
+invalid:
+  - "fn example() { div().id(id).bg(p.control).rounded(px(radius::field())).on_click(run); }"
+  - "fn example() { gpui::div().id(id).on_click(run).a11y_button(title); }"
+  - "fn example() { div().id(id).cursor_pointer().on_mouse_up(MouseButton::Left, run); }"
+  - "fn custom() { div().id(id).a11y_button(title).on_mouse_down(MouseButton::Left, run); }"

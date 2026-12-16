@@ -1,5 +1,6 @@
 pub mod calendar;
 mod connect;
+mod landing;
 mod links;
 pub(crate) mod live_folders;
 mod parts;
@@ -289,7 +290,7 @@ pub fn run(
         "removeAppLink" => links::remove_app_link(view, argument),
         "revokeRule" => view.host.revoke_automation_rule(argument.to_owned()),
         "approveRule" => view.host.approve_automation_rule(argument.to_owned()),
-        "automationPane" => view.go_to(crate::settings::rows::Pane::Advanced, cx),
+        "automationPane" => view.reveal("advanced.automationRules", cx),
         _ => {}
     }
     cx.notify();
@@ -317,9 +318,9 @@ pub const BLOCK_OF: &[(&str, usize)] = &[
     ("automations.confluence", 6),
     ("automations.gdrive", 6),
     ("automations.linkRules", 8),
-    ("automations.testLink", 9),
-    ("automations.linkFallback", 10),
-    ("automations.linkFallbackGroup", 10),
+    ("automations.linkFallback", 9),
+    ("automations.linkFallbackGroup", 9),
+    ("automations.testLink", 10),
     ("automations.appLinks", 11),
 ];
 

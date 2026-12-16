@@ -219,7 +219,7 @@ impl Render for AlertView {
                 div()
                     .w_full()
                     .p(px(FOCUS_RING))
-                    .rounded(px(radius::control() + FOCUS_RING))
+                    .rounded(px(radius::badge() + FOCUS_RING))
                     .border(px(FOCUS_RING))
                     .border_color(if ring {
                         p.form_accent

@@ -157,7 +157,7 @@ fn the_hovered_artwork_scrim_keeps_the_thumbnails_rounded_corners(cx: &mut TestA
     tick(&browser, cx, 16);
     let (quads, scale) = scrims(&browser, cx);
     let scrim = quads.first().expect("hovering the artwork shows its scrim");
-    let tile = ardia_theme::tokens::radius::tile() * scale;
+    let tile = ardia_theme::tokens::radius::control() * scale;
     for corner in [
         &scrim.corner_radii.top_left,
         &scrim.corner_radii.top_right,

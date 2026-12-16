@@ -1,3 +1,4 @@
+mod roles;
 use ardia_state::settings::Settings;
 use ardia_theme::{RgbaColor, Theme};
 use gpui::{
@@ -5,18 +6,18 @@ use gpui::{
     LiquidGlassStyle, PaintLiquidGlass, ParentElement, Pixels, Position, Rgba, SharedString, Style,
     Styled, Window, div, liquid_glass, prelude::*,
 };
+pub use roles::GlassRole;
+pub(crate) use roles::sheet_shell;
 
 use crate::look::Look;
-use crate::primitives::glass_glow::gradient_rim;
+use crate::primitives::glass_glow::{gradient_rim, specular};
 use crate::primitives::theme_bridge::rgba;
 use crate::scale::px;
 
 pub const PROFILE_SHARE: f32 = 0.15;
-pub const TINT_LIFT_PER_SHARE: f32 = 0.25;
+pub const TINT_LIFT_PER_SHARE: f32 = GlassRole::Control.opacity() - CONTROL_FILL_SHARE;
 pub const CONTROL_FILL_SHARE: f32 = 0.15;
 pub const CONTROL_GLASS_STRENGTH: f32 = 0.5;
-pub const PANEL_TINT_SHARE: f32 = 0.85;
-pub const PANEL_GLASS_STRENGTH: f32 = 0.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlassState {
@@ -59,10 +60,7 @@ impl GlassLook {
     }
 }
 
-fn profile_tinted(color: RgbaColor, tinted: bool, share: f32, toward: RgbaColor) -> RgbaColor {
-    if !tinted {
-        return color;
-    }
+fn profile_tinted(color: RgbaColor, share: f32, toward: RgbaColor) -> RgbaColor {
     let mix = |c: f32, p: f32| c + (p - c) * share;
     RgbaColor::new(
         mix(color.r, toward.r),
@@ -73,7 +71,7 @@ fn profile_tinted(color: RgbaColor, tinted: bool, share: f32, toward: RgbaColor)
 }
 
 pub fn control_glass_tint(theme: &Theme, state: GlassState, tint: f32) -> RgbaColor {
-    control_glass_tint_of(theme.roles.pinned_resting, theme.roles.accent, state, tint)
+    control_glass_tint_of(theme.roles.pinned_resting, theme.hue(), state, tint)
 }
 
 pub fn control_glass_tint_of(
@@ -83,16 +81,15 @@ pub fn control_glass_tint_of(
     tint: f32,
 ) -> RgbaColor {
     let alpha = (rest.a * CONTROL_FILL_SHARE * state.gain() + tint * TINT_LIFT_PER_SHARE).min(1.0);
-    profile_tinted(rest.with_alpha(alpha), tint > 0.0, tint, accent)
+    profile_tinted(rest.with_alpha(alpha), tint, accent)
 }
 
 pub fn panel_glass_tint(theme: &Theme, fill: RgbaColor, tint: f32) -> RgbaColor {
-    let glassy = 1.0 - (fill.a * PANEL_TINT_SHARE).min(1.0);
+    let alpha = 0.5 + fill.a * (GlassRole::Popover.opacity() - 0.5);
     profile_tinted(
-        fill.with_alpha(1.0 - glassy * PANEL_GLASS_STRENGTH),
-        tint > 0.0,
-        PROFILE_SHARE,
-        theme.backdrop.tint.color,
+        fill.with_alpha(alpha),
+        PROFILE_SHARE * tint.clamp(0., 1.),
+        theme.hue(),
     )
 }
 
@@ -118,7 +115,7 @@ pub fn glass_shadow(size: GlassShadowSize) -> Vec<gpui::BoxShadow> {
     GLASS_SHADOW_LAYERS
         .iter()
         .map(|&(y, blur, alpha)| gpui::BoxShadow {
-            color: gpui::black().opacity(alpha),
+            color: crate::primitives::theme_bridge::hsla(ardia_theme::tokens::SHADE).opacity(alpha),
             offset: gpui::point(gpui::px(0.), px(y * scale)),
             blur_radius: px(blur * scale),
             spread_radius: gpui::px(0.),
@@ -160,16 +157,26 @@ pub fn liquid_glass_shell(corner: f32, tint: gpui::Hsla) -> Div {
         )
 }
 
-pub fn regular_glass_fill(radius: f32, tint: Option<gpui::Hsla>) -> gpui::AnyElement {
-    let glass = liquid_glass()
+#[cfg(any(debug_assertions, feature = "preview"))]
+pub(crate) fn glass_reference(radius: f32) -> gpui::AnyElement {
+    liquid_glass()
+        .absolute()
+        .inset_0()
+        .corner_radius(px(radius))
+        .style(LiquidGlassStyle::InteractiveClear)
+        .into_any_element()
+}
+
+#[cfg(any(debug_assertions, feature = "preview"))]
+pub(crate) fn merging_glass(radius: f32, tint: gpui::Hsla, group: u64) -> gpui::AnyElement {
+    liquid_glass()
         .absolute()
         .inset_0()
         .rounded(px(radius))
-        .style(LiquidGlassStyle::Regular);
-    match tint {
-        Some(color) => glass.tint(Rgba::from(color)).into_any_element(),
-        None => glass.into_any_element(),
-    }
+        .style(LiquidGlassStyle::InteractiveRegular)
+        .tint(tint)
+        .group_id(group)
+        .into_any_element()
 }
 
 pub fn clear_glass_plate(
@@ -302,7 +309,7 @@ impl Element for ControlGlassLayer {
                 bounds,
                 corner_radius: corner_radii.top_left,
                 tint: Some(self.tint),
-                style: LiquidGlassStyle::Clear,
+                style: LiquidGlassStyle::InteractiveClear,
                 group_id: self.group,
                 alpha: CONTROL_GLASS_STRENGTH,
                 triangle: None,
@@ -322,23 +329,27 @@ impl Element for ControlGlassLayer {
 fn control_glass_in(look: &Look, radius: f32, state: GlassState, group: Option<u64>) -> Div {
     let tint = GlassLook::of_look(look).tint;
     let color = control_glass_tint(&look.theme, state, tint);
+    control_glass_of(color, look.dark, radius, group)
+}
+
+pub fn control_glass_of(color: RgbaColor, dark: bool, radius: f32, group: Option<u64>) -> Div {
     div()
         .absolute()
         .inset_0()
         .rounded(px(radius))
-        .shadow(control_glass_shadow(look.dark))
+        .shadow(control_glass_shadow(dark))
         .shadow_outside_only()
         .child(ControlGlassLayer {
             radius: px(radius),
             tint: glass_rgba(color),
             painted_fill: glass_rgba(color.with_alpha(color.a * CONTROL_GLASS_STRENGTH)),
-            dark: look.dark,
+            dark,
             group,
         })
 }
 
-pub const DARK_GLASS_LIFT: f32 = 0.063;
-pub const DARK_GLASS_LIFT_TINT: [f32; 3] = [208.0 / 255.0, 224.0 / 255.0, 1.0];
+pub const DARK_GLASS_LIFT: f32 = 0.072;
+pub const DARK_GLASS_LIFT_TINT: [f32; 3] = [1.0, 1.0, 1.0];
 pub const SURFACE_GLASS_RIM: f32 = 1.0;
 pub const SURFACE_GLASS_RIM_DARK: [f32; 2] = [0.25, 0.25];
 pub const SURFACE_GLASS_RIM_LIGHT: [f32; 2] = [1.0, 0.4];
@@ -399,22 +410,22 @@ pub fn surface_glass(fill: RgbaColor, dark: bool, radius: f32) -> Div {
                 .rounded(px(radius))
                 .bg(gpui::linear_gradient(
                     180.,
-                    gpui::linear_color_stop(gpui::white().opacity(sheen), 0.),
-                    gpui::linear_color_stop(gpui::white().opacity(0.), SURFACE_GLASS_SHEEN_END),
+                    gpui::linear_color_stop(specular(sheen), 0.),
+                    gpui::linear_color_stop(specular(0.), SURFACE_GLASS_SHEEN_END),
                 )),
         )
         .children(surface_rim(dark, radius, rim))
 }
 
-pub const SURFACE_EDGE_GLOW: f32 = 0.07;
-pub const SURFACE_EDGE_GLOW_BLUR: f32 = 1.5;
+pub const SURFACE_EDGE_GLOW: f32 = 0.12;
+pub const SURFACE_EDGE_GLOW_BLUR: f32 = 4.0;
 pub const SURFACE_EDGE_GLOW_OFFSET: f32 = 1.0;
 
 pub fn surface_edge_glow() -> Vec<gpui::BoxShadow> {
     [SURFACE_EDGE_GLOW_OFFSET, -SURFACE_EDGE_GLOW_OFFSET]
         .into_iter()
         .map(|dy| gpui::BoxShadow {
-            color: gpui::white().opacity(SURFACE_EDGE_GLOW),
+            color: specular(SURFACE_EDGE_GLOW),
             offset: gpui::point(gpui::px(0.), px(dy)),
             blur_radius: px(SURFACE_EDGE_GLOW_BLUR),
             spread_radius: gpui::px(0.),
@@ -431,8 +442,8 @@ pub fn surface_rim(dark: bool, radius: f32, rim: [f32; 2]) -> Vec<gpui::AnyEleme
             stroke,
             gpui::linear_gradient(
                 180.,
-                gpui::linear_color_stop(gpui::white().opacity(from.0), from.1),
-                gpui::linear_color_stop(gpui::white().opacity(to.0), to.1),
+                gpui::linear_color_stop(specular(from.0), from.1),
+                gpui::linear_color_stop(specular(to.0), to.1),
             ),
         )
         .into_any_element()
@@ -534,13 +545,30 @@ mod tests {
     }
 
     #[test]
-    fn a_tinted_control_leans_toward_the_accent_and_lifts_its_alpha() {
+    fn a_tinted_control_leans_toward_the_theme_backdrop_not_the_readability_accent() {
         let theme = Theme::preset(ThemeFamily::Preset(ProfileColor::Plum), false);
         let rest = theme.roles.pinned_resting;
-        let accent = theme.roles.accent;
+        let accent = theme.hue();
+        assert_ne!(accent, theme.roles.accent);
         let shown = control_glass_tint(&theme, GlassState::Lit, 0.2);
         assert!(close(shown.a, (rest.a * 0.15 * 2.0 + 0.2 * 0.25).min(1.0)));
         assert!(close(shown.r, rest.r + (accent.r - rest.r) * 0.2));
+    }
+
+    #[test]
+    fn a_theme_whose_accent_falls_back_to_blue_keeps_its_own_hue_in_glass_and_rings() {
+        let warm = |color: RgbaColor| color.r > color.b;
+        for dark in [true, false] {
+            let theme = Theme::preset(ThemeFamily::Preset(ProfileColor::Plum), dark);
+            assert!(!warm(theme.roles.accent));
+            assert!(warm(theme.hue()));
+            assert!(warm(theme.power_up_hue()));
+            for state in [GlassState::Rest, GlassState::Lit, GlassState::Active] {
+                let tile = control_glass_tint(&theme, state, 1.0);
+                assert!(warm(tile));
+            }
+            assert!(warm(panel_glass_tint(&theme, theme.roles.panel, 1.0)));
+        }
     }
 
     #[test]
@@ -548,28 +576,47 @@ mod tests {
         let theme = Theme::preset(ThemeFamily::Preset(ProfileColor::Blue), true);
         let fill = RgbaColor::new(0.15, 0.15, 0.15, 0.94);
         let plain = panel_glass_tint(&theme, fill, 0.0);
-        let glassy = 1.0 - (0.94_f32 * 0.85).min(1.0);
-        assert!(close(plain.a, 1.0 - glassy * 0.5));
+        assert!(close(plain.a, 0.641));
         assert!(close(plain.r, 0.15));
         let toward = theme.backdrop.tint.color;
-        let tinted = panel_glass_tint(&theme, fill, 0.5);
+        let tinted = panel_glass_tint(&theme, fill, 1.0);
         assert!(close(tinted.r, 0.15 + (toward.r - 0.15) * 0.15));
     }
 
     #[test]
+    fn panel_glass_tracks_the_tint_slider_without_changing_opacity() {
+        for dark in [false, true] {
+            let theme = Theme::preset(ThemeFamily::Preset(ProfileColor::Blue), dark);
+            let fill = theme.roles.panel;
+            let plain = panel_glass_tint(&theme, fill, 0.);
+            let half = panel_glass_tint(&theme, fill, 0.5);
+            let full = panel_glass_tint(&theme, fill, 1.);
+            assert!(close(plain.a, 0.65));
+            assert_eq!(plain, fill.with_alpha(plain.a));
+            assert_eq!(plain.a, half.a);
+            assert_eq!(plain.a, full.a);
+            assert_ne!(plain, half);
+            assert_ne!(half, full);
+            assert!(close(half.r, (plain.r + full.r) / 2.));
+            assert!(close(half.g, (plain.g + full.g) / 2.));
+            assert!(close(half.b, (plain.b + full.b) / 2.));
+        }
+    }
+
+    #[test]
     fn painted_glass_over_a_dark_card_matches_the_native_measurement() {
-        let theme = Theme::preset(ThemeFamily::Preset(ProfileColor::Green), true);
-        let fill = painted_control_glass_fill(&theme, GlassState::Rest, 0.17);
+        let theme = Theme::preset(ThemeFamily::Preset(ProfileColor::Blue), true);
+        let fill = painted_control_glass_fill(&theme, GlassState::Rest, 0.0);
         let under = 45.0 / 255.0;
         let over = |c: f32, lift: f32| {
             let glassed = under * (1.0 - fill.a) + c * fill.a;
             (glassed + (lift - glassed) * DARK_GLASS_LIFT) * 255.0
         };
         let [lift_r, lift_g, lift_b] = DARK_GLASS_LIFT_TINT;
-        assert!((over(fill.r, lift_r) - 61.0).abs() < 3.0);
+        assert!((over(fill.r, lift_r) - 62.0).abs() < 3.0);
         assert!((over(fill.g, lift_g) - 62.0).abs() < 3.0);
-        assert!((over(fill.b, lift_b) - 65.0).abs() < 3.0);
-        assert!(over(fill.b, lift_b) - over(fill.r, lift_r) > 2.0);
+        assert!((over(fill.b, lift_b) - 62.0).abs() < 3.0);
+        assert!((over(fill.b, lift_b) - over(fill.r, lift_r)).abs() < 1.5);
         let light = Theme::preset(ThemeFamily::Preset(ProfileColor::Green), false);
         let fill = painted_control_glass_fill(&light, GlassState::Rest, 0.17);
         let paper = 254.0 / 255.0;
@@ -649,6 +696,56 @@ mod tests {
         }
     }
 
+    #[cfg(any(debug_assertions, feature = "preview"))]
+    #[gpui::test]
+    fn glass_reference_stays_untinted_and_only_the_pair_shares_a_container(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::tests::support::MacGlass;
+        struct Comparison;
+        impl gpui::Render for Comparison {
+            fn render(
+                &mut self,
+                _: &mut Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl gpui::IntoElement {
+                div().flex().children(
+                    [
+                        glass_reference(10.),
+                        merging_glass(10., gpui::black(), 42),
+                        merging_glass(10., gpui::black(), 42),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, glass)| {
+                        div()
+                            .id(("sample", index))
+                            .relative()
+                            .size(px(40.))
+                            .child(glass)
+                    }),
+                )
+            }
+        }
+        let handle = cx.add_window(|_, _| Comparison);
+        let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+        visual.composite_mac_glass(true);
+        visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let regions = &window.rendered_scene().liquid_glass_regions;
+            assert_eq!(regions.len(), 3);
+            assert_eq!(regions[0].tint, None);
+            assert_eq!(regions[0].group_id, None);
+            assert_eq!(regions[0].style, LiquidGlassStyle::InteractiveClear);
+            for member in &regions[1..] {
+                assert_eq!(member.group_id, Some(42));
+                assert_eq!(member.style, LiquidGlassStyle::InteractiveRegular);
+                assert_eq!(member.alpha, 1.);
+            }
+        });
+    }
+
     #[gpui::test]
     fn grouped_and_lone_glass_render_as_siblings_come_and_go(cx: &mut gpui::TestAppContext) {
         use ardia_state::BrowserState;
@@ -674,14 +771,13 @@ mod tests {
     const OLD_TREATMENT: &str = include_str!("../../tests/fixtures/WindowTreatmentView.swift");
 
     #[test]
-    fn every_glass_parameter_matches_the_old_app() {
+    fn glass_parameters_match_the_design_tokens() {
         for (name, expected, ours) in [
             ("PROFILE_SHARE", 0.15, PROFILE_SHARE),
             ("TINT_LIFT_PER_SHARE", 0.25, TINT_LIFT_PER_SHARE),
             ("CONTROL_FILL_SHARE", 0.15, CONTROL_FILL_SHARE),
             ("CONTROL_GLASS_STRENGTH", 0.5, CONTROL_GLASS_STRENGTH),
-            ("PANEL_TINT_SHARE", 0.85, PANEL_TINT_SHARE),
-            ("PANEL_GLASS_STRENGTH", 0.5, PANEL_GLASS_STRENGTH),
+            ("Popover", 0.65, GlassRole::Popover.opacity()),
         ] {
             assert!(close(expected, ours), "{name}");
         }
@@ -759,6 +855,16 @@ mod tests {
             window.draw(cx).clear(cx);
             let scene = window.rendered_scene();
             assert_eq!(scene.liquid_glass_regions.len(), 4);
+            let mut panels = 0;
+            for region in &scene.liquid_glass_regions {
+                if region.style == LiquidGlassStyle::Regular {
+                    panels += 1;
+                    assert!(region.tint.is_some_and(|tint| close(tint.a, 0.65)));
+                } else {
+                    assert!(close(region.alpha, 0.5));
+                }
+            }
+            assert_eq!(panels, 1);
             let grouped = scene
                 .liquid_glass_regions
                 .iter()

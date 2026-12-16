@@ -1,16 +1,17 @@
+use crate::primitives::controls::flow_buttons;
 use ardia_state::Action;
 use ardia_state::actions::ProfilePatch;
 use ardia_state::settings::SettingsPatch;
 use ardia_theme::ProfileColor;
 use ardia_theme::tokens::{radius, space};
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, IntoElement, ParentElement, SharedString, Styled,
-    Subscription, Window, div, img, prelude::*,
+    AnyElement, Context, Entity, IntoElement, ParentElement, SharedString, Styled, Subscription,
+    Window, div, img, prelude::*,
 };
 
 use super::OnboardingWindowView;
 use super::flow::{QuestionId, Step};
-use super::parts::{self, BUTTON_HEIGHT};
+use super::parts;
 use super::setup_code::{self, SetupChoices};
 use super::source::app_icon;
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput, focus_input};
@@ -229,20 +230,20 @@ impl OnboardingWindowView {
                     this.after_step(before, window, cx);
                 });
                 Some(vec![
-                    parts::back_button("onboarding-setup-back", &ink, None),
-                    parts::primary_button(
+                    flow_buttons::back_button("onboarding-setup-back", &ink.actions, None),
+                    flow_buttons::primary_button(
                         "onboarding-setup-continue",
                         "Continue",
                         true,
                         false,
-                        &ink,
+                        &ink.actions,
                         go_on,
                     ),
-                    parts::secondary_button(
+                    flow_buttons::secondary_button(
                         "onboarding-setup-review",
                         "Review Each Step",
                         false,
-                        &ink,
+                        &ink.actions,
                         review,
                     ),
                 ])
@@ -252,13 +253,13 @@ impl OnboardingWindowView {
                 let back = self.listen(cx, |this, window, cx| this.close_setup_code(window, cx));
                 let apply = self.listen(cx, |this, window, cx| this.apply_setup_code(window, cx));
                 Some(vec![
-                    parts::back_button("onboarding-setup-back", &ink, Some(back)),
-                    parts::primary_button(
+                    flow_buttons::back_button("onboarding-setup-back", &ink.actions, Some(back)),
+                    flow_buttons::primary_button(
                         "onboarding-setup-apply",
                         "Apply Code",
                         false,
                         empty,
-                        &ink,
+                        &ink.actions,
                         apply,
                     ),
                 ])
@@ -269,21 +270,15 @@ impl OnboardingWindowView {
     pub(crate) fn setup_code_link(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let ink = self.ink();
         let open = self.listen(cx, |this, window, cx| this.open_setup_code(window, cx));
-        div()
-            .id("onboarding-setup-code-link")
-            .debug_selector(|| "onboarding-setup-code-link".into())
-            .ml_auto()
-            .h(px(BUTTON_HEIGHT))
-            .flex()
-            .items_center()
-            .cursor_pointer()
-            .text_size(px(crate::primitives::tokens::type_size::body()))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(ink.subtitle)
-            .hover(move |s| s.text_color(ink.title))
-            .on_click(open)
-            .child(crate::i18n::t("Have a setup code?"))
-            .into_any_element()
+        flow_buttons::text_link(
+            "onboarding-setup-code-link",
+            crate::i18n::t("Have a setup code?"),
+            ink.subtitle,
+            ink.title,
+        )
+        .ml_auto()
+        .on_click(open)
+        .into_any_element()
     }
 
     pub(crate) fn setup_lines(&self, heading: &str, lines: &[String]) -> AnyElement {
@@ -322,7 +317,9 @@ impl OnboardingWindowView {
                                     .flex_1()
                                     .min_w_0()
                                     .text_size(px(crate::primitives::tokens::type_size::small()))
-                                    .line_height(px(17.))
+                                    .line_height(px(
+                                        crate::primitives::tokens::line_height::PROSE_SMALL,
+                                    ))
                                     .text_color(ink.title)
                                     .child(crate::settings::rows::shown_keys(line)),
                             )

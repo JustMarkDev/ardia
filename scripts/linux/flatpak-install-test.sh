@@ -72,22 +72,27 @@ if command -v apt-get >/dev/null; then
   export DEBIAN_FRONTEND=noninteractive
   echo "Acquire::Retries \"5\";" > /etc/apt/apt.conf.d/80-retries
   apt-get update -qq >/dev/null
-  apt-get install -y -qq flatpak dbus procps xvfb >/dev/null 2>&1
+  apt-get install -y -qq flatpak dbus libglib2.0-bin procps xvfb >/dev/null 2>&1
 else
   printf "%s\n" "retries=5" "max_parallel_downloads=10" "fastestmirror=True" >> /etc/dnf/dnf.conf
-  dnf install -y -q flatpak dbus-daemon procps-ng util-linux shadow-utils xorg-x11-server-Xvfb >/dev/null 2>&1
+  dnf install -y -q flatpak dbus-daemon glib2 procps-ng util-linux shadow-utils xorg-x11-server-Xvfb >/dev/null 2>&1
 fi
 mkdir -p /run/dbus /tmp/.X11-unix
 chmod 1777 /tmp/.X11-unix
 dbus-daemon --system --fork
 flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 useradd -m tester
+export DISPLAY=:99
+unset WAYLAND_DISPLAY
 su tester -c "dbus-run-session -- bash -c \"\$CHECK\""
 '
 
 check='
 set -euo pipefail
 fail() { echo "FAIL $*"; exit 1; }
+Xvfb "$DISPLAY" -screen 0 1280x1024x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+for _ in $(seq 1 20); do [ -S /tmp/.X11-unix/X99 ] && break; sleep 0.5; done
+[ -S /tmp/.X11-unix/X99 ] || { cat /tmp/xvfb.log; fail "Xvfb did not start"; }
 app=dev.ardia.Ardia
 exports=$HOME/.local/share/flatpak/exports/share
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -165,11 +170,9 @@ echo "ok   updates are left to Flatpak (ardia-update kind: managed)"
 marker=$(flatpak run --command=cat "$app" /app/lib/ardia/package-manager 2>&1) || fail "no package-manager marker in the Flatpak: $marker"
 [ "$marker" = flatpak ] || fail "the app is not told Flatpak installed Ardia: $marker"
 echo "ok   the update dialog is told Flatpak installed it"
-Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
-for _ in $(seq 1 20); do [ -S /tmp/.X11-unix/X99 ] && break; sleep 0.5; done
-[ -S /tmp/.X11-unix/X99 ] || { cat /tmp/xvfb.log; fail "Xvfb did not start"; }
-export DISPLAY=:99
-unset WAYLAND_DISPLAY
+if [ -f /usr/share/dbus-1/services/org.freedesktop.portal.Desktop.service ]; then
+  gdbus wait --session --activate --timeout 90 org.freedesktop.portal.Desktop || fail "The desktop portal did not start"
+fi
 data=$HOME/.var/app/$app/scratch
 socket=$data/ArdiaControl.sock
 mkdir -p -m 700 "$data"

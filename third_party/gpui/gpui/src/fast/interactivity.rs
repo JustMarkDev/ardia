@@ -40,6 +40,7 @@ static NO_ARIA: AriaProperties = AriaProperties {
     column_count: None,
     pressable: false,
     disabled: false,
+    busy: false,
 };
 
 impl Deref for Aria {

@@ -17,6 +17,7 @@ mod chrome_geometry;
 mod close_tab_entry;
 mod closed_tab_page_focus;
 mod command_bar_appearance;
+mod command_bar_footer;
 mod command_bar_theme;
 mod command_routes;
 mod config_matrix;

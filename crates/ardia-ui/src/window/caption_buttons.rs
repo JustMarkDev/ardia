@@ -10,9 +10,9 @@ use gpui::{
 
 use crate::look::Palette;
 use crate::msg::{MenuTarget, Msg};
-use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::{keyboard_focus, presses_focused_button};
 use crate::primitives::icons::{Icon, icon};
+use crate::primitives::{a11y::Accessible, theme_bridge::hsla};
 use crate::scale::px;
 use crate::sidebar::header::window_menu;
 use crate::window::chrome::Chrome;
@@ -717,7 +717,7 @@ pub fn traffic_light(
                 .data(mark.as_bytes())
                 .flex_none()
                 .size(px(LIGHT_MARK))
-                .text_color(gpui::hsla(0.0, 0.0, 0.0, 0.65))
+                .text_color(hsla(ardia_theme::RgbaColor::BLACK).opacity(0.65))
                 .opacity(0.0)
                 .group_hover(selector, |style| style.opacity(1.0)),
         )
@@ -738,12 +738,11 @@ pub fn inked_caption_button(
     } else {
         (ink.hover, ink.pressed)
     };
-    let group = selector;
     let glyph = |color: Hsla| icon(control.glyph(), m.glyph, color);
     let pressed_with = std::rc::Rc::clone(&close_with);
     let button = placed_sized(selector, center, m.button, m.height)
         .id(selector)
-        .group(group)
+        .group(selector)
         .a11y_button(control.label())
         .on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
             press_caption(control, &pressed_with, window, cx)
@@ -767,8 +766,8 @@ pub fn inked_caption_button(
             .child(
                 div()
                     .id("caption-close-glyph")
-                    .group_hover(group, |style| style.opacity(0.0))
-                    .group_active(group, |style| style.opacity(0.0))
+                    .group_hover(selector, |style| style.opacity(0.0))
+                    .group_active(selector, |style| style.opacity(0.0))
                     .child(glyph(ink.icon)),
             )
             .child(
@@ -776,9 +775,9 @@ pub fn inked_caption_button(
                     .id("caption-close-glyph-lit")
                     .centred_overlay()
                     .opacity(0.0)
-                    .group_hover(group, |style| style.opacity(1.0))
-                    .group_active(group, |style| style.opacity(1.0))
-                    .child(glyph(gpui::white())),
+                    .group_hover(selector, |style| style.opacity(1.0))
+                    .group_active(selector, |style| style.opacity(1.0))
+                    .child(glyph(hsla(ardia_theme::RgbaColor::WHITE))),
             )
             .into_any_element()
     } else {
@@ -825,8 +824,8 @@ fn closes_the_browser_window(c: &Chrome) -> CloseWith {
     })
 }
 
-pub const CORNER_INSET: f32 = 8.0;
-pub const CORNER_GAP: f32 = 4.0;
+pub const CORNER_INSET: f32 = ardia_theme::tokens::space::M;
+pub const CORNER_GAP: f32 = ardia_theme::tokens::space::XS;
 pub const CORNER_PLATE_PAD: f32 = 3.0;
 
 pub fn corner_first(corner: [f32; 2], count: usize) -> [f32; 2] {
@@ -2788,8 +2787,8 @@ mod tests {
 
     #[test]
     fn a_hovered_or_pressed_close_button_shows_a_white_glyph_at_readable_contrast() {
-        assert!(contrast(gpui::white(), close_hover_fill()) >= 4.5);
-        assert!(contrast(gpui::white(), close_pressed_fill()) >= 4.5);
+        assert!(contrast(hsla(ardia_theme::RgbaColor::WHITE), close_hover_fill()) >= 4.5);
+        assert!(contrast(hsla(ardia_theme::RgbaColor::WHITE), close_pressed_fill()) >= 4.5);
     }
 
     #[gpui::test]

@@ -16,14 +16,15 @@ use crate::msg::{Emit, Msg};
 use crate::primitives::controls::{shadow, text_field_box};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::primitives::theme_bridge::hsla;
+use crate::primitives::tokens::space;
 use crate::window::chrome::Chrome;
 
 pub const WIDTH: f32 = 236.0;
-pub const PAD: f32 = 8.0;
-pub const GAP: f32 = 8.0;
-pub const ANCHOR_GAP: f32 = 6.0;
-pub const WINDOW_MARGIN: f32 = 8.0;
-pub const RADIUS: f32 = 16.0;
+pub const PAD: f32 = ardia_theme::tokens::space::M;
+pub const GAP: f32 = ardia_theme::tokens::space::M;
+pub const ANCHOR_GAP: f32 = ardia_theme::tokens::space::S;
+pub const WINDOW_MARGIN: f32 = ardia_theme::tokens::space::M;
+pub const RADIUS: f32 = ardia_theme::tokens::radius::PANEL;
 const SECOND_LEVEL: [&str; 9] = ["co", "com", "net", "org", "gov", "edu", "ac", "ne", "or"];
 const SECOND_LEVEL_GO: &str = "go";
 
@@ -254,15 +255,16 @@ impl Render for LettersView {
         let p = self.p;
         let draft = self.input.read(cx).text().to_owned();
         let pill = |id: &'static str, title: &'static str, primary: bool| {
+            let height = ardia_theme::tokens::pill_height::CHIP;
             let fill: Hsla = if primary { p.accent } else { p.control };
             let ink: Hsla = if primary { p.on_accent } else { p.text };
             div()
                 .id(id)
                 .a11y_button(title)
                 .debug_selector(move || format!("tile-letters-{id}"))
-                .h(px(24.))
-                .px(px(12.))
-                .rounded(px(12.))
+                .h(px(height))
+                .px(px(ardia_theme::tokens::space::L))
+                .rounded(px(ardia_theme::tokens::capsule(height)))
                 .bg(fill)
                 .text_color(ink)
                 .text_size(px(crate::primitives::tokens::type_size::small()))
@@ -297,7 +299,7 @@ impl Render for LettersView {
                     .text_color(p.text)
                     .child(crate::i18n::t("Tile Letters")),
             )
-            .child(text_field_box(&p, false).child(self.input.clone()))
+            .child(text_field_box(&self.input, &p, false).child(self.input.clone()))
             .child(
                 div()
                     .debug_selector(|| format!("tile-letters-site:{}", self.site_letter))
@@ -309,7 +311,7 @@ impl Render for LettersView {
                 div()
                     .flex()
                     .justify_end()
-                    .gap(px(6.))
+                    .gap(px(space::S))
                     .child(
                         pill("cancel", "Cancel", false)
                             .on_click(cx.listener(|view, _, window, _| view.close(window))),
@@ -434,24 +436,25 @@ impl RenderOnce for LettersSlot {
         let scale = crate::scale::current();
         let scrim_key = key;
         deferred(
-            div()
-                .id("tile-letters-scrim")
-                .a11y_button("Cancel")
-                .absolute()
-                .top_0()
-                .left_0()
-                .w(window.viewport_size().width)
-                .h(window.viewport_size().height)
-                .on_mouse_down(MouseButton::Left, move |_, w, _| {
+            crate::primitives::controls::PushButton::on_press(
+                "tile-letters-scrim",
+                "Cancel",
+                move |w, _| {
                     open(&scrim_key, None);
                     w.refresh();
-                })
-                .child(
-                    anchored()
-                        .position_mode(AnchoredPositionMode::Window)
-                        .position(point(gpui::px(left * scale), gpui::px(top * scale)))
-                        .child(view),
-                ),
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(window.viewport_size().width)
+            .h(window.viewport_size().height)
+            .child(
+                anchored()
+                    .position_mode(AnchoredPositionMode::Window)
+                    .position(point(gpui::px(left * scale), gpui::px(top * scale)))
+                    .child(view),
+            ),
         )
         .with_priority(3)
     }

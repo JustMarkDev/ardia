@@ -2,7 +2,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::primitives::a11y::{Accessible, Role};
+use crate::primitives::controls::MenuRow;
 use crate::primitives::cover_probe::CoverProbe;
 use crate::scale::px;
 use crate::sidebar::motion_clock;
@@ -327,25 +327,15 @@ fn menu_row(
     let (click_url, middle_url) = (url.clone(), url.clone());
     let selector = format!("bookmark-folder-row:{title}");
     let tip = url;
-    let row = div()
-        .id(SharedString::from(key.clone()))
-        .a11y(Role::MenuItem, title.clone())
+    let row_id = SharedString::from(key.clone());
+    let row = MenuRow::interactive(row_id, title.clone(), open || ring, false, &p)
         .relative()
         .h(px(fit::MENU_ROW))
         .top(px(motion.offset))
         .when(motion.hidden, |this| this.opacity(0.))
         .px(px(fit::ROW_PADDING))
-        .rounded(px(fit::ROW_RADIUS))
-        .flex()
-        .items_center()
         .gap(px(fit::ICON_GAP))
-        .cursor_pointer()
         .debug_selector(move || selector)
-        .when(open || ring, |this| this.bg(p.menu_hover))
-        .when(!open && !ring, |this| {
-            this.hover(move |style| style.bg(p.menu_hover))
-                .active(move |style| style.bg(p.popover_row_pressed))
-        })
         .when(ring, |this| {
             this.border(px(fit::DROP_RING)).border_color(p.accent)
         })
@@ -478,7 +468,7 @@ fn menu_row(
                     .right(px(fit::ROW_PADDING))
                     .top(px(motion.line_top - fit::DROP_LINE / 2.))
                     .h(px(fit::DROP_LINE))
-                    .rounded(px(1.))
+                    .rounded(px(ardia_theme::tokens::capsule(fit::DROP_LINE)))
                     .bg(p.accent),
             )
         });
@@ -491,10 +481,6 @@ fn menu_row(
             .child(row)
             .into_any_element(),
     )
-}
-
-fn menu_material(p: &crate::look::Palette) -> [AnyElement; 2] {
-    crate::primitives::controls::popover_material(ardia_theme::layout::panel::RADIUS, p)
 }
 
 pub const MENU_SCALE_FROM: f32 = crate::primitives::appear::SHRUNK;
@@ -521,30 +507,20 @@ fn action_row(
     let p = ctx.p;
     let closer = ctx.clone();
     let selector = format!("bookmark-folder-action:{title}");
-    div()
-        .id(id)
-        .a11y(Role::MenuItem, title.clone())
-        .aria_disabled(disabled)
+    MenuRow::interactive(id, title.clone(), false, disabled, &p)
         .h(px(fit::MENU_ROW))
         .mx(px(fit::ROW_INSET))
         .px(px(fit::ROW_PADDING))
-        .rounded(px(fit::ROW_RADIUS))
-        .flex()
-        .items_center()
         .gap(px(fit::ICON_GAP))
         .debug_selector(move || selector)
-        .when(disabled, |this| this.opacity(0.4))
         .when(!disabled, |this| {
-            this.cursor_pointer()
-                .hover(move |style| style.bg(p.menu_hover))
-                .active(move |style| style.bg(p.popover_row_pressed))
-                .on_click(move |_, _, cx| {
-                    closer.ui.update(cx, |ui, cx| {
-                        ui.close_all(false);
-                        cx.notify();
-                    });
-                    run(cx);
-                })
+            this.on_click(move |_, _, cx| {
+                closer.ui.update(cx, |ui, cx| {
+                    ui.close_all(false);
+                    cx.notify();
+                });
+                run(cx);
+            })
         })
         .child(
             div()
@@ -879,7 +855,6 @@ pub fn render_panels(
                         .py(px(0.))
                         .opacity(progress)
                         .scale(menu_scale(progress))
-                        .when(!p.glass, |this| this.children(menu_material(&p)))
                         .when(!*fading, |this| {
                             let panel_hover = ctx.clone();
                             let panel_level = panel.level;
@@ -956,7 +931,9 @@ pub fn render_panels(
                                                 .right(px(fit::ROW_INSET + fit::ROW_PADDING))
                                                 .top(px(fit::MENU_ROW / 2.0 - fit::DROP_LINE / 2.0))
                                                 .h(px(fit::DROP_LINE))
-                                                .rounded(px(1.))
+                                                .rounded(px(ardia_theme::tokens::capsule(
+                                                    fit::DROP_LINE,
+                                                )))
                                                 .bg(p.accent),
                                         ),
                                     )

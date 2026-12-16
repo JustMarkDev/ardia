@@ -9,17 +9,18 @@ use crate::host::UiHost;
 use crate::look::Palette;
 use crate::primitives::controls::{Checkbox, PushButton};
 use crate::primitives::icons::Icon;
+use crate::primitives::tokens::radius;
 use crate::scale::px;
 
 use super::state::{Recorded, RecordingState, ReportCommand, ReportView, recording_summary};
 use super::{RECORD_HINT, ReportKind, format_bytes, format_duration, tokens};
+use crate::primitives::tokens::space;
 
 pub const PAGES_WARNING: &str = "Pages and Picture in Picture videos can show private things like email, messages or bank details. Only include them if nothing sensitive is on screen. Tab names, addresses and what Ardia itself shows about a page, like suggestions and media controls, always show. WebKit pages with audio or video, where streaming services play, stay black. You'll watch it before it's sent.";
 pub const PRIVATE_NOTE: &str = "Pages always stay hidden when you record a private window. Tab names and addresses still show.";
 pub const LOCKED_NOTE: &str = "Applies to the next recording ·";
-pub const SECTION_PAD: f32 = 12.0;
-pub const SECTION_GAP: f32 = 10.0;
-pub const TILE_RADIUS: f32 = 8.0;
+pub const SECTION_PAD: f32 = ardia_theme::tokens::space::L;
+pub const SECTION_GAP: f32 = ardia_theme::tokens::space::ML;
 
 fn small(text: impl Into<SharedString>, color: gpui::Hsla) -> gpui::Div {
     div()
@@ -35,14 +36,10 @@ fn link(
     color: gpui::Hsla,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .text_size(px(crate::primitives::tokens::type_size::body()))
-        .text_color(color)
-        .cursor_pointer()
-        .hover(|s| s.underline())
-        .on_click(move |_, window, cx| on_click(window, cx))
-        .child(title)
+    crate::primitives::controls::inline_action(id, title, color, move |_, window, cx| {
+        on_click(window, cx)
+    })
+    .child(title)
 }
 
 pub fn record_section(
@@ -57,7 +54,7 @@ pub fn record_section(
         RecordingState::Saving { .. } => div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(space::M))
             .child(crate::primitives::controls::spinner(14., p.text_secondary))
             .child(
                 div()
@@ -75,7 +72,7 @@ pub fn record_section(
             div()
                 .flex()
                 .items_center()
-                .gap(px(12.))
+                .gap(px(space::L))
                 .child(
                     PushButton::new("report-record", "Record the problem", p)
                         .icon(Icon::RecordCircle)
@@ -94,8 +91,8 @@ pub fn record_section(
         }
     };
     div()
-        .mt(px(12.))
-        .rounded(px(12.))
+        .mt(px(space::L))
+        .rounded(px(radius::card()))
         .bg(p.group_box)
         .border(px(1.))
         .border_color(p.group_stroke)
@@ -124,10 +121,10 @@ fn recorded_row(
         let again = Arc::clone(host);
         let remove = Arc::clone(host);
         div()
-            .mt(px(4.))
+            .mt(px(space::XS))
             .flex()
             .items_center()
-            .gap(px(12.))
+            .gap(px(space::L))
             .child(link(
                 "report-watch-recording",
                 if watching { "Hide" } else { "Watch" },
@@ -151,20 +148,22 @@ fn recorded_row(
         return div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(space::M))
             .child(
                 div()
                     .h(px(tokens::PLAYER_HEIGHT))
-                    .rounded(px(TILE_RADIUS))
+                    .rounded(px(radius::control()))
                     .overflow_hidden()
-                    .bg(gpui::black())
+                    .bg(crate::primitives::theme_bridge::hsla(
+                        ardia_theme::tokens::media::BACKDROP,
+                    ))
                     .children(player.map(|view| div().size_full().child(view))),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(space::M))
                     .child(
                         div()
                             .flex_1()
@@ -184,9 +183,11 @@ fn recorded_row(
         .flex_none()
         .w(px(tw))
         .h(px(th))
-        .rounded(px(TILE_RADIUS))
+        .rounded(px(radius::control()))
         .overflow_hidden()
-        .bg(gpui::black())
+        .bg(crate::primitives::theme_bridge::hsla(
+            ardia_theme::tokens::media::BACKDROP,
+        ))
         .children(recording.thumbnail.clone().map(|path| {
             img(std::path::PathBuf::from(path))
                 .size_full()
@@ -197,19 +198,21 @@ fn recorded_row(
                 .absolute()
                 .top(px(4.))
                 .right(px(4.))
-                .px(px(4.))
-                .rounded(px(4.))
+                .px(px(space::XS))
+                .rounded(px(radius::badge()))
                 .bg(p.scrim)
                 .text_size(px(crate::primitives::tokens::type_size::tiny()))
                 .line_height(px(crate::primitives::tokens::line_height::tiny()))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(gpui::white())
+                .text_color(crate::primitives::theme_bridge::hsla(
+                    ardia_theme::tokens::media::FOREGROUND,
+                ))
                 .child(format_duration(recording.seconds)),
         );
     div()
         .flex()
         .items_center()
-        .gap(px(12.))
+        .gap(px(space::L))
         .child(thumbnail)
         .child(
             div()
@@ -239,37 +242,23 @@ fn recorded_row(
 fn trace_row(host: &Arc<dyn UiHost>, view: &ReportView, locked: bool, p: &Palette) -> AnyElement {
     let host = Arc::clone(host);
     let failed = view.trace == super::state::TraceState::Failed;
-    div()
-        .flex()
-        .items_start()
-        .gap(px(8.))
-        .child(
-            Checkbox::new("report-trace", view.draft.trace, "", p)
-                .disabled(locked)
-                .on_toggle(move |on, _, _| host.report_command(ReportCommand::SetTrace(on))),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .text_size(px(crate::primitives::tokens::type_size::body()))
-                        .text_color(p.text)
-                        .child(crate::i18n::t("Record a performance trace")),
-                )
-                .child(small(
-                    view.trace.status_text(),
-                    if failed {
-                        p.destructive
-                    } else {
-                        p.text_secondary
-                    },
-                )),
-        )
-        .into_any_element()
+    Checkbox::new(
+        "report-trace",
+        view.draft.trace,
+        "Record a performance trace",
+        p,
+    )
+    .disabled(locked)
+    .on_toggle(move |on, _, _| host.report_command(ReportCommand::SetTrace(on)))
+    .with_detail(small(
+        view.trace.status_text(),
+        if failed {
+            p.destructive
+        } else {
+            p.text_secondary
+        },
+    ))
+    .into_any_element()
 }
 
 fn pages_choice(
@@ -282,14 +271,12 @@ fn pages_choice(
     let toggle = Arc::clone(host);
     let again = Arc::clone(host);
     let note = if view.private_window {
-        small(PRIVATE_NOTE, p.text_secondary)
-            .mt(px(2.))
-            .into_any_element()
+        small(PRIVATE_NOTE, p.text_secondary).into_any_element()
     } else if locked {
         div()
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap(px(space::XS))
             .child(crate::primitives::icons::icon(
                 Icon::Lock,
                 10.,
@@ -304,39 +291,25 @@ fn pages_choice(
             ))
             .into_any_element()
     } else {
-        small(PAGES_WARNING, p.text_secondary)
-            .mt(px(2.))
-            .into_any_element()
+        small(PAGES_WARNING, p.text_secondary).into_any_element()
     };
     div()
         .flex()
         .items_start()
-        .gap(px(8.))
+        .gap(px(space::M))
         .child(
-            Checkbox::new("report-include-pages", on, "", p)
+            Checkbox::new("report-include-pages", on, "Include web pages", p)
                 .disabled(locked || view.private_window)
                 .on_toggle(move |on, _, _| {
                     toggle.report_command(ReportCommand::SetIncludePages(on))
-                }),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .text_size(px(crate::primitives::tokens::type_size::body()))
-                        .text_color(if locked { p.text_secondary } else { p.text })
-                        .child(crate::i18n::t("Include web pages")),
-                )
-                .child(note),
+                })
+                .with_detail(note)
+                .flex_1(),
         )
         .when(on && !locked, |d| {
             d.child(
                 div()
-                    .mt(px(4.))
+                    .mt(px(space::XS))
                     .flex_none()
                     .size(px(tokens::RECORD_DOT))
                     .rounded_full()

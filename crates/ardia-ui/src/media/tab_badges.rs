@@ -34,7 +34,11 @@ pub fn capture_badge(c: &Chrome, badge: CaptureBadge, size: f32) -> AnyElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(Icon::ScreenShare, d * 0.5, gpui::white()))
+                .child(icon(
+                    Icon::ScreenShare,
+                    d * 0.5,
+                    crate::primitives::theme_bridge::hsla(ardia_theme::tokens::media::FOREGROUND),
+                ))
                 .into_any_element()
         }
         CaptureBadge::Recording => {

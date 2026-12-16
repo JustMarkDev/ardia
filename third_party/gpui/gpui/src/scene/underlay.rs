@@ -1447,7 +1447,10 @@ fn covered_by(target: Bounds<ScaledPixels>, pieces: &[Bounds<ScaledPixels>]) -> 
         .all(|rest| rest.size.width.0 < 0.5 || rest.size.height.0 < 0.5)
 }
 
-fn outside(rest: Bounds<ScaledPixels>, cut: Bounds<ScaledPixels>) -> Vec<Bounds<ScaledPixels>> {
+pub(super) fn outside(
+    rest: Bounds<ScaledPixels>,
+    cut: Bounds<ScaledPixels>,
+) -> Vec<Bounds<ScaledPixels>> {
     let overlap = rest.intersect(&cut);
     if overlap.is_empty() {
         return vec![rest];

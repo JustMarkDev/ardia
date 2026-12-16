@@ -46,7 +46,11 @@ fn set_color(folder: &str, color: Option<GroupColor>) -> Msg {
 }
 
 fn color_items(folder: &str, current: Option<GroupColor>, dark: bool) -> Vec<MenuEntry> {
-    let neutral: Hsla = gpui::hsla(0.0, 0.0, if dark { 1.0 } else { 0.0 }, 0.3);
+    let neutral: Hsla = hsla(
+        ardia_theme::tokens::roles(dark)
+            .text_primary
+            .with_alpha(0.3),
+    );
     let mut out = vec![
         MenuItem::new("live-color:none", "None")
             .checked(current == Some(GroupColor::NoColor))

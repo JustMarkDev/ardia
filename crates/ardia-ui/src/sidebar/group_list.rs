@@ -34,7 +34,6 @@ use folder_icon::ghost_folder_art;
 pub(crate) use folder_icon::{folder_or_icon, folder_or_icon_ajar, sidebar_folder};
 
 use crate::msg::{MenuTarget, Msg, RenameTarget};
-use crate::primitives::controls::IconButton;
 use crate::primitives::fade_label::fade_label;
 use crate::primitives::favicon::favicon_of;
 use crate::primitives::icons::Icon;
@@ -52,9 +51,8 @@ pub const GROUP_INNER_RADIUS: f32 = sidebar::GROUP_RADIUS - sidebar::GROUP_BORDE
 pub const TITLE_GAP: f32 = sidebar::DIA_ROW_TITLE_GAP;
 pub const TITLE_TRAILING: f32 = 8.0;
 pub const TITLE_BOX_GAP: f32 = sidebar::ROW_TITLE_GAP;
-pub const HOVER_SLOT: f32 = 22.0;
 pub const CHEVRON_BOX: f32 = 10.0;
-pub const SHARED_MARK_GAP: f32 = 4.0;
+pub const SHARED_MARK_GAP: f32 = ardia_theme::tokens::space::XS;
 const MEMBER_SIDES: (f32, f32) = (sidebar::GROUP_INDENT, sidebar::GROUP_INSET);
 const NO_GROUP_ICON: &str = "symbol:square.stack.fill";
 
@@ -104,7 +102,7 @@ pub fn group_title_color(dark: bool, high_contrast: bool) -> Hsla {
     hsla(match (dark, high_contrast) {
         (true, _) => RgbaColor::WHITE,
         (false, true) => RgbaColor::BLACK,
-        (false, false) => RgbaColor::hexa(0x000000D9),
+        (false, false) => RgbaColor::black(217.0 / 255.0),
     })
 }
 
@@ -296,21 +294,21 @@ fn hover_slot(c: &Chrome, group: &TabGroup, renaming: bool) -> AnyElement {
                     )),
                 ),
             };
-            IconButton::new(row_id("group-close", group.id.as_str()), glyph, c.p)
-                .selector("group-close")
-                .glyph(10.)
-                .square(HOVER_SLOT, 6.)
-                .color(c.p.icon)
-                .fills(c.p.toolbar_hover, c.p.toolbar_pressed)
-                .tooltip(tip, c.p)
-                .on_click({
-                    let click = c.emit.click(msg);
-                    move |e, w, cx| {
-                        cx.stop_propagation();
-                        click(e, w, cx);
-                    }
-                })
-                .into_any_element()
+            crate::sidebar::row_look::close_button(
+                row_id("group-close", group.id.as_str()),
+                glyph,
+                tip,
+                c.p,
+            )
+            .selector("group-close")
+            .on_click({
+                let click = c.emit.click(msg);
+                move |e, w, cx| {
+                    cx.stop_propagation();
+                    click(e, w, cx);
+                }
+            })
+            .into_any_element()
         });
     let rest = (!renaming)
         .then(|| MeetingLabel {

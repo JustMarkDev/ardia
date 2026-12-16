@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 func dynamicColor(light: NSColor, dark: NSColor) -> NSColor {
   NSColor(name: nil) { appearance in
@@ -290,41 +289,52 @@ func decodedImage(_ base64: String?) -> NSImage? {
   return NSImage(data: data)
 }
 
-@available(macOS 26.0, *)
-struct GlassTileView: View {
-  let symbolName: String
-  let tip: String
-  let on: Bool
-  let press: () -> Void
-
-  var body: some View {
-    Button(action: press) {
-      Image(systemName: symbolName)
-        .font(.system(size: 15))
-        .foregroundStyle(on ? Color.accentColor : Color.primary)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-    .buttonStyle(.plain)
-    .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    .help(tip)
-    .accessibilityLabel(tip)
-  }
-}
-
 func makeActionTile(
-  symbolName: String, tip: String, on: Bool, glass: Bool, press: @escaping () -> Void
+  symbolName: String, tip: String, on: Bool, press: @escaping () -> Void
 ) -> NSView {
-  if #available(macOS 26.0, *), glass {
-    let host = NSHostingView(
-      rootView: GlassTileView(symbolName: symbolName, tip: tip, on: on, press: press))
-    host.sizingOptions = []
-    host.translatesAutoresizingMaskIntoConstraints = false
-    return host
-  }
   let tile = FlatButton(
     symbolName: symbolName, tip: tip, fill: Tint.tonal, hoverFill: Tint.tonalHover, radius: 10)
   tile.contentTintColor = on ? .controlAccentColor : .labelColor
+  tile.setAccessibilityValue(on ? 1 : 0)
   tile.onPress = press
   return tile
+}
+
+enum PopoverContent {
+  static let width: CGFloat = 300
+  static let inset: CGFloat = 14
+  static let rowRadius: CGFloat = 10
+
+  static func heading(_ title: String) -> NSTextField {
+    makeLabel(title, size: 13, weight: .semibold)
+  }
+
+  static func usesGlass(_ requested: Bool) -> Bool {
+    if #available(macOS 26.0, *) {
+      return requested && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        && !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    }
+    return false
+  }
+
+  static func controller(body: NSView, glass: Bool) -> NSViewController {
+    let controller = NSViewController()
+    let host = FilledView(fill: usesGlass(glass) ? .clear : .windowBackgroundColor, radius: 0)
+    host.translatesAutoresizingMaskIntoConstraints = true
+    body.translatesAutoresizingMaskIntoConstraints = false
+    host.addSubview(body)
+    NSLayoutConstraint.activate([
+      host.widthAnchor.constraint(equalToConstant: width),
+      body.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: inset),
+      body.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -inset),
+      body.topAnchor.constraint(equalTo: host.topAnchor, constant: inset),
+      body.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -inset),
+    ])
+    controller.view = host
+    host.layoutSubtreeIfNeeded()
+    let size = NSSize(width: width, height: ceil(host.fittingSize.height))
+    host.setFrameSize(size)
+    controller.preferredContentSize = size
+    return controller
+  }
 }

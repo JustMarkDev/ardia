@@ -11,7 +11,6 @@ use gpui::{
 use super::support::{Browser, InWindow, OpenWindow, SteppedClock, leak};
 use crate::media::session::NowPlaying;
 use crate::mock::MockUiHost;
-use crate::onboarding::parts::PRESS_SCALE;
 use crate::onboarding::{OnboardingWindowView, Step};
 use crate::primitives::tokens::press_scale;
 use crate::sidebar::motion_clock;
@@ -168,7 +167,7 @@ fn an_onboarding_button_does_not_shrink_on_press_under_reduce_motion(cx: &mut Te
     cx.run_until_parked();
     handle.with_view(cx, |view, _, _| view.flow.go_to(Step::Layout, 0));
     settle(cx, handle.into());
-    held_still_then_shrinks_with_motion(cx, handle.into(), "onboarding-next", PRESS_SCALE);
+    held_still_then_shrinks_with_motion(cx, handle.into(), "onboarding-next", press_scale::CONTROL);
 }
 
 fn hover_mini_player(cx: &mut TestAppContext, video: bool) -> (Browser, TabId) {

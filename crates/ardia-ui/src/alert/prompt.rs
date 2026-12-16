@@ -57,7 +57,7 @@ impl Render for WindowPrompt {
         let (width, height) = crate::scale::logical_size(window.viewport_size());
         let available = width * 0.9;
         let compact = height < ardia_theme::layout::LITTLE_ARDIA_MIN_SIZE[1];
-        let gap = if compact { space::XS } else { space::M };
+        let gap = if compact { space::XXS } else { space::M };
         let narrow = available < SheetSize::S.width();
         let stacked = self.actions.len() > 2 || narrow;
         let order = cancel
@@ -79,7 +79,11 @@ impl Render for WindowPrompt {
                 .child(
                     PushButton::new(("prompt-action", index), action.label().clone(), &p)
                         .kind(kind)
-                        .when(!compact, |button| button.height(super::BUTTON_HEIGHT))
+                        .height(if compact {
+                            ardia_theme::tokens::pill_height::CHIP
+                        } else {
+                            super::BUTTON_HEIGHT
+                        })
                         .on_click(cx.listener(move |_, _, _, cx| cx.emit(PromptResponse(index)))),
                 )
         });

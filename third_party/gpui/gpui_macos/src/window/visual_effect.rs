@@ -495,6 +495,10 @@ pub(super) struct EffectHost {
 }
 
 impl EffectHost {
+    pub(super) fn invalidate_frames(&mut self) {
+        self.views.invalidate_frames();
+    }
+
     pub(super) fn changes_shown(&self, layout: &EffectLayout) -> bool {
         self.views
             .changes_where(&layout.wanted_views(), |prev, next| {
@@ -650,6 +654,7 @@ impl PoolOps<EffectView, EffectPlacement> for EffectOps<'_> {
         let reparent =
             unsafe { view.superview() }.is_none_or(|superview| !std::ptr::eq(&*superview, parent));
         if reparent {
+            super::native_views::anchor_to_metal(view, std::ptr::eq(parent, self.host));
             match self.container(placement) {
                 Some(container) => container.view.addSubview_positioned_relativeTo(
                     view,

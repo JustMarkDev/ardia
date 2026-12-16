@@ -1,3 +1,4 @@
+use crate::primitives::controls::TabControl;
 use std::sync::Arc;
 
 use crate::primitives::a11y::Accessible;
@@ -23,6 +24,7 @@ use crate::primitives::hairline::gradient_hairline;
 use crate::primitives::hover_fill::pressed_scale;
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::outer_glow::outer_glow;
+use crate::primitives::tokens::space;
 use crate::primitives::unread::unread_count;
 use crate::sidebar::away_title;
 use crate::sidebar::drag::{self, DragKind, DropContext, DropSpot, Ghost, RowTarget};
@@ -34,7 +36,7 @@ use crate::window::chrome::{Chrome, TabDrag, tab_title};
 
 pub const ROW_GROUP: &str = "tab-row";
 pub const TITLE_GAP: f32 = 7.0;
-pub const STATUS_GAP: f32 = 6.0;
+pub const STATUS_GAP: f32 = ardia_theme::tokens::space::S;
 pub const STATUS_GLYPH_FRAME: (f32, f32) = (18.0, 16.0);
 
 thread_local! {
@@ -168,17 +170,12 @@ pub fn row_base(
 }
 
 pub(crate) fn row_frame(id: ElementId, indent: f32) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
+    TabControl::frame(id, sidebar::row_height(), row_look::chrome_radius())
         .group(ROW_GROUP)
         .relative()
         .flex_none()
-        .h(px(sidebar::row_height()))
         .pl(px(sidebar::ROW_CONTENT_LEFT + indent))
         .pr(px(sidebar::ROW_TRAILING))
-        .rounded(px(row_look::chrome_radius()))
-        .flex()
-        .items_center()
         .gap(px(TITLE_GAP))
 }
 
@@ -490,13 +487,8 @@ fn icon_face(
         Some(keys) => format!("Back to Pinned URL {keys}"),
         None => "Back to Pinned URL".to_owned(),
     };
-    div()
-        .id(group.clone())
-        .a11y_button("Back to Pinned URL")
+    TabControl::icon(group.clone(), "Back to Pinned URL", size)
         .group(group.clone())
-        .flex_none()
-        .relative()
-        .size(px(size))
         .tooltip(tooltip(tip.into(), c.p))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(
@@ -592,29 +584,15 @@ pub fn speaker_badge(
     let title = ardia_state::mute::mute_title(ardia_state::mute::mute_state(c.state, tab));
     let selector = row_key(badge.id, tab.id.as_str());
     let (w, h) = badge.size;
-    div()
-        .id(selector.clone())
-        .a11y_button(title)
+    TabControl::action(selector.clone(), title, h, badge.radius)
         .debug_selector(move || selector.to_string())
         .w(px(w))
-        .h(px(h))
-        .rounded(px(badge.radius))
-        .when_some(badge.backing, |this, fill| this.bg(fill))
-        .flex()
-        .items_center()
         .justify_center()
+        .when_some(badge.backing, |this, fill| this.bg(fill))
         .tooltip(tooltip(title.into(), c.p))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(toggle_mute_press(c, tab))
-        .child(
-            div()
-                .id("fill")
-                .absolute()
-                .inset_0()
-                .rounded(px(badge.radius))
-                .hover(|s| s.bg(c.p.toolbar_hover))
-                .active(|s| s.bg(c.p.toolbar_pressed)),
-        )
+        .child(TabControl::press_fill(badge.radius, c.p))
         .child(glyph)
 }
 
@@ -673,8 +651,12 @@ fn speaker(c: &Chrome, tab: &Tab) -> Option<AnyElement> {
         return None;
     }
     let (w, h) = STATUS_GLYPH_FRAME;
-    let slot_w = c.points(w);
-    let slot_h = c.look.icon_points(h);
+    let slot_w = c.points(if shown { row_look::CLOSE_BOX } else { w });
+    let slot_h = if shown {
+        c.points(row_look::CLOSE_BOX)
+    } else {
+        c.look.icon_points(h)
+    };
     let glyph = animated_speaker_glyph(frame, c.points(12.), c.p.text_tab);
     let content = if shown {
         speaker_badge(
@@ -682,7 +664,7 @@ fn speaker(c: &Chrome, tab: &Tab) -> Option<AnyElement> {
             tab,
             SpeakerBadge {
                 id: "row-mute",
-                size: (slot_w, slot_h),
+                size: (row_look::CLOSE_BOX, row_look::CLOSE_BOX),
                 radius: row_look::close_radius(),
                 backing: None,
             },
@@ -754,14 +736,13 @@ pub fn close_control(c: &Chrome, tab: &Tab) -> CloseControl {
 
 pub fn close_button(c: &Chrome, tab: &Tab) -> IconButton {
     let control = close_control(c, tab);
-    IconButton::new(row_id("close", tab.id.as_str()), control.glyph, c.p)
-        .glyph(row_look::CLOSE_GLYPH)
-        .square(row_look::CLOSE_BOX, row_look::close_radius())
-        .centres_ink()
-        .color(c.p.icon)
-        .fills(c.p.toolbar_hover, c.p.toolbar_pressed)
-        .tooltip(control.tooltip, c.p)
-        .on_click(c.emit.click(Msg::PressTabClose(tab.id.clone())))
+    row_look::close_button(
+        row_id("close", tab.id.as_str()),
+        control.glyph,
+        control.tooltip,
+        c.p,
+    )
+    .on_click(c.emit.click(Msg::PressTabClose(tab.id.clone())))
 }
 
 fn close_slot(c: &Chrome, tab: &Tab, active: bool, renaming: bool, hovered: bool) -> AnyElement {
@@ -1180,8 +1161,8 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
     row_wrapper(c, tab, row.into_any_element())
 }
 
-pub const PANE_INSET: f32 = 4.0;
-pub const PANE_GAP: f32 = 4.0;
+pub const PANE_INSET: f32 = ardia_theme::tokens::space::XS;
+pub const PANE_GAP: f32 = ardia_theme::tokens::space::XS;
 pub const GROUP_RING_WIDTH: f32 = 1.5;
 pub const GROUP_GLYPH: f32 = 13.0;
 pub const GROUP_LIFT: (f32, f32, f32) = (0.16, 1.0, 6.0);
@@ -1238,11 +1219,11 @@ pub fn split_preview(c: &Chrome, tab: &Tab, look: drag::PreviewLook, active: boo
         .h(px(height))
         .rounded(px(corner))
         .bg(rest)
-        .pl(px(6.))
-        .pr(px(2.))
+        .pl(px(space::S))
+        .pr(px(space::XXS))
         .flex()
         .items_center()
-        .gap(px(4.))
+        .gap(px(space::XS))
         .child(render_favicon(
             &c.favicon(tab),
             c.look.icon_points(14.),
@@ -1257,11 +1238,11 @@ pub fn split_preview(c: &Chrome, tab: &Tab, look: drag::PreviewLook, active: boo
         .h(px(height))
         .rounded(px(corner))
         .bg(empty)
-        .pl(px(6.))
-        .pr(px(2.))
+        .pl(px(space::S))
+        .pr(px(space::XXS))
         .flex()
         .items_center()
-        .gap(px(4.))
+        .gap(px(space::XS))
         .when_some(dragged, |d, moving| {
             d.child(render_favicon(
                 &c.favicon(&moving),
@@ -1377,10 +1358,10 @@ fn attach_split_drag(
     .on_drop(move |drag: &TabDrag, window, cx| drops.drop(drag, window, cx))
 }
 
-pub const PANE_CLOSE_INSET: f32 = 2.0;
+pub const PANE_CLOSE_INSET: f32 = ardia_theme::tokens::space::XXS;
 pub const PANE_LEADING: f32 = 6.0;
-pub const PANE_LABEL_GAP: f32 = 6.0;
-pub const PANE_SPEAKER_PAD: f32 = 2.0;
+pub const PANE_LABEL_GAP: f32 = ardia_theme::tokens::space::S;
+pub const PANE_SPEAKER_PAD: f32 = ardia_theme::tokens::space::XXS;
 pub const PANE_ICON: f32 = 14.0;
 pub fn pane_title_size() -> f32 {
     crate::primitives::tokens::type_size::small()
@@ -1698,9 +1679,13 @@ fn split_pane(
     let defer_pick = c.layout.peek.is_some() || shows_another_split(c, &tab.id);
     let emit = c.emit.clone();
     let id = tab.id.clone();
-    let chip = div()
-        .id(row_id("pane", tab.id.as_str()))
-        .a11y_button(name)
+    let button = TabControl::action(
+        row_id("pane", tab.id.as_str()),
+        name,
+        shape.height,
+        shape.corner,
+    );
+    let chip = button
         .aria_selected(current)
         .on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
             emit.send(
@@ -1719,12 +1704,8 @@ fn split_pane(
         })
         .flex_1()
         .min_w_0()
-        .h(px(shape.height))
-        .rounded(px(shape.corner))
         .pl(px(leading))
         .pr(px(PANE_CLOSE_INSET))
-        .flex()
-        .items_center()
         .when_some(shown, |this, color| this.bg(color))
         .active(move |style| style.bg(pressed))
         .on_hover(crate::sidebar::scroll_hold::held_hover(
@@ -1934,11 +1915,11 @@ fn split_row_preview(
         .child(
             place((1.0 - look.to_left) * tabs.len() as f32 * pitch)
                 .bg(empty)
-                .pl(px(6.))
-                .pr(px(2.))
+                .pl(px(space::S))
+                .pr(px(space::XXS))
                 .flex()
                 .items_center()
-                .gap(px(4.))
+                .gap(px(space::XS))
                 .when_some(dragged, |d, moving| {
                     d.child(render_favicon(
                         &c.favicon(&moving),
@@ -1955,11 +1936,11 @@ fn split_row_preview(
         .children(tabs.iter().enumerate().map(|(i, tab)| {
             place(i as f32 * pitch + shift)
                 .bg(rest)
-                .pl(px(6.))
-                .pr(px(2.))
+                .pl(px(space::S))
+                .pr(px(space::XXS))
                 .flex()
                 .items_center()
-                .gap(px(4.))
+                .gap(px(space::XS))
                 .child(render_favicon(
                     &c.favicon(tab),
                     c.look.icon_points(14.),
@@ -2150,6 +2131,13 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
     let redraw = crate::window::panes::redraw_part();
     let row_hovered = row_look::is_hovered(&hover_key, "new-tab-row");
     let size = row_look::icon_size(c);
+    let new_tab_button = TabControl::new_tab(
+        "new-tab-press",
+        sidebar::row_height(),
+        row_look::chrome_radius(),
+        &p,
+        quiet,
+    );
     let plus = if quiet { c.points(10.) } else { c.points(13.) };
     div()
         .id("new-tab-wrap")
@@ -2233,16 +2221,11 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
                 .items_center()
                 .rounded(px(row_look::chrome_radius()))
                 .child(
-                    div()
-                        .id("new-tab-press")
-                        .a11y_button("New Tab")
+                    new_tab_button
+                        .a11y_button(crate::i18n::t("New Tab"))
                         .flex_1()
-                        .h_full()
                         .pl(px(sidebar::ROW_CONTENT_LEFT))
                         .pr(px(new_tab_press_right(show_tab_menu_button)))
-                        .rounded(px(row_look::chrome_radius()))
-                        .flex()
-                        .items_center()
                         .gap(px(TITLE_GAP))
                         .when(row_hovered, |d| d.bg(hover))
                         .active(move |style| style.bg(pressed))

@@ -107,6 +107,9 @@ fn adding_a_container_dispatches_create_with_a_trimmed_name(cx: &mut TestAppCont
     let (host, handle, mut v) = settings(cx);
     scroll_to(&mut v, "container-name-field");
     command(cx, handle, "settings:containerAdd");
+    command(cx, handle, "settings:containerSave");
+    assert!(v.update(|w, _| w.debug_bounds("container-error")).is_some());
+    assert_eq!(names(&host).len(), 4);
     cx.simulate_input(handle.into(), "  Gym  ");
     cx.run_until_parked();
     command(cx, handle, "settings:containerSave");

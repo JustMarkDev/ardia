@@ -141,24 +141,38 @@ fn the_built_in_panels_stay_when_the_host_has_no_native_popovers(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn the_native_site_controls_follow_the_interface_style(cx: &mut TestAppContext) {
+fn both_native_popovers_follow_the_interface_style(cx: &mut TestAppContext) {
     use ardia_state::settings::SettingsPatch;
 
     let available = crate::look::liquid_glass_available();
     for (style, glass) in [("glass", true), ("classic", false)] {
-        let browser = Browser::open(cx);
-        browser.new_tab(cx, "https://example.com/");
-        browser.host.set_native_popovers(true);
-        crate::look::note_liquid_glass_available(true);
-        apply_settings_and_redraw(
-            &browser,
-            cx,
-            SettingsPatch::new().set("interfaceStyle", style),
-        );
-        toggle_site_controls(&browser, cx);
-        let all = shown(&browser);
-        assert_eq!(all.len(), 1);
-        assert_eq!(all[0]["glass"], glass, "{style}");
+        for (panel, kind) in [
+            (Popover::SiteControls, "site"),
+            (Popover::Downloads, "downloads"),
+        ] {
+            let browser = Browser::open(cx);
+            browser.new_tab(cx, "https://example.com/");
+            browser.host.set_native_popovers(true);
+            crate::look::note_liquid_glass_available(true);
+            apply_settings_and_redraw(
+                &browser,
+                cx,
+                SettingsPatch::new().set("interfaceStyle", style),
+            );
+            browser.act(
+                cx,
+                ardia_state::Action::SetPopover {
+                    window: browser.window.clone(),
+                    popover: Some(panel),
+                },
+            );
+            cx.run_until_parked();
+            browser.redraw(cx);
+            let all = shown(&browser);
+            assert_eq!(all.len(), 1);
+            assert_eq!(all[0]["kind"], kind);
+            assert_eq!(all[0]["glass"], glass, "{style} {kind}");
+        }
     }
     crate::look::note_liquid_glass_available(available);
 }

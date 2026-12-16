@@ -1,14 +1,14 @@
 use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 
 use crate::msg::Msg;
-use crate::primitives::controls::{MenuRow, popover, separator};
+use crate::primitives::controls::{MenuRow, separator, surface_popover};
 use crate::primitives::icons::Icon;
 use crate::scale::px;
 use crate::settings::SettingsWindowView;
 use crate::settings::panes::place_menu;
 
-pub const MENU_MARGIN: f32 = 8.0;
-pub const MENU_GAP: f32 = 2.0;
+pub const MENU_MARGIN: f32 = ardia_theme::tokens::space::M;
+pub const MENU_GAP: f32 = ardia_theme::tokens::space::XXS;
 const FITTED_MENU_COMMAND: &str = "settings:fittedMenu:";
 pub const MENU_ACTIVE_COMMAND: &str = "settings:menuActive:";
 
@@ -167,7 +167,7 @@ pub fn fitted_menu(
                     .when(place.above, |this| this.anchor(gpui::Anchor::BottomLeft))
                     .position(gpui::point(gpui::px(place.left), gpui::px(edge)))
                     .child(
-                        popover(id, p.glass, width, &p)
+                        surface_popover(id, p.glass, width, &p)
                             .debug_selector(move || selector.to_string())
                             .occlude()
                             .w(gpui::px(place.width))

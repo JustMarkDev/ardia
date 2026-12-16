@@ -688,7 +688,7 @@ impl Shell {
                 crate::control_doorbell::present(&self.coordinator, question, window, cx);
             }
             ShellEffect::DismissControlPeer { ask } => crate::control_doorbell::dismiss(ask, cx),
-            ShellEffect::SystemContrast(on) => ardia_ui::look::set_system_increase_contrast(on, cx),
+            ShellEffect::DisplayOptions(options) => options.apply(cx),
             ShellEffect::SystemReduceMotion(on) => cx.set_reduce_motion(on),
             #[cfg(not(target_os = "macos"))]
             ShellEffect::ApplyAppIcon => {

@@ -1041,18 +1041,27 @@ fn short_command_bar_footer_clicks_reach_each_action_after_resize(cx: &mut TestA
         footer_targets(&browser, cx);
         resize(&browser, cx, 1280., 820.);
         footer_targets(&browser, cx);
-        let [_, wide, _] = ["command-add-label", "command-go-label", "command-go-return"]
-            .map(|id| browser.bounds(cx, id).unwrap());
+        let [_, wide, _] = [
+            "command-add-label",
+            "command-go-label",
+            "command-go-trailing",
+        ]
+        .map(|id| browser.bounds(cx, id).unwrap());
         resize(&browser, cx, 500., 400.);
         let [add, mic, go] = footer_targets(&browser, cx);
         if let Some(label) = browser.bounds(cx, "command-go-label") {
             assert_eq!(go.intersect(&label), label);
         } else {
-            let key = browser.bounds(cx, "command-go-return").unwrap();
+            let key = browser.bounds(cx, "command-go-trailing").unwrap();
             assert_eq!(go.intersect(&key), key);
             let gap = go.left() - mic.right();
             let room = mic.left() - add.right() + go.size.width;
-            assert!(room < wide.size.width + gap * 3. + crate::scale::px(2.));
+            let label_only = crate::primitives::controls::bar_pill_width(
+                crate::scale::points(wide.size.width),
+                false,
+                false,
+            );
+            assert!(room < crate::scale::px(label_only) + gap * 3. + crate::scale::px(2.));
         }
         let url = browser.view(cx, |v| v.panel.chosen().unwrap().url().unwrap().to_owned());
         assert!(url.contains("qv7"));

@@ -1,3 +1,4 @@
+use crate::primitives::controls::flow_buttons;
 mod picker;
 mod transfer;
 
@@ -597,7 +598,7 @@ impl OnboardingWindowView {
             None => div()
                 .flex_none()
                 .size(px(side))
-                .rounded(px(radius::HERO))
+                .rounded(px(radius::SHEET))
                 .bg(ink.icon_container)
                 .flex()
                 .items_center()
@@ -1007,17 +1008,18 @@ impl OnboardingWindowView {
                                 && interactive
                                 && let Some(source) = selected
                             {
-                                parts::secondary_button(
+                                flow_buttons::secondary_button(
                                     "onboarding-import",
                                     title,
                                     true,
-                                    &ink,
+                                    &ink.actions,
                                     self.listen(cx, move |this, _, cx| {
                                         this.open_import(source, cx)
                                     }),
                                 )
                             } else {
-                                parts::secondary_button_face(title, true, &ink).into_any_element()
+                                flow_buttons::secondary_button_face(title, true, &ink.actions)
+                                    .into_any_element()
                             };
                             div()
                                 .absolute()

@@ -1,3 +1,4 @@
+use crate::primitives::controls::flow_buttons;
 use std::collections::HashSet;
 
 use ardia_state::omnibox::url::host_of;
@@ -19,7 +20,6 @@ use super::source::SourceTile;
 use crate::primitives::a11y::Accessible;
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::site_icons::site_icon;
-use crate::primitives::theme_bridge::hsla;
 use crate::scale::px;
 
 const TABS_MORE: [&str; 4] = [
@@ -694,7 +694,7 @@ impl OnboardingWindowView {
     fn setup_mode_selector(&mut self, cx: &mut Context<Self>) -> AnyElement {
         use super::parts::SegmentSize;
         use crate::primitives::a11y::Role;
-        use crate::primitives::tokens::{Curve, Tween, duration, type_size};
+        use crate::primitives::tokens::{Curve, Tween, duration};
 
         let ink = self.ink();
         let now = crate::sidebar::motion_clock::now();
@@ -739,26 +739,7 @@ impl OnboardingWindowView {
                     cx.notify();
                 }
             });
-            div()
-                .id(id)
-                .a11y(Role::RadioButton, label)
-                .a11y_toggled(selected)
-                .flex_1()
-                .h(px(parts::BUTTON_HEIGHT))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .text_size(px(type_size::body()))
-                .font_weight(if selected {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
-                })
-                .text_color(if selected { ink.title } else { ink.subtitle })
-                .hover(move |style| style.text_color(ink.title))
-                .on_click(pick)
-                .child(label)
+            flow_buttons::radio_segment(id, label, selected, ink.title, ink.subtitle).on_click(pick)
         });
         SegmentSize::Regular
             .track(&ink)
@@ -887,24 +868,12 @@ impl OnboardingWindowView {
             .children(ProfileColor::ALL.into_iter().map(|color| {
                 let selected = chosen == Some(color);
                 let click = self.listen(cx, move |this, _, cx| this.preview_color(color, cx));
-                div()
-                    .id(SharedString::from(format!(
-                        "onboarding-color-{}",
-                        color.key()
-                    )))
-                    .size(px(32.))
-                    .rounded_full()
-                    .p(px(3.))
-                    .border(px(if selected { 2. } else { 0. }))
-                    .border_color(ink.title)
-                    .cursor_pointer()
-                    .on_click(click)
-                    .child(
-                        div()
-                            .size_full()
-                            .rounded_full()
-                            .bg(hsla(color.spec().swatch)),
-                    )
+                crate::primitives::controls::large_profile_swatch(
+                    format!("onboarding-color-{}", color.key()),
+                    color,
+                    selected,
+                )
+                .on_click(click)
             }));
         let editor = self.theme_editor_card(cx);
         let body = vec![
@@ -1461,7 +1430,11 @@ impl OnboardingWindowView {
         }
         let back = (!self.flow.is_first(fcx))
             .then(|| self.listen(cx, |this, window, cx| this.back(window, cx)));
-        let mut out = vec![parts::back_button("onboarding-back", &ink, back)];
+        let mut out = vec![flow_buttons::back_button(
+            "onboarding-back",
+            &ink.actions,
+            back,
+        )];
         let title = match id {
             QuestionId::Pins => match self.chosen_pins().len() {
                 0 => "Continue".to_owned(),
@@ -1482,34 +1455,34 @@ impl OnboardingWindowView {
         out.push(
             div()
                 .debug_selector(|| "onboarding-next".into())
-                .child(parts::primary_button(
+                .child(flow_buttons::primary_button(
                     "onboarding-next",
                     title,
                     id == QuestionId::Outro,
                     disabled,
-                    &ink,
+                    &ink.actions,
                     next,
                 ))
                 .into_any_element(),
         );
         if id == QuestionId::Outro && !self.flow.redo {
             let tour = self.listen(cx, |this, window, cx| this.finish_with_tour(window, cx));
-            out.push(parts::secondary_button(
+            out.push(flow_buttons::secondary_button(
                 "onboarding-tour",
                 "Take the Tour",
                 false,
-                &ink,
+                &ink.actions,
                 tour,
             ));
         }
         if id == QuestionId::Plugins {
             if !self.plugins_settled() {
                 let skip = self.listen(cx, |this, window, cx| this.skip_plugins(window, cx));
-                out.push(parts::secondary_button(
+                out.push(flow_buttons::secondary_button(
                     "onboarding-skip",
                     "Skip",
                     false,
-                    &ink,
+                    &ink.actions,
                     skip,
                 ));
             }
@@ -1518,11 +1491,11 @@ impl OnboardingWindowView {
             let skip = self.listen(cx, move |this, window, cx| {
                 this.skip(whole_step, window, cx)
             });
-            out.push(parts::secondary_button(
+            out.push(flow_buttons::secondary_button(
                 "onboarding-skip",
                 "Skip",
                 false,
-                &ink,
+                &ink.actions,
                 skip,
             ));
         }
@@ -1579,8 +1552,8 @@ pub fn key_cap(keys: &str, ink: &Ink) -> AnyElement {
         .h(px(22.))
         .min_w(px(22.))
         .px(px(space::S))
-        .rounded(px(radius::control() + 1.))
-        .bg(ink.button)
+        .rounded(px(radius::badge() + 1.))
+        .bg(ink.actions.button)
         .border(px(1.))
         .border_color(ink.row_border)
         .flex()

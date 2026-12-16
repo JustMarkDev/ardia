@@ -1,6 +1,6 @@
 use ardia_state::omnibox::site_search::SearchScope;
 use ardia_theme::RgbaColor;
-use ardia_theme::color::{hsl_to_rgb, rgb_to_hsl};
+use ardia_theme::color::{Hsl, rgb_to_hsl};
 
 pub const FILL_DARK: f32 = 0.28;
 pub const FILL_LIGHT: f32 = 0.2;
@@ -74,8 +74,15 @@ pub fn scope_brand_color(scope: &SearchScope) -> Option<RgbaColor> {
 }
 
 fn at_lightness(h: f64, s: f64, l: f64) -> RgbaColor {
-    let (r, g, b) = hsl_to_rgb(h, s, l);
-    RgbaColor::new(r as f32, g as f32, b as f32, 1.0).quantized()
+    RgbaColor::from_hsl(
+        Hsl {
+            h: h as f32,
+            s: s as f32,
+            l: l as f32,
+        },
+        1.0,
+    )
+    .quantized()
 }
 
 pub fn pulse_ink(

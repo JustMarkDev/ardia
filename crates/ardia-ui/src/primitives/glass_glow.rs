@@ -51,8 +51,8 @@ pub enum GlowHue {
     Color(Hsla),
 }
 
-fn white(alpha: f32) -> Hsla {
-    gpui::white().opacity(alpha)
+pub(super) fn specular(alpha: f32) -> Hsla {
+    crate::primitives::theme_bridge::hsla(ardia_theme::tokens::SPECULAR).opacity(alpha)
 }
 
 fn vertical(top: Hsla, bottom: Hsla, end: f32) -> Background {
@@ -87,7 +87,7 @@ pub fn glass_glow(
     };
     let corner = px(radius);
     let stroke = px(rim_width);
-    let rim = vertical(white(rim_top), white(rim_bottom), 1.);
+    let rim = vertical(specular(rim_top), specular(rim_bottom), 1.);
     div()
         .absolute()
         .inset_0()
@@ -121,7 +121,7 @@ pub fn glass_glow(
                 .inset_0()
                 .rounded(corner)
                 .continuous_corners()
-                .bg(vertical(white(sheen_top), white(0.), SHEEN_END)),
+                .bg(vertical(specular(sheen_top), specular(0.), SHEEN_END)),
         )
         .child(gradient_rim(corner, stroke, rim))
 }

@@ -6,7 +6,7 @@ pub const TILE_STATUS_SPEAKER: f32 = 9.5;
 pub const TILE_STATUS_PIP: f32 = 8.0;
 pub const TILE_STATUS_BOX: (f32, f32) = (14.0, 12.0);
 pub const TILE_STATUS_INSET: (f32, f32) = (5.0, 4.0);
-pub const TILE_STATUS_RADIUS: f32 = 4.0;
+pub const TILE_STATUS_RADIUS: f32 = ardia_theme::tokens::radius::BADGE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TileCorner {

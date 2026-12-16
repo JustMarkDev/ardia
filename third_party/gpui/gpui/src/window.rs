@@ -82,7 +82,7 @@ mod prompts;
 mod visual_effect;
 
 pub use a11y::A11ySubtreeBuilder;
-pub use liquid_glass::PaintLiquidGlass;
+pub use liquid_glass::{PaintGlassSurface, PaintLiquidGlass};
 pub use native_view::NativeViewInputStep;
 use native_view::NativeViewState;
 pub use native_view::{ForeignWindowShade, NativeView, NativeViewDevicePlacement, NativeViewId};
@@ -8059,6 +8059,35 @@ impl Window {
             .scene
             .push_group(opacity.unwrap_or(1.).max(0.));
         let result = f(self);
+        self.next_frame.scene.pop_group();
+        result
+    }
+
+    #[allow(missing_docs)]
+    pub fn with_scroll_blur<R>(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        top: Pixels,
+        bottom: Pixels,
+        radius: Pixels,
+        paint: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint();
+        if (top <= Pixels::ZERO && bottom <= Pixels::ZERO)
+            || radius <= Pixels::ZERO
+            || !self.platform_window.composites_opacity_groups()
+            || self.next_frame.scene.is_capturing()
+        {
+            return paint(self);
+        }
+        let scale = self.scale_factor();
+        self.next_frame.scene.push_scroll_blur(crate::ScrollBlur {
+            bounds: bounds.scale(scale),
+            top: top.scale(scale),
+            bottom: bottom.scale(scale),
+            radius: radius.scale(scale),
+        });
+        let result = paint(self);
         self.next_frame.scene.pop_group();
         result
     }

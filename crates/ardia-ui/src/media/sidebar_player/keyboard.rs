@@ -3,12 +3,11 @@ use std::sync::Arc;
 use ardia_state::{ProfileId, TabId};
 use ardia_theme::tokens::radius;
 use gpui::{
-    AnyElement, App, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::*,
+    AnyElement, App, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, Styled,
+    Window, div, prelude::*,
 };
 
 use super::{OPENER_HOLD, Player, session_title, with_motion};
-use crate::primitives::a11y::Accessible;
 use crate::primitives::controls::{focus_ring, keyboard_focus, keyboard_only};
 use crate::scale::px;
 use crate::window::chrome::Chrome;
@@ -98,7 +97,7 @@ impl RenderOnce for StackOpener {
             .inset_0()
             .child(keyboard_only(self.target, &focus))
             .when(focused, |this| {
-                this.child(focus_ring(self.ring, radius::panel(), false))
+                this.child(focus_ring(self.ring, radius::card(), false))
             })
     }
 }
@@ -114,19 +113,17 @@ pub(super) fn stack_opener(
     let title = session_title(tab, session);
     let run = switch_to(c, motion_key, profile, tab_id);
     let id = gpui::ElementId::from(SharedString::from(format!("{key}:opener")));
-    let target = div()
-        .id(id.clone())
-        .debug_selector(|| "sidebar-player-opener-focus".into())
-        .a11y_button(format!("{count} more playing, switch to {title}"))
-        .absolute()
-        .left_0()
-        .bottom_0()
-        .w(px(0.0))
-        .h(px(0.0))
-        .on_click(move |_, window, cx| {
-            cx.stop_propagation();
-            run(window, cx);
-        });
+    let target = crate::primitives::controls::PushButton::surface(
+        id.clone(),
+        format!("{count} more playing, switch to {title}"),
+        move |_, window, cx| run(window, cx),
+    )
+    .debug_selector(|| "sidebar-player-opener-focus".into())
+    .absolute()
+    .left_0()
+    .bottom_0()
+    .w(px(0.0))
+    .h(px(0.0));
     StackOpener {
         id,
         target,

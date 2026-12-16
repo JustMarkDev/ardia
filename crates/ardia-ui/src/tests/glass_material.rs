@@ -199,6 +199,34 @@ fn pinned_tiles(cx: &mut TestAppContext, count: usize) -> Browser {
 }
 
 #[gpui::test]
+fn toolbar_address_stays_painted_over_the_opaque_page_toolbar(cx: &mut TestAppContext) {
+    let browser = pinned_tiles(cx, 1);
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set("addressBar", "toolbar"),
+            from_sync: false,
+        },
+    );
+    browser.redraw(cx);
+    let field = browser.bounds(cx, "url-field").expect("address");
+    cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let rect = field.scale(window.scale_factor());
+        let region = window
+            .rendered_scene()
+            .liquid_glass_regions
+            .iter()
+            .find(|region| region.bounds == rect);
+        assert!(
+            region.is_none(),
+            "horizontal toolbar URL pill must not punch a native glass hole through the opaque toolbar"
+        );
+    });
+}
+
+#[gpui::test]
 fn pinned_tiles_are_one_native_glass_group_at_the_old_apps_strength(cx: &mut TestAppContext) {
     let browser = pinned_tiles(cx, 4);
     let profile = browser.profile();
@@ -214,12 +242,8 @@ fn pinned_tiles_are_one_native_glass_group_at_the_old_apps_strength(cx: &mut Tes
             .collect();
         assert_eq!(tiles.len(), 4, "every tile is native glass");
         for tile in &tiles {
-            assert!(
-                (tile.alpha - crate::primitives::glass::CONTROL_GLASS_STRENGTH).abs() < 1e-6,
-                "{}",
-                tile.alpha
-            );
-            assert_eq!(tile.style, gpui::LiquidGlassStyle::Clear);
+            assert!((tile.alpha - 0.5).abs() < 1e-6, "{}", tile.alpha);
+            assert_eq!(tile.style, gpui::LiquidGlassStyle::InteractiveClear);
             assert!(tile.tint.is_some_and(|tint| tint.a > 0.0));
             let around: Vec<_> = scene
                 .shadows

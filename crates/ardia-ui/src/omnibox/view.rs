@@ -18,6 +18,7 @@ use ardia_state::tabs::SecurityState;
 use ardia_state::windows::WindowKind;
 use ardia_theme::FieldSurface;
 use ardia_theme::layout::{sidebar, toolbar};
+use ardia_theme::tokens::pill_height;
 use gpui::{
     Animation, AnimationExt, AnyElement, FontWeight, Hsla, IntoElement, KeyDownEvent, MouseButton,
     ParentElement, SharedString, Styled, div, prelude::*,
@@ -35,15 +36,14 @@ use crate::omnibox::pulse::{
 };
 use crate::omnibox::{CommandPanel, PanelKey, PanelMsg, other_open_tabs};
 use crate::popovers::context_menu::{MenuEntry, MenuItem, entries_menu, sections};
-use crate::primitives::controls::{IconButton, shadow, tooltip};
+use crate::primitives::controls::{IconButton, PillButton, shadow, tooltip};
 use crate::primitives::favicon::{favicon_of, render_favicon};
-use crate::primitives::glass::GlassState;
-use crate::primitives::glass_states::{GlassBacking, GlassStates, stateful_glass_in};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::text_input::{
     AcceptCompletion, Backspace, Copy, InputStyle, NextLine, PreviousLine,
 };
 use crate::primitives::theme_bridge::hsla;
+use crate::primitives::tokens::space;
 use crate::window::chrome::Chrome;
 use crate::window::layout::{ARC_FIELD_GAP, ARC_FIELD_ROW, Rect};
 
@@ -55,40 +55,19 @@ pub const PANEL_ICON_LEFT: f32 = 21.0;
 pub const HERO_ICON_LEFT: f32 = 18.0;
 pub const FIELD_RIGHT: f32 = 18.0;
 pub const PANEL_GAP: f32 = 6.5;
-pub const HERO_GAP: f32 = 8.0;
+pub const HERO_GAP: f32 = ardia_theme::tokens::space::M;
 pub const DROPDOWN_ROW: f32 = 44.0;
 pub const DROPDOWN_LEFT: f32 = 13.0;
 pub const DROPDOWN_RIGHT: f32 = 9.0;
 pub const DROPDOWN_GAP: f32 = 9.0;
 pub const SITE_CONTROLS_GLYPH: f32 = 15.0;
 pub const SITE_CONTROLS_BOX: f32 = 26.0;
-pub const BOTTOM_LEFT: f32 = 14.0;
-pub const BOTTOM_HERO_LEFT: f32 = 13.0;
-pub const BOTTOM_RIGHT: f32 = 13.0;
-pub const BOTTOM_HERO_RIGHT: f32 = 15.0;
-pub const BOTTOM_HEIGHT: f32 = 52.0;
-pub const BOTTOM_HERO_HEIGHT: f32 = 43.0;
-pub const BOTTOM_HERO_BELOW: f32 = 8.0;
-pub const MIC_GLYPH: f32 = 14.0;
-pub const MIC_BOX: f32 = 30.0;
-pub const MIC_RADIUS: f32 = 7.0;
-pub const CHIP_HEIGHT: f32 = 32.0;
-pub const CHIP_LEFT: f32 = 9.0;
-pub const CHIP_RIGHT: f32 = 12.0;
-pub const CHIP_GAP: f32 = 5.0;
-pub const CHIP_GLYPH: f32 = 10.0;
-pub const CHIP_GLYPH_BOX: f32 = 14.0;
+pub const FOOTER_EDGE: f32 = 14.0;
+pub const FOOTER_ABOVE: f32 = 10.0;
+pub const FOOTER_HERO_ABOVE: f32 = 5.5;
 pub const GO_BEFORE: f32 = 8.0;
 const COMPACT_PAD: f32 = 3.0;
 pub const GO_MIN_WIDTH: f32 = 99.0;
-pub const GO_HEIGHT: f32 = 32.0;
-pub const GO_PAD_X: f32 = 16.0;
-pub const GO_GAP: f32 = 6.0;
-pub const GO_GLYPH: f32 = 11.0;
-pub const GO_GLYPH_BOX: f32 = 14.0;
-pub const GO_GLYPH_ALPHA: f32 = 0x99 as f32 / 255.0;
-pub const GO_HOVER_OPACITY: f32 = 0.9;
-pub const GO_PRESSED_OPACITY: f32 = 0.78;
 pub const LIST_X: f32 = 8.0;
 pub const DROPDOWN_LIST_X: f32 = 6.0;
 pub const LIST_BELOW: f32 = 2.0;
@@ -96,7 +75,7 @@ pub const DROPDOWN_LIST_BELOW: f32 = 6.0;
 pub const ROW_HEIGHT: f32 = 36.0;
 pub const ROW_GAP_Y: f32 = 2.0;
 const ROW_PITCH: f32 = ROW_HEIGHT + 2.0 * ROW_GAP_Y;
-pub const ROW_RADIUS: f32 = 8.0;
+pub const ROW_RADIUS: f32 = ardia_theme::tokens::radius::CONTROL;
 pub const ROW_PAD_X: f32 = 13.0;
 pub const ROW_GAP: f32 = 11.0;
 pub const ROW_ICON: f32 = 13.0;
@@ -104,17 +83,17 @@ pub const ROW_CALC_ICON: f32 = 14.0;
 pub const ROW_ICON_BOX: f32 = 16.0;
 pub const REMOVE_BOX: f32 = 22.0;
 pub const REMOVE_GLYPH: f32 = 10.0;
-pub const REMOVE_RADIUS: f32 = 6.0;
+pub const REMOVE_RADIUS: f32 = ardia_theme::tokens::radius::TOOLBAR;
 pub const SCOPE_HEIGHT: f32 = 26.0;
 pub const SCOPE_HERO_HEIGHT: f32 = 28.0;
-pub const SCOPE_RADIUS: f32 = 8.0;
+pub const SCOPE_RADIUS: f32 = ardia_theme::tokens::radius::CONTROL;
 pub const SCOPE_LEFT: f32 = 7.0;
 pub const SCOPE_RIGHT: f32 = 9.0;
-pub const SCOPE_GAP: f32 = 6.0;
+pub const SCOPE_GAP: f32 = ardia_theme::tokens::space::S;
 pub const SCOPE_FAVICON: f32 = 14.0;
 pub const SCOPE_MAX_WIDTH: f32 = 220.0;
-pub const HERO_RADIUS: f32 = 20.0;
-pub const DROPDOWN_RADIUS: f32 = 12.0;
+pub const HERO_RADIUS: f32 = ardia_theme::layout::command_bar::NTP_RADIUS;
+pub const DROPDOWN_RADIUS: f32 = ardia_theme::tokens::radius::CARD;
 pub const HAIRLINE: f32 = 0.5;
 pub const HERO_INSET: f32 = 0.5;
 pub const DIALOG_SHADOW_Y: f32 = 10.0;
@@ -133,14 +112,20 @@ pub fn font_hero() -> f32 {
 pub fn font_small() -> f32 {
     crate::primitives::tokens::type_size::small()
 }
-pub const GO_GLASS: GlassStates = GlassStates {
-    rest: Some(GlassState::Lit),
-    lit: GlassState::Pressed,
-    pressed: Some(GlassState::Active),
-};
-
-fn native_glass(c: &Footer, group: SharedString, radius: f32, states: GlassStates) -> AnyElement {
-    stateful_glass_in(group, &c.look, radius, states, GlassBacking::Native).into_any_element()
+pub fn footer_edge(hero: bool) -> f32 {
+    if hero {
+        FOOTER_EDGE - HERO_INSET
+    } else {
+        FOOTER_EDGE
+    }
+}
+pub fn footer_height(hero: bool) -> f32 {
+    let above = if hero {
+        FOOTER_HERO_ABOVE
+    } else {
+        FOOTER_ABOVE
+    };
+    above + pill_height::BAR + footer_edge(hero)
 }
 
 pub fn field_font(variant: Variant) -> f32 {
@@ -433,11 +418,7 @@ fn scope_chip(c: &Chrome, scope: &SearchScope, large: bool) -> AnyElement {
 
 fn scope_pulse(c: &Chrome, scope: &SearchScope, radius: f32) -> AnyElement {
     let neutral = c.look.theme.roles.text_primary;
-    let fallback = c
-        .look
-        .theme
-        .power_up_color
-        .unwrap_or(c.look.theme.roles.accent);
+    let fallback = c.look.theme.power_up_hue();
     let ink = hsla(pulse_ink(
         scope_brand_color(scope),
         c.look.dark,
@@ -598,7 +579,7 @@ fn suggestion_row(
                     .debug_selector(move || format!("suggestion-hint-{index}"))
                     .flex()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(px(space::XS))
                     .flex_shrink(1.0)
                     .min_w_0()
                     .max_w(px(180.))
@@ -622,32 +603,27 @@ fn suggestion_row(
             )
         })
         .when(remove_shown, |this| {
-            let hover = c.p.toolbar_hover;
-            let pressed = c.p.toolbar_pressed;
             this.child(
-                div()
-                    .id(("suggestion-remove", index))
-                    .a11y_button("Remove from History")
-                    .debug_selector(move || format!("suggestion-remove-{index}"))
-                    .flex_none()
-                    .size(px(REMOVE_BOX))
-                    .rounded(px(REMOVE_RADIUS))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(!selected, |this| {
-                        this.opacity(0.)
-                            .group_hover(group.clone(), |style| style.opacity(1.))
-                    })
-                    .hover(move |style| style.bg(hover))
-                    .active(move |style| style.bg(pressed))
-                    .tooltip(tooltip("Remove from History".into(), c.p))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_up(MouseButton::Left, move |_, window, cx| {
-                        cx.stop_propagation();
-                        remove.send(Msg::Panel(PanelMsg::Remove(index)), window, cx);
-                    })
-                    .child(icon(Icon::XMark, REMOVE_GLYPH, c.p.text_secondary)),
+                crate::primitives::controls::IconButton::toolbar_surface(
+                    ("suggestion-remove", index),
+                    "Remove from History",
+                    REMOVE_BOX,
+                    REMOVE_RADIUS,
+                    false,
+                    c.p,
+                )
+                .debug_selector(move || format!("suggestion-remove-{index}"))
+                .when(!selected, |this| {
+                    this.opacity(0.)
+                        .group_hover(group.clone(), |style| style.opacity(1.))
+                })
+                .tooltip(tooltip("Remove from History".into(), c.p))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    remove.send(Msg::Panel(PanelMsg::Remove(index)), window, cx);
+                })
+                .child(icon(Icon::XMark, REMOVE_GLYPH, c.p.text_secondary)),
             )
         })
         .into_any_element()
@@ -672,55 +648,18 @@ pub fn list_height(c: &Chrome, variant: Variant, rows: usize) -> f32 {
 pub fn panel_height(c: &Chrome, variant: Variant, list: f32) -> f32 {
     let bottom = match variant {
         Variant::Dropdown => 0.0,
-        Variant::Hero => {
-            snap(c, BOTTOM_HERO_HEIGHT) + snap(c, BOTTOM_HERO_BELOW) + 2.0 * snap(c, HERO_INSET)
-        }
-        _ => snap(c, BOTTOM_HEIGHT),
+        Variant::Hero => snap(c, footer_height(true)) + 2.0 * snap(c, HERO_INSET),
+        _ => snap(c, footer_height(false)),
     };
     field_height(c, variant) + list + bottom
 }
 
 fn add_chip(c: &Footer, compact: bool) -> AnyElement {
-    let p = c.look.p;
-    let glass = c.look.glass;
     let emit = c.emit.clone();
-    let group = SharedString::new_static("command-add-chip");
-    div()
-        .id("command-add")
-        .a11y_button("Open a tab or file")
-        .debug_selector(|| "command-add".into())
-        .group(group.clone())
-        .relative()
-        .flex_none()
-        .h(px(CHIP_HEIGHT))
-        .rounded(px(CHIP_HEIGHT / 2.0))
-        .when(!compact, |this| {
-            this.pl(px(CHIP_LEFT)).pr(px(CHIP_RIGHT)).gap(px(CHIP_GAP))
-        })
-        .when(compact, |this| {
-            this.w(px(CHIP_HEIGHT))
-                .justify_center()
-                .tooltip(tooltip(crate::i18n::t("Open a tab or file").into(), &p))
-        })
-        .flex()
-        .items_center()
-        .cursor_pointer()
-        .when(glass, |this| {
-            this.child(native_glass(
-                c,
-                group.clone(),
-                CHIP_HEIGHT / 2.0,
-                GlassStates::TILE,
-            ))
-            .active(move |style| style.bg(p.toolbar_pressed))
-        })
-        .when(!glass, |this| {
-            this.border(px(1.))
-                .border_color(p.chip_border)
-                .hover(move |style| style.bg(p.row_hover))
-                .active(move |style| style.bg(p.toolbar_pressed))
-        })
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    PillButton::bar("command-add", "Open a tab or file", &c.look)
+        .selector("command-add")
+        .leading(Icon::ArrowUpRight)
+        .icon_only(compact)
         .on_click(move |event, window, cx| {
             emit.send(
                 Msg::Panel(PanelMsg::AddMenu(Some(event.position()))),
@@ -728,158 +667,36 @@ fn add_chip(c: &Footer, compact: bool) -> AnyElement {
                 cx,
             )
         })
-        .child(
-            div()
-                .relative()
-                .flex_none()
-                .size(px(CHIP_GLYPH_BOX))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    icon(Icon::ArrowUpRight, CHIP_GLYPH, p.chip_text)
-                        .weight(crate::icon_picker::symbols::SymbolWeight::Medium),
-                ),
-        )
-        .children((!compact).then(|| {
-            div()
-                .debug_selector(|| "command-add-label".into())
-                .relative()
-                .whitespace_nowrap()
-                .text_size(px(font_panel()))
-                .text_color(p.chip_text)
-                .child(crate::i18n::t("Open a tab or file"))
-        }))
         .into_any_element()
 }
 
 fn dictate_button(c: &Footer, id: &'static str) -> AnyElement {
-    let glyph = hsla(c.look.theme.quiet_bar_glyph());
     let emit = c.emit.clone();
-    if !c.look.glass {
-        return IconButton::new(id, Icon::Mic, &c.look.p)
-            .selector(id)
-            .square(MIC_BOX, MIC_RADIUS)
-            .glyph(MIC_GLYPH)
-            .color(glyph)
-            .tooltip("Dictate", &c.look.p)
-            .on_click(move |_, window, cx| emit.send(Msg::Panel(PanelMsg::Dictate), window, cx))
-            .into_any_element();
-    }
-    let pressed = c.look.p.toolbar_pressed;
-    let group = SharedString::new_static(id);
-    div()
-        .id(id)
-        .debug_selector(move || id.into())
-        .a11y_button("Dictate")
-        .group(group.clone())
-        .relative()
-        .flex_none()
-        .size(px(GO_HEIGHT))
-        .rounded(px(GO_HEIGHT / 2.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(native_glass(
-            c,
-            group,
-            GO_HEIGHT / 2.0,
-            GlassStates::HOVER_ONLY,
-        ))
-        .active(move |style| style.bg(pressed))
-        .tooltip(tooltip("Dictate".into(), &c.look.p))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    IconButton::new(id, Icon::Mic, &c.look.p)
+        .bar(&c.look)
+        .selector(id)
+        .tooltip("Dictate", &c.look.p)
         .on_click(move |_, window, cx| emit.send(Msg::Panel(PanelMsg::Dictate), window, cx))
-        .child(div().relative().child(icon(Icon::Mic, MIC_GLYPH, glyph)))
         .into_any_element()
 }
 
 fn go_button(c: &Footer, compact: bool, icon_only: bool) -> AnyElement {
-    let enabled = c.enabled;
-    let glass = c.look.glass;
-    let quiet = hsla(c.look.theme.quiet_go_label());
-    let text = match (enabled, glass) {
-        (false, _) => quiet,
-        (true, true) => c.look.p.text,
-        (true, false) => c.look.p.on_go,
-    };
-    let glyph = if enabled {
-        text.opacity(GO_GLYPH_ALPHA)
-    } else {
-        text
-    };
     let emit = c.emit.clone();
-    let pressed = c.look.p.toolbar_pressed;
-    let group = SharedString::new_static("command-go");
+    let go = PillButton::bar("command-go", c.label.clone(), &c.look)
+        .selector("command-go")
+        .primary(true)
+        .disabled(!c.enabled)
+        .min_width(if compact { 0. } else { GO_MIN_WIDTH })
+        .icon_only(icon_only)
+        .on_click(move |_, window, cx| emit.send(Msg::Panel(PanelMsg::Go), window, cx));
     div()
-        .id("command-go")
-        .a11y_button(c.label.clone())
-        .aria_disabled(!enabled)
-        .debug_selector(|| "command-go".into())
-        .group(group.clone())
-        .relative()
         .flex_none()
         .ml(px(if compact { COMPACT_PAD } else { GO_BEFORE }))
-        .min_w(px(if compact { GO_HEIGHT } else { GO_MIN_WIDTH }))
-        .px(px(if compact { COMPACT_PAD } else { GO_PAD_X }))
-        .when(icon_only, |this| {
-            this.tooltip(tooltip(c.label.clone(), &c.look.p))
+        .child(if !compact || icon_only {
+            go.trailing(Icon::Return)
+        } else {
+            go
         })
-        .h(px(GO_HEIGHT))
-        .rounded(px(GO_HEIGHT / 2.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(GO_GAP))
-        .when(!glass, |this| {
-            this.bg(if enabled {
-                c.look.p.go
-            } else {
-                hsla(c.look.theme.idle_go_fill())
-            })
-            .when(enabled, |this| {
-                this.hover(|style| style.opacity(GO_HOVER_OPACITY))
-                    .active(|style| style.opacity(GO_PRESSED_OPACITY))
-            })
-        })
-        .when(glass, |this| {
-            let states = if enabled {
-                GO_GLASS
-            } else {
-                GlassStates::held(GlassState::Rest)
-            };
-            this.child(native_glass(c, group.clone(), GO_HEIGHT / 2.0, states))
-                .when(enabled, |this| this.active(move |style| style.bg(pressed)))
-        })
-        .when(enabled, |this| {
-            this.cursor_pointer()
-                .on_click(move |_, window, cx| emit.send(Msg::Panel(PanelMsg::Go), window, cx))
-        })
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .children((!icon_only).then(|| {
-            div()
-                .debug_selector(|| "command-go-label".into())
-                .relative()
-                .whitespace_nowrap()
-                .text_size(px(font_title()))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(text)
-                .child(c.label.clone())
-        }))
-        .children((!compact || icon_only).then(|| {
-            div()
-                .debug_selector(|| "command-go-return".into())
-                .relative()
-                .flex_none()
-                .size(px(GO_GLYPH_BOX))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    icon(Icon::Return, GO_GLYPH, glyph)
-                        .weight(crate::icon_picker::symbols::SymbolWeight::Medium),
-                )
-        }))
         .into_any_element()
 }
 
@@ -889,15 +706,11 @@ fn bottom_row(c: &Footer, [left, right]: [f32; 2], add: AnyElement, go: AnyEleme
     div()
         .flex_none()
         .flex()
-        .items_center()
+        .items_end()
         .pl(px(left))
         .pr(px(right))
-        .h(px(if hero {
-            BOTTOM_HERO_HEIGHT
-        } else {
-            BOTTOM_HEIGHT
-        }))
-        .when(hero, |this| this.mb(px(BOTTOM_HERO_BELOW)))
+        .pb(px(footer_edge(hero)))
+        .h(px(footer_height(hero)))
         .child(add)
         .child(div().flex_1().min_w(px(COMPACT_PAD)))
         .child(dictate_button(
@@ -984,7 +797,7 @@ fn body(
 
 fn surface(c: &Chrome, variant: Variant) -> gpui::Div {
     let p = c.p;
-    let black = gpui::black();
+    let black = crate::primitives::theme_bridge::hsla(ardia_theme::RgbaColor::BLACK);
     let radius = if variant == Variant::Dropdown {
         DROPDOWN_RADIUS
     } else {
@@ -1217,17 +1030,6 @@ mod tests {
         assert_eq!(field_font(Variant::Floating), 15.0);
         assert_eq!(field_font(Variant::Hero), 17.0);
         assert!((PANEL_ICON_LEFT + ICON_SLOT + PANEL_GAP + 2.5 - 48.0).abs() < 1e-4);
-        assert!(
-            (HERO_INSET * 2.0 + HERO_ROW + BOTTOM_HERO_HEIGHT + BOTTOM_HERO_BELOW + 0.0 - 112.0)
-                .abs()
-                < 1e-4
-        );
-    }
-
-    #[test]
-    fn the_go_button_steps_its_glass_like_the_old_app() {
-        assert_eq!(GO_GLASS.rest, Some(GlassState::Lit));
-        assert_eq!(GO_GLASS.lit, GlassState::Pressed);
-        assert_eq!(GO_GLASS.pressed, Some(GlassState::Active));
+        assert!((HERO_INSET * 2.0 + HERO_ROW + footer_height(true) - 112.0).abs() < 1e-4);
     }
 }

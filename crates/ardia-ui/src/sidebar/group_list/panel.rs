@@ -4,6 +4,7 @@ use std::sync::Arc;
 use ardia_state::group_panel::{PanelTab, by_recent_use, group_tab_ids, matching_rows};
 use ardia_state::{BrowserState, TabId};
 use ardia_theme::layout::panel;
+use ardia_theme::tokens::radius;
 use gpui::{
     AnyView, App, AppContext, Context, Entity, Focusable, IntoElement, ParentElement, Render,
     ScrollHandle, SharedString, Styled, Subscription, Window, div, prelude::*,
@@ -23,8 +24,8 @@ pub const WIDTH: f32 = 264.0;
 const SEARCH_PLACEHOLDER: &str = "Search Tabs";
 pub const SEARCH_GLYPH: f32 = 13.0;
 pub const SEARCH_GLYPH_BOX: f32 = 16.0;
-pub const SEARCH_GAP: f32 = 6.0;
-pub const SEARCH_TEXT_INSET: f32 = 2.0;
+pub const SEARCH_GAP: f32 = ardia_theme::tokens::space::S;
+pub const SEARCH_TEXT_INSET: f32 = ardia_theme::tokens::space::XXS;
 pub fn search_font() -> f32 {
     ardia_theme::tokens::TypeSize::Title.points()
 }
@@ -45,7 +46,7 @@ pub fn detail_line() -> f32 {
     ardia_theme::tokens::TypeSize::Caption.line_height()
 }
 
-pub const TEXT_PAD: f32 = 6.0;
+pub const TEXT_PAD: f32 = ardia_theme::tokens::space::S;
 pub const SEARCH_ROW: f32 = 44.0;
 pub const ROW: f32 = 44.0;
 pub const MAX_ROWS: usize = 7;
@@ -453,7 +454,7 @@ impl Render for GroupPanel {
                 panel_height(self.all.len()) + 2.0 * BORDER,
             )
         };
-        crate::primitives::controls::hover_glass_panel("group-panel", p.glass, panel::RADIUS, &p)
+        crate::primitives::controls::hover_glass_panel("group-panel", p.glass, radius::card(), &p)
             .debug_selector(|| "group-panel".into())
             .w(px(WIDTH))
             .h(px(panel_h))
@@ -531,61 +532,60 @@ impl Render for GroupPanel {
                         let id = row.id.clone();
                         let debug_id = row.id.clone();
                         let favicon = self.favicon(&row.id).cloned();
-                        div()
-                            .id(SharedString::from(format!("group-panel-row:{}", row.id)))
-                            .debug_selector(move || format!("group-panel-row:{debug_id}"))
-                            .flex_none()
-                            .min_h(px(ROW))
-                            .mx(px(panel::ROW_INSET))
-                            .px(px(panel::ROW_PADDING))
-                            .rounded(px(panel::ROW_RADIUS))
-                            .flex()
-                            .items_center()
-                            .gap(px(panel::ICON_GAP))
-                            .when(selected, |this| this.bg(p.row_selected))
-                            .hover(move |style| style.bg(p.menu_hover))
-                            .on_hover(cx.listener(move |panel, hovered: &bool, _, cx| {
-                                if *hovered && panel.selected != i {
-                                    panel.selected = i;
-                                    cx.notify();
-                                }
-                            }))
-                            .on_click(cx.listener(move |panel, _, window, cx| {
+                        crate::primitives::list::ListRow::surface(
+                            SharedString::from(format!("group-panel-row:{}", row.id)),
+                            row.title.clone(),
+                            panel::row_radius(),
+                            cx.listener(move |panel, _, window, cx| {
                                 panel.choose(id.clone(), window, cx);
-                            }))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .size(px(panel::ICON_SLOT))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .children(favicon.map(|f| render_favicon(&f, 16., &p))),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .py(px(TEXT_PAD))
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .text_size(px(title_size()))
-                                            .line_height(px(title_line()))
-                                            .text_color(p.text)
-                                            .truncate()
-                                            .child(row.title.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(detail_size()))
-                                            .line_height(px(detail_line()))
-                                            .text_color(p.text_secondary)
-                                            .truncate()
-                                            .child(ago(self.now, row.used_at)),
-                                    ),
-                            )
+                            }),
+                        )
+                        .debug_selector(move || format!("group-panel-row:{debug_id}"))
+                        .min_h(px(ROW))
+                        .mx(px(panel::ROW_INSET))
+                        .px(px(panel::ROW_PADDING))
+                        .gap(px(panel::ICON_GAP))
+                        .when(selected, |this| this.bg(p.row_selected))
+                        .hover(move |style| style.bg(p.menu_hover))
+                        .on_hover(cx.listener(move |panel, hovered: &bool, _, cx| {
+                            if *hovered && panel.selected != i {
+                                panel.selected = i;
+                                cx.notify();
+                            }
+                        }))
+                        .child(
+                            div()
+                                .flex_none()
+                                .size(px(panel::ICON_SLOT))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .children(favicon.map(|f| render_favicon(&f, 16., &p))),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .py(px(TEXT_PAD))
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .text_size(px(title_size()))
+                                        .line_height(px(title_line()))
+                                        .text_color(p.text)
+                                        .truncate()
+                                        .child(row.title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(detail_size()))
+                                        .line_height(px(detail_line()))
+                                        .text_color(p.text_secondary)
+                                        .truncate()
+                                        .child(ago(self.now, row.used_at)),
+                                ),
+                        )
                     })),
             )
     }

@@ -12,7 +12,8 @@ use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::appear::{OriginX, Rise, rise};
 use crate::primitives::controls::{
-    Checkbox, CloseButton, CloseLook, PillButton, glass_panel, tooltip,
+    ButtonKind, Checkbox, CloseButton, PANEL_CLOSE_BOX, PANEL_CLOSE_GLYPH, PushButton, glass_panel,
+    tooltip,
 };
 use crate::primitives::shapes::IconTile;
 use crate::primitives::tokens::{line_height, type_size};
@@ -24,13 +25,13 @@ pub type Change = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 pub const SITE_PANEL_WIDTH: f32 = 288.0;
 pub const SITE_GAP: f32 = space::M;
-pub const ACTION_HEIGHT: f32 = 40.0;
-pub const EXTENSION_HEIGHT: f32 = 36.0;
+pub const ACTION_HEIGHT: f32 = 34.0;
+pub const EXTENSION_HEIGHT: f32 = 32.0;
 pub const SECTION_TOP: f32 = space::XL;
 pub const SECTION_GAP: f32 = space::M;
 pub const SETTING_HEIGHT: f32 = 42.0;
-pub const SETTING_BADGE: f32 = 26.0;
-pub const FOOTER_CONTROL: f32 = 26.0;
+pub const SETTING_BADGE: f32 = 30.0;
+pub const FOOTER_CONTROL: f32 = 32.0;
 pub const PERMISSION_WIDTH: f32 = popover_width::S;
 pub const EXTERNAL_APP_WIDTH: f32 = popover_width::M;
 pub const BLOCKED_POPUPS_WIDTH: f32 = popover_width::L;
@@ -39,9 +40,7 @@ pub const ENGINE_OFFER_WIDTH: f32 = popover_width::S;
 pub const HIDDEN_ELEMENTS_WIDTH: f32 = popover_width::L;
 pub const ZOOM_WIDTH: f32 = 236.0;
 pub const UNAVAILABLE_OPACITY: f32 = 0.4;
-pub const PANEL_CLOSE_SIZE: f32 = 22.0;
-pub const PANEL_CLOSE_GLYPH: f32 = 7.0;
-pub const PANEL_CLOSE_OFFSET: f32 = panel::INSET - (PANEL_CLOSE_SIZE - PANEL_CLOSE_GLYPH) / 2.0;
+pub const PANEL_CLOSE_OFFSET: f32 = panel::INSET - (PANEL_CLOSE_BOX - PANEL_CLOSE_GLYPH) / 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SiteTokens {
@@ -55,8 +54,12 @@ pub struct SiteTokens {
 }
 
 pub fn site_tokens(dark: bool) -> SiteTokens {
-    let ink = if dark { 1.0 } else { 0.0 };
-    let shade = |alpha: f32| gpui::hsla(0.0, 0.0, ink, alpha);
+    let ink = if dark {
+        ardia_theme::RgbaColor::WHITE
+    } else {
+        ardia_theme::RgbaColor::BLACK
+    };
+    let shade = |alpha: f32| crate::primitives::theme_bridge::hsla(ink.with_alpha(alpha));
     if dark {
         SiteTokens {
             tile: shade(0.07),
@@ -81,7 +84,7 @@ pub fn site_tokens(dark: bool) -> SiteTokens {
 }
 
 pub fn caution() -> Hsla {
-    rgb(0xF2B33D).into()
+    crate::primitives::theme_bridge::hsla(ardia_theme::tokens::system::CAUTION_AMBER)
 }
 
 pub struct CardBadge {
@@ -106,11 +109,11 @@ pub fn card_badge(network: &str) -> CardBadge {
 pub fn network_badge(host: &dyn crate::host::UiHost, network: &str) -> AnyElement {
     let badge = card_badge(network);
     let ring = 10.0;
-    let white = gpui::white();
+    let white = crate::primitives::theme_bridge::hsla(ardia_theme::RgbaColor::WHITE);
     let frame = div()
         .w(px(28.))
         .h(px(19.))
-        .rounded(px(radius::control()))
+        .rounded(px(radius::badge()))
         .bg(rgb(badge.fill))
         .flex()
         .flex_row()
@@ -122,14 +125,18 @@ pub fn network_badge(host: &dyn crate::host::UiHost, network: &str) -> AnyElemen
                 div()
                     .size(px(ring))
                     .rounded_full()
-                    .bg(rgb(0xEB001B))
+                    .bg(crate::primitives::theme_bridge::hsla(
+                        ardia_theme::tokens::system::MASTERCARD_RED,
+                    ))
                     .mr(px(-space::XS)),
             )
             .child(
                 div()
                     .size(px(ring))
                     .rounded_full()
-                    .bg(rgb(0xF79E1B))
+                    .bg(crate::primitives::theme_bridge::hsla(
+                        ardia_theme::tokens::system::MASTERCARD_ORANGE,
+                    ))
                     .opacity(0.9),
             )
             .into_any_element();
@@ -287,8 +294,13 @@ pub fn pill(
     div()
         .debug_selector(move || selector)
         .child(
-            PillButton::new(ElementId::Name(id), title, c.p)
-                .primary(primary)
+            PushButton::new(ElementId::Name(id), title, c.p)
+                .kind(if primary {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Plain
+                })
+                .height(ardia_theme::tokens::pill_height::PROMPT)
                 .on_click(move |event, window, cx| on_click(event, window, cx)),
         )
         .into_any_element()
@@ -302,7 +314,7 @@ pub fn prompt_popover(
     close: Option<Click>,
 ) -> crate::primitives::controls::PagePanel {
     let p = c.p;
-    glass_panel(id, p.glass, panel::RADIUS, p)
+    glass_panel(id, p.glass, radius::card(), p)
         .w(px(width))
         .relative()
         .text_color(p.text)
@@ -314,7 +326,7 @@ pub fn prompt_popover(
                     .top(px(PANEL_CLOSE_OFFSET))
                     .right(px(PANEL_CLOSE_OFFSET))
                     .child(
-                        CloseButton::new("prompt-dismiss", CloseLook::Panel, p)
+                        CloseButton::new("prompt-dismiss", p)
                             .on_click(move |event, window, cx| close(event, window, cx)),
                     ),
             )
@@ -329,7 +341,7 @@ pub fn well(
     children: Vec<AnyElement>,
 ) -> AnyElement {
     div()
-        .rounded(px(radius::tile()))
+        .rounded(px(radius::control()))
         .when(!list, |this| this.px(px(space::ML)))
         .py(px(if list { space::XS } else { space::M }))
         .flex()
@@ -352,16 +364,11 @@ pub fn check_row(
     let label_selector = format!("{id}-label");
     let toggle = on_change.clone();
     let label: SharedString = label.into();
-    div()
-        .id(ElementId::Name(id.clone()))
-        .a11y(Role::CheckBox, label.clone())
-        .a11y_toggled(value)
+    crate::primitives::controls::Checkbox::row(ElementId::Name(id.clone()), label.clone(), value)
         .debug_selector(move || id.to_string())
-        .flex()
         .flex_row()
         .items_start()
         .gap(px(space::M))
-        .cursor_pointer()
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             toggle(!value, window, cx)
@@ -525,7 +532,7 @@ impl PanelRow {
             .min_h(px(panel::ROW_HEIGHT))
             .mx(px(panel::ROW_INSET))
             .px(px(panel::ROW_PADDING))
-            .rounded(px(panel::ROW_RADIUS))
+            .rounded(px(panel::row_radius()))
             .flex()
             .flex_row()
             .items_center()
@@ -731,8 +738,8 @@ pub fn tile(
     let id: SharedString = id.into();
     let selector = id.to_string();
     let corner = match shape {
-        TileShape::Tile => radius::tile(),
-        TileShape::Capsule => height / 2.0,
+        TileShape::Tile => radius::control(),
+        TileShape::Capsule => ardia_theme::tokens::capsule(height),
     };
     let hover = if quiet { p.row_hover } else { t.tile_hover };
     let pressed = if quiet {
@@ -911,7 +918,7 @@ pub fn setting_row(
         .h(px(SETTING_HEIGHT))
         .mx(px(panel::ROW_INSET))
         .px(px(panel::ROW_PADDING))
-        .rounded(px(panel::ROW_RADIUS))
+        .rounded(px(panel::row_radius()))
         .flex()
         .flex_row()
         .items_center()

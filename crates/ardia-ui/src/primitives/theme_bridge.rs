@@ -21,6 +21,19 @@ pub fn hsla(color: RgbaColor) -> Hsla {
     Hsla::from(rgba(color))
 }
 
+pub fn theme_color(color: Hsla) -> RgbaColor {
+    let rgb = color.to_rgb();
+    RgbaColor::new(rgb.r, rgb.g, rgb.b, rgb.a)
+}
+
+pub fn neutral_ink(dark: bool) -> Hsla {
+    hsla(if dark {
+        ardia_theme::tokens::SPECULAR
+    } else {
+        ardia_theme::tokens::SHADE
+    })
+}
+
 pub const fn grain_texture(texture: ThemeGrain) -> GrainTexture {
     match texture {
         ThemeGrain::Grain => GrainTexture::Grain,
