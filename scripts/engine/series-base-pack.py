@@ -3,6 +3,7 @@
 
   series-base-pack.py pack --platform linux|mac [--cpu CPU] [--base DIR] [--src DIR] [--dest DIR] [--no-verify]
   series-base-pack.py extend --platform linux|mac [--cpu CPU] [--archive ARCHIVE | --cache DIR] [--src DIR] [--dest DIR]
+                             [--check-only] [--helium DIR] [--helium-platform DIR]
   series-base-pack.py publish ARCHIVE [--repo OWNER/NAME]
 
 pack runs on the builder, read-only on its tree. It takes from the series base (AC_SERIES_BASE, default
@@ -44,6 +45,13 @@ step 3 can't have changed it:
 Any other file stops it with the reason: re-pack that one from a fresh step-3 run. The new archive keeps the pinned
 archive's provenance and records each added file under "extensions", with the tag commit; publish it as usual.
 
+extend checks the step-3 rules that need no tree (the name, the archive, and every Helium patch and listing at the
+pinned commits) before it reads the tree, so a file Helium changes stops it in seconds. --check-only stops there and
+needs no tree at all: it fetches the pinned archive when it isn't cached, reads Helium from --helium and
+--helium-platform, else from the checkouts beside the tree, else from a depth-1 fetch of the pinned commits cached
+beside the archives. It exits 0 when extend can add every missing file (the tree checks still run on the builder)
+and 3 when a file needs a full re-pack, which the Engine series base workflow does on CI's runners.
+
 publish runs where gh is signed in. It creates the prerelease series-base-<chromium>-<helium12> if needed, uploads
 the archive, its .sha256 and manifest (each one already there must match; an archive of the same files packed
 again keeps the one published), and writes the archive's row into scripts/engine/series-bases.tsv in place of the
@@ -51,6 +59,7 @@ row for the same pins, for you to commit.
 """
 
 import argparse
+import configparser
 import datetime
 import hashlib
 import importlib.util
@@ -312,22 +321,36 @@ def helium_mentions(helium_checkouts, path):
     return mentions
 
 
+def step3_reason(path, helium_checkouts, absent, named):
+    if not series_base.safe_relative(path):
+        return f"{path!r} isn't a safe relative path"
+    if path in absent:
+        return f"{path}: the pinned archive records it as absent from the base"
+    if path.lower().endswith(STEP3_REWRITES_EVERY) or path in named:
+        return f"{path}: a step-3 stage rewrites it"
+    mentions = helium_mentions(helium_checkouts, path)
+    if mentions:
+        return f"{path}: step 3 may change it ({', '.join(mentions)} names it)"
+    return None
+
+
+def step3_blockers(paths, helium_checkouts, absent=(), named=None):
+    named = step3_named_files() if named is None else named
+    reasons = {path: step3_reason(path, helium_checkouts, absent, named) for path in paths}
+    return {path: reason for path, reason in reasons.items() if reason}
+
+
+REPACK = ("these files can't be added from Chromium's tag, so re-pack the base from a fresh step-3 run (the Engine "
+          "series base workflow, or spec/engine/build.md, \"The series base archive\"):\n  ")
+
+
 def pristine_extensions(src, helium_checkouts, paths, commit, absent=(), named=None):
     named = step3_named_files() if named is None else named
     extensions, problems = {}, []
     for path in paths:
-        if not series_base.safe_relative(path):
-            problems.append(f"{path!r} isn't a safe relative path")
-            continue
-        if path in absent:
-            problems.append(f"{path}: the pinned archive records it as absent from the base")
-            continue
-        if path.lower().endswith(STEP3_REWRITES_EVERY) or path in named:
-            problems.append(f"{path}: a step-3 stage rewrites it")
-            continue
-        mentions = helium_mentions(helium_checkouts, path)
-        if mentions:
-            problems.append(f"{path}: step 3 may change it ({', '.join(mentions)} names it)")
+        reason = step3_reason(path, helium_checkouts, absent, named)
+        if reason:
+            problems.append(reason)
             continue
         blob = head_blob(src, path, commit)
         if blob is None:
@@ -344,9 +367,7 @@ def pristine_extensions(src, helium_checkouts, paths, commit, absent=(), named=N
             continue
         extensions[path] = blob
     if problems:
-        raise series_base.Problem("these files can't be added from Chromium's tag, so re-pack the base from a fresh "
-                                  "step-3 run (spec/engine/build.md, \"The series base archive\"):\n  " +
-                                  "\n  ".join(problems))
+        raise series_base.Problem(REPACK + "\n  ".join(problems))
     return extensions
 
 
@@ -376,11 +397,21 @@ def extend_archive(archive, extensions, dest, origin, series_commit):
     return extended, out
 
 
-def pinned_archive(ident, given, private, cache=None):
+def fetch_pinned(row, cache):
+    spec = importlib.util.spec_from_file_location("series_zero_fuzz", series_base.REPO / "scripts/engine/series-zero-fuzz.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.fetch(row, cache, module.DEFAULT_REPO)
+
+
+def pinned_archive(ident, given, private, cache=None, download=False):
     row = series_base.find_row(ident)
     if row is None:
         series_base.die(f"no series-bases.tsv row for {ident['platform']}/{ident['cpu']} at these pins: re-pack instead")
-    source = pathlib.Path(given) if given else pathlib.Path(cache or series_base.default_cache()) / row["asset"]
+    cache = cache or series_base.default_cache()
+    source = pathlib.Path(given) if given else pathlib.Path(cache) / row["asset"]
+    if not source.is_file() and download and not given:
+        source = pathlib.Path(fetch_pinned(row, cache))
     if not source.is_file():
         series_base.die(f"{row['asset']} isn't cached: run scripts/engine/series-zero-fuzz.py once, or pass --archive")
     copy = pathlib.Path(private, row["asset"])
@@ -390,18 +421,79 @@ def pinned_archive(ident, given, private, cache=None):
     return str(copy)
 
 
+def helium_url(section):
+    ini = configparser.ConfigParser()
+    ini.read(series_base.BUILD / "helium-pins.ini")
+    url = ini.get(section, "url", fallback="")
+    if not url.startswith("https://"):
+        raise series_base.Problem(f"helium-pins.ini: [{section}] has no https url")
+    return url
+
+
+def has_commit(checkout, commit):
+    return os.path.isdir(checkout) and \
+        pinned_git(checkout, "cat-file", "-e", f"{commit}^{{commit}}").returncode == 0
+
+
+def helium_checkout(name, section, commit, given=None, beside=None, cache=None):
+    if given:
+        if not has_commit(given, commit):
+            raise series_base.Problem(f"{given} has no commit {commit}: fetch it there, or leave the option out")
+        return given
+    if beside and has_commit(os.path.join(beside, name), commit):
+        return os.path.join(beside, name)
+    fetched = os.path.join(os.path.dirname(cache or series_base.default_cache()), "helium", f"{name}-{commit[:12]}")
+    if not has_commit(fetched, commit):
+        os.makedirs(fetched, exist_ok=True)
+        pinned_git(fetched, "init", "-q")
+        got = pinned_git(fetched, "fetch", "-q", "--depth=1", helium_url(section), commit)
+        if got.returncode or not has_commit(fetched, commit):
+            raise series_base.Problem(f"couldn't fetch {name} at {commit}: {got.stderr.strip()}")
+    return fetched
+
+
+def helium_for_check(args, ident, src):
+    beside = os.path.dirname(os.path.dirname(os.path.dirname(src)))
+    platform_name = series_base.PLATFORM_HELIUM[args.platform]
+    return [(helium_checkout("helium", "helium-chromium", ident["helium_chromium"], args.helium, beside, args.cache),
+             ident["helium_chromium"]),
+            (helium_checkout(platform_name, platform_name, ident["helium_platform"], args.helium_platform, beside,
+                             args.cache), ident["helium_platform"])]
+
+
 def cmd_extend(args):
     cpu = args.cpu or series_base.DEFAULT_CPU[args.platform]
     ident = series_base.identity(args.platform, cpu)
     src = os.path.abspath(args.src or default_src())
     private = tempfile.mkdtemp(prefix="ac-series-pinned-")
     try:
-        archive = pinned_archive(ident, args.archive, private, args.cache)
+        archive = pinned_archive(ident, args.archive, private, args.cache, download=args.check_only)
         manifest = series_base.read_manifest(archive)
         series_base.require_provenance(manifest, archive)
         for key in series_base.IDENTITY:
             if manifest.get(key) != ident[key]:
                 series_base.die(f"{archive} is for {key} {manifest.get(key)}, not {ident[key]}")
+        steps = series_base.load_series().read_series(args.platform)
+        required, _ = series_base.base_paths(steps)
+        missing = sorted(path for path in required if path not in manifest["files"])
+        if not missing:
+            held = f"{os.path.basename(archive)} already holds every file the series changes: nothing to add"
+            if args.check_only:
+                print(held)
+                return
+            series_base.die(held)
+        for path in missing:
+            print(f"adding {path} (changed by {required[path]})")
+        blocked = step3_blockers(missing, helium_for_check(args, ident, src), manifest["absent"])
+        if blocked:
+            message = REPACK + "\n  ".join(blocked[path] for path in sorted(blocked))
+            if args.check_only:
+                series_base.die(message, 3)
+            raise series_base.Problem(message)
+        if args.check_only:
+            print(f"extend can add all {len(missing)} files once the tree checks pass: run it on a builder whose tree "
+                  "is at the pinned tag")
+            return
         if tree_version(src) != ident["chromium"]:
             series_base.die(f"{src} is Chromium {tree_version(src)}, but the pins say {ident['chromium']}")
         commit = tag_commit(ident["chromium"])
@@ -413,13 +505,6 @@ def cmd_extend(args):
                      (os.path.join(helium_root, series_base.PLATFORM_HELIUM[args.platform]), ident["helium_platform"])]
         for (checkout, pinned), key in zip(checkouts, ("helium_chromium", "helium_platform")):
             verify_helium(checkout, pinned, key)
-        steps = series_base.load_series().read_series(args.platform)
-        required, _ = series_base.base_paths(steps)
-        missing = sorted(path for path in required if path not in manifest["files"])
-        if not missing:
-            series_base.die(f"{os.path.basename(archive)} already holds every file the series changes: nothing to add")
-        for path in missing:
-            print(f"adding {path} (changed by {required[path]})")
         extensions = pristine_extensions(src, checkouts, missing, commit, manifest["absent"])
         dest = os.path.abspath(args.dest or tempfile.mkdtemp(prefix="ac-series-base-"))
         os.makedirs(dest, exist_ok=True)
@@ -431,9 +516,9 @@ def cmd_extend(args):
         print(out)
         print("\t".join([ident[key] for key in series_base.IDENTITY] + [series_base.tag_name(ident), os.path.basename(out),
                                                                        digest]))
-
     finally:
         shutil.rmtree(private, ignore_errors=True)
+
 
 def gh(*args, check=True):
     result = subprocess.run(["gh", *args], capture_output=True, text=True)
@@ -522,6 +607,9 @@ def main():
     extend.add_argument("--cache")
     extend.add_argument("--src")
     extend.add_argument("--dest")
+    extend.add_argument("--check-only", action="store_true")
+    extend.add_argument("--helium")
+    extend.add_argument("--helium-platform")
     publish = sub.add_parser("publish")
     publish.add_argument("archive")
     publish.add_argument("--repo", default=os.environ.get("ARDIA_SERIES_BASE_REPO", "ardia-browser/ardia"))
