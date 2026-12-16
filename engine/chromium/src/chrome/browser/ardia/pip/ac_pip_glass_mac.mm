@@ -4,6 +4,7 @@
 
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
 
 #include <algorithm>
 #include <cmath>
@@ -24,6 +25,43 @@ using ardia_pip_glass::Material;
 
 constexpr CGFloat kControlsLayerZ = 50;
 constexpr NSTimeInterval kProgressTick = 1.0 / 15;
+
+const void* const kKeepsActiveAppearanceKey = &kKeepsActiveAppearanceKey;
+
+void AnswerActiveAppearance(Class window_class) {
+  static NSMutableSet<Class>* answered = [NSMutableSet set];
+  if (!window_class || [answered containsObject:window_class]) {
+    return;
+  }
+  const SEL selector = NSSelectorFromString(@"_hasActiveAppearance");
+  const Method inherited = class_getInstanceMethod(window_class, selector);
+  if (!inherited) {
+    return;
+  }
+  [answered addObject:window_class];
+  auto original = reinterpret_cast<BOOL (*)(id, SEL)>(
+      method_getImplementation(inherited));
+  const IMP active = imp_implementationWithBlock(^BOOL(NSWindow* window) {
+    return objc_getAssociatedObject(window, kKeepsActiveAppearanceKey) != nil ||
+           original(window, selector);
+  });
+  if (!class_addMethod(window_class, selector, active,
+                       method_getTypeEncoding(inherited))) {
+    method_setImplementation(inherited, active);
+  }
+}
+
+void KeepActiveAppearance(NSWindow* window, BOOL keep) {
+  if (!window) {
+    return;
+  }
+  if (keep) {
+    AnswerActiveAppearance(window.class);
+  }
+  objc_setAssociatedObject(window, kKeepsActiveAppearanceKey,
+                           keep ? @YES : nil,
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 
 BOOL GlassAvailable() {
   static const BOOL available =
@@ -175,11 +213,10 @@ NSImage* Symbol(NSArray<NSString*>* names,
   for (ArdiaPipGlassControl* control in [self controls]) {
     [control useMaterial:material contrast:contrast];
   }
-  const CGFloat scrim = contrast ? ardia_pip_glass::kIncreasedContrastScrimAlpha
-                                 : ardia_pip_glass::kScrimAlpha;
-  const CGFloat under_glass =
-      material == Material::kGlass ? ardia_pip_glass::kUnderGlassScrimAlpha
-                                   : scrim;
+  const ardia_pip_glass::GlassLook look =
+      ardia_pip_glass::LookFor(material == Material::kGlass, contrast);
+  const CGFloat scrim = look.scrim;
+  const CGFloat under_glass = look.under_glass_scrim;
   const CGFloat around_glass = 1 - (1 - scrim) / (1 - under_glass);
   DisableActions(^{
     self->_glassScrim.layer.backgroundColor =
@@ -373,7 +410,10 @@ class ArdiaPipGlassMac : public ArdiaPipGlass {
  public:
   explicit ArdiaPipGlassMac(NSWindow* window) : window_(window) {}
 
-  ~ArdiaPipGlassMac() override { [view_ removeFromSuperview]; }
+  ~ArdiaPipGlassMac() override {
+    KeepActiveAppearance(window_, NO);
+    [view_ removeFromSuperview];
+  }
 
   void Update(const ArdiaPipGlassState& state) override {
     NSWindow* window = window_;
@@ -382,6 +422,7 @@ class ArdiaPipGlassMac : public ArdiaPipGlass {
       return;
     }
     if (!view_ || view_.superview != content) {
+      KeepActiveAppearance(window, YES);
       [view_ removeFromSuperview];
       view_ = [[ArdiaPipGlassView alloc] initWithFrame:content.bounds];
       [content addSubview:view_];
