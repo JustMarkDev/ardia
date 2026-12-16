@@ -93,9 +93,7 @@ impl Rig {
         let (send, got) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let stream = UnixStream::connect(&path).expect("connect");
-            stream
-                .set_read_timeout(Some(Duration::from_secs(10)))
-                .expect("timeout");
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
             let mut writer = stream.try_clone().expect("clone");
             let _ = writeln!(writer, r#"{{"id":1,"method":"status"}}"#);
             let mut line = String::new();
@@ -156,9 +154,7 @@ impl Client {
     fn open(rig: &Rig) -> Self {
         let stream =
             UnixStream::connect(rig.dir.path().join("ArdiaControl.sock")).expect("connect");
-        stream
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .expect("timeout");
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
         let writer = stream.try_clone().expect("clone");
         let (send, lines) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
