@@ -576,7 +576,7 @@ pub(crate) struct TileState {
     pub active: bool,
     pub selected: bool,
     pub bare: bool,
-    pub hover: Option<f32>,
+    pub hover: Option<bool>,
     pub selection: Option<TileLook>,
     pub theme: IconTheme,
     pub glass_group: u64,
@@ -612,7 +612,7 @@ pub(crate) fn tile_face(
     let seat = state.seat;
     let joined = seat.is_some();
     let frame_lit = seat.is_some_and(|seat| seat.open);
-    let tile_fade = state.hover.unwrap_or_default();
+    let tile_lit = state.hover.unwrap_or_default();
     let radius = sidebar::PINNED_TILE_RADIUS;
     let glass = look.glass;
     let ink = style.ink(p);
@@ -638,7 +638,7 @@ pub(crate) fn tile_face(
                     radius,
                     if active && style.mode != SelectedTopApp::Outline {
                         GlassState::Active
-                    } else if tile_fade > 0.5 || selected {
+                    } else if tile_lit || selected {
                         GlassState::Lit
                     } else {
                         GlassState::Rest
@@ -648,8 +648,8 @@ pub(crate) fn tile_face(
             },
         )
         .when_some(
-            if selection.is_none() && !frame_lit && !selected && tile_fade > 0.0 {
-                Some(row_look::mix(rest, hover, tile_fade))
+            if selection.is_none() && !frame_lit && !selected && tile_lit {
+                Some(hover)
             } else {
                 rest
             },
@@ -802,12 +802,7 @@ fn tile(
             row_look::engine_mark(c, tab, side),
         )
     };
-    let (tile_fade, tile_fading) = if tile_glass(c) {
-        let lit = row_look::is_hovered(c.window.id.as_str(), tab.id.as_str());
-        (if lit { 1.0 } else { 0.0 }, false)
-    } else {
-        row_look::hover_fade(c.window.id.as_str(), tab.id.as_str())
-    };
+    let tile_lit = row_look::is_hovered(c.window.id.as_str(), tab.id.as_str());
     let key = c.window.id.as_str().to_owned();
     let begin_drops = drops.clone();
     let id = tab.id.clone();
@@ -838,7 +833,7 @@ fn tile(
             active,
             selected,
             bare,
-            hover: Some(tile_fade),
+            hover: Some(tile_lit),
             selection,
             theme,
             glass_group,
@@ -852,9 +847,6 @@ fn tile(
         move || format!("tile:{}", id.as_str())
     })
     .when(drag::is_dragged(c, &tab.id), |this| this.invisible())
-    .when(tile_fading, |this| {
-        this.child(crate::sidebar::tab_row::frame_pump())
-    })
     .on_mouse_down(MouseButton::Left, move |event, window, cx| {
         if let Some(press) = &folder_press {
             press(event, window, cx);

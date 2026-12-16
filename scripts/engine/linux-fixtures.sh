@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -uo pipefail
-usage='usage: scripts/engine/linux-fixtures.sh [--shard I/N | --only FILE,FILE...] [--jobs N] [--logs DIR]'
+usage='usage: scripts/engine/linux-fixtures.sh [--shard I/N | --only FILE,FILE...] [--list] [--jobs N] [--logs DIR]'
 jobs=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 logs=""
 only=""
+list_only=0
 shard=1
 shards=1
 while [ $# -gt 0 ]; do
@@ -12,6 +13,7 @@ while [ $# -gt 0 ]; do
     --jobs) jobs=$2; shift 2 ;;
     --logs) logs=$2; shift 2 ;;
     --only) only=$2; shift 2 ;;
+    --list) list_only=1; shift ;;
     --shard) case "$2" in */*) shard=${2%/*}; shards=${2#*/} ;; *) echo "$usage" >&2; exit 64 ;; esac; shift 2 ;;
     *) echo "$usage" >&2; exit 64 ;;
   esac
@@ -22,45 +24,71 @@ if ! [[ "$shard" =~ ^[0-9]+$ && "$shards" =~ ^[0-9]+$ ]] || [ "$shard" -lt 1 ] |
 fi
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root" || exit 1
-[ -n "$logs" ] || logs=$(mktemp -d)
-mkdir -p "$logs"
-logs=$(cd "$logs" && pwd)
 export PYTHONDONTWRITEBYTECODE=1
-failed=()
-names=()
-
-start() {
-  local name=$1
-  shift
-  names+=("$name")
-  (
-    started=$(date +%s)
-    timeout 900 "$@" >"$logs/$name.log" 2>&1
-    echo "$? $(( $(date +%s) - started ))" >"$logs/$name.status"
-  ) &
-}
-
-report() {
-  wait
-  local name status seconds
-  for name in "${names[@]}"; do
-    read -r status seconds <"$logs/$name.status"
-    if [ "$status" -eq 0 ]; then
-      echo "ok    ${seconds}s  $name"
-    else
-      echo "FAIL  ${seconds}s  $name (exit $status, $logs/$name.log)"
-      tail -40 "$logs/$name.log" | sed 's/^/      /'
-      failed+=("$name")
-    fi
-  done
-  names=()
-}
 
 mine() {
   awk -v shard="$shard" -v shards="$shards" '(NR - 1) % shards == shard - 1'
 }
 
+discover_desktop() {
+  python3 -I -c '
+import ast, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+for path in sorted(root.glob("test_*.py")):
+    tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
+    classes = [
+        node.name
+        for node in tree.body
+        if isinstance(node, ast.ClassDef)
+        and any(
+            (isinstance(base, ast.Attribute) and base.attr == "TestCase")
+            or (isinstance(base, ast.Name) and base.id == "TestCase")
+            for base in node.bases
+        )
+    ]
+    if classes:
+        for name in classes:
+            print(f"{path.stem}.{name}")
+    else:
+        print(path.stem)
+' "$1"
+}
+
 if [ -n "$only" ]; then
+  if [ "$list_only" = 1 ]; then
+    tr ',' '\n' <<<"$only"
+    exit 0
+  fi
+  [ -n "$logs" ] || logs=$(mktemp -d)
+  mkdir -p "$logs"
+  logs=$(cd "$logs" && pwd)
+  failed=()
+  names=()
+  start() {
+    local name=$1
+    shift
+    names+=("$name")
+    (
+      started=$(date +%s)
+      timeout 900 "$@" >"$logs/$name.log" 2>&1
+      echo "$? $(( $(date +%s) - started ))" >"$logs/$name.status"
+    ) &
+  }
+  report() {
+    wait
+    local name status seconds
+    for name in "${names[@]}"; do
+      read -r status seconds <"$logs/$name.status"
+      if [ "$status" -eq 0 ]; then
+        echo "ok    ${seconds}s  $name"
+      else
+        echo "FAIL  ${seconds}s  $name (exit $status, $logs/$name.log)"
+        tail -40 "$logs/$name.log" | sed 's/^/      /'
+        failed+=("$name")
+      fi
+    done
+    names=()
+  }
   IFS=, read -ra picked <<<"$only"
   for file in "${picked[@]}"; do
     [ "${#names[@]}" -lt "$jobs" ] || report
@@ -87,42 +115,66 @@ chromium_modules=""
 if [ -d engine/chromium/src/chrome/browser/ardia/tests ]; then
   chromium_modules=$(cd engine/chromium/src/chrome/browser/ardia/tests && find . -maxdepth 1 -name 'test_*.py' -exec basename {} \; | sort | mine)
 fi
-suites=$(printf '%s\n' patches-build-tests:engine/patches/build/tests ardiacore-desktop-tests:engine/ardiacore-desktop/tests | mine)
+patches_modules=""
+if [ -d engine/patches/build/tests ]; then
+  patches_modules=$(cd engine/patches/build/tests && find . -maxdepth 1 -name 'test_*.py' -exec basename {} \; | sort | mine)
+fi
+desktop_targets=""
+if [ -d engine/ardiacore-desktop/tests ]; then
+  desktop_targets=$(discover_desktop engine/ardiacore-desktop/tests | mine)
+fi
 modules=""
 if [ -d engine/ardiacore-linux/tests ]; then
   modules=$(cd engine/ardiacore-linux/tests && find . -maxdepth 1 -name 'test_*.py' -exec basename {} .py \; | sort | mine)
 fi
 tasks() {
-  local suite module
+  local module target
   for module in $chromium_modules; do
     printf 'chromium chromium-ardia-%s %s\n' "${module%.py}" "$module"
   done
-  for suite in $suites; do
-    [ -d "${suite#*:}" ] || continue
-    printf 'suite %s %s\n' "${suite%%:*}" "${suite#*:}"
+  for module in $patches_modules; do
+    printf 'patches patches-build-%s %s\n' "${module%.py}" "$module"
   done
-  if [ -f engine/ardiacore-linux/tests/bootstrap.test.mjs ]; then
+  for target in $desktop_targets; do
+    printf 'desktop ardiacore-desktop-%s %s\n' "${target//./-}" "$target"
+  done
+  if [ "$shard" -eq 1 ] && [ -f engine/ardiacore-linux/tests/bootstrap.test.mjs ]; then
     printf 'node ardiacore-linux-bootstrap engine/ardiacore-linux/tests/bootstrap.test.mjs\n'
   fi
   for module in $modules; do
     printf 'module ardiacore-linux-%s %s\n' "$module" "$module"
   done
 }
-started=$(date +%s)
-# shellcheck disable=SC2016
-results=$(tasks | xargs -P "$jobs" -L 1 sh -c '
-  logs=$1 kind=$2 name=$3 target=$4
-  begun=$(date +%s)
-  case "$kind" in
-    chromium) timeout 900 python3 -m unittest discover -s engine/chromium/src/chrome/browser/ardia/tests -p "$target" ;;
-    suite) timeout 900 python3 -m unittest discover -s "$target" ;;
-    node) timeout 900 node --test "$target" ;;
-    module) cd engine/ardiacore-linux/tests && timeout 600 python3 -m unittest "$target" ;;
-  esac >"$logs/$name.log" 2>&1
-  status=$?
-  echo "$status $kind $name $(( $(date +%s) - begun )) $(date +%s)"' sh "$logs")
 
-for name in $(tasks | awk '{ print $2 }'); do
+if [ "$list_only" = 1 ]; then
+  tasks
+  exit 0
+fi
+
+[ -n "$logs" ] || logs=$(mktemp -d)
+mkdir -p "$logs"
+logs=$(cd "$logs" && pwd)
+failed=()
+started=$(date +%s)
+task_list=$(tasks)
+results=""
+if [ -n "$task_list" ]; then
+  # shellcheck disable=SC2016
+  results=$(printf '%s\n' "$task_list" | xargs -P "$jobs" -L 1 sh -c '
+    logs=$1 kind=$2 name=$3 target=$4
+    begun=$(date +%s)
+    case "$kind" in
+      chromium) timeout 900 python3 -m unittest discover -s engine/chromium/src/chrome/browser/ardia/tests -p "$target" ;;
+      patches) timeout 900 python3 -m unittest discover -s engine/patches/build/tests -p "$target" ;;
+      desktop) cd engine/ardiacore-desktop/tests && timeout 900 python3 -m unittest "$target" ;;
+      node) timeout 900 node --test "$target" ;;
+      module) cd engine/ardiacore-linux/tests && timeout 600 python3 -m unittest "$target" ;;
+    esac >"$logs/$name.log" 2>&1
+    status=$?
+    echo "$status $kind $name $(( $(date +%s) - begun )) $(date +%s)"' sh "$logs")
+fi
+
+for name in $(awk '{ print $2 }' <<<"$task_list"); do
   if ! awk -v name="$name" '$3 == name { found = 1 } END { exit !found }' <<<"$results"; then
     echo "FAIL  $name reported no result, so it never ran or its runner died ($logs/$name.log)"
     failed+=("$name")
@@ -138,42 +190,35 @@ while read -r status kind name seconds _; do
     tail -40 "$logs/$name.log" | sed 's/^/      /'
     failed+=("$name")
   fi
-done <<<"$(awk '$2 != "module" && $2 != "chromium"' <<<"$results")"
+done <<<"$(awk '$2 == "node"' <<<"$results")"
 
-if [ -n "$chromium_modules" ]; then
-  chromium_results=$(awk '$2 == "chromium"' <<<"$results")
-  chromium_expected=$(wc -w <<<"$chromium_modules" | tr -d ' ')
-  chromium_reported=$(awk 'NF { count++ } END { print count + 0 }' <<<"$chromium_results")
-  chromium_failures=$(awk '$1 != 0 { print $3 }' <<<"$chromium_results")
-  if [ -z "$chromium_failures" ] && [ "$chromium_reported" -eq "$chromium_expected" ]; then
-    finished=$(awk 'BEGIN { last = 0 } $5 > last { last = $5 } END { print last }' <<<"$chromium_results")
-    echo "ok    $(( finished - started ))s  chromium-ardia-tests"
-    sort -k4,4nr <<<"$chromium_results" | awk 'NR <= 5 { sub(/^chromium-ardia-/, "", $3); print "        " $4 "s  " $3 }'
+summarize_group() {
+  local kind=$1 label=$2 prefix=$3 items=$4 suffix=$5
+  [ -n "$items" ] || return 0
+  local group_results expected reported failures finished name
+  group_results=$(awk -v kind="$kind" '$2 == kind' <<<"$results")
+  expected=$(wc -w <<<"$items" | tr -d ' ')
+  reported=$(awk 'NF { count++ } END { print count + 0 }' <<<"$group_results")
+  failures=$(awk '$1 != 0 { print $3 }' <<<"$group_results")
+  if [ -z "$failures" ] && [ "$reported" -eq "$expected" ]; then
+    finished=$(awk 'BEGIN { last = 0 } $5 > last { last = $5 } END { print last }' <<<"$group_results")
+    echo "ok    $(( finished - started ))s  $label$suffix"
+    sort -k4,4nr <<<"$group_results" | awk -v prefix="$prefix" 'NR <= 5 { sub("^" prefix, "", $3); print "        " $4 "s  " $3 }'
   else
-    for name in $chromium_failures; do
-      echo "FAIL  chromium-ardia-tests ${name#chromium-ardia-} ($logs/$name.log)"
+    for name in $failures; do
+      echo "FAIL  $label ${name#"$prefix"} ($logs/$name.log)"
       tail -40 "$logs/$name.log" | sed 's/^/      /'
       failed+=("$name")
     done
   fi
-fi
+}
 
+summarize_group chromium chromium-ardia-tests chromium-ardia- "$chromium_modules" ""
+summarize_group patches patches-build-tests patches-build- "$patches_modules" ""
+summarize_group desktop ardiacore-desktop-tests ardiacore-desktop- "$desktop_targets" ""
 if [ -n "$modules" ]; then
-  module_results=$(awk '$2 == "module"' <<<"$results")
-  module_expected=$(wc -w <<<"$modules" | tr -d ' ')
-  module_reported=$(awk 'NF { count++ } END { print count + 0 }' <<<"$module_results")
-  module_failures=$(awk '$1 != 0 { print $3 }' <<<"$module_results")
-  if [ -z "$module_failures" ] && [ "$module_reported" -eq "$module_expected" ]; then
-    finished=$(awk 'BEGIN { last = 0 } $5 > last { last = $5 } END { print last }' <<<"$module_results")
-    echo "ok    $(( finished - started ))s  ardiacore-linux-tests ($(wc -l <<<"$module_results" | tr -d ' ') modules, shard $shard of $shards)"
-    sort -k4,4nr <<<"$module_results" | awk 'NR <= 5 { sub(/^ardiacore-linux-/, "", $3); print "        " $4 "s  " $3 }'
-  else
-    for name in $module_failures; do
-      echo "FAIL  ardiacore-linux-tests ${name#ardiacore-linux-} ($logs/$name.log)"
-      tail -40 "$logs/$name.log" | sed 's/^/      /'
-      failed+=("$name")
-    done
-  fi
+  module_count=$(wc -w <<<"$modules" | tr -d ' ')
+  summarize_group module ardiacore-linux-tests ardiacore-linux- "$modules" " ($module_count modules, shard $shard of $shards)"
 fi
 
 if [ "${#failed[@]}" -gt 0 ]; then

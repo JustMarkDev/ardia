@@ -502,31 +502,26 @@ const artifactPaths = (job, verb, artifact) => {
   return [step.match(/\n\s+path: ([^\n]+)/)[1].trim()];
 };
 
-test("the Release workflow carries the app's dSYM from the build job's archive through sign's release artifact to publish", () => {
+test("the Release workflow carries the app's dSYM from the unified build job through release-symbols to publish", () => {
   const workflow = readFileSync(join(scripts, "../.github/workflows/release.yml"), "utf8");
   const jobs = workflowJobs(workflow);
   assert.match(jobs.build, /--phase build/);
-  assert.match(jobs.build, /tar --no-mac-metadata -cf "\$RUNNER_TEMP\/build-download\/build\.tar" -C "\$DIST" Ardia\.xcarchive provenance\.txt/);
-  assert.match(jobs["port-sign"], /unpack-build\.py "\$RUNNER_TEMP\/build-download\/build\.tar" "\$RUNNER_TEMP\/build-in"/);
-  assert.match(jobs["port-sign"], /RELEASE_BUILD_INPUT="\$RUNNER_TEMP\/build-in"\n\s+args=\("\$VERSION" --phase codesign\)/);
-  assert.match(jobs["port-sign"], /name: signed-\$\{\{ env\.ARDIA_ARCH \}\}[\s\S]*\/\*-symbols\.tar\.xz[\s\S]*\/\*-uuids\.txt/);
-  assert.match(jobs.sign, /actions\/download-artifact@.*\n\s+with:\n\s+name: signed-\$\{\{ env\.ARDIA_ARCH \}\}/);
-  assert.match(jobs.sign, /args=\("\$VERSION" --phase package\)/);
-  const release = artifactPaths(jobs.sign, "upload", "release");
+  assert.match(jobs.build, /scripts\/lib\/pack-symbols\.sh --app "\$app" "\$archive\/dSYMs" "\$DIST\/\$\(app_symbols_name "\$VERSION"\)" "\$DIST\/\$\(app_uuids_name "\$VERSION"\)"/);
+  const symbols = artifactPaths(jobs.build, "upload", "release-symbols");
   const dist = "${{ steps.paths.outputs.dist }}";
   for (const name of ["Ardia-${{ inputs.version }}-symbols.tar.xz", "Ardia-${{ inputs.version }}-uuids.txt"]) {
-    assert.ok(release.includes(`${dist}/${name}`), `the release artifact doesn't list ${name}:\n${release.join("\n")}`);
+    assert.ok(symbols.includes(`${dist}/${name}`), `the release-symbols artifact doesn't list ${name}:\n${symbols.join("\n")}`);
   }
-  const signSteps = jobs.sign.split(/\n(?=      - )/);
-  const signGate = signSteps.findIndex((step) => step.includes("name: The app's symbols"));
-  const signUpload = signSteps.findIndex((step) => step.includes("actions/upload-artifact@") && /\n\s+name: release\n/.test(`${step}\n`));
-  assert.ok(signGate > 0 && signGate < signUpload, "sign checks the app's symbols before it uploads the release artifact");
-  assert.match(signSteps[signGate], /for file in "\$DIST\/Ardia-\$VERSION-symbols\.tar\.xz" "\$DIST\/Ardia-\$VERSION-uuids\.txt"; do\n\s+\[ -f "\$file" \] && \[ -s "\$file" \] \|\| \{[^\n]*exit 1; \}/);
-  assert.doesNotMatch(signSteps[signGate], /\n\s+if:/);
+  const buildSteps = jobs.build.split(/\n(?=      - )/);
+  const buildGate = buildSteps.findIndex((step) => step.includes("name: The app's symbols"));
+  const symbolsUpload = buildSteps.findIndex((step) => step.includes("actions/upload-artifact@") && /\n\s+name: release-symbols\n/.test(`${step}\n`));
+  assert.ok(buildGate > 0 && buildGate < symbolsUpload, "build checks the app's symbols before it uploads the release-symbols artifact");
+  assert.match(buildSteps[buildGate], /for file in "\$DIST\/Ardia-\$VERSION-symbols\.tar\.xz" "\$DIST\/Ardia-\$VERSION-uuids\.txt"; do\n\s+\[ -f "\$file" \] && \[ -s "\$file" \] \|\| \{[^\n]*exit 1; \}/);
+  assert.doesNotMatch(buildSteps[buildGate], /\n\s+if:/);
 
-  assert.deepEqual(artifactPaths(jobs.publish, "download", "release"), ["dist/${{ inputs.version }}"]);
+  assert.match(jobs.publish, /fetch release-symbols "dist\/\$VERSION" 1/);
   const publishSteps = jobs.publish.split(/\n(?=      - )/);
-  const download = publishSteps.findIndex((step) => step.includes("actions/download-artifact@") && /\n\s+name: release\n/.test(`${step}\n`));
+  const download = publishSteps.findIndex((step) => step.includes("fetch release-symbols"));
   const publishGate = publishSteps.findIndex((step) => step.includes("name: The app's symbols"));
   const tag = publishSteps.findIndex((step) => step.includes("name: Tag"));
   const publishStep = publishSteps.findIndex((step) => step.includes("name: Publish"));

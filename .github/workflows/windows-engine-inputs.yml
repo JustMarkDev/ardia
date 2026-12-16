@@ -30,7 +30,7 @@ permissions:
 
 concurrency:
   group: windows-engine-inputs-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   gate:
@@ -62,46 +62,91 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: The shared engine inputs still make a Windows engine build
-        run: python3 scripts/windows/engine/check_inputs.py
-      - name: The check refuses to accept what it could not read
-        run: python3 scripts/windows/engine/check_inputs_test.py
-      - name: A Windows tree an earlier plan patched is refused, and rewind takes it back
-        run: python3 scripts/windows/engine/series_win_test.py
-      - name: Background launches suppress startup dialogs
-        run: python3 -m unittest discover -s scripts/windows/engine -p startup_background_test.py
-      - name: Windows launch switches cap each profile's disk cache unless overridden
-        run: python3 -m unittest discover -s scripts/windows/engine/tests -p test_launch_switches.py
-      - name: Windows EngineCall accepts only canonical encoded profile directory paths
-        run: python3 -m unittest discover -s scripts/windows/engine/tests -p test_profile_path_normalization.py
-      - name: prebuilt.json and each carried prebuilt row key their engine's source commit
-        run: python3 scripts/windows/engine/prebuilt_test.py
-      - name: A bundled component extension loads only from inside the launcher's Extensions folder
-        run: |
-          c++ -std=c++20 -Wall -Wextra -Werror -I scripts/windows/engine/src scripts/windows/engine/tests/profile_op_policy_test.cc -o "$RUNNER_TEMP/profile_op_policy_test"
-          "$RUNNER_TEMP/profile_op_policy_test"
-      - name: A page window's rounded cuts follow the circle pixel by pixel, the same on every corner
-        run: |
-          c++ -std=c++20 -Wall -Wextra -Werror -I scripts/windows/engine/src scripts/windows/engine/tests/region_shape_test.cc -o "$RUNNER_TEMP/region_shape_test"
-          "$RUNNER_TEMP/region_shape_test"
-      - name: A page with no theme-color meta still gives the tab its sampled header or background colour
-        run: |
-          c++ -std=c++20 -Wall -Wextra -Werror -I scripts/windows/engine/src scripts/windows/engine/tests/page_theme_test.cc -o "$RUNNER_TEMP/page_theme_test"
-          "$RUNNER_TEMP/page_theme_test"
-      - name: Windows launches merge the V8 high-priority thread features into --enable-features once, after the launcher's own
-        run: |
-          c++ -std=c++20 -Wall -Wextra -Werror -I scripts/windows/engine/src scripts/windows/engine/tests/launch_features_test.cc -o "$RUNNER_TEMP/launch_features_test"
-          "$RUNNER_TEMP/launch_features_test"
+          filter: blob:none
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
-      - name: The Windows theme sampler reports site colours the way the Mac page script does
-        run: node --test scripts/windows/engine/tests/page_theme_script.test.mjs
-      - name: macOS, Linux and every Windows launch path enable the same V8 high-priority thread features
-        run: node --test scripts/windows/engine/tests/launch_features.test.mjs
-      - name: The macOS and Linux keys of this tree and of the published engines' revisions are the two-platform code's
-        run: node --test --test-name-pattern="two-platform code" engine/engine-key.test.mjs
+          package-manager-cache: false
+      - name: Run Windows engine input checks in parallel
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -uo pipefail
+          logs="$RUNNER_TEMP/win-inputs"
+          mkdir -p "$logs"
+          jobs=$(nproc 2>/dev/null || echo 4)
+          names=()
+          pids=()
+          launch() {
+            local name=$1
+            shift
+            while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do
+              wait -n 2>/dev/null || true
+            done
+            names+=("$name")
+            (
+              started=$(date +%s)
+              rc=0
+              "$@" >"$logs/$name.log" 2>&1 || rc=$?
+              printf '%s %s %s\n' "$rc" "$name" "$(( $(date +%s) - started ))" >"$logs/$name.status"
+            ) &
+            pids+=("$!")
+          }
+          launch_cc() {
+            local name=$1 src=$2 bin=$3
+            while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do
+              wait -n 2>/dev/null || true
+            done
+            names+=("$name")
+            (
+              started=$(date +%s)
+              rc=0
+              { c++ -std=c++20 -Wall -Wextra -Werror -I scripts/windows/engine/src "$src" -o "$bin" && "$bin"; } >"$logs/$name.log" 2>&1 || rc=$?
+              printf '%s %s %s\n' "$rc" "$name" "$(( $(date +%s) - started ))" >"$logs/$name.status"
+            ) &
+            pids+=("$!")
+          }
+          launch check-inputs python3 scripts/windows/engine/check_inputs.py
+          launch check-inputs-test python3 scripts/windows/engine/check_inputs_test.py
+          launch series-win-test python3 scripts/windows/engine/series_win_test.py
+          launch startup-background-test python3 -m unittest discover -s scripts/windows/engine -p startup_background_test.py
+          launch launch-switches-test python3 -m unittest discover -s scripts/windows/engine/tests -p test_launch_switches.py
+          launch profile-path-test python3 -m unittest discover -s scripts/windows/engine/tests -p test_profile_path_normalization.py
+          launch prebuilt-test python3 scripts/windows/engine/prebuilt_test.py
+          launch_cc profile-op-policy-cc scripts/windows/engine/tests/profile_op_policy_test.cc "$RUNNER_TEMP/profile_op_policy_test"
+          launch_cc region-shape-cc scripts/windows/engine/tests/region_shape_test.cc "$RUNNER_TEMP/region_shape_test"
+          launch_cc page-theme-cc scripts/windows/engine/tests/page_theme_test.cc "$RUNNER_TEMP/page_theme_test"
+          launch_cc launch-features-cc scripts/windows/engine/tests/launch_features_test.cc "$RUNNER_TEMP/launch_features_test"
+          launch page-theme-script-js node --test scripts/windows/engine/tests/page_theme_script.test.mjs
+          launch launch-features-js node --test scripts/windows/engine/tests/launch_features.test.mjs
+          launch engine-key-js node --test --test-name-pattern="two-platform code" engine/engine-key.test.mjs
+          for pid in "${pids[@]}"; do
+            wait "$pid" || true
+          done
+          failed=0
+          printf '| Check | Seconds | Exit |\n| --- | --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
+          for name in "${names[@]}"; do
+            if [ ! -f "$logs/$name.status" ]; then
+              echo "FAIL  $name reported no status"
+              echo "| $name | - | missing |" >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+              continue
+            fi
+            read -r rc _ elapsed <"$logs/$name.status"
+            echo "| $name | $elapsed | $rc |" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$rc" -eq 0 ]; then
+              echo "ok    ${elapsed}s  $name"
+            else
+              echo "::group::FAIL $name (exit $rc, ${elapsed}s)"
+              cat "$logs/$name.log"
+              echo "::endgroup::"
+              failed=1
+            fi
+          done
+          exit "$failed"

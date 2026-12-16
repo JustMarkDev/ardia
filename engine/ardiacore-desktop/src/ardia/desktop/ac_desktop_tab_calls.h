@@ -11,6 +11,7 @@
 #include "base/values.h"
 
 namespace content {
+class RenderFrameHost;
 class WebContents;
 }
 
@@ -71,7 +72,8 @@ bool HasLiveDesktopFrame(content::WebContents* contents,
                          const base::DictValue& args);
 void RunDesktopMediaCommand(content::WebContents* contents,
                             std::string_view action,
-                            std::optional<double> seconds);
+                            std::optional<double> seconds,
+                            content::RenderFrameHost* video_frame = nullptr);
 void TrackDesktopAutofillFocus(content::WebContents* contents);
 bool ShowDesktopAutofillSuggestions(content::WebContents* contents,
                                     bool passwords);

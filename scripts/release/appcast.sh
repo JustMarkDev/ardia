@@ -10,20 +10,46 @@ base_feed="${5:?$usage}"
 phased="${6:-}"
 sparkle="${SPARKLE_BIN:?$usage}"
 key="${SPARKLE_KEY_FILE:?$usage}"
-delta_count="${APPCAST_DELTAS:-3}"
 . "$(dirname "$0")/lib.sh"
 sparkle_key_file_ok "$key" || exit 1
+channel="$(channel_of "$version")"
+default_deltas=3
+[ "$channel" = nightly ] && default_deltas=1
+delta_count="${APPCAST_DELTAS:-$default_deltas}"
 case "$delta_count" in '' | *[!0-9]*) die "APPCAST_DELTAS is a whole number of deltas, got '$delta_count'" ;; esac
 case "${APPCAST_CROSS_APP_DELTAS:-build}" in build | skip) ;; *) die "APPCAST_CROSS_APP_DELTAS is build or skip, got '$APPCAST_CROSS_APP_DELTAS'" ;; esac
-whole_seconds() {
-  local name="$1" fallback="$2" least="$3" most="$4" value
-  value="${!name:-$fallback}"
-  [[ "$value" =~ ^[0-9]{1,9}$ ]] && ((10#$value >= least && 10#$value <= most)) || die "$name is a whole number of seconds from $least to $most, got '$value'"
-  printf -v "$5" '%d' "$((10#$value))"
+now_ms() {
+  if [ "${APPCAST_TEST_FRACTIONAL_SECONDS:-0}" = 1 ]; then
+    perl -MTime::HiRes=time -e 'printf "%d\n", int(time()*1000)'
+  else
+    echo $((SECONDS * 1000))
+  fi
 }
-whole_seconds APPCAST_DELTA_FETCH_SECONDS 1800 0 86400 fetch_seconds
-whole_seconds APPCAST_DELTA_FETCH_MIN_SECONDS 30 1 86400 fetch_min
-whole_seconds APPCAST_DELTA_FETCH_PAUSE_SECONDS 5 0 86400 fetch_pause
+fmt_seconds() {
+  if [ "${APPCAST_TEST_FRACTIONAL_SECONDS:-0}" = 1 ]; then
+    awk -v ms="$1" 'BEGIN { printf "%.3f", ms / 1000 }'
+  else
+    echo $((($1 + 500) / 1000))
+  fi
+}
+parse_budget_ms() {
+  local name="$1" fallback="$2" least="$3" most="$4" value ms
+  value="${!name:-$fallback}"
+  if [ "${APPCAST_TEST_FRACTIONAL_SECONDS:-0}" = 1 ]; then
+    [[ "$value" =~ ^[0-9]{1,9}(\.[0-9]{1,3})?$ ]] || die "$name is a number of seconds from $least to $most, got '$value'"
+    ms="$(awk -v v="$value" -v lo="$least" -v hi="$most" 'BEGIN { if (v + 0 < lo || v + 0 > hi) exit 1; printf "%d", int(v * 1000 + 0.5) }')" \
+      || die "$name is a number of seconds from $least to $most, got '$value'"
+    printf -v "$5" '%d' "$ms"
+  else
+    [[ "$value" =~ ^[0-9]{1,9}$ ]] && ((10#$value >= least && 10#$value <= most)) || die "$name is a whole number of seconds from $least to $most, got '$value'"
+    printf -v "$5" '%d' "$((10#$value * 1000))"
+  fi
+}
+min_budget_least=1
+[ "${APPCAST_TEST_FRACTIONAL_SECONDS:-0}" = 1 ] && min_budget_least=0.001
+parse_budget_ms APPCAST_DELTA_FETCH_SECONDS 1800 0 86400 fetch_seconds_ms
+parse_budget_ms APPCAST_DELTA_FETCH_MIN_SECONDS 30 "$min_budget_least" 86400 fetch_min_ms
+parse_budget_ms APPCAST_DELTA_FETCH_PAUSE_SECONDS 5 0 86400 fetch_pause_ms
 case "${APPCAST_DELTA_JOBS:-1}" in '' | *[!0-9]* | 0) die "APPCAST_DELTA_JOBS is a whole number of deltas built at once, 1 or more, got '$APPCAST_DELTA_JOBS'" ;; esac
 
 annotate() {
@@ -36,7 +62,6 @@ size_of() { wc -c < "$1" | tr -d ' '; }
 is_signature() { [[ "$1" =~ ^[A-Za-z0-9+/]{86}==$ ]]; }
 
 echo "==> Appcast"
-channel="$(channel_of "$version")"
 arch="$(mac_arch)" || exit 1
 arch_suffix="$(mac_arch_suffix "$arch")"
 feed_out="$dist/$(mac_feed_name "$arch")"
@@ -93,7 +118,7 @@ base_zips=()
 skipped_bases=()
 public_key=""
 ed25519=""
-fetch_deadline=$((SECONDS + fetch_seconds))
+prefetch_dir="${APPCAST_PREFETCH_DIR:-}"
 if [ "$delta_count" = 0 ]; then
   annotate warning "APPCAST_DELTAS=0: $version ships without Sparkle deltas, so every update downloads the whole zip"
 elif [ ! -s "$base_feed" ]; then
@@ -103,7 +128,6 @@ elif ! public_key="$(trusted_key)" || ! ed25519="$(verifier)"; then
   problem="the earlier zips can't be checked"
 else
   base_lines="$(appcast delta-bases "$base_feed" "$version" "$delta_count")" || die "couldn't read the published appcast for the zips to build deltas from"
-  prefetch_dir="${APPCAST_PREFETCH_DIR:-}"
   fetch_items=()
   seen_names=" $zip_name "
   while read -r base_build base_url base_length base_signature; do
@@ -119,6 +143,7 @@ else
   done <<<"$base_lines"
   fetch_pids=()
   fetch_idx=0
+  fetch_deadline_ms=$(($(now_ms) + fetch_seconds_ms))
   for item in ${fetch_items[@]+"${fetch_items[@]}"}; do
     IFS=$'\t' read -r base_build base_url base_length base_signature base_name <<<"$item"
     fetch_idx=$((fetch_idx + 1))
@@ -132,17 +157,17 @@ else
         fetched=1
       else
         for attempt in 1 2 3; do
-          budget=$((fetch_deadline - SECONDS))
-          [ "$budget" -ge "$fetch_min" ] || break
-          if curl -fsSL --connect-timeout 20 --max-time "$budget" -o "$base_zip" "$base_url"; then
+          budget_ms=$((fetch_deadline_ms - $(now_ms)))
+          [ "$budget_ms" -ge "$fetch_min_ms" ] || break
+          if curl -fsSL --connect-timeout 20 --max-time "$(fmt_seconds "$budget_ms")" -o "$base_zip" "$base_url"; then
             fetched=1
             break
           fi
-          [ "$attempt" = 3 ] || [ $((fetch_deadline - SECONDS - fetch_min)) -lt "$fetch_pause" ] || sleep "$fetch_pause"
+          [ "$attempt" = 3 ] || [ $((fetch_deadline_ms - $(now_ms) - fetch_min_ms)) -lt "$fetch_pause_ms" ] || sleep "$(fmt_seconds "$fetch_pause_ms")"
         done
       fi
       if [ "$fetched" = 0 ]; then
-        if [ $((fetch_deadline - SECONDS)) -lt "$fetch_min" ]; then
+        if [ $((fetch_deadline_ms - $(now_ms))) -lt "$fetch_min_ms" ]; then
           echo "timeout" > "$staging/.status"
         else
           echo "download" > "$staging/.status"
@@ -233,7 +258,7 @@ delta_jobs() {
 }
 
 prebuild_deltas() {
-  local trees="$updates.trees" new_app jobs index build name state detail kept=() kept_zips=() started=$SECONDS
+  local trees="$updates.trees" new_app jobs index build name state detail kept=() kept_zips=() started=$SECONDS first_build="" skip_apply_build=""
   if [ ! -x "$sparkle/BinaryDelta" ]; then
     echo "note: no BinaryDelta in $sparkle: generate_appcast builds the deltas itself, one after another"
     return 0
@@ -242,13 +267,27 @@ prebuild_deltas() {
   [ "$jobs" -le "${#bases[@]}" ] || jobs="${#bases[@]}"
   ardia_ls_forget "$trees"
   rm -rf "$trees"
-  mkdir -p "$trees/new"
-  ditto -x -k "$zip" "$trees/new" || die "couldn't unpack $zip_name to build deltas from it"
-  new_app="$(find "$trees/new" -mindepth 1 -maxdepth 1 -name '*.app' -type d)"
-  [ -n "$new_app" ] && [ "$(wc -l <<<"$new_app" | tr -d ' ')" = 1 ] || die "$zip_name doesn't hold exactly one app"
-  for index in "${!bases[@]}"; do ln "$updates/${base_zips[$index]}" "$trees/${bases[$index]}.zip"; done
+  mkdir -p "$trees"
+  if [ -d "$dist/export/Ardia.app" ] && [ -f "$dist/export/Ardia.app/Contents/Info.plist" ]; then
+    new_app="$dist/export/Ardia.app"
+  else
+    mkdir -p "$trees/new"
+    ditto -x -k "$zip" "$trees/new" || die "couldn't unpack $zip_name to build deltas from it"
+    new_app="$(find "$trees/new" -mindepth 1 -maxdepth 1 -name '*.app' -type d)"
+    [ -n "$new_app" ] && [ "$(wc -l <<<"$new_app" | tr -d ' ')" = 1 ] || die "$zip_name doesn't hold exactly one app"
+  fi
+  for index in "${!bases[@]}"; do
+    build="${bases[$index]}"
+    ln "$updates/${base_zips[$index]}" "$trees/$build.zip"
+    if [ -n "$prefetch_dir" ] && [ -f "$prefetch_dir/$build/.unpacked" ] && [ -d "$prefetch_dir/$build/unpacked" ]; then
+      mv "$prefetch_dir/$build/unpacked" "$trees/$build.tree"
+      touch "$trees/$build.tree/.preunpacked"
+    fi
+  done
+  first_build="${bases[0]:-}"
+  [ "${APPCAST_DELTA_SKIP_FIRST_APPLY:-0}" = 1 ] && skip_apply_build="$first_build"
   echo "    ${#bases[@]} delta(s) from build(s) ${bases[*]}, $jobs at a time"
-  printf '%s\n' "${bases[@]}" | SPARKLE_BIN="$sparkle" xargs -n 1 -P "$jobs" \
+  printf '%s\n' "${bases[@]}" | SPARKLE_BIN="$sparkle" APPCAST_DELTA_SKIP_APPLY_BUILD="$skip_apply_build" xargs -n 1 -P "$jobs" \
     "$root/scripts/release/sparkle-delta.sh" "$trees" "$new_app" "$zip_size" || true
   for index in "${!bases[@]}"; do
     build="${bases[$index]}"

@@ -522,7 +522,10 @@
     {
       "id": "page-script-listener:wheel",
       "source": "page",
-      "guard": "Scroll direction from the deltas, and Command-scroll zoom spends native wheel credits"
+      "guard": "The Linux page script accepts only trusted wheel events for scroll direction. Command-scroll zoom spends native wheel credits.",
+      "checks": [
+        "crates/ardia-engine/tests/page_script.test.mjs#Linux ignores synthetic wheel input before a programmatic scroll"
+      ]
     },
     {
       "id": "page-script-listener-count:page_script.js",
@@ -3132,15 +3135,15 @@
         "crates/ardia-shell/src/snapshot.rs#pub fn from_wire",
         "crates/ardia-shell/src/snapshot.rs#widget_nodes_keep_every_handler_as_a_widget_event",
         "crates/ardia-shell/src/runtime.rs#fn coalesce",
-        "crates/ardia-shell/tests/lifecycle.rs#stale_events_from_an_earlier_mount_never_reach_a_reloaded_view",
-        "crates/ardia-shell/tests/lifecycle.rs#pointer_floods_coalesce_per_handler_and_still_commit",
+        "crates/ardia-shell/tests/integration/lifecycle.rs#stale_events_from_an_earlier_mount_never_reach_a_reloaded_view",
+        "crates/ardia-shell/tests/integration/lifecycle.rs#pointer_floods_coalesce_per_handler_and_still_commit",
         "crates/ardia-shell/src/materialize.rs#pub fn build",
-        "crates/ardia-shell/tests/chaos.rs#malformed_snapshots_and_panicking_widgets_materialize_totally",
-        "crates/ardia-shell/tests/chaos.rs#hostile_lengths_and_extreme_nesting_never_panic",
+        "crates/ardia-shell/tests/integration/chaos.rs#malformed_snapshots_and_panicking_widgets_materialize_totally",
+        "crates/ardia-shell/tests/integration/chaos.rs#hostile_lengths_and_extreme_nesting_never_panic",
         "crates/ardia-shell/src/snapshot.rs#wires_over_the_byte_budget_are_refused_before_parsing",
         "crates/ardia-shell/src/runtime.rs#discrete_events_and_other_messages_are_coalescing_boundaries",
         "crates/ardia-shell/src/runtime.rs#hostile_scroll_payloads_are_kept_apart_and_never_panic",
-        "crates/ardia-shell/tests/lifecycle.rs#a_plugin_that_replaces_json_cannot_forge_the_wire"
+        "crates/ardia-shell/tests/integration/lifecycle.rs#a_plugin_that_replaces_json_cannot_forge_the_wire"
       ],
       "detected": false
     },
@@ -3169,9 +3172,9 @@
         "crates/ardia-shell/src/loader.rs#directory_source_refuses_every_symlink_and_special_file_under_the_root",
         "crates/ardia-shell/src/quickjs.rs#fn resolve_module",
         "crates/ardia-shell/src/quickjs.rs#only_the_worker_root_may_carry_a_revision_and_imports_inherit_it",
-        "crates/ardia-shell/tests/lifecycle.rs#plugin_imports_cannot_forge_a_reload_revision",
-        "crates/ardia-shell/tests/lifecycle.rs#reload_rereads_edited_sources_after_load_and_render_failures",
-        "crates/ardia-shell/tests/lifecycle.rs#repeated_reloads_recycle_the_engine_instead_of_exhausting_the_heap"
+        "crates/ardia-shell/tests/integration/lifecycle.rs#plugin_imports_cannot_forge_a_reload_revision",
+        "crates/ardia-shell/tests/integration/lifecycle.rs#reload_rereads_edited_sources_after_load_and_render_failures",
+        "crates/ardia-shell/tests/integration/lifecycle.rs#repeated_reloads_recycle_the_engine_instead_of_exhausting_the_heap"
       ],
       "detected": false
     },
@@ -3183,12 +3186,12 @@
         "crates/ardia-shell/src/host_module.rs#pub fn call_sync",
         "crates/ardia-shell/src/host_module.rs#pub fn call_async",
         "crates/ardia-shell/src/quickjs.rs#struct BudgetedAllocator",
-        "crates/ardia-shell/tests/lifecycle.rs#a_late_host_answer_from_a_previous_engine_never_settles_a_fresh_engines_call",
-        "crates/ardia-shell/tests/lifecycle.rs#host_event_subscriptions_die_with_their_view",
-        "crates/ardia-shell/tests/lifecycle.rs#host_event_listeners_dedupe_per_view_and_nested_ones_belong_to_the_view",
-        "crates/ardia-shell/tests/lifecycle.rs#script_errors_that_mention_memory_never_poison_the_engine",
-        "crates/ardia-shell/tests/shell.rs#misspelled_host_imports_fail_at_link_time",
-        "crates/ardia-shell/tests/chaos.rs#an_infinite_render_loop_is_interrupted_and_the_runtime_recovers"
+        "crates/ardia-shell/tests/integration/lifecycle.rs#a_late_host_answer_from_a_previous_engine_never_settles_a_fresh_engines_call",
+        "crates/ardia-shell/tests/integration/lifecycle.rs#host_event_subscriptions_die_with_their_view",
+        "crates/ardia-shell/tests/integration/lifecycle.rs#host_event_listeners_dedupe_per_view_and_nested_ones_belong_to_the_view",
+        "crates/ardia-shell/tests/integration/lifecycle.rs#script_errors_that_mention_memory_never_poison_the_engine",
+        "crates/ardia-shell/tests/integration/shell.rs#misspelled_host_imports_fail_at_link_time",
+        "crates/ardia-shell/tests/integration/chaos.rs#an_infinite_render_loop_is_interrupted_and_the_runtime_recovers"
       ],
       "detected": false
     },
@@ -3199,7 +3202,7 @@
       "checks": [
         "crates/ardia-shell/src/materialize.rs#pub fn is_asset_path",
         "crates/ardia-shell/src/materialize.rs#only_plain_relative_asset_paths_reach_gpui",
-        "crates/ardia-shell/tests/lifecycle.rs#svg_and_image_nodes_take_clicks_and_styles"
+        "crates/ardia-shell/tests/integration/lifecycle.rs#svg_and_image_nodes_take_clicks_and_styles"
       ],
       "detected": false
     },
@@ -3413,9 +3416,9 @@
       "guard": "<TabThumbnail> requires Show Tabs in Its Panels. Only a tab in the current non-private window and profile can display its cached preview. The native renderer never returns pixels to the plugin, requests a fresh capture or mounts a live viewport.",
       "checks": [
         "crates/ardia-ui/src/shell_widgets/thumbnail.rs#fn cached_picture(",
-        "crates/ardia-ui/tests/chrome_extensibility/surfaces.rs#thumbnail_reads_only_local_cached_pictures_without_mounting_a_viewport",
-        "crates/ardia-ui/tests/chrome_extensibility/surfaces.rs#thumbnail_requires_viewport_access",
-        "crates/ardia-ui/tests/chrome_extensibility/surfaces.rs#thumbnail_never_reads_private_pictures_even_with_private_chrome_access"
+        "crates/ardia-ui/tests/integration/chrome_extensibility/surfaces.rs#thumbnail_reads_only_local_cached_pictures_without_mounting_a_viewport",
+        "crates/ardia-ui/tests/integration/chrome_extensibility/surfaces.rs#thumbnail_requires_viewport_access",
+        "crates/ardia-ui/tests/integration/chrome_extensibility/surfaces.rs#thumbnail_never_reads_private_pictures_even_with_private_chrome_access"
       ],
       "detected": false
     },
@@ -3446,7 +3449,7 @@
         "crates/ardia-app/src/plugins/v3/host/browser.rs#fn restore_layout(",
         "crates/ardia-state/src/saved_layout.rs#MAX_LAYOUT_TABS",
         "crates/ardia-state/src/actions/layout_restore.rs#fn check_layout(",
-        "crates/ardia-state/tests/layout_restore.rs#a_layout_that_cannot_be_placed_changes_nothing",
+        "crates/ardia-state/tests/integration/layout_restore.rs#a_layout_that_cannot_be_placed_changes_nothing",
         "crates/ardia-app/src/plugins/v3/tests.rs#a_plugin_saves_a_window_layout_and_puts_it_back_whole_or_not_at_all"
       ],
       "detected": false
@@ -3702,7 +3705,7 @@
         "crates/ardia-mobile-store/src/outbox.rs#fn judge(",
         "crates/ardia-mobile-store/src/outbox.rs#pub const LONGEST_ITEM",
         "crates/ardia-mobile-store/src/outbox.rs#pub fn mark_applied(",
-        "crates/ardia-mobile-store/tests/store.rs#fn the_outbox_refuses_and_sets_aside_hostile_items("
+        "crates/ardia-mobile-store/tests/integration/store.rs#fn the_outbox_refuses_and_sets_aside_hostile_items("
       ],
       "detected": false
     },
@@ -3714,7 +3717,7 @@
         "crates/ardia-mobile-store/src/legacy/files.rs#fn copy_family(",
         "crates/ardia-mobile-store/src/legacy.rs#pub const EXPO_SCHEMA_VERSION",
         "crates/ardia-mobile-store/src/legacy/read.rs#fn decode_state(",
-        "crates/ardia-mobile-store/tests/store.rs#fn a_corrupt_or_newer_or_missing_expo_database_is_left_alone("
+        "crates/ardia-mobile-store/tests/integration/store.rs#fn a_corrupt_or_newer_or_missing_expo_database_is_left_alone("
       ],
       "detected": false
     },
@@ -3746,7 +3749,7 @@
       "checks": [
         "crates/ardia-mobile-store/src/reading_list.rs#fn checked_url(",
         "crates/ardia-mobile-store/src/reading_list.rs#pub const MOST_READING_ITEMS",
-        "crates/ardia-mobile-store/tests/sites.rs#fn the_reading_list_adds_marks_and_removes_pages("
+        "crates/ardia-mobile-store/tests/integration/sites.rs#fn the_reading_list_adds_marks_and_removes_pages("
       ],
       "detected": false
     },

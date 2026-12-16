@@ -233,7 +233,8 @@ echo "$url" >> "$STUB_LOG/curl.log"
 echo "$max" >> "$STUB_LOG/curl-max-time.log"
 if [ -n "\${STUB_CURL_STALL:-}" ]; then
   if [ -f "$STUB_LOG/curl-failed-once" ]; then
-    sleep $(( STUB_CURL_STALL < max ? STUB_CURL_STALL : max ))
+    wait_for="$(awk -v s="$STUB_CURL_STALL" -v m="$max" 'BEGIN { print (s + 0 < m + 0) ? s : m }')"
+    sleep "$wait_for"
     exit 28
   fi
   touch "$STUB_LOG/curl-failed-once"
@@ -400,10 +401,16 @@ test("appcast.sh: a stable with earlier stables downloads them, verifies them, a
   assert.match(readFileSync(h.summary, "utf8"), /Sparkle deltas: 2 \(from builds 22 20\)/);
 });
 
-test("appcast.sh: a nightly builds deltas from the newest releases of either channel", () => {
+test("appcast.sh: a nightly defaults to 1 delta and builds from the newest releases of either channel when asked for more", () => {
   const live = lengthsMatch(published);
+  const hDefault = harness({ version: "0.3.1-nightly.3", build: 25, base: feed(live), fixtures: servedZips(live) });
+  const def = hDefault.run();
+  assert.equal(def.status, 0, def.out);
+  assert.match(def.out, /from build\(s\) 24$/m);
+  assert.match(readFileSync(join(hDefault.dist, "appcast.xml"), "utf8"), /<sparkle:channel>nightly<\/sparkle:channel><sparkle:version>25</);
+
   const h = harness({ version: "0.3.1-nightly.3", build: 25, base: feed(live), fixtures: servedZips(live) });
-  const { status, out } = h.run();
+  const { status, out } = h.run({ APPCAST_DELTAS: "3" });
   assert.equal(status, 0, out);
   assert.match(out, /from build\(s\) 24 23 22/);
   assert.match(readFileSync(join(h.dist, "appcast.xml"), "utf8"), /<sparkle:channel>nightly<\/sparkle:channel><sparkle:version>25</);
@@ -419,7 +426,7 @@ test("appcast.sh: no deltas although earlier zips were there warns, on a stable 
   assert.ok(existsSync(join(stable.dist, "appcast.xml")));
   assert.match(readFileSync(stable.summary, "utf8"), /Sparkle deltas: none, although builds 22 20/);
   const nightly = harness({ version: "0.3.1-nightly.3", build: 25, base: feed(live), fixtures: servedZips(live) });
-  const warned = nightly.run({ STUB_DELTAS: "none", GITHUB_ACTIONS: "true" });
+  const warned = nightly.run({ STUB_DELTAS: "none", GITHUB_ACTIONS: "true", APPCAST_DELTAS: "3" });
   assert.equal(warned.status, 0, warned.out);
   assert.match(warned.out, /^::warning::generate_appcast made no delta for 0\.3\.1-nightly\.3/m);
   assert.match(readFileSync(nightly.summary, "utf8"), /Sparkle deltas: none, although builds 24 23 22/);
@@ -553,14 +560,20 @@ test("appcast.sh: a retry gets only what's left of the budget, so stalls can't o
   const live = lengthsMatch(published);
   const h = harness({ version: "0.3.1", build: 25, base: feed(live), fixtures: servedZips(live) });
   const started = Date.now();
-  const { status, out } = h.run({ APPCAST_DELTA_FETCH_SECONDS: "16", APPCAST_DELTA_FETCH_MIN_SECONDS: "10", APPCAST_DELTA_FETCH_PAUSE_SECONDS: "2", STUB_CURL_STALL: "6" });
+  const { status, out } = h.run({
+    APPCAST_TEST_FRACTIONAL_SECONDS: "1",
+    APPCAST_DELTA_FETCH_SECONDS: "0.80",
+    APPCAST_DELTA_FETCH_MIN_SECONDS: "0.50",
+    APPCAST_DELTA_FETCH_PAUSE_SECONDS: "0.05",
+    STUB_CURL_STALL: "0.25",
+  });
   const seconds = (Date.now() - started) / 1000;
   assert.equal(status, 0, out);
-  assert.ok(seconds < 16, `took ${seconds} s`);
+  assert.ok(seconds < 10, `took ${seconds} s`);
   const limits = readFileSync(join(h.log, "curl-max-time.log"), "utf8").trim().split("\n").map(Number);
-  assert.ok(limits.length >= 2 && limits.length <= 4, `each attempt starts only with 10 s or more left: ${limits}`);
-  assert.ok(limits.every((limit) => limit >= 10 && limit <= 16), `every attempt stays within the remaining budget: ${limits}`);
-  assert.ok(Math.min(...limits) <= Math.max(...limits) - 2, `a retry gets only what's left: ${limits}`);
+  assert.ok(limits.length >= 2 && limits.length <= 4, `each attempt starts only with 0.50 s or more left: ${limits}`);
+  assert.ok(limits.every((limit) => limit >= 0.50 && limit <= 0.80), `every attempt stays within the remaining budget: ${limits}`);
+  assert.ok(Math.min(...limits) <= Math.max(...limits) - 0.04, `a retry gets only what's left: ${limits}`);
   assert.match(out, /warning: out of time for earlier zips/);
 });
 
@@ -631,12 +644,12 @@ function deltaRuns(h) {
 
 test("appcast.sh: the deltas build side by side, each reported, and generate_appcast only signs them", () => {
   const h = deltaHarness([{}, {}, {}]);
-  const { status, out } = h.run({ APPCAST_DELTA_JOBS: "3", STUB_DELTA_SECONDS: "2" });
+  const { status, out } = h.run({ APPCAST_DELTAS: "3", APPCAST_DELTA_JOBS: "3", STUB_DELTA_SECONDS: "0.25" });
   assert.equal(status, 0, out);
   assert.match(out, /3 delta\(s\) from build\(s\) 24 23 22, 3 at a time/);
   for (const from of [24, 23, 22]) {
     assert.match(out, new RegExp(`delta from build ${from}: started, Sparkle delta format 4`));
-    assert.match(out, new RegExp(`delta from build ${from}: 0 MB, \\d+% of the zip, in 0m0[2-9]s`));
+    assert.match(out, new RegExp(`delta from build ${from}: 0 MB, \\d+% of the zip, in 0m0[0-9]s`));
   }
   const runs = Object.values(deltaRuns(h));
   assert.equal(runs.length, 3);
@@ -650,7 +663,7 @@ test("appcast.sh: the deltas build side by side, each reported, and generate_app
 
 test("appcast.sh: APPCAST_DELTA_JOBS=1 builds the deltas one after another", () => {
   const h = deltaHarness([{}, {}]);
-  const { status, out } = h.run({ APPCAST_DELTA_JOBS: "1", STUB_DELTA_SECONDS: "1" });
+  const { status, out } = h.run({ APPCAST_DELTAS: "2", APPCAST_DELTA_JOBS: "1", STUB_DELTA_SECONDS: "0.1" });
   assert.equal(status, 0, out);
   const runs = Object.values(deltaRuns(h)).sort((a, b) => a.start - b.start);
   assert.ok(runs[1].start >= runs[0].end, JSON.stringify(runs));
@@ -660,13 +673,13 @@ test("appcast.sh: APPCAST_DELTA_JOBS=1 builds the deltas one after another", () 
 test("appcast.sh: a delta from the other Mac app is built by default, and APPCAST_CROSS_APP_DELTAS=skip leaves it out", () => {
   const kinds = [{}, { kind: "react-native" }, { kind: "react-native" }];
   const built = deltaHarness(kinds);
-  const all = built.run();
+  const all = built.run({ APPCAST_DELTAS: "3" });
   assert.equal(all.status, 0, all.out);
   assert.match(all.out, /delta from build 23 \(react-native → gpui\): started/);
   assert.match(all.out, /from build\(s\) 24 23 22$/m);
 
   const skipping = deltaHarness(kinds);
-  const some = skipping.run({ APPCAST_CROSS_APP_DELTAS: "skip" });
+  const some = skipping.run({ APPCAST_DELTAS: "3", APPCAST_CROSS_APP_DELTAS: "skip" });
   assert.equal(some.status, 0, some.out);
   assert.match(some.out, /no delta: build 23 is the react-native app and this release the gpui app/);
   assert.match(readFileSync(join(skipping.log, "generate_appcast.args"), "utf8"), /--maximum-deltas\n1\n/);
@@ -674,7 +687,7 @@ test("appcast.sh: a delta from the other Mac app is built by default, and APPCAS
   assert.match(readFileSync(skipping.summary, "utf8"), /Sparkle deltas: 1 \(from builds 24; none from build\(s\) 23 22, the other Mac app/);
 
   const none = deltaHarness([{ kind: "react-native" }, { kind: "react-native" }, { kind: "react-native" }]);
-  const quiet = none.run({ APPCAST_CROSS_APP_DELTAS: "skip", GITHUB_ACTIONS: "true" });
+  const quiet = none.run({ APPCAST_DELTAS: "3", APPCAST_CROSS_APP_DELTAS: "skip", GITHUB_ACTIONS: "true" });
   assert.equal(quiet.status, 0, quiet.out);
   assert.match(quiet.out, /note: 0\.3\.1-nightly\.3 ships without deltas: every earlier build is the other Mac app/);
   assert.doesNotMatch(quiet.out, /::warning::/);
@@ -717,7 +730,7 @@ test("appcast.sh: a GPUI stable over React Native builds serves the whole zip on
 test("appcast.sh: a delta that doesn't build or doesn't apply drops only its build, with a warning", () => {
   for (const env of [{ STUB_DELTA_FAIL: "Ardia25-23.delta" }, { STUB_APPLY_FAIL: "Ardia25-23.delta" }]) {
     const h = deltaHarness([{}, {}, {}]);
-    const { status, out } = h.run({ ...env, GITHUB_ACTIONS: "true" });
+    const { status, out } = h.run({ APPCAST_DELTAS: "3", ...env, GITHUB_ACTIONS: "true" });
     assert.equal(status, 0, out);
     assert.match(out, /^::warning::no delta from build 23: (BinaryDelta create exited non-zero|the delta doesn.t apply to build 23)/m);
     assert.match(readFileSync(join(h.log, "generate_appcast.args"), "utf8"), /--maximum-deltas\n2\n/);
@@ -727,7 +740,7 @@ test("appcast.sh: a delta that doesn't build or doesn't apply drops only its bui
 
 test("appcast.sh: each delta takes the format the earlier app's Sparkle reads and defaults format 3+ to lzfse compression", () => {
   const h = deltaHarness([{ sparkle: "2041" }, { sparkle: "2030" }, { sparkle: "-" }]);
-  const { status, out } = h.run();
+  const { status, out } = h.run({ APPCAST_DELTAS: "3" });
   assert.equal(status, 0, out);
   const runs = deltaRuns(h);
   assert.equal(runs["Ardia25-24.delta"].format, "4");
@@ -743,7 +756,7 @@ test("appcast.sh: each delta takes the format the earlier app's Sparkle reads an
   assert.equal(deltaRuns(override)["Ardia25-24.delta"].compression, "lzma");
 });
 
-test("appcast.sh: APPCAST_PREFETCH_DIR reuses prefetched base zips without calling curl", () => {
+test("appcast.sh: APPCAST_PREFETCH_DIR reuses prefetched base zips and pre-unpacked trees without calling curl, and APPCAST_DELTA_SKIP_FIRST_APPLY skips apply only for the newest base", () => {
   const { live, fixtures } = appBases([{}, {}]);
   const prefetchDir = scratch("prefetch");
   for (const item of live.slice(0, 2)) {
@@ -753,7 +766,7 @@ test("appcast.sh: APPCAST_PREFETCH_DIR reuses prefetched base zips without calli
     writeFileSync(join(buildDir, name), fixtures[name]);
   }
   const h = harness({ version: "0.3.1-nightly.3", build: 25, base: feed(live), fixtures, newZip: appZip(25, { kind: "gpui" }), newKind: "gpui", binaryDelta: true });
-  const { status, out } = h.run({ APPCAST_PREFETCH_DIR: prefetchDir, APPCAST_DELTAS: "2" });
+  const { status, out } = h.run({ APPCAST_PREFETCH_DIR: prefetchDir, APPCAST_DELTAS: "2", APPCAST_DELTA_SKIP_FIRST_APPLY: "1", STUB_APPLY_FAIL: "Ardia25-24.delta" });
   assert.equal(status, 0, out);
   assert.ok(!existsSync(join(h.log, "curl.log")), "prefetched zips avoid curl");
   assert.deepEqual(zipsIn(h.dist), ["Ardia-0.3.1-nightly.3.zip", "Ardia25-23.delta", "Ardia25-24.delta", "appcast.xml"]);
@@ -761,7 +774,7 @@ test("appcast.sh: APPCAST_PREFETCH_DIR reuses prefetched base zips without calli
 
 test("appcast.sh: APPCAST_CROSS_APP_DELTAS=skip holds when generate_appcast builds the deltas itself", () => {
   const h = deltaHarness([{}, { kind: "react-native" }, { kind: "react-native" }], { binaryDelta: false });
-  const { status, out } = h.run({ APPCAST_CROSS_APP_DELTAS: "skip" });
+  const { status, out } = h.run({ APPCAST_DELTAS: "3", APPCAST_CROSS_APP_DELTAS: "skip" });
   assert.equal(status, 0, out);
   assert.match(out, /no BinaryDelta in .*: generate_appcast builds the deltas itself/);
   assert.match(out, /no delta: build 22 is the react-native app and this release the gpui app/);
@@ -775,7 +788,7 @@ test("appcast.sh: an Intel nightly writes appcast-x86_64.xml and names its delta
     { version: "0.3.1-nightly.1", build: 23, channel: "nightly", url: `${releases}/v0.3.1-nightly.1/Ardia-0.3.1-nightly.1-x86_64.zip` },
   ]);
   const h = harness({ version: "0.3.1-nightly.3", build: 25, base: feed(intel), fixtures: servedZips(intel), arch: "x86_64" });
-  const { status, out } = h.run();
+  const { status, out } = h.run({ APPCAST_DELTAS: "2" });
   assert.equal(status, 0, out);
   assert.deepEqual(zipsIn(h.dist), ["Ardia-0.3.1-nightly.3-x86_64.zip", "Ardia25-23-x86_64.delta", "Ardia25-24-x86_64.delta", "appcast-x86_64.xml"]);
   const xml = readFileSync(join(h.dist, "appcast-x86_64.xml"), "utf8");

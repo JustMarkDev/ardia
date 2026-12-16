@@ -7,11 +7,27 @@ import { fileURLToPath } from "node:url";
 import baseline from "./gpui-invariants-baseline.json" with { type: "json" };
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const read = (path) => readFileSync(join(root, path), "utf8");
+const readCache = new Map();
+const read = (path) => {
+  let text = readCache.get(path);
+  if (text === undefined) {
+    text = readFileSync(join(root, path), "utf8");
+    readCache.set(path, text);
+  }
+  return text;
+};
 const matches = (text, pattern) => [...text.matchAll(pattern)].map((match) => match[1]);
 const quoted = (text) => matches(text, /"([^"\n]+)"/g);
-const withoutComments = (text) => text.replace(/\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
-  (token) => token.startsWith("/") ? token.replace(/[^\n]/g, " ") : token);
+const withoutCommentsCache = new Map();
+const withoutComments = (text) => {
+  let clean = withoutCommentsCache.get(text);
+  if (clean === undefined) {
+    clean = text.replace(/\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+      (token) => token.startsWith("/") ? token.replace(/[^\n]/g, " ") : token);
+    withoutCommentsCache.set(text, clean);
+  }
+  return clean;
+};
 
 function files(dir, filter) {
   return readdirSync(join(root, dir), { withFileTypes: true }).flatMap((entry) => {
@@ -34,7 +50,15 @@ function requireParity(wanted, actual, exceptions = {}) {
   assert.deepEqual(Object.keys(exceptions).filter((key) => !missing.has(key)), [], "remove unused parity exemptions");
 }
 
-const rust = (dir) => files(dir, (path) => /\.rs$/.test(path) && !/(?:^|\/)[^/]*tests?\.rs$/.test(path));
+const rustCache = new Map();
+const rust = (dir) => {
+  let list = rustCache.get(dir);
+  if (list === undefined) {
+    list = files(dir, (path) => /\.rs$/.test(path) && !/(?:^|\/)[^/]*tests?\.rs$/.test(path));
+    rustCache.set(dir, list);
+  }
+  return list;
+};
 const sync = "crates/ardia-sync/src";
 const app = "crates/ardia-app/src";
 const webkit = "crates/ardia-webkit/src";
@@ -42,7 +66,10 @@ const counted = "crates/ardia-telemetry/src/counted.rs";
 const ui = "crates/ardia-ui/src";
 const state = "crates/ardia-state/src";
 const testModule = /^[ \t]*#\[cfg\((?:test|all\([^)]*\btest\b[^)]*\))\)\]\s*\n[ \t]*(?:pub(?:\([^)]*\))?\s+)?mod \w+\s*\{/gm;
+const productionCache = new Map();
 const production = (text) => {
+  const cached = productionCache.get(text);
+  if (cached !== undefined) return cached;
   const code = withoutComments(text);
   const literal = /\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])'/g;
   const blank = code.replace(literal, (token) => token.replace(/[^\n]/g, " "));
@@ -58,7 +85,9 @@ const production = (text) => {
     kept += code.slice(from, match.index) + code.slice(match.index, at + 1).replace(/[^\n]/g, "");
     from = at + 1;
   }
-  return kept + code.slice(from);
+  const result = kept + code.slice(from);
+  productionCache.set(text, result);
+  return result;
 };
 
 test("macOS frames leave the display cycle to AppKit and use guarded subtree layout", () => {
@@ -657,7 +686,15 @@ const rustLiterals = /\bb?r(#*)"[\s\S]*?"\1|b?"(?:\\.|[^"\\])*"|b?'(?:\\.|[^'\\\
 const letHeads = /\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=;]*)?=(?![=>])/g;
 const assignments = /(?<![\w.:])(\w+)\s*=(?![=>])/g;
 
-const maskLiterals = (code) => code.replace(rustLiterals, (token) => token.replace(/[^\n]/g, " "));
+const maskLiteralsCache = new Map();
+const maskLiterals = (code) => {
+  let masked = maskLiteralsCache.get(code);
+  if (masked === undefined) {
+    masked = code.replace(rustLiterals, (token) => token.replace(/[^\n]/g, " "));
+    maskLiteralsCache.set(code, masked);
+  }
+  return masked;
+};
 
 function topLevelArgs(call) {
   const args = [];
@@ -995,8 +1032,16 @@ const editableTextFields = [
 const singleLineSetting = /\b(?:setUsesSingleLineMode\s*[:(]|usesSingleLineMode\s*=[^=])/;
 const scrollingSetting = /\b(?:setScrollable\s*[:(]|(?:isS|s)crollable\s*=[^=])/;
 const readOnlySetting = /\b(?:setEditable\s*[:(]\s*(?:false|NO|Bool::NO)\b|(?:isE|e)ditable\s*=\s*(?:false|NO)\b)/;
-const blankLiterals = (code) => code.replace(/\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])'/g,
-  (token) => token.replace(/[^\n]/g, " "));
+const blankLiteralsCache = new Map();
+const blankLiterals = (code) => {
+  let blanked = blankLiteralsCache.get(code);
+  if (blanked === undefined) {
+    blanked = code.replace(/\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])'/g,
+      (token) => token.replace(/[^\n]/g, " "));
+    blankLiteralsCache.set(code, blanked);
+  }
+  return blanked;
+};
 
 function enclosingBlock(blank, at) {
   let start = -1;
@@ -1048,6 +1093,7 @@ function dynamicTextFields(code, blank) {
 }
 
 function wrappingTextFields(source) {
+  if (!source.includes("NSTextField")) return [];
   const code = withoutComments(source);
   const blank = blankLiterals(code);
   const constructions = [...editableTextFields.flatMap((pattern) => [...blank.matchAll(pattern)]), ...dynamicTextFields(code, blank)];
@@ -1398,12 +1444,26 @@ const wholesaleDeadCode = (text) => /#!\[\s*(?:allow|expect|cfg_attr\s*\([^\]]*?
 const publicItem = /^[ \t]*pub(?:\((?:crate|super)\))?\s+(?:(?:const|async|unsafe)\s+)*(?:fn|struct|enum|const|static|type|trait)\s+([A-Za-z_]\w*)/gm;
 
 function unnamedPublicItems(sources, corpus) {
-  const uses = new Map();
-  for (const text of corpus) for (const [word] of text.matchAll(/[A-Za-z_]\w*/g)) uses.set(word, (uses.get(word) ?? 0) + 1);
   const defined = sources.flatMap(([path, text]) => [...production(text).matchAll(publicItem)].map((match) => [path, match[1]]));
-  const definitions = new Map();
-  for (const [, name] of defined) definitions.set(name, (definitions.get(name) ?? 0) + 1);
-  return defined.filter(([, name]) => (uses.get(name) ?? 0) <= definitions.get(name)).map(([path, name]) => `${path} ${name}`);
+  const remaining = new Map();
+  for (const [, name] of defined) remaining.set(name, (remaining.get(name) ?? 1) + 1);
+  for (const text of corpus) {
+    if (!remaining.size) break;
+    const pattern = /[A-Za-z_]\w*/g;
+    let match;
+    while ((match = pattern.exec(text)) !== null) {
+      const word = match[0];
+      const need = remaining.get(word);
+      if (need === undefined) continue;
+      if (need <= 1) {
+        remaining.delete(word);
+        if (!remaining.size) break;
+      } else {
+        remaining.set(word, need - 1);
+      }
+    }
+  }
+  return defined.filter(([, name]) => remaining.has(name)).map(([path, name]) => `${path} ${name}`);
 }
 
 test("crate roots never allow dead code wholesale", () => {
@@ -1414,9 +1474,11 @@ test("crate roots never allow dead code wholesale", () => {
 
 test("every pub item in crates is named somewhere besides its own definition", () => {
   const sources = tracked("crates/*/src/*.rs", "crates/*/src/**/*.rs").map((path) => [path, read(path)]);
-  const corpus = tracked("crates", "engine", "packages", "apps", "scripts", "third_party/gpui")
-    .filter((path) => /\.(?:rs|mm|m|h|hh|c|cc|cpp|swift|kt|java|toml|json|ya?ml|js|cjs|mjs|ts|tsx|py|sh)$/.test(path) && existsSync(join(root, path)))
-    .map(read);
+  const corpusPaths = tracked("crates", "engine", "packages", "apps", "scripts", "third_party/gpui")
+    .filter((path) => /\.(?:rs|mm|m|h|hh|c|cc|cpp|swift|kt|java|toml|json|ya?ml|js|cjs|mjs|ts|tsx|py|sh)$/.test(path) && existsSync(join(root, path)));
+  const corpus = (function* () {
+    for (const path of corpusPaths) yield readCache.get(path) ?? readFileSync(join(root, path), "utf8");
+  })();
   assert.deepEqual(unnamedPublicItems(sources, corpus), [], "delete each unused item, or use it");
 });
 

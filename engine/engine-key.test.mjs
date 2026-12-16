@@ -496,14 +496,42 @@ function frozenScript() {
   return { script: join(scratch, 'engine-key.py'), cleanup: () => rmSync(scratch, { recursive: true, force: true }) }
 }
 
-function treeWithout(path, rev = 'HEAD') {
-  const index = join(mkdtempSync(join(tmpdir(), 'engine-key-index-')), 'index')
-  const env = { ...gitEnv, GIT_INDEX_FILE: index }
-  execFileSync('git', ['read-tree', rev], { cwd: repo, env })
-  execFileSync('git', ['update-index', '--force-remove', '--', path], { cwd: repo, env })
-  const tree = execFileSync('git', ['write-tree'], { cwd: repo, env, encoding: 'utf8' }).trim()
-  rmSync(dirname(index), { recursive: true, force: true })
-  return tree
+async function treeWithoutAsync(path, rev = 'HEAD') {
+  const dir = mkdtempSync(join(tmpdir(), 'engine-key-index-'))
+  const env = { ...gitEnv, GIT_INDEX_FILE: join(dir, 'index') }
+  try {
+    await execFileAsync('git', ['read-tree', rev], { cwd: repo, env })
+    await execFileAsync('git', ['update-index', '--force-remove', '--', path], { cwd: repo, env })
+    return (await execFileAsync('git', ['write-tree'], { cwd: repo, env, encoding: 'utf8' })).stdout.trim()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+async function importCommits(fx, specs) {
+  const chunks = []
+  const refs = []
+  const stamp = 'Test <test@example.com> 1700000000 +0000'
+  specs.forEach((spec, idx) => {
+    const ref = `refs/heads/fi-${idx}-${Date.now()}`
+    refs.push(ref)
+    const msg = Buffer.from(spec.message ?? `commit ${idx}`)
+    chunks.push(Buffer.from(`commit ${ref}\nmark :${idx + 1}\ncommitter ${stamp}\ndata ${msg.length}\n`))
+    chunks.push(msg)
+    chunks.push(Buffer.from(`\nfrom ${spec.from}\n`))
+    for (const [path, content] of spec.files) {
+      const buf = Buffer.isBuffer(content) ? content : Buffer.from(content)
+      const mode = path.endsWith('.sh') ? '100755' : '100644'
+      chunks.push(Buffer.from(`M ${mode} inline ${path}\ndata ${buf.length}\n`))
+      chunks.push(buf)
+      chunks.push(Buffer.from('\n'))
+    }
+    chunks.push(Buffer.from('\n'))
+  })
+  chunks.push(Buffer.from('done\n'))
+  const res = await spawnAsync('git', ['fast-import', '--quiet', '--done'], { cwd: fx.root, env: gitEnv, input: Buffer.concat(chunks) })
+  assert.equal(res.status, 0, res.stderr)
+  return (await fx.git('rev-parse', ...refs)).split('\n')
 }
 
 const PREBUILT_TABLES = [
@@ -534,18 +562,19 @@ function rows(table) {
     .map((line) => line.split('\t'))
 }
 
-describe('engine-key', { concurrency: true }, () => {
+describe('engine-key', { concurrency: Math.min(availableParallelism(), 6) }, () => {
   test(
     'every file change affects the exact expected platform keys',
     withFixture(async (fx) => {
       const base = await fx.git('rev-parse', 'HEAD')
-      const revs = []
-      for (const [, path] of cases) {
-        const content = appendable.has(path) ? `${readFileSync(join(fx.root, path), 'utf8')}\n` : `changed ${path}\n`
-        fx.write(path, content)
-        revs.push(await fx.commitOnly(`change ${path}`))
-        await fx.git('reset', '--hard', '-q', base)
-      }
+      const revs = await importCommits(
+        fx,
+        cases.map(([, path]) => ({
+          from: base,
+          message: `change ${path}`,
+          files: [[path, appendable.has(path) ? `${readFileSync(join(fx.root, path), 'utf8')}\n` : `changed ${path}\n`]],
+        })),
+      )
       const pairs = [base, ...revs].flatMap((rev) => ['macos', 'linux', 'win'].map((p) => [p, rev]))
       const out = (await Promise.all(splitChunks(pairs, 6).map((chunk) => fx.batch(chunk)))).flat()
       const before = { macos: out[0], linux: out[1], win: out[2] }
@@ -556,34 +585,41 @@ describe('engine-key', { concurrency: true }, () => {
     }),
   )
 
-  test(
-    'uncommitted edits dirty the exact expected platform --paths',
-    withFixture(async (fx) => {
-      const dirtyWith = (specs) => fx.git('status', '--porcelain', '--untracked-files=all', '--', ...specs)
-      const [cleanMacSpecs, cleanLinuxSpecs, cleanWinSpecs] = await fx.batch([
-        ['paths', 'macos'],
-        ['paths', 'linux'],
-        ['paths', 'win'],
-      ])
-      for (const [name, edit, expected] of dirtyCases) {
-        assert.equal(await dirtyWith(cleanMacSpecs), '', `${name}: clean macOS`)
-        assert.equal(await dirtyWith(cleanLinuxSpecs), '', `${name}: clean Linux`)
-        assert.equal(await dirtyWith(cleanWinSpecs), '', `${name}: clean Windows`)
-        edit(fx)
-        const [macSpecs, linuxSpecs, winSpecs] = await fx.batch([
-          ['paths', 'macos'],
-          ['paths', 'linux'],
-          ['paths', 'win'],
-        ])
-        const [macDirty, linuxDirty, winDirty] = await Promise.all([dirtyWith(macSpecs), dirtyWith(linuxSpecs), dirtyWith(winSpecs)])
-        assert.equal(macDirty !== '', expected.macos, `${name}: macOS --paths ${expected.macos ? 'should' : 'should not'} be dirty`)
-        assert.equal(linuxDirty !== '', expected.linux, `${name}: Linux --paths ${expected.linux ? 'should' : 'should not'} be dirty`)
-        assert.equal(winDirty !== '', expected.win, `${name}: Windows --paths ${expected.win ? 'should' : 'should not'} be dirty`)
-        await fx.git('checkout', '--', '.')
-        await fx.git('clean', '-fd', '-q')
-      }
-    }),
-  )
+  test('uncommitted edits dirty the exact expected platform --paths', async () => {
+    await Promise.all(
+      splitChunks(dirtyCases, 4).map(async (chunk) => {
+        const fx = fixture()
+        try {
+          const dirtyWith = (specs) => fx.git('status', '--porcelain', '--untracked-files=all', '--', ...specs)
+          const [cleanMacSpecs, cleanLinuxSpecs, cleanWinSpecs] = await fx.batch([
+            ['paths', 'macos'],
+            ['paths', 'linux'],
+            ['paths', 'win'],
+          ])
+          for (const [name, edit, expected] of chunk) {
+            const [cMac, cLinux, cWin] = await Promise.all([dirtyWith(cleanMacSpecs), dirtyWith(cleanLinuxSpecs), dirtyWith(cleanWinSpecs)])
+            assert.equal(cMac, '', `${name}: clean macOS`)
+            assert.equal(cLinux, '', `${name}: clean Linux`)
+            assert.equal(cWin, '', `${name}: clean Windows`)
+            edit(fx)
+            const [macSpecs, linuxSpecs, winSpecs] = await fx.batch([
+              ['paths', 'macos'],
+              ['paths', 'linux'],
+              ['paths', 'win'],
+            ])
+            const [macDirty, linuxDirty, winDirty] = await Promise.all([dirtyWith(macSpecs), dirtyWith(linuxSpecs), dirtyWith(winSpecs)])
+            assert.equal(macDirty !== '', expected.macos, `${name}: macOS --paths ${expected.macos ? 'should' : 'should not'} be dirty`)
+            assert.equal(linuxDirty !== '', expected.linux, `${name}: Linux --paths ${expected.linux ? 'should' : 'should not'} be dirty`)
+            assert.equal(winDirty !== '', expected.win, `${name}: Windows --paths ${expected.win ? 'should' : 'should not'} be dirty`)
+            await fx.git('checkout', '--', '.')
+            await fx.git('clean', '-fd', '-q')
+          }
+        } finally {
+          fx.cleanup()
+        }
+      }),
+    )
+  })
 
   test(
     'engine-key.test-paths absence and validation',
@@ -974,8 +1010,13 @@ describe('engine-key', { concurrency: true }, () => {
           .stdout.trim()
           .split('\n')
         const hasRule = new Set(revisions.filter((_, i) => batchCheck[i] && !batchCheck[i].endsWith(' missing')))
-        const keyed = new Map(revisions.map((rev) => [rev, hasRule.has(rev) ? treeWithout('engine/engine-key.test-paths', rev) : rev]))
-        const headWithoutRule = treeWithout('engine/engine-key.test-paths', 'HEAD')
+        const keyed = new Map(revisions.map((rev) => [rev, rev]))
+        const withRule = [...hasRule]
+        const stripped = (await Promise.all(
+          splitChunks(withRule, 8).map(async (chunk) => Promise.all(chunk.map((rev) => treeWithoutAsync('engine/engine-key.test-paths', rev)))),
+        )).flat()
+        withRule.forEach((rev, i) => keyed.set(rev, stripped[i]))
+        const headWithoutRule = await treeWithoutAsync('engine/engine-key.test-paths', 'HEAD')
         const curItems = [
           ...revisions.flatMap((rev) => ['macos', 'linux'].map((p) => [p, keyed.get(rev)])),
           ['macos', headWithoutRule],
@@ -1315,25 +1356,44 @@ describe('engine-key', { concurrency: true }, () => {
         ['mac,linux,win', { macos: true, linux: true, win: true }],
         ['win,linux', { macos: false, linux: true, win: true }],
       ]
-      const revs = []
+      const selSpecs = []
       for (const [selector] of selectorCases) {
-        fx.write('engine/patches/chromium-set.patch', 'set\n')
-        fx.write(
-          'engine/patches/series',
-          series.replace('chromium chromium-linux-only.patch linux\n', `chromium chromium-linux-only.patch linux\nchromium chromium-set.patch ${selector}\n`),
-        )
-        const listed = await fx.commitOnly(`list ${selector}`)
-        fx.write('engine/patches/chromium-set.patch', 'set, changed\n')
-        const edited = await fx.commitOnly(`edit ${selector}`)
-        revs.push([listed, edited])
-        await fx.git('reset', '--hard', '-q', base)
-        await fx.git('clean', '-fd', '-q')
+        const listedIdx = selSpecs.length
+        selSpecs.push({
+          from: base,
+          message: `list ${selector}`,
+          files: [
+            ['engine/patches/chromium-set.patch', 'set\n'],
+            [
+              'engine/patches/series',
+              series.replace('chromium chromium-linux-only.patch linux\n', `chromium chromium-linux-only.patch linux\nchromium chromium-set.patch ${selector}\n`),
+            ],
+          ],
+        })
+        selSpecs.push({
+          from: `:${listedIdx + 1}`,
+          message: `edit ${selector}`,
+          files: [['engine/patches/chromium-set.patch', 'set, changed\n']],
+        })
       }
-      fx.write('engine/patches/series', series.replace('chromium chromium-shared.patch\n', 'chromium chromium-shared.patch linux,win\n'))
-      const retaggedRev = await fx.commitOnly('retag shared linux,win')
-      await fx.git('reset', '--hard', '-q', base)
-      const allRevs = [base, ...revs.flat(), retaggedRev]
-      const out = await fx.batch(allRevs.flatMap((rev) => ['macos', 'linux', 'win'].map((p) => [p, rev])))
+      selSpecs.push({
+        from: base,
+        message: 'retag shared linux,win',
+        files: [['engine/patches/series', series.replace('chromium chromium-shared.patch\n', 'chromium chromium-shared.patch linux,win\n')]],
+      })
+      const badSelectors = ['windows', 'linux,', ',win', 'linux,linux', 'all,win', 'linux;win', 'Linux']
+      for (const selector of badSelectors) {
+        selSpecs.push({
+          from: base,
+          message: `bad ${selector}`,
+          files: [['engine/patches/series', series.replace('chromium chromium-linux-only.patch linux', `chromium chromium-linux-only.patch ${selector}`)]],
+        })
+      }
+      const imported = await importCommits(fx, selSpecs)
+      const selCount = selectorCases.length * 2 + 1
+      const allRevs = [base, ...imported.slice(0, selCount)]
+      const badRevs = imported.slice(selCount)
+      const out = (await Promise.all(splitChunks(allRevs.flatMap((rev) => ['macos', 'linux', 'win'].map((p) => [p, rev])), 4).map((chunk) => fx.batch(chunk)))).flat()
       const at = (idx) => ({ macos: out[idx * 3], linux: out[idx * 3 + 1], win: out[idx * 3 + 2] })
       const before = at(0)
       selectorCases.forEach(([sel, expected], i) => {
@@ -1354,16 +1414,7 @@ describe('engine-key', { concurrency: true }, () => {
       assert.notEqual(await fx.dirty('win'), '')
       assert.ok((await fx.pathspecs('macos')).includes(':(exclude)engine/patches/chromium-set.patch'))
 
-      await fx.git('reset', '--hard', '-q', base)
-      await fx.git('clean', '-fd', '-q')
-      const badSelectors = ['windows', 'linux,', ',win', 'linux,linux', 'all,win', 'linux;win', 'Linux']
-      const badRevs = []
-      for (const selector of badSelectors) {
-        fx.write('engine/patches/series', series.replace('chromium chromium-linux-only.patch linux', `chromium chromium-linux-only.patch ${selector}`))
-        badRevs.push(await fx.commitOnly(`bad ${selector}`))
-        await fx.git('reset', '--hard', '-q', base)
-      }
-      const badOut = await fx.batch(badRevs.flatMap((rev) => ['macos', 'linux', 'win'].map((p) => [p, rev])))
+      const badOut = (await Promise.all(splitChunks(badRevs.flatMap((rev) => ['macos', 'linux', 'win'].map((p) => [p, rev])), 4).map((chunk) => fx.batch(chunk)))).flat()
       for (const msg of badOut) assert.match(msg, /^error .*unknown platform/)
       const badSelCli = await fx.run(['--platform', 'macos', badRevs[0]])
       assert.equal(badSelCli.status, 1)
@@ -1464,13 +1515,15 @@ describe('engine-key', { concurrency: true }, () => {
         ...nestedSetCases.map(([unit, , , expected]) => [unit, expected]),
         ...parenUnits.map((unit) => [unit, { macos: true, linux: true, win: true }]),
       ]
-      const editRevs = []
-      for (const [unit] of checks) {
-        fx.write(`${ardia}/${unit}`, `${unit}, changed\n`)
-        editRevs.push(await fx.commitOnly(`edit ${unit}`))
-        await fx.git('reset', '--hard', '-q', setBase)
-      }
-      const out = await fx.batch([setBase, ...editRevs].flatMap((rev) => ['macos', 'linux', 'win'].map((p) => [p, rev])))
+      const editRevs = await importCommits(
+        fx,
+        checks.map(([unit]) => ({
+          from: setBase,
+          message: `edit ${unit}`,
+          files: [[`${ardia}/${unit}`, `${unit}, changed\n`]],
+        })),
+      )
+      const out = (await Promise.all(splitChunks([setBase, ...editRevs].flatMap((rev) => ['macos', 'linux', 'win'].map((p) => [p, rev])), 4).map((chunk) => fx.batch(chunk)))).flat()
       const before = { macos: out[0], linux: out[1], win: out[2] }
       checks.forEach(([unit, expected], i) => {
         const offset = (i + 1) * 3
@@ -1506,44 +1559,48 @@ describe('engine-key', { concurrency: true }, () => {
         ['a header after the interpolation', '"${stem}.h"', { macos: false, linux: true, win: true }],
         ['a generated include', '"$target_gen_dir/ac_dispatch.inc"', { macos: false, linux: true, win: true }],
       ]
-      const broadRevs = []
+      const interpSpecs = []
       for (const [name, expr] of broadCases) {
-        fx.write(`${ardia}/ac_desktop.cc`, 'desktop\n')
         const blocks = `if (is_linux || is_win) {\n  ardia_sources += [ "ac_desktop.cc" ]\n}\n\nif (is_mac) {\n  ardia_sources += [ ${expr} ]\n}\n\n`
-        fx.write(`${ardia}/BUILD.gn`, baseBuild.replace('source_set("ardia") {', `${blocks}source_set("ardia") {`))
-        const r0 = await fx.commitOnly(`broad ${name}`)
-        fx.write(`${ardia}/ac_desktop.cc`, 'desktop, changed\n')
-        const r1 = await fx.commitOnly(`broad desktop ${name}`)
-        fx.write(`${ardia}/ac_external_apps_linux.cc`, 'linux external apps, changed\n')
-        const r2 = await fx.commitOnly(`broad linux ${name}`)
-        broadRevs.push([r0, r1, r2])
-        await fx.git('reset', '--hard', '-q', orig)
-        await fx.git('clean', '-fd', '-q')
+        const idx0 = interpSpecs.length
+        interpSpecs.push({
+          from: orig,
+          message: `broad ${name}`,
+          files: [
+            [`${ardia}/ac_desktop.cc`, 'desktop\n'],
+            [`${ardia}/BUILD.gn`, baseBuild.replace('source_set("ardia") {', `${blocks}source_set("ardia") {`)],
+          ],
+        })
+        interpSpecs.push({ from: `:${idx0 + 1}`, message: `broad desktop ${name}`, files: [[`${ardia}/ac_desktop.cc`, 'desktop, changed\n']] })
+        interpSpecs.push({ from: `:${idx0 + 2}`, message: `broad linux ${name}`, files: [[`${ardia}/ac_external_apps_linux.cc`, 'linux external apps, changed\n']] })
       }
-      fx.write(`${ardia}/ac_desktop.cc`, 'desktop\n')
       const outputBlocks =
         'if (is_linux || is_win) {\n  ardia_sources += [ "ac_desktop.cc" ]\n}\n\nif (is_mac) {\n  outputs = [ "$target_gen_dir/ac_dispatch.inc", "${root_gen_dir}/ac_header.h" ]\n}\n\n'
-      fx.write(`${ardia}/BUILD.gn`, baseBuild.replace('source_set("ardia") {', `${outputBlocks}source_set("ardia") {`))
-      const outputsBefore = await fx.commitOnly('generated outputs under is_mac')
-      fx.write(`${ardia}/ac_desktop.cc`, 'desktop, changed\n')
-      const outputsAfter = await fx.commitOnly('edit desktop after generated outputs')
-      await fx.git('reset', '--hard', '-q', orig)
-      await fx.git('clean', '-fd', '-q')
-
-      const targetedRevs = []
+      const outIdx = interpSpecs.length
+      interpSpecs.push({
+        from: orig,
+        message: 'generated outputs under is_mac',
+        files: [
+          [`${ardia}/ac_desktop.cc`, 'desktop\n'],
+          [`${ardia}/BUILD.gn`, baseBuild.replace('source_set("ardia") {', `${outputBlocks}source_set("ardia") {`)],
+        ],
+      })
+      interpSpecs.push({ from: `:${outIdx + 1}`, message: 'edit desktop after generated outputs', files: [[`${ardia}/ac_desktop.cc`, 'desktop, changed\n']] })
       for (const [name, expr] of targetedCases) {
-        fx.write(`${ardia}/ac_desktop.cc`, 'desktop\n')
         const blocks = `if (is_linux || is_win) {\n  ardia_sources += [ "ac_desktop.cc" ]\n}\n\nif (is_mac) {\n  ardia_sources += [ ${expr} ]\n}\n\n`
-        fx.write(`${ardia}/BUILD.gn`, baseBuild.replace('source_set("ardia") {', `${blocks}source_set("ardia") {`))
-        const r0 = await fx.commitOnly(`targeted ${name}`)
-        fx.write(`${ardia}/ac_desktop.cc`, 'desktop, changed\n')
-        const r1 = await fx.commitOnly(`targeted desktop ${name}`)
-        targetedRevs.push([r0, r1])
-        await fx.git('reset', '--hard', '-q', orig)
-        await fx.git('clean', '-fd', '-q')
+        const idx0 = interpSpecs.length
+        interpSpecs.push({
+          from: orig,
+          message: `targeted ${name}`,
+          files: [
+            [`${ardia}/ac_desktop.cc`, 'desktop\n'],
+            [`${ardia}/BUILD.gn`, baseBuild.replace('source_set("ardia") {', `${blocks}source_set("ardia") {`)],
+          ],
+        })
+        interpSpecs.push({ from: `:${idx0 + 1}`, message: `targeted desktop ${name}`, files: [[`${ardia}/ac_desktop.cc`, 'desktop, changed\n']] })
       }
-      const allRevs = [...broadRevs.flat(), outputsBefore, outputsAfter, ...targetedRevs.flat()]
-      const out = await fx.batch(allRevs.flatMap((rev) => ['macos', 'linux', 'win'].map((p) => [p, rev])))
+      const allRevs = await importCommits(fx, interpSpecs)
+      const out = (await Promise.all(splitChunks(allRevs.flatMap((rev) => ['macos', 'linux', 'win'].map((p) => [p, rev])), 4).map((chunk) => fx.batch(chunk)))).flat()
       const at = (idx) => ({ macos: out[idx * 3], linux: out[idx * 3 + 1], win: out[idx * 3 + 2] })
       let cursor = 0
       for (const [name] of broadCases) {

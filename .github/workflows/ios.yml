@@ -38,9 +38,6 @@ concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
-
 jobs:
   gate:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
@@ -89,7 +86,7 @@ jobs:
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
           set -o pipefail
-          full=true
+          full=false
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             git rev-parse --verify HEAD^2 >/dev/null
             draft=$DRAFT
@@ -98,11 +95,16 @@ jobs:
               draft=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .draft)
               labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.labels[].name]')
             fi
-            case "$labels" in *'"full-ci"'* | *'"land"'*) full=true ;; *) full=false ;; esac
-            if [ "$draft" = true ] && [ "$full" = false ]; then
-              echo "::notice::iOS app and package checks skip a draft pull request. Marking it ready for review runs them; on a draft, add full-ci and re-run."
-              printf 'app=false\npackages=false\n' | tee -a "$GITHUB_OUTPUT"
-              exit 0
+            case "$labels" in *'"full-ci"'*) full=true ;; esac
+            if [ "$draft" = true ]; then
+              case "$labels" in
+                *'"full-ci"'* | *'"land"'*) ;;
+                *)
+                  echo "::notice::iOS app and package checks skip a draft pull request. Marking it ready for review runs them; on a draft, add full-ci and re-run."
+                  printf 'app=false\npackages=false\n' | tee -a "$GITHUB_OUTPUT"
+                  exit 0
+                  ;;
+              esac
             fi
           fi
           IOS_FULL=$full scripts/ci/ios-changes.sh HEAD^1 HEAD | tee -a "$GITHUB_OUTPUT"
@@ -113,6 +115,7 @@ jobs:
     runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 75
     env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       SCRATCH: ${{ github.workspace }}/.ci
     steps:
       - name: Parallel checkout
@@ -122,6 +125,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
+          cache: pnpm
+          cache-dependency-path: apps/phone/pnpm-lock.yaml
       - name: Toolchain
         run: |
           xcodebuild -version
@@ -148,8 +153,13 @@ jobs:
         with:
           path: ~/Library/Caches/ReactNative
           key: ${{ steps.rn-key.outputs.key }}
-      - uses: ./.github/actions/core-rs-xcframework
+      - id: core-rs
+        uses: ./.github/actions/core-rs-xcframework
+        with:
+          slice: ios-sim
       - name: The Expo app's dependencies and Pods
+        env:
+          ARDIA_CORE_RS_XCFRAMEWORK: ${{ steps.core-rs.outputs.pod_xcframework }}
         run: |
           set -euo pipefail
           (cd apps/phone && pnpm install --frozen-lockfile)
@@ -183,7 +193,7 @@ jobs:
   packages:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result != 'skipped' && (needs.changes.result != 'success' || needs.changes.outputs.packages != 'false') }}
-    runs-on: blacksmith-6vcpu-macos-27
+    runs-on: macos-26
     timeout-minutes: 45
     env:
       SCRATCH: ${{ github.workspace }}/.ci
@@ -196,10 +206,13 @@ jobs:
           node-version: 24
       - name: Toolchain
         run: |
+          xcodebuild -version
           swift --version
           node --version
       - id: swiftpm-key
-        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "xcode=$(xcodebuild -version | awk '/Build version/ { print $3 }')" >> "$GITHUB_OUTPUT"
+          echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
       - id: swiftpm
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -208,22 +221,24 @@ jobs:
             .ci/phonemotion
             .ci/phonesync
             .ci/sync
-          key: swiftpm-xcode-27.1-${{ steps.swiftpm-key.outputs.day }}
-          restore-keys: swiftpm-xcode-27.1-
+          key: swiftpm-macos26-${{ steps.swiftpm-key.outputs.xcode }}-${{ steps.swiftpm-key.outputs.day }}
+          restore-keys: swiftpm-macos26-${{ steps.swiftpm-key.outputs.xcode }}-
       - uses: ./.github/actions/core-rs-xcframework
+        with:
+          slice: macos
       - name: The JavaScriptCore bundles match their TypeScript
         run: node apps/phone/scripts/bundle-shared.mjs --check
       - name: ArdiaKit tests
         env:
           LIBDISPATCH_COOPERATIVE_POOL_STRICT: "1"
-        run: swift test --package-path packages/phone/ios/ArdiaKit --scratch-path "$SCRATCH/ardiakit"
+        run: swift test --package-path packages/phone/ios/ArdiaKit --scratch-path "$SCRATCH/ardiakit" --no-parallel
       - name: The phone's Swift tests
         run: |
           swift test --package-path packages/phone/ios/PhoneMotion --scratch-path "$SCRATCH/phonemotion"
           swift test --package-path packages/phone/ios/PhoneSync --scratch-path "$SCRATCH/phonesync"
       - name: Sync core tests
         run: swift test --package-path packages/sync --scratch-path "$SCRATCH/sync"
-      - if: github.event_name == 'push' && steps.swiftpm.outputs.cache-hit != 'true'
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.swiftpm.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |

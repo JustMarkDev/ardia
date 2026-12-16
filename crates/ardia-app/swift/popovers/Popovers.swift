@@ -76,6 +76,7 @@ final class PopoverHost: NSObject {
     }
     if let controller = makeController(header, data: data) {
       popover.contentViewController = controller
+      popover.contentSize = controller.preferredContentSize
     }
   }
 
@@ -191,6 +192,21 @@ public func ardiaPopoverShow(
 public func ardiaPopoverUpdate(_ json: UnsafePointer<CChar>?) {
   let text = json.map { String(cString: $0) } ?? ""
   onMain { PopoverHost.shared.update(json: text) }
+}
+
+@_cdecl("ardia_popover_downloads_size")
+public func ardiaPopoverDownloadsSize(
+  _ json: UnsafePointer<CChar>?, _ width: UnsafeMutablePointer<Double>?,
+  _ height: UnsafeMutablePointer<Double>?
+) {
+  let text = json.map { String(cString: $0) } ?? ""
+  guard let data = text.data(using: .utf8),
+    let envelope = try? JSONDecoder().decode(Envelope<DownloadsBody>.self, from: data)
+  else { return }
+  let size = DownloadsPanel(body: envelope.body, press: { _ in }, secondary: { _ in })
+    .makeController().preferredContentSize
+  width?.pointee = Double(size.width)
+  height?.pointee = Double(size.height)
 }
 
 @_cdecl("ardia_popover_close")

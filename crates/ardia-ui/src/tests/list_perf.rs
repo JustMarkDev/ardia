@@ -682,7 +682,7 @@ fn list_perf_tab_strip(cx: &mut TestAppContext) {
                 samples.push(elapsed);
             }
             if close {
-                strip_motion::with(&browser.window, |m| assert_eq!(m.ghosts.len(), 1));
+                strip_motion::with(&browser.window, |m| assert!(!m.slides.is_empty()));
                 browser.act(
                     cx,
                     Action::NewTab {

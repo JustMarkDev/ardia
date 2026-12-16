@@ -150,6 +150,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - id: rustup-key
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          echo "path=~/.rustup/toolchains/$channel-*" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - id: rustup-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ steps.rustup-key.outputs.path }}
+          key: core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
       - id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -157,10 +167,35 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
-          restore-keys: core-rs-${{ runner.os }}-
-      - name: Toolchain
-        run: ../../scripts/ci/rustup.sh toolchain install && ../../scripts/ci/rustup.sh component add llvm-tools && rustc --version && cargo --version
+          key: core-rs-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
+          restore-keys: core-rs-v2-${{ runner.os }}-
+      - name: Reuse Cargo artifacts for unchanged sources
+        working-directory: .
+        run: python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" packages/core-rs/target/gpui-source-times.json
+      - name: Toolchain and mold linker
+        env:
+          CHANNEL: ${{ steps.rustup-key.outputs.channel }}
+        run: |
+          set -euo pipefail
+          if ! command -v mold >/dev/null 2>&1; then
+            ../../scripts/linux/apt-install.sh mold
+          fi
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS:+$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS }-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+          installed=$(RUSTUP_AUTO_INSTALL=0 rustup component list --installed --toolchain "$CHANNEL" 2>/dev/null || true)
+          if ! RUSTUP_AUTO_INSTALL=0 rustup run "$CHANNEL" rustc -vV >/dev/null 2>&1 \
+            || ! grep -q '^rustfmt' <<<"$installed" \
+            || ! grep -q '^clippy' <<<"$installed"; then
+            ../../scripts/ci/rustup.sh toolchain install
+          fi
+          if ! grep -q '^llvm-tools' <<<"$installed"; then
+            ../../scripts/ci/rustup.sh component add llvm-tools
+          fi
+          rustc --version && cargo --version
+      - if: ${{ !cancelled() && steps.rustup-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ steps.rustup-key.outputs.path }}
+          key: core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
       - name: Format
         run: cargo fmt --check
       - name: Clippy
@@ -197,6 +232,10 @@ jobs:
         env:
           ARDIA_REQUIRE_LINUX_CROSSCHECK: "1"
         run: python3 -I tests/linux-sync/test_linux_sync.py -v
+      - name: Record cached source timestamps
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' }}
+        working-directory: .
+        run: python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" packages/core-rs/target/gpui-source-times.json
       - if: ${{ !cancelled() && github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -204,7 +243,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
+          key: core-rs-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
@@ -235,23 +274,50 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - id: rustup-key
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          echo "path=~/.rustup/toolchains/$channel-*" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ steps.rustup-key.outputs.path }}
+          key: core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
-          restore-keys: core-rs-${{ runner.os }}-
-      - name: Toolchain
-        run: ../../scripts/ci/rustup.sh toolchain install --profile minimal && ../../scripts/ci/rustup.sh component add llvm-tools && rustc --version && cargo --version
+          key: core-rs-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
+          restore-keys: core-rs-v2-${{ runner.os }}-
+      - name: Reuse Cargo artifacts for unchanged sources
+        working-directory: .
+        run: python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" packages/core-rs/target/gpui-source-times.json
+      - name: Toolchain and mold linker
+        env:
+          CHANNEL: ${{ steps.rustup-key.outputs.channel }}
+        run: |
+          set -euo pipefail
+          if ! command -v mold >/dev/null 2>&1; then
+            ../../scripts/linux/apt-install.sh mold
+          fi
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS:+$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS }-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+          installed=$(RUSTUP_AUTO_INSTALL=0 rustup component list --installed --toolchain "$CHANNEL" 2>/dev/null || true)
+          if ! RUSTUP_AUTO_INSTALL=0 rustup run "$CHANNEL" rustc -vV >/dev/null 2>&1; then
+            ../../scripts/ci/rustup.sh toolchain install --profile minimal
+          fi
+          if ! grep -q '^llvm-tools' <<<"$installed"; then
+            ../../scripts/ci/rustup.sh component add llvm-tools
+          fi
+          rustc --version && cargo --version
       - name: The shared and static libraries export exactly the header's functions in every build
         run: |
           cargo build --locked --release -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
           python3 -I tests/check_exports.py
           for build in "--all-targets -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi" "--workspace --all-targets --all-features"; do
             echo "cargo build --release $build"
-            cargo build --locked --release $build
+            CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo build --locked --release $build
             python3 -I tests/check_exports.py
           done
 
@@ -340,6 +406,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - id: rustup-key
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          echo "path=~/.rustup/toolchains/$channel-*" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - id: rustup-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ steps.rustup-key.outputs.path }}
+          key: core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
       - id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -347,10 +423,29 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
-          restore-keys: core-rs-${{ runner.os }}-
+          key: core-rs-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
+          restore-keys: core-rs-v2-${{ runner.os }}-
+      - name: Reuse Cargo artifacts for unchanged sources
+        working-directory: .
+        run: python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" packages/core-rs/target/gpui-source-times.json
       - name: Toolchain
-        run: ../../scripts/ci/rustup.sh toolchain install --profile minimal && ../../scripts/ci/rustup.sh component add llvm-tools && rustc --version
+        env:
+          CHANNEL: ${{ steps.rustup-key.outputs.channel }}
+        run: |
+          set -euo pipefail
+          installed=$(RUSTUP_AUTO_INSTALL=0 rustup component list --installed --toolchain "$CHANNEL" 2>/dev/null || true)
+          if ! RUSTUP_AUTO_INSTALL=0 rustup run "$CHANNEL" rustc -vV >/dev/null 2>&1; then
+            ../../scripts/ci/rustup.sh toolchain install --profile minimal
+          fi
+          if ! grep -q '^llvm-tools' <<<"$installed"; then
+            ../../scripts/ci/rustup.sh component add llvm-tools
+          fi
+          rustc --version
+      - if: ${{ !cancelled() && steps.rustup-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ steps.rustup-key.outputs.path }}
+          key: core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
       - name: Apple and import static libraries
         run: |
           cargo build --locked --release -p ardia-import-ffi -p ardia-apple-ffi
@@ -369,6 +464,10 @@ jobs:
         env:
           ARDIA_REQUIRE_IMPORT_CROSSCHECK: "rust,swift,linux"
         run: python3 -I tests/import-netscape/test_import_netscape.py -v
+      - name: Record cached source timestamps
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' }}
+        working-directory: .
+        run: python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" packages/core-rs/target/gpui-source-times.json
       - if: ${{ !cancelled() && github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -376,7 +475,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
+          key: core-rs-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
 
   core-windows:
     name: core-rs (windows-latest)
@@ -399,8 +498,11 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
-          restore-keys: core-rs-${{ runner.os }}-
+          key: core-rs-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
+          restore-keys: core-rs-v2-${{ runner.os }}-
+      - name: Reuse Cargo artifacts for unchanged sources
+        working-directory: .
+        run: python -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" packages/core-rs/target/gpui-source-times.json
       - name: Toolchain
         run: ../../scripts/ci/rustup.sh toolchain install --profile minimal && rustc --version
       - name: Test and release static libraries
@@ -410,6 +512,10 @@ jobs:
         run: |
           cargo test --locked --all-features
           cargo build --locked --release -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
+      - name: Record cached source timestamps
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' }}
+        working-directory: .
+        run: python -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" packages/core-rs/target/gpui-source-times.json
       - if: ${{ !cancelled() && github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -417,7 +523,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
+          key: core-rs-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
 
   linux-update-helper:
     name: Linux update helper and ardia-update-verify in Debian, Ubuntu and Arch

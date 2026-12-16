@@ -30,10 +30,14 @@ if ! installed; then
     echo "$UBO_SHA256  $zip" | shasum -a 256 -c -
   fi
   rm -rf "$ubo/unzip" "$ubo/ext.new" "$ubo/ext.old"
-  unzip -q "$zip" -d "$ubo/unzip"
+  py="$(command -v python3 || command -v python)"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$zip" -d "$ubo/unzip"
+  else
+    "$py" -I -m zipfile -e "$zip" "$ubo/unzip"
+  fi
   mv "$ubo/unzip/uBlock0.chromium" "$ubo/ext.new"
   rm -rf "$ubo/unzip"
-  py="$(command -v python3 || command -v python)"
   "$py" -I - "$ubo/ext.new" "$UBO_KEY" "$UBO_PATCH" <<'PY'
 import json, os, sys
 ext, key, level = sys.argv[1], sys.argv[2], sys.argv[3]

@@ -198,12 +198,17 @@ extension SystemStore {
     }
   }
 
-  func cleanUpAcknowledgedRejection(_ item: SystemInboxItem, retryOnContention: Bool) async -> Bool {
+  func cleanUpAcknowledgedRejection(
+    _ item: SystemInboxItem,
+    retryOnContention: Bool,
+    retrySleep: (@Sendable (Duration) async throws -> Void)? = nil
+  ) async -> Bool {
     if let cleaned = await cleanUpRejection(item) { return cleaned }
     if retryOnContention {
+      let sleep: @Sendable (Duration) async throws -> Void = retrySleep ?? { try await Task.sleep(for: $0) }
       Task(priority: .utility) {
         for delay in [50, 100, 200, 400] {
-          do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+          do { try await sleep(.milliseconds(delay)) } catch { return }
           if await cleanUpRejection(item) != nil { return }
         }
       }

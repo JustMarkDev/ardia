@@ -3,7 +3,7 @@ name: Engine CI
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
     paths: &engine
       - "engine/**"
       - "packages/core-rs/**"
@@ -22,7 +22,7 @@ on:
     paths: *engine
   workflow_dispatch:
   schedule:
-    - cron: "41 6 */3 * *"
+    - cron: "41 6 * * 1,4"
 
 permissions:
   contents: read
@@ -88,7 +88,7 @@ jobs:
       pull-requests: read
       statuses: read
     outputs:
-      run: ${{ steps.decide.outputs.run }}
+      run: ${{ steps.decide.outputs.run == 'true' && steps.draft.outputs.allow == 'true' && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -108,6 +108,44 @@ jobs:
               return;
             }
             await require(gate).engineGate({ github, context, core });
+      - id: draft
+        if: steps.decide.outputs.run == 'true'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          retries: 3
+          script: |
+            const number = context.payload.pull_request.number;
+            const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
+            if (!pr.draft) {
+              core.setOutput("allow", "true");
+              return;
+            }
+            const labels = (pr.labels || []).map((label) => label.name);
+            if (labels.includes("full-ci") || labels.includes("land")) {
+              core.setOutput("allow", "true");
+              core.info("Draft pull request opted into Engine CI via label.");
+              return;
+            }
+            const sha = context.payload.pull_request.head.sha;
+            const statuses = await github.paginate(github.rest.repos.listCommitStatusesForRef, { ...context.repo, ref: sha, per_page: 100 });
+            for (const status of statuses) {
+              if (status.context !== "engine-ci/approved" || status.state !== "success") continue;
+              if (!status.creator || status.creator.login !== "github-actions[bot]") continue;
+              const approver = (status.description || "").replace(/^approved by @/, "");
+              try {
+                const { data } = await github.rest.repos.getCollaboratorPermissionLevel({ ...context.repo, username: approver });
+                if (["admin", "write"].includes(data.permission)) {
+                  core.setOutput("allow", "true");
+                  core.info(`Draft pull request approved for Engine CI by @${approver}.`);
+                  return;
+                }
+              } catch (error) {
+                if (error.status !== 404) throw error;
+              }
+            }
+            core.setOutput("allow", "false");
+            core.notice("Engine CI skips pr-tree and pr-mac on a draft pull request. Marking it ready for review runs them; on a draft, add full-ci and re-run or comment /engine.");
+            await core.summary.addRaw("## Engine build skipped\n\nDraft pull request without the `full-ci` label or `/engine` approval.\n").write();
 
   plan:
     needs: gate
@@ -214,9 +252,9 @@ jobs:
         if: always()
         run: scripts/engine/ci/tree.sh release --root "$TREE_ROOT_LINUX"
       - id: save
-        if: ${{ always() && steps.release.outcome == 'success' && steps.build.outputs.result != '' && steps.build.outputs.status != 'killed' }}
+        if: ${{ always() && steps.release.outcome == 'success' && (steps.build.outputs.result == 'stopped' || steps.build.outputs.result == 'failed') && steps.build.outputs.status != 'killed' }}
         run: python3 -I scripts/engine/ci/overlay.py save --root "$TREE_ROOT_LINUX" --out "$OVERLAY" --branch "$BRANCH_KEY"
-      - if: ${{ always() && steps.save.outcome == 'success' }}
+      - if: ${{ always() && steps.save.outcome == 'success' && (steps.build.outputs.result == 'stopped' || steps.build.outputs.result == 'failed') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ env.OVERLAY }}
@@ -253,7 +291,7 @@ jobs:
     timeout-minutes: 150
     concurrency:
       group: engine-pr-${{ github.event.pull_request.number || github.ref_name }}-mac-arm64
-      cancel-in-progress: false
+      cancel-in-progress: true
     permissions:
       contents: read
       actions: read
@@ -306,9 +344,30 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  keepalive:
+    needs: plan
+    if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && needs.plan.outputs.tree != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.plan.outputs.tree) }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 15
+    concurrency:
+      group: engine-keepalive-${{ matrix.platform }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+    steps:
+      - uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
+        with:
+          key: engine-tree-${{ matrix.platform }}-${{ needs.plan.outputs[format('generation-{0}', matrix.platform)] }}
+          path: ${{ env.TREE_ROOT_LINUX }}
+          commit: "false"
+
   main-tree:
     needs: plan
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && needs.plan.outputs.tree != '[]' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'schedule' && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && needs.plan.outputs.tree != '[]' }}
     strategy:
       fail-fast: false
       matrix:

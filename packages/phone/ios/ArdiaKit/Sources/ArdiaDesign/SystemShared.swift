@@ -529,6 +529,16 @@ public struct SystemStore: Sendable {
   @MainActor
   @discardableResult
   public func acknowledgeFailure(_ id: UUID, failure: ShareSendFailure) async -> Bool {
+    await acknowledgeFailure(id, failure: failure, retrySleep: nil)
+  }
+
+  @MainActor
+  @discardableResult
+  func acknowledgeFailure(
+    _ id: UUID,
+    failure: ShareSendFailure,
+    retrySleep: (@Sendable (Duration) async throws -> Void)?
+  ) async -> Bool {
     guard var item = inboxItem(id), item.failure == failure else { return false }
     if item.surfaced != true {
       item.surfaced = true
@@ -539,7 +549,9 @@ public struct SystemStore: Sendable {
     } else if !failure.removesItem {
       return false
     }
-    if failure.removesItem { _ = await cleanUpAcknowledgedRejection(item, retryOnContention: true) }
+    if failure.removesItem {
+      _ = await cleanUpAcknowledgedRejection(item, retryOnContention: true, retrySleep: retrySleep)
+    }
     return true
   }
 }

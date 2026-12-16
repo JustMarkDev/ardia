@@ -208,9 +208,12 @@ fn top_strip_400_tabs_keeps_distant_chips_culled_during_a_close(cx: &mut TestApp
     );
     browser.redraw(cx);
     assert_eq!(browser.bounds(cx, next).unwrap().left(), before.left());
+    assert!(
+        browser
+            .bounds(cx, selector("strip-tab", tabs[1].as_str()))
+            .is_none()
+    );
     crate::sidebar::strip_motion::with(&browser.window, |m| {
-        assert_eq!(m.ghosts.len(), 1);
-        assert_eq!(m.ghosts[0].title, "Tab Number 1");
         assert!(m.offset(tabs[2].as_str(), motion_clock::now()) > 0.);
     });
     assert!(

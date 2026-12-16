@@ -2,50 +2,17 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use ardia_state::TabId;
-use ardia_theme::layout::sidebar;
 use ardia_theme::motion::CubicBezier;
 use gpui::{
-    AnyElement, App, Bounds, Element, GlobalElementId, Hsla, InspectorElementId, IntoElement,
-    LayoutId, ParentElement, Pixels, Point, SharedString, Styled, Window, canvas, div, point,
-    prelude::*,
+    AnyElement, App, Bounds, Element, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
+    Pixels, Point, Styled, Window, canvas, point,
 };
 
-use crate::primitives::fade_label::fade_label;
-use crate::primitives::favicon::{Favicon, render_favicon};
-use crate::primitives::icons::{Icon, icon};
-use crate::scale::px;
 use crate::sidebar::motion_clock;
-use crate::sidebar::row_look::{self, ContainerMark};
 
 pub const SLIDE_MS: u64 = 140;
-pub const CLOSE_FADE_MS: u64 = 100;
 pub const APPEAR_MS: u64 = 140;
 pub const MAX_APPEARING: usize = 4;
-
-#[derive(Clone, Debug)]
-pub struct RowSnap {
-    pub title: SharedString,
-    pub favicon: Favicon,
-    pub indent: f32,
-    pub hovered: bool,
-    pub ink: Hsla,
-    pub hover: Hsla,
-    pub icon_size: f32,
-    pub lift: ardia_theme::FaviconLift,
-    pub title_size: f32,
-    pub icon_ink: Hsla,
-    pub palette: crate::look::Palette,
-    pub container: Option<ContainerMark>,
-}
-
-#[derive(Clone, Debug)]
-struct Ghost {
-    snap: RowSnap,
-    top: f32,
-    left: f32,
-    width: f32,
-    since: Instant,
-}
 
 #[derive(Clone, Copy, Debug, Default)]
 struct RowPlace {
@@ -68,8 +35,6 @@ impl RowPlace {
 type OriginMark = (f32, f32, u64);
 
 crate::window::forget::window_state! {
-    static SNAPS: HashMap<(String, TabId), RowSnap>;
-    static GHOSTS: HashMap<String, Vec<Ghost>>;
     static PLACES: HashMap<(String, TabId), RowPlace>;
     static ORIGINS: HashMap<(String, String), OriginMark>;
     static PASSES: HashMap<String, u64>;
@@ -527,13 +492,7 @@ pub fn in_motion(window: &str) -> bool {
             .iter()
             .any(|((w, _), at)| w == window && within(*at, APPEAR_MS))
     });
-    let fading = GHOSTS.with(|ghosts| {
-        ghosts
-            .borrow()
-            .get(window)
-            .is_some_and(|list| list.iter().any(|g| within(g.since, CLOSE_FADE_MS)))
-    });
-    sliding || appearing || fading
+    sliding || appearing
 }
 
 pub fn offset(window: &str, tab: &TabId) -> Option<f32> {
@@ -685,14 +644,6 @@ impl Element for Sliding {
     }
 }
 
-pub fn note_row(window: &str, tab: &TabId, snap: RowSnap) {
-    SNAPS.with(|snaps| {
-        snaps
-            .borrow_mut()
-            .insert((window.to_owned(), tab.clone()), snap)
-    });
-}
-
 pub fn closed_rows(
     before: &[TabId],
     after: &[TabId],
@@ -711,138 +662,18 @@ pub fn note_closes(window: &str, closed: &[TabId]) {
         return;
     }
     crate::sidebar::tab_badge_motion::forget_tabs(window, closed);
-    if closed.len() > 1 {
-        SNAPS.with(|snaps| {
-            let mut snaps = snaps.borrow_mut();
-            for tab in closed {
-                snaps.remove(&(window.to_owned(), tab.clone()));
-            }
-        });
-        PLACES.with(|places| {
-            let mut places = places.borrow_mut();
-            for tab in closed {
-                places.remove(&(window.to_owned(), tab.clone()));
-            }
-        });
-        GHOSTS.with(|ghosts| ghosts.borrow_mut().remove(window));
-        ardia_telemetry::counts::count("sidebar_bulk_closes_without_ghosts");
-        return;
-    }
-    let now = motion_clock::now();
-    let found: Vec<Ghost> = closed
-        .iter()
-        .filter_map(|tab| {
-            let key = (window.to_owned(), tab.clone());
-            let snap = SNAPS.with(|snaps| snaps.borrow_mut().remove(&key))?;
-            let place = PLACES.with(|places| {
-                let mut places = places.borrow_mut();
-                let place = places.get(&key).copied()?;
-                let fresh = fresh(window, &place);
-                places.remove(&key);
-                fresh.then_some(place)
-            })?;
-            Some(Ghost {
-                snap,
-                top: place.drawn_top(),
-                left: place.left,
-                width: place.width,
-                since: now,
-            })
-        })
-        .collect();
-    if found.is_empty() {
-        return;
-    }
-    ardia_telemetry::counts::add("sidebar_tab_close_motions", found.len() as u64);
-    GHOSTS.with(|ghosts| {
-        ghosts
-            .borrow_mut()
-            .entry(window.to_owned())
-            .or_default()
-            .extend(found)
+    PLACES.with(|places| {
+        let mut places = places.borrow_mut();
+        for tab in closed {
+            places.remove(&(window.to_owned(), tab.clone()));
+        }
     });
-}
-
-pub fn close_fade(elapsed: Duration) -> f32 {
-    let t = elapsed.as_secs_f64() / Duration::from_millis(CLOSE_FADE_MS).as_secs_f64();
-    1.0 - CubicBezier::EASE_OUT.ease(t.clamp(0.0, 1.0)) as f32
-}
-
-pub fn ghosts_under(window: &str, anchor: &TabId) -> Option<AnyElement> {
-    let (top, left) = PLACES.with(|places| {
-        places
-            .borrow()
-            .get(&(window.to_owned(), anchor.clone()))
-            .map(|p| (p.drawn_top(), p.left))
-    })?;
-    let live: Vec<Ghost> = GHOSTS.with(|ghosts| {
-        let mut ghosts = ghosts.borrow_mut();
-        let list = ghosts.entry(window.to_owned()).or_default();
-        list.retain(|g| motion_clock::since(g.since) < Duration::from_millis(CLOSE_FADE_MS));
-        list.clone()
-    });
-    if live.is_empty() {
-        return None;
-    }
-    let row_height = sidebar::row_height();
-    Some(
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_0()
-            .child(crate::sidebar::tab_row::frame_pump())
-            .children(live.into_iter().map(|ghost| {
-                let snap = ghost.snap;
-                let fade = close_fade(motion_clock::since(ghost.since));
-                div()
-                    .absolute()
-                    .top(Pixels::from(ghost.top - top))
-                    .left(Pixels::from(ghost.left - left))
-                    .w(Pixels::from(ghost.width))
-                    .h(px(row_height))
-                    .opacity(fade)
-                    .scale(0.96 + 0.04 * fade)
-                    .rounded(px(sidebar::row_radius(row_height)))
-                    .when(snap.hovered, |d| d.bg(snap.hover))
-                    .pl(px(sidebar::ROW_CONTENT_LEFT + snap.indent))
-                    .pr(px(sidebar::ROW_TRAILING))
-                    .flex()
-                    .items_center()
-                    .gap(px(crate::sidebar::tab_row::TITLE_GAP))
-                    .when_some(snap.container, |d, mark| {
-                        d.child(row_look::container_wash(
-                            mark,
-                            sidebar::row_radius(row_height),
-                        ))
-                    })
-                    .child(
-                        div()
-                            .flex_none()
-                            .relative()
-                            .children(row_look::favicon_chip(&snap.lift, snap.icon_size))
-                            .child(render_favicon(&snap.favicon, snap.icon_size, &snap.palette)),
-                    )
-                    .child(fade_label(snap.title.clone(), snap.ink, snap.title_size))
-                    .when(snap.hovered, |d| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .size(px(22.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon(Icon::XMark, 13., snap.icon_ink)),
-                        )
-                    })
-                    .into_any_element()
-            }))
-            .into_any_element(),
-    )
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::scale::px;
 
     #[test]
     fn only_the_row_that_jumps_past_the_others_counts_as_jumped() {
@@ -860,8 +691,6 @@ mod tests {
             Vec::<TabId>::new()
         );
     }
-
-    use super::*;
 
     #[test]
     fn only_rows_painted_in_the_frame_before_slide() {
@@ -890,7 +719,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn interrupted_close_keeps_the_sidebar_row_in_place(cx: &mut gpui::TestAppContext) {
+    fn interrupted_close_drops_the_sliding_sidebar_row_at_once(cx: &mut gpui::TestAppContext) {
         use crate::tests::support::{Browser, SteppedClock, row_selector};
 
         let _clock = SteppedClock::start();
@@ -909,15 +738,12 @@ mod tests {
         motion_clock::advance(Duration::from_millis(SLIDE_MS / 2));
         browser.redraw(cx);
         let window = browser.window.as_str();
-        let moving = browser.bounds(cx, row_selector(&c)).expect("moving row");
+        assert!(browser.bounds(cx, row_selector(&c)).is_some());
         assert!(offset(window, &c).is_some_and(|dy| dy > 1.0));
         browser.keys(cx, "cmd-w");
         browser.redraw(cx);
-        GHOSTS.with(|ghosts| {
-            let ghosts = ghosts.borrow();
-            let ghost = ghosts[window].last().expect("fade");
-            assert!((ghost.top - f32::from(moving.top())).abs() <= 0.5);
-        });
+        assert!(browser.bounds(cx, row_selector(&c)).is_none());
+        assert!(row_frames(window).iter().all(|(id, ..)| id != &c));
     }
 
     #[test]

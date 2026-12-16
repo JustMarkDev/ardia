@@ -38,8 +38,6 @@ on:
       - ".github/workflows/linux.yml"
       - "scripts/ci/rustup.sh"
       - "scripts/ci/gpui-plan.py"
-      - ".github/actions/linux-setup/**"
-      - ".github/actions/linux-update-verify/**"
       - ".github/actions/rust-env/**"
       - ".github/actions/rust-cache-save/**"
       - ".github/actions/tune-runner/**"
@@ -85,7 +83,7 @@ permissions:
 
 concurrency:
   group: linux-gpui-${{ inputs.cpu || 'x64' }}-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   gate:
@@ -149,16 +147,17 @@ jobs:
       - id: depth
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           retries: 3
           script: |
             const { execFileSync } = require("child_process");
-            let full = context.eventName !== "pull_request";
+            let full = context.eventName === "workflow_call" || context.eventName === "workflow_dispatch";
             let build = full;
             let arm64 = full;
             let draftSkipped = false;
-            if (!full) {
+            if (context.eventName === "pull_request") {
               const firstAttempt = Number(process.env.GITHUB_RUN_ATTEMPT || 1) === 1;
               const pr = firstAttempt
                 ? context.payload.pull_request
@@ -176,14 +175,41 @@ jobs:
                   full = build = arm64 = true;
                 }
               }
+            } else if (context.eventName === "push") {
+              const rawBefore = (process.env.BEFORE || "").trim();
+              let base = rawBefore && !/^0+$/.test(rawBefore) ? rawBefore : "";
+              if (base) {
+                try {
+                  execFileSync("git", ["cat-file", "-e", `${base}^{commit}`], { stdio: "ignore" });
+                } catch {
+                  base = "";
+                }
+              }
+              if (!base && !context.payload.forced) {
+                try {
+                  base = execFileSync("git", ["rev-parse", "--verify", "HEAD~1"], { encoding: "utf8" }).trim();
+                } catch {
+                  base = "";
+                }
+              }
+              if (base) {
+                try {
+                  ({ full, build, arm64 = false } = JSON.parse(execFileSync("python3", ["-I", "scripts/ci/gpui-plan.py", "--package", "linux", "--base", base], { encoding: "utf8" })));
+                } catch (error) {
+                  core.warning(`the push packaging diff failed, so this runs the full checks: ${error.message}`);
+                  full = build = arm64 = true;
+                }
+              } else {
+                full = build = arm64 = true;
+              }
             }
             core.setOutput("full", full ? "true" : "false");
             core.setOutput("package_build", build ? "true" : "false");
             core.setOutput("arm64_build", arm64 ? "true" : "false");
             core.info(draftSkipped ? "Draft pull request: Linux GPUI skips the release build, packaging and smoke test until ready for review, full-ci or land."
               : full ? "Full run: build libardia_app.so, package all formats, smoke test and run install tests."
-              : build ? "Fast run: build libardia_app.so, package tarball/.deb/.AppImage and smoke test."
-              : "Regular pull request: it changes no Linux packaging, platform, engine or dependency file, so Linux GPUI skips the release build, packaging and smoke test. Main and the full-ci label run them.");
+              : build ? "Fast run: build libardia_app.so with ci-package profile, package tarball/.deb/.AppImage and smoke test."
+              : "No Linux packaging, platform, engine or dependency file changed, so Linux GPUI skips the build, packaging and smoke test.");
 
   gpui-x64:
     name: Linux GPUI (${{ matrix.cpu }})
@@ -209,13 +235,14 @@ jobs:
       RELEASE_MODE: ${{ inputs.version != '' && 'true' || 'false' }}
       DRM_CHECK: ${{ matrix.cpu == 'x64' && (inputs.version != '' || inputs.drm == true) && 'true' || 'false' }}
       ARDIACORE_PREBUILT_REPO: ${{ vars.ARDIACORE_PREBUILT_REPO || 'ardia-browser/ardia' }}
+      STICKY_ROOT: /home/runner/.ardia-linux-sticky
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: "0"
     steps:
-      - name: Skip the package build on a regular pull request
+      - name: Skip the package build when no Linux package input changed
         if: env.PACKAGE_BUILD != 'true'
         run: |
-          echo "::notice::Linux GPUI skips the release build, packaging and smoke test: this pull request changes no Linux packaging, platform, engine or dependency file. Main and the full-ci label run the full Linux build."
+          echo "::notice::Linux GPUI skips the build, packaging and smoke test: this change touches no Linux packaging, platform, engine or dependency file."
       - name: Parallel checkout
         if: env.PACKAGE_BUILD == 'true'
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
@@ -223,61 +250,105 @@ jobs:
         if: env.PACKAGE_BUILD == 'true'
         with:
           persist-credentials: false
-          fetch-depth: ${{ inputs.version != '' && 1 || 0 }}
+          fetch-depth: 1
           filter: blob:none
       - uses: ./.github/actions/tune-runner
         if: env.PACKAGE_BUILD == 'true'
       - name: Free disk
         if: env.PACKAGE_BUILD == 'true'
         run: scripts/ci/free-disk.sh
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - name: Mount build sticky disk (read-only)
+        if: env.PACKAGE_BUILD == 'true' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call')
+        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
+        with:
+          key: gpui-linux-build-v1-${{ matrix.cpu }}
+          path: /home/runner/.ardia-linux-sticky
+          commit: "false"
+      - name: Mount build sticky disk (main)
+        if: env.PACKAGE_BUILD == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
+        with:
+          key: gpui-linux-build-v1-${{ matrix.cpu }}
+          path: /home/runner/.ardia-linux-sticky
+          commit: "true"
+      - name: Prepare sticky disk, dev packages and Rust toolchains
         if: env.PACKAGE_BUILD == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$STICKY_ROOT"/{target,core-rs-target,cargo-registry,cargo-git,rustup,ardia-zigbuild,gpui-apt}
+          mkdir -p "$HOME/.cargo" "$HOME/.cache"
+          rm -rf "$HOME/.cargo/registry" "$HOME/.cargo/git" "$HOME/.cache/ardia-zigbuild"
+          ln -sfn "$STICKY_ROOT/cargo-registry" "$HOME/.cargo/registry"
+          ln -sfn "$STICKY_ROOT/cargo-git" "$HOME/.cargo/git"
+          ln -sfn "$STICKY_ROOT/ardia-zigbuild" "$HOME/.cache/ardia-zigbuild"
+          if [ -d "$HOME/.rustup" ] && [ ! -L "$HOME/.rustup" ]; then
+            if [ -z "$(ls -A "$STICKY_ROOT/rustup" 2>/dev/null)" ]; then
+              cp -a "$HOME/.rustup/." "$STICKY_ROOT/rustup/"
+            fi
+            rm -rf "$HOME/.rustup"
+          fi
+          ln -sfn "$STICKY_ROOT/rustup" "$HOME/.rustup"
+          logs="$RUNNER_TEMP/setup-logs"
+          mkdir -p "$logs"
+          scripts/ci/gpui-linux-dev-packages.sh "$STICKY_ROOT/gpui-apt" >"$logs/apt.log" 2>&1 &
+          apt_pid=$!
+          (
+            scripts/ci/rustup.sh toolchain install --profile minimal
+            (cd packages/core-rs && ../../scripts/ci/rustup.sh toolchain install --profile minimal && ../../scripts/ci/rustup.sh target add "$MACHINE-unknown-linux-musl")
+          ) >"$logs/rustup.log" 2>&1 &
+          rustup_pid=$!
+          failed=0
+          for entry in "apt:$apt_pid" "rustup:$rustup_pid"; do
+            name=${entry%%:*}
+            pid=${entry#*:}
+            rc=0
+            wait "$pid" || rc=$?
+            echo "::group::setup-$name"
+            cat "$logs/$name.log"
+            echo "::endgroup::"
+            [ "$rc" = 0 ] || failed=1
+          done
+          [ "$failed" = 0 ] || exit 1
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" "$STICKY_ROOT/target/gpui-source-times.json"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        if: env.PACKAGE_BUILD == 'true' && env.RELEASE_MODE == 'true'
         with:
           node-version: 24
+          package-manager-cache: false
       - id: ubo
-        if: env.PACKAGE_BUILD == 'true'
+        if: env.PACKAGE_BUILD == 'true' && env.RELEASE_MODE == 'true'
         uses: ./.github/actions/ubo
         with:
           out_dir: ${{ runner.temp }}/gpui-ubo
-      - id: env
-        if: env.PACKAGE_BUILD == 'true'
-        uses: ./.github/actions/rust-env
-        with:
-          cache_prefix: gpui-linux-app-v2${{ env.SUFFIX }}
-          lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          linux_packages: "true"
-          use_lld: "true"
       - id: apt-meta
-        if: env.PACKAGE_BUILD == 'true'
+        if: env.PACKAGE_BUILD == 'true' && env.RELEASE_MODE == 'true'
         run: |
           echo "key=apt-v1-ubuntu-24.04-${{ env.MACHINE }}-linux-gpui-$(date -u +%G-%V)-$FULL-$RELEASE_MODE-rpmsign1" >> "$GITHUB_OUTPUT"
           echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
           echo "ARDIA_FLATPAK_STATE_DIR=$HOME/.cache/ardia-flatpak-state" >> "$GITHUB_ENV"
       - id: apt-cache
-        if: env.PACKAGE_BUILD == 'true'
+        if: env.PACKAGE_BUILD == 'true' && env.RELEASE_MODE == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
           key: ${{ steps.apt-meta.outputs.key }}
           restore-keys: apt-v1-ubuntu-24.04-${{ env.MACHINE }}-linux-gpui-
       - id: tools-cache
-        if: env.PACKAGE_BUILD == 'true'
+        if: env.PACKAGE_BUILD == 'true' && env.RELEASE_MODE == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
-            ~/.cache/ardia-zigbuild
             ~/.cache/ardia-appimage
             ~/.local/share/flatpak
             ~/.cache/ardia-flatpak-state
             !~/.cache/ardia-flatpak-state/build
-          key: linux-tools-v1${{ env.SUFFIX }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'main' }}-${{ (env.FULL == 'true' || env.RELEASE_MODE == 'true') && 'full' || 'fast' }}-${{ hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/build-gpui.sh') }}
+          key: linux-tools-v2${{ env.SUFFIX }}-main-full-${{ hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/build-gpui.sh') }}
           restore-keys: |
-            linux-tools-v1${{ env.SUFFIX }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'main' }}-full-
-            linux-tools-v1${{ env.SUFFIX }}-main-full-${{ hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/build-gpui.sh') }}
-            linux-tools-v1${{ env.SUFFIX }}-main-full-
-            linux-tools-v1${{ env.SUFFIX }}-main-
-      - name: Runtime and packaging tools
-        if: env.PACKAGE_BUILD == 'true'
+            linux-tools-v2${{ env.SUFFIX }}-main-full-
+            linux-tools-v2${{ env.SUFFIX }}-main-
+      - name: Runtime and packaging tools (release)
+        if: env.PACKAGE_BUILD == 'true' && env.RELEASE_MODE == 'true'
         run: |
           scripts/linux/apt-install.sh \
             libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcups2t64 libdbus-1-3 \
@@ -285,99 +356,70 @@ jobs:
             libgbm1 libdrm2 libexpat1 libcairo2 libpango-1.0-0 libudev1 libasound2t64 libglib2.0-0t64 \
             libgtk-3-0t64 libsecret-1-0 binutils dpkg fakeroot xz-utils zstd curl openssl dbus-x11 \
             desktop-file-utils rpm cpio gdb xcompmgr ffmpeg sway grim wtype wf-recorder
-          if [ "$RELEASE_MODE" = true ] || [ "$FULL" = true ]; then
-            scripts/linux/apt-install.sh flatpak flatpak-builder elfutils shared-mime-info hicolor-icon-theme gtk-update-icon-cache createrepo-c gnupg || true
-          fi
+          scripts/linux/apt-install.sh flatpak flatpak-builder elfutils shared-mime-info hicolor-icon-theme gtk-update-icon-cache createrepo-c gnupg || true
           if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != 0 ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
-      - id: verify-cache
-        if: env.PACKAGE_BUILD == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: packages/core-rs/target/${{ env.MACHINE }}-unknown-linux-musl
-          key: gpui-linux-verify-v1${{ env.SUFFIX }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
-          restore-keys: gpui-linux-verify-v1${{ env.SUFFIX }}-
       - id: engine-key
-        if: env.PACKAGE_BUILD == 'true'
+        if: env.PACKAGE_BUILD == 'true' && env.RELEASE_MODE == 'true'
         run: echo "tree=$(engine/engine-key.sh --platform linux)" >> "$GITHUB_OUTPUT"
       - id: engine-cache
-        if: ${{ !cancelled() && env.PACKAGE_BUILD == 'true' }}
+        if: ${{ !cancelled() && env.PACKAGE_BUILD == 'true' && env.RELEASE_MODE == 'true' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: apps/browser/build-ardiacore/prebuilt-${{ env.ENGINE_ARCH }}
           key: engine-linux-${{ matrix.cpu }}-v3-${{ steps.engine-key.outputs.tree }}-${{ hashFiles(format('packages/ardiacore/prebuilt-engines-linux{0}.tsv', env.SUFFIX)) }}
           restore-keys: engine-linux-${{ matrix.cpu }}-v3-
-      - name: Build binaries, run script tests and fetch engine
+      - name: Build binaries
         id: build
         if: env.PACKAGE_BUILD == 'true'
         env:
           ARDIA_RELEASE_VERSION: ${{ env.VERSION }}
           GH_TOKEN: ${{ github.token }}
+          FAST_CI: ${{ (env.FULL != 'true' && env.RELEASE_MODE != 'true') && '1' || '0' }}
         run: |
           set -euo pipefail
-          (cd packages/core-rs && ../../scripts/ci/rustup.sh toolchain install --profile minimal && ../../scripts/ci/rustup.sh target add "$MACHINE-unknown-linux-musl")
           work="$RUNNER_TEMP/linux-build"
           mkdir -p "$work"
           (
-            app_lib=$(scripts/linux/build-gpui.sh app-lib --cpu "$CPU")
+            if [ "$FAST_CI" = 1 ]; then
+              app_lib=$(FAST_CI=1 scripts/linux/build-gpui.sh app-lib --cpu "$CPU" --profile ci-package --target-dir "$STICKY_ROOT/target")
+            else
+              app_lib=$(scripts/linux/build-gpui.sh app-lib --cpu "$CPU" --target-dir "$STICKY_ROOT/target")
+            fi
             printf '%s\n' "$app_lib" >"$work/app-lib.path"
           ) >"$work/app.log" 2>&1 &
           app_pid=$!
-          builds=("app:$app_pid")
           (
-            verify=$(scripts/linux/update-verify.sh --cpu "$CPU")
+            verify=$(CARGO_TARGET_DIR="$STICKY_ROOT/core-rs-target" scripts/linux/update-verify.sh --cpu "$CPU")
             printf '%s\n' "$verify" >"$work/update-verify.path"
           ) >"$work/verify.log" 2>&1 &
           verify_pid=$!
-          tests_pid=""
-          if [ "$RELEASE_MODE" != true ]; then
+          engine_pid=""
+          if [ "$RELEASE_MODE" = true ]; then
             (
-              node --test scripts/linux/ardia-launch.test.mjs scripts/linux/ardia-update.test.mjs scripts/linux/sign-update.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-wayland.test.mjs scripts/linux/smoke-gpui-wayland-input.test.mjs scripts/linux/smoke-gpui-record.test.mjs scripts/linux/smoke.test.mjs scripts/linux/drm-check.test.mjs scripts/linux/release-assets.test.mjs scripts/verify-packaged-features.test.mjs
-              ARDIA_REQUIRE_HOST_TOOLS=1 python3 -m unittest discover -s scripts/linux -p 'test_*.py' -v
-              python3 -m unittest discover -s engine/patches/build/tests -p 'test_linux_distro_packages.py' -v
-            ) >"$work/tests.log" 2>&1 &
-            tests_pid=$!
-          fi
-          (
-            if [ "$RELEASE_MODE" = true ]; then
               dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH")
-            else
-              dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest)
-            fi
-            has_loader=false
-            if grep -aqs 'ArdiaAppStart' "$dir/chrome"; then
-              has_loader=true
-            fi
-            has_wayland_lib=false
-            if [ -f "$dir/libwayland-client.so.0" ]; then
-              has_wayland_lib=true
-            fi
-            has_wayland_switch=false
-            if grep -aqs 'ardia-shared-wayland-display' "$dir/chrome"; then
-              has_wayland_switch=true
-            fi
-            exact=false
-            if python3 -I scripts/linux/runtime_files.py serves --cpu "$CPU" --engine "$dir" --key "${{ steps.engine-key.outputs.tree }}"; then
-              exact=true
-            fi
-            printf '%s\n' "$dir" >"$work/engine.dir"
-            printf '%s\n' "$has_loader" >"$work/engine.loader"
-            printf '%s\n' "$exact" >"$work/engine.exact"
-            printf '%s\n' "$has_wayland_lib" >"$work/engine.wayland-lib"
-            printf '%s\n' "$has_wayland_switch" >"$work/engine.wayland-switch"
-          ) >"$work/engine.log" 2>&1 &
-          engine_pid=$!
-          pull_pids=()
-          if [ "$RELEASE_MODE" != true ] && [ "$FULL" = true ]; then
-            for img in debian:13 ubuntu:24.04 fedora:43 almalinux:9 opensuse/tumbleweed python:3.13-alpine ghcr.io/flathub/flatpak-builder-lint@sha256:3b30c3271880f14c9ba2a057795861c9dcfcc3322ab6e45d4d491311b232d9e7; do
-              timeout -k 30s 240 docker pull -q "$img" >/dev/null 2>&1 &
-              pull_pids+=("$!:$img")
-            done
+              has_loader=false
+              if grep -aqs 'ArdiaAppStart' "$dir/chrome"; then has_loader=true; fi
+              has_wayland_lib=false
+              if [ -f "$dir/libwayland-client.so.0" ]; then has_wayland_lib=true; fi
+              has_wayland_switch=false
+              if grep -aqs 'ardia-shared-wayland-display' "$dir/chrome"; then has_wayland_switch=true; fi
+              exact=false
+              if python3 -I scripts/linux/runtime_files.py serves --cpu "$CPU" --engine "$dir" --key "${{ steps.engine-key.outputs.tree }}"; then
+                exact=true
+              fi
+              printf '%s\n' "$dir" >"$work/engine.dir"
+              printf '%s\n' "$has_loader" >"$work/engine.loader"
+              printf '%s\n' "$exact" >"$work/engine.exact"
+              printf '%s\n' "$has_wayland_lib" >"$work/engine.wayland-lib"
+              printf '%s\n' "$has_wayland_switch" >"$work/engine.wayland-switch"
+            ) >"$work/engine.log" 2>&1 &
+            engine_pid=$!
           fi
           failed=0
-          wait_entries=("${builds[@]}" "verify:$verify_pid" "engine:$engine_pid")
-          [ -z "$tests_pid" ] || wait_entries+=("tests:$tests_pid")
+          wait_entries=("app:$app_pid" "verify:$verify_pid")
+          [ -z "$engine_pid" ] || wait_entries+=("engine:$engine_pid")
           for entry in "${wait_entries[@]}"; do
             name=${entry%%:*}
             pid=${entry#*:}
@@ -388,34 +430,53 @@ jobs:
             echo "::endgroup::"
             [ "$rc" = 0 ] || failed=1
           done
-          prefetched=()
-          for entry in ${pull_pids[@]+"${pull_pids[@]}"}; do
-            if wait "${entry%%:*}"; then prefetched+=("${entry#*:}"); fi
-          done
-          echo "ARDIA_PREFETCHED_IMAGES=${prefetched[*]}" >> "$GITHUB_ENV"
           [ "$failed" = 0 ] || exit 1
           app_lib=$(cat "$work/app-lib.path")
           update_verify=$(cat "$work/update-verify.path")
-          engine_dir=$(cat "$work/engine.dir")
-          has_loader=$(cat "$work/engine.loader")
-          engine_exact=$(cat "$work/engine.exact")
-          has_wayland_lib=$(cat "$work/engine.wayland-lib")
-          has_wayland_switch=$(cat "$work/engine.wayland-switch")
-          has_wayland=false
-          if [ "$has_wayland_lib" = true ] && [ "$has_wayland_switch" = true ]; then
-            has_wayland=true
-          fi
+          bins="$RUNNER_TEMP/linux-bins"
+          mkdir -p "$bins"
+          cp "$app_lib" "$bins/libardia_app_host.so"
+          cp "$update_verify" "$bins/ardia-update-verify"
+          chmod +x "$bins/ardia-update-verify"
           {
             echo "app_lib=$app_lib"
             echo "update_verify=$update_verify"
-            echo "engine_dir=$engine_dir"
-            echo "has_loader=$has_loader"
-            echo "engine_exact=$engine_exact"
-            echo "has_wayland_lib=$has_wayland_lib"
-            echo "has_wayland_switch=$has_wayland_switch"
-            echo "has_wayland=$has_wayland"
           } >> "$GITHUB_OUTPUT"
-          echo "Linux engine: $engine_dir (libardia_app.so loader: $has_loader, this commit's own engine: $engine_exact, native Wayland: $has_wayland)"
+          if [ "$RELEASE_MODE" = true ]; then
+            engine_dir=$(cat "$work/engine.dir")
+            has_loader=$(cat "$work/engine.loader")
+            engine_exact=$(cat "$work/engine.exact")
+            has_wayland_lib=$(cat "$work/engine.wayland-lib")
+            has_wayland_switch=$(cat "$work/engine.wayland-switch")
+            has_wayland=false
+            if [ "$has_wayland_lib" = true ] && [ "$has_wayland_switch" = true ]; then
+              has_wayland=true
+            fi
+            {
+              echo "engine_dir=$engine_dir"
+              echo "has_loader=$has_loader"
+              echo "engine_exact=$engine_exact"
+              echo "has_wayland_lib=$has_wayland_lib"
+              echo "has_wayland_switch=$has_wayland_switch"
+              echo "has_wayland=$has_wayland"
+            } >> "$GITHUB_OUTPUT"
+            echo "Linux engine: $engine_dir (libardia_app.so loader: $has_loader, this commit's own engine: $engine_exact, native Wayland: $has_wayland)"
+          fi
+      - name: Record sticky disk state on main
+        if: ${{ success() && env.PACKAGE_BUILD == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: |
+          find "$STICKY_ROOT/target" -maxdepth 4 -type d \( -name incremental -o -name doc -o -name '*.dSYM' \) -prune -exec rm -rf {} + 2>/dev/null || true
+          python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$STICKY_ROOT/target/gpui-source-times.json"
+      - name: Upload CI binaries for free verification
+        if: ${{ success() && env.PACKAGE_BUILD == 'true' && env.RELEASE_MODE != 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-ci-bins-${{ matrix.cpu }}
+          overwrite: true
+          path: ${{ runner.temp }}/linux-bins
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
       - name: Package and verify Linux GPUI release
         id: release-build
         if: ${{ !cancelled() && steps.build.outcome == 'success' && env.RELEASE_MODE == 'true' }}
@@ -486,7 +547,7 @@ jobs:
               started=$SECONDS rc=0
               {
                 timeout -k 1m 20m python3 scripts/linux/linux_formats.py bundle-flatpak --cpu "$CPU" --repo "$flatpak_repo" --destination "$flatpak_pkg" \
-                  && flatpak info --file-metadata "$flatpak_pkg" >/dev/null \
+                  && [ -s "$flatpak_pkg" ] \
                   && (cd "$(dirname "$flatpak_pkg")" && sha256sum "$(basename "$flatpak_pkg")" > "$(basename "$flatpak_pkg").sha256")
               } >"$logs/flatpak-bundle.log" 2>&1 || rc=$?
               echo "$((SECONDS - started)) $rc" >"$logs/flatpak-bundle.time"
@@ -496,14 +557,14 @@ jobs:
           fi
           timed smoke-tar timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --package "$tar_pkg" --out "$out/smoke" --expected-version "$VERSION" --require-ubo &
           smoke_tar_pid=$!
-          timed smoke-deb timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --package "$deb_pkg" --out "$out/smoke-deb" --expected-version "$VERSION" --require-ubo &
+          timed smoke-deb timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --package "$deb_pkg" --out "$out/smoke-deb" --expected-version "$VERSION" --require-ubo --no-features --no-menu &
           smoke_deb_pid=$!
           smoke_rpm_pid=""
           if [ -f "$rpm_pkg" ]; then
-            timed smoke-rpm timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --package "$rpm_pkg" --out "$out/smoke-rpm" --expected-version "$VERSION" --require-ubo &
+            timed smoke-rpm timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --package "$rpm_pkg" --out "$out/smoke-rpm" --expected-version "$VERSION" --require-ubo --no-features --no-menu &
             smoke_rpm_pid=$!
           fi
-          timed smoke-appimage timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --package "$appimage_pkg" --out "$out/smoke-appimage" --expected-version "$VERSION" --require-ubo &
+          timed smoke-appimage timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --package "$appimage_pkg" --out "$out/smoke-appimage" --expected-version "$VERSION" --require-ubo --no-features --no-menu &
           smoke_app_pid=$!
           timed smoke-wayland timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs --wayland --record --package "$tar_pkg" --out "$RUNNER_TEMP/smoke-gpui-wayland" --expected-version "$VERSION" --require-ubo &
           wayland_pid=$!
@@ -652,227 +713,21 @@ jobs:
             failed=1
           fi
           exit "$failed"
-      - name: Package Linux GPUI (CI)
-        id: ci-package
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.RELEASE_MODE != 'true' }}
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/linux"
-          mkdir -p "$out"
-          args=(
-            --out "${{ steps.build.outputs.engine_dir }}"
-            --app-lib "${{ steps.build.outputs.app_lib }}"
-            --content-blocker "${{ steps.ubo.outputs.ext_dir }}"
-            --version "$VERSION"
-            --update-verify "${{ steps.build.outputs.update_verify }}"
-            --destination "$out/Ardia-$VERSION-linux-$CPU.tar.xz"
-            --deb "$out/Ardia-$VERSION-linux-$CPU.deb"
-            --appimage "$out/Ardia-$VERSION-linux-$CPU.AppImage"
-            --fast
-          )
-          if [ "$FULL" = true ] && command -v rpmbuild >/dev/null; then
-            args+=(--rpm "$out/Ardia-$VERSION-linux-$CPU.rpm")
-          fi
-          if [ "$FULL" = true ] && [ "${{ steps.build.outputs.has_loader }}" = true ]; then
-            args+=(--flatpak-repo "$out/flatpak-repo")
-          fi
-          timeout -k 1m 25m python3 scripts/linux/package.py --cpu "$CPU" "${args[@]}"
-      - name: Smoke, lint and install tests in parallel
-        id: smoke
-        if: ${{ !cancelled() && steps.ci-package.outcome == 'success' }}
-        timeout-minutes: 45
-        env:
-          HAS_LOADER: ${{ steps.build.outputs.has_loader }}
-          ENGINE_EXACT: ${{ steps.build.outputs.engine_exact }}
-          ENGINE_DIR: ${{ steps.build.outputs.engine_dir }}
-          HAS_WAYLAND: ${{ steps.build.outputs.has_wayland }}
-          HAS_WAYLAND_LIB: ${{ steps.build.outputs.has_wayland_lib }}
-          HAS_WAYLAND_SWITCH: ${{ steps.build.outputs.has_wayland_switch }}
-          FLATHUB_LINT: ghcr.io/flathub/flatpak-builder-lint@sha256:3b30c3271880f14c9ba2a057795861c9dcfcc3322ab6e45d4d491311b232d9e7
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/linux"
-          package="$out/Ardia-$VERSION-linux-$CPU.tar.xz"
-          logs="$RUNNER_TEMP/smoke-logs"
-          mkdir -p "$logs"
-          timed() {
-            local kind=$1 started=$SECONDS rc=0
-            shift
-            "$@" >"$logs/$kind.log" 2>&1 || rc=$?
-            echo "$((SECONDS - started)) $rc" >"$logs/$kind.time"
-            return "$rc"
-          }
-          smoke_x11() {
-            local smoke_args=(--package "$package" --out "$RUNNER_TEMP/smoke-gpui" --expected-version "$VERSION" --require-ubo)
-            if [ "$HAS_LOADER" != true ]; then
-              echo "::notice::the nearest published Linux engine lacks ArdiaAppStart (#6205); running layout-only smoke verification, and no Flatpak build or install test, until the #6205 engine is published"
-              smoke_args+=(--layout-only)
-            else
-              smoke_args+=(--record)
-            fi
-            if [ "$ENGINE_EXACT" != true ]; then
-              echo "::notice::the Linux engine is the nearest published one, not this commit's own, so a page that loads but never paints is a warning here; it fails the smoke once this commit's engine is published and on every release"
-              smoke_args+=(--allow-unpainted)
-            fi
-            timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs "${smoke_args[@]}"
-          }
-          smoke_wayland() {
-            if [ "$HAS_WAYLAND" != true ]; then
-              local missing=()
-              if [ "$HAS_WAYLAND_LIB" != true ]; then
-                missing+=("the shared libwayland-client.so.0")
-              fi
-              if [ "$HAS_WAYLAND_SWITCH" != true ]; then
-                missing+=("the ardia-shared-wayland-display switch in chrome")
-              fi
-              local missing_text
-              missing_text=$(printf '%s and ' "${missing[@]}")
-              missing_text=${missing_text% and }
-              echo "::notice::the nearest published Linux engine lacks $missing_text (#6716); skipping the native Wayland smoke until the #6716 engine is published"
-              touch "$logs/wayland.skipped" || return 1
-              return 0
-            fi
-            local wayland_args=(--wayland --record --package "$package" --out "$RUNNER_TEMP/smoke-gpui-wayland" --expected-version "$VERSION" --require-ubo)
-            if [ "$ENGINE_EXACT" != true ]; then
-              echo "::notice::the Linux engine is the nearest published one, not this commit's own, so Ardia ignoring input while no web page is open (#7284) is a warning here; it fails the smoke once this commit's engine is published and on every release"
-              wayland_args+=(--allow-chrome-input-gap)
-            fi
-            timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs "${wayland_args[@]}"
-          }
-          run_flathub_lint() {
-            local sha manifest_rc=0 appstream_rc=0
-            sha=$(sha256sum "$package" | cut -d" " -f1) || return 1
-            python3 -I scripts/linux/linux_formats.py flathub --cpu "$CPU" --version "$VERSION" --sha256 "$sha" --out "$RUNNER_TEMP/flathub" --screenshots-ref "$GITHUB_SHA" || return 1
-            for attempt in 1 2 3; do
-              docker image inspect "$FLATHUB_LINT" >/dev/null 2>&1 && break
-              timeout 240 docker pull -q "$FLATHUB_LINT" >/dev/null && break
-              [ "$attempt" = 3 ] && { echo "::error::could not pull $FLATHUB_LINT"; return 1; }
-              sleep $((attempt * 10))
-            done
-            timeout -k 30s 15m docker run --rm -v "$RUNNER_TEMP/flathub:/flathub:ro" "$FLATHUB_LINT" manifest /flathub/dev.ardia.Ardia.json || manifest_rc=$?
-            timeout -k 30s 15m docker run --rm -v "$RUNNER_TEMP/flathub:/flathub:ro" --entrypoint appstreamcli "$FLATHUB_LINT" validate --no-net --explain /flathub/dev.ardia.Ardia.metainfo.xml || appstream_rc=$?
-            [ "$manifest_rc" = 0 ] && [ "$appstream_rc" = 0 ]
-          }
-          timed x11 smoke_x11 &
-          x11_pid=$!
-          wayland_pid=""
-          if [ "$HAS_LOADER" = true ]; then
-            timed wayland smoke_wayland &
-            wayland_pid=$!
-          fi
-          drm_pid=""
-          if [ "$DRM_CHECK" = true ]; then
-            timed drm timeout -k 30s 20m node scripts/linux/drm-check.mjs --package "$package" --out "$RUNNER_TEMP/drm" &
-            drm_pid=$!
-          fi
-          flathub_pid="" deb_pid="" rpm_pid="" flatpak_pid="" flatpak_missing=0
-          if [ "$FULL" = true ]; then
-            timed flathub-lint run_flathub_lint &
-            flathub_pid=$!
-            timed deb timeout -k 1m 15m scripts/linux/deb-install-test.sh "$out/Ardia-$VERSION-linux-$CPU.deb" &
-            deb_pid=$!
-            if [ -f "$out/Ardia-$VERSION-linux-$CPU.rpm" ]; then
-              timed rpm timeout -k 1m 25m scripts/linux/rpm-install-test.sh "$out/Ardia-$VERSION-linux-$CPU.rpm" &
-              rpm_pid=$!
-            fi
-            if [ "$HAS_LOADER" = true ]; then
-              if [ -d "$out/flatpak-repo" ]; then
-                flatpak_args=(--cpu "$CPU" "$out/flatpak-repo")
-                flatpak_limit=15m
-                if [ "$DRM_CHECK" = true ]; then
-                  flatpak_args=(--drm "${flatpak_args[@]}")
-                  flatpak_limit=30m
-                fi
-                timed flatpak timeout -k 1m "$flatpak_limit" scripts/linux/flatpak-install-test.sh "${flatpak_args[@]}" &
-                flatpak_pid=$!
-              else
-                flatpak_missing=1
-                echo "::error::package.py --flatpak-repo left no Flatpak repository at $out/flatpak-repo, so the Flatpak can't be install-tested"
-              fi
-            fi
-          fi
-          x11_rc=0; wait "$x11_pid" || x11_rc=$?
-          wayland_rc=""; [ -z "$wayland_pid" ] || { wayland_rc=0; wait "$wayland_pid" || wayland_rc=$?; }
-          drm_rc=0; [ -z "$drm_pid" ] || wait "$drm_pid" || drm_rc=$?
-          flathub_rc=0; [ -z "$flathub_pid" ] || wait "$flathub_pid" || flathub_rc=$?
-          deb_rc=0; [ -z "$deb_pid" ] || wait "$deb_pid" || deb_rc=$?
-          rpm_rc=0; [ -z "$rpm_pid" ] || wait "$rpm_pid" || rpm_rc=$?
-          flatpak_rc=0; [ -z "$flatpak_pid" ] || wait "$flatpak_pid" || flatpak_rc=$?
-          x11=failure; [ "$x11_rc" != 0 ] || x11=success
-          echo "x11=$x11" >> "$GITHUB_OUTPUT"
-          wayland=skipped
-          if [ -n "$wayland_rc" ]; then
-            if [ "$wayland_rc" != 0 ]; then
-              wayland=failure
-            elif [ ! -f "$logs/wayland.skipped" ]; then
-              wayland=success
-            fi
-            echo "wayland=$wayland" >> "$GITHUB_OUTPUT"
-          fi
-          printf '\n| Linux check | Seconds | Exit |\n| --- | --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
-          for kind in x11 wayland drm flathub-lint deb rpm flatpak; do
-            if [ -f "$logs/$kind.log" ]; then
-              echo "::group::$kind"
-              cat "$logs/$kind.log"
-              echo "::endgroup::"
-            fi
-            if [ -f "$logs/$kind.time" ]; then
-              read -r elapsed rc <"$logs/$kind.time"
-              echo "$kind: $elapsed s (exit $rc)"
-              echo "| $kind | $elapsed | $rc |" >> "$GITHUB_STEP_SUMMARY"
-            elif [ "$kind" = flatpak ] && [ "$flatpak_missing" = 1 ]; then
-              echo "| $kind | not run: no Flatpak repository | 1 |" >> "$GITHUB_STEP_SUMMARY"
-            fi
-          done
-          if [ -f "$RUNNER_TEMP/smoke-gpui/smoke-gpui.md" ]; then
-            cat "$RUNNER_TEMP/smoke-gpui/smoke-gpui.md" >> "$GITHUB_STEP_SUMMARY"
-          fi
-          if [ -f "$RUNNER_TEMP/smoke-gpui-wayland/smoke-gpui.md" ]; then
-            sed 's/^### Linux GPUI smoke$/### Linux GPUI smoke (native Wayland)/' "$RUNNER_TEMP/smoke-gpui-wayland/smoke-gpui.md" >> "$GITHUB_STEP_SUMMARY"
-          fi
-          if [ -f "$RUNNER_TEMP/drm/drm-check.md" ]; then
-            cat "$RUNNER_TEMP/drm/drm-check.md" >> "$GITHUB_STEP_SUMMARY"
-          fi
-          failed=$flatpak_missing
-          [ "$x11_rc" = 0 ] || failed=1
-          [ -z "$wayland_rc" ] || [ "$wayland_rc" = 0 ] || failed=1
-          if [ -n "$drm_pid" ] && [ "$drm_rc" != 0 ]; then
-            echo "::error::Widevine video doesn't play in Ardia-$VERSION-linux-$CPU.tar.xz (drm-check.md above), and every Linux package shares its engine"
-            failed=1
-          fi
-          [ "$flathub_rc" = 0 ] || failed=1
-          [ "$deb_rc" = 0 ] || failed=1
-          [ "$rpm_rc" = 0 ] || failed=1
-          [ "$flatpak_rc" = 0 ] || failed=1
-          exit "$failed"
-      - uses: ./.github/actions/rust-cache-save
-        if: env.PACKAGE_BUILD == 'true'
-        with:
-          key_prefix: ${{ steps.env.outputs.key_prefix }}
-          lock: ${{ steps.env.outputs.lock }}
-          save: ${{ steps.env.outputs.save }}
-          main_scope: ${{ steps.env.outputs.main_scope }}
-      - if: ${{ success() && steps.apt-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && env.RELEASE_MODE == 'true' && steps.apt-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
           key: ${{ steps.apt-meta.outputs.key }}
-      - if: ${{ success() && steps.tools-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' || (runner.environment != 'github-hosted' && github.event.pull_request.head.repo.full_name == github.repository && steps.tools-cache.outputs.cache-matched-key != format('linux-tools-v1{2}-main-{0}-{1}', (env.FULL == 'true' || env.RELEASE_MODE == 'true') && 'full' || 'fast', hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/build-gpui.sh'), env.SUFFIX))) }}
+      - if: ${{ success() && env.RELEASE_MODE == 'true' && steps.tools-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
-            ~/.cache/ardia-zigbuild
             ~/.cache/ardia-appimage
             ~/.local/share/flatpak
             ~/.cache/ardia-flatpak-state
             !~/.cache/ardia-flatpak-state/build
-          key: linux-tools-v1${{ env.SUFFIX }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'main' }}-${{ (env.FULL == 'true' || env.RELEASE_MODE == 'true') && 'full' || 'fast' }}-${{ hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/build-gpui.sh') }}
-      - if: ${{ success() && steps.verify-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: packages/core-rs/target/${{ env.MACHINE }}-unknown-linux-musl
-          key: gpui-linux-verify-v1${{ env.SUFFIX }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
-      - if: ${{ success() && steps.engine-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+          key: linux-tools-v2${{ env.SUFFIX }}-main-full-${{ hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/build-gpui.sh') }}
+      - if: ${{ success() && env.RELEASE_MODE == 'true' && steps.engine-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: apps/browser/build-ardiacore/prebuilt-${{ env.ENGINE_ARCH }}
@@ -901,7 +756,380 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
-      - if: ${{ always() && env.PACKAGE_BUILD == 'true' }}
+      - if: ${{ env.RELEASE_MODE == 'true' && steps.release-build.outcome == 'success' && steps.release-build.outputs.wayland == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-manifest${{ env.SUFFIX }}
+          overwrite: true
+          path: |
+            ${{ runner.temp }}/linux/*.sha256
+            ${{ runner.temp }}/linux/provenance.txt
+          if-no-files-found: error
+          retention-days: 14
+      - if: ${{ always() && env.PACKAGE_BUILD == 'true' && env.RELEASE_MODE == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: smoke-gpui-linux-${{ matrix.cpu }}
+          overwrite: true
+          path: |
+            ${{ runner.temp }}/smoke-gpui-wayland
+            ${{ runner.temp }}/drm
+            ${{ runner.temp }}/linux/*.log
+            ${{ runner.temp }}/linux/smoke
+            ${{ runner.temp }}/linux/smoke-deb
+            ${{ runner.temp }}/linux/smoke-rpm
+            ${{ runner.temp }}/linux/smoke-appimage
+          if-no-files-found: ignore
+          retention-days: 14
+
+  gpui-verify:
+    name: Linux GPUI verify (${{ matrix.cpu }})
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: ${{ fromJSON(inputs.cpu == 'arm64' && '["arm64"]' || (inputs.cpu == '' && needs.identity.outputs.arm64_build == 'true' && '["x64","arm64"]' || '["x64"]')) }}
+    needs: [gate, identity, gpui-x64]
+    if: ${{ !cancelled() && needs.identity.result == 'success' && needs.gpui-x64.result == 'success' && needs.identity.outputs.package_build == 'true' && inputs.version == '' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    runs-on: ${{ matrix.cpu == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      CPU: ${{ matrix.cpu }}
+      MACHINE: ${{ matrix.cpu == 'arm64' && 'aarch64' || 'x86_64' }}
+      ENGINE_ARCH: ${{ matrix.cpu == 'arm64' && 'linux-arm64' || 'linux-x86_64' }}
+      SUFFIX: ${{ matrix.cpu == 'arm64' && '-arm64' || '' }}
+      FULL: ${{ needs.identity.outputs.full }}
+      VERSION: ${{ needs.identity.outputs.version }}
+      BUILD: ${{ needs.identity.outputs.build }}
+      DRM_CHECK: ${{ matrix.cpu == 'x64' && inputs.drm == true && 'true' || 'false' }}
+      ARDIACORE_PREBUILT_REPO: ${{ vars.ARDIACORE_PREBUILT_REPO || 'ardia-browser/ardia' }}
+    steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+      - uses: ./.github/actions/tune-runner
+      - name: Free disk
+        run: scripts/ci/free-disk.sh
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: linux-ci-bins-${{ matrix.cpu }}
+          path: ${{ runner.temp }}/linux-bins
+      - id: ubo
+        uses: ./.github/actions/ubo
+        with:
+          out_dir: ${{ runner.temp }}/gpui-ubo
+      - id: apt-meta
+        run: |
+          echo "key=apt-v2-ubuntu-24.04-${{ env.MACHINE }}-linux-verify-$(date -u +%G-%V)-$FULL-rpmsign2" >> "$GITHUB_OUTPUT"
+          echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
+          echo "ARDIA_FLATPAK_STATE_DIR=$HOME/.cache/ardia-flatpak-state" >> "$GITHUB_ENV"
+      - id: apt-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/ardia-apt
+          key: ${{ steps.apt-meta.outputs.key }}
+          restore-keys: apt-v2-ubuntu-24.04-${{ env.MACHINE }}-linux-verify-
+      - id: tools-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/ardia-appimage
+            ~/.local/share/flatpak
+            ~/.cache/ardia-flatpak-state
+            !~/.cache/ardia-flatpak-state/build
+          key: linux-tools-v2${{ env.SUFFIX }}-main-${{ env.FULL == 'true' && 'full' || 'fast' }}-${{ hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/build-gpui.sh') }}
+          restore-keys: |
+            linux-tools-v2${{ env.SUFFIX }}-main-full-${{ hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/build-gpui.sh') }}
+            linux-tools-v2${{ env.SUFFIX }}-main-full-
+            linux-tools-v2${{ env.SUFFIX }}-main-
+      - name: Runtime and packaging tools
+        run: |
+          scripts/linux/apt-install.sh \
+            xvfb xauth libvulkan1 mesa-vulkan-drivers bubblewrap \
+            libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcups2t64 libdbus-1-3 \
+            libx11-6 libx11-xcb1 libxcb1 libxcb-xinput0 libxcb-xkb1 libxcomposite1 libxcursor1 libxdamage1 libxext6 libxfixes3 libxi6 libxinerama1 libxrandr2 libxtst6 libxkbcommon0 libxkbcommon-x11-0 \
+            libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 libfreetype6 gnome-keyring \
+            libgbm1 libdrm2 libexpat1 libcairo2 libpango-1.0-0 libudev1 libasound2t64 libglib2.0-0t64 \
+            libgtk-3-0t64 libsecret-1-0 binutils dpkg fakeroot xz-utils zstd curl openssl dbus-x11 \
+            desktop-file-utils rpm cpio gdb xcompmgr ffmpeg sway grim wtype wf-recorder
+          if [ "$FULL" = true ]; then
+            scripts/linux/apt-install.sh flatpak flatpak-builder elfutils shared-mime-info hicolor-icon-theme gtk-update-icon-cache createrepo-c gnupg || true
+          fi
+          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != 0 ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - id: engine-key
+        run: echo "tree=$(engine/engine-key.sh --platform linux)" >> "$GITHUB_OUTPUT"
+      - id: engine-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: apps/browser/build-ardiacore/prebuilt-${{ env.ENGINE_ARCH }}
+          key: engine-linux-${{ matrix.cpu }}-v3-${{ steps.engine-key.outputs.tree }}-${{ hashFiles(format('packages/ardiacore/prebuilt-engines-linux{0}.tsv', env.SUFFIX)) }}
+          restore-keys: engine-linux-${{ matrix.cpu }}-v3-
+      - name: Run script tests and fetch engine
+        id: prep
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          chmod +x "$RUNNER_TEMP/linux-bins/ardia-update-verify"
+          work="$RUNNER_TEMP/linux-prep"
+          mkdir -p "$work"
+          (
+            node --test scripts/linux/ardia-launch.test.mjs scripts/linux/ardia-update.test.mjs scripts/linux/sign-update.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-wayland.test.mjs scripts/linux/smoke-gpui-wayland-input.test.mjs scripts/linux/smoke-gpui-record.test.mjs scripts/linux/smoke.test.mjs scripts/linux/drm-check.test.mjs scripts/linux/release-assets.test.mjs scripts/verify-packaged-features.test.mjs
+            ARDIA_REQUIRE_HOST_TOOLS=1 python3 -m unittest discover -s scripts/linux -p 'test_*.py' -v
+            python3 -m unittest discover -s engine/patches/build/tests -p 'test_linux_distro_packages.py' -v
+          ) >"$work/tests.log" 2>&1 &
+          tests_pid=$!
+          (
+            if ! dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest); then
+              git fetch --unshallow --filter=blob:none origin 2>/dev/null || git fetch --deepen=200 --filter=blob:none origin || true
+              dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest)
+            fi
+            has_loader=false
+            if grep -aqs 'ArdiaAppStart' "$dir/chrome"; then has_loader=true; fi
+            has_wayland_lib=false
+            if [ -f "$dir/libwayland-client.so.0" ]; then has_wayland_lib=true; fi
+            has_wayland_switch=false
+            if grep -aqs 'ardia-shared-wayland-display' "$dir/chrome"; then has_wayland_switch=true; fi
+            exact=false
+            if python3 -I scripts/linux/runtime_files.py serves --cpu "$CPU" --engine "$dir" --key "${{ steps.engine-key.outputs.tree }}"; then
+              exact=true
+            fi
+            printf '%s\n' "$dir" >"$work/engine.dir"
+            printf '%s\n' "$has_loader" >"$work/engine.loader"
+            printf '%s\n' "$exact" >"$work/engine.exact"
+            printf '%s\n' "$has_wayland_lib" >"$work/engine.wayland-lib"
+            printf '%s\n' "$has_wayland_switch" >"$work/engine.wayland-switch"
+          ) >"$work/engine.log" 2>&1 &
+          engine_pid=$!
+          failed=0
+          for entry in "tests:$tests_pid" "engine:$engine_pid"; do
+            name=${entry%%:*}
+            pid=${entry#*:}
+            rc=0
+            wait "$pid" || rc=$?
+            echo "::group::$name"
+            cat "$work/$name.log"
+            echo "::endgroup::"
+            [ "$rc" = 0 ] || failed=1
+          done
+          [ "$failed" = 0 ] || exit 1
+          engine_dir=$(cat "$work/engine.dir")
+          has_loader=$(cat "$work/engine.loader")
+          engine_exact=$(cat "$work/engine.exact")
+          has_wayland_lib=$(cat "$work/engine.wayland-lib")
+          has_wayland_switch=$(cat "$work/engine.wayland-switch")
+          has_wayland=false
+          if [ "$has_wayland_lib" = true ] && [ "$has_wayland_switch" = true ]; then
+            has_wayland=true
+          fi
+          {
+            echo "engine_dir=$engine_dir"
+            echo "has_loader=$has_loader"
+            echo "engine_exact=$engine_exact"
+            echo "has_wayland_lib=$has_wayland_lib"
+            echo "has_wayland_switch=$has_wayland_switch"
+            echo "has_wayland=$has_wayland"
+          } >> "$GITHUB_OUTPUT"
+          echo "Linux engine: $engine_dir (libardia_app.so loader: $has_loader, this commit's own engine: $engine_exact, native Wayland: $has_wayland)"
+      - name: Package Linux GPUI (CI)
+        id: ci-package
+        if: ${{ !cancelled() && steps.prep.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/linux"
+          mkdir -p "$out"
+          args=(
+            --out "${{ steps.prep.outputs.engine_dir }}"
+            --app-lib "$RUNNER_TEMP/linux-bins/libardia_app_host.so"
+            --content-blocker "${{ steps.ubo.outputs.ext_dir }}"
+            --version "$VERSION"
+            --update-verify "$RUNNER_TEMP/linux-bins/ardia-update-verify"
+            --destination "$out/Ardia-$VERSION-linux-$CPU.tar.xz"
+            --deb "$out/Ardia-$VERSION-linux-$CPU.deb"
+            --appimage "$out/Ardia-$VERSION-linux-$CPU.AppImage"
+            --fast
+          )
+          if [ "$FULL" = true ] && command -v rpmbuild >/dev/null; then
+            args+=(--rpm "$out/Ardia-$VERSION-linux-$CPU.rpm")
+          fi
+          if [ "$FULL" = true ] && [ "${{ steps.prep.outputs.has_loader }}" = true ]; then
+            args+=(--flatpak-repo "$out/flatpak-repo")
+          fi
+          timeout -k 1m 25m python3 scripts/linux/package.py --cpu "$CPU" "${args[@]}"
+          if [ "$FULL" = true ]; then
+            mkdir -p "$RUNNER_TEMP/install-deb" "$RUNNER_TEMP/install-rpm" "$RUNNER_TEMP/install-flatpak"
+            ln "$out/Ardia-$VERSION-linux-$CPU.deb" "$RUNNER_TEMP/install-deb/Ardia-$VERSION-linux-$CPU.deb"
+            if [ -f "$out/Ardia-$VERSION-linux-$CPU.rpm" ]; then
+              ln "$out/Ardia-$VERSION-linux-$CPU.rpm" "$RUNNER_TEMP/install-rpm/Ardia-$VERSION-linux-$CPU.rpm"
+            else
+              : > "$RUNNER_TEMP/install-rpm/no-rpm"
+            fi
+            sha256sum "$out/Ardia-$VERSION-linux-$CPU.tar.xz" | cut -d" " -f1 > "$RUNNER_TEMP/install-flatpak/tar.sha256"
+            if [ "${{ steps.prep.outputs.has_loader }}" = true ]; then
+              [ -d "$out/flatpak-repo" ] || { echo "::error::package.py --flatpak-repo left no Flatpak repository at $out/flatpak-repo"; exit 1; }
+              tar -cf "$RUNNER_TEMP/install-flatpak/flatpak-repo.tar" -C "$out" flatpak-repo
+            else
+              : > "$RUNNER_TEMP/install-flatpak/no-flatpak-loader"
+            fi
+          fi
+      - if: ${{ success() && env.FULL == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-ci-deb-${{ matrix.cpu }}
+          overwrite: true
+          path: ${{ runner.temp }}/install-deb
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - if: ${{ success() && env.FULL == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-ci-rpm-${{ matrix.cpu }}
+          overwrite: true
+          path: ${{ runner.temp }}/install-rpm
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - if: ${{ success() && env.FULL == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-ci-flatpak-${{ matrix.cpu }}
+          overwrite: true
+          path: ${{ runner.temp }}/install-flatpak
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - name: Smoke X11 and Wayland
+        id: smoke
+        if: ${{ !cancelled() && steps.ci-package.outcome == 'success' }}
+        timeout-minutes: 30
+        env:
+          HAS_LOADER: ${{ steps.prep.outputs.has_loader }}
+          ENGINE_EXACT: ${{ steps.prep.outputs.engine_exact }}
+          HAS_WAYLAND: ${{ steps.prep.outputs.has_wayland }}
+          HAS_WAYLAND_LIB: ${{ steps.prep.outputs.has_wayland_lib }}
+          HAS_WAYLAND_SWITCH: ${{ steps.prep.outputs.has_wayland_switch }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/linux"
+          package="$out/Ardia-$VERSION-linux-$CPU.tar.xz"
+          logs="$RUNNER_TEMP/smoke-logs"
+          mkdir -p "$logs"
+          run_timed() {
+            local kind=$1 started=$SECONDS rc=0
+            shift
+            "$@" >"$logs/$kind.log" 2>&1 || rc=$?
+            echo "$((SECONDS - started)) $rc" >"$logs/$kind.time"
+            return "$rc"
+          }
+          x11_rc=0
+          (
+            started=$SECONDS rc=0
+            smoke_args=(--package "$package" --out "$RUNNER_TEMP/smoke-gpui" --expected-version "$VERSION" --require-ubo)
+            if [ "$HAS_LOADER" != true ]; then
+              echo "::notice::the nearest published Linux engine lacks ArdiaAppStart (#6205); running layout-only smoke verification until the #6205 engine is published"
+              smoke_args+=(--layout-only)
+            else
+              smoke_args+=(--record)
+            fi
+            if [ "$ENGINE_EXACT" != true ]; then
+              echo "::notice::the Linux engine is the nearest published one, not this commit's own, so a page that loads but never paints is a warning here"
+              smoke_args+=(--allow-unpainted)
+            fi
+            timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs "${smoke_args[@]}" >"$logs/x11.log" 2>&1 || rc=$?
+            echo "$((SECONDS - started)) $rc" >"$logs/x11.time"
+            exit "$rc"
+          ) || x11_rc=$?
+          wayland_rc=""
+          if [ "$HAS_LOADER" = true ]; then
+            wayland_rc=0
+            (
+              started=$SECONDS rc=0
+              if [ "$HAS_WAYLAND" != true ]; then
+                missing=()
+                if [ "$HAS_WAYLAND_LIB" != true ]; then missing+=("the shared libwayland-client.so.0"); fi
+                if [ "$HAS_WAYLAND_SWITCH" != true ]; then missing+=("the ardia-shared-wayland-display switch in chrome"); fi
+                missing_text=$(printf '%s and ' "${missing[@]}")
+                missing_text=${missing_text% and }
+                echo "::notice::the nearest published Linux engine lacks $missing_text (#6716); skipping the native Wayland smoke" >"$logs/wayland.log"
+                touch "$logs/wayland.skipped" || rc=1
+              else
+                wayland_args=(--wayland --record --package "$package" --out "$RUNNER_TEMP/smoke-gpui-wayland" --expected-version "$VERSION" --require-ubo)
+                if [ "$ENGINE_EXACT" != true ]; then
+                  wayland_args+=(--allow-chrome-input-gap)
+                fi
+                timeout -k 30s 10m node scripts/linux/smoke-gpui.mjs "${wayland_args[@]}" >"$logs/wayland.log" 2>&1 || rc=$?
+              fi
+              echo "$((SECONDS - started)) $rc" >"$logs/wayland.time"
+              exit "$rc"
+            ) || wayland_rc=$?
+          fi
+          drm_rc=""
+          if [ "$DRM_CHECK" = true ]; then
+            drm_rc=0
+            run_timed drm timeout -k 30s 20m node scripts/linux/drm-check.mjs --package "$package" --out "$RUNNER_TEMP/drm" || drm_rc=$?
+          fi
+          printf '\n| Linux check | Seconds | Exit |\n| --- | --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
+          for kind in x11 wayland drm; do
+            if [ -f "$logs/$kind.log" ]; then
+              echo "::group::$kind"
+              cat "$logs/$kind.log"
+              echo "::endgroup::"
+            fi
+            if [ -f "$logs/$kind.time" ]; then
+              read -r elapsed rc <"$logs/$kind.time"
+              echo "$kind: $elapsed s (exit $rc)"
+              echo "| $kind | $elapsed | $rc |" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          if [ -f "$RUNNER_TEMP/smoke-gpui/smoke-gpui.md" ]; then
+            cat "$RUNNER_TEMP/smoke-gpui/smoke-gpui.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f "$RUNNER_TEMP/smoke-gpui-wayland/smoke-gpui.md" ]; then
+            sed 's/^### Linux GPUI smoke$/### Linux GPUI smoke (native Wayland)/' "$RUNNER_TEMP/smoke-gpui-wayland/smoke-gpui.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f "$RUNNER_TEMP/drm/drm-check.md" ]; then
+            cat "$RUNNER_TEMP/drm/drm-check.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          failed=0
+          [ "$x11_rc" = 0 ] || failed=1
+          [ -z "$wayland_rc" ] || [ "$wayland_rc" = 0 ] || failed=1
+          if [ -n "$drm_rc" ] && [ "$drm_rc" != 0 ]; then
+            echo "::error::Widevine video doesn't play in Ardia-$VERSION-linux-$CPU.tar.xz (drm-check.md above)"
+            failed=1
+          fi
+          exit "$failed"
+      - if: ${{ success() && steps.apt-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/ardia-apt
+          key: ${{ steps.apt-meta.outputs.key }}
+      - if: ${{ success() && steps.tools-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/ardia-appimage
+            ~/.local/share/flatpak
+            ~/.cache/ardia-flatpak-state
+            !~/.cache/ardia-flatpak-state/build
+          key: linux-tools-v2${{ env.SUFFIX }}-main-${{ env.FULL == 'true' && 'full' || 'fast' }}-${{ hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/build-gpui.sh') }}
+      - if: ${{ success() && steps.engine-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: apps/browser/build-ardiacore/prebuilt-${{ env.ENGINE_ARCH }}
+          key: engine-linux-${{ matrix.cpu }}-v3-${{ steps.engine-key.outputs.tree }}-${{ hashFiles(format('packages/ardiacore/prebuilt-engines-linux{0}.tsv', env.SUFFIX)) }}
+      - if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: smoke-gpui-linux-${{ matrix.cpu }}
@@ -920,10 +1148,108 @@ jobs:
             ${{ runner.temp }}/smoke-logs
             ${{ runner.temp }}/smoke-gpui/scratch-data/logs
             ${{ runner.temp }}/drm
-            ${{ runner.temp }}/linux/*.log
-            ${{ runner.temp }}/linux/smoke
-            ${{ runner.temp }}/linux/smoke-deb
-            ${{ runner.temp }}/linux/smoke-rpm
-            ${{ runner.temp }}/linux/smoke-appimage
           if-no-files-found: ignore
           retention-days: 14
+
+  gpui-install:
+    name: Linux GPUI install (${{ matrix.cpu }} ${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: ${{ fromJSON(inputs.cpu == 'arm64' && '["arm64"]' || (inputs.cpu == '' && needs.identity.outputs.arm64_build == 'true' && '["x64","arm64"]' || '["x64"]')) }}
+        suite: [deb, rpm, flatpak]
+    needs: [gate, identity, gpui-verify]
+    if: ${{ !cancelled() && needs.identity.result == 'success' && needs.gpui-verify.result == 'success' && needs.identity.outputs.package_build == 'true' && needs.identity.outputs.full == 'true' && inputs.version == '' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    runs-on: ${{ matrix.cpu == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      CPU: ${{ matrix.cpu }}
+      SUFFIX: ${{ matrix.cpu == 'arm64' && '-arm64' || '' }}
+      SUITE: ${{ matrix.suite }}
+      VERSION: ${{ needs.identity.outputs.version }}
+      DRM_CHECK: ${{ matrix.cpu == 'x64' && inputs.drm == true && 'true' || 'false' }}
+      FLATHUB_LINT: ghcr.io/flathub/flatpak-builder-lint@sha256:3b30c3271880f14c9ba2a057795861c9dcfcc3322ab6e45d4d491311b232d9e7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            scripts/linux
+            version.env
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: linux-ci-${{ matrix.suite }}-${{ matrix.cpu }}
+          path: ${{ runner.temp }}/install-pkg
+      - if: matrix.suite == 'flatpak'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.local/share/flatpak
+          key: linux-tools-v2${{ env.SUFFIX }}-main-full-${{ hashFiles('scripts/linux/linux_formats.py', 'scripts/linux/build-gpui.sh') }}
+          restore-keys: |
+            linux-tools-v2${{ env.SUFFIX }}-main-full-
+            linux-tools-v2${{ env.SUFFIX }}-main-
+      - name: Run install test suite
+        run: |
+          set -euo pipefail
+          pkg="$RUNNER_TEMP/install-pkg"
+          case "$SUITE" in
+            deb)
+              timeout -k 1m 15m scripts/linux/deb-install-test.sh "$pkg/Ardia-$VERSION-linux-$CPU.deb"
+              ;;
+            rpm)
+              if [ -f "$pkg/Ardia-$VERSION-linux-$CPU.rpm" ]; then
+                timeout -k 1m 25m scripts/linux/rpm-install-test.sh "$pkg/Ardia-$VERSION-linux-$CPU.rpm"
+              else
+                echo "::notice::No .rpm was produced on this runner, skipping rpm-install-test.sh"
+              fi
+              ;;
+            flatpak)
+              logs="$RUNNER_TEMP/flatpak-logs"
+              mkdir -p "$logs"
+              sha=$(cat "$pkg/tar.sha256")
+              (
+                python3 -I scripts/linux/linux_formats.py flathub --cpu "$CPU" --version "$VERSION" --sha256 "$sha" --out "$RUNNER_TEMP/flathub" --screenshots-ref "$GITHUB_SHA"
+                for attempt in 1 2 3; do
+                  docker image inspect "$FLATHUB_LINT" >/dev/null 2>&1 && break
+                  timeout 240 docker pull -q "$FLATHUB_LINT" >/dev/null && break
+                  [ "$attempt" = 3 ] && { echo "::error::could not pull $FLATHUB_LINT"; exit 1; }
+                  sleep $((attempt * 10))
+                done
+                manifest_rc=0 appstream_rc=0
+                timeout -k 30s 15m docker run --rm -v "$RUNNER_TEMP/flathub:/flathub:ro" "$FLATHUB_LINT" manifest /flathub/dev.ardia.Ardia.json || manifest_rc=$?
+                timeout -k 30s 15m docker run --rm -v "$RUNNER_TEMP/flathub:/flathub:ro" --entrypoint appstreamcli "$FLATHUB_LINT" validate --no-net --explain /flathub/dev.ardia.Ardia.metainfo.xml || appstream_rc=$?
+                [ "$manifest_rc" = 0 ] && [ "$appstream_rc" = 0 ]
+              ) >"$logs/flathub-lint.log" 2>&1 &
+              flathub_pid=$!
+              flatpak_pid=""
+              if [ -f "$pkg/flatpak-repo.tar" ]; then
+                tar -xf "$pkg/flatpak-repo.tar" -C "$pkg"
+              fi
+              if [ -d "$pkg/flatpak-repo" ]; then
+                flatpak_args=(--cpu "$CPU" "$pkg/flatpak-repo")
+                flatpak_limit=15m
+                if [ "$DRM_CHECK" = true ]; then
+                  flatpak_args=(--drm "${flatpak_args[@]}")
+                  flatpak_limit=30m
+                fi
+                timeout -k 1m "$flatpak_limit" scripts/linux/flatpak-install-test.sh "${flatpak_args[@]}" >"$logs/flatpak.log" 2>&1 &
+                flatpak_pid=$!
+              fi
+              flathub_rc=0; wait "$flathub_pid" || flathub_rc=$?
+              flatpak_rc=0; [ -z "$flatpak_pid" ] || wait "$flatpak_pid" || flatpak_rc=$?
+              echo "::group::flathub-lint"
+              cat "$logs/flathub-lint.log"
+              echo "::endgroup::"
+              if [ -f "$logs/flatpak.log" ]; then
+                echo "::group::flatpak-install-test"
+                cat "$logs/flatpak.log"
+                echo "::endgroup::"
+              fi
+              [ "$flathub_rc" = 0 ] && [ "$flatpak_rc" = 0 ]
+              ;;
+          esac

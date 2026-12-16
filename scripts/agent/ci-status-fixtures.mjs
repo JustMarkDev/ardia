@@ -78,7 +78,7 @@ export function fixture(t) {
     PATH: `${bin}:${process.env.PATH}`,
     AC_CI_CACHE: join(dir, "cache"),
     AC_CI_REPO: "example/repo",
-    AC_CI_POLL: "1",
+    AC_CI_POLL: "0.05",
     AC_CI_IDLE_EXIT: "4",
     AC_CI_SETTLE: "0",
     FAKE_DIR: dir,
@@ -112,7 +112,7 @@ export async function until(check, ms, what) {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     if (check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 20));
   }
   throw new Error(`timed out waiting for ${what}`);
 }

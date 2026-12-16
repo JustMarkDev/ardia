@@ -1,5 +1,5 @@
 name: Save Rust cache
-description: When rust-env decided this run saves, records unchanged source timestamps, prunes transient artifacts, and saves the Cargo cache under a PR-scoped key, a daily main key on GitHub-hosted runners or a per-commit main key on Blacksmith.
+description: When rust-env decided this run saves, records unchanged source timestamps, prunes transient artifacts, and saves the Cargo cache under a PR-scoped key, a daily main key on GitHub-hosted runners or a 6-hour main key on Blacksmith.
 inputs:
   key_prefix:
     required: true

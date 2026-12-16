@@ -55,16 +55,24 @@ jobs:
           --newest-only xcode-cas-release-
           --newest-only xcode-cas-ios-
           --newest-only xcode-cas-phone-release-
+          --newest-only xcode-cas-iphone-native-release-
           --newest-only xcode-cas-mac-
+          --newest-only react-native-artifacts-v1-
+          --newest-only core-rs-xcframework-v1-
           --drop-prefix windows-app-x64-
           --drop-prefix windows-app-arm64-
           --newest-only core-rs-Windows-
+          --newest-only core-rs-Linux-
+          --newest-only core-rs-macOS-
           --drop-prefix gpui-windows-v3-
           --drop-prefix gpui-lint-windows-v1-
           --drop-prefix gpui-win-app-v3-x64-
           --drop-prefix gpui-win-app-v3-arm64-
           --newest-only gpui-win-verify-v1-x64-
           --newest-only gpui-win-verify-v1-arm64-
+          --drop-prefix mobile-core-linux-v1-
+          --drop-prefix mobile-core-android-v1-
+          --drop-prefix mobile-core-gradle-v1-
           --main-only mobile-core-macos-v1-
           --newest-only mobile-core-macos-v1-
           --main-only boringssl-build-v1-
@@ -77,7 +85,10 @@ jobs:
           --newest-only gpui-macos-clippy-v2-
           --main-only gpui-bundle-macos-v2-
           --newest-only gpui-bundle-macos-v2-
+          --newest-only gpui-release-target-arm64-v3-
+          --newest-only gpui-release-target-x86_64-v2-
           --drop-prefix gpui-linux-app-v2-
+          --newest-only rust-toolchain-v1-
           --newest-only linux-tools-v1-main-fast-
           --newest-only linux-tools-v1-main-full-
           --newest-only gpui-linux-verify-v1-
@@ -90,7 +101,9 @@ jobs:
           --main-only gradle-phone-
           --newest-only phonon-android-
           --newest-only gradle-phone-
+          --newest-only gradle-phone-test-
           --newest-only robolectric-android-all-
+          --newest-only root-node-modules-
           --newest-only turbo-
           --newest-only ardia-test-tsx-1-of-6-
           --newest-only ardia-test-tsx-2-of-6-

@@ -1138,9 +1138,9 @@ struct PageMediaDepartureRunTests {
     let held = HeldDeparture([music, video])
     let run = held.run(privacy: ["music": false, "video": false], answerLimit: .milliseconds(200), realTime: true)
     let clock = ContinuousClock()
-    let started = clock.now
     let work = Task { await run.run(orders([music, video])) }
     await held.until { held.pending == 2 }
+    let started = clock.now
     held.answer(1, from: video)
     guard await value(of: work, within: .seconds(20)) != nil else {
       Issue.record("the run didn't end within 20 s of its 200 ms bound")

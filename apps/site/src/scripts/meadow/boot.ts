@@ -20,6 +20,7 @@ function boot(hero: HTMLElement) {
       canvas,
       hero,
       reducedMotion,
+      restWhenUnfocused: true,
       onFirstFrame() {
         clearTimeout(safety);
         onceOnScreen(() => {
