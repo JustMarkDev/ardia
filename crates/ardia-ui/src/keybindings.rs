@@ -1025,6 +1025,12 @@ mod tests {
         };
         for (keys, id) in [
             ("ctrl-j", "downloads"),
+            ("ctrl-h", "showHistory"),
+            ("ctrl-u", "viewSource"),
+            ("ctrl-shift-delete", "clearBrowsingData"),
+            ("ctrl-shift-o", "manageBookmarks"),
+            ("f3", "findNext"),
+            ("shift-f3", "findPrevious"),
             ("f6", "focusCommandBar"),
             ("ctrl-f", "findInPage"),
             ("ctrl-t", "newTab"),
@@ -1529,7 +1535,21 @@ mod tests {
             assert_eq!(command(keys, &browser).as_deref(), Some(id), "{keys}");
         }
         for keys in [
-            "ctrl-c", "ctrl-v", "ctrl-a", "ctrl-f", "ctrl-z", "t", "escape",
+            "ctrl-c",
+            "ctrl-v",
+            "ctrl-a",
+            "ctrl-f",
+            "ctrl-z",
+            "t",
+            "escape",
+            "ctrl-u",
+            "ctrl-h",
+            "ctrl-g",
+            "ctrl-shift-g",
+            "ctrl-shift-o",
+            "ctrl-shift-delete",
+            "f3",
+            "shift-f3",
         ] {
             assert_eq!(command(keys, &browser), None, "{keys} stays with the page");
         }

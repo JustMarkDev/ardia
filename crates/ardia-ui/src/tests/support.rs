@@ -215,6 +215,15 @@ impl Browser {
         self.state().view_tabs(self.window.as_str(), None).len()
     }
 
+    pub fn open_history_by_keyboard(&self, cx: &mut TestAppContext) {
+        let keys = if ardia_state::shortcuts::Platform::current().is_mac() {
+            "cmd-y"
+        } else {
+            "cmd-h"
+        };
+        self.keys(cx, keys);
+    }
+
     pub fn keys(&self, cx: &mut TestAppContext, keys: &str) {
         cx.simulate_keystrokes(self.handle.into(), &chord(keys));
         cx.run_until_parked();

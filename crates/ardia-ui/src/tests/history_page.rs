@@ -36,7 +36,7 @@ fn hover(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) {
 }
 
 fn open_history(browser: &Browser, cx: &mut TestAppContext) {
-    browser.keys(cx, "cmd-y");
+    browser.open_history_by_keyboard(cx);
     browser.redraw(cx);
 }
 
@@ -585,7 +585,7 @@ fn a_new_search_forgets_the_anchor_but_keeps_visible_checked_rows(cx: &mut TestA
     let urls = six_pages(&browser, cx);
     hover(&browser, cx, "history-link-0");
     browser.click(cx, "history-check-0");
-    browser.keys(cx, "cmd-y");
+    browser.open_history_by_keyboard(cx);
     browser.redraw(cx);
     browser.typed(cx, "rust");
     browser.redraw(cx);
@@ -635,7 +635,7 @@ fn escape_in_the_search_field_clears_the_checked_rows(cx: &mut TestAppContext) {
     hover(&browser, cx, "history-link-1");
     browser.click(cx, "history-check-1");
     browser.click_with(cx, "history-check-2", Modifiers::shift());
-    browser.keys(cx, "cmd-y");
+    browser.open_history_by_keyboard(cx);
     browser.redraw(cx);
     browser.keys(cx, "escape");
     assert!(browser.bounds(cx, "history-delete-selection").is_none());
@@ -721,7 +721,7 @@ fn escape_in_the_search_field_closes_the_close_prompt_first(cx: &mut TestAppCont
     hover(&browser, cx, "history-link-1");
     browser.click(cx, "history-check-1");
     browser.click_with(cx, "history-check-2", Modifiers::shift());
-    browser.keys(cx, "cmd-y");
+    browser.open_history_by_keyboard(cx);
     browser.redraw(cx);
     browser
         .handle

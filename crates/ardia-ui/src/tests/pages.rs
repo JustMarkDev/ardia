@@ -24,7 +24,7 @@ fn history_and_bookmarks_render_inside_the_page_slot(cx: &mut TestAppContext) {
             favicon: None,
         },
     );
-    browser.keys(cx, "cmd-y");
+    browser.open_history_by_keyboard(cx);
     let history = browser.active();
     assert_eq!(
         browser.state().tab(history.as_str()).unwrap().url,
@@ -33,7 +33,7 @@ fn history_and_bookmarks_render_inside_the_page_slot(cx: &mut TestAppContext) {
     assert!(browser.bounds(cx, "history-page").is_some());
     assert!(browser.bounds(cx, "web-placeholder").is_none());
     let tabs = browser.tab_count();
-    browser.keys(cx, "cmd-y");
+    browser.open_history_by_keyboard(cx);
     assert_eq!(browser.tab_count(), tabs, "History opens once per window");
     browser.new_tab(cx, "ardia://bookmarks");
     assert!(browser.bounds(cx, "bookmarks-page").is_some());

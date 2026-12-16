@@ -259,7 +259,7 @@ fn shift_space_on_a_focused_button_presses_nothing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn tab_reaches_every_control_in_historys_clear_dialog(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.keys(cx, "cmd-y");
+    browser.open_history_by_keyboard(cx);
     browser.redraw(cx);
     browser.click(cx, "history-clear-data");
     assert!(browser.bounds(cx, "clear-data-dialog").is_some());
@@ -284,7 +284,7 @@ fn tab_reaches_every_control_in_historys_clear_dialog(cx: &mut TestAppContext) {
 #[gpui::test]
 fn escape_closes_historys_clear_dialog_while_it_has_the_keyboard(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    browser.keys(cx, "cmd-y");
+    browser.open_history_by_keyboard(cx);
     browser.redraw(cx);
     let window: AnyWindowHandle = browser.handle.into();
     for tabs in [0, 1] {
