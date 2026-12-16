@@ -17,6 +17,8 @@
 #include "mojo/public/cpp/bindings/pending_associated_receiver.h"
 #include "content/public/browser/frame_tree_node_id.h"
 #include "url/gurl.h"
+#include "url/origin.h"
+#include "ardia/core/ac_display_media_gestures.h"
 #include "ardia/core/mojom/ardiacore.mojom.h"
 
 namespace blink {
@@ -79,6 +81,7 @@ class PageChannel : public content::WebContentsObserver,
   void ReadyToCommitNavigation(content::NavigationHandle* navigation) override;
   void RenderFrameCreated(content::RenderFrameHost* frame) override;
   void RenderFrameDeleted(content::RenderFrameHost* frame) override;
+  void FrameReceivedUserActivation(content::RenderFrameHost* frame) override;
   void DidFinishNavigation(content::NavigationHandle* navigation) override;
   void PrimaryMainFrameRenderProcessGone(
       base::TerminationStatus status) override;
@@ -96,6 +99,11 @@ class PageChannel : public content::WebContentsObserver,
             const std::string& kind,
             const std::string& json);
   void ForgetHeld(const std::string& frame_id);
+  bool MayRequestDisplayMedia(content::RenderFrameHost& frame);
+  void RefuseDisplayMedia(content::RenderFrameHost& frame,
+                          const std::string& json);
+  void NoteGesture(const url::Origin& origin, base::TimeTicks at);
+  bool GestureAllows(const url::Origin& origin, base::TimeTicks now) const;
   void MainDocumentChanged();
   void FrameDocumentChanged(content::RenderFrameHost* frame);
   bool MainDocumentUnchangedSince(base::TimeTicks click);
@@ -122,6 +130,7 @@ class PageChannel : public content::WebContentsObserver,
   base::TimeTicks main_document_at_;
   std::map<content::GlobalRenderFrameHostId, base::TimeTicks> document_at_;
   std::map<int64_t, content::FrameTreeNodeId> commits_pending_;
+  RecentGestures<url::Origin, base::TimeTicks, base::TimeDelta> gestures_;
   base::WeakPtrFactory<PageChannel> weak_factory_{this};
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };

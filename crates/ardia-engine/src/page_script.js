@@ -129,6 +129,10 @@
     const activationProto = activation && Object.getPrototypeOf(activation);
     const activationState = activationProto && Object.getOwnPropertyDescriptor(activationProto, "isActive");
     const isActive = activationState && activationState.get;
+    const stickyState = activationProto && Object.getOwnPropertyDescriptor(activationProto, "hasBeenActive");
+    const hasBeenActive = stickyState && stickyState.get;
+    const neverActivated = () =>
+      !!activation && !!isActive && !apply(isActive, activation, []) && !(hasBeenActive && apply(hasBeenActive, activation, []));
     const policy = document.featurePolicy;
     const allowsFeature = policy && policy.allowsFeature;
     installZoomLevels();
@@ -164,8 +168,8 @@
       }
       if (controller !== undefined) installZoomLevels();
       if (controller !== undefined && !isController(controller)) return badController();
-      if (activation && isActive && !apply(isActive, activation, []))
-        return Promise.reject(new DOMException("getDisplayMedia() requires transient activation (user gesture).", "InvalidStateError"));
+      if (neverActivated())
+        return Promise.reject(new DOMException("getDisplayMedia() requires a user gesture.", "InvalidStateError"));
       if (controller !== undefined && usedControllers.has(controller))
         return Promise.reject(new DOMException("A CaptureController object may only be used with a single getDisplayMedia() invocation.", "InvalidStateError"));
       if (controller !== undefined) usedControllers.add(controller);

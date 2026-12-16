@@ -2613,3 +2613,47 @@ test("the Linux page script keeps password-eye listeners lazy, defers theme chec
   env.document.dispatchEvent(new env.sandbox.Event("focusin", { target: email }));
   assert.ok(emailRectCalls > 0, "loginFieldKind still runs and measures eligible login inputs");
 });
+
+const displayMediaPage = ({ active, everActive }) => {
+  const state = { active, everActive };
+  class UserActivation {
+    get isActive() {
+      return state.active;
+    }
+    get hasBeenActive() {
+      return state.everActive;
+    }
+  }
+  class MediaDevices {
+    getDisplayMedia() {
+      return Promise.reject(new Error("the native picker must not open"));
+    }
+    getUserMedia() {
+      return Promise.resolve({ native: true });
+    }
+  }
+  const mediaDevices = new MediaDevices();
+  const env = loadPageScript({ overrides: { navigator: { userActivation: new UserActivation(), mediaDevices } } });
+  const asks = () => env.messages.filter((m) => m.kind === "displayMedia").map((m) => m.data);
+  return { env, mediaDevices, asks };
+};
+
+test("a page clicked before still reaches Ardia's picker after its click's activation lapsed", async () => {
+  const { env, mediaDevices, asks } = displayMediaPage({ active: false, everActive: true });
+  const share = mediaDevices.getDisplayMedia({ video: true });
+  assert.equal(asks().length, 1, "the request goes to the engine, which checks the gesture in this or a related window");
+  env.receive("displayMedia", JSON.stringify({ id: asks()[0].id, sourceId: null, audio: false }));
+  await assert.rejects(share, (error) => error.name === "NotAllowedError");
+});
+
+test("a page nobody clicked still can't ask for the screen at load", async () => {
+  const { mediaDevices, asks } = displayMediaPage({ active: false, everActive: false });
+  await assert.rejects(mediaDevices.getDisplayMedia({ video: true }), (error) => error.name === "InvalidStateError");
+  assert.equal(asks().length, 0);
+});
+
+test("a click's live activation still asks for the screen", () => {
+  const { mediaDevices, asks } = displayMediaPage({ active: true, everActive: true });
+  mediaDevices.getDisplayMedia({ video: true });
+  assert.equal(asks().length, 1);
+});

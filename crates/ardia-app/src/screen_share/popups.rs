@@ -129,6 +129,18 @@ impl AppCoordinator {
         (chromium && same_profile).then(|| active.id.clone())
     }
 
+    pub(super) fn opened_a_share_popup(&self, tab: &TabId) -> bool {
+        let Some(page) = self.engine_tab(tab) else {
+            return false;
+        };
+        self.bridge
+            .lock()
+            .share
+            .popups
+            .values()
+            .any(|origin| origin.opener == Some(page))
+    }
+
     pub(super) fn popup_page_message(&self, popup: EngineTabId, message: &PageMessage) {
         match self.popup_target(popup) {
             Some(target) => self.share_page_message(&target, Some(popup), message),

@@ -112,6 +112,7 @@ source_set("core") {
     "ac_page_script.h",
     "ac_page_script_report.h",
     "ac_discard_veto.h",
+    "ac_display_media_gestures.h",
     "ac_discard_veto.mm",
     "ac_engine_counts.h",
     "ac_engine_counts.mm",
