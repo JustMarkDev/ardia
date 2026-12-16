@@ -517,23 +517,49 @@ fn ui_font_set(base: &gpui::Font) -> (Vec<gpui::Font>, Vec<gpui::Font>) {
         features: features.clone(),
         ..base.clone()
     };
-    let first = [W::NORMAL, W::MEDIUM, W::SEMIBOLD].map(|weight| with(weight, &base.features));
+    let first = [W::EXTRA_LIGHT, W::LIGHT, W::NORMAL, W::MEDIUM, W::SEMIBOLD]
+        .map(|weight| with(weight, &base.features));
     let mut later = vec![with(W::BOLD, &base.features)];
     later.extend([W::NORMAL, W::MEDIUM, W::SEMIBOLD, W::BOLD].map(|weight| with(weight, &tabular)));
     (first.to_vec(), later)
 }
 
 fn prewarm_ui_fonts(cx: &App, coordinator: &AppCoordinator) {
-    let (first, later) = ui_font_set(&gpui::font(ardia_ui::look::ui_font()));
+    let base = gpui::font(ardia_ui::look::ui_font());
+    let (mut first, later) = ui_font_set(&base);
+    first.push(gpui::font(ardia_ui::look::mono_font()));
+    let wordmark = gpui::Font {
+        weight: gpui::FontWeight::EXTRA_LIGHT,
+        ..base.clone()
+    };
+    let tagline = gpui::Font {
+        weight: gpui::FontWeight::LIGHT,
+        ..base.clone()
+    };
+    let button = gpui::Font {
+        weight: gpui::FontWeight::MEDIUM,
+        ..base
+    };
     let text = cx.text_system().clone();
     let executor = cx.background_executor().clone();
-    let warm = move |fonts: Vec<gpui::Font>| {
+    let warm = {
         let text = text.clone();
-        executor
-            .spawn(async move { text.prewarm_fonts(&fonts) })
-            .detach();
+        let executor = executor.clone();
+        move |fonts: Vec<gpui::Font>| {
+            let text = text.clone();
+            executor
+                .spawn(async move { text.prewarm_fonts(&fonts) })
+                .detach();
+        }
     };
     warm(first);
+    executor
+        .spawn(async move {
+            let _ = text.layout_width(text.resolve_font(&wordmark), gpui::px(64.), 'A');
+            let _ = text.layout_width(text.resolve_font(&tagline), gpui::px(17.), 'Y');
+            let _ = text.layout_width(text.resolve_font(&button), gpui::px(13.), 'S');
+        })
+        .detach();
     coordinator.after_first_windows(move |_| warm(later));
 }
 

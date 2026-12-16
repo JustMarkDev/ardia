@@ -42,6 +42,7 @@ use crate::look::{Look, ui_font};
 use crate::ntp::mark_image;
 use crate::primitives::a11y::Accessible;
 use crate::primitives::theme_bridge::traffic_light_origin;
+use crate::primitives::tokens::{space, spacing};
 use crate::scale::px;
 use crate::store_link::StoreLink;
 use crate::window::backdrop::BackdropDriver;
@@ -1111,8 +1112,9 @@ impl OnboardingWindowView {
             }
         };
         let scale = 1.0 + intro::EXIT_SCALE_RISE * exit;
-        let icon_side =
-            intro::ICON * (intro::ICON_FROM + (1.0 - intro::ICON_FROM) * icon_t) * scale;
+        let icon_side = intro::ICON * (intro::ICON_FROM + (1.0 - intro::ICON_FROM) * icon_t);
+        let wordmark_size = px(crate::primitives::tokens::type_size::wordmark());
+        let tagline_size = px(crate::primitives::tokens::type_size::large());
         if !self.intro_music_started {
             self.intro_music_started = true;
             self.intro_muted = self.host.intro_music_muted();
@@ -1172,44 +1174,52 @@ impl OnboardingWindowView {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(16. * scale))
             .child(
                 div()
-                    .size(px(intro::ICON * scale))
                     .flex()
+                    .flex_col()
                     .items_center()
                     .justify_center()
-                    .opacity((icon_t / 0.4).min(1.0))
-                    .child(img(mark_image()).size(px(icon_side))),
-            )
-            .child(
-                div()
-                    .id("onboarding-wordmark")
-                    .a11y(crate::primitives::a11y::Role::Group, intro::WORDMARK)
-                    .flex()
-                    .flex_row()
-                    .children(intro::WORDMARK.chars().enumerate().map(|(i, ch)| {
-                        let t = fade(
-                            intro::LETTERS_AT + i as f32 * intro::LETTER_STEP,
-                            intro::LETTER,
-                        );
+                    .gap(px(spacing(space::XL)))
+                    .scale(scale)
+                    .child(
                         div()
-                            .mt(px(intro::LETTER_RISE * (1.0 - t)))
-                            .opacity(t)
-                            .text_size(px(crate::primitives::tokens::type_size::wordmark() * scale))
-                            .font_weight(FontWeight::EXTRA_LIGHT)
-                            .text_color(ink.title)
-                            .child(SharedString::from(ch.to_string()))
-                    })),
-            )
-            .child(
-                div()
-                    .mt(px(intro::TAGLINE_RISE * (1.0 - tagline_t)))
-                    .opacity(tagline_t)
-                    .text_size(px(crate::primitives::tokens::type_size::large() * scale))
-                    .font_weight(FontWeight::LIGHT)
-                    .text_color(ink.subtitle)
-                    .child(intro::TAGLINE),
+                            .size(px(intro::ICON))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .opacity((icon_t / 0.4).min(1.0))
+                            .child(img(mark_image()).size(px(icon_side))),
+                    )
+                    .child(
+                        div()
+                            .id("onboarding-wordmark")
+                            .a11y(crate::primitives::a11y::Role::Group, intro::WORDMARK)
+                            .flex()
+                            .flex_row()
+                            .children(intro::WORDMARK.chars().enumerate().map(|(i, ch)| {
+                                let t = fade(
+                                    intro::LETTERS_AT + i as f32 * intro::LETTER_STEP,
+                                    intro::LETTER,
+                                );
+                                div()
+                                    .mt(px(intro::LETTER_RISE * (1.0 - t)))
+                                    .opacity(t)
+                                    .text_size(wordmark_size)
+                                    .font_weight(FontWeight::EXTRA_LIGHT)
+                                    .text_color(ink.title)
+                                    .child(SharedString::from(ch.to_string()))
+                            })),
+                    )
+                    .child(
+                        div()
+                            .mt(px(intro::TAGLINE_RISE * (1.0 - tagline_t)))
+                            .opacity(tagline_t)
+                            .text_size(tagline_size)
+                            .font_weight(FontWeight::LIGHT)
+                            .text_color(ink.subtitle)
+                            .child(intro::TAGLINE),
+                    ),
             )
             .child(
                 div()
