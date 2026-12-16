@@ -216,6 +216,14 @@ public func ardiaPopoverDownloadsSize(
   height?.pointee = Double(size.height)
 }
 
+@_cdecl("ardia_popover_downloads_open_work")
+public func ardiaPopoverDownloadsOpenWork(
+  _ iconsReadOnMain: UnsafeMutablePointer<Int>?, _ rowsBuilt: UnsafeMutablePointer<Int>?
+) {
+  iconsReadOnMain?.pointee = FileIcons.shared.readOnMain
+  rowsBuilt?.pointee = DownloadsPanel.rowsBuiltBeforeShowing
+}
+
 @_cdecl("ardia_popover_close")
 public func ardiaPopoverClose() {
   onMain { PopoverHost.shared.finish() }
