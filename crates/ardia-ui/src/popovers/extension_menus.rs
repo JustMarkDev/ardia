@@ -117,7 +117,8 @@ pub fn extension_entries(c: &Chrome, extension: &str) -> Vec<MenuEntry> {
                 .entry(),
         );
     }
-    if item.side_panel && item.enabled {
+    let shows_side_panels = c.window.kind != ardia_state::windows::WindowKind::LittleArdia;
+    if item.side_panel && item.enabled && shows_side_panels {
         let open = c
             .host
             .side_panel(&c.window.id)
