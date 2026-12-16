@@ -2530,20 +2530,23 @@ JavaScript is shared; it turns on wherever the native module is registered.
   downloading, Gemini Nano needing an update or space); a phone Google or Apple doesn't offer the model on gets the
   prompt alone. When the phone's model fails on one search, or ChatGPT is connected and fails with no model to fall
   back to, the page shows the reason with Try Again. The sources sit in a row above the answer. On Android the
-  on-device writer is Gemini Nano through ML Kit's Prompt API (`com.google.mlkit:genai-prompt:1.0.0-beta4`, pinned:
-  beta4 ships Kotlin 2.3 metadata, which React Native 0.88's Kotlin 2.2 still reads; beta5 ships 2.4, which it
-  doesn't). Google opens the Prompt API to apps only on the phones it lists (Pixel 9 and newer, Galaxy S25 and newer,
-  the Z Fold7 and Flip7, and a few other flagships), so a phone can have AICore installed and still answer
-  `UNAVAILABLE` (a Galaxy S24, a POCO). `OnDeviceWriter.Availability` keeps the reason apart instead of calling every
+  on-device writer is Gemini Nano through ML Kit's Prompt API (`com.google.mlkit:genai-prompt:1.0.0`, the stable
+  release, in both the Expo and the native app: 1.0.0 and its `genai-common` and `genai-schema` ship Kotlin 2.0
+  metadata, which React Native 0.88's Kotlin 2.2 reads; beta5 shipped 2.4, which it doesn't). Google opens the
+  Prompt API to apps only on the phones it lists (Pixel 9 and newer, Galaxy S25 and newer, the Z Fold7 and Flip7,
+  OnePlus 13, 13s, 15 and 15R, and a few other flagships), so a phone can have AICore installed and
+  still answer `UNAVAILABLE` (a Galaxy S24, a POCO). `OnDeviceWriter.Availability` keeps the reason apart instead of calling every
   miss "can't run": `NotOffered` (the status is `UNAVAILABLE`, or AICore throws `NOT_AVAILABLE`), `Downloading`
   (it starts the download in the background), `NeedsUpdate` (`AICORE_INCOMPATIBLE`,
-  `NEEDS_SYSTEM_UPDATE`), `NeedsSpace`, `Busy` (`BUSY`, the per-app quota, `BACKGROUND_USE_BLOCKED`), `Failed`,
-  `DownloadFailed` (AICore's download stopped; the next check reports it once and starts it again) and `WriteFailed`
+  `NEEDS_SYSTEM_UPDATE`), `SettingUp` (1.0.0's `FEATURE_NOT_FOUND`, 606, which AICore throws while it is still
+  fetching its configuration, for minutes to hours and also on unlocked bootloaders; restarting the phone can speed
+  it up, and it counts as `errors`), `NeedsSpace`, `Busy` (`BUSY`, the per-app quota, `BACKGROUND_USE_BLOCKED`),
+  `Failed`, `DownloadFailed` (AICore's download stopped; the next check reports it once and starts it again) and `WriteFailed`
   (the status said available but both writing attempts failed; an AICore error code there keeps its own reason, so a
   quota refusal reads "busy").
-  A busy or failed status check is asked once more after 400 ms, and a client that couldn't be made is made again on
+  A setting-up, busy or failed status check is asked once more after 400 ms, and a client that couldn't be made is made again on
   the next use instead of being remembered as missing. `NotOffered` shows the ChatGPT prompt with no reason line,
-  `Downloading` says "Gemini Nano is still downloading to this phone. Browse again when it's ready." above it, `Busy`, `Failed` and `WriteFailed` read as a failed search with Try Again, and the rest name the reason
+  `Downloading` says "Gemini Nano is still downloading to this phone. Browse again when it's ready." above it, `SettingUp`, `Busy`, `Failed` and `WriteFailed` read as a failed search with Try Again, and the rest name the reason
   above the prompt (`OnDeviceWriterAvailabilityTest`).
   `OnDeviceWriter` follows the model download for the whole process: a `DOWNLOADABLE` status collects `download()`,
   and a `DOWNLOADING` status (AICore already fetching it) is polled every 5 s for up to 30 minutes. The page doesn't

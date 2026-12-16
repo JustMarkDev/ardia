@@ -6,8 +6,8 @@ import struct
 import sys
 import unittest
 
-HELP = """Tests check-release-apk's manifest rules and ELF alignment check on aapt2 dumps and bytes built here, with no
-SDK and no APK: python3 -I apps/android/scripts/check-release-apk.test.py"""
+HELP = """Tests check-release-apk's manifest rules, component registrar check and ELF alignment check on aapt2 and
+dexdump output and bytes built here, with no SDK and no APK: python3 -I apps/android/scripts/check-release-apk.test.py"""
 
 loader = importlib.machinery.SourceFileLoader("check_release_apk", str(pathlib.Path(__file__).resolve().parent / "check-release-apk"))
 spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -149,6 +149,46 @@ class ManifestRules(unittest.TestCase):
     def test_a_dump_without_a_manifest_is_refused(self):
         with self.assertRaises(ValueError):
             checker.parse_xmltree("N: android=x (line=1)\n")
+
+
+ML_KIT = "com.google.mlkit.common.internal.CommonComponentRegistrar"
+SYNC = "com.ardia.android.sync.SyncComponentRegistrar"
+
+
+def registrar(name, value="com.google.firebase.components.ComponentRegistrar"):
+    return ["          E: service (line=1)", attribute(12, "name", "com.google.mlkit.common.internal.MlKitComponentDiscoveryService"), "            E: meta-data (line=1)", attribute(14, "name", "com.google.firebase.components:" + name), attribute(14, "value", value, "0x01010024")]
+
+
+def dex_class(name, *constructors):
+    descriptor = "L" + name.replace(".", "/") + ";"
+    lines = ["Class #0            -", f"  Class descriptor  : '{descriptor}'", "  Direct methods    -"]
+    for index, signature in enumerate(constructors):
+        lines += [f"    #{index}              : (in {descriptor})", "      name          : '<init>'", f"      type          : '{signature}'"]
+    lines += ["  Virtual methods   -", f"    #0              : (in {descriptor})", "      name          : 'getComponents'", "      type          : '()V'"]
+    return "\n".join(lines)
+
+
+def registrar_failures(components, dexdump):
+    manifest = checker.parse_xmltree(dump(components=NATIVE + components))
+    results = checker.registrar_checks(manifest, checker.classes_with_no_argument_constructor(dexdump))
+    return {label: actual for label, actual, _, passed in results if not passed}
+
+
+class ComponentRegistrars(unittest.TestCase):
+    def test_kept_registrars_pass(self):
+        self.assertEqual(registrar_failures([registrar(ML_KIT), registrar(SYNC)], "\n".join([dex_class(ML_KIT, "()V"), dex_class(SYNC, "(Landroid/content/Context;)V", "()V")])), {})
+
+    def test_a_registrar_r8_left_without_its_constructor_fails(self):
+        self.assertEqual(registrar_failures([registrar(ML_KIT)], dex_class(ML_KIT, "(Landroid/content/Context;)V")), {"component registrars without a no-argument constructor": ML_KIT})
+        self.assertEqual(registrar_failures([registrar(ML_KIT)], dex_class(ML_KIT)), {"component registrars without a no-argument constructor": ML_KIT})
+        self.assertEqual(registrar_failures([registrar(ML_KIT), registrar(SYNC)], dex_class(ML_KIT, "()V")), {"component registrars without a no-argument constructor": SYNC})
+
+    def test_an_unrelated_method_does_not_count_as_the_constructor(self):
+        self.assertEqual(registrar_failures([registrar(ML_KIT)], dex_class(ML_KIT, "(I)V")), {"component registrars without a no-argument constructor": ML_KIT})
+
+    def test_a_manifest_without_ml_kits_registrar_fails(self):
+        self.assertEqual(registrar_failures([], ""), {"ML Kit's component registrar named in the manifest": "no"})
+        self.assertEqual(registrar_failures([registrar(ML_KIT, value="something.Else")], ""), {"ML Kit's component registrar named in the manifest": "no"})
 
 
 def elf(align):

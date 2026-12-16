@@ -23,13 +23,14 @@ internal object OnDeviceWriter {
         DownloadFailed("download_failed", "Gemini Nano’s download stopped before it finished, so it’s starting again"),
         NotOffered("not_offered", "Google lets apps use Gemini Nano only on newer phones, such as the Pixel 9 and Galaxy S25"),
         NeedsUpdate("needs_update", "Gemini Nano needs a Google AICore or system update first"),
+        SettingUp("errors", "Gemini Nano is still getting its configuration"),
         NeedsSpace("errors", "Gemini Nano needs more free storage to download"),
         Busy("errors", "Gemini Nano is busy right now"),
         Failed("errors", "Gemini Nano didn’t start"),
         WriteFailed("write_failed", "Gemini Nano couldn’t answer this one"),
         ;
 
-        val isMomentary: Boolean get() = this == Busy || this == Failed || this == WriteFailed
+        val isMomentary: Boolean get() = this == SettingUp || this == Busy || this == Failed || this == WriteFailed
 
         companion object {
             fun of(status: Int): Availability = when (status) {
@@ -41,6 +42,7 @@ internal object OnDeviceWriter {
             fun of(error: Throwable?): Availability = when ((error as? GenAiException)?.errorCode) {
                 GenAiException.ErrorCode.NOT_AVAILABLE -> NotOffered
                 GenAiException.ErrorCode.AICORE_INCOMPATIBLE, GenAiException.ErrorCode.NEEDS_SYSTEM_UPDATE -> NeedsUpdate
+                GenAiException.ErrorCode.FEATURE_NOT_FOUND -> SettingUp
                 GenAiException.ErrorCode.NOT_ENOUGH_DISK_SPACE -> NeedsSpace
                 GenAiException.ErrorCode.BUSY, GenAiException.ErrorCode.PER_APP_BATTERY_USE_QUOTA_EXCEEDED, GenAiException.ErrorCode.BACKGROUND_USE_BLOCKED -> Busy
                 else -> Failed
@@ -78,7 +80,7 @@ internal object OnDeviceWriter {
     suspend fun availability(): Availability {
         val model = model() ?: return Availability.Failed
         val first = status(model)
-        if (first != Availability.Busy && first != Availability.Failed) return first
+        if (!first.isMomentary) return first
         delay(STATUS_RETRY_DELAY_MS)
         return status(model)
     }

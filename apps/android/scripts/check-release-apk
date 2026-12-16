@@ -6,6 +6,7 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
 import zipfile
 
 HELP = """Checks a signed release APK of the native Android app (apps/android) before it leaves CI, prints every check,
@@ -25,15 +26,21 @@ update and keeps their data:
 - exactly --abis as native code, the Rust core and Talk to Me's engine for each, every native library 16 KB aligned
   in its ELF LOAD segments and in the zip;
 - the commit and release version stamped in its resources;
+- ML Kit's component registrar named in the manifest, and every component registrar the manifest names still
+  defined with the no-argument constructor ML Kit and Firebase build it from by reflection, or Gemini Nano never
+  starts (R8 dropped it from every Expo release through 1.0.3-nightly.1);
 - REQUEST_INSTALL_PACKAGES, which an in-app updater needs, or phones stay on this version. --updater optional
   reports it without failing, for a dry run.
-Uses ANDROID_HOME's newest build-tools, android-version.ts and phonon-check.py."""
+Uses ANDROID_HOME's newest build-tools (apksigner, aapt2, zipalign, dexdump), android-version.ts and phonon-check.py."""
 
 PACKAGE = "com.ardia.browser.android"
 PUBLISHED_MIN_SDK = "29"
 LABEL = "Ardia"
 PUBLISHED_LAUNCHER = "com.ardia.browser.android.MainActivity"
 CORE_LIBRARY = "libardia_mobile.so"
+REGISTRAR_INTERFACE = "com.google.firebase.components.ComponentRegistrar"
+REGISTRAR_PREFIX = "com.google.firebase.components:"
+ML_KIT_REGISTRAR = "com.google.mlkit.common.internal.CommonComponentRegistrar"
 ATTRIBUTE = re.compile(r"^(?:\S*?:)?([A-Za-z_]+)(?:\(0x[0-9a-fA-F]+\))?=(.*)$")
 QUOTED = re.compile(r'^"((?:[^"\\]|\\.)*)"')
 
@@ -151,6 +158,41 @@ def manifest_checks(manifest, expected):
     return results, "android.permission.REQUEST_INSTALL_PACKAGES" in permissions
 
 
+def component_registrars(manifest):
+    names = (element.get("name") or "" for element in manifest.walk() if element.tag == "meta-data" and element.get("value") == REGISTRAR_INTERFACE)
+    return sorted(name[len(REGISTRAR_PREFIX):] for name in names if name.startswith(REGISTRAR_PREFIX))
+
+
+def classes_with_no_argument_constructor(dump_text):
+    kept = set()
+    for section in re.split(r"(?m)^Class #\d+", dump_text):
+        descriptor = re.search(r"Class descriptor\s*:\s*'L([^;]+);'", section)
+        if descriptor and re.search(r"name\s*:\s*'<init>'\s*\n\s*type\s*:\s*'\(\)V'", section):
+            kept.add(descriptor.group(1).replace("/", "."))
+    return kept
+
+
+def registrar_checks(manifest, kept):
+    registrars = component_registrars(manifest)
+    lost = [name for name in registrars if name not in kept]
+    return [
+        ("ML Kit's component registrar named in the manifest", "yes" if ML_KIT_REGISTRAR in registrars else "no", "yes", ML_KIT_REGISTRAR in registrars),
+        ("component registrars without a no-argument constructor", ", ".join(lost) or "none", "none", not lost),
+    ]
+
+
+def dex_constructors(apk, dexdump):
+    kept = set()
+    with zipfile.ZipFile(apk) as archive, tempfile.TemporaryDirectory() as folder:
+        for entry in archive.namelist():
+            if re.fullmatch(r"classes\d*\.dex", entry):
+                target = pathlib.Path(folder) / entry
+                target.write_bytes(archive.read(entry))
+                dumped = subprocess.run([str(dexdump), str(target)], check=False, capture_output=True)
+                kept |= classes_with_no_argument_constructor(dumped.stdout.decode("utf-8", "replace"))
+    return kept
+
+
 def elf_alignment_problems(name, data):
     if data[:4] != b"\x7fELF" or data[4] != 2:
         return [f"{name} (not a 64-bit ELF)"]
@@ -231,8 +273,10 @@ def main():
     if dumped.returncode != 0:
         print(f"FAILED: aapt2 couldn't read the manifest: {dumped.stderr.strip()}")
         return 1
-    checks, has_updater = manifest_checks(parse_xmltree(dumped.stdout), expected)
+    manifest = parse_xmltree(dumped.stdout)
+    checks, has_updater = manifest_checks(manifest, expected)
     results += checks
+    results += registrar_checks(manifest, dex_constructors(options.apk, tools / "dexdump"))
     results += native_checks(options.apk, abis)
 
     engine = run([sys.executable, "-I", str(root / "scripts/phonon/phonon-check.py"), "apk", options.apk, "--abis", options.abis])

@@ -4,6 +4,7 @@ import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.common.GenAiException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OnDeviceWriterAvailabilityTest {
@@ -21,6 +22,7 @@ class OnDeviceWriterAvailabilityTest {
     fun anAICoreErrorIsNeverReportedAsAPhoneThatCantRunTheModel() {
         assertEquals(OnDeviceWriter.Availability.NeedsUpdate, failure(GenAiException.ErrorCode.AICORE_INCOMPATIBLE))
         assertEquals(OnDeviceWriter.Availability.NeedsUpdate, failure(GenAiException.ErrorCode.NEEDS_SYSTEM_UPDATE))
+        assertEquals(OnDeviceWriter.Availability.SettingUp, failure(GenAiException.ErrorCode.FEATURE_NOT_FOUND))
         assertEquals(OnDeviceWriter.Availability.NeedsSpace, failure(GenAiException.ErrorCode.NOT_ENOUGH_DISK_SPACE))
         assertEquals(OnDeviceWriter.Availability.Busy, failure(GenAiException.ErrorCode.BUSY))
         assertEquals(OnDeviceWriter.Availability.Busy, failure(GenAiException.ErrorCode.PER_APP_BATTERY_USE_QUOTA_EXCEEDED))
@@ -41,6 +43,18 @@ class OnDeviceWriterAvailabilityTest {
         assertEquals(OnDeviceWriter.Availability.DownloadFailed, OnDeviceWriter.Availability.ofDownload(GenAiException(IllegalStateException("AICore"), GenAiException.ErrorCode.UNKNOWN)))
         assertEquals("write_failed", OnDeviceWriter.Availability.WriteFailed.telemetry)
         assertEquals("download_failed", OnDeviceWriter.Availability.DownloadFailed.telemetry)
+    }
+
+    @Test
+    fun aPhoneStillFetchingAICoresConfigurationIsAskedAgainInsteadOfSentToChatGPT() {
+        val settingUp = failure(606)
+        assertEquals(OnDeviceWriter.Availability.SettingUp, settingUp)
+        assertTrue(settingUp.isMomentary)
+        assertFalse(OnDeviceWriter.Availability.NeedsUpdate.isMomentary)
+        assertEquals("errors", settingUp.telemetry)
+        val reason = settingUp.reason.orEmpty()
+        assertTrue(reason.contains("configuration"))
+        assertFalse(reason.contains("update"))
     }
 
     @Test
