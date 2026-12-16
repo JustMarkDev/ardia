@@ -14,6 +14,8 @@ test("a wait on the PR checked out here waits for this checkout's HEAD, never th
   git("commit", "-q", "--allow-empty", "-m", "pushed");
   const pushed = git("rev-parse", "HEAD");
   setPrs(pr(7, { state: "SUCCESS", checks: [["build", "COMPLETED", "SUCCESS"]] }));
+  const cached = run(["7"], {}, checkout);
+  assert.equal(cached.status, 0, cached.stderr);
   const early = run(["--wait", "7", "--until", "green", "--deadline", "0.5"], {}, checkout);
   assert.equal(early.status, 124, "the old head's green result is not an answer");
   assert.match(early.stderr, /not the head waited for/);
@@ -43,6 +45,8 @@ test("a fork PR with the same branch name, or a checkout tracking a local branch
   git("config", "branch.work.remote", ".");
   git("config", "branch.work.merge", "refs/heads/feature/topic");
   setPrs(pr(8, { state: "SUCCESS", branch: "feature/topic", checks: [["build", "COMPLETED", "SUCCESS"]] }));
+  const cached = run(["8"], {}, checkout);
+  assert.equal(cached.status, 0, cached.stderr);
   const tracked = run(["--wait", "8", "--until", "green", "--deadline", "0.5"], {}, checkout);
   assert.equal(tracked.status, 124, "a checkout tracking the PR's branch waits for its own HEAD");
   assert.match(tracked.stderr, /not the head waited for/);
