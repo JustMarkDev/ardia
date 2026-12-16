@@ -207,18 +207,6 @@ impl Tx<'_> {
         self.out.changes.note(Topics::SETTINGS, false);
     }
 
-    pub(super) fn is_last_main_window(&self, window: &WindowId) -> bool {
-        self.s
-            .windows
-            .get(window)
-            .is_some_and(|w| w.kind == WindowKind::Main)
-            && self
-                .s
-                .windows
-                .values()
-                .all(|o| o.id == *window || o.kind != WindowKind::Main)
-    }
-
     pub(super) fn closed_window_entry(
         &self,
         w: &BrowserWindow,
@@ -451,21 +439,6 @@ impl Tx<'_> {
             self.hand_over_pins(heir);
         }
         handed_over
-    }
-
-    fn remember_last_window_placement(&mut self, w: &BrowserWindow) {
-        let Some(frame) = w.frame.filter(Frame::is_valid) else {
-            return;
-        };
-        let placement = WindowPlacement {
-            frame,
-            maximized: w.maximized,
-        };
-        if let Ok(saved) = serde_json::to_value(placement) {
-            Arc::make_mut(&mut self.s.persisted)
-                .extra
-                .insert(LAST_WINDOW_PLACEMENT.to_owned(), saved);
-        }
     }
 
     fn pins_heir(&self, window: &WindowId) -> Option<PinsHeir> {

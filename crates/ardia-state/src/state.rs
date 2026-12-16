@@ -17,10 +17,9 @@ use crate::settings::{AddressBar, Appearance, OnLaunch, Settings, SettingsMeta};
 use crate::shortcuts::{Platform, ShortcutMap, default_sources};
 use crate::splits::{MAX_SPLIT_PANES, SplitView};
 use crate::tabs::Tab;
-use crate::windows::{BrowserWindow, LAST_WINDOW_PLACEMENT, WindowKind, WindowPlacement};
+use crate::windows::{BrowserWindow, WindowKind};
 use ardia_theme::{LookSource, PageFrame, Theme};
 use indexmap::IndexMap;
-use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
@@ -492,13 +491,6 @@ impl BrowserState {
 
     pub fn tab(&self, id: &str) -> Option<&Arc<Tab>> {
         self.tabs.get(id)
-    }
-
-    pub fn last_window_placement(&self) -> Option<WindowPlacement> {
-        let saved = self.persisted.extra.get(LAST_WINDOW_PLACEMENT)?;
-        WindowPlacement::deserialize(saved)
-            .ok()
-            .filter(|last| last.frame.is_valid())
     }
 
     pub fn window(&self, id: &str) -> Option<&Arc<BrowserWindow>> {
