@@ -58,7 +58,7 @@ For each fix:
      it. All of it must pass, as for stable. To test CI's own build instead of a local one, see "Smoke-testing CI's
      build" in step 5.
    - Quick perf gate: commit and push the bump and notes, dispatch a dry run
-     (`gh workflow run release.yml -R ardia-browser/ardia -f version=<version>`, "Smoke-testing CI's build" below), and
+     (`gh workflow run release.yml -R ardia-browser/ardia -f version=<version> -f windows=true -f linux=true`, "Smoke-testing CI's build" below), and
      as soon as its `release-dmg` artifact exists start, with `run_in_background`:
      ```bash
      .claude/skills/release/scripts/nightly-gate.sh <version> <dry-run id>    # about 15 min on mini
@@ -71,9 +71,14 @@ For each fix:
      and the per-round deltas, and find the cause like any regression; 2 is an invalid round: run it again. Publish
      over a FAIL only when the owner says so in the thread ("publish over the gate"), and say in the report which rows
      failed and that the owner overrode them.
-   - Publish: only after the quick gate passed (or the owner overrode it),
-     `gh workflow run release.yml -R ardia-browser/ardia -f version=<version> -f dry_run=false` and
-     watch it (`gh run watch <id> --exit-status`, in pieces under 10 minutes). It builds, tags, and runs
+   - Publish: only after the quick gate passed (or the owner overrode it), promote that exact dry run rather than
+     building again:
+     ```bash
+     gh workflow run release.yml -R ardia-browser/ardia --ref main -f version=<version> -f dry_run=false -f windows=true -f linux=true -f from_run=<dry-run id>
+     ```
+     and watch it (`gh run watch <id> --exit-status`, in pieces under 10 minutes). Pass the same `linux`, `windows`
+     and `gpui_ref` the dry run had. It skips every build, sign and smoke job, downloads the gated candidate's
+     artifacts from the dry run ("Promoting a dry run" in step 5), tags the commit the dry run built, and runs
      `.claude/skills/release/scripts/publish.sh <version>` (a prerelease with the DMG, zip, appcast and CLI
      tarball, plus the Linux and Windows files when their jobs passed; the merged feed onto the latest stable release;
      `Ardia-Nightly.dmg` behind https://ardia.dev/nightly; it checks all of them), then refreshes the Windows update
@@ -382,15 +387,15 @@ node scripts/benchmarks/desktop/xbench.mjs clean --out $X/out --apps $X/apps --b
 ## 5. Publish
 
 Both channels publish with `publish.sh` (`.agents/guides/releasing-reference.md` › Cutting a release, step 4). From CI, after the smoke test
-and, for a stable, the perf gate passed:
+and, for a stable, the perf gate passed, promote the dry run that passed them ("Promoting a dry run" below):
 
 ```bash
-gh workflow run release.yml -R ardia-browser/ardia -f version=<version> -f dry_run=false
+gh workflow run release.yml -R ardia-browser/ardia --ref main -f version=<version> -f dry_run=false -f windows=true -f linux=true -f from_run=<dry-run id>
 gh run list -R ardia-browser/ardia -w release.yml -L 1        # its id; then gh run watch <id> --exit-status, in pieces
 .claude/skills/release/scripts/feed.sh <version>           # with a local dist/<version>/export, or curl ardia.dev/appcast.xml
 ```
 
-The `publish` job pushes `v<version>` and runs `publish.sh`, which merges the appcast
+The `publish` job pushes `v<version>` (on the dry run's commit when promoting) and runs `publish.sh`, which merges the appcast
 onto the published feed, creates the release as latest with the DMG, zip and appcast (the `ardia` command is released from ardia-browser/plugins, `spec/cli.md`), checks
 `releases/latest/download/appcast.xml` and `https://ardia.dev/appcast.xml` list the version, and updates the tap when it has `HOMEBREW_TAP_TOKEN` (else run `update-tap.sh <version>`). Locally:
 `git tag v<version> && git push origin main v<version>`, then `.claude/skills/release/scripts/publish.sh <version>`.
@@ -424,7 +429,18 @@ gh run download <id> -R ardia-browser/ardia -n release-dmg -D dist/<version>-rc
 scripts/benchmarks/desktop/stable-gate.sh dist/<version>-rc/Ardia-<version>.dmg      # a stable only (step 4b)
 ```
 
-To promote the verified artifacts, dispatch the same commit with `dry_run=false` and `from_run=<id>`.
+**Promoting a dry run.** Once a dry run passed its smoke jobs and the perf gate, publish its exact artifacts with
+`-f dry_run=false -f from_run=<dry-run id>` (and the same `linux`, `windows` and `gpui_ref`) instead of building again.
+Leave `from_run` empty only to rebuild from scratch. Preflight (`scripts/release/promote-source.sh`) refuses unless
+`from_run` is the numeric ID of a completed, successful `release.yml` dry run in this repository whose `publish` job
+passed, built on the dispatched commit or one before it, whose `version.env` there is `<version>`, and whose
+`release`, `release-zip` and `release-dmg` artifacts haven't expired (14 days). With `linux=true` it also needs
+`linux` and `linux-update` and a passed `linux-sign`; with `windows=true`, the three `windows-release-*` artifacts,
+`windows-update` and a passed `windows-sign`. Intel ships when the dry run has `intel-release` and a passed
+`intel-launch`. Every build, sign and smoke job is skipped; `publish` checks the downloaded provenance names
+`<version>`, the dry run's commit and the port, that the notes say it was notarized and carry the committed release
+notes, and that the zip matches the appcast. Then it tags `v<version>` on the dry run's commit, not the newer one
+dispatched, and `arch` and `aur` take the Linux files from the dry run too.
 
 **iPhone TestFlight.** Add `-f iphone=true` to both desktop runs only when the owner asks for TestFlight as part of the
 release. Both use the iPhone version pinned in `ios-release.yml`, and the real run uploads to Internal. Use the
