@@ -354,45 +354,26 @@ impl TabsData {
     }
 
     pub fn update(&mut self, id: &str, patch: &TabPatch, delta: &mut Delta) -> bool {
-        let Some(tab) = self
-            .open
+        self.open
             .iter_mut()
             .chain(self.privates.iter_mut())
             .chain(self.archive.iter_mut().flatten())
             .find(|t| t.id == id)
-        else {
-            return false;
-        };
-        let mut changed = false;
-        let set = |field: &mut String, value: &Option<String>| -> bool {
-            if let Some(value) = value
-                && field != value
-            {
-                field.clone_from(value);
-                return true;
-            }
-            false
-        };
-        changed |= set(&mut tab.url, &patch.url);
-        changed |= set(&mut tab.title, &patch.title);
-        let set_optional = |field: &mut Option<String>, value: &Option<String>| -> bool {
-            if value.is_some() && field != value {
-                field.clone_from(value);
-                return true;
-            }
-            false
-        };
-        changed |= set_optional(&mut tab.favicon_url, &patch.favicon_url);
-        changed |= set_optional(&mut tab.theme_color, &patch.theme_color);
-        changed |= set_optional(&mut tab.snapshot_file, &patch.snapshot_file);
-        if !tab.is_private {
-            changed |= set_optional(&mut tab.pinned_key, &patch.pinned_key);
-        }
-        if !changed {
-            return false;
-        }
-        delta.put(tab);
-        true
+            .is_some_and(|tab| patch_tab(tab, patch, delta))
+    }
+
+    pub fn update_live(
+        &mut self,
+        id: &str,
+        patch: &TabPatch,
+        delta: &mut Delta,
+    ) -> Option<(bool, &Tab)> {
+        let tab = self
+            .open
+            .iter_mut()
+            .chain(self.privates.iter_mut())
+            .find(|t| t.id == id)?;
+        Some((patch_tab(tab, patch, delta), tab))
     }
 
     pub fn receive_tabs(
@@ -464,4 +445,37 @@ impl TabsData {
         };
         Some(self.open_tab(&request, now, id, delta))
     }
+}
+
+fn patch_tab(tab: &mut Tab, patch: &TabPatch, delta: &mut Delta) -> bool {
+    let mut changed = false;
+    let set = |field: &mut String, value: &Option<String>| -> bool {
+        if let Some(value) = value
+            && field != value
+        {
+            field.clone_from(value);
+            return true;
+        }
+        false
+    };
+    changed |= set(&mut tab.url, &patch.url);
+    changed |= set(&mut tab.title, &patch.title);
+    let set_optional = |field: &mut Option<String>, value: &Option<String>| -> bool {
+        if value.is_some() && field != value {
+            field.clone_from(value);
+            return true;
+        }
+        false
+    };
+    changed |= set_optional(&mut tab.favicon_url, &patch.favicon_url);
+    changed |= set_optional(&mut tab.theme_color, &patch.theme_color);
+    changed |= set_optional(&mut tab.snapshot_file, &patch.snapshot_file);
+    if !tab.is_private {
+        changed |= set_optional(&mut tab.pinned_key, &patch.pinned_key);
+    }
+    if !changed {
+        return false;
+    }
+    delta.put(tab);
+    true
 }

@@ -47,6 +47,15 @@ internal class TabsSnapshotCache internal constructor(
         return change to (patched ?: current())
     }
 
+    fun patch(change: TabsChange): TabsSnapshot? = synchronized(lock) {
+        val existing = cachedTabs ?: return null
+        if (existing.revision >= change.revision) return null
+        cacheGeneration += 1L
+        val next = applyDelta(change, existing)
+        cachedTabs = next
+        next
+    }
+
     fun invalidate() {
         synchronized(lock) {
             cacheGeneration += 1L
@@ -55,8 +64,10 @@ internal class TabsSnapshotCache internal constructor(
     }
 
     companion object {
-        internal fun applyDelta(change: TabsChange, action: TabAction, cached: TabsSnapshot): TabsSnapshot? {
-            if (!deltaCoversAction(action, change, cached)) return null
+        internal fun applyDelta(change: TabsChange, action: TabAction, cached: TabsSnapshot): TabsSnapshot? =
+            if (deltaCoversAction(action, change, cached)) applyDelta(change, cached) else null
+
+        internal fun applyDelta(change: TabsChange, cached: TabsSnapshot): TabsSnapshot? {
             val mutated = change.upserted.isNotEmpty() || change.removedIds.isNotEmpty() ||
                 change.endedPageIds.isNotEmpty() || change.clearArchived || change.opened != null
             val expectedRevision = if (!mutated) cached.revision else if (cached.revision == ULong.MAX_VALUE) ULong.MAX_VALUE else cached.revision + 1uL

@@ -63,12 +63,23 @@ pub const LONGEST_TAB_STATE: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum StoreEvent {
-    TabsChanged { revision: u64 },
-    HistoryChanged { change: history::HistoryChange },
+    TabsChanged {
+        revision: u64,
+        change: Option<Box<TabsOutcome>>,
+    },
+    HistoryChanged {
+        change: history::HistoryChange,
+    },
     BookmarksChanged,
-    DownloadsChanged { change: downloads::DownloadsChange },
-    SettingsChanged { keys: Vec<SettingKey> },
-    Problem { error: StoreError },
+    DownloadsChanged {
+        change: downloads::DownloadsChange,
+    },
+    SettingsChanged {
+        keys: Vec<SettingKey>,
+    },
+    Problem {
+        error: StoreError,
+    },
 }
 
 pub type Listener = Arc<dyn Fn(StoreEvent) + Send + Sync>;

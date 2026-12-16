@@ -46,10 +46,11 @@ import com.ardia.mobile.setLogger
 import com.ardia.mobile.kit.LogcatCoreLogger
 import java.io.File
 
-class CoreStore private constructor(
+class CoreStore internal constructor(
     val core: Core,
     private val scope: CoroutineScope,
     val expoUpgrade: ExpoUpgradeReport,
+    private val tabsCache: TabsSnapshotCache = TabsSnapshotCache(core.tabs()),
 ) {
     val tabs: Tabs = core.tabs()
     val history: History = core.history()
@@ -61,7 +62,6 @@ class CoreStore private constructor(
     val tabGroups: TabGroups = core.tabGroups()
     val version: String = coreVersion()
 
-    private val tabsCache = TabsSnapshotCache(tabs)
     private val snapshotState = MutableStateFlow(tabsCache.current())
     val snapshot: StateFlow<TabsSnapshot> = snapshotState.asStateFlow()
 
@@ -105,7 +105,10 @@ class CoreStore private constructor(
             while (true) {
                 val event = runCatching { events.next() }.getOrNull() ?: break
                 when (event) {
-                    is CoreEvent.TabsChanged -> refreshTabs()
+                    is CoreEvent.TabsChanged -> {
+                        val patched = event.change?.let(tabsCache::patch)
+                        if (patched != null) publishSnapshot(patched) else refreshTabs()
+                    }
                     is CoreEvent.SettingsChanged -> {
                         settingState.value = readSettings()
                         if (event.keys.contains(SettingKey.SEARCH_ENGINE)) configureSearch()

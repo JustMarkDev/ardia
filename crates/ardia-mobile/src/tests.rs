@@ -38,7 +38,8 @@ async fn tabs_change_in_memory_and_announce_it() {
     assert_eq!(
         events.next().await,
         Some(CoreEvent::TabsChanged {
-            revision: change.revision
+            revision: change.revision,
+            change: None,
         })
     );
     core.close().await.unwrap();

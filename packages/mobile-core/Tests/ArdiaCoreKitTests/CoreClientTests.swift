@@ -40,7 +40,7 @@ struct CoreClientTests {
         let opened = try #require(change.opened)
         #expect(change.selectedId == opened.id)
         #expect(client.tabs.snapshot().open.map(\.url) == ["https://example.com/"])
-        #expect(await events.next() == .tabsChanged(revision: change.revision))
+        #expect(await events.next() == .tabsChanged(revision: change.revision, change: nil))
         try await client.close()
         #expect(await events.next() == nil)
     }

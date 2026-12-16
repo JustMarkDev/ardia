@@ -918,7 +918,6 @@ class Browser(
         scope.launch {
             try {
                 store.tabs.commitNavigation(commit)
-                store.refreshTabs()
             } catch (error: CoreException) {
                 Log.w(TAG, "commitNavigation failed: $error")
             }

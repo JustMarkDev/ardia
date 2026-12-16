@@ -218,7 +218,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
   }
 
   func receive(_ event: MobileEvent) {
-    if case .tabsChanged(let revision) = event { dropTabsBefore(revision) }
+    if case .tabsChanged(let revision, let change) = event { syncTabs(to: revision, change: change) }
     let mobileListeners = state.withLock { Array($0.mobileListeners.values) }
     for listener in mobileListeners { listener.yield(event) }
     guard let shellEvent = CoreMapping.event(event) else { return }
@@ -341,10 +341,10 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     return CoreMapping.snapshot(currentTabsSnapshot(client))
   }
 
-  private func dropTabsBefore(_ revision: UInt64) {
+  private func syncTabs(to revision: UInt64, change: TabsChange?) {
     state.withLock { state in
       guard let cached = state.cachedTabs, cached.revision < revision else { return }
-      state.cachedTabs = nil
+      state.cachedTabs = change.flatMap { Self.applyDelta($0, to: cached) }
       state.cacheGeneration &+= 1
     }
   }
@@ -428,6 +428,10 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
 
   static func applyDelta(_ change: TabsChange, for action: TabAction, to cached: TabsSnapshot) -> TabsSnapshot? {
     guard deltaCoversAction(action, change: change, cached: cached) else { return nil }
+    return applyDelta(change, to: cached)
+  }
+
+  static func applyDelta(_ change: TabsChange, to cached: TabsSnapshot) -> TabsSnapshot? {
     let changeMutated =
       !change.upserted.isEmpty || !change.removedIds.isEmpty || !change.endedPageIds.isEmpty || change.clearArchived || change.opened != nil
     let expectedRevision = changeMutated ? (cached.revision == .max ? .max : cached.revision + 1) : cached.revision

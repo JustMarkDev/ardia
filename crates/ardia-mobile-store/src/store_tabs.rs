@@ -157,6 +157,7 @@ impl Store {
         if changed {
             self.emit(StoreEvent::TabsChanged {
                 revision: outcome.revision,
+                change: None,
             });
         }
         outcome
@@ -273,17 +274,8 @@ impl Store {
                 .filter(|url| tabs::is_syncable_url(url) && is_clean_url(url)),
             ..commit
         };
-        let (outcome, tab_changed, tab) = {
+        let (outcome, tab_changed, is_private, space_id) = {
             let mut data = self.tabs.write();
-            let Some(tab) = data
-                .open
-                .iter()
-                .chain(data.privates.iter())
-                .find(|t| t.id == commit.tab_id)
-                .cloned()
-            else {
-                return Err(StoreError::Invalid("tab"));
-            };
             let patch = TabPatch {
                 url: Some(commit.url.clone()),
                 title: (!commit.title.is_empty()).then(|| commit.title.clone()),
@@ -291,21 +283,30 @@ impl Store {
                 ..TabPatch::default()
             };
             let mut delta = Delta::default();
-            let changed = data.update(&commit.tab_id, &patch, &mut delta);
+            let Some((changed, tab)) = data.update_live(&commit.tab_id, &patch, &mut delta) else {
+                return Err(StoreError::Invalid("tab"));
+            };
+            let (is_private, space_id) = (tab.is_private, tab.space_id.clone());
             let (outcome, _) = self.commit_delta(&data, delta, None, Vec::new(), changed)?;
-            (outcome, changed, tab)
+            (outcome, changed, is_private, space_id)
         };
-        let outcome = self.emit_if_changed(outcome, tab_changed);
+        let revision = outcome.revision;
+        if tab_changed {
+            self.emit(StoreEvent::TabsChanged {
+                revision,
+                change: (!is_private).then(|| Box::new(outcome)),
+            });
+        }
         let (visit_id, history_change, needs_prune) = {
             let mut commits = self.commits.lock();
-            let keeps_history = !tab.is_private && history::keeps_url(&commit.url);
+            let keeps_history = !is_private && history::keeps_url(&commit.url);
             let (visit, history_change) = match commits.step(&commit, keeps_history) {
                 navigation::VisitStep::Record => {
                     match self.record_visit_deferred(&history::VisitInput {
                         url: commit.url.clone(),
                         title: commit.title.clone(),
                         transition: commit.transition,
-                        space_id: tab.space_id,
+                        space_id,
                         visited_ms: commit.committed_ms,
                         is_private: false,
                     })? {
@@ -344,7 +345,7 @@ impl Store {
             });
         }
         Ok(navigation::NavigationOutcome {
-            revision: outcome.revision,
+            revision,
             tab_changed,
             visit_id,
             navigation: navigation::TabNavigation {
@@ -371,15 +372,20 @@ impl Store {
         {
             check_id(id)?;
         }
-        if self.tabs.write().set_spaces(spaces) {
-            let revision = self
-                .revision
+        let revision = {
+            let mut data = self.tabs.write();
+            if !data.set_spaces(spaces) {
+                return Ok(self.revision.load(Ordering::Acquire));
+            }
+            self.revision
                 .fetch_add(1, Ordering::AcqRel)
-                .saturating_add(1);
-            self.emit(StoreEvent::TabsChanged { revision });
-            return Ok(revision);
-        }
-        Ok(self.revision.load(Ordering::Acquire))
+                .saturating_add(1)
+        };
+        self.emit(StoreEvent::TabsChanged {
+            revision,
+            change: None,
+        });
+        Ok(revision)
     }
 
     #[must_use]
