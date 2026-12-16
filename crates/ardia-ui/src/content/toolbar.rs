@@ -1075,7 +1075,7 @@ fn address(
             progress: tab.live.progress,
             width: width.max(0.0),
             height: row.field,
-            color: field_load_color(c),
+            color: field_load_color_on(c, ink.fill.unwrap_or(c.p.card)),
             radius: row.field_radius,
         })
         .children(badges.elements(c, tab, *ink, row.field, LOCK_LEFT))
@@ -1556,6 +1556,10 @@ pub fn field_load_color(c: &Chrome) -> Hsla {
             profile.color.preset()
         });
     hsla(preset.spec().swatch)
+}
+
+pub fn field_load_color_on(c: &Chrome, backdrop: Hsla) -> Hsla {
+    crate::content::load_color::legible_on(field_load_color(c), backdrop)
 }
 
 pub const DIM: f32 = 0.5;
