@@ -111,6 +111,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "pageFrameZeroInFullScreen",
     "pageFrameZeroWhenTabsHidden",
     "dragWindowFromAnySite",
+    "slidingTabHighlight",
     "commandBarPlacement",
     "spacesFollowAppearance",
     "adaptTextToColor",

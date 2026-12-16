@@ -3791,7 +3791,8 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             })
             .collect()
     };
-    let allow_strip_glide = !still
+    let allow_strip_glide = c.state.settings.sliding_tab_highlight
+        && !still
         && local_hidden.is_none()
         && dragging_in.is_none()
         && !structural_running

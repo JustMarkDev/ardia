@@ -1339,7 +1339,8 @@ fn vertical_active_indicator(c: &Chrome, profile: &ProfileId) -> Option<AnyEleme
     } else {
         active_tab.id.clone()
     };
-    let allow_paint = !drag::active(c)
+    let allow_paint = c.state.settings.sliding_tab_highlight
+        && !drag::active(c)
         && !drag_motion::busy(window)
         && !pager::paging(window)
         && list_motion::offset(window, &active_key).is_none()

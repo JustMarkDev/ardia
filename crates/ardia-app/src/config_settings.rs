@@ -143,6 +143,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("pageFrameZeroInFullScreen", "must be true or false"),
     ("pageFrameZeroWhenTabsHidden", "must be true or false"),
     ("dragWindowFromAnySite", "must be true or false"),
+    ("slidingTabHighlight", "must be true or false"),
     (
         "commandBarPlacement",
         "must be field, centred or centredOnClick",

@@ -120,6 +120,7 @@
   "pageFrameZeroInFullScreen": false,
   "pageFrameZeroWhenTabsHidden": false,
   "dragWindowFromAnySite": false,
+  "slidingTabHighlight": false,
   "commandBarPlacement": "field",
   "commandBarStart": {},
   "pressMotion": "still",
