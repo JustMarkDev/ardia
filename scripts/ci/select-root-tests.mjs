@@ -1,0 +1,350 @@
+import { spawn, spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import { appendFileSync, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { availableParallelism } from "node:os";
+import { fileURLToPath } from "node:url";
+
+const FULL_RUN_SHARDS = [1, 2, 3, 4];
+const SMALL_SUBSET_FILE_LIMIT = 20;
+const HEAVY_WEIGHT_THRESHOLD = 160;
+const SHARD_ONE_BASE_PENALTY = 12;
+const SHARD_ONE_DOCS_PENALTY = 36;
+const SHARD_ONE_PIN_PENALTY = 28;
+
+const HEAVY_SECONDS = {
+  "scripts/agent/run.test.mjs": 55,
+  "scripts/linux/smoke-gpui-wayland.test.mjs": 45,
+  "scripts/agent/guard-git.test.mjs": 38,
+  "scripts/agent/guard-git-stack.test.mjs": 37,
+  "scripts/agent/guard-git-stack-rebase.test.mjs": 37,
+  "scripts/agent/guard-git-checks.test.mjs": 37,
+  "scripts/agent/guard-git-ci.test.mjs": 32,
+  "scripts/linux/smoke-gpui-wayland-input.test.mjs": 32,
+  "scripts/symbolicate-crash.test.mjs": 31,
+  "scripts/linux/smoke-gpui.test.mjs": 27,
+  "scripts/release/appcast.test.mjs": 27,
+  "engine/engine-key.test.mjs": 21,
+  "scripts/agent/locked.test.mjs": 17,
+  "packages/ardiacore/tests/engine-match.test.mjs": 17,
+  "scripts/agent/guard-git-main.test.mjs": 15,
+};
+
+const FULL_RUN_FILES = new Set([
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  ".nvmrc",
+  ".github/workflows/checks.yml",
+]);
+
+const TEST_FILE_PATTERN = /\.test\.[cm]?[jt]sx?$|(?:-test\.mjs|Tests\.swift|Test\.kt)$|(?:^|\/)test_[^/]+\.py$/;
+const GPUI_CORE_PATTERN = /^(?:crates|third_party\/gpui)\//;
+const GPUI_MANIFEST_FILES = new Set(["Cargo.toml", "Cargo.lock", "clippy.toml", "version.env"]);
+const UBO_SOURCE_PATTERN = /^crates\/(?:ardia-app\/resources\/ubo\.sh|ardia-app\/src\/content_blocker\/|ardia-ui\/src\/settings\/data\.rs)/;
+const MOBILE_OR_CLI_PATTERN = /^apps\/(?:phone|android|iphone|cli)\//;
+const DOT_CONFIG_PATTERN = /^\.(?:github|agents|claude)\//;
+
+export function readRootTestGlobs(pkgPath = "package.json") {
+  const script = JSON.parse(readFileSync(pkgPath, "utf8")).scripts["test:root"];
+  const tokens = script.trim().split(/\s+/);
+  return tokens
+    .slice(tokens.indexOf("--test") + 1)
+    .filter((token) => !token.startsWith("-"))
+    .map((token) => token.replace(/^"|"$/g, ""));
+}
+
+export function globToRegExp(glob) {
+  const escaped = glob
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*\*\//g, "\u0001")
+    .replace(/\*\*/g, "\u0000")
+    .replace(/\*/g, "[^/]*")
+    .replace(/\u0000/g, ".*")
+    .replace(/\u0001/g, "(?:.*/)?");
+  return new RegExp(`^${escaped}$`);
+}
+
+export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
+  if (eventName !== "pull_request" || fullCi === "true") {
+    return { full: true, globs: allGlobs };
+  }
+  if (!changedFiles || !changedFiles.length) {
+    return { full: true, globs: allGlobs };
+  }
+  const selected = new Set();
+  for (const file of changedFiles) {
+    if (FULL_RUN_FILES.has(file) || file.startsWith("scripts/lib/") || file.startsWith("scripts/ci/")) {
+      return { full: true, globs: allGlobs };
+    }
+    if (TEST_FILE_PATTERN.test(file)) {
+      selected.add("scripts/ci/parity-tests.test.mjs");
+      selected.add("scripts/ci/promises.test.mjs");
+    }
+    if (GPUI_CORE_PATTERN.test(file) || GPUI_MANIFEST_FILES.has(file)) {
+      selected.add("scripts/gpui-invariants.test.mjs");
+      selected.add("scripts/gpui-ux-invariants.test.mjs");
+      selected.add("scripts/gpui-checks.test.mjs");
+      selected.add("scripts/ci/workflow-paths.test.mjs");
+      selected.add("scripts/ci/parity-tests.test.mjs");
+      selected.add("scripts/ci/promises.test.mjs");
+      selected.add("scripts/engine/op-coverage.test.mjs");
+      selected.add("apps/browser/src/boundaries.test.mjs");
+      if (UBO_SOURCE_PATTERN.test(file)) {
+        selected.add("packages/ardiacore/tests/ubo-*.test.mjs");
+      }
+    } else if (file.startsWith("engine/") || file.startsWith("apps/browser/assets/offline-game") || file.startsWith("packages/ardiacore/")) {
+      selected.add("engine/*.test.mjs");
+      selected.add("packages/ardiacore/tests/*.test.mjs");
+      selected.add("scripts/engine/*.test.mjs");
+      selected.add("scripts/gpui-invariants.test.mjs");
+      selected.add("scripts/ci/workflow-paths.test.mjs");
+      selected.add("scripts/ci/engine-trust.test.mjs");
+      selected.add("scripts/windows/engine/tests/*.test.mjs");
+      selected.add("scripts/build-gpui-macos*.test.mjs");
+      selected.add("scripts/release/engine-checks.test.mjs");
+      selected.add("scripts/release/shipped-engine.test.mjs");
+      selected.add("apps/browser/src/boundaries.test.mjs");
+    } else if (file.startsWith("packages/")) {
+      selected.add("packages/ardiacore/tests/*.test.mjs");
+      selected.add("scripts/gpui-invariants.test.mjs");
+      selected.add("scripts/ci/workflow-paths.test.mjs");
+      selected.add("scripts/ci/parity-tests.test.mjs");
+      selected.add("scripts/ci/promises.test.mjs");
+      selected.add("apps/browser/src/boundaries.test.mjs");
+      selected.add("apps/site/src/**/*.test.ts");
+    } else if (file.startsWith("apps/site/") || file.startsWith("infra/site/") || file === "scripts/benchmarks/perf/vs-browsers.md") {
+      selected.add("apps/site/src/**/*.test.ts");
+      selected.add("scripts/release-notes-paths.test.mjs");
+    } else if (file.startsWith("apps/docs/") || file.startsWith("infra/docs/") || file.startsWith("infra/hexclave-cli/")) {
+      selected.add("apps/docs/scripts/*.test.mjs");
+    } else if (file.startsWith("apps/vault/") || file.startsWith("infra/vault/")) {
+      selected.add("scripts/ci/parity-tests.test.mjs");
+      selected.add("scripts/ci/promises.test.mjs");
+    } else if (file.startsWith("apps/browser/")) {
+      selected.add("apps/browser/src/boundaries.test.mjs");
+      selected.add("packages/ardiacore/tests/*.test.mjs");
+      selected.add("scripts/release/official-plugins.test.mjs");
+      selected.add("scripts/release/official-signatures.test.mjs");
+      selected.add("scripts/gpui-invariants.test.mjs");
+      selected.add("scripts/ci/workflow-paths.test.mjs");
+    } else if (MOBILE_OR_CLI_PATTERN.test(file)) {
+      selected.add("scripts/ci/ios-changes.test.mjs");
+      selected.add("scripts/ci/pod-install.test.mjs");
+      selected.add("scripts/ci/voice-pack-android.test.mjs");
+      selected.add("scripts/ci/parity-tests.test.mjs");
+      selected.add("scripts/ci/promises.test.mjs");
+      selected.add("scripts/ci/workflow-paths.test.mjs");
+    } else if (file.startsWith("extras/")) {
+      selected.add("extras/raycast-ardia/src/scripts.test.ts");
+      selected.add("scripts/gpui-invariants.test.mjs");
+    } else if (DOT_CONFIG_PATTERN.test(file)) {
+      selected.add("scripts/ci/*.test.mjs");
+      selected.add("scripts/gpui-invariants.test.mjs");
+      selected.add("scripts/release/*.test.mjs");
+      selected.add("engine/engine-key.test.mjs");
+    } else if (file.startsWith("scripts/agent/")) {
+      selected.add("scripts/agent/*.test.mjs");
+    } else if (file.startsWith("scripts/benchmarks/")) {
+      selected.add("scripts/benchmarks/**/*.test.mjs");
+    } else if (file.startsWith("scripts/linux/")) {
+      selected.add("scripts/linux/*.test.mjs");
+      selected.add("scripts/gpui-invariants.test.mjs");
+    } else if (file.startsWith("scripts/release/")) {
+      selected.add("scripts/release/*.test.mjs");
+      selected.add("scripts/release-notes-paths.test.mjs");
+      selected.add("scripts/ci/workflow-paths.test.mjs");
+    } else if (file.startsWith("scripts/windows/")) {
+      selected.add("scripts/windows/**/*.test.mjs");
+      selected.add("engine/engine-key.test.mjs");
+      selected.add("scripts/gpui-invariants.test.mjs");
+    } else if (file.startsWith("scripts/engine/")) {
+      selected.add("scripts/engine/*.test.mjs");
+    } else if (file.startsWith("scripts/symbols/")) {
+      selected.add("scripts/symbols/*.test.mjs");
+      selected.add("scripts/symbolicate-crash.test.mjs");
+    } else if (file.startsWith("scripts/test-lab/")) {
+      selected.add("scripts/test-lab/*.test.mjs");
+    } else if (file.startsWith("scripts/")) {
+      selected.add("scripts/*.test.mjs");
+      selected.add("scripts/ci/workflow-paths.test.mjs");
+    } else if (file.startsWith("spec/")) {
+      selected.add("scripts/ci/parity-tests.test.mjs");
+      selected.add("scripts/ci/promises.test.mjs");
+      selected.add("apps/browser/src/boundaries.test.mjs");
+    } else {
+      return { full: true, globs: allGlobs };
+    }
+  }
+  return { full: false, globs: [...selected] };
+}
+
+function readChangedFiles() {
+  const diff = spawnSync("git", ["diff", "--name-only", "HEAD^1", "HEAD"], { encoding: "utf8" });
+  if (diff.status !== 0) return null;
+  return diff.stdout.split("\n").map((line) => line.trim()).filter(Boolean);
+}
+
+function expandFromGitTree(globs) {
+  const tree = spawnSync("git", ["ls-tree", "-r", "--name-only", "HEAD"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (tree.status !== 0) return null;
+  const tracked = tree.stdout.split("\n").filter(Boolean);
+  const patterns = globs.map(globToRegExp);
+  return tracked.filter((file) => patterns.some((pattern) => pattern.test(file))).sort();
+}
+
+function expandFromDisk(globs) {
+  if (typeof fs.globSync !== "function") {
+    return expandFromGitTree(globs) ?? [];
+  }
+  const files = new Set();
+  for (const glob of globs) {
+    for (const match of fs.globSync(glob)) {
+      files.add(match.replace(/\\/g, "/"));
+    }
+  }
+  return [...files].sort();
+}
+
+export function chooseShards({ full, files }) {
+  if (full || !files || files.length > SMALL_SUBSET_FILE_LIMIT) {
+    return FULL_RUN_SHARDS;
+  }
+  const weight = files.reduce((sum, file) => sum + (HEAVY_SECONDS[file] ?? 1), 0);
+  return weight >= HEAVY_WEIGHT_THRESHOLD ? FULL_RUN_SHARDS : [1];
+}
+
+export function fileWeight(file) {
+  if (HEAVY_SECONDS[file] !== undefined) return HEAVY_SECONDS[file];
+  try {
+    return Math.max(1, Math.round(statSync(file).size / 4096));
+  } catch {
+    return 1;
+  }
+}
+
+export function partitionFiles(files, totalShards, shardOnePenalty = 0) {
+  const buckets = Array.from({ length: totalShards }, (_, index) => ({
+    weight: index === 0 ? shardOnePenalty : 0,
+    files: [],
+  }));
+  const ranked = [...files].sort((a, b) => fileWeight(b) - fileWeight(a) || a.localeCompare(b));
+  for (const file of ranked) {
+    let target = 0;
+    for (let index = 1; index < totalShards; index++) {
+      if (buckets[index].weight < buckets[target].weight) target = index;
+    }
+    buckets[target].weight += fileWeight(file);
+    buckets[target].files.push(file);
+  }
+  return buckets;
+}
+
+function runTestFile(file) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const chunks = [];
+    const child = spawn(process.execPath, ["--no-warnings", "--test", file], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child.stdout.on("data", (chunk) => chunks.push(chunk));
+    child.stderr.on("data", (chunk) => chunks.push(chunk));
+    child.on("close", (code, signal) => {
+      resolve({
+        file,
+        code: code ?? 1,
+        signal,
+        durationMs: Date.now() - started,
+        output: Buffer.concat(chunks).toString("utf8"),
+      });
+    });
+  });
+}
+
+async function runPool(files, concurrency) {
+  const results = [];
+  let cursor = 0;
+  const workerCount = Math.min(concurrency, files.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (cursor < files.length) {
+      const file = files[cursor++];
+      const outcome = await runTestFile(file);
+      results.push(outcome);
+      const seconds = (outcome.durationMs / 1000).toFixed(2);
+      if (outcome.code === 0) {
+        console.log(`PASS ${file} (${seconds}s)`);
+      } else {
+        console.error(`FAIL ${file} (${seconds}s, exit=${outcome.code}${outcome.signal ? `, signal=${outcome.signal}` : ""})`);
+        if (outcome.output) process.stderr.write(outcome.output.endsWith("\n") ? outcome.output : `${outcome.output}\n`);
+      }
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+function runPlan() {
+  const allGlobs = readRootTestGlobs();
+  const changedFiles = process.env.EVENT_NAME === "pull_request" && process.env.FULL_CI !== "true" ? readChangedFiles() : null;
+  const { full, globs } = selectGlobs({
+    eventName: process.env.EVENT_NAME ?? "",
+    fullCi: process.env.FULL_CI ?? "",
+    allGlobs,
+    changedFiles,
+  });
+  const files = full ? null : expandFromGitTree(globs);
+  const shards = chooseShards({ full, files });
+  console.log(`Planned root tests: full=${full} files=${files ? files.length : "all"} shards=${JSON.stringify(shards)}`);
+  if (process.env.GITHUB_OUTPUT) {
+    appendFileSync(process.env.GITHUB_OUTPUT, `repo_shards=${JSON.stringify(shards)}\n`);
+  }
+}
+
+async function runTests() {
+  const allGlobs = readRootTestGlobs();
+  const changedFiles = process.env.EVENT_NAME === "pull_request" && process.env.FULL_CI !== "true" ? readChangedFiles() : null;
+  const { full, globs } = selectGlobs({
+    eventName: process.env.EVENT_NAME ?? "",
+    fullCi: process.env.FULL_CI ?? "",
+    allGlobs,
+    changedFiles,
+  });
+  const files = expandFromDisk(globs);
+  const shard = Math.max(1, Number.parseInt(process.env.SHARD ?? "1", 10) || 1);
+  const totalShards = Math.max(1, Number.parseInt(process.env.SHARDS ?? "1", 10) || 1);
+  const concurrency = Math.max(1, Number.parseInt(process.env.TEST_CONCURRENCY ?? "", 10) || availableParallelism());
+  const shardOnePenalty = totalShards > 1
+    ? SHARD_ONE_BASE_PENALTY
+      + (process.env.RUN_DOCS === "true" ? SHARD_ONE_DOCS_PENALTY : 0)
+      + (process.env.RUN_PIN === "true" ? SHARD_ONE_PIN_PENALTY : 0)
+    : 0;
+  const buckets = partitionFiles(files, totalShards, shardOnePenalty);
+  const assigned = buckets[shard - 1]?.files ?? [];
+  console.log(`Shard ${shard}/${totalShards}: running ${assigned.length}/${files.length} test files (full=${full}, concurrency=${concurrency})`);
+  if (!assigned.length) {
+    console.log("No test files assigned to this shard.");
+    return;
+  }
+  const started = Date.now();
+  const outcomes = await runPool(assigned, concurrency);
+  const failed = outcomes.filter((outcome) => outcome.code !== 0);
+  const slowest = [...outcomes].sort((a, b) => b.durationMs - a.durationMs).slice(0, 5);
+  const elapsed = ((Date.now() - started) / 1000).toFixed(1);
+  console.log(`Shard ${shard}/${totalShards} finished in ${elapsed}s: ${outcomes.length - failed.length} passed, ${failed.length} failed`);
+  console.log(`Slowest: ${slowest.map((item) => `${item.file} (${(item.durationMs / 1000).toFixed(1)}s)`).join(", ")}`);
+  if (failed.length) {
+    console.error(`Failed files: ${failed.map((item) => item.file).join(", ")}`);
+    process.exit(1);
+  }
+}
+
+const isMain = process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+if (isMain) {
+  if (process.argv.includes("--plan")) {
+    runPlan();
+  } else if (process.argv.includes("--run")) {
+    await runTests();
+  } else {
+    console.error("Usage: node scripts/ci/select-root-tests.mjs <--plan|--run>");
+    process.exit(64);
+  }
+}

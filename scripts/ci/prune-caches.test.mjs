@@ -302,4 +302,13 @@ test("the Caches workflow drops Blacksmith-only mobile-core prefixes and keeps o
     const doomed = plan({ caches: [older, newer], openPulls: [], newestOnly: options.newestOnly, mainOnly: options.mainOnly, dropPrefixes: options.dropPrefixes });
     assert.deepEqual(doomed.map((item) => item.id), [1], `${prefix} prunes only the older cache`);
   }
+  const isolatedPairs = [
+    ["core-rs-exports-v1-Linux-ffi-all-targets-aaa", "core-rs-exports-v1-Linux-workspace-all-features-bbb"],
+    ["linux-appimage-v1-x64-aaa", "linux-appimage-v1-arm64-bbb"],
+  ];
+  for (const [first, second] of isolatedPairs) {
+    const kept = [cache(1, first, MAIN, "2026-12-10T00:00:00Z"), cache(2, second, MAIN, "2026-12-11T00:00:00Z")];
+    const doomed = plan({ caches: kept, openPulls: [], newestOnly: options.newestOnly, mainOnly: options.mainOnly, dropPrefixes: options.dropPrefixes });
+    assert.deepEqual(doomed, [], `${first} and ${second} keep separate newest-only slots`);
+  }
 });

@@ -121,6 +121,10 @@ jobs:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: ./.github/actions/tune-runner
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -180,6 +184,7 @@ jobs:
         run: >-
           xcodebuild -workspace apps/phone/ios/Ardia.xcworkspace -scheme Ardia -configuration Debug
           -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$SCRATCH/dd"
+          -jobs "$(sysctl -n hw.ncpu)"
           ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO
           COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" -quiet build
       - name: Every API the app calls has its purpose string, and none Apple refuses in a default browser
@@ -195,55 +200,88 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result != 'skipped' && (needs.changes.result != 'success' || needs.changes.outputs.packages != 'false') }}
     runs-on: macos-26
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [ardiakit, phone-and-sync]
     env:
       SCRATCH: ${{ github.workspace }}/.ci
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: ./.github/actions/tune-runner
+      - if: matrix.suite == 'phone-and-sync'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
       - name: Toolchain
+        env:
+          SUITE: ${{ matrix.suite }}
         run: |
           xcodebuild -version
           swift --version
-          node --version
+          if [ "$SUITE" = phone-and-sync ]; then
+            node --version
+          fi
       - id: swiftpm-key
         run: |
           echo "xcode=$(xcodebuild -version | awk '/Build version/ { print $3 }')" >> "$GITHUB_OUTPUT"
           echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
-      - id: swiftpm
+      - id: swiftpm-ardiakit
+        if: matrix.suite == 'ardiakit'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .ci/ardiakit
+          key: swiftpm-macos26-ardiakit-${{ steps.swiftpm-key.outputs.xcode }}-${{ steps.swiftpm-key.outputs.day }}
+          restore-keys: |
+            swiftpm-macos26-ardiakit-${{ steps.swiftpm-key.outputs.xcode }}-
+            swiftpm-macos26-${{ steps.swiftpm-key.outputs.xcode }}-
+      - id: swiftpm-phone
+        if: matrix.suite == 'phone-and-sync'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
-            .ci/ardiakit
             .ci/phonemotion
             .ci/phonesync
             .ci/sync
-          key: swiftpm-macos26-${{ steps.swiftpm-key.outputs.xcode }}-${{ steps.swiftpm-key.outputs.day }}
-          restore-keys: swiftpm-macos26-${{ steps.swiftpm-key.outputs.xcode }}-
+          key: swiftpm-macos26-phone-${{ steps.swiftpm-key.outputs.xcode }}-${{ steps.swiftpm-key.outputs.day }}
+          restore-keys: |
+            swiftpm-macos26-phone-${{ steps.swiftpm-key.outputs.xcode }}-
+            swiftpm-macos26-${{ steps.swiftpm-key.outputs.xcode }}-
       - uses: ./.github/actions/core-rs-xcframework
         with:
           slice: macos
       - name: The JavaScriptCore bundles match their TypeScript
+        if: matrix.suite == 'phone-and-sync'
         run: node apps/phone/scripts/bundle-shared.mjs --check
       - name: ArdiaKit tests
+        if: matrix.suite == 'ardiakit'
         env:
           LIBDISPATCH_COOPERATIVE_POOL_STRICT: "1"
-        run: swift test --package-path packages/phone/ios/ArdiaKit --scratch-path "$SCRATCH/ardiakit" --no-parallel
+        run: swift test -j "$(sysctl -n hw.ncpu)" --package-path packages/phone/ios/ArdiaKit --scratch-path "$SCRATCH/ardiakit" --no-parallel
       - name: The phone's Swift tests
+        if: matrix.suite == 'phone-and-sync'
         run: |
-          swift test --package-path packages/phone/ios/PhoneMotion --scratch-path "$SCRATCH/phonemotion"
-          swift test --package-path packages/phone/ios/PhoneSync --scratch-path "$SCRATCH/phonesync"
+          ncpu="$(sysctl -n hw.ncpu)"
+          swift test -j "$ncpu" --package-path packages/phone/ios/PhoneMotion --scratch-path "$SCRATCH/phonemotion"
+          swift test -j "$ncpu" --package-path packages/phone/ios/PhoneSync --scratch-path "$SCRATCH/phonesync"
       - name: Sync core tests
-        run: swift test --package-path packages/sync --scratch-path "$SCRATCH/sync"
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.swiftpm.outputs.cache-hit != 'true'
+        if: matrix.suite == 'phone-and-sync'
+        run: swift test -j "$(sysctl -n hw.ncpu)" --package-path packages/sync --scratch-path "$SCRATCH/sync"
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.suite == 'ardiakit' && steps.swiftpm-ardiakit.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .ci/ardiakit
+          key: ${{ steps.swiftpm-ardiakit.outputs.cache-primary-key }}
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.suite == 'phone-and-sync' && steps.swiftpm-phone.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
-            .ci/ardiakit
             .ci/phonemotion
             .ci/phonesync
             .ci/sync
-          key: ${{ steps.swiftpm.outputs.cache-primary-key }}
+          key: ${{ steps.swiftpm-phone.outputs.cache-primary-key }}

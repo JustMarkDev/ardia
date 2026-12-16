@@ -1004,6 +1004,10 @@ class RunnerTest(unittest.TestCase):
             [gpui.windows_shard_harnesses(gpui.WINDOWS_HARNESSES, i, 4) for i in range(1, 5)],
             [[gpui.WINDOWS_HARNESSES[0]], [], [gpui.WINDOWS_HARNESSES[1]], [gpui.WINDOWS_HARNESSES[2]]],
         )
+        self.assertEqual(
+            [gpui.windows_shard_harnesses(gpui.WINDOWS_HARNESSES, i, 8) for i in range(1, 9)],
+            [[gpui.WINDOWS_HARNESSES[0]], [], [gpui.WINDOWS_HARNESSES[1]], [gpui.WINDOWS_HARNESSES[2]], [], [], [], []],
+        )
         self.assertTrue(all(report["listed"] == sorted(every_test) for report in reports))
         paths = sorted(self.scratch.glob("windows-*.json"))
         with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -1315,17 +1319,88 @@ class RunnerTest(unittest.TestCase):
                 gpui.run_macos(["ardia-app-host"], self.scratch / "macos.json", clippy_target_dir=self.scratch / "clippy")
         self.assertEqual(finished, [True])
 
-    def test_macos_scoped_clippy_runs_after_build_without_clippy_target_dir(self):
+    def test_macos_scoped_clippy_runs_beside_serial_and_attached_harnesses_and_when_empty(self):
         listed = ({"rust-suites": {}}, set(), set(), {}, [])
-        invoked = []
+        serial_pair = ("ardia-app", "native_windows")
+        attached_pair = ("gpui_platform", "attached_macos")
+        started = []
+        with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            stack.enter_context(patch.object(gpui, "expected_macos_harnesses", return_value=[serial_pair, attached_pair]))
+            stack.enter_context(patch.object(
+                gpui, "build_all_tests",
+                side_effect=lambda *a, **k: (self.note(("build",)), (self.executables([serial_pair, attached_pair]), []))[1],
+            ))
+            stack.enter_context(patch.object(gpui, "list_nextest", side_effect=lambda *a, **k: (self.note(("list",)), listed)[1]))
+            stack.enter_context(patch.object(
+                gpui, "start_clippy",
+                side_effect=lambda pkgs, target=None: (self.note(("clippy start",)), started.append((list(pkgs), target)), "lint")[2],
+            ))
+            stack.enter_context(patch.object(gpui, "finish_clippy", side_effect=lambda lint, cancel=False: self.note(("clippy end", cancel))))
+            stack.enter_context(patch.object(gpui, "wait_for_ffmpeg", side_effect=lambda: self.note(("ffmpeg",))))
+            stack.enter_context(patch.object(gpui, "run_harness_binary", side_effect=lambda exe, *a, **k: self.note(("harness", exe.name))))
+            gpui.run_macos(["ardia-ui", "ardia-app", "ardia-engine", "gpui_macos"], self.scratch / "macos.json", macos_clippy=True)
+        self.assertEqual(
+            self.events,
+            [
+                ("build",),
+                ("list",),
+                ("clippy start",),
+                ("harness", "native_windows"),
+                ("ffmpeg",),
+                ("harness", "attached_macos"),
+                ("clippy end", False),
+            ],
+        )
+        self.assertEqual(started, [(["ardia-app", "ardia-engine"], None)])
+
+        self.events.clear()
+        started.clear()
         with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
             stack.enter_context(patch.object(gpui, "expected_macos_harnesses", return_value=[]))
-            stack.enter_context(patch.object(gpui, "build_all_tests", side_effect=lambda *a, **k: (self.note(("build",)), ({}, []))[1]))
-            stack.enter_context(patch.object(gpui, "invoke", side_effect=lambda cmd: (self.note(("invoke",)), invoked.append(cmd))))
-            stack.enter_context(patch.object(gpui, "list_nextest", side_effect=lambda *a, **k: (self.note(("list",)), listed)[1]))
-            gpui.run_macos(["ardia-ui", "ardia-app", "ardia-engine", "gpui_macos"], self.scratch / "macos.json", macos_clippy=True)
-        self.assertEqual([e[0] for e in self.events], ["build", "invoke", "list"])
-        self.assertEqual(invoked[0][-3:], ["--crates", "ardia-app,ardia-engine", "clippy"])
+            stack.enter_context(patch.object(gpui, "build_all_tests", return_value=({}, [])))
+            stack.enter_context(patch.object(gpui, "list_nextest", return_value=listed))
+            stack.enter_context(patch.object(
+                gpui, "start_clippy",
+                side_effect=lambda pkgs, target=None: (self.note(("clippy start",)), started.append((list(pkgs), target)), "lint")[2],
+            ))
+            stack.enter_context(patch.object(gpui, "finish_clippy", side_effect=ValueError("clippy failed (exit 101)")))
+            with self.assertRaisesRegex(ValueError, "clippy failed"):
+                gpui.run_macos(["ardia-webkit"], self.scratch / "macos-fail.json", macos_clippy=True)
+        self.assertEqual(started, [(["ardia-webkit"], None)])
+
+        cancels = []
+        def cancel_clippy(lint, cancel=False):
+            cancels.append(cancel)
+            if cancel:
+                raise KeyboardInterrupt
+        with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            stack.enter_context(patch.object(gpui, "expected_macos_harnesses", return_value=[serial_pair]))
+            stack.enter_context(patch.object(gpui, "build_all_tests", return_value=(self.executables([serial_pair]), [])))
+            stack.enter_context(patch.object(gpui, "list_nextest", return_value=listed))
+            stack.enter_context(patch.object(gpui, "start_clippy", return_value="lint"))
+            stack.enter_context(patch.object(gpui, "finish_clippy", side_effect=cancel_clippy))
+            stack.enter_context(patch.object(gpui, "run_harness_binary", side_effect=ValueError("serial boom")))
+            with self.assertRaisesRegex(ValueError, "serial boom"):
+                gpui.run_macos(["ardia-app"], self.scratch / "macos-cancel.json", macos_clippy=True)
+        self.assertEqual(cancels, [True])
+
+    def test_wait_for_ffmpeg_checks_status_and_tools(self):
+        status = self.scratch / "ffmpeg.status"
+        log = self.scratch / "ffmpeg.log"
+        log.write_text("installed\n", encoding="utf-8")
+        status.write_text("0\n", encoding="utf-8")
+        seen = []
+        with patch.dict(gpui.os.environ, {"GPUI_FFMPEG_STATUS": str(status), "GPUI_FFMPEG_LOG": str(log)}, clear=False), \
+                patch.object(gpui.subprocess, "run", side_effect=lambda cmd, **k: seen.append(cmd)), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            gpui.wait_for_ffmpeg()
+        self.assertIn("installed", out.getvalue())
+        self.assertEqual(seen, [["/opt/homebrew/bin/ffmpeg", "-version"], ["/opt/homebrew/bin/ffprobe", "-version"]])
+        status.write_text("1\n", encoding="utf-8")
+        with patch.dict(gpui.os.environ, {"GPUI_FFMPEG_STATUS": str(status), "GPUI_FFMPEG_LOG": str(log)}, clear=False), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaisesRegex(ValueError, "exit code 1"):
+            gpui.wait_for_ffmpeg()
 
     def test_run_doctests_skips_cargo_when_selected_crates_disable_doctests(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1577,7 +1652,13 @@ class ScopeTest(unittest.TestCase):
                     self.assertEqual({flag for flag in flags if scope[f"run_{flag}"]}, expected)
                     self.assertFalse(scope["full"])
                     self.assertEqual(scope["windows_tests"], "all" if "windows_tests" in expected and "linux_portable" not in expected else "focused" if "windows_tests" in expected else "none")
-                    self.assertEqual(scope["windows_shards"], [1, 2, 3, 4] if scope["windows_tests"] == "all" else [1])
+                    win_crates = set(scope["windows_test_crates_csv"].split(",")) if scope["windows_test_crates_csv"] else set()
+                    expected_win_shards = (
+                        self.planner.shard_list(win_crates, self.planner.WINDOWS_SHARDS)
+                        if scope["windows_tests"] == "all"
+                        else [1]
+                    )
+                    self.assertEqual(scope["windows_shards"], expected_win_shards)
                     self.assertEqual(scope["macos_all_tests"] and scope["run_macos"], "macos" in expected)
                     for platform in ("linux", "windows"):
                         self.assertEqual(self.planner.package_depth(platform, [path])["build"], f"{platform}_os" in expected or f"{platform}_tests" in expected)
@@ -1604,7 +1685,14 @@ class ScopeTest(unittest.TestCase):
         self.assertTrue(all(full[f"run_{flag}"] for flag in flags))
         self.assertFalse(full["macos_all_tests"])
         self.assertEqual(full["windows_tests"], "all")
-        self.assertEqual(full["windows_shards"], [1, 2, 3, 4])
+        self.assertEqual(full["linux_shards"], list(range(1, 9)))
+        self.assertEqual(full["windows_shards"], list(range(1, 9)))
+        self.assertEqual(self.planner.shard_list({"a"}, 8), [1])
+        self.assertEqual(self.planner.shard_list({"a", "b"}, 8), [1])
+        self.assertEqual(self.planner.shard_list({"a", "b", "c"}, 8), [1, 2, 3])
+        self.assertEqual(self.planner.shard_list({"a", "b", "c", "d", "e"}, 8), [1, 2, 3, 4, 5])
+        self.assertEqual(self.planner.shard_list({"ardia-app"}, 8), list(range(1, 9)))
+        self.assertEqual(self.planner.shard_list({"ardia-ui"}, 8), list(range(1, 9)))
         self.assertIn("ardia-state", full["windows_test_crates_csv"])
         self.assertNotIn("gpui_macos", full["windows_test_crates_csv"])
 
@@ -1699,13 +1787,13 @@ class ScopeTest(unittest.TestCase):
                 git("add", "-A")
                 git("commit", "-qm", str(side))
             changes = self.planner.code_changes("HEAD^", paths)
-            for path, (_, _, platforms) in zip(paths, cases):
-                self.assertEqual(changes.get(path, set()), platforms, path)
-                scope = self.planner.plan(self.packages, [path], changes={path: platforms})
-                self.assertEqual(scope["windows_tests"], "all" if "windows" in platforms else "none")
-                self.assertEqual(scope["windows_shards"], [1, 2, 3, 4] if "windows" in platforms else [1])
-                self.assertEqual(scope["run_macos"], "macos" in platforms)
-                self.assertEqual(scope["run_linux_os"], "linux" in platforms)
+        for path, (_, _, platforms) in zip(paths, cases):
+            self.assertEqual(changes.get(path, set()), platforms, path)
+            scope = self.planner.plan(self.packages, [path], changes={path: platforms})
+            self.assertEqual(scope["windows_tests"], "all" if "windows" in platforms else "none")
+            self.assertEqual(scope["windows_shards"], list(range(1, 9)) if "windows" in platforms else [1])
+            self.assertEqual(scope["run_macos"], "macos" in platforms)
+            self.assertEqual(scope["run_linux_os"], "linux" in platforms)
 
     def test_body_only_edit_in_cfg_gated_child_module_schedules_parent_platform(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(self.planner, "ROOT", Path(directory)):
@@ -2110,6 +2198,15 @@ class WindowsArchiveTest(unittest.TestCase):
             return executables, standard
 
         return build, [app, windows, shader, library, *(exe for exe, _ in executables.values())]
+
+    def test_pack_windows_tests_uses_fast_zstd_level_one(self):
+        with patch.object(gpui, "pipe") as piped, patch.object(gpui, "zstd_program", return_value="zstd"):
+            sample = self.put("target/debug/sample.bin", b"z")
+            archive = self.root / "out.tar.zst"
+            archive.write_bytes(b"z")
+            gpui.pack_windows_tests([sample], archive, self.root)
+        self.assertIn("-1", piped.call_args.args[1])
+        self.assertIn("-T0", piped.call_args.args[1])
 
     @unittest.skipUnless(gpui.shutil.which("zstd") and gpui.shutil.which("tar"), "needs tar and zstd")
     def test_a_shard_unpacks_the_one_build_where_it_was_built_and_runs_it_without_compiling(self):

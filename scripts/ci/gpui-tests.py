@@ -1269,7 +1269,7 @@ def pack_windows_tests(files, archive, root=REPO):
         listing.write_text("".join(f"{repo_relative(path, root)}\n" for path in files), encoding="utf-8")
         pipe(
             ["tar", "-cf", "-", "-T", str(listing)],
-            [zstd_program(), "-T0", "-3", "-q", "-f", "-o", str(archive)],
+            [zstd_program(), "-T0", "-1", "-q", "-f", "-o", str(archive)],
             cwd=root,
         )
     return f"==> packed {len(files)} files into {archive.name}, {archive.stat().st_size / 2**20:.0f} MiB\n"
@@ -1436,15 +1436,38 @@ def run_windows(packages, output, *, run_harnesses=False, shard=(1, 1), archive=
     )
 
 
-def start_clippy(packages, target_dir):
+def start_clippy(packages, target_dir=None):
     env = os.environ.copy()
-    env["CARGO_TARGET_DIR"] = str(target_dir)
+    if target_dir is not None:
+        env["CARGO_TARGET_DIR"] = str(target_dir)
     crates = [package for package in packages if not package.startswith("gpui")]
     command = [str(REPO / "scripts" / "gpui-checks.sh"), "--crates", ",".join(crates) or "none", "clippy"]
     print("+", *command, flush=True)
     log = tempfile.TemporaryFile(mode="w+", **UTF8_OUTPUT)
     process = subprocess.Popen(command, cwd=REPO, env=env, text=True, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     return process, log
+
+
+def wait_for_ffmpeg():
+    status_env = os.environ.get("GPUI_FFMPEG_STATUS", "").strip()
+    if not status_env:
+        return
+    status_path = Path(status_env)
+    log_env = os.environ.get("GPUI_FFMPEG_LOG", "").strip()
+    deadline = time.monotonic() + 600
+    while not status_path.is_file() and time.monotonic() < deadline:
+        time.sleep(0.5)
+    if log_env:
+        log_path = Path(log_env)
+        if log_path.is_file():
+            print(log_path.read_text(**UTF8_OUTPUT), end="", flush=True)
+    if not status_path.is_file():
+        raise ValueError("ffmpeg install did not finish in 10 minutes")
+    rc = status_path.read_text(**UTF8_OUTPUT).strip()
+    if rc != "0":
+        raise ValueError(f"ffmpeg install failed with exit code {rc}")
+    for tool in ("/opt/homebrew/bin/ffmpeg", "/opt/homebrew/bin/ffprobe"):
+        subprocess.run([tool, "-version"], stdout=subprocess.DEVNULL, check=True, timeout=60)
 
 
 def finish_clippy(clippy, *, cancel=False):
@@ -1532,10 +1555,6 @@ def run_macos(
         prune_stale_executables(active)
     if clippy_target_dir is not None and not beside:
         finish_clippy(start_clippy(packages, clippy_target_dir))
-    elif macos_clippy and clippy_target_dir is None:
-        clippy_crates = sorted(set(packages) & MACOS_CLIPPY_CRATES)
-        if clippy_crates:
-            invoke([str(REPO / "scripts" / "gpui-checks.sh"), "--crates", ",".join(clippy_crates), "clippy"])
     allowed_packages = set(packages)
     base_filter = standard_nextest_filter(packages)
     data, expected, ignored, identities, allowed_binaries = list_nextest(
@@ -1583,16 +1602,31 @@ def run_macos(
 
     lanes = [*headless_lanes(executables, headless), *([harness_job(executables, pair)] for pair in own_lane)]
     passed = run_lanes(lanes, beside=run_selected)
-    for pair in serial:
-        exe, manifest_dir = executables[pair]
-        run_harness_binary(exe, manifest_dir)
-    for pair in [*headless, *own_lane, *serial]:
-        passed.add(f"{pair[0]}/{pair[1]}/@harness")
-
-    for pair in attached:
-        exe, manifest_dir = executables[pair]
-        run_harness_binary(exe, manifest_dir)
-        passed.add(f"{pair[0]}/{pair[1]}/@harness")
+    clippy_crates = sorted(set(packages) & MACOS_CLIPPY_CRATES) if (macos_clippy and clippy_target_dir is None) else []
+    macos_linting = start_clippy(clippy_crates) if clippy_crates else None
+    try:
+        for pair in serial:
+            exe, manifest_dir = executables[pair]
+            run_harness_binary(exe, manifest_dir)
+        for pair in [*headless, *own_lane, *serial]:
+            passed.add(f"{pair[0]}/{pair[1]}/@harness")
+        if attached:
+            wait_for_ffmpeg()
+        for pair in attached:
+            exe, manifest_dir = executables[pair]
+            run_harness_binary(exe, manifest_dir)
+            passed.add(f"{pair[0]}/{pair[1]}/@harness")
+    finally:
+        if macos_linting is not None:
+            failure = sys.exc_info()[0]
+            if failure is None:
+                finish_clippy(macos_linting)
+            else:
+                try:
+                    finish_clippy(macos_linting, cancel=True)
+                except KeyboardInterrupt:
+                    if failure is KeyboardInterrupt:
+                        raise
 
     result = report(expected, ignored, passed)
     print(

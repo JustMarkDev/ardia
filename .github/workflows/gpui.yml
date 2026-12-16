@@ -208,6 +208,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/tune-runner
+        with:
+          eatmydata: "true"
       - name: Free disk
         run: scripts/ci/free-disk.sh
       - name: Mount lint sticky disk (read-only)
@@ -319,6 +321,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/tune-runner
+        with:
+          eatmydata: "true"
       - name: Free disk
         run: scripts/ci/free-disk.sh
       - name: Mount Linux build sticky disk (read-only)
@@ -512,6 +516,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/tune-runner
       - name: Start film tools install
         if: needs.plan.outputs.macos_attached == 'true'
         env:
@@ -537,31 +542,13 @@ jobs:
           components: clippy
           nextest: "true"
           metal: "true"
-      - name: Install film tools
-        if: needs.plan.outputs.macos_attached == 'true'
-        run: |
-          set -euo pipefail
-          log="$RUNNER_TEMP/ffmpeg-install.log"
-          status="$RUNNER_TEMP/ffmpeg-install.status"
-          deadline=$((SECONDS + 600))
-          until [ -f "$status" ] || (( SECONDS > deadline )); do sleep 1; done
-          [ -f "$log" ] && cat "$log"
-          if [ ! -f "$status" ]; then
-            echo "::error::ffmpeg install did not finish in 10 minutes"
-            exit 1
-          fi
-          rc=$(cat "$status")
-          if [ "$rc" != 0 ]; then
-            echo "::error::ffmpeg install failed with exit code $rc"
-            exit 1
-          fi
-          /opt/homebrew/bin/ffmpeg -version >/dev/null
-          /opt/homebrew/bin/ffprobe -version >/dev/null
       - name: Clippy and native tests
         env:
           ALL_TESTS: ${{ needs.plan.outputs.macos_all_tests == 'true' && '--all-tests' || '' }}
           VISUAL: ${{ needs.plan.outputs.macos_visual == 'true' && '--visual' || '' }}
           ATTACHED: ${{ needs.plan.outputs.macos_attached == 'true' && '--attached' || '' }}
+          GPUI_FFMPEG_STATUS: ${{ needs.plan.outputs.macos_attached == 'true' && format('{0}/ffmpeg-install.status', runner.temp) || '' }}
+          GPUI_FFMPEG_LOG: ${{ needs.plan.outputs.macos_attached == 'true' && format('{0}/ffmpeg-install.log', runner.temp) || '' }}
           UNIFY_CRATES: ${{ steps.env.outputs.main_lock_hit == 'true' && needs.plan.outputs.full != 'true' && needs.plan.outputs.macos_unify_crates_csv || '' }}
           PRUNE_STALE: ${{ steps.env.outputs.save == 'true' && needs.plan.outputs.full == 'true' && '--prune-stale-executables' || '' }}
         run: |
@@ -605,6 +592,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/tune-runner
       - id: env
         uses: ./.github/actions/rust-env
         with:
@@ -699,6 +687,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/tune-runner
+        with:
+          eatmydata: "true"
       - name: Mount Windows lint sticky disk (read-only)
         if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
@@ -713,8 +703,23 @@ jobs:
           key: gpui-windows-lint-v1
           path: /home/runner/.gpui-cache/windows-lint
           commit: "true"
-      - name: Prepare Windows lint cache directories
-        run: mkdir -p "$CARGO_TARGET_DIR" "$CARGO_HOME" "$XWIN_CACHE_DIR"
+      - id: cache-prep
+        name: Prepare Windows lint cache directories
+        run: |
+          set -euo pipefail
+          mkdir -p "$CARGO_TARGET_DIR" "$CARGO_HOME/bin" "$XWIN_CACHE_DIR"
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+          if [ -n "$(find "$XWIN_CACHE_DIR" -maxdepth 4 -type d -name crt 2>/dev/null)" ]; then
+            echo "xwin_warm=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "xwin_warm=false" >> "$GITHUB_OUTPUT"
+          fi
+          cargo_xwin_warm=false
+          if [ -x "$CARGO_HOME/bin/cargo-xwin" ]; then
+            ver=$("$CARGO_HOME/bin/cargo-xwin" --version 2>/dev/null || true)
+            case "$ver" in *"cargo-xwin 0.23.1"*) cargo_xwin_warm=true ;; esac
+          fi
+          echo "cargo_xwin_warm=$cargo_xwin_warm" >> "$GITHUB_OUTPUT"
       - name: Start cross-compile tools install for cargo-xwin
         run: |
           set -euo pipefail
@@ -729,9 +734,28 @@ jobs:
             printf "%s\n" "$rc" >"$2.part"
             mv "$2.part" "$2"
           ' xwin-tools "$log" "$status" >/dev/null 2>&1 </dev/null &
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+      - id: xwin-cache
+        if: steps.cache-prep.outputs.xwin_warm != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/cargo-xwin
+          key: cargo-xwin-v1-x86_64-pc-windows-msvc
+      - name: Seed xwin cache from fallback
+        if: steps.cache-prep.outputs.xwin_warm != 'true' && steps.xwin-cache.outputs.cache-hit == 'true'
+        run: cp -a "$RUNNER_TEMP/cargo-xwin/." "$XWIN_CACHE_DIR/"
+      - if: steps.cache-prep.outputs.cargo_xwin_warm != 'true'
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
         with:
           tool: cargo-xwin@0.23.1
+      - name: Persist cargo-xwin binary in sticky disk
+        if: steps.cache-prep.outputs.cargo_xwin_warm != 'true'
+        run: |
+          set -euo pipefail
+          bin=$(command -v cargo-xwin)
+          if [ "$bin" != "$CARGO_HOME/bin/cargo-xwin" ]; then
+            cp "$bin" "$CARGO_HOME/bin/cargo-xwin"
+            chmod +x "$CARGO_HOME/bin/cargo-xwin"
+          fi
       - id: env
         uses: ./.github/actions/rust-env
         with:
@@ -813,6 +837,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 1
+      - uses: ./.github/actions/tune-runner
       - id: env
         uses: ./.github/actions/rust-env
         with:
@@ -876,6 +902,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: gpui-windows-tests

@@ -1,5 +1,5 @@
 name: Tune CI runner
-description: Applies ephemeral runner throughput settings (nodiscard, deferred dirty-page writeback, parallel git checkout, and optional eatmydata).
+description: Applies ephemeral runner throughput settings across Linux, macOS, and Windows (CPU/RAM build saturation env vars, parallel git checkout, Linux nodiscard/dirty-page/VM cache sysctls, and optional eatmydata).
 inputs:
   eatmydata:
     description: Preload libeatmydata on Linux to skip fsync on jobs that do not verify disk durability
@@ -8,7 +8,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Tune runner I/O
+    - name: Tune runner CPU, RAM and I/O
       shell: bash
       working-directory: ${{ github.workspace }}
       env:

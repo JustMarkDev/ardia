@@ -293,7 +293,7 @@ def stage_runtime(output, app_lib, root, content_blocker=None, version=None, cli
     return root
 
 
-def pack_staged(root, destination, version=None, deb=None, appimage=None, rpm=None, flatpak=None, xz_level=None, fast=False, flatpak_repo=None, cpu=runtime_files.TARGET_CPU):
+def pack_staged(root, destination=None, version=None, deb=None, appimage=None, rpm=None, flatpak=None, xz_level=None, fast=False, flatpak_repo=None, cpu=runtime_files.TARGET_CPU):
     cpu = runtime_files.check_cpu(cpu)
     for binary in (root / 'lib/ardia' / BROWSER_NAME, root / 'lib/ardia' / APP_LIBRARY_NAME):
         if binary.is_file():
@@ -320,13 +320,19 @@ def pack_staged(root, destination, version=None, deb=None, appimage=None, rpm=No
         if version is None:
             raise ValueError('a package with a Flatpak needs --version')
         linux_formats.rpm_version(version)
-    for path in (destination, deb, appimage, rpm, flatpak, flatpak_repo):
-        if path is not None and path.exists():
+    outputs = [path for path in (destination, deb, appimage, rpm, flatpak, flatpak_repo) if path is not None]
+    if not outputs:
+        raise ValueError('at least one output format is required')
+    for path in outputs:
+        if path.exists():
             raise ValueError(f'refusing to overwrite {path}')
-    destination.parent.mkdir(parents=True, exist_ok=True)
+    for path in outputs:
+        path.parent.mkdir(parents=True, exist_ok=True)
     if xz_level is None:
         xz_level = FAST_XZ_LEVEL if fast else XZ_LEVEL
-    tasks = [('tar.xz', write_archive, (root, destination, xz_level))]
+    tasks = []
+    if destination is not None:
+        tasks.append(('tar.xz', write_archive, (root, destination, xz_level)))
     if deb is not None:
         tasks.append(('deb', linux_formats.build_deb, (root, deb, version, fast, cpu)))
     if appimage is not None:
@@ -344,10 +350,10 @@ def pack_staged(root, destination, version=None, deb=None, appimage=None, rpm=No
             futures = [pool.submit(timed, *task) for task in tasks]
             for future in futures:
                 future.result()
-    return destination
+    return destination or outputs[0]
 
 
-def package(output, app_lib, destination, content_blocker=None, version=None, cli=None, deb=None, appimage=None, update_verify=None, rpm=None, flatpak=None, xz_level=None, fast=False, flatpak_repo=None, cpu=runtime_files.TARGET_CPU):
+def package(output, app_lib, destination=None, content_blocker=None, version=None, cli=None, deb=None, appimage=None, update_verify=None, rpm=None, flatpak=None, xz_level=None, fast=False, flatpak_repo=None, cpu=runtime_files.TARGET_CPU):
     with tempfile.TemporaryDirectory(prefix='ardia-package-') as scratch:
         root = stage_runtime(output, app_lib, pathlib.Path(scratch) / 'ardia', content_blocker, version, cli, update_verify, cpu=cpu)
         return pack_staged(root, destination, version, deb, appimage, rpm, flatpak, xz_level, fast, flatpak_repo, cpu=cpu)
@@ -408,14 +414,15 @@ def main():
         parser.error('--stage-only and --from-stage cannot be combined')
     if not args.from_stage and (args.out is None or args.app_lib is None):
         parser.error('--out and --app-lib are required unless --from-stage is set')
-    if not args.stage_only and args.destination is None:
-        parser.error('--destination is required unless --stage-only is set')
+    if not args.stage_only and not any((args.destination, args.deb, args.appimage, args.rpm, args.flatpak, args.flatpak_repo)):
+        parser.error('at least one output (--destination, --deb, --appimage, --rpm, --flatpak, --flatpak-repo) is required unless --stage-only is set')
     if args.cli is not None and args.version is None:
         parser.error('--cli needs --version')
     for flag in ('deb', 'rpm', 'flatpak', 'flatpak_repo'):
         if getattr(args, flag) is not None and args.version is None:
             parser.error(f'--{flag.replace("_", "-")} needs --version')
     try:
+        destination = args.destination.resolve() if args.destination else None
         blocker = args.content_blocker.resolve() if args.content_blocker else None
         cli = args.cli.resolve() if args.cli else None
         deb = args.deb.resolve() if args.deb else None
@@ -429,9 +436,9 @@ def main():
         if args.stage_only:
             print(stage_runtime(args.out.resolve(), args.app_lib.resolve(), args.stage_only.resolve(), blocker, args.version, cli, update_verify, cpu=args.cpu))
         elif args.from_stage:
-            print(pack_staged(args.from_stage.resolve(), args.destination.resolve(), args.version, deb, appimage, rpm, flatpak, args.xz_level, args.fast, flatpak_repo, cpu=args.cpu))
+            print(pack_staged(args.from_stage.resolve(), destination, args.version, deb, appimage, rpm, flatpak, args.xz_level, args.fast, flatpak_repo, cpu=args.cpu))
         else:
-            print(package(args.out.resolve(), args.app_lib.resolve(), args.destination.resolve(), blocker, args.version, cli, deb, appimage,
+            print(package(args.out.resolve(), args.app_lib.resolve(), destination, blocker, args.version, cli, deb, appimage,
                           update_verify=update_verify, rpm=rpm, flatpak=flatpak, xz_level=args.xz_level, fast=args.fast,
                           flatpak_repo=flatpak_repo, cpu=args.cpu))
     except (ValueError, OSError, json.JSONDecodeError, subprocess.CalledProcessError) as error:

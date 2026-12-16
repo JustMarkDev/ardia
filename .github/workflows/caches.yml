@@ -64,6 +64,13 @@ jobs:
           --newest-only core-rs-Windows-
           --newest-only core-rs-Linux-
           --newest-only core-rs-macOS-
+          --newest-only core-rs-v2-Windows-
+          --newest-only core-rs-v2-Linux-
+          --newest-only core-rs-v2-macOS-
+          --newest-only core-rs-exports-v1-Linux-ffi-all-targets-
+          --newest-only core-rs-exports-v1-Linux-workspace-all-features-
+          --newest-only core-rs-rustup-v1-Linux-
+          --newest-only cargo-xwin-v1-
           --drop-prefix gpui-windows-v3-
           --drop-prefix gpui-lint-windows-v1-
           --drop-prefix gpui-win-app-v3-x64-
@@ -91,11 +98,23 @@ jobs:
           --newest-only rust-toolchain-v1-
           --newest-only linux-tools-v1-main-fast-
           --newest-only linux-tools-v1-main-full-
+          --newest-only linux-tools-v2-main-full-
+          --newest-only linux-tools-v2-arm64-main-full-
+          --newest-only linux-appimage-v1-x64-
+          --newest-only linux-appimage-v1-arm64-
           --newest-only gpui-linux-verify-v1-
           --newest-only engine-linux-x64-v3-
           --newest-only gpui-ubuntu-2404-dev-packages-X64-
           --newest-only apt-v1-ubuntu-24.04-x86_64-linux-gpui-
+          --newest-only apt-v1-ubuntu-24.04-x86_64-linux-scripts-
+          --newest-only apt-v3-ubuntu-24.04-x86_64-linux-verify-
+          --newest-only apt-v3-ubuntu-24.04-aarch64-linux-verify-
+          --newest-only apt-v1-ubuntu-24.04-x86_64-linux-install-deb-
+          --newest-only apt-v1-ubuntu-24.04-x86_64-linux-install-rpm-
+          --newest-only apt-v1-ubuntu-24.04-x86_64-linux-install-flatpak-
           --newest-only swiftpm-xcode-
+          --newest-only swiftpm-macos26-ardiakit-
+          --newest-only swiftpm-macos26-phone-
           --newest-only phone-pods-
           --newest-only pods-
           --main-only gradle-phone-

@@ -194,7 +194,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 1
       - uses: ./.github/actions/tune-runner
+        with:
+          eatmydata: "true"
       - name: Mount Cargo target sticky disk (read-only)
         if: github.event_name == 'pull_request'
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
@@ -273,6 +276,7 @@ jobs:
       SCRATCH: ${{ github.workspace }}/.ci
       ARDIA_MOBILE_SIM_ONLY: "1"
       ARDIA_MOBILE_PROFILE: mobile-ci
+      CARGO_PROFILE_DEV_DEBUG: "0"
     timeout-minutes: 60
     defaults:
       run:
@@ -283,6 +287,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 1
+      - uses: ./.github/actions/tune-runner
+      - name: Pre-boot iOS Simulator
+        run: |
+          device="$(xcrun simctl list devices available -j | python3 -I -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')"
+          echo "SIM_DEVICE=$device" >> "$GITHUB_ENV"
+          nohup xcrun simctl boot "$device" >/dev/null 2>&1 </dev/null &
       - id: prebuilt
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -337,20 +348,49 @@ jobs:
       - name: The build leaves tracked files unchanged
         run: |
           git diff --exit-code -- packages/mobile-core ':!packages/mobile-core/Sources/ArdiaMobile/ArdiaMobile.swift'
-      - name: Swift package tests on a simulator
-        working-directory: packages/mobile-core
-        run: |
-          set -o pipefail
-          device="$(xcrun simctl list devices available -j | python3 -I -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')"
-          xcodebuild test -scheme ArdiaMobileCore -destination "id=$device" -derivedDataPath "$RUNNER_TEMP/dd" COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" | tail -40
-          cd ../../apps/iphone/ArdiaRuntime
-          xcodebuild test -scheme ArdiaRuntime SWIFT_SUPPRESS_WARNINGS=NO -destination "id=$device" -clonedSourcePackagesDirPath "$SCRATCH/spm-runtime" -derivedDataPath "$RUNNER_TEMP/runtime" COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" | tail -40
-      - name: Test the iPhone UI and build the app
+      - name: Simulator tests, iPhone UI tests, and app build
         env:
           ARDIA_MOBILE_PREBUILT: ${{ steps.prebuilt.outputs.cache-hit == 'true' && '1' || '0' }}
         run: |
-          swift test --package-path apps/iphone/ArdiaUI --scratch-path "$SCRATCH/ardia-ui"
-          xcodebuild build -project apps/iphone/Ardia.xcodeproj -scheme Ardia SWIFT_SUPPRESS_WARNINGS=NO -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" -clonedSourcePackagesDirPath "$SCRATCH/spm-iphone" -derivedDataPath "$RUNNER_TEMP/iphone" -quiet
+          set -euo pipefail
+          ncpu="$(sysctl -n hw.ncpu)"
+          sim_log="$RUNNER_TEMP/sim-tests.log"
+          ui_log="$RUNNER_TEMP/ui-app.log"
+          (
+            set -euo pipefail
+            (
+              cd packages/mobile-core
+              xcodebuild test -scheme ArdiaMobileCore -destination "id=$SIM_DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" -jobs "$ncpu" COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas"
+            )
+            (
+              cd apps/iphone/ArdiaRuntime
+              xcodebuild test -scheme ArdiaRuntime SWIFT_SUPPRESS_WARNINGS=NO -destination "id=$SIM_DEVICE" -clonedSourcePackagesDirPath "$SCRATCH/spm-runtime" -derivedDataPath "$RUNNER_TEMP/runtime" -jobs "$ncpu" COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas"
+            )
+          ) >"$sim_log" 2>&1 &
+          pid_sim=$!
+          (
+            set -euo pipefail
+            swift test -j "$ncpu" --package-path apps/iphone/ArdiaUI --scratch-path "$SCRATCH/ardia-ui"
+            xcodebuild build -project apps/iphone/Ardia.xcodeproj -scheme Ardia SWIFT_SUPPRESS_WARNINGS=NO -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" -clonedSourcePackagesDirPath "$SCRATCH/spm-iphone" -derivedDataPath "$RUNNER_TEMP/iphone" -jobs "$ncpu" -quiet
+          ) >"$ui_log" 2>&1 &
+          pid_ui=$!
+          rc_sim=0
+          wait "$pid_sim" || rc_sim=$?
+          rc_ui=0
+          wait "$pid_ui" || rc_ui=$?
+          echo "::group::Swift package tests on a simulator (exit $rc_sim)"
+          if [ "$rc_sim" = 0 ]; then
+            tail -80 "$sim_log"
+          else
+            tail -200 "$sim_log"
+          fi
+          echo "::endgroup::"
+          echo "::group::iPhone UI tests and app build (exit $rc_ui)"
+          cat "$ui_log"
+          echo "::endgroup::"
+          if [ "$rc_sim" != 0 ] || [ "$rc_ui" != 0 ]; then
+            exit 1
+          fi
       - if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cas.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -381,13 +421,17 @@ jobs:
     env:
       CARGO_INCREMENTAL: "1"
       CARGO_TARGET_DIR: /home/runner/mobile-core-android-target
+      CARGO_PROFILE_DEV_DEBUG: "0"
       ARDIA_MOBILE_PROFILE: mobile-ci
+      GRADLE_OPTS: -Xmx2g -XX:+UseParallelGC
+      GRADLE_DAEMON_JVMARGS: -Xmx8g -XX:MaxMetaspaceSize=1024m -XX:+UseParallelGC -Dfile.encoding=UTF-8
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 1
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -425,6 +469,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
           target: aarch64-linux-android
+          use_lld: "true"
           times_file: /home/runner/mobile-core-android-target/gpui-source-times.json
       - id: gradle
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -433,7 +478,10 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: mobile-core-gradle-v2-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/build.gradle.kts', 'apps/android/settings.gradle.kts', 'apps/android/app/build.gradle.kts', 'apps/android/design/build.gradle.kts', 'apps/android/engine/build.gradle.kts', 'packages/mobile-core/android/build.gradle.kts', 'packages/mobile-core/android/core.properties') }}
-          restore-keys: mobile-core-gradle-v2-
+          restore-keys: |
+            mobile-core-gradle-v2-
+            mobile-core-gradle-v1-
+            gradle-phone-
       - name: Install the Android SDK
         run: |
           set -euo pipefail
@@ -448,9 +496,33 @@ jobs:
             { yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true; }
             "$sdk/cmdline-tools/latest/bin/sdkmanager" "${missing[@]}" >/dev/null
           fi
-      - name: Build Android Rust core
+      - name: Build Android Rust core and pre-warm Gradle
         if: steps.prebuilt.outputs.cache-hit != 'true'
-        run: scripts/mobile/build-android-core.sh --abi arm64-v8a --host --profile mobile-ci
+        run: |
+          set -euo pipefail
+          rust_log="$RUNNER_TEMP/android-rust-core.log"
+          gradle_log="$RUNNER_TEMP/android-gradle-prewarm.log"
+          scripts/mobile/build-android-core.sh --abi arm64-v8a --host --profile mobile-ci >"$rust_log" 2>&1 &
+          pid_rust=$!
+          (
+            cd apps/android
+            ./gradlew -Pardia.core.abis=arm64-v8a -Pardia.core.prebuilt=true --daemon --build-cache --parallel --max-workers="$(nproc)" "-Dorg.gradle.jvmargs=$GRADLE_DAEMON_JVMARGS" -PardiaBuildRoot="$RUNNER_TEMP/android" :design:assembleDebug :engine:assembleDebug
+          ) >"$gradle_log" 2>&1 &
+          pid_gradle=$!
+          rc_rust=0
+          wait "$pid_rust" || rc_rust=$?
+          rc_gradle=0
+          wait "$pid_gradle" || rc_gradle=$?
+          echo "::group::Build Android Rust core (exit $rc_rust)"
+          cat "$rust_log"
+          echo "::endgroup::"
+          echo "::group::Pre-warm Gradle :design and :engine (exit $rc_gradle)"
+          cat "$gradle_log"
+          echo "::endgroup::"
+          if [ "$rc_rust" != 0 ] || [ "$rc_gradle" != 0 ]; then
+            (cd apps/android && ./gradlew --stop >/dev/null 2>&1 || true)
+            exit 1
+          fi
       - if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.prebuilt.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -467,7 +539,14 @@ jobs:
         working-directory: apps/android
         env:
           ARDIA_MOBILE_PREBUILT: ${{ steps.prebuilt.outputs.cache-hit == 'true' && '1' || '0' }}
-        run: ./gradlew -Pardia.core.abis=arm64-v8a -Pardia.core.prebuilt=true --no-daemon --build-cache --parallel -PardiaBuildRoot="$RUNNER_TEMP/android" :app:assembleDebug :app:testDebugUnitTest :ardia-mobile:testDebugUnitTest
+        run: |
+          set -euo pipefail
+          daemon_flag="--no-daemon"
+          if [ "$ARDIA_MOBILE_PREBUILT" = 0 ]; then
+            daemon_flag="--daemon"
+            trap './gradlew --stop >/dev/null 2>&1 || true' EXIT
+          fi
+          ./gradlew -Pardia.core.abis=arm64-v8a -Pardia.core.prebuilt=true "$daemon_flag" --build-cache --parallel --max-workers="$(nproc)" "-Dorg.gradle.jvmargs=$GRADLE_DAEMON_JVMARGS" -PardiaBuildRoot="$RUNNER_TEMP/android" :app:assembleDebug :app:testDebugUnitTest :ardia-mobile:testDebugUnitTest
       - name: Trim volatile Gradle files before cache save
         if: ${{ !cancelled() && steps.gradle.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: rm -rf ~/.gradle/caches/*/fileHashes ~/.gradle/caches/*/file-access.bin ~/.gradle/caches/journal-1 ~/.gradle/caches/modules-2/modules-2.lock ~/.gradle/caches/modules-2/gc.properties
