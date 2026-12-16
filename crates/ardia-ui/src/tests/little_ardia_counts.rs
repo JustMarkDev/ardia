@@ -822,7 +822,16 @@ fn clicking_the_address_drops_the_bar_down_from_the_field_as_the_old_little_ardi
         (f32::from(panel.size.width) - expected_width).abs() < 0.5,
         "width matches 0.2.49's min(max(350, field + 137), room): got {panel:?}, expected width {expected_width}"
     );
-    let expected_height = crate::omnibox::view::DROPDOWN_ROW + 2.0 * crate::omnibox::view::HAIRLINE;
+    let glass_bar = crate::look::glass_shown(
+        &host.store().snapshot().settings,
+        crate::look::liquid_glass_available(),
+    );
+    let rim = if glass_bar {
+        0.0
+    } else {
+        2.0 * crate::omnibox::view::HAIRLINE
+    };
+    let expected_height = crate::omnibox::view::DROPDOWN_ROW + rim;
     assert!(
         (f32::from(panel.size.height) - expected_height).abs() < 0.5,
         "compact dropdown row height without a bottom row: got {panel:?}, expected height {expected_height}"

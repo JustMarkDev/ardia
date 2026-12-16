@@ -391,7 +391,7 @@ fn member_row(c: &Chrome, tab: &Arc<Tab>) -> AnyElement {
         row_id("folder-member", tab.id.as_str()),
         crate::sidebar::tab_row::shown_title(c, tab),
         sidebar::row_height(),
-        row_look::chrome_radius(),
+        member_radius(),
     );
     member
         .aria_selected(active)
@@ -449,6 +449,10 @@ fn member_row(c: &Chrome, tab: &Arc<Tab>) -> AnyElement {
             c.points(type_size::body()),
         ))
         .into_any_element()
+}
+
+fn member_radius() -> f32 {
+    row_look::chrome_radius().max(ardia_theme::tokens::concentric(radius::card(), PANEL_PAD))
 }
 
 fn panel_body(

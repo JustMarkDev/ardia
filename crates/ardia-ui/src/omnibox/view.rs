@@ -876,7 +876,12 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
         None => (frame.left, frame.top, frame.width),
     };
     let clip = pose.as_ref().and_then(|pose| pose.clip);
-    crate::content::web_slot::page_hole_shell(surface(c, variant).id("command-panel"), radius)
+    let shell = if c.p.glass && !variant.hero() {
+        c.p.passive_command_panel("command-panel", radius)
+    } else {
+        crate::content::web_slot::page_hole_shell(surface(c, variant).id("command-panel"), radius)
+    };
+    shell
         .debug_selector(|| "command-panel".into())
         .opacity_group()
         .absolute()

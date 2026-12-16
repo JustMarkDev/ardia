@@ -1179,6 +1179,13 @@ pub enum ButtonKind {
     Primary,
     Destructive,
     Link,
+    DestructiveLink,
+}
+
+impl ButtonKind {
+    pub const fn is_link(self) -> bool {
+        matches!(self, ButtonKind::Link | ButtonKind::DestructiveLink)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1207,11 +1214,15 @@ pub fn push_look(p: &Palette, kind: ButtonKind) -> PushLook {
             pressed: Some(p.text.opacity(0.8)),
             ink: p.on_go,
         },
-        ButtonKind::Link => PushLook {
+        ButtonKind::Link | ButtonKind::DestructiveLink => PushLook {
             rest: None,
             hover: None,
             pressed: None,
-            ink: p.panel_text.link,
+            ink: if kind == ButtonKind::DestructiveLink {
+                p.panel_text.destructive
+            } else {
+                p.panel_text.link
+            },
         },
     }
 }
@@ -1338,7 +1349,7 @@ impl PushButton {
         let enabled = self.activity.enabled();
         let kind = self.kind;
         let look = push_look(&self.p, kind);
-        let link = kind == ButtonKind::Link;
+        let link = kind.is_link();
         let swaps = look.hover.is_some();
         let focus = keyboard_focus(&self.id, enabled, window, cx);
         let ring = focus.is_focused(window);

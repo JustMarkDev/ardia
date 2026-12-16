@@ -489,20 +489,14 @@ impl RenderOnce for VolumePill {
                     .left_0()
                     .right_0()
                     .top(px((side - bar) / 2.0))
-                    .h(px(bar))
-                    .rounded(px(bar / 2.0))
-                    .bg(self.tokens.track)
-                    .overflow_hidden()
                     .child(
-                        div()
-                            .debug_selector(move || format!("{selector}-volume-fill"))
-                            .absolute()
-                            .left_0()
-                            .top_0()
-                            .bottom_0()
-                            .w(relative(shown as f32))
-                            .rounded(px(bar / 2.0))
-                            .bg(fill),
+                        crate::primitives::shapes::ProgressTrack::new(
+                            shown as f32,
+                            self.tokens.track,
+                            fill,
+                        )
+                        .height(bar)
+                        .fill_selector(format!("{selector}-volume-fill")),
                     ),
             );
         let slider = Slider::custom_track(id, "Volume", format!("{percent}%"))

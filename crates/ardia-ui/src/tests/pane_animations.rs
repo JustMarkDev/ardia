@@ -122,8 +122,13 @@ fn the_selected_pill_leaving_rebuilds_no_rows(cx: &mut TestAppContext) {
     browser.activate_tab(cx, &tabs[1]);
     let exit = Duration::from_millis(crate::sidebar::selected_pill::EXIT_MS);
     let exit_frames = exit.as_micros().div_ceil(FRAME.as_micros()) as usize + 2;
-    let frames = rebuilds_per_frame(&browser, cx, exit_frames);
-    let busiest = report("pill leaving", &frames[1..]);
+    rebuilds_per_frame(&browser, cx, 1);
+    assert!(
+        browser.bounds(cx, "selected-row-pill").is_some(),
+        "the pill animates away instead of vanishing"
+    );
+    let frames = rebuilds_per_frame(&browser, cx, exit_frames - 1);
+    let busiest = report("pill leaving", &frames);
     assert!(
         browser.bounds(cx, "selected-row-pill").is_none(),
         "the pill has gone"
@@ -180,6 +185,10 @@ fn the_selected_pill_leaves_where_it_rested_when_the_list_returns_to_the_top(
         }
     }
     let drift = px(crate::sidebar::selected_pill::EXIT_DROP + 1.);
+    assert!(
+        !seen.is_empty(),
+        "the pill stays on screen while it shrinks away"
+    );
     assert!(
         seen.iter().all(|y| (*y - rested).abs() <= drift),
         "the pill shrinks where it rested at {rested:?}, never jumping: {seen:?}"

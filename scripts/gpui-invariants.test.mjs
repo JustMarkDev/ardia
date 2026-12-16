@@ -219,6 +219,7 @@ test("the Dev gallery references each shared control variant and color role", ()
   const examples = new Map([
     ["Dialog", ["panel_surface", "dialog_title", "dialog_actions"]],
     ["ProgressTrack", ["progress_bar"]],
+    ["SectionLabel", ["section_label"]],
   ]);
   for (const name of renderers) {
     if (name === "SheetFocus") continue;
