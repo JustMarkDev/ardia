@@ -261,14 +261,14 @@ jobs:
         if: env.PACKAGE_BUILD == 'true'
         run: scripts/ci/free-disk.sh
       - name: Mount build sticky disk (read-only)
-        if: env.PACKAGE_BUILD == 'true' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call')
+        if: env.PACKAGE_BUILD == 'true' && (github.event_name == 'pull_request' || github.ref != 'refs/heads/main')
         uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
           key: gpui-linux-build-v1-${{ matrix.cpu }}
           path: /home/runner/.ardia-linux-sticky
           commit: "false"
       - name: Mount build sticky disk (main)
-        if: env.PACKAGE_BUILD == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: env.PACKAGE_BUILD == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
           key: gpui-linux-build-v1-${{ matrix.cpu }}
@@ -468,7 +468,7 @@ jobs:
             echo "Linux engine: $engine_dir (libardia_app.so loader: $has_loader, this commit's own engine: $engine_exact, native Wayland: $has_wayland)"
           fi
       - name: Record sticky disk state on main
-        if: ${{ success() && env.PACKAGE_BUILD == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ success() && env.PACKAGE_BUILD == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
         run: |
           find "$STICKY_ROOT/target" -maxdepth 4 -path '*/incremental/*' -mtime +7 -exec rm -rf {} + 2>/dev/null || true
           find "$STICKY_ROOT/target" -maxdepth 4 -type d \( -name doc -o -name '*.dSYM' \) -prune -exec rm -rf {} + 2>/dev/null || true
@@ -792,7 +792,7 @@ jobs:
       - if: ${{ env.RELEASE_MODE == 'true' && matrix.cpu == 'arm64' && steps.release-build.outcome == 'success' && steps.release-build.outputs.wayland == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: linux-arm64-staged
+          name: linux-arm64
           overwrite: true
           path: |
             ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.tar.xz
@@ -807,6 +807,17 @@ jobs:
             ${{ runner.temp }}/linux/ardia-bin-${{ inputs.version }}-arm64.src.tar.gz.sha256
             ${{ runner.temp }}/linux/ardia-cli-${{ inputs.version }}-linux-arm64.tar.gz
             ${{ runner.temp }}/linux/ardia-cli-${{ inputs.version }}-linux-arm64.tar.gz.sha256
+            ${{ runner.temp }}/linux/provenance.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - if: ${{ env.RELEASE_MODE == 'true' && matrix.cpu == 'arm64' && steps.release-build.outcome == 'success' && steps.release-build.outputs.wayland == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-arm64-flatpak-repo
+          overwrite: true
+          path: |
+            ${{ runner.temp }}/linux/*.sha256
             ${{ runner.temp }}/linux/provenance.txt
             ${{ runner.temp }}/linux/flatpak-repo.tar
           if-no-files-found: error
@@ -1440,7 +1451,7 @@ jobs:
           sparse-checkout: scripts/linux
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: linux-arm64-staged
+          name: linux-arm64-flatpak-repo
           path: ${{ runner.temp }}/linux
       - name: Bundle arm64 Flatpak on x64
         run: |
@@ -1480,23 +1491,11 @@ jobs:
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: linux-arm64
+          name: linux-arm64-flatpak
           overwrite: true
           path: |
-            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.tar.xz
-            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.tar.xz.sha256
-            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.deb
-            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.deb.sha256
-            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.rpm
-            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.rpm.sha256
-            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.AppImage
-            ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.AppImage.sha256
             ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.flatpak
             ${{ runner.temp }}/linux/Ardia-${{ inputs.version }}-linux-arm64.flatpak.sha256
-            ${{ runner.temp }}/linux/ardia-bin-${{ inputs.version }}-arm64.src.tar.gz
-            ${{ runner.temp }}/linux/ardia-bin-${{ inputs.version }}-arm64.src.tar.gz.sha256
-            ${{ runner.temp }}/linux/ardia-cli-${{ inputs.version }}-linux-arm64.tar.gz
-            ${{ runner.temp }}/linux/ardia-cli-${{ inputs.version }}-linux-arm64.tar.gz.sha256
             ${{ runner.temp }}/linux/provenance.txt
           if-no-files-found: error
           compression-level: 0

@@ -820,6 +820,22 @@ class RunnerTest(unittest.TestCase):
         weights = [sum(job.weight for job in shard) for shard in shards]
         self.assertLessEqual(max(weights) - min(weights), 12)
         self.assertEqual(gpui.shard_libtest_jobs(jobs, 1, 1), jobs)
+        initial = gpui.windows_shard_initial_loads(gpui.WINDOWS_HARNESSES, ["ardia-app", "gpui_windows"], 4)
+        self.assertEqual(initial, [600, 750, 120, 120])
+        control_job = gpui.LibtestJob(
+            "ardia-app",
+            "ardia_app",
+            app,
+            self.scratch,
+            ["race_lab::control_writes::class6_a_reply_only_writes_while_its_request_is_still_the_latest"],
+            race=True,
+        )
+        self.assertEqual(control_job.weight, 40)
+        weighted = [gpui.shard_libtest_jobs([control_job, *jobs], index, 4, initial_loads=initial) for index in range(1, 5)]
+        self.assertNotIn(control_job, weighted[0])
+        self.assertNotIn(control_job, weighted[1])
+        self.assertIn(control_job, weighted[2] + weighted[3])
+        self.assertEqual(sum(len(shard) for shard in weighted), len(jobs) + 1)
 
     def test_libtest_jobs_run_everything_before_reporting_every_failure(self):
         jobs = [gpui.LibtestJob("p", "t", Path("x.exe"), self.scratch, [name]) for name in ("a", "b", "c")]
@@ -1109,7 +1125,8 @@ class RunnerTest(unittest.TestCase):
             reports.append(self.run_windows_shard(jobs, (index, 3), ran))
         dealt = [names for shard in ran for names in shard]
         self.assertEqual(sorted(map(tuple, dealt)), sorted(tuple(job.names) for job in jobs))
-        self.assertTrue(all(shard for shard in ran))
+        self.assertLessEqual(len(reports[0]["passed"]), len(reports[1]["passed"]))
+        self.assertLessEqual(len(reports[0]["passed"]), len(reports[2]["passed"]))
         passed = [set(report["passed"]) for report in reports]
         self.assertEqual(set().union(*passed), every_test)
         self.assertEqual(sum(map(len, passed)), len(every_test))
@@ -1858,7 +1875,7 @@ class ScopeTest(unittest.TestCase):
         self.assertFalse(full["macos_all_tests"])
         self.assertEqual(full["windows_tests"], "all")
         self.assertEqual(full["linux_shards"], list(range(1, 6)))
-        self.assertEqual(full["windows_shards"], list(range(1, 6)))
+        self.assertEqual(full["windows_shards"], list(range(1, 5)))
         self.assertEqual(self.planner.shard_list({"a"}, 5), [1])
         self.assertEqual(self.planner.shard_list({"a", "b"}, 5), [1])
         self.assertEqual(self.planner.shard_list({"a", "b", "c"}, 5), [1, 2, 3])
@@ -1970,7 +1987,7 @@ class ScopeTest(unittest.TestCase):
             self.assertEqual(changes.get(path, set()), platforms, path)
             scope = self.planner.plan(self.packages, [path], changes={path: platforms})
             self.assertEqual(scope["windows_tests"], "all" if "windows" in platforms else "none")
-            self.assertEqual(scope["windows_shards"], list(range(1, 6)) if "windows" in platforms else [1])
+            self.assertEqual(scope["windows_shards"], list(range(1, 5)) if "windows" in platforms else [1])
             self.assertEqual(scope["run_macos"], "macos" in platforms)
             self.assertEqual(scope["run_linux_os"], "linux" in platforms)
 

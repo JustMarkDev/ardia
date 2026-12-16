@@ -77,10 +77,17 @@ WINDOWS_RACE_LAB_THREADS = 2
 LIBTEST_CHUNK_TESTS = 4
 LIBTEST_RACE_CHUNK_TESTS = 1
 LIBTEST_SINGLETON_WEIGHTS = (
+    ("race_lab::control_writes::", 40),
     ("race_lab::", 20),
     ("adopt::tests::", 20),
     ("shutdown_exit::", 12),
 )
+WINDOWS_HARNESS_WEIGHTS = {
+    ("gpui_platform", "attached_windows"): 600,
+    ("ardia-app", "refusal_dialog_attached"): 120,
+    ("ardia-app-host", "fake_engine"): 120,
+}
+WINDOWS_CHECKS_WEIGHT = 750
 LIBTEST_SECRET_SERVICE_WEIGHT = 8
 LIBTEST_CHUNK_CHARS = 12000
 LIBTEST_SLOW_SECONDS = 60
@@ -864,11 +871,13 @@ class LibtestJob:
         return f"{self.package}/{self.target}/{name}"
 
 
-def shard_libtest_jobs(jobs, index, count):
+def shard_libtest_jobs(jobs, index, count, *, initial_loads=None):
     if count <= 1:
         return list(jobs)
     buckets = [[] for _ in range(count)]
-    loads = [0] * count
+    loads = list(initial_loads) if initial_loads is not None else [0] * count
+    if len(loads) != count:
+        raise ValueError(f"initial_loads length {len(loads)} != shard count {count}")
     race_loads = [0] * count
     ranked = sorted(
         enumerate(jobs),
@@ -884,7 +893,10 @@ def shard_libtest_jobs(jobs, index, count):
     )
     for _, job in ranked:
         if job.race:
-            target = min(range(count), key=lambda shard: (race_loads[shard], loads[shard], len(buckets[shard]), shard))
+            target = min(
+                range(count),
+                key=lambda shard: (loads[shard] + race_loads[shard] * 2, race_loads[shard], len(buckets[shard]), shard),
+            )
             race_loads[target] += job.weight
         else:
             target = min(range(count), key=lambda shard: (loads[shard], len(buckets[shard]), shard))
@@ -1531,6 +1543,18 @@ def windows_shard_harnesses(harnesses, index, count):
     return [pair for i, pair in enumerate(harnesses) if slots[i % len(slots)] == index]
 
 
+def windows_shard_initial_loads(harnesses, packages, count):
+    if count <= 1:
+        return [0]
+    loads = [0] * count
+    for shard_index in range(1, count + 1):
+        for pair in windows_shard_harnesses(harnesses, shard_index, count):
+            loads[shard_index - 1] += WINDOWS_HARNESS_WEIGHTS.get(pair, 120)
+    if "gpui_windows" in packages and count >= 2:
+        loads[1] += WINDOWS_CHECKS_WEIGHT
+    return loads
+
+
 def run_windows(packages, output, *, run_harnesses=False, shard=(1, 1), archive=None, gpui_windows_checks=False):
     index, count = shard
     first = index == 1
@@ -1544,7 +1568,8 @@ def run_windows(packages, output, *, run_harnesses=False, shard=(1, 1), archive=
         executables, standard, counted = load_windows_tests(archive, packages, harnesses, require_doctests=not focused)
         doctests = lambda: counted
     every_job, every_test, ignored = windows_libtest_jobs(standard, packages, focused=focused)
-    jobs = shard_libtest_jobs(every_job, index, count)
+    initial_loads = windows_shard_initial_loads(harnesses, packages, count)
+    jobs = shard_libtest_jobs(every_job, index, count, initial_loads=initial_loads)
     expected = {job.identity(name) for job in jobs for name in job.names}
     workers = os.cpu_count() or 4
     print(
@@ -1552,7 +1577,7 @@ def run_windows(packages, output, *, run_harnesses=False, shard=(1, 1), archive=
         f"in {len(jobs)} of {len(every_job)} libtest chunks on {workers} workers",
         flush=True,
     )
-    passed = run_libtest_jobs(jobs, workers=workers, race_limit=WINDOWS_RACE_LAB_THREADS)
+    passed = run_libtest_jobs(jobs, workers=workers, race_limit=WINDOWS_RACE_LAB_THREADS) if jobs else set()
     if passed != expected:
         raise ValueError(f"windows: missing {sorted(expected - passed)}, unexpected {sorted(passed - expected)}")
     run_here = windows_shard_harnesses(harnesses, index, count)
