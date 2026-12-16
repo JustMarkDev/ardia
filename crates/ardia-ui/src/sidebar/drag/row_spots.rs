@@ -68,41 +68,72 @@ impl ActiveDrag {
         }
     }
 
-    pub(super) fn preview_gap(&self, spot: &DropSpot) -> DropSpot {
-        let (DropSpot::BeforeRow(key) | DropSpot::AfterRow(key)) = spot else {
-            return spot.clone();
-        };
+    fn row_group(&self, key: &TabId) -> Option<&GroupId> {
         let tab = self
             .lanes
             .splits
             .get(key)
             .and_then(|row| row.panes.first())
             .unwrap_or(key);
-        let Some(group) = self.lanes.groups.get(tab) else {
-            return spot.clone();
+        self.lanes.groups.get(tab)
+    }
+
+    pub(super) fn aim_gap(&mut self, spot: DropSpot) {
+        self.aim.spot = Some(spot.clone());
+        self.aim.gap = Some(spot);
+        let Some(DropSpot::BeforeRow(key) | DropSpot::AfterRow(key)) = &self.aim.spot else {
+            return;
         };
-        let frames = &self.aim.frames;
-        let Some(folder) = frames
-            .iter()
-            .find(|f| f.tab == *key)
-            .and_then(|f| f.hidden_folder.as_ref())
-        else {
-            return spot.clone();
-        };
-        if self.moves_within(group) {
-            return spot.clone();
+        if self
+            .row_group(key)
+            .is_none_or(|group| self.moves_within(group))
+        {
+            return;
         }
+        let frames = &self.aim.frames;
+        let Some(index) = frames.iter().position(|f| f.tab == *key) else {
+            return;
+        };
+        let row = &frames[index];
+        let before = matches!(self.aim.spot, Some(DropSpot::BeforeRow(_)));
+        if before {
+            let above = frames[..index].last();
+            if let Some(source) = &self.aim.source
+                && source.hidden_folder.is_some()
+                && source.lane == row.lane
+                && source.top < row.top
+                && above.is_none_or(|prev| prev.top < source.top)
+                && self.moving.len() <= source.panes
+            {
+                self.aim.spot = None;
+                return;
+            }
+            if let Some(prev) = above
+                && prev.lane == row.lane
+                && prev.hidden_folder.is_some()
+                && self
+                    .row_group(&prev.tab)
+                    .is_some_and(|group| self.moves_within(group))
+            {
+                self.aim.spot = Some(DropSpot::AfterRow(prev.tab.clone()));
+                self.aim.gap = self.aim.spot.clone();
+                return;
+            }
+        }
+        let Some(folder) = &row.hidden_folder else {
+            return;
+        };
         let in_folder = |frame: &&RowFrame| frame.hidden_folder.as_ref() == Some(folder);
-        match spot {
-            DropSpot::BeforeRow(_) => frames
+        self.aim.gap = if before {
+            frames
                 .iter()
                 .find(in_folder)
-                .map(|f| DropSpot::BeforeRow(f.tab.clone())),
-            _ => frames
+                .map(|f| DropSpot::BeforeRow(f.tab.clone()))
+        } else {
+            frames
                 .iter()
                 .rfind(in_folder)
-                .map(|f| DropSpot::AfterRow(f.tab.clone())),
-        }
-        .unwrap_or_else(|| spot.clone())
+                .map(|f| DropSpot::AfterRow(f.tab.clone()))
+        };
     }
 }

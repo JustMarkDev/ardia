@@ -1659,8 +1659,7 @@ pub fn retarget(window: &str, win: &mut Window, cx: &mut App) -> bool {
                     }
                     (None, None) => aim_rows(&frames, source.as_ref(), s.aim.gap.as_ref(), y, m),
                 };
-                s.aim.gap = Some(s.preview_gap(&spot));
-                s.aim.spot = Some(spot);
+                s.aim_gap(spot);
             }
         }
         s.aim.over_tiles = over_tiles;

@@ -349,14 +349,18 @@ fn flattened_rows(cx: &mut TestAppContext) -> (Browser, Vec<TabId>, GroupId, Gro
         "Outer",
     );
     let inner = group(&browser, cx, &[&tabs[1], &tabs[2], &tabs[3]], "Inner");
-    super::nested_fold::set_folded(&browser, cx, &outer, true);
-    for tab in &tabs[1..4] {
+    show_rows(&browser, cx, &outer, &tabs[1..4]);
+    (browser, tabs, outer, inner)
+}
+
+fn show_rows(browser: &Browser, cx: &mut TestAppContext, outer: &GroupId, tabs: &[TabId]) {
+    super::nested_fold::set_folded(browser, cx, outer, true);
+    for tab in tabs {
         browser.act(cx, Action::ActivateTab { tab: tab.clone() });
     }
     browser.redraw(cx);
     crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(200));
     browser.redraw(cx);
-    (browser, tabs, outer, inner)
 }
 
 #[gpui::test]
@@ -391,16 +395,93 @@ fn reordering_flattened_siblings_keeps_their_hidden_folder(cx: &mut TestAppConte
 fn an_outside_drop_previews_the_edge_of_the_flattened_folder(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let (browser, t, outer, inner) = flattened_rows(cx);
-    let from = browser.bounds(cx, row(&t[4])).unwrap().center();
     let middle = browser.bounds(cx, row(&t[2])).unwrap();
-    let to = point(middle.center().x, middle.top());
+    let gap = drag_and_preview(&browser, cx, &t[4], point(middle.center().x, middle.top()));
+    assert_eq!(gap, Some(DropSpot::BeforeRow(t[1].clone())));
+    let state = browser.state();
+    assert_eq!(state.groups[&inner].tab_ids, t[1..4]);
+    assert_eq!(state.groups[&outer].tab_ids[1], t[4]);
+}
+
+fn drop_back(browser: &Browser, cx: &mut TestAppContext, tab: &TabId, dy: f32) -> Option<DropSpot> {
+    let from = browser.bounds(cx, row(tab)).unwrap().center();
+    drag_and_preview(browser, cx, tab, from + point(px(18.), px(dy)))
+}
+
+fn drag_and_preview(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    tab: &TabId,
+    to: Point<Pixels>,
+) -> Option<DropSpot> {
+    let from = browser.bounds(cx, row(tab)).unwrap().center();
     let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
     drag_to(&mut visual, from, to);
     let gap = with_drag(browser.window.as_str(), |s| s.aim.gap.clone());
     visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
-    assert_eq!(gap, Some(DropSpot::BeforeRow(t[1].clone())));
+    browser.settle_rows(cx);
+    gap
+}
+
+#[gpui::test]
+fn dropping_back_at_the_end_of_a_hidden_folder(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, t, outer, inner) = nested_world(cx);
+    show_rows(&browser, cx, &outer, &t[..3]);
+    let gap = drop_back(&browser, cx, &t[1], 1.);
+    super::nested_fold::set_folded(&browser, cx, &outer, false);
     let state = browser.state();
-    assert_eq!(state.groups[&inner].tab_ids, t[1..4]);
-    assert_eq!(state.groups[&outer].tab_ids[1], t[4]);
+    assert_eq!(state.groups[&inner].tab_ids, t[..2], "{gap:?}");
+    assert_eq!(state.groups[&outer].tab_ids, t[..3]);
+    assert_eq!(gap, Some(DropSpot::BeforeRow(t[2].clone())));
+}
+
+#[gpui::test]
+fn dropping_back_before_a_deeper_folder(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, t, outer, inner) = flattened_rows(cx);
+    let deeper = group(&browser, cx, &[&t[3]], "Deeper");
+    assert_eq!(
+        browser.state().groups[&deeper].parent_id.as_ref(),
+        Some(&inner)
+    );
+    for dy in [1., -1.] {
+        let gap = drop_back(&browser, cx, &t[2], dy);
+        let state = browser.state();
+        assert_eq!(state.groups[&inner].tab_ids, t[1..4], "{gap:?} {dy}");
+        assert_eq!(state.groups[&deeper].tab_ids, t[3..4]);
+        assert_eq!(gap, Some(DropSpot::BeforeRow(t[3].clone())));
+    }
+    super::nested_fold::set_folded(&browser, cx, &outer, false);
+    assert_eq!(browser.state().groups[&inner].tab_ids, t[1..4]);
+}
+
+#[gpui::test]
+fn dropping_back_the_only_tab_of_a_hidden_folder(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, t, outer, inner) = nested_world(cx);
+    let only = group(&browser, cx, &[&t[1]], "Only");
+    show_rows(&browser, cx, &outer, &t[..3]);
+    let gap = drop_back(&browser, cx, &t[1], 1.);
+    let state = browser.state();
+    assert_eq!(gap, Some(DropSpot::BeforeRow(t[2].clone())));
+    assert_eq!(state.group_of(t[1].as_str()).unwrap().id, only);
+    assert_eq!(state.groups[&inner].tab_ids, t[..2]);
+}
+
+#[gpui::test]
+fn moving_to_the_end_of_a_hidden_folder_before_another_folder(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let (browser, t, outer, inner) = nested_world(cx);
+    let other = group(&browser, cx, &[&t[2]], "Other");
+    show_rows(&browser, cx, &outer, &t[..3]);
+    let slot = browser.bounds(cx, row(&t[1])).unwrap();
+    let to = point(slot.center().x, slot.bottom() - px(1.));
+    let gap = drag_and_preview(&browser, cx, &t[0], to);
+    super::nested_fold::set_folded(&browser, cx, &outer, false);
+    let state = browser.state();
+    assert_eq!(gap, Some(DropSpot::AfterRow(t[1].clone())));
+    assert_eq!(state.groups[&inner].tab_ids, [t[1].clone(), t[0].clone()]);
+    assert_eq!(state.groups[&other].tab_ids, t[2..3]);
 }
