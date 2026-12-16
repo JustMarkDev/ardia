@@ -6,8 +6,9 @@ use ardia_ui::plugins::model::{PluginRemoval, RemovalIdentity};
 
 use super::super::manifest::ManifestV3;
 use super::super::migrate::{self, Migration};
-use super::super::official::{self, Installed, NOT_IN_CATALOG, NOT_OURS, Package};
+use super::super::official::{self, Installed, NOT_IN_CATALOG, NOT_OURS, Package, Receipt};
 use super::Manager;
+use super::updates::CHANGED_WHILE_UPDATING;
 use crate::plugins::folders::PinEntry;
 use crate::plugins::official::{CANCELLED, Download, Limits};
 
@@ -68,7 +69,7 @@ impl Manager {
         archive: &Path,
     ) -> Result<Installed, String> {
         let cancel = self.begin_official_install(name);
-        let installed = self.install_archive_cancellable(name, archive, Arc::clone(&cancel));
+        let installed = self.install_archive_cancellable(name, archive, Arc::clone(&cancel), None);
         self.end_official_install(name, &cancel);
         installed
     }
@@ -78,6 +79,7 @@ impl Manager {
         name: &str,
         archive: &Path,
         cancel: Arc<AtomicBool>,
+        replacing: Option<&Receipt>,
     ) -> Result<Installed, String> {
         let catalog = self.official_catalog();
         let entry = official::entry(&catalog, name).ok_or(NOT_IN_CATALOG)?;
@@ -85,6 +87,12 @@ impl Manager {
         let _serial = self.lifecycle.lock();
         if cancel.load(Ordering::Acquire) {
             return Err(CANCELLED.to_owned());
+        }
+        if let Some(seen) = replacing
+            && (official::read_receipts(&self.config.data_dir).get(name) != Some(seen)
+                || !self.intact_verified(name, seen))
+        {
+            return Err(CHANGED_WHILE_UPDATING.to_owned());
         }
         let local = self.roots()[0].0.join(name);
         if local != root.join(name) && std::fs::symlink_metadata(&local).is_ok() {
@@ -117,16 +125,17 @@ impl Manager {
         transport: &dyn Download,
     ) -> Result<Installed, String> {
         let cancel = self.begin_official_install(name);
-        let installed = self.download_and_install(name, transport, Arc::clone(&cancel));
+        let installed = self.download_and_install(name, transport, Arc::clone(&cancel), None);
         self.end_official_install(name, &cancel);
         installed
     }
 
-    fn download_and_install(
+    pub(super) fn download_and_install(
         self: &Arc<Self>,
         name: &str,
         transport: &dyn Download,
         cancel: Arc<AtomicBool>,
+        replacing: Option<&Receipt>,
     ) -> Result<Installed, String> {
         let catalog = self.official_catalog();
         let entry = official::entry(&catalog, name).ok_or(NOT_IN_CATALOG)?;
@@ -138,7 +147,7 @@ impl Manager {
                         ardia_telemetry::counts::count("plugin_v3_official_cancelled");
                     }
                 })?;
-        self.install_archive_cancellable(name, &downloaded.archive, cancel)
+        self.install_archive_cancellable(name, &downloaded.archive, cancel, replacing)
     }
 
     pub fn update_official(
@@ -152,7 +161,7 @@ impl Manager {
         updated
     }
 
-    fn update_official_with_cancel(
+    pub(super) fn update_official_with_cancel(
         self: &Arc<Self>,
         name: &str,
         transport: &dyn Download,
@@ -170,7 +179,8 @@ impl Manager {
         {
             return Ok(None);
         }
-        self.download_and_install(name, transport, cancel).map(Some)
+        self.download_and_install(name, transport, cancel, None)
+            .map(Some)
     }
 
     pub fn deliver_official(

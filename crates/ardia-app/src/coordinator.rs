@@ -5111,6 +5111,15 @@ impl UiHost for AppCoordinator {
         }
     }
 
+    fn official_install_progress(
+        &self,
+        name: String,
+    ) -> Option<ardia_ui::host::OfficialInstallPhase> {
+        self.plugins_v3()
+            .filter(|manager| manager.installing_official(&name))
+            .map(|_| ardia_ui::host::OfficialInstallPhase::Installing)
+    }
+
     fn linked_programs(&self, plugin: String) -> Vec<ardia_ui::host::LinkedProgram> {
         let v3 = self.plugins_v3();
         plugin_route(v3.as_ref()).linked_programs(&plugin)

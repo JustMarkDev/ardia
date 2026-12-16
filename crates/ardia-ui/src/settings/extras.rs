@@ -333,7 +333,16 @@ pub fn official_view(
                 opens: true,
                 ..OfficialView::default()
             };
+            let working = if plugin.update.is_some() {
+                "Updating…"
+            } else {
+                "Installing…"
+            };
             if let Some(status) = download {
+                let status = match progress {
+                    Some(crate::host::OfficialInstallPhase::Installing) => working.to_owned(),
+                    _ => status,
+                };
                 return OfficialView {
                     status: Some(status),
                     busy: true,
@@ -342,7 +351,7 @@ pub fn official_view(
             }
             if busy || matches!(programs, Some(ProgramsStatus::Linking)) {
                 return OfficialView {
-                    status: Some("Installing…".to_owned()),
+                    status: Some(working.to_owned()),
                     busy: true,
                     ..base
                 };
@@ -629,7 +638,7 @@ fn official_action(view: &SettingsWindowView, name: &str, action: &'static str) 
     .into_any_element()
 }
 
-fn official_shown(
+pub(crate) fn official_shown(
     view: &SettingsWindowView,
     plugin: &OfficialPlugin,
     detail: Option<&PluginDetail>,
@@ -2252,6 +2261,31 @@ mod tests {
         let refused = official_view(&update, None, false, Some("Cancelled."), None);
         assert_eq!(refused.action, Some("update"));
         assert!(refused.failed);
+        let updating_on_its_own = official_view(
+            &update,
+            None,
+            false,
+            None,
+            Some(crate::host::OfficialInstallPhase::Installing),
+        );
+        assert_eq!(updating_on_its_own.status.as_deref(), Some("Updating…"));
+        assert!(updating_on_its_own.busy && updating_on_its_own.installed);
+        assert_eq!(
+            updating_on_its_own.action, None,
+            "no Update… while it updates"
+        );
+        let updated = official_view(
+            &OfficialPlugin {
+                version: Some("0.7.0".into()),
+                ..official(OfficialPluginState::Installed)
+            },
+            None,
+            false,
+            None,
+            None,
+        );
+        assert_eq!(updated.action, None);
+        assert!(!updated.busy && updated.status.is_none());
         let downloading = official_view(
             &official(OfficialPluginState::Available),
             None,

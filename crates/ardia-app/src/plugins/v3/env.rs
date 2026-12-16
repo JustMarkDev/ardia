@@ -78,6 +78,8 @@ pub trait V3Env: Send + Sync {
 
     fn theme_stale(&self) {}
 
+    fn official_updated(&self, _name: &str) {}
+
     fn toast(&self, title: &str, message: &str);
 
     fn engine_call(&self, _profile: &str, _service: &str, _args: Value, done: Done) {
@@ -419,6 +421,18 @@ impl V3Env for CoordinatorV3Env {
 
     fn theme_stale(&self) {
         self.with(|c| c.theme_stale());
+    }
+
+    fn official_updated(&self, name: &str) {
+        if name == super::CONTROL_PLUGIN {
+            self.with(|c| {
+                c.post(|c| {
+                    if c.program_control_on() {
+                        c.sync_control_server();
+                    }
+                })
+            });
+        }
     }
 
     fn engine_call(&self, profile: &str, service: &str, args: Value, done: Done) {

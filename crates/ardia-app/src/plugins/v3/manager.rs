@@ -37,6 +37,8 @@ mod catalog;
 mod delivery;
 #[path = "manager_entry.rs"]
 mod entry;
+#[path = "manager_updates.rs"]
+mod updates;
 
 use entry::{Entry, still_approved};
 
@@ -147,10 +149,7 @@ impl Manager {
             &config.data_dir,
             config.isolated,
         ));
-        let official_transport = (!config.isolated).then(|| {
-            Arc::new(crate::plugins::official::HttpDownload)
-                as Arc<dyn crate::plugins::official::Download>
-        });
+        let official_transport = updates::transport(config.isolated);
         let journal = Arc::new(super::event_journal::EventJournal::open(
             &config.data_dir,
             config.persist_grants,
@@ -292,7 +291,7 @@ impl Manager {
         self.start_hot_reload();
         self.warm_intact_cache();
         self.env.changed();
-        self.upgrade_legacy_officials();
+        self.update_officials_at_start();
     }
 
     pub fn profiles_changed(&self) {

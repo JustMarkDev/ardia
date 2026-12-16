@@ -2027,7 +2027,7 @@ fn is_missing_local_error(error: &std::io::Error) -> bool {
         || crate::opened_file::is_link_error(error)
 }
 
-fn copy_local(
+pub(crate) fn copy_local(
     folder: &Path,
     file: &str,
     archive: &Path,

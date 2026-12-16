@@ -316,6 +316,7 @@ pub struct Staged {
     pub navigation: HashMap<TabId, Vec<crate::window::page_overlays::NavigationStep>>,
     pub program_control: Option<crate::window::page_overlays::ProgramControl>,
     pub program_control_note: Option<String>,
+    pub official_installing: Vec<String>,
     pub open_at_login: Option<crate::host::LoginItemState>,
     pub app_icons: Vec<crate::host::AppIconChoice>,
     pub app_icon_note: Option<&'static str>,
@@ -1413,6 +1414,11 @@ impl UiHost for MockUiHost {
         self.staged().program_control_note
     }
 
+    fn official_install_progress(&self, name: String) -> Option<crate::host::OfficialInstallPhase> {
+        let installing = self.staged().official_installing.contains(&name);
+        installing.then_some(crate::host::OfficialInstallPhase::Installing)
+    }
+
     fn stop_program_control(&self) {
         self.record(HostCall::StopProgramControl);
     }
@@ -1665,20 +1671,12 @@ impl UiHost for MockUiHost {
         let (answer, reply) = futures::channel::oneshot::channel();
         let result = {
             let mut recorded = self.recorded.lock();
-            match recorded.official_failure.clone() {
-                Some(reason) => Err(reason),
-                None => {
-                    if let Some(plugin) = recorded
-                        .official_plugins
-                        .iter_mut()
-                        .flatten()
-                        .find(|p| p.name == name)
-                    {
-                        plugin.state = crate::host::OfficialPluginState::Installed;
-                    }
-                    Ok(())
-                }
+            let result = recorded.official_failure.clone().map_or(Ok(()), Err);
+            let plugins = recorded.official_plugins.iter_mut().flatten();
+            for plugin in plugins.filter(|p| result.is_ok() && p.name == name) {
+                plugin.state = crate::host::OfficialPluginState::Installed;
             }
+            result
         };
         if result.is_ok() {
             self.signal.emit(crate::host_data::HostTopics::PLUGINS);

@@ -311,6 +311,27 @@ fn v3_discovery_skips_a_manifest_2_folder_in_the_user_folder() {
 }
 
 #[test]
+fn a_reload_tells_settings_once_the_plugin_is_back() {
+    let world = World::new();
+    world.plugin(
+        "keeper",
+        manifest("keeper", json!({})),
+        &[(
+            "main.ts",
+            r#"import { set } from "ardia/storage"; set("started", true);"#,
+        )],
+    );
+    world.approve("keeper");
+    let before = world.env.changed.load(Ordering::Acquire);
+    world.manager.reload("keeper").unwrap();
+    assert!(world.manager.is_running("keeper"));
+    assert!(
+        world.env.changed.load(Ordering::Acquire) > before,
+        "Settings › Plugins redraws after a reload, so a relink never stays on Installing…"
+    );
+}
+
+#[test]
 fn a_plugin_runs_only_once_approved_and_stops_cleanly() {
     let world = World::new();
     world.plugin(
