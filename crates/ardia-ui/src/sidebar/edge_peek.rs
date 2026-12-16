@@ -103,8 +103,8 @@ pub fn edge_event_reveals(
     holding || at_reveal_edge(x, trailing, window_width, band)
 }
 
-pub fn close_delay(crossed: bool) -> Duration {
-    if crossed {
+pub fn close_delay(at_once: bool) -> Duration {
+    if at_once {
         Duration::ZERO
     } else {
         PEEK_CLOSE_DELAY
@@ -253,13 +253,13 @@ impl PeekGate {
         self.overlay_pending &= self.waiting_for_focus;
     }
 
-    pub fn hide(&mut self, now: Instant, crossed: bool) -> Option<Instant> {
+    pub fn hide(&mut self, now: Instant, at_once: bool) -> Option<Instant> {
         self.hide_at = None;
         if !self.out {
             self.cancel_pending(false);
             return None;
         }
-        let at = now + close_delay(crossed);
+        let at = now + close_delay(at_once);
         self.hide_at = Some(at);
         Some(at)
     }
@@ -280,12 +280,12 @@ impl PeekGate {
         true
     }
 
-    pub fn recheck(&mut self, now: Instant, held: bool) -> Option<Instant> {
+    pub fn recheck(&mut self, now: Instant, held: bool, at_once: bool) -> Option<Instant> {
         if !self.held_back || held {
             return None;
         }
         self.held_back = false;
-        self.hide(now, false)
+        self.hide(now, at_once)
     }
 
     pub fn focus_gained(&mut self, enabled: bool) -> bool {
@@ -311,11 +311,16 @@ pub struct EdgePeek {
     pub arm: EdgeArm,
     pub strip_over: bool,
     pub native_over: bool,
+    drawn: bool,
 }
 
 impl EdgePeek {
     pub fn pointer_at_edge(&self) -> bool {
         self.strip_over || self.native_over
+    }
+
+    pub fn note_drawn(&mut self, on_screen: bool) {
+        self.drawn |= on_screen && self.gate.is_out();
     }
 
     fn reveal(&mut self, enabled: bool, app_in_front: bool, through_overlay: bool) -> EdgeOutcome {
@@ -355,7 +360,7 @@ impl EdgePeek {
             return EdgeOutcome::default();
         }
         EdgeOutcome {
-            hide_at: self.gate.hide(now, false),
+            hide_at: self.gate.hide(now, self.drawn),
             ..EdgeOutcome::default()
         }
     }
@@ -391,7 +396,7 @@ impl EdgePeek {
             return Some(EdgeOutcome::default());
         }
         Some(EdgeOutcome {
-            hide_at: self.gate.hide(now, crossed),
+            hide_at: self.gate.hide(now, crossed || self.drawn),
             crossed,
             ..EdgeOutcome::default()
         })
@@ -400,6 +405,7 @@ impl EdgePeek {
     pub fn due(&mut self, now: Instant, held: bool) -> bool {
         let closed = self.gate.due(now, held);
         if closed {
+            self.drawn = false;
             self.arm = self.arm.closed();
         }
         closed
@@ -408,6 +414,7 @@ impl EdgePeek {
     pub fn disable(&mut self) -> bool {
         let was_out = self.gate.is_out();
         self.gate.reset();
+        self.drawn = false;
         if was_out {
             self.arm = self.arm.closed();
         }
@@ -416,6 +423,7 @@ impl EdgePeek {
 
     pub fn docked(&mut self) {
         self.gate.reset();
+        self.drawn = false;
     }
 
     pub fn undocked(&mut self) {
@@ -458,6 +466,12 @@ pub fn edge_watch(
                 }
                 let (x, y) = crate::scale::logical_point(event.position);
                 let over = watch.over(x, y);
+                let resizing = cx
+                    .active_drag_value::<crate::sidebar::resize::SidebarResizeDrag>()
+                    .is_some();
+                if resizing && !over {
+                    return;
+                }
                 let (was, rearm) = moved.1.get();
                 if over != was || (rearm && !over) {
                     moved.1.set((over, false));
@@ -555,9 +569,24 @@ mod tests {
     }
 
     #[test]
-    fn the_close_waits_two_hundred_ms_unless_the_screen_edge_was_crossed() {
-        assert_eq!(close_delay(false), Duration::from_millis(200));
-        assert_eq!(close_delay(true), Duration::ZERO);
+    fn a_drawn_peek_closes_at_once_and_one_still_opening_waits() {
+        let now = Instant::now();
+        let mut edge = EdgePeek::default();
+        assert!(edge.strip(true, true, true, now).opened);
+        let left = edge.strip(false, true, true, now);
+        assert_eq!(left.hide_at, Some(now + PEEK_CLOSE_DELAY));
+        edge.strip(true, true, true, now);
+        edge.note_drawn(false);
+        let left = edge.strip(false, true, true, now);
+        assert_eq!(left.hide_at, Some(now + PEEK_CLOSE_DELAY));
+        edge.strip(true, true, true, now);
+        edge.note_drawn(true);
+        let left = edge.strip(false, true, true, now);
+        assert_eq!(left.hide_at, Some(now));
+        assert!(edge.due(now, false));
+        assert!(edge.strip(true, true, true, now).opened);
+        let left = edge.strip(false, true, true, now);
+        assert_eq!(left.hide_at, Some(now + PEEK_CLOSE_DELAY));
         let now = Instant::now();
         let mut gate = PeekGate::default();
         assert!(gate.show(true, true));
@@ -592,8 +621,8 @@ mod tests {
         gate.hide(now, false);
         assert!(!gate.due(now + PEEK_CLOSE_DELAY, true));
         assert!(gate.is_out());
-        assert_eq!(gate.recheck(now, true), None);
-        let at = gate.recheck(now, false).expect("hides again");
+        assert_eq!(gate.recheck(now, true, true), None);
+        let at = gate.recheck(now, false, false).expect("hides again");
         assert!(gate.due(at, false));
     }
 

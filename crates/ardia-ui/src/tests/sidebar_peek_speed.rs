@@ -96,9 +96,10 @@ fn the_floating_sidebar_hides_at_the_speed_and_curve_it_reveals(cx: &mut TestApp
     assert_eq!(*reveal.last().expect("samples"), 1.0, "{reveal:?}");
     assert!(reveal[5] > 0.6, "the reveal starts fast: {reveal:?}");
 
+    browser.redraw(cx);
     hover_edge(&browser, cx, false);
     let waited = wait_for_hide(&browser, cx);
-    assert_eq!(waited, PEEK_CLOSE_DELAY);
+    assert_eq!(waited, Duration::ZERO);
     let hide = samples(&browser, cx);
     for (step, (shown, hidden)) in reveal.iter().zip(&hide).enumerate() {
         assert!(

@@ -256,11 +256,11 @@ impl BrowserWindowView {
     ) {
         self.ui.peek_hover = hovered;
         let held = self.sidebar_peek_held(window);
-        let at = self
-            .sidebar_edge
-            .peek
-            .gate
-            .recheck(crate::sidebar::motion_clock::now(), held);
+        let at =
+            self.sidebar_edge
+                .peek
+                .gate
+                .recheck(crate::sidebar::motion_clock::now(), held, true);
         self.schedule_sidebar_close(at, window, cx);
     }
 
@@ -442,6 +442,8 @@ impl BrowserWindowView {
                 Some((native, Arc::clone(&self.sidebar_edge.sink))),
             );
         }
+        let on_screen = self.peek.value(crate::sidebar::motion_clock::now()) > 0.0;
+        self.sidebar_edge.peek.note_drawn(on_screen);
         let pointer = PointerWatch {
             holding,
             band: reveal_band(dragging),
@@ -458,11 +460,11 @@ impl BrowserWindowView {
             edge.arm = edge.arm.seen(EdgeSource::Strip, over);
         }
         let held = self.sidebar_peek_held(window);
-        if let Some(at) = self
-            .sidebar_edge
-            .peek
-            .gate
-            .recheck(crate::sidebar::motion_clock::now(), held)
+        if let Some(at) =
+            self.sidebar_edge
+                .peek
+                .gate
+                .recheck(crate::sidebar::motion_clock::now(), held, false)
         {
             self.schedule_sidebar_close(Some(at), window, cx);
         }
