@@ -45,6 +45,7 @@
 #include "ardia/linux/ac_linux_page_holes.h"
 #include "ardia/linux/ac_linux_page_media.h"
 #include "ardia/linux/ac_linux_page_shortcuts.h"
+#include "ardia/linux/ac_linux_search_engines.h"
 #include "ardia/linux/ac_linux_tab_sleep.h"
 #include "ardia/linux/ac_linux_wayland_host.h"
 #include "ardia/linux/ac_linux_x11_host.h"
@@ -2661,6 +2662,16 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     if (op == "writeClipboardText") {
       WriteClipboardText(args, std::move(reply));
+      return;
+    }
+    if (op == "setDefaultSearchEngine") {
+      if (auto error = SetLinuxDefaultSearchEngine(
+              StringArg(args, "name"), StringArg(args, "keyword"),
+              StringArg(args, "url"))) {
+        reply.SendError(*error);
+      } else {
+        reply.SendDict(OkDict());
+      }
       return;
     }
     if (op == "askBeforeTerminating") {

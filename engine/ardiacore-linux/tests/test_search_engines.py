@@ -20,6 +20,12 @@ class SearchEnginePolicyTests(unittest.TestCase):
         self.assertRegex(guid, r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
 
     def test_the_host_hands_every_field_to_the_service(self):
+        app = (LINUX / 'ac_linux_app_host.cc').read_text()
+        ops = app[app.index('void DispatchEngineOp('):app.index('void CloseBrowsersOfProfile(')]
+        self.assertIn('op == "setDefaultSearchEngine"', ops)
+        self.assertIn('SetLinuxDefaultSearchEngine(', ops)
+        for field in ('name', 'keyword', 'url'):
+            self.assertIn(f'StringArg(args, "{field}")', ops)
         host = (LINUX / 'ac_linux_host.cc').read_text()
         self.assertIn('for (const char* key : {"name", "keyword", "url"})', host)
         self.assertIn('ardiacore::SetLinuxDefaultSearchEngine(', host)

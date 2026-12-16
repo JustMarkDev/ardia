@@ -1,7 +1,11 @@
 use std::sync::Arc;
 
-use ardia_engine::{ContextMenuItem, ContextMenuTarget, EngineTabId};
+use ardia_engine::{
+    BrowserEngine, ContextMenuItem, ContextMenuTarget, EngineBackend, EngineError, EngineTabId,
+    GlobalCommand,
+};
 use ardia_state::BrowserState;
+use ardia_state::omnibox::engines::engine_by_id;
 use ardia_ui::UiHost;
 use serde_json::Value;
 
@@ -32,6 +36,46 @@ fn flag(modifiers: &Value, key: &str) -> bool {
 }
 
 impl AppCoordinator {
+    pub(crate) fn apply_selection_search(&self, state: &BrowserState, engine: &dyn BrowserEngine) {
+        if engine.backend() != EngineBackend::Linux {
+            return;
+        }
+        let settings = &state.settings;
+        let last = {
+            let mut bridge = self.bridge.lock();
+            if bridge
+                .search_settings_sent
+                .as_ref()
+                .is_some_and(|last| Arc::ptr_eq(last, settings))
+            {
+                return;
+            }
+            bridge.search_settings_sent.replace(settings.clone())
+        };
+        if last.is_some_and(|last| {
+            last.search_engine == settings.search_engine
+                && last.custom_search_url == settings.custom_search_url
+                && last.custom_search_engines == settings.custom_search_engines
+                && last.extension_search_engines == settings.extension_search_engines
+        }) {
+            return;
+        }
+        let provider = engine_by_id(&state.search_engines(), &settings.search_engine);
+        if let Err(error) = engine.global(GlobalCommand::SetDefaultSearchEngine {
+            name: provider.name,
+            keyword: provider.keyword,
+            url: provider.url,
+        }) {
+            log::debug!("Could not set the page menu search engine: {error}");
+            if !matches!(
+                error,
+                EngineError::Unsupported(_) | EngineError::Service { .. }
+            ) {
+                self.bridge.lock().search_settings_sent = None;
+            }
+        }
+    }
+
     pub fn context_menu_items_for(
         &self,
         tab: EngineTabId,

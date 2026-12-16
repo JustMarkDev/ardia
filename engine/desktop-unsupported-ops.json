@@ -395,6 +395,10 @@
       "issue": 8567,
       "reason": "Auto Picture-in-Picture toggle is not wired in Windows Host::DispatchEngineOp"
     },
+    "engine.setDefaultSearchEngine": {
+      "status": "linux-only",
+      "reason": "Linux uses Chromium's native selection menu and synchronizes its default search provider"
+    },
     "engine.setPageScript": {
       "status": "tracked",
       "issue": 6646,

@@ -1,7 +1,10 @@
 use std::sync::Arc;
 
 use ardia_app::CoordinatorConfig;
-use ardia_engine::{BrowserEngine, ContextMenuTarget, EngineEvent, MockBrowserEngine};
+use ardia_engine::mock::MockCall;
+use ardia_engine::{
+    BrowserEngine, ContextMenuTarget, EngineBackend, EngineEvent, GlobalCommand, MockBrowserEngine,
+};
 use ardia_state::settings::SettingsPatch;
 use serde_json::json;
 
@@ -30,6 +33,76 @@ impl Harness {
     fn urls(&self) -> Vec<String> {
         self.state().tabs.values().map(|t| t.url.clone()).collect()
     }
+}
+
+#[test]
+fn linux_sends_the_default_to_chromiums_page_menu_on_start_and_when_it_changes() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::started(
+        fresh_store("linux-selection-search"),
+        MockBrowserEngine::started().reporting(EngineBackend::Linux),
+        CoordinatorConfig::default(),
+    );
+    let requests = || {
+        h.engine
+            .take_calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                MockCall::Global(command @ GlobalCommand::SetDefaultSearchEngine { .. }) => {
+                    Some(serde_json::to_value(command).unwrap())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let google = [json!({
+        "op": "setDefaultSearchEngine", "name": "Google",
+        "keyword": "google.com", "url": "https://www.google.com/search?q=%s",
+    })];
+    assert_eq!(requests(), google);
+    h.open_active("https://page.example/");
+    h.settings(SettingsPatch::new().set("searchSuggestions", false));
+    assert!(requests().is_empty());
+    h.engine_choice("bing");
+    assert_eq!(requests()[0]["name"], "Bing");
+    for url in ["https://one.example/?q=%s", "https://two.example/?q=%s"] {
+        h.settings(
+            SettingsPatch::new()
+                .set("customSearchUrl", url)
+                .set("searchEngine", "custom"),
+        );
+        assert_eq!(requests()[0]["url"], url);
+    }
+    let extension = |controls| {
+        json!([{
+            "profile": "default", "extensionId": "example", "extensionName": "Example",
+            "name": "Example Search", "keyword": "ex", "url": "https://example.org/?q=%s",
+            "isDefault": controls,
+        }])
+    };
+    h.settings(
+        SettingsPatch::new()
+            .set("extensionSearchEngines", extension(true))
+            .set("searchEngine", "google"),
+    );
+    assert_eq!(h.state().default_search_engine().name, "Example Search");
+    assert_eq!(
+        requests(),
+        google,
+        "Chromium applies extension control per profile and other profiles still need Google"
+    );
+    h.settings(
+        SettingsPatch::new()
+            .set("extensionSearchEngines", extension(false))
+            .set("searchEngine", "extension:example"),
+    );
+    assert_eq!(
+        requests(),
+        [json!({
+            "op": "setDefaultSearchEngine", "name": "Example Search",
+            "keyword": "ex", "url": "https://example.org/?q=%s",
+        })]
+    );
 }
 
 #[test]
