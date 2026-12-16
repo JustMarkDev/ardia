@@ -80,7 +80,7 @@ test("the workflow itself and a full run run both", (t) => {
 
 test("a base the checkout lacks runs both", (t) => {
   const { base, dir } = repo(t);
-  for (const missing of ["0".repeat(40), "1".repeat(40)]) {
+  for (const missing of ["0".repeat(40), "1".repeat(40), "HEAD^1"]) {
     const run = spawnSync(SCRIPT, [missing, base], { cwd: dir, encoding: "utf8" });
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, "app=true\npackages=true\n");
@@ -97,10 +97,12 @@ test("the macOS jobs run unless the plan says they needn't, so a failed plan nev
   }
   const step = text.match(/\n      - id: plan\n((?: {8}[^\n]*\n)+)/)?.[1] ?? "";
   assert.match(step, /\n          set -o pipefail\n/, "a failing plan fails the step");
+  assert.match(step, /\n          full=false\n/, "main pushes and land PRs scope by diff unless full-ci is set");
   assert.match(step, /\n            git rev-parse --verify HEAD\^2 >\/dev\/null\n/, "a pull request diffs its merge commit");
   assert.match(step, /\n            if \[ "\$GITHUB_RUN_ATTEMPT" != 1 \]; then\n              draft=\$\(gh api "repos\/\$GITHUB_REPOSITORY\/pulls\/\$PR" --jq \.draft\)\n              labels=\$\(gh api "repos\/\$GITHUB_REPOSITORY\/pulls\/\$PR" --jq '\[\.labels\[\]\.name\]'\)\n            fi\n/, "a rerun reads the draft state and labels the pull request has now");
-  assert.ok(step.includes(`case "$labels" in *'"full-ci"'* | *'"land"'*) full=true ;; *) full=false ;; esac`), "full-ci and land run both jobs");
-  assert.ok(step.includes(`if [ "$draft" = true ] && [ "$full" = false ]; then`), "draft pull requests skip macOS jobs unless labelled full-ci or land");
+  assert.ok(step.includes(`case "$labels" in *'"full-ci"'*) full=true ;; esac`), "only full-ci forces both jobs");
+  assert.ok(step.includes(`if [ "$draft" = true ]; then`), "draft pull requests skip macOS jobs unless labelled full-ci or land");
+  assert.ok(step.includes(`*'"full-ci"'* | *'"land"'*) ;;`), "full-ci and land un-skip draft pull requests");
   assert.match(step, /\n          IOS_FULL=\$full scripts\/ci\/ios-changes\.sh HEAD\^1 HEAD \| tee -a "\$GITHUB_OUTPUT"\n/);
 });
 

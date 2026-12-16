@@ -153,7 +153,7 @@ test("a watched old run survives the 400-run cap, and one failed lookup doesn't 
   writeJson(join(dir, "run-5.json"), { id: 5, path: ".github/workflows/agent-check.yml", status: "completed", conclusion: "success", display_title: "old" });
   const ask = (id) =>
     new Promise((resolve) => {
-      const child = spawn(ciStatus, ["--run", String(id), "--wait", "--deadline", "40"], { env: { ...env, AC_CI_POLL: "2", AC_CI_OLD_RUNS_PER_POLL: "1" }, stdio: "ignore" });
+      const child = spawn(ciStatus, ["--run", String(id), "--wait", "--deadline", "40"], { env: { ...env, AC_CI_POLL: "0.05", AC_CI_OLD_RUNS_PER_POLL: "1" }, stdio: "ignore" });
       child.on("exit", resolve);
     });
   const [missing, kept] = await Promise.all([ask(4), ask(5)]);
@@ -178,14 +178,14 @@ count = 0
 while time.time() < deadline:
     count += 1
     if sys.argv[2] == "counted" and count <= 4:
-        time.sleep(0.5)
+        time.sleep(0.05)
         continue
     status = {"repo": "example/repo", "fetched_at": time.time(), "errors": [], "failed": [], "prs": {}, "runs": {}}
     if sys.argv[2] == "counted":
         status["poll"] = count - 4
     open(os.path.join(cache, "status.json.tmp"), "w").write(json.dumps(status))
     os.replace(os.path.join(cache, "status.json.tmp"), os.path.join(cache, "status.json"))
-    time.sleep(0.5)`,
+    time.sleep(0.05)`,
       cache,
       counted ? "counted" : "plain",
     ],
@@ -194,7 +194,7 @@ while time.time() < deadline:
   t.after(() => stuckPoller.kill("SIGKILL"));
   await until(() => existsSync(join(cache, counted ? "poller.lock" : "status.json")), 10_000, "the stuck poller to start");
   const started = Date.now();
-  const result = spawnSync(ciStatus, ["--run", "777", "--wait", "--deadline", "120"], { env: { ...env, AC_CI_POLL: "1" }, encoding: "utf8", timeout: 60_000 });
+  const result = spawnSync(ciStatus, ["--run", "777", "--wait", "--deadline", "120"], { env: { ...env, AC_CI_POLL: "0.05" }, encoding: "utf8", timeout: 60_000 });
   assert.equal(result.status, 2, result.stderr);
   assert.match(result.stderr, /never refreshed run 777; ask GitHub instead/);
   assert.ok(Date.now() - started < 30_000, `took ${Date.now() - started} ms`);

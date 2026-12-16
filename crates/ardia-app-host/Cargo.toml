@@ -24,7 +24,7 @@ log.workspace = true
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 serde_json.workspace = true
 
-[build-dependencies]
+[target.'cfg(windows)'.build-dependencies]
 embed-resource = "3.0.12"
 
 [dev-dependencies]

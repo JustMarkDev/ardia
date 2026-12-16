@@ -66,14 +66,26 @@ const globPattern = (glob) =>
 
 export const triggered = (globs, path) => globs.some((glob) => globPattern(glob).test(path));
 
+const isLinuxTestEntry = (path, files) =>
+  posix.dirname(path) === "engine/ardiacore-linux/tests" && isEntry(path) && files.has(path);
+
 export function scope(paths, files, globs) {
   const relevant = paths.filter((path) => triggered(globs, path));
-  if (!relevant.length || !relevant.every((path) => path.startsWith("crates/"))) return null;
+  if (!relevant.length) return null;
   const selected = new Set();
   for (const path of relevant) {
-    const readers = readersOf(path, files);
-    if (!readers) return null;
-    readers.forEach((reader) => selected.add(reader));
+    if (path.startsWith("crates/")) {
+      const readers = readersOf(path, files);
+      if (!readers) return null;
+      readers.forEach((reader) => selected.add(reader));
+    } else if (isLinuxTestEntry(path, files)) {
+      selected.add(path);
+      const readers = readersOf(path, files);
+      if (!readers) return null;
+      readers.forEach((reader) => selected.add(reader));
+    } else {
+      return null;
+    }
   }
   return selected.size ? [...selected].sort() : null;
 }

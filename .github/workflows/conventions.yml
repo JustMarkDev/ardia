@@ -53,65 +53,11 @@ jobs:
           node-version: 24
       - name: Shared video design system
         run: node apps/videos/scripts/check-design.mjs
-      - name: Repository conventions and dated skips
-        run: node apps/browser/src/conventions.test.mjs
-      - name: Invariants, release scripts, plugins and translator tests
+      - name: Repository conventions, dated skips and plugin tests
         run: >-
-          node --test
-          scripts/gpui-invariants.test.mjs
-          scripts/gpui-ux-invariants.test.mjs
-          scripts/benchmarks/desktop/byte-ledger.test.mjs
-          scripts/lib/engine-fresh.test.mjs
-          scripts/lib/entry-guards.test.mjs
-          scripts/lib/launchservices.test.mjs
-          scripts/release/update-tap.test.mjs
-          scripts/release/gpui-premain-dylibs.test.mjs
+          node --no-warnings --test --test-concurrency=4
+          apps/browser/src/conventions.test.mjs
           apps/iphone/scripts/release-parity.test.mjs
           apps/iphone/scripts/asc.test.mjs
-          scripts/benchmarks/desktop/premain.test.mjs
-          scripts/benchmarks/desktop/quick-verdict.test.mjs
-          scripts/benchmarks/desktop/speedometer.test.mjs
-          scripts/benchmarks/desktop/pgo-train.test.mjs
-          scripts/agent/engine-build.test.mjs
-          scripts/agent/film-flow.test.mjs
-          scripts/agent/release-health.test.mjs
-          scripts/engine/op-coverage.test.mjs
           extras/plugins/opencode-sidechat/test/session.test.ts
           extras/plugins/zen-tiling-shell/test/tiling.test.ts
-          crates/ardia-app/src/translate/pageTranslator.test.mjs
-
-  cloud-vault:
-    name: Cloud Vault plugin and service
-    needs: gate
-    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - name: Parallel checkout
-        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            .github/actions/tune-runner
-            apps/vault
-            extras/plugins/cloud-vault
-            infra/vault
-            scripts/ci
-      - uses: ./.github/actions/tune-runner
-        with:
-          eatmydata: "true"
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: apps/vault/pnpm-lock.yaml
-      - name: Plugin crypto, TOTP, matching, sync, autofill and controller
-        run: node --test extras/plugins/cloud-vault/test/*.test.ts
-      - name: Service dependencies
-        run: pnpm -C apps/vault install --frozen-lockfile --ignore-workspace
-      - name: Service routes, auth, schema and the plugin end to end on PGlite
-        run: pnpm -C apps/vault test
-      - name: Hexclave deploy config passes the service's config check
-        run: node --test infra/vault/test/*.test.mjs

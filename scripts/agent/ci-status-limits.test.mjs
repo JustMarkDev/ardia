@@ -7,7 +7,7 @@ import { cacheOf, writeJson, pr, fixture } from "./ci-status-fixtures.mjs";
 
 test("while GitHub's API limit is spent, a wait keeps waiting instead of falling back, and a plain read says when to retry", (t) => {
   const { run, calls } = fixture(t);
-  const waited = run(["--run", "900", "--wait", "--deadline", "8"], { FAKE_GH_DOWN: "1" });
+  const waited = run(["--run", "900", "--wait", "--deadline", "0.8"], { FAKE_GH_DOWN: "1" });
   assert.equal(waited.status, 124, `a wait rides out the limit to its deadline, not exit 2: ${waited.stderr}`);
   const plain = run(["7"], { FAKE_GH_DOWN: "1" });
   assert.equal(plain.status, 2);
@@ -34,7 +34,7 @@ test("a spent GraphQL limit leaves REST polling running: a run wait still sees i
 
 test("a REST limit hit on one older run's lookup is ridden out, not answered with 2", (t) => {
   const { run } = fixture(t);
-  const waited = run(["--run", "123", "--wait", "--deadline", "8"], { FAKE_GH_RUN_LIMIT: "1" });
+  const waited = run(["--run", "123", "--wait", "--deadline", "0.8"], { FAKE_GH_RUN_LIMIT: "1" });
   assert.equal(waited.status, 124, `a wait rides out the limit to its deadline, not exit 2: ${waited.stderr}`);
 });
 
@@ -45,9 +45,9 @@ test("an answer to a request sent before the wait began doesn't count as fetched
   const holder = spawn("python3", ["-c", "import fcntl, sys, time; f = open(sys.argv[1], 'a'); fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(30)", join(cache, "poller.lock")], { stdio: ["ignore", "pipe", "ignore"] });
   t.after(() => holder.kill("SIGKILL"));
   await new Promise((resolve) => holder.stdout.once("data", resolve));
-  const later = Date.now() / 1000 + 3;
+  const later = Date.now() / 1000 + 1;
   const old = { number: 7, branch: "branch-7", cross_repo: false, head: pr(7).headRefOid, rollup: "SUCCESS", counts: { success: 1 }, checks: [{ workflow: "CI", name: "build", state: "SUCCESS", at: "" }], head_seen_at: later - 600, requested_at: later - 600, detailed_at: later, fetched_at: later };
   writeJson(join(cache, "status.json"), { repo: "example/repo", fetched_at: later, errors: [], failed: [], poll: 1, runs: {}, prs: { 7: old } });
-  const result = run(["--wait", "7", "--until", "green", "--deadline", "4"], { AC_CI_POLL: "600" });
+  const result = run(["--wait", "7", "--until", "green", "--deadline", "0.5"], { AC_CI_POLL: "600" });
   assert.equal(result.status, 124, "the answer to an old request isn't fresh for this wait");
 });

@@ -14,7 +14,7 @@ test("a wait on the PR checked out here waits for this checkout's HEAD, never th
   git("commit", "-q", "--allow-empty", "-m", "pushed");
   const pushed = git("rev-parse", "HEAD");
   setPrs(pr(7, { state: "SUCCESS", checks: [["build", "COMPLETED", "SUCCESS"]] }));
-  const early = run(["--wait", "7", "--until", "green", "--deadline", "4"], {}, checkout);
+  const early = run(["--wait", "7", "--until", "green", "--deadline", "0.5"], {}, checkout);
   assert.equal(early.status, 124, "the old head's green result is not an answer");
   assert.match(early.stderr, /not the head waited for/);
   const waiter = spawn(ciStatus, ["--wait", "7", "--until", "green", "--deadline", "30"], { env, cwd: checkout, stdio: ["ignore", "pipe", "pipe"] });
@@ -43,7 +43,7 @@ test("a fork PR with the same branch name, or a checkout tracking a local branch
   git("config", "branch.work.remote", ".");
   git("config", "branch.work.merge", "refs/heads/feature/topic");
   setPrs(pr(8, { state: "SUCCESS", branch: "feature/topic", checks: [["build", "COMPLETED", "SUCCESS"]] }));
-  const tracked = run(["--wait", "8", "--until", "green", "--deadline", "4"], {}, checkout);
+  const tracked = run(["--wait", "8", "--until", "green", "--deadline", "0.5"], {}, checkout);
   assert.equal(tracked.status, 124, "a checkout tracking the PR's branch waits for its own HEAD");
   assert.match(tracked.stderr, /not the head waited for/);
 });
@@ -68,19 +68,19 @@ fcntl.flock(lock, fcntl.LOCK_EX)
 started = time.time()
 while time.time() < started + 40:
     now = time.time()
-    state = "SUCCESS" if now - started > 3 else "PENDING"
+    state = "SUCCESS" if now - started > 0.3 else "PENDING"
     entry = {"number": 7, "branch": "branch-7", "head": "7" * 40, "rollup": state, "counts": {state.lower(): 1}, "checks": [{"workflow": "CI", "name": "build", "state": state, "at": ""}], "detailed_at": now, "fetched_at": now}
-    status = {"repo": "example/repo", "fetched_at": now, "errors": [], "failed": [], "poll": int(now - started) + 1, "runs": {}, "prs": {"7": entry}}
+    status = {"repo": "example/repo", "fetched_at": now, "errors": [], "failed": [], "poll": int((now - started) / 0.05) + 1, "runs": {}, "prs": {"7": entry}}
     open(os.path.join(cache, "s.tmp"), "w").write(json.dumps(status))
     os.replace(os.path.join(cache, "s.tmp"), os.path.join(cache, "status.json"))
-    time.sleep(0.5)`,
+    time.sleep(0.05)`,
       cache,
     ],
     { stdio: "ignore" },
   );
   t.after(() => holder.kill("SIGKILL"));
   await until(() => existsSync(join(cache, "status.json")), 10_000, "the older poller to write");
-  const result = run(["--wait", "7", "--until", "green", "--deadline", "25"], { AC_CI_SETTLE: "5", AC_CI_POLL: "1" }, checkout);
+  const result = run(["--wait", "7", "--until", "green", "--deadline", "25"], { AC_CI_SETTLE: "0.5", AC_CI_POLL: "0.05" }, checkout);
   assert.equal(result.status, 0, `the head first read while pending settles from that read, and a record without the fork flag takes the fetched-after-start path: ${result.stderr}`);
 });
 
@@ -99,9 +99,9 @@ test("a wait on a PR not checked out here trusts only checks fetched after it st
 test("a new head isn't green until its checks have had time to register", async (t) => {
   const { setPrs, run } = fixture(t);
   setPrs(pr(7, { state: "SUCCESS", checks: [["which checks run", "COMPLETED", "SKIPPED"]] }));
-  const early = run(["--wait", "7", "--until", "green", "--deadline", "4"], { AC_CI_SETTLE: "60" });
+  const early = run(["--wait", "7", "--until", "green", "--deadline", "0.5"], { AC_CI_SETTLE: "60" });
   assert.equal(early.status, 124, "a head seen for seconds, with one skipped check, isn't green yet");
-  const settled = run(["--wait", "7", "--until", "green", "--deadline", "20"], { AC_CI_SETTLE: "3" });
+  const settled = run(["--wait", "7", "--until", "green", "--deadline", "20"], { AC_CI_SETTLE: "0.4" });
   assert.equal(settled.status, 0, settled.stderr);
 });
 

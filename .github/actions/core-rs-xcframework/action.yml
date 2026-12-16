@@ -1,40 +1,132 @@
 name: Rust core framework
 description: Restores ArdiaCoreRS.xcframework (the sync core and the import parsers for the Mac, iPhone and simulator) into packages/sync/ios/Frameworks when its inputs are unchanged, and otherwise installs the toolchain in packages/core-rs/rust-toolchain.toml with rustup and builds it
+inputs:
+  slice:
+    description: Slice to build (all, macos, or ios-sim)
+    required: false
+    default: all
+outputs:
+  pod_xcframework:
+    description: Path to pass as ARDIA_CORE_RS_XCFRAMEWORK during CocoaPods installation when a single slice was built
+    value: ${{ steps.build.outputs.pod_xcframework }}
 runs:
   using: composite
   steps:
     - id: xcode
       shell: bash
+      env:
+        SLICE: ${{ inputs.slice }}
       run: |
         set -euo pipefail
         build=$(xcodebuild -version | awk '/Build version/ { print $3 }')
         [[ "$build" =~ ^[0-9A-Za-z]+$ ]] || { echo "::error::couldn't read Xcode's build version (got '$build'), which keys the xcframework cache"; exit 1; }
+        case "$SLICE" in
+          all) prefix="core-rs-xcframework-v1" ;;
+          macos|ios-sim) prefix="core-rs-xcframework-v1-$SLICE" ;;
+          *) echo "::error::unknown slice '$SLICE' (expected all, macos, or ios-sim)"; exit 1 ;;
+        esac
         echo "build=$build" >> "$GITHUB_OUTPUT"
+        echo "cache_prefix=$prefix" >> "$GITHUB_OUTPUT"
     - id: cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: |
           packages/sync/ios/Frameworks/ArdiaCoreRS.xcframework
           packages/sync/ios/Frameworks/ArdiaCoreRS.xcframework.inputs
-        key: core-rs-xcframework-v1-${{ runner.os }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/Cargo.toml', 'packages/core-rs/.cargo/config.toml', 'packages/core-rs/include/**', 'packages/core-rs/scripts/build-xcframework.sh', 'packages/core-rs/crates/ardia-crypto/**', 'packages/core-rs/crates/ardia-sync-core/**', 'packages/core-rs/crates/ardia-ffi/**', 'packages/core-rs/crates/ardia-import-core/**', 'packages/core-rs/crates/ardia-import-ffi/**', 'packages/core-rs/crates/ardia-apple-ffi/**') }}
-    - name: Build ArdiaCoreRS.xcframework
+        key: ${{ steps.xcode.outputs.cache_prefix }}-${{ runner.os }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/Cargo.toml', 'packages/core-rs/.cargo/config.toml', 'packages/core-rs/include/**', 'packages/core-rs/scripts/build-xcframework.sh', 'packages/core-rs/crates/ardia-crypto/**', 'packages/core-rs/crates/ardia-sync-core/**', 'packages/core-rs/crates/ardia-ffi/**', 'packages/core-rs/crates/ardia-import-core/**', 'packages/core-rs/crates/ardia-import-ffi/**', 'packages/core-rs/crates/ardia-apple-ffi/**') }}
+    - id: build
+      name: Build ArdiaCoreRS.xcframework
       shell: bash
+      env:
+        SLICE: ${{ inputs.slice }}
       run: |
         set -euo pipefail
-        if packages/core-rs/scripts/build-xcframework.sh --check; then
+        framework=packages/sync/ios/Frameworks/ArdiaCoreRS.xcframework
+        if [ "$SLICE" = all ]; then
+          echo "pod_xcframework=" >> "$GITHUB_OUTPUT"
+          if packages/core-rs/scripts/build-xcframework.sh --check; then
+            exit 0
+          fi
+          scripts/ci/rustup.sh
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          PATH="$HOME/.cargo/bin:$PATH" packages/core-rs/scripts/build-xcframework.sh
+          for slice in macos-arm64 ios-arm64 ios-arm64-simulator; do
+            [ -s "$framework/$slice/libardia_apple.a" ] || { echo "::error::ArdiaCoreRS.xcframework has no $slice library"; exit 1; }
+          done
           exit 0
         fi
-        scripts/ci/rustup.sh
-        echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-        PATH="$HOME/.cargo/bin:$PATH" packages/core-rs/scripts/build-xcframework.sh
-        framework=packages/sync/ios/Frameworks/ArdiaCoreRS.xcframework
-        for slice in macos-arm64 ios-arm64 ios-arm64-simulator; do
-          [ -s "$framework/$slice/libardia_apple.a" ] || { echo "::error::ArdiaCoreRS.xcframework has no $slice library"; exit 1; }
-        done
+        case "$SLICE" in
+          macos) target=aarch64-apple-darwin; slice_dir=macos-arm64 ;;
+          ios-sim) target=aarch64-apple-ios-sim; slice_dir=ios-arm64-simulator ;;
+        esac
+        core_hash() {
+          (
+            cd packages/core-rs
+            {
+              printf '%s\n' "$@"
+              find Cargo.toml Cargo.lock rust-toolchain.toml .cargo/config.toml include scripts/build-xcframework.sh \
+                crates/ardia-crypto crates/ardia-sync-core crates/ardia-ffi crates/ardia-import-core crates/ardia-import-ffi \
+                crates/ardia-apple-ffi \
+                -type f ! -path '*/tests/*' -print | LC_ALL=C sort | while IFS= read -r file; do
+                printf '%s %s\n' "$(shasum -a 256 < "$file" | cut -d' ' -f1)" "$file"
+              done
+            } | shasum -a 256 | cut -d' ' -f1
+          )
+        }
+        slice_hash="$(core_hash "$target")"
+        if [ ! -d "$framework" ] || [ "$(cat "$framework.inputs" 2>/dev/null)" != "$slice_hash" ] || [ ! -s "$framework/$slice_dir/libardia_apple.a" ]; then
+          scripts/ci/rustup.sh
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          unset SDKROOT RUSTC_WRAPPER CARGO_BUILD_TARGET RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+          repo="$PWD"
+          core="$repo/packages/core-rs"
+          out="$repo/$framework"
+          mkdir -p "$(dirname "$out")"
+          (
+            cd "$core"
+            "$repo/scripts/ci/rustup.sh" toolchain install --profile minimal --no-self-update
+            installed="$(rustup target list --installed)"
+            if ! grep -qx "$target" <<<"$installed"; then
+              "$repo/scripts/ci/rustup.sh" target add "$target"
+            fi
+            target_dir="${CARGO_TARGET_DIR:-$core/target}"
+            headers="$target_dir/xcframework-headers"
+            rm -rf "$headers"
+            mkdir -p "$headers/ArdiaCoreRS"
+            cp include/ardia_core.h include/ardia_import.h "$headers/ArdiaCoreRS/"
+            printf 'module ArdiaCoreRS {\n  header "ardia_core.h"\n  header "ardia_import.h"\n  export *\n}\n' > "$headers/ArdiaCoreRS/module.modulemap"
+            case "$target" in
+              *-darwin) export MACOSX_DEPLOYMENT_TARGET=14.0 ;;
+              *) export IPHONEOS_DEPLOYMENT_TARGET=17.0 ;;
+            esac
+            cargo rustc --release --locked -p ardia-apple-ffi --lib --target "$target" --crate-type staticlib
+            staging="$(mktemp -d "$(dirname "$out")/.ArdiaCoreRS.XXXXXX")"
+            trap 'rm -rf "$staging"' EXIT
+            xcodebuild -create-xcframework -library "$target_dir/$target/release/libardia_apple.a" -headers "$headers" -output "$staging/ArdiaCoreRS.xcframework" >/dev/null
+            rm -rf "$out"
+            mv "$staging/ArdiaCoreRS.xcframework" "$out"
+            printf '%s\n' "$slice_hash" > "$out.inputs"
+          )
+          [ -s "$framework/$slice_dir/libardia_apple.a" ] || { echo "::error::ArdiaCoreRS.xcframework has no $slice_dir library"; exit 1; }
+        fi
+        if [ "$SLICE" = ios-sim ]; then
+          full_hash="$(core_hash aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim)"
+          stub="$RUNNER_TEMP/core-rs-pod-check/ArdiaCoreRS.xcframework"
+          rm -rf "$stub" "$stub.inputs"
+          for stub_slice in macos-arm64 ios-arm64 ios-arm64-simulator; do
+            mkdir -p "$stub/$stub_slice"
+            printf 'stub\n' > "$stub/$stub_slice/libardia_apple.a"
+          done
+          printf '%s\n' "$full_hash" > "$stub.inputs"
+          echo "pod_xcframework=$stub" >> "$GITHUB_OUTPUT"
+        else
+          echo "pod_xcframework=" >> "$GITHUB_OUTPUT"
+        fi
     - if: ${{ github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: |
           packages/sync/ios/Frameworks/ArdiaCoreRS.xcframework
           packages/sync/ios/Frameworks/ArdiaCoreRS.xcframework.inputs
-        key: core-rs-xcframework-v1-${{ runner.os }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/Cargo.toml', 'packages/core-rs/.cargo/config.toml', 'packages/core-rs/include/**', 'packages/core-rs/scripts/build-xcframework.sh', 'packages/core-rs/crates/ardia-crypto/**', 'packages/core-rs/crates/ardia-sync-core/**', 'packages/core-rs/crates/ardia-ffi/**', 'packages/core-rs/crates/ardia-import-core/**', 'packages/core-rs/crates/ardia-import-ffi/**', 'packages/core-rs/crates/ardia-apple-ffi/**') }}
+        key: ${{ steps.xcode.outputs.cache_prefix }}-${{ runner.os }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/Cargo.toml', 'packages/core-rs/.cargo/config.toml', 'packages/core-rs/include/**', 'packages/core-rs/scripts/build-xcframework.sh', 'packages/core-rs/crates/ardia-crypto/**', 'packages/core-rs/crates/ardia-sync-core/**', 'packages/core-rs/crates/ardia-ffi/**', 'packages/core-rs/crates/ardia-import-core/**', 'packages/core-rs/crates/ardia-import-ffi/**', 'packages/core-rs/crates/ardia-apple-ffi/**') }}

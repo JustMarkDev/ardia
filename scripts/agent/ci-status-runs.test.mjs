@@ -13,7 +13,7 @@ test("readers queued behind other watched runs wait for their turn instead of gi
   const waits = ids.map(
     (id) =>
       new Promise((resolve) => {
-        const child = spawn(ciStatus, ["--run", String(id), "--wait", "--deadline", "60"], { env: { ...env, AC_CI_POLL: "2", AC_CI_OLD_RUNS_PER_POLL: "1" }, stdio: "ignore" });
+        const child = spawn(ciStatus, ["--run", String(id), "--wait", "--deadline", "60"], { env: { ...env, AC_CI_POLL: "0.05", AC_CI_OLD_RUNS_PER_POLL: "1" }, stdio: "ignore" });
         child.on("exit", resolve);
       }),
   );
@@ -23,7 +23,7 @@ test("readers queued behind other watched runs wait for their turn instead of gi
 test("one --deadline covers the first read too", (t) => {
   const { run } = fixture(t);
   const started = Date.now();
-  const late = run(["--wait", "7", "--until", "green", "--deadline", "2"], { FAKE_GH_SLOW: "8" });
+  const late = run(["--wait", "7", "--until", "green", "--deadline", "0.5"], { FAKE_GH_SLOW: "3" });
   assert.equal(late.status, 124, late.stderr);
   assert.ok(Date.now() - started < 5000, `returned after ${Date.now() - started} ms`);
 });
@@ -46,7 +46,7 @@ test("a run is read from the cache, and an older one is fetched once it's watche
 
 test("a wait gives up with 124 at its deadline, and an unreachable GitHub answers 2", (t) => {
   const { run } = fixture(t);
-  const late = run(["--wait", "7", "--until", "green", "--deadline", "3"]);
+  const late = run(["--wait", "7", "--until", "green", "--deadline", "0.5"]);
   assert.equal(late.status, 124, late.stderr);
   const down = fixture(t);
   const failed = down.run(["7"], { FAKE_GH_DOWN: "1", FAKE_GH_DOWN_MESSAGE: "dial tcp: connection refused" });

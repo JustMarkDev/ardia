@@ -9,6 +9,10 @@ inputs:
     description: Part of the apt cache's key, for a job whose later steps install more with scripts/linux/apt-install.sh only on some runs
     required: false
     default: ""
+  install_node:
+    description: Install Node 24, pnpm and workspace dependencies
+    required: false
+    default: "true"
 outputs:
   apt-cache-key:
     description: The apt cache's key; the calling job saves ~/.cache/ardia-apt under it after its last apt-install.sh, from trusted events only
@@ -53,11 +57,14 @@ runs:
           echo "::notice::Ubuntu restricts unprivileged user namespaces; allowing them on this throwaway runner so Chromium's sandbox and the private polkitd fixtures can start"
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
         fi
-    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+    - if: inputs.install_node == 'true'
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+    - if: inputs.install_node == 'true'
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
       with:
         node-version: 24
         cache: pnpm
     - name: Workspace
+      if: inputs.install_node == 'true'
       shell: bash
       run: pnpm install --frozen-lockfile

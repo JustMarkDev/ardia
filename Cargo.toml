@@ -147,7 +147,25 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 2
+debug = 0
 
 [profile.release]
 opt-level = "s"
 lto = "thin"
+codegen-units = 32
+
+[profile.ci-package]
+inherits = "release"
+opt-level = 0
+lto = false
+codegen-units = 256
+debug = 0
+
+[profile.ci-package.package."*"]
+opt-level = 2
+
+[profile.mobile-ci]
+inherits = "mobile"
+opt-level = 1
+lto = false
+codegen-units = 16

@@ -16,10 +16,18 @@ const fake = new Map([
 
 const fakeGlobs = ["crates/ardia-ui/src/keybindings.rs", "crates/ardia-state/src/live/**", "crates/ardia-app/src/content_blocker/scripts.rs", "crates/ardia-app/src/orphan.rs", "engine/patches/**", "packages/*/package.json"];
 
-test("a change whose only fixture inputs are crate sources runs just the fixture modules that read them", () => {
+test("a change whose only fixture inputs are crate sources or linux test entry files runs just those fixture modules", () => {
   assert.deepEqual(scope(["crates/ardia-ui/src/keybindings.rs", "crates/ardia-ui/src/unread.rs", "spec/notes.md", "third_party/gpui/gpui/src/app.rs"], fake, fakeGlobs), ["engine/ardiacore-linux/tests/test_keys.py"], "paths that don't start the workflow can't change a fixture");
   assert.deepEqual(scope(["crates/ardia-state/src/live/new_file.rs"], fake, fakeGlobs), ["engine/ardiacore-linux/tests/test_live.py"]);
   assert.deepEqual(scope(["crates/ardia-app/src/content_blocker/scripts.rs"], fake, fakeGlobs), ["engine/ardiacore-linux/tests/test_blocker.py"], "a helper's reader is the module that runs it");
+  const fakeWithTests = [...fakeGlobs, "engine/ardiacore-linux/**"];
+  assert.deepEqual(scope(["engine/ardiacore-linux/tests/test_keys.py"], fake, fakeWithTests), ["engine/ardiacore-linux/tests/test_keys.py"]);
+  assert.deepEqual(
+    scope(["crates/ardia-state/src/live/new_file.rs", "engine/ardiacore-linux/tests/test_keys.py"], fake, fakeWithTests),
+    ["engine/ardiacore-linux/tests/test_keys.py", "engine/ardiacore-linux/tests/test_live.py"],
+  );
+  assert.equal(scope(["engine/ardiacore-linux/tests/orphan.mjs"], fake, fakeWithTests), null, "a non-entry helper file runs every fixture");
+  assert.equal(scope(["engine/ardiacore-linux/tests/test_deleted.py"], fake, fakeWithTests), null, "a deleted test file runs every fixture");
 });
 
 test("any other fixture input runs every Linux engine fixture", () => {
@@ -40,6 +48,9 @@ test("real pull requests: macOS and UI crate changes run a few modules, engine, 
   );
   assert.deepEqual(scope(["crates/ardia-ui/src/window/browser_window.rs", "third_party/gpui/gpui/src/window.rs", "third_party/gpui/gpui_windows/src/directx_atlas.rs"], files, globs), ["engine/ardiacore-linux/tests/test_page_keys.py"]);
   assert.deepEqual(scope(["crates/ardia-app/src/content_blocker/scripts.rs"], files, globs), ["engine/ardiacore-linux/tests/test_site_controls.py"]);
+  assert.deepEqual(scope(["engine/ardiacore-linux/tests/test_cast.py"], files, globs), ["engine/ardiacore-linux/tests/test_cast.py"]);
+  assert.deepEqual(scope(["engine/ardiacore-linux/tests/bootstrap.test.mjs"], files, globs), ["engine/ardiacore-linux/tests/bootstrap.test.mjs"]);
+  assert.equal(scope(["engine/ardiacore-linux/tests/support.py"], files, globs), null, "shared test helpers run every fixture");
   for (const path of [
     "engine/chromium/src/chrome/browser/ardia/pip/ac_pip_linux.cc",
     "engine/ardiacore-linux/src/ardia/linux/ac_linux_contract.h",
@@ -213,4 +224,37 @@ test("linux-fixtures.sh does not print ok for chromium-ardia-tests when a Chromi
   assert.match(result.stdout, /^FAIL  chromium-ardia-test_vanish reported no result, so it never ran or its runner died /m);
   assert.doesNotMatch(result.stdout, /^ok    \d+s  chromium-ardia-tests$/m);
   assert.doesNotMatch(result.stdout, /all Linux engine fixtures passed/);
+});
+
+test("linux-fixtures.sh splits patches-build-tests per file, ardiacore-desktop-tests per class, shards bootstrap.test.mjs to shard 1, and supports --list", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "linux-fixtures-split-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "scripts/engine"), { recursive: true });
+  copyFileSync(join(REPO, "scripts/engine/linux-fixtures.sh"), join(root, "scripts/engine/linux-fixtures.sh"));
+  const put = (path, text) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  };
+  put("engine/patches/build/tests/test_a.py", "import unittest\nclass A(unittest.TestCase):\n    def test_a(self): pass\n");
+  put("engine/patches/build/tests/test_b.py", "import unittest\nclass B(unittest.TestCase):\n    def test_b(self): pass\n");
+  put(
+    "engine/ardiacore-desktop/tests/test_desktop_layer.py",
+    "import unittest\nclass AlphaTests(unittest.TestCase):\n    def test_a(self): pass\nclass BetaTests(unittest.TestCase):\n    def test_b(self): pass\n",
+  );
+  put("engine/ardiacore-linux/tests/bootstrap.test.mjs", "import test from 'node:test';\ntest('ok', () => {});\n");
+  const list1 = spawnSync("bash", [join(root, "scripts/engine/linux-fixtures.sh"), "--list", "--shard", "1/2"], { encoding: "utf8" });
+  const list2 = spawnSync("bash", [join(root, "scripts/engine/linux-fixtures.sh"), "--list", "--shard", "2/2"], { encoding: "utf8" });
+  assert.equal(list1.status, 0, list1.stderr);
+  assert.equal(list2.status, 0, list2.stderr);
+  assert.match(list1.stdout, /^patches patches-build-test_a test_a\.py$/m);
+  assert.match(list2.stdout, /^patches patches-build-test_b test_b\.py$/m);
+  assert.match(list1.stdout, /^desktop ardiacore-desktop-test_desktop_layer-AlphaTests test_desktop_layer\.AlphaTests$/m);
+  assert.match(list2.stdout, /^desktop ardiacore-desktop-test_desktop_layer-BetaTests test_desktop_layer\.BetaTests$/m);
+  assert.match(list1.stdout, /^node ardiacore-linux-bootstrap /m);
+  assert.doesNotMatch(list2.stdout, /^node ardiacore-linux-bootstrap /m);
+  const run2 = spawnSync("bash", [join(root, "scripts/engine/linux-fixtures.sh"), "--jobs", "2", "--shard", "2/2", "--logs", join(root, "logs2")], { encoding: "utf8" });
+  assert.equal(run2.status, 0, run2.stdout + run2.stderr);
+  assert.match(run2.stdout, /^ok    \d+s  patches-build-tests$/m);
+  assert.match(run2.stdout, /^ok    \d+s  ardiacore-desktop-tests$/m);
+  assert.doesNotMatch(run2.stdout, /ardiacore-linux-bootstrap/);
 });

@@ -93,13 +93,17 @@ exports=$HOME/.local/share/flatpak/exports/share
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 if [ -d /pkg/ardia-repo ]; then
   flatpak remote-add --user --no-gpg-verify --if-not-exists ardia-repo file:///pkg/ardia-repo
-  install=(flatpak install --user -y --noninteractive ardia-repo "$app//stable")
+  install_args=(ardia-repo "$app//stable")
 else
-  install=(flatpak install --user -y --noninteractive --bundle /pkg/ardia.flatpak)
+  install_args=(--bundle /pkg/ardia.flatpak)
 fi
 for try in 1 2 3; do
-  "${install[@]}" >/tmp/install.log 2>&1 && break
-  [ "$try" = 3 ] && { cat /tmp/install.log; fail "${install[*]}"; }
+  if [ "$try" = 1 ] && [ -d /pkg/flathub-sideload ]; then
+    flatpak install --user -y --noninteractive --sideload-repo=/pkg/flathub-sideload "${install_args[@]}" >/tmp/install.log 2>&1 && break
+  else
+    flatpak install --user -y --noninteractive "${install_args[@]}" >/tmp/install.log 2>&1 && break
+  fi
+  [ "$try" = 3 ] && { cat /tmp/install.log; fail "flatpak install ${install_args[*]}"; }
   sleep 10
 done
 info=$(flatpak info --user "$app")
@@ -431,6 +435,12 @@ pull() {
   return 1
 }
 
+sideload_repo=${ARDIA_FLATPAK_SIDELOAD_REPO:-$HOME/.local/share/flatpak/repo}
+sideload_mount=""
+if [ -d "$sideload_repo" ] && [ -f "$sideload_repo/config" ] && [ -d "$sideload_repo/objects" ]; then
+  sideload_mount="$(realpath "$sideload_repo"):/pkg/flathub-sideload:ro"
+fi
+
 run_image() {
   local image="$1" with_drm="$2"
   echo "== $image${with_drm:+ (with Widevine)}"
@@ -439,7 +449,8 @@ run_image() {
     return 1
   fi
   local extra=()
-  [ -z "$with_drm" ] || extra=(-e DRM=1 -v "$page:/pkg/widevine-check.html:ro")
+  [ -z "$with_drm" ] || extra+=(-e DRM=1 -v "$page:/pkg/widevine-check.html:ro")
+  [ -z "$sideload_mount" ] || extra+=(-v "$sideload_mount")
   if ! "$engine" run --rm --privileged -e arch="$arch" -e cpu="$cpu" -e CHECK="$check" ${extra[@]+"${extra[@]}"} -v "$package_mount" "$image" bash -c "$setup"; then
     echo "FAIL $image"
     return 1
