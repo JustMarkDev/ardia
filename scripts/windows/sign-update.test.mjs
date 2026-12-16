@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, createPublicKey, generateKeyPairSync, verify } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { DEFAULT_PUBLIC_KEY, openWindowsEnvelope, parseArguments, rawPublicKey, windowsEnvelope, windowsInstallerName, writeWindowsManifest, writeWindowsSignature } from "./sign-update.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./sign-update.mjs", import.meta.url));
+const RELEASE_WORKFLOW = fileURLToPath(new URL("../../.github/workflows/release.yml", import.meta.url));
 const LINUX_KEY = fileURLToPath(new URL("../linux/linux-update.pem", import.meta.url));
 const PUBLISHED = "https://github.com/ardia-browser/ardia/releases/download/";
 
@@ -182,4 +183,24 @@ test("a Windows update envelope is the magic line, the 64-byte signature and the
   assert.throws(() => openWindowsEnvelope(manifest), /not a Windows update envelope/);
   assert.throws(() => openWindowsEnvelope(Buffer.concat([Buffer.from("ardia-windows-update 2\n"), signature, manifest])), /not a Windows update envelope/);
   assert.throws(() => openWindowsEnvelope(Buffer.concat([Buffer.from("ardia-windows-update 1\n"), signature])), /not a Windows update envelope/);
+});
+
+test("release.yml windows-sign verify snippet accepts dir and version when run via node stdin", (t) => {
+  const workflow = readFileSync(RELEASE_WORKFLOW, "utf8");
+  const match = workflow.match(/node --input-type=module - "\$windows" "\$VERSION" <<'VERIFY'\n([\s\S]*?)\n\s+VERIFY\b/);
+  assert.ok(match, "expected windows-sign VERIFY heredoc in release.yml");
+  const verifyScript = match[1];
+  const dir = scratch(t);
+  writeRelease(dir, "0.2.52-nightly.4");
+  const keys = keyPair(dir);
+  execFileSync("node", [SCRIPT, "--release-dir", dir, "--version", "0.2.52-nightly.4", "--key", keys.privatePath, "--public-key", keys.publicPath], { encoding: "utf8" });
+  const repo = scratch(t);
+  mkdirSync(join(repo, "scripts/windows"), { recursive: true });
+  symlinkSync(SCRIPT, join(repo, "scripts/windows/sign-update.mjs"));
+  writeFileSync(join(repo, "scripts/windows/windows-update.pem"), readFileSync(keys.publicPath));
+  execFileSync("node", ["--input-type=module", "-", dir, "0.2.52-nightly.4"], {
+    cwd: repo,
+    input: verifyScript,
+    encoding: "utf8",
+  });
 });

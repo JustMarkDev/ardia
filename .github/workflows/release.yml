@@ -1502,7 +1502,7 @@ jobs:
             import { readFileSync, statSync } from "node:fs";
             import { basename, join } from "node:path";
             import { openWindowsEnvelope } from "./scripts/windows/sign-update.mjs";
-            const [dir, version] = process.argv.slice(1);
+            const [dir, version] = process.argv.slice(2);
             const pub = createPublicKey(readFileSync("scripts/windows/windows-update.pem"));
             const { signature, manifest } = openWindowsEnvelope(readFileSync(join(dir, "windows-update.feed")));
             assert.equal(verify(null, manifest, pub, signature), true, "Ed25519 signature invalid");
@@ -1586,9 +1586,10 @@ jobs:
           pids=()
           fetch() {
             local name="$1" dest="$2" req="$3"
-            mkdir -p "$dest"
-            gh run download "$SOURCE_RUN_ID" -R "$GITHUB_REPOSITORY" -n "$name" -D "$dest" >"$dl/$name.log" 2>&1 &
-            pids+=("$!:$name:$req")
+            local stage="$dl/out/$name"
+            mkdir -p "$dest" "$stage"
+            gh run download "$SOURCE_RUN_ID" -R "$GITHUB_REPOSITORY" -n "$name" -D "$stage" >"$dl/$name.log" 2>&1 &
+            pids+=("$!:$name:$req:$dest")
           }
           fetch release "dist/$VERSION" 1
           fetch release-zip "dist/$VERSION" 1
@@ -1612,15 +1613,22 @@ jobs:
           failed=0
           rpm_status=skipped
           for entry in "${pids[@]}"; do
-            IFS=':' read -r pid name req <<<"$entry"
+            IFS=':' read -r pid name req dest <<<"$entry"
             rc=0
             wait "$pid" || rc=$?
             if [ "$name" = linux-rpm ]; then
-              [ "$rc" = 0 ] && rpm_status=success || rpm_status=failure
+              if [ "$rc" = 0 ]; then
+                rpm_status=success
+                cp -af "$dl/out/$name/." "$dest/"
+              else
+                rpm_status=failure
+              fi
             elif [ "$rc" != 0 ] && [ "$req" = 1 ]; then
               echo "::error::failed to download artifact $name"
               cat "$dl/$name.log"
               failed=1
+            elif [ "$rc" = 0 ]; then
+              cp -af "$dl/out/$name/." "$dest/"
             fi
           done
           echo "linux_rpm_outcome=$rpm_status" >> "$GITHUB_OUTPUT"
