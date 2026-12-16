@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +57,9 @@ import com.ardia.design.ArdiaSpring
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -486,7 +490,8 @@ fun TabSwipeCard(
         picture = browser.pictures.load(tab.id, tab.snapshotFile) ?: picture
     }
     val title = tab.title.ifBlank { shownHost(tab.url).ifBlank { "Untitled Tab" } }
-    val tone = parseTone(tab.themeColor)?.let { Color(it) }
+    val liveState = browser.pageOf(tab.id)?.state?.collectAsState()?.value
+    val tone = (liveState?.themeColor ?: liveState?.backgroundColor ?: parseTone(tab.themeColor))?.let { Color(it) }
     Box(modifier.fillMaxSize()) {
         if (edgeShadowSide != 0) {
             val colors = if (edgeShadowSide > 0) {
@@ -520,8 +525,9 @@ fun TabSwipeCard(
     }
 }
 
-suspend fun awaitWebViewDrawn(page: Page) {
+suspend fun awaitWebViewDrawn(shownPage: StateFlow<Page?>, tabId: String) {
     withTimeoutOrNull(2500L) {
+        val page = shownPage.filterNotNull().first { it.id == tabId }
         while (true) {
             val web = page.view.value as? WebView
             if (web == null || !web.isAttachedToWindow || web.width == 0 || web.height == 0) {

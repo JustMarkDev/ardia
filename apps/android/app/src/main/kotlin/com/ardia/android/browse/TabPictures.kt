@@ -36,20 +36,22 @@ class TabPictures(context: Context) {
         }
     }
 
-    suspend fun save(id: String, bitmap: Bitmap): String? = withContext(Dispatchers.IO) {
-        val name = "$id.webp"
-        val target = File(folder, name)
-        val staged = File(folder, "$name.partial")
-        val written = runCatching {
-            staged.outputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, QUALITY, out) }
-        }.getOrDefault(false)
-        if (!written || !staged.renameTo(target)) {
-            staged.delete()
-            return@withContext null
-        }
+    suspend fun save(id: String, bitmap: Bitmap): String? {
         memory.put(id, bitmap.asImageBitmap())
         revisionState.value += 1
-        name
+        return withContext(Dispatchers.IO) {
+            val name = "$id.webp"
+            val target = File(folder, name)
+            val staged = File(folder, "$name.partial")
+            val written = runCatching {
+                staged.outputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, QUALITY, out) }
+            }.getOrDefault(false)
+            if (!written || !staged.renameTo(target)) {
+                staged.delete()
+                return@withContext null
+            }
+            name
+        }
     }
 
     fun forget(id: String) {

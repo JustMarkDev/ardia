@@ -633,7 +633,7 @@ class Browser(
         return if (index < 0) null else line.getOrNull(index + delta)
     }
 
-    fun back(): Boolean {
+    fun back(openDeckTab: (Tab) -> Unit = { showTab(it.id) }): Boolean {
         if (NativePictureInPicture.isFullscreenShowing) {
             val active = shownPageState.value?.fullscreen?.value ?: peekState.value?.page?.fullscreen?.value
             if (active != null) active.exit() else NativePictureInPicture.hideFullscreen("back")
@@ -675,7 +675,7 @@ class Browser(
         return when (surfaceState.value) {
             Surface.Deck -> {
                 val selected = selectedTab.value
-                if (selected != null && selected.isPrivate == incognitoState.value) showTab(selected.id) else showStart()
+                if (selected != null && selected.isPrivate == incognitoState.value) openDeckTab(selected) else showStart()
                 true
             }
             Surface.Browsing -> {
