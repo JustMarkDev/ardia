@@ -10,7 +10,23 @@ use crate::app_icon_choice::{
 };
 use crate::coordinator::AppCoordinator;
 
+#[cfg(not(test))]
 static ACTIVE_THEME: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+thread_local! {
+    static ACTIVE_THEME: AtomicU64 = const { AtomicU64::new(0) };
+}
+
+#[cfg(not(test))]
+fn with_active_theme<R>(use_slot: impl FnOnce(&AtomicU64) -> R) -> R {
+    use_slot(&ACTIVE_THEME)
+}
+
+#[cfg(test)]
+fn with_active_theme<R>(use_slot: impl FnOnce(&AtomicU64) -> R) -> R {
+    ACTIVE_THEME.with(use_slot)
+}
 
 const THEME_PRESENT_BIT: u64 = 1 << 32;
 
@@ -82,8 +98,12 @@ pub(crate) fn downscale_png(bytes: &[u8], pixels: u32) -> Option<Vec<u8>> {
     Some(out)
 }
 
+pub(crate) fn active_theme_bits() -> u64 {
+    with_active_theme(|slot| slot.load(Ordering::Acquire))
+}
+
 fn active_theme_key() -> Option<WinterIconThemeKey> {
-    unpack_theme(ACTIVE_THEME.load(Ordering::Acquire))
+    unpack_theme(active_theme_bits())
 }
 
 pub(crate) fn theme_override_for(
@@ -127,7 +147,7 @@ pub(crate) fn theme_override_png(size: u32) -> Option<Vec<u8>> {
 
 pub(crate) fn sync_theme(seed: Option<(RgbaColor, bool)>) {
     let next = pack_theme(seed.map(|(color, dark)| WinterIconThemeKey::from_rgba(color, dark)));
-    if ACTIVE_THEME.swap(next, Ordering::AcqRel) == next {
+    if with_active_theme(|slot| slot.swap(next, Ordering::AcqRel)) == next {
         return;
     }
     clear_default_preview();
@@ -183,8 +203,6 @@ impl AppCoordinator {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use super::*;
     use crate::app_icon_choice::preview;
 
@@ -307,18 +325,6 @@ mod tests {
 
     #[test]
     fn theme_override_activates_only_for_regular_default_icon_and_updates_preview() {
-        static TEST_LOCK: Mutex<()> = Mutex::new(());
-        let _guard = TEST_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        struct ResetTheme;
-        impl Drop for ResetTheme {
-            fn drop(&mut self) {
-                sync_theme(None);
-            }
-        }
-        let _reset = ResetTheme;
-
         let green = ardia_theme::ProfileColor::Green.spec().swatch;
         let plum = ardia_theme::ProfileColor::Plum.spec().swatch;
         let key = WinterIconThemeKey::from_rgba(green, false);

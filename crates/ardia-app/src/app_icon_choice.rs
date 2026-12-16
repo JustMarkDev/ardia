@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::app_icon_theme::{active_theme_preview_png, downscale_png, shrink_premultiplied};
+use crate::app_icon_theme::{
+    active_theme_bits, active_theme_preview_png, downscale_png, shrink_premultiplied,
+};
 
 pub const DEFAULTS_KEY: &str = "ACAppIcon";
 
@@ -124,14 +126,16 @@ pub fn checked(saved: Option<&str>) -> &'static str {
         .map_or("default", |variant| variant.id)
 }
 
-fn previews() -> &'static Mutex<HashMap<&'static str, Arc<gpui::Image>>> {
-    static PREVIEWS: OnceLock<Mutex<HashMap<&'static str, Arc<gpui::Image>>>> = OnceLock::new();
+type PreviewKey = (&'static str, u64);
+
+fn previews() -> &'static Mutex<HashMap<PreviewKey, Arc<gpui::Image>>> {
+    static PREVIEWS: OnceLock<Mutex<HashMap<PreviewKey, Arc<gpui::Image>>>> = OnceLock::new();
     PREVIEWS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 pub(crate) fn clear_default_preview() {
     if let Ok(mut cache) = previews().lock() {
-        cache.remove("default");
+        cache.retain(|(id, _), _| *id != "default");
     }
 }
 
@@ -173,8 +177,12 @@ pub fn taskbar_ico(id: &str) -> Option<Vec<u8>> {
 
 pub fn preview(id: &str) -> Option<Arc<gpui::Image>> {
     let variant = VARIANTS.iter().find(|variant| variant.id == id)?;
+    let key = (
+        variant.id,
+        variant.artwork.map_or_else(active_theme_bits, |_| 0),
+    );
     if let Ok(cache) = previews().lock()
-        && let Some(found) = cache.get(variant.id)
+        && let Some(found) = cache.get(&key)
     {
         return Some(Arc::clone(found));
     }
@@ -188,9 +196,7 @@ pub fn preview(id: &str) -> Option<Arc<gpui::Image>> {
     };
     let image = Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes));
     if let Ok(mut cache) = previews().lock() {
-        let entry = cache
-            .entry(variant.id)
-            .or_insert_with(|| Arc::clone(&image));
+        let entry = cache.entry(key).or_insert_with(|| Arc::clone(&image));
         return Some(Arc::clone(entry));
     }
     Some(image)
@@ -347,9 +353,7 @@ pub fn restore() {
 
 pub fn restyle() {
     ardia_telemetry::counts::count("app_icon_restyles");
-    if let Ok(mut cache) = previews().lock() {
-        cache.remove("default");
-    }
+    clear_default_preview();
     platform::apply(shown(), None);
 }
 
