@@ -537,6 +537,7 @@ pub struct Bridge {
     pub popups: HashMap<WindowId, crate::extensions::PopupEntry>,
     pub popup_tabs: HashMap<EngineTabId, WindowId>,
     pub engine_made_unshown: HashSet<WindowId>,
+    pub engine_popups: HashSet<WindowId>,
     pub side_panels: HashMap<WindowId, crate::extensions::SidePanelEntry>,
     pub pin_dialogs: HashSet<WindowId>,
     pub media: crate::media::MediaState,
@@ -3448,6 +3449,10 @@ pub fn action_name(action: &Action) -> String {
 impl UiHost for AppCoordinator {
     fn store(&self) -> &Arc<BrowserStore> {
         &self.store
+    }
+
+    fn opens_as_child_popup(&self, window: &WindowId) -> bool {
+        self.bridge.lock().engine_popups.contains(window)
     }
 
     fn dispatch(&self, action: Action) {

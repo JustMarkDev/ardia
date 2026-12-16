@@ -68,6 +68,7 @@ x11rb::atom_manager! {
         _NET_WM_STATE_FULLSCREEN,
         _NET_WM_STATE_HIDDEN,
         _NET_WM_STATE_FOCUSED,
+        _NET_WM_STATE_ABOVE,
         _NET_ACTIVE_WINDOW,
         _NET_WM_SYNC_REQUEST,
         _NET_WM_SYNC_REQUEST_COUNTER,
@@ -298,6 +299,8 @@ pub struct X11WindowState {
     hovered: bool,
     force_render_after_recovery: bool,
     fullscreen: bool,
+    kept_on_top: bool,
+    mapped_by_client: bool,
     client_side_decorations_supported: bool,
     decorations: WindowDecorations,
     edge_constraints: Option<EdgeConstraints>,
@@ -880,6 +883,8 @@ impl X11WindowState {
                 hovered: false,
                 force_render_after_recovery: false,
                 fullscreen: false,
+                kept_on_top: false,
+                mapped_by_client: false,
                 maximized_vertical: false,
                 maximized_horizontal: false,
                 hidden: false,
@@ -963,8 +968,29 @@ impl Drop for X11Window {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WmHintPropertyState {
+    Remove = 0,
     Add = 1,
     Toggle = 2,
+}
+
+fn keep_on_top_hint(on: bool) -> WmHintPropertyState {
+    if on {
+        WmHintPropertyState::Add
+    } else {
+        WmHintPropertyState::Remove
+    }
+}
+
+fn kept_on_top_after_state_change(
+    mapped_by_client: bool,
+    requested: bool,
+    window_manager_says_above: bool,
+) -> bool {
+    if mapped_by_client {
+        window_manager_says_above
+    } else {
+        requested
+    }
 }
 
 fn zoom_hint(maximized_vertical: bool, maximized_horizontal: bool) -> WmHintPropertyState {
@@ -1110,6 +1136,10 @@ impl X11Window {
 }
 
 impl X11WindowStatePtr {
+    pub(crate) fn kept_on_top(&self) -> bool {
+        self.state.try_borrow().is_ok_and(|state| state.kept_on_top)
+    }
+
     pub fn should_close(&self) -> bool {
         let mut cb = self.callbacks.borrow_mut();
         if let Some(mut should_close) = cb.should_close.take() {
@@ -1188,6 +1218,7 @@ impl X11WindowStatePtr {
         state.maximized_vertical = false;
         state.maximized_horizontal = false;
         state.hidden = false;
+        let mut above = false;
 
         for atom in atoms {
             if atom == state.atoms._NET_WM_STATE_FOCUSED {
@@ -1200,8 +1231,12 @@ impl X11WindowStatePtr {
                 state.maximized_horizontal = true;
             } else if atom == state.atoms._NET_WM_STATE_HIDDEN {
                 state.hidden = true;
+            } else if atom == state.atoms._NET_WM_STATE_ABOVE {
+                above = true;
             }
         }
+        state.kept_on_top =
+            kept_on_top_after_state_change(state.mapped_by_client, state.kept_on_top, above);
 
         // The urgency hint has no withdrawal signal of its own; ICCCM leaves that to
         // the client, and focus is the conventional means for the user to zero it.
@@ -1849,6 +1884,28 @@ impl PlatformWindow for X11Window {
     }
 
     fn map_window(&mut self) -> anyhow::Result<()> {
+        let (kept_on_top, net_wm_state, above) = {
+            let mut state = self.0.state.borrow_mut();
+            state.mapped_by_client = true;
+            (
+                state.kept_on_top,
+                state.atoms._NET_WM_STATE,
+                state.atoms._NET_WM_STATE_ABOVE,
+            )
+        };
+        if kept_on_top {
+            check_reply(
+                || "X11 ChangeProperty32 keeping a window on top before mapping failed.",
+                self.0.xcb.change_property32(
+                    xproto::PropMode::APPEND,
+                    self.0.x_window,
+                    net_wm_state,
+                    xproto::AtomEnum::ATOM,
+                    &[above],
+                ),
+            )
+            .log_err();
+        }
         check_reply(
             || "X11 MapWindow failed.",
             self.0.xcb.map_window(self.0.x_window),
@@ -1935,6 +1992,36 @@ impl PlatformWindow for X11Window {
 
     fn is_fullscreen(&self) -> bool {
         self.0.state.borrow().fullscreen
+    }
+
+    fn set_keep_on_top(&self, on: bool) -> bool {
+        let (mapped, above, client) = {
+            let mut state = self.0.state.borrow_mut();
+            state.kept_on_top = on;
+            (
+                state.mapped_by_client,
+                state.atoms._NET_WM_STATE_ABOVE,
+                state.client.get_client(),
+            )
+        };
+        let asked = !mapped
+            || self
+                .set_wm_hints(
+                    || "X11 SendEvent to keep a window on top failed.",
+                    keep_on_top_hint(on),
+                    above,
+                    xproto::AtomEnum::NONE.into(),
+                )
+                .log_err()
+                .is_some();
+        if let Some(client) = client {
+            client.lift_family();
+        }
+        asked
+    }
+
+    fn is_kept_on_top(&self) -> bool {
+        self.0.state.borrow().kept_on_top
     }
 
     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>) {
@@ -2381,5 +2468,28 @@ mod zoom_tests {
             "a window maximized only vertically fills both axes instead of swapping"
         );
         assert_eq!(zoom_hint(false, true), WmHintPropertyState::Add);
+    }
+
+    #[test]
+    fn keep_on_top_asks_the_window_manager_to_add_or_remove_the_above_state() {
+        assert_eq!(keep_on_top_hint(true), WmHintPropertyState::Add);
+        assert_eq!(keep_on_top_hint(false), WmHintPropertyState::Remove);
+        assert_eq!(WmHintPropertyState::Remove as u32, 0);
+        assert_eq!(WmHintPropertyState::Add as u32, 1);
+        assert_eq!(WmHintPropertyState::Toggle as u32, 2);
+    }
+
+    #[test]
+    fn keep_on_top_waits_for_mapping_then_follows_the_window_manager() {
+        assert!(
+            kept_on_top_after_state_change(false, true, false),
+            "the window manager's state from before mapping can't drop a request it hasn't seen"
+        );
+        assert!(!kept_on_top_after_state_change(false, false, true));
+        assert!(
+            !kept_on_top_after_state_change(true, true, false),
+            "a window manager that drops the above state, or a user who unpins it there, wins"
+        );
+        assert!(kept_on_top_after_state_change(true, false, true));
     }
 }

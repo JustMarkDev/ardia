@@ -90,6 +90,8 @@ pub mod instance;
 pub mod internal_pages;
 pub mod intro_music;
 pub mod ipc;
+#[cfg(test)]
+mod keep_on_top_tests;
 mod last_tab_policy;
 pub mod last_window;
 pub mod launch_journey;

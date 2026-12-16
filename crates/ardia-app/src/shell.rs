@@ -700,26 +700,24 @@ impl Shell {
             }
             ShellEffect::ScreenLocked => crate::screen_lock::locked(&self.coordinator, cx),
             ShellEffect::ToggleKeepOnTop { window } => {
-                #[cfg(target_os = "macos")]
-                {
-                    let flipped = self.coordinator.gpui_window(&window).and_then(|handle| {
-                        handle
-                            .update(cx, |_, window, _| {
-                                crate::app_commands::native::toggle_keep_on_top(window)
-                            })
-                            .ok()
-                            .flatten()
-                    });
-                    if let Some(floating) = flipped {
-                        ardia_ui::sidebar::strip_drag::note_window_floating(&window, floating);
-                        crate::window_roles::restack_utilities(&self.coordinator, cx);
-                    } else {
-                        log::debug!("{window} has no native window to keep on top");
-                    }
-                    self.sync_menu(cx);
+                let flipped = self.coordinator.gpui_window(&window).and_then(|handle| {
+                    handle
+                        .update(cx, |_, native_window, _| {
+                            let flipped = crate::window_roles::toggle_keep_on_top(native_window);
+                            native_window.refresh();
+                            flipped
+                        })
+                        .ok()
+                        .flatten()
+                });
+                if let Some(floating) = flipped {
+                    ardia_ui::sidebar::strip_drag::note_window_floating(&window, floating);
+                    crate::window_roles::restack_utilities(&self.coordinator, cx);
+                } else {
+                    log::debug!("{window} can't be kept on top on this desktop");
                 }
-                #[cfg(not(target_os = "macos"))]
-                let _ = window;
+                #[cfg(target_os = "macos")]
+                self.sync_menu(cx);
             }
             ShellEffect::MinimizeAll => {
                 for handle in cx.windows() {

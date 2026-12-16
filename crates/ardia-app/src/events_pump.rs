@@ -1975,6 +1975,9 @@ impl AppCoordinator {
             let mut bridge = self.bridge.lock();
             bridge.windows.insert(state_window.clone(), window);
             bridge.engine_made_unshown.insert(state_window.clone());
+            if kind == WindowKind::LittleArdia {
+                bridge.engine_popups.insert(state_window.clone());
+            }
         }
         self.open_gpui_window(&state_window, kind, window);
         if let Some(native) = self.hosted_native_window(window) {
@@ -2899,6 +2902,7 @@ impl AppCoordinator {
             let state_window = bridge.windows.remove_right(&window);
             if let Some(gone) = state_window.as_ref() {
                 bridge.engine_made_unshown.remove(gone);
+                bridge.engine_popups.remove(gone);
             }
             (state_window, closing)
         };

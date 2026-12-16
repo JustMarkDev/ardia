@@ -5004,6 +5004,14 @@ impl Window {
         self.platform_window.is_fullscreen()
     }
 
+    pub fn set_keep_on_top(&self, on: bool) -> bool {
+        self.platform_window.set_keep_on_top(on)
+    }
+
+    pub fn is_kept_on_top(&self) -> bool {
+        self.platform_window.is_kept_on_top()
+    }
+
     /// Returns whether the window is currently in simple (borderless) fullscreen,
     /// where it covers the entire screen including the menu bar and notch area.
     /// Always `false` on platforms other than macOS.

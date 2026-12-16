@@ -1321,6 +1321,53 @@ fn mac_settings_search_filters_shortcuts_lists_app_menu_and_reveals_rows(cx: &mu
 }
 
 #[gpui::test]
+fn little_ardia_offers_keep_window_on_top_where_the_desktop_has_no_menu_bar(
+    cx: &mut TestAppContext,
+) {
+    let (mut w, little) = open_little(cx, |_| {});
+    let offered = crate::window::offers_keep_on_top_button_on(Platform::current(), false);
+    assert_eq!(w.has("little-keep-on-top"), offered);
+    if !offered {
+        return;
+    }
+    let copy = w.bounds("little-copy").expect("Copy Link");
+    let pin = w.bounds("little-keep-on-top").expect("Keep Window on Top");
+    assert!(pin.origin.x < copy.origin.x);
+    w.click("little-keep-on-top");
+    assert!(w.has_call(&HostCall::AppCommand {
+        window: little,
+        command: "toggleKeepOnTop".into(),
+    }));
+}
+
+#[test]
+fn keep_window_on_top_shows_whether_little_ardia_is_pinned() {
+    use crate::little_ardia::KeepOnTopButton;
+    assert_eq!(KeepOnTopButton::shown(false, true), KeepOnTopButton::Hidden);
+    assert_eq!(
+        KeepOnTopButton::shown(false, false),
+        KeepOnTopButton::Hidden
+    );
+    assert_eq!(KeepOnTopButton::shown(true, true), KeepOnTopButton::Pinned);
+    assert_eq!(
+        KeepOnTopButton::shown(true, false),
+        KeepOnTopButton::Unpinned
+    );
+    assert_eq!(KeepOnTopButton::default(), KeepOnTopButton::Hidden);
+    let pinned = crate::little_ardia::keep_on_top_button(true);
+    let loose = crate::little_ardia::keep_on_top_button(false);
+    assert_eq!(pinned.glyph, crate::primitives::icons::Icon::PinFill);
+    assert_eq!(loose.glyph, crate::primitives::icons::Icon::Pin);
+    assert_eq!(pinned.tooltip.as_ref(), "Stop Keeping Window on Top");
+    assert_eq!(loose.tooltip.as_ref(), "Keep Window on Top");
+    assert_eq!(pinned.msg, loose.msg);
+    assert_eq!(
+        pinned.msg,
+        crate::msg::Msg::Command(crate::little_ardia::KEEP_ON_TOP_COMMAND.into())
+    );
+}
+
+#[gpui::test]
 fn little_ardia_shows_page_and_promotes_in_active_or_switched_profile(cx: &mut TestAppContext) {
     let (mut w, little) = open_little(cx, |_| {});
     let bar = w.bounds("little-ardia-bar").map(|b| b.size.height);
@@ -2121,7 +2168,9 @@ fn opened_kind<V: 'static>(w: &mut Win<'_, V>) -> gpui::WindowKind {
 }
 
 #[gpui::test]
-fn settings_import_and_little_ardia_float_over_the_browser_on_linux(cx: &mut TestAppContext) {
+fn settings_import_and_alerts_float_over_the_browser_on_linux_while_little_ardia_stays_regular(
+    cx: &mut TestAppContext,
+) {
     let floating = if cfg!(target_os = "linux") {
         gpui::WindowKind::Floating
     } else {
@@ -2141,7 +2190,11 @@ fn settings_import_and_little_ardia_float_over_the_browser_on_linux(cx: &mut Tes
     }
     {
         let (mut little, _) = open_little(cx, |_| {});
-        assert_eq!(opened_kind(&mut little), floating, "Little Ardia");
+        assert_eq!(
+            opened_kind(&mut little),
+            gpui::WindowKind::Normal,
+            "Little Ardia is a regular window that Keep Window on Top pins, not a dialog of the browser window"
+        );
     }
     {
         let mut onboarding = Win::onboarding(cx, |_| {});

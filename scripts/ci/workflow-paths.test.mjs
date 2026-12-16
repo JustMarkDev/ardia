@@ -345,7 +345,7 @@ test("gpui.yml builds the Windows tests once, runs them in shards by the plan's 
     [
       ["window_icon::", "()", 7],
       ["foreign_window_shade::", '("--test-threads=1",)', 11],
-      ["window_frame::", '("--test-threads=1",)', 7],
+      ["window_frame::", '("--test-threads=1",)', 8],
       ["taskbar_icon::", '("--test-threads=1",)', 7],
       ["dialog::tests::", '("--include-ignored", "--test-threads=1")', 13],
       ["fast::layers::tests::a_knocked_out_shadow", "()", 1],

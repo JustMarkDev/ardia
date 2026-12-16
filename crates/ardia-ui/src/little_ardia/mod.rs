@@ -28,9 +28,11 @@ use crate::window::chrome::{Chrome, ChromeUi};
 use crate::window::layout::{ChromeLayout, LayoutInput, chrome_layout, little_ardia_layout};
 use crate::window::native_views::NativeViews;
 use crate::window::page_overlays::{PaneOverlayMsg, PaneOverlays};
+pub use keep_on_top::{KEEP_ON_TOP_COMMAND, KeepOnTopButton, keep_on_top_button};
 
 pub mod find;
 pub mod gestures;
+pub mod keep_on_top;
 mod page_focus;
 mod panel;
 pub mod small_chrome;
@@ -76,6 +78,7 @@ pub fn handles_command(id: &str) -> bool {
             | "nextProfile"
             | "previousProfile"
             | "searchWithLittleArdia"
+            | "toggleKeepOnTop"
     ) || id.starts_with("switchProfile:")
         || runs_in_the_app(id)
         || ardia_state::commands::Command::parse_id(id).is_some_and(|(command, arg)| {
@@ -824,7 +827,7 @@ impl LittleArdiaWindowView {
             }
             "littleArdia:copyLink" => self.copy_link(cx),
             "littleArdia:profileMenu" => {}
-            "std:undo:" | "std:redo:" | "searchWithLittleArdia" => {
+            "std:undo:" | "std:redo:" | "searchWithLittleArdia" | "toggleKeepOnTop" => {
                 self.host.run_app_command(self.window_id.clone(), id)
             }
             "copyUrl" => {
@@ -1458,6 +1461,10 @@ impl LittleArdiaWindowView {
             profile_alpha: 1.0,
             toast_hold: self.toast_hold,
             address_press: self.address_press.clone(),
+            keep_on_top: KeepOnTopButton::shown(
+                crate::window::offers_keep_on_top_button(cx),
+                crate::sidebar::strip_drag::window_floating(&self.window_id),
+            ),
             ..ChromeUi::default().with_scale(window)
         };
         let native_menu = if self.host.native_menus() {
@@ -1760,7 +1767,9 @@ fn bar_profile(c: &Chrome) -> Option<Arc<ardia_state::profiles::Profile>> {
 }
 
 fn field_right(c: &Chrome) -> f32 {
-    let count = BAR_BUTTONS + usize::from(bar_profile(c).is_some());
+    let count = BAR_BUTTONS
+        + usize::from(c.ui.keep_on_top != KeepOnTopButton::Hidden)
+        + usize::from(bar_profile(c).is_some());
     SMALL_INSET + buttons_width(count) + SMALL_FIELD_GAP
 }
 
@@ -1792,7 +1801,13 @@ fn little_bar(
     let has_url = tab.is_some_and(|t| !t.url.is_empty());
     let link = crate::keybindings::hint(c.state, "copyUrl");
     let open = crate::keybindings::hint(c.state, "openFile");
-    let buttons = vec![
+    let mut buttons = Vec::with_capacity(BAR_BUTTONS + 1);
+    match c.ui.keep_on_top {
+        KeepOnTopButton::Hidden => {}
+        KeepOnTopButton::Pinned => buttons.push(keep_on_top_button(true)),
+        KeepOnTopButton::Unpinned => buttons.push(keep_on_top_button(false)),
+    }
+    buttons.extend([
         SmallButton {
             id: "little-copy".into(),
             glyph: if bar.copied { Icon::Check } else { Icon::Link },
@@ -1807,7 +1822,7 @@ fn little_bar(
             disabled: false,
             msg: Msg::Command(SharedString::new_static("littleArdia:promote")),
         },
-    ];
+    ]);
     let profile = bar_profile(c);
     let field_right = field_right(c);
     div()
