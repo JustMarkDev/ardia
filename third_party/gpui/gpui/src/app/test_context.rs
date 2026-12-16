@@ -1221,6 +1221,17 @@ impl VisualTestContext {
         self.background_executor.run_until_parked();
     }
 
+    #[allow(missing_docs)]
+    pub fn accept_external_drags(&self) {
+        self.test_window(self.window)
+            .set_start_external_drag_result(true);
+    }
+
+    #[allow(missing_docs)]
+    pub fn external_drag_files(&self) -> Vec<(PathBuf, bool)> {
+        self.test_window(self.window).external_drag_files()
+    }
+
     /// Simulates the user blurring the window.
     pub fn deactivate_window(&mut self) {
         if Some(self.window) == self.test_platform.active_window() {

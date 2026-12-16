@@ -3549,6 +3549,11 @@ impl PlatformWindow for MacWindow {
         true
     }
 
+    fn primary_mouse_button_held(&self) -> bool {
+        let pressed: NSUInteger = unsafe { msg_send![class!(NSEvent), pressedMouseButtons] };
+        synthetic_drag_button_is_pressed(Some(MouseButton::Left), pressed)
+    }
+
     fn start_external_drag(&self, payload: &ExternalDragPayload) -> bool {
         let is_empty = match payload {
             ExternalDragPayload::Files(paths) => paths.entries().is_empty(),

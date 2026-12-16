@@ -384,3 +384,101 @@ fn a_check_that_lands_after_its_drag_ended_leaves_the_next_drag_alone(cx: &mut T
     .expect("open");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[derive(Clone, Copy, Debug)]
+enum DragOutSource {
+    PopoverRow,
+    ToolbarButton,
+    DownloadsPageCard,
+}
+
+fn press_point(browser: &Browser, cx: &mut TestAppContext, source: DragOutSource) -> Point<Pixels> {
+    let selector = match source {
+        DragOutSource::PopoverRow => {
+            browser
+                .handle
+                .update(cx, |view, window, cx| {
+                    view.handle(
+                        crate::msg::Msg::TogglePopover(Popover::Downloads),
+                        window,
+                        cx,
+                    )
+                })
+                .expect("open");
+            cx.run_until_parked();
+            browser.redraw(cx);
+            "download-row-held"
+        }
+        DragOutSource::ToolbarButton => "downloads-button",
+        DragOutSource::DownloadsPageCard => {
+            browser.new_tab(cx, "ardia://downloads");
+            browser.redraw(cx);
+            "download-card"
+        }
+    };
+    browser
+        .bounds(cx, selector)
+        .unwrap_or_else(|| panic!("{source:?} shows"))
+        .center()
+}
+
+#[gpui::test]
+fn a_file_dragged_out_of_downloads_survives_switching_apps_mid_drag(cx: &mut TestAppContext) {
+    for source in [
+        DragOutSource::PopoverRow,
+        DragOutSource::ToolbarButton,
+        DragOutSource::DownloadsPageCard,
+    ] {
+        let dir = scratch(&format!("app-switch-drag-{source:?}"));
+        let file = dir.join("held.png");
+        std::fs::write(&file, b"png").expect("file");
+        let browser = Browser::open(cx);
+        add(
+            &browser,
+            cx,
+            download("held", &file, DownloadState::Finished, 1_000.0),
+        );
+        browser
+            .handle
+            .update(cx, |_, window, _| window.activate_window())
+            .expect("open");
+        cx.run_until_parked();
+        let at = press_point(&browser, cx, source);
+        let within = gpui::point(at.x - gpui::px(20.), at.y);
+        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        visual.accept_external_drags();
+        visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        cx.update_window(browser.handle.into(), |_, window, cx| {
+            window.dispatch_event(
+                MouseMoveEvent {
+                    position: within,
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Modifiers::none(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })
+        .expect("open");
+        cx.run_until_parked();
+        let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        assert!(
+            visual.external_drag_files().is_empty(),
+            "{source:?}: the checked file still drags inside the active window"
+        );
+        assert!(still_dragging(&browser, cx), "{source:?}");
+        VisualTestContext::from_window(browser.handle.into(), cx).deactivate_window();
+        cx.run_until_parked();
+        let visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        assert_eq!(
+            visual.external_drag_files(),
+            vec![(file, false)],
+            "{source:?}: switching apps hands the held file to macOS, which carries it into the next app"
+        );
+        assert!(
+            !still_dragging(&browser, cx),
+            "{source:?}: the platform owns the drag, nothing cancels it"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

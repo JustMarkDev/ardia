@@ -825,6 +825,7 @@ impl ExternalItems {
             cursor_style: None,
             external_payload_source: None,
             external_payload_over_native_views: false,
+            source_window: None,
         }
     }
 }

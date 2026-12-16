@@ -84,6 +84,7 @@ pub(crate) struct TestWindowState {
     external_drag_files: Vec<(PathBuf, bool)>,
     external_drag_texts: Vec<String>,
     start_external_drag_result: bool,
+    primary_mouse_button_held: bool,
     skips_draws: bool,
     awaits_skipped_frames: bool,
     skipped_awaited_frame: bool,
@@ -202,6 +203,7 @@ impl TestWindow {
             external_drag_files: Vec::new(),
             external_drag_texts: Vec::new(),
             start_external_drag_result: false,
+            primary_mouse_button_held: true,
             skips_draws: false,
             awaits_skipped_frames: false,
             skipped_awaited_frame: false,
@@ -525,6 +527,10 @@ impl TestWindow {
 
     pub fn set_start_external_drag_result(&self, result: bool) {
         self.0.lock().start_external_drag_result = result;
+    }
+
+    pub fn set_primary_mouse_button_held(&self, held: bool) {
+        self.0.lock().primary_mouse_button_held = held;
     }
 
     /// Makes the window's draws skip their frame, as a platform does when it
@@ -1076,6 +1082,10 @@ impl PlatformWindow for TestWindow {
             }
         }
         state.start_external_drag_result
+    }
+
+    fn primary_mouse_button_held(&self) -> bool {
+        self.0.lock().primary_mouse_button_held
     }
 
     fn update_ime_position(&self, _bounds: Bounds<Pixels>) {}
