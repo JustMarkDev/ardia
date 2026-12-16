@@ -38,6 +38,7 @@ const BLACKSMITH_ALLOWED = {
   "release.yml": {
     build: "blacksmith-12vcpu-macos-27",
     "intel-build": "blacksmith-12vcpu-macos-27",
+    "intel-launch": "blacksmith-6vcpu-macos-27",
   },
 };
 
