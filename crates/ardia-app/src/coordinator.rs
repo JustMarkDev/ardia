@@ -209,6 +209,7 @@ pub enum ShellEffect {
     MinimizeAll,
     ArrangeInFront,
     ToggleLittleSearch,
+    TrimMemory,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -520,6 +520,9 @@ pub trait Platform: 'static {
     /// Desktop platforms never invoke this.
     fn on_memory_warning(&self, _callback: Box<dyn FnMut()>) {}
 
+    #[allow(missing_docs)]
+    fn trim_memory(&self) {}
+
     /// The platform's gesture recognition services, if it provides any
     /// beyond gpui's portable recognizers. See
     /// [`PlatformGestures`](crate::PlatformGestures).

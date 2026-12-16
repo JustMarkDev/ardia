@@ -719,13 +719,10 @@ impl Shell {
                 #[cfg(target_os = "macos")]
                 self.sync_menu(cx);
             }
-            ShellEffect::MinimizeAll => {
-                for handle in cx.windows() {
-                    let _ = handle.update(cx, |_, window, _| window.minimize_window());
-                }
-            }
+            ShellEffect::MinimizeAll => crate::app_commands::minimize_all(cx),
             ShellEffect::ArrangeInFront => crate::app_commands::arrange_in_front(cx),
             ShellEffect::ToggleLittleSearch => self.toggle_little_search(cx),
+            ShellEffect::TrimMemory => cx.trim_memory(),
             ShellEffect::ShowAbout => {
                 crate::app_commands::show_about_panel(self.coordinator.config().background)
             }

@@ -1,3 +1,6 @@
+#[cfg(windows)]
+mod windows;
+
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Once, OnceLock};
 
@@ -64,6 +67,50 @@ pub fn low_power_forced(scratch: bool, test: Option<&str>) -> bool {
         .is_some_and(|value| crate::control_peer::truthy(&value))
 }
 
+#[cfg(any(windows, test))]
+pub(crate) fn windows_memory_pressure(
+    total_phys: u64,
+    avail_phys: u64,
+    low_memory_signaled: bool,
+) -> MemoryPressure {
+    if total_phys == 0 {
+        return if low_memory_signaled {
+            MemoryPressure::Warning
+        } else {
+            MemoryPressure::Normal
+        };
+    }
+    let total = u128::from(total_phys);
+    let avail = u128::from(avail_phys);
+    if avail.saturating_mul(20) < total {
+        MemoryPressure::Critical
+    } else if avail.saturating_mul(10) < total || low_memory_signaled {
+        MemoryPressure::Warning
+    } else {
+        MemoryPressure::Normal
+    }
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn windows_power_state(
+    ac_line_status: u8,
+    battery_flag: u8,
+    battery_life_percent: u8,
+    system_status_flag: u8,
+) -> (bool, Option<f64>, bool) {
+    let on_battery = ac_line_status == 0;
+    let has_battery =
+        (battery_flag & 128) == 0 && battery_flag != 255 && battery_life_percent <= 100;
+    let battery_level = has_battery.then(|| f64::from(battery_life_percent) / 100.0);
+    let low_power_mode = (system_status_flag & 1) != 0;
+    (on_battery, battery_level, low_power_mode)
+}
+
+pub fn trim_process_memory() {
+    #[cfg(windows)]
+    windows::trim_process_memory();
+}
+
 pub fn read() -> SystemState {
     #[cfg(target_os = "macos")]
     {
@@ -78,7 +125,11 @@ pub fn read() -> SystemState {
             physical_memory: mac::physical_memory(),
         }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        windows::read()
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         SystemState::default()
     }
@@ -113,7 +164,9 @@ impl WatchHub {
         let hub = WATCH_HUB.get_or_init(|| WatchHub::new(read()));
         #[cfg(target_os = "macos")]
         hub.start_with(mac::start_notifications, read);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        hub.start_with(windows::start_notifications, read);
+        #[cfg(not(any(target_os = "macos", windows)))]
         hub.start_with(|| false, read);
         hub
     }
@@ -127,9 +180,14 @@ impl WatchHub {
         });
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn refresh(&self) {
         self.refresh_with(read);
+    }
+
+    #[cfg(windows)]
+    fn pressure(&self) -> MemoryPressure {
+        self.state.lock().memory_pressure
     }
 
     fn refresh_with(&self, reader: impl FnOnce() -> SystemState) {
@@ -672,5 +730,74 @@ mod tests {
         );
         assert!(hub.active.load(Ordering::Acquire));
         assert_eq!(*hub.state.lock(), transitioned);
+    }
+
+    #[test]
+    fn windows_pressure_thresholds_and_low_memory_signal_classify_correctly() {
+        let ram = 20u64 << 30;
+        assert_eq!(
+            windows_memory_pressure(ram, ram / 5, false),
+            MemoryPressure::Normal
+        );
+        assert_eq!(
+            windows_memory_pressure(ram, ram / 5, true),
+            MemoryPressure::Warning
+        );
+        assert_eq!(
+            windows_memory_pressure(ram, ram / 10, false),
+            MemoryPressure::Normal
+        );
+        assert_eq!(
+            windows_memory_pressure(ram, ram / 10 - 1, false),
+            MemoryPressure::Warning
+        );
+        assert_eq!(
+            windows_memory_pressure(ram, ram / 20, false),
+            MemoryPressure::Warning
+        );
+        assert_eq!(
+            windows_memory_pressure(ram, ram / 20 - 1, false),
+            MemoryPressure::Critical
+        );
+        let ram_16g = 16u64 << 30;
+        assert_eq!(
+            windows_memory_pressure(ram_16g, ram_16g.div_ceil(10), false),
+            MemoryPressure::Normal
+        );
+        assert_eq!(
+            windows_memory_pressure(ram_16g, ram_16g / 10, false),
+            MemoryPressure::Warning
+        );
+        assert_eq!(
+            windows_memory_pressure(ram_16g, ram_16g.div_ceil(20), false),
+            MemoryPressure::Warning
+        );
+        assert_eq!(
+            windows_memory_pressure(ram_16g, ram_16g / 20, false),
+            MemoryPressure::Critical
+        );
+        assert_eq!(windows_memory_pressure(0, 0, false), MemoryPressure::Normal);
+        assert_eq!(windows_memory_pressure(0, 0, true), MemoryPressure::Warning);
+    }
+
+    #[test]
+    fn windows_power_state_decodes_battery_and_energy_saver() {
+        assert_eq!(windows_power_state(1, 128, 255, 0), (false, None, false));
+        assert_eq!(windows_power_state(0, 1, 75, 0), (true, Some(0.75), false));
+        assert_eq!(windows_power_state(0, 2, 18, 1), (true, Some(0.18), true));
+        assert_eq!(windows_power_state(1, 255, 100, 1), (false, None, true));
+        assert_eq!(windows_power_state(0, 1, 101, 0), (true, None, false));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn this_windows_pc_reports_its_memory() {
+        let state = read();
+        assert!(state.physical_memory > 1 << 30);
+        assert!(
+            state
+                .battery_level
+                .is_none_or(|level| (0.0..=1.0).contains(&level))
+        );
     }
 }
