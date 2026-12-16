@@ -545,12 +545,12 @@ test("a menu that still covers the page after Escape fails the Wayland smoke", a
 });
 
 test("a sidebar that drops the theme's grain fails the Wayland smoke and keeps both frames", async (t) => {
-  const { out } = await failingWaylandSmoke(t, (dir) => ({ grim: fakeGrim(dir, { dropsGrain: true }), stageTimeoutMs: 300 }), /grain: a theme with grain 1 left the 216x270 sidebar box at \(12,550\) at 0\.00 levels between neighbouring pixels, against 0\.00 at grain 0, under the 2 more the grain draws/);
+  const { out } = await failingWaylandSmoke(t, (dir) => ({ grim: fakeGrim(dir, { dropsGrain: true }), grainTimeoutMs: 300 }), /grain: a theme with grain 1 left the 216x270 sidebar box at \(12,550\) at 0\.00 levels between neighbouring pixels, against 0\.00 at grain 0, under the 2 more the grain draws/);
   assert.ok(existsSync(join(out, "wayland-sidebar-flat.png")) && existsSync(join(out, "wayland-sidebar-grain.png")));
 });
 
 test("a sidebar that keeps its grain at grain 0 fails the Wayland smoke", async (t) => {
-  const { out } = await failingWaylandSmoke(t, (dir) => ({ grim: fakeGrim(dir, { keepsGrain: true }), stageTimeoutMs: 300 }), /grain: a theme with grain 0 left the 216x270 sidebar box at \(12,550\) at \d+\.\d\d levels between neighbouring pixels, not under the 2 of a smooth fill/);
+  const { out } = await failingWaylandSmoke(t, (dir) => ({ grim: fakeGrim(dir, { keepsGrain: true }), grainTimeoutMs: 300 }), /grain: a theme with grain 0 left the 216x270 sidebar box at \(12,550\) at \d+\.\d\d levels between neighbouring pixels, not under the 2 of a smooth fill/);
   assert.ok(existsSync(join(out, "wayland-sidebar-flat.png")));
 });
 

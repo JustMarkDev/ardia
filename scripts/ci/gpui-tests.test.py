@@ -2231,6 +2231,113 @@ class WindowsArchiveTest(unittest.TestCase):
             gpui.pack_windows_tests([sample], archive, self.root)
         self.assertIn("-1", piped.call_args.args[1])
         self.assertIn("-T0", piped.call_args.args[1])
+        self.assertIn("--long=27", piped.call_args.args[1])
+
+    def test_pack_windows_tests_strips_linux_elf_debug_into_staging_without_mutating_originals(self):
+        elf_ok = self.put("target/debug/deps/app-1", b"\x7fELForiginal-debug-payload")
+        elf_fail = self.put("target/debug/deps/broken-2", b"\x7fELFbroken-payload")
+        plain = self.put("target/debug/deps/readme.txt", b"plain-text")
+        elf_ok.chmod(0o755)
+        elf_fail.chmod(0o755)
+        archive = self.root / "out" / "linux-tests.tar.zst"
+        strip_calls = []
+        staged_contents = {}
+
+        def fake_run(cmd, **kwargs):
+            strip_calls.append(cmd)
+            src = Path(cmd[-1])
+            dest = Path(cmd[cmd.index("-o") + 1])
+            if src == elf_ok:
+                dest.write_bytes(b"\x7fELFstripped")
+                return subprocess.CompletedProcess(cmd, 0)
+            dest.write_bytes(b"partial")
+            return subprocess.CompletedProcess(cmd, 1)
+
+        def fake_pipe(producer, consumer, *, cwd):
+            for rel in ("target/debug/deps/app-1", "target/debug/deps/broken-2", "target/debug/deps/readme.txt"):
+                staged_contents[rel] = (Path(cwd) / rel).read_bytes()
+            archive.write_bytes(b"zst")
+
+        with patch.object(gpui.sys, "platform", "linux"), \
+                patch.object(gpui.shutil, "which", return_value="/usr/bin/strip"), \
+                patch.object(gpui, "zstd_program", return_value="zstd"), \
+                patch.object(gpui.subprocess, "run", side_effect=fake_run), \
+                patch.object(gpui, "pipe", side_effect=fake_pipe):
+            gpui.pack_windows_tests([elf_ok, elf_fail, plain], archive, self.root)
+
+        self.assertEqual(len(strip_calls), 2)
+        self.assertTrue(all(call[1] == "--strip-debug" for call in strip_calls))
+        self.assertEqual(staged_contents["target/debug/deps/app-1"], b"\x7fELFstripped")
+        self.assertEqual(staged_contents["target/debug/deps/broken-2"], b"\x7fELFbroken-payload")
+        self.assertEqual(staged_contents["target/debug/deps/readme.txt"], b"plain-text")
+        self.assertEqual(elf_ok.read_bytes(), b"\x7fELForiginal-debug-payload")
+        self.assertEqual(elf_fail.read_bytes(), b"\x7fELFbroken-payload")
+
+        for non_linux in ("darwin", "win32"):
+            with patch.object(gpui.sys, "platform", non_linux), \
+                    patch.object(gpui.shutil, "which", return_value="/usr/bin/strip"):
+                self.assertIsNone(gpui.strip_program())
+
+    def test_linux_and_windows_builds_omit_unused_foreign_custom_harnesses_from_archives(self):
+        crate_dir = self.root / "crates" / "ardia-app"
+        crate_dir.mkdir(parents=True)
+        (crate_dir / "Cargo.toml").write_text(
+            '[package]\nname = "ardia-app"\n'
+            '[[test]]\nname = "mac_only"\nharness = false\n'
+            '[[test]]\nname = "refusal_dialog_attached"\nharness = false\n',
+            encoding="utf-8",
+        )
+        lib_bin = self.put("target/debug/deps/ardia_app-1111111111111111", b"lib")
+        active_bin = self.put("target/debug/deps/refusal_dialog_attached-2222222222222222", b"active")
+        foreign_bin = self.put("target/debug/deps/mac_only-3333333333333333", b"foreign")
+        app_bin = self.put("target/debug/ardia.exe", b"bin")
+
+        def fake_build(flags, expected_harnesses=(), *, runtime=None, **kwargs):
+            if runtime is not None:
+                runtime.update({lib_bin, active_bin, foreign_bin, app_bin})
+            return (
+                {
+                    ("ardia-app", "refusal_dialog_attached"): (active_bin, crate_dir),
+                    ("ardia-app", "mac_only"): (foreign_bin, crate_dir),
+                },
+                [
+                    ("ardia-app", "ardia_app", ("lib",), lib_bin, crate_dir),
+                    ("ardia-app", "refusal_dialog_attached", ("test",), active_bin, crate_dir),
+                    ("ardia-app", "mac_only", ("test",), foreign_bin, crate_dir),
+                ],
+            )
+
+        linux_packed = []
+        win_packed = []
+
+        def record_pack(bucket):
+            def inner(files, archive, root):
+                bucket.extend(files)
+                archive.write_bytes(b"zst")
+                return ""
+            return inner
+
+        with patch.dict(gpui.os.environ, {"CARGO_TARGET_DIR": str(self.root / "target")}, clear=False), \
+                patch.object(gpui, "build_all_tests", side_effect=fake_build), \
+                patch.object(gpui, "pack_windows_tests", side_effect=record_pack(linux_packed)), \
+                patch.object(gpui, "run_doctests", return_value=(0, 0)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            gpui.build_linux_tests(["ardia-app"], self.root / "linux-out", run_harnesses=True, root=self.root)
+        self.assertEqual(set(linux_packed), {lib_bin, active_bin})
+        self.assertNotIn(foreign_bin, linux_packed)
+        linux_manifest = json.loads((self.root / "linux-out" / gpui.LINUX_TESTS_MANIFEST).read_text())
+        self.assertEqual([entry[1] for entry in linux_manifest["standard"]], ["ardia_app"])
+
+        with patch.object(gpui, "build_all_tests", side_effect=fake_build), \
+                patch.object(gpui, "pack_windows_tests", side_effect=record_pack(win_packed)), \
+                patch.object(gpui, "run_doctests", return_value=(0, 0)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            gpui.build_windows_tests(["ardia-app"], self.root / "win-out", run_harnesses="focused", root=self.root)
+        self.assertEqual(set(win_packed), {lib_bin, active_bin, app_bin})
+        self.assertNotIn(foreign_bin, win_packed)
+        win_manifest = json.loads((self.root / "win-out" / gpui.WINDOWS_TESTS_MANIFEST).read_text())
+        self.assertEqual([entry[1] for entry in win_manifest["standard"]], ["ardia_app"])
+        self.assertEqual([entry[1] for entry in win_manifest["executables"]], ["refusal_dialog_attached"])
 
     @unittest.skipUnless(gpui.shutil.which("zstd") and gpui.shutil.which("tar"), "needs tar and zstd")
     def test_a_shard_unpacks_the_one_build_where_it_was_built_and_runs_it_without_compiling(self):

@@ -88,6 +88,7 @@ LINUX_TESTS_MANIFEST = "manifest.json"
 LINUX_TESTS_ARCHIVE = "linux-tests.tar.zst"
 WINDOWS_TESTS_MANIFEST = "manifest.json"
 WINDOWS_TESTS_ARCHIVE = "tests.tar.zst"
+ELF_MAGIC = b"\x7fELF"
 HASHED_EXECUTABLE = re.compile(r"^(.+)-([0-9a-f]{16})(\.exe)?$")
 GPUI_WINDOWS_CHECKS = (
     ("window icon", "window_icon::", (), 7),
@@ -1087,6 +1088,11 @@ def build_linux_tests(
     if extra_packages:
         executables = {pair: val for pair, val in executables.items() if pair in allowed_harnesses or pair[0] in allowed}
         standard = [entry for entry in standard if entry[0] in allowed or (entry[0], entry[1]) in allowed_harnesses]
+    custom = {(pkg, target) for pkg in runtime_pkgs for target in manifest_custom_harnesses(pkg, root=root)}
+    standard = [
+        entry for entry in standard
+        if entry[0] in allowed and not ("test" in entry[2] and (entry[0], entry[1]) in custom)
+    ]
     needed_executables = {pair: executables[pair] for pair in harnesses}
     if ("gpui_linux", "shadow_knockout") in executables and "gpui_linux" in allowed:
         needed_executables[("gpui_linux", "shadow_knockout")] = executables[("gpui_linux", "shadow_knockout")]
@@ -1263,14 +1269,73 @@ def pipe(producer, consumer, *, cwd):
         )
 
 
-def pack_windows_tests(files, archive, root=REPO):
-    with tempfile.TemporaryDirectory(prefix="gpui-windows-pack-") as tmp:
-        listing = Path(tmp) / "files.txt"
+def is_elf_file(path):
+    try:
+        with path.open("rb") as handle:
+            return handle.read(4) == ELF_MAGIC
+    except OSError:
+        return False
+
+
+def strip_program():
+    if not sys.platform.startswith("linux"):
+        return None
+    return shutil.which("strip")
+
+
+def stage_stripped_files(files, root, stage, strip_bin):
+    elf_files = []
+    other_files = []
+    for path in files:
+        rel = repo_relative(path, root)
+        (elf_files if is_elf_file(path) else other_files).append((path, stage / rel))
+    if not elf_files:
+        return None
+    for _, dest in elf_files + other_files:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+    for src, dest in other_files:
+        try:
+            os.link(src, dest)
+        except OSError:
+            shutil.copy2(src, dest)
+
+    def strip_one(pair):
+        src, dest = pair
+        result = subprocess.run(
+            [strip_bin, "--strip-debug", "-o", str(dest), str(src)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=COMMAND_TIMEOUT,
+        )
+        if result.returncode != 0 or not dest.is_file():
+            dest.unlink(missing_ok=True)
+            shutil.copy2(src, dest)
+            return False
+        shutil.copymode(src, dest)
+        return True
+
+    workers = min(len(elf_files), os.cpu_count() or 4)
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        list(pool.map(strip_one, elf_files))
+    return stage
+
+
+def pack_windows_tests(files, archive, root=REPO, *, strip_debug=True):
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="gpui-pack-", dir=archive.parent) as tmp:
+        tmp_path = Path(tmp)
+        pack_root = root
+        strip_bin = strip_program() if strip_debug else None
+        if strip_bin is not None:
+            staged = stage_stripped_files(files, root, tmp_path / "stage", strip_bin)
+            if staged is not None:
+                pack_root = staged
+        listing = tmp_path / "files.txt"
         listing.write_text("".join(f"{repo_relative(path, root)}\n" for path in files), encoding="utf-8")
         pipe(
             ["tar", "-cf", "-", "-T", str(listing)],
-            [zstd_program(), "-T0", "-1", "-q", "-f", "-o", str(archive)],
-            cwd=root,
+            [zstd_program(), "-T0", "-1", "--long=27", "-q", "-f", "-o", str(archive)],
+            cwd=pack_root,
         )
     return f"==> packed {len(files)} files into {archive.name}, {archive.stat().st_size / 2**20:.0f} MiB\n"
 
@@ -1327,9 +1392,17 @@ def build_windows_tests(
     )
     if prune_stale:
         prune_stale_executables(active)
+    custom = {(pkg, target) for pkg in runtime_pkgs for target in manifest_custom_harnesses(pkg, root=root)}
+    dead_harnesses = {
+        exe for pair, (exe, _) in executables.items()
+        if pair in custom and pair not in allowed_harnesses
+    }
     if extra_packages:
         executables = {pair: val for pair, val in executables.items() if pair in allowed_harnesses or pair[0] in allowed}
         standard = [entry for entry in standard if entry[0] in allowed or (entry[0], entry[1]) in allowed_harnesses]
+    executables = {pair: val for pair, val in executables.items() if pair not in custom or pair in allowed_harnesses}
+    standard = [entry for entry in standard if not ("test" in entry[2] and (entry[0], entry[1]) in custom)]
+    runtime -= dead_harnesses
     files = runtime_files(runtime | {exe for exe, _ in executables.values()} | {entry[3] for entry in standard})
     out_dir.mkdir(parents=True, exist_ok=True)
     archive = out_dir / WINDOWS_TESTS_ARCHIVE

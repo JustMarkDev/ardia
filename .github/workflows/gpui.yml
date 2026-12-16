@@ -401,6 +401,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - id: apt-meta
+        run: |
+          echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+          echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
+      - id: packages
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/ardia-apt
+          key: apt-v1-ubuntu-24.04-x86_64-gpui-runtime-${{ steps.apt-meta.outputs.week }}
+          restore-keys: apt-v1-ubuntu-24.04-x86_64-gpui-runtime-
+      - name: Start Linux runtime packages
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/apt-runtime.log"
+          status="$RUNNER_TEMP/apt-runtime.status"
+          runner="$RUNNER_TEMP/apt-runtime.sh"
+          rm -f "$log" "$status" "$status.part"
+          cat >"$runner" <<'EOF'
+          rc=0
+          scripts/linux/apt-install.sh \
+            xvfb xauth libxcb1 libxcb-xkb1 libx11-6 libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0 \
+            libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 libfreetype6 \
+            libvulkan1 mesa-vulkan-drivers libasound2t64 libssl3t64 dbus dbus-x11 gnome-keyring zstd \
+            >"$1" 2>&1 || rc=$?
+          printf "%s\n" "$rc" >"$2.part"
+          mv "$2.part" "$2"
+          EOF
+          nohup bash "$runner" "$log" "$status" >/dev/null 2>&1 </dev/null &
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: gpui-linux-tests
@@ -412,22 +440,23 @@ jobs:
             sudo mkdir -p "$(dirname "$build_root")"
             sudo ln -s "$GITHUB_WORKSPACE" "$build_root"
           fi
-      - id: apt-meta
+      - name: Wait for Linux runtime packages
         run: |
-          echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
-          echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
-      - id: packages
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/.cache/ardia-apt
-          key: apt-v1-ubuntu-24.04-x86_64-gpui-runtime-${{ steps.apt-meta.outputs.week }}
-          restore-keys: apt-v1-ubuntu-24.04-x86_64-gpui-runtime-
-      - name: Linux runtime packages
-        run: >-
-          scripts/linux/apt-install.sh
-          xvfb xauth libxcb1 libxcb-xkb1 libx11-6 libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0
-          libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 libfreetype6
-          libvulkan1 mesa-vulkan-drivers libasound2t64 libssl3t64 dbus dbus-x11 gnome-keyring zstd
+          set -euo pipefail
+          log="$RUNNER_TEMP/apt-runtime.log"
+          status="$RUNNER_TEMP/apt-runtime.status"
+          deadline=$((SECONDS + 600))
+          until [ -f "$status" ] || (( SECONDS > deadline )); do sleep 0.5; done
+          [ -f "$log" ] && cat "$log"
+          if [ ! -f "$status" ]; then
+            echo "::error::Linux runtime packages install did not finish in 10 minutes"
+            exit 1
+          fi
+          rc=$(cat "$status")
+          if [ "$rc" != 0 ]; then
+            echo "::error::Linux runtime packages install failed with exit code $rc"
+            exit 1
+          fi
       - if: ${{ steps.packages.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1 }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -839,12 +868,37 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: Exclude workspace and Cargo from Windows Defender
+        shell: powershell
+        run: |
+          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:CARGO_HOME, $env:RUSTUP_HOME, $env:CARGO_TARGET_DIR, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
+          $processes = @("git.exe", "tar.exe", "zstd.exe", "python.exe", "cargo.exe", "rustc.exe", "rustup.exe", "rustdoc.exe", "lld-link.exe", "link.exe", "cl.exe")
+          try {
+            Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
+          } catch {
+            Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
+          }
       - name: Fast Git checkout
         run: |
           git config --global core.autocrlf false
           git config --global core.fscache true
           git config --global core.preloadindex true
           git config --global checkout.workers 0
+          git config --system core.autocrlf false 2>/dev/null || true
+          git config --system core.fscache true 2>/dev/null || true
+          git config --system core.preloadindex true 2>/dev/null || true
+          git config --system checkout.workers 0 2>/dev/null || true
+          {
+            echo "GIT_CONFIG_COUNT=4"
+            echo "GIT_CONFIG_KEY_0=core.autocrlf"
+            echo "GIT_CONFIG_VALUE_0=false"
+            echo "GIT_CONFIG_KEY_1=core.fscache"
+            echo "GIT_CONFIG_VALUE_1=true"
+            echo "GIT_CONFIG_KEY_2=core.preloadindex"
+            echo "GIT_CONFIG_VALUE_2=true"
+            echo "GIT_CONFIG_KEY_3=checkout.workers"
+            echo "GIT_CONFIG_VALUE_3=0"
+          } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -899,10 +953,12 @@ jobs:
         shell: bash
     steps:
       - name: Exclude the workspace from Windows Defender
-        shell: pwsh
+        shell: powershell
         run: |
+          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
+          $processes = @("git.exe", "tar.exe", "zstd.exe", "python.exe")
           try {
-            Add-MpPreference -ExclusionPath @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP) -ExclusionProcess @("git.exe", "tar.exe", "zstd.exe", "python.exe") -ErrorAction Stop
+            Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
           } catch {
             Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
           }
@@ -912,6 +968,21 @@ jobs:
           git config --global core.fscache true
           git config --global core.preloadindex true
           git config --global checkout.workers 0
+          git config --system core.autocrlf false 2>/dev/null || true
+          git config --system core.fscache true 2>/dev/null || true
+          git config --system core.preloadindex true 2>/dev/null || true
+          git config --system checkout.workers 0 2>/dev/null || true
+          {
+            echo "GIT_CONFIG_COUNT=4"
+            echo "GIT_CONFIG_KEY_0=core.autocrlf"
+            echo "GIT_CONFIG_VALUE_0=false"
+            echo "GIT_CONFIG_KEY_1=core.fscache"
+            echo "GIT_CONFIG_VALUE_1=true"
+            echo "GIT_CONFIG_KEY_2=core.preloadindex"
+            echo "GIT_CONFIG_VALUE_2=true"
+            echo "GIT_CONFIG_KEY_3=checkout.workers"
+            echo "GIT_CONFIG_VALUE_3=0"
+          } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -921,7 +992,7 @@ jobs:
           name: gpui-windows-tests
           path: ${{ runner.temp }}/gpui-windows-tests
       - name: Map the build workspace path for compiled-in test paths
-        shell: pwsh
+        shell: powershell
         run: |
           $manifest = Get-Content (Join-Path $env:RUNNER_TEMP "gpui-windows-tests/manifest.json") -Raw | ConvertFrom-Json
           $buildRoot = [System.IO.Path]::GetFullPath($manifest.root).TrimEnd('\')

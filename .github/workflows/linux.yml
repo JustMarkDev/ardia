@@ -350,6 +350,8 @@ jobs:
           restore-keys: |
             linux-tools-v2${{ env.SUFFIX }}-main-full-
             linux-tools-v2${{ env.SUFFIX }}-main-
+            linux-tools-v1${{ env.SUFFIX }}-main-full-
+            linux-tools-v1${{ env.SUFFIX }}-main-
       - name: Runtime and packaging tools (release)
         if: env.PACKAGE_BUILD == 'true' && env.RELEASE_MODE == 'true'
         run: |
@@ -954,8 +956,11 @@ jobs:
           set -euo pipefail
           chmod +x "$RUNNER_TEMP/linux-bins/ardia-update-verify"
           if ! engine_dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest); then
-            git fetch --unshallow --filter=blob:none origin 2>/dev/null || git fetch --deepen=200 --filter=blob:none origin || true
-            engine_dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest)
+            git fetch --deepen=200 --filter=blob:none origin 2>/dev/null || true
+            if ! engine_dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest); then
+              git fetch --unshallow --filter=blob:none origin 2>/dev/null || true
+              engine_dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest)
+            fi
           fi
           has_loader=false
           if grep -aqs 'ArdiaAppStart' "$engine_dir/chrome"; then has_loader=true; fi
@@ -1211,23 +1216,8 @@ jobs:
           restore-keys: |
             linux-tools-v2${{ env.SUFFIX }}-main-full-
             linux-tools-v2${{ env.SUFFIX }}-main-
-      - name: Packaging tools
-        run: |
-          set -euo pipefail
-          case "$FAMILY" in
-            deb)
-              scripts/linux/apt-install.sh binutils dpkg fakeroot xz-utils zstd curl
-              ;;
-            rpm)
-              scripts/linux/apt-install.sh binutils rpm cpio createrepo-c gnupg openssl xz-utils zstd curl
-              ;;
-            flatpak)
-              scripts/linux/apt-install.sh flatpak flatpak-builder elfutils shared-mime-info hicolor-icon-theme gtk-update-icon-cache dbus-x11 xz-utils zstd curl
-              if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != 0 ]; then
-                sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-              fi
-              ;;
-          esac
+            linux-tools-v1${{ env.SUFFIX }}-main-full-
+            linux-tools-v1${{ env.SUFFIX }}-main-
       - id: engine-key
         run: echo "tree=$(engine/engine-key.sh --platform linux)" >> "$GITHUB_OUTPUT"
       - id: engine-cache
@@ -1242,13 +1232,15 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x "$RUNNER_TEMP/linux-bins/ardia-update-verify"
+          logs="$RUNNER_TEMP/install-logs"
+          mkdir -p "$logs"
           pull_images=()
           case "$SUITE" in
             deb) pull_images=(debian:13 ubuntu:24.04) ;;
             rpm-fedora) pull_images=(fedora:43 python:3.13-alpine) ;;
             rpm-alma) pull_images=(almalinux:9 python:3.13-alpine) ;;
             rpm-opensuse) pull_images=(opensuse/tumbleweed python:3.13-alpine) ;;
-            flatpak-ubuntu) pull_images=(ubuntu:24.04 "$FLATHUB_LINT") ;;
+            flatpak-ubuntu) pull_images=(ubuntu:24.04) ;;
             flatpak-fedora) pull_images=(fedora:43) ;;
           esac
           pull_pids=()
@@ -1256,10 +1248,65 @@ jobs:
             docker pull -q "$img" >/dev/null 2>&1 &
             pull_pids+=("$!:$img")
           done
-          if ! engine_dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest); then
-            git fetch --unshallow --filter=blob:none origin 2>/dev/null || git fetch --deepen=200 --filter=blob:none origin || true
-            engine_dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest)
+          flathub_pid=""
+          if [ "$SUITE" = flatpak-ubuntu ]; then
+            (
+              flathub_sha=$(printf '%s' "Ardia-$VERSION-linux-$CPU-$GITHUB_SHA" | sha256sum | cut -d' ' -f1)
+              python3 -I scripts/linux/linux_formats.py flathub --cpu "$CPU" --version "$VERSION" --sha256 "$flathub_sha" --out "$RUNNER_TEMP/flathub" --screenshots-ref "$GITHUB_SHA"
+              for attempt in 1 2 3; do
+                docker image inspect "$FLATHUB_LINT" >/dev/null 2>&1 && break
+                timeout 240 docker pull -q "$FLATHUB_LINT" >/dev/null && break
+                [ "$attempt" = 3 ] && { echo "::error::could not pull $FLATHUB_LINT"; exit 1; }
+                sleep $((attempt * 10))
+              done
+              manifest_rc=0 appstream_rc=0
+              timeout -k 30s 15m docker run --rm -v "$RUNNER_TEMP/flathub:/flathub:ro" "$FLATHUB_LINT" manifest /flathub/dev.ardia.Ardia.json || manifest_rc=$?
+              timeout -k 30s 15m docker run --rm -v "$RUNNER_TEMP/flathub:/flathub:ro" --entrypoint appstreamcli "$FLATHUB_LINT" validate --no-net --explain /flathub/dev.ardia.Ardia.metainfo.xml || appstream_rc=$?
+              [ "$manifest_rc" = 0 ] && [ "$appstream_rc" = 0 ]
+            ) >"$logs/flathub-lint.log" 2>&1 &
+            flathub_pid=$!
           fi
+          (
+            case "$FAMILY" in
+              deb)
+                scripts/linux/apt-install.sh binutils dpkg fakeroot xz-utils zstd curl
+                ;;
+              rpm)
+                scripts/linux/apt-install.sh binutils rpm cpio createrepo-c gnupg openssl xz-utils zstd curl
+                ;;
+              flatpak)
+                scripts/linux/apt-install.sh flatpak flatpak-builder elfutils shared-mime-info hicolor-icon-theme gtk-update-icon-cache dbus-x11 xz-utils zstd curl
+                if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != 0 ]; then
+                  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+                fi
+                ;;
+            esac
+          ) >"$logs/apt.log" 2>&1 &
+          apt_pid=$!
+          (
+            if ! dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest); then
+              git fetch --deepen=200 --filter=blob:none origin 2>/dev/null || true
+              if ! dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest); then
+                git fetch --unshallow --filter=blob:none origin 2>/dev/null || true
+                dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH" --nearest)
+              fi
+            fi
+            printf '%s\n' "$dir" >"$logs/engine.dir"
+          ) >"$logs/engine.log" 2>&1 &
+          engine_pid=$!
+          prep_failed=0
+          for entry in "apt:$apt_pid" "engine:$engine_pid"; do
+            name=${entry%%:*}
+            pid=${entry#*:}
+            rc=0
+            wait "$pid" || rc=$?
+            echo "::group::$name"
+            cat "$logs/$name.log"
+            echo "::endgroup::"
+            [ "$rc" = 0 ] || prep_failed=1
+          done
+          [ "$prep_failed" = 0 ] || exit 1
+          engine_dir=$(cat "$logs/engine.dir")
           has_loader=false
           if grep -aqs 'ArdiaAppStart' "$engine_dir/chrome"; then has_loader=true; fi
           out="$RUNNER_TEMP/linux"
@@ -1279,14 +1326,7 @@ jobs:
             rpm-*)
               timeout -k 1m 25m python3 scripts/linux/package.py --cpu "$CPU" "${base_args[@]}" --rpm "$out/Ardia-$VERSION-linux-$CPU.rpm"
               ;;
-            flatpak-ubuntu)
-              flatpak_pkg_args=(--destination "$out/Ardia-$VERSION-linux-$CPU.tar.xz")
-              if [ "$has_loader" = true ]; then
-                flatpak_pkg_args+=(--flatpak-repo "$out/flatpak-repo")
-              fi
-              timeout -k 1m 25m python3 scripts/linux/package.py --cpu "$CPU" "${base_args[@]}" "${flatpak_pkg_args[@]}"
-              ;;
-            flatpak-fedora)
+            flatpak-ubuntu|flatpak-fedora)
               if [ "$has_loader" = true ]; then
                 timeout -k 1m 25m python3 scripts/linux/package.py --cpu "$CPU" "${base_args[@]}" --flatpak-repo "$out/flatpak-repo"
               fi
@@ -1311,24 +1351,7 @@ jobs:
               timeout -k 1m 25m scripts/linux/rpm-install-test.sh "$out/Ardia-$VERSION-linux-$CPU.rpm" opensuse/tumbleweed
               ;;
             flatpak-ubuntu)
-              logs="$RUNNER_TEMP/flatpak-logs"
-              mkdir -p "$logs"
-              sha=$(sha256sum "$out/Ardia-$VERSION-linux-$CPU.tar.xz" | cut -d" " -f1)
-              (
-                python3 -I scripts/linux/linux_formats.py flathub --cpu "$CPU" --version "$VERSION" --sha256 "$sha" --out "$RUNNER_TEMP/flathub" --screenshots-ref "$GITHUB_SHA"
-                for attempt in 1 2 3; do
-                  docker image inspect "$FLATHUB_LINT" >/dev/null 2>&1 && break
-                  timeout 240 docker pull -q "$FLATHUB_LINT" >/dev/null && break
-                  [ "$attempt" = 3 ] && { echo "::error::could not pull $FLATHUB_LINT"; exit 1; }
-                  sleep $((attempt * 10))
-                done
-                manifest_rc=0 appstream_rc=0
-                timeout -k 30s 15m docker run --rm -v "$RUNNER_TEMP/flathub:/flathub:ro" "$FLATHUB_LINT" manifest /flathub/dev.ardia.Ardia.json || manifest_rc=$?
-                timeout -k 30s 15m docker run --rm -v "$RUNNER_TEMP/flathub:/flathub:ro" --entrypoint appstreamcli "$FLATHUB_LINT" validate --no-net --explain /flathub/dev.ardia.Ardia.metainfo.xml || appstream_rc=$?
-                [ "$manifest_rc" = 0 ] && [ "$appstream_rc" = 0 ]
-              ) >"$logs/flathub-lint.log" 2>&1 &
-              flathub_pid=$!
-              flatpak_pid=""
+              flatpak_rc=0
               if [ "$has_loader" = true ]; then
                 [ -d "$out/flatpak-repo" ] || { echo "::error::package.py --flatpak-repo left no Flatpak repository at $out/flatpak-repo"; exit 1; }
                 flatpak_args=(--cpu "$CPU" "$out/flatpak-repo" ubuntu:24.04)
@@ -1337,19 +1360,12 @@ jobs:
                   flatpak_args=(--drm "${flatpak_args[@]}")
                   flatpak_limit=30m
                 fi
-                timeout -k 1m "$flatpak_limit" scripts/linux/flatpak-install-test.sh "${flatpak_args[@]}" >"$logs/flatpak.log" 2>&1 &
-                flatpak_pid=$!
+                timeout -k 1m "$flatpak_limit" scripts/linux/flatpak-install-test.sh "${flatpak_args[@]}" || flatpak_rc=$?
               fi
               flathub_rc=0; wait "$flathub_pid" || flathub_rc=$?
-              flatpak_rc=0; [ -z "$flatpak_pid" ] || wait "$flatpak_pid" || flatpak_rc=$?
               echo "::group::flathub-lint"
               cat "$logs/flathub-lint.log"
               echo "::endgroup::"
-              if [ -f "$logs/flatpak.log" ]; then
-                echo "::group::flatpak-install-test"
-                cat "$logs/flatpak.log"
-                echo "::endgroup::"
-              fi
               [ "$flathub_rc" = 0 ] && [ "$flatpak_rc" = 0 ]
               ;;
             flatpak-fedora)

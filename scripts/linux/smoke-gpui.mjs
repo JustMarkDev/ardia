@@ -1274,7 +1274,7 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
 
     const grainBox = sidebarGrainBox(page, viewport.scale);
     const settle = async (name, done) => {
-      const deadline = Date.now() + (tools.stageTimeoutMs ?? 5_000);
+      const deadline = Date.now() + (tools.grainTimeoutMs ?? tools.stageTimeoutMs ?? 5_000);
       for (;;) {
         const measured = texture(await capture(name), grainBox);
         if (done(measured) || Date.now() >= deadline) return measured;
@@ -2251,7 +2251,7 @@ export async function runSmoke(options) {
     results.push(`PASS  new_tab + list_tabs -> loaded ${loadedTab.id} (${loadedTab.url}, title='${loadedTab.title}', hits=${server.hits()}, total tabs=${tabs.length})`);
 
     if (sway) {
-      const tools = { swaymsg: options.swaymsg, grim: options.grim, wtype: options.wtype, procRoot: options.procRoot, frameTimeoutMs: options.frameTimeoutMs, stageTimeoutMs: options.stageTimeoutMs };
+      const tools = { swaymsg: options.swaymsg, grim: options.grim, wtype: options.wtype, procRoot: options.procRoot, frameTimeoutMs: options.frameTimeoutMs, stageTimeoutMs: options.stageTimeoutMs, grainTimeoutMs: options.grainTimeoutMs };
       const setSettings = async (values) => {
         const set = await client.request(reqId, "settings.set", { values });
         reqId += 1;
