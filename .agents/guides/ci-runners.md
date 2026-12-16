@@ -38,14 +38,14 @@ runners with fewer than 6 cores `gpui-tests.py` builds the test binaries before 
 
 | Label | Jobs |
 | - | - |
-| `blacksmith-32vcpu-ubuntu-2404` | `engine-ci.yml` `pr-tree` and `main-tree`, `engine-seed-tree.yml` `chunk` |
+| `blacksmith-32vcpu-ubuntu-2404` | `engine-ci.yml` `pr-tree` and `main-tree`, `engine-seed-tree.yml` `chunk`, `engine-series-base.yml` `pack-linux` |
 | `blacksmith-16vcpu-ubuntu-2404` | `linux.yml` `gpui-x64` (x64) for full and release builds (`full == 'true'` or `inputs.version != ''`), `android-release.yml` `release` |
 | `blacksmith-16vcpu-ubuntu-2404-arm` | `linux.yml` `gpui-x64` (arm64) whenever it builds the packages (on arm64/engine/packaging `main` pushes, releases, `full-ci`, and `prebuilt-engines-linux-arm64.tsv` changes) |
 | `blacksmith-8vcpu-ubuntu-2404` | `gpui.yml` `linux` (build-only with sticky disk + `CARGO_INCREMENTAL=1`, fanning shards to free `ubuntu-24.04`), `linux.yml` `gpui-x64` (x64 fast `FAST_CI=1` builds with sticky disk; verification offloaded to free `ubuntu-24.04`) |
 | `blacksmith-4vcpu-ubuntu-2404` | `gpui.yml` `lint` and `windows-lint` (sticky disks + `CARGO_INCREMENTAL=1`, finishing well ahead of the GPUI critical path at half the 8-vCPU rate) |
 | `blacksmith-2vcpu-ubuntu-2404` | `engine-ci.yml` `keepalive` (Mon/Thu sticky-disk mount without repo checkout) |
 | `blacksmith-8vcpu-windows-2025` | `gpui.yml` `windows-build` (compiles Windows GPUI test binaries once for free `windows-latest` shards), `windows.yml` `gpui-x64-build` (build-only; smoke/packaging/install verification runs on free `windows-latest`), and `windows.yml` `gpui-arm64-build` (cross-compiles `aarch64-pc-windows-msvc` before `gpui-arm64` runs native verification on `windows-11-arm`) |
-| `blacksmith-12vcpu-macos-27` | `gpui.yml` `macos` (gated on PRs to macOS-native/gpui/workspace diffs or `land`/`full-ci`), `ios-release.yml` `release` (App Store Connect polling runs on free `ubuntu-24.04`), `engine-ci.yml` `pr-mac` and `main-mac`, `engine-seed-mac.yml` `chunk`, `release.yml` `build` and `intel-build` (unified compile, sign, ULFO DMG, single notarization, and Sparkle deltas) |
+| `blacksmith-12vcpu-macos-27` | `gpui.yml` `macos` (gated on PRs to macOS-native/gpui/workspace diffs or `land`/`full-ci`), `ios-release.yml` `release` (App Store Connect polling runs on free `ubuntu-24.04`), `engine-ci.yml` `pr-mac` and `main-mac`, `engine-seed-mac.yml` `chunk`, `engine-series-base.yml` `pack-mac`, `release.yml` `build` and `intel-build` (unified compile, sign, ULFO DMG, single notarization, and Sparkle deltas) |
 | `blacksmith-6vcpu-macos-27` | `mobile-core.yml` `xcframework` (Simulator-only `mobile-ci` + Debug Xcode CAS), `gpui.yml` `bundle` (PR/tag DMG only; skipped on `main` pushes), `ios.yml` `app` (`packages` runs on free `macos-26`) |
 | `blacksmith-6vcpu-macos-26` | `release.yml` `gpui-smoke` and `gpui-update-smoke` (an unlocked desktop session for Accessibility and ScreenCaptureKit; Blacksmith's `macos-27` image boots with `CGSSessionScreenIsLocked=1`) |
 

@@ -4949,6 +4949,98 @@ mod macos {
         check_material_onset(false);
         check_material_onset(true);
         occlusion_during_material_onset_clears_transactional_presentation();
+        a_display_link_frame_leaves_group_layers_to_the_transaction();
+    }
+
+    fn a_display_link_frame_leaves_group_layers_to_the_transaction() {
+        let platform = MacPlatform::new_attached();
+        let host = display_link_host();
+        let (window, _) = open_hosted(&platform, 104, &host, None);
+        let window: Rc<dyn PlatformWindow> = window.into();
+        if window.debug_state()["frame_source"]["gesture_present"] != true {
+            return;
+        }
+        window.set_background_appearance(WindowBackgroundAppearance::LiquidGlass);
+        set_host_visible(&host, true);
+        let scale = window.scale_factor();
+        let placed = |window: &dyn PlatformWindow| {
+            window.debug_state()["composited_groups"]["placed"]
+                .as_u64()
+                .expect("the window counts its placed group layers")
+        };
+        let settled = move || {
+            let mut scene = Scene::default();
+            scene.insert_primitive(solid_quad(
+                scaled(0., 0., 800. * scale, 600. * scale),
+                gpui::white(),
+            ));
+            scene.finish();
+            scene
+        };
+        assert!(window.draw(&sliding_fade(SLIDE_STEPS - 2, scale)));
+        assert_eq!(
+            placed(&*window),
+            1,
+            "a fade drawn outside the display link sits in its own layer: {}",
+            window.debug_state()
+        );
+        let fading = Rc::new(Cell::new(false));
+        let link_frames = Rc::new(Cell::new(0usize));
+        let moved_on_link = Rc::new(Cell::new(0usize));
+        window.on_request_frame(Box::new({
+            let window = Rc::downgrade(&window);
+            let (fading, link_frames, moved_on_link) =
+                (fading.clone(), link_frames.clone(), moved_on_link.clone());
+            move |options| {
+                let window = window.upgrade().unwrap();
+                let before = placed(&*window);
+                let scene = if fading.get() {
+                    sliding_fade(SLIDE_STEPS / 2, scale)
+                } else {
+                    settled()
+                };
+                window.draw(&scene);
+                if options.target_presented_at.is_some() {
+                    link_frames.set(link_frames.get() + 1);
+                    if placed(&*window) != before {
+                        moved_on_link.set(moved_on_link.get() + 1);
+                    }
+                }
+            }
+        }));
+        let waker = window.frame_waker().unwrap();
+        waker();
+        assert!(
+            run_main_queue_until(|| placed(&*window) == 0),
+            "the settled frame takes the fade out of its layer: {}",
+            window.debug_state()
+        );
+        assert!(
+            link_frames.get() > 0,
+            "a display link update drew the settled frame"
+        );
+        assert_eq!(
+            moved_on_link.get(),
+            0,
+            "a display link drawable reaches the screen refreshes after the transaction that withdraws the layer, which leaves the material without its content: {}",
+            window.debug_state()
+        );
+        assert!(run_main_queue_until(|| !in_gesture_mode(&*window)));
+        fading.set(true);
+        waker();
+        assert!(
+            run_main_queue_until(|| placed(&*window) == 1),
+            "the next fade gets its layer back: {}",
+            window.debug_state()
+        );
+        assert_eq!(
+            moved_on_link.get(),
+            0,
+            "a display link drawable reaches the screen refreshes after the transaction that places the layer, which shows the content twice: {}",
+            window.debug_state()
+        );
+        assert!(run_main_queue_until(|| !in_gesture_mode(&*window)));
+        set_host_visible(&host, false);
     }
 
     fn check_material_onset(composited: bool) {

@@ -264,17 +264,17 @@ impl OnboardingWindowView {
         fcx: &flow::Context,
         cx: &mut Context<Self>,
     ) -> Vec<Segment> {
-        let current = self.flow.resolve(key, fcx);
+        let current = normalize_number(self.flow.resolve(key, fcx));
         options
             .into_iter()
             .map(|(value, title)| {
-                let selected = value == current;
+                let selected = normalize_number(value.clone()) == current;
                 let chosen = value;
                 Segment {
                     image: None,
                     title,
                     selected,
-                    on_click: self.listen(cx, move |this, _, cx| {
+                    on_click: self.choose(cx, move |this, _, cx| {
                         this.change(flow::patch(&[(key, chosen.clone())]), live, cx)
                     }),
                 }
@@ -289,6 +289,7 @@ impl OnboardingWindowView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink = self.ink();
+        let p = self.look.p;
         let flow = &self.flow;
         match id {
             QuestionId::Source => self.source_section(cx),
@@ -450,6 +451,7 @@ impl OnboardingWindowView {
                         "Close after",
                         segments,
                         &ink,
+                        &p,
                     ));
                 }
                 section_layout("What happens to inactive tabs?", None, body, &ink)
@@ -487,6 +489,7 @@ impl OnboardingWindowView {
                             "Peek a link with",
                             segments,
                             &ink,
+                            &p,
                         ))
                         .child(self.toggle(
                             "undoReopensClosedTab",
@@ -605,14 +608,14 @@ impl OnboardingWindowView {
                                 image: choice.preview,
                                 title: choice.name,
                                 selected: chosen == choice.id,
-                                on_click: self.listen(cx, move |this, _, cx| {
+                                on_click: self.choose(cx, move |this, _, cx| {
                                     this.flow.extras.app_icon = Some(id.clone());
                                     cx.notify();
                                 }),
                             }
                         })
                         .collect();
-                    parts::option_row("onboarding-app-icon", "App icon", segments, &ink)
+                    parts::option_row("onboarding-app-icon", "App icon", segments, &ink, &p)
                 });
                 let body = vec![
                     div()
@@ -631,6 +634,7 @@ impl OnboardingWindowView {
                             "Bookmarks bar",
                             segments,
                             &ink,
+                            &p,
                         ))
                         .into_any_element(),
                 ];
@@ -692,68 +696,37 @@ impl OnboardingWindowView {
     }
 
     fn setup_mode_selector(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        use super::parts::SegmentSize;
-        use crate::primitives::a11y::Role;
-        use crate::primitives::tokens::{Curve, Tween, duration};
-
-        let ink = self.ink();
-        let now = crate::sidebar::motion_clock::now();
-        let target = if self.flow.mode == SetupMode::Custom {
-            0.5
-        } else {
-            0.0
-        };
-        let thumb = self.setup_thumb.get_or_insert_with(|| Tween::at(target));
-        if cx.reduce_motion() {
-            thumb.jump(target);
-        } else {
-            thumb.retarget(target, duration::BASE, Curve::Enter, now);
-        }
-        self.wants_frame |= thumb.running(now);
-        let indicator = SegmentSize::Regular
-            .indicator(&ink, true)
-            .debug_selector(|| "onboarding-setup-thumb".into())
-            .absolute()
-            .left(gpui::relative(thumb.value(now)))
-            .top_0()
-            .bottom_0()
-            .w(gpui::relative(0.5));
-        let choices = [
-            (
-                SetupMode::Quick,
-                "onboarding-quick",
-                crate::i18n::t("Quick setup"),
-            ),
-            (
-                SetupMode::Custom,
-                "onboarding-custom",
-                crate::i18n::t("Custom setup"),
-            ),
-        ];
-        let buttons = choices.into_iter().map(|(mode, id, label)| {
-            let selected = self.flow.mode == mode;
-            let pick = self.listen(cx, move |this, _, cx| {
-                if this.flow.mode != mode {
-                    this.flow.mode = mode;
-                    this.save_progress();
-                    cx.notify();
+        use crate::primitives::controls::{Segmented, SegmentedSize};
+        let modes = [SetupMode::Quick, SetupMode::Custom];
+        let selected = modes
+            .iter()
+            .position(|mode| *mode == self.flow.mode)
+            .unwrap_or(0);
+        let picks: Vec<parts::Pick> = modes
+            .into_iter()
+            .map(|mode| {
+                self.choose(cx, move |this, _, cx| {
+                    if this.flow.mode != mode {
+                        this.flow.mode = mode;
+                        this.save_progress();
+                        cx.notify();
+                    }
+                })
+            })
+            .collect();
+        Segmented::new("onboarding-setup-mode", selected, &self.look.p)
+            .horizontal_keys()
+            .size(SegmentedSize::Large)
+            .fill(true)
+            .selector("onboarding-setup-mode")
+            .label(crate::i18n::t("Setup mode"))
+            .option(crate::i18n::t("Quick setup"), None)
+            .option(crate::i18n::t("Custom setup"), None)
+            .on_select(move |index, window, cx| {
+                if let Some(pick) = picks.get(index) {
+                    pick(window, cx);
                 }
-            });
-            flow_buttons::radio_segment(id, label, selected, ink.title, ink.subtitle).on_click(pick)
-        });
-        SegmentSize::Regular
-            .track(&ink)
-            .id("onboarding-setup-mode")
-            .debug_selector(|| "onboarding-setup-mode".into())
-            .a11y(Role::RadioGroup, crate::i18n::t("Setup mode"))
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_row()
-                    .child(indicator)
-                    .children(buttons),
-            )
+            })
             .into_any_element()
     }
 

@@ -712,7 +712,11 @@ fn component_gallery_uses_native_controls_without_touching_settings(cx: &mut Tes
     press(cx, window, find(&buttons, Role::Button, "Save").node);
     assert!(browser.bounds(cx, "gallery-activated").is_some());
     let buttons = spoken(cx, window);
-    press(cx, window, find(&buttons, Role::Button, "Disabled").node);
+    press(
+        cx,
+        window,
+        find(&buttons, Role::RadioButton, "Disabled").node,
+    );
     let disabled = spoken(cx, window);
     for label in labels {
         assert!(find(&disabled, Role::Button, label).disabled, "{label}");
@@ -720,19 +724,26 @@ fn component_gallery_uses_native_controls_without_touching_settings(cx: &mut Tes
     press(
         cx,
         window,
-        find(&disabled, Role::Button, "Selection Controls").node,
+        find(&disabled, Role::RadioButton, "Selection Controls").node,
     );
     assert!(browser.bounds(cx, "gallery-forms").is_some());
     let forms = spoken(cx, window);
-    let target = if find(&forms, Role::Button, "Dark").selected == Some(true) {
+    let target = if find(&forms, Role::RadioButton, "Dark").selected == Some(true) {
         "Light"
     } else {
         "Dark"
     };
-    press(cx, window, find(&forms, Role::Button, target).node);
+    press(cx, window, find(&forms, Role::RadioButton, target).node);
     let changed = spoken(cx, window);
-    assert_eq!(find(&changed, Role::Button, target).selected, Some(true));
-    press(cx, window, find(&changed, Role::Button, "Foundations").node);
+    assert_eq!(
+        find(&changed, Role::RadioButton, target).selected,
+        Some(true)
+    );
+    press(
+        cx,
+        window,
+        find(&changed, Role::RadioButton, "Foundations").node,
+    );
     assert!(browser.bounds(cx, "gallery-typography").is_some());
     for (label, selector) in [
         ("Colors", "gallery-colors"),
@@ -745,7 +756,7 @@ fn component_gallery_uses_native_controls_without_touching_settings(cx: &mut Tes
         ("Typography", "gallery-typography"),
     ] {
         let current = spoken(cx, window);
-        press(cx, window, find(&current, Role::Button, label).node);
+        press(cx, window, find(&current, Role::RadioButton, label).node);
         assert!(browser.bounds(cx, selector).is_some(), "{label}");
         if label == "Colors" {
             assert!(browser.bounds(cx, "gallery-inventory").is_none());
@@ -758,12 +769,16 @@ fn component_gallery_uses_native_controls_without_touching_settings(cx: &mut Tes
             assert!(browser.bounds(cx, "gallery-inventory").is_some());
         }
         assert_eq!(
-            find(&spoken(cx, window), Role::Button, target).selected,
+            find(&spoken(cx, window), Role::RadioButton, target).selected,
             Some(true)
         );
     }
     let current = spoken(cx, window);
-    press(cx, window, find(&current, Role::Button, "Components").node);
+    press(
+        cx,
+        window,
+        find(&current, Role::RadioButton, "Components").node,
+    );
     assert!(browser.bounds(cx, "gallery-forms").is_some());
     for (label, selector) in [
         ("Icon Buttons", "gallery-icons"),
@@ -776,7 +791,7 @@ fn component_gallery_uses_native_controls_without_touching_settings(cx: &mut Tes
         ("Patterns", "gallery-sidebar"),
     ] {
         let current = spoken(cx, window);
-        press(cx, window, find(&current, Role::Button, label).node);
+        press(cx, window, find(&current, Role::RadioButton, label).node);
         assert!(browser.bounds(cx, selector).is_some(), "{label}");
     }
     assert!(browser.bounds(cx, "gallery-sidebar").is_some());
@@ -798,14 +813,22 @@ fn component_gallery_uses_native_controls_without_touching_settings(cx: &mut Tes
         ("Onboarding", "gallery-onboarding"),
     ] {
         let current = spoken(cx, window);
-        press(cx, window, find(&current, Role::Button, label).node);
+        press(cx, window, find(&current, Role::RadioButton, label).node);
         assert!(browser.bounds(cx, selector).is_some(), "{label}");
         find(&spoken(cx, window), Role::CheckBox, "Liquid Glass");
     }
     let current = spoken(cx, window);
-    press(cx, window, find(&current, Role::Button, "Components").node);
+    press(
+        cx,
+        window,
+        find(&current, Role::RadioButton, "Components").node,
+    );
     let current = spoken(cx, window);
-    press(cx, window, find(&current, Role::Button, "Buttons").node);
+    press(
+        cx,
+        window,
+        find(&current, Role::RadioButton, "Buttons").node,
+    );
     let buttons = spoken(cx, window);
     press(
         cx,
@@ -832,15 +855,22 @@ fn component_gallery_glass_is_a_global_preview_and_falls_back_in_high_contrast(
             .iter()
             .any(|node| node.role == Role::Button && node.label == "Liquid Glass")
     );
-    assert_eq!(find(&tree, Role::Button, "Toolbar").selected, Some(true));
+    assert_eq!(
+        find(&tree, Role::RadioButton, "Toolbar").selected,
+        Some(true)
+    );
     find(&tree, Role::CheckBox, "Liquid Glass");
-    press(cx, window, find(&tree, Role::Button, "Sidebar").node);
+    press(cx, window, find(&tree, Role::RadioButton, "Sidebar").node);
     let sidebar = spoken(cx, window);
     press(cx, window, find(&sidebar, Role::Button, "Pin example").node);
     let pinned = spoken(cx, window);
-    press(cx, window, find(&pinned, Role::Button, "Toolbar").node);
+    press(cx, window, find(&pinned, Role::RadioButton, "Toolbar").node);
     let buttons = spoken(cx, window);
-    press(cx, window, find(&buttons, Role::Button, "Sidebar").node);
+    press(
+        cx,
+        window,
+        find(&buttons, Role::RadioButton, "Sidebar").node,
+    );
     let sidebar = spoken(cx, window);
     assert!(find(&sidebar, Role::Button, "Unpin example").presses);
     press(
@@ -866,7 +896,11 @@ fn component_gallery_site_panel_switches_material_and_keeps_actions_local(cx: &m
     let tab = browser.new_tab(cx, "ardia://design-system#glass");
     let settings = browser.state().settings.clone();
     let tree = spoken(cx, window);
-    press(cx, window, find(&tree, Role::Button, "Site Controls").node);
+    press(
+        cx,
+        window,
+        find(&tree, Role::RadioButton, "Site Controls").node,
+    );
     let site = spoken(cx, window);
     let panel = browser.bounds(cx, "site-controls").unwrap();
     let stage = browser.bounds(cx, "gallery-site-backdrop").unwrap();
@@ -949,9 +983,9 @@ fn component_gallery_loading_preserves_button_geometry_and_blocks_activation(
         ),
     ] {
         let tree = spoken(cx, window);
-        press(cx, window, find(&tree, Role::Button, section).node);
+        press(cx, window, find(&tree, Role::RadioButton, section).node);
         let rest = spoken(cx, window);
-        press(cx, window, find(&rest, Role::Button, "Loading").node);
+        press(cx, window, find(&rest, Role::RadioButton, "Loading").node);
         let loading = spoken(cx, window);
         for label in labels {
             let original = find(&rest, Role::Button, label);
@@ -970,13 +1004,21 @@ fn component_gallery_loading_preserves_button_geometry_and_blocks_activation(
             browser.click_at(cx, center);
             assert!(browser.bounds(cx, "gallery-activated").is_none(), "{label}");
         }
-        press(cx, window, find(&loading, Role::Button, "Disabled").node);
+        press(
+            cx,
+            window,
+            find(&loading, Role::RadioButton, "Disabled").node,
+        );
         let disabled = spoken(cx, window);
         for label in labels {
             let item = find(&disabled, Role::Button, label);
             assert!(item.disabled && !item.busy, "{label}");
         }
-        press(cx, window, find(&disabled, Role::Button, "Enabled").node);
+        press(
+            cx,
+            window,
+            find(&disabled, Role::RadioButton, "Enabled").node,
+        );
         let enabled = spoken(cx, window);
         let item = find(&enabled, Role::Button, labels[0]);
         press(cx, window, item.node);

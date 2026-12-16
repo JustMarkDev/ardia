@@ -1789,7 +1789,7 @@ fn onboarding_setup_thumb_slides_inside_the_track_and_respects_reduced_motion(
     o.update(|_, _, cx| cx.set_reduce_motion(false));
     o.settle();
     let track = o.bounds("onboarding-setup-mode").unwrap();
-    let quick = o.bounds("onboarding-setup-thumb").unwrap();
+    let quick = o.bounds("onboarding-setup-mode:thumb").unwrap();
     assert!(quick.left() > track.left() && quick.top() > track.top());
     assert_eq!(quick.right(), track.center().x);
     o.click_at(point(
@@ -1798,16 +1798,16 @@ fn onboarding_setup_thumb_slides_inside_the_track_and_respects_reduced_motion(
     ));
     motion_clock::advance(Duration::from_millis(48));
     o.update(|_, w, _| w.refresh());
-    let moving = o.bounds("onboarding-setup-thumb").unwrap();
+    let moving = o.bounds("onboarding-setup-mode:thumb").unwrap();
     assert!(moving.left() > quick.left() && moving.left() < quick.right());
     o.settle();
-    let custom = o.bounds("onboarding-setup-thumb").unwrap();
+    let custom = o.bounds("onboarding-setup-mode:thumb").unwrap();
     assert_eq!(quick.size, custom.size);
     assert_eq!(custom.left(), track.center().x);
     assert_eq!(track.right() - custom.right(), quick.left() - track.left());
     o.update(|_, _, cx| cx.set_reduce_motion(true));
     o.click_at(quick.center());
-    assert_eq!(o.bounds("onboarding-setup-thumb"), Some(quick));
+    assert_eq!(o.bounds("onboarding-setup-mode:thumb"), Some(quick));
 }
 
 #[gpui::test]

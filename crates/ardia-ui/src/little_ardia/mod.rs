@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::primitives::a11y::Accessible;
+use crate::primitives::controls::PushButton;
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use ardia_state::windows::{CommandBarPlacementState, CommandBarState};
@@ -1822,10 +1822,9 @@ fn little_bar(
             crate::sidebar::header::titlebar_press(event, window)
         })
         .when_some(tab, |this, tab| {
+            let label = crate::content::toolbar::page_host_label(&tab.url);
             this.children(nav_buttons(c, tab, button_top)).child(
-                div()
-                    .id("little-ardia-address")
-                    .a11y_button(crate::content::toolbar::page_host_label(&tab.url))
+                PushButton::target("little-ardia-address", label)
                     .debug_selector(|| "little-ardia-address".into())
                     .group("little-ardia-address")
                     .absolute()

@@ -1,23 +1,22 @@
 use std::collections::HashMap;
 
-use crate::primitives::a11y::Accessible;
 use crate::scale::px;
 use ardia_state::tabs::Tab;
 pub use ardia_state::tile_letters::{MAX, MAX_LENGTH, clean_tile_letters};
 use ardia_state::{BrowserState, TabId};
 use gpui::{
-    AnchoredPositionMode, AnyElement, App, Bounds, Context, Entity, FontWeight, Hsla, IntoElement,
-    MouseButton, ParentElement, Pixels, Render, RenderOnce, Styled, Window, anchored, canvas,
-    deferred, div, point, prelude::*,
+    AnchoredPositionMode, AnyElement, App, Bounds, Context, Entity, FontWeight, IntoElement,
+    ParentElement, Pixels, Render, RenderOnce, Styled, Window, anchored, canvas, deferred, div,
+    point, prelude::*,
 };
 
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
-use crate::primitives::controls::{shadow, text_field_box};
+use crate::primitives::controls::{ButtonKind, PushButton, glass_panel, text_field_box};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
-use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::space;
 use crate::window::chrome::Chrome;
+use ardia_theme::tokens::pill_height;
 
 pub const WIDTH: f32 = 236.0;
 pub const PAD: f32 = ardia_theme::tokens::space::M;
@@ -218,9 +217,6 @@ pub struct LettersView {
     input: Entity<TextInput>,
     emit: Emit,
     p: Palette,
-    panel: Hsla,
-    panel_border: Hsla,
-    shadow_alpha: f32,
     _events: gpui::Subscription,
 }
 
@@ -254,44 +250,13 @@ impl Render for LettersView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.p;
         let draft = self.input.read(cx).text().to_owned();
-        let pill = |id: &'static str, title: &'static str, primary: bool| {
-            let height = ardia_theme::tokens::pill_height::CHIP;
-            let fill: Hsla = if primary { p.accent } else { p.control };
-            let ink: Hsla = if primary { p.on_accent } else { p.text };
-            div()
-                .id(id)
-                .a11y_button(title)
-                .debug_selector(move || format!("tile-letters-{id}"))
-                .h(px(height))
-                .px(px(ardia_theme::tokens::space::L))
-                .rounded(px(ardia_theme::tokens::capsule(height)))
-                .bg(fill)
-                .text_color(ink)
-                .text_size(px(crate::primitives::tokens::type_size::small()))
-                .font_weight(FontWeight::MEDIUM)
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .child(title)
-        };
-        crate::content::web_slot::page_hole_shell(div().id("tile-letters"), RADIUS)
+        glass_panel("tile-letters", p.glass, RADIUS, &p)
             .debug_selector(|| "tile-letters".into())
-            .occlude()
             .w(px(WIDTH))
             .p(px(PAD))
-            .rounded(px(RADIUS))
-            .bg(self.panel)
-            .border(px(0.5))
-            .border_color(self.panel_border)
-            .shadow(vec![shadow(
-                Hsla::black().opacity(self.shadow_alpha),
-                8.,
-                40.,
-            )])
             .flex()
             .flex_col()
             .gap(px(GAP))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
                     .text_size(px(crate::primitives::tokens::type_size::small()))
@@ -313,12 +278,21 @@ impl Render for LettersView {
                     .justify_end()
                     .gap(px(space::S))
                     .child(
-                        pill("cancel", "Cancel", false)
-                            .on_click(cx.listener(|view, _, window, _| view.close(window))),
+                        div().debug_selector(|| "tile-letters-cancel".into()).child(
+                            PushButton::new("cancel", "Cancel", &p)
+                                .height(pill_height::CHIP)
+                                .on_click(cx.listener(|view, _, window, _| view.close(window))),
+                        ),
                     )
                     .child(
-                        pill("done", "Done", true)
-                            .on_click(cx.listener(|view, _, window, cx| view.commit(window, cx))),
+                        div().debug_selector(|| "tile-letters-done".into()).child(
+                            PushButton::new("done", "Done", &p)
+                                .kind(ButtonKind::Primary)
+                                .height(pill_height::CHIP)
+                                .on_click(
+                                    cx.listener(|view, _, window, cx| view.commit(window, cx)),
+                                ),
+                        ),
                     ),
             )
     }
@@ -338,9 +312,6 @@ pub fn tile_letters_panel(c: &Chrome) -> Option<AnyElement> {
             anchor,
             emit: c.emit.clone(),
             p: *c.p,
-            panel: hsla(c.look.theme.roles.panel),
-            panel_border: hsla(c.look.theme.roles.panel_border),
-            shadow_alpha: c.look.theme.roles.panel_shadow_opacity,
         }
         .into_any_element(),
     )
@@ -355,9 +326,6 @@ struct LettersSlot {
     anchor: Option<Bounds<Pixels>>,
     emit: Emit,
     p: Palette,
-    panel: Hsla,
-    panel_border: Hsla,
-    shadow_alpha: f32,
 }
 
 impl RenderOnce for LettersSlot {
@@ -373,9 +341,6 @@ impl RenderOnce for LettersSlot {
             anchor,
             emit,
             p,
-            panel,
-            panel_border,
-            shadow_alpha,
         } = self;
         let view: Entity<LettersView> = window.use_keyed_state(state_key, cx, {
             let key = key.clone();
@@ -412,9 +377,6 @@ impl RenderOnce for LettersSlot {
                         input,
                         emit,
                         p,
-                        panel,
-                        panel_border,
-                        shadow_alpha,
                         _events: events,
                     }
                 }
@@ -436,14 +398,10 @@ impl RenderOnce for LettersSlot {
         let scale = crate::scale::current();
         let scrim_key = key;
         deferred(
-            crate::primitives::controls::PushButton::on_press(
-                "tile-letters-scrim",
-                "Cancel",
-                move |w, _| {
-                    open(&scrim_key, None);
-                    w.refresh();
-                },
-            )
+            PushButton::on_press("tile-letters-scrim", "Cancel", move |w, _| {
+                open(&scrim_key, None);
+                w.refresh();
+            })
             .absolute()
             .top_0()
             .left_0()
@@ -465,6 +423,36 @@ pub const PANEL_HEIGHT: f32 = 132.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn tile_letters_buttons_cancel_or_save_the_draft(cx: &mut gpui::TestAppContext) {
+        use crate::tests::support::{Browser, send_and_park};
+        use ardia_state::model::TabPin;
+
+        let browser = Browser::open(cx);
+        let tab = browser.new_tab(cx, "https://example.org/");
+        browser.set_pin(cx, &tab, Some(TabPin::TILE));
+        for (button, expected) in [
+            ("tile-letters-cancel", None),
+            ("tile-letters-done", Some("AB")),
+        ] {
+            send_and_park(&browser, cx, Msg::TileLetters(Some(tab.clone())));
+            browser.redraw(cx);
+            browser.typed(cx, "ab");
+            browser.click(cx, button);
+            browser.redraw(cx);
+            assert!(browser.bounds(cx, "tile-letters").is_none());
+            assert_eq!(
+                browser
+                    .state()
+                    .tab(tab.as_str())
+                    .unwrap()
+                    .tile_letters
+                    .as_deref(),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn the_site_letter_comes_from_the_registrable_name() {

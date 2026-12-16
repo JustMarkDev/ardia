@@ -92,16 +92,16 @@ pub const DOCKED_ROW_PAD: f32 = ardia_theme::tokens::space::S;
 pub const DOCKED_LIST_PAD: f32 = ardia_theme::tokens::space::XXXL;
 pub const TILES_TO_LIST: f32 = 6.0;
 pub const DOCKED_TILES_GAP: f32 = ardia_theme::tokens::space::S;
-pub const FIELD_BORDER: f32 = 0.5;
+pub const FIELD_BORDER: f32 = ardia_theme::tokens::hairline::PANEL;
 pub const FIELD_PLACEHOLDER: &str = "Search or enter address";
-pub const FIELD_CONTROL_BOX: f32 = 24.0;
+pub const FIELD_CONTROL_BOX: f32 = ardia_theme::tokens::icon_button::M.box_size;
 pub const FIELD_CONTROL_INSET: f32 = (ARC_FIELD_ROW - FIELD_CONTROL_BOX) / 2.0;
 pub const FIELD_TEXT_GAP: f32 = ardia_theme::tokens::space::S;
-pub const FIELD_TEXT_ALONE: f32 = 10.0;
+pub const FIELD_TEXT_ALONE: f32 = ardia_theme::tokens::space::ML;
 pub const FIELD_TRAIL_FADE: f32 = 14.0;
-const FIELD_EMPTY_LEFT: f32 = 12.0;
+const FIELD_EMPTY_LEFT: f32 = ardia_theme::tokens::space::L;
 const FIELD_INCOGNITO_ICON: f32 = 16.0;
-const FIELD_INCOGNITO_MARGIN: f32 = FIELD_CONTROL_INSET + 2.0;
+const FIELD_INCOGNITO_MARGIN: f32 = FIELD_CONTROL_INSET + ardia_theme::tokens::space::XXS;
 pub const FIELD_ACTIONS_TRIGGER_WIDTH: f32 = FIELD_CONTROL_BOX + FIELD_CONTROL_INSET;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -682,7 +682,6 @@ fn field_control_button(
             FIELD_CONTROL_BOX,
             row_look::concentric(row_look::chrome_radius(), FIELD_CONTROL_INSET),
         )
-        .glyph(13.0)
         .toggled(active.then_some(p.toolbar_pressed))
         .tooltip(tip, p)
 }
@@ -1739,6 +1738,7 @@ fn pages(
         let offset = slot.map_or(0.0, |slot| (slot as f32 - position) * width);
         let slot_key = format!("{}:{profile}", c.window.id);
         let handle = scroll_edge::handle(&slot_key);
+        crate::sidebar::selected_pill::note_page_left(&slot_key, offset);
         let folding =
             crate::sidebar::group_list::fold_deficit(c.state, c.window.id.as_str(), &profile)
                 .map(f32::to_bits);
@@ -1963,7 +1963,6 @@ pub(crate) fn swipe_handler(
     let order = c.state.profile_order.clone();
     let current = c.window.profile_id.clone();
     let enabled = c.window.kind != WindowKind::Incognito && order.len() > 1;
-    let host = std::sync::Arc::clone(c.host);
     let redraw = crate::window::panes::redraw_here();
     move |event, window, cx| {
         if !enabled {
@@ -2017,9 +2016,6 @@ pub(crate) fn swipe_handler(
                         pager.swipe_at(phase, dx, dy, width, order.len(), now, event.timestamp);
                     (outcome, pager.moving())
                 });
-                if outcome.detent {
-                    host.haptic_alignment();
-                }
                 if moving || outcome.target.is_some() {
                     crate::sidebar::hover_card::interrupt(window_id.as_str(), window, cx);
                     crate::sidebar::strip_hover::interrupt(window_id.as_str(), window);

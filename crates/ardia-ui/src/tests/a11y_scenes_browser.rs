@@ -109,7 +109,7 @@ pub fn share_permission(cx: &mut TestAppContext) -> Vec<Node> {
         },
     );
     browser.redraw(cx);
-    press(cx, browser.handle.into(), Role::Button, "Windows");
+    press(cx, browser.handle.into(), Role::RadioButton, "Windows");
     browser.redraw(cx);
     tree(cx, browser.handle.into())
 }

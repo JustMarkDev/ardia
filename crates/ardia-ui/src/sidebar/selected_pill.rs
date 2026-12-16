@@ -27,11 +27,11 @@ pub const PAD_LEFT: f32 = 10.0;
 pub const PAD_RIGHT: f32 = 9.0;
 pub const ICON_GAP: f32 = ardia_theme::tokens::space::S;
 pub const ARROW: f32 = 10.0;
-pub const ENTER_SCALE_RISE: f32 = 18.0;
-pub const EXIT_DROP: f32 = 4.0;
-pub const ENTER_MS: u64 = 140;
-pub const ENTER_SCALE: f32 = 0.3;
-pub const EXIT_SCALE: f32 = 0.8;
+pub const ENTER_SCALE_RISE: f32 = 13.0;
+pub const EXIT_DROP: f32 = 2.0;
+pub const ENTER_MS: u64 = 150;
+pub const ENTER_SCALE: f32 = 0.2;
+pub const EXIT_SCALE: f32 = 0.5;
 pub const EXIT_MS: u64 = 60;
 pub const SETTLE_MS: u64 = 400;
 pub const REVEAL_MARGIN: f32 = ardia_theme::tokens::space::S;
@@ -190,6 +190,27 @@ struct PillState {
     selected: Option<TabId>,
     quiet_until: Option<Instant>,
     woken_for: Option<Instant>,
+    page_left: Option<f32>,
+    painted_page_left: Option<f32>,
+    resting_top: Option<f32>,
+}
+
+pub fn note_page_left(slot_key: &str, left: f32) {
+    PILLS.with(|cell| {
+        let mut pills = cell.borrow_mut();
+        let state = pills.entry(slot_key.to_owned()).or_default();
+        state.painted_page_left = state.page_left.or(Some(left));
+        state.page_left = Some(left);
+    });
+}
+
+fn page_bounds(slot_key: &str) -> (f32, f32) {
+    PILLS.with(|cell| {
+        cell.borrow()
+            .get(slot_key)
+            .and_then(|state| Some((state.page_left?, state.painted_page_left?)))
+            .unwrap_or((0.0, 0.0))
+    })
 }
 
 crate::window::forget::window_state! {
@@ -406,16 +427,30 @@ pub fn selected_row_pill(c: &Chrome) -> Option<AnyElement> {
     let side = transition.side;
     let tab = c.state.tab(transition.tab.as_str())?.clone();
     let pose = transition.pose(now, still);
-    let opacity = pose.opacity;
-    let travel = pose.travel;
-    let scale_now = pose.scale;
     let running = transition.running(now, still);
     let width = PAD_LEFT + ICON + ICON_GAP + ARROW + PAD_RIGHT;
-    let x = f32::from(view.center().x) - width * scale / 2.0;
-    let y = match side {
-        Side::Above => f32::from(view.origin.y) + GAP * scale,
-        Side::Below => f32::from(view.bottom()) - (GAP + HEIGHT) * scale,
-    } + travel * scale;
+    let (page_left, painted_left) = page_bounds(&pill_key);
+    let view_left = f32::from(view.origin.x) + (page_left - painted_left) * scale;
+    let stationary_left = f32::from(view.origin.x) - painted_left * scale;
+    let view_width = f32::from(view.size.width);
+    let clip_left = view_left.max(stationary_left);
+    let clip_width =
+        ((view_left + view_width).min(stationary_left + view_width) - clip_left).max(0.0);
+    let x = view_left + (view_width - width * scale) / 2.0 - clip_left;
+    let live_top = f32::from(view.origin.y)
+        + match side {
+            Side::Above => GAP * scale,
+            Side::Below => f32::from(view.size.height) - (GAP + HEIGHT) * scale,
+        };
+    let resting_top = PILLS.with(|cell| {
+        let mut pills = cell.borrow_mut();
+        let state = pills.entry(pill_key.clone()).or_default();
+        if transition.entering || state.resting_top.is_none() {
+            state.resting_top = Some(live_top);
+        }
+        state.resting_top.unwrap_or(live_top)
+    });
+    let y = resting_top - f32::from(view.origin.y) + pose.travel * scale;
     let marks = row_look::row_marks(c.state, &tab);
     let favicon = c.favicon(&tab);
     let reveal_handle = handle;
@@ -427,8 +462,8 @@ pub fn selected_row_pill(c: &Chrome) -> Option<AnyElement> {
                 crate::bookmarks_bar::drop_on_floating_sidebar(c),
             )
         })
-        .opacity(opacity)
-        .scale(scale_now)
+        .opacity(pose.opacity)
+        .scale(pose.scale)
         .on_click(move |_, window, _| {
             ardia_telemetry::counts::count("selected_row_pill_presses");
             reveal(&reveal_handle, &reveal_key, &reveal_tab);
@@ -440,8 +475,28 @@ pub fn selected_row_pill(c: &Chrome) -> Option<AnyElement> {
         deferred(
             anchored()
                 .position_mode(AnchoredPositionMode::Window)
-                .position(point(gpui::px(x), gpui::px(y)))
-                .child(face),
+                .position(point(gpui::px(0.), gpui::px(0.)))
+                .child(
+                    div()
+                        .w(gpui::px(c.layout.width * scale))
+                        .h(gpui::px(c.layout.height * scale))
+                        .child(
+                            div()
+                                .absolute()
+                                .left(gpui::px(clip_left))
+                                .top(view.origin.y)
+                                .w(gpui::px(clip_width))
+                                .h(view.size.height)
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left(gpui::px(x))
+                                        .top(gpui::px(y))
+                                        .child(face),
+                                ),
+                        ),
+                ),
         )
         .with_priority(1)
         .into_any_element(),

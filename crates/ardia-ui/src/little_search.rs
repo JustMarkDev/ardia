@@ -32,8 +32,6 @@ pub const ROW_HEIGHT: f32 = 40.0;
 pub const LIST_PADDING: f32 = ardia_theme::tokens::space::S;
 pub const RADIUS: f32 = ardia_theme::tokens::radius::PANEL;
 pub const SHADOW_ROOM: f32 = 28.0;
-pub const SHADOW_Y: f32 = 10.0;
-pub const SHADOW_BLUR: f32 = 28.0;
 pub const FROM_TOP: f32 = 0.22;
 
 pub fn window_size(scale: f32) -> [f32; 2] {
@@ -581,22 +579,11 @@ impl Render for LittleSearchView {
                 cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
             )
             .child(
-                div()
-                    .id("little-search-card")
+                p.command_panel("little-search-card", RADIUS)
                     .w(px(BAR_WIDTH))
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    .rounded(px(RADIUS))
-                    .bg(p.popover_fill)
-                    .border_1()
-                    .border_color(p.popover_border)
-                    .shadow(vec![crate::primitives::controls::shadow(
-                        p.popover_shadow,
-                        SHADOW_Y,
-                        SHADOW_BLUR,
-                    )])
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         div()
                             .h(px(FIELD_HEIGHT))

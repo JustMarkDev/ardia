@@ -663,7 +663,7 @@ mod tests {
                 radius::chrome(),
                 radius::pinned(),
             ],
-            [4.0, 8.0, 12.0, 16.0, 8.0, 8.0, 12.0]
+            [4.0, 8.0, 12.0, 16.0, 8.0, 10.0, 10.0]
         );
         let (look, _) = parsed(json!({"metrics": {"radius": {"panel": 20, "row": 4}}}));
         assert!(set_active_look(look));

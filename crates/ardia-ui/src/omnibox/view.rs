@@ -9,7 +9,6 @@ use layout::{Footer, fit_toolbar, snap};
 pub use layout::{field_height, list_room};
 use std::time::Duration;
 
-use crate::primitives::a11y::{Accessible, Role};
 use crate::scale::px;
 use ardia_state::model::EffectiveLayout;
 use ardia_state::omnibox::site_search::SearchScope;
@@ -18,7 +17,7 @@ use ardia_state::tabs::SecurityState;
 use ardia_state::windows::WindowKind;
 use ardia_theme::FieldSurface;
 use ardia_theme::layout::{sidebar, toolbar};
-use ardia_theme::tokens::pill_height;
+use ardia_theme::tokens::{icon_button, pill_height};
 use gpui::{
     Animation, AnimationExt, AnyElement, FontWeight, Hsla, IntoElement, KeyDownEvent, MouseButton,
     ParentElement, SharedString, Styled, div, prelude::*,
@@ -39,6 +38,7 @@ use crate::popovers::context_menu::{MenuEntry, MenuItem, entries_menu, sections}
 use crate::primitives::controls::{IconButton, PillButton, shadow, tooltip};
 use crate::primitives::favicon::{favicon_of, render_favicon};
 use crate::primitives::icons::{Icon, icon};
+use crate::primitives::list::ListRow;
 use crate::primitives::text_input::{
     AcceptCompletion, Backspace, Copy, InputStyle, NextLine, PreviousLine,
 };
@@ -60,8 +60,8 @@ pub const DROPDOWN_ROW: f32 = 44.0;
 pub const DROPDOWN_LEFT: f32 = 13.0;
 pub const DROPDOWN_RIGHT: f32 = 9.0;
 pub const DROPDOWN_GAP: f32 = 9.0;
-pub const SITE_CONTROLS_GLYPH: f32 = 15.0;
-pub const SITE_CONTROLS_BOX: f32 = 26.0;
+pub const SITE_CONTROLS_GLYPH: f32 = icon_button::TOOLBAR.glyph;
+pub const SITE_CONTROLS_BOX: f32 = icon_button::L.box_size;
 pub const FOOTER_EDGE: f32 = 14.0;
 pub const FOOTER_ABOVE: f32 = 10.0;
 pub const FOOTER_HERO_ABOVE: f32 = 5.5;
@@ -73,7 +73,7 @@ pub const DROPDOWN_LIST_X: f32 = 6.0;
 pub const LIST_BELOW: f32 = 2.0;
 pub const DROPDOWN_LIST_BELOW: f32 = 6.0;
 pub const ROW_HEIGHT: f32 = 36.0;
-pub const ROW_GAP_Y: f32 = 2.0;
+pub const ROW_GAP_Y: f32 = space::XXS;
 const ROW_PITCH: f32 = ROW_HEIGHT + 2.0 * ROW_GAP_Y;
 pub const ROW_RADIUS: f32 = ardia_theme::tokens::radius::CONTROL;
 pub const ROW_PAD_X: f32 = 13.0;
@@ -81,8 +81,8 @@ pub const ROW_GAP: f32 = 11.0;
 pub const ROW_ICON: f32 = 13.0;
 pub const ROW_CALC_ICON: f32 = 14.0;
 pub const ROW_ICON_BOX: f32 = 16.0;
-pub const REMOVE_BOX: f32 = 22.0;
-pub const REMOVE_GLYPH: f32 = 10.0;
+pub const REMOVE_BOX: f32 = icon_button::S.box_size;
+pub const REMOVE_GLYPH: f32 = icon_button::S.glyph;
 pub const REMOVE_RADIUS: f32 = ardia_theme::tokens::radius::TOOLBAR;
 pub const SCOPE_HEIGHT: f32 = 26.0;
 pub const SCOPE_HERO_HEIGHT: f32 = 28.0;
@@ -524,7 +524,7 @@ fn suggestion_row(
     let hint = trailing.or_else(|| row_hint(s));
     let removable = live && removable_url(Some(s)).is_some();
     let group = SharedString::from(format!("suggestion-row-{index}"));
-    let hover_fill = c.p.command_hover;
+    let selected_fill = hsla(c.look.theme.command_bar_selected());
     let pick = c.emit.clone();
     let remove = c.emit.clone();
     let remove_shown = removable;
@@ -546,25 +546,24 @@ fn suggestion_row(
         Some((label, false)) => format!("{spoken} \u{2014} {label}"),
         None => spoken,
     };
-    div()
-        .id(("suggestion", index))
-        .a11y(Role::ListBoxOption, spoken)
-        .aria_selected(selected)
-        .debug_selector(move || format!("suggestion-{index}"))
+    let row = ListRow::option_surface(
+        ("suggestion", index),
+        crate::i18n::shared(spoken.into()),
+        selected,
+        selected_fill,
+        if selected {
+            selected_fill
+        } else {
+            c.p.command_hover
+        },
+    );
+    row.debug_selector(move || format!("suggestion-{index}"))
         .group(group.clone())
         .h(px(ROW_HEIGHT))
         .my(px(ROW_GAP_Y))
         .rounded(px(ROW_RADIUS))
         .px(px(ROW_PAD_X))
         .gap(px(ROW_GAP))
-        .flex()
-        .items_center()
-        .when(selected, |this| {
-            this.bg(hsla(c.look.theme.command_bar_selected()))
-        })
-        .when(!selected, |this| {
-            this.hover(move |style| style.bg(hover_fill))
-        })
         .when(live, |this| {
             this.on_click(move |_, window, cx| {
                 pick.send(Msg::Panel(PanelMsg::Pick(index)), window, cx)

@@ -8,12 +8,12 @@ use crate::msg::Msg;
 use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::controls::{ButtonKind, Checkbox, PushButton};
 use crate::primitives::list::ListRowState;
-use crate::primitives::sheets::{dialog_actions, dialog_title, panel_surface};
+use crate::primitives::sheets::{Dialog, dialog_actions, dialog_title, panel_surface};
 use crate::primitives::tokens::shadow;
 use crate::scale::px;
 use crate::window::chrome::Chrome;
 
-pub const DIALOG_WIDTH: f32 = 420.0;
+pub const DIALOG_WIDTH: f32 = ardia_theme::tokens::sheet_width::S;
 pub const EXTENSION_ICON: f32 = 36.0;
 pub const PERMISSIONS_MAX_HEIGHT: f32 = 180.0;
 pub const PIN_LIST_MAX_HEIGHT: f32 = 300.0;
@@ -29,19 +29,10 @@ fn dialog(
 ) -> AnyElement {
     let p = c.p;
 
-    div()
-        .id(id)
+    Dialog::layer(id)
         .debug_selector(move || id.into())
-        .absolute()
-        .inset_0()
         .occlude()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            crate::primitives::sheets::Dialog::backdrop("dialog-scrim", p.scrim)
-                .on_click(c.emit.click(dismiss)),
-        )
+        .child(Dialog::backdrop("dialog-scrim", p.scrim).on_click(c.emit.click(dismiss)))
         .child(
             panel_surface(p, radius::sheet(), shadow::DIALOG)
                 .id("dialog-surface")

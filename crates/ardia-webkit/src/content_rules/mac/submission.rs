@@ -18,7 +18,8 @@ impl Gather {
     }
 }
 
-type Submission = Box<dyn FnOnce()>;
+pub(super) type Submission = Box<dyn FnOnce()>;
+type Submit = Rc<dyn Fn(usize, &str, Submission)>;
 
 fn next_submission(job: Submission) {
     assert!(MainThreadMarker::new().is_some());
@@ -29,48 +30,73 @@ fn next_submission(job: Submission) {
     });
 }
 
-pub(super) fn submit_lists(encoded: Vec<String>, submit: impl Fn(usize, &str) + 'static) {
-    submit_next(encoded.into_iter().enumerate(), submit, next_submission);
+pub(super) fn submit_lists(
+    encoded: Vec<String>,
+    submit: impl Fn(usize, &str, Submission) + 'static,
+) {
+    submit_next(
+        encoded.into_iter().enumerate(),
+        Rc::new(submit),
+        next_submission,
+    );
 }
 
 fn submit_next(
-    mut lists: impl ExactSizeIterator<Item = (usize, String)> + 'static,
-    submit: impl Fn(usize, &str) + 'static,
+    mut lists: impl Iterator<Item = (usize, String)> + 'static,
+    submit: Submit,
     enqueue: fn(Submission),
 ) {
-    if let Some((index, json)) = lists.next() {
-        submit(index, &json);
-        if lists.len() != 0 {
-            enqueue(Box::new(move || submit_next(lists, submit, enqueue)));
-        }
-    }
+    let Some((index, json)) = lists.next() else {
+        return;
+    };
+    let again = submit.clone();
+    let finished: Submission =
+        Box::new(move || enqueue(Box::new(move || submit_next(lists, again, enqueue))));
+    submit(index, &json, finished);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    thread_local! {
+        static NEXT: RefCell<Option<Submission>> = const { RefCell::new(None) };
+    }
+
+    fn queue(job: Submission) {
+        NEXT.with(|slot| assert!(slot.replace(Some(job)).is_none()));
+    }
+
+    fn run_queued() -> bool {
+        NEXT.with(|slot| slot.take()).map(|job| job()).is_some()
+    }
+
     #[test]
-    fn compile_lists_submits_one_list_per_main_turn() {
-        thread_local! {
-            static NEXT: RefCell<Option<Submission>> = const { RefCell::new(None) };
-        }
+    fn compile_lists_wait_for_the_previous_list_and_a_main_turn() {
         let encoded = vec!["one".to_string(), "two".to_string(), "three".to_string()];
         let submitted = Rc::new(RefCell::new(Vec::new()));
+        let compiling: Rc<RefCell<Option<Submission>>> = Rc::new(RefCell::new(None));
         let output = submitted.clone();
+        let slot = compiling.clone();
         submit_next(
             encoded.clone().into_iter().enumerate(),
-            move |index, json| {
+            Rc::new(move |index, json: &str, finished| {
                 assert_eq!(output.borrow().len(), index);
+                assert!(slot.replace(Some(finished)).is_none());
                 output.borrow_mut().push(json.to_owned());
-            },
-            |job| NEXT.with(|slot| assert!(slot.replace(Some(job)).is_none())),
+            }),
+            queue,
         );
-        for count in 1..encoded.len() {
+        for count in 1..=encoded.len() {
             assert_eq!(*submitted.borrow(), encoded[..count]);
-            NEXT.with(|slot| slot.take().expect("queued list"))();
+            assert!(!run_queued());
+            let finished = compiling.borrow_mut().take().expect("list compiling");
+            finished();
+            assert_eq!(submitted.borrow().len(), count);
+            assert!(run_queued());
         }
+        assert!(!run_queued());
         assert_eq!(*submitted.borrow(), encoded);
-        assert!(NEXT.with(|slot| slot.take()).is_none());
+        assert!(compiling.borrow().is_none());
     }
 }

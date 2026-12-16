@@ -67,6 +67,7 @@ pub fn zoom_after(current: f64, direction: i32) -> f64 {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostCall {
+    HapticAlignment,
     RaiseWindow(WindowId),
     Report(crate::report::state::ReportCommand),
     Live(ardia_state::live::LiveCommand),
@@ -1362,6 +1363,10 @@ impl UiHost for MockUiHost {
 
     fn live_command(&self, command: ardia_state::live::LiveCommand) {
         self.record(HostCall::Live(command));
+    }
+
+    fn haptic_alignment(&self) {
+        self.record(HostCall::HapticAlignment);
     }
 
     fn take_user_zooms(&self, window_id: &WindowId) -> Vec<TabId> {

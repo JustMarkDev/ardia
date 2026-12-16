@@ -693,21 +693,9 @@ impl AppCoordinator {
                         .cloned()
                         .collect(),
                 };
-                let profile = match text("profile") {
-                    None => None,
-                    Some(p)
-                        if state.profile(p).is_some()
-                            && !ardia_state::ProfileId::new(p).is_incognito() =>
-                    {
-                        Some(p.to_owned())
-                    }
-                    Some(p) => {
-                        return Err(ControlError::new(
-                            "no_window",
-                            format!("There's no profile {p}."),
-                        ));
-                    }
-                };
+                let profile = text("profile")
+                    .map(|p| crate::control_profiles::control_profile(&state, p))
+                    .transpose()?;
                 let rows: Vec<Value> = windows
                     .iter()
                     .filter_map(|w| state.window(w.as_str()))
@@ -715,9 +703,7 @@ impl AppCoordinator {
                     .filter(|(w, t)| {
                         state.tab(t.as_str()).is_some_and(|tab| {
                             &tab.window_id == w
-                                && profile
-                                    .as_deref()
-                                    .is_none_or(|p| tab.profile_id.as_str() == p)
+                                && profile.as_ref().is_none_or(|p| &tab.profile_id == p)
                         }) && eligible_tab(&state, t.as_str())
                     })
                     .map(|(_, t)| tab_row(&state, t.as_str()))

@@ -17,6 +17,7 @@ use crate::msg::{Emit, Msg};
 use crate::primitives::controls::{ButtonKind, PushButton, action_chip, inline_action};
 use crate::primitives::tokens::radius;
 use crate::scale::px;
+use ardia_theme::tokens::pill_height;
 
 use super::{ago, tokens};
 use crate::primitives::tokens::space;
@@ -494,8 +495,8 @@ fn pr_preview(ctx: &CardContext, folder: &str, item: &LiveItem) -> AnyElement {
                 action_chip(
                     "resolve-conflicts",
                     "Resolve Conflicts",
-                    24.,
-                    ardia_theme::tokens::capsule(24.),
+                    pill_height::CHIP,
+                    ardia_theme::tokens::capsule(pill_height::CHIP),
                     false,
                     p,
                     ctx.emit
@@ -596,7 +597,7 @@ fn pr_preview(ctx: &CardContext, folder: &str, item: &LiveItem) -> AnyElement {
         .children(checks)
         .children(conflict)
         .children(review)
-        .child(div().h(px(1.)).bg(p.divider))
+        .child(crate::primitives::list::divider(p, true, space::NONE))
         .child(
             div()
                 .flex()

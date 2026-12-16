@@ -7,14 +7,14 @@ use gpui::{
 use crate::host::UiHost;
 use crate::primitives::theme_bridge::hsla;
 use crate::scale::px;
-use ardia_theme::tokens::media;
+use ardia_theme::tokens::{hairline, media, pill_height};
 
 use super::format_duration;
 use super::state::{RecordingState, ReportCommand};
 use crate::primitives::tokens::space;
 
-pub const HEIGHT: f32 = 32.0;
-pub const STOP_HEIGHT: f32 = 24.0;
+pub const HEIGHT: f32 = pill_height::BAR;
+pub const STOP_HEIGHT: f32 = pill_height::CHIP;
 pub const DOT: f32 = 8.0;
 pub const PAD: f32 = ardia_theme::tokens::space::M;
 
@@ -59,7 +59,7 @@ impl Render for RecordingPillView {
                     .gap(px(space::ML))
                     .rounded_full()
                     .bg(hsla(media::HUD))
-                    .border(px(0.5))
+                    .border(px(hairline::PANEL))
                     .border_color(hsla(media::HUD_BORDER))
                     .text_size(px(crate::primitives::tokens::type_size::body()))
                     .font_weight(FontWeight::MEDIUM)

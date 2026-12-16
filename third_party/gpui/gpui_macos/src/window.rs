@@ -825,6 +825,7 @@ pub(crate) struct MacWindowState {
     layouts_held_for_present: u64,
     pending_drawable_size: Option<Size<DevicePixels>>,
     zoom_drawable_size: Option<Size<DevicePixels>>,
+    link_frames_deferred_for_groups: u64,
     deferred_presents:
         deferred_presents::DeferredPresents<renderer::DeferredPresent, native_views::Layout>,
     deferred_present_delivery: Option<deferred_presents::DeferredPresentDelivery>,
@@ -1870,6 +1871,7 @@ impl MacWindow {
                 layouts_held_for_present: 0,
                 pending_drawable_size: None,
                 zoom_drawable_size: None,
+                link_frames_deferred_for_groups: 0,
                 deferred_presents: Default::default(),
                 deferred_present_delivery: None,
                 cached_view_frame: Cell::new(None),
@@ -2162,6 +2164,26 @@ impl MacWindow {
             this.renderer.set_frame_drawable(None);
             this.frame_drawable_discarded = true;
             this.unpresented_frames += 1;
+            return false;
+        }
+        let draws_into_link_drawable = this.in_frame_callback
+            && matches!(drawable, frame_drawable::FrameDrawable::Supplied)
+            && metal_frames
+                .as_ref()
+                .is_some_and(|frames| frames.is_attached());
+        if draws_into_link_drawable
+            && composited_groups::moves_groups(
+                &this.composited_groups.placed_keys(),
+                &composited.groups,
+            )
+        {
+            this.renderer.set_frame_drawable(None);
+            this.frame_drawable_discarded = true;
+            this.pending_material_motion = metal_frames
+                .as_ref()
+                .is_some_and(|frames| frames.supports_gesture_present());
+            this.unpresented_frames = this.unpresented_frames.saturating_add(1);
+            this.link_frames_deferred_for_groups += 1;
             return false;
         }
         native_view_layout.apply_composited(&this, scene, composited.groups);
@@ -3532,6 +3554,8 @@ impl PlatformWindow for MacWindow {
                 "shown": state.composited_groups.shown(),
                 "torn_down": state.composited_groups.torn_down(),
                 "live": state.composited_groups.keys().len(),
+                "placed": state.composited_groups.placed_keys().len(),
+                "link_frames_deferred": state.link_frames_deferred_for_groups,
             },
             "request_frame_callback_installed": state.request_frame_callback.is_some(),
             "last_reported_visibility": state

@@ -1377,6 +1377,38 @@ class TreePlatformTest(Scratch):
                 self.assertEqual("04-series.sh" in calls, not resumed, (platform, resumed, calls))
                 self.assertTrue((root / ".ardia-ci-tree.json").is_file())
 
+    def run_base(self, repo, platform, root, dest):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AC_")}
+        return subprocess.run([str(repo / "scripts/engine/ci/tree.sh"), "base", "--platform", platform, "--root", str(root),
+                               "--dest", str(dest)], capture_output=True, text=True, env=env)
+
+    def test_base_packs_a_fresh_tree_after_step_4_and_never_builds_or_touches_a_seeded_one(self):
+        repo, log = self.fake_repo()
+        write(repo / "scripts/engine/series-base-pack.py", f"import sys\nwith open({str(log)!r}, 'a') as f:\n"
+                                                           "    f.write('series-base-pack.py ' + ' '.join(sys.argv[1:]) + '\\n')\n")
+        for platform, os_name, cpu, base in (("linux-x64", "linux", "x64", "series-base-linux-x64"),
+                                             ("mac-arm64", "mac", "arm64", "series-base")):
+            root = self.fake_root(f"base-{platform}")
+            dest = self.tmp / f"dest-{platform}"
+            log.write_text("")
+            result = self.run_base(repo, platform, root, dest)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            calls = [line.split() for line in log.read_text().splitlines()]
+            names = [call[0] for call in calls if call[0] != "metal-toolchain.sh"]
+            self.assertEqual(names, ["01-sync.sh", "run-step3.py", "run-capture.py", "04-series.sh", "series-base-pack.py"])
+            self.assertEqual(calls[-1][1:], ["pack", "--platform", os_name, "--cpu", cpu, "--base", str(root / base),
+                                             "--src", str(root / "chromium_git/chromium/src"), "--dest", str(dest)])
+            self.assertFalse((root / ".ardia-ci-tree.json").exists())
+        seeded = self.fake_root("seeded")
+        write(seeded / ".ardia-ci-tree.json", "{}")
+        partial = self.fake_root("partial")
+        write(partial / ".ardia-ci-seed/sync", "")
+        for platform, root in (("linux-x64", seeded), ("linux-x64", partial), ("win-x64", self.fake_root("win"))):
+            log.write_text("")
+            result = self.run_base(repo, platform, root, self.tmp / "dest-refused")
+            self.assertEqual(result.returncode, 64, (platform, root, result.stderr))
+            self.assertEqual(log.read_text(), "")
+
     def test_the_mac_runner_trees_know_their_out_dirs(self):
         import plan
         source = (CI / "mac_tree.sh").read_text()
@@ -1517,6 +1549,41 @@ class EngineTagTest(Scratch):
                     self.assertNotIn(f"row-{platform}=", r.stdout)
                     self.assertNotIn("fell-through", r.stdout)
                     self.assertIn(f"whose {expected_plat} engine key isn't {k}: refusing to upload into it", r.stderr)
+
+
+class SeriesOverlayTest(Scratch):
+    def checkout(self, name, files):
+        root = self.tmp / name
+        for rel, text in files.items():
+            write(root / "engine/patches" / rel, text)
+        return root
+
+    def test_only_the_series_and_patch_files_come_from_the_pull_request(self):
+        import series_overlay
+        main = self.checkout("main", {"series": "chromium a.patch\n", "a.patch": "a\n", "series.py": "main\n",
+                                      "build/03-helium.py": "step3\n"})
+        pr = self.checkout("pr", {"series": "chromium a.patch\nchromium b.patch\n", "a.patch": "a\n", "b.patch": "b\n",
+                                  "series.py": "evil\n", "build/03-helium.py": "step3\n", "build/04-series.sh": "evil\n",
+                                  "notes.txt": "x\n"})
+        self.assertEqual(series_overlay.overlay(pr, main), ["series", "b.patch"])
+        self.assertEqual((main / "engine/patches/b.patch").read_text(), "b\n")
+        self.assertEqual((main / "engine/patches/series.py").read_text(), "main\n")
+        self.assertFalse((main / "engine/patches/build/04-series.sh").exists())
+        self.assertFalse((main / "engine/patches/notes.txt").exists())
+
+    def test_a_symlinked_patch_or_a_changed_step3_input_is_refused(self):
+        import series_base
+        import series_overlay
+        main = self.checkout("main", {"series": "", "build/03-helium.py": "step3\n"})
+        linked = self.checkout("linked", {"series": "", "build/03-helium.py": "step3\n"})
+        os.symlink("/etc/hosts", linked / "engine/patches/x.patch")
+        with self.assertRaises(series_base.Problem):
+            series_overlay.overlay(linked, main)
+        moved = self.checkout("moved", {"series": "", "build/03-helium.py": "changed\n"})
+        with self.assertRaises(series_base.Problem) as caught:
+            series_overlay.overlay(moved, main)
+        self.assertIn("03-helium.py", str(caught.exception))
+        self.assertFalse((main / "engine/patches/x.patch").exists())
 
 
 if __name__ == "__main__":

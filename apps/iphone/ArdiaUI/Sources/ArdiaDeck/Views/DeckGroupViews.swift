@@ -37,53 +37,22 @@ struct DeckGroupMenuRow: View {
   let onRename: () -> Void
   let onUngroup: () -> Void
 
-  @Environment(\.dynamicTypeSize) private var typeSize
-  @ScaledMetric(relativeTo: .body) private var glyph: CGFloat = 24
-
   var body: some View {
-    HStack(spacing: 0) {
-      Button(action: onToggle) {
-        HStack(spacing: Spacing.small) {
-          Image(systemName: group.isCollapsed ? "chevron.right" : "chevron.down")
-            .fontWeight(.semibold)
-            .frame(width: glyph)
-            .accessibilityHidden(true)
-          let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-            : AnyLayout(HStackLayout(spacing: Spacing.small))
-          layout {
-            Text(group.name)
-              .lineLimit(1)
-              .frame(maxWidth: .infinity, alignment: .leading)
-            Text(TabGroupCopy.tabCount(group.tabIDs.count))
-              .foregroundStyle(.secondary)
-              .lineLimit(1)
-              .layoutPriority(1)
-          }
-        }
-        .font(.body)
-        .foregroundStyle(.primary)
-        .padding(.leading, Spacing.page)
-        .frame(minHeight: HitTarget.minimum)
-      }
-      .buttonStyle(.ardiaRow)
-      .accessibilityLabel(group.name)
-      .accessibilityValue(TabGroupCopy.tabCount(group.tabIDs.count))
-      .accessibilityHint(group.isCollapsed ? TabGroupCopy.expand : TabGroupCopy.collapse)
-      Menu {
-        Button(TabGroupCopy.rename, systemImage: "pencil", action: onRename)
-        Button(group.isCollapsed ? TabGroupCopy.expand : TabGroupCopy.collapse, systemImage: group.isCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical", action: onToggle)
-        Button(TabGroupCopy.ungroup, systemImage: "rectangle.stack.badge.minus", action: onUngroup)
-      } label: {
-        Image(systemName: "ellipsis.circle")
-          .foregroundStyle(.secondary)
-          .frame(width: HitTarget.minimum, height: HitTarget.minimum)
-          .contentShape(.rect)
-      }
-      .menuOrder(.fixed)
-      .accessibilityLabel(String(localized: "\(group.name) Options"))
+    let count = TabGroupCopy.tabCount(group.tabIDs.count)
+    Menu {
+      Button(
+        group.isCollapsed ? TabGroupCopy.expand : TabGroupCopy.collapse,
+        systemImage: group.isCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
+        action: onToggle
+      )
+      Button(TabGroupCopy.rename, systemImage: "pencil", action: onRename)
+      Button(TabGroupCopy.ungroup, systemImage: "rectangle.stack.badge.minus", action: onUngroup)
+    } label: {
+      Label("\(group.name) · \(count)", systemImage: "rectangle.stack")
     }
-    .padding(.trailing, Spacing.hairline)
+    .menuOrder(.fixed)
+    .accessibilityLabel(group.name)
+    .accessibilityValue(count)
   }
 }
 #endif

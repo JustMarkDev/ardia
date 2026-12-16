@@ -13,7 +13,7 @@ use ardia_theme::motion::ease_out_cubic;
 
 use crate::host_data::SidePanelView;
 use crate::msg::{MenuTarget, Msg};
-use crate::primitives::controls::{EmptyDrag, IconButton};
+use crate::primitives::controls::{CloseButton, EmptyDrag, IconButton};
 use crate::primitives::icons::Icon;
 use crate::scale::px;
 use crate::window::chrome::Chrome;
@@ -23,7 +23,6 @@ pub const MIN_WIDTH: f32 = 320.0;
 pub const MAX_WIDTH: f32 = 600.0;
 pub const DEFAULT_WIDTH: f32 = 360.0;
 pub const HEADER: f32 = 40.0;
-pub const GLYPH: f32 = 13.0;
 pub const HEADER_PAD_RIGHT: f32 = space::XS;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -216,7 +215,6 @@ pub fn side_panel(
                 .child(
                     div().debug_selector(|| "side-panel-more".into()).child(
                         IconButton::new("side-panel-more", Icon::Ellipsis, p)
-                            .glyph(GLYPH)
                             .tooltip("More", p)
                             .on_click({
                                 let emit = c.emit.clone();
@@ -234,15 +232,20 @@ pub fn side_panel(
                     ),
                 )
                 .child(
-                    div().debug_selector(|| "side-panel-close".into()).child(
-                        IconButton::new("side-panel-close", Icon::XMark, p)
-                            .glyph(GLYPH)
-                            .tooltip("Close Side Panel", p)
-                            .on_click(c.emit.click(Msg::CloseSidePanel)),
-                    ),
+                    div()
+                        .size(px(ardia_theme::tokens::icon_button::TOOLBAR.box_size))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .debug_selector(|| "side-panel-close".into())
+                        .child(
+                            CloseButton::new("side-panel-close", p)
+                                .tooltip("Close Side Panel")
+                                .on_click(c.emit.click(Msg::CloseSidePanel)),
+                        ),
                 ),
         )
-        .child(div().h(px(0.5)).flex_none().bg(p.divider))
+        .child(crate::primitives::shapes::Divider::horizontal(p))
         .child(div().flex_1().min_h_0().children(body))
         .child(
             div()

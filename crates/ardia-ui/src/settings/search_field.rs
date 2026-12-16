@@ -2,13 +2,12 @@ use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Window,
 
 use super::SettingsWindowView;
 
-use crate::primitives::controls::{KeyCap, search_field_box};
+use crate::primitives::controls::{KeyCap, field_metrics, search_field_box};
 use crate::primitives::text_input;
 
 use crate::window::caption_buttons::{WindowFrame, captions, platform};
 
-const SEARCH_HEIGHT: f32 = 28.0;
-const SEARCH_IN_TOOLBAR_ROW: f32 = (super::TITLEBAR - SEARCH_HEIGHT) / 2.0;
+const SEARCH_IN_TOOLBAR_ROW: f32 = (super::TITLEBAR - field_metrics::TEXT_HEIGHT) / 2.0;
 
 pub(super) fn nav_top(window: &Window) -> f32 {
     let platform = platform();

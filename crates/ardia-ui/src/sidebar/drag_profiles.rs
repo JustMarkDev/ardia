@@ -1,10 +1,8 @@
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ardia_state::{Action, ProfileId, TabId, WindowId};
 use gpui::{App, Bounds, Pixels, Point, Window};
 
-use crate::host::UiHost;
 use crate::msg::{Emit, Msg};
 use crate::sidebar::drag::{self, ActiveDrag, DragKind, with_drag};
 use crate::sidebar::motion_clock;
@@ -21,7 +19,6 @@ pub struct DotTarget {
     pub shown: ProfileId,
     pub index: usize,
     pub emit: Emit,
-    pub host: Arc<dyn UiHost>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -143,7 +140,6 @@ impl DotTarget {
                     if !with_drag(&key, |s| hold_ripe(s, &target.profile, now)) {
                         return with_drag(&key, |s| hold_left(s, &target.profile, now));
                     }
-                    target.host.haptic_alignment();
                     crate::sidebar::footer::page_to_profile(
                         &target.window,
                         &target.profile,

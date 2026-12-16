@@ -10,6 +10,7 @@ use ardia_state::downloads::{Download, DownloadList, DownloadState, FileIdentity
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, BrowserState, DownloadId, TabId, WindowId};
 use ardia_theme::layout::panel;
+use ardia_theme::tokens::icon_button;
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, IntoElement, MouseButton,
     ObjectFit, ParentElement, Pixels, Point, RenderOnce, SharedString, Styled, Window, anchored,
@@ -33,7 +34,7 @@ pub const CARD_GAP: f32 = ardia_theme::tokens::space::XL;
 pub const CARD_PAD: f32 = ardia_theme::tokens::space::XL;
 pub const CARD_ICON: f32 = 36.0;
 pub const CARD_TEXT_GAP: f32 = ardia_theme::tokens::space::XS;
-pub const PROGRESS_HEIGHT: f32 = 3.0;
+pub const PROGRESS_HEIGHT: f32 = crate::primitives::shapes::PROGRESS_TRACK_HEIGHT;
 pub const PROGRESS_TOP: f32 = 3.0;
 pub const PROGRESS_MIN: f64 = 0.03;
 pub const LIST_GAP: f32 = ardia_theme::tokens::space::M;
@@ -635,14 +636,12 @@ fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
     let downloading = download.state == DownloadState::Downloading;
     let progress = download.progress().unwrap_or(0.0).max(PROGRESS_MIN);
     let id = download.id.to_string();
-    let path = download.path.clone();
     let name = if download.filename.is_empty() {
-        "Preparing…".to_owned()
+        SharedString::new_static("Preparing…")
     } else {
-        download.filename.clone()
+        SharedString::from(download.filename.clone())
     };
     let opened = ctx.clone();
-    let opener_ctx = ctx.clone();
     let source = download.url.clone();
     let file_icon = ctx.host.file_icon(
         if download.path.is_empty() {
@@ -719,7 +718,7 @@ fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
         );
     } else if done {
         let reveal = ctx.clone();
-        let reveal_path = path.clone();
+        let reveal_path = download.path.clone();
         buttons.push(
             PushButton::new(
                 SharedString::from(format!("download-reveal:{id}")),
@@ -742,23 +741,30 @@ fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
             Icon::XMark,
             &p,
         )
-        .square(26., 6.)
-        .glyph(11.)
+        .size(icon_button::L)
+        .glyph(icon_button::M.glyph)
         .tooltip("Remove from List", &p)
         .on_click(move |_, _, _| remove.remove(&remove_id))
     });
-    let drag_icon = done
-        .then(|| {
-            ctx.host
-                .file_icon(&path, crate::primitives::file_drag::FILE_DRAG_ICON)
+    let name_id = SharedString::from(format!("download-name:{id}"));
+    let filename = if done {
+        let path = download.path.clone();
+        let host = ctx.host.clone();
+        PushButton::link(name_id, name.clone(), move |_, _, _| {
+            host.send(HostCommand::OpenDownload(path.clone()))
         })
-        .flatten();
+    } else {
+        div().id(name_id).child(name.clone())
+    };
     div()
         .id(SharedString::from(format!("download-card:{id}")))
-        .a11y(crate::primitives::a11y::Role::Group, name.clone())
+        .a11y(crate::primitives::a11y::Role::Group, name)
         .debug_selector(|| "download-card".into())
         .when(done, |this| {
-            crate::primitives::file_drag::drags_file(this, &path, download.file, drag_icon)
+            let drag_icon = ctx
+                .host
+                .file_icon(&download.path, crate::primitives::file_drag::FILE_DRAG_ICON);
+            crate::primitives::file_drag::drags_file(this, &download.path, download.file, drag_icon)
         })
         .w_full()
         .flex_none()
@@ -796,22 +802,13 @@ fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
                 .flex_col()
                 .gap(px(CARD_TEXT_GAP))
                 .child(
-                    div()
-                        .id(SharedString::from(format!("download-name:{id}")))
+                    filename
                         .truncate()
                         .text_size(px(crate::primitives::tokens::type_size::body()))
                         .line_height(px(crate::primitives::tokens::line_height::body()))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(if exists { p.text } else { p.text_secondary })
-                        .when(!exists, |this| this.line_through())
-                        .when(done, |this| {
-                            let path = path.clone();
-                            let opener = opener_ctx.clone();
-                            this.cursor_pointer().on_click(move |_, _, _| {
-                                opener.host.send(HostCommand::OpenDownload(path.clone()))
-                            })
-                        })
-                        .child(SharedString::from(name)),
+                        .when(!exists, |this| this.line_through()),
                 )
                 .child(
                     PushButton::link(
@@ -871,8 +868,8 @@ fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
                         Icon::Ellipsis,
                         &p,
                     )
-                    .square(26., 6.)
-                    .glyph(13.)
+                    .size(icon_button::L)
+                    .glyph(crate::primitives::controls::ROW_GLYPH)
                     .tooltip("More actions", &p)
                     .on_click(move |event: &ClickEvent, window, cx| {
                         let at = event
@@ -1159,6 +1156,51 @@ mod tests {
         let saved = shown_downloads(&state, &window);
         let saved_names: Vec<&str> = saved.items.iter().map(|d| d.filename.as_str()).collect();
         assert_eq!(saved_names, ["newest.zip", "newer.zip", "oldest.zip"]);
+    }
+
+    #[gpui::test]
+    fn only_present_finished_downloads_expose_an_openable_filename(cx: &mut gpui::TestAppContext) {
+        use crate::tests::support::InWindow;
+        use gpui::accesskit::{Action as AxAction, Role};
+
+        let browser = crate::tests::support::Browser::open(cx);
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+        for (name, state, file) in [
+            ("saved.zip", DownloadState::Finished, path),
+            ("missing.zip", DownloadState::Finished, ""),
+            ("pending.zip", DownloadState::Downloading, path),
+        ] {
+            let mut item = download(state);
+            item.id = DownloadId::new(name);
+            item.filename = name.into();
+            item.path = file.into();
+            browser.upsert_download(cx, item);
+        }
+        browser.new_tab(cx, "ardia://downloads");
+        browser.update(cx, |_, window, _| window.activate_a11y_for_tests());
+        browser.redraw(cx);
+        cx.in_window(browser.handle.into(), |_, window, cx| {
+            let tree = window.a11y_tree_for_tests().expect("downloads tree");
+            for label in ["saved.zip", "missing.zip", "pending.zip"] {
+                assert!(
+                    tree.nodes.iter().any(|(_, node)| {
+                        node.role() == Role::Group && node.label() == Some(label)
+                    }),
+                    "missing download card {label}"
+                );
+            }
+            let mut links = tree.nodes.iter().filter(|(_, node)| {
+                node.role() == Role::Link && node.label().is_some_and(|name| name.ends_with(".zip"))
+            });
+            let (id, link) = links.next().expect("finished file link");
+            assert_eq!(link.label(), Some("saved.zip"));
+            assert!(links.next().is_none());
+            window.perform_a11y_action_for_tests(*id, AxAction::Click, cx);
+        });
+        cx.run_until_parked();
+        assert!(browser.host.calls().iter().any(|call| {
+            matches!(call, crate::mock::HostCall::OpenDownload(opened) if opened == path)
+        }));
     }
 
     #[gpui::test]

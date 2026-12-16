@@ -626,6 +626,13 @@ impl CompositedHost {
     }
 }
 
+pub(super) fn moves_groups(placed: &[u64], drawn: &[PreparedGroup]) -> bool {
+    placed.len() != drawn.len()
+        || drawn
+            .iter()
+            .any(|prepared| !placed.contains(&prepared.group.key))
+}
+
 fn drawable_fits(
     texture: &ProtocolObject<dyn MTLTexture>,
     pixels: PixelRect,
@@ -803,6 +810,43 @@ mod tests {
             PixelRect::covering(scaled(500., 0., 20., 10.), window),
             None
         );
+    }
+
+    fn drawn(keys: &[u64]) -> Vec<PreparedGroup> {
+        keys.iter()
+            .enumerate()
+            .map(|(index, &key)| PreparedGroup {
+                group: CompositedGroup {
+                    index,
+                    key,
+                    bounds: scaled(20., 20., 200., 100.),
+                    alpha: 0.5,
+                    effects: vec![key],
+                    glass: None,
+                    glass_children: Vec::new(),
+                },
+                pixels: PixelRect {
+                    x: 20,
+                    y: 20,
+                    width: 200,
+                    height: 100,
+                },
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_frame_moves_groups_only_when_it_places_or_withdraws_a_layer() {
+        assert!(!moves_groups(&[], &drawn(&[])));
+        assert!(!moves_groups(&[7], &drawn(&[7])));
+        assert!(!moves_groups(&[7, 9], &drawn(&[9, 7])));
+        assert!(moves_groups(&[7], &drawn(&[])), "the fade ends inline");
+        assert!(
+            moves_groups(&[], &drawn(&[7])),
+            "the fade starts in its layer"
+        );
+        assert!(moves_groups(&[7], &drawn(&[9])));
+        assert!(moves_groups(&[7, 9], &drawn(&[7])));
     }
 
     #[test]

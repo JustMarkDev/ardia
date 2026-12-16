@@ -47,13 +47,13 @@ pub const MEMBERS_INSET: f32 = 6.5;
 pub const TAIL_COLLAPSED: f32 = 4.5;
 pub const TAIL_EXPANDED: f32 = 30.25;
 pub const FOLDER_HEIGHT: f32 = 24.0;
-pub const FOLDER_PAD_LEFT: f32 = 8.0;
-pub const FOLDER_PAD_RIGHT: f32 = 6.0;
+pub const FOLDER_PAD_LEFT: f32 = ardia_theme::tokens::space::M;
+pub const FOLDER_PAD_RIGHT: f32 = ardia_theme::tokens::space::S;
 pub const FOLDER_TITLE_GAP: f32 = ardia_theme::tokens::space::M;
 pub const FOLDER_TITLE_MAX: f32 = 80.0;
-pub const NEW_TAB_ICON: f32 = 13.0;
-pub const OVERFLOW_BOX: f32 = 22.0;
-pub const OVERFLOW_GLYPH: f32 = 10.0;
+pub const NEW_TAB_ICON: f32 = crate::primitives::controls::ROW_GLYPH;
+pub const OVERFLOW_BOX: f32 = ardia_theme::tokens::icon_button::S.box_size;
+pub const OVERFLOW_GLYPH: f32 = ardia_theme::tokens::icon_button::S.glyph;
 pub const NEW_TAB_ROOM: f32 = ITEM_HEIGHT + GAP + OVERFLOW_BOX;
 
 pub fn new_tab_room(show_tab_menu_button: bool) -> f32 {

@@ -51,8 +51,8 @@ pub const SEARCH_ROW: f32 = 44.0;
 pub const ROW: f32 = 44.0;
 pub const MAX_ROWS: usize = 7;
 pub const LIST_PAD: f32 = panel::INSET - (ROW - panel::ICON_SLOT) / 2.0;
-pub const SEPARATOR: f32 = 0.5 + panel::SEPARATOR_GAP * 2.0;
-pub const BORDER: f32 = 0.5;
+pub const SEPARATOR: f32 = crate::primitives::tokens::border::DIVIDER + panel::SEPARATOR_GAP * 2.0;
+pub const BORDER: f32 = crate::primitives::controls::POPOVER_BORDER;
 
 pub fn list_height(count: usize) -> f32 {
     LIST_PAD * 2.0 + count.clamp(1, MAX_ROWS) as f32 * ROW
@@ -497,14 +497,7 @@ impl Render for GroupPanel {
                             .child(self.search_field()),
                     ),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .mx(px(panel::INSET))
-                    .my(px(panel::SEPARATOR_GAP))
-                    .h(px(0.5))
-                    .bg(p.divider),
-            )
+            .child(crate::primitives::controls::separator(&p))
             .child(
                 div()
                     .id("group-panel-list")

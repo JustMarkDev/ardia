@@ -309,7 +309,9 @@ pub fn engine_mode_control(view: &SettingsWindowView) -> AnyElement {
     let segmented = MODES
         .iter()
         .fold(
-            Segmented::new("choice:engineMode", selected, &p),
+            Segmented::new("choice:engineMode", selected, &p)
+                .label("Engine")
+                .disabled(switching),
             |control, (_, label)| control.option(*label, None),
         )
         .on_select(move |index, window, cx| {

@@ -443,10 +443,8 @@ fn body(view: &SettingsWindowView, sheet: &ConnectSheet, cx: &gpui::App) -> Vec<
                 "connectGo",
             )));
             out.push(
-                div()
+                crate::primitives::list::divider(&p, true, 0.)
                     .my(px(space::XL))
-                    .h(px(1.))
-                    .bg(p.divider)
                     .into_any_element(),
             );
             out.push(help(view, GITHUB_OAUTH_HELP));

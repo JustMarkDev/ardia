@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use ardia_state::TabId;
 use ardia_state::tabs::Tab;
-use ardia_theme::tokens::radius;
+use ardia_theme::tokens::{TypeSize, icon_button, radius};
 use gpui::{
     AnyElement, App, Bounds, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
     MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels, StatefulInteractiveElement,
@@ -17,7 +17,9 @@ use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::media::marquee::marquee;
 use crate::media::session::{MediaAction, Session, format_time, transport_icons};
 use crate::media::volume::{PillLook, VolumePill, pill_openness, prune_pills};
-use crate::primitives::controls::{MediaButton, hover_glass_panel, tooltip};
+use crate::primitives::controls::{
+    IconButton, MediaButton, Slider, hover_glass_panel, progress_bar, tooltip,
+};
 use crate::primitives::favicon::render_favicon;
 
 use crate::primitives::tokens::space;
@@ -30,7 +32,7 @@ pub const WIDTH: f32 = 320.0;
 pub const HEIGHT: f32 = 76.0;
 const INSET: f32 = ardia_theme::tokens::space::ML;
 const ART: f32 = 56.0;
-const TEXT_X: f32 = INSET + ART + 12.0;
+const TEXT_X: f32 = INSET + ART + space::L;
 const CONTROLS_WIDTH: f32 = 88.0;
 const HOVER_SEGMENTS: f32 = 40.0;
 const ART_FADE_MS: f32 = 150.0;
@@ -40,8 +42,8 @@ const SECOND_BOUNDARY_MARGIN_MS: u64 = 15;
 pub const ART_HOVER_SCRIM: u32 = 0x0000_0080;
 const SEEK_TOP: f32 = 49.0;
 const SEEK_GAP: f32 = ardia_theme::tokens::space::XS;
-const SMALL_BUTTON: f32 = 20.0;
-const SMALL_GLYPH: f32 = 11.0;
+const SMALL_BUTTON: f32 = icon_button::XS.box_size;
+const SMALL_GLYPH: f32 = icon_button::M.glyph;
 
 #[derive(Clone, Copy, Debug)]
 pub struct MediaTokens {
@@ -295,17 +297,16 @@ fn seek_bar(
     host: &Arc<dyn UiHost>,
     key: String,
     tab: &TabId,
-    session: &Session,
+    duration: f64,
     tokens: MediaTokens,
-    now: f64,
+    position: f64,
 ) -> AnyElement {
     let state = seek_for_tab(&key, tab);
-    let duration = session.now.duration.unwrap_or(0.0);
-    let progress = state.drag.unwrap_or(if duration > 0.0 {
-        (session.now.position_at(now) / duration) as f32
+    let progress = if duration > 0.0 {
+        (position / duration) as f32
     } else {
         0.0
-    });
+    };
     let (height, bar) = (18.0, 6.0);
     let record = key.clone();
     let hover_key = key.clone();
@@ -315,9 +316,12 @@ fn seek_bar(
     let drag_key = key.clone();
     let commit_host = Arc::clone(host);
     let commit_tab = tab.clone();
-    div()
-        .id(gpui::SharedString::from(format!("seek:{key}")))
-        .relative()
+    let slider = Slider::custom_track(
+        gpui::SharedString::from(format!("seek:{key}")),
+        "Playback position",
+        format_time(position),
+    );
+    slider
         .flex_1()
         .h(px(height))
         .child(
@@ -376,19 +380,7 @@ fn seek_bar(
                 .right_0()
                 .top(px((height - bar) / 2.0))
                 .h(px(bar))
-                .rounded(px(bar / 2.0))
-                .bg(tokens.track)
-                .overflow_hidden()
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .bottom_0()
-                        .w(relative(progress.clamp(0.0, 1.0)))
-                        .rounded(px(bar / 2.0))
-                        .bg(tokens.fill),
-                )
+                .child(progress_bar(progress, tokens.track, tokens.fill).height(bar))
                 .when_some(
                     state.hover.filter(|_| state.drag.is_none()),
                     |this, hover| {
@@ -435,11 +427,11 @@ fn seek_bar(
         .into_any_element()
 }
 
-pub fn tabular_label(text: String, size: f32, line_height: f32, color: Hsla) -> AnyElement {
+pub fn tabular_label(text: String, size: TypeSize, color: Hsla) -> AnyElement {
     div()
         .flex_none()
-        .text_size(px(size))
-        .line_height(px(line_height))
+        .text_size(px(size.points()))
+        .line_height(px(size.line_height()))
         .text_color(color)
         .font_features(gpui::FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
         .whitespace_nowrap()
@@ -462,7 +454,7 @@ pub fn time_bar(
         (Some(p), Some(d)) => f64::from(p) * d,
         _ => session.now.position_at(now),
     };
-    let tiny = |text: String| tabular_label(text, 10.0, 13.0, tokens.secondary);
+    let tiny = |text: String| tabular_label(text, TypeSize::Tiny, tokens.secondary);
     div()
         .flex_1()
         .min_w_0()
@@ -473,7 +465,7 @@ pub fn time_bar(
         .child(tiny(format_time(shown)))
         .map(|this| match duration {
             Some(d) => this
-                .child(seek_bar(host, key, tab, session, tokens, now))
+                .child(seek_bar(host, key, tab, d, tokens, shown))
                 .child(tiny(if total {
                     format_time(d)
                 } else {
@@ -936,32 +928,24 @@ fn album_art(
         )
         .when(is_muted, |this| {
             this.child(
-                crate::primitives::controls::PushButton::surface(
-                    gpui::SharedString::from(format!("mini-unmute:{}", tab.id)),
-                    "Unmute Site",
-                    move |_, _, _| {
-                        toggle_mute(&unmute_host, &unmute_tab);
-                    },
-                )
-                .absolute()
-                .right(px(-5.0))
-                .bottom(px(-5.0))
-                .size(px(20.0))
-                .rounded_full()
-                .bg(tokens.background)
-                .flex()
-                .items_center()
-                .justify_center()
-                .active(|s| pressed_scale(s, press_scale::ICON))
-                .tooltip(tooltip("Unmute Site".into(), c.p))
-                .child(symbol(
-                    c.host.as_ref(),
-                    "speaker.slash.fill",
-                    10.0,
-                    16.0,
-                    SymbolWeight::Regular,
-                    tokens.label,
-                )),
+                crate::primitives::shapes::dot(SMALL_BUTTON, tokens.background)
+                    .absolute()
+                    .right(px(-5.0))
+                    .bottom(px(-5.0))
+                    .child(
+                        IconButton::new(
+                            gpui::SharedString::from(format!("mini-unmute:{}", tab.id)),
+                            crate::primitives::icons::Icon::SpeakerSlash,
+                            c.p,
+                        )
+                        .symbol(Arc::clone(c.host), "speaker.slash.fill")
+                        .size(icon_button::XS)
+                        .glyph(icon_button::S.glyph)
+                        .capsule()
+                        .color(tokens.label)
+                        .tooltip("Unmute Site", c.p)
+                        .on_click(move |_, _, _| toggle_mute(&unmute_host, &unmute_tab)),
+                    ),
             )
         })
         .into_any_element()

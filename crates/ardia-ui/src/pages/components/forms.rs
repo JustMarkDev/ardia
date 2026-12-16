@@ -168,16 +168,16 @@ impl Gallery {
                 .a11y(Role::RadioGroup, name)
                 .children((0..2).map(|side| {
                     let on = self.form.choices[i] == side;
-                    row()
-                        .id(("gallery-radio", i * 2 + side))
-                        .a11y(Role::RadioButton, format!("{name} option {}", side + 1))
-                        .a11y_toggled(on)
-                        .cursor_pointer()
-                        .child(radio(on, look, p))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.form.choices[i] = side;
-                            cx.notify();
-                        }))
+                    PushButton::choice(
+                        ("gallery-radio", i * 2 + side),
+                        format!("{name} option {}", side + 1),
+                        on,
+                    )
+                    .child(radio(on, look, p))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.form.choices[i] = side;
+                        cx.notify();
+                    }))
                 }));
             sample(name, pair, p)
         });

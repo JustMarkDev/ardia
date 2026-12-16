@@ -72,13 +72,13 @@ pub mod tokens {
     pub const WIGGLE: [f32; 6] = [1.0, -1.0, 0.8, -0.6, 0.3, 0.0];
     pub const WIGGLE_DEGREES: f32 = 4.0;
     pub const ALERT_WIDTH: f32 = 300.0;
-    pub const ALERT_EDGE: f32 = 8.0;
+    pub const ALERT_EDGE: f32 = ardia_theme::tokens::space::M;
     pub const ALERT_RADIUS: f32 = ardia_theme::tokens::radius::PANEL;
     pub const ALERT_PADDING: f32 = ardia_theme::tokens::space::L;
     pub const ALERT_ACTION_HEIGHT: f32 = 30.0;
     pub const ALERT_ACTION_RADIUS: f32 =
         ardia_theme::tokens::concentric(ALERT_RADIUS, ALERT_PADDING);
-    pub const ALERT_CLOSE_SIZE: f32 = 20.0;
+    pub const ALERT_CLOSE_SIZE: f32 = ardia_theme::tokens::icon_button::XS.box_size;
     pub const ALERT_CLOSE_INSET: f32 = ardia_theme::tokens::space::M;
     pub const ALERT_CLOSE_RADIUS: f32 =
         ardia_theme::tokens::concentric(ALERT_RADIUS, ALERT_CLOSE_INSET);

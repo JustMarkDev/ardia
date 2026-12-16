@@ -6,11 +6,11 @@ use gpui::{
 };
 
 use crate::look::Palette;
-use crate::primitives::controls::{glass_panel, shadow};
+use crate::primitives::controls::{ButtonKind, PUSH_HEIGHT, PushButton, glass_panel, shadow};
 use crate::primitives::icons::{Icon, icon};
 use crate::scale::px;
 
-pub const PILL_HEIGHT: f32 = 28.0;
+pub const PILL_HEIGHT: f32 = PUSH_HEIGHT;
 pub const VALUE_HEIGHT: f32 = 22.0;
 pub const VALUE_PAD: f32 = space::S;
 
@@ -63,50 +63,15 @@ pub fn header(
         .into_any_element()
 }
 
-pub fn pill_with(
-    primary: bool,
-    id: impl Into<ElementId>,
-    title: impl Into<SharedString>,
-    p: &Palette,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let (fill, hover, pressed, ink) = if primary {
-        (p.go, p.go_hover, p.go_pressed, p.on_go)
-    } else {
-        (
-            p.prompt_fill,
-            p.prompt_fill_hover,
-            p.prompt_fill_pressed,
-            p.text,
-        )
-    };
-    let title: SharedString = title.into();
-    crate::primitives::controls::PushButton::surface(id, title.clone(), on_click)
-        .flex_none()
-        .h(px(PILL_HEIGHT))
-        .px(px(space::L))
-        .rounded(px(radius::control()))
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(fill)
-        .hover(move |style| style.bg(hover))
-        .active(move |style| style.bg(pressed))
-        .cursor_pointer()
-        .text_size(px(TypeSize::Body.points()))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(ink)
-        .child(title)
-        .into_any_element()
-}
-
 pub fn pill(
     id: impl Into<ElementId>,
     title: impl Into<SharedString>,
     p: &Palette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    pill_with(false, id, title, p, on_click)
+    PushButton::new(id, title, p)
+        .on_click(on_click)
+        .into_any_element()
 }
 
 pub fn primary_pill(
@@ -115,7 +80,10 @@ pub fn primary_pill(
     p: &Palette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    pill_with(true, id, title, p, on_click)
+    PushButton::new(id, title, p)
+        .kind(ButtonKind::Primary)
+        .on_click(on_click)
+        .into_any_element()
 }
 
 pub fn value_button(
@@ -127,7 +95,7 @@ pub fn value_button(
 ) -> AnyElement {
     let hover = p.toolbar_hover;
     let title: SharedString = title.into();
-    crate::primitives::controls::PushButton::surface(id, title.clone(), on_click)
+    PushButton::surface(id, title.clone(), on_click)
         .flex_none()
         .mr(px(-VALUE_PAD))
         .h(px(VALUE_HEIGHT))
@@ -150,15 +118,16 @@ pub fn value_button(
 }
 
 pub fn icon_tile(glyph: Icon, fill: Hsla, ink: Hsla) -> AnyElement {
+    let (side, size) = crate::primitives::shapes::IconTileSize::M.metrics();
     div()
         .flex_none()
-        .size(px(28.))
+        .size(px(side))
         .rounded(px(radius::control()))
         .bg(fill)
         .flex()
         .items_center()
         .justify_center()
-        .child(icon(glyph, 13., ink))
+        .child(icon(glyph, size, ink))
         .into_any_element()
 }
 

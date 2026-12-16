@@ -37,7 +37,7 @@ pub use pane::{
     pane_controls, toolbar_width,
 };
 
-pub const FIELD_TEXT_LEFT: f32 = 8.0;
+pub const FIELD_TEXT_LEFT: f32 = space::M;
 pub const FIELD_TRAILING_INSET: f32 = ardia_theme::tokens::space::XS;
 pub const FIELD_GLYPH: f32 = 13.0;
 pub const LOCK_LEFT: f32 = 7.0;
@@ -46,7 +46,7 @@ pub const BLOCKED_POPUPS: &str = "Pop-ups blocked on this page";
 pub const LOCK_GAP: f32 = ardia_theme::tokens::space::XS;
 pub const EXTENSION_GLYPH: f32 = 14.0;
 pub const FIELD_MIN_WIDTH: f32 = 160.0;
-pub const DIVIDER: f32 = 0.5;
+pub const DIVIDER: f32 = ardia_theme::tokens::hairline::PANEL;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IncognitoCuePlacement {
@@ -1266,20 +1266,19 @@ fn action_button(
         .into_any_element(),
     };
     let action_selector = format!("toolbar-action:{}", action.id);
-    crate::primitives::controls::TabControl::frame(
+    IconButton::toolbar_surface_on(
+        div(),
         SharedString::from(action_selector.clone()),
+        "",
         row.extension_button,
         row.button_radius,
+        action.open,
+        (ink.hover, ink.pressed),
     )
     .debug_selector(move || action_selector)
     .a11y_raw(crate::primitives::a11y::Role::Button, action.title.clone())
     .aria_disabled(!action.enabled)
-    .relative()
-    .flex_none()
-    .w(px(row.extension_button))
-    .justify_center()
     .left(px(shift))
-    .when(action.open, |this| this.bg(ink.pressed))
     .when(reorderable, |this| {
         let drag = crate::content::toolbar_extensions::ExtensionDrag {
             window: c.window.id.clone(),
@@ -1301,8 +1300,6 @@ fn action_button(
             },
         )
     })
-    .hover(move |style| style.bg(ink.hover))
-    .active(move |style| style.bg(ink.pressed))
     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     .on_mouse_down(MouseButton::Right, {
         let emit = c.emit.clone();

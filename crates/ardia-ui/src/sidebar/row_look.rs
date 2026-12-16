@@ -17,6 +17,7 @@ use crate::scale::px;
 use crate::window::chrome::Chrome;
 
 mod tile_corners;
+pub use ardia_theme::tokens::concentric;
 pub use tile_corners::*;
 
 pub const CONTAINER_TINT_ALPHA: f32 = 0.14;
@@ -28,9 +29,9 @@ pub const SLEEPING_ICON_OPACITY: f32 = 0.45;
 pub const SLEEPING_TITLE_OPACITY: f32 = 0.6;
 pub const CLOSE_BOX: f32 = ardia_theme::tokens::icon_button::S.box_size;
 pub const CLOSE_GLYPH: f32 = crate::primitives::controls::ROW_GLYPH;
-pub const SPACE_XXS: f32 = 2.0;
-pub const SPACE_XS: f32 = 4.0;
-pub const SPACE_M: f32 = 8.0;
+pub const SPACE_XXS: f32 = ardia_theme::tokens::space::XXS;
+pub const SPACE_XS: f32 = ardia_theme::tokens::space::XS;
+pub const SPACE_M: f32 = ardia_theme::tokens::space::M;
 pub const TILE_SELECTION_STROKE: f32 = 3.0;
 pub const SELECTED_ROW_SHADOW_Y: f32 = 0.5;
 
@@ -169,10 +170,6 @@ pub fn chrome_radius() -> f32 {
     CHROME_RADIUS
         .with(std::cell::Cell::get)
         .unwrap_or_else(|| sidebar::row_radius(sidebar::ROW_HEIGHT))
-}
-
-pub fn concentric(outer: f32, inset: f32) -> f32 {
-    (outer - inset).max(0.0)
 }
 
 pub fn close_radius() -> f32 {

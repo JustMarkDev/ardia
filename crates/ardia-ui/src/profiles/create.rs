@@ -1,18 +1,14 @@
 use ardia_state::{BrowserState, ProfileId};
 use ardia_theme::ProfileColor;
-use ardia_theme::tokens::space;
 use gpui::{
-    AnyElement, Entity, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, div,
-    prelude::*, rgba,
+    AnyElement, Hsla, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, rgba,
 };
 
-use crate::look::Palette;
-use crate::primitives::text_input::TextInput;
 use crate::primitives::theme_bridge::hsla;
 use crate::profiles::{DataGroup, data_groups, profile_names, tokens};
 use crate::scale::px;
 
-pub const SHEET_WIDTH: f32 = 420.0;
+pub const SHEET_WIDTH: f32 = ardia_theme::tokens::sheet_width::S;
 pub const STACK_DOT: f32 = 12.0;
 pub const TITLE: &str = "Create a Profile";
 pub const SUBTITLE: &str =
@@ -57,37 +53,6 @@ pub fn selected_group<'a>(
     share_with
         .and_then(|id| groups.iter().find(|g| g.profile_ids.contains(id)))
         .or_else(|| groups.first())
-}
-
-pub fn field(input: &Entity<TextInput>, p: &Palette) -> AnyElement {
-    crate::primitives::controls::text_field_box(input, p, false)
-        .child(div().flex_1().min_w_0().child(input.clone()))
-        .into_any_element()
-}
-
-pub fn title_block(title: &'static str, subtitle: Option<&'static str>, p: &Palette) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .text_size(px(crate::primitives::tokens::type_size::title()))
-                .line_height(px(crate::primitives::tokens::line_height::title()))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text)
-                .child(title),
-        )
-        .when_some(subtitle, |this, subtitle| {
-            this.child(
-                div()
-                    .mt(px(space::S))
-                    .text_size(px(crate::primitives::tokens::type_size::small()))
-                    .line_height(px(crate::primitives::tokens::line_height::body()))
-                    .text_color(p.text_secondary)
-                    .child(subtitle),
-            )
-        })
-        .into_any_element()
 }
 
 pub fn color_stack(colors: &[Hsla], dark: bool) -> AnyElement {

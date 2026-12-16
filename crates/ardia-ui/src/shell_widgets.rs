@@ -16,7 +16,7 @@ use serde_json::json;
 
 use crate::chrome_slots::{SlotId, native_slot};
 use crate::plugins::markdown::{Block, Span, parse_markdown};
-use crate::primitives::controls::PushButton;
+use crate::primitives::controls::{PushButton, field_metrics};
 use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
 use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::space;
@@ -448,9 +448,9 @@ impl NativeWidget for TextInputWidget {
                 .debug_selector(|| "shell-text-input".to_owned())
                 .flex()
                 .items_center()
-                .h(px(28.0))
+                .h(px(field_metrics::TEXT_HEIGHT))
                 .px(px(space::M))
-                .rounded(px(concentric(radius::control(), 2.0)))
+                .rounded(px(concentric(radius::field(), space::XXS)))
                 .border_1()
                 .border_color(border),
             cx.style,

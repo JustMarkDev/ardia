@@ -16,7 +16,7 @@ use gpui::{
 use crate::msg::Msg;
 use crate::primitives::fade_label::fade_label;
 use crate::primitives::icons::{Icon, icon};
-use crate::primitives::tokens::space;
+use crate::primitives::tokens::{radius, space, type_size};
 use crate::scale::{points, px};
 use crate::sidebar::drag_motion::{ROOM_OMEGA, Slide};
 use crate::sidebar::motion_clock;
@@ -446,7 +446,7 @@ fn member_row(c: &Chrome, tab: &Arc<Tab>) -> AnyElement {
         .child(fade_label(
             crate::window::chrome::tab_title(tab),
             marks.title_ink(if active { p.text } else { p.text_tab }),
-            c.points(13.),
+            c.points(type_size::body()),
         ))
         .into_any_element()
 }
@@ -464,7 +464,7 @@ fn panel_body(
     crate::primitives::controls::glass_panel(
         SharedString::from(format!("folder-panel-body:{}", folder.id)),
         p.glass,
-        12.,
+        radius::card(),
         &p,
     )
     .w(px(width))
@@ -489,7 +489,7 @@ fn panel_body(
             .px(px(space::S))
             .pt(px(space::XXS))
             .pb(px(space::S))
-            .text_size(px(c.points(11.)))
+            .text_size(px(c.points(type_size::caption())))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(p.text_secondary)
             .truncate()

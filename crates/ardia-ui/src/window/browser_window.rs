@@ -793,7 +793,8 @@ impl BrowserWindowView {
         } else {
             self.look.ink()
         };
-        let mut style = InputStyle::command(look, FieldSurface::Field, look.points(13.));
+        let size = look.points(crate::primitives::tokens::type_size::body());
+        let mut style = InputStyle::command(look, FieldSurface::Field, size);
         style.text = look.p.text;
         style
     }
@@ -1130,6 +1131,9 @@ impl BrowserWindowView {
                 _ => 1.0,
             };
             self.shown_profile = browser.profile_id.clone();
+            if from.is_some() && to.is_some() {
+                crate::primitives::haptics::space_switch_tick();
+            }
             crate::press_telemetry::profile_switched(&browser, self.state.profiles.len(), window);
             crate::sidebar::drag::note_profile_shown(self.window_id.as_str(), &browser.profile_id);
             let animate = !self.reduce_motion(cx);

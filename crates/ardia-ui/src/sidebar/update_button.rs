@@ -16,18 +16,18 @@ use crate::primitives::glass_states::{
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::outer_glow::outer_glow;
+use crate::primitives::tokens::type_size;
 use crate::settings::updates::{format_update_bytes, format_update_transfer};
 use crate::sidebar::row_look;
 use crate::window::chrome::Chrome;
 
-pub const HEIGHT: f32 = 28.0;
+pub const HEIGHT: f32 = crate::primitives::controls::PUSH_HEIGHT;
 pub const PAD_X: f32 = 11.0;
 pub const LABEL: &str = "Update";
-pub const LABEL_SIZE: f32 = 12.0;
 pub const GAP: f32 = ardia_theme::tokens::space::XS;
 pub const APPEAR: Duration = Duration::from_millis(240);
 
-pub const GLYPH: f32 = 13.0;
+pub const GLYPH: f32 = crate::primitives::controls::ROW_GLYPH;
 const DOWNLOAD_FILL_SHARE: f32 = 0.85;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,7 +46,7 @@ pub fn fit_for(room: f32, label_slot: f32, keep: f32) -> Fit {
 
 pub fn width(c: &Chrome, fit: Fit) -> f32 {
     pending(c).map_or(0.0, |_| match fit {
-        Fit::Label => c.points(LABEL_SIZE) * 3.5 + 2.0 * PAD_X,
+        Fit::Label => c.points(type_size::small()) * 3.5 + 2.0 * PAD_X,
         Fit::Icon => HEIGHT,
     })
 }
@@ -219,7 +219,7 @@ pub fn update_button(c: &Chrome, fit: Fit) -> Option<AnyElement> {
             this.child(
                 div()
                     .relative()
-                    .text_size(px(c.points(LABEL_SIZE)))
+                    .text_size(px(c.points(type_size::small())))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(label_color)
                     .whitespace_nowrap()

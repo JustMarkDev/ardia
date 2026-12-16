@@ -1,0 +1,114 @@
+name: Engine series base
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: A pull request number whose engine/patches series and patch files the base must cover (empty packs main's series)
+        type: string
+        default: ""
+      platforms:
+        description: The builders to pack a base for
+        type: choice
+        options: [both, linux, mac]
+        default: both
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-series-base
+  cancel-in-progress: false
+
+jobs:
+  pack-linux:
+    if: github.ref == 'refs/heads/main' && inputs.platforms != 'mac'
+    runs-on: blacksmith-32vcpu-ubuntu-2404
+    timeout-minutes: 240
+    steps:
+      - name: The pull request is a number
+        env:
+          PR: ${{ inputs.pr }}
+        run: '[ -z "$PR" ] || [[ "$PR" =~ ^[1-9][0-9]*$ ]] || { echo "::error::pr must be a pull request number"; exit 1; }'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - if: inputs.pr != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/pull/${{ inputs.pr }}/head
+          path: pr-series
+          persist-credentials: false
+          sparse-checkout: engine/patches
+      - if: inputs.pr != ''
+        run: python3 -I scripts/engine/ci/series_overlay.py --from pr-series --to . && rm -rf pr-series
+      - uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26
+        with:
+          key: engine-series-base-linux-x64
+          path: /home/runner/cb
+          commit: "false"
+      - run: scripts/engine/ci/tree.sh base --platform linux-x64 --root /home/runner/cb --dest "$RUNNER_TEMP/series-base"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: series-base-linux-x64, path: "${{ runner.temp }}/series-base", retention-days: 7, if-no-files-found: error }
+
+  pack-mac:
+    if: github.ref == 'refs/heads/main' && inputs.platforms != 'linux'
+    runs-on: blacksmith-12vcpu-macos-27
+    timeout-minutes: 300
+    steps:
+      - name: The pull request is a number
+        env:
+          PR: ${{ inputs.pr }}
+        run: '[ -z "$PR" ] || [[ "$PR" =~ ^[1-9][0-9]*$ ]] || { echo "::error::pr must be a pull request number"; exit 1; }'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - if: inputs.pr != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/pull/${{ inputs.pr }}/head
+          path: pr-series
+          persist-credentials: false
+          sparse-checkout: engine/patches
+      - if: inputs.pr != ''
+        run: python3 -I scripts/engine/ci/series_overlay.py --from pr-series --to . && rm -rf pr-series
+      - run: scripts/engine/ci/tree.sh base --platform mac-arm64 --root /Users/runner/cb --dest "$RUNNER_TEMP/series-base"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: series-base-mac-arm64, path: "${{ runner.temp }}/series-base", retention-days: 7, if-no-files-found: error }
+
+  publish:
+    needs: [pack-linux, pack-mac]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !contains(needs.*.result, 'failure') && contains(needs.*.result, 'success') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: engine-publish
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: series-base-*
+          path: ${{ runner.temp }}/packed
+      - name: Publish each base and list the series-bases.tsv rows to commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+        run: |
+          shopt -s nullglob
+          archives=("$RUNNER_TEMP"/packed/*/series-base-*.tar.xz)
+          [ "${#archives[@]}" -gt 0 ] || { echo "::error::no packed series base to publish"; exit 1; }
+          for archive in "${archives[@]}"; do
+            python3 -I scripts/engine/series-base-pack.py publish "$archive" --repo "$GITHUB_REPOSITORY"
+          done
+          {
+            echo "### Series base rows to commit${PR:+ in #$PR}"
+            echo '```diff'
+            git diff scripts/engine/series-bases.tsv
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          git diff scripts/engine/series-bases.tsv

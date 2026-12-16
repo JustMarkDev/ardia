@@ -10,7 +10,7 @@ use gpui::{
 
 use crate::look::Palette;
 use crate::msg::{MenuTarget, Msg};
-use crate::primitives::controls::{keyboard_focus, presses_focused_button};
+use crate::primitives::controls::{IconButton, keyboard_focus, presses_focused_button};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::{a11y::Accessible, theme_bridge::hsla};
 use crate::scale::px;
@@ -740,22 +740,22 @@ pub fn inked_caption_button(
     };
     let glyph = |color: Hsla| icon(control.glyph(), m.glyph, color);
     let pressed_with = std::rc::Rc::clone(&close_with);
-    let button = placed_sized(selector, center, m.button, m.height)
-        .id(selector)
-        .group(selector)
-        .a11y_button(control.label())
-        .on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
-            press_caption(control, &pressed_with, window, cx)
-        })
-        .w(px(m.button))
-        .h(px(m.height))
-        .rounded(px(m.radius))
-        .flex()
-        .items_center()
-        .justify_center()
-        .occlude()
-        .hover(move |style| style.bg(hover))
-        .active(move |style| style.bg(pressed));
+    let button = IconButton::toolbar_surface_on(
+        placed_sized(selector, center, m.button, m.height),
+        selector,
+        control.label(),
+        m.button,
+        m.radius,
+        false,
+        (hover, pressed),
+    )
+    .absolute()
+    .h(px(m.height))
+    .group(selector)
+    .on_a11y_action(gpui::accesskit::Action::Click, move |_, window, cx| {
+        press_caption(control, &pressed_with, window, cx)
+    })
+    .occlude();
     let button = match control.area() {
         Some(area) => button.window_control_area(area),
         None => button,
