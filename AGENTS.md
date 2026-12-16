@@ -12,6 +12,7 @@ This file holds universal rules and pointers. Read the domain guide in `.agents/
   - Local machine memory holds *only* personal hostnames, credentials, and individual preferences.
 - **Local multi-agent guards are opt-in.** `scripts/agent/guard-git`, `scripts/agent/guard-kill`, and the pre-push hook do nothing until a clone opts in with `scripts/agent/guard-launch --enable` (or `git config --global ardia.agentGuards true` for every clone); `--disable` opts out. They are off by default for contributors.
 - **The system heals itself.** When something goes wrong (a shipped bug, a flaky test, a build collision, a misleading doc, or a review catch), fix the root cause in the code, script, guard, or guide in the same PR so the next person cannot hit it. Never paper over failures or skip/retry flakes — drive time from an injected clock and prove fixes under parallel load.
+- **Fix discrepancies without being asked.** When you notice an outdated workflow, script, or doc, or a wasteful discrepancy, fix it on your own judgment in the current PR or a new PR to `main`. Stop for the user only on genuine product, safety, or anti-abuse decisions, and re-raise any unanswered decision on every later turn or tick until it is settled.
 
 ## Hard Rules
 
